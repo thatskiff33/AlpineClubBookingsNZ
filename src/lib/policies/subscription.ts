@@ -267,6 +267,20 @@ export function liabilityReferenceDate(
 }
 
 /**
+ * The age tier a subscription fee is priced at: the liability tier for a
+ * `BASED_ON_AGE_TIER` type, otherwise the member's stored tier (the joining-fee
+ * convention). The one rule the billing run and its age-up parts price by
+ * (`INV-SSOT`).
+ */
+export function subscriptionFeeTier<Tier extends AgeTier | null>(
+  subscriptionBehavior: MembershipTypeSubscriptionBehavior,
+  liabilityTier: Tier,
+  storedTier: AgeTier,
+): Tier | AgeTier {
+  return subscriptionBehavior === "BASED_ON_AGE_TIER" ? liabilityTier : storedTier;
+}
+
+/**
  * The rule the SEASON charge is judged and priced by. Under "Age today" that is
  * the season-start tier; the age-up parts settle the rest. Every other rule is
  * returned as it is.

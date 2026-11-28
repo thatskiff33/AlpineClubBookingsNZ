@@ -125,17 +125,28 @@ export interface SubscriptionSettlementDb {
 }
 
 /**
+ * The statuses of an invoice that is issued and still owes money. One list for
+ * the booking gate, the age-up top-up's status and the liability impact
+ * preview (`INV-SSOT`).
+ */
+const ISSUED_UNPAID_STATUSES: readonly SubscriptionStatus[] = ["UNPAID", "OVERDUE"];
+
+/** Whether a status is {@link ISSUED_UNPAID_STATUSES}. */
+export function isIssuedUnpaidStatus(status: SubscriptionStatus | null | undefined): boolean {
+  return status != null && ISSUED_UNPAID_STATUSES.includes(status);
+}
+
+/**
  * An issued, unpaid age-up top-up (#5190 PR 3): `xeroInvoiceStatus` is set by
  * the mint and the membership sync from the top-up's own Xero invoice, and
  * stays null until it is issued. A voided top-up is `VOIDED` and never blocks.
  */
-const ISSUED_UNPAID_STATUSES: SubscriptionStatus[] = ["UNPAID", "OVERDUE"];
 
 export const ISSUED_UNPAID_AGE_UP_TOP_UP = {
   where: {
     kind: "TOP_UP",
     status: "PENDING",
-    xeroInvoiceStatus: { in: ISSUED_UNPAID_STATUSES },
+    xeroInvoiceStatus: { in: [...ISSUED_UNPAID_STATUSES] },
   },
   take: 1,
   select: { id: true },
@@ -365,20 +376,24 @@ export function resolveMemberSubscriptionSettlement(input: {
     ageTierSettings: input.ageTierSettings,
   };
   const { owes } = resolveMemberSubscriptionLiability({ ...facts, rule });
+  const owedAtSeasonStart =
+    rule.ageSource === "CURRENT_AGE" &&
+    resolveMemberSubscriptionLiability({ ...facts, rule: seasonChargeLiabilityRule(rule) }).owes;
+  const seasonInvoiceUnpaid = isIssuedUnpaidStatus(input.subscriptionStatus);
   // "Age today" grace (owner decision, 20 Nov 2026): a member who ages INTO
   // owing mid-season owes nothing to book until their part-season invoice is
   // issued, which leaves their season row UNPAID or OVERDUE.
-  const agedIntoOwing =
-    owes &&
-    rule.ageSource === "CURRENT_AGE" &&
-    !resolveMemberSubscriptionLiability({ ...facts, rule: seasonChargeLiabilityRule(rule) }).owes;
-  const partSeasonIssued =
-    input.subscriptionStatus != null && ISSUED_UNPAID_STATUSES.includes(input.subscriptionStatus);
+  const agedIntoOwing = owes && rule.ageSource === "CURRENT_AGE" && !owedAtSeasonStart;
+  // Ageing into a free tier clears the months from the birthday only (owner
+  // decision, 29 Nov 2026): while their season invoice still owes for the
+  // months before it, the usual rule holds until it is paid.
+  const agedOutOwingBefore = !owes && owedAtSeasonStart && seasonInvoiceUnpaid;
   // A no-invoice fee settles the member without a payment: nothing is left for
   // them to pay, so no paid subscription is required of them (#5190).
   return {
     subscriptionRequired:
-      owes && !input.coveredByNoInvoiceCharge && (!agedIntoOwing || partSeasonIssued),
+      !input.coveredByNoInvoiceCharge &&
+      ((owes && (!agedIntoOwing || seasonInvoiceUnpaid)) || agedOutOwingBefore),
     // An issued top-up is part of what they owe (owner decision, 27 Nov 2026).
     subscriptionPaid: input.subscriptionStatus === "PAID" && !input.issuedUnpaidAgeUpTopUp,
   };

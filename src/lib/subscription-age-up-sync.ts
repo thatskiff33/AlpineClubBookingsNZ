@@ -12,7 +12,8 @@
  * never revived and a repeat sweep writes nothing.
  */
 import { Invoice } from "xero-node";
-import type { CalendarDate } from "@/lib/club-time";
+import { clubToday, type CalendarDate } from "@/lib/club-time";
+import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import { prisma } from "@/lib/prisma";
 import { liveChargeWhere } from "@/lib/subscription-charge-already-paid";
 import { determineSubscriptionStatus } from "@/lib/xero-subscription-invoice-status";
@@ -61,6 +62,24 @@ export async function syncAgeUpTopUpInvoices(
     moved += updated.count;
   }
   return moved;
+}
+
+/**
+ * One invoice a webhook named, synced as {@link syncAgeUpTopUpInvoices} does,
+ * when it is a pending top-up's. `loadInvoice` (a Xero read) is called only
+ * then, so a payment on any other invoice costs one local query.
+ */
+export async function syncAgeUpTopUpInvoiceById(
+  invoiceId: string,
+  loadInvoice: () => Promise<Invoice | undefined>,
+): Promise<number> {
+  const pending = await prisma.memberSubscriptionAgeUpAdjustment.count({
+    where: { kind: "TOP_UP", status: "PENDING", charge: { xeroInvoiceId: invoiceId } },
+  });
+  if (pending === 0) return 0;
+  const invoice = await loadInvoice();
+  if (!invoice) return 0;
+  return syncAgeUpTopUpInvoices([invoice], clubToday(await readClubTimeZoneOutsideRequest()));
 }
 
 /**

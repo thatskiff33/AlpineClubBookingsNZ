@@ -356,7 +356,7 @@ export function formatReferenceCacheLabel(clubTime: BoundClubTime, label: string
 // route, the runtime resolver, the seed and this picker all read, so a new
 // mapping key cannot land in three of the four. This list is the picker's own
 // ordering of the item-code rows and stays here.
-export const CREDIT_ITEM_MAPPING_KEYS: CreditItemMappingKey[] = ["hutFeeRefundItem", "membershipCancellationCredit"]
+export const CREDIT_ITEM_MAPPING_KEYS: CreditItemMappingKey[] = ["hutFeeRefundItem", "membershipCancellationCredit", "ageUpCredit"]
 
 function SyncReportSection({
   title,

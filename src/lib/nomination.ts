@@ -1947,6 +1947,19 @@ export async function approveMemberApplication(
       });
     }
 
+    // #5190 PR 3: approval is the day a person joins, so every member this
+    // approval created, or mapped without existing season coverage, who has no
+    // Joined Date gets the club's today. A part-season subscription and an "Age
+    // today" age-up are counted from it; without it, a member approved after
+    // their in-season birthday would be billed from the birthday month. A date
+    // already recorded is kept, and a mapped member who already holds season
+    // coverage joined before, so is left alone.
+    const joinedToday = [...createdMemberIds, ...mappedMemberIds.filter((id) => !skipBillingIds.has(id))];
+    await tx.member.updateMany({
+      where: { id: { in: joinedToday }, joinedDate: null },
+      data: { joinedDate: joiningFeeAsOf },
+    });
+
     const updatedApplication = await tx.memberApplication.update({
       where: { id: lockedApplication.id },
       data: {

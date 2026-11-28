@@ -70,6 +70,7 @@ vi.mock("@/lib/xero-contact-containment-proof", () => ({
 }));
 vi.mock("@/lib/xero-mappings", () => ({
   getResolvedAccountMapping: vi.fn(async () => ({ code: "203", itemCode: null })),
+  getResolvedAccountMappingWithFallback: vi.fn(async () => ({ code: "203", itemCode: null })),
 }));
 vi.mock("@/lib/xero-tax-anchors", () => import("./support/xero-tax-anchors-baseline"));
 vi.mock("@/lib/xero-sync", () => ({

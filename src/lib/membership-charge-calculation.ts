@@ -155,3 +155,20 @@ export function buildAgeUpLineDescription(input: {
     yearEndMonth: input.yearEndMonth,
   });
 }
+
+/**
+ * The top-ups and credits of a billing run's age-up adjustments (#5190 PR 3),
+ * kept apart from the annual total: a credit moves money the other way. The
+ * one sum the confirm's audit row and the confirm dialog both read (`INV-SSOT`).
+ */
+export function ageUpAdjustmentTotals(
+  adjustments: ReadonlyArray<{ kind: "TOP_UP" | "CREDIT"; amountCents: number }>,
+): { ageUpTopUpCents: number; ageUpCreditCents: number } {
+  let ageUpTopUpCents = 0;
+  let ageUpCreditCents = 0;
+  for (const item of adjustments) {
+    if (item.kind === "TOP_UP") ageUpTopUpCents += item.amountCents;
+    else ageUpCreditCents += item.amountCents;
+  }
+  return { ageUpTopUpCents, ageUpCreditCents };
+}

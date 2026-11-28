@@ -186,6 +186,22 @@ export const XERO_ACCOUNT_MAPPING_DEFINITIONS = [
     defaultCode: "203",
     carriesItemCode: true,
   },
+  {
+    // #5190 PR 3, owner decision 29 Nov 2026: its own mapping, no longer the
+    // cancellation credits account. Optional, falling back to Subscription
+    // Income while unset, so a club that never sets it credits an age-up back
+    // to the account its season invoice was coded to.
+    key: "ageUpCredit",
+    label: "Age-up Credits",
+    description:
+      "Credit note account and item for a member's mid-season move to a cheaper or free age group under the \"Age today\" subscription rule: the part-season difference credited against their season invoice, or to their account. Leave it unset to post these credits to the Subscription Income account.",
+    accountClass: "REVENUE",
+    accountTypes: ["REVENUE"],
+    defaultCode: null,
+    fallbackKey: "subscriptionIncome",
+    unsetEntriesLabel: "age-up credits",
+    carriesItemCode: true,
+  },
 ] as const satisfies readonly XeroAccountMappingDefinition[];
 
 export type AccountMappingKey =
@@ -253,6 +269,9 @@ export type XeroMappingWritableKey = AccountMappingKey | ItemOnlyMappingKey;
  * what the settings screens refuse (`INV-PAY-162`, `INV-SSOT`).
  */
 export const OPENING_CREDITS_MAPPING_KEY = "openingCredits" satisfies AccountMappingKey;
+
+/** The Age-up Credits mapping's key (#5190 PR 3): the age-up credit note and its lot's note. */
+export const AGE_UP_CREDIT_MAPPING_KEY = "ageUpCredit" satisfies AccountMappingKey;
 
 export const ACCOUNT_MAPPING_KEYS: readonly AccountMappingKey[] =
   XERO_ACCOUNT_MAPPING_DEFINITIONS.map((definition) => definition.key);

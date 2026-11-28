@@ -9,20 +9,23 @@
  */
 import { CreditNote, type LineItem, type XeroClient } from "xero-node";
 import { callXeroApi } from "@/lib/xero-api-client";
-import { getResolvedAccountMapping } from "@/lib/xero-mappings";
+import type { AccountMappingKey } from "@/lib/xero-account-mapping-keys";
+import { getResolvedAccountMappingWithFallback } from "@/lib/xero-mappings";
 import { xeroLineTax, type XeroTaxRendering } from "@/lib/xero-tax-rendering";
 
 /**
- * One line on the `membershipCancellationCredit` mapping (default account 203),
- * for `amountCents`, under the treatment the invoice it credits was charged
- * under (#4632).
+ * One line for `amountCents`, under the treatment the invoice it credits was
+ * charged under (#4632), on the caller's mapping: `membershipCancellationCredit`
+ * (default account 203) for a cancellation, `ageUpCredit` (falling back to
+ * `subscriptionIncome` while unset, owner decision 29 Nov 2026) for an age-up.
  */
 export async function subscriptionCreditLineItem(input: {
+  mappingKey: Extract<AccountMappingKey, "membershipCancellationCredit" | "ageUpCredit">;
   description: string;
   amountCents: number;
   taxRendering: XeroTaxRendering;
 }): Promise<LineItem> {
-  const mapping = await getResolvedAccountMapping("membershipCancellationCredit");
+  const mapping = await getResolvedAccountMappingWithFallback(input.mappingKey);
   const line: LineItem = {
     description: input.description,
     quantity: 1,

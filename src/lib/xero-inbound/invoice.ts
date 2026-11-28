@@ -17,6 +17,7 @@ import {
 } from "@/lib/xero-membership-sync";
 import { type XeroObjectLinkInput, upsertXeroObjectLink } from "@/lib/xero-sync";
 import { retiredCardRefundReversalLink } from "@/lib/xero-card-refund-reversal-outbox";
+import { syncAgeUpTopUpInvoices } from "@/lib/subscription-age-up-sync";
 import { type IncrementalInvoiceReconciliationResult, type IncrementalMembershipReconciliationResult } from "./types";
 import { buildXeroPaymentDisplayNumber } from "./amounts";
 import { dedupeResolvedXeroObjectLinks, dedupeXeroObjectLinks, getDerivedInboundPaymentRole, isDeletedXeroPaymentStatus, PRIMARY_INVOICE_CASH_ALLOCATIONS_KEY, recoverBookingScopedLinksFromOutboundOperations } from "./object-links";
@@ -218,6 +219,11 @@ export async function reconcileXeroInvoice(
         invoice.invoiceID,
         linkedSubscriptionIds
       );
+  // #5190 PR 3: a paid age-up top-up releases the member's booking now, not at
+  // the next sweep (which passes skipSubscriptionRefresh and syncs it itself).
+  if (!options?.skipSubscriptionRefresh) {
+    await syncAgeUpTopUpInvoices([invoice], clubToday(await readClubTimeZoneOutsideRequest()));
+  }
 
   const seasonYear = await buildSeasonYearFromInvoice(invoice);
   // Member-less inbound gate (#2109 FIX-3): the reconciler sees ONE invoice at a

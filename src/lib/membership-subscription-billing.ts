@@ -18,7 +18,7 @@ import { DEFAULT_MEMBERSHIP_SUBSCRIPTION_BILLING_SETTINGS } from "@/config/club-
 import { createAuditLog } from "@/lib/audit";
 import { getEffectiveMembershipAnnualFee, getEffectiveSubscriptionCategoryFee, getFamilyBillingMode } from "@/lib/authoritative-fees";
 import { calendarDateOfDateOnlyInstant, clubToday, dateOnlyInstantOf } from "@/lib/club-time";
-import { ageUpAuditTotals, confirmAgeUpAdjustments, createAgeUpPlanner } from "@/lib/subscription-age-up-billing";
+import { confirmAgeUpAdjustments, createAgeUpPlanner } from "@/lib/subscription-age-up-billing";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import { formatDateOnly, parseDateOnly } from "@/lib/date-only";
 import { seasonYearOfStoredDate } from "@/lib/financial-year";
@@ -27,6 +27,7 @@ import { loadMembershipLockoutSettingsStrict } from "@/lib/membership-lockout-se
 import {
   liabilityRuleFor,
   resolveMemberSubscriptionLiability,
+  subscriptionFeeTier,
 } from "@/lib/policies/subscription";
 import { SUBSCRIPTION_BILLING_POPULATION_WHERE } from "@/lib/subscription-billing-population";
 import {
@@ -44,6 +45,7 @@ import { subscriptionInvoiceOutboxRow } from "@/lib/xero-operation-outbox-payloa
 import { buildXeroIdempotencyKey, startXeroSyncOperation } from "@/lib/xero-sync";
 import { totalChargedCents } from "@/lib/subscription-billing-totals";
 import {
+  AGE_UP_CHECK_JOINED_DATE_CODE,
   AGE_UP_SETTLE_IN_XERO_CODE,
   CLOSED_FAMILY_MEMBER_NEEDS_DECISION_CODE,
   CLOSED_FAMILY_PARTLY_REVERSED_CODE,
@@ -63,6 +65,7 @@ import {
 import {
   buildCategoryComponentLineDescription,
   buildComponentLineDescription,
+  ageUpAdjustmentTotals,
   calculateMembershipCharge,
   componentChargedCents,
   seasonBounds,
@@ -123,7 +126,9 @@ export type SubscriptionBillingExceptionCode =
   // own live Xero invoice.
   | typeof CLOSED_FAMILY_REBILL_BESIDE_INVOICE_CODE
   // #5190 PR 3: a warning — an age-up this app cannot settle; settle it in Xero.
-  | typeof AGE_UP_SETTLE_IN_XERO_CODE;
+  | typeof AGE_UP_SETTLE_IN_XERO_CODE
+  // #5190 PR 3: a warning — an age-up raised for a member with no Joined Date.
+  | typeof AGE_UP_CHECK_JOINED_DATE_CODE;
 
 /**
  * Through the canonical `stableDigest` (`INV-SSOT-001`, #3250).
@@ -478,6 +483,7 @@ export async function buildSubscriptionBillingPreview(input: {
         dateOfBirth: true,
         ageTier: true,
         joinedDate: true, // #5190 PR 3: an in-season join after the birthday is the age-up day
+        createdAt: true, // #5190 PR 3: flags an age-up for a member added after it with no Joined Date
         billingFamilyGroupId: true,
         seasonalMembershipAssignments: {
           where: { seasonYear: input.seasonYear },
@@ -858,8 +864,11 @@ export async function buildSubscriptionBillingPreview(input: {
     db, seasonYear: input.seasonYear, decisionDate, yearEndMonth, rule: billingLiabilityRule,
     scoped: Boolean(input.memberIds?.length), xeroInvoicingOff: Boolean(input.xeroInvoicingOff),
     ageTierSettings: getAgeTierSettingsMemoized, feeFor: getMemoizedFee,
-    warn: (warning) => exceptions.push(exception({
-      ...warning, code: AGE_UP_SETTLE_IN_XERO_CODE, seasonYear: input.seasonYear, familyGroupId: null,
+    warn: ({ kind, ...warning }) => exceptions.push(exception({
+      ...warning,
+      code: kind === "check-joined-date" ? AGE_UP_CHECK_JOINED_DATE_CODE : AGE_UP_SETTLE_IN_XERO_CODE,
+      seasonYear: input.seasonYear,
+      familyGroupId: null,
     })),
   });
 
@@ -1578,10 +1587,9 @@ export async function buildSubscriptionBillingPreview(input: {
     // The tier ACTUALLY used to resolve the fee — also what names a
     // MISSING_FEE_SCHEDULE exception and keys the memo cache: the liability
     // tier for a BASED_ON_AGE_TIER type, else the member's stored tier.
-    const feeTier = partSeason ? partSeason.feeTier
-      : membershipType.subscriptionBehavior === "BASED_ON_AGE_TIER"
-        ? liability.ageTier
-        : member.ageTier;
+    const feeTier = partSeason
+      ? partSeason.feeTier
+      : subscriptionFeeTier(membershipType.subscriptionBehavior, liability.ageTier, member.ageTier);
     const fee = await getMemoizedFee(membershipType.id, feeTier);
     // #2041 + #2148 (D1) + #5190: the shared rule decides liability. The
     // exemption gate runs BEFORE MISSING_FEE_SCHEDULE and does NOT require a
@@ -2384,7 +2392,9 @@ export async function confirmSubscriptionBillingPreview(input: {
             ? []
             : warnings.map((item) => ({ code: item.code, familyGroupId: item.familyGroupId, context: item.context })),
           totalCents: totalChargedCents(confirmedEntries),
-          ...ageUpAuditTotals(preview.ageUpAdjustments),
+          // Only a batch with age-ups names them, so a club not on "Age
+          // today" writes the audit row exactly as before.
+          ...(preview.ageUpAdjustments.length ? ageUpAdjustmentTotals(preview.ageUpAdjustments) : {}),
         }),
       }, tx);
     }

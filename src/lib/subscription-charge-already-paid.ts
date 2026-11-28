@@ -236,12 +236,21 @@ export const CLOSED_FAMILY_REBILL_BESIDE_INVOICE_CODE = "CLOSED_FAMILY_REBILL_BE
  */
 export const AGE_UP_SETTLE_IN_XERO_CODE = "AGE_UP_SETTLE_IN_XERO";
 
+/**
+ * #5190 PR 3: the preview's warning that an age-up it raises is counted from a
+ * day the member may not yet have joined on: they were added on or after it
+ * and have no Joined Date. Confirming raises it; the officer fills in the date
+ * and previews again if they joined later.
+ */
+export const AGE_UP_CHECK_JOINED_DATE_CODE = "AGE_UP_CHECK_JOINED_DATE";
+
 /** True for a preview exception that warns about a charge confirming still invoices. */
 export function isInvoicingPreviewWarning(code: string): boolean {
   return (
     code === CLOSED_FAMILY_PARTLY_REVERSED_CODE ||
     code === CLOSED_FAMILY_REBILL_BESIDE_INVOICE_CODE ||
-    code === AGE_UP_SETTLE_IN_XERO_CODE
+    code === AGE_UP_SETTLE_IN_XERO_CODE ||
+    code === AGE_UP_CHECK_JOINED_DATE_CODE
   );
 }
 

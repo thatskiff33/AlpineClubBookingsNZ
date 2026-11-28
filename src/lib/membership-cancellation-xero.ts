@@ -739,6 +739,7 @@ export async function createXeroMembershipCancellationCreditNote(
     subscriptionId: subscription.id,
   });
   const creditLineItem = await subscriptionCreditLineItem({
+    mappingKey: "membershipCancellationCredit",
     // The club's own year-end names the season, resolved not defaulted because
     // this runs from the outbox worker (#3116). A credit note derives at send
     // time and is not persisted, so a retry spanning a deployment can render the

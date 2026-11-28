@@ -5,31 +5,40 @@
  * (`INV-PAY-013/014`: no PaymentIntent, no Stripe refund):
  *
  *  1. It waits until the member's season invoice exists: the invoice of the
- *     charge whose active coverage claim covers their season row. A season paid
- *     with no invoice of this app's (closed as already paid, or marked paid by
- *     hand) has none to wait for, and goes straight to the lot.
- *  2. It reads that invoice's `amountDue` from Xero. When it is at least the
- *     credit, the invoice is RESERVED on the adjustment (`creditInvoiceId`)
- *     before anything is sent. Then ONE credit note on the
- *     `membershipCancellationCredit` mapping is raised and allocated to it
- *     (`subscription-credit-note.ts`, the helper the cancellation credit
- *     shares), and the adjustment ends CREDITED_ON_INVOICE. A retry of a
- *     reserved credit stays on that invoice, whatever it owes by then: Xero
- *     may hold a note this app never recorded, so the lot route is closed. A
- *     balance Xero did not send is an error, never read as nothing owed; and
- *     an invoice Xero holds voided, deleted or not yet approved owes nothing
- *     without having been paid, so the credit goes on waiting (step 1).
- *  3. Otherwise (the invoice is paid, or owes less) the credit becomes a
- *     positive member credit lot with its own Xero note queued
- *     (`postAgeUpCreditLot`), spent later through `applyCreditToBooking`, which
- *     already keeps Stripe and Xero settlement apart. The adjustment ends
- *     CREDITED_TO_ACCOUNT.
+ *     season charge the adjustment was measured from (`seasonChargeId`), never
+ *     another. A season paid with no invoice of this app's (closed as already
+ *     paid, or marked paid by hand) has none to wait for, and goes straight to
+ *     the lot. When that charge was voided the credit is never settled against
+ *     a re-raised invoice: it is refused at once if another charge now covers
+ *     the season, and otherwise waits until the season ends and is then
+ *     refused. A refusal is a FAILED operation, so it shows under Stuck States
+ *     for Finance to settle in Xero, and the billing preview names it too.
+ *  2. It reads that invoice's `amountDue` from Xero. When the invoice is issued
+ *     and owes anything, the invoice and the part of the credit it can take,
+ *     the lesser of the credit and what it owes, are RESERVED on the adjustment
+ *     (`creditInvoiceId`, `creditInvoiceAmountCents`) before anything is sent.
+ *     Then ONE credit note for that part, on the `ageUpCredit` mapping (owner
+ *     decision 29 Nov 2026; Subscription Income while unset), is raised and
+ *     allocated to it (`subscription-credit-note.ts`, the helper the
+ *     cancellation credit shares). The adjustment ends CREDITED_ON_INVOICE,
+ *     and any remainder becomes a credit lot in the same write
+ *     (`settleAgeUpCreditOnInvoice`). A retry of a reserved credit sends the
+ *     reserved part to the reserved invoice, whatever it owes by then: Xero
+ *     may hold a note this app never recorded. A balance Xero did not send is
+ *     an error, never read as nothing owed; and an invoice Xero holds voided,
+ *     deleted or not yet approved owes nothing without having been paid, so
+ *     the credit goes on waiting (step 1).
+ *  3. Otherwise (the invoice is paid) the whole credit becomes a positive
+ *     member credit lot with its own Xero note queued (`postAgeUpCreditLot`),
+ *     spent later through `applyCreditToBooking`, which already keeps Stripe
+ *     and Xero settlement apart. The adjustment ends CREDITED_TO_ACCOUNT.
  *
  * Never twice. The operation's correlation key is the adjustment's own
  * (`ageUpCreditIdempotencyKey`), so one is active at a time; the note's Xero
  * idempotency key is the same key; the two routes claim the PENDING adjustment
  * with guarded writes that exclude each other (`reserveAgeUpCreditInvoice`,
- * `creditAgeUpAdjustmentToAccount`); the lot is written only after its claim, under
+ * `creditAgeUpAdjustmentToAccount`), and the settle after a note claims the
+ * reserved adjustment the same way; a lot is written only after its claim, under
  * `lockMemberCreditLedger(memberId)` alone (`INV-LOCK-003` site; it moves no
  * booking or settlement money, so no global or season key, `INV-LOCK-001`).
  * The provider call is never inside that transaction.
@@ -38,10 +47,12 @@ import { Invoice } from "xero-node";
 import type { AgeUpCreditPayload } from "@/lib/age-up-credit-payload";
 import { AGE_UP_ADJUSTMENT_LOCAL_MODEL, buildAgeUpCreditPayload } from "@/lib/age-up-credit-payload";
 import { clubFormatValues } from "@/lib/club-format-server";
+import { clubToday, compareCalendarDates } from "@/lib/club-time";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import logger from "@/lib/logger";
 import { lockMemberCreditLedger } from "@/lib/member-credit";
 import { postAgeUpCreditLot } from "@/lib/member-credit-age-up";
+import { getSeasonEndCalendarDate } from "@/lib/policies/subscription";
 import { providerAmountToCents } from "@/lib/money-provider-amount";
 import { prisma } from "@/lib/prisma";
 import { ageUpCreditIdempotencyKey } from "@/lib/subscription-age-up-billing";
@@ -51,6 +62,7 @@ import {
   subscriptionCreditLineItem,
 } from "@/lib/subscription-credit-note";
 import { callXeroApi, getAuthenticatedXeroClient } from "@/lib/xero-api-client";
+import { AGE_UP_CREDIT_MAPPING_KEY } from "@/lib/xero-account-mapping-keys";
 import { XeroAppliedCreditOperationBusyError } from "@/lib/xero-applied-credit-operation-serialization";
 import { requireContainedXeroContactForInvoiceOperation } from "@/lib/xero-contact-containment-proof";
 import { buildXeroCreditNoteUrl, buildXeroInvoiceUrl } from "@/lib/xero-links";
@@ -82,32 +94,64 @@ export function scanSpacesAgeUpCreditsAwaitingSeasonInvoice(now: Date) {
 type SeasonInvoice =
   | { kind: "invoice"; invoiceId: string }
   | { kind: "paid-without-invoice" }
-  | { kind: "wait" };
+  | { kind: "wait" }
+  /** Never settled here: Finance settles it in Xero (`message` says why). */
+  | { kind: "refuse"; message: string };
 
-function seasonInvoiceOf(subscription: {
-  status: string;
-  chargeCoverage: Array<{ charge: { xeroInvoiceId: string | null; status: string } }>;
+/**
+ * Where the credit goes, from the season charge it was measured from. Pure:
+ * `seasonEnded` is whether the club's today is past the season's last day.
+ * Exported for its table test.
+ */
+export function seasonInvoiceOf(input: {
+  seasonCharge: { id: string; xeroInvoiceId: string | null; status: string };
+  subscription: { status: string; chargeCoverage: Array<{ chargeId: string }> };
+  seasonEnded: boolean;
 }): SeasonInvoice {
-  const charge = subscription.chargeCoverage[0]?.charge;
-  if (charge?.xeroInvoiceId && charge.status !== "VOIDED") {
-    return { kind: "invoice", invoiceId: charge.xeroInvoiceId };
+  const { seasonCharge, subscription } = input;
+  if (seasonCharge.status === "VOIDED") {
+    const replacement = subscription.chargeCoverage.find((cover) => cover.chargeId !== seasonCharge.id);
+    if (replacement) {
+      // Crediting the re-raised invoice would take the difference off a bill
+      // that may already be priced at the new age group.
+      return {
+        kind: "refuse",
+        message: "This age-group change credit was measured from a season invoice that was voided and billed again. It is not credited against the new invoice: settle it in Xero.",
+      };
+    }
+    if (input.seasonEnded) {
+      return {
+        kind: "refuse",
+        message: "This age-group change credit's season invoice was voided and the season has ended without it being billed again. Settle it in Xero.",
+      };
+    }
+    return { kind: "wait" };
   }
-  if (!charge && subscription.status === "PAID") return { kind: "paid-without-invoice" };
+  if (seasonCharge.xeroInvoiceId) return { kind: "invoice", invoiceId: seasonCharge.xeroInvoiceId };
+  if (subscription.status === "PAID") return { kind: "paid-without-invoice" };
   return { kind: "wait" };
 }
 
 /**
- * The allocate route's claim: name the season invoice on the PENDING adjustment
- * before a note is sent to Xero. The lot route's claim requires no reserved
+ * The allocate route's claim: name the season invoice, and the part of the
+ * credit it takes, on the PENDING adjustment before a note is sent to Xero. The lot route's claim requires no reserved
  * invoice, so once this wins a note Xero accepted without this app recording it
  * can never be joined by a lot. False when the adjustment is no longer free to
  * reserve. One guarded statement, no lock (`INV-LOCK-001`: it moves no money).
  * Exported for the realdb race.
  */
-export async function reserveAgeUpCreditInvoice(adjustmentId: string, invoiceId: string): Promise<boolean> {
+export async function reserveAgeUpCreditInvoice(adjustmentId: string, invoiceId: string, amountCents: number): Promise<boolean> {
   const reserved = await prisma.memberSubscriptionAgeUpAdjustment.updateMany({
-    where: { id: adjustmentId, kind: "CREDIT", status: "PENDING", creditInvoiceId: null, memberCreditId: null, xeroCreditNoteId: null },
-    data: { creditInvoiceId: invoiceId },
+    where: {
+      id: adjustmentId,
+      kind: "CREDIT",
+      status: "PENDING",
+      creditInvoiceId: null,
+      memberCreditId: null,
+      xeroCreditNoteId: null,
+      amountCents: { gte: amountCents },
+    },
+    data: { creditInvoiceId: invoiceId, creditInvoiceAmountCents: amountCents },
   });
   return reserved.count === 1;
 }
@@ -150,6 +194,52 @@ export async function creditAgeUpAdjustmentToAccount(adjustmentId: string): Prom
   });
 }
 
+/**
+ * The allocate route's settle, once its note is allocated: claim the reserved
+ * adjustment as CREDITED_ON_INVOICE and, when the invoice took only part of the
+ * credit, write the remainder as a credit lot in the same transaction, under
+ * the member's credit-ledger lock. A lost claim writes nothing and returns
+ * false. Exported for the realdb test.
+ */
+export async function settleAgeUpCreditOnInvoice(adjustmentId: string, creditNoteId: string): Promise<boolean> {
+  // Before the transaction and its lock (#3565, `INV-LOCK-004`).
+  const format = await clubFormatValues();
+  const adjustment = await prisma.memberSubscriptionAgeUpAdjustment.findUnique({
+    where: { id: adjustmentId },
+    select: {
+      amountCents: true,
+      creditInvoiceAmountCents: true,
+      description: true,
+      memberSubscription: { select: { memberId: true } },
+    },
+  });
+  if (!adjustment || adjustment.creditInvoiceAmountCents === null) return false;
+  const memberId = adjustment.memberSubscription.memberId;
+  const remainderCents = adjustment.amountCents - adjustment.creditInvoiceAmountCents;
+  return prisma.$transaction(async (tx) => {
+    await lockMemberCreditLedger(memberId, tx);
+    const claimed = await tx.memberSubscriptionAgeUpAdjustment.updateMany({
+      where: { id: adjustmentId, kind: "CREDIT", status: "PENDING", creditInvoiceId: { not: null }, memberCreditId: null },
+      data: { status: "CREDITED_ON_INVOICE", xeroCreditNoteId: creditNoteId },
+    });
+    if (claimed.count === 0) return false;
+    if (remainderCents > 0) {
+      const credit = await postAgeUpCreditLot(tx, {
+        adjustmentId,
+        memberId,
+        amountCents: remainderCents,
+        description: adjustment.description,
+        format,
+      });
+      await tx.memberSubscriptionAgeUpAdjustment.update({
+        where: { id: adjustmentId },
+        data: { memberCreditId: credit.id },
+      });
+    }
+    return true;
+  });
+}
+
 export async function createAgeUpCredit(input: {
   syncOperation: XeroOperationClaim;
   payload: AgeUpCreditPayload;
@@ -164,19 +254,17 @@ export async function createAgeUpCredit(input: {
       status: true,
       amountCents: true,
       creditInvoiceId: true,
+      creditInvoiceAmountCents: true,
       description: true,
       seasonYear: true,
+      seasonCharge: { select: { id: true, xeroInvoiceId: true, status: true } },
       memberSubscription: {
         select: {
           id: true,
           memberId: true,
           status: true,
           member: { select: { xeroContactId: true } },
-          chargeCoverage: {
-            where: { releasedAt: null },
-            take: 1,
-            select: { charge: { select: { xeroInvoiceId: true, status: true } } },
-          },
+          chargeCoverage: { where: { releasedAt: null }, select: { chargeId: true } },
         },
       },
     },
@@ -190,9 +278,19 @@ export async function createAgeUpCredit(input: {
     return;
   }
   const subscription = adjustment.memberSubscription;
-  const season = adjustment.creditInvoiceId
-    ? { kind: "invoice" as const, invoiceId: adjustment.creditInvoiceId }
-    : seasonInvoiceOf(subscription);
+  const season: SeasonInvoice = adjustment.creditInvoiceId
+    ? { kind: "invoice", invoiceId: adjustment.creditInvoiceId }
+    : seasonInvoiceOf({
+        seasonCharge: adjustment.seasonCharge,
+        subscription,
+        seasonEnded:
+          compareCalendarDates(clubToday(await readClubTimeZoneOutsideRequest()), getSeasonEndCalendarDate(adjustment.seasonYear)) > 0,
+      });
+  if (season.kind === "refuse") {
+    // Ends the retries: FAILED, so Stuck States shows it to Finance.
+    await failXeroSyncOperation(syncOperation, new Error(season.message));
+    return;
+  }
   // Returned to PENDING by the outbox and looked at again later; nothing was sent.
   const awaitingSeasonInvoice = () =>
     new XeroAppliedCreditOperationBusyError(
@@ -265,6 +363,7 @@ async function creditOnSeasonInvoice(input: {
     memberId: string;
     subscriptionId: string;
     creditInvoiceId: string | null;
+    creditInvoiceAmountCents: number | null;
   };
   invoiceId: string;
   memberXeroContactId: string | null;
@@ -292,14 +391,19 @@ async function creditOnSeasonInvoice(input: {
   if (!invoice?.invoiceID) throw new Error(`Xero season invoice not found: ${invoiceId}`);
   const amountDueCents = providerAmountToCents(invoice.amountDue);
   if (amountDueCents === null) throw new Error(`Xero returned no valid balance for season invoice ${invoiceId}.`);
-  // A reserved credit, or one whose note is already recorded, is allocated
-  // whatever is owed now: a second note, or a lot beside it, would credit twice.
-  if (!adjustment.creditInvoiceId && !existingNote) {
+  // A reserved credit is allocated its reserved part whatever is owed now: a
+  // second note, or a different split, would credit twice.
+  let onInvoiceCents = adjustment.creditInvoiceAmountCents;
+  if (onInvoiceCents === null) {
+    if (existingNote) throw new Error(`Age-group change credit ${adjustment.id} has a credit note but no reserved invoice.`);
     if (!invoice.status) throw new Error(`Xero returned no status for season invoice ${invoiceId}.`);
     // The membership sync voids the charge of a voided invoice, and the
-    // credit then waits for the season to be invoiced again.
+    // credit then waits (step 1).
     if (!isIssuedInvoiceStatus(invoice.status)) return "wait";
-    if (amountDueCents < adjustment.amountCents) return "lot";
+    // Paid: the whole credit goes to the member's account.
+    if (amountDueCents <= 0) return "lot";
+    // What is still owed takes the credit first; only the rest is a lot.
+    onInvoiceCents = Math.min(amountDueCents, adjustment.amountCents);
   }
 
   // Every check that can refuse without writing to Xero runs BEFORE the
@@ -323,7 +427,7 @@ async function creditOnSeasonInvoice(input: {
         invoiceId,
         subscriptionId: adjustment.subscriptionId,
       });
-  if (!adjustment.creditInvoiceId && !(await reserveAgeUpCreditInvoice(adjustment.id, invoiceId))) {
+  if (!adjustment.creditInvoiceId && !(await reserveAgeUpCreditInvoice(adjustment.id, invoiceId, onInvoiceCents))) {
     throw new Error("Another worker claimed this age-group credit; recheck its outcome.");
   }
 
@@ -337,8 +441,9 @@ async function creditOnSeasonInvoice(input: {
       date: documentDate,
       taxRendering,
       lineItem: await subscriptionCreditLineItem({
+        mappingKey: AGE_UP_CREDIT_MAPPING_KEY,
         description: adjustment.description,
-        amountCents: adjustment.amountCents,
+        amountCents: onInvoiceCents,
         taxRendering,
       }),
       // The id's tail: its head is a timestamp, the same for one run's credits.
@@ -347,7 +452,7 @@ async function creditOnSeasonInvoice(input: {
     await prisma.xeroSyncOperation.update({
       where: { id: input.syncOperation.id },
       // The queued request rides on the execution request, so a retry still claims the row (#5228).
-      data: { requestPayload: sanitizeForJson({ ...buildAgeUpCreditPayload(adjustment.id), creditNotes: [creditNote], allocation: { invoiceId, amountCents: adjustment.amountCents } }) },
+      data: { requestPayload: sanitizeForJson({ ...buildAgeUpCreditPayload(adjustment.id), creditNotes: [creditNote], allocation: { invoiceId, amountCents: onInvoiceCents } }) },
     });
     const response = await callXeroApi(
       () => xero.accountingApi.createCreditNotes(tenantId, { creditNotes: [creditNote] }, undefined, undefined, ageUpCreditIdempotencyKey(adjustment.id)),
@@ -370,7 +475,7 @@ async function creditOnSeasonInvoice(input: {
       xeroObjectNumber: creditNoteNumber,
       xeroObjectUrl: buildXeroCreditNoteUrl(creditNoteId),
       role: AGE_UP_CREDIT_NOTE_ROLE,
-      metadata: { invoiceId, amountCents: adjustment.amountCents, seasonYear: adjustment.seasonYear },
+      metadata: { invoiceId, amountCents: onInvoiceCents, seasonYear: adjustment.seasonYear },
     });
   }
 
@@ -380,23 +485,27 @@ async function creditOnSeasonInvoice(input: {
     tenantId,
     creditNoteId,
     invoiceId,
-    amountCents: adjustment.amountCents,
+    amountCents: onInvoiceCents,
     date: documentDate,
-    idempotencyKey: buildXeroIdempotencyKey("credit-note", creditNoteId, "age-up", "invoice", invoiceId, adjustment.amountCents, "v1"),
+    idempotencyKey: buildXeroIdempotencyKey("credit-note", creditNoteId, "age-up", "invoice", invoiceId, onInvoiceCents, "v1"),
     workflow: "createAgeUpCredit",
   });
-  const settled = await prisma.memberSubscriptionAgeUpAdjustment.updateMany({
-    where: { id: adjustment.id, status: "PENDING", memberCreditId: null },
-    data: { status: "CREDITED_ON_INVOICE", xeroCreditNoteId: creditNoteId },
-  });
-  if (settled.count === 0) {
+  const settled = await settleAgeUpCreditOnInvoice(adjustment.id, creditNoteId);
+  if (!settled) {
     // Only reachable if a second operation for this adjustment raced this one
     // into the lot route: say so loudly rather than finish quietly.
     logger.error({ adjustmentId: adjustment.id, creditNoteId }, "Age-up credit note allocated after the adjustment was already settled");
   }
   await completeXeroSyncOperation(input.syncOperation, {
-    status: settled.count === 0 ? "PARTIAL" : "SUCCEEDED",
-    responsePayload: { route: "credit-note", invoiceId, amountCents: adjustment.amountCents, amountDueCents },
+    status: settled ? "SUCCEEDED" : "PARTIAL",
+    responsePayload: {
+      route: "credit-note",
+      invoiceId,
+      amountCents: adjustment.amountCents,
+      onInvoiceCents,
+      toAccountCents: adjustment.amountCents - onInvoiceCents,
+      amountDueCents,
+    },
     xeroObjectType: "CREDIT_NOTE",
     xeroObjectId: creditNoteId,
     xeroObjectNumber: creditNoteNumber,

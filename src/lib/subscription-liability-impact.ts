@@ -1,4 +1,4 @@
-import type { AgeTier, Prisma, SubscriptionStatus } from "@prisma/client";
+import type { AgeTier, Prisma } from "@prisma/client";
 
 import { getAgeTierSettingsStrict } from "@/lib/age-tier";
 import type { CalendarDate } from "@/lib/club-time";
@@ -16,6 +16,7 @@ import {
   type StaleNotRequiredRow,
 } from "@/lib/member-subscription-defaults";
 import { SUBSCRIPTION_BILLING_POPULATION_WHERE } from "@/lib/subscription-billing-population";
+import { isIssuedUnpaidStatus } from "@/lib/subscription-lockout-facts";
 import {
   SEASON_ROW_STATE_SELECT,
   type SeasonRowState,
@@ -76,8 +77,6 @@ export interface LiabilityImpactFacts {
   seasonRow: (SeasonRowState & { xeroInvoiceNumber: string | null }) | null;
 }
 
-const UNPAID_INVOICE_STATUSES: ReadonlySet<SubscriptionStatus> = new Set(["UNPAID", "OVERDUE"]);
-
 /**
  * The pure comparison, over facts already read. `staleRecords` is passed
  * through as read: it comes from the clear-up's own selection, not from here.
@@ -132,7 +131,7 @@ export function classifyLiabilityImpact(input: {
         impact.noLongerOwing.push({
           ...change,
           unpaidInvoiceNumber:
-            row && UNPAID_INVOICE_STATUSES.has(row.status) ? row.xeroInvoiceNumber : null,
+            row && isIssuedUnpaidStatus(row.status) ? row.xeroInvoiceNumber : null,
         });
       }
     }

@@ -1,17 +1,10 @@
 "use client";
 
 // #5190 PR 3: the age-group top-ups and credits a billing preview will raise
-// beside its annual charges, and the batch totals the confirm dialog quotes.
+// beside its annual charges.
 import type { ClubFormat } from "@/lib/club-format";
 import type { SubscriptionBillingAgeUpAdjustment } from "@/lib/membership-subscription-billing-types";
 import { formatCents } from "@/lib/utils";
-
-/** What the batch invoices (annual charges plus top-ups) and what it credits. */
-export function ageUpBatchTotals(annualCents: number, adjustments: SubscriptionBillingAgeUpAdjustment[]) {
-  const sum = (kind: SubscriptionBillingAgeUpAdjustment["kind"]) =>
-    adjustments.reduce((total, item) => total + (item.kind === kind ? item.amountCents : 0), 0);
-  return { invoiceCents: annualCents + sum("TOP_UP"), creditCents: sum("CREDIT") };
-}
 
 export function AgeUpAdjustmentsList({ adjustments, format }: { adjustments: SubscriptionBillingAgeUpAdjustment[]; format: ClubFormat }) {
   if (adjustments.length === 0) return null;

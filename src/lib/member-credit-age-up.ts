@@ -2,13 +2,14 @@ import { CreditType, type Prisma } from "@prisma/client";
 import { createAuditLog } from "@/lib/audit";
 import { enqueueAdminGrantCreditNote } from "@/lib/admin-grant-credit-note";
 import type { ClubFormat } from "@/lib/club-format";
+import { AGE_UP_CREDIT_MAPPING_KEY } from "@/lib/xero-account-mapping-keys";
 import { formatAdjustmentAmount, MemberCreditValidationError } from "@/lib/policies/member-credit";
 
 /**
  * #5190 PR 3 (`INV-MONEY-053`): a mid-season age-up credit the season invoice
  * could not take (it was paid, or owes less than the credit), as a positive
- * credit lot with its Xero note queued on the `membershipCancellationCredit`
- * mapping. The caller holds `lockMemberCreditLedger(memberId)` and has already
+ * credit lot with its Xero note queued on the `ageUpCredit` mapping (falling
+ * back to `subscriptionIncome` while unset). The caller holds `lockMemberCreditLedger(memberId)` and has already
  * claimed the adjustment with a status-guarded write in this transaction, so a
  * second worker writes nothing. No second approver: the billing run's confirm
  * is the approval, as an opening-credit batch's is.
@@ -32,7 +33,7 @@ export async function postAgeUpCreditLot(
   await enqueueAdminGrantCreditNote(tx, {
     id: credit.id,
     amountCents: input.amountCents,
-    mappingKey: "membershipCancellationCredit",
+    mappingKey: AGE_UP_CREDIT_MAPPING_KEY,
   });
   await createAuditLog(
     {

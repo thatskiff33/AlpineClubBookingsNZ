@@ -50,6 +50,7 @@ import {
 import { formatAgeTierName } from "@/lib/age-tier-name";
 import { getEffectiveMembershipAnnualFee } from "@/lib/authoritative-fees";
 import {
+  addCalendarDays,
   calendarDateOfDateOnlyInstant,
   compareCalendarDates,
   dateOnlyInstantOf,
@@ -69,6 +70,7 @@ import {
   priceAgeUpEvent,
   resolveAgeUpEvent,
   seasonChargeLiabilityRule,
+  subscriptionFeeTier,
   type AgeUpEvent,
   type SubscriptionLiabilityRule,
 } from "@/lib/policies/subscription";
@@ -110,12 +112,19 @@ export interface AgeUpPlanMember {
   email: string;
   dateOfBirth: Date | null;
   joinedDate: Date | null;
+  /** When the member record was made: an in-season one with no Joined Date is flagged. */
+  createdAt: Date;
   ageTier: AgeTier;
   seasonalMembershipAssignments: Array<{ subscriptionCategory: { isActive: boolean } | null }>;
 }
 
-/** A warning for the preview to raise; the billing module adds the fingerprint. */
+/** A warning for the preview to raise; the billing module adds the code and fingerprint. */
 export interface AgeUpWarning {
+  /**
+   * `settle-in-xero`: nothing is raised for the age-up; `check-joined-date`:
+   * it is raised, counted from a birthday that may predate the member joining.
+   */
+  kind: "settle-in-xero" | "check-joined-date";
   memberId: string;
   membershipTypeId: string | null;
   message: string;
@@ -190,17 +199,41 @@ export function createAgeUpPlanner(input: {
       ageTierSettings: await input.ageTierSettings(),
     });
 
-  // A BASED_ON_AGE_TIER type prices by the liability tier; every other policy
-  // by the stored tier, so its price does not move with the age-up.
+  // The main loop's pricing rule: a BASED_ON_AGE_TIER type by the liability
+  // tier, every other policy by the stored tier, whose price does not move.
   const feeTierOf = (member: AgeUpPlanMember, type: MembershipTypeRef, tier: AgeTier) =>
-    type.subscriptionBehavior === "BASED_ON_AGE_TIER" ? tier : member.ageTier;
+    subscriptionFeeTier(type.subscriptionBehavior, tier, member.ageTier);
 
   const warnShared = (member: AgeUpPlanMember, type: MembershipTypeRef | null, event: AgeUpEvent, why: string) => {
     handled.add(member.id);
     input.warn({
+      kind: "settle-in-xero",
       memberId: member.id,
       membershipTypeId: type?.id ?? null,
       message: `${memberName(member)}'s ${describeChange(event)}, but ${why}. Settle the age-group change in Xero.`,
+      context: {
+        memberName: memberName(member),
+        ageUpDate: event.ageUpDate,
+        fromAgeTier: event.fromTier,
+        toAgeTier: event.toTier,
+      },
+    });
+  };
+
+  // A member added to this app on or after their age-up day, with no Joined
+  // Date, may have joined after it: the age-up is then counted from a birthday
+  // that predates their membership. Raised all the same, with a warning to fill
+  // in the date first. A day's margin, because `createdAt` is an instant and
+  // the club's zone cannot be read inside the confirm's transaction.
+  const warnIfJoinedDateMissing = (member: AgeUpPlanMember, type: MembershipTypeRef, event: AgeUpEvent) => {
+    if (member.joinedDate) return;
+    const dayBefore = dateOnlyInstantOf(addCalendarDays(requireCalendarDate(event.ageUpDate), -1));
+    if (member.createdAt < dayBefore) return;
+    input.warn({
+      kind: "check-joined-date",
+      memberId: member.id,
+      membershipTypeId: type.id,
+      message: `${memberName(member)}'s ${describeChange(event)}, but they were added on or after that day and have no Joined Date, so it is counted from that day. If they joined later, fill in their Joined Date and preview again before confirming.`,
       context: {
         memberName: memberName(member),
         ageUpDate: event.ageUpDate,
@@ -236,6 +269,7 @@ export function createAgeUpPlanner(input: {
         return null;
       }
       handled.add(member.id);
+      warnIfJoinedDateMissing(member, membershipType, event);
       return { feeTier, decisionDate: dateOnlyInstantOf(event.ageUpDate) };
     },
 
@@ -291,7 +325,7 @@ export function createAgeUpPlanner(input: {
               },
             },
           },
-          ageUpAdjustments: { select: { ageUpDate: true, kind: true, status: true } },
+          ageUpAdjustments: { select: { ageUpDate: true, kind: true, status: true, seasonCharge: { select: { status: true } } } },
         },
       });
       const rowByMember = new Map(rows.map((row) => [row.memberId, row]));
@@ -314,6 +348,10 @@ export function createAgeUpPlanner(input: {
           const raisedOn = calendarDateOfDateOnlyInstant(raised.ageUpDate);
           if (raised.status === "VOIDED") {
             warnShared(member, type, event, "its top-up invoice was voided in Xero, so it is not raised again");
+          } else if (raised.seasonCharge.status === "VOIDED") {
+            // Never settled against, or raised again for, a re-billed season.
+            warnShared(member, type, event,
+              `the season invoice its ${raised.kind === "TOP_UP" ? "top-up" : "credit"} was measured from was voided in Xero`);
           } else if (compareCalendarDates(raisedOn, event.ageUpDate) !== 0) {
             // Their date of birth or join date was corrected after it was raised.
             warnShared(member, type, event,
@@ -385,6 +423,7 @@ export function createAgeUpPlanner(input: {
         const part = priceAgeUpEvent(event, input.seasonYear, (tier) =>
           tier === event.fromTier ? season.annualCents : toAnnualCents, season.coveredMonths);
         if (!part) continue;
+        warnIfJoinedDateMissing(member, type, event);
         const kind = part.signedDifferenceCents > 0 ? "TOP_UP" : "CREDIT";
         planned.push({
           key: `${input.seasonYear}:age-up:${member.id}:${part.ageUpDate}`,
@@ -418,16 +457,6 @@ export function createAgeUpPlanner(input: {
       return planned.sort((left, right) => compareOrdinal(left.key, right.key));
     },
   };
-}
-
-/**
- * What a confirm's audit row says of its top-ups and credits. They sit outside
- * the season total, as in the preview, and a credit moves money the other way.
- */
-export function ageUpAuditTotals(adjustments: readonly Pick<SubscriptionBillingAgeUpAdjustment, "kind" | "amountCents">[]) {
-  const centsOf = (kind: SubscriptionBillingAgeUpAdjustment["kind"]) =>
-    adjustments.reduce((total, item) => (item.kind === kind ? total + item.amountCents : total), 0);
-  return { ageUpTopUpCents: centsOf("TOP_UP"), ageUpCreditCents: centsOf("CREDIT") };
 }
 
 /** Queue a credit adjustment's Xero credit note, in the confirm's transaction. */
@@ -490,8 +519,18 @@ export async function confirmAgeUpAdjustments(
       select: { id: true },
     });
     if (existing) continue;
+    // The season charge the difference was measured from: the one whose
+    // active claim covers the row now, written by this confirm if not before.
+    const seasonCover = await tx.membershipSubscriptionChargeCoverage.findFirst({
+      where: { subscriptionId: subscription.id, releasedAt: null },
+      select: { chargeId: true },
+    });
+    if (!seasonCover) {
+      throw new Error(`Age-up ${item.key} has no season charge covering the member; the preview should have warned instead.`);
+    }
     const adjustment = {
       memberSubscriptionId: subscription.id,
+      seasonChargeId: seasonCover.chargeId,
       memberId: item.memberId,
       seasonYear: item.seasonYear,
       ageUpDate,
