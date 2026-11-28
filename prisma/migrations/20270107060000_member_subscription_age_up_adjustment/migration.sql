@@ -27,7 +27,9 @@ CREATE TABLE "MemberSubscriptionAgeUpAdjustment" (
     "description" TEXT NOT NULL,
     "chargeId" TEXT,
     "memberCreditId" TEXT,
+    "seasonChargeId" TEXT NOT NULL,
     "creditInvoiceId" TEXT,
+    "creditInvoiceAmountCents" INTEGER,
     "xeroCreditNoteId" TEXT,
     "xeroInvoiceStatus" "SubscriptionStatus",
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -52,6 +54,9 @@ CREATE INDEX "MemberSubscriptionAgeUpAdjustment_seasonYear_kind_status_idx" ON "
 CREATE INDEX "MemberSubscriptionAgeUpAdjustment_memberId_idx" ON "MemberSubscriptionAgeUpAdjustment"("memberId");
 
 -- CreateIndex
+CREATE INDEX "MemberSubscriptionAgeUpAdjustment_seasonChargeId_idx" ON "MemberSubscriptionAgeUpAdjustment"("seasonChargeId");
+
+-- CreateIndex
 CREATE UNIQUE INDEX "MemberSubscriptionAgeUpAdjustment_memberSubscriptionId_key" ON "MemberSubscriptionAgeUpAdjustment"("memberSubscriptionId");
 
 -- AddForeignKey
@@ -59,6 +64,9 @@ ALTER TABLE "MemberSubscriptionAgeUpAdjustment" ADD CONSTRAINT "MemberSubscripti
 
 -- AddForeignKey
 ALTER TABLE "MemberSubscriptionAgeUpAdjustment" ADD CONSTRAINT "MemberSubscriptionAgeUpAdjustment_chargeId_fkey" FOREIGN KEY ("chargeId") REFERENCES "MembershipSubscriptionCharge"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "MemberSubscriptionAgeUpAdjustment" ADD CONSTRAINT "MemberSubscriptionAgeUpAdjustment_seasonChargeId_fkey" FOREIGN KEY ("seasonChargeId") REFERENCES "MembershipSubscriptionCharge"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
 
 -- AddForeignKey
 ALTER TABLE "MemberSubscriptionAgeUpAdjustment" ADD CONSTRAINT "MemberSubscriptionAgeUpAdjustment_memberCreditId_fkey" FOREIGN KEY ("memberCreditId") REFERENCES "MemberCredit"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
@@ -71,5 +79,14 @@ ALTER TABLE "MemberSubscriptionAgeUpAdjustment" ADD CONSTRAINT "MemberSubscripti
 -- names a credit lot or a credit note.
 ALTER TABLE "MemberSubscriptionAgeUpAdjustment" ADD CONSTRAINT "MemberSubscriptionAgeUpAdjustment_kind_links" CHECK (
   ("kind" = 'TOP_UP' AND "chargeId" IS NOT NULL AND "memberCreditId" IS NULL AND "xeroCreditNoteId" IS NULL AND "creditInvoiceId" IS NULL)
-  OR ("kind" = 'CREDIT' AND "chargeId" IS NULL AND "xeroInvoiceStatus" IS NULL AND ("memberCreditId" IS NULL OR "creditInvoiceId" IS NULL))
+  OR ("kind" = 'CREDIT' AND "chargeId" IS NULL AND "xeroInvoiceStatus" IS NULL)
+);
+
+-- A reserved season invoice carries the part of the credit its note puts on
+-- it, never more than the credit; a credit lot sits beside a reserved invoice
+-- only for the remainder the invoice did not owe.
+ALTER TABLE "MemberSubscriptionAgeUpAdjustment" ADD CONSTRAINT "MemberSubscriptionAgeUpAdjustment_credit_split" CHECK (
+  ("creditInvoiceId" IS NULL) = ("creditInvoiceAmountCents" IS NULL)
+  AND ("creditInvoiceAmountCents" IS NULL OR ("creditInvoiceAmountCents" > 0 AND "creditInvoiceAmountCents" <= "amountCents"))
+  AND ("memberCreditId" IS NULL OR "creditInvoiceAmountCents" IS NULL OR "creditInvoiceAmountCents" < "amountCents")
 );

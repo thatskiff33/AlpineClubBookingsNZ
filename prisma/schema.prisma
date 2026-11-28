@@ -1295,7 +1295,9 @@ model MembershipSubscriptionCharge {
   coverage    MembershipSubscriptionChargeCoverage[]
   components  MembershipSubscriptionChargeComponent[]
   // #5190 PR 3: set on an age-up top-up's charge, which covers no subscription.
-  ageUpAdjustment MemberSubscriptionAgeUpAdjustment?
+  ageUpAdjustment MemberSubscriptionAgeUpAdjustment? @relation("AgeUpTopUpCharge")
+  // #5190 PR 3: age-up top-ups and credits measured from this season charge.
+  ageUpSeasonAdjustments MemberSubscriptionAgeUpAdjustment[] @relation("AgeUpSeasonCharge")
 
   @@index([seasonYear, status, createdAt])
   @@index([recipientMemberId, seasonYear])
@@ -1398,7 +1400,9 @@ model MembershipSubscriptionChargeCoverage {
 // `memberId` is a bare snapshot of whom the row was raised for, as
 // `MembershipSubscriptionChargeCoverage.memberId` is; the subscription FK is
 // what follows a member merge. Raw-SQL CHECKs: `amountCents > 0`; a TOP_UP and
-// only a TOP_UP names its charge; only a CREDIT names a credit lot or note.
+// only a TOP_UP names its charge; only a CREDIT names a credit lot or note; a
+// reserved invoice carries its amount, at most the credit, and a lot beside it
+// only for a remainder.
 model MemberSubscriptionAgeUpAdjustment {
   id                   String                @id @default(cuid())
   memberSubscriptionId String
@@ -1422,10 +1426,20 @@ model MemberSubscriptionAgeUpAdjustment {
   chargeId             String?               @unique
   // CREDIT, lot route: the member credit lot it became.
   memberCreditId       String?               @unique
+  // The member's season charge the difference was measured from, the one whose
+  // coverage claim covered their season row at confirm. A credit is settled
+  // only against this charge's invoice, never a re-raised one, and a voided one
+  // is named in the billing preview for settlement in Xero.
+  seasonChargeId       String
   // CREDIT, allocate route: the Xero season invoice reserved for the credit
-  // note BEFORE the note is sent. Every retry credits this invoice, and a
-  // reserved credit never becomes a lot.
+  // note BEFORE the note is sent. Every retry credits this invoice.
   creditInvoiceId      String?
+  // CREDIT, allocate route: how much of the credit the note puts on that
+  // invoice, frozen at the reservation: the lesser of the credit and what the
+  // invoice owed then. Any remainder becomes a member credit lot
+  // (`memberCreditId`) once the note is allocated. Every retry sends this
+  // amount, whatever the invoice owes by then.
+  creditInvoiceAmountCents Int?
   // CREDIT, allocate route: the credit note allocated to the season invoice.
   xeroCreditNoteId     String?               @unique
   // TOP_UP: its invoice's status, from the membership sync. Null until issued.
@@ -1434,12 +1448,14 @@ model MemberSubscriptionAgeUpAdjustment {
   updatedAt            DateTime              @updatedAt
 
   memberSubscription MemberSubscription            @relation(fields: [memberSubscriptionId], references: [id], onDelete: Restrict)
-  charge             MembershipSubscriptionCharge? @relation(fields: [chargeId], references: [id], onDelete: Restrict)
+  charge             MembershipSubscriptionCharge? @relation("AgeUpTopUpCharge", fields: [chargeId], references: [id], onDelete: Restrict)
+  seasonCharge       MembershipSubscriptionCharge  @relation("AgeUpSeasonCharge", fields: [seasonChargeId], references: [id], onDelete: Restrict)
   memberCredit       MemberCredit?                 @relation(fields: [memberCreditId], references: [id], onDelete: Restrict)
 
   @@unique([memberSubscriptionId])
   @@index([seasonYear, kind, status])
   @@index([memberId])
+  @@index([seasonChargeId])
 }
 
 // #2161 (D2): an explicit operator "already invoiced" marker for one family
