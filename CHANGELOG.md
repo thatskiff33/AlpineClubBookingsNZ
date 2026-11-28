@@ -16,129 +16,12 @@ and are folded in the same way.
 
 ## 0.15.0 - 2026-11-29
 
-- **The "Your Request Was Approved" email now says what is really left to pay (#4069).**
-  When an officer approves a booking-rule exception that creates a new booking, the email's payment line is worked out from the money the club has actually received for that booking, not from the booking's status. It names what the booking costs less account credit applied and less money already held, and says whether the beds are held while it waits. A booking already covered (for example wholly by account credit) gets no payment line instead of being asked for money. A payment still pending, a refund made or owed, and a card charge that was replaced and is being refunded no longer count as money held. A stay a group organiser pays for says so and asks the member for nothing. Where the records cannot prove a figure (older back-filled payments, a disputed card payment, an older bank-transfer payment recorded without the amount the bank actually showed), the email names no amount and sends the member to the booking or the club rather than guessing.
-  Nothing else about a booking changes: no payment, refund, credit or status is written, and every other screen and email still reads what it read before. A club that has customised this email keeps its wording; an override that prints `{{amount}}` alone should keep `{{paymentNote}}` beside it, because `{{amount}}` is now empty when no figure can be vouched for.
-- **The Xero repair tool no longer reports a false refund-amount mismatch on a
-  bank-transfer payment with several refund notes (#4328).** A later hand-back
-  or card refund on a bank transfer gets its own Xero credit note, but the
-  tool compared the whole refund with the payment's first note alone, so a
-  payment whose notes added up correctly was still reported as wrong. An
-  officer who "corrected" that note credited the member twice.
+### Bookings
 
-  The tool now adds up every live refund note on such a payment and reports a
-  mismatch only when together they differ from the payment's cash refund (a
-  refund of a late card payment Xero never received is left out), listing each
-  note for an officer to check in Xero. A note resolved by hand whose amount
-  cannot be read is reported as notes that could not be totalled. It never changes a note itself, and
-  `--apply` queues nothing for this finding.
-- **A bank or cash hand-back is now recorded in the member-money journal when
-  the task is raised, and paid there when the treasurer marks it paid
-  (#4516).** Such a task cannot be dismissed for now: officers mark it paid
-  once the money has gone back, or leave it open. Dismissing with a reason
-  comes in a later update. A card refund shortfall's part to check can still
-  be dismissed once the officer has confirmed the card refund reached the
-  member, and the refund a cancellation or a booking change handed to the
-  treasurer because the cardholder disputed the card payment can be dismissed
-  once the dispute is lost for at least that refund; lost for less, officers
-  can reduce it by the lost amount and the rest stays owed. A lost dispute is
-  counted once across all the refunds on that card payment, oldest first, and
-  a refund it is set against cannot be marked paid; each reduction is recorded in the audit
-  log as a payment entry, read by those who already read payment entries. Officers are emailed a dispute-specific
-  alert for that refund. A late card payment the treasurer keeps is recorded as
-  already billed where an invoice covers it, and as extra booking revenue only
-  for the rest.
-- **The club's GST/tax treatment is now a dated schedule a Full Admin can
-  change from the Xero settings screen (#4632).** `/admin/finance/xero` has a
-  new "GST / tax treatment" card showing the treatment in force and any
-  future change already scheduled. A Full Admin can schedule a change — GST
-  registration, the rate, and the Xero tax code it invoices under — for a
-  future date; Xero's own tax-rate list is checked first, so a code Xero
-  cannot carry is refused rather than saved on a guess. A booking, membership
-  charge or other Xero document keeps the treatment in force when it was made
-  for its whole life: nothing already invoiced, credited or posted changes
-  when the schedule changes. A place in a group booking takes the organiser's
-  booking's treatment, so the group's combined invoice and the journal agree.
-- **Edit reviews and "Paid another way" no longer spend a superseded card
-  payment's money (#4879).** When a replaced card payment is captured anyway,
-  the app queues its own refund for that charge. Completing an edit's financial
-  review by card refund, or marking a different failed card refund as paid
-  another way, could take part of the same charge first, leaving that refund
-  short. Both now leave the charge to its own refund. A review that only fitted
-  by using that money is refused and stays open. Marking the superseded refund
-  itself as paid another way still records the payment against its own charge.
-- **Admin pages are now headed with the name you clicked in the menu, and
-  Setup no longer links back to itself (#4968).** Many admin pages had a
-  heading that differed from their menu entry, so the page you opened did not
-  look like the one you asked for. Each heading now matches the menu, and the
-  old names still find the page in the admin search.
-
-  Renamed headings (old name → new name):
-
-  - Setup Wizard → Setup
-  - Initial Setup → Foundations Setup
-  - Finance (under Setup) → Finance Setup
-  - All Bookings → Bookings
-  - Book on Behalf of Member → Book on Behalf
-  - Age Group Settings → Age Groups
-  - Default Cancellation Policy → Cancellation Policy
-  - Date-Specific Periods → Booking Periods
-  - Minimum Night Stay → Minimum Stay
-  - Refund Appeals & Credits → Refunds & Credits
-  - Member Applications → Applications
-  - Membership Cancellations → Cancellation Requests
-  - Induction Register → Induction
-  - Subscription lockout settings → Subscription Lockout
-  - Chore Templates → Chores
-  - Visual builder → Display Builder
-  - Display Layouts — Advanced mode → Display Layouts
-  - Reference → Display Reference
-  - Lodge Display setup → Display Setup
-  - Database backup setup → Backup Setup
-  - Alpine Central Server → Alpine Central Server Setup
-  - Video meetings → Video Meetings Setup
-  - Configuration Export & Import → Export & Import
-
-  Other visible changes: the menu entry Roster is now Chore Roster, matching
-  its page. The dashboard's Pending Review Queue card is now "Refunds &
-  Credits: pending review". On the Booking Policies hub, the Cancellation
-  Policy, Booking Periods and Minimum Stay cards use their page names, and the
-  Setup hub's cards are named Foundations Setup, Finance Setup, Cancellation
-  Requests and Notifications & Email (it was Email Messages / Notifications).
-  The Foundations Setup page drops its Setup Checklist card, which only led
-  back to Setup; use its "Setup" back link instead.
-
-  No address, permission or setting changed.
-- **Browser error reports now go to your club's Sentry project (#4982).**
-  Published images no longer include the upstream maintainer's browser Sentry
-  destination. Before upgrading, set `NEXT_PUBLIC_SENTRY_DSN` in your deployment's
-  `.env` if you want browser error reports. The upstream maintainer must do this
-  too. Leaving it blank disables browser reports and replay. Both DSNs are read
-  at runtime, so published images and host builds use the same configuration;
-  restart/redeploy after an edit, with no image rebuild. Replay still requires
-  the club's privacy opt-in and remains off by default. Browser reporting starts
-  after runtime configuration loads; errors before then are not captured.
-- **Subscriptions now say plainly when invoicing needs Xero, and no longer queue
-  invoices that would go out late (#4986).** A club that does not use Xero used
-  to see only a missing Xero account-mapping exception on the Subscriptions page,
-  pointing at a screen it cannot open. With the Xero integration module off, the
-  page now explains that subscription invoicing needs Xero, still previews what
-  is owed, and points to **Mark as paid (manual)** for members listed for the
-  season. **Confirm and queue annual batch** and
-  **Retry** are disabled.
-
-  With Xero off, no subscription or joining-fee invoice work is written at all.
-  Previously it waited, unseen, and went out the day Xero was switched back on.
-  Approving a membership application still succeeds, and warns that the new
-  member was not invoiced. Charges queued before Xero was switched off are
-  counted on the page, with what to check before switching it back on.
-  The Modules guide now lists every feature that needs Xero and the manual
-  alternative for each.
 - **The engine for bringing across prepaid future stays is in place (#5005).**
   It checks a booking file, reports accepted and refused totals, and records
   fully paid stays at the amount received without emails or payment-provider
   work. This is the first part only: no import screen is available yet.
-- **Download invoice when the club does not use Xero (#5066).** With the club's Xero module off, the booking page's **Download invoice** button saves an invoice the app makes from the booking, and the **Invoice and credits** card shows the same figures. The invoice is titled **Invoice** and comes from the club's legal name and postal address, with the lodge named as the place of stay; it shows the download date and booking reference (no invoice number), one line per guest for each run of nights at one price, one line per promo code, any change fee, the total, then account credit applied, paid less refunds and credits returned, anything kept under the booking's change terms, and what is still to pay. It carries no GST wording and no bank details. A booking awaiting the club's review gets one marked **Not yet approved**. The booker, admins and booking officers can download it; there is none for a cancelled, draft or waitlisted booking, a place the group organiser pays for, or a night still awaiting a price, and the page asks the member to contact the club instead for a booking that already has an invoice in the club's accounts, one with an extra charge raised (even if withdrawn), or one made in a period the club recorded as GST-registered (for a group place, when its organiser's booking was made) until the "Tax invoice" form is built (#5291). A single statement PDF for a Xero club's booking is #5292. Each download is recorded in the audit log under Booking. **Club identity** gains **Legal name** (defaults to the club name) and **Postal address** fields for it. Nothing changes for a club with Xero on. Operators: one additive migration runs on the next `migrate deploy`.
 - **Booking Requests shows a count on every tab and opens where the work is (#4969).**
   All four tabs (Approvals, Changes, Policy Exceptions and Public Requests) now
   show how many items are waiting, counted the same way as the sidebar's
@@ -150,62 +33,13 @@ and are folded in the same way.
   requests are waiting. A policy-exception request to change a booking is
   counted on Policy Exceptions, where it is listed, rather than on Changes; the
   sidebar total is unchanged.
-- **Admin delete and bulk-change prompts now say what will happen, and
-  revoking a lobby screen asks first (#4973).** The bulk member dialog names
-  the selected members (the first ten, then "and N more", including members
-  ticked on other pages) and states each action's effect. Deactivate sets each
-  leaving date to today, removes each member from their family groups and
-  clears future shared-room bed placements. Reactivate clears the leaving date
-  but restores neither the family groups nor the placements. Change Access
-  replaces each member's existing access roles with the one picked, and says
-  that choosing Organisation also sets the age tier to N/A.
-
-  **Revoke** on Display Devices now opens a confirmation warning that the
-  screen returns to pairing and must be paired again at the lodge. Deleting a
-  season names it and warns that its nightly rates go with it and that it
-  cannot be undone, on both the Seasons page and Hut Fees. Deleting a family
-  group names the group and says what goes with it (billing-family choices,
-  requests, partner invitations and invoiced markers). A failed group delete
-  now shows its reason above the group list and takes focus, instead of doing
-  nothing.
-
-  Nothing the server does changed. Only what the officer is told before and
-  after.
-- **A saved-card charge that was interrupted no longer leaves a booking
-  confirmed but unpaid (#4993).** When the app charges a member's saved card,
-  it first marks the booking Confirmed so its beds are held while the card is
-  charged. If the app stopped part-way through, or could not hand the booking
-  back after the card was declined, the booking stayed Confirmed and unpaid,
-  holding beds, until someone noticed.
-
-  Each claim is now recorded on the booking. The confirm-pending job returns
-  any such booking that has been stuck for more than 30 minutes to Pending,
-  and charges it again in the same run by repeating the original attempt, so
-  the card is never charged twice. Both events appear in Admin -> Audit log as
-  critical payment entries ("Interrupted saved-card charge returned to
-  Pending" and "Saved-card charge claim could not be released"). There is
-  nothing to configure.
-- **The "Quote accepted, ready for approval" email now opens the accepted requests.** Its review link used to open **Booking Requests → Public Requests** on the **Queue** filter, which lists every open request together, so the accepted request could be buried among them or sit beyond the first page. It now opens that tab on the **Accepted** filter. Emails already sent keep the old link and still open the Queue. (ALP-582)
-- **Failed emails can be tried again, and link to their booking and member
-  (#4963).** On **Email Deliverability**, an email that used up its automatic
-  retries could only be archived. A row that still holds a copy of its message
-  now has **Try again**: it goes back to the email retry job, which sends it on
-  its next run after re-checking suppressions, the booking's **No emails**
-  switch and the booking link. Nothing is sent from the button itself.
-
-  Rows that keep no copy (booking confirmations, door-code reminders, payment
-  and sign-in links), and emails about a booking that has since been deleted,
-  now say why they cannot be resent and link to the booking or member so an
-  officer can send a fresh message. A new **Total exhausted**
-  figure counts every exhausted failure, and a note appears when the list shows
-  only the newest 200.
 - **Food orders: members can order food for a lodge stay, and the food officer
   is emailed each order** (fork #121). A new **Food orders** module, off until an
   admin turns it on under **Admin → Setup → Modules**, adds an **Order food** page
   (a dashboard card beside **Report an issue**) where a signed-in member chooses
   the lodge and the date the food is needed by, adds one line per item (a
   description, a quantity of more than 0 with up to two decimal places, and a
-  **Type** — Items by default, or Grams, Kilograms, Litres, Loaves, Packets,
+  **Type** - Items by default, or Grams, Kilograms, Litres, Loaves, Packets,
   Bottles, Cans, Bags, Boxes, Punnets or Millilitres, shown singular for exactly 1 as
   in "1 Packet" and plural otherwise as in "0.5 Packets"; up to 50 lines) and an
   optional note. The order is saved as Open and then emailed to the address in
@@ -235,12 +69,6 @@ and are folded in the same way.
   A member's own food orders and their lines are included in their subject
   access export (`additionalRecords.FoodOrder` and `FoodOrderItem`); the
   settings row is club configuration and is listed as excluded.
-- **Supplementary invoices and updated booking invoices are now checked against
-  the booking's ledger too.** When a booking change raises a supplementary
-  invoice in Xero, or an issued booking invoice is updated, the app records
-  whether what was sent matches what the ledger says that change charged, or
-  why it does not. What is sent to Xero, and when, is unchanged. Clubs need to
-  do nothing.
 - **Work parties go on the Events Calendar by themselves** (#5148). With the
   Events calendar module on, creating a work party adds one all-day entry for
   each of its nights, titled "Work party: {name}", with the lodge as location.
@@ -263,7 +91,7 @@ and are folded in the same way.
   address, so a club's website can still have a page there. **Join Work Party** opens Book a Stay with the nights, the lodge
   and "I am attending a working bee" filled in; the member adds guests and pays
   as usual, and every booking rule still applies. Only members see the card,
-  the page and the button — not organisation accounts or non-member logins.
+  the page and the button - not organisation accounts or non-member logins.
 - **Officers can add an existing booking to a work party** (fork #119, fork #129).
   For a member who forgot to tick "I am attending a working bee", a Booking
   Officer or Full Admin opens the booking and clicks **Add to work party** in
@@ -305,181 +133,6 @@ and are folded in the same way.
   party's, or one a work party brought down to its credit), can't be removed:
   cancel it, or ask the treasurer. That includes a booking paid in full by
   credit before any work party was added. Both go through the normal booking change, with no change fee.
-- **A club moving in from another system can now load its people and its
-  members' credit in one checked pass (#4988).** The member CSV import takes
-  two new optional columns: **Membership Type**, which gives each new member that type
-  for the current season, and **Family Key**, which puts new members who share a
-  key into one family group. On **Refunds & Credits**, a new **Opening credits**
-  card imports a CSV of the credit members held in the old system. It shows
-  every line and the total before anything is posted, posts the whole file once
-  with one approval, and can reverse the batch, with a reason, until any of it
-  is spent. Opening credits send no email and make no Xero or card call. When a
-  member spends one, the Xero credit note is coded to a new optional **Opening
-  Credits** account mapping, for example a member credits held account, or to
-  the hut fee refunds account while it is unset; never to goodwill. While
-  that mapping is set, the spent credit is its own line, sent with the Xero
-  tax rate mapped to the **Exempt** tax category; a GST-registered club maps
-  Exempt first, and the account mapping refuses the Opening Credits account
-  until it has, or on an account another mapping already uses. While the
-  account is mapped and the club is, or is scheduled to be, GST-registered,
-  clearing Exempt is refused, and the Xero health check
-  warns a club that has no usable Exempt rate, for example after scheduling a
-  GST registration, which is never refused for this. A configuration import
-  is held to the same shared-account rule, and warns where Exempt is not
-  mapped. A club that leaves the mapping unset sends exactly the
-  credit note it sent before. A
-  new guide, *Moving in from your old system*, sets out the load order, a safe
-  way to carry over stays that are already paid, and the totals to check
-  against the old records. Importing future bookings is coming separately
-  (#5005).
-- **Refund credit notes and their payments are now checked against the
-  booking's own ledger.** When the app raises a refund credit note in Xero, or
-  pays one, it records whether the note matches the refund the ledger says is
-  owed, and whether the payment matches the cash that left, or why not. What is
-  sent to Xero, and when, is unchanged. Clubs need to do nothing.
-- **The starter privacy policy now lists every outside service that can
-  receive members' information, and names your host from your own settings
-  (#5007).** Section 5 used to list only Stripe, Xero, Amazon SES, a general
-  hosting and backup line and Google Analytics, and a note in the policy asked
-  the club to name its host and region by hand. It now lists payments,
-  accounting, email, hosting, backups, Google, AI help, error reporting,
-  breached-password checks, address lookup, video meetings and the Alpine
-  Central Server, links to the privacy notice the register records for each,
-  and marks the optional ones "Only if the club turns it on". The host and
-  the place your data is held come from **Where members' data is held** under
-  Club Identity; until that is filled in, the page tells members to ask your
-  Privacy Officer. Backups move into section 5's list, and section 6 refers to
-  the host described there.
-
-  A privacy page that still holds the unedited starter text is updated once on
-  upgrade. A page your club edited is not changed: check its sections 5 and 6
-  yourself. Importing a configuration bundle exported before this release no
-  longer brings the replaced starter text back. Be on v0.14.0 or later before
-  you upgrade to this release: v0.14.0 added the hosting setting and the token
-  the new text uses, and a club that skips it shows the token as raw text.
-- **A price increase's retry no longer interrupts a member who is confirming a later card request with their bank (#4755).** When an increase's card request failed to be created and was waiting on a retry, and the member was meanwhile on their bank's 3D Secure page for a later request, the retry replaced that request: the bank page failed, or a payment the member had just finished was refunded and asked for again. The retry now waits, checking every 15 minutes, so the member can finish; the earlier increase is then asked for on its own. A bank page left open for more than an hour counts as abandoned, and the retry replaces it with one request for both amounts, as before.
-- **Admin and member actions that queue behind a long booking job now wait their turn instead of failing, and say "busy, try again" when they cannot (follow-up to #4933).** About 140 actions that take the booking system's global lock (cancelling, confirming payments, moving beds, approving requests, refunds and similar) used to give up after 5 seconds when an officer was running a long job such as assigning beds across a busy week, and most then showed a generic error. They now wait up to 30 seconds, the same allowance #4933 gave booking create. If one still cannot get in, the person sees that the system is busy and to try again shortly; where an earlier step of a multi-step action may already have gone through, they are asked to check the current status first. Nightly jobs and payment notifications keep retrying on their own schedule. Five writers deliberately keep a different limit, each explained in `docs/audits/lock1-transaction-budgets.md`. No settings change is needed.
-- **Lobby Display and Lodges now live under `/admin/lodge-ops` (C11 part 1,
-  #4808).** Officers still open them at `/admin/display` and `/admin/lodges`;
-  the new hub URLs redirect back there until the admin hubs are switched on.
-  The display preview's and Visual builder's content-security-policy
-  allowlists name both addresses, still as exact paths.
-- **Pressing Edit in the Google Analytics settings now keeps keyboard focus in the dialog (#5183).** On **Integrations**, **Manage Google Analytics** opens a dialog. When a keyboard or screen-reader user pressed **Edit** there, the browser dropped focus to the page behind the dialog, so the next keystrokes went nowhere and the reader lost its place.
-
-  Focus now moves to the first field Edit unlocks, the GA4 measurement ID, as it already does on the other settings sections. **Cancel** still returns focus to **Edit**. Nothing about what the settings save, or who may change them, changed.
-- **Closing a bed allocation dialog now leaves keyboard focus on the page section when the button that opened it has gone (#5183).** After removing an allocation, or moving one, the button that opened the dialog can disappear from the page. Focus is meant to fall back to the section around it, but the browser dropped it to the top of the page a moment later, so a keyboard or screen-reader user lost their place.
-
-  Focus now stays on that section until the user moves on. Nothing about what the dialogs remove or move, or who may use them, changed.
-- **Updating mountain conditions now names a saved selector that no longer works (#5183).** The test tool that reads the Whakapapa page was upgraded, and it is stricter about the selectors an admin can type on **Mountain conditions**. A selector saved earlier can now be one it refuses, and **Update from upstream** failed with no message. It now names the field to fix or clear, as saving and previewing already do.
-
-  The public widget keeps showing the last good report meanwhile. Nothing about what the scrape reads, or who may run it, changed.
-- **The Xero invoice that returns a failed card refund's money to the Stripe
-  account is now checked against the booking's own ledger.** When the app
-  raises that invoice at a "Paid another way" close, it records whether the
-  invoice matches the failed refund the ledger reversed, or why not. What is
-  sent to Xero, and when, is unchanged. Clubs need to do nothing.
-- **The last admin screens now say why a request was refused, even when the server's answer is an error page.** Chores, lockers, a member's lodge access and mountain conditions used to show a JSON parse error such as "Unexpected token < in JSON" when a refusal came back as a web-server error page, and age-tier settings showed "Network error". Each now shows the server's own reason when it gives one, and otherwise its own plain sentence such as "Failed to save". Age-tier settings no longer show the built-in defaults as if they were the club's saved tiers when the server refuses to load them, and the chores list says why it could not load instead of showing the browser's own words. On the work parties page, an activate or deactivate that gets an error page or no answer is reported instead of failing silently, and attending bookings that cannot be loaded now say why inside that event's card, with a "Try again" button, instead of showing "Loading bookings..." indefinitely. The booking-desk price quote and the work-party list and save already showed a plain sentence; they now read the refusal the same shared way.
-- **Billing and booking now ask one rule whether a member owes a subscription, and nothing changes until your club chooses it (#5190).**
-  Until now, billing (who is invoiced) and booking (who must pay before booking) could disagree for two kinds of member: a child on an always-required membership type, whom billing invoiced but booking let through, and a member with a saved "Not required" record on a type that owes, whom booking let through but billing still invoiced. A club can now choose one rule for both: whether an exempt age tier exempts a member on an always-required type, and whether the age on the first or the last day of the season decides the tier. Once chosen, a saved "Not required" record no longer exempts anyone on its own, and any untouched "Not required" record for a member who now owes is updated.
-  Every club arrives on **Not chosen**, which keeps both answers exactly as they were. Choosing it needs both Membership edit and Finance edit (owner decision 23 Nov 2026). It is chosen under **Who owes a subscription** on the Subscription lockout page, which previews who a proposed rule would start or stop charging before it can be saved (see the next entry); the lockout settings API and a configuration import (full admin) can also set it. A chosen rule cannot be set back to Not chosen. If you deploy blue-green, do not choose a rule until the old colour has drained.
-  One change applies to every club straight away: a member covered by a no-invoice fee is now treated as paid for booking, since they were never sent an invoice to pay. The admin members list, its export and the subscriptions list now show who billing invoices until your club chooses a rule, and the chosen rule after that. So, while Not chosen, a child on an always-required membership type now counts as owing there, as billing invoices them, even though booking still lets them book. Organisation and school accounts on an always-required type keep showing as owing.
-- **Rows marked "Not required" that billing treats as owing now say so (#5190, owner decision 22 Nov 2026).**
-  On the admin members list and the subscriptions list, an active member who has a saved "Not required" record for the season, but whom billing treats as owing, shows as **Not invoiced**, as billing sees them, with the note "Marked not required, but billing treats this member as owing"; the "Not invoiced" filters and counts include them. The members export shows the same status and carries the note in a new last column, **Subscription Note** (empty for every other row), so no existing column moves. After upgrading, these are the rows to check: typically a child on an always-required membership type, or a member on an age-based type whose age tier now owes. If the member should not pay, move them to a membership type whose subscription is not required; if they should pay, leave them, and the next billing run bills them as their fee says (a no-invoice fee, or a family fee billed through another member, sends them no invoice of their own). For the current season, the note disappears once your club chooses its rule, because the member then either stops owing or their record is updated to "Not invoiced"; a record for another season keeps its note. A record a no-invoice fee already covers, or one already invoiced, paid or marked paid, never gets the note.
-- **A deployment fork can sync down from upstream without re-declaring
-  upstream's file and function lengths (#5196).** `pnpm run quality:budget`
-  takes `--upstream-ref <ref>`, and CI passes it when the fork sets the
-  repository variable `QUALITY_BUDGET_UPSTREAM_REPO`. Files and functions the
-  sync brings in are judged against the longer of their length on the fork's
-  base and on that upstream commit, so code left as upstream wrote it passes,
-  while anything the fork itself lengthens is still refused or needs its own
-  allowance. Allowance fragments identical to upstream's are treated as spent.
-  Nothing changes for this repository, or for a fork that leaves the variable
-  unset.
-- **Download the booking's Xero invoice and credit notes (#5066).** When the club's Xero module is on, the booking page offers **Download invoice** beside **Edit Booking** once the club has raised the booking's Xero invoice: it saves Xero's own PDF, so members, admins and booking officers get the one invoice of record. A new **Invoice and credits** card lists each Xero credit note raised against the booking, each with its own download, a short summary from the booking's own records (booking total, any change fee, account credit applied, paid less refunds and credits returned, anything kept under the booking's change terms, and what is still to pay or due once reviewed), and a plain-words line when the club's accounts do not show the latest change: the invoice could not be updated, a credit for the change has not been made, or the invoice stays as it was issued because it can no longer be changed (for example once it is paid). Downloaded files start with the club's short name. A booking that also has an invoice for a later change shows a line asking the member to contact the club for copies instead. A guest on someone else's booking, a cancelled booking and a place the group organiser paid for by internet banking get no invoice, and nothing is offered while Xero is off. Each download is recorded in the audit log under Booking.
-- **New booking invoices now carry the club's own GST figure on every line, so Xero's GST matches the club's records to the cent (#5208).** The club's records work out a booking's GST once, on the whole stay. Xero used to work it out line by line, which could leave the two a cent or two apart on a booking. A new booking invoice for a GST-registered club now tells Xero the GST on each line, shared out from the club's own figure, so the two always agree. Prices, invoice totals and anything already sent to Xero do not change.
-
-  After every booking invoice it raises or updates, the app checks that Xero kept the GST it was sent. If Xero changed it, the app stops sending its own GST figures, Xero works the GST out itself on new invoices, and a "GST overrides paused" item appears on the Finance dashboard, in the Xero health check and on a new "GST overrides" card on the Xero page. A finance editor checks the listed invoices in Xero, ticks that they have, writes what they found and resumes. Nothing is re-sent.
-
-  Change-fee invoices raised after the first one, edit credit notes and group settlement invoices still let Xero work out the GST line by line. How GST is rounded is the club's to confirm with its accountant.
-- **A price cut on a card booking Stripe has no record of is now refunded by
-  bank transfer instead of being left owed to a card forever (#5212).** A few
-  bookings are recorded as paid by card although Stripe holds no payment to
-  refund against. When a date change, a batch edit, a removed guest or a guest
-  accepting their place lowered the price of one, the change recorded a card
-  refund as owed, but nothing could ever send it, so the member was told a
-  refund was on its way that never came.
-
-  Such a change now does what a change to a booking paid by internet banking
-  does: it puts one refund task on the **Money to settle** card for the
-  treasurer, and the Booking Modified email tells the member the club will
-  refund them by bank transfer. No card refund is recorded as owed. Choosing
-  account credit is unchanged, and a booking Stripe does hold a payment for is
-  refunded to the card as before.
-
-  One limit remains: on most of these bookings the treasurer cannot yet mark
-  the task paid back, because there is no card charge on record to set the
-  refund against. **Such an open task may already have been paid**, so it can
-  look unpaid when it is not: before paying one, check Xero and the club's
-  bank account for a refund already sent for that booking. After paying,
-  record the refund in Xero against the change's credit note, tell the other
-  finance officers (the booking, the amount and the date paid) and your club
-  administrator, and leave the task open until #5290 lets you close it.
-
-  Nothing already recorded is changed. If an earlier edit left a card refund
-  owed on such a booking, it stays as it was and still needs settling by hand.
-- **Two pull requests that each add an audit record or an admin button no longer conflict with each other (#5211).** The audit-writer and view-only button censuses used to publish exact totals in about a dozen files, so every such pull request edited the same lines. They now check each site instead of counting them: every audit write site has its own line in a generated ledger (`pnpm run audit:census --write`), recording the category it files under and how it writes, and every view-only button either opts out under a checked banner rule or sits in a reviewed list of controls that keep their own reason. The checks are as strict as before about an unclassified or unreviewed site, and stricter about an audit writer quietly changing category. No behaviour clubs see has changed.
-- **A manual credit grant's Xero credit note no longer sticks in the queue after a contact repair (#5221).** When a member's Xero contact was stale, the app repaired it and tried again, but the retry stored the note without the details the Xero queue uses to recognise it. If that retry also failed, the note went back to the queue and was skipped on every pass, so the credit never got its Xero note and spending it kept waiting. The repaired request now keeps those details, built by the same code that queues the note at approval. A note that is already stuck is not released by this change: the pull request lists the database check that finds one and how to release it.
-- **A read-only report finds refund credit notes Xero voided that the app still
-  counts (#4336).** Before #4341, an older reading from Xero could undo the
-  app's record that a refund note had been voided, so the app could count a
-  refund as documented while Xero credits nothing. Nothing local can find these.
-
-  Run `pnpm run xero:revived-refund-note-report --list` once after upgrading
-  from v0.13.2 or earlier. It asks Xero about every refund note the app has an
-  active link to and lists each one Xero reports voided or deleted, with its
-  payment, booking and the amount the app counts, then totals per payment
-  source. A club with more refund notes than one day's share of Xero calls
-  carries on the next day with the `--resume-from` id the run prints.
-
-  It changes no booking, payment, credit, link or Xero record. It can write
-  API-usage rows and, if the Xero token needs refreshing, the new token, its
-  refresh lease and a credential audit row; a failed refresh alerts the admins,
-  as it would for the app. Its output names members' payments, so keep it
-  private. For each line, use **Sync from Xero now** on the booking. The steps
-  are in `docs/MAINTENANCE.md`.
-- **A cancel made just as a bank transfer is matched no longer credits the invoice correction as cash (#4449).** When Xero's record of a paid invoice could not say exactly how much cash came in, the app recorded the bank transfer at the booking's stored price and counted the invoice correction notes against it a moment later. A member cancelling in that moment could be given account credit for the corrected amount as if they had paid it. The payment's refunded total is now worked out in full when the transfer is matched, and the credit-note sync works it out again under the same lock, so a cancel straight afterwards sees the net amount the member actually paid. Nothing changes for operators.
-- **The Xero Account Mappings step no longer keeps reloading when its load fails (#5203).** On the Xero setup screen, the Account mapping step used to request the mappings again and again when they could not be read, so the error flickered in and out. The step now tries once each time the admin arrives at it; a failure stays shown until the admin presses **Refresh Xero reference data**, leaves the step and comes back, or reconnects Xero. The contact-group list on the Import and finish step already behaved this way and now shares the same rule.
-- **Hidden details are now removed from every uploaded image, and an image that
-  cannot be cleaned is refused (#5244).** Photos can carry where they were
-  taken, the phone or camera, and the owner's name. Since v0.14.0 the app
-  removed those from JPEG, PNG and WebP uploads, but animated GIFs, AVIF images
-  and SVG drawings were stored exactly as uploaded. Now every type is cleaned:
-  GIF comments and other hidden blocks are removed (animations keep playing),
-  AVIF hidden data is blanked, and SVG drawings are rebuilt from their drawing
-  alone, dropping metadata, comments, titles, editor file paths and scripts.
-
-  An image the app cannot confirm clean — a damaged file, an animated AVIF, an
-  SVG that loads something from outside itself, or a file that opens like an
-  SVG but is not an SVG drawing (for example, its root is not in the SVG
-  namespace) — is no longer stored with a
-  line in the server log. It is refused with a message asking for a fresh copy
-  from an image editor. This applies to the image library, the Image Manager
-  (the rest of a batch still uploads), member photos, the club logo, and a
-  configuration restore, whose dry run now names the file and blocks Apply.
-
-  Portrait photos taken on a phone now stay upright: their rotation was
-  dropped along with the other hidden details. A photo uploaded sideways since
-  v0.14.0 needs uploading again.
-
-  Two things are not removed: bytes hidden inside a GIF frame's picture data,
-  and the colour profile of a JPEG, PNG, WebP or AVIF, which can name the
-  device.
-  The privacy guide's "Hidden details in uploaded images" section explains.
-
-  **Images uploaded before this release are not changed** and may still carry
-  hidden details. The Image Manager guide's "Cleaning an older image" section
-  says how to replace one.
-- **The admin message board now shows sharing problems, and can withdraw a stray copy (#5246).** Very rarely the central server accepts a shared post but this site cannot record that, or a removed post's copy is not confirmed taken down. Until now nothing on screen said so: the server's id for the copy was only in the error log. A **Sharing problems** box at the top of **Admin → Members → Message Board** now lists each such post in plain words, with the central server id and a **Copy** button. **Withdraw the shared copy** takes that copy off other clubs' boards and records the result; if it fails, the screen says to send the id to the central server's administrator. Every attempt is audited, a failed or half-finished one included, with the ids withdrawn and still outstanding. Where no id was recorded, the entry says who to ask and offers **Mark as dealt with** once the send is 15 minutes old. Removing such a post now withdraws its stray copy too. Posts in the list carry a **Sharing problem** or **Not shared with other clubs** badge with the recorded reason. A post is still never sent twice, and members see none of this.
 - **Policy Exceptions has an Expired filter, and keeps its filter and page in the address (#5247).**
   On the Booking Requests page, the Policy Exceptions tab now offers an
   Expired filter that lists the requests closed because their bed hold ran out
@@ -489,67 +142,6 @@ and are folded in the same way.
   reload or a shared link opens the same filter and page. An unknown filter in
   the address opens Requested. Moving to another tab starts that tab on its own
   default filter.
-- **The Members list no longer reloads its own address when it opens (#5155).**
-  Opening the Members page used to repeat a navigation to the address it was
-  already on, and that repeat is the likely cause of an intermittent "page has
-  no title" result in our automated accessibility check. The page now changes
-  its address only when the filters, search, sort or page number need it to.
-  Nothing about what the list shows has changed.
-- **The payments cycle's job names are now spelled in one place, and a test
-  stops a stray copy (#5256).** The eight jobs of the 15-minute payments cycle
-  (`once-ever-alert-sweep`, `payment-recovery`,
-  `internet-banking-hold-release`, `xero-waiting-invoice-reaper`,
-  `late-capture-held-alert`, `credit-release-asks`,
-  `duplicate-capture-kept-alert` and `combined-invoice-cover-release`) were
-  named once where they run and again where Admin → Cron Health lists them, so
-  renaming one side would have left a row that never reports with no test
-  failing. They now live in one module the runner, the health page and the
-  scheduler all read, as the Xero jobs have since #5077, and the job-name test
-  that guarded the Xero names now guards both. Nothing an operator sees
-  changes: the names, the stored run history, the Cron Health rows and the
-  Sentry monitor are all the same.
-- **The report charts write their dates in the club's date format (#5258).**
-  The date labels along the bottom of the Reports page charts, and the dates in
-  their tooltips, used to be written the American way ("Apr 16") whatever the
-  club had chosen on the Club Currency & Locale page. They now follow that
-  setting, like every other date on the page. On `en-NZ` a daily label reads
-  "16 Apr", the same way as the dates in the tables beside it, and the revenue
-  chart's labels follow the setting too ("Thu, 16 Apr" rather than
-  "Thu 16 Apr"). The CSV's revenue period column holds the same text as the
-  revenue chart's tooltips, so it follows the setting as well: on `en-NZ` a
-  daily row now reads "Thursday, 16 April 2026" rather than
-  "Thursday 16 April 2026", and a weekly row writes September as "Sept"
-  ("Week of 31 Aug 2026 to 6 Sept 2026"). No figure changes.
-- **Browser error reports now say which version they came from (#5262).**
-  Sentry events from members' browsers now carry the installed version as their
-  release, the same value server events have carried since #4985, so every
-  error can be sorted by release. The edge layer's Sentry setting carries it
-  too; that takes effect once an edge route exists, as none runs on the edge
-  today. The version is stamped into the image at build time from
-  `package.json` (owner decision of 22 Nov 2026 on #5262), because a browser
-  tab should report the code it is actually running. It is not a secret.
-  Sentry's per-page-load session tracking is off, so the release adds tagging
-  only, with no new traffic. Nothing to set or change.
-- **The dependency audit passes again, as MITIGATED, while picomatch has no fix
-  for a pattern-matching slowdown (#5252).** A high-severity advisory against
-  `picomatch`, a file-pattern library used by the build and test tools, has no
-  fixed release, so the required audit had failed on every change. Both
-  installed copies now carry a reviewed patch, taken from a fix an outside
-  contributor proposed upstream, that stops the reported patterns from
-  stalling. The audit reports this as MITIGATED, never CLEAN, until 1 Dec 2026,
-  and goes red again sooner if anything about the dependencies changes.
-
-  Nothing a club or member does reaches this library: the patterns it matches
-  come from this project's configuration or the tools' own defaults, never
-  from a visitor. Two
-  libraries that only development tools use, `qs` and `minimatch`, were also
-  moved to fixed versions to clear five lesser advisories.
-- **Card payments recorded in Xero are now noted against the card capture they came from (#4525, Ledger M13).**
-  Nothing sent to Xero changes. When the app records a Stripe payment on a Xero invoice (the booking's own invoice, a booking change's invoice or receipt, a kept late payment, or an officer's repair of a partly failed invoice), it now also writes a permanent internal note of which card capture those cents came from, under the payment's own key. A payment for more than its capture has left, or one whose capture the app's ledger has no record of, is noted as a mismatch instead. These notes are groundwork for the ledger sending Xero's documents itself later; a failure to write one is logged and never stops the payment.
-- **More member screens name their own browser tab, and the application confirmation is a heading (#5217).**
-  Profile, Book a stay, Lodge induction, Report a maintenance issue, Forgot your password, the two sign-in security steps and the guest chore sheet each now show their own title in the browser tab, followed by the club's name. Before, they all showed the club's default title, so a member with several tabs open could not tell them apart and a screen reader announced the same title for each. A title is fixed text: it never shows a name, an amount or a link's private code.
-
-  On the membership application page, "Application submitted" is now a heading, so someone using a screen reader who has just applied can jump straight to it. Nothing looks different on screen.
 - **The officer review screens for booking changes are gone (#4344).**
   Every booking change has been priced automatically since #4317, and the club's
   clean-up settled or closed every review that was still open, so the screens
@@ -566,117 +158,6 @@ and are folded in the same way.
   Nothing about the money changes. A review that was settled or closed is still
   in the booking's history and audit log, and any refund, credit or charge it
   made is still in the booking's payments and in Xero.
-- **The Xero API Budget, health and mismatch panels no longer keep reloading when their data cannot be loaded (#5276).** On the Xero admin screen, the Xero API Budget panel, the health snapshot and the Contact Group and Contact Link Mismatches lists used to request their data again and again when the read failed, so the error flickered in and out. Each now tries once each time the admin opens it; a failure stays shown until the admin presses that panel's refresh button, closes and reopens it, or reconnects Xero.
-- **The release checklist now allows example rehearsal records (#5210).**
-  Example transcripts in the upgrade runbook may carry dates and results. They
-  follow the public-writing rule and never stand in for an operator's own
-  offline upgrade record.
-- **Upgrading to v0.14.0 must stop incompatible old copies before starting
-  the new release (#5270, #4682).** v0.14.0 is the first public release that
-  both reads and mints the new saved-card charge keys (`_v2`). The v0.14.0
-  changelog's #4646 entry said minting would wait for a later release; its
-  #4682 entry describes what actually shipped. This corrects that earlier
-  promise without changing the released code.
-
-  No rolling or blue/green overlap with v0.13.2 or earlier is safe. Once
-  v0.14.0 has run, do not roll back below v0.14.0: an older copy could retry
-  an unresolved charge under a different key and charge twice. The
-  upgrade guide (`docs/UPGRADING.md`) and production runbook now explain
-  the boundary and how to check local attempts and Stripe records if it was
-  crossed.
-
-  The stopped-runtime procedure now covers the old colour, cron leader and
-  workers before deployment, and keeps them stopped after a failed cutover.
-  Incident checks also locate v0.13.2's unstored shared key in Stripe request
-  logs.
-- **Database test suites no longer fail on a slow test machine after every check has passed (#5283).** Six real-PostgreSQL test suites delete their temporary databases and roles in a clean-up step that had only the test runner's 10-second default to finish, so on a busy machine the clean-up could time out and report a failure even though every check had passed. Each clean-up step now has the same explicit time allowance as its set-up step. Nothing about the application changed.
-- **The adult-member hosting rules are shorter (#4990).** The sixteen longest
-  hosting and Group Trip supervision rules now hold only the rule, the code that
-  enforces it and a link to the issue that decided it, cutting 6,704
-  words (12,067 to 5,363). Twelve now fit the 300-word limit; the other four are shorter and
-  wait on a decision about whether they may stay above it. Nothing any rule
-  requires has changed, and no app behaviour changes.
-- **The dependency audit is clean again (#5293).** A new high-severity
-  advisory against `effect`, a library Prisma's configuration tooling uses,
-  had turned the required audit red. Prisma's newest release still asks for
-  the affected version, so this project now takes the fixed `effect` release
-  itself; Prisma's generate, migrate and drift checks were re-run against it.
-
-  The temporary picomatch patches added in #5272 are removed: GitHub withdrew
-  that advisory on 18 Nov 2026, so the audit no longer needs them. Nothing
-  changes for clubs or members.
-- **The analytics consent tests no longer send traffic to Google (#5296).**
-  Google now serves its full analytics library even for the made-up
-  measurement id these browser tests use, so most of them were loading it in
-  CI and sending page-view hits to Google on every run. Every test now serves
-  a local stand-in for Google's tag, and a test fails if any request to a
-  Google host would otherwise have left the machine. What the tests check is
-  unchanged: nothing loads before a visitor accepts, declining or opting out
-  stops it, and sign-in pages never load it. Nothing changes for clubs.
-- **Map the club's tax categories to your own Xero tax rates (#5209).**
-  Once Xero is connected, a new **Tax categories** card on the Xero setup screen's account-mapping step and on the Xero page maps each of the club's four tax categories — Sales tax on income, Sales tax on expenses, Exempt and Zero rated — to a tax rate your Xero organisation provides, so no Xero tax code is built into the app. Sales tax on income is still set on the **GST / tax treatment** card and is shown read-only. Exempt is what a spent opening credit coded to an Opening Credits liability account will use; Sales tax on expenses and Zero rated are not used by any document yet. Only a Full Admin can change a mapping; other finance admins see it read-only. While the club is GST-registered, a line in a category that is not mapped is held back rather than sent with a guessed code, and the Xero health check warns when a mapped rate is removed or made inactive in Xero, or was mapped in a different Xero organisation. Nothing changes until you map a category: every document is sent exactly as before.
-- **Switching on AI Diagnostics now tells the administrator where club data goes,
-  and asks them to acknowledge it (#5243).** The AI Diagnostics card on Admin →
-  Modules states that each question sends excerpts of club data to Anthropic,
-  which may process them outside New Zealand, and what those excerpts include:
-  the question and the screen it was asked from, earlier questions and answers
-  in the same conversation, excerpts of the application's code, its built-in
-  guides and any private notes this deployment adds, records looked up to answer
-  it, and personal details held in member records only when the administrator
-  ticks the personal-details box for that question; once an answer includes
-  them, they are sent again with later questions in the same conversation.
-  Anything typed into the
-  question or a screen's search, including a name, is sent as typed. Save stays
-  disabled until the administrator ticks the statement, and the acknowledgement
-  is recorded in the audit log. A save built from a stale page can no longer
-  switch Diagnostics back on after someone else switched it off. Clubs that
-  already have Diagnostics on are not asked again; the same statement now also
-  shows on the AI Diagnostics page. There is no
-  zero-retention setting: the application sends Anthropic no retention
-  instruction, and a club that needs zero retention arranges it with Anthropic on
-  the account behind its Diagnostics key.
-- **A once-only admin alert is no longer lost when the database fails at the wrong moment (#5255).**
-  Some admin alerts are sent once ever: the app notes that the alert has gone, then sends it. Since v0.14.0 a failed note is taken back so the next run tries again, but two rarer cases still lost the alert for good: the database stayed down for both attempts to take the note back, or it saved the note only after the app had taken it back. A new first task of the 15-minute payments job, **Once-ever admin alert sweep** on the cron health page, now finds a note that has had no email behind it for 15 minutes and takes it back, so the alert is sent on the next run. An alert is never sent twice because of it: the alert's email record and the note are written together, so whichever comes first wins.
-  Five alerts that are raised only at the moment something goes wrong (a capacity-race refund short of the charge, a refund whose recovery job could not be closed, a card refund past its charge, a booking change paid twice, and a Xero success after an officer resolved the job) are now stored so the same job re-sends them until an officer has them, for up to seven days. Before, the error log was their only record if the first send failed.
-  The alert about a superseded payment refunded automatically is now marked as sent only once a copy reached an admin or waits for the email retry job, or the club has switched that alert off, or the installation is a test or staging copy that holds back every email. Before, a send that reached nobody (nobody opted in, every copy suppressed, or a send that stalled past the sweep) still marked it sent, so it was never sent; now the refund's recovery job tries again. Its sent mark is now written twice before giving up; if both writes fail, the error log says a later attempt may send the alert again.
-  Two rarer cases remain and are being fixed separately: an alert raised while the database refuses every write is still only logged (#5297), and an email the app recorded as queued but never handed to the mail server is never sent (#5298).
-- **A saved-card payment that arrives after the booking was paid another way is now always reported (#5240).**
-  If a saved-card charge went through but the app stopped before marking the booking paid, and the booking was then paid another way (account credit, a $0 total, or the group organiser), the card payment that arrived later used to be kept with nobody told. The administrators now get the same "Kept card payment" alert as for any other card payment kept on a paid booking, at most once a day per payment. If the card payment is still not matched to its booking, after an hour the payments task sends that alert itself, giving the same reason the payment's own arrival would have given. It waits instead when another payment (card, cash or bank) already settled the booking, for the card payment's own arrival, which refunds it as a duplicate, so nobody is told a payment was kept that is then refunded. It also waits while a cancellation or refund in progress holds the money, checking again each hour. If that arrival has not come a week later, the administrators get a "Kept card payment" alert saying the saved-card payment was never settled. A card payment alerted this way can still be refunded automatically if Stripe later sends it again. On a booking that is not paid, a card payment still unmatched after a week is written to the error log for someone to check by hand.
-  When a duplicate card payment is refunded by the background retry rather than at the first attempt, the booking history now names the payment that settled the booking, as it already did for a refund made straight away. No money moves differently.
-- **Booking code written out more than once now lives in one place (#5398).**
-  Confirming a booking, saving it as a draft and joining the waitlist now send
-  the reason for booking children without an adult the same way. A blank reason
-  is never sent as an empty value, which the server refused with a generic
-  "Invalid input". Members see no difference today: continuing to payment and
-  joining the waitlist already stop a blank reason on screen, and a draft
-  already reached the server's own message. The paid-booking confirmation
-  email, booking-request approvals, member address copying, lodge hold
-  conflicts, partner-link removal and the non-member hold after a date change
-  each now run one shared piece of code, with no change to what they do.
-- **Audit log entries record the IP address the proxy nearest the app saw, on
-  every action (#5399).** About twenty actions, among them booking edits and
-  payments, refund decisions, issue and maintenance reports and saved-card
-  charges, took the first address in the forwarding header the club's proxy
-  passes on. A visitor can write that address themselves.
-
-  This affects a club whose proxy adds to the forwarding header instead of
-  replacing it. On such a club those audit entries could show an address the
-  visitor chose, and three refund entries stored the whole list of addresses.
-  They now record the last address, the one that proxy saw, which is the same
-  one the rate limits already use, and a single address rather than a list.
-
-  Behind more than one proxy, for example a CDN in front of another proxy, that
-  last address is the CDN's own address, shared by many visitors, unless the
-  proxy nearest the app works out the visitor's address and overwrites the
-  header. Before this change those entries usually showed the visitor, though
-  the visitor could fake it. The reference Caddy in local mode does the
-  overwrite when `CADDY_TRUSTED_PROXIES` lists every proxy in front of it. With
-  no proxy at all, a visitor can set the address freely, so neither the audit
-  log nor the rate limits can trust it. `DEPLOYMENT.md` covers both cases.
-
-  Nothing changes for a club running the reference Caddy configuration, which
-  replaces the header with one address. Entries already in the audit log are
-  not changed.
 - **Waitlist positions are now always the member's true place in the queue
   (#5402).** The position a member saw on their booking, and officers saw on the
   waitlist board and the member's record, was worked out once when they joined
@@ -699,113 +180,6 @@ and are folded in the same way.
   If you use AI Diagnostics, re-run `pnpm run diagnostics:provision-role` once
   after the upgrade, or its database tools refuse to run; the steps are in
   `docs/UPGRADING.md`.
-- **Booking officers are told again when a pending booking is bumped (#5403).**
-  The **Bookings bumped** notification setting ("Alerts when a pending booking
-  is bumped by another booking") had stopped doing anything: when the nightly
-  pending-booking job released a booking because its dates had filled up, the
-  member was emailed but officers were not. Officers who have the setting on
-  (it is on by default) now get the
-  **Admin Booking Bumped** email each time it happens, once per booking.
-
-  The alert names the member, the stay dates and a short booking reference, and
-  says why the booking was released, including when the member had asked for
-  the whole booking to be cancelled if their guests could not come. It names
-  the lodge when your club has more than one active lodge, or when the booking
-  is at a lodge that has since been archived; a one-lodge club's alert leaves
-  the lodge out. The Daily digest's "Bookings Bumped" line now counts these
-  alerts instead of always reading zero.
-
-  The template no longer has a "triggering member": the nightly job has no
-  triggering booking to name. If your club saved its own wording for this
-  email using that placeholder, the email editor shows a warning naming it;
-  swap it for the placeholders now offered, or restore the default. A saved
-  subject without the booking reference makes the digest count two bumps for
-  the same member as one, and a club with more than one lodge that saved its
-  own wording should add the lodge placeholder on a line of its own.
-- **Two one-off upgrade tools for clubs that ran version 0.9.0 or earlier are
-  gone from this release (#5404).** `xero:audit-invoice-rounding` replayed the
-  club's own booking data to flag invoices issued before the fix that might
-  carry a one or two cent rounding drift, and
-  `payments:backfill-cancel-flattened` tidied the stored status of payments
-  that cancellations on those early versions had marked as failed. Neither
-  changes how bookings, payments or invoices work today.
-
-  Only a club that ran version 0.9.0 or earlier and never ran them would still
-  want them. They remain available in the `v0.14.0` release tag, with their
-  instructions in that tag's documentation, but they were not tested against
-  any later database schema, so run them against a copy of your database.
-
-  The upgrade guide now says how long a one-off upgrade tool stays: two minor
-  releases, so a tool for the upgrade to 0.14.0 ships in every 0.14.x and
-  0.15.x release and is gone from 0.16.0. Patch releases do not count, and a
-  club that skips a release still finds the tool. It also says plainly that
-  the deploy script checks that you are deploying a published release, not
-  that it is the next one after yours.
-- **An unused officer endpoint for a member's family links has been removed
-  (#5405).** `GET /api/admin/members/[id]/family` had not been called by any
-  screen since July 2026, when the two officer booking screens that used it
-  moved to their own endpoints. Nothing an officer or member sees changes.
-
-  If a fork or an external tool still calls it, it will now get a 404. Use
-  `GET /api/admin/bookings/eligible-family` or
-  `GET /api/admin/bookings/[id]/eligible-family` instead: they return the same
-  shape, and need permission to edit bookings where the removed endpoint needed
-  permission to view memberships.
-- **Three settings columns nothing uses are no longer named in the app's
-  database queries, ahead of removing them in the next release (#5396).** They
-  are a retired multi-lodge module switch, a waitlist notification preference
-  that was never offered, and a retired school hut-leader switch. Nothing a
-  member or officer sees changes, and this release changes nothing in the
-  database: the three columns stay where they are.
-
-  The reason for doing it in two steps is upgrade safety. While one release is
-  being replaced by the next, the old one is still saving settings, and every
-  save names every column it knows about. Removing a column the old release
-  still names would make those saves fail until the switch-over finished. From
-  this release on the app no longer names the three columns, so the next release
-  can remove them safely. Notes in the code that said the multi-lodge column was
-  already safe to remove were wrong for exactly this reason and have been
-  corrected.
-
-  One visible detail: a member's personal-data export no longer lists the
-  never-offered waitlist preference. No one could ever set it, so the export
-  loses nothing about the member.
-- **Three small corrections to the Opening Credits and Exempt tax category
-  checks (#4988).** They come from the review of the opening-credit import.
-
-  The Xero health check and the configuration import's warning now say what
-  happens on a card booking when Exempt has no usable rate: the booking's Xero
-  invoice operation fails, and an officer retries it from the **Xero
-  Operations** list once Exempt is mapped. Both used to say only that spent
-  opening credits wait in the Xero queue, which is true of other bookings.
-
-  **Clear** on the Exempt tax category is now refused while Xero is
-  disconnected too, where the **Opening Credits** account is mapped and the
-  club is, or is scheduled to be, GST-registered. Before, it could be cleared
-  while disconnected, and spent opening credits then stalled once the same
-  Xero organisation was reconnected. A mapping chosen in a different Xero
-  organisation from the one connected now still clears.
-
-  The Xero health check now reports an **Opening Credits** account stored on
-  the Xero account another mapping uses. The account mapping already refuses
-  to save that, so it can appear only when two people save mappings, or one
-  saves while a configuration import runs, at the same moment. If the line
-  appears, choose an account for Opening Credits that no other mapping uses.
-- **The server no longer sends Sentry session data (#5262).** Server error
-  reports carry the installed version so they can be sorted by release, and
-  that tag is meant to be all it adds. With a server Sentry address set, the
-  Sentry software was also sending two things of its own accord: a count of
-  requests by outcome for each minute, with the version and environment, and
-  session updates for the server process when an error was reported before its
-  first request, or when it exited without serving one. Both are now switched off. The request counts held only
-  the minute, the totals, the version and the environment.
-
-  Error reports and performance traces are unchanged and still carry the
-  version. Sentry gets no session data from the server for its release-health
-  figures. Nothing to set or change.
-- **The database container's health check now waits for the real server (#5407).**
-  On a brand-new database volume, the check could report the container ready a moment before the database finished its first start, which rarely made a start-up step fail with "the database system is shutting down". The check now connects over the network port, which only the real server opens, and allows a 60-second start-up period before failures count.
-  No operator action is needed. Existing databases and running sites are unaffected.
 - **When a waitlist offer lapses, the place goes to the next person (#5410).**
   An offer that ran out used to be offered straight back to the same member in
   the same run, because they were still first in the queue. A member who was
@@ -839,6 +213,574 @@ and are folded in the same way.
   Back" email, which also shows the member's existing place in the queue. A
   club that has saved its own wording for either email keeps that wording; use
   **Restore Default** on the email's template page to take the new text.
+- **A read-only audit now counts the bookings the old mid-stay edit pricing may
+  have got wrong.** Before v0.14.0, editing a booking after its stay had started
+  could bill a guest again for nights after their stay ended (#2743), or credit
+  nights back at the rates and membership standing of the day rather than the
+  rate the member paid (#2744). Those bookings were left as they were, and nobody had counted them.
+  `pnpm run bookings:audit-mid-stay-edits` lists each such edit made before this
+  install took the fixes, with the amount at stake and whether the history shows
+  it for certain or a person needs to check; `--summary` prints the counts
+  alone. It changes nothing. Whether to credit or refund anyone is decided on
+  [#5242](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/5242);
+  `docs/MAINTENANCE.md` has the runbook.
+- **Every booking edit now settles the price the member was shown, or stops (#5238).**
+  Since v0.14.0 an ordinary edit refused to save when the price had moved since the member saw it. Three other ways of saving a change still worked the price out again at save time, so a change-fee band, a rate or a promotion that moved in between could charge or refund a different amount from the one the member agreed to. They now behave the same way:
+
+  - A member moving two of their own bookings together. When a change would leave another of the member's bookings without an adult, the offer to move both now holds each booking's price. If either price has moved by the time the member accepts, neither booking is changed. The panel shows the new offer and says nothing was saved, so the member can choose again.
+  - Date changes sent to the date-only save. These now check the price shown and refuse if it has moved, with nothing charged, refunded, invoiced or emailed.
+  - A save that carries no price at all is now refused with "This page is out of date. Reload it, check the price and save again." Only a page left open from before this release, or a script, sends one. Reloading the page fixes it.
+
+  Officers approving an exception or carrying out a change request are not affected: those changes have no preview, and they are priced when they are carried out, as before.
+- **The lodge kiosk shows adult cover from another booking in a Group Trip
+  again, instead of always saying it needs re-checking (#5239).** At a club
+  that lets an adult in one booking cover the children in another booking of
+  the same trip, a hut leader now sees the real figures on those cards - for
+  example *1 of 2 nights covered*, from *another booking in the same Group
+  Trip* - once the kiosk can confirm the answer is current.
+
+  It still says *needs re-checking* whenever it cannot: while a change to
+  another booking in the trip is waiting to be checked again, at a lodge whose
+  adult cover rule sends bookings to a Booking Officer rather than stopping
+  them, after the Group Trip cover option has been switched off, for a very
+  large trip, in the trips of an adult booked on 50 or more upcoming stays
+  whose membership changes, and for a stay that is already over. Bookings last checked
+  before this release keep saying *needs re-checking* until they are next
+  checked. See [the lodge guide](docs/guides/lodge.md#group-trips-on-the-day-list).
+- **Officers can correct a school's email address and phone number in the app
+  (#5245).** Until now a school's own email and phone were saved once, from its
+  first booking request, and the only fix was to edit the school's Xero contact
+  by hand, which still left the app's copy wrong.
+
+  An officer who can edit bookings now presses **Edit school details**, either
+  beside a school's booking on **Bookings** or under the school notice in
+  **Correct this request**. Emails and invoices to the school use the new
+  details from then on; anything already sent is not changed. The school's Xero
+  contact is updated for you. If Xero refuses the change, the dialog shows why
+  and offers **Retry sending to Xero**. A school with no Xero contact yet gets
+  the corrected details on its first invoice. The school's name in Xero is
+  never changed.
+
+  A later booking request still never changes the saved details, even if it
+  types different ones. If two officers edit the same school at once, the
+  second save is refused with "Changed by someone else" instead of overwriting
+  the first. Each change is recorded in the audit log with the old and new
+  values.
+- **A link from an old club email to a removed booking now says what happened, to the people entitled to know (#5266).** Opening a booking the club has removed used to show the plain "no such page", exactly as if the link had never worked. Now the booking's owner, or a member who was a guest on it, sees "This booking has been cancelled or removed. Contact the club if you need to know more." The same goes for the guest-consent link: the guest it was sent about, or the family adult answering for them, is told the booking was removed.
+
+  Everybody else still sees the plain "no such page", including a Booking Officer or read-only admin who is not on the booking and anyone holding a forwarded or guessed link, so a link tells a stranger nothing. A Full Admin still sees the removed booking's full record. Nothing changes for someone who is signed out: they are asked to sign in first, as before.
+- **Remove from work party is now refused on a booking marked paid with no payment record at all.**
+  Officers could remove the work party from such a booking, which would leave it paid and holding beds while owing what the work party took off. It is now refused like any booking marked paid with no money taken: cancel it, or ask the treasurer. No current path creates this shape, so only old or hand-edited data is affected (#5338).
+
+### Payments, refunds and credit
+
+- **A bank or cash hand-back is now recorded in the member-money journal when
+  the task is raised, and paid there when the treasurer marks it paid
+  (#4516).** Such a task cannot be dismissed for now: officers mark it paid
+  once the money has gone back, or leave it open. Dismissing with a reason
+  comes in a later update. A card refund shortfall's part to check can still
+  be dismissed once the officer has confirmed the card refund reached the
+  member, and the refund a cancellation or a booking change handed to the
+  treasurer because the cardholder disputed the card payment can be dismissed
+  once the dispute is lost for at least that refund; lost for less, officers
+  can reduce it by the lost amount and the rest stays owed. A lost dispute is
+  counted once across all the refunds on that card payment, oldest first, and
+  a refund it is set against cannot be marked paid; each reduction is recorded in the audit
+  log as a payment entry, read by those who already read payment entries. Officers are emailed a dispute-specific
+  alert for that refund. A late card payment the treasurer keeps is recorded as
+  already billed where an invoice covers it, and as extra booking revenue only
+  for the rest.
+- **Edit reviews and "Paid another way" no longer spend a superseded card
+  payment's money (#4879).** When a replaced card payment is captured anyway,
+  the app queues its own refund for that charge. Completing an edit's financial
+  review by card refund, or marking a different failed card refund as paid
+  another way, could take part of the same charge first, leaving that refund
+  short. Both now leave the charge to its own refund. A review that only fitted
+  by using that money is refused and stays open. Marking the superseded refund
+  itself as paid another way still records the payment against its own charge.
+- **A saved-card charge that was interrupted no longer leaves a booking
+  confirmed but unpaid (#4993).** When the app charges a member's saved card,
+  it first marks the booking Confirmed so its beds are held while the card is
+  charged. If the app stopped part-way through, or could not hand the booking
+  back after the card was declined, the booking stayed Confirmed and unpaid,
+  holding beds, until someone noticed.
+
+  Each claim is now recorded on the booking. The confirm-pending job returns
+  any such booking that has been stuck for more than 30 minutes to Pending,
+  and charges it again in the same run by repeating the original attempt, so
+  the card is never charged twice. Both events appear in Admin -> Audit log as
+  critical payment entries ("Interrupted saved-card charge returned to
+  Pending" and "Saved-card charge claim could not be released"). There is
+  nothing to configure.
+- **A club moving in from another system can now load its people and its
+  members' credit in one checked pass (#4988).** The member CSV import takes
+  two new optional columns: **Membership Type**, which gives each new member that type
+  for the current season, and **Family Key**, which puts new members who share a
+  key into one family group. On **Refunds & Credits**, a new **Opening credits**
+  card imports a CSV of the credit members held in the old system. It shows
+  every line and the total before anything is posted, posts the whole file once
+  with one approval, and can reverse the batch, with a reason, until any of it
+  is spent. Opening credits send no email and make no Xero or card call. When a
+  member spends one, the Xero credit note is coded to a new optional **Opening
+  Credits** account mapping, for example a member credits held account, or to
+  the hut fee refunds account while it is unset; never to goodwill. While
+  that mapping is set, the spent credit is its own line, sent with the Xero
+  tax rate mapped to the **Exempt** tax category; a GST-registered club maps
+  Exempt first, and the account mapping refuses the Opening Credits account
+  until it has, or on an account another mapping already uses. While the
+  account is mapped and the club is, or is scheduled to be, GST-registered,
+  clearing Exempt is refused, and the Xero health check
+  warns a club that has no usable Exempt rate, for example after scheduling a
+  GST registration, which is never refused for this. A configuration import
+  is held to the same shared-account rule, and warns where Exempt is not
+  mapped. A club that leaves the mapping unset sends exactly the
+  credit note it sent before. A
+  new guide, *Moving in from your old system*, sets out the load order, a safe
+  way to carry over stays that are already paid, and the totals to check
+  against the old records. Importing future bookings is coming separately
+  (#5005).
+- **A price increase's retry no longer interrupts a member who is confirming a later card request with their bank (#4755).** When an increase's card request failed to be created and was waiting on a retry, and the member was meanwhile on their bank's 3D Secure page for a later request, the retry replaced that request: the bank page failed, or a payment the member had just finished was refunded and asked for again. The retry now waits, checking every 15 minutes, so the member can finish; the earlier increase is then asked for on its own. A bank page left open for more than an hour counts as abandoned, and the retry replaces it with one request for both amounts, as before.
+- **A price cut on a card booking Stripe has no record of is now refunded by
+  bank transfer instead of being left owed to a card forever (#5212).** A few
+  bookings are recorded as paid by card although Stripe holds no payment to
+  refund against. When a date change, a batch edit, a removed guest or a guest
+  accepting their place lowered the price of one, the change recorded a card
+  refund as owed, but nothing could ever send it, so the member was told a
+  refund was on its way that never came.
+
+  Such a change now does what a change to a booking paid by internet banking
+  does: it puts one refund task on the **Money to settle** card for the
+  treasurer, and the Booking Modified email tells the member the club will
+  refund them by bank transfer. No card refund is recorded as owed. Choosing
+  account credit is unchanged, and a booking Stripe does hold a payment for is
+  refunded to the card as before.
+
+  One limit remains: on most of these bookings the treasurer cannot yet mark
+  the task paid back, because there is no card charge on record to set the
+  refund against. **Such an open task may already have been paid**, so it can
+  look unpaid when it is not: before paying one, check Xero and the club's
+  bank account for a refund already sent for that booking. After paying,
+  record the refund in Xero against the change's credit note, tell the other
+  finance officers (the booking, the amount and the date paid) and your club
+  administrator, and leave the task open until #5290 lets you close it.
+
+  Nothing already recorded is changed. If an earlier edit left a card refund
+  owed on such a booking, it stays as it was and still needs settling by hand.
+- **A cancel made just as a bank transfer is matched no longer credits the invoice correction as cash (#4449).** When Xero's record of a paid invoice could not say exactly how much cash came in, the app recorded the bank transfer at the booking's stored price and counted the invoice correction notes against it a moment later. A member cancelling in that moment could be given account credit for the corrected amount as if they had paid it. The payment's refunded total is now worked out in full when the transfer is matched, and the credit-note sync works it out again under the same lock, so a cancel straight afterwards sees the net amount the member actually paid. Nothing changes for operators.
+- **A saved-card payment that arrives after the booking was paid another way is now always reported (#5240).**
+  If a saved-card charge went through but the app stopped before marking the booking paid, and the booking was then paid another way (account credit, a $0 total, or the group organiser), the card payment that arrived later used to be kept with nobody told. The administrators now get the same "Kept card payment" alert as for any other card payment kept on a paid booking, at most once a day per payment. If the card payment is still not matched to its booking, after an hour the payments task sends that alert itself, giving the same reason the payment's own arrival would have given. It waits instead when another payment (card, cash or bank) already settled the booking, for the card payment's own arrival, which refunds it as a duplicate, so nobody is told a payment was kept that is then refunded. It also waits while a cancellation or refund in progress holds the money, checking again each hour. If that arrival has not come a week later, the administrators get a "Kept card payment" alert saying the saved-card payment was never settled. A card payment alerted this way can still be refunded automatically if Stripe later sends it again. On a booking that is not paid, a card payment still unmatched after a week is written to the error log for someone to check by hand.
+  When a duplicate card payment is refunded by the background retry rather than at the first attempt, the booking history now names the payment that settled the booking, as it already did for a refund made straight away. No money moves differently.
+- **A lost card refund that fails late no longer wipes out a card refund
+  shortfall the treasurer already paid back by bank (#4488).** Example: a
+  $300 booking paid $200 by card (charge A) and $100 by internet banking
+  (charge B) is cancelled. The $200 card refund is lost, so the treasurer
+  closes it "Paid another way" and pays back the $100 the card could not carry.
+  If Stripe later records that lost card refund and then reports it failed,
+  charge A used to drop to $100 and the payment to show $200 refunded while
+  $300 went back, offering $100 that could be refunded a second time. It now
+  stays at $200, and the payment at $300. The same holds for a capacity race's
+  shortfall paid back by bank. An ordinary bank hand-back on another charge is
+  still not counted. Payments already left short are not repaired: the
+  read-only `pnpm run payments:audit-refunded-total` now counts this bank cash
+  and lists any such payment for a person to correct.
+- **A card payment's refunded total keeps an earlier booking edit's credit note when a later note syncs from Xero, and never rises above what Stripe recorded (#4444).**
+  The refunded-total recount now finds every payment's edit credit notes through its Xero invoice, not only a bank transfer's. Before, a card payment with two edit notes could read only the latest one and raise a false "Xero may be missing a credit note" alert to the treasurer. A note the payment also links as its own refund note is counted once. By the owner's decision of 23 Nov 2026, a card payment's recounted total is now capped at the refunds Stripe recorded, as an organiser-paid child's already was, so an old card refund recorded as two Xero notes can't count twice. Where Xero shows a refund before Stripe's sync arrives, the total waits for that sync. The Stripe raise-only floor and the bank-transfer floor are unchanged.
+- **A late-notice change fee on a booking paid with account credit or a promotion is now recorded on its payment (#5039).**
+  When a member moved the dates of a paid booking that cost them nothing in cash, because credit or a promotion covered it, and the move made the stay cheaper or cost only the fee, the fee showed on the change history, the Xero invoice and the booking ledger but not on the payment. The amount owed was short by the fee. It is now recorded on the payment once, as for a booking paid by card or bank transfer. Bookings changed before this release are not corrected.
+  Credit clamping also includes the newly recorded fee when payment has been captured but the booking is still pending. A missing payment row now produces an error log if an edit attempts to record a fee.
+- **A refund debt withdrawn after the booking's owner was merged into another member now moves to the surviving member in the member-money journal (#5191).**
+  When an officer keeps a late card capture or dismisses a card refund shortfall's part to check, and the booking's owner has since been merged into another member, the journal used to leave the withdrawn amount on the merged-away member, which the nightly census reported as a merged-debtor balance. The reversal now carries that amount to the surviving member, the way a reversed receipt already did, and carries the debt itself too when it was posted on the merged-away member after the merge. An appeal's approval released because its card refund could not be sent now locks the booking before the request, as the approval does, so it reads the same owner. No member is paid or charged differently; rows posted before this change are not corrected.
+- **A lost card dispute that Stripe later reports won now puts the member's refund back on the queue (#5197).**
+  While a dispute reads lost, an officer can dismiss or reduce the refund task it covers, because the cardholder already has the money back. If Stripe later turns that loss into a win (a rare "late win"), the money is the club's again and the member is owed it: the app now reopens each refund task dismissed for the loss, with the refund owed again in the club's records, and the "Lost card payment dispute now won" email names each one. It also names any task the app could not reopen, with the reason, so an officer can reopen it under Finance → Payments, and any reduction made for the loss, which is owed to the member again and is left for the treasurer to pay by hand. Reopening such a task by hand now owes the refund again too, and a booking change's refund dismissed for a lost dispute after its booking was cancelled can now be reopened. No money moves by itself.
+- **The booking ledger census now checks bank and cash hand-backs against the member-money journal (#5185).**
+  `pnpm run booking-ledger:census` reports five new integrity findings that hold its gate: a hand-back raised with no refund debt in the journal, one marked paid with no payment in the journal, a payment that paid no debt although the debt is in the journal, a debt whose open amount differs from what its task still owes (including a debt left open after its task was deleted), and a late card charge the treasurer kept with no keep recorded. It also adds `JOURNAL_REFUND_PAYABLE`, which compares each booking's open refunds owed in the journal with what the booking's hand-backs and open card refunds still owe. `pnpm run member-money:refund-reservations` lists the same five findings. Hand-backs from before the journal started recording them are not listed. Both commands only read; nothing is changed, and what a member is owed is unchanged.
+- **A late-notice fee or price increase on a credit-paid Internet Banking
+  booking is now asked for before its Xero invoice exists** (#5288). When a
+  booking paid in full with account credit has no primary Xero invoice yet and
+  an edit makes it cost more, the member's Booking Modified email now says
+  "The amount now due on this booking is $X by Internet Banking. This replaces
+  any earlier amount we asked for." with the payment reference. $X is what the
+  booking's new Xero invoice will show as due: the price and every change fee
+  recorded on the booking, less the account credit already applied. So an
+  earlier fee nobody was asked for is asked now, credit the club kept from an
+  earlier reduction is not asked for twice, and a member edited twice before
+  the invoice links is told the one amount to pay, not two to add up. A
+  booking whose invoice is already linked keeps the "An additional Internet
+  Banking payment of $X is required" wording, because each of its edits has
+  its own invoice. For the credit-paid booking, the edit raises its Xero
+  invoice there and then and allocates the credit against it. Xero does not
+  email this invoice, because its email would go out before the credit was allocated and
+  show the full price; the Booking Modified email is the only ask. A guest
+  removal that releases a promotion is covered the same way, and its email now
+  carries the payment reference. A booking with a bank transfer already
+  recorded is left as it was: its increase stays in the census as money nobody
+  is asking for, for the treasurer to invoice. With Xero switched off the email
+  still goes and nothing is queued, and an edit that settles a booking at $0 no
+  longer queues its Xero invoice while Xero is off either. The booking ledger
+  census (`pnpm run payments:audit-booking-ledger`) now lists money owed on a
+  Xero invoice under its own heading instead of as money nobody is asking for.
+- **A bank-transfer payment's refunded total no longer goes stale or wrong after Xero changes (#5289).**
+  Five gaps left after #4449 are closed. A price correction later voided or deleted in Xero is now taken back off the payment, even when the app's first look at the note is the voided one, so a later cancel gives back the right amount. The app's own allocation of an edit's credit note, and a payment found only through its invoice link, now wait for a bank-transfer settle running at the same time, so a cancel straight after reads the right figure. A $100 correction beside a $200 bank refund whose credit note is still waiting to go to Xero no longer drops the total to $200 or tells the officer a credit note may be missing. A card payment's refunded total is never lowered by Xero again: it is kept, logged and alerted, as before #4449. And the alert a bank-transfer settle owes when it keeps the club's recorded refunds is now recorded with the change, so it is sent exactly once even if the app stops part-way, and it stays owed until it reaches an admin or waits in the email retry; the hourly limit on other Xero alerts no longer swallows it. The booking's staff timeline shows it as "Bank-transfer refunds kept above what Xero shows", and screens that read a booking's cancellation figures skip that entry. The booking repair tool no longer switches back on an allocation Xero removed, even one removed while the tool runs; it leaves it for an officer to review. A credit-note reading from Xero that carries no status no longer turns the note's allocations off. A correction voided in Xero while a bank-transfer settle is running is no longer counted by that settle and then read by a cancel straight after: the void now waits for the settle and takes the correction back off before the cancel reads the payment (#5251). No database change. A payment already left wrong by a voided correction is corrected the next time that note syncs.
+- **A failed saved-card charge no longer says the booking went back to pending when it did not (#5279).**
+  When **Confirm pending guests** (or the saved-card charge an administrator runs) fails and the booking cannot be handed back straight away because the database is busy, the officer is now told the truth: the booking stays confirmed but unpaid for now, and the next scheduled pending-booking run returns it to pending automatically, within a few hours. The usual case, where the booking is handed back at once, keeps its existing wording. Nothing about charging, releasing or recovering the booking changed.
+  If the card network is still processing the payment at that moment, the message instead says the booking stays confirmed until the payment finishes: paid if it succeeds, returned to pending by the next scheduled run if it fails.
+- **The edit screen no longer offers a bank-transfer refund as "Refund to original card" (#5303).**
+  When a change lowers the price of a booking paid by Internet Banking, or of a card booking Stripe holds no record of, the club's treasurer refunds the difference by bank transfer. The price summary now labels that choice "Refund by bank transfer" instead of promising the card. Card bookings Stripe can refund still read "Refund to original card", and the account-credit choice is unchanged.
+  Moving two linked bookings together (an adult and the booking relying on them) asks one "Return method" question; its refund option is now labelled the same way, booking by booking, and says both routes where the bookings were paid differently.
+- **An edit that lowers the price of a disputed card booking no longer refunds
+  or credits the member.** While the member's card payment is disputed (open or
+  lost), changing the dates, removing a guest or a batch edit records the change
+  and hands the whole reduction to the treasurer as one task naming the dispute,
+  as a cancel already did. The edit screen and the Booking Modified email say
+  the refund is with the treasurer, and an officer review can no longer choose
+  account credit for a disputed payment. Finance editors also get one more
+  email if a dispute reported lost is later reported won, so the Xero loss
+  entry can be reversed; `DEPLOYMENT.md` describes the steps.
+
+### Membership
+
+- **Subscriptions now say plainly when invoicing needs Xero, and no longer queue
+  invoices that would go out late (#4986).** A club that does not use Xero used
+  to see only a missing Xero account-mapping exception on the Subscriptions page,
+  pointing at a screen it cannot open. With the Xero integration module off, the
+  page now explains that subscription invoicing needs Xero, still previews what
+  is owed, and points to **Mark as paid (manual)** for members listed for the
+  season. **Confirm and queue annual batch** and
+  **Retry** are disabled.
+
+  With Xero off, no subscription or joining-fee invoice work is written at all.
+  Previously it waited, unseen, and went out the day Xero was switched back on.
+  Approving a membership application still succeeds, and warns that the new
+  member was not invoiced. Charges queued before Xero was switched off are
+  counted on the page, with what to check before switching it back on.
+  The Modules guide now lists every feature that needs Xero and the manual
+  alternative for each.
+- **Billing and booking now ask one rule whether a member owes a subscription, and nothing changes until your club chooses it (#5190).**
+  Until now, billing (who is invoiced) and booking (who must pay before booking) could disagree for two kinds of member: a child on an always-required membership type, whom billing invoiced but booking let through, and a member with a saved "Not required" record on a type that owes, whom booking let through but billing still invoiced. A club can now choose one rule for both: whether an exempt age tier exempts a member on an always-required type, and whether the age on the first or the last day of the season decides the tier. Once chosen, a saved "Not required" record no longer exempts anyone on its own, and any untouched "Not required" record for a member who now owes is updated.
+  Every club arrives on **Not chosen**, which keeps both answers exactly as they were. Choosing it needs both Membership edit and Finance edit (owner decision 23 Nov 2026). It is chosen under **Who owes a subscription** on the Subscription lockout page, which previews who a proposed rule would start or stop charging before it can be saved (see the next entry); the lockout settings API and a configuration import (full admin) can also set it. A chosen rule cannot be set back to Not chosen. If you deploy blue-green, do not choose a rule until the old colour has drained.
+  One change applies to every club straight away: a member covered by a no-invoice fee is now treated as paid for booking, since they were never sent an invoice to pay. The admin members list, its export and the subscriptions list now show who billing invoices until your club chooses a rule, and the chosen rule after that. So, while Not chosen, a child on an always-required membership type now counts as owing there, as billing invoices them, even though booking still lets them book. Organisation and school accounts on an always-required type keep showing as owing.
+- **Rows marked "Not required" that billing treats as owing now say so (#5190, owner decision 22 Nov 2026).**
+  On the admin members list and the subscriptions list, an active member who has a saved "Not required" record for the season, but whom billing treats as owing, shows as **Not invoiced**, as billing sees them, with the note "Marked not required, but billing treats this member as owing"; the "Not invoiced" filters and counts include them. The members export shows the same status and carries the note in a new last column, **Subscription Note** (empty for every other row), so no existing column moves. After upgrading, these are the rows to check: typically a child on an always-required membership type, or a member on an age-based type whose age tier now owes. If the member should not pay, move them to a membership type whose subscription is not required; if they should pay, leave them, and the next billing run bills them as their fee says (a no-invoice fee, or a family fee billed through another member, sends them no invoice of their own). For the current season, the note disappears once your club chooses its rule, because the member then either stops owing or their record is updated to "Not invoiced"; a record for another season keeps its note. A record a no-invoice fee already covers, or one already invoiced, paid or marked paid, never gets the note.
+- **Choose who owes a subscription on the Subscription lockout page, after seeing who it changes (#5190).**
+  The page has a new section, **Who owes a subscription**, that shows your club's liability rule in plain English (or **Not chosen yet**) and lets an officer with both Membership edit and Finance edit choose or change it. Each answer explains what it means for a member, with a worked example for the first question. Before the rule can be saved, **Preview changes** lists, for the current season, who would start owing (newly invoiced, newly asked to pay before booking, or both), who would stop owing (with any unpaid invoice number, for officers with Finance access, to void in Xero if it should not be paid), and which saved "Not required" records the save would reset to "Not invoiced". **Save rule** stays unavailable until a preview of exactly the chosen answers is on screen, and the confirmation says how many records were reset (and says so if records changed after the preview). "Age today" is listed but cannot be chosen yet.
+  The list of records to reset is now the same selection the save resets, as it stands when you save: it includes inactive and archived members, marked as such, whose records the save also resets but whom billing does not invoice unless they are made active again. Before, the list left them out. Each record also shows the status the members list gives that member today, so a member the list already shows as "Not invoiced", with the "Marked not required" note, reads the same in the preview. An AI app that saves the rule is now told how many records the save reset, as the page is.
+- **A Full Admin can unarchive a member (#5540).**
+  On the member's page, under **Lifecycle & Deletion**, an archived member now has an **Unarchive Member** action for Full Admins. It takes a reason and needs no second admin. It clears the archive only: the member goes back to cancelled, still inactive and unable to sign in, keeps their leaving date, and does not get back the family links the archive removed. No email is sent and nothing changes in Xero. A new **Archive history** list on the same card shows every archive (who requested and approved it, when and why) and every unarchive, newest first, across repeated cycles. See [unarchiving a member](docs/guides/membership-cancellations.md#unarchive-a-member).
+- **Subscription categories can now be set for many members at once, filtered
+  on the members list, and moved between deployments (#5248).** On
+  **Admin → Members**, tick members and choose **Set Subscription Category**
+  to set or clear their category for a season. A preview shows who moves from
+  which category to which and who is skipped and why; each member keeps their
+  membership type, and each change is written to that member's audit trail.
+  Members already paid or invoiced for the season are flagged: their invoice
+  for that season does not change. A category is set per season and is not
+  carried into the next one.
+
+  The members list has a **Subscription Category** filter, including
+  **Individual (no category)**, and shows each member's category under their
+  type and tier. The CSV export follows the filter.
+
+  **Export & Import** now carries subscription categories and their fee
+  schedules in the Membership fees category. Importing the same bundle twice
+  changes nothing; which member is in which category is not carried. Grouping
+  Xero contacts by subscription category is coming in a later release.
+
+  Both bulk actions, **Set Subscription Category** and **Set Membership
+  Type**, now handle each member the same way. If one member's change fails
+  unexpectedly, the others still go through. The failed member shows a plain
+  message, and the details go to the server log. A run in which nothing
+  changed and at least one member failed is recorded in the audit log as a
+  failure.
+- **Admin season pickers and season names now follow the club's financial year-end (#5259).**
+  A club sets the month its financial year ends in, but screens drawn in the
+  browser always assumed March: a club whose year ends in June still saw
+  "2026 - 2027 (Apr-Mar)" on Subscriptions, and the picker selected April-based
+  seasons. The year-end now reaches those screens from the server, so the
+  season each picker selects and the name it shows both follow the setting. On
+  15 June 2026 a June club's Subscriptions screen opens on "2025 - 2026
+  (Jul-Jun)", the season it is still in. This covers Subscriptions, Membership
+  Types roll-forward, a member's seasonal membership card, summary strip and
+  subscription history, the two bulk membership dialogs, the member profile
+  and the member data export. The routes behind them, the member imports,
+  creating a member and changing members' roles in bulk now default to that
+  same season too.
+
+  Saving a new year-end on the Subscription lockout page, or disconnecting
+  Xero, now redraws the admin screens so they pick up the new month at once.
+  If Xero is slow to say which month the club's year ends in, admin pages no
+  longer wait for it: after two seconds they use the last month the server
+  knew, and catch up on the next page.
+
+  Clubs whose year ends in March, which is every club running today, see the
+  same seasons and names as before. One small difference: between January and
+  March, the two bulk membership dialogs briefly showed the calendar year as
+  the current season while they loaded. They now show the club's season year
+  from the start, which is the value they settle on anyway.
+
+### Xero and accounting
+
+- **The Xero repair tool no longer reports a false refund-amount mismatch on a
+  bank-transfer payment with several refund notes (#4328).** A later hand-back
+  or card refund on a bank transfer gets its own Xero credit note, but the
+  tool compared the whole refund with the payment's first note alone, so a
+  payment whose notes added up correctly was still reported as wrong. An
+  officer who "corrected" that note credited the member twice.
+
+  The tool now adds up every live refund note on such a payment and reports a
+  mismatch only when together they differ from the payment's cash refund (a
+  refund of a late card payment Xero never received is left out), listing each
+  note for an officer to check in Xero. A note resolved by hand whose amount
+  cannot be read is reported as notes that could not be totalled. It never changes a note itself, and
+  `--apply` queues nothing for this finding.
+- **The club's GST/tax treatment is now a dated schedule a Full Admin can
+  change from the Xero settings screen (#4632).** `/admin/finance/xero` has a
+  new "GST / tax treatment" card showing the treatment in force and any
+  future change already scheduled. A Full Admin can schedule a change - GST
+  registration, the rate, and the Xero tax code it invoices under - for a
+  future date; Xero's own tax-rate list is checked first, so a code Xero
+  cannot carry is refused rather than saved on a guess. A booking, membership
+  charge or other Xero document keeps the treatment in force when it was made
+  for its whole life: nothing already invoiced, credited or posted changes
+  when the schedule changes. A place in a group booking takes the organiser's
+  booking's treatment, so the group's combined invoice and the journal agree.
+- **Download invoice when the club does not use Xero (#5066).** With the club's Xero module off, the booking page's **Download invoice** button saves an invoice the app makes from the booking, and the **Invoice and credits** card shows the same figures. The invoice is titled **Invoice** and comes from the club's legal name and postal address, with the lodge named as the place of stay; it shows the download date and booking reference (no invoice number), one line per guest for each run of nights at one price, one line per promo code, any change fee, the total, then account credit applied, paid less refunds and credits returned, anything kept under the booking's change terms, and what is still to pay. It carries no GST wording and no bank details. A booking awaiting the club's review gets one marked **Not yet approved**. The booker, admins and booking officers can download it; there is none for a cancelled, draft or waitlisted booking, a place the group organiser pays for, or a night still awaiting a price, and the page asks the member to contact the club instead for a booking that already has an invoice in the club's accounts, one with an extra charge raised (even if withdrawn), or one made in a period the club recorded as GST-registered (for a group place, when its organiser's booking was made) until the "Tax invoice" form is built (#5291). A single statement PDF for a Xero club's booking is #5292. Each download is recorded in the audit log under Booking. **Club identity** gains **Legal name** (defaults to the club name) and **Postal address** fields for it. Nothing changes for a club with Xero on. Operators: one additive migration runs on the next `migrate deploy`.
+- **Supplementary invoices and updated booking invoices are now checked against
+  the booking's ledger too.** When a booking change raises a supplementary
+  invoice in Xero, or an issued booking invoice is updated, the app records
+  whether what was sent matches what the ledger says that change charged, or
+  why it does not. What is sent to Xero, and when, is unchanged. Clubs need to
+  do nothing.
+- **Refund credit notes and their payments are now checked against the
+  booking's own ledger.** When the app raises a refund credit note in Xero, or
+  pays one, it records whether the note matches the refund the ledger says is
+  owed, and whether the payment matches the cash that left, or why not. What is
+  sent to Xero, and when, is unchanged. Clubs need to do nothing.
+- **The Xero invoice that returns a failed card refund's money to the Stripe
+  account is now checked against the booking's own ledger.** When the app
+  raises that invoice at a "Paid another way" close, it records whether the
+  invoice matches the failed refund the ledger reversed, or why not. What is
+  sent to Xero, and when, is unchanged. Clubs need to do nothing.
+- **Download the booking's Xero invoice and credit notes (#5066).** When the club's Xero module is on, the booking page offers **Download invoice** beside **Edit Booking** once the club has raised the booking's Xero invoice: it saves Xero's own PDF, so members, admins and booking officers get the one invoice of record. A new **Invoice and credits** card lists each Xero credit note raised against the booking, each with its own download, a short summary from the booking's own records (booking total, any change fee, account credit applied, paid less refunds and credits returned, anything kept under the booking's change terms, and what is still to pay or due once reviewed), and a plain-words line when the club's accounts do not show the latest change: the invoice could not be updated, a credit for the change has not been made, or the invoice stays as it was issued because it can no longer be changed (for example once it is paid). Downloaded files start with the club's short name. A booking that also has an invoice for a later change shows a line asking the member to contact the club for copies instead. A guest on someone else's booking, a cancelled booking and a place the group organiser paid for by internet banking get no invoice, and nothing is offered while Xero is off. Each download is recorded in the audit log under Booking.
+- **New booking invoices now carry the club's own GST figure on every line, so Xero's GST matches the club's records to the cent (#5208).** The club's records work out a booking's GST once, on the whole stay. Xero used to work it out line by line, which could leave the two a cent or two apart on a booking. A new booking invoice for a GST-registered club now tells Xero the GST on each line, shared out from the club's own figure, so the two always agree. Prices, invoice totals and anything already sent to Xero do not change.
+
+  After every booking invoice it raises or updates, the app checks that Xero kept the GST it was sent. If Xero changed it, the app stops sending its own GST figures, Xero works the GST out itself on new invoices, and a "GST overrides paused" item appears on the Finance dashboard, in the Xero health check and on a new "GST overrides" card on the Xero page. A finance editor checks the listed invoices in Xero, ticks that they have, writes what they found and resumes. Nothing is re-sent.
+
+  Change-fee invoices raised after the first one, edit credit notes and group settlement invoices still let Xero work out the GST line by line. How GST is rounded is the club's to confirm with its accountant.
+- **A manual credit grant's Xero credit note no longer sticks in the queue after a contact repair (#5221).** When a member's Xero contact was stale, the app repaired it and tried again, but the retry stored the note without the details the Xero queue uses to recognise it. If that retry also failed, the note went back to the queue and was skipped on every pass, so the credit never got its Xero note and spending it kept waiting. The repaired request now keeps those details, built by the same code that queues the note at approval. A note that is already stuck is not released by this change: the pull request lists the database check that finds one and how to release it.
+- **A read-only report finds refund credit notes Xero voided that the app still
+  counts (#4336).** Before #4341, an older reading from Xero could undo the
+  app's record that a refund note had been voided, so the app could count a
+  refund as documented while Xero credits nothing. Nothing local can find these.
+
+  Run `pnpm run xero:revived-refund-note-report --list` once after upgrading
+  from v0.13.2 or earlier. It asks Xero about every refund note the app has an
+  active link to and lists each one Xero reports voided or deleted, with its
+  payment, booking and the amount the app counts, then totals per payment
+  source. A club with more refund notes than one day's share of Xero calls
+  carries on the next day with the `--resume-from` id the run prints.
+
+  It changes no booking, payment, credit, link or Xero record. It can write
+  API-usage rows and, if the Xero token needs refreshing, the new token, its
+  refresh lease and a credential audit row; a failed refresh alerts the admins,
+  as it would for the app. Its output names members' payments, so keep it
+  private. For each line, use **Sync from Xero now** on the booking. The steps
+  are in `docs/MAINTENANCE.md`.
+- **The Xero Account Mappings step no longer keeps reloading when its load fails (#5203).** On the Xero setup screen, the Account mapping step used to request the mappings again and again when they could not be read, so the error flickered in and out. The step now tries once each time the admin arrives at it; a failure stays shown until the admin presses **Refresh Xero reference data**, leaves the step and comes back, or reconnects Xero. The contact-group list on the Import and finish step already behaved this way and now shares the same rule.
+- **Card payments recorded in Xero are now noted against the card capture they came from (#4525, Ledger M13).**
+  Nothing sent to Xero changes. When the app records a Stripe payment on a Xero invoice (the booking's own invoice, a booking change's invoice or receipt, a kept late payment, or an officer's repair of a partly failed invoice), it now also writes a permanent internal note of which card capture those cents came from, under the payment's own key. A payment for more than its capture has left, or one whose capture the app's ledger has no record of, is noted as a mismatch instead. These notes are groundwork for the ledger sending Xero's documents itself later; a failure to write one is logged and never stops the payment.
+- **The Xero API Budget, health and mismatch panels no longer keep reloading when their data cannot be loaded (#5276).** On the Xero admin screen, the Xero API Budget panel, the health snapshot and the Contact Group and Contact Link Mismatches lists used to request their data again and again when the read failed, so the error flickered in and out. Each now tries once each time the admin opens it; a failure stays shown until the admin presses that panel's refresh button, closes and reopens it, or reconnects Xero.
+- **Map the club's tax categories to your own Xero tax rates (#5209).**
+  Once Xero is connected, a new **Tax categories** card on the Xero setup screen's account-mapping step and on the Xero page maps each of the club's four tax categories - Sales tax on income, Sales tax on expenses, Exempt and Zero rated - to a tax rate your Xero organisation provides, so no Xero tax code is built into the app. Sales tax on income is still set on the **GST / tax treatment** card and is shown read-only. Exempt is what a spent opening credit coded to an Opening Credits liability account will use; Sales tax on expenses and Zero rated are not used by any document yet. Only a Full Admin can change a mapping; other finance admins see it read-only. While the club is GST-registered, a line in a category that is not mapped is held back rather than sent with a guessed code, and the Xero health check warns when a mapped rate is removed or made inactive in Xero, or was mapped in a different Xero organisation. Nothing changes until you map a category: every document is sent exactly as before.
+- **Three small corrections to the Opening Credits and Exempt tax category
+  checks (#4988).** They come from the review of the opening-credit import.
+
+  The Xero health check and the configuration import's warning now say what
+  happens on a card booking when Exempt has no usable rate: the booking's Xero
+  invoice operation fails, and an officer retries it from the **Xero
+  Operations** list once Exempt is mapped. Both used to say only that spent
+  opening credits wait in the Xero queue, which is true of other bookings.
+
+  **Clear** on the Exempt tax category is now refused while Xero is
+  disconnected too, where the **Opening Credits** account is mapped and the
+  club is, or is scheduled to be, GST-registered. Before, it could be cleared
+  while disconnected, and spent opening credits then stalled once the same
+  Xero organisation was reconnected. A mapping chosen in a different Xero
+  organisation from the one connected now still clears.
+
+  The Xero health check now reports an **Opening Credits** account stored on
+  the Xero account another mapping uses. The account mapping already refuses
+  to save that, so it can appear only when two people save mappings, or one
+  saves while a configuration import runs, at the same moment. If the line
+  appears, choose an account for Opening Credits that no other mapping uses.
+- **A late booking-change payment refunded by bank is recorded once in Xero (#4381).**
+  When a treasurer closes the refund of a late card payment for a booking change as "Paid another way", and the booking's Xero invoice already bills that change, the app now records the payment against that invoice and credits the bank refund against it. It no longer raises a second invoice that counted the money as income twice and left the original invoice owing. The Xero repair tool lists such a payment when nothing in Xero records it yet, and names one it cannot match to a booking change so an officer can record it by hand. Where one Xero invoice already records the whole payment (the booking's own invoice, or another invoice covering the change), the bank refund note is raised against that invoice when the refund is closed. Where that cannot be told for certain, the dialog says to record the refund by hand, and the repair tool lists every such close with no bank refund note raised or queued. Where the payment is held as released credit, no Xero refund note is raised yet: one follows automatically once that credit is released (#4380), so the dialog and the repair tool say not to record it by hand, which would credit it twice. Closes made before this change are not repaired automatically.
+- **A group's combined Xero invoice is now checked against each joiner's ledger charges too.**
+  When an organiser settles a group by internet banking, the app now records whether the one combined invoice sent to Xero bills exactly what the ledger says each joiner's booking charged, or why it does not, and makes sure a joiner's charge is never recorded as billed by both that invoice and the joiner's own invoice. When the combined invoice is voided, or Xero no longer has it, that record is closed so the group's replacement invoice can take over. What is sent to Xero, emailed or voided, and when, is unchanged. Clubs need to do nothing. A new 15-minute job, "Combined group invoice cover release" (`combined-invoice-cover-release`), appears on the admin cron health page; it only closes those records and changes nothing in Xero.
+- **A refund credit-note retry no longer leaves the payment linked to a note Xero voided (#4279).**
+  When Xero created a refund credit note but a follow-up step such as the refund payment failed, pressing Retry repairs it. If the treasurer voided that note in Xero while the retry was running, and the retry was then reset as stuck, the payment could be left showing the voided note as its refund credit note until the job was finished or resolved by hand. The retry now links the note to the payment only when it finishes and still holds the job, and only if the note is still live, so a voided note is never linked back. No money moves differently: balances and refund totals already ignored voided notes. A link already left this way is not changed by this release.
+- **A refund of a late card payment that Xero recorded only in part is now credited back only for that part (#4383).**
+  When a late card payment for a booking change is recorded against an invoice with less room than the payment, Xero takes only part of it and an officer is emailed about the rest. If that payment was then refunded, the app used to raise a refund credit note for the whole refund, leaving Xero's Stripe account below the bank. The note now stops at the part Xero recorded. The rest of the refund appears on the Xero repair tool's record-by-hand finding, to record by hand only if an officer recorded the rest of the payment by hand as the alert asked. The officer's alert is unchanged, and refund notes already raised are not touched; one raised earlier for the whole refund may now appear in the Xero reconciliation report as refund coverage above the refunded total, which `docs/MAINTENANCE.md` explains how to settle. Such an earlier note is never read as a card refund that failed later, so closing a failed refund as "Paid another way" queues no Stripe reversal for it and the inbound recount takes nothing off for it. Where a Stripe reversal from an older close already undid such a note, it is not discounted a second time, so a later refund that fails is still reversed in full; a close made since this change reverses only the part Xero recorded, so the rest stays for the officer to reverse by hand and the app never reverses it again.
+- **A Xero contact-group mismatch that needs a person is now named where Stuck States sends you (#5234).** Stuck States could report "Contact group mismatches: 1" while the Xero page's mismatch panel said "0 mismatches" and named nobody. The entry was a member no grouping rule matches (often an organisation) whose Xero contact sits in a managed group; the re-sync never touches those, so they are still counted, but nothing said who or what to do.
+
+  The health tile, the Stuck States item and the panel now say how many entries are to re-sync and how many to review by hand. The panel lists each one to review by hand with the member, the managed group it sits in by name, and the fix: remove the contact from that group in Xero, or add a grouping rule that covers the member. The Stuck States links for contact group and contact link mismatches now open the Xero page at that section.
+
+  Pressing Refresh on the panel now re-fetches the contacts to review by hand as well, so one fixed in Xero drops off.
+- **Finance can now see overpayments and prepayments sitting in Xero (#5204).**
+  When a member pays more than they owe, or pays before any invoice exists, Xero holds the money as an overpayment or prepayment on their contact. The new **Finance → Xero Unallocated Payments** page lists every one that still has a balance: its type, date and balance, the member it belongs to (or "No member linked"), and a link to the contact in Xero. The list refreshes nightly, and an officer with finance edit access can refresh it from Xero at any time; a refresh that cannot read Xero changes nothing and says so.
+  The page is for looking only in this release. Allocate the money in Xero as before; turning it into member credit comes later. The database gains the tables that later work needs, unused for now; no existing data changes.
+- **A late card payment a treasurer keeps now gets its whole Xero record in the same save as the decision (#5220).**
+  When the change invoice for that payment had already been retired because the payment seemed never to arrive, keeping the payment revived the invoice in the same save (#4382), but two smaller pieces still ran afterwards in a step that could be lost to a restart or a database blip. Now the payment's receipt is queued in the same save where the revived invoice goes out unpaid, and where the payment does not cover the invoice (or another invoice is already linked or queued) the retired invoice is marked as captured in the same save. The officer email for that case still goes after the save, once; a crash in between can leave the mark without the email.
+- **Xero documents refused while Xero was paused are sent once it clears, and
+  any left stuck by older versions can be found and released (#5228).** When
+  Xero's "temporarily unavailable" pause, the daily limit or the environment
+  check refused a queued refund credit note, booking invoice, change credit
+  note, joining fee invoice or group invoice, the app put it back in the queue
+  in a form the queue could no longer pick up. It then sat there for good:
+  nothing reached Xero, and nothing failed or alerted. Such documents now go
+  back in the queue as they were queued and are sent on the next run.
+
+  Documents an older version left stuck stay where they are until the owner
+  releases them, and the Xero cron run now shows an amber warning while any
+  exist. Run `pnpm run xero:stuck-queued-report` once after upgrading: it lists
+  them and changes nothing. `--release` then marks exactly those as failed, so
+  they appear in Xero Operations; check Xero for each, then use Retry. A refund
+  note's Retry bills only what is still not covered by another note, so nothing
+  is credited twice. Nothing already in Xero is changed. The steps are in
+  `docs/MAINTENANCE.md`.
+- **The booking-vs-Xero repair tool no longer says an officer was emailed when the email did not go out.**
+  When the repair tool records a kept late card payment whose retired change invoice could not be re-issued, it marks that invoice captured and emails an officer. Its result line said "an officer emailed" even when the send failed. It now says what happened: an officer was emailed, the email did not send and is queued to retry, nobody receives Xero sync alerts, the club's email delivery settings skipped it, or the email could not be sent. The server log written when a kept payment's revived change invoice gets no receipt now words its message to fit every reason, and warns where the invoice may be left unpaid in Xero.
+- **The Xero contact group mismatch Refresh no longer says everything was re-synced when the 200 limit left some out.**
+  A Refresh on Admin → Finance → Xero health diagnostics re-syncs at most 200 flagged contacts of each kind (mismatches and members to review by hand). With more flagged, its success line read "Re-synced 200 of 200". It now counts out of the true total and says how to reach the rest, for example "Re-synced 200 of 340 flagged contacts from Xero at 9:15 am. The other 140 were not re-fetched; Refresh Xero Groups on the members list (or Refresh from Xero on Xero member grouping) re-reads every contact's groups." Another Refresh would re-fetch the same first 200, so the line points to the full groups refresh instead. The total counts distinct Xero contacts, so members sharing one contact count once. At or under the limit the line is unchanged.
+
+### Privacy
+
+- **The starter privacy policy now lists every outside service that can
+  receive members' information, and names your host from your own settings
+  (#5007).** Section 5 used to list only Stripe, Xero, Amazon SES, a general
+  hosting and backup line and Google Analytics, and a note in the policy asked
+  the club to name its host and region by hand. It now lists payments,
+  accounting, email, hosting, backups, Google, AI help, error reporting,
+  breached-password checks, address lookup, video meetings and the Alpine
+  Central Server, links to the privacy notice the register records for each,
+  and marks the optional ones "Only if the club turns it on". The host and
+  the place your data is held come from **Where members' data is held** under
+  Club Identity; until that is filled in, the page tells members to ask your
+  Privacy Officer. Backups move into section 5's list, and section 6 refers to
+  the host described there.
+
+  A privacy page that still holds the unedited starter text is updated once on
+  upgrade. A page your club edited is not changed: check its sections 5 and 6
+  yourself. Importing a configuration bundle exported before this release no
+  longer brings the replaced starter text back. Be on v0.14.0 or later before
+  you upgrade to this release: v0.14.0 added the hosting setting and the token
+  the new text uses, and a club that skips it shows the token as raw text.
+- **Hidden details are now removed from every uploaded image, and an image that
+  cannot be cleaned is refused (#5244).** Photos can carry where they were
+  taken, the phone or camera, and the owner's name. Since v0.14.0 the app
+  removed those from JPEG, PNG and WebP uploads, but animated GIFs, AVIF images
+  and SVG drawings were stored exactly as uploaded. Now every type is cleaned:
+  GIF comments and other hidden blocks are removed (animations keep playing),
+  AVIF hidden data is blanked, and SVG drawings are rebuilt from their drawing
+  alone, dropping metadata, comments, titles, editor file paths and scripts.
+
+  An image the app cannot confirm clean - a damaged file, an animated AVIF, an
+  SVG that loads something from outside itself, or a file that opens like an
+  SVG but is not an SVG drawing (for example, its root is not in the SVG
+  namespace) - is no longer stored with a
+  line in the server log. It is refused with a message asking for a fresh copy
+  from an image editor. This applies to the image library, the Image Manager
+  (the rest of a batch still uploads), member photos, the club logo, and a
+  configuration restore, whose dry run now names the file and blocks Apply.
+
+  Portrait photos taken on a phone now stay upright: their rotation was
+  dropped along with the other hidden details. A photo uploaded sideways since
+  v0.14.0 needs uploading again.
+
+  Two things are not removed: bytes hidden inside a GIF frame's picture data,
+  and the colour profile of a JPEG, PNG, WebP or AVIF, which can name the
+  device.
+  The privacy guide's "Hidden details in uploaded images" section explains.
+
+  **Images uploaded before this release are not changed** and may still carry
+  hidden details. The Image Manager guide's "Cleaning an older image" section
+  says how to replace one.
+- **Switching on AI Diagnostics now tells the administrator where club data goes,
+  and asks them to acknowledge it (#5243).** The AI Diagnostics card on Admin →
+  Modules states that each question sends excerpts of club data to Anthropic,
+  which may process them outside New Zealand, and what those excerpts include:
+  the question and the screen it was asked from, earlier questions and answers
+  in the same conversation, excerpts of the application's code, its built-in
+  guides and any private notes this deployment adds, records looked up to answer
+  it, and personal details held in member records only when the administrator
+  ticks the personal-details box for that question; once an answer includes
+  them, they are sent again with later questions in the same conversation.
+  Anything typed into the
+  question or a screen's search, including a name, is sent as typed. Save stays
+  disabled until the administrator ticks the statement, and the acknowledgement
+  is recorded in the audit log. A save built from a stale page can no longer
+  switch Diagnostics back on after someone else switched it off. Clubs that
+  already have Diagnostics on are not asked again; the same statement now also
+  shows on the AI Diagnostics page. There is no
+  zero-retention setting: the application sends Anthropic no retention
+  instruction, and a club that needs zero retention arranges it with Anthropic on
+  the account behind its Diagnostics key.
+- Older activity records that were kept for ever can now be given the
+  seven-year expiry new records get, counted from the day each was recorded
+  (owner decision, 20 Nov 2026, #5265). Nothing changes until the owner runs
+  `pnpm run audit:expiry-backfill`: its census and dry run only read, and its
+  apply asks for the total and for how many records the next nightly clean-up
+  would then delete for good. The eight member-deletion, member-archive and
+  family-suggestion record kinds held for a decision stay under Admin, which
+  members cannot see, by the same decision. See
+  [the audit retention runbook](docs/AUDIT_RETENTION_ARCHIVE_RUNBOOK.md#older-entries-with-no-expiry-5265).
+
+### Emails and notifications
+
+- **The "Your Request Was Approved" email now says what is really left to pay (#4069).**
+  When an officer approves a booking-rule exception that creates a new booking, the email's payment line is worked out from the money the club has actually received for that booking, not from the booking's status. It names what the booking costs less account credit applied and less money already held, and says whether the beds are held while it waits. A booking already covered (for example wholly by account credit) gets no payment line instead of being asked for money. A payment still pending, a refund made or owed, and a card charge that was replaced and is being refunded no longer count as money held. A stay a group organiser pays for says so and asks the member for nothing. Where the records cannot prove a figure (older back-filled payments, a disputed card payment, an older bank-transfer payment recorded without the amount the bank actually showed), the email names no amount and sends the member to the booking or the club rather than guessing.
+  Nothing else about a booking changes: no payment, refund, credit or status is written, and every other screen and email still reads what it read before. A club that has customised this email keeps its wording; an override that prints `{{amount}}` alone should keep `{{paymentNote}}` beside it, because `{{amount}}` is now empty when no figure can be vouched for.
+- **The "Quote accepted, ready for approval" email now opens the accepted requests.** Its review link used to open **Booking Requests → Public Requests** on the **Queue** filter, which lists every open request together, so the accepted request could be buried among them or sit beyond the first page. It now opens that tab on the **Accepted** filter. Emails already sent keep the old link and still open the Queue. (ALP-582)
+- **Failed emails can be tried again, and link to their booking and member
+  (#4963).** On **Email Deliverability**, an email that used up its automatic
+  retries could only be archived. A row that still holds a copy of its message
+  now has **Try again**: it goes back to the email retry job, which sends it on
+  its next run after re-checking suppressions, the booking's **No emails**
+  switch and the booking link. Nothing is sent from the button itself.
+
+  Rows that keep no copy (booking confirmations, door-code reminders, payment
+  and sign-in links), and emails about a booking that has since been deleted,
+  now say why they cannot be resent and link to the booking or member so an
+  officer can send a fresh message. A new **Total exhausted**
+  figure counts every exhausted failure, and a note appears when the list shows
+  only the newest 200.
+- **A once-only admin alert is no longer lost when the database fails at the wrong moment (#5255).**
+  Some admin alerts are sent once ever: the app notes that the alert has gone, then sends it. Since v0.14.0 a failed note is taken back so the next run tries again, but two rarer cases still lost the alert for good: the database stayed down for both attempts to take the note back, or it saved the note only after the app had taken it back. A new first task of the 15-minute payments job, **Once-ever admin alert sweep** on the cron health page, now finds a note that has had no email behind it for 15 minutes and takes it back, so the alert is sent on the next run. An alert is never sent twice because of it: the alert's email record and the note are written together, so whichever comes first wins.
+  Five alerts that are raised only at the moment something goes wrong (a capacity-race refund short of the charge, a refund whose recovery job could not be closed, a card refund past its charge, a booking change paid twice, and a Xero success after an officer resolved the job) are now stored so the same job re-sends them until an officer has them, for up to seven days. Before, the error log was their only record if the first send failed.
+  The alert about a superseded payment refunded automatically is now marked as sent only once a copy reached an admin or waits for the email retry job, or the club has switched that alert off, or the installation is a test or staging copy that holds back every email. Before, a send that reached nobody (nobody opted in, every copy suppressed, or a send that stalled past the sweep) still marked it sent, so it was never sent; now the refund's recovery job tries again. Its sent mark is now written twice before giving up; if both writes fail, the error log says a later attempt may send the alert again.
+  Two rarer cases remain and are being fixed separately: an alert raised while the database refuses every write is still only logged (#5297), and an email the app recorded as queued but never handed to the mail server is never sent (#5298).
+- **Booking officers are told again when a pending booking is bumped (#5403).**
+  The **Bookings bumped** notification setting ("Alerts when a pending booking
+  is bumped by another booking") had stopped doing anything: when the nightly
+  pending-booking job released a booking because its dates had filled up, the
+  member was emailed but officers were not. Officers who have the setting on
+  (it is on by default) now get the
+  **Admin Booking Bumped** email each time it happens, once per booking.
+
+  The alert names the member, the stay dates and a short booking reference, and
+  says why the booking was released, including when the member had asked for
+  the whole booking to be cancelled if their guests could not come. It names
+  the lodge when your club has more than one active lodge, or when the booking
+  is at a lodge that has since been archived; a one-lodge club's alert leaves
+  the lodge out. The Daily digest's "Bookings Bumped" line now counts these
+  alerts instead of always reading zero.
+
+  The template no longer has a "triggering member": the nightly job has no
+  triggering booking to name. If your club saved its own wording for this
+  email using that placeholder, the email editor shows a warning naming it;
+  swap it for the placeholders now offered, or restore the default. A saved
+  subject without the booking reference makes the digest count two bumps for
+  the same member as one, and a club with more than one lodge that saved its
+  own wording should add the lodge placeholder on a line of its own.
 - **Small fixes found while simplifying the code (#5407).** The email a member
   gets when the confirm-pending job cancels their unpaid guests' provisional
   place now shows their own booking's short reference (eight characters, as on
@@ -896,57 +838,6 @@ and are folded in the same way.
   never receives it twice. Very rarely the officers may receive their alert
   twice: when the interruption falls just after it was sent, or when sending
   it takes longer than an hour.
-- **Every step to do after a release is deployed now arrives with the release
-  as one checklist (#5379).** A pull request whose change needs someone to act
-  once it is deployed — run a report, map a setting, check a page — now writes
-  that step as its own `changelog.d/<pr-number>-<slug>.deploy.md` file, saying
-  who does it (owner, operator or officer), what to do, and how to check it
-  worked. Before, these steps lived only in pull request descriptions and had to
-  be collected by hand.
-
-  `pnpm run release:cut prepare` files the steps under "After deploying this
-  release" in the release's section of `docs/UPGRADING.md` and in its notes
-  page, and refuses to cut, changing nothing, while one is malformed.
-  `pnpm run release:cut publish` then opens a "vX.Y.Z post-deploy checklist"
-  issue, assigned to the repository's owner (or to `--checklist-assignee
-  <login>`), with one box per step linking the pull request it came from, and
-  links it from the GitHub release. If the issue cannot be opened, the release
-  is still published and the exact commands to open it are printed.
-
-  The `verify` check (and `pnpm run pr:check`) now fails a pull request whose
-  "Manual Checks Required" or "Migration Or Deployment Impact" section names a
-  step for after the deploy without such a file, or whose file is malformed. A
-  pull request with no such step answers "None. No after-deploy step.", which
-  passes.
-  The steps already gathered for the release after v0.14.0 (#5378) are written
-  this way, so the next release produces that checklist itself.
-- **An officer with the Membership area can now work through a connected AI app (ALP-720).**
-  Eighty-nine actions cover the area's screens: finding and reading members and their family links, lodge access, family groups and their requests, applications and the request queues, club notices and the message board, committee roles, inductions and lockers, and the Membership configuration: message-board, member-field, cancellation, nomination and lockout settings, membership types, subscription categories and induction checklists. Any action that emails or notifies someone else, changes another person's record or changes Membership configuration is marked destructive, so the app asks the officer to confirm it first and the call is logged as important. Where the website lets the officer choose whether a member is emailed, the app can pass the same choice. Changing the subscription-liability rule still needs Finance edit as well. Officer actions are offered only on a connection the officer approved on the screen that says the app can act as an officer; an officer without the area never sees them, a view-only grant reaches only the reads, and every action answers with named fields only: no dates of birth, addresses, dietary or medical details, access roles or sign-in details. Fresh-proof actions (merge, deletion, role changes, export), deciding requests and applications, anything that changes what a member owes, sign-in links, bulk email and overriding an induction stay on the website. The privacy register's `ai-apps` row says what an officer's connection sends.
-- **A request body that is not valid JSON is now refused with a clear 400
-  (#5407).** About eighty routes, among them payment, booking,
-  credit and Xero routes, read their body their own way. On some, a body that
-  was not valid JSON caused a server error (500). On others it got the same
-  message as a body with a wrong field, or was quietly treated as no body at
-  all, so the request went ahead with its defaults.
-
-  These routes now answer such a body with a 400 and the standard message
-  "Invalid JSON". A body with a wrong or missing field still gets the same
-  answer as before. Where a body is optional, only an absent body (empty, or
-  only spaces, tabs and line breaks) means "use the defaults"; a body that is
-  valid JSON but not an object, such as `null`, is refused with a 400 and
-  never runs the default action. The app's own screens always send valid
-  JSON or no body, so officers and members will not notice a difference. A
-  script or integration that sent a malformed body and relied on it being
-  ignored will now be refused instead.
-
-  A few answers change for bodies the app never sends. An empty body sent to
-  a route that requires one now gets the shared invalid-JSON 400, where it
-  got that route's own field message or a 500. The finance monthly-fact
-  backfill now runs with its defaults for an empty JSON body, and the
-  mountain-conditions refresh now refreshes for a body of only spaces or
-  line breaks; both used to answer 400. Payment-link checkout, draft
-  confirmation, removing a guest, the mountain-conditions refresh and the
-  backfill used to treat a `null` body as no body; it is now a 400.
 - **The mail transport now has its own timeouts, as three optional settings (#5407).**
   Every email provider (AWS SES, an SMTP relay or a capture mailbox) now gives up on a stuck send instead of waiting on the mail library's long defaults: 30 seconds for the whole connection setup, covering the lookup, the connect, the server's greeting and the secure upgrade together (`EMAIL_SMTP_CONNECTION_TIMEOUT_MS`, default `30000`, down from two minutes), an optional tighter cap on the greeting inside that budget (`EMAIL_SMTP_GREETING_TIMEOUT_MS`, default `30000`, which changes nothing unless set lower) and 2 minutes of silence on an open connection (`EMAIL_SMTP_SOCKET_TIMEOUT_MS`, default `120000`, down from ten minutes). Each accepts `1000` to `600000` milliseconds; any other value is ignored with a warning in the setup readiness checks and the default is used, and a greeting value set above the setup budget is warned about because it has no effect. A healthy mail server answers well inside these limits, so nothing changes for a club whose mail already works, and a send that times out is handled exactly as any other failed send.
 - **The repeated Xero failure alert's limit now holds when the club has saved its own subject for it (#5407).**
@@ -1094,19 +985,6 @@ and are folded in the same way.
   emails the old way and records nothing as owed. The regular reminders to
   officers about an unpaid request or guest portion are unchanged: the next
   reminder goes out on its usual day.
-- **A read-only audit now counts the bookings the old mid-stay edit pricing may
-  have got wrong.** Before v0.14.0, editing a booking after its stay had started
-  could bill a guest again for nights after their stay ended (#2743), or credit
-  nights back at the rates and membership standing of the day rather than the
-  rate the member paid (#2744). Those bookings were left as they were, and nobody had counted them.
-  `pnpm run bookings:audit-mid-stay-edits` lists each such edit made before this
-  install took the fixes, with the amount at stake and whether the history shows
-  it for certain or a person needs to check; `--summary` prints the counts
-  alone. It changes nothing. Whether to credit or refund anyone is decided on
-  [#5242](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/5242);
-  `docs/MAINTENANCE.md` has the runbook.
-- **A late booking-change payment refunded by bank is recorded once in Xero (#4381).**
-  When a treasurer closes the refund of a late card payment for a booking change as "Paid another way", and the booking's Xero invoice already bills that change, the app now records the payment against that invoice and credits the bank refund against it. It no longer raises a second invoice that counted the money as income twice and left the original invoice owing. The Xero repair tool lists such a payment when nothing in Xero records it yet, and names one it cannot match to a booking change so an officer can record it by hand. Where one Xero invoice already records the whole payment (the booking's own invoice, or another invoice covering the change), the bank refund note is raised against that invoice when the refund is closed. Where that cannot be told for certain, the dialog says to record the refund by hand, and the repair tool lists every such close with no bank refund note raised or queued. Where the payment is held as released credit, no Xero refund note is raised yet: one follows automatically once that credit is released (#4380), so the dialog and the repair tool say not to record it by hand, which would credit it twice. Closes made before this change are not repaired automatically.
 - **A bounce now marks only the email that bounced, and officers are told when
   a member reports a club email as spam (#5469).** When the mail provider
   reported a bounce or a complaint, every earlier email to that address was
@@ -1160,8 +1038,119 @@ and are folded in the same way.
 
   What officers notice: a member now receives an email after an officer charges
   their saved card, where that used to be silent.
-- **A Full Admin can unarchive a member (#5540).**
-  On the member's page, under **Lifecycle & Deletion**, an archived member now has an **Unarchive Member** action for Full Admins. It takes a reason and needs no second admin. It clears the archive only: the member goes back to cancelled, still inactive and unable to sign in, keeps their leaving date, and does not get back the family links the archive removed. No email is sent and nothing changes in Xero. A new **Archive history** list on the same card shows every archive (who requested and approved it, when and why) and every unarchive, newest first, across repeated cycles. See [unarchiving a member](docs/guides/membership-cancellations.md#unarchive-a-member).
+- **A cancelled or bumped stay now tells the member to take it out of their calendar (#5249).**
+  The Booking Confirmed email lets a member add their stay to their calendar. Until now, if the booking was later cancelled or bumped, that calendar entry stayed and nothing told the member. The Booking Cancelled and Booking Update (bumped) emails now attach a calendar file that cancels the same entry, with one sentence asking the member to remove the stay if it is still showing. When a booking's dates change, the Booking Modified email says the calendar entry still shows the old dates; no file is attached there.
+
+  Only members who were sent the confirmation, and are still allowed its booking link, get the file and the sentence. Calendar apps differ in how they treat such a file, and an entry added through the Google Calendar or Outlook.com link cannot be removed by any file, so the sentence always asks the member to check. If your club saved its own wording for these emails, it is kept: the file is still attached, and you can add `{{calendarRemovalNote}}` (cancelled and bumped) or `{{calendarUpdateNote}}` (modified) to show the sentence. See [the email messages guide](docs/guides/email-messages.md).
+
+  Retried cancellation emails also keep the standard calendar sentence consistent with whether the attachment could be rebuilt.
+- **Reading your email preferences no longer saves anything (ALP-801).**
+  The preferences page and the AI app action `get_my_notification_preferences` used to create a member's saved preferences the first time they were read. Two first reads at once, such as an AI app asking twice, could both try to create it, and one failed with a server error. Now a member with nothing saved simply reads the defaults, and a saved record is created only when they change a preference. The answer the page and the AI app receive is unchanged.
+
+### Admin screens and the club website
+
+- **Admin pages are now headed with the name you clicked in the menu, and
+  Setup no longer links back to itself (#4968).** Many admin pages had a
+  heading that differed from their menu entry, so the page you opened did not
+  look like the one you asked for. Each heading now matches the menu, and the
+  old names still find the page in the admin search.
+
+  Renamed headings (old name → new name):
+
+  - Setup Wizard → Setup
+  - Initial Setup → Foundations Setup
+  - Finance (under Setup) → Finance Setup
+  - All Bookings → Bookings
+  - Book on Behalf of Member → Book on Behalf
+  - Age Group Settings → Age Groups
+  - Default Cancellation Policy → Cancellation Policy
+  - Date-Specific Periods → Booking Periods
+  - Minimum Night Stay → Minimum Stay
+  - Refund Appeals & Credits → Refunds & Credits
+  - Member Applications → Applications
+  - Membership Cancellations → Cancellation Requests
+  - Induction Register → Induction
+  - Subscription lockout settings → Subscription Lockout
+  - Chore Templates → Chores
+  - Visual builder → Display Builder
+  - Display Layouts - Advanced mode → Display Layouts
+  - Reference → Display Reference
+  - Lodge Display setup → Display Setup
+  - Database backup setup → Backup Setup
+  - Alpine Central Server → Alpine Central Server Setup
+  - Video meetings → Video Meetings Setup
+  - Configuration Export & Import → Export & Import
+
+  Other visible changes: the menu entry Roster is now Chore Roster, matching
+  its page. The dashboard's Pending Review Queue card is now "Refunds &
+  Credits: pending review". On the Booking Policies hub, the Cancellation
+  Policy, Booking Periods and Minimum Stay cards use their page names, and the
+  Setup hub's cards are named Foundations Setup, Finance Setup, Cancellation
+  Requests and Notifications & Email (it was Email Messages / Notifications).
+  The Foundations Setup page drops its Setup Checklist card, which only led
+  back to Setup; use its "Setup" back link instead.
+
+  No address, permission or setting changed.
+- **Admin delete and bulk-change prompts now say what will happen, and
+  revoking a lobby screen asks first (#4973).** The bulk member dialog names
+  the selected members (the first ten, then "and N more", including members
+  ticked on other pages) and states each action's effect. Deactivate sets each
+  leaving date to today, removes each member from their family groups and
+  clears future shared-room bed placements. Reactivate clears the leaving date
+  but restores neither the family groups nor the placements. Change Access
+  replaces each member's existing access roles with the one picked, and says
+  that choosing Organisation also sets the age tier to N/A.
+
+  **Revoke** on Display Devices now opens a confirmation warning that the
+  screen returns to pairing and must be paired again at the lodge. Deleting a
+  season names it and warns that its nightly rates go with it and that it
+  cannot be undone, on both the Seasons page and Hut Fees. Deleting a family
+  group names the group and says what goes with it (billing-family choices,
+  requests, partner invitations and invoiced markers). A failed group delete
+  now shows its reason above the group list and takes focus, instead of doing
+  nothing.
+
+  Nothing the server does changed. Only what the officer is told before and
+  after.
+- **Lobby Display and Lodges now live under `/admin/lodge-ops` (C11 part 1,
+  #4808).** Officers still open them at `/admin/display` and `/admin/lodges`;
+  the new hub URLs redirect back there until the admin hubs are switched on.
+  The display preview's and Visual builder's content-security-policy
+  allowlists name both addresses, still as exact paths.
+- **Pressing Edit in the Google Analytics settings now keeps keyboard focus in the dialog (#5183).** On **Integrations**, **Manage Google Analytics** opens a dialog. When a keyboard or screen-reader user pressed **Edit** there, the browser dropped focus to the page behind the dialog, so the next keystrokes went nowhere and the reader lost its place.
+
+  Focus now moves to the first field Edit unlocks, the GA4 measurement ID, as it already does on the other settings sections. **Cancel** still returns focus to **Edit**. Nothing about what the settings save, or who may change them, changed.
+- **Closing a bed allocation dialog now leaves keyboard focus on the page section when the button that opened it has gone (#5183).** After removing an allocation, or moving one, the button that opened the dialog can disappear from the page. Focus is meant to fall back to the section around it, but the browser dropped it to the top of the page a moment later, so a keyboard or screen-reader user lost their place.
+
+  Focus now stays on that section until the user moves on. Nothing about what the dialogs remove or move, or who may use them, changed.
+- **Updating mountain conditions now names a saved selector that no longer works (#5183).** The test tool that reads the Whakapapa page was upgraded, and it is stricter about the selectors an admin can type on **Mountain conditions**. A selector saved earlier can now be one it refuses, and **Update from upstream** failed with no message. It now names the field to fix or clear, as saving and previewing already do.
+
+  The public widget keeps showing the last good report meanwhile. Nothing about what the scrape reads, or who may run it, changed.
+- **The last admin screens now say why a request was refused, even when the server's answer is an error page.** Chores, lockers, a member's lodge access and mountain conditions used to show a JSON parse error such as "Unexpected token < in JSON" when a refusal came back as a web-server error page, and age-tier settings showed "Network error". Each now shows the server's own reason when it gives one, and otherwise its own plain sentence such as "Failed to save". Age-tier settings no longer show the built-in defaults as if they were the club's saved tiers when the server refuses to load them, and the chores list says why it could not load instead of showing the browser's own words. On the work parties page, an activate or deactivate that gets an error page or no answer is reported instead of failing silently, and attending bookings that cannot be loaded now say why inside that event's card, with a "Try again" button, instead of showing "Loading bookings..." indefinitely. The booking-desk price quote and the work-party list and save already showed a plain sentence; they now read the refusal the same shared way.
+- **The Members list no longer reloads its own address when it opens (#5155).**
+  Opening the Members page used to repeat a navigation to the address it was
+  already on, and that repeat is the likely cause of an intermittent "page has
+  no title" result in our automated accessibility check. The page now changes
+  its address only when the filters, search, sort or page number need it to.
+  Nothing about what the list shows has changed.
+- **The report charts write their dates in the club's date format (#5258).**
+  The date labels along the bottom of the Reports page charts, and the dates in
+  their tooltips, used to be written the American way ("Apr 16") whatever the
+  club had chosen on the Club Currency & Locale page. They now follow that
+  setting, like every other date on the page. On `en-NZ` a daily label reads
+  "16 Apr", the same way as the dates in the tables beside it, and the revenue
+  chart's labels follow the setting too ("Thu, 16 Apr" rather than
+  "Thu 16 Apr"). The CSV's revenue period column holds the same text as the
+  revenue chart's tooltips, so it follows the setting as well: on `en-NZ` a
+  daily row now reads "Thursday, 16 April 2026" rather than
+  "Thursday 16 April 2026", and a weekly row writes September as "Sept"
+  ("Week of 31 Aug 2026 to 6 Sept 2026"). No figure changes.
+- **More member screens name their own browser tab, and the application confirmation is a heading (#5217).**
+  Profile, Book a stay, Lodge induction, Report a maintenance issue, Forgot your password, the two sign-in security steps and the guest chore sheet each now show their own title in the browser tab, followed by the club's name. Before, they all showed the club's default title, so a member with several tabs open could not tell them apart and a screen reader announced the same title for each. A title is fixed text: it never shows a name, an amount or a link's private code.
+
+  On the membership application page, "Application submitted" is now a heading, so someone using a screen reader who has just applied can jump straight to it. Nothing looks different on screen.
+- **An officer with the Membership area can now work through a connected AI app (ALP-720).**
+  Eighty-nine actions cover the area's screens: finding and reading members and their family links, lodge access, family groups and their requests, applications and the request queues, club notices and the message board, committee roles, inductions and lockers, and the Membership configuration: message-board, member-field, cancellation, nomination and lockout settings, membership types, subscription categories and induction checklists. Any action that emails or notifies someone else, changes another person's record or changes Membership configuration is marked destructive, so the app asks the officer to confirm it first and the call is logged as important. Where the website lets the officer choose whether a member is emailed, the app can pass the same choice. Changing the subscription-liability rule still needs Finance edit as well. Officer actions are offered only on a connection the officer approved on the screen that says the app can act as an officer; an officer without the area never sees them, a view-only grant reaches only the reads, and every action answers with named fields only: no dates of birth, addresses, dietary or medical details, access roles or sign-in details. Fresh-proof actions (merge, deletion, role changes, export), deciding requests and applications, anything that changes what a member owes, sign-in links, bulk email and overriding an induction stay on the website. The privacy register's `ai-apps` row says what an officer's connection sends.
 - **The admin dashboard and the sidebar now agree on what needs an officer, and
   the sidebar's counts stay current (#4962).** The dashboard's attention cards
   used to miss several queues the sidebar's Needs Attention section listed, and
@@ -1188,30 +1177,6 @@ and are folded in the same way.
 - **More admin pages now move to a failed action's explanation, and do it again when the same failure repeats (#4975).** On the booking desk's **Book** page, **Family Groups**, **Mountain Conditions**, **AI Assistant**, **Backups**, **Age Tier Settings**, **Seasons**, the refund and credit review queue, and a member's committee and lodge-access cards, a failed save, review or other action now takes keyboard and screen-reader focus to its message. Pressing the same button again and getting the same refusal announces it again, where before a word-for-word repeat could pass unnoticed.
 
   A page that simply fails to load its data still shows the message in place without moving focus, and toasts and messages inside open dialogs are unchanged. After a save that closes the editor on **Age Tier Settings** or **Seasons**, a season deletion, or a committee assignment change, the page now keeps the edited section in view. Committee confirmations also stay visible while the member record refreshes.
-- **A group's combined Xero invoice is now checked against each joiner's ledger charges too.**
-  When an organiser settles a group by internet banking, the app now records whether the one combined invoice sent to Xero bills exactly what the ledger says each joiner's booking charged, or why it does not, and makes sure a joiner's charge is never recorded as billed by both that invoice and the joiner's own invoice. When the combined invoice is voided, or Xero no longer has it, that record is closed so the group's replacement invoice can take over. What is sent to Xero, emailed or voided, and when, is unchanged. Clubs need to do nothing. A new 15-minute job, "Combined group invoice cover release" (`combined-invoice-cover-release`), appears on the admin cron health page; it only closes those records and changes nothing in Xero.
-- **A lost card refund that fails late no longer wipes out a card refund
-  shortfall the treasurer already paid back by bank (#4488).** Example: a
-  $300 booking paid $200 by card (charge A) and $100 by internet banking
-  (charge B) is cancelled. The $200 card refund is lost, so the treasurer
-  closes it "Paid another way" and pays back the $100 the card could not carry.
-  If Stripe later records that lost card refund and then reports it failed,
-  charge A used to drop to $100 and the payment to show $200 refunded while
-  $300 went back, offering $100 that could be refunded a second time. It now
-  stays at $200, and the payment at $300. The same holds for a capacity race's
-  shortfall paid back by bank. An ordinary bank hand-back on another charge is
-  still not counted. Payments already left short are not repaired: the
-  read-only `pnpm run payments:audit-refunded-total` now counts this bank cash
-  and lists any such payment for a person to correct.
-- **A card payment's refunded total keeps an earlier booking edit's credit note when a later note syncs from Xero, and never rises above what Stripe recorded (#4444).**
-  The refunded-total recount now finds every payment's edit credit notes through its Xero invoice, not only a bank transfer's. Before, a card payment with two edit notes could read only the latest one and raise a false "Xero may be missing a credit note" alert to the treasurer. A note the payment also links as its own refund note is counted once. By the owner's decision of 23 Nov 2026, a card payment's recounted total is now capped at the refunds Stripe recorded, as an organiser-paid child's already was, so an old card refund recorded as two Xero notes can't count twice. Where Xero shows a refund before Stripe's sync arrives, the total waits for that sync. The Stripe raise-only floor and the bank-transfer floor are unchanged.
-- **A refund credit-note retry no longer leaves the payment linked to a note Xero voided (#4279).**
-  When Xero created a refund credit note but a follow-up step such as the refund payment failed, pressing Retry repairs it. If the treasurer voided that note in Xero while the retry was running, and the retry was then reset as stuck, the payment could be left showing the voided note as its refund credit note until the job was finished or resolved by hand. The retry now links the note to the payment only when it finishes and still holds the job, and only if the note is still live, so a voided note is never linked back. No money moves differently: balances and refund totals already ignored voided notes. A link already left this way is not changed by this release.
-- **A refund of a late card payment that Xero recorded only in part is now credited back only for that part (#4383).**
-  When a late card payment for a booking change is recorded against an invoice with less room than the payment, Xero takes only part of it and an officer is emailed about the rest. If that payment was then refunded, the app used to raise a refund credit note for the whole refund, leaving Xero's Stripe account below the bank. The note now stops at the part Xero recorded. The rest of the refund appears on the Xero repair tool's record-by-hand finding, to record by hand only if an officer recorded the rest of the payment by hand as the alert asked. The officer's alert is unchanged, and refund notes already raised are not touched; one raised earlier for the whole refund may now appear in the Xero reconciliation report as refund coverage above the refunded total, which `docs/MAINTENANCE.md` explains how to settle. Such an earlier note is never read as a card refund that failed later, so closing a failed refund as "Paid another way" queues no Stripe reversal for it and the inbound recount takes nothing off for it. Where a Stripe reversal from an older close already undid such a note, it is not discounted a second time, so a later refund that fails is still reversed in full; a close made since this change reverses only the part Xero recorded, so the rest stays for the officer to reverse by hand and the app never reverses it again.
-- **Webhook events interrupted by a server restart are now picked up again automatically (#4921).**
-  A Xero event left **Processing** because its server stopped mid-run is now reset and processed again by the inbound worker once it has been stuck for 15 minutes. You no longer need to Replay it, though Replay still works at once for an event already past those 15 minutes. Its stuck operation is taken over too, and two workers racing for the same stuck event cannot both process it. An event whose processing has stopped the server three times running is left for an officer to Replay, with an error logged, so one bad event cannot keep restarting the server.
-  Bounce and complaint notices from Amazon SES now follow the same rule as Stripe payments: a notice whose first attempt was cut off is processed when Amazon SNS sends it again more than 15 minutes later, instead of being dropped as a duplicate. SNS only retries that long if its delivery policy is set as `CONFIGURATION.md` describes; the default gives up within a minute. A repeated copy of the same bounce is no longer counted twice towards blocking an address.
 - **Admin settings cards no longer show the browser's own error words when the connection drops (#5195).** When a card with an Edit button (booking policies, security, maintenance, backups, lodge settings, member fields, privacy, analytics, video meetings and others) loaded or saved its setting and the request never got an answer, it showed the browser's words, such as "Failed to fetch", or "Load failed" in Safari. When the server answered with an error page, the card showed a garbled parse error.
 
   Each card now shows its own plain sentence for the setting it loads or saves, such as "Failed to save". Refusals the server explains read exactly as before. An empty or blank reason on the roster editor's save now shows the "server refused the save and did not say why" sentence instead of failing without a message.
@@ -1249,68 +1214,10 @@ and are folded in the same way.
   reachable, and identifies each app by its approved destination. Concurrent
   approvals replace the earlier connection safely; settings audits record the
   values actually replaced. OAuth requests are size-limited before parsing.
-- **The nightly backup now refuses a dump it could not restore (#5193).**
-  When the server's `pg_dump` is a newer PostgreSQL version than the database it backs up, its dump is not guaranteed to load back into that database (PostgreSQL 17's `pg_dump` writes a setting PostgreSQL 16 rejects). The backup now fails with a message naming both versions and keeps no file, so the problem shows as a failed backup instead of a restore that breaks when you need it. Install the client tools matching your database server; the application's Docker image already includes them. CI now runs on Ubuntu 26.04, and its real-database checks take their PostgreSQL client tools from the database container's own image.
 - **The communications send history and the maintenance queue now reach every row (#5202).** The send history showed only its newest 25 bulk sends, and the maintenance queue said "Showing the newest N of T" and stopped there. Both now show their total ("Showing 1–25 of 40") and offer Previous page and Next page, like the other admin lists. A filter change on the maintenance queue returns to page 1, a page left empty (another officer resolved its reports, say) steps back one, and a slower read for a page you have already left never replaces the one shown. After a send, the history returns to page 1, where the new send is. The maintenance queue's Open filter now lists the longest-waiting report first, like the other officer queues' pending filters, so the oldest fault is not left on the last page.
-- **A real-database test no longer fails on a slow CI runner (#5213).**
-  The test that settles a 40-child group booking used to fail if it took more than 30 seconds by the clock, which a busy runner could exceed with nothing wrong. It now checks that the settle commits within the same transaction time limit the real settle runs under, so only a genuine slowdown fails it. No behaviour changes for clubs.
-- **Doc links in changelog entries keep working after a release is compiled (#5214).**
-  An entry written in `changelog.d/` links a doc the way it works from that
-  folder, such as `../docs/guides/club-time.md`. The release compiler copied
-  that text unchanged into `CHANGELOG.md` at the top of the repository, where
-  the same link pointed outside it, so the links had to be fixed by hand at
-  every release. The compiler now rewrites each such link to work from the top
-  of the repository, including a link whose text runs onto a second line and
-  both links of a picture that is itself a link, and refuses a link that leads
-  outside the repository altogether; the entry checks run on every pull
-  request refuse it too.
-
-  This only affects people preparing a release; nothing changes for a club's
-  site or members. The blue/green migration safety ledger also gains the row
-  the #4914 starter privacy policy correction was missing.
-- **A real-PostgreSQL Xero repair test no longer fails now and then on a slow runner (#5215).**
-  The test of a repair that died after recording its payment now waits until the first run is actually held at its close step before letting later runs close normally, instead of guessing that from the payment record. No change to the app itself.
 - **A Heading 1 in the lodge instructions no longer adds a second page heading (#5218).** The lodge instructions page, the hut-leader instructions page, the lodge kiosk and the lobby display now show a Heading 1 written in the instructions as a Heading 2, so each screen keeps its own single top-level heading and a screen reader's outline stays correct. The heading looks slightly smaller; the saved instructions and the admin editor are unchanged.
-- **A slow runner queue no longer turns `verify` red over a passing run (#5222).**
-  `verify` now waits for a runner queue of up to 60 minutes plus the longest time limit of any job it waits for, instead of a flat 45 minutes, so `Real-PostgreSQL suites (all)` can queue and still finish. A job that fails or is cancelled still fails `verify` straight away. `CONTRIBUTING.md` lists each gate's limits, and a test keeps them matched to the workflows.
-- **The booking-owner census no longer fails on edits that never touch a reviewed site (#5232).**
-  `booking-owner-census.test.ts` now keys each reviewed ownership comparison, optional owner read, member-keyed helper and unrooted `organisation` selection by its file and its own source line, rather than by line number. Adding or removing lines elsewhere in a file no longer needs a re-measure, and two pull requests that shift lines in the same file no longer conflict in the census. A new unreviewed site, or a reviewed one whose code is gone, still fails by name. Test-only; no behaviour changes.
-- **A Xero contact-group mismatch that needs a person is now named where Stuck States sends you (#5234).** Stuck States could report "Contact group mismatches: 1" while the Xero page's mismatch panel said "0 mismatches" and named nobody. The entry was a member no grouping rule matches (often an organisation) whose Xero contact sits in a managed group; the re-sync never touches those, so they are still counted, but nothing said who or what to do.
-
-  The health tile, the Stuck States item and the panel now say how many entries are to re-sync and how many to review by hand. The panel lists each one to review by hand with the member, the managed group it sits in by name, and the fix: remove the contact from that group in Xero, or add a grouping rule that covers the member. The Stuck States links for contact group and contact link mismatches now open the Xero page at that section.
-
-  Pressing Refresh on the panel now re-fetches the contacts to review by hand as well, so one fixed in Xero drops off.
-- **A late-notice change fee on a booking paid with account credit or a promotion is now recorded on its payment (#5039).**
-  When a member moved the dates of a paid booking that cost them nothing in cash, because credit or a promotion covered it, and the move made the stay cheaper or cost only the fee, the fee showed on the change history, the Xero invoice and the booking ledger but not on the payment. The amount owed was short by the fee. It is now recorded on the payment once, as for a booking paid by card or bank transfer. Bookings changed before this release are not corrected.
-  Credit clamping also includes the newly recorded fee when payment has been captured but the booking is still pending. A missing payment row now produces an error log if an edit attempts to record a fee.
-- **A refund debt withdrawn after the booking's owner was merged into another member now moves to the surviving member in the member-money journal (#5191).**
-  When an officer keeps a late card capture or dismisses a card refund shortfall's part to check, and the booking's owner has since been merged into another member, the journal used to leave the withdrawn amount on the merged-away member, which the nightly census reported as a merged-debtor balance. The reversal now carries that amount to the surviving member, the way a reversed receipt already did, and carries the debt itself too when it was posted on the merged-away member after the merge. An appeal's approval released because its card refund could not be sent now locks the booking before the request, as the approval does, so it reads the same owner. No member is paid or charged differently; rows posted before this change are not corrected.
-- **A lost card dispute that Stripe later reports won now puts the member's refund back on the queue (#5197).**
-  While a dispute reads lost, an officer can dismiss or reduce the refund task it covers, because the cardholder already has the money back. If Stripe later turns that loss into a win (a rare "late win"), the money is the club's again and the member is owed it: the app now reopens each refund task dismissed for the loss, with the refund owed again in the club's records, and the "Lost card payment dispute now won" email names each one. It also names any task the app could not reopen, with the reason, so an officer can reopen it under Finance → Payments, and any reduction made for the loss, which is owed to the member again and is left for the treasurer to pay by hand. Reopening such a task by hand now owes the refund again too, and a booking change's refund dismissed for a lost dispute after its booking was cancelled can now be reopened. No money moves by itself.
-- **Finance can now see overpayments and prepayments sitting in Xero (#5204).**
-  When a member pays more than they owe, or pays before any invoice exists, Xero holds the money as an overpayment or prepayment on their contact. The new **Finance → Xero Unallocated Payments** page lists every one that still has a balance: its type, date and balance, the member it belongs to (or "No member linked"), and a link to the contact in Xero. The list refreshes nightly, and an officer with finance edit access can refresh it from Xero at any time; a refresh that cannot read Xero changes nothing and says so.
-  The page is for looking only in this release. Allocate the money in Xero as before; turning it into member credit comes later. The database gains the tables that later work needs, unused for now; no existing data changes.
 - **Screen readers now find the booking page's cards and the membership application form in their heading list (#5216).**
   On a booking's details page, the Stay Details, Guests and Payment cards, every card in the Edit Booking panel (dates, guests, promo codes, account credit, price summary, admin override, admin request and the finished-stay correction), the guest's "added you to this booking" card and its two answers, and the officer's Admin tools, Confirm pending guests now and Additional payment outstanding cards are now headings under the page's "Booking Details" title. So is "Enter your details" on the membership application page. Nothing looks different. These screens can no longer gain a card title that is not marked as a heading or as not a heading; 231 such titles remain on the admin and finance screens, to be swept area by area.
-- **A late card payment a treasurer keeps now gets its whole Xero record in the same save as the decision (#5220).**
-  When the change invoice for that payment had already been retired because the payment seemed never to arrive, keeping the payment revived the invoice in the same save (#4382), but two smaller pieces still ran afterwards in a step that could be lost to a restart or a database blip. Now the payment's receipt is queued in the same save where the revived invoice goes out unpaid, and where the payment does not cover the invoice (or another invoice is already linked or queued) the retired invoice is marked as captured in the same save. The officer email for that case still goes after the save, once; a crash in between can leave the mark without the email.
-- **Xero documents refused while Xero was paused are sent once it clears, and
-  any left stuck by older versions can be found and released (#5228).** When
-  Xero's "temporarily unavailable" pause, the daily limit or the environment
-  check refused a queued refund credit note, booking invoice, change credit
-  note, joining fee invoice or group invoice, the app put it back in the queue
-  in a form the queue could no longer pick up. It then sat there for good:
-  nothing reached Xero, and nothing failed or alerted. Such documents now go
-  back in the queue as they were queued and are sent on the next run.
-
-  Documents an older version left stuck stay where they are until the owner
-  releases them, and the Xero cron run now shows an amber warning while any
-  exist. Run `pnpm run xero:stuck-queued-report` once after upgrading: it lists
-  them and changes nothing. `--release` then marks exactly those as failed, so
-  they appear in Xero Operations; check Xero for each, then use Retry. A refund
-  note's Retry bills only what is still not covered by another note, so nothing
-  is credited twice. Nothing already in Xero is changed. The steps are in
-  `docs/MAINTENANCE.md`.
 - **The rest of the Lodge pages now live under `/admin/lodge-ops` (C11,
   #4808).** Rooms & Beds, the Lodge Kiosk, Hut Leaders, the Chore Roster and
   its print sheet, Chores, Work Parties, Lodge Instructions, Lodge Maintenance,
@@ -1319,148 +1226,8 @@ and are folded in the same way.
   back there until the admin hubs are switched on. Who may open each page is
   unchanged: Lockers stays a membership page, Rooms & Beds still opens for
   lodge or bookings officers, and only the kiosk needs the kiosk module.
-- **The booking ledger census now checks bank and cash hand-backs against the member-money journal (#5185).**
-  `pnpm run booking-ledger:census` reports five new integrity findings that hold its gate: a hand-back raised with no refund debt in the journal, one marked paid with no payment in the journal, a payment that paid no debt although the debt is in the journal, a debt whose open amount differs from what its task still owes (including a debt left open after its task was deleted), and a late card charge the treasurer kept with no keep recorded. It also adds `JOURNAL_REFUND_PAYABLE`, which compares each booking's open refunds owed in the journal with what the booking's hand-backs and open card refunds still owe. `pnpm run member-money:refund-reservations` lists the same five findings. Hand-backs from before the journal started recording them are not listed. Both commands only read; nothing is changed, and what a member is owed is unchanged.
-- **Every booking edit now settles the price the member was shown, or stops (#5238).**
-  Since v0.14.0 an ordinary edit refused to save when the price had moved since the member saw it. Three other ways of saving a change still worked the price out again at save time, so a change-fee band, a rate or a promotion that moved in between could charge or refund a different amount from the one the member agreed to. They now behave the same way:
-
-  - A member moving two of their own bookings together. When a change would leave another of the member's bookings without an adult, the offer to move both now holds each booking's price. If either price has moved by the time the member accepts, neither booking is changed. The panel shows the new offer and says nothing was saved, so the member can choose again.
-  - Date changes sent to the date-only save. These now check the price shown and refuse if it has moved, with nothing charged, refunded, invoiced or emailed.
-  - A save that carries no price at all is now refused with "This page is out of date. Reload it, check the price and save again." Only a page left open from before this release, or a script, sends one. Reloading the page fixes it.
-
-  Officers approving an exception or carrying out a change request are not affected: those changes have no preview, and they are priced when they are carried out, as before.
-- **The lodge kiosk shows adult cover from another booking in a Group Trip
-  again, instead of always saying it needs re-checking (#5239).** At a club
-  that lets an adult in one booking cover the children in another booking of
-  the same trip, a hut leader now sees the real figures on those cards — for
-  example *1 of 2 nights covered*, from *another booking in the same Group
-  Trip* — once the kiosk can confirm the answer is current.
-
-  It still says *needs re-checking* whenever it cannot: while a change to
-  another booking in the trip is waiting to be checked again, at a lodge whose
-  adult cover rule sends bookings to a Booking Officer rather than stopping
-  them, after the Group Trip cover option has been switched off, for a very
-  large trip, in the trips of an adult booked on 50 or more upcoming stays
-  whose membership changes, and for a stay that is already over. Bookings last checked
-  before this release keep saying *needs re-checking* until they are next
-  checked. See [the lodge guide](docs/guides/lodge.md#group-trips-on-the-day-list).
-- **Officers can correct a school's email address and phone number in the app
-  (#5245).** Until now a school's own email and phone were saved once, from its
-  first booking request, and the only fix was to edit the school's Xero contact
-  by hand, which still left the app's copy wrong.
-
-  An officer who can edit bookings now presses **Edit school details**, either
-  beside a school's booking on **Bookings** or under the school notice in
-  **Correct this request**. Emails and invoices to the school use the new
-  details from then on; anything already sent is not changed. The school's Xero
-  contact is updated for you. If Xero refuses the change, the dialog shows why
-  and offers **Retry sending to Xero**. A school with no Xero contact yet gets
-  the corrected details on its first invoice. The school's name in Xero is
-  never changed.
-
-  A later booking request still never changes the saved details, even if it
-  types different ones. If two officers edit the same school at once, the
-  second save is refused with "Changed by someone else" instead of overwriting
-  the first. Each change is recorded in the audit log with the old and new
-  values.
-- **Subscription categories can now be set for many members at once, filtered
-  on the members list, and moved between deployments (#5248).** On
-  **Admin → Members**, tick members and choose **Set Subscription Category**
-  to set or clear their category for a season. A preview shows who moves from
-  which category to which and who is skipped and why; each member keeps their
-  membership type, and each change is written to that member's audit trail.
-  Members already paid or invoiced for the season are flagged: their invoice
-  for that season does not change. A category is set per season and is not
-  carried into the next one.
-
-  The members list has a **Subscription Category** filter, including
-  **Individual (no category)**, and shows each member's category under their
-  type and tier. The CSV export follows the filter.
-
-  **Export & Import** now carries subscription categories and their fee
-  schedules in the Membership fees category. Importing the same bundle twice
-  changes nothing; which member is in which category is not carried. Grouping
-  Xero contacts by subscription category is coming in a later release.
-
-  Both bulk actions, **Set Subscription Category** and **Set Membership
-  Type**, now handle each member the same way. If one member's change fails
-  unexpectedly, the others still go through. The failed member shows a plain
-  message, and the details go to the server log. A run in which nothing
-  changed and at least one member failed is recorded in the audit log as a
-  failure.
-- **A cancelled or bumped stay now tells the member to take it out of their calendar (#5249).**
-  The Booking Confirmed email lets a member add their stay to their calendar. Until now, if the booking was later cancelled or bumped, that calendar entry stayed and nothing told the member. The Booking Cancelled and Booking Update (bumped) emails now attach a calendar file that cancels the same entry, with one sentence asking the member to remove the stay if it is still showing. When a booking's dates change, the Booking Modified email says the calendar entry still shows the old dates; no file is attached there.
-
-  Only members who were sent the confirmation, and are still allowed its booking link, get the file and the sentence. Calendar apps differ in how they treat such a file, and an entry added through the Google Calendar or Outlook.com link cannot be removed by any file, so the sentence always asks the member to check. If your club saved its own wording for these emails, it is kept: the file is still attached, and you can add `{{calendarRemovalNote}}` (cancelled and bumped) or `{{calendarUpdateNote}}` (modified) to show the sentence. See [the email messages guide](docs/guides/email-messages.md).
-
-  Retried cancellation emails also keep the standard calendar sentence consistent with whether the attachment could be rebuilt.
-- **A failed action on the Alpine Central Server setup page now takes focus to its explanation (#5257).** When **Save**, **Save key**, **Enable** or **Disable**, **Upload** or **Download** fails, keyboard and screen-reader focus moves to the message, and pressing the same button again and getting the same refusal announces it again. Before, the failure appeared quietly at the top of the page.
-
-  The message is the server's own reason when it gives one. When the page gets an error page back, or no answer at all, it shows its own sentence (for example "Failed to save API key") rather than the browser's "Failed to fetch". The same applies to the lodge download that follows a key save and to the link dialog's **Save links**. Successes and notices, such as another sync already running or nothing to upload, still appear in place without moving focus.
-- **Admin season pickers and season names now follow the club's financial year-end (#5259).**
-  A club sets the month its financial year ends in, but screens drawn in the
-  browser always assumed March: a club whose year ends in June still saw
-  "2026 - 2027 (Apr-Mar)" on Subscriptions, and the picker selected April-based
-  seasons. The year-end now reaches those screens from the server, so the
-  season each picker selects and the name it shows both follow the setting. On
-  15 June 2026 a June club's Subscriptions screen opens on "2025 - 2026
-  (Jul-Jun)", the season it is still in. This covers Subscriptions, Membership
-  Types roll-forward, a member's seasonal membership card, summary strip and
-  subscription history, the two bulk membership dialogs, the member profile
-  and the member data export. The routes behind them, the member imports,
-  creating a member and changing members' roles in bulk now default to that
-  same season too.
-
-  Saving a new year-end on the Subscription lockout page, or disconnecting
-  Xero, now redraws the admin screens so they pick up the new month at once.
-  If Xero is slow to say which month the club's year ends in, admin pages no
-  longer wait for it: after two seconds they use the last month the server
-  knew, and catch up on the next page.
-
-  Clubs whose year ends in March, which is every club running today, see the
-  same seasons and names as before. One small difference: between January and
-  March, the two bulk membership dialogs briefly showed the calendar year as
-  the current season while they loaded. They now show the club's season year
-  from the start, which is the value they settle on anyway.
-- **Older passwords are brought up to the current hashing strength when the
-  member next signs in (#5261).** Passwords set before v0.14.0 were stored at a
-  lower bcrypt cost, so for those members a wrong password was answered faster
-  than an email with no account, which could reveal that the account exists.
-  A wrong password against an older stored password now takes as long as an
-  unknown email. After a successful password sign-in or password step-up, the
-  password is stored again at the current cost. Members notice nothing and stay
-  signed in, and a password changed at the same moment is never overwritten.
-
-  A member's first password sign-in after upgrading takes a fraction of a
-  second longer, once. Accounts that only use passkeys, Google or email links
-  keep the older stored cost until their next password sign-in; their sign-in
-  timing already matches an unknown email. Older releases running alongside
-  during an upgrade can still read the new passwords.
-- **A pull request that changes application code can no longer skip its
-  changelog fragment by editing `CHANGELOG.md` directly (#5263).** When
-  fragments came in (#2452), the changelog check also accepted a direct edit,
-  so pull requests already open were not failed. Those have long since merged,
-  and the allowance was letting new work bring back the merge conflicts the
-  fragments ended, or put an entry into a section that was already released.
-
-  The check now asks for a `changelog.d/` fragment or the no-entry marker, and
-  its failure message says a direct edit does not count. The release pull
-  request that compiles fragments into `CHANGELOG.md` still passes, because it
-  changes no application code. Nothing changes for clubs running the app.
 - **Public pages no longer pause for about a second every 15 seconds (#5264).**
   The check for whether the club's site setup is finished used to load the whole website theme and rebuild its stylesheets every 15 seconds, and the visitor who arrived just then waited for it. It now reads only whether setup is finished, does so in the background, and the theme's stylesheets are built once and reused until the club saves a new site style. A brief database outage no longer closes a live club's website; it can still show the "Site setup in progress" screen while the site is first starting up.
-- Older activity records that were kept for ever can now be given the
-  seven-year expiry new records get, counted from the day each was recorded
-  (owner decision, 20 Nov 2026, #5265). Nothing changes until the owner runs
-  `pnpm run audit:expiry-backfill`: its census and dry run only read, and its
-  apply asks for the total and for how many records the next nightly clean-up
-  would then delete for good. The eight member-deletion, member-archive and
-  family-suggestion record kinds held for a decision stay under Admin, which
-  members cannot see, by the same decision. See
-  [the audit retention runbook](docs/AUDIT_RETENTION_ARCHIVE_RUNBOOK.md#older-entries-with-no-expiry-5265).
-- **A link from an old club email to a removed booking now says what happened, to the people entitled to know (#5266).** Opening a booking the club has removed used to show the plain "no such page", exactly as if the link had never worked. Now the booking's owner, or a member who was a guest on it, sees "This booking has been cancelled or removed. Contact the club if you need to know more." The same goes for the guest-consent link: the guest it was sent about, or the family adult answering for them, is told the booking was removed.
-
-  Everybody else still sees the plain "no such page", including a Booking Officer or read-only admin who is not on the booking and anyone holding a forwarded or guessed link, so a link tells a stranger nothing. A Full Admin still sees the removed booking's full record. Nothing changes for someone who is signed out: they are asked to sign in first, as before.
 - **A connected AI app can now manage the member's own account and read the
   club's published information (ALP-718).** With **AI app connections (MCP)**
   switched on, a member's AI app can read and change which club emails they
@@ -1535,60 +1302,12 @@ and are folded in the same way.
   row of the recipient register says what the Content actions send.
 - **Officers with Support & System, or Admin Overview, can now use a connected AI app for that area's admin work (ALP-724).**
   51 new actions cover the health report, Stuck States, the officer work-queue counts (Admin Overview), the setup checklist and provider tests, backup status and run-now, the monitoring test event, the modules, the club's currency and locale, the sign-in rules and access roles (read only), privacy retention, the audit log, problem reports, booking message wording, email templates, the club's email settings, delivery policies, officers' email alerts, stopped addresses, failed emails, and the AI help assistant's and AI Diagnostics' spend. Each is offered only to an officer who holds the area (view for reads, edit for changes), on a connection they approved on the officer screen, and the route still checks the officer's permissions as for the browser. Any change that reaches members or another person's record, or changes a club-wide setting, is marked destructive, so the app asks the officer first; only setup ticks, provider tests and starting a backup are not. A connection searches the audit log only in the categories the officer's areas may read, as AI Diagnostics does, and is never sent a problem report's screenshot, email or IP addresses from the audit log, or the lodge door code. The AI app connection settings, fresh-proof actions (backup restore and destination, configuration import, module switches, sign-in rules, access role changes), the Full Admin settings (currency change, time zone, environment safety), asking AI Diagnostics a question, configuration bundles and reissuing a failed email's link stay on the website. Within the offered actions, these parts stay on the website too and are refused to a connection: the email settings' public address (every email's links, sign-in links among them, point to it), changing an email template that carries a one-time sign-in, reset or invitation link or prints the club's bank-transfer instructions, changing or resetting the booking messages that tell members where to pay by bank transfer, and switching session replay in privacy retention. A connection reads a problem report's page as its path only, and a failed email's error redacted. The email templates list no longer has to carry every template's wording: `GET /api/admin/email-templates?templateName=` answers one template whole. Nothing changes until a club switches on **Officers may connect an AI app**.
-- **Choose who owes a subscription on the Subscription lockout page, after seeing who it changes (#5190).**
-  The page has a new section, **Who owes a subscription**, that shows your club's liability rule in plain English (or **Not chosen yet**) and lets an officer with both Membership edit and Finance edit choose or change it. Each answer explains what it means for a member, with a worked example for the first question. Before the rule can be saved, **Preview changes** lists, for the current season, who would start owing (newly invoiced, newly asked to pay before booking, or both), who would stop owing (with any unpaid invoice number, for officers with Finance access, to void in Xero if it should not be paid), and which saved "Not required" records the save would reset to "Not invoiced". **Save rule** stays unavailable until a preview of exactly the chosen answers is on screen, and the confirmation says how many records were reset (and says so if records changed after the preview). "Age today" is listed but cannot be chosen yet.
-  The list of records to reset is now the same selection the save resets, as it stands when you save: it includes inactive and archived members, marked as such, whose records the save also resets but whom billing does not invoice unless they are made active again. Before, the list left them out. Each record also shows the status the members list gives that member today, so a member the list already shows as "Not invoiced", with the "Marked not required" note, reads the same in the preview. An AI app that saves the rule is now told how many records the save reset, as the page is.
-- **A late-notice fee or price increase on a credit-paid Internet Banking
-  booking is now asked for before its Xero invoice exists** (#5288). When a
-  booking paid in full with account credit has no primary Xero invoice yet and
-  an edit makes it cost more, the member's Booking Modified email now says
-  "The amount now due on this booking is $X by Internet Banking. This replaces
-  any earlier amount we asked for." with the payment reference. $X is what the
-  booking's new Xero invoice will show as due: the price and every change fee
-  recorded on the booking, less the account credit already applied. So an
-  earlier fee nobody was asked for is asked now, credit the club kept from an
-  earlier reduction is not asked for twice, and a member edited twice before
-  the invoice links is told the one amount to pay, not two to add up. A
-  booking whose invoice is already linked keeps the "An additional Internet
-  Banking payment of $X is required" wording, because each of its edits has
-  its own invoice. For the credit-paid booking, the edit raises its Xero
-  invoice there and then and allocates the credit against it. Xero does not
-  email this invoice, because its email would go out before the credit was allocated and
-  show the full price; the Booking Modified email is the only ask. A guest
-  removal that releases a promotion is covered the same way, and its email now
-  carries the payment reference. A booking with a bank transfer already
-  recorded is left as it was: its increase stays in the census as money nobody
-  is asking for, for the treasurer to invoice. With Xero switched off the email
-  still goes and nothing is queued, and an edit that settles a booking at $0 no
-  longer queues its Xero invoice while Xero is off either. The booking ledger
-  census (`pnpm run payments:audit-booking-ledger`) now lists money owed on a
-  Xero invoice under its own heading instead of as money nobody is asking for.
-- **A bank-transfer payment's refunded total no longer goes stale or wrong after Xero changes (#5289).**
-  Five gaps left after #4449 are closed. A price correction later voided or deleted in Xero is now taken back off the payment, even when the app's first look at the note is the voided one, so a later cancel gives back the right amount. The app's own allocation of an edit's credit note, and a payment found only through its invoice link, now wait for a bank-transfer settle running at the same time, so a cancel straight after reads the right figure. A $100 correction beside a $200 bank refund whose credit note is still waiting to go to Xero no longer drops the total to $200 or tells the officer a credit note may be missing. A card payment's refunded total is never lowered by Xero again: it is kept, logged and alerted, as before #4449. And the alert a bank-transfer settle owes when it keeps the club's recorded refunds is now recorded with the change, so it is sent exactly once even if the app stops part-way, and it stays owed until it reaches an admin or waits in the email retry; the hourly limit on other Xero alerts no longer swallows it. The booking's staff timeline shows it as "Bank-transfer refunds kept above what Xero shows", and screens that read a booking's cancellation figures skip that entry. The booking repair tool no longer switches back on an allocation Xero removed, even one removed while the tool runs; it leaves it for an officer to review. A credit-note reading from Xero that carries no status no longer turns the note's allocations off. A correction voided in Xero while a bank-transfer settle is running is no longer counted by that settle and then read by a cancel straight after: the void now waits for the settle and takes the correction back off before the cancel reads the payment (#5251). No database change. A payment already left wrong by a voided correction is corrected the next time that note syncs.
 - **Admin lists no longer reload their own address when they open, and Members keeps the page a link names (#5295).**
   Payments, Subscriptions, Refund Requests, Member Applications, Membership Cancellations, the Audit Log and the three booking-request queues kept their filters and page in the address by replacing it when they opened and whenever the list's address changed, even when the address was already right. Each of those replaces briefly dropped the page title, so a screen reader could announce no page name. They now share one check with Members and replace the address only when it changes. Members also no longer jumps from the page a link names (such as `?page=3`) back to page 1 a moment after opening; typing a new search still returns to page 1.
-- **The real-database test for Xero "Sync now" no longer times out when run on its own (#5254).**
-  Its first test loads the Xero sync code itself, which on a freshly migrated database and a busy machine took longer than the test runner's 5-second default, so both tests failed with "Test timed out" although nothing was wrong. The suite now allows 60 seconds, as other real-database suites do. No behaviour changes for clubs.
 - **The password policy card now explains a refused save in plain words (ALP-749).** When saving the password policy on the Login & Security page was refused for lack of permission and the reply was a web page rather than the app's usual answer (for example from the server in front of the app), the card showed a generic "Failed to save" message. It now shows the same "you do not have permission" explanation the other settings cards show.
 
   A refusal the server explains, such as "Two-factor verification required", now shows that reason instead of the general permission message. A successful save is unchanged.
-- **A failed saved-card charge no longer says the booking went back to pending when it did not (#5279).**
-  When **Confirm pending guests** (or the saved-card charge an administrator runs) fails and the booking cannot be handed back straight away because the database is busy, the officer is now told the truth: the booking stays confirmed but unpaid for now, and the next scheduled pending-booking run returns it to pending automatically, within a few hours. The usual case, where the booking is handed back at once, keeps its existing wording. Nothing about charging, releasing or recovering the booking changed.
-  If the card network is still processing the payment at that moment, the message instead says the booking stays confirmed until the payment finishes: paid if it succeeds, returned to pending by the next scheduled run if it fails.
-- **The edit screen no longer offers a bank-transfer refund as "Refund to original card" (#5303).**
-  When a change lowers the price of a booking paid by Internet Banking, or of a card booking Stripe holds no record of, the club's treasurer refunds the difference by bank transfer. The price summary now labels that choice "Refund by bank transfer" instead of promising the card. Card bookings Stripe can refund still read "Refund to original card", and the account-credit choice is unchanged.
-  Moving two linked bookings together (an adult and the booking relying on them) asks one "Return method" question; its refund option is now labelled the same way, booking by booking, and says both routes where the bookings were paid differently.
-- **The member-money ledger now has a real-database test for a card refund shortfall paid back by bank when the lost card refund fails late (#4488).**
-  It follows the worked example the refund fix in #5313 proved: a $300 booking paid $200 by card and $100 by internet banking, cancelled, the card refund lost and closed "Paid another way", the $100 shortfall paid back, then the lost refund recorded late and failed. The ledger's records of who is owed what must show each refund paid once, the late refund cancelled out exactly once, nothing owed again, and no room for a second card refund. Test and documentation only; no behaviour changes for clubs.
 - **Admin cards explain a refused action in plain words when the server answers with a web page (#5323).** Fifteen admin cards and panels, including the booking request queues, the email, finance mapping and membership cancellation settings, Copy Booking, the non-member contact form and the Xero sync and retry buttons, could show a technical "Unexpected token" message, or crash their error message, when a refusal came back as a web page rather than the app's usual answer (for example a 502 from the server in front of the app during a deploy). A refused change now shows the same "you do not have permission" explanation the other settings cards show, a server error shows the card's own message, and a reason the server words, such as "Two-factor verification required", is still shown as written.
-- **Tests for the money-to-settle queue no longer fail now and then on a busy test runner (#5357).**
-  They now wait for the queue to finish loading before reading its rows, instead of waiting for a card that also shows while it loads. Test and documentation only; no behaviour changes for clubs.
-- **The migration safety ledger now states the right lock for a new foreign key (#5353).**
-  Nine rows of `docs/BLUE_GREEN_MIGRATION_SAFETY.tsv` said adding a foreign key takes only a light `ROW SHARE` lock on the table it points to. It actually takes `SHARE ROW EXCLUSIVE` there, so writes to that table (for example `Member` or `Lodge`) wait until the migration commits; reads do not. The rows are corrected; no migration changed. `INV-CAP-040` now also lists `booking-import-plan-decisions.test.ts` among the tests that prove it.
-- **Remove from work party is now refused on a booking marked paid with no payment record at all.**
-  Officers could remove the work party from such a booking, which would leave it paid and holding beds while owing what the work party took off. It is now refused like any booking marked paid with no money taken: cancel it, or ask the treasurer. No current path creates this shape, so only old or hand-edited data is affected (#5338).
-- **The booking-vs-Xero repair tool no longer says an officer was emailed when the email did not go out.**
-  When the repair tool records a kept late card payment whose retired change invoice could not be re-issued, it marks that invoice captured and emails an officer. Its result line said "an officer emailed" even when the send failed. It now says what happened: an officer was emailed, the email did not send and is queued to retry, nobody receives Xero sync alerts, the club's email delivery settings skipped it, or the email could not be sent. The server log written when a kept payment's revived change invoice gets no receipt now words its message to fit every reason, and warns where the invoice may be left unpaid in Xero.
 - **A connected AI app can now help a member with their bookings (ALP-794).**
   With **AI app connections (MCP)** switched on, a member's AI app can check a
   stay's free beds and the club's booking rules, list rooms and the member's
@@ -1679,18 +1398,211 @@ and are folded in the same way.
   stated reason. If you named what an AI app receives in your privacy notice,
   the recipient register's `ai-apps` row now lists the new information,
   including a group organiser's first name on a group's join page.
-- **Merges to `main` no longer queue a full set of CI runs each (#5356).**
-  When several pull requests merge close together, a newer merge now replaces `main`'s queued runs of CI, E2E, Money coverage and Docs link check instead of waiting behind them. A run that has started still finishes, and the newest `main` commit gets its full set (unless someone re-runs an older one at the same time), so open pull requests stop waiting behind `main`'s backlog. The checks that only run on `main` now judge each push from the last `main` commit whose run reached them, so a merge whose run was dropped is still checked. An intermediate commit whose run was replaced has no published images; `release:cut publish` already refuses to tag one, and its default, the newest `main` commit, normally has a successful run; `release:cut publish` refuses otherwise. CONTRIBUTING.md explains how to find which merge broke `main` by re-running the replaced runs. CI only; no behaviour changes for clubs.
-- **Tests that scan the whole source tree no longer fail on a busy test machine (#5439).**
-  A check that reads and searches every production file for hand-built date formatters took longer than the test runner's 5-second default on a loaded CI runner, so it failed with "Test timed out" although nothing was wrong. Every test case that walks the source tree, across 214 test files, now states its allowance from one shared place: 90 seconds, or 180 seconds for the full code parse the audit census runs. A new check fails any test file that reads the whole tree without one. No checks were loosened and no behaviour changes for clubs.
 - **Keyboard focus stays on "Email me a payment link" and "Join …" after the request finishes (#5442).**
   Both buttons are disabled while their request runs, and a browser drops focus from a disabled button to the page, so a keyboard or screen-reader user was left at the top of the page with no place to continue from. Focus now returns to the button once it is re-enabled, unless an error message has already taken it. This also fixes an intermittent CI failure in the test for these buttons, which now also runs every case against a slow reply.
-- **Reading your email preferences no longer saves anything (ALP-801).**
-  The preferences page and the AI app action `get_my_notification_preferences` used to create a member's saved preferences the first time they were read. Two first reads at once, such as an AI app asking twice, could both try to create it, and one failed with a server error. Now a member with nothing saved simply reads the defaults, and a saved record is created only when they change a preference. The answer the page and the AI app receive is unchanged.
-- **The Xero contact group mismatch Refresh no longer says everything was re-synced when the 200 limit left some out.**
-  A Refresh on Admin → Finance → Xero health diagnostics re-syncs at most 200 flagged contacts of each kind (mismatches and members to review by hand). With more flagged, its success line read "Re-synced 200 of 200". It now counts out of the true total and says how to reach the rest, for example "Re-synced 200 of 340 flagged contacts from Xero at 9:15 am. The other 140 were not re-fetched; Refresh Xero Groups on the members list (or Refresh from Xero on Xero member grouping) re-reads every contact's groups." Another Refresh would re-fetch the same first 200, so the line points to the full groups refresh instead. The total counts distinct Xero contacts, so members sharing one contact count once. At or under the limit the line is unchanged.
-- **More reliable checks for saving subscription liability rules (ALP-808).**
-  Automated checks now cover saving immediately after a preview appears, including when the server replies slowly. The shared settings helper keeps the save action in step with the displayed preview, so the confirmation compares the correct counts.
+
+### Other lodges and the Alpine Central Server
+
+- **The admin message board now shows sharing problems, and can withdraw a stray copy (#5246).** Very rarely the central server accepts a shared post but this site cannot record that, or a removed post's copy is not confirmed taken down. Until now nothing on screen said so: the server's id for the copy was only in the error log. A **Sharing problems** box at the top of **Admin → Members → Message Board** now lists each such post in plain words, with the central server id and a **Copy** button. **Withdraw the shared copy** takes that copy off other clubs' boards and records the result; if it fails, the screen says to send the id to the central server's administrator. Every attempt is audited, a failed or half-finished one included, with the ids withdrawn and still outstanding. Where no id was recorded, the entry says who to ask and offers **Mark as dealt with** once the send is 15 minutes old. Removing such a post now withdraws its stray copy too. Posts in the list carry a **Sharing problem** or **Not shared with other clubs** badge with the recorded reason. A post is still never sent twice, and members see none of this.
+- **A failed action on the Alpine Central Server setup page now takes focus to its explanation (#5257).** When **Save**, **Save key**, **Enable** or **Disable**, **Upload** or **Download** fails, keyboard and screen-reader focus moves to the message, and pressing the same button again and getting the same refusal announces it again. Before, the failure appeared quietly at the top of the page.
+
+  The message is the server's own reason when it gives one. When the page gets an error page back, or no answer at all, it shows its own sentence (for example "Failed to save API key") rather than the browser's "Failed to fetch". The same applies to the lodge download that follows a key save and to the link dialog's **Save links**. Successes and notices, such as another sync already running or nothing to upload, still appear in place without moving focus.
+
+### Operations and security
+
+- **Browser error reports now go to your club's Sentry project (#4982).**
+  Published images no longer include the upstream maintainer's browser Sentry
+  destination. Before upgrading, set `NEXT_PUBLIC_SENTRY_DSN` in your deployment's
+  `.env` if you want browser error reports. The upstream maintainer must do this
+  too. Leaving it blank disables browser reports and replay. Both DSNs are read
+  at runtime, so published images and host builds use the same configuration;
+  restart/redeploy after an edit, with no image rebuild. Replay still requires
+  the club's privacy opt-in and remains off by default. Browser reporting starts
+  after runtime configuration loads; errors before then are not captured.
+- **Admin and member actions that queue behind a long booking job now wait their turn instead of failing, and say "busy, try again" when they cannot (follow-up to #4933).** About 140 actions that take the booking system's global lock (cancelling, confirming payments, moving beds, approving requests, refunds and similar) used to give up after 5 seconds when an officer was running a long job such as assigning beds across a busy week, and most then showed a generic error. They now wait up to 30 seconds, the same allowance #4933 gave booking create. If one still cannot get in, the person sees that the system is busy and to try again shortly; where an earlier step of a multi-step action may already have gone through, they are asked to check the current status first. Nightly jobs and payment notifications keep retrying on their own schedule. Five writers deliberately keep a different limit, each explained in `docs/audits/lock1-transaction-budgets.md`. No settings change is needed.
+- **Browser error reports now say which version they came from (#5262).**
+  Sentry events from members' browsers now carry the installed version as their
+  release, the same value server events have carried since #4985, so every
+  error can be sorted by release. The edge layer's Sentry setting carries it
+  too; that takes effect once an edge route exists, as none runs on the edge
+  today. The version is stamped into the image at build time from
+  `package.json` (owner decision of 22 Nov 2026 on #5262), because a browser
+  tab should report the code it is actually running. It is not a secret.
+  Sentry's per-page-load session tracking is off, so the release adds tagging
+  only, with no new traffic. Nothing to set or change.
+- **Upgrading to v0.14.0 must stop incompatible old copies before starting
+  the new release (#5270, #4682).** v0.14.0 is the first public release that
+  both reads and mints the new saved-card charge keys (`_v2`). The v0.14.0
+  changelog's #4646 entry said minting would wait for a later release; its
+  #4682 entry describes what actually shipped. This corrects that earlier
+  promise without changing the released code.
+
+  No rolling or blue/green overlap with v0.13.2 or earlier is safe. Once
+  v0.14.0 has run, do not roll back below v0.14.0: an older copy could retry
+  an unresolved charge under a different key and charge twice. The
+  upgrade guide (`docs/UPGRADING.md`) and production runbook now explain
+  the boundary and how to check local attempts and Stripe records if it was
+  crossed.
+
+  The stopped-runtime procedure now covers the old colour, cron leader and
+  workers before deployment, and keeps them stopped after a failed cutover.
+  Incident checks also locate v0.13.2's unstored shared key in Stripe request
+  logs.
+- **Audit log entries record the IP address the proxy nearest the app saw, on
+  every action (#5399).** About twenty actions, among them booking edits and
+  payments, refund decisions, issue and maintenance reports and saved-card
+  charges, took the first address in the forwarding header the club's proxy
+  passes on. A visitor can write that address themselves.
+
+  This affects a club whose proxy adds to the forwarding header instead of
+  replacing it. On such a club those audit entries could show an address the
+  visitor chose, and three refund entries stored the whole list of addresses.
+  They now record the last address, the one that proxy saw, which is the same
+  one the rate limits already use, and a single address rather than a list.
+
+  Behind more than one proxy, for example a CDN in front of another proxy, that
+  last address is the CDN's own address, shared by many visitors, unless the
+  proxy nearest the app works out the visitor's address and overwrites the
+  header. Before this change those entries usually showed the visitor, though
+  the visitor could fake it. The reference Caddy in local mode does the
+  overwrite when `CADDY_TRUSTED_PROXIES` lists every proxy in front of it. With
+  no proxy at all, a visitor can set the address freely, so neither the audit
+  log nor the rate limits can trust it. `DEPLOYMENT.md` covers both cases.
+
+  Nothing changes for a club running the reference Caddy configuration, which
+  replaces the header with one address. Entries already in the audit log are
+  not changed.
+- **Two one-off upgrade tools for clubs that ran version 0.9.0 or earlier are
+  gone from this release (#5404).** `xero:audit-invoice-rounding` replayed the
+  club's own booking data to flag invoices issued before the fix that might
+  carry a one or two cent rounding drift, and
+  `payments:backfill-cancel-flattened` tidied the stored status of payments
+  that cancellations on those early versions had marked as failed. Neither
+  changes how bookings, payments or invoices work today.
+
+  Only a club that ran version 0.9.0 or earlier and never ran them would still
+  want them. They remain available in the `v0.14.0` release tag, with their
+  instructions in that tag's documentation, but they were not tested against
+  any later database schema, so run them against a copy of your database.
+
+  The upgrade guide now says how long a one-off upgrade tool stays: two minor
+  releases, so a tool for the upgrade to 0.14.0 ships in every 0.14.x and
+  0.15.x release and is gone from 0.16.0. Patch releases do not count, and a
+  club that skips a release still finds the tool. It also says plainly that
+  the deploy script checks that you are deploying a published release, not
+  that it is the next one after yours.
+- **An unused officer endpoint for a member's family links has been removed
+  (#5405).** `GET /api/admin/members/[id]/family` had not been called by any
+  screen since July 2026, when the two officer booking screens that used it
+  moved to their own endpoints. Nothing an officer or member sees changes.
+
+  If a fork or an external tool still calls it, it will now get a 404. Use
+  `GET /api/admin/bookings/eligible-family` or
+  `GET /api/admin/bookings/[id]/eligible-family` instead: they return the same
+  shape, and need permission to edit bookings where the removed endpoint needed
+  permission to view memberships.
+- **Three settings columns nothing uses are no longer named in the app's
+  database queries, ahead of removing them in the next release (#5396).** They
+  are a retired multi-lodge module switch, a waitlist notification preference
+  that was never offered, and a retired school hut-leader switch. Nothing a
+  member or officer sees changes, and this release changes nothing in the
+  database: the three columns stay where they are.
+
+  The reason for doing it in two steps is upgrade safety. While one release is
+  being replaced by the next, the old one is still saving settings, and every
+  save names every column it knows about. Removing a column the old release
+  still names would make those saves fail until the switch-over finished. From
+  this release on the app no longer names the three columns, so the next release
+  can remove them safely. Notes in the code that said the multi-lodge column was
+  already safe to remove were wrong for exactly this reason and have been
+  corrected.
+
+  One visible detail: a member's personal-data export no longer lists the
+  never-offered waitlist preference. No one could ever set it, so the export
+  loses nothing about the member.
+- **The server no longer sends Sentry session data (#5262).** Server error
+  reports carry the installed version so they can be sorted by release, and
+  that tag is meant to be all it adds. With a server Sentry address set, the
+  Sentry software was also sending two things of its own accord: a count of
+  requests by outcome for each minute, with the version and environment, and
+  session updates for the server process when an error was reported before its
+  first request, or when it exited without serving one. Both are now switched off. The request counts held only
+  the minute, the totals, the version and the environment.
+
+  Error reports and performance traces are unchanged and still carry the
+  version. Sentry gets no session data from the server for its release-health
+  figures. Nothing to set or change.
+- **The database container's health check now waits for the real server (#5407).**
+  On a brand-new database volume, the check could report the container ready a moment before the database finished its first start, which rarely made a start-up step fail with "the database system is shutting down". The check now connects over the network port, which only the real server opens, and allows a 60-second start-up period before failures count.
+  No operator action is needed. Existing databases and running sites are unaffected.
+- **Every step to do after a release is deployed now arrives with the release
+  as one checklist (#5379).** A pull request whose change needs someone to act
+  once it is deployed - run a report, map a setting, check a page - now writes
+  that step as its own `changelog.d/<pr-number>-<slug>.deploy.md` file, saying
+  who does it (owner, operator or officer), what to do, and how to check it
+  worked. Before, these steps lived only in pull request descriptions and had to
+  be collected by hand.
+
+  `pnpm run release:cut prepare` files the steps under "After deploying this
+  release" in the release's section of `docs/UPGRADING.md` and in its notes
+  page, and refuses to cut, changing nothing, while one is malformed.
+  `pnpm run release:cut publish` then opens a "vX.Y.Z post-deploy checklist"
+  issue, assigned to the repository's owner (or to `--checklist-assignee
+  <login>`), with one box per step linking the pull request it came from, and
+  links it from the GitHub release. If the issue cannot be opened, the release
+  is still published and the exact commands to open it are printed.
+
+  The `verify` check (and `pnpm run pr:check`) now fails a pull request whose
+  "Manual Checks Required" or "Migration Or Deployment Impact" section names a
+  step for after the deploy without such a file, or whose file is malformed. A
+  pull request with no such step answers "None. No after-deploy step.", which
+  passes.
+  The steps already gathered for the release after v0.14.0 (#5378) are written
+  this way, so the next release produces that checklist itself.
+- **A request body that is not valid JSON is now refused with a clear 400
+  (#5407).** About eighty routes, among them payment, booking,
+  credit and Xero routes, read their body their own way. On some, a body that
+  was not valid JSON caused a server error (500). On others it got the same
+  message as a body with a wrong field, or was quietly treated as no body at
+  all, so the request went ahead with its defaults.
+
+  These routes now answer such a body with a 400 and the standard message
+  "Invalid JSON". A body with a wrong or missing field still gets the same
+  answer as before. Where a body is optional, only an absent body (empty, or
+  only spaces, tabs and line breaks) means "use the defaults"; a body that is
+  valid JSON but not an object, such as `null`, is refused with a 400 and
+  never runs the default action. The app's own screens always send valid
+  JSON or no body, so officers and members will not notice a difference. A
+  script or integration that sent a malformed body and relied on it being
+  ignored will now be refused instead.
+
+  A few answers change for bodies the app never sends. An empty body sent to
+  a route that requires one now gets the shared invalid-JSON 400, where it
+  got that route's own field message or a 500. The finance monthly-fact
+  backfill now runs with its defaults for an empty JSON body, and the
+  mountain-conditions refresh now refreshes for a body of only spaces or
+  line breaks; both used to answer 400. Payment-link checkout, draft
+  confirmation, removing a guest, the mountain-conditions refresh and the
+  backfill used to treat a `null` body as no body; it is now a 400.
+- **Webhook events interrupted by a server restart are now picked up again automatically (#4921).**
+  A Xero event left **Processing** because its server stopped mid-run is now reset and processed again by the inbound worker once it has been stuck for 15 minutes. You no longer need to Replay it, though Replay still works at once for an event already past those 15 minutes. Its stuck operation is taken over too, and two workers racing for the same stuck event cannot both process it. An event whose processing has stopped the server three times running is left for an officer to Replay, with an error logged, so one bad event cannot keep restarting the server.
+  Bounce and complaint notices from Amazon SES now follow the same rule as Stripe payments: a notice whose first attempt was cut off is processed when Amazon SNS sends it again more than 15 minutes later, instead of being dropped as a duplicate. SNS only retries that long if its delivery policy is set as `CONFIGURATION.md` describes; the default gives up within a minute. A repeated copy of the same bounce is no longer counted twice towards blocking an address.
+- **The nightly backup now refuses a dump it could not restore (#5193).**
+  When the server's `pg_dump` is a newer PostgreSQL version than the database it backs up, its dump is not guaranteed to load back into that database (PostgreSQL 17's `pg_dump` writes a setting PostgreSQL 16 rejects). The backup now fails with a message naming both versions and keeps no file, so the problem shows as a failed backup instead of a restore that breaks when you need it. Install the client tools matching your database server; the application's Docker image already includes them. CI now runs on Ubuntu 26.04, and its real-database checks take their PostgreSQL client tools from the database container's own image.
+- **Older passwords are brought up to the current hashing strength when the
+  member next signs in (#5261).** Passwords set before v0.14.0 were stored at a
+  lower bcrypt cost, so for those members a wrong password was answered faster
+  than an email with no account, which could reveal that the account exists.
+  A wrong password against an older stored password now takes as long as an
+  unknown email. After a successful password sign-in or password step-up, the
+  password is stored again at the current cost. Members notice nothing and stay
+  signed in, and a password changed at the same moment is never overwritten.
+
+  A member's first password sign-in after upgrading takes a fraction of a
+  second longer, once. Accounts that only use passkeys, Google or email links
+  keep the older stored cost until their next password sign-in; their sign-in
+  timing already matches an unknown email. Older releases running alongside
+  during an upgrade can still read the new passwords.
 - **A forged request header can no longer point a club link at another site
   (GHSA-q9f4-243m-6f54).** When a member reported a problem, the app could take
   the site's address from the request instead of from your configuration. Where
@@ -1703,15 +1615,132 @@ and are folded in the same way.
   when `NEXTAUTH_URL` was unset now use the built-in default instead. The
   reference Caddy deployment was not affected. There is nothing to do, provided
   `NEXTAUTH_URL` is your public address, which the deploy script already checks.
-- **An edit that lowers the price of a disputed card booking no longer refunds
-  or credits the member.** While the member's card payment is disputed (open or
-  lost), changing the dates, removing a guest or a batch edit records the change
-  and hands the whole reduction to the treasurer as one task naming the dispute,
-  as a cancel already did. The edit screen and the Booking Modified email say
-  the refund is with the treasurer, and an officer review can no longer choose
-  account credit for a disputed payment. Finance editors also get one more
-  email if a dispute reported lost is later reported won, so the Xero loss
-  entry can be reversed; `DEPLOYMENT.md` describes the steps.
+
+### Development, testing and documentation
+
+- **A deployment fork can sync down from upstream without re-declaring
+  upstream's file and function lengths (#5196).** `pnpm run quality:budget`
+  takes `--upstream-ref <ref>`, and CI passes it when the fork sets the
+  repository variable `QUALITY_BUDGET_UPSTREAM_REPO`. Files and functions the
+  sync brings in are judged against the longer of their length on the fork's
+  base and on that upstream commit, so code left as upstream wrote it passes,
+  while anything the fork itself lengthens is still refused or needs its own
+  allowance. Allowance fragments identical to upstream's are treated as spent.
+  Nothing changes for this repository, or for a fork that leaves the variable
+  unset.
+- **Two pull requests that each add an audit record or an admin button no longer conflict with each other (#5211).** The audit-writer and view-only button censuses used to publish exact totals in about a dozen files, so every such pull request edited the same lines. They now check each site instead of counting them: every audit write site has its own line in a generated ledger (`pnpm run audit:census --write`), recording the category it files under and how it writes, and every view-only button either opts out under a checked banner rule or sits in a reviewed list of controls that keep their own reason. The checks are as strict as before about an unclassified or unreviewed site, and stricter about an audit writer quietly changing category. No behaviour clubs see has changed.
+- **The payments cycle's job names are now spelled in one place, and a test
+  stops a stray copy (#5256).** The eight jobs of the 15-minute payments cycle
+  (`once-ever-alert-sweep`, `payment-recovery`,
+  `internet-banking-hold-release`, `xero-waiting-invoice-reaper`,
+  `late-capture-held-alert`, `credit-release-asks`,
+  `duplicate-capture-kept-alert` and `combined-invoice-cover-release`) were
+  named once where they run and again where Admin → Cron Health lists them, so
+  renaming one side would have left a row that never reports with no test
+  failing. They now live in one module the runner, the health page and the
+  scheduler all read, as the Xero jobs have since #5077, and the job-name test
+  that guarded the Xero names now guards both. Nothing an operator sees
+  changes: the names, the stored run history, the Cron Health rows and the
+  Sentry monitor are all the same.
+- **The dependency audit passes again, as MITIGATED, while picomatch has no fix
+  for a pattern-matching slowdown (#5252).** A high-severity advisory against
+  `picomatch`, a file-pattern library used by the build and test tools, has no
+  fixed release, so the required audit had failed on every change. Both
+  installed copies now carry a reviewed patch, taken from a fix an outside
+  contributor proposed upstream, that stops the reported patterns from
+  stalling. The audit reports this as MITIGATED, never CLEAN, until 1 Dec 2026,
+  and goes red again sooner if anything about the dependencies changes.
+
+  Nothing a club or member does reaches this library: the patterns it matches
+  come from this project's configuration or the tools' own defaults, never
+  from a visitor. Two
+  libraries that only development tools use, `qs` and `minimatch`, were also
+  moved to fixed versions to clear five lesser advisories.
+- **The release checklist now allows example rehearsal records (#5210).**
+  Example transcripts in the upgrade runbook may carry dates and results. They
+  follow the public-writing rule and never stand in for an operator's own
+  offline upgrade record.
+- **Database test suites no longer fail on a slow test machine after every check has passed (#5283).** Six real-PostgreSQL test suites delete their temporary databases and roles in a clean-up step that had only the test runner's 10-second default to finish, so on a busy machine the clean-up could time out and report a failure even though every check had passed. Each clean-up step now has the same explicit time allowance as its set-up step. Nothing about the application changed.
+- **The adult-member hosting rules are shorter (#4990).** The sixteen longest
+  hosting and Group Trip supervision rules now hold only the rule, the code that
+  enforces it and a link to the issue that decided it, cutting 6,704
+  words (12,067 to 5,363). Twelve now fit the 300-word limit; the other four are shorter and
+  wait on a decision about whether they may stay above it. Nothing any rule
+  requires has changed, and no app behaviour changes.
+- **The dependency audit is clean again (#5293).** A new high-severity
+  advisory against `effect`, a library Prisma's configuration tooling uses,
+  had turned the required audit red. Prisma's newest release still asks for
+  the affected version, so this project now takes the fixed `effect` release
+  itself; Prisma's generate, migrate and drift checks were re-run against it.
+
+  The temporary picomatch patches added in #5272 are removed: GitHub withdrew
+  that advisory on 18 Nov 2026, so the audit no longer needs them. Nothing
+  changes for clubs or members.
+- **The analytics consent tests no longer send traffic to Google (#5296).**
+  Google now serves its full analytics library even for the made-up
+  measurement id these browser tests use, so most of them were loading it in
+  CI and sending page-view hits to Google on every run. Every test now serves
+  a local stand-in for Google's tag, and a test fails if any request to a
+  Google host would otherwise have left the machine. What the tests check is
+  unchanged: nothing loads before a visitor accepts, declining or opting out
+  stops it, and sign-in pages never load it. Nothing changes for clubs.
+- **Booking code written out more than once now lives in one place (#5398).**
+  Confirming a booking, saving it as a draft and joining the waitlist now send
+  the reason for booking children without an adult the same way. A blank reason
+  is never sent as an empty value, which the server refused with a generic
+  "Invalid input". Members see no difference today: continuing to payment and
+  joining the waitlist already stop a blank reason on screen, and a draft
+  already reached the server's own message. The paid-booking confirmation
+  email, booking-request approvals, member address copying, lodge hold
+  conflicts, partner-link removal and the non-member hold after a date change
+  each now run one shared piece of code, with no change to what they do.
+- **A real-database test no longer fails on a slow CI runner (#5213).**
+  The test that settles a 40-child group booking used to fail if it took more than 30 seconds by the clock, which a busy runner could exceed with nothing wrong. It now checks that the settle commits within the same transaction time limit the real settle runs under, so only a genuine slowdown fails it. No behaviour changes for clubs.
+- **Doc links in changelog entries keep working after a release is compiled (#5214).**
+  An entry written in `changelog.d/` links a doc the way it works from that
+  folder, such as `../docs/guides/club-time.md`. The release compiler copied
+  that text unchanged into `CHANGELOG.md` at the top of the repository, where
+  the same link pointed outside it, so the links had to be fixed by hand at
+  every release. The compiler now rewrites each such link to work from the top
+  of the repository, including a link whose text runs onto a second line and
+  both links of a picture that is itself a link, and refuses a link that leads
+  outside the repository altogether; the entry checks run on every pull
+  request refuse it too.
+
+  This only affects people preparing a release; nothing changes for a club's
+  site or members. The blue/green migration safety ledger also gains the row
+  the #4914 starter privacy policy correction was missing.
+- **A real-PostgreSQL Xero repair test no longer fails now and then on a slow runner (#5215).**
+  The test of a repair that died after recording its payment now waits until the first run is actually held at its close step before letting later runs close normally, instead of guessing that from the payment record. No change to the app itself.
+- **A slow runner queue no longer turns `verify` red over a passing run (#5222).**
+  `verify` now waits for a runner queue of up to 60 minutes plus the longest time limit of any job it waits for, instead of a flat 45 minutes, so `Real-PostgreSQL suites (all)` can queue and still finish. A job that fails or is cancelled still fails `verify` straight away. `CONTRIBUTING.md` lists each gate's limits, and a test keeps them matched to the workflows.
+- **The booking-owner census no longer fails on edits that never touch a reviewed site (#5232).**
+  `booking-owner-census.test.ts` now keys each reviewed ownership comparison, optional owner read, member-keyed helper and unrooted `organisation` selection by its file and its own source line, rather than by line number. Adding or removing lines elsewhere in a file no longer needs a re-measure, and two pull requests that shift lines in the same file no longer conflict in the census. A new unreviewed site, or a reviewed one whose code is gone, still fails by name. Test-only; no behaviour changes.
+- **A pull request that changes application code can no longer skip its
+  changelog fragment by editing `CHANGELOG.md` directly (#5263).** When
+  fragments came in (#2452), the changelog check also accepted a direct edit,
+  so pull requests already open were not failed. Those have long since merged,
+  and the allowance was letting new work bring back the merge conflicts the
+  fragments ended, or put an entry into a section that was already released.
+
+  The check now asks for a `changelog.d/` fragment or the no-entry marker, and
+  its failure message says a direct edit does not count. The release pull
+  request that compiles fragments into `CHANGELOG.md` still passes, because it
+  changes no application code. Nothing changes for clubs running the app.
+- **The real-database test for Xero "Sync now" no longer times out when run on its own (#5254).**
+  Its first test loads the Xero sync code itself, which on a freshly migrated database and a busy machine took longer than the test runner's 5-second default, so both tests failed with "Test timed out" although nothing was wrong. The suite now allows 60 seconds, as other real-database suites do. No behaviour changes for clubs.
+- **The member-money ledger now has a real-database test for a card refund shortfall paid back by bank when the lost card refund fails late (#4488).**
+  It follows the worked example the refund fix in #5313 proved: a $300 booking paid $200 by card and $100 by internet banking, cancelled, the card refund lost and closed "Paid another way", the $100 shortfall paid back, then the lost refund recorded late and failed. The ledger's records of who is owed what must show each refund paid once, the late refund cancelled out exactly once, nothing owed again, and no room for a second card refund. Test and documentation only; no behaviour changes for clubs.
+- **Tests for the money-to-settle queue no longer fail now and then on a busy test runner (#5357).**
+  They now wait for the queue to finish loading before reading its rows, instead of waiting for a card that also shows while it loads. Test and documentation only; no behaviour changes for clubs.
+- **The migration safety ledger now states the right lock for a new foreign key (#5353).**
+  Nine rows of `docs/BLUE_GREEN_MIGRATION_SAFETY.tsv` said adding a foreign key takes only a light `ROW SHARE` lock on the table it points to. It actually takes `SHARE ROW EXCLUSIVE` there, so writes to that table (for example `Member` or `Lodge`) wait until the migration commits; reads do not. The rows are corrected; no migration changed. `INV-CAP-040` now also lists `booking-import-plan-decisions.test.ts` among the tests that prove it.
+- **Merges to `main` no longer queue a full set of CI runs each (#5356).**
+  When several pull requests merge close together, a newer merge now replaces `main`'s queued runs of CI, E2E, Money coverage and Docs link check instead of waiting behind them. A run that has started still finishes, and the newest `main` commit gets its full set (unless someone re-runs an older one at the same time), so open pull requests stop waiting behind `main`'s backlog. The checks that only run on `main` now judge each push from the last `main` commit whose run reached them, so a merge whose run was dropped is still checked. An intermediate commit whose run was replaced has no published images; `release:cut publish` already refuses to tag one, and its default, the newest `main` commit, normally has a successful run; `release:cut publish` refuses otherwise. CONTRIBUTING.md explains how to find which merge broke `main` by re-running the replaced runs. CI only; no behaviour changes for clubs.
+- **Tests that scan the whole source tree no longer fail on a busy test machine (#5439).**
+  A check that reads and searches every production file for hand-built date formatters took longer than the test runner's 5-second default on a loaded CI runner, so it failed with "Test timed out" although nothing was wrong. Every test case that walks the source tree, across 214 test files, now states its allowance from one shared place: 90 seconds, or 180 seconds for the full code parse the audit census runs. A new check fails any test file that reads the whole tree without one. No checks were loosened and no behaviour changes for clubs.
+- **More reliable checks for saving subscription liability rules (ALP-808).**
+  Automated checks now cover saving immediately after a preview appears, including when the server replies slowly. The shared settings helper keeps the save action in step with the displayed preview, so the confirmation compares the correct counts.
 
 ## 0.14.0 - 2026-11-17
 
