@@ -1,5 +1,6 @@
 import type { BookingImportRowStatus, ManualRefundTaskStatus } from "@prisma/client";
 
+import { bookingOwner } from "@/lib/booking-owner";
 import { isCancellationOwnHandBack } from "@/lib/manual-refund-task-hand-back-journal";
 import type { HandBackFacts } from "@/lib/manual-refund-task-hand-back-population";
 
@@ -43,7 +44,7 @@ export function importedRefundCreditRefusal(task: ImportedRefundCreditFacts): st
   ) {
     return IMPORTED_REFUND_CREDIT_NOT_IMPORTED;
   }
-  if (task.booking.memberId === null) return IMPORTED_REFUND_CREDIT_ORGANISATION;
+  if (bookingOwner(task.booking).memberId === null) return IMPORTED_REFUND_CREDIT_ORGANISATION;
   if (task.amountCents === null || task.amountCents <= 0) return IMPORTED_REFUND_CREDIT_NO_AMOUNT;
   return null;
 }

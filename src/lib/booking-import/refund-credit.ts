@@ -9,7 +9,7 @@ import { bookingOwner } from "@/lib/booking-owner";
 import { lockBookingRowForOwnerRead } from "@/lib/booking-row-lock";
 import type { ClubFormat } from "@/lib/club-format";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
-import { sendImportedRefundCreditedEmail } from "@/lib/email/booking";
+import { sendImportedRefundCreditedEmail } from "@/lib/email/imported-refund-credited";
 import logger from "@/lib/logger";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
 import { normaliseManualPaymentNote } from "@/lib/manual-subscription-payment";
@@ -102,7 +102,7 @@ export async function giveImportedRefundAsCredit(
     const amountCents = task.amountCents!;
     if (amountCents !== input.expectedAmountCents) throw new ManualBookingPaymentError(IMPORTED_REFUND_CREDIT_STALE, 409);
     const paymentId = task.paymentId!;
-    const memberId = requireMemberCreditRecipient(task.booking.memberId);
+    const memberId = requireMemberCreditRecipient(bookingOwner(task.booking).memberId);
 
     await lockMemberCreditLedger(memberId, tx);
     await lockPaymentForRefundedTotal(tx, paymentId);
