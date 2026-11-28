@@ -162,6 +162,78 @@ as a red flag and check the release notes before deploying.
 
 ## v0.14.0 → v0.15.0
 
+### Upgrade checklist for this release
+
+The order to work in, from `v0.14.0` to this release. Every step points at the
+section that explains it; none of them repeats it. The production runbook
+([`PRODUCTION_UPGRADE_RUNBOOK.md`](PRODUCTION_UPGRADE_RUNBOOK.md)) is the
+procedure these steps fit into.
+
+#### Before the deploy
+
+1. Confirm the release you run is `v0.14.0` or later. A club on an older
+   release deploys `v0.14.0` first:
+   [Starter privacy policy lists its recipients and names your host (#5007)](#starter-privacy-policy-lists-its-recipients-and-names-your-host-5007).
+   The v0.14.0
+   [saved-card boundary](#saved-card-upgrade-and-rollback-boundary-5270) still
+   sets the rollback floor.
+2. Work through the runbook's
+   [§1 pre-flight](PRODUCTION_UPGRADE_RUNBOOK.md#1-pre-flight), including the
+   [restore-tested backup](PRODUCTION_UPGRADE_RUNBOOK.md#11-verified-restore-tested-database-backup-with-s3-durability-confirmed),
+   and cross-check the pending migrations against the ledger
+   ([how to read it](#how-to-read-docsblue_green_migration_safetytsv)).
+3. If the club has a large email log, do the before-the-deploy part of
+   [A bounce marks one email; the email log gets a column and an index (#5469)](#a-bounce-marks-one-email-the-email-log-gets-a-column-and-an-index-5469).
+4. If the club wants browser error reports, set `NEXT_PUBLIC_SENTRY_DSN` before
+   upgrading (#4982): the upgrade action under
+   [Sentry](../CONFIGURATION.md#sentry) in `CONFIGURATION.md`.
+5. Do the two steps marked "Before or during the deploy" in
+   [After deploying this release](#after-deploying-this-release).
+6. Read, so that a later upgrade is not blocked:
+   [Four unused columns leave the app's queries (#5396, #5407)](#four-unused-columns-leave-the-apps-queries-5396-5407).
+
+#### During the deploy
+
+1. This release adds no windowed migration: every migration added since
+   `v0.14.0` has a safety ledger row marked compatible with the old release, so
+   it runs in the ordinary blue/green deploy.
+2. While both colours serve, keep to what these say about the switch:
+   - [A bounce marks one email; the email log gets a column and an index (#5469)](#a-bounce-marks-one-email-the-email-log-gets-a-column-and-an-index-5469),
+     under "During the switch";
+   - the privacy page editor, in
+     [Starter privacy policy lists its recipients and names your host (#5007)](#starter-privacy-policy-lists-its-recipients-and-names-your-host-5007)
+     and
+     [Starter privacy policy names the AI apps members connect (#5305)](#starter-privacy-policy-names-the-ai-apps-members-connect-5305);
+   - the step in [After deploying this release](#after-deploying-this-release)
+     that says when a subscription liability rule may be chosen;
+   - the safety ledger row for `20270107030000_member_lifecycle_unarchive`
+     (#5540), whose operator note is to build subject access reports after
+     cutover.
+
+#### After the deploy
+
+1. Once the new colour is serving, if AI Diagnostics uses its read-only
+   database role:
+   [Re-provision the AI Diagnostics role after the upgrade (#5402)](#re-provision-the-ai-diagnostics-role-after-the-upgrade-5402).
+2. Work through the runbook's
+   [§3 post-upgrade checklist](PRODUCTION_UPGRADE_RUNBOOK.md#3-post-upgrade-checklist),
+   including the
+   [§3.4 money and integrations spot-check](PRODUCTION_UPGRADE_RUNBOOK.md#34-spot-check-money-and-integrations).
+3. Do the after-the-upgrade part of each of these sections:
+   - [Starter privacy policy lists its recipients and names your host (#5007)](#starter-privacy-policy-lists-its-recipients-and-names-your-host-5007)
+   - [Starter privacy policy names the AI apps members connect (#5305)](#starter-privacy-policy-names-the-ai-apps-members-connect-5305)
+   - [Check members marked "Not required" that billing treats as owing (#5190)](#check-members-marked-not-required-that-billing-treats-as-owing-5190)
+   - [Find refund notes Xero voided that the app still counts (#4336)](#find-refund-notes-xero-voided-that-the-app-still-counts-4336)
+   - [A bounce marks one email; the email log gets a column and an index (#5469)](#a-bounce-marks-one-email-the-email-log-gets-a-column-and-an-index-5469),
+     for its optional SES setting
+4. Read [Owed notices get their own table (#5433)](#owed-notices-get-their-own-table-5433).
+   It needs nothing done, and says what a rollback leaves behind.
+5. Once this release alone serves, and only when the owner decides:
+   [Give older activity records a seven-year expiry (#5265)](#give-older-activity-records-a-seven-year-expiry-5265).
+   Read its counts before applying.
+6. Work through the rest of
+   [After deploying this release](#after-deploying-this-release).
+
 ### Find refund notes Xero voided that the app still counts (#4336)
 
 **Who needs it.** A deployment that ran any version before #4341 (v0.13.2 or
@@ -382,8 +454,6 @@ or administrator set it.
 
 **Rollback.** Nothing to undo: no database change. A rolled-back release names
 the columns again, and they still exist.
-
----
 
 ### Check members marked "Not required" that billing treats as owing (#5190)
 
