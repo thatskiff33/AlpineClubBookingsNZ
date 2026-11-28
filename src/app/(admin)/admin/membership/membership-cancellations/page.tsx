@@ -333,14 +333,8 @@ function approvalUnavailableReason(
 
   if (participant.status !== "REQUESTED") return null;
 
-  // #5556: a cancelled membership cannot be reactivated (INV-LIFE-013), so it
-  // gets its own sentence rather than sharing the inactive one's way out.
-  if (participant.cancelledAt) {
-    return "Approval is unavailable because this membership is already cancelled — so its Xero and booking checks were not run either. Reject this request instead.";
-  }
-
-  if (!participant.active) {
-    return "Approval is unavailable because this membership is already inactive — so its Xero and booking checks were not run either. Reject this request instead, or reactivate the membership first.";
+  if (!participant.active || participant.cancelledAt) {
+    return participant.cancelledAt ? "Approval is unavailable because this membership is already cancelled — so its Xero and booking checks were not run either. Reject this request instead." : "Approval is unavailable because this membership is already inactive — so its Xero and booking checks were not run either. Reject this request instead, or reactivate the membership first.";
   }
 
   if (requestStatus !== "REQUESTED") {
