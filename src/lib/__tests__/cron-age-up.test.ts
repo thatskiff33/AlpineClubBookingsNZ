@@ -366,16 +366,19 @@ describe("checkAgeUpMembers", () => {
     // 15 June 2026 is in the 2026 season under a March year-end (from 1 April
     // 2026) and a December one (from 1 January 2026), and in the 2025 season
     // under a June one (from 1 July 2025). A member born 1 September 2007 is 18
-    // at the first two starts and 17 at the third.
+    // at the first two starts and 17 at the third; one born 15 February 2008 is
+    // 18 at the March start only, which tells December apart from March.
     beforeEach(() => {
       vi.setSystemTime(new Date("2026-06-15T00:00:00.000Z"));
     });
 
     it.each([
-      [3, 1],
-      [6, 0],
-      [12, 1],
-    ])("year-end month %i upgrades %i member", async (yearEndMonth, upgraded) => {
+      [3, "2007-09-01", 1],
+      [6, "2007-09-01", 0],
+      [12, "2007-09-01", 1],
+      [3, "2008-02-15", 1],
+      [12, "2008-02-15", 0],
+    ])("year-end month %i, born %s, upgrades %i member", async (yearEndMonth, born, upgraded) => {
       financialYear.refreshFinancialYearConfig.mockResolvedValueOnce(yearEndMonth);
       mockedFindMany.mockResolvedValue([
         {
@@ -383,7 +386,7 @@ describe("checkAgeUpMembers", () => {
           email: "youth@example.com",
           firstName: "Alice",
           lastName: "Smith",
-          dateOfBirth: new Date("2007-09-01T00:00:00.000Z"),
+          dateOfBirth: new Date(`${born}T00:00:00.000Z`),
           inheritEmailFromId: null,
           inheritEmailFrom: null,
         },

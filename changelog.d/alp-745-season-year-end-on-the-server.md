@@ -10,8 +10,11 @@
   the season from that same setting.
 
   For a club whose year ends in December, the "membership subscription not
-  paid" refusal now names a one-year season as "2026" rather than
-  "2026/2027", matching the season names elsewhere.
+  paid" refusal on a booking, draft confirmation or group trip, the member's
+  subscription status and the reports heading now name a one-year season as
+  "2026" rather than "2026/2027", matching the season names elsewhere. The
+  unpaid-subscription rate notice and the membership-type refusal still say
+  "2026/2027".
 
   Clubs whose year ends in March, which is every club running today, see no
   change.

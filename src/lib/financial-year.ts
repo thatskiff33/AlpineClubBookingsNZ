@@ -82,8 +82,10 @@ export function normalizeYearEndMonth(value: number | null | undefined): number 
  * last value this process resolved, which is March on a process that has
  * resolved nothing, so a derivation that fell back to it answered for the
  * shipped default and looked exactly like an answer for the club. What still
- * reads it says so by name: the season-EDGE accessor below, and the admin
- * layout's bounded wait in `financial-year-server.ts`.
+ * reads it says so by name: the season-EDGE accessor below, the admin layout's
+ * bounded wait in `financial-year-server.ts`, the adult-member hosting
+ * reconciler's writer path, and the finance dashboard's `??` fallbacks in
+ * `finance-dashboard-ranges.ts` (whose one caller passes the month).
  */
 export function getFinancialYearEndMonth(): number {
   return cachedYearEndMonth;

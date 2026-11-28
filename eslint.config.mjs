@@ -1587,10 +1587,8 @@ const AMBIENT_AUTHORITY_RESOLVERS = {
     // default — the same two-sources-and-a-guess as the year-end.
     "getClubIdentitySync",
     // `financial-year.ts`. Module cache seeded by `refreshFinancialYearConfig()`,
-    // falls back to March. Pending, with its live defaults pinned, until #5259
-    // deleted the last one (`seasonYearOfCalendarDate`'s): every caller now
-    // passes the club's resolved year-end, so the name moved here as the pin
-    // said it would at zero.
+    // falls back to March, so a cold process answers for the shipped default.
+    // Every season derivation takes the club's resolved year-end instead (#5259).
     "getFinancialYearEndMonth",
     // `email-theme.ts`. Module cache seeded by `primeEmailPalette()`, falls back
     // to `DEFAULT_EMAIL_PALETTE`. An unseeded worker renders a club's email in

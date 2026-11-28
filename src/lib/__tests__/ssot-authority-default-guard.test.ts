@@ -1283,5 +1283,4 @@ describe("the ambient-state census: banned resolvers have no parameter defaults"
         offenders.map((o) => `${o.file}:${o.line}  ${o.text}`).join("\n"),
     ).toEqual([]);
   });
-
 });
