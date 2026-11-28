@@ -45,7 +45,7 @@ beforeEach(() => {
   mocks.requireAdmin.mockResolvedValue({ ok: true, session: { user: { id: "officer_1" } } });
   mocks.requireRecentAuth.mockResolvedValue({ ok: true });
   mocks.giveImportedRefundAsCredit.mockResolvedValue({
-    taskId: "task_1", bookingId: "booking_1", amountCents: 43_200, memberCreditId: "credit_1", xeroOperationId: null,
+    taskId: "task_1", bookingId: "booking_1", amountCents: 43_200, memberCreditId: "credit_1", xeroOperationId: null, memberEmailed: true,
   });
 });
 
@@ -59,7 +59,17 @@ describe("account-credit route", () => {
       { taskId: "task_1", actingMemberId: "officer_1", expectedAmountCents: 43_200, note: "Asked for credit" },
       CLUB_FORMAT_TEST,
     );
-    expect((await response.json()).message).toMatch(/given as account credit/);
+    expect((await response.json()).message).toMatch(/given as account credit\. The member has been emailed\./);
+  });
+
+  it("tells the officer to contact the member when the email was not sent", async () => {
+    mocks.giveImportedRefundAsCredit.mockResolvedValue({
+      taskId: "task_1", bookingId: "booking_1", amountCents: 43_200, memberCreditId: "credit_1", xeroOperationId: null, memberEmailed: false,
+    });
+    const response = await POST(request(), { params });
+
+    expect(response.status).toBe(200);
+    expect((await response.json()).message).toMatch(/could not be sent: tell them yourself/);
   });
 
   it("asks for a recent sign-in before writing anything", async () => {

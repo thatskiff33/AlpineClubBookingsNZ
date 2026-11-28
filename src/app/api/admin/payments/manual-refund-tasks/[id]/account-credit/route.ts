@@ -66,7 +66,9 @@ export async function POST(
     return NextResponse.json({
       success: true,
       credit,
-      message: `${formatCents(credit.amountCents, format)} given as account credit. The member has been emailed.`,
+      message: `${formatCents(credit.amountCents, format)} given as account credit. ${
+        credit.memberEmailed ? "The member has been emailed." : "The member's email could not be sent: tell them yourself."
+      }`,
     });
   } catch (error) {
     if (error instanceof ManualBookingPaymentError) {

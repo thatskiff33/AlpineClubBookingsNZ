@@ -37,6 +37,7 @@ import { splitBookingImportRefusals } from "@/lib/booking-import/plan";
 import { acquireLodgeCapacityLock } from "@/lib/capacity";
 import type { ClubFormat } from "@/lib/club-format";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
+import logger from "@/lib/logger";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
 import { reverseManualBookingPayment } from "@/lib/payment-reconciliation";
 import { prisma } from "@/lib/prisma";
@@ -304,7 +305,7 @@ export async function reverseBookingImport(input: {
   const slice = rows.slice(0, input.maxBookings ?? rows.length);
   const results: BookingImportReversalRowResult[] = [];
   for (const row of slice) {
-    results.push(await reverseOneRow(input, batch.lodgeId, { ...row, bookingId: row.bookingId! }));
+    results.push(await reverseOneRowContained(input, batch.lodgeId, { ...row, bookingId: row.bookingId! }));
   }
 
   const reversed = results.filter((row) => row.outcome === "REVERSED").length;
@@ -346,6 +347,30 @@ type ReversalRow = {
   bookingId: string;
   amountCents: number;
 };
+
+const ROW_FAILED = "It could not be reversed just now; reverse the batch again to retry it";
+
+/**
+ * One booking's failure is reported on its row, never allowed to stop the
+ * rows after it (`INV-PAY-164`: a bounded run is never stalled). Its writes
+ * rolled back or stopped between the two steps, so the next run retries it.
+ */
+async function reverseOneRowContained(
+  input: Parameters<typeof reverseBookingImport>[0],
+  lodgeId: string,
+  row: ReversalRow,
+): Promise<BookingImportReversalRowResult> {
+  try {
+    return await reverseOneRow(input, lodgeId, row);
+  } catch (err) {
+    logger.error({ err, batchId: input.batchId, bookingId: row.bookingId }, "Failed to reverse an imported booking");
+    const now = await prisma.bookingImportRow.findUnique({ where: { id: row.id }, select: { status: true } });
+    const { bookingRef, bookingId } = row;
+    return now?.status === BookingImportRowStatus.REVERSED
+      ? { bookingRef, outcome: "CANCEL_PENDING", bookingId, reasons: [STEP_TWO_REFUSED, ROW_FAILED] }
+      : { bookingRef, outcome: "KEPT", bookingId, reasons: [ROW_FAILED] };
+  }
+}
 
 async function reverseOneRow(
   input: Parameters<typeof reverseBookingImport>[0],

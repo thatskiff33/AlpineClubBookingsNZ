@@ -28,7 +28,7 @@ export async function sendImportedRefundCreditedEmail(params: {
 },
   format: ClubFormat,
 ) {
-  await sendEmail({
+  return sendEmail({
     to: params.email,
     subject: `Your Refund Is Now Account Credit - ${EMAIL_DEFAULT_LODGE_NAME}`,
     idempotencyKey: params.idempotencyKey,

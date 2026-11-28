@@ -21,7 +21,6 @@ import { applyLocalRefundAllocation, lockPaymentForRefundedTotal } from "@/lib/p
 import { prisma } from "@/lib/prisma";
 import { readSupersededCaptureHeldBack } from "@/lib/superseded-capture-hold-back";
 import { enqueueXeroAccountCreditNoteOperation, kickQueuedXeroOutboxOperationsIfConnected } from "@/lib/xero-operation-outbox";
-import { isXeroConnected } from "@/lib/xero-token-store";
 
 /**
  * #5005 child D (owner decision O1, 11 Nov 2026; `INV-PAY-044` as amended): GIVE A CANCELLED IMPORTED BOOKING'S
@@ -72,6 +71,8 @@ export type ImportedRefundCredit = {
   memberCreditId: string;
   /** The queued Xero account-credit note, or null on a club without the Xero module. */
   xeroOperationId: string | null;
+  /** Whether the member's email was sent or queued; false when it failed or was withheld. */
+  memberEmailed: boolean;
 };
 
 export async function giveImportedRefundAsCredit(
@@ -149,13 +150,17 @@ export async function giveImportedRefundAsCredit(
   }, LOCK1_HOLDER_TRANSACTION_BUDGET);
 
   const { result, email } = outcome;
-  if (result.xeroOperationId && (await isXeroConnected())) {
+  // The credit is committed: neither the Xero kick nor the email may report the settlement as failed.
+  if (result.xeroOperationId) {
     void kickQueuedXeroOutboxOperationsIfConnected({ limit: 1 }).catch((err) =>
       logger.error({ err, taskId: result.taskId }, "Failed to kick the Xero outbox after an imported refund was given as credit"));
   }
-  // The credit is committed: a failed email is logged, never a reason to report the settlement as failed.
-  await sendImportedRefundCreditedEmail({
+  const sent = await sendImportedRefundCreditedEmail({
     bookingId: result.bookingId, ...email, creditCents: result.amountCents, idempotencyKey: `imported-refund-credited:${result.taskId}`,
-  }, format).catch((err) => logger.error({ err, taskId: result.taskId }, "Failed to email the member that their refund is account credit"));
-  return result;
+  }, format).catch((err) => {
+    logger.error({ err, taskId: result.taskId }, "Failed to email the member that their refund is account credit");
+    return null;
+  });
+  const memberEmailed = sent !== null && ["sent", "queued", "already_recorded"].includes(sent.status);
+  return { ...result, memberEmailed };
 }
