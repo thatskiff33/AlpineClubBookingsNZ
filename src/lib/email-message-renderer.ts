@@ -1,5 +1,6 @@
 import { layout, plainTextEmailTemplate } from "@/lib/email-templates/layout";
 import {
+  emailBodyHtmlToValidationText,
   renderEmailBodyHtml,
   renderHtmlTemplateString,
 } from "@/lib/email-body-html";
@@ -10,7 +11,14 @@ import {
   loadEmailMessageSettings,
   loadEmailMessageSettingsForLodge,
   type EmailMessageSettings,
+  type EmailMessageSettingsPass,
 } from "@/lib/email-message-settings";
+import {
+  findGluedTokenLinks,
+  isTokenLinkTemplate,
+  upgradeLegacyTokenLink,
+} from "@/lib/email-token-links";
+import logger from "@/lib/logger";
 import {
   APPROVED_EMAIL_TEMPLATE_TOKEN_SET,
   getSensitiveEmailSubjectTokens,
@@ -101,6 +109,7 @@ interface EmailTemplateValidationIssue {
     | "subject_line_break"
     | "raw_html"
     | "unsafe_link"
+    | "token_link_not_alone"
     | "bracket_annotation";
   field?: "subject" | "bodyText";
   message: string;
@@ -123,6 +132,7 @@ export interface EmailTemplateValidationResult {
   signPrefixedTokens: string[];
   sensitiveSubjectTokens: string[];
   unsafeLinks: string[];
+  tokenLinksNotAlone: string[];
   bracketAnnotations: string[];
 }
 
@@ -493,6 +503,19 @@ export function validateEmailTemplateContent({
     });
   }
 
+  // INV-AUTH-014: a single-use link is placed as a value of its own. Text
+  // touching it on either side could make it part of another address.
+  const tokenLinksNotAlone = findGluedTokenLinks(bodyText, templateName);
+  if (tokenLinksNotAlone.length > 0) {
+    issues.push({
+      code: "token_link_not_alone",
+      field: "bodyText",
+      message:
+        "Put the sign-in, reset, invitation or payment link on its own, with a space or a new line on each side. It is a complete address the club builds, so nothing may be typed against it",
+      links: tokenLinksNotAlone,
+    });
+  }
+
   // #2268 review (MED-1): the sweep cleaned the SHIPPED defaults of the
   // "[only when …]" authoring notes, but an override a club saved from the old
   // editor text still carries them and would keep sending them to recipients as
@@ -530,6 +553,7 @@ export function validateEmailTemplateContent({
     signPrefixedTokens,
     sensitiveSubjectTokens,
     unsafeLinks,
+    tokenLinksNotAlone,
     bracketAnnotations,
   };
 }
@@ -813,12 +837,75 @@ async function loadTemplateOverride(
 
 function buildEmailTemplateData(
   settings: EmailMessageSettings,
+  pass: EmailMessageSettingsPass,
   templateData?: EmailTemplateData,
 ): EmailTemplateData {
   return {
-    ...buildEmailTemplateGlobalData(settings),
+    ...buildEmailTemplateGlobalData(settings, pass),
     ...(templateData ?? {}),
   };
+}
+
+/**
+ * The settings pass for one template: an email carrying a single-use link
+ * keeps every address on the configured origin (`INV-AUTH-014`).
+ */
+function settingsPassFor(templateName: string): EmailMessageSettingsPass {
+  return { rewriteOrigin: !isTokenLinkTemplate(templateName) };
+}
+
+/**
+ * A stored override with a body saved in the old default form of a single-use
+ * link (`{{BASE_URL}}/reset-password?token={{token}}`) moved to the link value
+ * (`{{resetUrl}}`), keeping every other word. The editor shows this; nothing is
+ * stored until the officer saves.
+ */
+export function upgradeTemplateOverride<
+  T extends Pick<EmailTemplateOverrideRecord, "templateName" | "bodyText" | "bodyHtml">,
+>(override: T): T {
+  if (!isTokenLinkTemplate(override.templateName)) return override;
+  return {
+    ...override,
+    bodyText:
+      override.bodyText == null
+        ? override.bodyText
+        : upgradeLegacyTokenLink(override.bodyText, override.templateName),
+    bodyHtml:
+      override.bodyHtml == null
+        ? override.bodyHtml
+        : upgradeLegacyTokenLink(override.bodyHtml, override.templateName),
+  };
+}
+
+/**
+ * A stored override as the send path uses it. For an email carrying a
+ * single-use link, a body saved in the old default form is upgraded to the
+ * link value, and an override that still breaks the template's rules is not
+ * used at all: the code-built message goes out instead (`INV-AUTH-014`). The
+ * editor reports such a row as needing a re-save, from the same validator.
+ */
+export function usableTemplateOverride<T extends EmailTemplateOverrideRecord>(
+  override: T | null,
+): T | null {
+  if (!override || !isTokenLinkTemplate(override.templateName)) return override;
+  const upgraded = upgradeTemplateOverride(override);
+  const richBody = upgraded.bodyHtml?.trim();
+  const validation = validateEmailTemplateContent({
+    templateName: upgraded.templateName,
+    subject: upgraded.subject ?? "",
+    bodyText: richBody
+      ? emailBodyHtmlToValidationText(richBody)
+      : (upgraded.bodyText ?? ""),
+  });
+  if (validation.valid) return upgraded;
+  logger.warn(
+    {
+      templateName: upgraded.templateName,
+      issues: validation.issues.map((issue) => issue.code),
+    },
+    "Saved email template ignored: it no longer meets the rules for an email carrying a single-use link, so the built-in wording was sent",
+  );
+  return null;
 }
 
 export async function prepareEmailMessage({
@@ -838,9 +925,10 @@ export async function prepareEmailMessage({
 }): Promise<PreparedEmailMessage> {
   const settings = await loadEmailMessageSettingsForLodge(lodgeId);
   const override = getEmailTemplateDefinition(templateName)
-    ? await loadTemplateOverride(templateName)
+    ? usableTemplateOverride(await loadTemplateOverride(templateName))
     : null;
-  const data = buildEmailTemplateData(settings, templateData);
+  const pass = settingsPassFor(templateName);
+  const data = buildEmailTemplateData(settings, pass, templateData);
 
   let nextSubject = subject;
   let nextHtml = html;
@@ -897,8 +985,9 @@ export async function prepareEmailMessage({
     subject: applyEmailMessageSettingsToSubject(
       neutraliseSensitiveSubjectContent(nextSubject, data, templateName),
       settings,
+      pass,
     ),
-    html: applyEmailMessageSettingsToHtml(nextHtml, settings),
+    html: applyEmailMessageSettingsToHtml(nextHtml, settings, pass),
     settings,
     overrideApplied,
     bodyOverrideApplied,
@@ -922,7 +1011,8 @@ export async function renderEmailTemplatePreview({
   templateData?: EmailTemplateData;
 }) {
   const settings = await loadEmailMessageSettings();
-  const data = buildEmailTemplateData(settings, templateData);
+  const pass = settingsPassFor(templateName);
+  const data = buildEmailTemplateData(settings, pass, templateData);
   // Preview subjects render with the same sensitive-token stripping as real
   // sends so the admin preview matches delivered mail.
   const renderedSubject = applyEmailMessageSettingsToSubject(
@@ -935,6 +1025,7 @@ export async function renderEmailTemplatePreview({
       templateName,
     ),
     settings,
+    pass,
   );
   const trimmedBodyHtml = bodyHtml?.trim();
   const icalSwap = withIcalSentinel(data);
@@ -955,6 +1046,7 @@ export async function renderEmailTemplatePreview({
       ),
     ),
     settings,
+    pass,
   );
 
   return {

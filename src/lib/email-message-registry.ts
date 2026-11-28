@@ -37,6 +37,10 @@ import { BOOKING_URL_TEMPLATE_NAMES } from "@/lib/booking-email-template-contrac
 import { bookingModificationTypeLabel } from "@/lib/booking-money-lines";
 import { bookingBumpReason } from "@/lib/booking-bump-reason";
 import {
+  requiredTokenLinkValue,
+  sampleTokenLinkData,
+} from "@/lib/email-token-links";
+import {
   organiserJoinerAppealRefundSentence,
   refundRequestApprovedRefundSentence,
 } from "@/lib/booking-modified-email-copy";
@@ -267,9 +271,6 @@ export const EXTRA_TEMPLATE_TOKENS: Partial<Record<EmailAuditTemplateName, strin
   "age-up-parent-email-handoff": ["targetAgeTier", "targetAgeTierMinAge"],
   "booking-request-verification": ["verifyUrl"],
   "booking-request-approved": ["payUrl"],
-  // #1967/#1994: the send passes a pre-built {{payUrl}} alongside the raw
-  // {{token}}, so allow admins to reference it in an override (mirrors
-  // booking-request-approved).
   "split-guest-payment-link": ["payUrl"],
   "booking-request-quote": ["respondUrl"],
 };
@@ -359,30 +360,21 @@ const REQUIRED_TEMPLATE_TOKENS: Partial<Record<EmailAuditTemplateName, string[]>
   "group-organiser-extra-invoice": [
     "joinerName", "changeSummary", "additionalAmount", "xeroInvoiceNumber",
   ],
-  "password-reset": ["token"],
-  "officer-factor-reset": ["firstName"],
-  "admin-password-reset": ["token"],
-  "member-setup-invite": ["token"],
-  // #2034: the tokenised /login/magic?token=<token> link is the essential body
-  // content — the required "token" blocks an override that drops the sign-in
-  // link. Sensitive-log redaction is driven separately by
+  // INV-AUTH-014: a template that carries a single-use link (sign-in, reset,
+  // verification, invitation, pay…) also requires that link's whole value, read
+  // from TOKEN_LINK_TEMPLATES in src/lib/email-token-links.ts, so it is not
+  // repeated here. Sensitive-log redaction is driven separately by
   // SENSITIVE_EMAIL_LOG_TEMPLATES in src/lib/email/internal.ts.
-  "magic-link-login": ["token"],
-  "email-verification": ["token"],
-  "email-change-verification": ["newEmail", "token"],
+  "officer-factor-reset": ["firstName"],
+  "email-change-verification": ["newEmail"],
   "email-change-notification": ["newEmail"],
-  "nomination-request": ["applicantName", "token"],
-  "partner-invite": ["inviterName", "token"],
+  "nomination-request": ["applicantName"],
+  "partner-invite": ["inviterName"],
   "partner-invite-claimed": ["firstName", "groupName"],
   "partner-link-request": ["requesterName"],
   "partner-link-confirmed": ["partnerName"],
   "partner-link-removed": ["partnerName"],
-  "membership-application-approved": ["token"],
-  "membership-cancellation-confirmation": [
-    "participantName",
-    "requesterName",
-    "token",
-  ],
+  "membership-cancellation-confirmation": ["participantName", "requesterName"],
   "membership-cancellation-submitted": ["participantSummary", "reviewUrl"],
   "membership-cancellation-approved": ["participantName"],
   "membership-cancellation-rejected": ["participantName"],
@@ -417,7 +409,6 @@ const REQUIRED_TEMPLATE_TOKENS: Partial<Record<EmailAuditTemplateName, string[]>
     "reason",
     "reviewUrl",
   ],
-  "age-up-invitation": ["token"],
   "age-up-parent-email-handoff": ["memberName"],
   "website-contact": ["name", "email", "message"],
   "admin-email-failure": [
@@ -426,14 +417,6 @@ const REQUIRED_TEMPLATE_TOKENS: Partial<Record<EmailAuditTemplateName, string[]>
     "attemptCount",
   ],
   "bulk-communication": ["adminEnteredBody"],
-  "booking-request-verification": ["token"],
-  "booking-request-approved": ["token"],
-  // #1967/#1994: the tokenised /pay/<token> bearer link is the essential body
-  // content — the required "token" blocks an override that drops the pay link.
-  // Sensitive-log redaction is driven separately by SENSITIVE_EMAIL_LOG_TEMPLATES
-  // in src/lib/email/internal.ts, which already contains this template.
-  "split-guest-payment-link": ["token"],
-  "booking-request-quote": ["token"],
   "admin-booking-request-pending": ["requesterName", "reviewUrl"],
   "admin-booking-request-hold-expired": ["requesterName", "reviewUrl"],
   // #2012: terminal notice — requesterName identifies the requester and
@@ -546,7 +529,6 @@ const REQUIRED_TEMPLATE_TOKENS: Partial<Record<EmailAuditTemplateName, string[]>
   // (#2362), so neither its old raw id nor bookingUrl can be required.
   "booking-review-approved": [],
   "induction-sign-off-request": ["inductionUrl"],
-  "school-attendee-confirmation": ["token"],
   // #2550: the whole point of the message is the ask and the count it is about,
   // and the one sentence whose urgency escalates as check-in approaches. An
   // override that drops any of the three leaves a member with a nudge that does
@@ -555,7 +537,6 @@ const REQUIRED_TEMPLATE_TOKENS: Partial<Record<EmailAuditTemplateName, string[]>
     "unnamedGuestCount",
     "namingUrgencyNote",
   ],
-  "group-booking-join-verification": ["token"],
   // #2260: who it is for and which season it covers are the load-bearing
   // content of a manual-payment receipt. The amount is deliberately NOT
   // required — it is omitted whenever the club has no recorded fee amount for
@@ -1636,7 +1617,6 @@ export function sampleValue(token: string): string {
     return "1 Jul 2026";
   }
   if (token === "s") return "s";
-  if (token === "token") return "sample-token";
   if (token === "recipientName") return "Sam Parent";
   if (token === "joinerName") return "Sam Joiner";
   if (token === "lodgeName") return "Example Mountain Club Lodge";
@@ -1715,6 +1695,8 @@ export const EMAIL_TEMPLATE_DEFINITIONS: EmailTemplateDefinition[] = (
     // An accepted alternative to a required token is by definition allowed.
     ...Object.values(REQUIRED_TOKEN_ALTERNATIVES[key] ?? {}).flat(),
   ]);
+  const requiredLink = requiredTokenLinkValue(key);
+  const linkSamples = sampleTokenLinkData(key);
   const metadata = TEMPLATE_TRIGGER_METADATA[key] ?? {
     triggerSummary: "Audited application email",
     frequency: "Per trigger",
@@ -1727,14 +1709,19 @@ export const EMAIL_TEMPLATE_DEFINITIONS: EmailTemplateDefinition[] = (
     defaultSubject: defaults.defaultSubject,
     defaultBody: defaults.defaultBody,
     allowedTokens,
-    requiredTokens: REQUIRED_TEMPLATE_TOKENS[key] ?? [],
+    requiredTokens: [
+      ...(REQUIRED_TEMPLATE_TOKENS[key] ?? []),
+      ...(requiredLink ? [requiredLink] : []),
+    ],
     requiredSubjectTokens: REQUIRED_SUBJECT_TEMPLATE_TOKENS[key] ?? [],
     forbiddenSubjectPhrases: FORBIDDEN_SUBJECT_PHRASES[key] ?? [],
     requiredTokenAlternatives: REQUIRED_TOKEN_ALTERNATIVES[key] ?? {},
     sampleData: Object.fromEntries(
       allowedTokens.map((token) => [
         token,
-        TEMPLATE_SAMPLE_VALUE_OVERRIDES[key]?.[token] ?? sampleValue(token),
+        TEMPLATE_SAMPLE_VALUE_OVERRIDES[key]?.[token] ??
+          linkSamples[token] ??
+          sampleValue(token),
       ]),
     ),
     triggerSummary: metadata.triggerSummary,
@@ -2147,7 +2134,6 @@ const APPROVED_EMAIL_TEMPLATE_TOKENS = [
   "targetAgeTierLabel",
   "targetAgeTierMinAge",
   "timestamp",
-  "token",
   "total",
   "totalAlerts",
   // #2263: the two halves of an UNPAID confirmation. `totalDue` replaces

@@ -8,23 +8,23 @@ import { EXTERNAL_ALERT_DEFAULTS } from "@/lib/email-message-external-alerts";
 const EMAIL_AUDIT_DEFAULTS_BASE = {
   "password-reset": {
     "defaultSubject": "Reset your {{CLUB_NAME}} password",
-    "defaultBody": "Password Reset\n\nYou requested a password reset for your {{CLUB_NAME}} booking account.\n\nClick the button below to set a new password. This link expires in 1 hour.\n\nReset Password: {{BASE_URL}}/reset-password?token={{token}}\n\nIf you didn't request this, you can safely ignore this email. Your password will remain unchanged."
+    "defaultBody": "Password Reset\n\nYou requested a password reset for your {{CLUB_NAME}} booking account.\n\nClick the button below to set a new password. This link expires in 1 hour.\n\nReset Password: {{resetUrl}}\n\nIf you didn't request this, you can safely ignore this email. Your password will remain unchanged."
   },
   "admin-password-reset": {
     "defaultSubject": "Reset your {{CLUB_NAME}} password",
-    "defaultBody": "Password Reset\n\nAn administrator has requested a password reset for your {{CLUB_NAME}} booking account.\n\nClick the button below to set a new password. This link expires in {{expiryLabel}}.\n\nReset Password: {{BASE_URL}}/reset-password?token={{token}}\n\nIf you believe this was sent in error, please contact the club administrator."
+    "defaultBody": "Password Reset\n\nAn administrator has requested a password reset for your {{CLUB_NAME}} booking account.\n\nClick the button below to set a new password. This link expires in {{expiryLabel}}.\n\nReset Password: {{resetUrl}}\n\nIf you believe this was sent in error, please contact the club administrator."
   },
   "member-setup-invite": {
     "defaultSubject": "Set up your {{CLUB_NAME}} account (7-day link)",
-    "defaultBody": "Set Up Your Account\n\nHi {{firstName}},\n\nAn administrator has created your {{CLUB_NAME}} booking account.\n\nUse the button below to set your password and activate your login. This link expires in 7 days.\n\nSet Up My Password: {{BASE_URL}}/reset-password?token={{token}}\n\nIf you were not expecting this invite, you can safely ignore it or contact the club."
+    "defaultBody": "Set Up Your Account\n\nHi {{firstName}},\n\nAn administrator has created your {{CLUB_NAME}} booking account.\n\nUse the button below to set your password and activate your login. This link expires in 7 days.\n\nSet Up My Password: {{resetUrl}}\n\nIf you were not expecting this invite, you can safely ignore it or contact the club."
   },
   "email-verification": {
     "defaultSubject": "Verify your email — {{CLUB_BOOKINGS_NAME}}",
-    "defaultBody": "Verify Your Email\n\nHi {{firstName}}, thanks for creating your {{CLUB_NAME}} booking account!\n\nPlease verify your email address by clicking the button below.\n\nVerify Email: {{BASE_URL}}/verify-email?token={{token}}\n\nThis link expires on {{expiresAt}}. If you did not create this account, please ignore this email."
+    "defaultBody": "Verify Your Email\n\nHi {{firstName}}, thanks for creating your {{CLUB_NAME}} booking account!\n\nPlease verify your email address by clicking the button below.\n\nVerify Email: {{verifyUrl}}\n\nThis link expires on {{expiresAt}}. If you did not create this account, please ignore this email."
   },
   "email-change-verification": {
     "defaultSubject": "Confirm your new email — {{CLUB_BOOKINGS_NAME}}",
-    "defaultBody": "Confirm Your New Email\n\nYou requested to change the email address on your {{CLUB_NAME}} account to {{newEmail}}.\n\nClick the button below to confirm this change.\n\nConfirm Email Change: {{BASE_URL}}/confirm-email-change?token={{token}}\n\nThis link expires on {{expiresAt}}. If you did not request this change, please ignore this email."
+    "defaultBody": "Confirm Your New Email\n\nYou requested to change the email address on your {{CLUB_NAME}} account to {{newEmail}}.\n\nClick the button below to confirm this change.\n\nConfirm Email Change: {{verifyUrl}}\n\nThis link expires on {{expiresAt}}. If you did not request this change, please ignore this email."
   },
   "email-change-notification": {
     "defaultSubject": "Email change requested — {{CLUB_BOOKINGS_NAME}}",
@@ -36,7 +36,7 @@ const EMAIL_AUDIT_DEFAULTS_BASE = {
   },
   "magic-link-login": {
     "defaultSubject": "Your {{CLUB_NAME}} sign-in link",
-    "defaultBody": "Sign In to {{CLUB_NAME}}\n\nYou asked to sign in to your {{CLUB_NAME}} booking account with an email link.\n\nClick the button below to sign in. This link can be used once and expires shortly.\n\nSign In: {{BASE_URL}}/login/magic?token={{token}}\n\nIf you didn't request this, you can safely ignore this email — your account stays secure and you can still sign in with your password."
+    "defaultBody": "Sign In to {{CLUB_NAME}}\n\nYou asked to sign in to your {{CLUB_NAME}} booking account with an email link.\n\nClick the button below to sign in. This link can be used once and expires shortly.\n\nSign In: {{loginUrl}}\n\nIf you didn't request this, you can safely ignore this email — your account stays secure and you can still sign in with your password."
   },
   "booking-confirmed": {
     "defaultSubject": "Booking Confirmed - {{CLUB_LODGE_NAME}}",
@@ -126,7 +126,7 @@ const EMAIL_AUDIT_DEFAULTS_BASE = {
   ...EXTERNAL_ALERT_DEFAULTS,
   "nomination-request": {
     "defaultSubject": "Nomination request for {{applicantName}} — {{CLUB_NAME}}",
-    "defaultBody": "Membership Nomination Request\n\nHi {{nominatorName}},\n\n{{applicantName}} has listed you as one of their {{CLUB_NAME}} nominators.\n\nDependent family members included in this application: {{familyMemberCount}}\n\nPlease review the application and confirm whether you agree to nominate this person for membership.\n\nYou will need to sign in before you can confirm the nomination.\n\nReview Application: {{BASE_URL}}/nominations/{{token}}\n\nThis link expires on {{expiresAt}}."
+    "defaultBody": "Membership Nomination Request\n\nHi {{nominatorName}},\n\n{{applicantName}} has listed you as one of their {{CLUB_NAME}} nominators.\n\nDependent family members included in this application: {{familyMemberCount}}\n\nPlease review the application and confirm whether you agree to nominate this person for membership.\n\nYou will need to sign in before you can confirm the nomination.\n\nReview Application: {{reviewUrl}}\n\nThis link expires on {{expiresAt}}."
   },
   "admin-membership-application-pending": {
     "defaultSubject": "Membership application ready: {{applicantName}}",
@@ -134,7 +134,7 @@ const EMAIL_AUDIT_DEFAULTS_BASE = {
   },
   "membership-application-approved": {
     "defaultSubject": "Your {{CLUB_NAME}} membership has been approved",
-    "defaultBody": "Membership Approved\n\nHi {{firstName}}, your {{CLUB_NAME}} membership application has been approved.\n\nYour account is ready. Use the button below to set your password and access the bookings system.\n\nSet Up My Account: {{BASE_URL}}/reset-password?token={{token}}\n\n{{committeeNote}}Your joining fee and any membership charges will be managed separately through the club's normal process.\n\nThis setup link expires in 7 days."
+    "defaultBody": "Membership Approved\n\nHi {{firstName}}, your {{CLUB_NAME}} membership application has been approved.\n\nYour account is ready. Use the button below to set your password and access the bookings system.\n\nSet Up My Account: {{resetUrl}}\n\n{{committeeNote}}Your joining fee and any membership charges will be managed separately through the club's normal process.\n\nThis setup link expires in 7 days."
   },
   "membership-application-rejected": {
     "defaultSubject": "Update on your {{CLUB_NAME}} membership application",
@@ -182,7 +182,7 @@ const EMAIL_AUDIT_DEFAULTS_BASE = {
   },
   "partner-invite": {
     "defaultSubject": "{{inviterName}} invited you to join {{groupName}} — {{CLUB_BOOKINGS_NAME}}",
-    "defaultBody": "Family Group Invitation\n\n{{inviterName}} has invited you to join the family group {{groupName}}.\n\nUse the button below to get started. If you don't have a member account yet, you'll be guided through joining first, then you can accept this invitation once your login is active.\n\nAccept Invitation: {{BASE_URL}}/family-invite/{{token}}\n\nThis link expires on {{expiresAt}}.\n\nIf you weren't expecting this invitation, you can safely ignore it."
+    "defaultBody": "Family Group Invitation\n\n{{inviterName}} has invited you to join the family group {{groupName}}.\n\nUse the button below to get started. If you don't have a member account yet, you'll be guided through joining first, then you can accept this invitation once your login is active.\n\nAccept Invitation: {{claimUrl}}\n\nThis link expires on {{expiresAt}}.\n\nIf you weren't expecting this invitation, you can safely ignore it."
   },
   "partner-invite-claimed": {
     "defaultSubject": "You've joined {{groupName}} — {{CLUB_BOOKINGS_NAME}}",
@@ -206,7 +206,7 @@ const EMAIL_AUDIT_DEFAULTS_BASE = {
   },
   "membership-cancellation-confirmation": {
     "defaultSubject": "Confirm membership cancellation request — {{CLUB_BOOKINGS_NAME}}",
-    "defaultBody": "Confirm Membership Cancellation\n\nHi {{firstName}},\n\n{{requesterName}} has included {{participantName}} in a membership cancellation request.\n\nYour membership will remain active unless you sign in and confirm that you want to be included. This confirmation does not approve or process the cancellation; an administrator still needs to review the request.\n\nPaid subscriptions are non-refundable if an administrator approves the cancellation. Any unpaid or overdue subscription invoice will be cancelled with a Xero credit note.\n\nReview Cancellation Request: {{BASE_URL}}/membership-cancellation/{{token}}\n\nThis link expires on {{expiresAt}}.\n\nIf you do not want to be included, use the link and choose Decline. If you were not expecting this request, you can ignore this email or contact the club."
+    "defaultBody": "Confirm Membership Cancellation\n\nHi {{firstName}},\n\n{{requesterName}} has included {{participantName}} in a membership cancellation request.\n\nYour membership will remain active unless you sign in and confirm that you want to be included. This confirmation does not approve or process the cancellation; an administrator still needs to review the request.\n\nPaid subscriptions are non-refundable if an administrator approves the cancellation. Any unpaid or overdue subscription invoice will be cancelled with a Xero credit note.\n\nReview Cancellation Request: {{confirmationUrl}}\n\nThis link expires on {{expiresAt}}.\n\nIf you do not want to be included, use the link and choose Decline. If you were not expecting this request, you can ignore this email or contact the club."
   },
   "membership-cancellation-approved": {
     "defaultSubject": "Membership cancellation approved — {{CLUB_BOOKINGS_NAME}}",
@@ -222,7 +222,7 @@ const EMAIL_AUDIT_DEFAULTS_BASE = {
   },
   "age-up-invitation": {
     "defaultSubject": "You're now {{targetAgeTierLabel}} — set up your {{CLUB_NAME}} account",
-    "defaultBody": "Welcome to Your Own Account, {{firstName}}!\n\nCongratulations — you've reached the {{targetAgeTierLabel}} age tier. You can now log in and book stays at the lodge yourself.\n\nClick the button below to set up your password and activate your account. This link expires in 7 days.\n\nSet Up My Password: {{BASE_URL}}/reset-password?token={{token}}\n\nOnce you set your password, you can log in at any time to book stays, view your bookings, and manage your profile.\n\nIf you have any questions, contact the club at {{SUPPORT_EMAIL}}."
+    "defaultBody": "Welcome to Your Own Account, {{firstName}}!\n\nCongratulations — you've reached the {{targetAgeTierLabel}} age tier. You can now log in and book stays at the lodge yourself.\n\nClick the button below to set up your password and activate your account. This link expires in 7 days.\n\nSet Up My Password: {{resetUrl}}\n\nOnce you set your password, you can log in at any time to book stays, view your bookings, and manage your profile.\n\nIf you have any questions, contact the club at {{SUPPORT_EMAIL}}."
   },
   "age-up-parent-email-handoff": {
     "defaultSubject": "Email address needed for {{memberName}}'s {{CLUB_NAME}} login",
@@ -481,19 +481,19 @@ const EMAIL_AUDIT_DEFAULTS_BASE = {
   },
   "booking-request-verification": {
     "defaultSubject": "Confirm your booking request — {{CLUB_NAME}}",
-    "defaultBody": "Confirm Your Booking Request\n\nHi {{firstName}}, thanks for your booking request with {{CLUB_NAME}}.\n\nCheck-in: {{checkIn}}\nCheck-out: {{checkOut}}\nGuests: {{guestCount}}\n\nPlease confirm your email address to add your request to our review queue.\n\nConfirm Request: {{BASE_URL}}/booking-requests/verify/{{token}}\n\nThis link expires on {{expiresAt}}. If you did not submit this request, please ignore this email."
+    "defaultBody": "Confirm Your Booking Request\n\nHi {{firstName}}, thanks for your booking request with {{CLUB_NAME}}.\n\nCheck-in: {{checkIn}}\nCheck-out: {{checkOut}}\nGuests: {{guestCount}}\n\nPlease confirm your email address to add your request to our review queue.\n\nConfirm Request: {{verifyUrl}}\n\nThis link expires on {{expiresAt}}. If you did not submit this request, please ignore this email."
   },
   "booking-request-approved": {
     "defaultSubject": "Your booking request has been approved — {{CLUB_NAME}}",
-    "defaultBody": "Booking Request Approved\n\nHi {{firstName}}, great news — your booking request has been approved!\n\nCheck-in: {{checkIn}}\nCheck-out: {{checkOut}}\nGuests: {{guestCount}}\nAmount due: {{amountDue}}\nBooking reference: {{bookingReference}}\n\nPlease complete payment to confirm your booking.\n\nPay Now: {{BASE_URL}}/pay/{{token}}\n\nThis payment link expires on {{expiresAt}}. If it expires before you pay, please contact the club to request a new link."
+    "defaultBody": "Booking Request Approved\n\nHi {{firstName}}, great news — your booking request has been approved!\n\nCheck-in: {{checkIn}}\nCheck-out: {{checkOut}}\nGuests: {{guestCount}}\nAmount due: {{amountDue}}\nBooking reference: {{bookingReference}}\n\nPlease complete payment to confirm your booking.\n\nPay Now: {{payUrl}}\n\nThis payment link expires on {{expiresAt}}. If it expires before you pay, please contact the club to request a new link."
   },
   "split-guest-payment-link": {
     "defaultSubject": "Pay for your guests to confirm their place — {{CLUB_NAME}}",
-    "defaultBody": "Pay for Your Guests to Confirm Their Place\n\nHi {{firstName}}, your own place is confirmed, but your non-member guests still need to be paid for before we can hold beds for them. There is no card on file for this part of your booking, so please use the secure link below to pay for your guests.\n\nCheck-in: {{checkIn}}\nCheck-out: {{checkOut}}\nGuests: {{guestCount}}\nAmount due: {{amountDue}}\n\nPay for My Guests: {{BASE_URL}}/pay/{{token}}\n\nUntil payment is received, no beds are held for your guests and their place may be bumped if the lodge fills for these dates.\n\nThis payment link expires on {{expiresAt}}. If you have any questions, just reply to this email or contact the club."
+    "defaultBody": "Pay for Your Guests to Confirm Their Place\n\nHi {{firstName}}, your own place is confirmed, but your non-member guests still need to be paid for before we can hold beds for them. There is no card on file for this part of your booking, so please use the secure link below to pay for your guests.\n\nCheck-in: {{checkIn}}\nCheck-out: {{checkOut}}\nGuests: {{guestCount}}\nAmount due: {{amountDue}}\n\nPay for My Guests: {{payUrl}}\n\nUntil payment is received, no beds are held for your guests and their place may be bumped if the lodge fills for these dates.\n\nThis payment link expires on {{expiresAt}}. If you have any questions, just reply to this email or contact the club."
   },
   "booking-request-quote": {
     "defaultSubject": "Your booking quote is ready — {{CLUB_NAME}}",
-    "defaultBody": "Booking Quote Ready\n\nHi {{firstName}}, the club has prepared a quote for your lodge request.\n\nCheck-in: {{checkIn}}\nCheck-out: {{checkOut}}\nGuests: {{guestCount}}\n\n{{quoteOptions}}\n\nRespond to Quote: {{BASE_URL}}/booking-requests/respond/{{token}}\n\nThis quote link expires on {{expiresAt}}. You can use it to accept, cancel, request changes, or send a question."
+    "defaultBody": "Booking Quote Ready\n\nHi {{firstName}}, the club has prepared a quote for your lodge request.\n\nCheck-in: {{checkIn}}\nCheck-out: {{checkOut}}\nGuests: {{guestCount}}\n\n{{quoteOptions}}\n\nRespond to Quote: {{respondUrl}}\n\nThis quote link expires on {{expiresAt}}. You can use it to accept, cancel, request changes, or send a question."
   },
   "booking-request-declined": {
     "defaultSubject": "Update on your booking request — {{CLUB_NAME}}",
@@ -541,7 +541,7 @@ const EMAIL_AUDIT_DEFAULTS_BASE = {
   },
   "school-attendee-confirmation": {
     "defaultSubject": "Confirm your attendee list — {{CLUB_NAME}}",
-    "defaultBody": "Confirm Your Attendee List\n\nHi {{firstName}}, {{schoolName}}'s stay at {{CLUB_NAME}}'s lodge is coming up, and the booking currently lists placeholder attendee names. Please tell us who is coming so the lodge roster shows real names on arrival.\n\nCheck-in: {{checkIn}}\nCheck-out: {{checkOut}}\nAttendees: {{guestCount}}\n\nUse the secure link below to update the names and confirm the list. You can come back and edit until you confirm; the link stays valid until check-in.\n\nConfirm Attendees: {{BASE_URL}}/school-bookings/confirm/{{token}}\n\nNeed to change how many people are coming, or their age groups? Contact the club instead — headcount changes go through a revised quote.\n\nIf you have any questions, contact the club at {{SUPPORT_EMAIL}}."
+    "defaultBody": "Confirm Your Attendee List\n\nHi {{firstName}}, {{schoolName}}'s stay at {{CLUB_NAME}}'s lodge is coming up, and the booking currently lists placeholder attendee names. Please tell us who is coming so the lodge roster shows real names on arrival.\n\nCheck-in: {{checkIn}}\nCheck-out: {{checkOut}}\nAttendees: {{guestCount}}\n\nUse the secure link below to update the names and confirm the list. You can come back and edit until you confirm; the link stays valid until check-in.\n\nConfirm Attendees: {{confirmUrl}}\n\nNeed to change how many people are coming, or their age groups? Contact the club instead — headcount changes go through a revised quote.\n\nIf you have any questions, contact the club at {{SUPPORT_EMAIL}}."
   },
   "whole-lodge-guest-names-reminder": {
     "defaultSubject": "Who is coming with you? — {{CLUB_NAME}}",
@@ -557,7 +557,7 @@ const EMAIL_AUDIT_DEFAULTS_BASE = {
   },
   "group-booking-join-verification": {
     "defaultSubject": "Confirm your group booking spot — {{CLUB_NAME}}",
-    "defaultBody": "Confirm Your Booking Request\n\nHi {{firstName}}, thanks for your booking request for {{CLUB_NAME}}'s lodge.\n\nCheck-in: {{checkIn}}\nCheck-out: {{checkOut}}\nGuests: {{guestCount}}\n\nPlease confirm your email address so the club can review your request. Your request will not be reviewed until you confirm.\n\nConfirm My Email: {{BASE_URL}}/join/verify/{{token}}\n\nThis link expires on {{expiresAt}}. If you did not make this request, you can safely ignore this email and the request will be deleted."
+    "defaultBody": "Confirm Your Booking Request\n\nHi {{firstName}}, thanks for your booking request for {{CLUB_NAME}}'s lodge.\n\nCheck-in: {{checkIn}}\nCheck-out: {{checkOut}}\nGuests: {{guestCount}}\n\nPlease confirm your email address so the club can review your request. Your request will not be reviewed until you confirm.\n\nConfirm My Email: {{verifyUrl}}\n\nThis link expires on {{expiresAt}}. If you did not make this request, you can safely ignore this email and the request will be deleted."
   },
   "group-settlement-receipt": {
     "defaultSubject": "Your group booking is settled — {{CLUB_NAME}}",

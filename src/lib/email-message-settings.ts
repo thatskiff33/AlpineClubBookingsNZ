@@ -1,4 +1,5 @@
 import { clubConfig } from "@/config/club";
+import { getAppBaseUrl } from "@/lib/app-url";
 import { escapeHtml } from "@/lib/email-templates/escape";
 import { normalizeEmailMessagePublicUrl } from "@/lib/email-message-public-url";
 import { lodgeOrderBy } from "@/lib/lodges";
@@ -264,7 +265,20 @@ export async function loadEmailMessageSettings(): Promise<EmailMessageSettings> 
   return loadEmailMessageSettingsForLodge(null);
 }
 
-export function buildEmailTemplateGlobalData(settings: EmailMessageSettings) {
+/**
+ * How the settings pass treats addresses. `rewriteOrigin: false` leaves every
+ * address on the configured origin (`NEXTAUTH_URL`), which is what an email
+ * carrying a single-use link needs (`INV-AUTH-014`): its links are built there
+ * and must arrive there, whatever the saved Public URL says.
+ */
+export interface EmailMessageSettingsPass {
+  rewriteOrigin: boolean;
+}
+
+export function buildEmailTemplateGlobalData(
+  settings: EmailMessageSettings,
+  { rewriteOrigin }: EmailMessageSettingsPass,
+) {
   return {
     CLUB_NAME: settings.clubName,
     CLUB_BOOKINGS_NAME: settings.bookingsName,
@@ -272,7 +286,7 @@ export function buildEmailTemplateGlobalData(settings: EmailMessageSettings) {
     CLUB_EMAIL_FROM_NAME: settings.emailFromName,
     SUPPORT_EMAIL: settings.supportEmail,
     CONTACT_EMAIL: settings.contactEmail,
-    BASE_URL: settings.publicUrl,
+    BASE_URL: rewriteOrigin ? settings.publicUrl : getAppBaseUrl(),
     CLUB_LODGE_TRAVEL_NOTE: settings.lodgeTravelNote,
   };
 }
@@ -282,22 +296,34 @@ function replaceAll(value: string, search: string, replacement: string): string 
   return value.split(search).join(replacement);
 }
 
-export function applyEmailMessageSettingsToSubject(
-  subject: string,
+function settingsReplacements(
   settings: EmailMessageSettings,
-): string {
+  { rewriteOrigin }: EmailMessageSettingsPass,
+): Array<[string | undefined, string]> {
   const defaults = getDefaultEmailMessageSettings();
-  const replacements: Array<[string | undefined, string]> = [
+  return [
     [defaults.clubName, settings.clubName],
     [defaults.bookingsName, settings.bookingsName],
     [defaults.lodgeName, settings.lodgeName],
     [defaults.emailFromName, settings.emailFromName],
     [defaults.supportEmail, settings.supportEmail],
     [defaults.contactEmail, settings.contactEmail],
-    [defaults.publicUrl, settings.publicUrl],
-    [process.env.NEXTAUTH_URL?.replace(/\/+$/, ""), settings.publicUrl],
+    ...(rewriteOrigin
+      ? ([
+          [defaults.publicUrl, settings.publicUrl],
+          [process.env.NEXTAUTH_URL?.replace(/\/+$/, ""), settings.publicUrl],
+        ] as Array<[string | undefined, string]>)
+      : []),
     [defaults.lodgeTravelNote, settings.lodgeTravelNote],
   ];
+}
+
+export function applyEmailMessageSettingsToSubject(
+  subject: string,
+  settings: EmailMessageSettings,
+  pass: EmailMessageSettingsPass,
+): string {
+  const replacements = settingsReplacements(settings, pass);
 
   return replacements.reduce(
     (current, [search, replacement]) =>
@@ -309,19 +335,9 @@ export function applyEmailMessageSettingsToSubject(
 export function applyEmailMessageSettingsToHtml(
   html: string,
   settings: EmailMessageSettings,
+  pass: EmailMessageSettingsPass,
 ): string {
-  const defaults = getDefaultEmailMessageSettings();
-  const replacements: Array<[string | undefined, string]> = [
-    [defaults.clubName, settings.clubName],
-    [defaults.bookingsName, settings.bookingsName],
-    [defaults.lodgeName, settings.lodgeName],
-    [defaults.emailFromName, settings.emailFromName],
-    [defaults.supportEmail, settings.supportEmail],
-    [defaults.contactEmail, settings.contactEmail],
-    [defaults.publicUrl, settings.publicUrl],
-    [process.env.NEXTAUTH_URL?.replace(/\/+$/, ""), settings.publicUrl],
-    [defaults.lodgeTravelNote, settings.lodgeTravelNote],
-  ];
+  const replacements = settingsReplacements(settings, pass);
 
   return replacements.reduce(
     (current, [search, replacement]) =>
