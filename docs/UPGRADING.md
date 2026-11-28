@@ -913,7 +913,7 @@ Do these once the release is deployed, except a step marked "before or during th
   expiry, and the activity log has one "AUDIT_EXPIRY_BACKFILLED" entry, filed under
   Admin, for each batch the apply reported.
 
-  From `changelog.d/alp-713-audit-expiry-backfill.deploy.md`.
+  From [#5531](https://github.com/thatskiff33/AlpineClubBookingsNZ/pull/5531).
 <!-- deploy-steps:end -->
 
 ## v0.13.2 → v0.14.0
