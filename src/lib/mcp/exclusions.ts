@@ -6,15 +6,14 @@
  * walks the route files and fails on one that is neither, so a new route
  * cannot become reachable, or stay unreachable, by accident.
  *
- * Two kinds of reason. A permanent one says the route is never an action. A
- * `not-yet:` one names the officer stage that will decide it; that task
- * removes its rule here in the same change that adds the catalogue entries.
- * Every member route is decided (ALP-797): an action or a permanent reason.
+ * Every reason is permanent: the route is never an action. ALP-727 retired the
+ * staged `not-yet:` reasons once every member route (ALP-797) and every
+ * officer area (ALP-724) was decided, so a route nobody has decided about is
+ * unclassified, never deferred.
  *
  * A member route that is never an action is listed by its exact method and
  * path (`PERMANENT_ROUTES`), so the reason cannot spread to a neighbour.
  */
-import { getAdminRouteRequirement, type AdminPermissionArea } from "@/lib/admin-permissions";
 import { adminRouteApiPath, STEP_UP_ROUTES, stepUpRouteKey } from "@/lib/step-up-routes";
 
 import { MCP_ACTIONS, mcpActionRouteFile, type McpAction } from "./catalogue";
@@ -68,48 +67,6 @@ export const MCP_PERMANENT_EXCLUSION_REASONS = {
 } as const;
 
 export type McpPermanentExclusionReason = keyof typeof MCP_PERMANENT_EXCLUSION_REASONS;
-
-/**
- * Officer areas whose every route method has been decided: each is a
- * catalogue action or has a permanent reason. A route added to one of these
- * areas is unclassified until someone decides about it.
- *
- * - `bookings` (Bookings & Beds): ALP-719.
- * - `membership` (Membership): ALP-720.
- * - `finance` (Finance): ALP-721, including the `/api/finance` workspace.
- * - `lodge` (Lodge Operations): ALP-722.
- * - `content` (Content): ALP-723.
- * - `support` (Support & System) and `overview` (Admin Overview): ALP-724.
- */
-const MCP_DECIDED_ADMIN_AREAS = [
-  "bookings",
-  "membership",
-  "finance",
-  "lodge",
-  "content",
-  "support",
-  "overview",
-] as const satisfies readonly AdminPermissionArea[];
-
-type McpDecidedAdminArea = (typeof MCP_DECIDED_ADMIN_AREAS)[number];
-
-type McpNotYetAdminArea = Exclude<AdminPermissionArea, McpDecidedAdminArea>;
-
-/**
- * The task that will bring each remaining group of officer routes into the
- * catalogue, by admin area not yet decided. Every member route is decided:
- * ALP-718 split them into five follow-ons, the last of which (ALP-797, groups
- * and whole-lodge) removed the member rule, so a new member route fails the
- * census until someone decides about it. Every officer area is decided too
- * (ALP-724 was the last), so this is empty; ALP-727 retires it.
- */
-export const MCP_NOT_YET_TASKS = {} as const satisfies Record<McpNotYetAdminArea, string>;
-
-function isNotYetAdminArea(area: AdminPermissionArea): area is McpNotYetAdminArea {
-  return !(MCP_DECIDED_ADMIN_AREAS as readonly AdminPermissionArea[]).includes(area);
-}
-
-export type McpExclusionReason = McpPermanentExclusionReason | `not-yet:${string}`;
 
 /**
  * Path prefixes that are never actions. A prefix matches itself and anything
@@ -588,7 +545,7 @@ const ACTIONS_BY_ROUTE: ReadonlyMap<string, McpAction> = new Map(
 
 export type McpRouteClassification =
   | { readonly kind: "action"; readonly action: McpAction }
-  | { readonly kind: "excluded"; readonly reason: McpExclusionReason }
+  | { readonly kind: "excluded"; readonly reason: McpPermanentExclusionReason }
   | { readonly kind: "unclassified" };
 
 /** Where one route method stands. `unclassified` fails the census. */
@@ -599,13 +556,5 @@ export function classifyMcpRoute(file: string, method: string): McpRouteClassifi
   const action = ACTIONS_BY_ROUTE.get(stepUpRouteKey(file, method));
   if (action) return { kind: "action", action };
 
-  const path = adminRouteApiPath(file);
-  const adminArea = getAdminRouteRequirement(path, method)?.area;
-  if (adminArea) {
-    // A route in a decided area has no `not-yet` to fall back on.
-    return isNotYetAdminArea(adminArea)
-      ? { kind: "excluded", reason: `not-yet:${MCP_NOT_YET_TASKS[adminArea]}` }
-      : { kind: "unclassified" };
-  }
   return { kind: "unclassified" };
 }
