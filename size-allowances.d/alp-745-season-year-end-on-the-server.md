@@ -149,3 +149,13 @@ function: src/lib/xero-membership-sync.ts#refreshAllMembershipStatuses
 lines: 308
 reason: the membership sync resolves the year-end once per run and derives
   each season from it.
+
+file: src/lib/xero-contact-groups.ts
+lines: 862
+reason: a batched contact-group reconcile loads the grouping context, and with
+  it the year-end, once per run and hands it to each member's sync.
+
+file: src/lib/xero-member-grouping-resync.ts
+lines: 821
+reason: the bulk resync chunk hands the context it already loaded to each
+  member's sync, so the chunk resolves the year-end once.
