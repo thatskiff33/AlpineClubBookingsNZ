@@ -159,6 +159,8 @@ function member(id: string, overrides: Record<string, unknown> = {}) {
     lastName: "Member",
     email: `${id}@example.test`,
     role: "USER",
+    // #5190 PR 3: added long before any season these tests bill.
+    createdAt: new Date("2020-01-01T00:00:00.000Z"),
     // #2067: the annual fee resolves per the member's age tier (default ADULT).
     ageTier: "ADULT",
     seasonalMembershipAssignments: [{

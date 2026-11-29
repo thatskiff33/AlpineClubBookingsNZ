@@ -266,7 +266,7 @@ let ageTierSettings: Awaited<ReturnType<(typeof import("@/lib/age-tier"))["getAg
         select: {
           id: true, kind: true, status: true, amountCents: true, coveredMonths: true, ageUpDate: true,
           fromAgeTier: true, toAgeTier: true, chargeId: true, memberCreditId: true, xeroInvoiceStatus: true,
-          memberSubscriptionId: true,
+          memberSubscriptionId: true, seasonChargeId: true,
         },
       });
       return { charges, adjustments };
@@ -306,8 +306,35 @@ let ageTierSettings: Awaited<ReturnType<(typeof import("@/lib/age-tier"))["getAg
     async function seedCreditAdjustment(memberId: string) {
       await createMember(memberId, "ADULT");
       const subscription = await prisma.memberSubscription.create({ data: { memberId, seasonYear: SEASON_YEAR, status: "PAID" } });
+      // The season charge the credit was measured from, covering the row.
+      const seasonCharge = await prisma.membershipSubscriptionCharge.create({
+        data: {
+          idempotencyKey: `${memberId}-season`,
+          seasonYear: SEASON_YEAR,
+          source: "ANNUAL_BATCH",
+          status: "EMAILED",
+          membershipTypeId: CHEAPER_TYPE_ID,
+          membershipTypeKey: CHEAPER_TYPE_ID,
+          membershipTypeName: "Race 5190 Cheaper",
+          billingBasis: "PER_MEMBER",
+          prorationRule: "NONE",
+          annualAmountCents: 9_000,
+          chargedAmountCents: 9_000,
+          coveredMonths: 12,
+          decisionDate: RUN_DATE,
+          coverageStart: new Date("2026-04-01T00:00:00.000Z"),
+          coverageEnd: new Date("2027-03-31T00:00:00.000Z"),
+          recipientMemberId: memberId,
+          recipientName: "Age-up member",
+          recipientEmail: `${memberId}@example.invalid`,
+          dueDays: 30,
+          invoiceReference: `MEMSUB-${memberId}`,
+          coverage: { create: [{ subscriptionId: subscription.id, memberId, memberName: "Age-up member" }] },
+        },
+      });
       const data = {
         memberSubscriptionId: subscription.id,
+        seasonChargeId: seasonCharge.id,
         memberId,
         seasonYear: SEASON_YEAR,
         ageUpDate: BIRTHDAY_DATE,
@@ -449,6 +476,8 @@ let ageTierSettings: Awaited<ReturnType<(typeof import("@/lib/age-tier"))["getAg
         fromAgeTier: "YOUTH",
         toAgeTier: "ADULT",
         chargeId: topUp!.id,
+        // Measured from her season charge, raised by the same confirm.
+        seasonChargeId: season!.id,
         memberCreditId: null,
         xeroInvoiceStatus: null,
       });
@@ -466,6 +495,7 @@ let ageTierSettings: Awaited<ReturnType<(typeof import("@/lib/age-tier"))["getAg
       expect(cara.adjustments).toEqual([
         expect.objectContaining({
           kind: "CREDIT", status: "PENDING", amountCents: 2_500, chargeId: null, memberCreditId: null, xeroInvoiceStatus: null,
+          seasonChargeId: cara.charges[0]!.id,
         }),
       ]);
       expect(await operationsFor("MemberSubscriptionAgeUpAdjustment", cara.adjustments[0]!.id)).toEqual([
@@ -646,7 +676,7 @@ let ageTierSettings: Awaited<ReturnType<(typeof import("@/lib/age-tier"))["getAg
         const { adjustment } = await seedCreditAdjustment(memberId);
 
         const [reserved, lot] = await Promise.all([
-          ageUpCredit.reserveAgeUpCreditInvoice(adjustment.id, "xero-invoice-season"),
+          ageUpCredit.reserveAgeUpCreditInvoice(adjustment.id, "xero-invoice-season", 2_500),
           ageUpCredit.creditAgeUpAdjustmentToAccount(adjustment.id),
         ]);
 
@@ -661,26 +691,35 @@ let ageTierSettings: Awaited<ReturnType<(typeof import("@/lib/age-tier"))["getAg
           expect(lots).toBe(0);
           // Reserved for good: a later lot claim, and a second reservation, both lose.
           expect(await ageUpCredit.creditAgeUpAdjustmentToAccount(adjustment.id)).toBeNull();
-          expect(await ageUpCredit.reserveAgeUpCreditInvoice(adjustment.id, "xero-invoice-other")).toBe(false);
+          expect(await ageUpCredit.reserveAgeUpCreditInvoice(adjustment.id, "xero-invoice-other", 2_500)).toBe(false);
           expect(await prisma.memberCredit.count({ where: { memberId } })).toBe(0);
         } else {
           expect(row).toEqual({ status: "CREDITED_TO_ACCOUNT", creditInvoiceId: null, memberCreditId: lot!.memberCreditId });
           expect(lots).toBe(1);
           // Settled as a lot: no invoice can be reserved for a note any more.
-          expect(await ageUpCredit.reserveAgeUpCreditInvoice(adjustment.id, "xero-invoice-season")).toBe(false);
+          expect(await ageUpCredit.reserveAgeUpCreditInvoice(adjustment.id, "xero-invoice-season", 2_500)).toBe(false);
         }
       }
     });
 
-    it("the database refuses a credit that is both a lot and reserved for an invoice", async () => {
+    it("the database refuses a whole credit both as a lot and on an invoice, and an invoice share with no amount or too much", async () => {
       const memberId = `${PREFIX}both`;
       const { adjustment } = await seedCreditAdjustment(memberId);
       const lot = await ageUpCredit.creditAgeUpAdjustmentToAccount(adjustment.id);
       expect(lot).not.toBeNull();
 
-      await expect(
-        prisma.memberSubscriptionAgeUpAdjustment.update({ where: { id: adjustment.id }, data: { creditInvoiceId: "xero-invoice-season" } }),
-      ).rejects.toThrow("MemberSubscriptionAgeUpAdjustment_kind_links");
+      for (const data of [
+        // A reserved invoice with no amount.
+        { creditInvoiceId: "xero-invoice-season" },
+        // The whole credit on the invoice, and a lot beside it.
+        { creditInvoiceId: "xero-invoice-season", creditInvoiceAmountCents: 2_500 },
+        // More than the credit.
+        { creditInvoiceId: "xero-invoice-season", creditInvoiceAmountCents: 2_501 },
+      ]) {
+        await expect(
+          prisma.memberSubscriptionAgeUpAdjustment.update({ where: { id: adjustment.id }, data }),
+        ).rejects.toThrow("MemberSubscriptionAgeUpAdjustment_credit_split");
+      }
 
       expect(
         await prisma.memberSubscriptionAgeUpAdjustment.findUniqueOrThrow({
@@ -688,6 +727,89 @@ let ageTierSettings: Awaited<ReturnType<(typeof import("@/lib/age-tier"))["getAg
           select: { creditInvoiceId: true, memberCreditId: true },
         }),
       ).toEqual({ creditInvoiceId: null, memberCreditId: lot!.memberCreditId });
+    });
+
+    it("a split credit puts its share on the invoice and the rest in one lot, however many workers settle it", async () => {
+      // 2500c of credit; the season invoice still owed 1000c when reserved.
+      const memberId = `${PREFIX}split`;
+      const { adjustment } = await seedCreditAdjustment(memberId);
+      expect(await ageUpCredit.reserveAgeUpCreditInvoice(adjustment.id, "xero-invoice-season", 1_000)).toBe(true);
+      // The reserved share is frozen: a second reservation, of any amount, loses.
+      expect(await ageUpCredit.reserveAgeUpCreditInvoice(adjustment.id, "xero-invoice-season", 2_500)).toBe(false);
+      // A share larger than the credit is never reserved.
+      const other = await seedCreditAdjustment(`${PREFIX}split-over`);
+      expect(await ageUpCredit.reserveAgeUpCreditInvoice(other.adjustment.id, "xero-invoice-season", 2_501)).toBe(false);
+
+      const settled = await Promise.all([
+        ageUpCredit.settleAgeUpCreditOnInvoice(adjustment.id, "xero-note-1"),
+        ageUpCredit.settleAgeUpCreditOnInvoice(adjustment.id, "xero-note-1"),
+      ]);
+      expect(settled.filter(Boolean)).toHaveLength(1);
+
+      const lots = await prisma.memberCredit.findMany({ where: { memberId }, select: { id: true, amountCents: true } });
+      expect(lots).toEqual([{ id: expect.any(String), amountCents: 1_500 }]);
+      expect(
+        await prisma.memberSubscriptionAgeUpAdjustment.findUniqueOrThrow({
+          where: { id: adjustment.id },
+          select: { status: true, creditInvoiceId: true, creditInvoiceAmountCents: true, xeroCreditNoteId: true, memberCreditId: true },
+        }),
+      ).toEqual({
+        status: "CREDITED_ON_INVOICE",
+        creditInvoiceId: "xero-invoice-season",
+        creditInvoiceAmountCents: 1_000,
+        xeroCreditNoteId: "xero-note-1",
+        memberCreditId: lots[0]!.id,
+      });
+      // The lot route is closed to a reserved credit.
+      expect(await ageUpCredit.creditAgeUpAdjustmentToAccount(adjustment.id)).toBeNull();
+      expect(await prisma.memberCredit.count({ where: { memberId } })).toBe(1);
+    });
+
+    it("the database refuses an adjustment with no season charge", async () => {
+      const { data } = await seedCreditAdjustment(`${PREFIX}no-season`);
+      await prisma.memberSubscriptionAgeUpAdjustment.deleteMany({ where: { memberId: data.memberId } });
+      await expect(
+        prisma.memberSubscriptionAgeUpAdjustment.create({ data: { ...data, seasonChargeId: `${PREFIX}missing-charge` } }),
+      ).rejects.toThrow(/seasonChargeId_fkey|Foreign key constraint/);
+    });
+
+    it("a member approved after their in-season birthday is billed from joining, not from the birthday", async () => {
+      // A Child at season start who reaches the owing tier on 15 June 2026, and
+      // is approved on 1 February 2027. Approval stamps Joined Date with the day.
+      await createMember(OFFICER_ID, "ADULT");
+      await prisma.membershipType.create({
+        data: { id: OFFICER_TYPE_ID, key: OFFICER_TYPE_ID, name: "Race 5190 Officer", subscriptionBehavior: "NOT_REQUIRED" },
+      });
+      await prisma.seasonalMembershipAssignment.create({
+        data: { memberId: OFFICER_ID, seasonYear: SEASON_YEAR, membershipTypeId: OFFICER_TYPE_ID },
+      });
+      await createType(DEARER_TYPE_ID, "Race 5190 Dearer", { YOUTH: 12_000, ADULT: 12_000 });
+      const approved = new Date("2027-02-01T00:00:00.000Z");
+      const late = `${PREFIX}late-joiner`;
+      const unstamped = `${PREFIX}late-unstamped`;
+      await createMember(late, "CHILD", bornToTurn(youthFrom));
+      await prisma.member.update({ where: { id: late }, data: { joinedDate: approved, createdAt: approved } });
+      await createMember(unstamped, "CHILD", bornToTurn(youthFrom));
+      await prisma.member.update({ where: { id: unstamped }, data: { createdAt: approved } });
+      for (const memberId of [late, unstamped]) {
+        await prisma.seasonalMembershipAssignment.create({ data: { memberId, seasonYear: SEASON_YEAR, membershipTypeId: DEARER_TYPE_ID } });
+      }
+
+      const preview = await billing.buildSubscriptionBillingPreview({
+        seasonYear: SEASON_YEAR,
+        decisionDate: approved,
+        yearEndMonth: YEAR_END_MONTH,
+      });
+      const chargeFor = (memberId: string) =>
+        preview.entries.find((entry) => entry.coveredMembers.some((covered) => covered.id === memberId));
+
+      // Joined 1 February: two months, February and March, of a 12000c fee.
+      expect(chargeFor(late)).toMatchObject({ coveredMonths: 2, chargedAmountCents: 2_000 });
+      // No Joined Date: counted from the June birthday, ten months, and the
+      // preview tells the officer to check the date before confirming.
+      expect(chargeFor(unstamped)).toMatchObject({ coveredMonths: 10, chargedAmountCents: 10_000 });
+      expect(preview.exceptions.filter((item) => item.code === "AGE_UP_CHECK_JOINED_DATE").map((item) => item.memberId))
+        .toEqual([unstamped]);
     });
   },
 );

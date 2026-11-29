@@ -50,15 +50,22 @@ function updateMany<Row extends Record<string, unknown>>(rows: Row[]) {
 }
 
 const db = vi.hoisted(() => ({
-  memberSubscriptionAgeUpAdjustment: { findMany: vi.fn(), updateMany: vi.fn() },
+  memberSubscriptionAgeUpAdjustment: { findMany: vi.fn(), updateMany: vi.fn(), count: vi.fn() },
   membershipSubscriptionCharge: { findMany: vi.fn(), updateMany: vi.fn() },
   $transaction: vi.fn(),
 }));
 
 vi.mock("@/lib/prisma", () => ({ prisma: db }));
+vi.mock("@/lib/club-time-zone-runtime", () => ({
+  readClubTimeZoneOutsideRequest: vi.fn(async () => "Pacific/Auckland"),
+}));
 
 import { requireCalendarDate } from "@/lib/club-time";
-import { syncAgeUpTopUpInvoices, withoutAgeUpTopUpInvoices } from "@/lib/subscription-age-up-sync";
+import {
+  syncAgeUpTopUpInvoiceById,
+  syncAgeUpTopUpInvoices,
+  withoutAgeUpTopUpInvoices,
+} from "@/lib/subscription-age-up-sync";
 
 const invoice = (invoiceID: string, status: Invoice.StatusEnum = Invoice.StatusEnum.AUTHORISED) =>
   ({ invoiceID, status }) as Invoice;
@@ -92,6 +99,13 @@ beforeEach(() => {
         .map((charge) => ({ xeroInvoiceId: charge.xeroInvoiceId })),
   );
   db.$transaction.mockImplementation(async (run: (tx: typeof db) => unknown) => run(db));
+  db.memberSubscriptionAgeUpAdjustment.count.mockImplementation(
+    async (args: { where: { kind: string; status: string; charge: { xeroInvoiceId: string } } }) =>
+      store.adjustments.filter((row) =>
+        row.kind === args.where.kind &&
+        row.status === args.where.status &&
+        chargeOf(row)?.xeroInvoiceId === args.where.charge.xeroInvoiceId).length,
+  );
 });
 
 describe("syncAgeUpTopUpInvoices (#5190 PR 3)", () => {
@@ -194,5 +208,49 @@ describe("withoutAgeUpTopUpInvoices (#5190 PR 3)", () => {
   it("returns the same list when none of them is a top-up", async () => {
     const invoices = [invoice("inv-season"), invoice("inv-other")];
     expect(await withoutAgeUpTopUpInvoices(invoices)).toBe(invoices);
+  });
+});
+
+describe("syncAgeUpTopUpInvoiceById: a webhook's payment or invoice (#5190 PR 3)", () => {
+  it("releases a member as soon as their top-up is paid, without waiting for the sweep", async () => {
+    const loadInvoice = vi.fn(async () => invoice("inv-1", Invoice.StatusEnum.PAID));
+
+    expect(await syncAgeUpTopUpInvoiceById("inv-1", loadInvoice)).toBe(1);
+
+    expect(loadInvoice).toHaveBeenCalledTimes(1);
+    expect(store.adjustments[0]).toMatchObject({ status: "PENDING", xeroInvoiceStatus: "PAID" });
+  });
+
+  it("reads nothing from Xero for an invoice that is no pending top-up's", async () => {
+    const loadInvoice = vi.fn(async () => invoice("inv-other", Invoice.StatusEnum.PAID));
+
+    expect(await syncAgeUpTopUpInvoiceById("inv-other", loadInvoice)).toBe(0);
+    store.adjustments[0]!.status = "VOIDED";
+    expect(await syncAgeUpTopUpInvoiceById("inv-1", loadInvoice)).toBe(0);
+
+    expect(loadInvoice).not.toHaveBeenCalled();
+    expect(db.memberSubscriptionAgeUpAdjustment.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("writes nothing when Xero returns no invoice", async () => {
+    expect(await syncAgeUpTopUpInvoiceById("inv-1", async () => undefined)).toBe(0);
+    expect(store.adjustments[0]).toMatchObject({ xeroInvoiceStatus: "UNPAID" });
+  });
+});
+
+describe("the webhook handlers call it (#5190 PR 3)", () => {
+  // Source scans: both handlers sit behind many provider reads, and the point
+  // is only that a paid top-up is synced where the webhook lands.
+  const read = async (file: string) =>
+    (await import("node:fs")).readFileSync((await import("node:path")).join(process.cwd(), file), "utf8");
+
+  it("an invoice webhook syncs the invoice it read, unless the sweep that called it syncs them itself", async () => {
+    const source = await read("src/lib/xero-inbound/invoice.ts");
+    expect(source).toMatch(/if \(!options\?\.skipSubscriptionRefresh\) \{\s+await syncAgeUpTopUpInvoices\(\[invoice\]/);
+  });
+
+  it("a payment webhook syncs the invoice it paid", async () => {
+    const source = await read("src/lib/xero-inbound/payment.ts");
+    expect(source).toMatch(/await syncAgeUpTopUpInvoiceById\(invoiceId,/);
   });
 });
