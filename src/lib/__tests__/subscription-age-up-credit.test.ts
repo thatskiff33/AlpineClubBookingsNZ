@@ -2,9 +2,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
  * The outbox worker for a mid-season age-up CREDIT (#5190 PR 3,
- * `INV-MONEY-053`): one credit note allocated to the season invoice while that
- * invoice still owes at least the credit, otherwise one member credit lot.
- * Never both, and never twice.
+ * `INV-MONEY-053`): one credit note allocated to the season invoice for what
+ * it still owes, up to the credit, and one member credit lot for the rest, or
+ * for all of it once the invoice is paid. Never twice, and only ever against
+ * the season charge the credit was measured from.
  *
  * The database double keeps the adjustment row and applies each write's
  * `where`, so removing a claim guard from the code changes what these tests
@@ -21,12 +22,16 @@ type Adjustment = {
   memberCreditId: string | null;
   xeroCreditNoteId: string | null;
   creditInvoiceId: string | null;
+  creditInvoiceAmountCents: number | null;
 };
-type Charge = { xeroInvoiceId: string | null; status: string };
+type SeasonCharge = { id: string; xeroInvoiceId: string | null; status: string };
 
 const store = vi.hoisted(() => ({
   adjustment: null as Adjustment | null,
-  subscription: { status: "UNPAID", charge: null as Charge | null },
+  /** The charge the adjustment was measured from (`seasonChargeId`). */
+  seasonCharge: { id: "charge-season", xeroInvoiceId: "inv-season", status: "EMAILED" } as SeasonCharge,
+  /** The season row, and the charges whose active claims cover it now. */
+  subscription: { status: "UNPAID", coverChargeIds: ["charge-season"] as string[] },
   existingNote: null as { xeroObjectId: string; xeroObjectNumber: string | null } | null,
 }));
 
@@ -94,9 +99,16 @@ const CREDIT_CENTS = 4500;
 const DESCRIPTION = "Age group change: Adult to Senior from 15 June 2026";
 const syncOperation = { id: "op-1", startedAt: new Date("2026-07-01T00:00:00.000Z") };
 
-/** A flat `where`: every named column must equal the row's. */
+/** A `where` of equalities, `{ not: null }` and `{ gte }`, as the worker writes them. */
 function matches(row: Record<string, unknown>, where: Record<string, unknown>): boolean {
-  return Object.entries(where).every(([column, wanted]) => row[column] === wanted);
+  return Object.entries(where).every(([column, wanted]) => {
+    if (wanted !== null && typeof wanted === "object") {
+      if ("not" in wanted) return row[column] !== (wanted as { not: unknown }).not;
+      if ("gte" in wanted) return (row[column] as number) >= (wanted as { gte: number }).gte;
+      throw new Error(`Unhandled where on ${column}`);
+    }
+    return row[column] === wanted;
+  });
 }
 
 /**
@@ -123,8 +135,10 @@ beforeEach(() => {
     memberCreditId: null,
     xeroCreditNoteId: null,
     creditInvoiceId: null,
+    creditInvoiceAmountCents: null,
   };
-  store.subscription = { status: "UNPAID", charge: { xeroInvoiceId: "inv-season", status: "EMAILED" } };
+  store.seasonCharge = { id: "charge-season", xeroInvoiceId: "inv-season", status: "EMAILED" };
+  store.subscription = { status: "UNPAID", coverChargeIds: ["charge-season"] };
   store.existingNote = null;
 
   db.memberSubscriptionAgeUpAdjustment.findUnique.mockImplementation(async (args: { where: { id: string } }) => {
@@ -132,12 +146,13 @@ beforeEach(() => {
     if (!row || row.id !== args.where.id) return null;
     return {
       ...row,
+      seasonCharge: store.seasonCharge,
       memberSubscription: {
         id: "subscription-1",
         memberId: "member-1",
         status: store.subscription.status,
         member: { xeroContactId: "contact-1" },
-        chargeCoverage: store.subscription.charge ? [{ charge: store.subscription.charge }] : [],
+        chargeCoverage: store.subscription.coverChargeIds.map((chargeId) => ({ chargeId })),
       },
     };
   });
@@ -186,6 +201,7 @@ describe("createAgeUpCredit: credit note on the season invoice (#5190 PR 3)", ()
     // Reserved after the send, a lost reply would leave the lot route open
     // beside a note Xero already holds.
     expect(reservedWhenSent).toBe("inv-season");
+    expect(store.adjustment!.creditInvoiceAmountCents).toBe(CREDIT_CENTS);
   });
 
   it.each([
@@ -201,7 +217,8 @@ describe("createAgeUpCredit: credit note on the season invoice (#5190 PR 3)", ()
       // Before the retry the member pays the invoice, and the season is
       // re-invoiced: neither moves a reserved credit.
       seasonInvoiceOwes(0);
-      store.subscription = { status: "PAID", charge: { xeroInvoiceId: "inv-reraised", status: "EMAILED" } };
+      store.seasonCharge = { ...store.seasonCharge, status: "VOIDED" };
+      store.subscription = { status: "PAID", coverChargeIds: ["charge-reraised"] };
       await run();
 
       expect(mocks.postAgeUpCreditLot).not.toHaveBeenCalled();
@@ -279,7 +296,14 @@ describe("createAgeUpCredit: credit note on the season invoice (#5190 PR 3)", ()
       expect.objectContaining({
         status: "SUCCEEDED",
         xeroObjectId: "note-1",
-        responsePayload: { route: "credit-note", invoiceId: "inv-season", amountCents: CREDIT_CENTS, amountDueCents: 12000 },
+        responsePayload: {
+          route: "credit-note",
+          invoiceId: "inv-season",
+          amountCents: CREDIT_CENTS,
+          onInvoiceCents: CREDIT_CENTS,
+          toAccountCents: 0,
+          amountDueCents: 12000,
+        },
       }),
     );
   });
@@ -295,8 +319,9 @@ describe("createAgeUpCredit: credit note on the season invoice (#5190 PR 3)", ()
   });
 
   it("allocates a note it already raised instead of raising another, whatever the invoice owes now", async () => {
-    // An earlier attempt raised the note and failed before allocating it; the
-    // invoice has since been part-paid below the credit.
+    // An earlier attempt reserved the invoice, raised the note and failed
+    // before allocating it; the invoice has since been part-paid below the credit.
+    Object.assign(store.adjustment!, { creditInvoiceId: "inv-season", creditInvoiceAmountCents: CREDIT_CENTS });
     store.existingNote = { xeroObjectId: "note-earlier", xeroObjectNumber: "CN-0007" };
     seasonInvoiceOwes(10);
 
@@ -331,6 +356,15 @@ describe("createAgeUpCredit: credit note on the season invoice (#5190 PR 3)", ()
     },
   );
 
+  it("refuses a recorded note with no reserved invoice rather than guess what it credited", async () => {
+    store.existingNote = { xeroObjectId: "note-earlier", xeroObjectNumber: "CN-0007" };
+
+    await expect(run()).rejects.toThrow("has a credit note but no reserved invoice");
+
+    expect(mocks.createCreditNoteAllocation).not.toHaveBeenCalled();
+    expect(mocks.postAgeUpCreditLot).not.toHaveBeenCalled();
+  });
+
   it("records the failure and leaves the adjustment pending when Xero refuses the note", async () => {
     const refused = new Error("Xero is unavailable");
     mocks.createCreditNotes.mockRejectedValue(refused);
@@ -340,6 +374,85 @@ describe("createAgeUpCredit: credit note on the season invoice (#5190 PR 3)", ()
     expect(mocks.failXeroSyncOperation).toHaveBeenCalledWith(syncOperation, refused);
     expect(mocks.completeXeroSyncOperation).not.toHaveBeenCalled();
     expect(store.adjustment).toMatchObject({ status: "PENDING", xeroCreditNoteId: null, memberCreditId: null });
+  });
+});
+
+describe("createAgeUpCredit: a credit larger than the invoice still owes is split (#5190 PR 3)", () => {
+  // Adult 30000c to Senior 12000c with 7 months left: a 10500c credit. The
+  // member has paid 25000c of the season invoice, so 5000c is still owed.
+  beforeEach(() => {
+    store.adjustment!.amountCents = 10_500;
+    seasonInvoiceOwes(50);
+  });
+
+  it("credits what the invoice owes on it, and only the rest to the member's account", async () => {
+    await run();
+
+    expect(mocks.createCreditNotes).toHaveBeenCalledTimes(1);
+    expect(mocks.createCreditNotes.mock.calls[0]![1].creditNotes[0].lineItems).toEqual([
+      expect.objectContaining({ unitAmount: 50 }),
+    ]);
+    expect(mocks.createCreditNoteAllocation.mock.calls[0]![2]).toEqual({
+      allocations: [{ invoice: { invoiceID: "inv-season" }, amount: 50, date: "2026-07-01" }],
+    });
+    expect(mocks.postAgeUpCreditLot).toHaveBeenCalledTimes(1);
+    expect(mocks.postAgeUpCreditLot).toHaveBeenCalledWith(db, expect.objectContaining({
+      adjustmentId: ADJUSTMENT_ID,
+      memberId: "member-1",
+      amountCents: 5_500,
+    }));
+    // The note and the lot are claimed in one write, under the ledger lock.
+    expect(mocks.lockMemberCreditLedger).toHaveBeenCalledWith("member-1", db);
+    expect(store.adjustment).toMatchObject({
+      status: "CREDITED_ON_INVOICE",
+      creditInvoiceId: "inv-season",
+      creditInvoiceAmountCents: 5_000,
+      xeroCreditNoteId: "note-1",
+      memberCreditId: "credit-lot-1",
+    });
+    expect(mocks.completeXeroSyncOperation).toHaveBeenCalledWith(syncOperation, expect.objectContaining({
+      status: "SUCCEEDED",
+      responsePayload: expect.objectContaining({ onInvoiceCents: 5_000, toAccountCents: 5_500 }),
+    }));
+  });
+
+  it("splits at one cent: an invoice owing one cent less than the credit takes all but that cent", async () => {
+    store.adjustment!.amountCents = CREDIT_CENTS;
+    seasonInvoiceOwes(44.99);
+
+    await run();
+
+    expect(mocks.createCreditNoteAllocation.mock.calls[0]![2].allocations[0].amount).toBe(44.99);
+    expect(mocks.postAgeUpCreditLot).toHaveBeenCalledWith(db, expect.objectContaining({ amountCents: 1 }));
+  });
+
+  it("MUTATION (frozen split): a retry after the reply was lost sends the reserved part, though the member has since paid more", async () => {
+    mocks.createCreditNotes.mockRejectedValueOnce(new Error("socket hang up"));
+    await expect(run()).rejects.toThrow();
+    expect(store.adjustment).toMatchObject({ status: "PENDING", creditInvoiceAmountCents: 5_000, memberCreditId: null });
+
+    seasonInvoiceOwes(20);
+    await run();
+
+    expect(mocks.createCreditNotes.mock.calls.map((call) => call[1].creditNotes[0].lineItems[0].unitAmount)).toEqual([50, 50]);
+    expect(mocks.createCreditNotes.mock.calls.map((call) => call[4])).toEqual([
+      ageUpCreditIdempotencyKey(ADJUSTMENT_ID),
+      ageUpCreditIdempotencyKey(ADJUSTMENT_ID),
+    ]);
+    expect(mocks.postAgeUpCreditLot).toHaveBeenCalledTimes(1);
+    expect(mocks.postAgeUpCreditLot).toHaveBeenCalledWith(db, expect.objectContaining({ amountCents: 5_500 }));
+  });
+
+  it("MUTATION (split claim): writes no remainder lot when another worker settled the adjustment first", async () => {
+    mocks.createCreditNoteAllocation.mockImplementation(async () => {
+      Object.assign(store.adjustment!, { status: "CREDITED_ON_INVOICE", xeroCreditNoteId: "note-other" });
+      return { body: {} };
+    });
+
+    await run();
+
+    expect(mocks.postAgeUpCreditLot).not.toHaveBeenCalled();
+    expect(mocks.completeXeroSyncOperation).toHaveBeenCalledWith(syncOperation, expect.objectContaining({ status: "PARTIAL" }));
   });
 });
 
@@ -376,16 +489,9 @@ describe("createAgeUpCredit: credit on the member's account (#5190 PR 3)", () =>
     expectOneLot();
   });
 
-  it("becomes a credit lot when the invoice owes one cent less than the credit", async () => {
-    seasonInvoiceOwes(44.99);
-
-    await run();
-
-    expectOneLot();
-  });
-
   it("becomes a credit lot, without asking Xero, when the season was paid with no invoice of this app's", async () => {
-    store.subscription = { status: "PAID", charge: null };
+    store.seasonCharge = { ...store.seasonCharge, xeroInvoiceId: null, status: "QUEUED" };
+    store.subscription = { status: "PAID", coverChargeIds: ["charge-season"] };
 
     await run();
 
@@ -425,7 +531,7 @@ describe("createAgeUpCredit: credit on the member's account (#5190 PR 3)", () =>
 describe("creditAgeUpAdjustmentToAccount: the claim (#5190 PR 3)", () => {
   it.each([
     ["is no longer pending", { status: "CREDITED_ON_INVOICE" }],
-    ["has reserved the invoice route", { creditInvoiceId: "inv-season" }],
+    ["has reserved the invoice route", { creditInvoiceId: "inv-season", creditInvoiceAmountCents: CREDIT_CENTS }],
     ["was voided", { status: "VOIDED" }],
     ["already has a credit lot", { memberCreditId: "credit-lot-other" }],
     ["already has a credit note", { xeroCreditNoteId: "note-1" }],
@@ -455,11 +561,11 @@ describe("creditAgeUpAdjustmentToAccount: the claim (#5190 PR 3)", () => {
 
 describe("createAgeUpCredit: when it does nothing yet, or at all (#5190 PR 3)", () => {
   it.each([
-    ["the season is not billed yet", { status: "NOT_INVOICED", charge: null }],
-    ["the season charge has no invoice yet", { status: "UNPAID", charge: { xeroInvoiceId: null, status: "QUEUED" } }],
-    ["the season invoice was voided", { status: "UNPAID", charge: { xeroInvoiceId: "inv-season", status: "VOIDED" } }],
-  ])("waits, sending nothing, while %s", async (_label, subscription) => {
-    store.subscription = subscription;
+    ["the season charge has no invoice yet", { id: "charge-season", xeroInvoiceId: null, status: "QUEUED" }, []],
+    ["the season invoice was voided and the season is not over", { id: "charge-season", xeroInvoiceId: "inv-season", status: "VOIDED" }, []],
+  ] as const)("waits, sending nothing, while %s", async (_label, seasonCharge, coverChargeIds) => {
+    store.seasonCharge = { ...seasonCharge };
+    store.subscription = { status: "UNPAID", coverChargeIds: [...coverChargeIds] };
 
     const waiting = await run().catch((error: unknown) => error);
 
@@ -497,6 +603,40 @@ describe("createAgeUpCredit: when it does nothing yet, or at all (#5190 PR 3)", 
       expect(store.adjustment).toMatchObject({ status: "PENDING", creditInvoiceId: null, memberCreditId: null });
     },
   );
+
+  it.each([
+    ["was voided and the season billed again on another charge", 2026, ["charge-reraised"], "voided and billed again"],
+    ["was voided and the season ended without another", 2025, [], "the season has ended"],
+  ] as const)(
+    "MUTATION (season charge): ends the credit for Finance, crediting nothing, when its season invoice %s",
+    async (_label, seasonYear, coverChargeIds, why) => {
+      store.adjustment!.seasonYear = seasonYear;
+      store.seasonCharge = { id: "charge-season", xeroInvoiceId: "inv-season", status: "VOIDED" };
+      store.subscription = { status: "UNPAID", coverChargeIds: [...coverChargeIds] };
+
+      // Not a wait: it does not come back every fifteen minutes.
+      await expect(run()).resolves.toBeUndefined();
+
+      expect(mocks.failXeroSyncOperation).toHaveBeenCalledTimes(1);
+      expect(mocks.failXeroSyncOperation.mock.calls[0]![0]).toBe(syncOperation);
+      expect((mocks.failXeroSyncOperation.mock.calls[0]![1] as Error).message).toContain(why);
+      expect((mocks.failXeroSyncOperation.mock.calls[0]![1] as Error).message).toContain("Settle it in Xero");
+      expect(mocks.getAuthenticatedXeroClient).not.toHaveBeenCalled();
+      expect(mocks.postAgeUpCreditLot).not.toHaveBeenCalled();
+      expect(store.adjustment).toMatchObject({ status: "PENDING", creditInvoiceId: null, memberCreditId: null });
+    },
+  );
+
+  it("never credits a re-raised season invoice in place of the one the credit was measured from", async () => {
+    // Season invoice voided, season billed again: the new charge has an invoice.
+    store.seasonCharge = { id: "charge-season", xeroInvoiceId: "inv-season", status: "VOIDED" };
+    store.subscription = { status: "UNPAID", coverChargeIds: ["charge-reraised"] };
+
+    await run();
+
+    expect(mocks.getInvoice).not.toHaveBeenCalled();
+    expect(mocks.createCreditNotes).not.toHaveBeenCalled();
+  });
 
   it.each(["CREDITED_ON_INVOICE", "CREDITED_TO_ACCOUNT", "VOIDED"] as const)(
     "completes as skipped for an adjustment already %s",

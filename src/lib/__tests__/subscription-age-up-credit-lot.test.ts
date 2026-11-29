@@ -39,7 +39,7 @@ const post = (client: Prisma.TransactionClient, amountCents: number) =>
 beforeEach(() => vi.clearAllMocks());
 
 describe("postAgeUpCreditLot", () => {
-  it("writes one positive lot, queues its Xero note on the membership-credit account, and audits it", async () => {
+  it("writes one positive lot, queues its Xero note on the Age-up Credits mapping, and audits it", async () => {
     const { tx, client } = transaction();
 
     expect(await post(client, 2_500)).toEqual({ id: "credit-lot-1" });
@@ -53,7 +53,7 @@ describe("postAgeUpCreditLot", () => {
     // One note, for the lot's own amount, keyed on the lot: written in the
     // caller's transaction so it commits or rolls back with the lot.
     expect(mocks.startOperation).toHaveBeenCalledTimes(1);
-    const key = "member-credit:credit-lot-1:admin-grant-credit-note:2500:membershipCancellationCredit:v1";
+    const key = "member-credit:credit-lot-1:admin-grant-credit-note:2500:ageUpCredit:v1";
     expect(mocks.startOperation).toHaveBeenCalledWith(expect.objectContaining({
       direction: "OUTBOUND",
       entityType: "CREDIT_NOTE",
@@ -65,7 +65,7 @@ describe("postAgeUpCreditLot", () => {
       correlationKey: key,
       requestPayload: expect.objectContaining({
         amountCents: 2_500,
-        mappingKey: "membershipCancellationCredit",
+        mappingKey: "ageUpCredit",
         memberCreditId: "credit-lot-1",
       }),
       store: client,

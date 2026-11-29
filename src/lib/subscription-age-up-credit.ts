@@ -116,7 +116,7 @@ export function seasonInvoiceOf(input: {
       // that may already be priced at the new age group.
       return {
         kind: "refuse",
-        message: "This age-group change credit was measured from a season invoice that was voided and billed again. It is not credited against the new invoice: settle it in Xero.",
+        message: "This age-group change credit was measured from a season invoice that was voided and billed again. It is not credited against the new invoice. Settle it in Xero.",
       };
     }
     if (input.seasonEnded) {

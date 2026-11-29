@@ -129,7 +129,7 @@ export interface SubscriptionSettlementDb {
  * the booking gate, the age-up top-up's status and the liability impact
  * preview (`INV-SSOT`).
  */
-const ISSUED_UNPAID_STATUSES: readonly SubscriptionStatus[] = ["UNPAID", "OVERDUE"];
+const ISSUED_UNPAID_STATUSES: SubscriptionStatus[] = ["UNPAID", "OVERDUE"];
 
 /** Whether a status is {@link ISSUED_UNPAID_STATUSES}. */
 export function isIssuedUnpaidStatus(status: SubscriptionStatus | null | undefined): boolean {
@@ -146,7 +146,7 @@ export const ISSUED_UNPAID_AGE_UP_TOP_UP = {
   where: {
     kind: "TOP_UP",
     status: "PENDING",
-    xeroInvoiceStatus: { in: [...ISSUED_UNPAID_STATUSES] },
+    xeroInvoiceStatus: { in: ISSUED_UNPAID_STATUSES },
   },
   take: 1,
   select: { id: true },

@@ -9,7 +9,10 @@ import { describe, expect, it, vi } from "vitest";
  *  - a member who ages INTO owing may book until their part-season invoice is
  *    issued, and is held to it from then on;
  *  - an issued, unpaid top-up holds a member back even on a paid season;
- *  - a credit, and a top-up that is not issued, is paid or was voided, never does.
+ *  - a credit, and a top-up that is not issued, is paid or was voided, never does;
+ *  - a member who ages into a FREE tier still owes the months before the
+ *    birthday: an unpaid season invoice holds them back until it is paid
+ *    (owner decision, 29 Nov 2026).
  *
  * Season 2026 runs 2026-04-01 to 2027-03-31; the default tiers exempt CHILD
  * (5-9) and bill YOUTH (10-17) and ADULT (18+).
@@ -51,6 +54,7 @@ function settle(input: {
   today?: string;
   issuedUnpaidAgeUpTopUp?: boolean;
   liabilitySettings?: SubscriptionLiabilitySettings;
+  ageTierSettings?: typeof AGE_TIER_DEFAULTS;
 }) {
   return resolveMemberSubscriptionSettlement({
     subscriptionBehavior: "BASED_ON_AGE_TIER",
@@ -60,7 +64,7 @@ function settle(input: {
     member: input.member ?? TURNS_TEN,
     seasonYear: SEASON,
     today: requireCalendarDate(input.today ?? "2026-07-01"),
-    ageTierSettings: AGE_TIER_DEFAULTS,
+    ageTierSettings: input.ageTierSettings ?? AGE_TIER_DEFAULTS,
     liabilitySettings: input.liabilitySettings ?? AGE_TODAY,
   });
 }
@@ -108,6 +112,66 @@ describe("a member who ages into owing has a grace until their part-season invoi
     // ...and the season-start age never owes this season.
     const seasonStart = { ...AGE_TODAY, liabilityAgeSource: "SEASON_START" } as const;
     expect(settle({ status: "UNPAID", liabilitySettings: seasonStart }).subscriptionRequired).toBe(false);
+  });
+});
+
+describe("ageing into a free tier clears the months from the birthday only (owner decision, 29 Nov 2026)", () => {
+  // A club whose Youth tier books free: TURNS_TEN owes as a Child at season
+  // start and moves to the free Youth tier on 15 June. Their season invoice is
+  // $300; the age-up credit for the months from June is $175, so $125 is
+  // still owed for April and May.
+  const YOUTH_FREE = AGE_TIER_DEFAULTS.map((tier) => ({
+    ...tier,
+    subscriptionRequiredForBooking: tier.tier === "CHILD" || tier.tier === "ADULT",
+  }));
+  const settleFreeYouth = (status: SeasonStatus | null, today = "2026-07-01") =>
+    settle({ status, today, ageTierSettings: YOUTH_FREE });
+
+  it.each(["UNPAID", "OVERDUE"] as const)(
+    "MUTATION (pre-birthday balance): holds them back after the birthday while the season invoice is %s, before and after the credit",
+    (status) => {
+      // $300 unpaid, then $175 credited and $125 owed: the row stays unpaid.
+      const settlement = settleFreeYouth(status);
+      expect(settlement).toEqual({ subscriptionRequired: true, subscriptionPaid: false });
+      expect(subscriptionIsUnpaid(settlement)).toBe(true);
+    },
+  );
+
+  it("releases them once the rest is paid", () => {
+    const settlement = settleFreeYouth("PAID");
+    expect(subscriptionIsSettled(settlement)).toBe(true);
+  });
+
+  it.each([null, "NOT_INVOICED"] as const)(
+    "asks nothing after the birthday while no season invoice is issued (season row %s)",
+    (status) => {
+      expect(settleFreeYouth(status).subscriptionRequired).toBe(false);
+    },
+  );
+
+  it("holds them to the usual rule before the birthday, as any owing member", () => {
+    expect(settleFreeYouth("UNPAID", "2026-06-14").subscriptionRequired).toBe(true);
+    expect(settleFreeYouth("NOT_INVOICED", "2026-06-14").subscriptionRequired).toBe(true);
+  });
+
+  it("is a rule of \"Age today\" only: on the season-start age they owe all season, invoice or not", () => {
+    const seasonStart: SubscriptionLiabilitySettings = { ...AGE_TODAY, liabilityAgeSource: "SEASON_START" };
+    expect(settle({ status: "NOT_INVOICED", ageTierSettings: YOUTH_FREE, liabilitySettings: seasonStart }).subscriptionRequired).toBe(true);
+  });
+
+  it("a no-invoice fee still settles them", () => {
+    const settlement = resolveMemberSubscriptionSettlement({
+      subscriptionBehavior: "BASED_ON_AGE_TIER",
+      subscriptionStatus: "UNPAID",
+      coveredByNoInvoiceCharge: true,
+      issuedUnpaidAgeUpTopUp: false,
+      member: TURNS_TEN,
+      seasonYear: SEASON,
+      today: requireCalendarDate("2026-07-01"),
+      ageTierSettings: YOUTH_FREE,
+      liabilitySettings: AGE_TODAY,
+    });
+    expect(settlement.subscriptionRequired).toBe(false);
   });
 });
 

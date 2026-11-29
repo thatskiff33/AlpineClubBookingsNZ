@@ -28,6 +28,7 @@ vi.mock("@/lib/xero-sync", () => ({
 
 import { AGE_TIER_DEFAULTS, type AgeTierSettingData } from "@/lib/policies/age-tier";
 import { liabilityRuleFor, seasonChargeLiabilityRule, type SubscriptionLiabilitySettings } from "@/lib/policies/subscription";
+import { ageUpAdjustmentTotals } from "@/lib/membership-charge-calculation";
 import type {
   SubscriptionBillingAgeUpAdjustment,
   SubscriptionBillingPlanEntry,
@@ -35,7 +36,6 @@ import type {
 import {
   ageUpCreditIdempotencyKey,
   ageUpTopUpChargeKey,
-  ageUpAuditTotals,
   confirmAgeUpAdjustments,
   createAgeUpPlanner,
   type AgeUpPlanMember,
@@ -62,6 +62,8 @@ function member(id: string, dateOfBirth: string, ageTier: AgeTier, overrides: Pa
     email: `${id}@example.test`,
     dateOfBirth: day(dateOfBirth),
     joinedDate: null,
+    // Long before the season, so no Joined Date warning unless a test asks.
+    createdAt: day("2020-01-01"),
     ageTier,
     seasonalMembershipAssignments: [{ subscriptionCategory: null }],
     type: FULL,
@@ -92,8 +94,11 @@ type StoredRow = {
       _count: { coverage: number };
     };
   }>;
-  ageUpAdjustments: Array<{ ageUpDate: Date; kind: "TOP_UP" | "CREDIT"; status: string }>;
+  ageUpAdjustments: Array<{ ageUpDate: Date; kind: "TOP_UP" | "CREDIT"; status: string; seasonCharge: { status: string } }>;
 };
+/** An adjustment already raised, measured from a season charge in `seasonChargeStatus`. */
+const raised = (ageUpDate: string, kind: "TOP_UP" | "CREDIT", status: string, seasonChargeStatus = "EMAILED") =>
+  ({ ageUpDate: day(ageUpDate), kind, status, seasonCharge: { status: seasonChargeStatus } });
 let stored: StoredRow[];
 
 function seasonRow(memberId: string, charge: Partial<StoredRow["chargeCoverage"][number]["charge"]> | null, adjustments: StoredRow["ageUpAdjustments"] = []): StoredRow {
@@ -193,6 +198,32 @@ describe("a member who ages into owing: the part-season charge (INV-MONEY-051)",
       decisionDate: day("2026-06-15"),
     });
     expect(warnings).toEqual([]);
+  });
+
+  it("is raised, with a warning to check the Joined Date, for a member added after the birthday with none", async () => {
+    // Exempt at season start, 10 on 15 June, added on 1 February with no
+    // Joined Date: counted from June (10 months) unless the date is filled in.
+    const { built, warnings } = planner({ decisionDate: "2027-02-01" });
+
+    expect(await built.partSeasonCharge(turnsTen({ createdAt: new Date("2027-02-01T03:00:00.000Z") }), FULL))
+      .toEqual({ feeTier: "YOUTH", decisionDate: day("2026-06-15") });
+    expect(warnings).toEqual([expect.objectContaining({
+      kind: "check-joined-date",
+      memberId: "tom",
+      message: expect.stringContaining("have no Joined Date"),
+    })]);
+  });
+
+  it("says nothing of the Joined Date when it is filled in, or the member was added before the birthday", async () => {
+    const filledIn = planner({ decisionDate: "2027-02-01" });
+    // Joined in February: the age-up is that day, and the warning has nothing to add.
+    await filledIn.built.partSeasonCharge(
+      turnsTen({ createdAt: day("2027-02-01"), joinedDate: day("2027-02-01") }), FULL);
+    expect(filledIn.warnings).toEqual([]);
+
+    const addedEarlier = planner({ decisionDate: "2027-02-01" });
+    await addedEarlier.built.partSeasonCharge(turnsTen({ createdAt: day("2026-06-13") }), FULL);
+    expect(addedEarlier.warnings).toEqual([]);
   });
 
   it("is not raised before the birthday, and is raised on the day itself", async () => {
@@ -424,7 +455,7 @@ describe("an age-up is settled once (INV-MONEY-052)", () => {
   it.each(["PENDING", "CREDITED_ON_INVOICE", "CREDITED_TO_ACCOUNT"])(
     "raises nothing, and says nothing, when its adjustment already exists (%s)",
     async (status) => {
-      stored = [seasonRow("ella", {}, [{ ageUpDate: day("2026-06-15"), kind: "TOP_UP", status }])];
+      stored = [seasonRow("ella", {}, [raised("2026-06-15", "TOP_UP", status)])];
       const { plan, warnings } = planner();
 
       expect(await plan([turnsEighteen()])).toEqual([]);
@@ -433,7 +464,7 @@ describe("an age-up is settled once (INV-MONEY-052)", () => {
   );
 
   it("does not raise a voided top-up again, and tells the officer why", async () => {
-    stored = [seasonRow("ella", {}, [{ ageUpDate: day("2026-06-15"), kind: "TOP_UP", status: "VOIDED" }])];
+    stored = [seasonRow("ella", {}, [raised("2026-06-15", "TOP_UP", "VOIDED")])];
     const { plan, warnings } = planner();
 
     expect(await plan([turnsEighteen()])).toEqual([]);
@@ -449,11 +480,26 @@ describe("an age-up is settled once (INV-MONEY-052)", () => {
   ] as const)(
     "raises no second %s when a corrected date of birth moves the age-up day, and tells the officer why",
     async (kind, why) => {
-      stored = [seasonRow("ella", {}, [{ ageUpDate: day("2026-05-01"), kind, status: "PENDING" }])];
+      stored = [seasonRow("ella", {}, [raised("2026-05-01", kind, "PENDING")])];
       const { plan, warnings } = planner();
 
       expect(await plan([turnsEighteen()])).toEqual([]);
       expect(warnings).toEqual([expect.objectContaining({ memberId: "ella", message: expect.stringContaining(why) })]);
+    },
+  );
+
+  it.each(["TOP_UP", "CREDIT"] as const)(
+    "names a %s whose season charge was voided, for settlement in Xero, and raises nothing",
+    async (kind) => {
+      stored = [seasonRow("ella", {}, [raised("2026-06-15", kind, "PENDING", "VOIDED")])];
+      const { plan, warnings } = planner();
+
+      expect(await plan([turnsEighteen()])).toEqual([]);
+      expect(warnings).toEqual([expect.objectContaining({
+        kind: "settle-in-xero",
+        memberId: "ella",
+        message: expect.stringContaining(`the season invoice its ${kind === "TOP_UP" ? "top-up" : "credit"} was measured from was voided in Xero`),
+      })]);
     },
   );
 
@@ -583,18 +629,19 @@ describe("confirmAgeUpAdjustments", () => {
     ...overrides,
   });
 
-  it("totals top-ups and credits apart for the confirm's audit row", () => {
-    expect(ageUpAuditTotals([
+  it("totals top-ups and credits apart for the confirm's audit row and dialog", () => {
+    expect(ageUpAdjustmentTotals([
       item(),
       item({ amountCents: 250 }),
       item({ kind: "CREDIT", amountCents: 4_000 }),
     ])).toEqual({ ageUpTopUpCents: 5_250, ageUpCreditCents: 4_000 });
-    expect(ageUpAuditTotals([])).toEqual({ ageUpTopUpCents: 0, ageUpCreditCents: 0 });
+    expect(ageUpAdjustmentTotals([])).toEqual({ ageUpTopUpCents: 0, ageUpCreditCents: 0 });
   });
 
-  function transaction(existingAdjustment: { id: string } | null = null) {
+  function transaction(existingAdjustment: { id: string } | null = null, seasonCover: { chargeId: string } | null = { chargeId: "charge-season" }) {
     const tx = {
       memberSubscription: { upsert: vi.fn(async () => ({ id: "subscription-ella" })) },
+      membershipSubscriptionChargeCoverage: { findFirst: vi.fn(async () => seasonCover) },
       memberSubscriptionAgeUpAdjustment: {
         findUnique: vi.fn(async () => existingAdjustment),
         create: vi.fn(async () => ({ id: "adjustment-1" })),
@@ -664,6 +711,7 @@ describe("confirmAgeUpAdjustments", () => {
     expect(tx.memberSubscriptionAgeUpAdjustment.create).toHaveBeenCalledWith({
       data: {
         memberSubscriptionId: "subscription-ella",
+        seasonChargeId: "charge-season",
         memberId: "ella",
         seasonYear: SEASON,
         ageUpDate: day("2026-06-15"),
@@ -699,7 +747,7 @@ describe("confirmAgeUpAdjustments", () => {
     expect(tx.membershipSubscriptionCharge.upsert).not.toHaveBeenCalled();
     expect(tx.memberSubscriptionAgeUpAdjustment.create).toHaveBeenCalledTimes(1);
     expect(tx.memberSubscriptionAgeUpAdjustment.create).toHaveBeenCalledWith({
-      data: expect.objectContaining({ kind: "CREDIT", amountCents: 2_500, memberSubscriptionId: "subscription-ella" }),
+      data: expect.objectContaining({ kind: "CREDIT", amountCents: 2_500, memberSubscriptionId: "subscription-ella", seasonChargeId: "charge-season" }),
       select: { id: true },
     });
     expect(tx.memberSubscriptionAgeUpAdjustment.create.mock.calls[0]![0 as never]).not.toHaveProperty("data.chargeId");
@@ -734,6 +782,23 @@ describe("confirmAgeUpAdjustments", () => {
       expect(tx.memberSubscriptionAgeUpAdjustment.create).not.toHaveBeenCalled();
       expect(tx.membershipSubscriptionCharge.upsert).not.toHaveBeenCalled();
       expect(mocks.startOperation).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["TOP_UP", "CREDIT"] as const)(
+    "ties a %s to the season charge whose active claim covers the member, and refuses one with none",
+    async (kind) => {
+      const covered = transaction();
+      await confirm(covered.client, [item({ kind })]);
+      expect(covered.tx.membershipSubscriptionChargeCoverage.findFirst).toHaveBeenCalledWith({
+        where: { subscriptionId: "subscription-ella", releasedAt: null },
+        select: { chargeId: true },
+      });
+
+      const { tx, client } = transaction(null, null);
+      await expect(confirm(client, [item({ kind })])).rejects.toThrow("no season charge covering the member");
+      expect(tx.memberSubscriptionAgeUpAdjustment.create).not.toHaveBeenCalled();
+      expect(tx.membershipSubscriptionCharge.upsert).not.toHaveBeenCalled();
     },
   );
 
