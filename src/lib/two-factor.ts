@@ -467,23 +467,19 @@ export function getActiveTwoFactorLockout(member?: {
  * `TWO_FACTOR_LOCKOUT_MS` with the counter back at 0 (#5610). Returns the lock
  * when this failure took the count to the ceiling, otherwise null.
  *
- * Failed attempts recorded at the same moment are each counted: the count is
- * a database-side increment that returns the new value, never a value read and
- * written back from here. Every step is one guarded single-row write; no
- * advisory lock and no transaction (INV-LOCK-001).
- *
- * - Below the ceiling nothing else is written, so a failure recorded while the
- *   member is already locked counts and leaves the lock exactly as it was.
- * - At or over the ceiling, the lock is set and the counter reset in one write
- *   guarded on the count still being at the ceiling and on any stored lock
- *   ending earlier, so a lock never moves backwards. Two requests both over
- *   the ceiling: the first write resets the counter, so the second matches
- *   nothing and reports the lock already in force.
- * - When a later lock is already stored, the counter is still reset beside it,
- *   so it is never left over the ceiling.
- * - A successful proof (`clearTwoFactorLockout`) that lands between the count
- *   and the lock has reset the counter, so no lock is set: the correct proof
- *   in the same moment wins, as a correct proof just after the failure would.
+ * Failed attempts recorded at the same moment are each counted: the count is a
+ * database-side increment returning the new value, never read and written back
+ * here. Each step is one guarded single-row write; no advisory lock and no
+ * transaction (INV-LOCK-001).
+ * - Below the ceiling nothing else is written: a failure while locked counts
+ *   and leaves the lock as it was.
+ * - At the ceiling, one write guarded on the count still being there and on
+ *   any stored lock ending earlier sets the lock and resets the counter, so a
+ *   lock never moves backwards. Of two over the ceiling, the first resets the
+ *   counter; the second matches nothing and reports the lock in force.
+ * - A later stored lock is kept and the counter reset beside it.
+ * - A successful proof (`clearTwoFactorLockout`) landing between the count and
+ *   the lock has reset the counter, so no lock is set: as if it came just after.
  * - No such member: nothing to count, and null.
  */
 export async function recordTwoFactorFailure(memberId: string): Promise<Date | null> {
@@ -492,9 +488,7 @@ export async function recordTwoFactorFailure(memberId: string): Promise<Date | n
     data: { twoFactorFailedAttempts: { increment: 1 } },
     select: { twoFactorFailedAttempts: true },
   });
-  if (!counted || counted.twoFactorFailedAttempts < TWO_FACTOR_MAX_FAILED_ATTEMPTS) {
-    return null;
-  }
+  if (!counted || counted.twoFactorFailedAttempts < TWO_FACTOR_MAX_FAILED_ATTEMPTS) return null;
 
   const lockedUntil = new Date(Date.now() + TWO_FACTOR_LOCKOUT_MS);
   const atCeiling = { id: memberId, twoFactorFailedAttempts: { gte: TWO_FACTOR_MAX_FAILED_ATTEMPTS } };
