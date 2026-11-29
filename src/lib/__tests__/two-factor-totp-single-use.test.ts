@@ -49,8 +49,10 @@ const store = vi.hoisted(() => ({
 }));
 
 const mockPrisma = vi.hoisted(() => {
+  // The delegates the suite asserts on are typed; the rest only need to exist.
   const db: Record<string, unknown> & {
     member: Record<string, ReturnType<typeof vi.fn>>;
+    sessionReauthChallenge: Record<"deleteMany" | "create", ReturnType<typeof vi.fn>>;
   } = {
     $executeRaw: vi.fn().mockResolvedValue(1),
     $transaction: vi.fn(

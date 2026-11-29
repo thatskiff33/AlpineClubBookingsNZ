@@ -267,12 +267,19 @@ export function scanOtpauthImporters(repoRoot: string = process.cwd()): string[]
       const specifier =
         (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier
           ? node.moduleSpecifier
-          : ts.isCallExpression(node) &&
-              (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
-                (ts.isIdentifier(node.expression) && node.expression.text === "require"))
-            ? node.arguments[0]
-            : undefined;
-      if (specifier && ts.isStringLiteralLike(specifier) && specifier.text === "otpauth") {
+          : ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference)
+            ? node.moduleReference.expression
+            : ts.isCallExpression(node) &&
+                (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
+                  (ts.isIdentifier(node.expression) && node.expression.text === "require"))
+              ? node.arguments[0]
+              : undefined;
+      // The package and every subpath it publishes (`otpauth/slim`, `otpauth/bare`, `otpauth/dist/…`).
+      if (
+        specifier &&
+        ts.isStringLiteralLike(specifier) &&
+        (specifier.text === "otpauth" || specifier.text.startsWith("otpauth/"))
+      ) {
         importers.add(toPosix(relative(repoRoot, file)));
       }
     });

@@ -24,6 +24,7 @@ import {
 } from "@/lib/data-encryption-keys";
 import { assertLegacyWriteAllowed } from "@/lib/data-encryption-legacy-write-guard";
 import { assertEnrolmentNotSuperseded } from "@/lib/officer-factor-reset";
+import { memberNotLockedOutAt } from "@/lib/two-factor-lockout";
 import { prisma } from "@/lib/prisma";
 import {
   LEGACY_ENCRYPTION_VERSION,
@@ -369,17 +370,19 @@ export async function verifyTwoFactorEmailCode(memberId: string, code: string) {
     where: { memberId, codeHash: { in: twoFactorCodeHashCandidates(normalizeOtpCode(code)) } },
   });
 
+  const now = new Date();
   if (
     !record ||
     record.memberId !== memberId ||
     record.used ||
-    record.expiresAt.getTime() <= Date.now()
+    record.expiresAt.getTime() <= now.getTime()
   ) {
     return false;
   }
 
+  // Not while the member is locked out, in the claim itself (#5610).
   const updated = await prisma.twoFactorEmailCode.updateMany({
-    where: { id: record.id, used: false },
+    where: { id: record.id, used: false, member: { is: memberNotLockedOutAt(now) } },
     data: { used: true },
   });
   return updated.count === 1;
@@ -519,7 +522,7 @@ export async function claimStoredTotpCode(memberId: string, code: string): Promi
       totpSecret: member.totpSecret,
       AND: [
         { OR: [{ totpLastAcceptedStep: null }, { totpLastAcceptedStep: { lt: step } }] },
-        { OR: [{ twoFactorLockedUntil: null }, { twoFactorLockedUntil: { lte: new Date(nowMs) } }] },
+        memberNotLockedOutAt(new Date(nowMs)),
       ],
     },
     data: { totpLastAcceptedStep: step },
@@ -537,10 +540,17 @@ export async function consumeRecoveryCode(memberId: string, code: string) {
   }
 
   // Claimed on the hash it matched too, so a code the data-key re-encrypt
-  // retired meanwhile (its hash rewritten) is not used after all (#4456).
+  // retired meanwhile (its hash rewritten) is not used after all (#4456); and
+  // not while the member is locked out (#5610).
+  const now = new Date();
   const updated = await prisma.twoFactorRecoveryCode.updateMany({
-    where: { id: record.id, codeHash: record.codeHash, usedAt: null },
-    data: { usedAt: new Date() },
+    where: {
+      id: record.id,
+      codeHash: record.codeHash,
+      usedAt: null,
+      member: { is: memberNotLockedOutAt(now) },
+    },
+    data: { usedAt: now },
   });
   return updated.count === 1;
 }

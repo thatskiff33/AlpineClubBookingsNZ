@@ -77,6 +77,7 @@ import {
   TWO_FACTOR_MAX_FAILED_ATTEMPTS,
 } from "@/lib/two-factor";
 import { DataKeyRingMissingError } from "@/lib/data-encryption-legacy-write-guard";
+import { matchesWhere } from "./support/prisma-where";
 
 /**
  * A verified enrolment code for `secret` at the frozen clock (#5610): the only
@@ -134,7 +135,8 @@ describe("two-factor helpers", () => {
       verifyTwoFactorEmailCode("member-1", issued.code),
     ).resolves.toBe(true);
     expect(mockPrisma.twoFactorEmailCode.updateMany).toHaveBeenCalledWith({
-      where: { id: "email-code-1", used: false },
+      // #5610: and not while the member is locked out.
+      where: { id: "email-code-1", used: false, member: { is: { OR: [{ twoFactorLockedUntil: null }, { twoFactorLockedUntil: { lte: expect.any(Date) } }] } } },
       data: { used: true },
     });
   });
@@ -164,7 +166,7 @@ describe("two-factor helpers", () => {
     await expect(consumeRecoveryCode("member-1", code)).resolves.toBe(true);
     expect(mockPrisma.twoFactorRecoveryCode.updateMany).toHaveBeenCalledWith({
       // Claimed on the hash it matched, too (#4456 review C2).
-      where: { id: "recovery-1", codeHash: hashRecoveryCode(code), usedAt: null },
+      where: { id: "recovery-1", codeHash: hashRecoveryCode(code), usedAt: null, member: { is: { OR: [{ twoFactorLockedUntil: null }, { twoFactorLockedUntil: { lte: expect.any(Date) } }] } } },
       data: { usedAt: expect.any(Date) },
     });
 
@@ -497,5 +499,67 @@ describe("no two-factor write under AUTH_SECRET while stored data names a ring k
         store.mockResolvedValue(0);
       }
     }
+  });
+});
+
+// #5610: the claims of the other guessable codes carry the member's lock
+// condition too, so a correct emailed or recovery code is refused while a
+// lock is in force, including one written after the route's own check. The
+// claim's where is answered by the shared evaluator, so the guard is evaluated.
+describe("an emailed or recovery code is not accepted while the member is locked out (#5610)", () => {
+  const future = () => new Date(Date.now() + 60_000);
+  const past = () => new Date(Date.now() - 1);
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.stubEnv("AUTH_SECRET", "test-auth-secret-for-two-factor");
+  });
+
+  /** One code row with its member; the claim updates it only if its where matches. */
+  function claimAgainst(delegate: { findFirst: ReturnType<typeof vi.fn>; updateMany: ReturnType<typeof vi.fn> }, row: Record<string, unknown>) {
+    delegate.findFirst.mockResolvedValue(row);
+    delegate.updateMany.mockImplementation(async ({ where, data }: { where: Record<string, unknown>; data: Record<string, unknown> }) => {
+      if (!matchesWhere(row, where)) return { count: 0 };
+      Object.assign(row, data);
+      return { count: 1 };
+    });
+  }
+
+  it("MUTATION: refuses a correct emailed code while locked, leaves it unused, and accepts it once the lock ends", async () => {
+    const code = "123456";
+    const row = {
+      id: "email-code-1",
+      memberId: "member-1",
+      used: false,
+      expiresAt: new Date(Date.now() + 5 * 60_000),
+      member: { twoFactorLockedUntil: future() },
+    };
+    claimAgainst(mockPrisma.twoFactorEmailCode, row);
+
+    await expect(verifyTwoFactorEmailCode("member-1", code)).resolves.toBe(false);
+    expect(row.used).toBe(false);
+
+    row.member.twoFactorLockedUntil = past();
+    await expect(verifyTwoFactorEmailCode("member-1", code)).resolves.toBe(true);
+    expect(row.used).toBe(true);
+  });
+
+  it("MUTATION: refuses a correct recovery code while locked, leaves it unused, and accepts it once the lock ends", async () => {
+    const code = "ABCD-EFGH-IJKL";
+    const row = {
+      id: "recovery-1",
+      memberId: "member-1",
+      codeHash: hashRecoveryCode(code),
+      usedAt: null as Date | null,
+      member: { twoFactorLockedUntil: future() },
+    };
+    claimAgainst(mockPrisma.twoFactorRecoveryCode, row);
+
+    await expect(consumeRecoveryCode("member-1", code)).resolves.toBe(false);
+    expect(row.usedAt).toBeNull();
+
+    row.member.twoFactorLockedUntil = past();
+    await expect(consumeRecoveryCode("member-1", code)).resolves.toBe(true);
+    expect(row.usedAt).toBeInstanceOf(Date);
   });
 });

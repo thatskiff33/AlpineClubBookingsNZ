@@ -6,11 +6,27 @@
  * attempts lock the member for fifteen minutes with the counter back at 0; a
  * successful proof clears both.
  */
+import type { Prisma } from "@prisma/client";
+
 import { prisma } from "@/lib/prisma";
 
 // test seam
 export const TWO_FACTOR_MAX_FAILED_ATTEMPTS = 5;
 const TWO_FACTOR_LOCKOUT_MS = 15 * 60 * 1000;
+
+/**
+ * The member condition every claim of a guessable code carries (#5610): no
+ * lock in force at `at`, the instant the code was checked. In the claim's own
+ * update, so a lock another request wrote after the route's earlier lockout
+ * check is still seen, and a correct authenticator, emailed or recovery code
+ * is refused while it lasts. A passkey assertion is a signature, not a code
+ * that can be guessed, so its verification does not carry it.
+ */
+export function memberNotLockedOutAt(at: Date) {
+  return {
+    OR: [{ twoFactorLockedUntil: null }, { twoFactorLockedUntil: { lte: at } }],
+  } satisfies Prisma.MemberWhereInput;
+}
 
 export function getActiveTwoFactorLockout(member?: {
   twoFactorLockedUntil?: Date | null;

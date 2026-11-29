@@ -25,6 +25,7 @@ const mocks = vi.hoisted(() => ({
   }),
   createPasskeyRegistrationOptions: vi.fn(),
   verifyPasskeyRegistration: vi.fn(),
+  verifyPasskeyAssertion: vi.fn(),
 }));
 
 vi.mock("@/lib/two-factor-api", () => ({
@@ -85,6 +86,7 @@ vi.mock("@/lib/two-factor", () => ({
 vi.mock("@/lib/webauthn", () => ({
   createPasskeyRegistrationOptions: mocks.createPasskeyRegistrationOptions,
   verifyPasskeyRegistration: mocks.verifyPasskeyRegistration,
+  verifyPasskeyAssertion: mocks.verifyPasskeyAssertion,
 }));
 
 vi.mock("@/lib/audit", () => ({
@@ -99,6 +101,7 @@ import { GET as setupTotp } from "@/app/api/auth/2fa/totp/setup/route";
 import { POST as regenerateRecoveryCodes } from "@/app/api/auth/2fa/recovery/regenerate/route";
 import { POST as passkeyRegisterOptions } from "@/app/api/auth/2fa/webauthn/register/options/route";
 import { POST as passkeyRegisterVerify } from "@/app/api/auth/2fa/webauthn/register/verify/route";
+import { POST as passkeyAuthenticateVerify } from "@/app/api/auth/2fa/webauthn/authenticate/verify/route";
 
 function sessionGuard(overrides?: {
   required?: boolean;
@@ -275,6 +278,38 @@ describe("two-factor auth routes", () => {
       lockedUntil: lockedUntil.toISOString(),
     });
     expect(mocks.markTwoFactorSessionVerified).not.toHaveBeenCalled();
+  });
+
+  // #5610: a failed passkey that locks the member is answered with the
+  // lockout response at once, as the code verify route answers it.
+  it("MUTATION: answers the failed passkey that locks the member with the lockout response", async () => {
+    const lockedUntil = new Date(Date.now() + 15 * 60 * 1000);
+    mocks.verifyPasskeyAssertion.mockResolvedValueOnce({ ok: false, status: 400, error: "That passkey didn't work. Try again." });
+    mocks.recordTwoFactorFailure.mockResolvedValueOnce(lockedUntil);
+
+    const response = await passkeyAuthenticateVerify(
+      request("/api/auth/2fa/webauthn/authenticate/verify", { response: {} }),
+    );
+
+    expect(response.status).toBe(429);
+    await expect(response.json()).resolves.toEqual({
+      error: "Too many invalid two-factor attempts",
+      lockedUntil: lockedUntil.toISOString(),
+    });
+    expect(mocks.recordTwoFactorFailure).toHaveBeenCalledWith("member-1");
+    expect(mocks.markTwoFactorSessionVerified).not.toHaveBeenCalled();
+  });
+
+  it("answers a failed passkey below the lockout with the passkey error, counted", async () => {
+    mocks.verifyPasskeyAssertion.mockResolvedValueOnce({ ok: false, status: 400, error: "That passkey didn't work. Try again." });
+
+    const response = await passkeyAuthenticateVerify(
+      request("/api/auth/2fa/webauthn/authenticate/verify", { response: {} }),
+    );
+
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toEqual({ error: "That passkey didn't work. Try again." });
+    expect(mocks.recordTwoFactorFailure).toHaveBeenCalledWith("member-1");
   });
 
   it("verifies recovery codes for enrolled accounts", async () => {

@@ -21,6 +21,8 @@
  *   with the counter back at 0. A read-then-write count would lose some;
  * - a correct code queued on the row while another request writes the lock is
  *   refused, and the lock stays: the claim requires no lock in force.
+ * - a correct recovery code is refused while a lock is stored, and accepted once
+ *   it ends: its claim reads the lock through a relation filter on the member.
  *
  * Codes are generated for the frozen clock's step. Ordinary Vitest runs skip
  * the file; CI's `realdb-all` job runs it against the guarded loopback race
@@ -233,6 +235,26 @@ async function storedStep(): Promise<number | null> {
       where: { id: MEMBER },
       select: { twoFactorLockedUntil: true, totpLastAcceptedStep: true },
     })).toEqual({ twoFactorLockedUntil: lockedUntil, totpLastAcceptedStep: null });
+  });
+
+  it("refuses a correct recovery code while the member is locked out, and accepts it once the lock ends", async () => {
+    // The recovery claim reads the member's lock through a relation filter in
+    // its own update: this proves Prisma sends it and PostgreSQL applies it.
+    const code = "ABCD-EFGH-5610";
+    await prisma.twoFactorRecoveryCode.deleteMany({ where: { memberId: MEMBER } });
+    await prisma.twoFactorRecoveryCode.create({
+      data: { memberId: MEMBER, codeHash: twoFactor.hashRecoveryCode(code) },
+    });
+    await prisma.member.update({
+      where: { id: MEMBER },
+      data: { twoFactorLockedUntil: new Date(Date.now() + 15 * 60 * 1000) },
+    });
+
+    await expect(twoFactor.consumeRecoveryCode(MEMBER, code)).resolves.toBe(false);
+    expect(await prisma.twoFactorRecoveryCode.count({ where: { memberId: MEMBER, usedAt: { not: null } } })).toBe(0);
+
+    await prisma.member.update({ where: { id: MEMBER }, data: { twoFactorLockedUntil: null } });
+    await expect(twoFactor.consumeRecoveryCode(MEMBER, code)).resolves.toBe(true);
   });
 
   it("refuses a code accepted once, then accepts the next step's code", async () => {

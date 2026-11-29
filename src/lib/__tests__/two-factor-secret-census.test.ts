@@ -208,7 +208,7 @@ describe("otpauth is loaded under src/ by two-factor.ts alone (#5610)", { timeou
     ).toEqual([OTPAUTH_IMPORTER]);
   });
 
-  it("reports every way of loading it, and skips tests and e2e", () => {
+  it("MUTATION: reports every way of loading it, subpaths included, and skips tests and e2e", () => {
     const root = mkdtempSync(join(tmpdir(), "otpauth-importers-"));
     try {
       const files: Record<string, string> = {
@@ -217,6 +217,10 @@ describe("otpauth is loaded under src/ by two-factor.ts alone (#5610)", { timeou
         "src/lib/reexport.ts": "export { TOTP } from \"otpauth\";",
         "src/lib/dynamic.ts": "export const load = () => import(\"otpauth\");",
         "src/lib/required.ts": "export const otp = require(\"otpauth\");",
+        "src/lib/import-equals.ts": "import OTPAuth = require(\"otpauth\");\nexport const otp = OTPAuth;",
+        "src/lib/slim.ts": "import { TOTP } from \"otpauth/slim\";",
+        "src/lib/dist.ts": "export const load = () => import(\"otpauth/dist/otpauth.esm.js\");",
+        "src/lib/lookalike.ts": "import { x } from \"otpauthx\";",
         "src/lib/unrelated.ts": "import { z } from \"zod\"; export const s = \"otpauth\";",
         "src/lib/__tests__/codes.test.ts": "import * as OTPAuth from \"otpauth\";",
         "e2e/helpers/auth.ts": "import * as OTPAuth from \"otpauth\";",
@@ -226,9 +230,12 @@ describe("otpauth is loaded under src/ by two-factor.ts alone (#5610)", { timeou
         writeFileSync(join(root, path), contents, "utf8");
       }
       expect(scanOtpauthImporters(root)).toEqual([
+        "src/lib/dist.ts",
         "src/lib/dynamic.ts",
+        "src/lib/import-equals.ts",
         "src/lib/reexport.ts",
         "src/lib/required.ts",
+        "src/lib/slim.ts",
         "src/lib/static.ts",
         "src/lib/two-factor.ts",
       ]);
