@@ -6290,6 +6290,7 @@ reset -> in grace: a member reset before the rule reached them, on first exposur
 reset -> enrolled: enrolment from a session issued after the reset; an older session gets 409
 required -> not required: the role or policy goes, or the member can no longer sign in
 enrolled, any sign-in -> challenge owed until an app code, a passkey or a recovery code passes (ALP-810)
+challenge owed, a factor held -> no new factor enrolled until it passes; nothing held -> enrolment open (ALP-810)
 ```
 
 To verify: `officer-two-factor-required.test.ts` (who is required, grace on the

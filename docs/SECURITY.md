@@ -709,6 +709,10 @@ finishes the challenge but never counts as a fresh proof (`INV-AUTH-008`).
 While it is open, the routes that send or enrol an emailed code or set up an
 authenticator app refuse the session with 403, so a password alone cannot
 enrol a new factor in place of a passkey (`officerSignInChallengePending`).
+The same holds for every member: while any sign-in challenge is owed and not
+passed, a member who already holds a factor (a passkey included) cannot
+enrol another until they have answered it (`enrolmentWaitsForSignInChallenge`).
+A member with nothing enrolled still enrols, which is how they get a factor.
 An officer with only an emailed code is not challenged while the module is
 off: they see the grace reminder, then the enrolment gate. Once the switch is
 on, an officer's open session is sent to verify on its next request, and an

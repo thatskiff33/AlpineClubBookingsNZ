@@ -115,7 +115,6 @@ function sessionGuard(overrides?: {
   return {
     ok: true as const,
     session: {
-      expires: "2026-07-02T00:00:00.000Z",
       user: {
         id: "member-1",
         twoFactorRequired: overrides?.required ?? true,
@@ -465,14 +464,20 @@ describe("an officer's sign-in challenge", () => {
 
   it("lets the officer start a passkey assertion and refuses one once verified", () => {
     const pending = sessionGuard({ ...officerOnly, enrolled: false });
+    // The stand-in session carries only the fields the guard reads.
     expect(
-      authenticationAllowed({ ...pending, request: request("/api/auth/2fa/webauthn/authenticate/options") }),
+      authenticationAllowed({
+        ...pending,
+        request: request("/api/auth/2fa/webauthn/authenticate/options"),
+      } as never),
     ).toBeNull();
 
     const verified = sessionGuard({ ...officerOnly, verified: true });
     expect(
-      authenticationAllowed({ ...verified, request: request("/api/auth/2fa/webauthn/authenticate/options") })
-        ?.status,
+      authenticationAllowed({
+        ...verified,
+        request: request("/api/auth/2fa/webauthn/authenticate/options"),
+      } as never)?.status,
     ).toBe(400);
   });
 
