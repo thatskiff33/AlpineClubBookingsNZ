@@ -169,7 +169,8 @@ export const CREDENTIAL_RECIPIENTS = {
   "anthropic-diagnostics": "anthropic",
   servernz: "servernz",
   mirotalk: "mirotalk",
-  // The club's own mailbox, on its own mail service (#5517): read for bounces, sent nothing.
+  // The club's own mailbox, on its own mail service (#5517): read for bounces,
+  // and sent nothing but the read flag on a bounce report it has handled.
   "bounce-mailbox": "email",
 } as const satisfies Record<IntegrationCredentialNamespace, keyof typeof PRIVACY_RECIPIENTS>;
 

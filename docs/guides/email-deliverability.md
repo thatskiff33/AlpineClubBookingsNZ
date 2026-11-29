@@ -104,19 +104,33 @@ handles each bounce as described in
 2. Enter the mail server's IMAP name (such as `mail.example.org`), the
    encryption (**TLS** on port 993 unless your host says otherwise), the
    mailbox's user name and password, and the folder bounces arrive in
-   (usually `INBOX`). Then **Save**.
+   (usually `INBOX`). Then **Save**. The user needs to be allowed to mark
+   messages in that folder as read, which an ordinary mailbox account is; a
+   shared or delegated mailbox may need that permission added.
 3. The card shows when the mailbox was last checked and what happened. If it
    says it could not reach the server, sign in, or find the folder, check those
-   details with your mail host.
+   details with your mail host. It also shows how many messages in the mailbox
+   were not bounce reports.
 
 What the site does with the mailbox, and what it does not:
 
-- It only reads. Nothing in the mailbox is moved, deleted or marked as read,
-  so the mailbox can stay in use for anything else. It remembers which
-  messages it has read instead.
+- It marks each bounce report it has handled as read, so you can see in the
+  mailbox which bounces the site has dealt with. That is the only change it
+  makes: nothing is moved or deleted, and no other message is marked. It also
+  remembers which messages it has read, so marking a report unread again does
+  not make it count twice.
 - It opens only standard delivery-failure reports. Of other mail it reads
-  only the line saying what kind of message it is, and a report about an email
-  the site did not send changes nothing.
+  only the line saying what kind of message it is, leaves it as it was, and
+  counts it. The card shows that count ("14 messages in this mailbox were not
+  bounce reports"), so you can tell when the mailbox is collecting replies or
+  other mail someone should read. Only the number is kept: not who sent a
+  message, its subject or anything in it. The count starts again when you
+  name a different server, user name or folder.
+- A report about an email the site did not send is marked as read and changes
+  nothing else.
+- If the mail server will not let the site mark a message as read, bounces
+  are still handled; the reports just stay unread in the mailbox. Ask your
+  mail host to let that user mark messages as read.
 - It looks only at mail that arrived in the last 30 days, and a bounce counts
   only for an email the site sent within those 30 days, to the address the
   report names. A forged "bounce" from someone else cannot block a member.

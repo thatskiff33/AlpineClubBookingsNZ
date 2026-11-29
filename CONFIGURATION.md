@@ -2843,10 +2843,14 @@ folder) under **Admin → System → Email deliverability → Bounce mailbox**, 
 the `bounce-mailbox` job reads it every 30 minutes. The password is kept in the
 encrypted credential store (provider `bounce-mailbox`), so rotating the data
 encryption key or the auth secret it was stored under strands it, as it does
-the other stored credentials; the card then asks for it again. The job only
-reads (the folder is opened read-only), opens only standard delivery status
-notifications, and acts only on one about an email the app sent to that
-address within 30 days (`INV-INT-046`,
+the other stored credentials; the card then asks for it again. The job opens
+only standard delivery status notifications, and acts only on one about an
+email the app sent to that address within 30 days. It marks each bounce report
+it has handled as read and changes nothing else in the mailbox, so the mailbox
+user needs permission to set flags in that folder (the IMAP `STORE` command;
+the `w` and `s` rights where the server uses access control lists). Without it
+bounces are still handled and the reports stay unread. Other mail is left as
+it was and only counted (`INV-INT-046`,
 [the guide](docs/guides/email-deliverability.md#read-bounces-from-your-mailbox)).
 The server must resolve to a public address, and the job's outbound IMAP
 connection (usually port 993) must be allowed from the cron container. With no

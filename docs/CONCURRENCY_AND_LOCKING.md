@@ -943,11 +943,29 @@ no new row-lock statement, `INV-LOCK-003`):
 - **Turning reading off** deletes the row and then the password in one
   transaction, the order a save writes them in, so the two cannot deadlock;
   a save racing it matches no row and is refused.
-- **The job** writes its outcome and read position with one `updateMany`
-  guarded on the host, user name and folder it read, so a run that read a
-  mailbox an admin has since replaced records nothing. It reads the settings
-  and the password in one `RepeatableRead` snapshot. Its bounces go through
-  the feedback rule's own status-guarded update (`INV-INT-044`).
+- **The job** writes its outcome with one `updateMany` guarded on the host,
+  user name and folder it read, so a run that read a mailbox an admin has
+  since replaced records nothing. The read position and the count of mail
+  that was not a bounce report move in that same statement, claimed also on
+  the position the run started from: of two overlapping runs that read the
+  same messages, the second's claim matches nothing, so it records only that
+  it checked and nothing is counted twice. It reads the settings and the
+  password in one `RepeatableRead` snapshot.
+- **A mailbox bounce** is one short transaction in `applyDeliveryFeedback`
+  (`INV-INT-044`): the status-guarded update of the one `EmailLog` row to
+  `BOUNCED` is the claim, and the address's `EmailSuppression` row is written
+  only when that update moved the row. Two runs reading one report queue on
+  the email's row; the second re-checks the status, moves nothing and writes
+  no suppression, so the unique address is not written twice. Row order is
+  always the email, then the suppression; no provider call is inside. An SES
+  report, which names no row in advance, keeps its own order (the
+  suppression, then the guarded mark) outside a transaction. **Stated
+  limit:** two different emails to one address bouncing at the same instant,
+  or an SES report and a mailbox report writing an address's first
+  suppression together, can still meet on the unique address; the loser's
+  transaction rolls back whole and its report is read again on the next run.
+  The overlap is proven against real PostgreSQL, behind a held row lock and
+  unforced, by `bounce-mailbox.realdb.test.ts`.
 
 ## The lock families
 

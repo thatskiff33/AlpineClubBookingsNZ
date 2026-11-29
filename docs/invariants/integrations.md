@@ -1132,31 +1132,32 @@ A "delivery failed" message in the club's bounce mailbox changes something
 only when it names an email the app sent, to that address.
 
 - **One adapter.** `email/mailbox-bounce-feedback.ts` turns a standard
-  delivery status notification (`multipart/report;
-  report-type=delivery-status`, `email/delivery-status-notification.ts`) into
-  the `INV-INT-044` event. A delay warning is not a bounce.
+  delivery status notification (`email/delivery-status-notification.ts`)
+  into the `INV-INT-044` event. A delay warning is not a bounce.
 - **Forgery.** The failed recipient must be the `to` of an `EmailLog` row,
   sent within 30 days and still markable, whose Message-ID the report
-  returns. An outsider cannot name that random id; a recipient who can blocks
-  only their own address. The event names only that row and address.
-- **Kind.** `5.x.x` is a permanent bounce, `4.x.x` on a failed recipient a
-  temporary one, under the existing threshold. No complaints.
-- **Read twice, nothing changes:** the row is `BOUNCED`. The mark is
-  written last and the event carries the row's stored id or Message-ID, so
-  an interrupted run finishes on the next read, counting once.
+  returns. That id is random: only its recipient can name it. The event
+  names only that row and address.
+- **Kind.** `5.x.x` is permanent, `4.x.x` on a failed recipient temporary,
+  under the existing threshold. No complaints.
+- **Counted once.** One transaction marks the row `BOUNCED` and, only when
+  that mark moved the row, writes the suppression: a repeat read or
+  overlapping run changes nothing.
 - **The job** (`email/bounce-mailbox-job.ts`, every 30 minutes) is SKIPPED
-  with no mailbox. It opens the folder read-only over TLS, lists only the
-  window's mail, reads only reports' first 256 KiB, at most 200 messages a
-  run under a session deadline, and saves the folder's UIDVALIDITY and last
-  finished UID, guarded on the mailbox it read. A failure records a fixed
-  outcome.
+  with no mailbox. Over TLS it lists only the window's mail and reads only
+  reports' first 256 KiB, 200 messages a run, under a session deadline. It
+  saves UIDVALIDITY and the last finished UID, guarded on the mailbox and
+  position read. A failure records a fixed outcome.
+- **In the mailbox** it only flags each handled bounce report `\Seen`.
+  Fetches peek: other mail is untouched and only counted, with the
+  position.
 - **The password** is in the credential store. A new server or user name
   needs it in the same save, claimed on the server read; the job reads both
   in one uncached snapshot. The server must resolve only to public
   addresses. Changes need a recently signed-in Full Admin.
 - **No new lock** (`INV-LOCK-001`): guarded updates only.
-- **Limits.** Non-standard bounces are not read.
+- **Limits.** Non-standard bounces are unread; a refused flag fails nothing.
 
 Pinned by `delivery-status-notification.test.ts`,
-`mailbox-bounce-feedback.test.ts`, the `bounce-mailbox-*.test.ts` suites and,
-on PostgreSQL, `bounce-mailbox.realdb.test.ts`.
+`mailbox-bounce-feedback.test.ts` and the `bounce-mailbox*.test.ts` suites,
+one on PostgreSQL.

@@ -4587,7 +4587,7 @@ is documented to be).
 Bounces read from the club's bounce mailbox (#5517, `INV-INT-046`). A club on
 any other mail server names, on Admin → System → Email deliverability, the
 mailbox its server sends "delivery failed" messages to. The `bounce-mailbox`
-job reads it every 30 minutes, read-only, and the mailbox adapter
+job reads it every 30 minutes, and the mailbox adapter
 (`email/mailbox-bounce-feedback.ts`) turns each standard delivery status
 notification into the same neutral bounce event, for one row only: a `QUEUED`,
 `SENT` or `FAILED` row created within 30 days whose `messageId` the report
@@ -4599,11 +4599,22 @@ another address, and any other mail change nothing. A report read again finds
 its row already `BOUNCED` and changes nothing. The job lists only mail that
 arrived within the same 30 days. **Stated limits:** a bounce that is not a
 standard report (plain text only) is not read, nor is one whose
-human-readable part runs past the first 256 KiB the job reads. The rule
-writes the suppression before the mark, and a mailbox bounce carries the
-row's stored server id or else its Message-ID, so a run that dies between the
-two reads the report again, finds the row still markable, marks it, and does
-not count the suppression twice.
+human-readable part runs past the first 256 KiB the job reads. For a
+mailbox bounce the rule marks the row and writes the suppression in one
+transaction, the suppression only when its own mark moved the row: a run that
+dies part-way leaves neither and the next read does both, and of two runs
+reading one report at once only the one whose mark landed counts it.
+
+In the mailbox itself the job changes one thing (owner decisions, 29 Nov
+2026): each bounce report it has handled, whether or not it named an email the
+app sent, is marked as read (`\Seen`), after its database work and before the
+read position moves past it. Every fetch is a peek, so no other message is
+flagged. Mail that is not a bounce report is counted, and only the count is
+stored (`BounceMailboxSettings.nonBounceMessagesSeen`), written with the read
+position so a message is counted once; it starts again when the mailbox or the
+folder's UIDVALIDITY changes. A server that refuses the flag does not fail the
+run: the bounce still counts and the run logs how many reports it could not
+mark.
 
 ```text
 email queued -> send attempted -> sent
