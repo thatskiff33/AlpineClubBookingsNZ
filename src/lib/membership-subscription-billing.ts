@@ -127,7 +127,7 @@ export type SubscriptionBillingExceptionCode =
   | typeof CLOSED_FAMILY_REBILL_BESIDE_INVOICE_CODE
   // #5190 PR 3: a warning — an age-up this app cannot settle; settle it in Xero.
   | typeof AGE_UP_SETTLE_IN_XERO_CODE
-  // #5190 PR 3: a warning — an age-up raised for a member with no Joined Date.
+  // #5190 PR 3: a warning — an age-up raised from a day the member may not have joined by.
   | typeof AGE_UP_CHECK_JOINED_DATE_CODE;
 
 /**

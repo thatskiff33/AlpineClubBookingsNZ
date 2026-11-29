@@ -226,6 +226,31 @@ describe("a member who ages into owing: the part-season charge (INV-MONEY-051)",
     expect(addedEarlier.warnings).toEqual([]);
   });
 
+  it("warns to check the Joined Date of a rejoining member whose recorded date is before the season", async () => {
+    // The lane's scenario: rejoined after the birthday, keeping a 2015 Joined
+    // Date, exempt at season start and a Youth from 15 June.
+    const { built, warnings } = planner({ decisionDate: "2027-02-01" });
+
+    expect(await built.partSeasonCharge(turnsTen({ joinedDate: day("2015-05-01") }), FULL))
+      .toEqual({ feeTier: "YOUTH", decisionDate: day("2026-06-15") });
+    expect(warnings).toEqual([expect.objectContaining({
+      kind: "check-joined-date",
+      memberId: "tom",
+      message: expect.stringContaining("Joined Date (2015-05-01) is before this season"),
+    })]);
+  });
+
+  it("says nothing of a Joined Date on or after the season's first day", async () => {
+    // Season 2026 starts on 1 April 2026 (year-end March).
+    const onTheFirstDay = planner({ decisionDate: "2027-02-01" });
+    await onTheFirstDay.built.partSeasonCharge(turnsTen({ joinedDate: day("2026-04-01") }), FULL);
+    expect(onTheFirstDay.warnings).toEqual([]);
+
+    const dayBefore = planner({ decisionDate: "2027-02-01" });
+    await dayBefore.built.partSeasonCharge(turnsTen({ joinedDate: day("2026-03-31") }), FULL);
+    expect(dayBefore.warnings).toEqual([expect.objectContaining({ kind: "check-joined-date" })]);
+  });
+
   it("is not raised before the birthday, and is raised on the day itself", async () => {
     expect(await planner({ decisionDate: "2026-06-14" }).built.partSeasonCharge(turnsTen(), FULL)).toBeNull();
     expect(await planner({ decisionDate: "2026-06-15" }).built.partSeasonCharge(turnsTen(), FULL)).not.toBeNull();
@@ -304,6 +329,13 @@ describe("a member who moves to a dearer tier: the top-up (INV-MONEY-052)", () =
     const { plan, warnings } = planner();
 
     expect(await plan([turnsEighteen()], [entryFor("ella", 6_000)])).toEqual([expectedTopUp]);
+    expect(warnings).toEqual([]);
+  });
+
+  it("says nothing of an old Joined Date for a member the season's run billed", async () => {
+    const { plan, warnings } = planner();
+
+    expect(await plan([turnsEighteen({ joinedDate: day("2015-05-01") })], [entryFor("ella", 6_000)])).toEqual([expectedTopUp]);
     expect(warnings).toEqual([]);
   });
 

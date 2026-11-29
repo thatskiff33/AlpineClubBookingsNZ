@@ -129,7 +129,10 @@ settle the difference in Xero. Approving a membership application fills in
 after their birthday is billed from joining. For a member added some other way
 on or after their birthday with no Joined Date, the preview warns that the
 age-group change is counted from the birthday: fill in their Joined Date and
-preview again if they joined later.
+preview again if they joined later. It warns the same way when a member who
+was not billed at the start of the season has a Joined Date before it: a
+rejoining member keeps their old Joined Date, so set it to the day they
+rejoined if that was after the birthday.
 
 A credit comes off the member's season invoice in Xero, once that invoice is
 raised, for as much as the invoice still owes; any rest becomes credit on the

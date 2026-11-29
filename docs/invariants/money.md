@@ -1263,7 +1263,9 @@ The annual difference times months divided by twelve rounds half-up in cents.
 No DOB means the stored tier and no birthday adjustment. Approval sets an empty
 Joined Date to the approval day; the preview warns
 (`AGE_UP_CHECK_JOINED_DATE`) when a member added on or after their age-up day
-has none, since the months are then counted from the birthday.
+has none, or a part-season charge's member has one before the season (a
+rejoining member keeps theirs), since the months are then counted from the
+birthday.
 
 ## INV-MONEY-052
 
