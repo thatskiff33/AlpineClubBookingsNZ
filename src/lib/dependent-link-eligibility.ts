@@ -132,7 +132,11 @@ export const DEPENDENT_LINK_INELIGIBILITY_EXPLANATIONS: Record<
  *    which therefore cannot be anybody's parent (see below);
  *  - `active` — an inactive record is not a current member, and adding a new
  *    dependant to one is a change to a record the club has stood down;
- *  - `archivedAt` — an archived record is history and must not gain new links.
+ *  - `archivedAt` — an archived record is history and must not gain new links;
+ *  - `cancelledAt` — a cancelled member has left the club. Cancellation also
+ *    clears `active`, so this changes no eligibility; it exists so the admin
+ *    reads a remedy that works (#5556). "Reactivate" does not: both
+ *    reactivation paths refuse a cancelled member (`INV-LIFE-013`).
  *
  * The `ageTier === "ADULT"` clause that used to sit alongside them is GONE. A 16
  * or 17 year old can genuinely be a parent, and the club could not record it;
@@ -189,6 +193,7 @@ export const DEPENDENT_PARENT_STATE_REASONS = [
   "ORGANISATION",
   "DELETED",
   "ARCHIVED",
+  "CANCELLED",
   "INACTIVE",
 ] as const;
 
@@ -200,8 +205,9 @@ export type DependentParentStateReason =
  *
  * ORGANISATION is checked first because it is the permanent one: telling an
  * admin to restore or reactivate an org account implies that doing so would let
- * them add a dependent, and it would not. ARCHIVED then beats INACTIVE because
- * archiving also clears `active`, and "archived" is the more specific fact.
+ * them add a dependent, and it would not. ARCHIVED and CANCELLED then beat
+ * INACTIVE because each also clears `active` and is the more specific fact;
+ * ARCHIVED beats CANCELLED because an archived member is always cancelled too.
  */
 export function dependentParentStateBlocker(parent: {
   /** Legacy compatibility role; `SCHOOL` is an organisation on its own. */
@@ -223,6 +229,7 @@ export function dependentParentStateBlocker(parent: {
   // predicate, both sides of the wire — the same reason #2254 made the search
   // and the write route share `dependentLinkBlockers`.
   archivedAt: Date | string | null;
+  cancelledAt: Date | string | null;
 }): DependentParentStateReason | null {
   const organisation = isOrganisationMember({
     accessRoleTokens: resolveAccessRoleTokens({
@@ -234,6 +241,7 @@ export function dependentParentStateBlocker(parent: {
   if (organisation) return "ORGANISATION";
   if (isDeletedAccountRecord(parent)) return "DELETED";
   if (parent.archivedAt) return "ARCHIVED";
+  if (parent.cancelledAt) return "CANCELLED";
   if (!parent.active) return "INACTIVE";
   return null;
 }
@@ -252,6 +260,7 @@ export const DEPENDENT_PARENT_STATE_SELECT = {
   email: true,
   deletedAt: true,
   archivedAt: true,
+  cancelledAt: true,
 } satisfies Prisma.MemberSelect;
 
 /**
@@ -281,8 +290,23 @@ export function dependentParentEligibleWhere(): Prisma.MemberWhereInput[] {
     { active: true },
     ...notDeletedAccountWhere(),
     { archivedAt: null },
+    { cancelledAt: null },
   ];
 }
+
+/**
+ * What to do instead when the member is archived or cancelled. Neither state
+ * can be undone into one that takes a dependent — an unarchived member is
+ * still cancelled, and cancellation is terminal (`INV-LIFE-013`) — so both
+ * point the admin at another member of the family. One remedy per surface,
+ * shared by both states, so the two cannot drift into different advice.
+ */
+const LINK_UNDER_ANOTHER_FAMILY_MEMBER =
+  "Link them under another member of the family instead.";
+const CREATE_UNDER_ANOTHER_FAMILY_MEMBER =
+  "Add them under another member of the family instead.";
+const ADD_UNDER_ANOTHER_FAMILY_MEMBER =
+  "add the dependent under another member of the family instead.";
 
 /**
  * 422 bodies for `POST /api/admin/members/[id]/dependents/link` — the LINK
@@ -293,7 +317,8 @@ export function dependentParentEligibleWhere(): Prisma.MemberWhereInput[] {
  * ARCHIVED says what to do INSTEAD rather than "restore this member first".
  * A Full Admin's unarchive (#5540) is the archive's one reverse edge, but it
  * leaves the member cancelled and inactive, and a parent must be active, so
- * unarchiving is still not a remedy here.
+ * unarchiving is still not a remedy here. CANCELLED says the same for the same
+ * reason (#5556): only INACTIVE, a deactivated member, can be reactivated.
  */
 export const DEPENDENT_PARENT_LINK_ERRORS: Record<
   DependentParentStateReason,
@@ -301,8 +326,8 @@ export const DEPENDENT_PARENT_LINK_ERRORS: Record<
 > = {
   ORGANISATION:
     "Dependents cannot be linked under an organisation or school account, because it is not a person.",
-  ARCHIVED:
-    "Dependents cannot be linked under an archived member. Link them under another member of the family instead.",
+  ARCHIVED: `Dependents cannot be linked under an archived member. ${LINK_UNDER_ANOTHER_FAMILY_MEMBER}`,
+  CANCELLED: `Dependents cannot be linked under a cancelled member. ${LINK_UNDER_ANOTHER_FAMILY_MEMBER}`,
   DELETED: "Dependents cannot be linked under a deleted member.",
   INACTIVE:
     "Dependents can only be linked under active members. Reactivate this member first.",
@@ -318,8 +343,8 @@ export const DEPENDENT_PARENT_CREATE_ERRORS: Record<
 > = {
   ORGANISATION:
     "Dependents cannot be created under an organisation or school account, because it is not a person.",
-  ARCHIVED:
-    "Dependents cannot be created under an archived member. Add them under another member of the family instead.",
+  ARCHIVED: `Dependents cannot be created under an archived member. ${CREATE_UNDER_ANOTHER_FAMILY_MEMBER}`,
+  CANCELLED: `Dependents cannot be created under a cancelled member. ${CREATE_UNDER_ANOTHER_FAMILY_MEMBER}`,
   DELETED: "Dependents cannot be created under a deleted member.",
   INACTIVE:
     "Dependents can only be created under active members. Reactivate this member first.",
@@ -336,8 +361,8 @@ export const DEPENDENT_PARENT_BLOCK_EXPLANATIONS: Record<
 > = {
   ORGANISATION:
     "This is an organisation or school account rather than a person, so it cannot be recorded as anyone's parent.",
-  ARCHIVED:
-    "This member is archived, and unarchiving leaves them cancelled — add the dependent under another member of the family instead.",
+  ARCHIVED: `This member is archived, and unarchiving leaves them cancelled — ${ADD_UNDER_ANOTHER_FAMILY_MEMBER}`,
+  CANCELLED: `This member is cancelled, and a cancelled member cannot be reactivated — ${ADD_UNDER_ANOTHER_FAMILY_MEMBER}`,
   DELETED: "This member is deleted and cannot have dependents added.",
   INACTIVE:
     "This member is inactive — reactivate them to add dependents.",

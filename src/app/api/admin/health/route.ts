@@ -174,7 +174,7 @@ export async function GET(request: Request) {
       runningTimeZone: runningClubTimeZone,
     });
 
-    // Webhook stats and SES suppression telemetry
+    // Webhook stats and email suppression telemetry
     const [
       webhookStats,
       emailDeliverability,

@@ -34,7 +34,7 @@
  * (`sendOfferEmailFromSweep`) first reads the offer email's state
  * (`OfferEmailState`, review B): told, it clears; the email retry cron's, it
  * waits; undeliverable, or to an address no email can reach (none, a
- * placeholder, or SES-suppressed: round 2, item 6), it alerts the officers.
+ * placeholder, or suppressed: round 2, item 6), it alerts the officers.
  * Only an email that never reached its row is sent by the sweep, in order:
  * 1. restart the window in its own locked transaction
  *    (`restartWaitlistOfferWindow`): once per offer, and not at all when too
@@ -71,7 +71,7 @@ import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import { sendAdminWaitlistOfferAlert, sendWaitlistOfferEmail } from "@/lib/email";
 import { sendAdminWaitlistNoticeUnsentAlert } from "@/lib/email/admin-alerts-waitlist-notice-unsent";
 import { emailReachability } from "@/lib/email-reachability";
-import { seasonYearOfStoredDate } from "@/lib/financial-year";
+import { clubSeasonYearOfStoredDate } from "@/lib/financial-year-server";
 import logger from "@/lib/logger";
 import { resolveSubscriptionLockoutMode } from "@/lib/member-subscription-eligibility";
 import type { SubscriptionLockoutMode } from "@/lib/membership-lockout-settings";
@@ -253,7 +253,7 @@ async function offerRateNotice(notice: WaitlistOfferNotice, mode: SubscriptionLo
     const nonMemberPricing = await evaluateNonMemberPricingRequirements(prisma, {
       mode,
       lodgeId: notice.offeredLodgeId ?? notice.lodgeId ?? "",
-      seasonYear: seasonYearOfStoredDate(notice.checkIn),
+      seasonYear: await clubSeasonYearOfStoredDate(notice.checkIn),
       checkIn: notice.checkIn,
       checkOut: notice.checkOut,
       // Owner decision, 3 Aug 2026: threaded for consistency with the confirm

@@ -11,6 +11,7 @@ import logger from "@/lib/logger";
 import { prisma } from "./prisma";
 import {
   loadXeroGroupingContext,
+  type XeroGroupingContext,
   planMemberGroupingSync,
   resolveMemberGroupingForMember,
 } from "@/lib/xero-member-grouping";
@@ -461,6 +462,8 @@ export async function syncManagedXeroContactGroupForMember(
   memberId: string,
   options?: {
     createdByMemberId?: string;
+    /** A batch's one context, so its members share one mode and year-end (#5259). */
+    context?: XeroGroupingContext;
   }
 ): Promise<SyncManagedMemberXeroContactGroupResult> {
   const member = await prisma.member.findUnique({
@@ -492,7 +495,7 @@ export async function syncManagedXeroContactGroupForMember(
 
   // Mode-driven resolution (E8, #1934). NONE short-circuits BEFORE any Xero
   // call — the sync is a total no-op, existing Xero memberships untouched.
-  const context = await loadXeroGroupingContext();
+  const context = options?.context ?? (await loadXeroGroupingContext());
   const resolution = await resolveMemberGroupingForMember({
     memberId,
     ageTier: member.ageTier,
@@ -829,10 +832,13 @@ export async function reconcileMembersXeroContactGroups(
     return result;
   }
 
+  let context: XeroGroupingContext | undefined;
   for (const memberId of memberIds) {
     try {
+      context ??= await loadXeroGroupingContext();
       await syncManagedXeroContactGroupForMember(memberId, {
         createdByMemberId: options?.createdByMemberId,
+        context,
       });
       result.processed += 1;
     } catch (error) {
