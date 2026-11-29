@@ -3683,7 +3683,7 @@ reference):
 flowchart TD
     Leader["app cron-leader<br/>(CRON_ENABLED=true)"]
     Leader --> Q15["Every 15 min<br/>once-ever-alert-sweep, payment-recovery,<br/>internet-banking-hold-release, xero-waiting-invoice-reaper,<br/>late-capture-held-alert, credit-release-asks,<br/>duplicate-capture-kept-alert, combined-invoice-cover-release,<br/>xero-outbox, xero-operation-replay, xero-inbound-reconcile,<br/>xero-credit-note-outside-spend-mirror"]
-    Leader --> Q30["Every 30 min<br/>waitlist-processor, email-retry"]
+    Leader --> Q30["Every 30 min<br/>waitlist-processor, email-retry, bounce-mailbox"]
     Leader --> Q3h["Every 3 h<br/>additional-payment-reminders, confirm-pending,<br/>placeholder-guest-name-reminders, pre-arrival-reminders,<br/>purge-booking-requests, quote-expiry-reminders,<br/>school-attendee-confirmations, group-settlement-reaper,<br/>policy-exception-hold-reaper, hosting-coverage-reevaluation"]
     Leader --> Daily["Daily<br/>complete-bookings, data-pruning, draft-cleanup,<br/>age-up, email-inheritance-reconcile,<br/>capacity-warnings, admin-digest,<br/>credit-reconciliation, hut-leader-auto-assign,<br/>checkin-reminders, pending-deadline-alerts,<br/>member-guest-consent-expiry,<br/>nomination-reminders, finance-daily-sync,<br/>xero-membership-refresh, xero-link-backfill,<br/>xero-link-cleanup, xero-bank-refund-void-follow-up,<br/>xero-reconciliation-report,<br/>xero-credit-sync-check, xero-cash-credit-refresh"]
     Leader --> Cfg["Configurable<br/>backup"]
@@ -3711,6 +3711,7 @@ flowchart TD
 | `combined-invoice-cover-release` | Every 15 minutes | Release a combined group invoice's ledger export cover once its VOID operation has finished with the invoice void or not in Xero, never one carrying money, through the one release writer, which then turns the group's replacement invoice's `ALREADY_COVERED` conflict into cover (#4525). Heals a void whose release no handler wrote (an old-colour handler while it drains, or a crash between a VOID and its release) within one cycle. A task of the payments cycle; newest manifests first, at most 5,000 invoices a run, a warning when capped; changes nothing in Xero |
 | `waitlist-processor` | Every 30 minutes | Expire offers and advance waitlist |
 | `email-retry` | Every 30 minutes | Sweep the owed notices (capped per run, #5433), then retry failed email sends |
+| `bounce-mailbox` | Every 30 minutes (:10 and :40) | Read the club's bounce mailbox, when one is named, read-only over IMAP and TLS, and apply each standard delivery status notification about an email the app sent to that address (#5517, `INV-INT-045`); SKIPPED with no mailbox |
 | `xero-outbox` | Every 15 minutes | Process queued Xero outbox operations |
 | `xero-operation-replay` | Every 15 minutes | Replay queued Xero retries |
 | `xero-inbound-reconcile` | Every 15 minutes | Process inbound Xero events |

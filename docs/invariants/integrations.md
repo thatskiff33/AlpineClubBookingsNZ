@@ -1085,3 +1085,42 @@ suppression and, for a bounce, the one email it is about (owner decisions,
 Pinned by `ses-feedback-named-message.test.ts`,
 `ses-feedback-adapter.test.ts`, `provider-message-id.test.ts`,
 `cron-email-retry.test.ts` and `phase6a-notifications.test.ts`.
+
+## Bounces read from the club's mailbox (#5517)
+
+### INV-INT-045
+
+A "delivery failed" message in the club's bounce mailbox changes something
+only when it names an email the app sent, to that address.
+
+- **One adapter.** `email/mailbox-bounce-feedback.ts` turns a standard
+  delivery status notification (`multipart/report;
+  report-type=delivery-status`, `email/delivery-status-notification.ts`) into
+  the `INV-INT-044` event. Anything else, a delay warning included, is not a
+  bounce.
+- **Forgery.** The failed recipient must be the `to` of an `EmailLog` row,
+  sent within 30 days and still markable, whose Message-ID the report
+  returns. An outsider cannot name that random id; a recipient who can blocks
+  only their own address. The event names only that row and address.
+- **Kind.** `5.x.x` is a permanent bounce, `4.x.x` on a failed recipient a
+  temporary one; the suppression threshold is unchanged. No complaints.
+- **Read twice, nothing changes:** the row is already `BOUNCED`.
+- **The job** (`email/bounce-mailbox-job.ts`, every 30 minutes) is SKIPPED
+  with no mailbox. It opens the folder read-only over TLS, reads bodies only
+  of reports and only their first 256 KiB, at most 200 messages and two
+  minutes a run, and saves the folder's UIDVALIDITY and last finished UID,
+  guarded on the mailbox it read. A failure records a fixed outcome and fails
+  the run.
+- **The password** is in the credential store; a new server or user name
+  needs it in the same transaction, and the job reads both in one snapshot,
+  uncached. The server must resolve only to public addresses. Changing it is
+  Full Admin with a recent sign-in.
+- **No new lock** (`INV-LOCK-001`): the rule's guarded update and the guarded
+  position write.
+- **Limits.** Non-standard bounces are not read. A crash between the mark and
+  the suppression loses that suppression.
+
+Pinned by `delivery-status-notification.test.ts`,
+`mailbox-bounce-feedback.test.ts`, `bounce-mailbox-job.test.ts`,
+`bounce-mailbox-reader.test.ts`, `bounce-mailbox-config.test.ts` and the
+route's `route.test.ts`.

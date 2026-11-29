@@ -2834,6 +2834,24 @@ reports and an entry for its reply format
 (the reply format) and
 [Amazon SNS notification contents for Amazon SES](https://docs.aws.amazon.com/ses/latest/dg/notification-contents.html).
 
+### Bounces from any other mail server (#5517)
+
+A mail server other than SES reports a bounce by emailing a "delivery failed"
+message back to a mailbox. No environment variable covers this: a Full Admin
+names that mailbox (IMAP server, port, TLS or STARTTLS, user name, password,
+folder) under **Admin → System → Email deliverability → Bounce mailbox**, and
+the `bounce-mailbox` job reads it every 30 minutes. The password is kept in the
+encrypted credential store (provider `bounce-mailbox`), so rotating the data
+encryption key or the auth secret it was stored under strands it, as it does
+the other stored credentials; the card then asks for it again. The job only
+reads (the folder is opened read-only), opens only standard delivery status
+notifications, and acts only on one about an email the app sent to that
+address within 30 days (`INV-INT-045`,
+[the guide](docs/guides/email-deliverability.md#read-bounces-from-your-mailbox)).
+The server must resolve to a public address, and the job's outbound IMAP
+connection (usually port 993) must be allowed from the cron container. With no
+mailbox named the job records SKIPPED and connects to nothing.
+
 ## Address Autocomplete
 
 | Variable          | Description                                     |
