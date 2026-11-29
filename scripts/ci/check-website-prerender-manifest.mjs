@@ -52,9 +52,9 @@ const ISR_DYNAMIC_ROUTE = "/[...slug]";
 /**
  * Public-website routes that must stay per-request, and why each one is not simply
  * "not done yet":
- *  • `/`, `/join`, `/contact`, `/join/apply` — the `(website)` group, held for
- *    #2352 slices 2 and 3, which first have to answer how a BUILD-time render
- *    acquires the per-release nonce (reconciliation F2);
+ *  • `/`, `/join`, `/contact`, `/join/apply` — the `(website)` group, built on
+ *    every visit by design (#5264): a BUILD-time render has no per-release nonce
+ *    (reconciliation F2);
  *  • `/hut-leader-instructions` — per-assignment and PIN-gated;
  *  • `/join/[code]`, `/join/verify/[token]` — a group code and a one-time token
  *    in the URL; a stored copy is a page that skips its own re-check;
