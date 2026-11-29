@@ -6473,6 +6473,8 @@ not spend the code, refresh rotation and reuse, revocation ends the whole
 connection), `mcp-principal.test.ts` (a missing connection or an ended sign-in
 reads as signed out), `mcp-endpoint.test.ts` (a connection that may no longer
 be used answers 401) and `mcp-module-off.test.ts` (module off answers 404).
+The guide's [What has been tested](guides/mcp-server.md#what-has-been-tested)
+records a local run of the whole lifecycle through the shipped proxy.
 
 ## Analytics Consent Lifecycle
 

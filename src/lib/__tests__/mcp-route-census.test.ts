@@ -27,6 +27,7 @@ import {
   STEP_UP_ROUTES,
   stepUpRouteKey,
 } from "@/lib/step-up-routes";
+import { stripComments } from "@/lib/__tests__/support/strip-comments";
 import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
 
 // The census parses every API route file once: a few seconds on an idle
@@ -359,7 +360,7 @@ describe("AI app action census (ALP-653, INV-MCP-006)", { timeout: CENSUS_TIMEOU
   // permanent keys alone; this keeps the staging machinery from coming back.
   it("defers no route: no not-yet classification remains (ALP-727)", () => {
     for (const reason of Object.keys(MCP_PERMANENT_EXCLUSION_REASONS)) expect(reason).not.toMatch(/not-yet/i);
-    const code = readFileSync("src/lib/mcp/exclusions.ts", "utf8").replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, "");
+    const code = stripComments(readFileSync("src/lib/mcp/exclusions.ts", "utf8"));
     expect(code).not.toMatch(/not-yet|NOT_YET|DECIDED_ADMIN_AREAS|getAdminRouteRequirement/);
     // A new route in a decided officer area has no deferral to fall back on.
     expect(classifyMcpRoute("src/app/api/admin/members/brand-new/route.ts", "GET")).toEqual({ kind: "unclassified" });
