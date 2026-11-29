@@ -489,6 +489,20 @@ describe("POST /api/admin/integrations/credentials", () => {
     );
   });
 
+  it("returns the stored row's version, which a later removal names (#5520)", async () => {
+    asFullAdmin();
+    mocks.setIntegrationCredential.mockResolvedValue({
+      provider: "mail-feedback",
+      key: "postmark_webhook_password",
+      updatedAt: new Date("2026-07-01T00:00:00.000Z"),
+      version: "v".repeat(64),
+    });
+    const res = await POST(
+      makeRequest({ provider: "mail-feedback", key: "postmark_webhook_password", value: "k".repeat(40) }),
+    );
+    await expect(res.json()).resolves.toMatchObject({ ok: true, version: "v".repeat(64) });
+  });
+
   it("accepts a valid postgres:// restore-validation DSN (#2095 MAJOR-2)", async () => {
     asFullAdmin();
     mocks.setIntegrationCredential.mockResolvedValue({

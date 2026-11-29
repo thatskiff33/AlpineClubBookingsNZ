@@ -16,10 +16,11 @@ import { isFullAdmin } from "@/lib/access-roles";
 import { apiErrorMessageFromResponse } from "@/lib/api-error-message";
 import { requireInstant } from "@/lib/club-time";
 import type { MailFeedbackSecretState } from "@/lib/email/mail-feedback/credentials";
-import type { MailFeedbackSetup } from "@/lib/email/mail-feedback/setup";
+import type { MailFeedbackSetup, UnusedMailFeedbackSecret } from "@/lib/email/mail-feedback/setup";
 import type { RelayMailService } from "@/lib/email/provider-message-id";
 
 const CREDENTIALS_URL = "/api/admin/integrations/credentials";
+const REMOVE_URL = "/api/admin/integrations/mail-feedback/credentials";
 
 /**
  * #5520: what to switch on in each service and what to enter here, from each
@@ -81,29 +82,126 @@ function generatePassword(): string {
 }
 
 /**
- * The Email Deliverability page's "Bounce and complaint reports" card: for a
- * relay service the club declares (`EMAIL_RELAY_SERVICE`), whether its webhook
- * is connected, the address to give the service, and a write-only field for
- * the secret (Full Admin). Nothing for SES (reports come through SNS) or for a
- * capture mailbox.
+ * Remove one stored webhook secret (Full Admin, recently signed in). It names
+ * the version the page was shown, so a secret someone has since replaced is
+ * left alone. Null when removed, or why not.
+ */
+async function removeStoredSecret(credentialKey: string, version: string): Promise<string | null> {
+  const fallback = "Could not remove the stored secret.";
+  try {
+    const query = new URLSearchParams({ key: credentialKey, version });
+    const res = await fetchWithRecentAuth(`${REMOVE_URL}?${query}`, { method: "DELETE" });
+    return res.ok ? null : await apiErrorMessageFromResponse(res, fallback);
+  } catch {
+    return fallback;
+  }
+}
+
+/**
+ * The Email Deliverability page's "Bounce and complaint reports" cards.
+ *
+ * - For a relay service the club declares (`EMAIL_RELAY_SERVICE`): whether its
+ *   webhook is connected, the address to give the service, a write-only field
+ *   for the secret, and a way to remove it (Full Admin).
+ * - Whatever the delivery mode: every stored secret for a service that is not
+ *   the declared one, each with a way to remove it. Such a secret lets nothing
+ *   in, but it is never left stored unseen.
+ *
+ * Otherwise nothing for SES (reports come through SNS) or a capture mailbox.
  */
 export function MailFeedbackCard({ setup }: { setup: MailFeedbackSetup }) {
-  if (setup.kind === "relay-undeclared") {
-    return (
-      <Card>
-        <CardHeader>
-          <CardTitle>Bounce and complaint reports</CardTitle>
-          <CardDescription>
-            Email goes out through an SMTP relay that does not say which mail service it is, so bounces
-            and spam complaints are not read. If it is SMTP2GO, Mailgun, Postmark, SendGrid or Resend,
-            set EMAIL_RELAY_SERVICE to its name in the deployment settings, then connect it here.
-          </CardDescription>
-        </CardHeader>
-      </Card>
-    );
-  }
-  if (setup.kind !== "relay") return null;
-  return <RelayServiceCard setup={setup} />;
+  return (
+    <>
+      {setup.kind === "relay-undeclared" ? (
+        <Card>
+          <CardHeader>
+            <CardTitle>Bounce and complaint reports</CardTitle>
+            <CardDescription>
+              Email goes out through an SMTP relay that does not say which mail service it is, so bounces
+              and spam complaints are not read. If it is SMTP2GO, Mailgun, Postmark, SendGrid or Resend,
+              set EMAIL_RELAY_SERVICE to its name in the deployment settings, then connect it here.
+            </CardDescription>
+          </CardHeader>
+        </Card>
+      ) : null}
+      {setup.kind === "relay" ? <RelayServiceCard setup={setup} /> : null}
+      {setup.unusedSecrets.length > 0 ? <UnusedSecretsCard secrets={setup.unusedSecrets} /> : null}
+    </>
+  );
+}
+
+function UnusedSecretsCard({ secrets }: { secrets: UnusedMailFeedbackSecret[] }) {
+  const clubTime = useClubTime();
+  const { data: session } = useSession();
+  const canWrite = session?.user ? isFullAdmin(session.user) : false;
+  const [remaining, setRemaining] = useState(secrets);
+  const [removing, setRemoving] = useState<string | null>(null);
+  const [success, setSuccess] = useState("");
+  const removeFailure = useActionFailure();
+  const { fail: failRemove, clear: clearRemoveFailure } = removeFailure;
+
+  const onRemove = useCallback(
+    async (secret: UnusedMailFeedbackSecret) => {
+      clearRemoveFailure();
+      setSuccess("");
+      setRemoving(secret.credentialKey);
+      const error = await removeStoredSecret(secret.credentialKey, secret.version);
+      setRemoving(null);
+      if (error) {
+        failRemove(error);
+        return;
+      }
+      setRemaining((current) => current.filter((other) => other.credentialKey !== secret.credentialKey));
+      setSuccess(`Removed the stored secret for ${secret.serviceLabel}.`);
+    },
+    [clearRemoveFailure, failRemove],
+  );
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Stored secrets for mail services not in use</CardTitle>
+        <CardDescription>
+          A webhook secret is stored for a mail service the club&apos;s email does not go through. Reports
+          from that service are refused, whatever is stored. Remove a secret the club no longer needs.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        {session?.user && !canWrite ? (
+          <AdminViewOnlyNotice canEdit={false}>Only a Full Admin can remove a stored secret.</AdminViewOnlyNotice>
+        ) : null}
+        {remaining.length > 0 ? (
+          <ul className="space-y-2">
+            {remaining.map((secret) => (
+              <li key={secret.credentialKey} className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                <span>
+                  <span className="font-medium text-foreground">{secret.serviceLabel}</span>{" "}
+                  <span className="text-muted-foreground">
+                    {secret.state === "needs_reentry" ? "can no longer be read, " : ""}
+                    last set {clubTime.instantDateTime(requireInstant(secret.setAt))}
+                  </span>
+                </span>
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={!canWrite || removing !== null}
+                  onClick={() => void onRemove(secret)}
+                >
+                  {removing === secret.credentialKey ? "Removing…" : `Remove ${secret.serviceLabel} secret`}
+                </Button>
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        <FocusedActionError id="mail-feedback-unused-error" error={removeFailure.error} attentionKey={removeFailure.attentionKey} />
+        {success ? (
+          <p role="status" className="text-sm text-success">
+            {success}
+          </p>
+        ) : null}
+      </CardContent>
+    </Card>
+  );
 }
 
 function RelayServiceCard({ setup }: { setup: Extract<MailFeedbackSetup, { kind: "relay" }> }) {
@@ -114,9 +212,11 @@ function RelayServiceCard({ setup }: { setup: Extract<MailFeedbackSetup, { kind:
 
   const [state, setState] = useState<MailFeedbackSecretState>(setup.secretState);
   const [setAt, setSetAt] = useState<string | null>(setup.secretSetAt);
+  const [version, setVersion] = useState<string | null>(setup.secretVersion);
   const [value, setValue] = useState("");
   const [revealed, setRevealed] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [removing, setRemoving] = useState(false);
   const [success, setSuccess] = useState("");
   const [origin, setOrigin] = useState("");
   const saveFailure = useActionFailure();
@@ -149,10 +249,12 @@ function RelayServiceCard({ setup }: { setup: Extract<MailFeedbackSetup, { kind:
         failSave(await apiErrorMessageFromResponse(res, `Could not store the ${guide.secretLabel.toLowerCase()}.`));
         return;
       }
+      const saved: { setAt?: string; version?: string } | null = await res.json().catch(() => null);
       setValue("");
       setRevealed(false);
       setState("set");
-      setSetAt(new Date().toISOString());
+      setSetAt(saved?.setAt ?? new Date().toISOString());
+      setVersion(saved?.version ?? null);
       setSuccess("Saved. It is write-only and never shown again.");
     } catch {
       failSave(`Could not store the ${guide.secretLabel.toLowerCase()}.`);
@@ -160,6 +262,23 @@ function RelayServiceCard({ setup }: { setup: Extract<MailFeedbackSetup, { kind:
       setSaving(false);
     }
   }, [clearSaveFailure, failSave, guide.secretLabel, setup.credentialKey, value]);
+
+  const onRemove = useCallback(async () => {
+    if (!version) return;
+    clearSaveFailure();
+    setSuccess("");
+    setRemoving(true);
+    const error = await removeStoredSecret(setup.credentialKey, version);
+    setRemoving(false);
+    if (error) {
+      failSave(error);
+      return;
+    }
+    setState("not_set");
+    setSetAt(null);
+    setVersion(null);
+    setSuccess(`Removed. Reports from ${setup.serviceLabel} are refused until a new one is saved.`);
+  }, [clearSaveFailure, failSave, setup.credentialKey, setup.serviceLabel, version]);
 
   const fieldId = `mail-feedback-${setup.service}-secret`;
   return (
@@ -196,7 +315,7 @@ function RelayServiceCard({ setup }: { setup: Extract<MailFeedbackSetup, { kind:
 
         {session?.user && !canWrite ? (
           <AdminViewOnlyNotice canEdit={false}>
-            Only a Full Admin can set the {guide.secretLabel.toLowerCase()}.
+            Only a Full Admin can set or remove the {guide.secretLabel.toLowerCase()}.
           </AdminViewOnlyNotice>
         ) : null}
 
@@ -251,9 +370,16 @@ function RelayServiceCard({ setup }: { setup: Extract<MailFeedbackSetup, { kind:
           </p>
         ) : null}
 
-        <Button onClick={onSave} disabled={!canWrite || saving}>
-          {saving ? "Saving…" : `Save ${guide.secretLabel.toLowerCase()}`}
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button onClick={onSave} disabled={!canWrite || saving || removing}>
+            {saving ? "Saving…" : `Save ${guide.secretLabel.toLowerCase()}`}
+          </Button>
+          {version ? (
+            <Button type="button" variant="outline" onClick={onRemove} disabled={!canWrite || saving || removing}>
+              {removing ? "Removing…" : `Remove stored ${guide.secretLabel.toLowerCase()}`}
+            </Button>
+          ) : null}
+        </div>
       </CardContent>
     </Card>
   );

@@ -1,11 +1,13 @@
 # Size allowances for #5520 (bounce reports from relay mail services)
 
 file: src/app/api/admin/integrations/credentials/route.ts
-lines: 355
+lines: 357
 reason: the write allowlist is the one place a credential namespace becomes
   writable, and the shape check for the relay services' webhook secrets
   belongs beside the other per-key entry checks (the ServerNZ address and
   the restore-validation DSN) that this route already runs before it writes.
+  A save also answers with the stored row's version, which a later removal
+  must name; the removal itself is its own route, not more lines here.
 
 function: src/lib/email/core.ts#sendEmail
 lines: 327

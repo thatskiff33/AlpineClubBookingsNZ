@@ -6,12 +6,20 @@
  * never in an environment variable, never returned.
  *
  * A service whose secret is not stored is not connected: its webhook refuses
- * every report, so a club that does not use it sees no change.
+ * every report, so a club that does not use it sees no change. A stored secret
+ * alone lets nothing in either: the webhook answers only for the service the
+ * relay declares (`EMAIL_RELAY_SERVICE`), and the Email Deliverability page
+ * lists every stored secret, the declared service's or not, so a Full Admin
+ * can remove one the club no longer uses.
  */
 import { createPublicKey, type KeyObject } from "node:crypto";
 
 import { prisma } from "@/lib/prisma";
-import { getIntegrationCredentialValue, providerUnreadableKeys } from "@/lib/integration-credentials";
+import {
+  getIntegrationCredentialValue,
+  providerUnreadableKeys,
+  readIntegrationCredentialRow,
+} from "@/lib/integration-credentials";
 import type { RelayMailService } from "@/lib/email/provider-message-id";
 
 export const MAIL_FEEDBACK_PROVIDER = "mail-feedback" as const;
@@ -112,26 +120,45 @@ export async function getMailFeedbackSecret(service: RelayMailService): Promise<
 
 export type MailFeedbackSecretState = "set" | "not_set" | "needs_reentry";
 
+/** One stored webhook secret, as the admin page may know it: never the value. */
+export type StoredMailFeedbackSecret = {
+  service: RelayMailService;
+  credentialKey: string;
+  /** `needs_reentry`: stored, but no longer readable (the app encryption key changed). */
+  state: Exclude<MailFeedbackSecretState, "not_set">;
+  setAt: string;
+  /** What a removal must name, so it removes the secret the page showed and no later one. */
+  version: string;
+};
+
 /**
- * Whether a service's webhook secret is stored, and when, for the admin page
- * and the setup check. Metadata only: never the value.
+ * Every relay service's stored webhook secret, whichever service the relay
+ * declares: the admin page shows each one so none is left stored unseen.
+ * Metadata only.
  */
-export async function getMailFeedbackSecretState(
-  service: RelayMailService,
-): Promise<{ state: MailFeedbackSecretState; setAt: string | null }> {
-  const key = MAIL_FEEDBACK_CREDENTIAL_KEYS[service];
-  const [row, unreadable] = await Promise.all([
-    prisma.integrationCredential.findUnique({
-      where: { provider_key: { provider: MAIL_FEEDBACK_PROVIDER, key } },
-      select: { updatedAt: true },
-    }),
-    providerUnreadableKeys(MAIL_FEEDBACK_PROVIDER),
-  ]);
-  if (!row) return { state: "not_set", setAt: null };
-  return {
-    state: unreadable.includes(key) ? "needs_reentry" : "set",
-    setAt: row.updatedAt.toISOString(),
-  };
+export async function listStoredMailFeedbackSecrets(): Promise<StoredMailFeedbackSecret[]> {
+  const rows = await prisma.integrationCredential.findMany({
+    where: { provider: MAIL_FEEDBACK_PROVIDER },
+    select: { key: true, updatedAt: true },
+  });
+  const setAtByKey = new Map(rows.map((row) => [row.key, row.updatedAt.toISOString()]));
+  const stored: StoredMailFeedbackSecret[] = [];
+  for (const service of Object.keys(MAIL_FEEDBACK_CREDENTIAL_KEYS) as RelayMailService[]) {
+    const credentialKey = MAIL_FEEDBACK_CREDENTIAL_KEYS[service];
+    const setAt = setAtByKey.get(credentialKey);
+    if (!setAt) continue;
+    const row = await readIntegrationCredentialRow(prisma, MAIL_FEEDBACK_PROVIDER, credentialKey);
+    // Removed between the two reads: no longer stored.
+    if (row.status === "not_configured") continue;
+    stored.push({
+      service,
+      credentialKey,
+      state: row.status === "configured" ? "set" : "needs_reentry",
+      setAt,
+      version: row.version,
+    });
+  }
+  return stored;
 }
 
 /** The relay services whose webhook secret is stored and readable: the connected ones (the setup check). */

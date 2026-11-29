@@ -344,12 +344,14 @@ export async function POST(request: Request) {
       ? await registerAfterKeySave(guard.memberId)
       : undefined;
 
-  // Response confirms metadata only — the value is never returned.
+  // Metadata only, never the value. `version` is the row's concurrency token
+  // (a hash, `credentialVersionOf`), which a later removal names.
   return NextResponse.json({
     ok: true,
     provider: result.provider,
     key: result.key,
     setAt: result.updatedAt.toISOString(),
+    version: result.version,
     ...(pushRegistration ? { pushRegistration } : {}),
   });
 }
