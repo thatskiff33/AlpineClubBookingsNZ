@@ -4,7 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { alertOfficersOfUndeliveredEmail } from "./delivery-failed-alert";
 import { isOwnerRetriedAlertTemplate } from "./internal";
 import { replayInFlightWindowMs } from "./replay-in-flight";
-import { EMAIL_RETRY_MAX_ATTEMPTS, FIRST_EMAIL_ATTEMPT, RETAINS_REPLAYABLE_EMAIL_BODY } from "./retry-selection";
+import { EMAIL_RETRY_MAX_ATTEMPTS, FIRST_EMAIL_ATTEMPT, HANDED_OVER, RETAINS_REPLAYABLE_EMAIL_BODY } from "./retry-selection";
 
 /**
  * #5298 (INV-INT-043): an email is recorded `QUEUED` before it is handed to the
@@ -63,7 +63,8 @@ export async function claimEmailHandover(emailLogId: string): Promise<Date | nul
   const claimedAt = new Date();
   const claim = await prisma.emailLog.updateMany({
     where: { id: emailLogId, ...NEVER_HANDED_OVER },
-    data: { handoverState: "STARTED", lastAttemptAt: claimedAt },
+    // `status` is already `QUEUED` (`NEVER_HANDED_OVER`), so only the state moves.
+    data: { handoverState: HANDED_OVER.handoverState, lastAttemptAt: claimedAt },
   });
   return claim.count === 1 ? claimedAt : null;
 }
@@ -111,7 +112,7 @@ export function senderEmailRow(id: string, options: { deferred: boolean }): Send
       try {
         const claimedAt = await claimEmailHandover(id);
         if (claimedAt) {
-          guard = { id, status: "QUEUED", handoverState: "STARTED", lastAttemptAt: claimedAt };
+          guard = { id, ...HANDED_OVER, lastAttemptAt: claimedAt };
           return true;
         }
         logger.warn({ emailLogId: id, templateName }, "Email not sent: the stranded-email sweep had already taken its row (#5298)");

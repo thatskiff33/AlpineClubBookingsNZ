@@ -10,10 +10,11 @@ import {
 import {
   EMAIL_RETRY_BACKOFF_MS,
   EMAIL_RETRY_MAX_ATTEMPTS,
+  HANDED_OVER,
   REPLAYABLE_FAILED_EMAIL_WHERE,
   emailRetryClaimWhere,
 } from "@/lib/email/retry-selection";
-import { retireReplayableEmailRow } from "@/lib/email/retire-replayable";
+import { retireReplayableEmailRow, type RetiredEmailBodies } from "@/lib/email/retire-replayable";
 import { sentEmailIdsFromResult } from "@/lib/email/provider-message-id";
 import { replayStillWanted } from "@/lib/email/retry-still-wanted";
 import {
@@ -35,40 +36,42 @@ import {
 import { alertOfficersOfUndeliveredEmail } from "@/lib/email/delivery-failed-alert";
 import { sweepStrandedQueuedEmails } from "@/lib/email/handover";
 
-async function retireUnverifiableBookingEmail(params: {
-  emailLogId: string;
-  bookingId: string;
-  templateName: string;
-  to: string;
-  expectedAttempts: number;
-  expectedHtmlBody: string | null;
-  expectedBookingRetryHtmlBody: string | null;
-  errorMessage: string;
-  logMessage: string;
-}): Promise<void> {
+/** A write before the claim matched nothing: another writer changed the row since this run read it (#5569). */
+const ROW_CHANGED_AFTER_READ = "An email row changed after the retry job read it; left as it is (#5569)";
+
+/**
+ * Retire a booking email this run will not send because it cannot be checked
+ * (#2258, #2362), through the one guarded retirement (`retireReplayableEmailRow`),
+ * on the row as this run read it. `logMessage` is logged only when the
+ * retirement landed; a failed or missed one is logged as such. No log line
+ * carries a body.
+ */
+async function retireBookingEmail(
+  emailLog: Pick<EmailLog, "id" | "bookingId" | "templateName" | "to" | "attempts" | "htmlBody" | "bookingRetryHtmlBody">,
+  { errorMessage, logMessage, bodies }: { errorMessage: string; logMessage: string; bodies?: RetiredEmailBodies },
+): Promise<void> {
   const retired = await retireReplayableEmailRow({
-    id: params.emailLogId,
-    attempts: params.expectedAttempts,
-    htmlBody: params.expectedHtmlBody,
-    bookingRetryHtmlBody: params.expectedBookingRetryHtmlBody,
-    errorMessage: params.errorMessage,
-  })
-    .catch((err) => {
-      logger.error(
-        { err, emailLogId: params.emailLogId, bookingId: params.bookingId },
-        "Failed to retire an unverifiable booking email",
-      );
-      return { count: 0 };
-    });
-  if (retired.count !== 1) return;
+    id: emailLog.id,
+    attempts: emailLog.attempts,
+    htmlBody: emailLog.htmlBody,
+    bookingRetryHtmlBody: emailLog.bookingRetryHtmlBody,
+    errorMessage,
+    bodies,
+  }).catch((err) => {
+    logger.error({ err, emailLogId: emailLog.id, bookingId: emailLog.bookingId }, "Failed to retire a booking email the retry job cannot check");
+    return null;
+  });
+  if (retired?.count === 0) logger.warn({ emailLogId: emailLog.id }, ROW_CHANGED_AFTER_READ);
+  if (retired?.count !== 1) return;
   logger.warn(
     {
-      emailLogId: params.emailLogId,
-      bookingId: params.bookingId,
-      templateName: params.templateName,
-      to: params.to,
+      emailLogId: emailLog.id,
+      bookingId: emailLog.bookingId,
+      templateName: emailLog.templateName,
+      to: emailLog.to,
+      expectedAttempts: emailLog.attempts,
     },
-    params.logMessage,
+    logMessage,
   );
 }
 
@@ -90,21 +93,24 @@ async function settleUnclaimedRow(
       return null;
     });
   if (written?.count === 1) return true;
-  if (written) logger.warn({ emailLogId: emailLog.id }, "An email row changed after the retry job read it; left as it is (#5569)");
+  if (written) logger.warn({ emailLogId: emailLog.id }, ROW_CHANGED_AFTER_READ);
   return false;
 }
 
 /**
- * The row as this run's pre-send claim left it (#5298, #5569, `INV-INT-043`).
- * Every write the job makes after its claim is guarded on this. A replay that
- * outlasted `strandedQueuedAfterMs()` may have been settled by the
+ * The state this run's pre-send claim writes (#5298, #5569, `INV-INT-043`).
+ * The claim spreads it into its data, and every write after the claim is
+ * guarded on the same object (`ReplayClaim`), so the two cannot drift. A
+ * replay that outlasted `strandedQueuedAfterMs()` may have been settled by the
  * stranded-email sweep, and an officer may have pressed Try again since, so an
- * unguarded write could overwrite a row another replay now owns.
+ * unguarded write could overwrite a row another replay now owns. The attempts
+ * and the stamp are what tell this claim from that later one.
  */
-type ReplayClaim = { emailLogId: string; newAttempts: number; claimedAt: Date };
-function replayClaimHeldWhere({ emailLogId, newAttempts, claimedAt }: ReplayClaim): Prisma.EmailLogWhereInput {
-  return { id: emailLogId, status: "QUEUED", handoverState: "STARTED", attempts: newAttempts, lastAttemptAt: claimedAt };
+function replayClaimState(newAttempts: number, claimedAt: Date) {
+  return { ...HANDED_OVER, attempts: newAttempts, lastAttemptAt: claimedAt };
 }
+/** The row exactly as this run's claim left it: the guard on every later write. */
+type ReplayClaim = { id: string } & ReturnType<typeof replayClaimState>;
 
 /**
  * The mail server accepted the replay (or development mode stood in for it).
@@ -116,7 +122,7 @@ function replayClaimHeldWhere({ emailLogId, newAttempts, claimedAt }: ReplayClai
 async function recordReplaySent(claim: ReplayClaim, sentIds: Partial<ReturnType<typeof sentEmailIdsFromResult>> = {}): Promise<void> {
   try {
     const { count } = await prisma.emailLog.updateMany({
-      where: replayClaimHeldWhere(claim),
+      where: claim,
       data: {
         status: "SENT",
         sentAt: new Date(),
@@ -131,10 +137,10 @@ async function recordReplaySent(claim: ReplayClaim, sentIds: Partial<ReturnType<
     });
     if (count === 0) {
       // The ids are kept here only, so a bounce about this copy can be traced.
-      logger.warn({ emailLogId: claim.emailLogId, ...sentIds }, "A replay the mail server accepted found its row already settled by the stranded-email sweep; left as it is (#5569)");
+      logger.warn({ emailLogId: claim.id, ...sentIds }, "A replay the mail server accepted found its row already settled by another writer (usually the stranded-email sweep); left as it is (#5569)");
     }
   } catch (err) {
-    logger.error({ err, emailLogId: claim.emailLogId }, "Failed to update EmailLog to SENT after retry; leaving the row QUEUED so it is not re-sent");
+    logger.error({ err, emailLogId: claim.id }, "Failed to update EmailLog to SENT after retry; leaving the row QUEUED so it is not re-sent");
   }
 }
 
@@ -150,17 +156,17 @@ const SUPPRESSION_UNREADABLE: unique symbol = Symbol("suppression-unreadable");
  * has told officers already, and an unguarded write would set its attempts
  * back below the ceiling and have it sent again.
  */
-async function recordReplayFailure({ emailLog, newAttempts, claimedAt, err }: {
+async function recordReplayFailure({ emailLog, claim, err }: {
   emailLog: Pick<EmailLog, "id" | "to" | "templateName">;
-  newAttempts: number;
-  claimedAt: Date;
+  claim: ReplayClaim;
   err: unknown;
 }): Promise<void> {
   const errorMessage = err instanceof Error ? err.message : String(err);
+  const newAttempts = claim.attempts;
   logger.error({ err, emailLogId: emailLog.id, attempt: newAttempts }, "Email retry failed");
   const restored = await prisma.emailLog
     .updateMany({
-      where: replayClaimHeldWhere({ emailLogId: emailLog.id, newAttempts, claimedAt }),
+      where: claim,
       data: {
         // Restore FAILED (the claim moved the row to QUEUED) — will
         // retry again if attempts < MAX.
@@ -197,7 +203,7 @@ async function recordReplayFailure({ emailLog, newAttempts, claimedAt, err }: {
       return null;
     });
   if (restored?.count === 0) {
-    logger.warn({ emailLogId: emailLog.id }, "A failed replay found its row already settled by the stranded-email sweep; left as it is (#5298)");
+    logger.warn({ emailLogId: emailLog.id }, "A failed replay found its row already settled by another writer (usually the stranded-email sweep); left as it is (#5298)");
     return;
   }
 
@@ -460,34 +466,16 @@ export async function retryFailedEmails(): Promise<{
         // stuck rows every run and retry dies for every newer email behind them.
         // Pushing attempts to EMAIL_RETRY_MAX_ATTEMPTS drops it out of the query
         // and lands it in the review queue, which is what the operator needs.
-        // Its body is kept (unlike `retireReplayableEmailRow`): the review
-        // queue reads this row as retired with its body.
-        const retired = await settleUnclaimedRow(
-          emailLog,
-          {
-            attempts: EMAIL_RETRY_MAX_ATTEMPTS,
-            lastAttemptAt: new Date(),
-            // #3035: retired for a #2258 attribution reason, not an
-            // environment one.
-            deliveryBlockReason: null,
-            errorMessage:
-              "Not retried: this booking email predates the per-booking \"No emails\" switch (#2258) and carries no booking, so it cannot be checked against it. Re-send it by hand if the booking still needs it.",
-          },
-          "Failed to retire an unattributable booking email",
-        );
+        // Its body is kept: the review queue reads this row as retired with
+        // its body (`REQUEUEABLE_EMAIL_FAILURE_WHERE`).
+        await retireBookingEmail(emailLog, {
+          errorMessage:
+            "Not retried: this booking email predates the per-booking \"No emails\" switch (#2258) and carries no booking, so it cannot be checked against it. Re-send it by hand if the booking still needs it.",
+          logMessage:
+            "Retired a booking-scoped email with no recorded booking (queued before #2258); it cannot be checked against the booking's \"No emails\" switch",
+          bodies: "keep-for-review-queue",
+        });
         // Not a retry attempt: nothing was sent.
-        if (!retired) continue;
-        logger.warn(
-          {
-            emailLogId: emailLog.id,
-            templateName: emailLog.templateName,
-            to: emailLog.to,
-            expectedAttempts: emailLog.attempts,
-            expectedHtmlBody: emailLog.htmlBody,
-            expectedBookingRetryHtmlBody: emailLog.bookingRetryHtmlBody,
-          },
-          "Retired a booking-scoped email with no recorded booking (queued before #2258); it cannot be checked against the booking's \"No emails\" switch",
-        );
         continue;
       }
     } else {
@@ -545,14 +533,7 @@ export async function retryFailedEmails(): Promise<{
           emailLog.bookingBodyOverrideApplied == null ||
           emailLog.bookingDetailLinkIncluded == null
         ) {
-          await retireUnverifiableBookingEmail({
-            emailLogId: emailLog.id,
-            bookingId: emailLog.bookingId,
-            templateName: emailLog.templateName,
-            to: emailLog.to,
-            expectedAttempts: emailLog.attempts,
-            expectedHtmlBody: emailLog.htmlBody,
-            expectedBookingRetryHtmlBody: emailLog.bookingRetryHtmlBody,
+          await retireBookingEmail(emailLog, {
             errorMessage:
               "Not retried: this booking email predates retry-time recipient authorization context (#2362). Re-send it by hand if the recipient still needs it.",
             logMessage:
@@ -569,14 +550,7 @@ export async function retryFailedEmails(): Promise<{
           emailLog.bookingDetailLinkIncluded &&
           !hasBookingDetailHref(retryHtml)
         ) {
-          await retireUnverifiableBookingEmail({
-            emailLogId: emailLog.id,
-            bookingId: emailLog.bookingId,
-            templateName: emailLog.templateName,
-            to: emailLog.to,
-            expectedAttempts: emailLog.attempts,
-            expectedHtmlBody: emailLog.htmlBody,
-            expectedBookingRetryHtmlBody: emailLog.bookingRetryHtmlBody,
+          await retireBookingEmail(emailLog, {
             errorMessage:
               "Not retried: the retained booking-detail link could not be safely located under the current application URL (#2362). Re-send it by hand after reviewing the recipient and deployment URL.",
             logMessage:
@@ -607,7 +581,6 @@ export async function retryFailedEmails(): Promise<{
       }
     }
 
-    const newAttempts = emailLog.attempts + 1;
     const retainedHtml =
       emailLog.bookingRetryHtmlBody ?? emailLog.htmlBody;
 
@@ -616,16 +589,16 @@ export async function retryFailedEmails(): Promise<{
     // row is no longer FAILED, the claim finds nothing, and we never
     // double-send. Two overlapping cron runs race the same guarded update and
     // only one wins.
-    const claimedAt = new Date();
+    // #5298 (INV-INT-043): the claim records that this run may now reach the
+    // mail server (`HANDED_OVER`), so a crash from here leaves a row the
+    // stranded-email sweep only flags. Every later write is guarded on
+    // `replayClaim`, the same state.
+    const claimState = replayClaimState(emailLog.attempts + 1, new Date());
+    const replayClaim: ReplayClaim = { id: emailLog.id, ...claimState };
     const claim = await prisma.emailLog.updateMany({
       where: emailRetryClaimWhere(emailLog),
       data: {
-        status: "QUEUED",
-        // #5298 (INV-INT-043): this run may now reach the mail server, so a
-        // crash from here leaves a row the stranded-email sweep only flags.
-        handoverState: "STARTED",
-        attempts: newAttempts,
-        lastAttemptAt: claimedAt,
+        ...claimState,
         ...(retryHtml !== retainedHtml
           ? usesBookingRetryBody
             ? { bookingRetryHtmlBody: retryHtml }
@@ -648,7 +621,7 @@ export async function retryFailedEmails(): Promise<{
         { to: emailLog.to, subject: emailLog.subject },
         "Email retry (dev mode)",
       );
-      await recordReplaySent({ emailLogId: emailLog.id, newAttempts, claimedAt });
+      await recordReplaySent(replayClaim);
       succeeded++;
       continue;
     }
@@ -666,14 +639,14 @@ export async function retryFailedEmails(): Promise<{
         attachments,
       });
     } catch (err) {
-      await recordReplayFailure({ emailLog, newAttempts, claimedAt, err });
+      await recordReplayFailure({ emailLog, claim: replayClaim, err });
       failed++;
       continue;
     }
 
     // The provider accepted the message. At-most-once beats a duplicate
     // money-adjacent email: see `recordReplaySent`.
-    await recordReplaySent({ emailLogId: emailLog.id, newAttempts, claimedAt }, sentEmailIdsFromResult(mailService, result));
+    await recordReplaySent(replayClaim, sentEmailIdsFromResult(mailService, result));
     succeeded++;
   }
 

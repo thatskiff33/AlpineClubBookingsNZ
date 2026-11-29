@@ -25,6 +25,14 @@ export const EMAIL_RETRY_MAX_ATTEMPTS = 3;
  * `releaseUnreceivedAlertCopies` dropped (#4669), matches nothing, so of two
  * writers that read the same row only the first one's write lands.
  */
+/**
+ * A row a sender or the email retry job has claimed and may have handed to the
+ * mail server (#5298, #5569, `INV-INT-043`). Each claim writes this with its
+ * own stamp, and every write after the claim is guarded on it at that stamp,
+ * so a claim and its guard come from one object and cannot drift.
+ */
+export const HANDED_OVER = { status: "QUEUED", handoverState: "STARTED" } as const;
+
 export function emailRetryClaimWhere(row: {
   id: string;
   attempts: number;
