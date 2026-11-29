@@ -65,7 +65,7 @@
  */
 import { CreditType, type Prisma } from "@prisma/client";
 import { getMemberCreditBalance } from "@/lib/member-credit";
-import { bookingsAppliedCreditSettledByCancel, unallocatedAppliedCreditCentsByBooking } from "@/lib/xero-applied-credit-ledger-state";
+import { bookingsAppliedCreditSettledByCancel, unallocatedAppliedCreditCentsByBooking, UNSTAMPED_APPLIED_CREDIT } from "@/lib/xero-applied-credit-ledger-state";
 import { loadFreeCreditLots } from "@/lib/xero-applied-credit-lots";
 import { fillLotsInOrder } from "@/lib/xero-applied-credit-plan";
 import { fundingLotWhere, slicesHeldInXero } from "@/lib/xero-applied-credit-slice-lookup";
@@ -128,7 +128,7 @@ async function membersOfBookings(db: Prisma.TransactionClient, bookingIds: strin
 /** Per member, the applied credit of each booking that no slice covers yet. */
 async function unslicedAppliedByMember(db: Prisma.TransactionClient, memberIds: string[]): Promise<Map<string, Map<string, number>>> {
   const rows = await db.memberCredit.findMany({
-    where: { memberId: { in: memberIds }, type: CreditType.BOOKING_APPLIED, xeroCreditNoteId: null, appliedToBookingId: { not: null } },
+    where: { memberId: { in: memberIds }, type: CreditType.BOOKING_APPLIED, ...UNSTAMPED_APPLIED_CREDIT, appliedToBookingId: { not: null } },
     select: { memberId: true, appliedToBookingId: true },
   });
   const ownerOf = new Map(rows.flatMap((row) => (row.appliedToBookingId ? [[row.appliedToBookingId, row.memberId] as const] : [])));

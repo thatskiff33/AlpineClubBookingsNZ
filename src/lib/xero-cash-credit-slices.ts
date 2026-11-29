@@ -1,0 +1,215 @@
+/**
+ * #5204 (`INV-PAY-163`): the LEDGER SIDE of overpayment- and prepayment-backed
+ * credit spent on a booking invoice. Database reads and writes only, made
+ * under the member's credit-ledger lock; the Xero calls are the workers' in
+ * `xero-cash-credit-allocation.ts`, outside every transaction.
+ *
+ * A backed lot (`MemberCredit.xeroCashCreditId`) is spent as slices of its own
+ * document, one `MemberCreditCashAllocation` per (lot, booking):
+ *
+ * - `heldCents` is allocated in Xero, or about to be. It is the invoice's
+ *   cover in the clearing formula (`INV-PAY-017`).
+ * - `returningCents` is on its way back to the document after a cancel, a hold
+ *   expiry or a give-back. It is neither cover nor free credit: it cannot be
+ *   allocated again, nor minted as a credit note, until the return worker has
+ *   removed it from the invoice in Xero and confirmed that by reading back.
+ * - `generation` rises each time Xero confirms a change, and keys every
+ *   allocation request ({@link cashSliceIdempotencyKey}), so allocating the same
+ *   amount again after a return is a new request, never a replay of the old one.
+ *
+ * The restoration that hands cents back (a positive credit row) records which
+ * slice it took them from (`MemberCreditCashReturn`). Those cents are the
+ * backed lot's again once returned, so the restoration row does not count them
+ * as its own free credit: the money is counted once ({@link cashCentsDrawnByLot}).
+ */
+import type { Prisma } from "@prisma/client";
+import { buildXeroIdempotencyKey, startXeroSyncOperation } from "@/lib/xero-sync";
+import { XERO_OUTBOX_APPLIED_CREDIT_CASH_RETURN_TYPE } from "@/lib/xero-operation-outbox-payload";
+import { XERO_RERUNNABLE_OPERATION_STATUSES } from "@/lib/xero-active-operation-statuses";
+import { appliedCreditSettledByCancel } from "@/lib/xero-applied-credit-ledger-state";
+
+/**
+ * The Xero idempotency key of one allocation of a slice: its id, the cents
+ * allocated and the generation. A remove-and-recreate at the same amount is a
+ * new generation, so Xero never answers it with the allocation it removed.
+ */
+export function cashSliceIdempotencyKey(sliceId: string, heldCents: number, generation: number): string {
+  return buildXeroIdempotencyKey("cash-slice", sliceId, "allocate", heldCents, `g${generation}`, "v1");
+}
+
+/**
+ * What each credit row has already given to cash slices, for the free-credit
+ * loader (`loadFreeCreditLots`): a backed lot's held and returning cents, and a
+ * restoration's cents handed back to a slice. `exceptBookingId` sets that
+ * booking's own HELD cents aside, as the engine's retry re-plans them; its
+ * returning cents are never free. Three grouped reads at most.
+ */
+export async function cashCentsDrawnByLot(
+  db: Pick<Prisma.TransactionClient, "memberCreditCashAllocation" | "memberCreditCashReturn">,
+  creditIds: readonly string[],
+  options: { exceptBookingId?: string } = {},
+): Promise<Map<string, number>> {
+  const drawn = new Map<string, number>();
+  if (creditIds.length === 0) return drawn;
+  const add = (id: string, cents: number | null) => drawn.set(id, (drawn.get(id) ?? 0) + Math.max(0, cents ?? 0));
+  const ids = [...creditIds];
+  const [held, returning, returned] = await Promise.all([
+    db.memberCreditCashAllocation.groupBy({
+      by: ["memberCreditId"],
+      where: {
+        memberCreditId: { in: ids },
+        ...(options.exceptBookingId === undefined ? {} : { appliedToBookingId: { not: options.exceptBookingId } }),
+      },
+      _sum: { heldCents: true },
+    }),
+    db.memberCreditCashAllocation.groupBy({
+      by: ["memberCreditId"],
+      where: { memberCreditId: { in: ids }, returningCents: { gt: 0 } },
+      _sum: { returningCents: true },
+    }),
+    db.memberCreditCashReturn.groupBy({
+      by: ["restorationCreditId"],
+      where: { restorationCreditId: { in: ids } },
+      _sum: { amountCents: true },
+    }),
+  ]);
+  for (const row of held) add(row.memberCreditId, row._sum.heldCents);
+  for (const row of returning) add(row.memberCreditId, row._sum.returningCents);
+  for (const row of returned) add(row.restorationCreditId, row._sum.amountCents);
+  return drawn;
+}
+
+/** Why cents are handed back: they decide whether anything else will clear the invoice. */
+export type CashReturnCause = "restore" | "give-back";
+
+/**
+ * THE HAND-BACK (`INV-PAY-019`, `INV-PAY-163`): called in the same transaction,
+ * under the member's ledger lock, right after `creditRowId` (a positive credit
+ * row worth `cents`) restored credit applied to `bookingId`. Moves up to
+ * `cents` of the booking's held overpayment cents to returning, oldest slice
+ * first, records which slice each came from, and queues ONE durable return
+ * operation for the worker. Cents the club keeps (a cancellation fee) are not
+ * handed back, so they stay allocated and pay the fee; a zero restore hands
+ * back nothing. Returns the cents moved.
+ *
+ * Applied credit backed by an overpayment is returned first: the cancel
+ * removes no credit-note allocation, so every restored cent up to what the
+ * slices hold comes from them.
+ *
+ * `clearReturnedCents` on the operation: removing an allocation reopens the
+ * invoice by that much. A cancel or expiry of a booking with nothing captured
+ * sizes its own clearing note after this call (held cents only), so the note
+ * already includes them. A captured booking's invoice stands as paid, and a
+ * give-back on a cancelled booking comes after the clearing note, so for those
+ * the return queues the clearing note itself once Xero confirms it.
+ */
+export async function markCashSlicesReturning(
+  tx: Prisma.TransactionClient,
+  input: { bookingId: string; cents: number; creditRowId: string; cause: CashReturnCause },
+): Promise<number> {
+  const { bookingId, creditRowId } = input;
+  if (input.cents <= 0) return 0;
+  const slices = await tx.memberCreditCashAllocation.findMany({
+    where: { appliedToBookingId: bookingId, heldCents: { gt: 0 } },
+    select: { id: true, heldCents: true, returningCents: true, generation: true },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+  });
+  let outstanding = input.cents;
+  let moved = 0;
+  for (const slice of slices) {
+    if (outstanding <= 0) break;
+    const take = Math.min(slice.heldCents, outstanding);
+    // Under the ledger lock nothing else moves the slice; the guard makes that a checked fact.
+    const updated = await tx.memberCreditCashAllocation.updateMany({
+      where: { id: slice.id, heldCents: slice.heldCents, returningCents: slice.returningCents },
+      data: { heldCents: slice.heldCents - take, returningCents: slice.returningCents + take },
+    });
+    if (updated.count !== 1) {
+      throw new Error(`Overpayment slice ${slice.id} changed while booking ${bookingId}'s credit was being handed back`);
+    }
+    await tx.memberCreditCashReturn.create({
+      data: { restorationCreditId: creditRowId, cashAllocationId: slice.id, amountCents: take, generation: slice.generation },
+    });
+    outstanding -= take;
+    moved += take;
+  }
+  if (moved === 0) return 0;
+
+  const booking = await tx.booking.findUnique({
+    where: { id: bookingId },
+    select: { status: true, payment: { select: { id: true } } },
+  });
+  if (!booking?.payment) {
+    // A slice is only written against a raised invoice, which hangs off the payment.
+    throw new Error(`Booking ${bookingId} holds overpayment slices but has no payment to return them through`);
+  }
+  const clearReturnedCents =
+    input.cause === "restore" ? !(await appliedCreditSettledByCancel(bookingId, tx)) : booking.status === "CANCELLED";
+  const key = buildXeroIdempotencyKey("credit", creditRowId, "cash-credit-return", "v1");
+  await startXeroSyncOperation({
+    direction: "OUTBOUND",
+    entityType: "ALLOCATION",
+    operationType: "DELETE",
+    localModel: "Payment",
+    localId: booking.payment.id,
+    status: "PENDING",
+    idempotencyKey: key,
+    correlationKey: key,
+    requestPayload: {
+      queueType: XERO_OUTBOX_APPLIED_CREDIT_CASH_RETURN_TYPE,
+      bookingId,
+      restorationCreditId: creditRowId,
+      clearReturnedCents,
+    },
+    store: tx,
+  });
+  return moved;
+}
+
+/**
+ * {@link markCashSlicesReturning} for a cancel's or hold expiry's restore, which
+ * inserts with `skipDuplicates` and so has no id in hand: its row is the one
+ * keyed by `restoredFromBookingId`. Without a transaction there is no ledger
+ * lock to write under, and every caller that restores credit passes one.
+ */
+export async function handBackRestoredCashCredit(
+  tx: Prisma.TransactionClient | undefined,
+  bookingId: string,
+  cents: number,
+): Promise<number> {
+  if (!tx || cents <= 0) return 0;
+  const row = await tx.memberCredit.findUnique({ where: { restoredFromBookingId: bookingId }, select: { id: true } });
+  if (!row) return 0;
+  return markCashSlicesReturning(tx, { bookingId, cents, creditRowId: row.id, cause: "restore" });
+}
+
+/**
+ * Money on its way back cannot be spent (#5204): the member's overpayment
+ * cents still returning, and the return operations moving them. The allocation
+ * engine asks before it plans a draw these cents would have to fund.
+ */
+export async function memberCashReturnsInFlight(
+  db: Pick<Prisma.TransactionClient, "memberCreditCashAllocation" | "booking" | "xeroSyncOperation">,
+  memberId: string,
+): Promise<{ returningCents: number; operations: Array<{ id: string; status: string; lastErrorMessage: string | null }> }> {
+  const slices = await db.memberCreditCashAllocation.findMany({
+    where: { returningCents: { gt: 0 }, memberCredit: { memberId } },
+    select: { appliedToBookingId: true, returningCents: true },
+  });
+  if (slices.length === 0) return { returningCents: 0, operations: [] };
+  const payments = await db.booking.findMany({
+    where: { id: { in: [...new Set(slices.map((slice) => slice.appliedToBookingId))] } },
+    select: { payment: { select: { id: true } } },
+  });
+  const operations = await db.xeroSyncOperation.findMany({
+    where: {
+      localModel: "Payment",
+      localId: { in: payments.flatMap((booking) => (booking.payment ? [booking.payment.id] : [])) },
+      queueType: XERO_OUTBOX_APPLIED_CREDIT_CASH_RETURN_TYPE,
+      status: { in: [...XERO_RERUNNABLE_OPERATION_STATUSES] },
+    },
+    select: { id: true, status: true, lastErrorMessage: true },
+    orderBy: { createdAt: "asc" },
+  });
+  return { returningCents: slices.reduce((sum, slice) => sum + slice.returningCents, 0), operations };
+}

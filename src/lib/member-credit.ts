@@ -30,6 +30,8 @@ import { buildXeroIdempotencyKey, startXeroSyncOperation } from "@/lib/xero-sync
 import { XERO_OUTBOX_APPLIED_CREDIT_DEALLOCATION_TYPE } from "@/lib/xero-operation-outbox-payload";
 import { repairLegacyAppliedCreditNoteAllocationsForBooking } from "@/lib/xero-applied-credit-allocation-repair";
 import { assertNoAppliedCreditDeallocationFence } from "@/lib/xero-applied-credit-operation-serialization";
+import { handBackRestoredCashCredit, markCashSlicesReturning } from "@/lib/xero-cash-credit-slices";
+import { loadBookingClearingCoverage } from "@/lib/invoice-clearing-amount";
 import {
   assertGrantAccountMatchesAmount,
   assertMatchingIdempotentAdjustmentRequest,
@@ -510,7 +512,7 @@ export async function giveBackAppliedCredit(
   const givenBackCents = Math.max(0, Math.min(appliedCreditCents, await giveBackCentsOf(appliedCreditCents, payment)));
   if (givenBackCents <= 0) return { appliedCreditCents, givenBackCents: 0, payment };
 
-  await tx.memberCredit.create({
+  const givenBack = await tx.memberCredit.create({
     data: {
       memberId,
       amountCents: givenBackCents,
@@ -521,6 +523,7 @@ export async function giveBackAppliedCredit(
     },
   });
   await syncBookingLedgerCredits({ bookingId, store: tx });
+  await markCashSlicesReturning(tx, { bookingId, cents: givenBackCents, creditRowId: givenBack.id, cause: "give-back" }); // #5204
 
   // Never on a CANCELLED booking: its invoice stands as the cancellation left
   // it, and releasing credit allocated against it would reopen it with an
@@ -535,7 +538,8 @@ export async function giveBackAppliedCredit(
       where: { appliedToBookingId: bookingId },
       _sum: { amountCents: true },
     });
-    const targetAppliedCents = appliedCreditCents - givenBackCents;
+    // #5204: overpayment cents still held cover their share; the hand-back above took them first.
+    const targetAppliedCents = appliedCreditCents - givenBackCents - (await loadBookingClearingCoverage(tx, bookingId)).xeroAllocatedCashCreditCents;
     if ((allocated._sum.amountCents ?? 0) > targetAppliedCents) {
       const correlationKey = buildXeroIdempotencyKey(
         "booking", bookingId, "applied-credit-deallocation", targetAppliedCents, "v1"
@@ -696,7 +700,7 @@ export async function restoreCreditFromBooking(
   if (inserted.count === 0) {
     return 0;
   }
-
+  await handBackRestoredCashCredit(tx, bookingId, amount); // #5204: overpayment cents go back with it, same tx
   return amount;
 }
 

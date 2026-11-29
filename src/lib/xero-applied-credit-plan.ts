@@ -64,6 +64,14 @@ export interface AppliedCreditLot {
    * mapping (`mintSliceMappingKey`).
    */
   openingCredit: boolean;
+  /**
+   * #5204: the Xero overpayment or prepayment (`XeroCashCredit.id`) this lot is
+   * backed by, or null. REQUIRED for the same reason as `creditType`: a backed
+   * lot is spent as an allocation of that document and NEVER as a credit note
+   * (owner decision, 17 Nov 2026), so a loader that forgot it would mint a
+   * second Xero document for the same money.
+   */
+  xeroCashCreditId: string | null;
   /** lot.amountCents − Σ already-allocated slices (>= 0). */
   remainingCents: number;
 }
@@ -83,9 +91,18 @@ export interface PlannedMintSlice {
   amountCents: number;
 }
 
+/** #5204: a backed lot's share, allocated from its overpayment or prepayment. */
+export interface PlannedCashSlice {
+  memberCreditId: string;
+  xeroCashCreditId: string;
+  amountCents: number;
+}
+
 export interface AppliedCreditPlan {
   /** Existing floating notes to allocate against the invoice. */
   noteAllocations: PlannedNoteAllocation[];
+  /** #5204: backed lots, allocated from their own document; never minted. */
+  cashSlices: PlannedCashSlice[];
   /** Noteless lots to cover with a single freshly minted note. */
   mintSlices: PlannedMintSlice[];
   /** Σ mintSlices — the amount of the fresh note to mint (0 when none). */
@@ -108,11 +125,15 @@ export function planAppliedCreditAllocation(
   format: ClubFormat,
 ): AppliedCreditPlan {
   const noteAllocations: PlannedNoteAllocation[] = [];
+  const cashSlices: PlannedCashSlice[] = [];
   const mintSlices: PlannedMintSlice[] = [];
   const { slices, outstanding } = fillLotsInOrder(lots, appliedCents);
 
   for (const { lot, amountCents: slice } of slices) {
-    if (lot.xeroCreditNoteId) {
+    if (lot.xeroCashCreditId) {
+      // Checked first: backed cents are never minted (#5204, owner option A).
+      cashSlices.push({ memberCreditId: lot.memberCreditId, xeroCashCreditId: lot.xeroCashCreditId, amountCents: slice });
+    } else if (lot.xeroCreditNoteId) {
       noteAllocations.push({
         memberCreditId: lot.memberCreditId,
         xeroCreditNoteId: lot.xeroCreditNoteId,
@@ -137,6 +158,7 @@ export function planAppliedCreditAllocation(
   const mintTotalCents = mintSlices.reduce((sum, m) => sum + m.amountCents, 0);
   return {
     noteAllocations,
+    cashSlices,
     mintSlices,
     mintTotalCents,
     coveredCents: appliedCents - outstanding,
@@ -181,6 +203,7 @@ interface CreditLotRow {
   type: CreditType;
   xeroCreditNoteId: string | null;
   openingCreditBatchId: string | null;
+  xeroCashCreditId: string | null;
 }
 
 /**
@@ -212,6 +235,7 @@ export function freeCreditLots(
       creditType: lot.type,
       openingCredit: lot.openingCreditBatchId !== null,
       xeroCreditNoteId: lot.xeroCreditNoteId,
+      xeroCashCreditId: lot.xeroCashCreditId,
       remainingCents,
     });
   }
@@ -260,6 +284,8 @@ export function assertPlanKeepsCommittedSlices(
   const planned = new Map<string, { amountCents: number; xeroCreditNoteId: string | null }>();
   for (const na of plan.noteAllocations) planned.set(na.memberCreditId, na);
   for (const ms of plan.mintSlices) planned.set(ms.memberCreditId, { amountCents: ms.amountCents, xeroCreditNoteId: null });
+  // #5204: a backed slice is compared by lot and amount; its document is the lot's own.
+  for (const cs of plan.cashSlices) planned.set(cs.memberCreditId, { amountCents: cs.amountCents, xeroCreditNoteId: null });
   const diverged = committed.filter((slice) => {
     const match = planned.get(slice.memberCreditId);
     return !match || match.amountCents !== slice.amountCents ||
