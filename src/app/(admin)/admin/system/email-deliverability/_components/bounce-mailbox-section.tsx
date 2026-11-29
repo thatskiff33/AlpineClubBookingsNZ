@@ -63,7 +63,7 @@ function toDraft(payload: BounceMailboxStatusPayload): Draft {
 
 /**
  * Admin → System → Email deliverability: the club's bounce mailbox (#5517,
- * INV-INT-045). A club whose mail server sends "delivery failed" messages back
+ * INV-INT-046). A club whose mail server sends "delivery failed" messages back
  * to a mailbox names it here, and the bounce job reads it every 30 minutes.
  *
  * The canonical settings section (`docs/ARCHITECTURE.md` → "Admin/member

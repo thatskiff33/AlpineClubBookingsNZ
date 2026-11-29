@@ -1126,7 +1126,7 @@ Pinned by `ses-feedback-named-message.test.ts`,
 
 ## Bounces read from the club's mailbox (#5517)
 
-### INV-INT-045
+### INV-INT-046
 
 A "delivery failed" message in the club's bounce mailbox changes something
 only when it names an email the app sent, to that address.

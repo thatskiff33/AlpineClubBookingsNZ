@@ -4584,7 +4584,7 @@ is documented to be).
   redeliveries end before the webhook's processing lease expires, loses the
   alert; the block itself stands.
 
-Bounces read from the club's bounce mailbox (#5517, `INV-INT-045`). A club on
+Bounces read from the club's bounce mailbox (#5517, `INV-INT-046`). A club on
 any other mail server names, on Admin → System → Email deliverability, the
 mailbox its server sends "delivery failed" messages to. The `bounce-mailbox`
 job reads it every 30 minutes, read-only, and the mailbox adapter

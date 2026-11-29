@@ -1,5 +1,5 @@
 -- #5517: the mailbox a club's mail server sends "delivery failed" messages
--- back to, which the bounce mailbox job reads (INV-INT-045).
+-- back to, which the bounce mailbox job reads (INV-INT-046).
 --
 -- Blue/green EXPAND migration (see docs/BLUE_GREEN_MIGRATION_SAFETY.tsv): two
 -- new enums and one new singleton table with its updater index. Nothing

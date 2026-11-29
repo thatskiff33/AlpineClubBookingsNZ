@@ -21,7 +21,7 @@ import {
 
 /**
  * #5517: THE BOUNCE MAILBOX'S STORED CONFIGURATION, its one reader and its
- * writers (`INV-INT-045`).
+ * writers (`INV-INT-046`).
  *
  * The server, user name and folder are in the `BounceMailboxSettings`
  * singleton, the password in the encrypted credential store. A password is

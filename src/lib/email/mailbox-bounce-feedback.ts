@@ -10,7 +10,7 @@ import {
 import { parseDeliveryStatusNotification, type DsnRecipient } from "./delivery-status-notification";
 
 /**
- * #5517: THE BOUNCE MAILBOX ADAPTER (`INV-INT-045`). Turns one message read
+ * #5517: THE BOUNCE MAILBOX ADAPTER (`INV-INT-046`). Turns one message read
  * from the club's bounce mailbox into the service-neutral bounce event the one
  * rule acts on (`delivery-feedback.ts`, `INV-INT-044`), or into nothing.
  *

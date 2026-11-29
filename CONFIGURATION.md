@@ -2846,7 +2846,7 @@ encryption key or the auth secret it was stored under strands it, as it does
 the other stored credentials; the card then asks for it again. The job only
 reads (the folder is opened read-only), opens only standard delivery status
 notifications, and acts only on one about an email the app sent to that
-address within 30 days (`INV-INT-045`,
+address within 30 days (`INV-INT-046`,
 [the guide](docs/guides/email-deliverability.md#read-bounces-from-your-mailbox)).
 The server must resolve to a public address, and the job's outbound IMAP
 connection (usually port 993) must be allowed from the cron container. With no

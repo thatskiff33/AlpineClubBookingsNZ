@@ -1,7 +1,7 @@
 -- #5517: the bounce lookup by the Message-ID header the app sent. A mailbox
 -- bounce names its email only by that header (an ordinary mail server gives
 -- the app no id of its own), so for a club on any SMTP server this is the
--- feedback rule's only lookup (INV-INT-044, INV-INT-045).
+-- feedback rule's only lookup (INV-INT-044, INV-INT-046).
 --
 -- Blue/green EXPAND migration (see docs/BLUE_GREEN_MIGRATION_SAFETY.tsv): one
 -- btree index, in its own file as 20270107090100 built its sibling. A plain

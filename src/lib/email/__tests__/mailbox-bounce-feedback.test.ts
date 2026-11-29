@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 /*
-  #5517 (INV-INT-045): what one message read from the club's bounce mailbox
+  #5517 (INV-INT-046): what one message read from the club's bounce mailbox
   changes, through the mailbox adapter and the one feedback rule
   (`delivery-feedback.ts`, INV-INT-044), with only the database faked.
 

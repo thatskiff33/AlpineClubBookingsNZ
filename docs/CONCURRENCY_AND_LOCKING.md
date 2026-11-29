@@ -928,7 +928,7 @@ lock in each order, the refresh's save wins and no refresh token is lost.
 
 ### The bounce mailbox settings and read position: compare-and-sets, no advisory key (#5517)
 
-Three writers share the `BounceMailboxSettings` singleton (`INV-INT-045`),
+Three writers share the `BounceMailboxSettings` singleton (`INV-INT-046`),
 none under an advisory key (`INV-LOCK-001`; no key or order, `INV-LOCK-002`;
 no new row-lock statement, `INV-LOCK-003`):
 

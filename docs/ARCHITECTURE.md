@@ -3717,7 +3717,7 @@ flowchart TD
 | `combined-invoice-cover-release` | Every 15 minutes | Release a combined group invoice's ledger export cover once its VOID operation has finished with the invoice void or not in Xero, never one carrying money, through the one release writer, which then turns the group's replacement invoice's `ALREADY_COVERED` conflict into cover (#4525). Heals a void whose release no handler wrote (an old-colour handler while it drains, or a crash between a VOID and its release) within one cycle. A task of the payments cycle; newest manifests first, at most 5,000 invoices a run, a warning when capped; changes nothing in Xero |
 | `waitlist-processor` | Every 30 minutes | Expire offers and advance waitlist |
 | `email-retry` | Every 30 minutes | Sweep the owed notices (capped per run, #5433), then retry failed email sends |
-| `bounce-mailbox` | Every 30 minutes (:10 and :40) | Read the club's bounce mailbox, when one is named, read-only over IMAP and TLS, and apply each standard delivery status notification about an email the app sent to that address (#5517, `INV-INT-045`); SKIPPED with no mailbox |
+| `bounce-mailbox` | Every 30 minutes (:10 and :40) | Read the club's bounce mailbox, when one is named, read-only over IMAP and TLS, and apply each standard delivery status notification about an email the app sent to that address (#5517, `INV-INT-046`); SKIPPED with no mailbox |
 | `xero-outbox` | Every 15 minutes | Process queued Xero outbox operations |
 | `xero-operation-replay` | Every 15 minutes | Replay queued Xero retries |
 | `xero-inbound-reconcile` | Every 15 minutes | Process inbound Xero events |

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
- * The bounce mailbox setup route (#5517, INV-INT-045): who may name the
+ * The bounce mailbox setup route (#5517, INV-INT-046): who may name the
  * mailbox, and the checks a draft passes before anything is stored. The
  * server named here is where the stored password is sent, so the gate and the
  * refusal of private or local servers are what this pins.

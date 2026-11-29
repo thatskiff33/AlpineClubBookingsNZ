@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
- * #5517 (INV-INT-045): what the IMAP connection to the bounce mailbox is
+ * #5517 (INV-INT-046): what the IMAP connection to the bounce mailbox is
  * allowed to do, against a stand-in for the IMAP library: TLS only, a public
  * server only, the folder opened read-only, bodies fetched only for delivery
  * reports, and failures read into the app's own words.
