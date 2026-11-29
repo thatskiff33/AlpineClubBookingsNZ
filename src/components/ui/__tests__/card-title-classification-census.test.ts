@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { AdminHubInput } from "@/lib/admin-hubs/define";
 import { BOOKINGS_HUB } from "@/lib/admin-hubs/hubs/bookings";
 import { FINANCE_HUB } from "@/lib/admin-hubs/hubs/finance";
 import { RULES_HUB } from "@/lib/admin-hubs/hubs/rules";
@@ -234,7 +235,8 @@ describe("every CardTitle declares a heading level or \"none\" (#4951)", () => {
   it("forbids only legacy roots a swept hub really moved", () => {
     // A legacy root holds no file, so it cannot prove itself by matching one;
     // it must instead be the old home of a page the hub registry says moved.
-    const movedFrom = [FINANCE_HUB, BOOKINGS_HUB, RULES_HUB]
+    const sweptHubs: readonly AdminHubInput[] = [FINANCE_HUB, BOOKINGS_HUB, RULES_HUB];
+    const movedFrom = sweptHubs
       .flatMap((hub) => hub.pages)
       .filter((page) => page.moved)
       .map((page) => `src/app/(admin)${page.oldPath}/`);
