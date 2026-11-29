@@ -43,6 +43,7 @@ import {
   GROUP_SETTLEMENT_INVOICE_EMAIL_DEFERRED_CAUSE,
 } from "@/lib/xero-group-settlement-invoice-outbox";
 import { ownRunningClaim, type XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
+import { storedXeroInvoiceSendOutcome } from "@/lib/xero-booking-invoice-outcome";
 
 type XeroClient = Awaited<ReturnType<typeof getAuthenticatedXeroClient>>["xero"];
 
@@ -514,17 +515,19 @@ async function recordGroupInvoiceEmailOutcome(params: {
     status: outcome.error || outcome.deferredError ? "PARTIAL" : "SUCCEEDED",
     responsePayload: {
       invoice: response.body,
-      invoiceEmail: outcome.responseBody,
-      // #4919: no "email" in either key, or the stored row reads [REDACTED].
-      invoiceSendAccepted: outcome.accepted,
+      // #4919, #5420: no "email" in any stored key, or the row reads [REDACTED].
       deferredInvoiceSend: outcome.deferredError
         ? GROUP_SETTLEMENT_INVOICE_EMAIL_DEFERRED_CAUSE
         : null,
-      invoiceEmailError: outcome.error ?? outcome.deferredError,
-      invoiceEmailWithheldByNoEmails: outcome.withheldByNoEmails,
-      // #3035: a THIRD, distinct reason nothing was emailed — a confirmed
-      // copy. Never conflated with the switch above or a provider failure.
-      invoiceEmailWithheldForEnvironment: outcome.withheldForEnvironment,
+      ...storedXeroInvoiceSendOutcome({
+        accepted: outcome.accepted,
+        response: outcome.responseBody,
+        error: outcome.error ?? outcome.deferredError,
+        withheldByNoEmails: outcome.withheldByNoEmails,
+        // #3035: a THIRD, distinct reason nothing was emailed — a confirmed
+        // copy. Never conflated with the switch above or a provider failure.
+        withheldForEnvironment: outcome.withheldForEnvironment,
+      }),
     },
     xeroObjectType: "INVOICE",
     xeroObjectId: createdInvoice.invoiceID,

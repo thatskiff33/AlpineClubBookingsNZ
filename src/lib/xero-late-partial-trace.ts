@@ -60,9 +60,10 @@ const PARTIAL_FAULT_KEYS = [
   ["paymentError", "payment"],
   ["refundPaymentError", "refund payment"],
   ["allocationError", "allocation"],
-  ["invoiceEmailError", "invoice email"],
+  // #5420: the invoice email's fault is stored under keys that do not say "email" (`storedXeroInvoiceSendOutcome`).
+  ["invoiceSendError", "invoice email"],
   ["emailError", "email"],
-  ["invoiceEmailFailureCause", "invoice email cause"],
+  ["invoiceSendFailureCause", "invoice email cause"],
 ] as const;
 
 /** The longest fault summary kept; a provider error body can be long. */
