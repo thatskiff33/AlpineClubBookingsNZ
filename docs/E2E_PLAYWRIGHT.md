@@ -1139,8 +1139,9 @@ nor the live service is a reliable readiness signal.
 The app refuses an authenticator code for a step at or before the last one it
 accepted for that member, and the suite runs on real time, so two sign-ins
 inside one 30-second step cannot both use "the current code". Every code a
-spec submits comes from `acceptableTotpCode(secret)` in
-`e2e/helpers/auth.ts`, never from otpauth directly: it uses the current step
+spec expects to be accepted comes from `acceptableTotpCode(secret)` in
+`e2e/helpers/auth.ts`, never from otpauth directly (`wrongTotpCode`, which
+must be refused, is the one deliberate exception): it uses the current step
 when that is past the last one used, otherwise the next step once, and when
 that is used too it waits (a bounded poll on the clock, at most one period)
 for the step after. It records the step per secret under

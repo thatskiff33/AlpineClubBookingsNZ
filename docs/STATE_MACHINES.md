@@ -6248,8 +6248,10 @@ rejected or failed request -> retain challenge and correction flow, no navigatio
 
 Failed attempts recorded at the same moment are each counted: the counter is a
 database-side increment, and it is reset only beside a lock, which never moves
-backwards. No code is accepted while the member is locked out, even when the
-lock was written after the request checked for one (#5610).
+backwards. No authenticator, emailed or recovery code is accepted while the
+member is locked out, even when the lock was written after the request checked
+for one; a passkey (a signature, not a guessable code) is refused by the
+lockout check its sign-in starts with (#5610).
 
 To verify: Auth.js JWT callback claim handling, challenge-token single-use
 consumption, protected route-group layout redirects, API guard rejection,

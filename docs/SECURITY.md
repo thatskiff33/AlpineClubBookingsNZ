@@ -676,9 +676,17 @@ section 5.2 recommends (`INV-AUTH-014`).
 it is them, twice inside the same half-minute is told the code did not match
 the second time, and enters the next code their app shows. The refusal is the
 same answer as a wrong code and counts toward the same two-factor lockout (five
-failures, then fifteen minutes). At sign-in, the failure that locks the account
-is now answered with the lockout message straight away, as confirming it is you
-already was.
+failures, then fifteen minutes). At sign-in, the failure that locks the account,
+a code or a passkey, is now answered with the lockout message straight away, as
+confirming it is you already was; the two enrolment pages still answer that
+failure as a wrong code, and show the lockout on the next try.
+
+**Refused while locked out.** A correct authenticator code, emailed code or
+recovery code is refused while a lock is in force, by the claim itself, so a
+lock another request wrote after this request's own check is honoured too. A
+passkey is not given that condition: its assertion is a signature, not a code
+that can be guessed, and it is still refused by the lockout check every passkey
+sign-in starts with.
 
 **What is stored.** `Member.totpLastAcceptedStep`, the time step of the last
 code accepted: a whole number, not a secret, and never logged with a code. A
@@ -706,10 +714,17 @@ step with it.
   a secret re-written under a new key between the read and the claim refuses
   that code, and the refusal counts as a failed attempt. No step was recorded,
   so the same code works if the member tries it again.
-- **A used code takes one more database step than a wrong one.** A wrong code
-  is refused before anything is written; a correct code that was already used
-  is refused by the update. The difference in time says only that the code's
+- **Only a code used in the same instant reaches the update.** A wrong code,
+  and a code whose step was already used, are both refused while the code is
+  matched, before anything is written. Only a code another request used
+  between this request's read and its update is refused by the update itself,
+  one database step later. The difference in time says only that the code's
   step is already spent, which makes the code useless.
+- **An emailed or recovery code sees a lock as committed when its claim
+  runs.** Those claims read the member's lock inside their own update, so a
+  lock committed before then is honoured; a lock still being written at that
+  same instant is not waited for. The authenticator claim updates the member
+  row itself, so it does wait, and re-checks.
 - **The failed-attempt counter is reset only beside a lock.** When failures
   reach the ceiling at the same moment as a successful sign-in, the success
   wins and no lock is set; failures counted after it count afresh. Failures

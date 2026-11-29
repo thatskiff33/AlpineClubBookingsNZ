@@ -333,17 +333,19 @@ This file holds only the rules.
   step, skipping steps already used, then runs one `updateMany` that matches
   only while the stored step is null or lower, the secret is the one read and
   no lock is in force, and sets the step. One row updated accepts; anything
-  else refuses, so no code is accepted while the member is locked out. Of two requests with the same code,
-  exactly one is accepted. No advisory lock and no transaction
-  (`INV-LOCK-001`).
+  else refuses. Of two requests with the same code, exactly one is accepted.
+  No advisory lock and no transaction (`INV-LOCK-001`).
+- **No guessable code is accepted while locked out.** The authenticator,
+  emailed-code and recovery-code claims carry `memberNotLockedOutAt`; a
+  passkey assertion, a signature, does not.
 - **Every check of a stored code claims.** Sign-in and the identity re-check
   (`INV-AUTH-008`) both call it, so a code used at one is refused at the
-  other. The matcher is not exported, and the census allows `otpauth` only in
+  other. The matcher is unexported; the census allows `otpauth` only in
   `two-factor.ts`.
 - **A refused reuse looks like a wrong code**: the same message, status and
   count toward the two-factor lockout. Failed attempts recorded at the same
   moment are each counted: `recordTwoFactorFailure` increments in the
-  database; the counter is reset only beside a lock, never moved backwards.
+  database; the counter resets only beside a lock.
 - **The step belongs to the secret.** Enrolment saves the enrolling code's
   step with the new secret, so that code cannot sign in afterwards; the same
   secret enrolled again keeps the greater step. Every
