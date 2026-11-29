@@ -61,7 +61,12 @@ type DeliveryFeedbackReport = {
   service: DeliveryFeedbackSource;
   /** The addresses the report is about, as the service gave them. */
   recipients: string[];
-  /** The id the service gave the message when it accepted it (`EmailLog.providerMessageId`). */
+  /**
+   * The id the service gave the message when it accepted it
+   * (`EmailLog.providerMessageId`). The mailbox adapter, whose mail server may
+   * have given none, falls back to the Message-ID the app sent, so the
+   * suppression can still tell a repeat of one bounce from a new one.
+   */
   providerMessageId: string | null;
   /** Message-ID headers the app sent, when the report carries the original headers. */
   sentMessageIds: string[];
@@ -201,11 +206,15 @@ export async function applyDeliveryFeedback(event: DeliveryFeedbackEvent) {
     return { recipients, emailLogsMarked: 0, suppressionsProcessed: 0, suppressionsActive: 0 };
   }
 
-  const emailLogsMarked = event.kind === "complaint" ? 0 : await markBouncedEmail(event);
-
   const suppressionResult = await recordEmailFeedbackSuppression(
     recipients.map((email) => suppressionEvent(event, email)),
   );
+
+  // The mark comes last: a source that reads a report again only while its
+  // email is unmarked (the bounce mailbox, #5517) then finishes a report whose
+  // run died between the two writes, and the suppression above, recognised by
+  // the event's id, is not counted twice.
+  const emailLogsMarked = event.kind === "complaint" ? 0 : await markBouncedEmail(event);
 
   // After the suppression is written, outside any transaction (there is none
   // here), and only while it is active, so the alert never says an address is

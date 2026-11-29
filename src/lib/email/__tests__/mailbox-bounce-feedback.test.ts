@@ -28,7 +28,7 @@ type Suppression = {
   suppressedAt: Date | null;
   clearedAt: Date | null;
   lastEventType: string;
-  lastSesMessageId: string | null;
+  lastProviderMessageId: string | null;
   lastBounceType: string | null;
   lastBounceSubType: string | null;
   [key: string]: unknown;
@@ -91,6 +91,7 @@ vi.mock("@/lib/logger", () => ({ default: { info: vi.fn(), warn: vi.fn(), error:
 
 const { applyMailboxBounce, MAILBOX_BOUNCE_MATCH_WINDOW_DAYS } = await import("../mailbox-bounce-feedback");
 const { applyDeliveryFeedback } = await import("../delivery-feedback");
+const { prisma } = await import("@/lib/prisma");
 
 const NOW = new Date("2026-07-01T00:00:00.000Z");
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -187,6 +188,24 @@ describe("applyMailboxBounce", () => {
     });
     // One temporary bounce counted twice would have blocked the address.
     expect({ rows: store.rows, suppressions: store.suppressions }).toEqual(afterFirst);
+  });
+
+  it("finishes a bounce whose run died after the suppression and before the mark, counting it once", async () => {
+    store.rows = [sentRow({ id: "first", messageId: SENDMAIL_ID })];
+    vi.mocked(prisma.emailLog.updateMany).mockRejectedValueOnce(new Error("connection lost"));
+
+    await expect(applyMailboxBounce(sample("sendmail-expired.txt"), NOW)).rejects.toThrow("connection lost");
+    expect(statusOf("first")).toBe("SENT");
+    expect(store.suppressions).toEqual([expect.objectContaining({ eventCount: 1 })]);
+
+    // The next run reads the report again: the row is still markable, and the
+    // suppression already holds this report's id, so it is not counted twice.
+    await expect(applyMailboxBounce(sample("sendmail-expired.txt"), NOW)).resolves.toEqual({
+      outcome: "applied",
+      emailLogsMarked: 1,
+    });
+    expect(statusOf("first")).toBe("BOUNCED");
+    expect(store.suppressions).toEqual([expect.objectContaining({ eventCount: 1, suppressedAt: null })]);
   });
 
   it("marks the row it matched on the recipient, even when a newer row shares its Message-ID", async () => {

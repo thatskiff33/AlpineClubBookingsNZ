@@ -28,7 +28,10 @@ import { parseDeliveryStatusNotification, type DsnRecipient } from "./delivery-s
  *
  * Read twice, a bounce changes nothing the second time: its email is already
  * `BOUNCED`, which is not a status a bounce matches, so no event is built and
- * the suppression is not counted again.
+ * the suppression is not counted again. The mark is the rule's last write, so
+ * a run that died before it reads the report again and finishes; the
+ * suppression it had already written is recognised by the id the event
+ * carries and not counted twice.
  */
 
 /** How far back an email may have been sent for a bounce to be about it. Servers give up retrying within days. */
@@ -74,10 +77,12 @@ type MatchedEmail = { id: string; to: string; messageId: string; providerMessage
 
 /**
  * The neutral event for one failed recipient matched to one email. It names
- * that row, so the rule marks it and no other, and carries the row's stored
- * server id (SES's, for a club on SES that also names a mailbox), so the
- * suppression counts a mailbox report and an SES report of one bounce once
- * (`INV-INT-039`).
+ * that row, so the rule marks it and no other. The id it carries is what the
+ * suppression tells one bounce from the next by (`INV-INT-039`): the row's
+ * stored server id when it has one (SES's, for a club on SES that also names
+ * a mailbox, so a mailbox report and an SES report of one bounce count once),
+ * else the Message-ID the app sent, the only id an ordinary mail server's
+ * report has, so a report read again after a failed run counts once too.
  */
 function mailboxBounceEvent(recipient: FailedRecipient, email: MatchedEmail): DeliveryFeedbackEvent {
   const kind = bounceKind(recipient.status);
@@ -85,7 +90,7 @@ function mailboxBounceEvent(recipient: FailedRecipient, email: MatchedEmail): De
     service: "bounce-mailbox",
     kind,
     recipients: [normalizeEmailAddress(email.to)],
-    providerMessageId: email.providerMessageId,
+    providerMessageId: email.providerMessageId ?? email.messageId,
     sentMessageIds: [email.messageId],
     emailLogId: email.id,
     reportId: null,
@@ -124,9 +129,9 @@ export async function applyMailboxBounce(raw: Buffer | string, now: Date): Promi
   const applied = new Set<string>();
   let emailLogsMarked = 0;
   for (const recipient of failed) {
-    const reported = [recipient.finalRecipient, recipient.originalRecipient].filter(
-      (address): address is string => Boolean(address),
-    );
+    const reported = [recipient.finalRecipient, recipient.originalRecipient]
+      .filter((address): address is string => Boolean(address))
+      .map(normalizeEmailAddress);
     const email = emails.find(
       (row) => !applied.has(row.id) && row.messageId && reported.includes(normalizeEmailAddress(row.to)),
     );

@@ -4599,9 +4599,11 @@ another address, and any other mail change nothing. A report read again finds
 its row already `BOUNCED` and changes nothing. The job lists only mail that
 arrived within the same 30 days. **Stated limits:** a bounce that is not a
 standard report (plain text only) is not read, nor is one whose
-human-readable part runs past the first 256 KiB the job reads; a crash after
-the row is marked but before the suppression is written loses that
-suppression, because the report then matches no row.
+human-readable part runs past the first 256 KiB the job reads. The rule
+writes the suppression before the mark, and a mailbox bounce carries the
+row's stored server id or else its Message-ID, so a run that dies between the
+two reads the report again, finds the row still markable, marks it, and does
+not count the suppression twice.
 
 ```text
 email queued -> send attempted -> sent

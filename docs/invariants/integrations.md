@@ -1134,29 +1134,28 @@ only when it names an email the app sent, to that address.
 - **One adapter.** `email/mailbox-bounce-feedback.ts` turns a standard
   delivery status notification (`multipart/report;
   report-type=delivery-status`, `email/delivery-status-notification.ts`) into
-  the `INV-INT-044` event. Anything else, a delay warning included, is not a
-  bounce.
+  the `INV-INT-044` event. A delay warning is not a bounce.
 - **Forgery.** The failed recipient must be the `to` of an `EmailLog` row,
   sent within 30 days and still markable, whose Message-ID the report
   returns. An outsider cannot name that random id; a recipient who can blocks
   only their own address. The event names only that row and address.
 - **Kind.** `5.x.x` is a permanent bounce, `4.x.x` on a failed recipient a
-  temporary one; the suppression threshold is unchanged. No complaints.
-- **Read twice, nothing changes:** the row is `BOUNCED`.
+  temporary one, under the existing threshold. No complaints.
+- **Read twice, nothing changes:** the row is `BOUNCED`. The mark is
+  written last and the event carries the row's stored id or Message-ID, so
+  an interrupted run finishes on the next read, counting once.
 - **The job** (`email/bounce-mailbox-job.ts`, every 30 minutes) is SKIPPED
   with no mailbox. It opens the folder read-only over TLS, lists only the
   window's mail, reads only reports' first 256 KiB, at most 200 messages a
   run under a session deadline, and saves the folder's UIDVALIDITY and last
   finished UID, guarded on the mailbox it read. A failure records a fixed
-  outcome, failing the run.
+  outcome.
 - **The password** is in the credential store. A new server or user name
   needs it in the same save, claimed on the server read; the job reads both
   in one uncached snapshot. The server must resolve only to public
-  addresses. Changing it is Full Admin with a recent sign-in.
-- **No new lock** (`INV-LOCK-001`): the rule's guarded update and the guarded
-  position write.
-- **Limits.** Non-standard bounces are not read. A crash between mark and
-  suppression loses that suppression.
+  addresses. Changes need a recently signed-in Full Admin.
+- **No new lock** (`INV-LOCK-001`): guarded updates only.
+- **Limits.** Non-standard bounces are not read.
 
 Pinned by `delivery-status-notification.test.ts`,
 `mailbox-bounce-feedback.test.ts`, the `bounce-mailbox-*.test.ts` suites and,
