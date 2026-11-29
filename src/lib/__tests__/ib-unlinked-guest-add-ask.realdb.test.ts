@@ -413,6 +413,8 @@ async function buildPrimaryInvoiceAsTheCreateDoes() {
     // against it: $115 is due - not the added guest's $100.
     const { lineTotalCents } = await buildPrimaryInvoiceAsTheCreateDoes();
     expect(lineTotalCents).toBe(PRICE_CENTS + GUEST_CENTS + EARLIER_FEE_CENTS);
+    // The queued allocation carries no amount: its job allocates this figure, the
+    // credit applied and not yet allocated, when it runs against the invoice.
     const allocatedCreditCents = await appliedCreditState.unallocatedAppliedCents(BOOKING_ID);
     expect(allocatedCreditCents).toBe(PRICE_CENTS);
     expect(lineTotalCents - allocatedCreditCents).toBe(DUE_CENTS);
