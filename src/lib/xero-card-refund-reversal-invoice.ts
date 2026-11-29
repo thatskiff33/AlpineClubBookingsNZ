@@ -51,7 +51,8 @@ import {
 import { createXeroPaymentForInvoice } from "@/lib/xero-invoice-payments";
 import { getXeroErrorBodyMessage } from "@/lib/xero-error-shape";
 import { getEffectiveXeroLockDate, getXeroLockDates } from "@/lib/xero-organisation";
-import { asRecord } from "@/lib/xero-json";
+import { asArray, asRecord, readString } from "@/lib/xero-json";
+import { parseRefundMethod } from "@/lib/xero-refund-method";
 import {
   CARD_REFUND_REVERSAL_INVOICE_ROLE,
   CARD_REFUND_REVERSAL_PAYMENT_ROLE,
@@ -201,9 +202,6 @@ async function reversalLink(paymentId: string, closeTaskId: string, role: string
   });
 }
 
-/** Refund methods whose note is not a card note: the reversal never copies one. */
-const NOT_CARD_NOTE_METHODS = new Set(["internet-banking", "account-credit"]);
-
 /**
  * #5235 review (money, `INV-PAY-151`): the item and account code of the
  * payment's latest card refund note still live in Xero, as its line was sent
@@ -236,12 +234,11 @@ async function readCardRefundNoteLineCodes(
   });
   for (const operation of operations) {
     const payload = asRecord(operation.requestPayload);
-    if (typeof payload?.refundMethod === "string" && NOT_CARD_NOTE_METHODS.has(payload.refundMethod)) continue;
-    const notes = Array.isArray(payload?.creditNotes) ? payload.creditNotes : [];
-    const lines = asRecord(notes[0])?.lineItems;
-    const line = asRecord(Array.isArray(lines) ? lines[0] : null);
-    const itemCode = typeof line?.itemCode === "string" && line.itemCode ? line.itemCode : undefined;
-    const accountCode = typeof line?.accountCode === "string" && line.accountCode ? line.accountCode : undefined;
+    const method = parseRefundMethod(payload?.refundMethod);
+    if (method && method !== "card") continue;
+    const line = asRecord(asArray(asRecord(asArray(payload?.creditNotes)[0])?.lineItems)[0]);
+    const itemCode = readString(line?.itemCode) ?? undefined;
+    const accountCode = readString(line?.accountCode) ?? undefined;
     if (itemCode || accountCode) return { ...(itemCode ? { itemCode } : {}), ...(accountCode ? { accountCode } : {}) };
   }
   return null;
