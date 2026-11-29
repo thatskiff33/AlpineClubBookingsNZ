@@ -6240,7 +6240,8 @@ A session carries `lastAuthenticatedAt`, separate from `sessionIssuedAt`.
 password sign-in, no authenticator factor still owed -> lastAuthenticatedAt = now
   an email factor does not count as owed
   jwt sign-in branch, after the member reload, credentials provider only
-authenticator-app challenge consumed -> lastAuthenticatedAt = now
+authenticator-app or passkey challenge consumed -> lastAuthenticatedAt = now
+authenticator-app enrolment (challenge kind TOTP_ENROLMENT) -> sign-in finished, stamp unchanged
 emailed link, Google, recovery code, or emailed code -> stamp unchanged
 a challenge with no proof prefix -> stamp unchanged
 session.update carrying lastAuthenticatedAt or a proof kind -> ignored
@@ -6254,14 +6255,20 @@ replay, expiry, another member, or a forged token -> claim matches nothing, stam
 five wrong authenticator proofs -> the existing two-factor lockout
 wrong password proofs -> the existing per-account password throttle
 requireRecentAuth -> pass while the stamp is at most 5 minutes old; otherwise 403 REAUTH_REQUIRED
+add an app or passkey, or remove a passkey -> requireEnrolmentProof
+  stamp at most 5 minutes old -> pass
+  no app and no passkey held, signed in at most 5 minutes ago -> pass
+  otherwise -> 403 REAUTH_REQUIRED; the enrolment pages may still reach /api/auth/reauth
 the dialog replays the refused request once, body unchanged; a second refusal is not replayed
 ```
 
 To verify: `recent-auth.test.ts` (the window on the frozen clock, the typed
 refusal, and an emailed-link session with no stamp), `auth-session-refresh.test.ts`
 (a client-supplied stamp is ignored; a password or authenticator app writes it;
-an emailed link, Google, a recovery code, and an emailed code do not; a
-consumed reauthentication challenge refreshes it), `session-reauth.test.ts` (an emailed code is
+an emailed link, Google, a recovery code, an emailed code, and an app
+enrolment do not; a consumed reauthentication challenge refreshes it),
+`enrolment-step-up.test.ts` (adding a factor without a recent proof is
+refused), `session-reauth.test.ts` (an emailed code is
 refused and a failed proof counts), `session-reauth.realdb.test.ts` (two
 concurrent consumes, one success), `confirm-its-you-dialog.test.tsx` (the
 replay is once, body unchanged), and `webauthn.realdb.test.ts` (one of two
@@ -6277,7 +6284,7 @@ requirement is recomputed on every session refresh. Nothing here runs until
 not required -> required: becomes Full Admin, gains a role that requires it, or the club turns the policy on
 required, no app or passkey, no grace stamp -> in grace (twoFactorGraceStartedAt = NOW(), set once)
 in grace -> gated: club midnight after (first club date + grace days); 0 days gates at once
-gated -> only /login/enroll, /login/verify, /profile, sign-out and the enrolment APIs answer
+gated -> only /login/enroll, /login/verify, /profile, sign-out, /api/auth/reauth and the enrolment APIs answer
 in grace or gated -> enrolled: authenticator app or passkey saved (an emailed code does not count)
 enrolled -> enrolled: removing the last app or passkey is refused with 400
 enrolled -> reset: another Full Admin after step-up, or `auth:reset-factors`
@@ -6286,6 +6293,7 @@ enrolled -> reset: another Full Admin after step-up, or `auth:reset-factors`
 reset -> gated: the next sign-in of a required officer; no new grace period
 reset -> in grace: a member reset before the rule reached them, on first exposure
 reset -> enrolled: enrolment from a session issued after the reset; an older session gets 409
+  enrolling also needs a recent proof (INV-AUTH-008): a sign-in from the last 5 minutes, or a password confirmation
 required -> not required: the role or policy goes, or the member can no longer sign in
 ```
 

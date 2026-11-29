@@ -180,21 +180,24 @@ function twoFactorRequiredResponse() {
 
 /**
  * The club-wide challenge and the officer enrolment gate, as one answer.
- * No path is passed: none of the allowlisted enrolment routes call these
- * guards, and the path header is caller-supplied on API routes the proxy does
- * not run on. A gated officer is therefore refused on every guarded API
- * route, except the password change a forced change is waiting on (#4620).
+ * No path is read from the request: the path header is caller-supplied on API
+ * routes the proxy does not run on. The enrolment routes do not call these
+ * guards; the step-up route states its own path in `gateRoute`. A gated
+ * officer is therefore refused on every other guarded API route, except the
+ * password change a forced change is waiting on (#4620).
  */
 function factorGateResponse(params: {
   sessionUser?: TwoFactorSessionUser | null;
   member?: TwoFactorGateMember | null;
   allowForcePasswordChange?: boolean;
+  gateRoute?: { pathname: string; method: string };
 }): NextResponse | null {
   const destination = factorGateRedirect({
     sessionUser: params.sessionUser,
     member: params.member,
     allowForcePasswordChange: params.allowForcePasswordChange,
-    pathname: null,
+    pathname: params.gateRoute?.pathname ?? null,
+    method: params.gateRoute?.method ?? null,
     callbackPath: null,
   });
   return destination ? twoFactorRequiredResponse() : null;
@@ -329,6 +332,12 @@ export async function requireAdmin(
 type RequireActiveSessionUserOptions = {
   allowForcePasswordChange?: boolean;
   sessionUser?: TwoFactorSessionUser | null;
+  /**
+   * The calling route's own path and method, written in the route, never read
+   * from a request header. Only the step-up route passes it, so a session
+   * that may enrol can confirm it's them first (INV-AUTH-008).
+   */
+  gateRoute?: { pathname: string; method: string };
 };
 
 /**
@@ -408,6 +417,7 @@ export async function requireActiveSessionUser(
       sessionUser,
       member,
       allowForcePasswordChange: options.allowForcePasswordChange,
+      gateRoute: options.gateRoute,
     });
     if (factorGate) return factorGate;
   }

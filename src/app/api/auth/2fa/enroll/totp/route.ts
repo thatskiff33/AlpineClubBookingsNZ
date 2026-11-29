@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { applyRateLimit, rateLimiters } from "@/lib/rate-limit";
 import { getAuditRequestContext } from "@/lib/audit";
+import { requireEnrolmentProof } from "@/lib/require-recent-auth";
 import { authenticatorEnrolmentBlock } from "@/lib/second-factor-enrolment";
 import {
   enrollTwoFactor,
@@ -51,6 +52,9 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: blocked.error }, { status: blocked.status });
   }
 
+  const proof = await requireEnrolmentProof(guard.session, guard.member);
+  if (!proof.ok) return proof.response;
+
   const jsonBody = await parseJsonRequestBody(request, {
     error: "Invalid JSON payload",
   });
@@ -86,7 +90,9 @@ export async function POST(request: NextRequest) {
     if (reset) return reset;
     throw error;
   }
-  await markTwoFactorSessionVerified("TOTP");
+  // The enrolment code finishes sign-in but never starts the recent-proof
+  // clock (INV-AUTH-008): it proves only that the caller holds the new app.
+  await markTwoFactorSessionVerified("TOTP_ENROLMENT");
 
   return NextResponse.json({ ok: true, recoveryCodes });
 }

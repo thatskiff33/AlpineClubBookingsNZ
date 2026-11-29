@@ -82,6 +82,8 @@ describe("recent authentication window (#4616)", () => {
     expect(recentAuthSignInProofFromChallengeKind("PASSKEY")).toBe("passkey");
     expect(recentAuthSignInProofFromChallengeKind("EMAIL")).toBe("email");
     expect(recentAuthSignInProofFromChallengeKind("RECOVERY")).toBe("recovery");
+    // Setting up a new app finishes sign-in but never starts the clock.
+    expect(recentAuthSignInProofFromChallengeKind("TOTP_ENROLMENT")).toBeNull();
     expect(recentAuthSignInProofFromChallengeKind(null)).toBeNull();
     expect(recentAuthSignInProofFromChallengeKind("password")).toBeNull();
   });

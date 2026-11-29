@@ -17,6 +17,8 @@ vi.mock("@simplewebauthn/browser", async (importOriginal) => ({
 import { WebAuthnError } from "@simplewebauthn/browser";
 
 import { TwoFactorSecurityCard } from "@/app/(authenticated)/profile/two-factor-security-card";
+import { ConfirmItsYouHost } from "@/components/confirm-its-you";
+import { recentAuthRefusalBody } from "@/lib/recent-auth";
 import { NON_DISCOVERABLE_PASSKEY_ERROR } from "@/lib/second-factor-enrolment";
 
 describe("profile passkey card: a key that cannot store a passkey (#4620)", () => {
@@ -52,5 +54,33 @@ describe("profile passkey card: a key that cannot store a passkey (#4620)", () =
     fireEvent.click(screen.getByRole("button", { name: "Add passkey" }));
 
     expect(await screen.findByText("The request was cancelled.")).toBeInTheDocument();
+  });
+});
+
+describe("profile passkey card: adding a passkey needs a recent proof (INV-AUTH-008)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("asks the member to confirm it's them when the server refuses a stale session", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) =>
+        String(input).includes("/webauthn/register/options")
+          ? new Response(JSON.stringify(recentAuthRefusalBody()), { status: 403 })
+          : new Response(JSON.stringify({ factors: ["PASSWORD"] }), { status: 200 }),
+      ),
+    );
+    render(
+      <>
+        <TwoFactorSecurityCard enabled={false} method={null} moduleEnabled passkeys={[]} />
+        <ConfirmItsYouHost />
+      </>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Add passkey" }));
+
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+    expect(mocks.startRegistration).not.toHaveBeenCalled();
   });
 });

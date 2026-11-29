@@ -1,0 +1,347 @@
+/**
+ * Adding a factor needs a recent proof (#4620 review, INV-AUTH-008).
+ *
+ * Without it, whoever holds a session left open could add their own passkey or
+ * authenticator app and then pass "Confirm it's you" with it. A member with no
+ * step-up factor may instead use a sign-in from the last five minutes, so an
+ * officer whose factors were reset, or a passwordless member, can still enrol.
+ */
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { NextRequest, NextResponse } from "next/server";
+
+import { frozenTestNow } from "@/lib/__tests__/helpers/clock";
+import { RECENT_AUTH_WINDOW_MS, recentAuthRefusalBody } from "@/lib/recent-auth";
+
+const mocks = vi.hoisted(() => ({
+  switchOn: { value: true },
+  requireTwoFactorApiSession: vi.fn(),
+  markTwoFactorSessionVerified: vi.fn().mockResolvedValue(undefined),
+  memberHasStoredPasskey: vi.fn().mockResolvedValue(false),
+  createPasskeyRegistrationOptions: vi.fn(),
+  verifyPasskeyRegistration: vi.fn(),
+  deletePasskey: vi.fn(),
+  enrollTwoFactor: vi.fn().mockResolvedValue(["ABCD-EFGH-IJKL"]),
+}));
+
+vi.mock("server-only", () => ({}));
+
+vi.mock("@/lib/officer-sign-in-switch", () => ({
+  get OFFICER_SIGN_IN_ENFORCED() {
+    return mocks.switchOn.value;
+  },
+}));
+
+vi.mock("@/lib/prisma", () => ({ prisma: {} }));
+
+vi.mock("@/lib/two-factor-api", () => ({
+  requireTwoFactorApiSession: mocks.requireTwoFactorApiSession,
+  markTwoFactorSessionVerified: mocks.markTwoFactorSessionVerified,
+  passwordChangeRequiredResponse: () =>
+    NextResponse.json({ error: "Password change required" }, { status: 403 }),
+  twoFactorLockoutResponse: () => null,
+  enrolmentSessionIssuedAt: () => null,
+  factorResetEnrolmentResponse: () => null,
+}));
+
+vi.mock("@/lib/rate-limit", () => ({
+  applyRateLimit: vi.fn().mockReturnValue(null),
+  rateLimiters: { twoFactorVerify: { id: "two-factor-verify" } },
+}));
+
+vi.mock("@/lib/webauthn", () => ({
+  memberHasStoredPasskey: mocks.memberHasStoredPasskey,
+  createPasskeyRegistrationOptions: mocks.createPasskeyRegistrationOptions,
+  verifyPasskeyRegistration: mocks.verifyPasskeyRegistration,
+  deletePasskey: mocks.deletePasskey,
+  verifyPasskeyAssertion: vi.fn(),
+}));
+
+vi.mock("@/lib/two-factor", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/two-factor")>()),
+  enrollTwoFactor: mocks.enrollTwoFactor,
+  recordTwoFactorFailure: vi.fn().mockResolvedValue(null),
+  verifyTotpCode: vi.fn().mockReturnValue(true),
+  generateTotpEnrollment: vi.fn().mockReturnValue({
+    secret: "BASE32SECRET",
+    otpauthUrl: "otpauth://totp/test",
+  }),
+}));
+
+vi.mock("@/lib/audit", () => ({
+  getAuditRequestContext: vi.fn(() => ({})),
+}));
+
+import { DELETE as deletePasskeyRoute } from "@/app/api/auth/2fa/webauthn/[id]/route";
+import { POST as passkeyRegisterOptions } from "@/app/api/auth/2fa/webauthn/register/options/route";
+import { POST as passkeyRegisterVerify } from "@/app/api/auth/2fa/webauthn/register/verify/route";
+import { POST as enrollTotp } from "@/app/api/auth/2fa/enroll/totp/route";
+import { GET as setupTotp } from "@/app/api/auth/2fa/totp/setup/route";
+import {
+  enrolmentProofSatisfied,
+  requireEnrolmentProof,
+} from "@/lib/require-recent-auth";
+
+const NOW = frozenTestNow().getTime();
+const FRESH = NOW - 60_000;
+const STALE = NOW - RECENT_AUTH_WINDOW_MS - 1000;
+
+type Factors = { app?: boolean; passkey?: boolean };
+type Clock = { stampedAt?: number; signedInAt?: number };
+/** What the session says about the club-wide module and the officer rule. */
+type Gates = {
+  moduleRequired?: boolean;
+  moduleVerified?: boolean;
+  officerRequired?: boolean;
+};
+
+function member(factors: Factors) {
+  return {
+    id: "member-1",
+    email: "member@example.test",
+    firstName: "Member",
+    lastName: "Example",
+    active: true,
+    forcePasswordChange: false,
+    twoFactorEnabled: factors.app === true,
+    twoFactorMethod: factors.app ? ("TOTP" as const) : null,
+    totpSecret: factors.app ? "encrypted-secret" : null,
+    twoFactorFailedAttempts: 0,
+    twoFactorLockedUntil: null,
+  };
+}
+
+function session(clock: Clock, gates: Gates = {}) {
+  return {
+    user: {
+      id: "member-1",
+      twoFactorRequired: gates.moduleRequired === true,
+      twoFactorVerified: gates.moduleVerified === true,
+      officerTwoFactorRequired: gates.officerRequired === true,
+      twoFactorSatisfiesOfficer: false,
+      lastAuthenticatedAt: clock.stampedAt,
+      sessionIssuedAt: clock.signedInAt ?? STALE,
+    },
+  };
+}
+
+function signedIn(factors: Factors, clock: Clock, gates: Gates = {}) {
+  mocks.memberHasStoredPasskey.mockResolvedValue(factors.passkey === true);
+  mocks.requireTwoFactorApiSession.mockResolvedValue({
+    ok: true,
+    session: session(clock, gates),
+    member: member(factors),
+  });
+}
+
+function request(path: string, method = "POST", body?: unknown) {
+  return new NextRequest(`http://localhost${path}`, {
+    method,
+    headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+}
+
+const PASSKEY_HOLDER: Factors = { app: true, passkey: true };
+// Authenticator setup is open while the module challenge is owed by someone
+// with no app (here, a passkey holder); enrolment also after it is passed,
+// which is how an open session could plant an app of its own choosing.
+const SETUP_HOLDER: [Factors, Gates] = [{ passkey: true }, { moduleRequired: true }];
+const ENROL_HOLDER: [Factors, Gates] = [
+  { passkey: true },
+  { moduleRequired: true, moduleVerified: true },
+];
+
+const ADD_FACTOR_ROUTES: Array<
+  [string, Factors, Gates, () => Promise<Response>]
+> = [
+  [
+    "passkey options",
+    PASSKEY_HOLDER,
+    {},
+    () => passkeyRegisterOptions(request("/api/auth/2fa/webauthn/register/options")),
+  ],
+  [
+    "passkey verify",
+    PASSKEY_HOLDER,
+    {},
+    () => passkeyRegisterVerify(request("/api/auth/2fa/webauthn/register/verify", "POST", { response: {} })),
+  ],
+  [
+    "passkey removal",
+    PASSKEY_HOLDER,
+    {},
+    () =>
+      deletePasskeyRoute(request("/api/auth/2fa/webauthn/pk-1", "DELETE"), {
+        params: Promise.resolve({ id: "pk-1" }),
+      }),
+  ],
+  ["authenticator setup", ...SETUP_HOLDER, () => setupTotp()],
+  [
+    "authenticator enrolment",
+    ...ENROL_HOLDER,
+    () =>
+      enrollTotp(
+        request("/api/auth/2fa/enroll/totp", "POST", {
+          secret: "BASE32SECRETBASE32",
+          code: "123456",
+        }),
+      ),
+  ],
+];
+
+function nothingWritten() {
+  expect(mocks.createPasskeyRegistrationOptions).not.toHaveBeenCalled();
+  expect(mocks.verifyPasskeyRegistration).not.toHaveBeenCalled();
+  expect(mocks.deletePasskey).not.toHaveBeenCalled();
+  expect(mocks.enrollTwoFactor).not.toHaveBeenCalled();
+  expect(mocks.markTwoFactorSessionVerified).not.toHaveBeenCalled();
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.switchOn.value = true;
+  mocks.createPasskeyRegistrationOptions.mockResolvedValue({
+    ok: true,
+    options: { challenge: "challenge" },
+  });
+  mocks.verifyPasskeyRegistration.mockResolvedValue({ ok: true, passkey: { id: "pk-2" } });
+  mocks.deletePasskey.mockResolvedValue({ ok: true });
+});
+
+afterEach(() => {
+  mocks.switchOn.value = true;
+});
+
+describe("enrolmentProofSatisfied", () => {
+  const cases: Array<[string, Clock, boolean, boolean]> = [
+    ["a fresh stamp, factor held", { stampedAt: FRESH }, true, true],
+    ["a fresh stamp, no factor", { stampedAt: FRESH }, false, true],
+    ["a stale stamp, factor held, fresh sign-in", { stampedAt: STALE, signedInAt: FRESH }, true, false],
+    ["no stamp, factor held, fresh sign-in", { signedInAt: FRESH }, true, false],
+    ["no stamp, no factor, fresh sign-in", { signedInAt: FRESH }, false, true],
+    ["a stale stamp, no factor, fresh sign-in", { stampedAt: STALE, signedInAt: FRESH }, false, true],
+    ["no stamp, no factor, stale sign-in", { signedInAt: STALE }, false, false],
+    ["a stale stamp, no factor, stale sign-in", { stampedAt: STALE, signedInAt: STALE }, false, false],
+    ["no stamp, no factor, no sign-in time", {}, false, false],
+  ];
+
+  it.each(cases)("%s", (_name, clock, holdsStepUpFactor, expected) => {
+    expect(
+      enrolmentProofSatisfied({
+        lastAuthenticatedAt: clock.stampedAt,
+        sessionIssuedAt: clock.signedInAt,
+        holdsStepUpFactor,
+        nowMs: NOW,
+      }),
+    ).toBe(expected);
+  });
+
+  it("holds the sign-in exactly to the five-minute window", () => {
+    const input = { lastAuthenticatedAt: undefined, holdsStepUpFactor: false };
+    const edge = NOW - RECENT_AUTH_WINDOW_MS;
+    expect(enrolmentProofSatisfied({ ...input, sessionIssuedAt: edge, nowMs: NOW })).toBe(true);
+    expect(enrolmentProofSatisfied({ ...input, sessionIssuedAt: edge - 1, nowMs: NOW })).toBe(false);
+  });
+});
+
+describe("requireEnrolmentProof", () => {
+  it("passes everything without reading factors while officer sign-in is off", async () => {
+    mocks.switchOn.value = false;
+    const result = await requireEnrolmentProof(null, member({ app: true }));
+    expect(result.ok).toBe(true);
+    expect(mocks.memberHasStoredPasskey).not.toHaveBeenCalled();
+  });
+
+  it("refuses a caller with no session", async () => {
+    const result = await requireEnrolmentProof(null, member({}));
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.response.status).toBe(401);
+  });
+
+  it("does not look up passkeys when the stamp is fresh", async () => {
+    const result = await requireEnrolmentProof(session({ stampedAt: FRESH }), member({}));
+    expect(result.ok).toBe(true);
+    expect(mocks.memberHasStoredPasskey).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["an authenticator app", { app: true }],
+    ["a passkey", { passkey: true }],
+  ] as const)("asks a member holding %s to confirm, even just signed in", async (_name, factors) => {
+    mocks.memberHasStoredPasskey.mockResolvedValue(factors.passkey === true);
+    const result = await requireEnrolmentProof(
+      session({ stampedAt: STALE, signedInAt: FRESH }),
+      member(factors),
+    );
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.response.status).toBe(403);
+      await expect(result.response.json()).resolves.toEqual(recentAuthRefusalBody());
+    }
+  });
+});
+
+describe("adding a factor with officer sign-in on", () => {
+  // Defect walk 1: an open session registers its own passkey, then would pass
+  // step-up with it. Defect walk 2: it sets up its own authenticator app.
+  it.each(ADD_FACTOR_ROUTES)(
+    "refuses %s for a session that holds a factor and has not confirmed lately",
+    async (_name, factors, gates, call) => {
+      signedIn(factors, { stampedAt: STALE, signedInAt: FRESH }, gates);
+      const response = await call();
+      expect(response.status).toBe(403);
+      await expect(response.json()).resolves.toEqual(recentAuthRefusalBody());
+      nothingWritten();
+    },
+  );
+
+  it("refuses a passkey to a stale session whose only factor is a passkey", async () => {
+    signedIn({ passkey: true }, { signedInAt: STALE });
+    const response = await passkeyRegisterOptions(request("/api/auth/2fa/webauthn/register/options"));
+    expect(response.status).toBe(403);
+    await expect(response.json()).resolves.toEqual(recentAuthRefusalBody());
+    nothingWritten();
+  });
+
+  it("refuses a member with no factor once their sign-in is older than five minutes", async () => {
+    signedIn({}, { signedInAt: STALE });
+    const response = await passkeyRegisterOptions(request("/api/auth/2fa/webauthn/register/options"));
+    expect(response.status).toBe(403);
+    await expect(response.json()).resolves.toEqual(recentAuthRefusalBody());
+  });
+
+  it("lets a member who just confirmed add a passkey", async () => {
+    signedIn({ app: true }, { stampedAt: FRESH });
+    const response = await passkeyRegisterOptions(request("/api/auth/2fa/webauthn/register/options"));
+    expect(response.status).toBe(200);
+    expect(mocks.createPasskeyRegistrationOptions).toHaveBeenCalled();
+  });
+
+  it("lets a member with no factor enrol an app straight after signing in, with no stamp", async () => {
+    // A Google or emailed-link sign-in writes no stamp; the fresh sign-in is the proof.
+    signedIn({}, { signedInAt: FRESH }, { officerRequired: true });
+    expect((await setupTotp()).status).toBe(200);
+    const response = await enrollTotp(
+      request("/api/auth/2fa/enroll/totp", "POST", {
+        secret: "BASE32SECRETBASE32",
+        code: "123456",
+      }),
+    );
+    expect(response.status).toBe(200);
+    // The enrolment finishes sign-in under a kind that never starts the clock.
+    expect(mocks.markTwoFactorSessionVerified).toHaveBeenCalledWith("TOTP_ENROLMENT");
+  });
+
+  it("lets the same flows through while officer sign-in is off", async () => {
+    mocks.switchOn.value = false;
+    for (const [, factors, gates, call] of ADD_FACTOR_ROUTES) {
+      signedIn(factors, { stampedAt: STALE }, gates);
+      const response = await call();
+      expect(response.status).toBe(200);
+    }
+    expect(mocks.createPasskeyRegistrationOptions).toHaveBeenCalled();
+    expect(mocks.deletePasskey).toHaveBeenCalled();
+    expect(mocks.enrollTwoFactor).toHaveBeenCalled();
+  });
+});

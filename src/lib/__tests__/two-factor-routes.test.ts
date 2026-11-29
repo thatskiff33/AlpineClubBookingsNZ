@@ -201,7 +201,7 @@ describe("two-factor auth routes", () => {
     expect(mocks.markTwoFactorSessionVerified).toHaveBeenCalledWith("EMAIL");
   });
 
-  it("enrolls an authenticator app and records that proof", async () => {
+  it("enrolls an authenticator app and records it as an enrolment, not a step-up proof", async () => {
     const response = await enrollTotp(
       request("/api/auth/2fa/enroll/totp", {
         secret: "BASE32SECRETBASE32",
@@ -210,7 +210,7 @@ describe("two-factor auth routes", () => {
     );
 
     expect(response.status).toBe(200);
-    expect(mocks.markTwoFactorSessionVerified).toHaveBeenCalledWith("TOTP");
+    expect(mocks.markTwoFactorSessionVerified).toHaveBeenCalledWith("TOTP_ENROLMENT");
   });
 
   it("verifies recovery codes for enrolled accounts", async () => {

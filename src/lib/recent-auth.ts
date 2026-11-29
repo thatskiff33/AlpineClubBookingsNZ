@@ -10,6 +10,9 @@ import { satisfiesOfficerSecondFactor } from "@/lib/second-factor-enrolment";
 
 export const RECENT_AUTH_WINDOW_MS = 5 * 60 * 1000;
 
+/** Where the confirm dialog proves the person again. */
+export const REAUTH_ROUTE_PATH = "/api/auth/reauth";
+
 /** The refusal `requireRecentAuth` returns and the dialog recognises. */
 export const REAUTH_REQUIRED_CODE = "REAUTH_REQUIRED";
 
@@ -99,6 +102,8 @@ export function passwordSignInOwesStrongerFactor(input: {
 /**
  * The verify-route method prefixed into a two-factor challenge, as a sign-in
  * proof. Anything else, including a token minted with no prefix, is not one.
+ * `TOTP_ENROLMENT` (the code that sets up a new app) is deliberately not one:
+ * adding a factor never starts the clock (INV-AUTH-008).
  */
 export function recentAuthSignInProofFromChallengeKind(
   kind: string | null,

@@ -322,14 +322,25 @@ export async function verifyTwoFactorEmailCode(memberId: string, code: string) {
   return updated.count === 1;
 }
 
-/** Prefixed into the hashed session challenge before the secret. */
-export type TwoFactorChallengeProof = "TOTP" | "EMAIL" | "RECOVERY" | "PASSKEY";
+/**
+ * Prefixed into the hashed session challenge before the secret.
+ * `TOTP_ENROLMENT` is the code that sets up a new authenticator app: it
+ * finishes the sign-in challenge but never starts the recent-proof clock
+ * (INV-AUTH-008), so whoever adds a factor cannot use it as step-up.
+ */
+export type TwoFactorChallengeProof =
+  | "TOTP"
+  | "TOTP_ENROLMENT"
+  | "EMAIL"
+  | "RECOVERY"
+  | "PASSKEY";
 
 function isTwoFactorChallengeProof(
   value: unknown,
 ): value is TwoFactorChallengeProof {
   return (
     value === "TOTP" ||
+    value === "TOTP_ENROLMENT" ||
     value === "EMAIL" ||
     value === "RECOVERY" ||
     value === "PASSKEY"
@@ -356,7 +367,8 @@ export function twoFactorChallengeProofKind(
 // by the jwt callback, so a client-forged POST to /api/auth/session can never
 // flip twoFactorVerified.
 //
-// The proof kind is a prefix of that token (`TOTP.`, `EMAIL.`, `RECOVERY.`, `PASSKEY.`)
+// The proof kind is a prefix of that token (`TOTP.`, `TOTP_ENROLMENT.`, `EMAIL.`,
+// `RECOVERY.`, `PASSKEY.`)
 // and is inside the hashed secret, so swapping the prefix fails the hash.
 //
 // Not refused while a ring is missing (#4456 review): short-lived, like the email

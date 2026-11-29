@@ -181,29 +181,30 @@ This file holds only the rules.
   `requireRecentAuth` in
   [`require-recent-auth.ts`](../../src/lib/require-recent-auth.ts) is the one
   check (`INV-SSOT`). Listed routes call it (`INV-AUTH-010`). While the
-  officer sign-in switch is off, the check does not read the session, and a
-  missing stamp still passes. While the switch is on, it passes only when
-  `lastAuthenticatedAt` is a finite epoch millisecond and is not older than
-  five minutes, and a missing stamp fails closed.
+  officer sign-in switch is off it passes without reading the session. While
+  on, it passes only when `lastAuthenticatedAt` is a finite epoch millisecond
+  no older than five minutes; a missing stamp fails closed.
 - **The five minutes is a security floor, not a club setting.**
 - **A password proof writes the stamp only when no authenticator factor is
-  still owed.** An email factor does not count as owed, so that password step
-  writes it and the later emailed code does not. An authenticator-app consume
-  writes it, including enrolment, and so does a passkey sign-in. An emailed
-  link, Google, a recovery code, and an emailed code do not, and none of them
-  clears a stamp already there.
-  The `jwt` callback in [`auth.ts`](../../src/lib/auth.ts) decides this from
-  server-side facts: the credentials provider, the member row after reload,
-  and the kind prefixed into the hashed two-factor challenge. A
-  reauthentication challenge still writes it. A `session.update()` payload
-  that carries the time, or a proof kind, is ignored. Each challenge is
-  server-minted, stored as a keyed hash, and bound to one member. The
-  reauthentication challenge is consumed by one status-guarded claim.
+  still owed.** An email factor is not owed. An authenticator-app or passkey
+  sign-in writes it. Enrolment never does: the code that sets up an app is
+  challenge kind `TOTP_ENROLMENT`. An emailed link, Google, a recovery code
+  and an emailed code do not, and none clears a stamp already there.
+  The `jwt` callback in [`auth.ts`](../../src/lib/auth.ts) decides from
+  server-side facts only, including the kind prefixed into the hashed
+  two-factor challenge. A reauthentication challenge writes it. A
+  `session.update()` payload carrying the time or a proof kind is ignored.
+  Each challenge is server-minted, stored as a keyed hash and bound to one
+  member; the reauthentication challenge is consumed by one status-guarded
+  claim.
+- **Adding an app or passkey, or removing a passkey, needs a recent stamp**
+  (`requireEnrolmentProof`). A member holding neither may instead use a
+  sign-in from the last five minutes. A session the factor gate holds for
+  enrolment may still open the confirm route.
 - **The confirm dialog accepts an authenticator-app code, a passkey once one
   exists (`INV-AUTH-009`), or the password only when the person has neither.**
-  An emailed code and a recovery code are never accepted there. A failed proof
-  counts toward the two-factor lockout, or the per-account password throttle
-  when the proof is the password.
+  Never an emailed or recovery code. A failed proof counts toward the
+  two-factor lockout, or the password throttle for a password.
 - **The confirm dialog replays the refused request once, with the same body.**
 
 ## INV-AUTH-009
@@ -280,8 +281,8 @@ This file holds only the rules.
   Resetting a required officer closes their grace. A member reset before the
   rule reached them still gets their first grace period. The deadline is a
   club civil date (`INV-DATE`). After it, only the enrolment pages, the
-  profile security card, and sign-out stay open, and a forced password
-  change, which enrolment waits for. While the release constant is off, nobody
+  profile security card, the confirm route (`INV-AUTH-008`) and sign-out stay
+  open, and a forced password change, which enrolment waits for. While the release constant is off, nobody
   is required and nothing is stamped. #4620 is the edit that turns the constant
   on.
 - **A required officer's app or passkey is owed at a password sign-in.** That

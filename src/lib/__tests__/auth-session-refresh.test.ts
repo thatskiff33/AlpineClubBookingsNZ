@@ -1111,6 +1111,30 @@ describe("auth session refresh", () => {
     );
   });
 
+  it("finishes sign-in on an authenticator-app enrolment but leaves the stamp as it was", async () => {
+    // Adding a factor never starts the clock (INV-AUTH-008): the code that sets
+    // up a new app proves only that the caller holds that app.
+    signedInMember();
+    mockConsumeTwoFactorSessionChallenge.mockResolvedValue(true);
+    const enrolled = await authConfig.callbacks.jwt?.({
+      token: {
+        id: "member-1",
+        sessionIssuedAt: Date.now(),
+        lastAuthenticatedAt: 1_000,
+      },
+      trigger: "update",
+      session: {
+        user: { twoFactorChallengeToken: `TOTP_ENROLMENT.${"ab".repeat(32)}` },
+      },
+    } as never);
+    expect(enrolled).toEqual(
+      expect.objectContaining({
+        lastAuthenticatedAt: 1_000,
+        twoFactorVerified: true,
+      }),
+    );
+  });
+
   it("does not stamp a recovery-code sign-in, and does not read a proof kind off the session", async () => {
     signedInMember({ twoFactorEnabled: true, twoFactorMethod: "TOTP" });
     mockLoadEffectiveModuleFlags.mockResolvedValue({ twoFactor: true });

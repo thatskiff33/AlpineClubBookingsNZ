@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { generateTotpEnrollment } from "@/lib/two-factor";
+import { requireEnrolmentProof } from "@/lib/require-recent-auth";
 import { authenticatorEnrolmentBlock } from "@/lib/second-factor-enrolment";
 import {
   passwordChangeRequiredResponse,
@@ -30,6 +31,9 @@ export async function GET() {
   if (blocked) {
     return NextResponse.json({ error: blocked.error }, { status: blocked.status });
   }
+
+  const proof = await requireEnrolmentProof(guard.session, guard.member);
+  if (!proof.ok) return proof.response;
 
   return NextResponse.json(
     generateTotpEnrollment(`${guard.member.email} (${guard.member.firstName})`),

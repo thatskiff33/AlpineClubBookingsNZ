@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { fetchWithRecentAuth } from "@/components/confirm-its-you";
 import { FocusedActionError } from "@/components/focused-action-error";
 import { RetiredRecoveryCodesNotice } from "@/components/retired-recovery-codes-notice";
 import { apiErrorMessageFromResponse } from "@/lib/api-error-message";
@@ -96,7 +97,7 @@ export function TwoFactorSecurityCard({
     setLoading(true);
     setError("");
     try {
-      const optionsResponse = await fetch("/api/auth/2fa/webauthn/register/options", {
+      const optionsResponse = await fetchWithRecentAuth("/api/auth/2fa/webauthn/register/options", {
         method: "POST",
         credentials: "same-origin",
       });
@@ -109,7 +110,7 @@ export function TwoFactorSecurityCard({
       const credential = await startRegistration({
         optionsJSON: optionsJSON as Parameters<typeof startRegistration>[0]["optionsJSON"],
       });
-      const verifyResponse = await fetch("/api/auth/2fa/webauthn/register/verify", {
+      const verifyResponse = await fetchWithRecentAuth("/api/auth/2fa/webauthn/register/verify", {
         method: "POST",
         credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
@@ -147,7 +148,7 @@ export function TwoFactorSecurityCard({
     setRemovingId(id);
     setError("");
     try {
-      const response = await fetch(`/api/auth/2fa/webauthn/${id}`, {
+      const response = await fetchWithRecentAuth(`/api/auth/2fa/webauthn/${id}`, {
         method: "DELETE",
         credentials: "same-origin",
       });

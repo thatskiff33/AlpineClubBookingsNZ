@@ -330,6 +330,9 @@ describe("two-factor helpers", () => {
     expect(createCall.data.tokenHash).not.toBe(token);
     const swapped = `EMAIL.${token.slice("TOTP.".length)}`;
     expect(twoFactorChallengeProofKind(swapped)).toBe("EMAIL");
+    expect(twoFactorChallengeProofKind(`TOTP_ENROLMENT.${token.slice("TOTP.".length)}`)).toBe(
+      "TOTP_ENROLMENT",
+    );
     expect(hashTwoFactorCode(swapped)).not.toBe(createCall.data.tokenHash);
     expect(twoFactorChallengeProofKind(token.slice("TOTP.".length))).toBeNull();
     expect(createCall.data.expiresAt.getTime()).toBeGreaterThan(Date.now());

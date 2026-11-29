@@ -630,14 +630,16 @@ dialog then sends the original request once more, with the same body.
 
 **What is stored.** The session token carries `lastAuthenticatedAt`. A password
 sign-in writes it only when no authenticator factor is still owed (an email
-factor does not count as owed). An authenticator-app code writes it, including
-when that code enrols the app. An emailed link, Google, a recovery code, and
-an emailed code do not, and none of them clears a stamp already there.
+factor does not count as owed). An authenticator-app code or a passkey at
+sign-in writes it; the code that enrols a new app does not. An emailed link,
+Google, a recovery code, and an emailed code do not, and none of them clears a
+stamp already there.
 Consuming a single-use `SessionReauthChallenge` still writes it. That
 reauthentication challenge is a keyed hash bound to that member, with a
 two-minute life. Separately, the two-factor session challenge is stored as a
-keyed hash of a token whose prefix is the kind (`TOTP`, `EMAIL`, or
-`RECOVERY`), so the browser cannot set the time or the kind. The five minutes
+keyed hash of a token whose prefix is the kind (`TOTP`, `TOTP_ENROLMENT`,
+`PASSKEY`, `EMAIL`, or `RECOVERY`), so the browser cannot set the time or the
+kind. The five minutes
 is a security floor, not a club setting (`INV-AUTH-008`).
 
 **Failed attempts.** A wrong authenticator code counts toward the existing
@@ -650,10 +652,14 @@ free guessing oracle.
 
 - **The routes that ask are listed in `step-up-routes.ts` (#4619).** Until
   #4620 turns the check on, none of them asks.
-- **Adding a factor does not yet ask for a fresh proof (#4620).** An
-  authenticator app's enrolment code starts the clock, and a just-added
-  passkey is offered by the dialog, so whoever holds an open session could
-  pass it. The check stays off while this is open.
+- **Adding a factor asks for a fresh proof first (#4620 review).** Adding an
+  authenticator app or a passkey, or removing a passkey, needs a confirmation
+  from the last five minutes, made with a factor the member already holds. A
+  member with no app or passkey may instead use a sign-in from the last five
+  minutes, so an officer whose factors were reset can enrol straight after
+  signing in, by password, Google or emailed link. After that, they confirm
+  with their password; a member with no password signs out and back in. An
+  officer past grace can still open the dialog from the enrolment pages.
 - **A passkey confirms the same way it signs in (`INV-AUTH-009`).** The dialog
   offers it only for a passkey this member has saved. The public key is not
   in the session or the audit row.
@@ -678,8 +684,8 @@ report, the reset button and both routes are absent or answer 404.
 **Grace.** The first refresh that finds an officer required without an app or
 passkey stamps `twoFactorGraceStartedAt` once, with the database clock. Grace
 is a club setting, 0 to 60 days (14 by default), counted in club days. After
-it, the officer reaches only the enrolment pages, the profile security card
-and sign-out. An officer who is also being made to change their password can
+it, the officer reaches only the enrolment pages, the profile security card,
+"Confirm it's you" and sign-out. An officer who is also being made to change their password can
 still do that, because enrolment waits for it; the signed-in pages hold back
 the "confirm your details" wizard until they have enrolled, because it would
 cover the passkey card and could not be saved. A required officer cannot

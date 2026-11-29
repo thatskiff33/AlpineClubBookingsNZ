@@ -31,6 +31,14 @@ import { describe, expect, it } from "vitest";
 import { requireClubTimeZone } from "@/lib/club-time";
 import { buildOfficerTwoFactorClaims } from "@/lib/officer-two-factor-claims";
 import {
+  passwordSignInOwesStrongerFactor,
+  RECENT_AUTH_WINDOW_MS,
+  REAUTH_ROUTE_PATH,
+  recentAuthSignInCounts,
+  type RecentAuthSignInProof,
+} from "@/lib/recent-auth";
+import { enrolmentProofSatisfied } from "@/lib/require-recent-auth";
+import {
   authenticatorEnrolmentBlock,
   isSecondFactorEnrolled,
   PROFILE_SECURITY_HREF,
@@ -289,4 +297,79 @@ describe("officer lock-out walk (#4620)", () => {
       factorGateRedirect({ sessionUser, pathname: "/admin", callbackPath: "/admin", now: NOW }),
     ).toBe("/login/enroll?callbackUrl=%2Fadmin");
   });
+});
+
+/**
+ * Adding a factor needs a recent proof (INV-AUTH-008). After a reset the
+ * officer holds no factor and every session has ended, so the next sign-in
+ * must be able to enrol whatever it was proved with, and a session that has
+ * since gone stale must be able to confirm and then enrol.
+ */
+describe("officer enrolment after a factor reset (#4620 review)", () => {
+  const reset = STATES.find((entry) => entry.name.startsWith("just reset"));
+  if (!reset) throw new Error("the reset state is missing from STATES");
+  const STALE = NOW.getTime() - RECENT_AUTH_WINDOW_MS - 1000;
+  const SIGN_INS: RecentAuthSignInProof[] = ["password", "google", "magic-link"];
+
+  for (const phase of PHASES) {
+    describe(phase.label, () => {
+      const { claims, sessionUser } = fullAdminSession(reset, phase);
+      const member = { twoFactorEnabled: false, forcePasswordChange: false };
+
+      it("is gated, so the walk is not vacuous", () => {
+        expect(claims.officerTwoFactorRequired).toBe(true);
+        expect(claims.twoFactorSatisfiesOfficer).toBe(false);
+      });
+
+      it.each(SIGN_INS)("may enrol straight after a %s sign-in", (proof) => {
+        const owes = passwordSignInOwesStrongerFactor({
+          moduleRequired: phase.on,
+          officerRequired: claims.officerTwoFactorRequired,
+          twoFactorEnabled: reset.twoFactorEnabled,
+          twoFactorMethod: reset.twoFactorMethod,
+          hasPasskey: reset.hasPasskey,
+        });
+        const stamped = recentAuthSignInCounts(proof, owes);
+        expect(
+          enrolmentProofSatisfied({
+            lastAuthenticatedAt: stamped ? NOW.getTime() : undefined,
+            sessionIssuedAt: NOW.getTime(),
+            holdsStepUpFactor: false,
+            nowMs: NOW.getTime(),
+          }),
+        ).toBe(true);
+      });
+
+      it("is refused once stale, may reach step-up, and may enrol after it", () => {
+        expect(
+          enrolmentProofSatisfied({
+            lastAuthenticatedAt: undefined,
+            sessionIssuedAt: STALE,
+            holdsStepUpFactor: false,
+            nowMs: NOW.getTime(),
+          }),
+        ).toBe(false);
+        for (const method of ["GET", "POST"]) {
+          expect(
+            factorGateRedirect({
+              sessionUser,
+              member,
+              pathname: REAUTH_ROUTE_PATH,
+              method,
+              now: NOW,
+            }),
+          ).toBeNull();
+        }
+        // With no factor the step-up proof is the password; it writes the stamp.
+        expect(
+          enrolmentProofSatisfied({
+            lastAuthenticatedAt: NOW.getTime(),
+            sessionIssuedAt: STALE,
+            holdsStepUpFactor: false,
+            nowMs: NOW.getTime(),
+          }),
+        ).toBe(true);
+      });
+    });
+  }
 });
