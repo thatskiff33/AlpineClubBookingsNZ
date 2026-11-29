@@ -16,7 +16,12 @@ import {
   twoFactorLockoutResponse,
 } from "@/lib/two-factor-api";
 import { parseJsonRequestBody } from "@/lib/api-json";
-import { officerSignInChallengePending } from "@/lib/second-factor-enrolment";
+import {
+  FINISH_SIGN_IN_BEFORE_ENROLMENT_ERROR,
+  officerSignInChallengePending,
+} from "@/lib/second-factor-enrolment";
+import { enrolmentWaitsForSignInChallenge } from "@/lib/officer-two-factor-claims";
+import { memberHasStoredPasskey } from "@/lib/webauthn";
 
 const enrollEmailSchema = z
   .object({
@@ -58,6 +63,21 @@ export async function POST(request: NextRequest) {
     return NextResponse.json(
       { error: "Two-factor authentication is already enrolled" },
       { status: 409 },
+    );
+  }
+
+  // ALP-810 (INV-AUTH-012): a member who already holds a factor answers the
+  // sign-in challenge with it; enrolling another would stand in for it.
+  if (
+    enrolmentWaitsForSignInChallenge({
+      ...guard.session.user,
+      twoFactorEnabled: guard.member.twoFactorEnabled,
+      hasPasskey: await memberHasStoredPasskey(guard.member.id),
+    })
+  ) {
+    return NextResponse.json(
+      { error: FINISH_SIGN_IN_BEFORE_ENROLMENT_ERROR },
+      { status: 403 },
     );
   }
 

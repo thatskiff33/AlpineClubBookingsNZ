@@ -2,7 +2,12 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { applyRateLimit, rateLimiters } from "@/lib/rate-limit";
 import { getAuditRequestContext } from "@/lib/audit";
-import { authenticatorEnrolmentBlock } from "@/lib/second-factor-enrolment";
+import {
+  authenticatorEnrolmentBlock,
+  FINISH_SIGN_IN_BEFORE_ENROLMENT_ERROR,
+} from "@/lib/second-factor-enrolment";
+import { enrolmentWaitsForSignInChallenge } from "@/lib/officer-two-factor-claims";
+import { memberHasStoredPasskey } from "@/lib/webauthn";
 import {
   enrollTwoFactor,
   recordTwoFactorFailure,
@@ -50,6 +55,21 @@ export async function POST(request: NextRequest) {
   });
   if (blocked) {
     return NextResponse.json({ error: blocked.error }, { status: blocked.status });
+  }
+
+  // ALP-810 (INV-AUTH-012): a member who already holds a factor answers the
+  // sign-in challenge with it; enrolling another would stand in for it.
+  if (
+    enrolmentWaitsForSignInChallenge({
+      ...guard.session.user,
+      twoFactorEnabled: guard.member.twoFactorEnabled,
+      hasPasskey: await memberHasStoredPasskey(guard.member.id),
+    })
+  ) {
+    return NextResponse.json(
+      { error: FINISH_SIGN_IN_BEFORE_ENROLMENT_ERROR },
+      { status: 403 },
+    );
   }
 
   const jsonBody = await parseJsonRequestBody(request, {

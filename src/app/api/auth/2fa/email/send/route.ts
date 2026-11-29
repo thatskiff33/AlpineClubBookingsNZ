@@ -2,7 +2,12 @@ import { NextRequest, NextResponse } from "next/server";
 import { sendTwoFactorCodeEmail } from "@/lib/email";
 import { applyRateLimit, rateLimiters } from "@/lib/rate-limit";
 import { createTwoFactorEmailCode } from "@/lib/two-factor";
-import { officerSignInChallengePending } from "@/lib/second-factor-enrolment";
+import {
+  FINISH_SIGN_IN_BEFORE_ENROLMENT_ERROR,
+  officerSignInChallengePending,
+} from "@/lib/second-factor-enrolment";
+import { enrolmentWaitsForSignInChallenge } from "@/lib/officer-two-factor-claims";
+import { memberHasStoredPasskey } from "@/lib/webauthn";
 import {
   passwordChangeRequiredResponse,
   requireTwoFactorApiSession,
@@ -53,6 +58,23 @@ export async function POST(request: NextRequest) {
     return NextResponse.json(
       { error: "Email codes are not enrolled for this account" },
       { status: 400 },
+    );
+  }
+
+  // ALP-810 (INV-AUTH-012): with no emailed code enrolled this send starts
+  // enrolment. A member who already holds a factor answers the sign-in
+  // challenge with it; enrolling another would stand in for it.
+  if (
+    !guard.member.twoFactorEnabled &&
+    enrolmentWaitsForSignInChallenge({
+      ...guard.session.user,
+      twoFactorEnabled: guard.member.twoFactorEnabled,
+      hasPasskey: await memberHasStoredPasskey(guard.member.id),
+    })
+  ) {
+    return NextResponse.json(
+      { error: FINISH_SIGN_IN_BEFORE_ENROLMENT_ERROR },
+      { status: 403 },
     );
   }
 

@@ -19,6 +19,13 @@ export const PROFILE_SECURITY_HREF = "/profile#security";
 export const NON_DISCOVERABLE_PASSKEY_ERROR =
   "That key can't save a passkey for signing in. Try a different device or key.";
 
+/**
+ * Said when a sign-in factor may not be enrolled until the session has
+ * passed its sign-in challenge (ALP-810).
+ */
+export const FINISH_SIGN_IN_BEFORE_ENROLMENT_ERROR =
+  "Finish signing in before changing your authenticator.";
+
 export function isSecondFactorEnrolled(input: {
   twoFactorEnabled?: boolean | null;
   hasPasskey?: boolean | null;
@@ -148,7 +155,7 @@ export function authenticatorEnrolmentBlock(input: {
   if (officerSignInChallengePending(input)) {
     return {
       status: 403,
-      error: "Finish signing in before changing your authenticator.",
+      error: FINISH_SIGN_IN_BEFORE_ENROLMENT_ERROR,
     };
   }
   if (officerMayEnrolAuthenticatorApp(input)) {
@@ -161,7 +168,7 @@ export function authenticatorEnrolmentBlock(input: {
     ) {
       return {
         status: 403,
-        error: "Finish signing in before changing your authenticator.",
+        error: FINISH_SIGN_IN_BEFORE_ENROLMENT_ERROR,
       };
     }
     return null;

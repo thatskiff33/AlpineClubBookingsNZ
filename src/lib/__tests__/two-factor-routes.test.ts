@@ -25,6 +25,7 @@ const mocks = vi.hoisted(() => ({
   }),
   createPasskeyRegistrationOptions: vi.fn(),
   verifyPasskeyRegistration: vi.fn(),
+  memberHasStoredPasskey: vi.fn().mockResolvedValue(false),
 }));
 
 vi.mock("@/lib/two-factor-api", () => ({
@@ -85,6 +86,7 @@ vi.mock("@/lib/two-factor", () => ({
 vi.mock("@/lib/webauthn", () => ({
   createPasskeyRegistrationOptions: mocks.createPasskeyRegistrationOptions,
   verifyPasskeyRegistration: mocks.verifyPasskeyRegistration,
+  memberHasStoredPasskey: mocks.memberHasStoredPasskey,
 }));
 
 vi.mock("@/lib/audit", () => ({
@@ -113,6 +115,7 @@ function sessionGuard(overrides?: {
   return {
     ok: true as const,
     session: {
+      expires: "2026-07-02T00:00:00.000Z",
       user: {
         id: "member-1",
         twoFactorRequired: overrides?.required ?? true,
@@ -149,6 +152,7 @@ function request(path: string, body?: unknown) {
 describe("two-factor auth routes", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.memberHasStoredPasskey.mockResolvedValue(false);
     mocks.requireTwoFactorApiSession.mockResolvedValue(sessionGuard());
     mocks.applyRateLimit.mockReturnValue(null);
   });
@@ -405,6 +409,7 @@ describe("an officer's sign-in challenge", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.memberHasStoredPasskey.mockResolvedValue(false);
     mocks.applyRateLimit.mockReturnValue(null);
   });
 
@@ -538,5 +543,81 @@ describe("an officer's sign-in challenge", () => {
     expect(mocks.enrollTwoFactor).not.toHaveBeenCalled();
     expect(mocks.generateTotpEnrollment).not.toHaveBeenCalled();
     expect(mocks.markTwoFactorSessionVerified).not.toHaveBeenCalled();
+  });
+});
+
+// ALP-810 (INV-AUTH-012): under the module, any member who already holds a
+// factor answers the sign-in challenge with it. A passkey does not set
+// `twoFactorEnabled`, so the module's own "already enrolled" checks miss a
+// passkey-only member; the shared rule refuses them. A member with no factor
+// still enrols, which is how they get one.
+describe("enrolment while a member's sign-in challenge is open", () => {
+  const enrolmentCalls = [
+    ["send an emailed code", () => sendEmailCode(request("/api/auth/2fa/email/send"))],
+    ["enrol an emailed code", () => enrollEmail(request("/api/auth/2fa/enroll/email", { code: "123456" }))],
+    ["set up an authenticator app", () => setupTotp()],
+    ["enrol an authenticator app", () => enrollTotp(request("/api/auth/2fa/enroll/totp", { secret: "BASE32SECRETBASE32", code: "123456" }))],
+  ] as const;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.applyRateLimit.mockReturnValue(null);
+  });
+
+  it.each(enrolmentCalls)("refuses to %s for a passkey-only member", async (_name, call) => {
+    mocks.memberHasStoredPasskey.mockResolvedValue(true);
+    mocks.requireTwoFactorApiSession.mockResolvedValue(
+      sessionGuard({ required: true, verified: false, enrolled: false }),
+    );
+
+    const response = await call();
+
+    expect(response.status).toBe(403);
+    await expect(response.json()).resolves.toEqual({
+      error: "Finish signing in before changing your authenticator.",
+    });
+    expect(mocks.createTwoFactorEmailCode).not.toHaveBeenCalled();
+    expect(mocks.sendTwoFactorCodeEmail).not.toHaveBeenCalled();
+    expect(mocks.verifyTwoFactorEmailCode).not.toHaveBeenCalled();
+    expect(mocks.enrollTwoFactor).not.toHaveBeenCalled();
+    expect(mocks.generateTotpEnrollment).not.toHaveBeenCalled();
+    expect(mocks.markTwoFactorSessionVerified).not.toHaveBeenCalled();
+  });
+
+  it.each(enrolmentCalls)("lets a member with no factor %s", async (_name, call) => {
+    mocks.memberHasStoredPasskey.mockResolvedValue(false);
+    mocks.requireTwoFactorApiSession.mockResolvedValue(
+      sessionGuard({ required: true, verified: false, enrolled: false }),
+    );
+
+    const response = await call();
+
+    expect(response.status).toBe(200);
+  });
+
+  it("still sends the emailed challenge to a member enrolled with email and a passkey", async () => {
+    mocks.memberHasStoredPasskey.mockResolvedValue(true);
+    mocks.requireTwoFactorApiSession.mockResolvedValue(
+      sessionGuard({ required: true, verified: false, enrolled: true, method: "EMAIL" }),
+    );
+
+    const response = await sendEmailCode(request("/api/auth/2fa/email/send"));
+
+    expect(response.status).toBe(200);
+    expect(mocks.sendTwoFactorCodeEmail).toHaveBeenCalled();
+  });
+
+  it("lets a passkey-only member enrol an authenticator app once the challenge is passed", async () => {
+    mocks.memberHasStoredPasskey.mockResolvedValue(true);
+    mocks.requireTwoFactorApiSession.mockResolvedValue(
+      sessionGuard({ required: true, verified: true, enrolled: false }),
+    );
+
+    const response = await enrollTotp(
+      request("/api/auth/2fa/enroll/totp", { secret: "BASE32SECRETBASE32", code: "123456" }),
+    );
+
+    expect(response.status).toBe(200);
+    expect(mocks.enrollTwoFactor).toHaveBeenCalled();
   });
 });

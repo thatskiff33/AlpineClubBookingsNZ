@@ -62,7 +62,11 @@ import { POST as verifyCode } from "@/app/api/auth/2fa/verify/route";
 import { authenticationAllowed } from "@/app/api/auth/2fa/webauthn/guard";
 
 import { requireClubTimeZone } from "@/lib/club-time";
-import { buildOfficerTwoFactorClaims, signInChallengeOwed } from "@/lib/officer-two-factor-claims";
+import {
+  buildOfficerTwoFactorClaims,
+  enrolmentWaitsForSignInChallenge,
+  signInChallengeOwed,
+} from "@/lib/officer-two-factor-claims";
 import {
   authenticatorEnrolmentBlock,
   isSecondFactorEnrolled,
@@ -515,6 +519,40 @@ describe("officer sign-in challenge walk (ALP-810)", () => {
         const off = signedIn({ state, who, moduleOn: true, release: false });
         const on = signedIn({ state, who, moduleOn: true, release: true });
         expect(on.owed).toBe(off.owed);
+      }
+    }
+  });
+
+  // A new factor waits for the sign-in challenge only when the member already
+  // holds one that answers it; that member can always finish with it. A
+  // member with nothing enrolled is never held back, so enrolment stays their
+  // way in.
+  it("holds enrolment back only from someone who can finish the challenge", async () => {
+    for (const who of [OFFICER, MEMBER, KIOSK]) {
+      for (const state of FACTORS) {
+        for (const moduleOn of [false, true]) {
+          for (const release of [false, true]) {
+            const session = signedIn({ state, who, moduleOn, release });
+            const factors = {
+              twoFactorEnabled: state.twoFactorEnabled,
+              hasPasskey: state.hasPasskey,
+            };
+            const waits = enrolmentWaitsForSignInChallenge({ ...session.sessionUser, ...factors });
+            const label = `${who.label}, ${state.name}, module ${moduleOn}, release ${release}`;
+            expect(waits, label).toBe(session.owed && isSecondFactorEnrolled(state));
+            if (waits) {
+              expect((await finishes(session, state)).length, label).toBeGreaterThan(0);
+            }
+            expect(
+              enrolmentWaitsForSignInChallenge({
+                ...session.sessionUser,
+                ...factors,
+                twoFactorVerified: true,
+              }),
+              label,
+            ).toBe(false);
+          }
+        }
       }
     }
   });

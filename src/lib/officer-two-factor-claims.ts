@@ -8,6 +8,7 @@
 
 import {
   isOfficerTwoFactorRequired,
+  isSecondFactorEnrolled,
   satisfiesOfficerSecondFactor,
   type OfficerTwoFactorAssignment,
 } from "@/lib/second-factor-enrolment";
@@ -148,4 +149,31 @@ export function signInChallengeOwed(user: {
   officerSignInChallenge?: boolean | null;
 }): boolean {
   return user.twoFactorRequired === true || user.officerSignInChallenge === true;
+}
+
+/**
+ * Whether a new sign-in factor must wait until this session has passed its
+ * sign-in challenge (ALP-810, INV-AUTH-012). True when a challenge is owed
+ * and not yet passed and the member already holds a factor that can answer
+ * it: for a required officer their app or passkey, for anyone else under the
+ * module any enrolled factor. A member with no factor yet may still enrol,
+ * which is how they first get one. Enrolling a factor marks the session
+ * verified, so without this a password alone would stand in for the factor
+ * the member already has.
+ */
+export function enrolmentWaitsForSignInChallenge(input: {
+  twoFactorRequired?: boolean | null;
+  officerSignInChallenge?: boolean | null;
+  twoFactorVerified?: boolean | null;
+  twoFactorEnabled?: boolean | null;
+  hasPasskey?: boolean | null;
+}): boolean {
+  if (!signInChallengeOwed(input) || input.twoFactorVerified === true) return false;
+  return (
+    input.officerSignInChallenge === true ||
+    isSecondFactorEnrolled({
+      twoFactorEnabled: input.twoFactorEnabled,
+      hasPasskey: input.hasPasskey,
+    })
+  );
 }
