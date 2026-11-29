@@ -515,4 +515,28 @@ describe("an officer's sign-in challenge", () => {
     expect(mocks.enrollTwoFactor).not.toHaveBeenCalled();
     expect(mocks.generateTotpEnrollment).not.toHaveBeenCalled();
   });
+
+  // Under the module a passkey-only officer has no app or email enrolled, so
+  // the module's own checks would let a password alone enrol a new factor and
+  // mark the session verified with it.
+  it.each([
+    ["send an emailed code", () => sendEmailCode(request("/api/auth/2fa/email/send"))],
+    ["enrol an emailed code", () => enrollEmail(request("/api/auth/2fa/enroll/email", { code: "123456" }))],
+    ["set up an authenticator app", () => setupTotp()],
+    ["enrol an authenticator app", () => enrollTotp(request("/api/auth/2fa/enroll/totp", { secret: "BASE32SECRET", code: "123456" }))],
+  ])("refuses to %s for a passkey-only officer under the module", async (_name, call) => {
+    mocks.requireTwoFactorApiSession.mockResolvedValue(
+      sessionGuard({ required: true, verified: false, officerChallenge: true, enrolled: false }),
+    );
+
+    const response = await call();
+
+    expect(response.status).toBe(403);
+    expect(mocks.createTwoFactorEmailCode).not.toHaveBeenCalled();
+    expect(mocks.sendTwoFactorCodeEmail).not.toHaveBeenCalled();
+    expect(mocks.verifyTwoFactorEmailCode).not.toHaveBeenCalled();
+    expect(mocks.enrollTwoFactor).not.toHaveBeenCalled();
+    expect(mocks.generateTotpEnrollment).not.toHaveBeenCalled();
+    expect(mocks.markTwoFactorSessionVerified).not.toHaveBeenCalled();
+  });
 });

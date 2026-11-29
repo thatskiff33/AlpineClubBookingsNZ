@@ -706,6 +706,9 @@ module or that claim. The challenge takes an app code, a passkey or a
 recovery code; an emailed code is refused with 403 and not counted as a
 wrong attempt, and the verify page does not offer it. A recovery code
 finishes the challenge but never counts as a fresh proof (`INV-AUTH-008`).
+While it is open, the routes that send or enrol an emailed code or set up an
+authenticator app refuse the session with 403, so a password alone cannot
+enrol a new factor in place of a passkey (`officerSignInChallengePending`).
 An officer with only an emailed code is not challenged while the module is
 off: they see the grace reminder, then the enrolment gate. Once the switch is
 on, an officer's open session is sent to verify on its next request, and an

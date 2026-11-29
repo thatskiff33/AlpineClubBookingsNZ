@@ -23,6 +23,7 @@ export async function GET() {
     twoFactorVerified: guard.session.user.twoFactorVerified,
     officerTwoFactorRequired: guard.session.user.officerTwoFactorRequired,
     twoFactorSatisfiesOfficer: guard.session.user.twoFactorSatisfiesOfficer,
+    officerSignInChallenge: guard.session.user.officerSignInChallenge,
     twoFactorEnabled: guard.member.twoFactorEnabled,
     twoFactorMethod: guard.member.twoFactorMethod,
     refuseVerifiedModuleSession: true,

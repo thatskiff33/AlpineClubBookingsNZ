@@ -16,6 +16,7 @@ import {
   twoFactorLockoutResponse,
 } from "@/lib/two-factor-api";
 import { parseJsonRequestBody } from "@/lib/api-json";
+import { officerSignInChallengePending } from "@/lib/second-factor-enrolment";
 
 const enrollEmailSchema = z
   .object({
@@ -41,6 +42,15 @@ export async function POST(request: NextRequest) {
     return NextResponse.json(
       { error: "Two-factor authentication is not required" },
       { status: 400 },
+    );
+  }
+
+  // ALP-810 (INV-AUTH-012): an emailed code never completes an officer's
+  // challenge, so it is neither sent nor enrolled while one is open.
+  if (officerSignInChallengePending(guard.session.user)) {
+    return NextResponse.json(
+      { error: "Use your authenticator app or passkey" },
+      { status: 403 },
     );
   }
 

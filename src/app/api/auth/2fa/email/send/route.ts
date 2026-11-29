@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { sendTwoFactorCodeEmail } from "@/lib/email";
 import { applyRateLimit, rateLimiters } from "@/lib/rate-limit";
 import { createTwoFactorEmailCode } from "@/lib/two-factor";
+import { officerSignInChallengePending } from "@/lib/second-factor-enrolment";
 import {
   passwordChangeRequiredResponse,
   requireTwoFactorApiSession,
@@ -26,6 +27,15 @@ export async function POST(request: NextRequest) {
     return NextResponse.json(
       { error: "Two-factor authentication is not required" },
       { status: 400 },
+    );
+  }
+
+  // ALP-810 (INV-AUTH-012): an emailed code never completes an officer's
+  // challenge, so it is neither sent nor enrolled while one is open.
+  if (officerSignInChallengePending(guard.session.user)) {
+    return NextResponse.json(
+      { error: "Use your authenticator app or passkey" },
+      { status: 403 },
     );
   }
 
