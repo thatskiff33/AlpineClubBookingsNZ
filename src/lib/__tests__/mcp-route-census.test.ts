@@ -14,7 +14,6 @@ import { MEMBERSHIP_MCP_ACTIONS } from "@/lib/mcp/catalogue/membership";
 import {
   classifyMcpRoute,
   MCP_EXACT_EXCLUDED_ROUTES,
-  MCP_NOT_YET_TASKS,
   MCP_PERMANENT_EXCLUSION_REASONS,
   mcpPermanentExclusion,
 } from "@/lib/mcp/exclusions";
@@ -28,6 +27,7 @@ import {
   STEP_UP_ROUTES,
   stepUpRouteKey,
 } from "@/lib/step-up-routes";
+import { stripComments } from "@/lib/__tests__/support/strip-comments";
 import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
 
 // The census parses every API route file once: a few seconds on an idle
@@ -346,45 +346,24 @@ describe("AI app action census (ALP-653, INV-MCP-006)", { timeout: CENSUS_TIMEOU
   });
 
   it("names a real reason on every exclusion", () => {
-    const tasks = new Set<string>(Object.values(MCP_NOT_YET_TASKS));
     const permanent = new Set<string>(Object.keys(MCP_PERMANENT_EXCLUSION_REASONS));
     for (const route of routeMethods) {
       const result = classifyMcpRoute(route.file, route.method);
       if (result.kind !== "excluded") continue;
-      const known = result.reason.startsWith("not-yet:")
-        ? tasks.has(result.reason.slice("not-yet:".length))
-        : permanent.has(result.reason);
-      expect(known, `${route.method} ${route.file}: ${result.reason}`).toBe(true);
+      expect(permanent.has(result.reason), `${route.method} ${route.file}: ${result.reason}`).toBe(true);
     }
   });
 
-  // ALP-718 decided its member routes; ALP-719 the Bookings & Beds officer
-  // routes; ALP-722 the Lodge Operations ones; ALP-724 the Support & System
-  // and Admin Overview ones.
-  it.each(["ALP-718", "ALP-719", "ALP-722", "ALP-724"])("leaves no route waiting on %s, which decided its routes", (task) => {
-    expect(Object.values(MCP_NOT_YET_TASKS)).not.toContain(task);
-    const waiting = routeMethods
-      .filter((route) => {
-        const result = classifyMcpRoute(route.file, route.method);
-        return result.kind === "excluded" && result.reason === `not-yet:${task}`;
-      })
-      .map((route) => stepUpRouteKey(route.file, route.method));
-    expect(waiting).toEqual([]);
-  });
-
-  it("leaves no route waiting on ALP-720, which decided the Membership admin area", () => {
-    expect(Object.values(MCP_NOT_YET_TASKS)).not.toContain("ALP-720");
-    const membership = routeMethods.filter(
-      (route) => getAdminRouteRequirement(adminRouteApiPath(route.file), route.method)?.area === "membership",
-    );
-    expect(membership.length).toBeGreaterThan(100);
-    for (const route of membership) {
-      const result = classifyMcpRoute(route.file, route.method);
-      expect(result.kind, `${route.method} ${route.file}`).not.toBe("unclassified");
-      if (result.kind === "excluded") expect(result.reason, `${route.method} ${route.file}`).not.toMatch(/^not-yet:/);
-    }
-    // The area is finished: a new membership route has to be decided, not deferred.
-    expect(classifyMcpRoute("src/app/api/admin/lockers/brand-new/route.ts", "GET")).toEqual({ kind: "unclassified" });
+  // ALP-727 retired the staged `not-yet:` reasons. Every member route and every
+  // officer area is decided, so nothing may be deferred again: a route is an
+  // action, a permanent reason, or a census failure. The real protection is the
+  // type (a reason is a permanent key) with the real-reason test above; this
+  // fails fast if the staging machinery is written back in.
+  it("defers no route: no not-yet classification remains (ALP-727)", () => {
+    const code = stripComments(readFileSync("src/lib/mcp/exclusions.ts", "utf8"));
+    expect(code).not.toMatch(/not-yet|NOT_YET|DECIDED_ADMIN_AREAS/);
+    // A new route in a decided officer area has no deferral to fall back on.
+    expect(classifyMcpRoute("src/app/api/admin/members/brand-new/route.ts", "GET")).toEqual({ kind: "unclassified" });
   });
 
   it("runs every Membership action on a route the area gates, answering a connection through its shape", () => {
@@ -394,8 +373,7 @@ describe("AI app action census (ALP-653, INV-MCP-006)", { timeout: CENSUS_TIMEOU
     }
   });
 
-  it("leaves no route waiting on ALP-723, which decided the Content admin area", () => {
-    expect(Object.values(MCP_NOT_YET_TASKS)).not.toContain("ALP-723");
+  it("keeps only the Content file uploads on the website (ALP-723)", () => {
     const content = routeMethods.filter(
       (route) => getAdminRouteRequirement(adminRouteApiPath(route.file), route.method)?.area === "content",
     );
@@ -403,7 +381,6 @@ describe("AI app action census (ALP-653, INV-MCP-006)", { timeout: CENSUS_TIMEOU
     const excluded: string[] = [];
     for (const route of content) {
       const result = classifyMcpRoute(route.file, route.method);
-      expect(result.kind, `${route.method} ${route.file}`).not.toBe("unclassified");
       if (result.kind === "excluded") excluded.push(`${route.method} ${adminRouteApiPath(route.file)} ${result.reason}`);
     }
     // Only the file uploads stay on the website; nothing in the area needs a fresh proof.
@@ -412,8 +389,6 @@ describe("AI app action census (ALP-653, INV-MCP-006)", { timeout: CENSUS_TIMEOU
       "POST /api/admin/image-manager/upload needs-browser",
       "POST /api/admin/site-style/logo needs-browser",
     ]);
-    // The area is finished: a new content route has to be decided, not deferred.
-    expect(classifyMcpRoute("src/app/api/admin/site-banners/brand-new/route.ts", "GET")).toEqual({ kind: "unclassified" });
   });
 
   it("runs every Content action on a route the area gates", () => {
@@ -423,34 +398,7 @@ describe("AI app action census (ALP-653, INV-MCP-006)", { timeout: CENSUS_TIMEOU
     }
   });
 
-  it("brings every Bookings & Beds officer route in, or keeps it website-only for a stated reason", () => {
-    const bookingsRoutes = routeMethods.filter(
-      (route) => getAdminRouteRequirement(adminRouteApiPath(route.file), route.method)?.area === "bookings",
-    );
-    expect(bookingsRoutes.length).toBeGreaterThan(90);
-    for (const route of bookingsRoutes) {
-      const result = classifyMcpRoute(route.file, route.method);
-      const key = stepUpRouteKey(route.file, route.method);
-      expect(result.kind === "action" || (result.kind === "excluded" && !result.reason.startsWith("not-yet:")), key).toBe(true);
-    }
-    // A new route in a decided area is not covered by a neighbour's decision.
-    expect(classifyMcpRoute("src/app/api/admin/bookings/[id]/brand-new/route.ts", "POST")).toEqual({
-      kind: "unclassified",
-    });
-  });
-
-  it("brings every Lodge Operations officer route in, or keeps it website-only for a stated reason", () => {
-    const lodgeRoutes = routeMethods.filter(
-      (route) => getAdminRouteRequirement(adminRouteApiPath(route.file), route.method)?.area === "lodge",
-    );
-    expect(lodgeRoutes.length).toBeGreaterThan(70);
-    const undecided = lodgeRoutes
-      .filter((route) => {
-        const result = classifyMcpRoute(route.file, route.method);
-        return !(result.kind === "action" || (result.kind === "excluded" && !result.reason.startsWith("not-yet:")));
-      })
-      .map((route) => stepUpRouteKey(route.file, route.method));
-    expect(undecided).toEqual([]);
+  it("keeps the Lodge Operations kiosk, access and privacy routes website-only for a stated reason", () => {
     // The kiosk, its PIN and the display screens stay with the kiosk; door
     // codes and the links that let someone in stay on the website.
     const reason = (file: string, method: string) => classifyMcpRoute(`src/app/api/${file}/route.ts`, method);
@@ -468,25 +416,9 @@ describe("AI app action census (ALP-653, INV-MCP-006)", { timeout: CENSUS_TIMEOU
     // member-guest save is (owner decision D-18): an app may read it, never save it.
     expect(reason("admin/lodges/[id]/roster-settings", "GET").kind).toBe("action");
     expect(reason("admin/lodges/[id]/roster-settings", "PUT")).toEqual({ kind: "excluded", reason: "privacy-posture" });
-    // A new route in the decided area is not covered by a neighbour's decision.
-    expect(classifyMcpRoute("src/app/api/admin/hut-leaders/brand-new/route.ts", "GET")).toEqual({
-      kind: "unclassified",
-    });
   });
 
-  it("brings every Support & System and Admin Overview route in, or keeps it website-only for a stated reason", () => {
-    const supportRoutes = routeMethods.filter((route) => {
-      const area = getAdminRouteRequirement(adminRouteApiPath(route.file), route.method)?.area;
-      return area === "support" || area === "overview";
-    });
-    expect(supportRoutes.length).toBeGreaterThan(70);
-    const undecided = supportRoutes
-      .filter((route) => {
-        const result = classifyMcpRoute(route.file, route.method);
-        return !(result.kind === "action" || (result.kind === "excluded" && !result.reason.startsWith("not-yet:")));
-      })
-      .map((route) => stepUpRouteKey(route.file, route.method));
-    expect(undecided).toEqual([]);
+  it("keeps the Support & System settings and fresh-proof routes website-only for a stated reason", () => {
     const reason = (file: string, method: string) => classifyMcpRoute(`src/app/api/${file}/route.ts`, method);
     // The AI app connection settings stay website-only for good.
     expect(reason("admin/mcp/settings", "GET")).toEqual({ kind: "excluded", reason: "auth-flow" });
@@ -587,22 +519,6 @@ describe("AI app action census (ALP-653, INV-MCP-006)", { timeout: CENSUS_TIMEOU
       expect(action.requires?.area, action.id).toBe("finance");
       expect(source.includes(guard), `${action.id} calls ${guard}`).toBe(true);
     }
-  });
-
-  it("leaves no route waiting on ALP-721, which decided the Finance admin area", () => {
-    expect(Object.values(MCP_NOT_YET_TASKS)).not.toContain("ALP-721");
-    const finance = routeMethods.filter(
-      (route) => getAdminRouteRequirement(adminRouteApiPath(route.file), route.method)?.area === "finance",
-    );
-    expect(finance.length).toBeGreaterThan(60);
-    for (const route of finance) {
-      const result = classifyMcpRoute(route.file, route.method);
-      expect(result.kind, `${route.method} ${route.file}`).not.toBe("unclassified");
-      if (result.kind === "excluded") expect(result.reason, `${route.method} ${route.file}`).not.toMatch(/^not-yet:/);
-    }
-    // Finance is finished: a new finance route has to be decided, not deferred.
-    expect(classifyMcpRoute("src/app/api/admin/xero/brand-new/route.ts", "GET")).toEqual({ kind: "unclassified" });
-    expect(classifyMcpRoute("src/app/api/finance/brand-new/route.ts", "GET")).toEqual({ kind: "unclassified" });
   });
 
   it("keeps the Finance money and setup routes the owner kept website-only off the catalogue", () => {
@@ -823,12 +739,11 @@ describe("AI app action census (ALP-653, INV-MCP-006)", { timeout: CENSUS_TIMEOU
   });
 
   it("leaves nothing under the member family and cancellation routes undecided", () => {
-    // ALP-795 removed their not-yet rule: a new route there fails the census until decided.
+    // A new route there fails the census until decided.
     expect(classifyMcpRoute("src/app/api/members/brand-new/route.ts", "GET")).toEqual({ kind: "unclassified" });
   });
 
   it("decides every lodge-life route (ALP-796) and its officer powers (ALP-722)", () => {
-    expect(Object.values(MCP_NOT_YET_TASKS)).not.toContain("ALP-796");
     const route = (file: string, method: string) => classifyMcpRoute(`src/app/api/${file}/route.ts`, method);
     const actionId = (file: string, method: string) => {
       const result = route(file, method);
@@ -853,14 +768,7 @@ describe("AI app action census (ALP-653, INV-MCP-006)", { timeout: CENSUS_TIMEOU
     expect(route("food-orders/[id]/price", "PUT")).toEqual({ kind: "unclassified" });
   });
 
-  it("leaves no member route waiting: stage 2 (ALP-718's five follow-ons) decided them all", () => {
-    const stage2 = ["ALP-718", "ALP-794", "ALP-795", "ALP-796", "ALP-797"];
-    for (const task of stage2) expect(Object.values(MCP_NOT_YET_TASKS)).not.toContain(task);
-    const waiting = routeMethods.filter((route) => {
-      const result = classifyMcpRoute(route.file, route.method);
-      return result.kind === "excluded" && stage2.some((task) => result.reason === `not-yet:${task}`);
-    });
-    expect(waiting).toEqual([]);
+  it("leaves no member route undecided: stage 2 (ALP-718's five follow-ons) decided them all", () => {
     // A new route beside the group and whole-lodge routes is undecided, not waiting.
     expect(classifyMcpRoute("src/app/api/group-bookings/[code]/brand-new/route.ts", "POST")).toEqual({
       kind: "unclassified",

@@ -144,7 +144,7 @@
     "@radix-ui/react-select": "^2.4.1",
     "@radix-ui/react-slot": "^1.5.0",
     "@radix-ui/react-tabs": "^1.2.1",
-    "@sentry/nextjs": "11.12.0",
+    "@sentry/nextjs": "11.16.0",
     "@simplewebauthn/browser": "14.0.0",
     "@simplewebauthn/server": "14.1.0",
     "@stripe/react-stripe-js": "^6.12.0",
@@ -203,7 +203,7 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "@types/sanitize-html": "^2.16.2",
-    "@vitest/coverage-v8": "^5.1.0",
+    "@vitest/coverage-v8": "^5.1.1",
     "bcryptjs": "^3.0.3",
     "dotenv": "^18.0.10",
     "eslint": "^10.15.0",
@@ -217,6 +217,6 @@
     "tsx": "^4.23.15",
     "typescript": "^6",
     "vite": "^8.3.8",
-    "vitest": "^5.1.0"
+    "vitest": "^5.1.1"
   }
 }

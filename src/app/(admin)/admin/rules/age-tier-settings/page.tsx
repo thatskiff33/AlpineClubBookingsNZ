@@ -222,7 +222,7 @@ export default function AgeTierSettingsPage() {
 
       <Card ref={boundariesCardRef}>
         <CardHeader className="flex flex-row items-center justify-between">
-          <CardTitle>Age Tier Boundaries</CardTitle>
+          <CardTitle headingLevel={2}>Age Tier Boundaries</CardTitle>
           {!editing && (
             <ViewOnlyActionButton
               canEdit={canEdit}
@@ -429,7 +429,7 @@ export default function AgeTierSettingsPage() {
 
       <Card>
         <CardHeader>
-          <CardTitle>Current Boundaries</CardTitle>
+          <CardTitle headingLevel={2}>Current Boundaries</CardTitle>
         </CardHeader>
         <CardContent>
           <AdminDataTable>
