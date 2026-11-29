@@ -1,0 +1,369 @@
+"use client";
+
+import { useState } from "react";
+import { useSession } from "next-auth/react";
+
+import { useClubTime } from "@/components/club-time-provider";
+import { FocusedActionError } from "@/components/focused-action-error";
+import { PolicyFeedback } from "@/components/admin/booking-policies/policy-feedback";
+import { AdminViewOnlySectionBanner, ViewOnlyActionButton } from "@/components/admin/view-only-action";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { SecretInput } from "@/components/ui/secret-input";
+import { useActionFailure } from "@/hooks/use-action-failure";
+import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
+import { saveRefusalFromResponse, useSectionEditState } from "@/hooks/use-section-edit-state";
+import { isFullAdmin } from "@/lib/access-roles";
+import { apiRefusalFromResponse, refusalMessageOr } from "@/lib/api-error-message";
+import {
+  BOUNCE_MAILBOX_DEFAULTS,
+  BOUNCE_MAILBOX_LIMITS,
+  BOUNCE_MAILBOX_TLS_LABEL,
+  type BounceMailboxDraft,
+  type BounceMailboxTlsMode,
+} from "@/lib/email/bounce-mailbox-settings-shared";
+
+const ENDPOINT = "/api/admin/email-bounce-mailbox";
+const LOAD_FALLBACK = "Failed to load the bounce mailbox settings";
+const SAVE_FALLBACK = "Failed to save the bounce mailbox";
+const TURN_OFF_FALLBACK = "Failed to turn off bounce reading";
+
+type CheckOutcome = "OK" | "UNREACHABLE" | "SIGN_IN_FAILED" | "FOLDER_NOT_FOUND" | "FAILED";
+
+/** What GET, PUT and DELETE answer (`getBounceMailboxStatus`). */
+type BounceMailboxStatusPayload = {
+  settings: BounceMailboxDraft | null;
+  password: "set" | "not-set" | "needs-reentry";
+  lastCheckedAt: string | null;
+  lastCheckOutcome: CheckOutcome | null;
+  lastBouncesApplied: number | null;
+};
+
+/** The form: the stored fields, plus a password typed this edit (never loaded). */
+type Draft = BounceMailboxDraft & { password: string; configured: boolean };
+
+const CHECK_OUTCOME_TEXT: Record<CheckOutcome, string> = {
+  OK: "read the mailbox",
+  UNREACHABLE: "could not reach the mail server",
+  SIGN_IN_FAILED: "could not sign in: check the user name and password",
+  FOLDER_NOT_FOUND: "could not find the folder",
+  FAILED: "stopped part-way, and carries on from there next time",
+};
+
+const EMPTY_DRAFT: Draft = { host: "", username: "", ...BOUNCE_MAILBOX_DEFAULTS, password: "", configured: false };
+
+function toDraft(payload: BounceMailboxStatusPayload): Draft {
+  return payload.settings
+    ? { ...payload.settings, password: "", configured: true }
+    : EMPTY_DRAFT;
+}
+
+/**
+ * Admin → System → Email deliverability: the club's bounce mailbox (#5517,
+ * INV-INT-045). A club whose mail server sends "delivery failed" messages back
+ * to a mailbox names it here, and the bounce job reads it every 30 minutes.
+ *
+ * The canonical settings section (`docs/ARCHITECTURE.md` → "Admin/member
+ * layer"): read-only on mount, Edit → Save/Cancel, dirty-gated Save. Editing is
+ * Full Admin only, as the route enforces: the server named here is where the
+ * password is sent. The password is write-only: it is typed, never shown back.
+ */
+export function BounceMailboxSection() {
+  const clubTime = useClubTime();
+  const canEditSupport = useAdminAreaEditAccess("support");
+  const { data: session } = useSession();
+  const canEdit =
+    canEditSupport === undefined ? undefined : canEditSupport && Boolean(session?.user && isFullAdmin(session.user));
+  const [status, setStatus] = useState<BounceMailboxStatusPayload | null>(null);
+  const [confirmingTurnOff, setConfirmingTurnOff] = useState(false);
+  const [turningOff, setTurningOff] = useState(false);
+  const turnOffFailure = useActionFailure();
+
+  const section = useSectionEditState<Draft>({
+    initial: EMPTY_DRAFT,
+    load: async (signal) => {
+      const res = await fetch(ENDPOINT, { signal });
+      if (!res.ok) throw await apiRefusalFromResponse(res, LOAD_FALLBACK);
+      const payload = (await res.json()) as BounceMailboxStatusPayload;
+      setStatus(payload);
+      return toDraft(payload);
+    },
+    save: async (draft) => {
+      const res = await fetch(ENDPOINT, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          host: draft.host,
+          port: draft.port,
+          tls: draft.tls,
+          username: draft.username,
+          folder: draft.folder,
+          ...(draft.password ? { password: draft.password } : {}),
+        }),
+      });
+      if (!res.ok) throw await saveRefusalFromResponse(res, SAVE_FALLBACK);
+      const payload = (await res.json()) as BounceMailboxStatusPayload;
+      setStatus(payload);
+      return toDraft(payload);
+    },
+    successMessage: "Bounce mailbox saved. It is read within 30 minutes.",
+    loadErrorFallback: LOAD_FALLBACK,
+    saveErrorFallback: SAVE_FALLBACK,
+    isDirty: (draft, saved) =>
+      Boolean(draft.password) ||
+      draft.host !== saved.host ||
+      draft.port !== saved.port ||
+      draft.tls !== saved.tls ||
+      draft.username !== saved.username ||
+      draft.folder !== saved.folder,
+  });
+
+  async function turnOff() {
+    turnOffFailure.clear();
+    setTurningOff(true);
+    try {
+      const res = await fetch(ENDPOINT, { method: "DELETE" });
+      if (!res.ok) throw await apiRefusalFromResponse(res, TURN_OFF_FALLBACK);
+      setConfirmingTurnOff(false);
+      await section.reload();
+      section.setSuccess("Bounce reading turned off and the password removed.");
+    } catch (err) {
+      turnOffFailure.fail(refusalMessageOr(err, TURN_OFF_FALLBACK));
+    } finally {
+      setTurningOff(false);
+    }
+  }
+
+  const { draft, editing, saving, dirty, error, success } = section;
+  const fieldClass = editing ? "" : "bg-muted text-muted-foreground";
+
+  const frame = (
+    <>
+      <AdminViewOnlySectionBanner canEdit={canEdit} className="mb-4">
+        You can see the bounce mailbox but not change it. Only a Full Admin can, because the password is sent to the
+        server named here.
+      </AdminViewOnlySectionBanner>
+      <PolicyFeedback
+        error={error}
+        success={success}
+        onClearError={() => section.setError("")}
+        onClearSuccess={() => section.setSuccess("")}
+      />
+      <FocusedActionError
+        id="bounce-mailbox-turn-off-error"
+        error={turnOffFailure.error}
+        attentionKey={turnOffFailure.attentionKey}
+      />
+    </>
+  );
+
+  if (section.loading || !draft) {
+    return (
+      <div>
+        {frame}
+        {section.loading ? <div className="py-8 text-center text-sm text-muted-foreground">Loading...</div> : null}
+      </div>
+    );
+  }
+
+  const lastCheck =
+    status?.lastCheckedAt && status.lastCheckOutcome
+      ? `Last checked ${clubTime.instantDateTime(new Date(status.lastCheckedAt))}: ${CHECK_OUTCOME_TEXT[status.lastCheckOutcome]}` +
+        (status.lastCheckOutcome === "OK" && status.lastBouncesApplied !== null
+          ? `, ${status.lastBouncesApplied} ${status.lastBouncesApplied === 1 ? "bounce" : "bounces"} applied.`
+          : ".")
+      : draft.configured
+        ? "Not checked yet. The first check runs within 30 minutes."
+        : null;
+
+  return (
+    <div>
+      {frame}
+      <Card {...section.sectionRegionProps}>
+        <CardHeader className="flex flex-row items-start justify-between gap-3">
+          <div>
+            <CardTitle {...section.titleProps}>Bounce mailbox</CardTitle>
+            <CardDescription>
+              If your mail server sends &ldquo;delivery failed&rdquo; messages back to a mailbox, name it here. Every 30
+              minutes the site reads it, without changing anything in it, and stops emailing an address that bounces
+              (at once for a permanent failure, from the second for a temporary one). Clubs sending through Amazon SES
+              get bounces from SES and do not need this. Spam complaints are not reported this way.
+            </CardDescription>
+          </div>
+          {!editing && (
+            <ViewOnlyActionButton
+              canEdit={canEdit}
+              describeReason={false}
+              variant="outline"
+              size="sm"
+              onClick={section.startEditing}
+              {...section.editTriggerProps}
+            >
+              {draft.configured ? "Edit" : "Set up"}
+            </ViewOnlyActionButton>
+          )}
+        </CardHeader>
+        <CardContent className="space-y-4">
+          {!draft.configured && !editing ? (
+            <p className="text-sm text-muted-foreground">No bounce mailbox is set up, so bounces are not read.</p>
+          ) : (
+            <>
+              <div className="grid gap-4 sm:grid-cols-[1fr_8rem]">
+                <div className="space-y-2">
+                  <Label htmlFor="bounce-mailbox-host">Mail server (IMAP)</Label>
+                  <Input
+                    id="bounce-mailbox-host"
+                    value={draft.host}
+                    maxLength={BOUNCE_MAILBOX_LIMITS.hostMaxLength}
+                    placeholder="mail.example.org"
+                    onChange={(e) => section.setDraft({ host: e.target.value })}
+                    disabled={!editing}
+                    className={fieldClass}
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="bounce-mailbox-port">Port</Label>
+                  <Input
+                    id="bounce-mailbox-port"
+                    type="number"
+                    min={1}
+                    max={65535}
+                    value={draft.port}
+                    onChange={(e) => {
+                      const port = parseInt(e.target.value, 10);
+                      section.setDraft({ port: Number.isNaN(port) ? 0 : port });
+                    }}
+                    disabled={!editing}
+                    className={fieldClass}
+                  />
+                </div>
+              </div>
+
+              <fieldset className="space-y-2">
+                <legend className="text-sm font-medium">Encryption</legend>
+                {(Object.keys(BOUNCE_MAILBOX_TLS_LABEL) as BounceMailboxTlsMode[]).map((mode) => (
+                  <label key={mode} className="flex items-center gap-2 text-sm">
+                    <input
+                      type="radio"
+                      name="bounce-mailbox-tls"
+                      checked={draft.tls === mode}
+                      onChange={() => section.setDraft({ tls: mode, port: mode === "IMPLICIT" ? 993 : 143 })}
+                      disabled={!editing}
+                    />
+                    {BOUNCE_MAILBOX_TLS_LABEL[mode]}
+                  </label>
+                ))}
+                <p className="text-xs text-muted-foreground">
+                  The connection is always encrypted; a server that offers neither is refused.
+                </p>
+              </fieldset>
+
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div className="space-y-2">
+                  <Label htmlFor="bounce-mailbox-username">User name</Label>
+                  <Input
+                    id="bounce-mailbox-username"
+                    value={draft.username}
+                    maxLength={BOUNCE_MAILBOX_LIMITS.usernameMaxLength}
+                    autoComplete="off"
+                    placeholder="bounces@example.org"
+                    onChange={(e) => section.setDraft({ username: e.target.value })}
+                    disabled={!editing}
+                    className={fieldClass}
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="bounce-mailbox-folder">Folder</Label>
+                  <Input
+                    id="bounce-mailbox-folder"
+                    value={draft.folder}
+                    maxLength={BOUNCE_MAILBOX_LIMITS.folderMaxLength}
+                    onChange={(e) => section.setDraft({ folder: e.target.value })}
+                    disabled={!editing}
+                    className={fieldClass}
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <Label htmlFor="bounce-mailbox-password">Password</Label>
+                {editing ? (
+                  <>
+                    <SecretInput
+                      id="bounce-mailbox-password"
+                      revealable
+                      secretNoun="password"
+                      autoComplete="new-password"
+                      onValueChange={(password) => section.setDraft({ password })}
+                    />
+                    <p className="text-xs text-muted-foreground">
+                      {status?.password === "set"
+                        ? "A password is saved. Leave this empty to keep it; it is needed again if you change the server or user name."
+                        : "Needed to save."}
+                    </p>
+                  </>
+                ) : (
+                  <p id="bounce-mailbox-password" className="text-sm text-muted-foreground">
+                    {status?.password === "set"
+                      ? "Saved"
+                      : status?.password === "needs-reentry"
+                        ? "Saved, but it can no longer be read: enter it again"
+                        : "Not saved"}
+                  </p>
+                )}
+              </div>
+
+              {lastCheck ? (
+                <p
+                  className={
+                    status?.lastCheckOutcome && status.lastCheckOutcome !== "OK"
+                      ? "rounded-md border border-warning-6 bg-warning-3 px-3 py-2 text-sm text-warning-11"
+                      : "text-sm text-muted-foreground"
+                  }
+                >
+                  {lastCheck}
+                </p>
+              ) : null}
+            </>
+          )}
+
+          {editing && (
+            <div className="flex gap-3">
+              <ViewOnlyActionButton
+                canEdit={canEdit}
+                describeReason={false}
+                onClick={() => void section.save()}
+                disabled={!dirty || saving}
+              >
+                {saving ? "Saving..." : "Save"}
+              </ViewOnlyActionButton>
+              <Button variant="outline" onClick={section.cancelEditing} disabled={saving}>
+                Cancel
+              </Button>
+            </div>
+          )}
+
+          {!editing && draft.configured && canEdit ? (
+            confirmingTurnOff ? (
+              <div className="flex flex-wrap items-center gap-3 rounded-md border border-border bg-muted px-3 py-2 text-sm">
+                <span>Stop reading bounces and remove the saved password?</span>
+                <Button variant="destructive" size="sm" onClick={() => void turnOff()} disabled={turningOff}>
+                  {turningOff ? "Turning off..." : "Turn off"}
+                </Button>
+                <Button variant="outline" size="sm" onClick={() => setConfirmingTurnOff(false)} disabled={turningOff}>
+                  Keep it
+                </Button>
+              </div>
+            ) : (
+              <Button variant="outline" size="sm" onClick={() => setConfirmingTurnOff(true)}>
+                Turn off bounce reading
+              </Button>
+            )
+          ) : null}
+        </CardContent>
+      </Card>
+    </div>
+  );
+}

@@ -6,6 +6,7 @@ import { useClubTime } from "@/components/club-time-provider";
 import { useHealthData } from "../health/_components/use-health-data";
 import { EmailDeliverabilitySection } from "../health/_components/email-deliverability-section";
 import { adminLink } from "@/lib/admin-hubs";
+import { BounceMailboxSection } from "./_components/bounce-mailbox-section";
 
 export default function EmailDeliverabilityPage() {
   // `lastRefresh` is a real INSTANT — the moment the health payload was
@@ -36,7 +37,7 @@ export default function EmailDeliverabilityPage() {
           </div>
         </div>
         <p className="mt-1 text-sm text-muted-foreground">
-          Recipient suppressions and exhausted send failures.
+          Recipient suppressions, exhausted send failures, and the mailbox bounces are read from.
         </p>
       </div>
 
@@ -67,6 +68,9 @@ export default function EmailDeliverabilityPage() {
           />
         </>
       ) : null}
+
+      {/* Loads on its own, so a health-data failure never hides the setup. */}
+      <BounceMailboxSection />
     </div>
   );
 }
