@@ -222,7 +222,8 @@ describe("applyMailboxBounce", () => {
     store.rows = [sentRow({ id: "first", messageId: SENDMAIL_ID })];
     // Both runs found the row still markable; the other one's mark then landed
     // first, with the suppression it wrote, so this run's guarded mark moves nothing.
-    vi.mocked(prisma.emailLog.updateMany).mockImplementationOnce(async () => {
+    // `as never`: the stand-in answers with a plain promise, not Prisma's own.
+    vi.mocked(prisma.emailLog.updateMany).mockImplementationOnce((async () => {
       store.rows[0].status = "BOUNCED";
       store.suppressions.push({
         id: "sup-other-run",
@@ -236,7 +237,7 @@ describe("applyMailboxBounce", () => {
         lastBounceSubType: "4.4.7",
       });
       return { count: 0 };
-    });
+    }) as never);
 
     await expect(applyMailboxBounce(sample("sendmail-expired.txt"), NOW)).resolves.toEqual({
       outcome: "names-no-email",
