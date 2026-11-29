@@ -1045,10 +1045,7 @@ export function PromoCodesPageClient({
     return (
       <div>
         {viewOnlyBanner}
-        {/* The loaded page's visible h1 is not drawn yet; keep the screen
-            named for a screen reader meanwhile (INV-PUB-006). */}
-        <h1 className="sr-only">Promo Codes</h1>
-        <div className="text-center py-8">Loading promo codes...</div>
+        <div className="text-center py-8"><h1 className="sr-only">Promo Codes</h1>Loading promo codes...</div>
       </div>
     );
   }

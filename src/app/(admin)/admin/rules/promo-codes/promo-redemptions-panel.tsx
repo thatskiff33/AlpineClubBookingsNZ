@@ -203,8 +203,6 @@ function StatTile({
   return (
     <Card>
       <CardHeader className="pb-2">
-        {/* A small label over its figure, not a section of the report
-            (INV-PUB-006). */}
         <CardTitle headingLevel="none" className="text-sm font-medium text-muted-foreground">
           {title}
         </CardTitle>
