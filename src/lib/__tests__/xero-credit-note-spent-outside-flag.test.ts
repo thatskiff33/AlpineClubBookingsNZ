@@ -31,6 +31,9 @@ interface Store {
   payment: Row[];
   booking: Row[];
   xeroSyncOperation: Row[];
+  /** #5204: overpayment slices and their hand-backs; none unless a case adds them. */
+  memberCreditCashAllocation?: Row[];
+  memberCreditCashReturn?: Row[];
 }
 
 const READS = new Set(["findMany", "findFirst", "groupBy", "aggregate", "count"]);
@@ -48,7 +51,7 @@ function readOnlyDb(store: Store) {
             calls.push(`${name}.${method}`);
             seen.push({ call: `${name}.${method}`, where: args.where });
             if (!READS.has(method)) throw new Error(`write attempted: ${name}.${method}`);
-            const rows = store[name].filter((row) => matchesWhere(row, args.where));
+            const rows = (store[name] ?? []).filter((row) => matchesWhere(row, args.where));
             // `orderBy` as PostgreSQL answers it (the engine's lot order is one).
             const keyOf = (value: unknown) => (value instanceof Date ? value.getTime() : (value as string | number));
             for (const order of [...(args.orderBy ?? [])].reverse()) {
@@ -81,7 +84,7 @@ function readOnlyDb(store: Store) {
     {},
     {
       get(_target, key: string) {
-        if (key in store) return model(key as keyof Store);
+        if (key in store || key === "memberCreditCashAllocation" || key === "memberCreditCashReturn") return model(key as keyof Store);
         return () => {
           calls.push(key);
           throw new Error(`write attempted: ${key}`);
@@ -99,6 +102,7 @@ const credit = (row: Row): Row => ({
   xeroCreditNoteId: null,
   outsideSpendConvergedAt: null,
   openingCreditBatchId: null,
+  xeroCashCreditId: null,
   appliedToBookingId: null,
   ...row,
 });
