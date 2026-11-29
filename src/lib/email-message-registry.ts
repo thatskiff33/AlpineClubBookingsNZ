@@ -1834,6 +1834,10 @@ const APPROVED_EMAIL_TEMPLATE_TOKENS = [
   // OPTIONAL_TEMPLATE_TOKENS because it IS in the shipped default body.
   "checkoutChoreNote",
   "childName",
+  // INV-AUTH-014: the partner-invite and school-attendee single-use links, as
+  // whole values built on the configured origin.
+  "claimUrl",
+  "confirmUrl",
   "confirmationUrl",
   "choreDescription",
   "choreLink",

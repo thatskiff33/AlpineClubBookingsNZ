@@ -16,6 +16,7 @@ import {
 import {
   findGluedTokenLinks,
   isTokenLinkTemplate,
+  requiredTokenLinkValue,
   upgradeLegacyTokenLink,
 } from "@/lib/email-token-links";
 import logger from "@/lib/logger";
@@ -878,11 +879,35 @@ export function upgradeTemplateOverride<
 }
 
 /**
+ * Whether a saved override for an email carrying a single-use link puts that
+ * link at risk or breaks it (`INV-AUTH-014`): the link is not standing on its
+ * own, a required link is missing, or the body still uses the raw `{{token}}`,
+ * which no sender supplies any more. Only these rules set an override aside;
+ * the template's other rules keep their usual meaning (the editor flags them).
+ */
+export function tokenLinkOverrideProblems(
+  templateName: string,
+  validation: EmailTemplateValidationResult,
+): string[] {
+  if (!isTokenLinkTemplate(templateName)) return [];
+  const requiredLink = requiredTokenLinkValue(templateName);
+  return [
+    ...(validation.tokenLinksNotAlone.length > 0 ? ["token_link_not_alone"] : []),
+    ...(requiredLink && validation.missingRequiredTokens.includes(requiredLink)
+      ? ["token_link_missing"]
+      : []),
+    ...([...validation.unknownTokens, ...validation.disallowedTokens].includes("token")
+      ? ["raw_token"]
+      : []),
+  ];
+}
+
+/**
  * A stored override as the send path uses it. For an email carrying a
  * single-use link, a body saved in the old default form is upgraded to the
- * link value, and an override that still breaks the template's rules is not
+ * link value, and an override whose link is still at risk or broken is not
  * used at all: the code-built message goes out instead (`INV-AUTH-014`). The
- * editor reports such a row as needing a re-save, from the same validator.
+ * editor reports such a row as set aside, from the same rule.
  */
 export function usableTemplateOverride<T extends EmailTemplateOverrideRecord>(
   override: T | null,
@@ -890,20 +915,20 @@ export function usableTemplateOverride<T extends EmailTemplateOverrideRecord>(
   if (!override || !isTokenLinkTemplate(override.templateName)) return override;
   const upgraded = upgradeTemplateOverride(override);
   const richBody = upgraded.bodyHtml?.trim();
-  const validation = validateEmailTemplateContent({
-    templateName: upgraded.templateName,
-    subject: upgraded.subject ?? "",
-    bodyText: richBody
-      ? emailBodyHtmlToValidationText(richBody)
-      : (upgraded.bodyText ?? ""),
-  });
-  if (validation.valid) return upgraded;
-  logger.warn(
-    {
+  const problems = tokenLinkOverrideProblems(
+    upgraded.templateName,
+    validateEmailTemplateContent({
       templateName: upgraded.templateName,
-      issues: validation.issues.map((issue) => issue.code),
-    },
-    "Saved email template ignored: it no longer meets the rules for an email carrying a single-use link, so the built-in wording was sent",
+      subject: upgraded.subject ?? "",
+      bodyText: richBody
+        ? emailBodyHtmlToValidationText(richBody)
+        : (upgraded.bodyText ?? ""),
+    }),
+  );
+  if (problems.length === 0) return upgraded;
+  logger.warn(
+    { templateName: upgraded.templateName, problems },
+    "Saved email template set aside: its single-use link was not placed safely, so the built-in wording was sent",
   );
   return null;
 }

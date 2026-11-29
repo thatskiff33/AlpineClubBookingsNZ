@@ -33,8 +33,8 @@ import {
   plainTextToEmailBodyHtml,
   sanitiseEmailBodyHtml,
 } from "@/lib/email-body-html";
-import { isTokenLinkTemplate } from "@/lib/email-token-links";
 import {
+  tokenLinkOverrideProblems,
   upgradeTemplateOverride,
   validateEmailTemplateContent,
 } from "@/lib/email-message-renderer";
@@ -415,7 +415,7 @@ export async function GET(request: NextRequest) {
     const reasons = [
       // INV-AUTH-014: the send path does not use this row at all
       // (`usableTemplateOverride`), so the officer is told it is set aside.
-      !validation.valid && isTokenLinkTemplate(definition.key)
+      tokenLinkOverrideProblems(definition.key, validation).length > 0
         ? "token_link_override_set_aside"
         : null,
       validation.missingRequiredTokens.length > 0

@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-// #1797: school-attendee-confirmation is now a registered (admin-editable)
-// template. Its default body references {{token}} for the confirm link, so the
-// sender MUST thread `token` into sendEmail's templateData — otherwise an admin
-// override would render the confirm link blank. The render-path test drives
-// sampleData, not the real sender, so this guards the actual behavioural fix.
+// #1797: school-attendee-confirmation is a registered (admin-editable)
+// template. Its default body carries the whole confirm link as {{confirmUrl}}
+// (INV-AUTH-014), so the sender MUST thread it into sendEmail's templateData —
+// otherwise an admin override would render the confirm link blank — and must
+// not hand the raw token to the template. The render-path test drives
+// sampleData, not the real sender, so this guards the actual behaviour.
 vi.mock("@/lib/email/core", () => ({
   sendEmail: vi.fn().mockResolvedValue(undefined),
 }));
@@ -19,7 +20,7 @@ afterEach(() => {
 });
 
 describe("school-attendee confirmation threads its confirm-link token (#1797)", () => {
-  it("passes the raw token in templateData so an override renders the link", async () => {
+  it("passes the whole confirm link, not the raw token, in templateData", async () => {
     await sendSchoolAttendeeConfirmationEmail({
       bookingContext: {
         bookingId: "bk_test",
@@ -38,8 +39,11 @@ describe("school-attendee confirmation threads its confirm-link token (#1797)", 
     expect(mockedSendEmail).toHaveBeenCalledTimes(1);
     const call = mockedSendEmail.mock.calls[0][0];
     expect(call.templateName).toBe("school-attendee-confirmation");
-    // The required body token {{token}} must be supplied and equal the raw
-    // token, so `{{BASE_URL}}/school-bookings/confirm/{{token}}` renders whole.
-    expect(call.templateData?.token).toBe("tok-abc123");
+    // The required body token {{confirmUrl}} is the link on the configured
+    // origin; the raw token never reaches the template.
+    expect(call.templateData?.confirmUrl).toBe(
+      "http://localhost:3000/school-bookings/confirm/tok-abc123",
+    );
+    expect(call.templateData).not.toHaveProperty("token");
   });
 });
