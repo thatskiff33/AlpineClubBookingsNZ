@@ -269,7 +269,7 @@ describe("requireEnrolmentProof", () => {
     ["an authenticator app", { app: true }],
     ["a passkey", { passkey: true }],
   ] as const)("asks a member holding %s to confirm, even just signed in", async (_name, factors) => {
-    mocks.memberHasStoredPasskey.mockResolvedValue(factors.passkey === true);
+    mocks.memberHasStoredPasskey.mockResolvedValue("passkey" in factors);
     const result = await requireEnrolmentProof(
       session({ stampedAt: STALE, signedInAt: FRESH }),
       member(factors),
