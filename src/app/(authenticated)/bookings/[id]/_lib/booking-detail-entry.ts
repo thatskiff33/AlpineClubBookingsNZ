@@ -2,6 +2,8 @@ import { hasAdminAccess } from "@/lib/access-roles";
 import { prisma } from "@/lib/prisma";
 import { loadBookingDetail, type BookingDetailRecord } from "./load-booking-detail";
 import {
+  bookingEntitledViewerWhere,
+  canViewBookingsAsAdmin,
   removedBookingEntitledViewerWhere,
   type BookingDetailSession,
 } from "./booking-detail-viewer";
@@ -16,21 +18,23 @@ export type BookingDetailEntry =
 
 /**
  * WHAT THE BOOKING PAGE OPENS WITH (owner decision 20 Nov 2026, #5266;
- * `INV-ADDPAY-034`).
+ * `INV-ADDPAY-034`; #5459).
  *
- * A Full Admin keeps the record view of a removed booking, as before. Anybody
- * else reads the booking with removed rows excluded, so a removed booking loads
- * nothing — not even its relations — for a viewer who may not see it. Then ONE
- * narrow existence check runs, whose `where` already demands that the viewer
- * own the booking or be a guest on it: a hit is the only thing that can turn
- * "not found" into "removed".
+ * A Full Admin keeps the record view of a removed booking, as before, and an
+ * admin-area viewer (Booking Officer, read-only admin) still reads any live
+ * booking. A plain member reads only a live booking they own or are a guest
+ * on: the entitlement filter is part of the read itself, so a booking they may
+ * not open loads nothing — not even its relations. Anybody who is not a Full
+ * Admin then gets ONE narrow existence check, whose `where` already demands
+ * that the viewer own the booking or be a guest on it: a hit is the only thing
+ * that can turn "not found" into "removed".
  *
- * WHY THE TWO "NOT FOUND" PATHS ARE THE SAME CALLS. A booking that never existed
- * and a removed booking this viewer is not entitled to both run exactly the
- * same two queries with the same arguments and both come back `NOT_FOUND`, so
- * a guessed or forwarded id tells a stranger nothing — not by the page, not by
- * the number of round trips. Only the RESULT of the second query differs, and
- * it differs only for an entitled viewer.
+ * WHY THE "NOT FOUND" PATHS ARE THE SAME CALLS. For a plain member, a booking
+ * that never existed, a live booking somebody else's, and a removed booking
+ * this viewer is not entitled to all run exactly the same two queries with the
+ * same arguments and all come back `NOT_FOUND`, so a guessed or forwarded id
+ * tells a stranger nothing — not by the page, not by the number of round
+ * trips. Only the RESULTS differ, and only for an entitled viewer.
  */
 export async function resolveBookingDetailEntry({
   id,
@@ -40,7 +44,11 @@ export async function resolveBookingDetailEntry({
   session: BookingDetailSession;
 }): Promise<BookingDetailEntry> {
   const isAdmin = hasAdminAccess(session.user);
-  const booking = await loadBookingDetail(id, { includeDeleted: isAdmin });
+  const readsAnyLiveBooking = isAdmin || canViewBookingsAsAdmin(session.user);
+  const booking = await loadBookingDetail(id, {
+    includeDeleted: isAdmin,
+    onlyIf: readsAnyLiveBooking ? undefined : bookingEntitledViewerWhere(session.user.id),
+  });
   if (booking) return { kind: "FOUND", booking };
   if (isAdmin) return { kind: "NOT_FOUND" };
 

@@ -169,9 +169,10 @@ export default async function BookingDetailPage({
     canViewAsAdmin,
   } = viewer;
   if (booking.deletedAt && !isAdmin) notFound();
-  if (!canManageBooking && !isLinkedGuestViewer && !canViewAsAdmin) {
-    redirect("/bookings");
-  }
+  // #5459: the read above already refuses a booking this viewer may not open;
+  // should the two ever drift, the answer is still the unknown id's, never a
+  // redirect that tells a live booking from a made-up one.
+  if (!canManageBooking && !isLinkedGuestViewer && !canViewAsAdmin) notFound();
   // THIS booking's lodge identity, not the club default's. The ask card, the
   // arrival instructions and the booking-message merge data (#2919) all want it
   // and the last is unconditional, so it is loaded once rather than twice.
