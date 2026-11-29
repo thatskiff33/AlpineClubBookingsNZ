@@ -713,7 +713,7 @@ Audience: Operator, Developer.
 as them on the club's live site. A stolen app credential, an app that is not
 what it says, or an app steered by text it reads could then read or change
 that member's club data, and whatever the app reads goes to its provider. The
-rules are `INV-MCP-001` … `INV-MCP-008`
+rules are `INV-MCP-001` … `INV-MCP-009`
 ([`mcp-connections.md`](invariants/mcp-connections.md)); the operator view is
 [the guide](guides/mcp-server.md).
 
@@ -755,7 +755,15 @@ rules are `INV-MCP-001` … `INV-MCP-008`
   the site over loopback, never by calling a handler. Fresh-proof, sign-in,
   provider, scheduler, kiosk and browser-only routes are permanent exclusions,
   refused before dispatch even if catalogued, and every API route method must
-  be classified or a census test fails (`INV-MCP-006`).
+  be an action or have a permanent reason or a census test fails
+  (`INV-MCP-006`). No route is deferred to a later stage (ALP-727).
+- **Officer actions only within the officer's role and approval**
+  (`INV-MCP-009`). An officer action is offered and run only for someone
+  holding its admin area at the level its route's guard demands, on a
+  connection approved on the officer screen; the route still decides with
+  the officer's real permissions. `mcp-composed-surface.test.ts` walks every
+  catalogued action at once for member and officer reach, view only and the
+  website-only answers.
 - **Rate limits.** `mcpClientRegister` 20 an hour per address;
   `mcpToken` 60 per 10 minutes per address (token and revoke);
   `mcpUnauthenticated` 60 a minute per address for a request without a valid
@@ -777,10 +785,10 @@ rules are `INV-MCP-001` … `INV-MCP-008`
   only by default, destructive actions marked for the app, payments and sign-in
   out of reach, a draft booking that holds no beds, server instructions telling
   the app that such text is information, and an audit row for every change.
-- **Officers' connections.** In stage 1 every action answers an officer's
-  connection as it would that person as a member: the cancel and
-  cancel-preview routes drop officer reach for a connection (`INV-MCP-006`).
-  Later stages add officer actions, which send other members' data to the
+- **Officers' connections.** A member action answers an officer's
+  connection as it would that person as a member: routes with an officer
+  branch drop officer reach for a connection (`INV-MCP-006`). Officer
+  actions, in all seven admin areas, send other members' data to the
   officer's AI provider, so `officersMayConnect` is a separate switch, off by
   default; a club should cover it in its privacy notice first. An officer
   action runs only on a connection the officer approved on the screen that

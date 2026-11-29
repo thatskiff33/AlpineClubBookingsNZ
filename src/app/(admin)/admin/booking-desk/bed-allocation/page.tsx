@@ -1641,7 +1641,7 @@ export default function AdminBedAllocationPage() {
       */}
       <Card>
         <CardHeader>
-          <CardTitle className="text-base">Allocation preferences</CardTitle>
+          <CardTitle headingLevel={2} className="text-base">Allocation preferences</CardTitle>
         </CardHeader>
         <CardContent className="space-y-2 text-sm text-muted-foreground">
           <p>
@@ -1664,7 +1664,7 @@ export default function AdminBedAllocationPage() {
 
       <Card>
         <CardHeader>
-          <CardTitle className="text-base">Board drag controls</CardTitle>
+          <CardTitle headingLevel={2} className="text-base">Board drag controls</CardTitle>
         </CardHeader>
         <CardContent>
           <label className="flex items-center gap-3 text-sm font-medium">
@@ -1789,7 +1789,7 @@ export default function AdminBedAllocationPage() {
 
           <Card>
             <CardHeader>
-              <CardTitle className="text-base">
+              <CardTitle headingLevel={2} className="text-base">
                 Bookings approved, awaiting allocation
               </CardTitle>
             </CardHeader>
@@ -1888,7 +1888,7 @@ export default function AdminBedAllocationPage() {
 
           <Card>
             <CardHeader>
-              <CardTitle className="text-base">Allocation Board</CardTitle>
+              <CardTitle headingLevel={2} className="text-base">Allocation Board</CardTitle>
             </CardHeader>
             <CardContent className="space-y-4">
               {payload.rooms.length === 0 ? (
