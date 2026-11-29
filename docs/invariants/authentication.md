@@ -12,8 +12,9 @@ password throttle, what a refused or throttled sign-in answers, the
 per-account limits on password-reset and sign-in-link requests, anything that
 keys a limit on an account rather than an internet address, any code that
 writes `passwordHash`, the session token's `jwt` callback and
-`sessionIssuedAt`, `lastAuthenticatedAt` and `requireRecentAuth`, or a
-passkey used as a second sign-in step.
+`sessionIssuedAt`, `lastAuthenticatedAt` and `requireRecentAuth`, a
+passkey used as a second sign-in step, or how an email builds or places a
+single-use link.
 
 Index: [`docs/DOMAIN_INVARIANTS.md`](../DOMAIN_INVARIANTS.md) — every `INV-*` ID
 with a one-line description of what it covers. ID scheme and allocation rules:
@@ -314,3 +315,30 @@ This file holds only the rules.
   meanwhile is never overwritten. A refused or failed sign-in never writes.
 - **A wrong password against a lower-cost hash spends the shortfall** before
   refusing, so it answers no faster than an unknown email's dummy compare.
+
+## INV-AUTH-014
+
+- **Every single-use or bearer link an email carries is built by
+  `buildTokenLink` (or `buildBookingCalendarLink`) in
+  [`email-token-links.ts`](../../src/lib/email-token-links.ts), on
+  `getAppBaseUrl()`.** No other file joins a token to a route, and no sender
+  passes the raw token as template data.
+- **`TOKEN_LINK_TEMPLATES` is the one list of those emails**, each with the
+  value that holds its link (`{{resetUrl}}`, `{{payUrl}}`…). The registry's
+  required tokens, the AI app refusal and the send rules below read it.
+- **Those emails are sent without the Public URL rewrite.** The settings pass
+  runs with `rewriteOrigin: false`, so `{{BASE_URL}}` and every address stay on
+  `NEXTAUTH_URL`.
+- **No template may use `{{token}}`, and a link value must stand alone**: only
+  the start or end of the body, or whitespace, may touch it. The editor refuses
+  a save that breaks either.
+- **The send path sets aside a saved template whose link is not alone, is
+  missing, or uses `{{token}}`,** and sends the code-built message. A body in
+  the old default form `{{BASE_URL}}<route>{{token}}` is read as the link value
+  first; nothing else is rewritten. The editor marks a set-aside template as not
+  being sent.
+- **Every one of those emails is in `SENSITIVE_EMAIL_LOG_TEMPLATES`, and its
+  link value is a sensitive subject token.**
+  `token-email-sender-census.test.ts` enforces this entry. The threat and the
+  limits are in
+  [`SECURITY.md`](../SECURITY.md#single-use-links-in-email-inv-auth-014).

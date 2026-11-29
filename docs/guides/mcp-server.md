@@ -1084,9 +1084,9 @@ Bookings & Beds above.
   on. The filter lists the screen draws from every entry are not sent either.
 - **Parts that stay on the website.** The route refuses these on an AI app
   request, though the action itself is offered: the email settings' public
-  address, which every email's links point to, sign-in and password-reset
-  links among them; changing a template that carries a one-time `{{token}}`
-  link (from the registry's required tokens); changing an email template
+  address, which most emails' links point to (single-use links always use
+  `NEXTAUTH_URL`, `INV-AUTH-014`); changing a template that requires a
+  one-time link such as `{{resetUrl}}` (from `TOKEN_LINK_TEMPLATES`); changing an email template
   that allows a token printing such a message (`{{bankTransferNote}}`,
   declared in `EMAIL_TOKENS_RENDERING_BOOKING_MESSAGES`), though its reset to
   the default stays open; changing or resetting the booking messages that

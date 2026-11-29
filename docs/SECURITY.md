@@ -1026,10 +1026,38 @@ the request's own origin, and the sign-in rate-limit answer carries a login
 address built from the request's own URL. The census matches text and names in
 its header what it cannot see.
 
+### Single-use links in email (`INV-AUTH-014`)
+
+An email that carries a single-use or bearer link (sign-in, password reset,
+email verification, invitations, nominations, membership cancellation, pay,
+quote, group and school confirmation, chores, the booking calendar file) gets
+that link from `buildTokenLink()` in `src/lib/email-token-links.ts`, on
+`getAppBaseUrl()`. The raw token is never template data: a template places one
+whole value such as `{{resetUrl}}`. For these emails:
+
+- the saved Public URL is not applied, and `{{BASE_URL}}` is the configured
+  origin, so every address in them stays on `NEXTAUTH_URL`;
+- the editor refuses `{{token}}`, and refuses a link value with any text against
+  it; it must stand alone, with a space or line break on each side;
+- the send path sets aside a saved template whose link is not on its own, is
+  missing, or uses `{{token}}`, and sends the built-in wording instead. The
+  editor marks such a template as not being sent;
+- a body saved in the old default form (`{{BASE_URL}}/reset-password?token={{token}}`)
+  is read as its link value, keeping the rest of the officer's wording.
+
+`TOKEN_LINK_TEMPLATES` is the one list of these emails.
+`src/lib/__tests__/token-email-sender-census.test.ts` fails when another file
+joins a token-link path to an origin, when a sender of one of these emails does
+not build its link with `buildTokenLink`, or when any template may use
+`{{token}}`.
+
 What this does not cover:
 
-- Many email builders read `NEXTAUTH_URL` directly instead of calling
-  `getAppBaseUrl()`. They use the configured value, not the request's.
+- Email builders other than the single-use links above read `NEXTAUTH_URL`
+  directly instead of calling `getAppBaseUrl()` (#5499). They use the configured
+  value, not the request's.
+- An email already queued for retry when this rule was deployed is resent as it
+  was stored.
 - Pages in the browser build share links from the address the browser is on.
 - A member's own words in an alert (a page title, a description) are shown as
   escaped text. The app makes none of it a link, but a mail client may turn an
