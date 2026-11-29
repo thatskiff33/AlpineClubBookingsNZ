@@ -85,7 +85,7 @@ interface EmailSuppressionEntry {
   lastBounceType: string | null;
   lastBounceSubType: string | null;
   lastComplaintFeedbackType: string | null;
-  lastSesMessageId: string | null;
+  lastProviderMessageId: string | null;
 }
 
 interface ExhaustedEmailFailure {
