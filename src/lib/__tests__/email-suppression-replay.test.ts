@@ -46,7 +46,7 @@ function existingRow(overrides: Record<string, unknown> = {}) {
     clearedById: null,
     clearReason: null,
     lastEventType: "bounce",
-    lastSesMessageId: "ses-message-1",
+    lastProviderMessageId: "ses-message-1",
     ...overrides,
   };
 }
@@ -90,7 +90,7 @@ describe("recordEmailFeedbackSuppression replay safety", () => {
   });
 
   it("a second transient bounce from a different SES message still suppresses at the threshold", async () => {
-    mocks.findUnique.mockResolvedValue(existingRow({ lastSesMessageId: "ses-message-0" }));
+    mocks.findUnique.mockResolvedValue(existingRow({ lastProviderMessageId: "ses-message-0" }));
 
     await expect(recordEmailFeedbackSuppression([transientBounce])).resolves.toEqual({
       processed: 1,
@@ -102,13 +102,13 @@ describe("recordEmailFeedbackSuppression replay safety", () => {
       data: expect.objectContaining({
         eventCount: 2,
         suppressedAt: expect.any(Date),
-        lastSesMessageId: "ses-message-1",
+        lastProviderMessageId: "ses-message-1",
       }),
     });
   });
 
   it("feedback without an SES message id cannot be told apart, so it is counted", async () => {
-    mocks.findUnique.mockResolvedValue(existingRow({ lastSesMessageId: null }));
+    mocks.findUnique.mockResolvedValue(existingRow({ lastProviderMessageId: null }));
 
     await recordEmailFeedbackSuppression([{ ...transientBounce, providerMessageId: null }]);
 

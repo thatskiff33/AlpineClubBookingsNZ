@@ -467,7 +467,7 @@ export function BookingApprovalsPanel({
                   {pinned ? <PinnedQueueRecordNote /> : null}
                   <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                     <div>
-                      <CardTitle className="text-lg">
+                      <CardTitle headingLevel={2} className="text-lg">
                         {bookingOwner(booking).member.firstName} {bookingOwner(booking).member.lastName}
                       </CardTitle>
                       <p className="text-sm text-muted-foreground">
