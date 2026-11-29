@@ -412,7 +412,9 @@ export async function allocateAppliedCreditForBooking(
     "The booking was cancelled with nothing captured: its invoice is cleared by a note sized net of the allocations already committed, so nothing new is allocated (#3836).";
   if (
     (await appliedCreditSettledByCancel(bookingId, prisma)) &&
-    (await prisma.memberCreditNoteAllocation.count({ where: { appliedToBookingId: bookingId } })) === 0
+    (await prisma.memberCreditNoteAllocation.count({ where: { appliedToBookingId: bookingId } })) === 0 &&
+    // #5204: a committed overpayment slice is cover the clearing note was sized net of, so it is finished too.
+    !(await hasUnallocatedCashSlices(bookingId))
   ) {
     await completeSkip(syncOperation, settledSkipReason);
     return;

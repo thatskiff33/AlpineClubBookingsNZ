@@ -126,7 +126,7 @@ import {
   XERO_OUTBOX_SUBSCRIPTION_INVOICE_TYPE,
   type QueuedOutboxExpectedOperation,
 } from "@/lib/xero-operation-outbox-payload";
-import { linkReviewTaskId, queuedReviewTaskId, reviewTaskKeyParts } from "@/lib/xero-review-task-key";
+import { honouredNoteScope, linkReviewTaskId, queuedReviewTaskId, reviewTaskKeyParts } from "@/lib/xero-review-task-key";
 import { supplementaryInvoicePayload } from "@/lib/xero-supplementary-invoice-enqueue";
 import { OUTSTANDING_SUPPLEMENTARY_INVOICE_STATUSES, stillWaitingOnIntentWhere, waitingSupplementaryInvoiceOperationsWhere } from "@/lib/xero-supplementary-invoice-statuses";
 import { formatDateOnly } from "@/lib/date-only";
@@ -1511,7 +1511,7 @@ export async function enqueueXeroModificationCreditNoteOperation(
     refundAmountCents,
     bookingModificationId,
   } = params;
-  const reviewTaskId = bookingModificationId ? params.reviewTaskId : undefined;
+  const reviewTaskId = honouredNoteScope(bookingModificationId, params.reviewTaskId);
   const db = options?.store ?? prisma;
 
   if (refundAmountCents <= 0) {

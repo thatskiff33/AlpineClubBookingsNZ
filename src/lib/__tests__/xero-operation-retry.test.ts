@@ -235,6 +235,7 @@ import { UNRECORDED_REFUND_NOTE_RETRY_REASON } from "@/lib/xero-refund-note-in-f
 import {
   XERO_OUTBOX_CREDIT_NOTE_ALLOCATION_TYPE,
   XERO_OUTBOX_APPLIED_CREDIT_ALLOCATION_TYPE,
+  XERO_OUTBOX_APPLIED_CREDIT_CASH_RETURN_TYPE,
   XERO_OUTBOX_APPLIED_CREDIT_DEALLOCATION_TYPE,
   XERO_OUTBOX_GROUP_SETTLEMENT_INVOICE_TYPE,
 } from "@/lib/xero-operation-outbox-payload";
@@ -350,6 +351,28 @@ describe("resolved in Xero is never re-run (#3635, INV-INT-025)", () => {
       );
     }
   );
+
+  it("retries a failed overpayment return through the outbox, the only action it offers (#5204)", async () => {
+    const failedReturn = makeOperation({
+      entityType: "ALLOCATION",
+      operationType: "DELETE",
+      localModel: "Payment",
+      localId: "pay_1",
+      queueType: XERO_OUTBOX_APPLIED_CREDIT_CASH_RETURN_TYPE,
+      requestPayload: { queueType: XERO_OUTBOX_APPLIED_CREDIT_CASH_RETURN_TYPE, bookingId: "book_1", restorationCreditId: "credit_1", clearReturnedCents: false },
+      // Never "resolved in Xero": a resolved return would hold the invoice's clearing note for good.
+      manuallyResolvedAt: RESOLVED_AT,
+    });
+    expect(getXeroOperationRetryMeta(failedReturn)).toEqual({ supported: true, reason: null });
+    mocks.findUniqueOperation.mockResolvedValue(failedReturn);
+
+    await expect(retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST)).resolves.toEqual({
+      message: "Queued overpayment return retry.",
+    });
+    expect(mocks.updateManyOperation).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ status: "PENDING" }) })
+    );
+  });
 
   it("retryXeroSyncOperation re-reads the row and 409s a resolved one without claiming it or calling Xero", async () => {
     mocks.findUniqueOperation.mockResolvedValue(makeOperation({ manuallyResolvedAt: RESOLVED_AT }));

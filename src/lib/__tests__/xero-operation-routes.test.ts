@@ -643,8 +643,8 @@ describe("Xero operation admin retry routes", () => {
       body: JSON.stringify({ reason: "Credit note raised by hand in Xero." }),
     });
 
-  it("refuses to resolve an applied-credit allocation or deallocation, and says to retry it (#3635)", async () => {
-    for (const queueType of ["APPLIED_CREDIT_ALLOCATION", "APPLIED_CREDIT_DEALLOCATION"]) {
+  it("refuses to resolve an applied-credit allocation, deallocation or overpayment return, and says to retry it (#3635, #5204)", async () => {
+    for (const queueType of ["APPLIED_CREDIT_ALLOCATION", "APPLIED_CREDIT_DEALLOCATION", "APPLIED_CREDIT_CASH_RETURN"]) {
       mocks.xeroOperationUpdateMany.mockClear();
       mocks.xeroOperationFindUnique.mockResolvedValueOnce({
         id: "op_credit",

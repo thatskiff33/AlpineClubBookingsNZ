@@ -40,6 +40,38 @@ export function isUnpaidAskBilledOffsetNoteScope(scope: string | null | undefine
   return scope === UNPAID_ASK_BILLED_OFFSET_NOTE_SCOPE;
 }
 
+/**
+ * #5204 (`INV-PAY-164`): the scope of the note that clears the cents an
+ * overpayment return reopened on an invoice no other note answers - a captured
+ * booking's, or a cancelled one whose own clearing note came first. One per
+ * restoration row, so a rerun finds its own note by key and an equal amount
+ * never folds two returns together.
+ */
+const CASH_CREDIT_RETURN_NOTE_SCOPE = "cash-credit-return";
+
+export function cashReturnNoteScope(restorationCreditId: string): string {
+  return `${CASH_CREDIT_RETURN_NOTE_SCOPE}:${restorationCreditId}`;
+}
+
+/** Whether a scope is an overpayment return's clearing note's (`cashReturnNoteScope`). */
+export function isCashReturnNoteScope(scope: string | null | undefined): boolean {
+  return Boolean(scope?.startsWith(`${CASH_CREDIT_RETURN_NOTE_SCOPE}:`));
+}
+
+/**
+ * THE RULE for which scope a modification credit note honours, shared by its
+ * enqueue and its builder so their keys cannot part: any scope on an edit's
+ * anchor, and on a booking's only an overpayment return's. A booking-anchored
+ * note with any other scope is the booking's own clearing note.
+ */
+export function honouredNoteScope(
+  bookingModificationId: string | null | undefined,
+  scope: string | null | undefined,
+): string | undefined {
+  if (!scope) return undefined;
+  return bookingModificationId || isCashReturnNoteScope(scope) ? scope : undefined;
+}
+
 export function reviewTaskKeyParts(reviewTaskId: string | null | undefined): string[] {
   return reviewTaskId ? ["review-task", reviewTaskId] : [];
 }

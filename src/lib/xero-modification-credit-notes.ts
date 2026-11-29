@@ -42,7 +42,7 @@ import {
 } from "@/lib/xero-refund-method";
 import { resolveModificationDocumentLineItems } from "@/lib/xero-modification-line-items";
 import { XERO_OUTBOX_MODIFICATION_CREDIT_NOTE_TYPE } from "@/lib/xero-operation-outbox-payload";
-import { isUnpaidAskBilledOffsetNoteScope, reviewTaskKeyParts } from "@/lib/xero-review-task-key";
+import { honouredNoteScope, isUnpaidAskBilledOffsetNoteScope, reviewTaskKeyParts } from "@/lib/xero-review-task-key";
 import {
   awaitsMissingOwnNote,
   BILLED_OFFSET_AWAITING_OWN_NOTE_CODE,
@@ -113,7 +113,7 @@ export async function createXeroCreditNoteForModification(params: {
     repairExistingLink,
     syncOperation,
   } = params;
-  const reviewTaskId = bookingModificationId ? params.reviewTaskId : undefined;
+  const reviewTaskId = honouredNoteScope(bookingModificationId, params.reviewTaskId);
   const recordedReviewTask = reviewTaskId ? { reviewTaskId } : {};
   const wording = modificationNoteWording(params);
   // Recorded on the operation so the treasurer's audit trail and any repair

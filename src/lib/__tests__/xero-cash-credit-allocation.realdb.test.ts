@@ -291,6 +291,10 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     await cancelWithRefund(4_000);
     await worker.returnCashCreditForBooking(await returnPayload());
     await db.booking.update({ where: { id: BOOKING_ID }, data: { status: "CANCELLED" } });
+    // The cancel's own clearing note is already in Xero: the give-back's note is a second one, never folded into it.
+    await db.xeroObjectLink.create({
+      data: { localModel: "Booking", localId: BOOKING_ID, xeroObjectType: "CREDIT_NOTE", xeroObjectId: `${P}-cancel-note`, role: "MODIFICATION_CREDIT_NOTE" },
+    });
 
     await db.$transaction((tx) =>
       memberCredit.giveBackAppliedCredit({ memberId: MEMBER_ID, bookingId: BOOKING_ID, giveBackCentsOf: () => 2_000, description: "Given back", format: CLUB_FORMAT_TEST }, tx),
@@ -305,8 +309,34 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     expect(liveCashAllocations()).toEqual([]);
     expect(overpayment().remainingCents).toBe(LOT_CENTS);
     expect(await slice()).toMatchObject({ heldCents: 0, returningCents: 0, generation: 3, xeroAllocationId: null });
-    const clearing = await db.xeroSyncOperation.findFirst({ where: { localModel: "Booking", localId: BOOKING_ID, queueType: "MODIFICATION_CREDIT_NOTE" } });
-    expect(clearing?.requestPayload).toMatchObject({ refundAmountCents: 2_000, clearsUnpaidInvoice: true });
+    const clearingNotes = () => db.xeroSyncOperation.findMany({ where: { localModel: "Booking", localId: BOOKING_ID, queueType: "MODIFICATION_CREDIT_NOTE" } });
+    const [clearing] = await clearingNotes();
+    expect(clearing?.requestPayload).toMatchObject({
+      refundAmountCents: 2_000,
+      clearsUnpaidInvoice: true,
+      reviewTaskId: `cash-credit-return:${giveBack.restorationCreditId}`,
+    });
+
+    // A rerun finds its own note by key and queues no second one.
+    await worker.returnCashCreditForBooking(giveBack);
+    expect(await clearingNotes()).toHaveLength(1);
+  });
+
+  it("still allocates a committed slice after a zero-refund cancel of a booking nothing was captured on", async () => {
+    await seed();
+    // The spend committed its slice and died before Xero; the cancel then keeps every cent as the fee.
+    await db.memberCreditCashAllocation.create({
+      data: { memberCreditId: LOT_ID, xeroCashCreditId: CASH_ROW_ID, appliedToBookingId: BOOKING_ID, heldCents: APPLIED_CENTS },
+    });
+    await db.booking.update({ where: { id: BOOKING_ID }, data: { status: "CANCELLED" } });
+    await expect(cancelWithRefund(0)).resolves.toBe(0);
+
+    await engine.allocateAppliedCreditForBooking(BOOKING_ID);
+
+    // The clearing note was sized net of these cents, so the invoice only closes once they are allocated.
+    expect(liveCashAllocations().map((allocation) => allocation.amountCents)).toEqual([APPLIED_CENTS]);
+    expect((await slice()).xeroAllocationId).toBe(liveCashAllocations()[0]!.allocationID);
+    expect(xero().creditNotes).toEqual([]);
   });
 
   it("resumes a return that died after Xero removed the allocation, without a second allocation", async () => {

@@ -44,6 +44,7 @@ import { readClubTimeZoneOutsideRequest } from "./club-time-zone-runtime";
 import { lockMemberCreditLedger } from "./member-credit";
 import { bookingOwner } from "./booking-owner";
 import { cashSliceIdempotencyKey } from "./xero-cash-credit-slices";
+import { cashReturnNoteScope } from "./xero-review-task-key";
 import {
   cashCreditReturnRefusal,
   isXeroValidationRefusal,
@@ -305,7 +306,8 @@ export async function returnCashCreditForBooking(
     // Imported here: the outbox module imports this one to dispatch it.
     const { enqueueXeroModificationCreditNoteOperation } = await import("./xero-operation-outbox");
     clearing = await enqueueXeroModificationCreditNoteOperation(
-      { bookingId, refundAmountCents: returnedCents, clearsUnpaidInvoice: true },
+      // Scoped to this restoration: the booking's own clearing note may already be linked, and a rerun must find this one by key.
+      { bookingId, refundAmountCents: returnedCents, clearsUnpaidInvoice: true, reviewTaskId: cashReturnNoteScope(restorationCreditId) },
       { createdByMemberId: options.createdByMemberId },
     );
   }
