@@ -146,11 +146,25 @@ export function xeroTransport(fake: XeroFake) {
   };
   const allocationWire = (a: Snapshot["allocations"][number]) => ({ AllocationID: a.allocationID, Invoice: { InvoiceID: a.invoiceID }, Amount: a.amountCents / 100 });
   // #5204: overpayments and prepayments, as Xero lists them.
-  const cashCredits = (kind: "OVERPAYMENT" | "PREPAYMENT") => fake.snapshot().cashCredits.filter(c => c.kind === kind).map(c => ({
-    [kind === "OVERPAYMENT" ? "OverpaymentID" : "PrepaymentID"]: c.cashCreditID,
-    Type: kind === "OVERPAYMENT" ? "RECEIVE-OVERPAYMENT" : "RECEIVE-PREPAYMENT",
-    Contact: { ContactID: c.contactID }, Date: c.date, Status: c.status, CurrencyCode: "NZD",
-    Total: c.totalCents / 100, RemainingCredit: c.remainingCents / 100,
+  const cashCredits = (kind: "OVERPAYMENT" | "PREPAYMENT") => {
+    const state = fake.snapshot();
+    return state.cashCredits.filter(c => c.kind === kind).map(c => ({
+      [kind === "OVERPAYMENT" ? "OverpaymentID" : "PrepaymentID"]: c.cashCreditID,
+      Type: kind === "OVERPAYMENT" ? "RECEIVE-OVERPAYMENT" : "RECEIVE-PREPAYMENT",
+      Contact: { ContactID: c.contactID }, Date: c.date, Status: c.status, CurrencyCode: "NZD",
+      Total: c.totalCents / 100, RemainingCredit: c.remainingCents / 100,
+      Allocations: state.cashAllocations.filter(a => a.cashCreditID === c.cashCreditID).map(cashAllocationWire),
+    }));
+  };
+  const cashAllocationWire = (a: Snapshot["cashAllocations"][number]) => ({ AllocationID: a.allocationID, Invoice: { InvoiceID: a.invoiceID }, Amount: a.amountCents / 100, Date: "2026-07-01" });
+  // #5204: one allocation per request, keyed like every other write; a delete takes no key.
+  const allocateCash = (id: string, body: { allocations?: Array<{ invoice: { invoiceID?: string }; amount: number }> }, idempotencyKey?: string) => call("Allocations", () => {
+    const input = one(body.allocations);
+    const allocation = fake.allocateCashCredit(key(idempotencyKey), id, input.invoice.invoiceID ?? "", cents(input.amount));
+    return { Allocations: [cashAllocationWire(allocation)] };
+  });
+  const deleteCash = (id: string, allocationID: string) => call("Allocation", () => ({
+    ...cashAllocationWire(fake.deleteCashAllocation(id, allocationID)), IsDeleted: true,
   }));
   const statusWhere = (where?: string) => {
     if (where === undefined) return () => true;
@@ -241,6 +255,10 @@ export function xeroTransport(fake: XeroFake) {
       call("Overpayments", () => ({ Overpayments: cashCredits("OVERPAYMENT").filter(c => c.OverpaymentID === id) })),
     getPrepayment: (...[, id]: Args<"getPrepayment">) =>
       call("Prepayments", () => ({ Prepayments: cashCredits("PREPAYMENT").filter(c => c.PrepaymentID === id) })),
+    createOverpaymentAllocations: (...[, id, body, , idempotencyKey]: Args<"createOverpaymentAllocations">) => allocateCash(id, body, idempotencyKey),
+    createPrepaymentAllocations: (...[, id, body, , idempotencyKey]: Args<"createPrepaymentAllocations">) => allocateCash(id, body, idempotencyKey),
+    deleteOverpaymentAllocations: (...[, id, allocationID]: Args<"deleteOverpaymentAllocations">) => deleteCash(id, allocationID),
+    deletePrepaymentAllocations: (...[, id, allocationID]: Args<"deletePrepaymentAllocations">) => deleteCash(id, allocationID),
     getCreditNote: (...[, id]: Args<"getCreditNote">) =>
       call("CreditNotes", () => ({ CreditNotes: notes().filter(n => n.CreditNoteID === id) })),
     createCreditNoteAllocation: (...[, id, body, , idempotencyKey]: Args<"createCreditNoteAllocation">) => call("Allocations", () => {

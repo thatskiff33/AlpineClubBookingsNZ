@@ -116,7 +116,7 @@ import {
   memberCancelRefusal,
 } from "@/lib/booking-cancel-eligibility";
 import type { ClubFormat } from "@/lib/club-format";
-import { unpaidInvoiceClearingAmountCents } from "@/lib/invoice-clearing-amount";
+import { loadBookingClearingCoverage, unpaidInvoiceClearingAmountCents } from "@/lib/invoice-clearing-amount";
 import { cancelRefundDisposition } from "@/lib/cancel-refund-method";
 import { disputedRefundSentence, ownCardRefundWithShortfallSentence } from "@/lib/booking-modified-email-copy";
 import { alertCancelCardShortfall, cancelRaisesCardShortfall, raiseCancelCardShortfallHandBack, type CancelCardShortfall } from "@/lib/cancel-card-refund-shortfall";
@@ -1258,16 +1258,8 @@ async function performBookingCancellation(
           format,
         );
       }
-      const xeroAllocated = await tx.memberCreditNoteAllocation.aggregate({
-        where: {
-          appliedToBookingId: bookingId,
-        },
-        _sum: { amountCents: true },
-      });
-      const xeroAllocatedAppliedCreditCents = Math.max(
-        0,
-        xeroAllocated._sum.amountCents ?? 0
-      );
+      // #5204: and the overpayment cents still held on it (`INV-PAY-017`'s one loader).
+      const clearingCoverage = await loadBookingClearingCoverage(tx, bookingId);
 
       // #2576 §6. Cancellation is the first change class the owner names, and it
       // is the one that removes attendance outright: cancelling the booking a
@@ -1296,7 +1288,7 @@ async function performBookingCancellation(
         freshPaymentCaptured,
         additionalCancellation,
         creditRestoredCents,
-        xeroAllocatedAppliedCreditCents,
+        clearingCoverage,
         partPaymentReviewTaskRaised,
         // #3809: the tiered credit's frozen figures, for a later review's netting (`INV-PAY-113`).
         creditLedger: tiered ? { ...creditKept, policyKeptCents: creditKept.policyKeptCents ?? 0, keptBeyondPolicyCents: creditKept.keptCents - (creditKept.policyKeptCents ?? 0), appliedCreditCents: appliedAtCancelCents, creditRestoredCents, appliedCreditBaseCents: tiered.appliedCreditBaseCents } : null,
@@ -1328,7 +1320,7 @@ async function performBookingCancellation(
       freshPaymentCaptured,
       additionalCancellation,
       creditRestoredCents,
-      xeroAllocatedAppliedCreditCents,
+      clearingCoverage,
       partPaymentReviewTaskRaised,
       creditLedger,
     } = claim;
@@ -1380,7 +1372,7 @@ async function performBookingCancellation(
         ? unpaidInvoiceClearingAmountCents({
             finalPriceCents: fresh.finalPriceCents,
             changeFeeCents: fresh.payment.changeFeeCents,
-            xeroAllocatedAppliedCreditCents,
+            ...clearingCoverage,
           })
         : 0;
 
@@ -1434,7 +1426,7 @@ async function performBookingCancellation(
         paymentTaken: freshPaymentCaptured,
         capturedPaymentStatusPreserved: freshPaymentCaptured,
         xeroClearingAmountCents,
-        xeroAllocatedAppliedCreditCents,
+        ...clearingCoverage,
         queuedXeroClearingCreditNote: xeroClearingAmountCents > 0,
         partPaymentReviewTaskRaised,
         creditRestoredCents,

@@ -1,0 +1,79 @@
+/**
+ * #5204 (`INV-PAY-164`): why an overpayment or prepayment could not be spent
+ * on, or returned from, a booking invoice, as the operation records it. A leaf
+ * module: the failure writer reads the code (`namedXeroErrorCode`), and the
+ * finance queue and the repair check show the message, without importing the
+ * worker.
+ */
+import { getXeroErrorBodyMessage, getXeroErrorStatusCode } from "@/lib/xero-error-shape";
+
+/** The exact words finance sees when a locked or closed period stops a return (owner text, #5204). */
+export const CASH_CREDIT_RETURN_PERIOD_LOCKED_MESSAGE =
+  "Xero could not return this credit because the accounting period is locked or closed. Finance needs to resolve this in Xero, then retry. The invoice has not been cleared.";
+
+export const XERO_CASH_CREDIT_REFUSAL_CODES = {
+  /** The document's contact is not the invoice's; Xero refuses that since 8 Oct 2026. */
+  contactMismatch: "CASH_CREDIT_CONTACT_MISMATCH",
+  /** The document no longer holds the cents (spent or voided in Xero first). */
+  exhausted: "CASH_CREDIT_EXHAUSTED",
+  /** A return Xero refused because the period is locked or closed. */
+  returnPeriodLocked: "CASH_CREDIT_RETURN_PERIOD_LOCKED",
+  /** A return Xero refused for any other stated reason. */
+  returnRefused: "CASH_CREDIT_RETURN_REFUSED",
+} as const;
+
+export type XeroCashCreditRefusalCode =
+  (typeof XERO_CASH_CREDIT_REFUSAL_CODES)[keyof typeof XERO_CASH_CREDIT_REFUSAL_CODES];
+
+/**
+ * A spend or return that must stop for finance rather than retry by itself.
+ * Nothing was pushed to Xero by the attempt that raised it, and no credit
+ * note is ever minted in its place (owner decision, 17 Nov 2026).
+ */
+export class XeroCashCreditRefusalError extends Error {
+  override readonly name = "XeroCashCreditRefusalError";
+  constructor(
+    readonly code: XeroCashCreditRefusalCode,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+export function isXeroCashCreditRefusalError(error: unknown): error is XeroCashCreditRefusalError {
+  return error instanceof XeroCashCreditRefusalError;
+}
+
+/** Xero's 400: it read the request and said no, so trying again changes nothing until someone acts. */
+export function isXeroValidationRefusal(error: unknown): boolean {
+  return getXeroErrorStatusCode(error) === 400;
+}
+
+/** Xero's wording for a change it refuses because of a lock date or a closed period. */
+export function isLockedPeriodRefusal(error: unknown): boolean {
+  return /lock date|lock period|locked period|period lock|period is (locked|closed)|closed period|period (has been )?closed|financial year (is |has been )?closed/i.test(
+    xeroRefusalReason(error),
+  );
+}
+
+/** The first validation message Xero gave, else its body message, else the error's own text. */
+export function xeroRefusalReason(error: unknown): string {
+  const text = typeof error === "string" ? error : error instanceof Error ? error.message : "";
+  try {
+    const parsed = JSON.parse(text) as { body?: { Elements?: Array<{ ValidationErrors?: Array<{ Message?: unknown }> }> } };
+    const message = parsed.body?.Elements?.flatMap((element) => element.ValidationErrors ?? [])
+      .map((entry) => entry.Message)
+      .find((entry): entry is string => typeof entry === "string" && entry.trim() !== "");
+    if (message) return message;
+  } catch {
+    // Not Xero's JSON; fall through.
+  }
+  return getXeroErrorBodyMessage(error) ?? (text || "Xero refused the change without a reason");
+}
+
+/** The refusal a failed return records: the owner's words for a locked period, Xero's own otherwise. */
+export function cashCreditReturnRefusal(error: unknown): XeroCashCreditRefusalError {
+  return isLockedPeriodRefusal(error)
+    ? new XeroCashCreditRefusalError(XERO_CASH_CREDIT_REFUSAL_CODES.returnPeriodLocked, CASH_CREDIT_RETURN_PERIOD_LOCKED_MESSAGE)
+    : new XeroCashCreditRefusalError(XERO_CASH_CREDIT_REFUSAL_CODES.returnRefused, `Xero refused to return this credit: ${xeroRefusalReason(error)}`);
+}

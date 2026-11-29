@@ -1,6 +1,7 @@
 // Scope-where construction and audit-data loading (bookings, links, operations)
 // for the booking-vs-Xero repair tool. Extracted verbatim from
 // xero-booking-repair.ts (#1208 item 2).
+import { loadInvoiceClearingCoverage } from "@/lib/invoice-clearing-amount";
 import {
   ManualRefundTaskKind,
   ManualRefundTaskStatus,
@@ -274,7 +275,6 @@ export async function loadAuditData(
     lateCaptureApprovalTasks,
     handBackTasks,
     partPaymentReviewTasks,
-    appliedCreditAllocations,
   ] = await Promise.all([
     linkScopes.length > 0
       ? deps.prisma.xeroObjectLink.findMany({
@@ -414,23 +414,6 @@ export async function loadAuditData(
             status: ManualRefundTaskStatus;
           }[],
         ),
-    // #3535: INV-PAY-017's allocation term, per booking, for the
-    // cancelled-open-invoice arm's clearing-note size. The release and the
-    // cancel path first run `repairLegacyAppliedCreditNoteAllocationsForBooking`,
-    // a write this read-only loader does not make; on a legacy booking whose
-    // stamp-era allocations have no slices yet the sum can read low and size
-    // the note above the release's. That fails safe: the builder's live
-    // AmountDue read refuses an oversize note (a shortfall, reported for a
-    // person, never auto-retried).
-    bookingIds.length > 0
-      ? deps.prisma.memberCreditNoteAllocation.groupBy({
-          by: ["appliedToBookingId"],
-          where: { appliedToBookingId: { in: bookingIds } },
-          _sum: { amountCents: true },
-        })
-      : Promise.resolve(
-          [] as Array<{ appliedToBookingId: string; _sum: { amountCents: number | null } }>
-        ),
   ]);
   const failedLaterOwedByPaymentId = await loadFailedLaterOwedCents(deps, paymentIds);
   // #4215 (`INV-PAY-118`): the one reader the inbound recount uses too.
@@ -438,12 +421,15 @@ export async function loadAuditData(
   const unallocatedAppliedCreditByBookingId = await unallocatedAppliedCreditCentsByBooking(bookingIds, deps.prisma);
   // #4220: the reading kept at ingest, judged now; database reads only, no Xero call.
   const creditNotesSpentOutside = await findCreditNotesSpentOutsideApp(deps.prisma, { bookingIds });
-  const allocatedAppliedCreditByBookingId = new Map(
-    appliedCreditAllocations.map((row) => [
-      row.appliedToBookingId,
-      row._sum.amountCents ?? 0,
-    ])
-  );
+  // #3535/#5204: INV-PAY-017's two allocated terms, per booking, for the
+  // cancelled-open-invoice arm's clearing-note size, through the one loader. The
+  // release and the cancel path first run
+  // `repairLegacyAppliedCreditNoteAllocationsForBooking`, a write this read-only
+  // loader does not make; on a legacy booking whose stamp-era allocations have no
+  // slices yet the sum can read low and size the note above the release's. That
+  // fails safe: the builder's live AmountDue read refuses an oversize note (a
+  // shortfall, reported for a person, never auto-retried).
+  const clearingCoverageByBookingId = await loadInvoiceClearingCoverage(deps.prisma, bookingIds);
 
   // #3548 round 3: the unsettled-refund-note finding's links, active or not.
   const refundPaymentLinks: XeroObjectLinkRecord[] =
@@ -658,8 +644,7 @@ export async function loadAuditData(
     editReviewChargeCentsByModificationId: sumEditReviewChargeSharesByAnchor(
       editReviewChargeSharesByBookingId.get(booking.id) ?? []
     ),
-    xeroAllocatedAppliedCreditCents:
-      allocatedAppliedCreditByBookingId.get(booking.id) ?? 0,
+    clearingCoverage: clearingCoverageByBookingId.get(booking.id) ?? { xeroAllocatedAppliedCreditCents: 0, xeroAllocatedCashCreditCents: 0 },
     unallocatedAppliedCreditCents: unallocatedAppliedCreditByBookingId.get(booking.id) ?? 0,
     creditNotesSpentOutsideApp: creditNotesSpentOutside.filter(
       (note) => note.bookingIds.includes(booking.id) || note.resolvedAllocations.some((entry) => entry.bookingId === booking.id),

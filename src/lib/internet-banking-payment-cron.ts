@@ -42,7 +42,7 @@ import {
 import { repairLegacyAppliedCreditNoteAllocationsForBooking } from "@/lib/xero-applied-credit-allocation-repair";
 import { findUnconvergedAppliedCreditDeallocation } from "@/lib/xero-applied-credit-operation-serialization";
 import { clubFormatValues } from "@/lib/club-format-server";
-import { unpaidInvoiceClearingAmountCents } from "@/lib/invoice-clearing-amount";
+import { loadBookingClearingCoverage, unpaidInvoiceClearingAmountCents } from "@/lib/invoice-clearing-amount";
 import {
   hasRecordedInvoicePayment,
   readHoldPaymentEvidence,
@@ -284,20 +284,11 @@ function releaseOneHold(
           // the per-member credit-ledger lock remain held, matching cancel.
           // Precise post-deallocation truth; the MemberCredit note stamp is a
           // coarse historical marker and cannot represent a partial target.
-          const xeroAllocated = await tx.memberCreditNoteAllocation.aggregate({
-            where: {
-              appliedToBookingId: fresh.bookingId,
-            },
-            _sum: { amountCents: true },
-          });
-          const xeroAllocatedAppliedCreditCents = Math.max(
-            0,
-            xeroAllocated._sum.amountCents ?? 0,
-          );
+          // #5204: the overpayment cents still held count too, through the one loader.
           xeroClearingAmountCents = unpaidInvoiceClearingAmountCents({
             finalPriceCents: fresh.booking.finalPriceCents,
             changeFeeCents: fresh.changeFeeCents,
-            xeroAllocatedAppliedCreditCents,
+            ...(await loadBookingClearingCoverage(tx, fresh.bookingId)),
           });
         }
       }

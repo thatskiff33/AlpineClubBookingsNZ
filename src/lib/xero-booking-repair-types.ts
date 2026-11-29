@@ -2,6 +2,7 @@
 // booking-vs-Xero repair tool. Extracted verbatim from xero-booking-repair.ts
 // as the leaf module of the #1208 item-2 split; the entry re-exports the public
 // subset. Import xero source modules directly (no @/lib/xero facade, #1208).
+import type { InvoiceClearingCoverage } from "@/lib/invoice-clearing-amount";
 import { Prisma } from "@prisma/client";
 import type { XeroOperationRetryMeta } from "@/lib/xero-operation-retry";
 import type { PaidAnotherWayXeroNote } from "@/lib/manual-refund-task-settlement-rules";
@@ -643,10 +644,11 @@ export interface BookingClassificationContext {
   editReviewChargeCentsByModificationId: Map<string, number>;
   /**
    * #3535: the booking's applied credit already allocated to its invoice as a
-   * Xero credit note (sum of `MemberCreditNoteAllocation.amountCents`), so the
-   * cancelled-open-invoice arm sizes its note by INV-PAY-017.
+   * Xero credit note (sum of `MemberCreditNoteAllocation.amountCents`) and
+   * (#5204) as overpayment or prepayment cents still held on it, so the
+   * cancelled-open-invoice arm sizes its note by INV-PAY-017's one loader.
    */
-  xeroAllocatedAppliedCreditCents: number;
+  clearingCoverage: InvoiceClearingCoverage;
   /**
    * #3836: the booking's applied credit not yet allocated against its invoice
    * - its `BOOKING_APPLIED` rows with no Xero note stamped, the engine's own
