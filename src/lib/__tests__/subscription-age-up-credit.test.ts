@@ -75,7 +75,11 @@ vi.mock("@/lib/xero-contact-containment-proof", () => ({
 }));
 vi.mock("@/lib/xero-mappings", () => ({
   getResolvedAccountMapping: vi.fn(async () => ({ code: "203", itemCode: null })),
-  getResolvedAccountMappingWithFallback: vi.fn(async () => ({ code: "203", itemCode: null })),
+  // Each credit mapping its own code, so the note proves which one it used.
+  getResolvedAccountMappingWithFallback: vi.fn(async (key: string) => ({
+    code: ({ ageUpCredit: "AGEUP-260", membershipCancellationCredit: "CANCEL-206" } as Record<string, string>)[key] ?? null,
+    itemCode: null,
+  })),
 }));
 vi.mock("@/lib/xero-tax-anchors", () => import("./support/xero-tax-anchors-baseline"));
 vi.mock("@/lib/xero-sync", () => ({
@@ -93,6 +97,7 @@ import { ageUpCreditIdempotencyKey } from "@/lib/subscription-age-up-billing";
 import { createAgeUpCredit, creditAgeUpAdjustmentToAccount } from "@/lib/subscription-age-up-credit";
 import { XeroAppliedCreditOperationBusyError } from "@/lib/xero-applied-credit-operation-serialization";
 import { AGE_UP_CREDIT_AWAITING_SEASON_INVOICE_CODE } from "@/lib/xero-operation-error-codes";
+import { getResolvedAccountMappingWithFallback } from "@/lib/xero-mappings";
 
 const ADJUSTMENT_ID = "adjustment-0001";
 const CREDIT_CENTS = 4500;
@@ -271,7 +276,8 @@ describe("createAgeUpCredit: credit note on the season invoice (#5190 PR 3)", ()
       date: "2026-07-01",
       // The id's last eight characters: a cuid's first eight are a timestamp.
       reference: `MEMSUB-AGEUP-${ADJUSTMENT_ID.slice(-8)}`,
-      lineItems: [{ description: DESCRIPTION, quantity: 1, unitAmount: 45, accountCode: "203" }],
+      // The Age-up Credits mapping, never the cancellation credits one.
+      lineItems: [{ description: DESCRIPTION, quantity: 1, unitAmount: 45, accountCode: "AGEUP-260" }],
     });
     // The note's Xero key is the adjustment's own, so a retry cannot raise a second.
     expect(idempotencyKey).toBe(ageUpCreditIdempotencyKey(ADJUSTMENT_ID));
@@ -363,6 +369,19 @@ describe("createAgeUpCredit: credit note on the season invoice (#5190 PR 3)", ()
 
     expect(mocks.createCreditNoteAllocation).not.toHaveBeenCalled();
     expect(mocks.postAgeUpCreditLot).not.toHaveBeenCalled();
+  });
+
+  it("refuses, before reserving the invoice, when no account code resolves for the note", async () => {
+    vi.mocked(getResolvedAccountMappingWithFallback).mockResolvedValueOnce({
+      code: null, itemCode: null, codeExplicitlyConfigured: false, sourceKey: "subscriptionIncome", usingFallback: true,
+    });
+
+    await expect(run()).rejects.toThrow(/No Xero account code is set for the ageUpCredit mapping/);
+
+    expect(mocks.failXeroSyncOperation).toHaveBeenCalledTimes(1);
+    expect(mocks.createCreditNotes).not.toHaveBeenCalled();
+    // Still free to take either route once the mapping is set.
+    expect(store.adjustment).toMatchObject({ status: "PENDING", creditInvoiceId: null, creditInvoiceAmountCents: null });
   });
 
   it("records the failure and leaves the adjustment pending when Xero refuses the note", async () => {

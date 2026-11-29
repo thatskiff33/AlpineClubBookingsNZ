@@ -18,6 +18,8 @@ import { xeroLineTax, type XeroTaxRendering } from "@/lib/xero-tax-rendering";
  * charged under (#4632), on the caller's mapping: `membershipCancellationCredit`
  * (default account 203) for a cancellation, `ageUpCredit` (falling back to
  * `subscriptionIncome` while unset, owner decision 29 Nov 2026) for an age-up.
+ * Refuses when no account code resolves: a note is never coded to a guessed
+ * account.
  */
 export async function subscriptionCreditLineItem(input: {
   mappingKey: Extract<AccountMappingKey, "membershipCancellationCredit" | "ageUpCredit">;
@@ -26,12 +28,15 @@ export async function subscriptionCreditLineItem(input: {
   taxRendering: XeroTaxRendering;
 }): Promise<LineItem> {
   const mapping = await getResolvedAccountMappingWithFallback(input.mappingKey);
+  if (!mapping.code) {
+    throw new Error(`No Xero account code is set for the ${input.mappingKey} mapping, so this credit note is not sent. Set it in Xero settings.`);
+  }
   const line: LineItem = {
     description: input.description,
     quantity: 1,
     unitAmount: input.amountCents / 100,
     ...xeroLineTax(input.taxRendering),
-    accountCode: mapping.code ?? "203",
+    accountCode: mapping.code,
   };
   if (mapping.itemCode) {
     line.itemCode = mapping.itemCode;

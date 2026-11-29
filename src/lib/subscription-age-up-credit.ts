@@ -426,6 +426,15 @@ async function creditOnSeasonInvoice(input: {
         invoiceId,
         subscriptionId: adjustment.subscriptionId,
       });
+  // Built here because it refuses when no account code resolves.
+  const lineItem = taxRendering
+    ? await subscriptionCreditLineItem({
+        mappingKey: AGE_UP_CREDIT_MAPPING_KEY,
+        description: adjustment.description,
+        amountCents: onInvoiceCents,
+        taxRendering,
+      })
+    : null;
   if (!adjustment.creditInvoiceId && !(await reserveAgeUpCreditInvoice(adjustment.id, invoiceId, onInvoiceCents))) {
     throw new Error("Another worker claimed this age-group credit; recheck its outcome.");
   }
@@ -434,17 +443,12 @@ async function creditOnSeasonInvoice(input: {
   let creditNoteId = existingNote?.xeroObjectId ?? null;
   let creditNoteNumber = existingNote?.xeroObjectNumber ?? null;
   // Resolved above exactly when no note is recorded yet.
-  if (taxRendering) {
+  if (taxRendering && lineItem) {
     const creditNote = buildSubscriptionCreditNote({
       contactId,
       date: documentDate,
       taxRendering,
-      lineItem: await subscriptionCreditLineItem({
-        mappingKey: AGE_UP_CREDIT_MAPPING_KEY,
-        description: adjustment.description,
-        amountCents: onInvoiceCents,
-        taxRendering,
-      }),
+      lineItem,
       // The id's tail: its head is a timestamp, the same for one run's credits.
       reference: `MEMSUB-AGEUP-${adjustment.id.slice(-8)}`,
     });
