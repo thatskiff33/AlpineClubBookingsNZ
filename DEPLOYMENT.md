@@ -2146,9 +2146,9 @@ The relay mail service's endpoint answers only for the one service
 a Full Admin has stored that service's webhook secret on **Admin → Monitoring &
 Support → Email Deliverability**, which also shows the exact address to give
 the service. The secret is stored encrypted, never as an env var. Every other
-service's address, and the declared one's until its secret is stored, answers
-`401` to every request, so the endpoint must be reachable from the mail service
-over public HTTPS but needs no other configuration. Details:
+service's address, and the declared one's until its secret is stored, refuses
+every report with the same `401`. The endpoint must be reachable from the mail
+service over public HTTPS and needs no other deployment configuration. Details:
 [`CONFIGURATION.md`](CONFIGURATION.md#bounce-and-complaint-reports-from-a-relay-service).
 
 The SES SNS topic is env-configured (`SES_SNS_TOPIC_ARN`). The **Stripe**
