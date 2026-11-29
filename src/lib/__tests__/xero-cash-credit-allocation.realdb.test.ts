@@ -233,6 +233,28 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     expect(await returnOperations()).toEqual([]);
   });
 
+  it("on a full refund, as a hold expiry restores, returns every cent, and a repeat cancel returns nothing more", async () => {
+    await seed();
+    await engine.allocateAppliedCreditForBooking(BOOKING_ID);
+
+    // No override: the hold-expiry release and a system void restore everything applied.
+    await expect(db.$transaction((tx) => memberCredit.restoreCreditFromBooking(MEMBER_ID, BOOKING_ID, tx))).resolves.toBe(APPLIED_CENTS);
+    await expect(cancelWithRefund(APPLIED_CENTS)).resolves.toBe(0);
+
+    expect(await slice()).toMatchObject({ heldCents: 0, returningCents: APPLIED_CENTS });
+    expect(await returnOperations()).toHaveLength(1);
+    await expect(coverage.loadBookingClearingCoverage(db, BOOKING_ID)).resolves.toEqual({ xeroAllocatedAppliedCreditCents: 0, xeroAllocatedCashCreditCents: 0 });
+
+    await worker.returnCashCreditForBooking(await returnPayload());
+    await worker.returnCashCreditForBooking(await returnPayload());
+
+    expect(liveCashAllocations()).toEqual([]);
+    expect(overpayment().remainingCents).toBe(LOT_CENTS);
+    expect(await slice()).toMatchObject({ heldCents: 0, returningCents: 0, generation: 2, xeroAllocationId: null });
+    expect(await balance()).toBe(LOT_CENTS);
+    expect(xero().creditNotes).toEqual([]);
+  });
+
   it("on a partial refund, returns the restored cents to the overpayment and keeps the fee allocated under the next generation", async () => {
     await seed();
     await engine.allocateAppliedCreditForBooking(BOOKING_ID);
