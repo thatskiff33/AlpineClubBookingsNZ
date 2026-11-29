@@ -204,6 +204,9 @@ const h = vi.hoisted(() => {
         return row ? { id: row.id, amountCents: row.amountCents } : null;
       },
     },
+    // #5204: no overpayment-backed credit here.
+    memberCreditCashAllocation: { findMany: vi.fn(async () => []), findUnique: vi.fn(async () => null), count: vi.fn(async () => 0), aggregate: vi.fn(async () => ({ _sum: { heldCents: null } })), groupBy: vi.fn(async () => []) },
+    memberCreditCashReturn: { groupBy: vi.fn(async () => []), findMany: vi.fn(async () => []) },
     xeroObjectLink: {
       findFirst: async ({ where }: { where: Link }) => {
         const row = state.links.find(

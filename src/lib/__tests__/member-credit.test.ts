@@ -17,6 +17,9 @@ const prismaMock = {
   memberCreditNoteAllocation: {
     groupBy: vi.fn().mockResolvedValue([]),
   },
+  // #5204: no overpayment-backed credit here.
+  memberCreditCashAllocation: { findMany: vi.fn(async () => []), findUnique: vi.fn(async () => null), count: vi.fn(async () => 0), aggregate: vi.fn(async () => ({ _sum: { heldCents: null } })), groupBy: vi.fn(async () => []) },
+  memberCreditCashReturn: { groupBy: vi.fn(async () => []), findMany: vi.fn(async () => []) },
   xeroSyncOperation: {
     findMany: vi.fn().mockResolvedValue([]),
     create: vi.fn(),
@@ -767,6 +770,9 @@ describe("member-credit helpers", () => {
         memberCreditNoteAllocation: {
           aggregate: vi.fn().mockResolvedValue({ _sum: { amountCents: null } }),
         },
+        // #5204: no overpayment-backed credit here.
+        memberCreditCashAllocation: { findMany: vi.fn(async () => []), findUnique: vi.fn(async () => null), count: vi.fn(async () => 0), aggregate: vi.fn(async () => ({ _sum: { heldCents: null } })), groupBy: vi.fn(async () => []) },
+        memberCreditCashReturn: { groupBy: vi.fn(async () => []), findMany: vi.fn(async () => []) },
         memberCredit: {
           // deriveBookingAppliedCreditCents reads Σ BOOKING_APPLIED (negative);
           // magnitude is the applied credit.
@@ -919,6 +925,9 @@ describe("member-credit helpers", () => {
           aggregate: vi.fn().mockResolvedValue({ _sum: { amountCents: allocatedCents } }),
           count: vi.fn().mockResolvedValue(allocatedCents ? 1 : 0),
         },
+        // #5204: no overpayment-backed credit here.
+        memberCreditCashAllocation: { findMany: vi.fn(async () => []), findUnique: vi.fn(async () => null), count: vi.fn(async () => 0), aggregate: vi.fn(async () => ({ _sum: { heldCents: null } })), groupBy: vi.fn(async () => []) },
+        memberCreditCashReturn: { groupBy: vi.fn(async () => []), findMany: vi.fn(async () => []) },
         memberCredit: {
           aggregate: vi.fn().mockResolvedValue({ _sum: { amountCents: appliedNetCents } }),
           create: vi.fn().mockResolvedValue({} as any),
@@ -1587,6 +1596,9 @@ describe("member-credit helpers", () => {
           memberCreditNoteAllocation: {
             groupBy: vi.fn(async () => []),
           },
+          // #5204: no overpayment-backed credit here.
+          memberCreditCashAllocation: { findMany: vi.fn(async () => []), findUnique: vi.fn(async () => null), count: vi.fn(async () => 0), aggregate: vi.fn(async () => ({ _sum: { heldCents: null } })), groupBy: vi.fn(async () => []) },
+          memberCreditCashReturn: { groupBy: vi.fn(async () => []), findMany: vi.fn(async () => []) },
           xeroSyncOperation: {
             findMany: vi.fn(async () => []),
           },
