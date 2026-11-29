@@ -1114,8 +1114,6 @@ every screen:
 - **Destructive confirmations** use `useConfirm()` from
   `src/components/confirm-dialog.tsx`, never `window.confirm`. Lint enforces
   it (`design-system/no-native-confirm`), with today's calls on a ratchet.
-  Closing the dialog returns keyboard focus to the control that opened it,
-  when that control is still on the page (#5618).
   The prompt names what it acts on and says what will change and what cannot
   be undone (#4973); when the server gains a side effect, the prompt that
   guards it changes in the same PR.
