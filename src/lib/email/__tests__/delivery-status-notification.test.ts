@@ -1,0 +1,160 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+
+import {
+  DSN_PARSE_LIMITS,
+  isDeliveryStatusReportContentType,
+  parseDeliveryStatusNotification,
+} from "../delivery-status-notification";
+
+/**
+ * #5517: the bounce parser on sample delivery status notifications in the
+ * shapes Postfix, Exim, Exchange Online and sendmail write them, with
+ * documentation-only addresses (`example.com`, `example.net`, `example.org`)
+ * and made-up ids in place of anything real.
+ */
+function sample(name: string): string {
+  return readFileSync(new URL(`./fixtures/bounces/${name}`, import.meta.url), "latin1");
+}
+
+describe("parseDeliveryStatusNotification on each server's bounce", () => {
+  it.each([
+    {
+      name: "postfix-permanent.eml",
+      recipient: { finalRecipient: "member@example.com", originalRecipient: "member@example.com", action: "failed", status: "5.1.1" },
+      messageId: "<0f6b2a1c-postfix-sample@club.example.org>",
+    },
+    {
+      // Exim returns only the headers, with the Message-ID folded onto a second line.
+      name: "exim-permanent.eml",
+      recipient: { finalRecipient: "member@example.com", originalRecipient: null, action: "failed", status: "5.0.0" },
+      messageId: "<7d1e33aa-exim-sample@club.example.org>",
+    },
+    {
+      // A quoted report-type, a nested alternative part first, and a five-character status.
+      name: "exchange-permanent.eml",
+      recipient: { finalRecipient: "someone@example.net", originalRecipient: "someone@example.net", action: "failed", status: "5.1.10" },
+      messageId: "<3b9f7c2e-exchange-sample@club.example.org>",
+    },
+    {
+      // A failure after the retry period ran out carries a temporary status.
+      name: "sendmail-expired.eml",
+      recipient: { finalRecipient: "member@example.com", originalRecipient: null, action: "failed", status: "4.4.7" },
+      messageId: "<5c2d0e91-sendmail-sample@club.example.org>",
+    },
+    {
+      name: "base64-parts.eml",
+      recipient: { finalRecipient: "member@example.com", originalRecipient: null, action: "failed", status: "5.2.2" },
+      messageId: "<e1f2a3b4-base64-sample@club.example.org>",
+    },
+  ])("reads the recipient, the outcome and the returned Message-ID from $name", ({ name, recipient, messageId }) => {
+    expect(parseDeliveryStatusNotification(sample(name))).toEqual({
+      recipients: [recipient],
+      originalMessageId: messageId,
+    });
+  });
+
+  it("reads CRLF line endings, as a mail server writes them, the same as LF", () => {
+    const crlf = sample("postfix-permanent.eml").replace(/\n/g, "\r\n");
+    expect(parseDeliveryStatusNotification(crlf)).toEqual(
+      parseDeliveryStatusNotification(sample("postfix-permanent.eml")),
+    );
+  });
+
+  it("reports a delay warning as the delay it is, not a failure", () => {
+    expect(parseDeliveryStatusNotification(sample("postfix-delayed.eml"))?.recipients).toEqual([
+      { finalRecipient: "member@example.com", originalRecipient: null, action: "delayed", status: "4.4.1" },
+    ]);
+  });
+
+  it("yields no Message-ID when the report returns neither the message nor its headers", () => {
+    expect(parseDeliveryStatusNotification(sample("no-returned-message.eml"))).toEqual({
+      recipients: [{ finalRecipient: "member@example.com", originalRecipient: null, action: "failed", status: "5.1.1" }],
+      originalMessageId: null,
+    });
+  });
+});
+
+describe("parseDeliveryStatusNotification on mail that is not a bounce, or is broken", () => {
+  it("is null for an auto-reply, whatever bounce-like words its text carries", () => {
+    expect(parseDeliveryStatusNotification(sample("auto-reply.eml"))).toBeNull();
+  });
+
+  it.each([
+    ["no content type", "From: a@example.com\r\nSubject: hi\r\n\r\nbody"],
+    ["a report of another kind", 'Content-Type: multipart/report; report-type=disposition-notification; boundary="b"\r\n\r\n--b\r\nContent-Type: message/delivery-status\r\n\r\nFinal-Recipient: rfc822; a@example.com\r\nAction: failed\r\nStatus: 5.1.1\r\n--b--'],
+    ["no boundary", "Content-Type: multipart/report; report-type=delivery-status\r\n\r\nFinal-Recipient: rfc822; a@example.com\r\nAction: failed"],
+    ["no delivery-status part", 'Content-Type: multipart/report; report-type=delivery-status; boundary="b"\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nAction: failed\r\n--b--'],
+    ["only binary noise", "\u0000ÿ\u0001garbage\r\n\r\n\u0000"],
+    ["an empty message", ""],
+  ])("is null for %s", (_label, raw) => {
+    expect(parseDeliveryStatusNotification(raw)).toBeNull();
+  });
+
+  it("drops a recipient field that is not an address and a status that is not a code", () => {
+    const raw = [
+      'Content-Type: multipart/report; report-type=delivery-status; boundary="b"',
+      "",
+      "--b",
+      "Content-Type: message/delivery-status",
+      "",
+      "Reporting-MTA: dns; mail.example.org",
+      "",
+      "Final-Recipient: rfc822; not an address",
+      "Action: failed",
+      "Status: five",
+      "--b",
+      "Content-Type: text/rfc822-headers",
+      "",
+      "Message-ID: no id here",
+      "--b--",
+    ].join("\r\n");
+    expect(parseDeliveryStatusNotification(raw)).toEqual({
+      recipients: [{ finalRecipient: null, originalRecipient: null, action: "failed", status: null }],
+      originalMessageId: null,
+    });
+  });
+
+  it("keeps what a message cut short still holds, and never a partial last header line", () => {
+    const full = sample("postfix-permanent.eml");
+    const cutInsideMessageId = full.slice(0, full.indexOf("<0f6b2a1c-postfix-sample") + 10);
+    expect(parseDeliveryStatusNotification(cutInsideMessageId)).toEqual({
+      recipients: [{ finalRecipient: "member@example.com", originalRecipient: "member@example.com", action: "failed", status: "5.1.1" }],
+      originalMessageId: null,
+    });
+    const cutAfterMessageId = full.slice(0, full.indexOf("Date: Fri, 27 Nov 2026 20:12:43"));
+    expect(parseDeliveryStatusNotification(cutAfterMessageId)?.originalMessageId).toBe(
+      "<0f6b2a1c-postfix-sample@club.example.org>",
+    );
+  });
+
+  it("reads no more recipients than its limit, however many a report lists", () => {
+    const blocks = Array.from(
+      { length: DSN_PARSE_LIMITS.maxRecipients + 5 },
+      (_, i) => `Final-Recipient: rfc822; r${i}@example.com\r\nAction: failed\r\nStatus: 5.1.1`,
+    );
+    const raw = [
+      'Content-Type: multipart/report; report-type=delivery-status; boundary="b"',
+      "",
+      "--b",
+      "Content-Type: message/delivery-status",
+      "",
+      blocks.join("\r\n\r\n"),
+      "--b--",
+    ].join("\r\n");
+    expect(parseDeliveryStatusNotification(raw)?.recipients).toHaveLength(DSN_PARSE_LIMITS.maxRecipients);
+  });
+});
+
+describe("isDeliveryStatusReportContentType", () => {
+  it.each([
+    ['multipart/report; report-type=delivery-status; boundary="x"', true],
+    ['Multipart/Report; boundary="x"; Report-Type="Delivery-Status"', true],
+    ["multipart/report; report-type=disposition-notification", false],
+    ["multipart/mixed; report-type=delivery-status", false],
+    ["text/plain", false],
+    [null, false],
+  ])("%s is %s", (value, expected) => {
+    expect(isDeliveryStatusReportContentType(value)).toBe(expected);
+  });
+});

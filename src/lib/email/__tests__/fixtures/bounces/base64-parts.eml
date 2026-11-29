@@ -1,0 +1,28 @@
+From: postmaster@mail.club.example.org
+To: bookings@club.example.org
+Subject: Delivery Status Notification (Failure)
+MIME-Version: 1.0
+Content-Type: multipart/report; report-type=delivery-status; boundary="b64boundary"
+
+--b64boundary
+Content-Type: text/plain
+
+Delivery has failed to these recipients: member@example.com
+
+--b64boundary
+Content-Type: message/delivery-status
+Content-Transfer-Encoding: base64
+
+UmVwb3J0aW5nLU1UQTogZG5zOyBtYWlsLmNsdWIuZXhhbXBsZS5vcmcKCkZpbmFsLVJlY2lwaWVu
+dDogcmZjODIyOyBtZW1iZXJAZXhhbXBsZS5jb20KQWN0aW9uOiBmYWlsZWQKU3RhdHVzOiA1LjIu
+MgpEaWFnbm9zdGljLUNvZGU6IHNtdHA7IDU1MiA1LjIuMiBNYWlsYm94IGZ1bGwK
+
+--b64boundary
+Content-Type: message/rfc822
+Content-Transfer-Encoding: base64
+
+RnJvbTogRXhhbXBsZSBBbHBpbmUgQ2x1YiA8Ym9va2luZ3NAY2x1Yi5leGFtcGxlLm9yZz4KVG86
+IG1lbWJlckBleGFtcGxlLmNvbQpTdWJqZWN0OiBOZXdzbGV0dGVyCk1lc3NhZ2UtSUQ6IDxlMWYy
+YTNiNC1iYXNlNjQtc2FtcGxlQGNsdWIuZXhhbXBsZS5vcmc+CgpIZWxsby4K
+
+--b64boundary--
