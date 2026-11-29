@@ -1,10 +1,13 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 
+import { lockAdultMemberHostingPolicySet } from "@/lib/adult-member-hosting-policy-set";
 import { hostingCoverageParticipantOwnerId } from "@/lib/adult-member-hosting-queue-participants";
+import { policyShowsGroupTripCover } from "@/lib/adult-member-hosting-stored-review";
 import { HOSTING_COVERAGE_SOURCE_BOOKING_STATUSES } from "@/lib/booking-status";
 import { clubToday, dateOnlyInstantOf, requireCalendarDate } from "@/lib/club-time";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import { eachDateOnlyInRange, formatDateOnly } from "@/lib/date-only";
+import { inAnyGroupTripWhere } from "@/lib/group-trip-identity";
 import {
   enabledHostScopeList,
   resolveAdultMemberHostingPolicy,
@@ -144,14 +147,121 @@ export async function enqueueActiveHostingIncidentPolicyReconciliation(
   },
   db: HostingPolicyReconciliationDb,
 ): Promise<number> {
+  const { afterPolicies, candidates } = await readPoliciesAndCandidates(
+    params.todayDateOnly,
+    {},
+    db,
+  );
+  const queueRows = policyQueueRows(candidates, (lodgeId) =>
+    incidentPolicyChanged(params.beforePolicies, afterPolicies, lodgeId),
+  );
+  if (queueRows.length === 0) return 0;
+
+  const created = await db.hostingCoverageReevaluation.createMany({
+    data: queueRows,
+  });
+  return created.count;
+}
+
+/**
+ * The after-deploy repair for the blue/green overlap of #5572 (INV-HOST-045,
+ * owner decision 29 Nov 2026: re-queue after deploy).
+ *
+ * Before #5572 a review-only (`ADMIN_REVIEW_REQUIRED`) lodge queued no cover
+ * re-check when a sibling was reverted or an adult's standing changed. While
+ * the old colour drains it still queues none, so a Group Trip booking stamped
+ * by the new colour can keep showing an adult on the kiosk who no longer
+ * covers it. This queues one re-check per Group Trip booking at every lodge
+ * whose resolved rule is review-only with Group Trip cover on, using the same
+ * candidate set, row shape and `SYSTEM_CHANGE` cause as a policy edit — the
+ * drain then re-reconciles and re-stamps each booking's review snapshot and
+ * opens no incident there.
+ *
+ * The CALLER holds the hosting policy-set key (`lockAdultMemberHostingPolicySet`)
+ * for the transaction, exactly as a policy edit does: that is what excludes a
+ * member merge while bookings are enumerated and rows inserted.
+ *
+ * Idempotent while its rows are pending: a booking that already has an
+ * unprocessed queue row is skipped, so a second run before the drain adds
+ * nothing. A run after the drain queues the re-check again, which the drain
+ * settles to the same answer.
+ */
+export async function enqueueReviewOnlyGroupTripCoverageRecheck(
+  params: {
+    /** Count what would be queued and write nothing. */
+    dryRun?: boolean;
+    /** Test seam for the lodge-night boundary. */
+    todayDateOnly?: string;
+  },
+  db: HostingPolicyReconciliationDb,
+): Promise<{ queued: number; alreadyPending: number }> {
+  const { afterPolicies, candidates } = await readPoliciesAndCandidates(
+    params.todayDateOnly,
+    inAnyGroupTripWhere(),
+    db,
+  );
+  const reviewOnly = (lodgeId: string): boolean => {
+    const resolved = resolveAdultMemberHostingPolicy(afterPolicies, lodgeId);
+    return (
+      resolved.mode === "ADMIN_REVIEW_REQUIRED" &&
+      policyShowsGroupTripCover(resolved)
+    );
+  };
+  const rows = policyQueueRows(candidates, reviewOnly);
+  if (rows.length === 0) return { queued: 0, alreadyPending: 0 };
+
+  const pending = await db.hostingCoverageReevaluation.findMany({
+    where: {
+      processedAt: null,
+      sourceBookingId: {
+        in: rows.flatMap((row) => (row.sourceBookingId ? [row.sourceBookingId] : [])),
+      },
+    },
+    select: { sourceBookingId: true },
+  });
+  const pendingIds = new Set(pending.map((row) => row.sourceBookingId));
+  const fresh = rows.filter((row) => !pendingIds.has(row.sourceBookingId ?? null));
+  const alreadyPending = rows.length - fresh.length;
+  if (fresh.length === 0 || params.dryRun) {
+    return { queued: params.dryRun ? fresh.length : 0, alreadyPending };
+  }
+
+  const created = await db.hostingCoverageReevaluation.createMany({
+    data: fresh,
+  });
+  return { queued: created.count, alreadyPending };
+}
+
+/**
+ * `enqueueReviewOnlyGroupTripCoverageRecheck` in its own transaction, behind
+ * the hosting policy-set key a policy edit takes, so it composes exactly as the
+ * policy route does (docs/CONCURRENCY_AND_LOCKING.md, the policy-set key) and
+ * adds no lock order. The entry point of
+ * `scripts/hosting-review-only-group-trip-recheck.ts`.
+ */
+export async function requeueReviewOnlyGroupTripCoverage(
+  prisma: Pick<PrismaClient, "$transaction">,
+  params: { dryRun: boolean; todayDateOnly?: string },
+): Promise<{ queued: number; alreadyPending: number }> {
+  return prisma.$transaction(async (tx) => {
+    await lockAdultMemberHostingPolicySet(tx);
+    return enqueueReviewOnlyGroupTripCoverageRecheck(params, tx);
+  });
+}
+
+async function readPoliciesAndCandidates(
+  todayDateOnlySeam: string | undefined,
+  narrow: Prisma.BookingWhereInput,
+  db: HostingPolicyReconciliationDb,
+) {
   // The club's own lodge-night boundary, from its PERSISTED timezone rather
   // than the container's (#3123, INV-CONFIG-002). The CLI-safe runtime reader:
   // `src/instrumentation.node.ts` reaches this module through
   // `config-transfer/bootstrap-import`, where `server-only` throws at import.
   // Resolved once, before the query below, and only when the test seam has not
   // supplied the day.
-  const todayDateOnly = params.todayDateOnly
-    ? requireCalendarDate(params.todayDateOnly)
+  const todayDateOnly = todayDateOnlySeam
+    ? requireCalendarDate(todayDateOnlySeam)
     : clubToday(await readClubTimeZoneOutsideRequest());
 
   const afterPolicies = (await db.adultMemberHostingPolicy.findMany({
@@ -159,9 +269,14 @@ export async function enqueueActiveHostingIncidentPolicyReconciliation(
   })) as HostingPolicyReconciliationSnapshot[];
 
   const candidates = await db.booking.findMany({
-    where: hostingPolicyReconciliationCandidateWhere(
-      dateOnlyInstantOf(todayDateOnly),
-    ),
+    where: {
+      AND: [
+        hostingPolicyReconciliationCandidateWhere(
+          dateOnlyInstantOf(todayDateOnly),
+        ),
+        narrow,
+      ],
+    },
     orderBy: [{ checkIn: "asc" }, { id: "asc" }],
     select: {
       id: true,
@@ -171,18 +286,26 @@ export async function enqueueActiveHostingIncidentPolicyReconciliation(
       checkOut: true,
     },
   });
+  return { afterPolicies, candidates };
+}
 
-  const changedByLodge = new Map<string, boolean>();
+function policyQueueRows(
+  candidates: readonly {
+    id: string;
+    memberId: string | null;
+    lodgeId: string;
+    checkIn: Date;
+    checkOut: Date;
+  }[],
+  lodgeAffected: (lodgeId: string) => boolean,
+): Prisma.HostingCoverageReevaluationCreateManyInput[] {
+  const affectedByLodge = new Map<string, boolean>();
   const queueRows: Prisma.HostingCoverageReevaluationCreateManyInput[] = [];
   for (const booking of candidates) {
-    let affected = changedByLodge.get(booking.lodgeId);
+    let affected = affectedByLodge.get(booking.lodgeId);
     if (affected === undefined) {
-      affected = incidentPolicyChanged(
-        params.beforePolicies,
-        afterPolicies,
-        booking.lodgeId,
-      );
-      changedByLodge.set(booking.lodgeId, affected);
+      affected = lodgeAffected(booking.lodgeId);
+      affectedByLodge.set(booking.lodgeId, affected);
     }
     if (!affected) continue;
 
@@ -209,10 +332,5 @@ export async function enqueueActiveHostingIncidentPolicyReconciliation(
       reason: null,
     });
   }
-  if (queueRows.length === 0) return 0;
-
-  const created = await db.hostingCoverageReevaluation.createMany({
-    data: queueRows,
-  });
-  return created.count;
+  return queueRows;
 }
