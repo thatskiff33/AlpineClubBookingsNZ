@@ -906,9 +906,7 @@ export async function POST(
           canLogin: false,
           googleSub: null,
           emailVerified: false,
-          totpSecret: null,
-          // Goes with the secret it belongs to (#5610).
-          totpLastAcceptedStep: null,
+          totpSecret: null, totpLastAcceptedStep: null, // #5610: the step goes with its secret
           twoFactorEnabled: false,
           twoFactorMethod: null,
           twoFactorEnrolledAt: null,
