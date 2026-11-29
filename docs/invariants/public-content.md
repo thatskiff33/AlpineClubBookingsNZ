@@ -124,5 +124,5 @@ Pinned by `image-derivatives.test.ts`, `admin-image-manager-derivatives.test.ts`
   `member-token-screen-headings.test.tsx`, `single-card-screen-headings.test.tsx`,
   `join-apply-state-headings.test.tsx`, `instruction-screen-headings.test.tsx`,
   `booking-detail-card-headings.test.tsx`,
-  `edit-booking/__tests__/heading-outline.test.tsx`, and the Finance,
-  Bookings and Membership screens' `heading-outline.test.tsx` files.
+  `edit-booking/__tests__/heading-outline.test.tsx`, and those three areas'
+  `heading-outline.test.tsx` files.
