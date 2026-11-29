@@ -1,0 +1,369 @@
+/**
+ * #5204 (`INV-PAY-163`, `INV-PAY-164`): overpayment-backed credit spent on a
+ * booking invoice and handed back, against real PostgreSQL and the stateful
+ * Xero fake (`src/test/providers/xero-fake.ts`) behind the real client seam,
+ * `callXeroApi` and `withXeroRetry`. No live provider.
+ *
+ * The owner's decisions it holds the code to: backed cents are allocated from
+ * their own overpayment and never become a credit note (17 Nov 2026); a cancel
+ * or give-back REMOVES the allocation in Xero, so the overpayment balance comes
+ * back (18 Nov 2026). Each crash checkpoint of the return resumes without a
+ * second allocation, a locked period fails the return with the owner's words,
+ * and no clearing note gets past a return that has not succeeded.
+ *
+ * Ordinary Vitest runs skip the whole file. It needs the guarded, disposable
+ * loopback PostgreSQL the race harness uses, and owns its `race-5204-cash-`
+ * fixtures.
+ */
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import type { XeroClient } from "xero-node";
+import { assertSafeRaceDbUrl } from "./support/race-db-url";
+import { releaseBookingFinancialHistoryForTeardown, releaseBookingJournalForTeardown } from "./support/booking-financial-history-teardown";
+import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
+import type { SuiteEnvironmentRoleDeclaration } from "./helpers/environment-role";
+import { XeroFake } from "@/test/providers/xero-fake";
+import { xeroTransport } from "@/test/providers/xero-transport";
+
+vi.mock("@/lib/xero-api-usage", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/xero-api-usage")),
+  recordXeroApiUsage: async () => undefined,
+}));
+
+const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
+const DB_URL = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
+const P = "race-5204-cash";
+const MEMBER_ID = `${P}-member`;
+const LODGE_ID = `${P}-lodge`;
+const BOOKING_ID = `${P}-booking`;
+const PAYMENT_ID = `${P}-payment`;
+const CASH_ROW_ID = `${P}-document`;
+const LOT_ID = `${P}-lot`;
+const CHECK_IN = new Date("2026-09-10T00:00:00.000Z");
+const CHECK_OUT = new Date("2026-09-12T00:00:00.000Z");
+const PRICE_CENTS = 15_000;
+const LOT_CENTS = 10_000;
+const APPLIED_CENTS = 6_000;
+const PERIOD_LOCKED =
+  "Xero could not return this credit because the accounting period is locked or closed. Finance needs to resolve this in Xero, then retry. The invoice has not been cleared.";
+
+let db: (typeof import("@/lib/prisma"))["prisma"];
+let override: typeof import("@/lib/xero-test-client-override");
+let engine: typeof import("@/lib/xero-applied-credit-allocation");
+let worker: typeof import("@/lib/xero-cash-credit-allocation");
+let slices: typeof import("@/lib/xero-cash-credit-slices");
+let memberCredit: typeof import("@/lib/member-credit");
+let notes: typeof import("@/lib/xero-modification-credit-notes");
+let serialization: typeof import("@/lib/xero-applied-credit-operation-serialization");
+let refusal: typeof import("@/lib/xero-cash-credit-refusal");
+let coverage: typeof import("@/lib/invoice-clearing-amount");
+let lots: typeof import("@/lib/xero-applied-credit-lots");
+let role: SuiteEnvironmentRoleDeclaration | undefined;
+
+(RUN ? describe : describe.skip)("overpayment-backed credit spent and returned - real PostgreSQL (#5204)", { timeout: 60_000 }, () => {
+  let fake: XeroFake;
+  let contactId: string;
+  let invoiceId: string;
+  let overpaymentId: string;
+
+  async function clean() {
+    await db.xeroSyncOperation.deleteMany({ where: { OR: [{ localId: { in: [PAYMENT_ID, BOOKING_ID] } }, { idempotencyKey: { contains: P } }] } });
+    await db.xeroObjectLink.deleteMany({ where: { localId: { in: [PAYMENT_ID, BOOKING_ID] } } });
+    await db.memberCreditCashReturn.deleteMany({ where: { cashAllocation: { appliedToBookingId: BOOKING_ID } } });
+    await db.memberCreditCashAllocation.deleteMany({ where: { appliedToBookingId: BOOKING_ID } });
+    await releaseBookingJournalForTeardown(db, [BOOKING_ID]);
+    await releaseBookingFinancialHistoryForTeardown(db, [BOOKING_ID]);
+    await db.bookingLedgerLine.deleteMany({ where: { bookingId: BOOKING_ID } });
+    await db.memberCredit.deleteMany({ where: { memberId: MEMBER_ID } });
+    await db.bookingEvent.deleteMany({ where: { bookingId: BOOKING_ID } });
+    await db.payment.deleteMany({ where: { id: PAYMENT_ID } });
+    await db.booking.deleteMany({ where: { id: BOOKING_ID } });
+    await db.xeroCashCredit.deleteMany({ where: { id: { startsWith: P } } });
+  }
+
+  function install() {
+    const session = xeroTransport(fake);
+    override.setXeroClientForTests({ tenantId: session.tenantId, xero: session.xero as XeroClient });
+  }
+
+  /** A booking whose invoice Xero holds, and a 100.00 credit lot backed by the member's overpayment. */
+  async function seed(options: { documentContactId?: string; bookingStatus?: "PAYMENT_PENDING" | "CONFIRMED" } = {}) {
+    contactId = fake.createContact(`${P}-contact`, MEMBER_ID).contactID;
+    invoiceId = fake.createInvoice(`${P}-invoice`, contactId, PRICE_CENTS).invoiceID;
+    const documentContact = options.documentContactId ?? contactId;
+    overpaymentId = fake.createCashCredit(`${P}-overpayment`, "OVERPAYMENT", documentContact, LOT_CENTS, "2026-06-01").cashCreditID;
+    await db.member.update({ where: { id: MEMBER_ID }, data: { xeroContactId: contactId } });
+    await db.booking.create({
+      data: { id: BOOKING_ID, memberId: MEMBER_ID, lodgeId: LODGE_ID, checkIn: CHECK_IN, checkOut: CHECK_OUT, status: options.bookingStatus ?? "PAYMENT_PENDING", totalPriceCents: PRICE_CENTS, finalPriceCents: PRICE_CENTS },
+    });
+    await db.payment.create({
+      data: { id: PAYMENT_ID, bookingId: BOOKING_ID, amountCents: PRICE_CENTS - APPLIED_CENTS, creditAppliedCents: APPLIED_CENTS, source: "INTERNET_BANKING", status: "PENDING", xeroInvoiceId: invoiceId },
+    });
+    await db.xeroCashCredit.create({
+      data: { id: CASH_ROW_ID, kind: "OVERPAYMENT", xeroDocumentId: overpaymentId, xeroContactId: documentContact, currencyCode: "NZD", totalCents: LOT_CENTS, remainingCents: LOT_CENTS, syncedAt: new Date("2026-07-01T00:00:00.000Z") },
+    });
+    await db.memberCredit.create({
+      data: { id: LOT_ID, memberId: MEMBER_ID, amountCents: LOT_CENTS, type: "ADMIN_ADJUSTMENT", description: "Overpayment converted to credit", xeroCashCreditId: CASH_ROW_ID },
+    });
+    await db.memberCredit.create({
+      data: { memberId: MEMBER_ID, amountCents: -APPLIED_CENTS, type: "BOOKING_APPLIED", description: "Applied to booking", appliedToBookingId: BOOKING_ID },
+    });
+  }
+
+  const xero = () => fake.snapshot();
+  const liveCashAllocations = () => xero().cashAllocations.filter((allocation) => allocation.invoiceID === invoiceId);
+  const overpayment = () => xero().cashCredits.find((credit) => credit.cashCreditID === overpaymentId)!;
+  const slice = () => db.memberCreditCashAllocation.findUniqueOrThrow({ where: { memberCreditId_appliedToBookingId: { memberCreditId: LOT_ID, appliedToBookingId: BOOKING_ID } } });
+  const returnOperations = () => db.xeroSyncOperation.findMany({ where: { localModel: "Payment", localId: PAYMENT_ID, queueType: "APPLIED_CREDIT_CASH_RETURN" }, orderBy: { createdAt: "asc" } });
+  const returnPayload = async () => {
+    const [operation] = await returnOperations();
+    return operation!.requestPayload as { bookingId: string; restorationCreditId: string; clearReturnedCents: boolean };
+  };
+  const balance = () => memberCredit.getMemberCreditBalance(MEMBER_ID, db as never);
+  const cancelWithRefund = (cents: number) =>
+    db.$transaction((tx) => memberCredit.restoreCreditFromBooking(MEMBER_ID, BOOKING_ID, tx, cents));
+
+  beforeAll(async () => {
+    assertSafeRaceDbUrl(DB_URL, "Xero cash-credit allocation");
+    process.env.DATABASE_URL = DB_URL;
+    const { declareEnvironmentRoleForSuite } = await import("./helpers/environment-role");
+    role = declareEnvironmentRoleForSuite("non-production");
+    ({ prisma: db } = await import("@/lib/prisma"));
+    override = await import("@/lib/xero-test-client-override");
+    engine = await import("@/lib/xero-applied-credit-allocation");
+    worker = await import("@/lib/xero-cash-credit-allocation");
+    slices = await import("@/lib/xero-cash-credit-slices");
+    memberCredit = await import("@/lib/member-credit");
+    notes = await import("@/lib/xero-modification-credit-notes");
+    serialization = await import("@/lib/xero-applied-credit-operation-serialization");
+    refusal = await import("@/lib/xero-cash-credit-refusal");
+    coverage = await import("@/lib/invoice-clearing-amount");
+    lots = await import("@/lib/xero-applied-credit-lots");
+    await clean();
+    await db.member.deleteMany({ where: { id: MEMBER_ID } });
+    await db.lodgeSettings.deleteMany({ where: { lodgeId: LODGE_ID } });
+    await db.lodge.deleteMany({ where: { id: LODGE_ID } });
+    await db.member.create({ data: { id: MEMBER_ID, email: `${MEMBER_ID}@example.invalid`, passwordHash: "not-a-real-password", firstName: "Cash", lastName: "Credit", ageTier: "ADULT" } });
+    await db.lodge.create({ data: { id: LODGE_ID, name: "Race 5204 Cash Lodge", slug: P } });
+    await db.lodgeSettings.create({ data: { id: LODGE_ID, lodgeId: LODGE_ID, capacity: 10 } });
+  });
+
+  beforeEach(async () => {
+    await clean();
+    fake = new XeroFake(`${P}-`);
+    install();
+  });
+
+  afterAll(async () => {
+    try {
+      if (!db) return;
+      await clean();
+      await db.member.deleteMany({ where: { id: MEMBER_ID } });
+      await db.lodgeSettings.deleteMany({ where: { lodgeId: LODGE_ID } });
+      await db.lodge.deleteMany({ where: { id: LODGE_ID } });
+    } finally {
+      override?.resetXeroClientForTests();
+      role?.restore();
+    }
+  });
+
+  it("spends backed credit as an allocation of its own overpayment, never a credit note, and a rerun sends nothing", async () => {
+    await seed();
+    await engine.allocateAppliedCreditForBooking(BOOKING_ID);
+
+    expect(liveCashAllocations().map((allocation) => allocation.amountCents)).toEqual([APPLIED_CENTS]);
+    expect(xero().creditNotes).toEqual([]);
+    expect(overpayment().remainingCents).toBe(LOT_CENTS - APPLIED_CENTS);
+    expect(xero().invoices.find((invoice) => invoice.invoiceID === invoiceId)!.amountDueCents).toBe(PRICE_CENTS - APPLIED_CENTS);
+    const spent = await slice();
+    expect(spent).toMatchObject({ heldCents: APPLIED_CENTS, returningCents: 0, generation: 1, xeroAllocationId: liveCashAllocations()[0]!.allocationID });
+    // The applied row is settled with the document that covered it, so nothing is left to allocate.
+    const applied = await db.memberCredit.findFirstOrThrow({ where: { appliedToBookingId: BOOKING_ID, type: "BOOKING_APPLIED" } });
+    expect(applied).toMatchObject({ xeroCashCreditId: CASH_ROW_ID, xeroCreditNoteId: null });
+    await expect(coverage.loadBookingClearingCoverage(db, BOOKING_ID)).resolves.toEqual({ xeroAllocatedAppliedCreditCents: 0, xeroAllocatedCashCreditCents: APPLIED_CENTS });
+
+    await engine.allocateAppliedCreditForBooking(BOOKING_ID);
+    expect(liveCashAllocations()).toHaveLength(1);
+  });
+
+  it("adopts the allocation Xero made when the app died before recording it", async () => {
+    await seed();
+    const row = await db.memberCreditCashAllocation.create({
+      data: { memberCreditId: LOT_ID, xeroCashCreditId: CASH_ROW_ID, appliedToBookingId: BOOKING_ID, heldCents: APPLIED_CENTS },
+    });
+    const made = fake.allocateCashCredit(slices.cashSliceIdempotencyKey(row.id, APPLIED_CENTS, 1), overpaymentId, invoiceId, APPLIED_CENTS);
+
+    await worker.spendCashSlicesForBooking({ bookingId: BOOKING_ID, paymentId: PAYMENT_ID, invoiceId });
+
+    expect(liveCashAllocations().map((allocation) => allocation.allocationID)).toEqual([made.allocationID]);
+    expect((await slice()).xeroAllocationId).toBe(made.allocationID);
+  });
+
+  it("refuses an overpayment on another contact, pushing nothing and minting no note", async () => {
+    const other = fake.createContact(`${P}-other`, "someone-else").contactID;
+    await seed({ documentContactId: other });
+
+    const failure = await engine.allocateAppliedCreditForBooking(BOOKING_ID).catch((error: unknown) => error);
+
+    expect(refusal.isXeroCashCreditRefusalError(failure)).toBe(true);
+    expect((failure as { code: string }).code).toBe(refusal.XERO_CASH_CREDIT_REFUSAL_CODES.contactMismatch);
+    expect(xero().cashAllocations).toEqual([]);
+    expect(xero().creditNotes).toEqual([]);
+    expect(overpayment().remainingCents).toBe(LOT_CENTS);
+  });
+
+  it("refuses an overpayment already used in Xero, pushing nothing and minting no note", async () => {
+    await seed();
+    const elsewhere = fake.createInvoice(`${P}-elsewhere`, contactId, 9_000).invoiceID;
+    fake.allocateCashCredit(`${P}-by-hand`, overpaymentId, elsewhere, 9_000);
+
+    const failure = await engine.allocateAppliedCreditForBooking(BOOKING_ID).catch((error: unknown) => error);
+
+    expect((failure as { code: string }).code).toBe(refusal.XERO_CASH_CREDIT_REFUSAL_CODES.exhausted);
+    expect(liveCashAllocations()).toEqual([]);
+    expect(xero().creditNotes).toEqual([]);
+  });
+
+  it("hands back nothing on a zero refund: the club keeps the credit, still allocated", async () => {
+    await seed();
+    await engine.allocateAppliedCreditForBooking(BOOKING_ID);
+
+    await expect(cancelWithRefund(0)).resolves.toBe(0);
+
+    expect(await slice()).toMatchObject({ heldCents: APPLIED_CENTS, returningCents: 0 });
+    expect(await returnOperations()).toEqual([]);
+  });
+
+  it("on a partial refund, returns the restored cents to the overpayment and keeps the fee allocated under the next generation", async () => {
+    await seed();
+    await engine.allocateAppliedCreditForBooking(BOOKING_ID);
+    const first = liveCashAllocations()[0]!.allocationID;
+
+    await expect(cancelWithRefund(4_000)).resolves.toBe(4_000);
+    // INV-PAY-019: the member's balance comes back in the cancel's own transaction.
+    expect(await balance()).toBe(LOT_CENTS - APPLIED_CENTS + 4_000);
+    expect(await slice()).toMatchObject({ heldCents: 2_000, returningCents: 4_000, generation: 1 });
+    expect(await returnPayload()).toMatchObject({ bookingId: BOOKING_ID, clearReturnedCents: false });
+    // Returning cents are not cover: the cancel's clearing note is sized on what stays held.
+    expect((await coverage.loadBookingClearingCoverage(db, BOOKING_ID)).xeroAllocatedCashCreditCents).toBe(2_000);
+    // Nor free credit: the member cannot spend them until Xero has them back.
+    const whileReturning = (await lots.loadFreeCreditLots(db as never, [MEMBER_ID])).get(MEMBER_ID)!.lots;
+    expect(whileReturning.reduce((sum, lot) => sum + lot.remainingCents, 0)).toBe(LOT_CENTS - APPLIED_CENTS);
+
+    await worker.returnCashCreditForBooking(await returnPayload());
+
+    const kept = liveCashAllocations();
+    expect(kept.map((allocation) => allocation.amountCents)).toEqual([2_000]);
+    expect(kept[0]!.allocationID).not.toBe(first);
+    expect(overpayment().remainingCents).toBe(LOT_CENTS - 2_000);
+    expect(await slice()).toMatchObject({ heldCents: 2_000, returningCents: 0, generation: 2, xeroAllocationId: kept[0]!.allocationID });
+    // The returned cents are the backed lot's again, counted once: free credit equals the balance.
+    const after = (await lots.loadFreeCreditLots(db as never, [MEMBER_ID])).get(MEMBER_ID)!.lots;
+    expect(after.map((lot) => [lot.memberCreditId, lot.remainingCents, lot.xeroCashCreditId])).toEqual([[LOT_ID, LOT_CENTS - 2_000, CASH_ROW_ID]]);
+    expect(await balance()).toBe(LOT_CENTS - 2_000);
+    expect(xero().creditNotes).toEqual([]);
+  });
+
+  it("returns a later give-back on the cancelled booking too, and queues the clearing note for it", async () => {
+    await seed();
+    await engine.allocateAppliedCreditForBooking(BOOKING_ID);
+    await cancelWithRefund(4_000);
+    await worker.returnCashCreditForBooking(await returnPayload());
+    await db.booking.update({ where: { id: BOOKING_ID }, data: { status: "CANCELLED" } });
+
+    await db.$transaction((tx) =>
+      memberCredit.giveBackAppliedCredit({ memberId: MEMBER_ID, bookingId: BOOKING_ID, giveBackCentsOf: () => 2_000, description: "Given back", format: CLUB_FORMAT_TEST }, tx),
+    );
+    const operations = await returnOperations();
+    expect(operations).toHaveLength(2);
+    const giveBack = operations[1]!.requestPayload as { bookingId: string; restorationCreditId: string; clearReturnedCents: boolean };
+    expect(giveBack.clearReturnedCents).toBe(true);
+
+    await worker.returnCashCreditForBooking(giveBack);
+
+    expect(liveCashAllocations()).toEqual([]);
+    expect(overpayment().remainingCents).toBe(LOT_CENTS);
+    expect(await slice()).toMatchObject({ heldCents: 0, returningCents: 0, generation: 3, xeroAllocationId: null });
+    const clearing = await db.xeroSyncOperation.findFirst({ where: { localModel: "Booking", localId: BOOKING_ID, queueType: "MODIFICATION_CREDIT_NOTE" } });
+    expect(clearing?.requestPayload).toMatchObject({ refundAmountCents: 2_000, clearsUnpaidInvoice: true });
+  });
+
+  it("resumes a return that died after Xero removed the allocation, without a second allocation", async () => {
+    await seed();
+    await engine.allocateAppliedCreditForBooking(BOOKING_ID);
+    await cancelWithRefund(4_000);
+    fake.deleteCashAllocation(overpaymentId, (await slice()).xeroAllocationId!);
+
+    await worker.returnCashCreditForBooking(await returnPayload());
+
+    expect(liveCashAllocations().map((allocation) => allocation.amountCents)).toEqual([2_000]);
+    expect(await slice()).toMatchObject({ heldCents: 2_000, returningCents: 0, generation: 2 });
+  });
+
+  it("resumes a return that died after Xero made the kept allocation, adopting it", async () => {
+    await seed();
+    await engine.allocateAppliedCreditForBooking(BOOKING_ID);
+    await cancelWithRefund(4_000);
+    const before = await slice();
+    fake.deleteCashAllocation(overpaymentId, before.xeroAllocationId!);
+    const remade = fake.allocateCashCredit(slices.cashSliceIdempotencyKey(before.id, 2_000, 2), overpaymentId, invoiceId, 2_000);
+
+    await worker.returnCashCreditForBooking(await returnPayload());
+
+    expect(liveCashAllocations().map((allocation) => allocation.allocationID)).toEqual([remade.allocationID]);
+    expect((await slice()).xeroAllocationId).toBe(remade.allocationID);
+  });
+
+  it("allocates the same amount again after a full return as a new request, never a replay of the removed one", async () => {
+    await seed({ bookingStatus: "CONFIRMED" });
+    await engine.allocateAppliedCreditForBooking(BOOKING_ID);
+    await db.$transaction((tx) =>
+      memberCredit.giveBackAppliedCredit({ memberId: MEMBER_ID, bookingId: BOOKING_ID, giveBackCentsOf: (applied) => applied, description: "Given back", format: CLUB_FORMAT_TEST }, tx),
+    );
+    expect((await returnPayload()).clearReturnedCents).toBe(false);
+    await worker.returnCashCreditForBooking(await returnPayload());
+    expect(liveCashAllocations()).toEqual([]);
+
+    await db.$transaction((tx) => slices.recordPlannedCashSlices(tx, BOOKING_ID, [{ memberCreditId: LOT_ID, xeroCashCreditId: CASH_ROW_ID, amountCents: APPLIED_CENTS }]));
+    await worker.spendCashSlicesForBooking({ bookingId: BOOKING_ID, paymentId: PAYMENT_ID, invoiceId });
+
+    expect(liveCashAllocations().map((allocation) => allocation.amountCents)).toEqual([APPLIED_CENTS]);
+    expect(await slice()).toMatchObject({ heldCents: APPLIED_CENTS, generation: 2 });
+    expect(overpayment().remainingCents).toBe(LOT_CENTS - APPLIED_CENTS);
+  });
+
+  it("fails a return Xero refuses for a locked period with the owner's words, and holds every clearing note until it succeeds", async () => {
+    await seed();
+    await engine.allocateAppliedCreditForBooking(BOOKING_ID);
+    await cancelWithRefund(4_000);
+    const clearingNote = () =>
+      notes.createXeroCreditNoteForModification({ bookingId: BOOKING_ID, refundAmountCents: PRICE_CENTS - 2_000, clearsUnpaidInvoice: true, format: CLUB_FORMAT_TEST });
+
+    // Still on its way: the note waits.
+    await expect(clearingNote()).rejects.toBeInstanceOf(serialization.XeroAppliedCreditOperationBusyError);
+
+    fake.lockPeriod();
+    const failure = await worker.returnCashCreditForBooking(await returnPayload()).catch((error: unknown) => error);
+    expect(refusal.isXeroCashCreditRefusalError(failure)).toBe(true);
+    expect((failure as Error).message).toBe(PERIOD_LOCKED);
+    expect((failure as { code: string }).code).toBe(refusal.XERO_CASH_CREDIT_REFUSAL_CODES.returnPeriodLocked);
+    expect(liveCashAllocations().map((allocation) => allocation.amountCents)).toEqual([APPLIED_CENTS]);
+    expect(await slice()).toMatchObject({ heldCents: 2_000, returningCents: 4_000, generation: 1 });
+
+    // As the outbox records it: FAILED, with the message finance reads.
+    const [operation] = await returnOperations();
+    await db.xeroSyncOperation.update({ where: { id: operation!.id }, data: { status: "FAILED", lastErrorMessage: PERIOD_LOCKED, lastErrorCode: refusal.XERO_CASH_CREDIT_REFUSAL_CODES.returnPeriodLocked } });
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const held = await clearingNote().catch((error: unknown) => error);
+      expect((held as Error).message).toContain("Credit note held");
+      expect((held as Error).message).toContain(PERIOD_LOCKED);
+    }
+    expect(xero().creditNotes).toEqual([]);
+
+    // Finance unlocks the period and retries: the return goes through and the note may proceed.
+    fake.lockPeriod(false);
+    await worker.returnCashCreditForBooking(await returnPayload());
+    await db.xeroSyncOperation.update({ where: { id: operation!.id }, data: { status: "SUCCEEDED" } });
+    await expect(serialization.findUnfinishedCashCreditReturn(PAYMENT_ID, db)).resolves.toBeNull();
+    expect(liveCashAllocations().map((allocation) => allocation.amountCents)).toEqual([2_000]);
+  });
+});
