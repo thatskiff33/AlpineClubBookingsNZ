@@ -31,7 +31,9 @@ vi.mock("@/lib/email/bounce-mailbox-config", async () => {
       super("Enter the mailbox's password.");
     }
   }
+  class BounceMailboxChangedError extends Error {}
   return {
+    BounceMailboxChangedError,
     BounceMailboxPasswordRequiredError,
     getBounceMailboxStatus: mocks.getBounceMailboxStatus,
     saveBounceMailboxSettings: mocks.saveBounceMailboxSettings,
@@ -39,7 +41,7 @@ vi.mock("@/lib/email/bounce-mailbox-config", async () => {
   };
 });
 
-const { BounceMailboxPasswordRequiredError } = await import("@/lib/email/bounce-mailbox-config");
+const { BounceMailboxChangedError, BounceMailboxPasswordRequiredError } = await import("@/lib/email/bounce-mailbox-config");
 const { DELETE, GET, PUT } = await import("../route");
 
 const VALID = {
@@ -143,6 +145,13 @@ describe("PUT /api/admin/email-bounce-mailbox", () => {
     const response = await PUT(request("PUT", { ...VALID, password: "" }));
     expect(response.status).toBe(400);
     await expect(response.json()).resolves.toEqual({ error: "Enter the mailbox's password." });
+  });
+});
+
+describe("PUT racing another save", () => {
+  it("answers 409 when someone else changed the mailbox first", async () => {
+    mocks.saveBounceMailboxSettings.mockRejectedValue(new BounceMailboxChangedError("changed"));
+    expect((await PUT(request("PUT", VALID))).status).toBe(409);
   });
 });
 

@@ -7,6 +7,7 @@ import { isFullAdmin } from "@/lib/access-roles";
 import { parseJsonRequestBody } from "@/lib/api-json";
 import { createAuditLog, getAuditRequestContext } from "@/lib/audit";
 import {
+  BounceMailboxChangedError,
   BounceMailboxPasswordRequiredError,
   getBounceMailboxStatus,
   saveBounceMailboxSettings,
@@ -113,6 +114,9 @@ export async function PUT(request: Request) {
   } catch (error) {
     if (error instanceof BounceMailboxPasswordRequiredError) {
       return NextResponse.json({ error: error.message }, { status: 400 });
+    }
+    if (error instanceof BounceMailboxChangedError) {
+      return NextResponse.json({ error: error.message }, { status: 409 });
     }
     throw error;
   }

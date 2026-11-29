@@ -11,6 +11,10 @@
  *    address change nothing.
  * 4. A position write from a run that read a mailbox an admin has since
  *    replaced is dropped.
+ * 5. Two saves racing, one moving the server with a new password and one
+ *    changing only the port, both having read the old server: the move,
+ *    queued first, lands and the port-only save is refused, so the old server
+ *    never comes back beside the new password.
  *
  * Ordinary Vitest runs skip the file; Sekreton's `kept-change-realdb` check
  * runs it against a disposable loopback PostgreSQL. It cleans its own
@@ -157,6 +161,58 @@ let resetCache: (typeof import("@/lib/integration-credentials"))["resetIntegrati
     });
     expect(await statusOf(named.id)).toBe("SENT");
     expect(await prisma.emailSuppression.count({ where: { email: { startsWith: P } } })).toBe(0);
+  });
+
+  /** Hold the settings row's lock until released, so both saves read it and then queue behind it. */
+  async function holdSettingsRow() {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let locked!: () => void;
+    const lockTaken = new Promise<void>((resolve) => (locked = resolve));
+    const holder = prisma.$transaction(
+      async (tx) => {
+        await tx.$queryRaw`SELECT id FROM "BounceMailboxSettings" WHERE id = 'default' FOR UPDATE`;
+        locked();
+        await held;
+      },
+      { maxWait: 30_000, timeout: 60_000 },
+    );
+    await lockTaken;
+    return async () => {
+      release();
+      await holder;
+    };
+  }
+
+  async function waitForLockWaiters(n: number) {
+    for (let attempt = 0; attempt < 200; attempt += 1) {
+      const [row] = await prisma.$queryRaw<{ waiting: number }[]>`
+        SELECT count(*)::int AS waiting FROM pg_stat_activity
+        WHERE datname = current_database() AND wait_event_type = 'Lock'
+          AND query LIKE '%"BounceMailboxSettings"%'`;
+      if ((row?.waiting ?? 0) >= n) return;
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    throw new Error(`never saw ${n} queued lock waits`);
+  }
+
+  it("never puts the old server back beside a new password when two saves race", async () => {
+    await nameMailbox();
+    const actor = { kind: "admin", memberId: adminId } as const;
+    const base = { port: 993, tls: "IMPLICIT", username: `${P}-bounces@club.example.org`, folder: "INBOX" } as const;
+    const release = await holdSettingsRow();
+    const move = config.saveBounceMailboxSettings({ draft: { ...base, host: "imap.elsewhere.example.net" }, password: "their password", actor });
+    await waitForLockWaiters(1);
+    const portOnly = config.saveBounceMailboxSettings({ draft: { ...base, host: "mail.club.example.org", port: 143, tls: "STARTTLS" }, password: null, actor });
+    await waitForLockWaiters(2);
+    await release();
+    const [moved, portChanged] = await Promise.allSettled([move, portOnly]);
+
+    const resolved = await config.resolveBounceMailboxConnection();
+    if (resolved.state !== "ready") throw new Error("expected a ready mailbox");
+    expect(moved.status).toBe("fulfilled");
+    expect(portChanged).toMatchObject({ status: "rejected", reason: expect.any(config.BounceMailboxChangedError) });
+    expect(resolved.connection).toMatchObject({ host: "imap.elsewhere.example.net", password: "their password", port: 993 });
   });
 
   it("drops a run's record once an admin has named another mailbox", async () => {

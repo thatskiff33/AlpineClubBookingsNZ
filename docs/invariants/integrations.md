@@ -1104,17 +1104,17 @@ only when it names an email the app sent, to that address.
   only their own address. The event names only that row and address.
 - **Kind.** `5.x.x` is a permanent bounce, `4.x.x` on a failed recipient a
   temporary one; the suppression threshold is unchanged. No complaints.
-- **Read twice, nothing changes:** the row is already `BOUNCED`.
+- **Read twice, nothing changes:** the row is `BOUNCED`.
 - **The job** (`email/bounce-mailbox-job.ts`, every 30 minutes) is SKIPPED
   with no mailbox. It opens the folder read-only over TLS, reads bodies only
   of reports and only their first 256 KiB, at most 200 messages and two
   minutes a run, and saves the folder's UIDVALIDITY and last finished UID,
   guarded on the mailbox it read. A failure records a fixed outcome and fails
   the run.
-- **The password** is in the credential store; a new server or user name
-  needs it in the same transaction, and the job reads both in one snapshot,
-  uncached. The server must resolve only to public addresses. Changing it is
-  Full Admin with a recent sign-in.
+- **The password** is in the credential store. A new server or user name
+  needs it in the same save, claimed on the server read; the job reads both
+  in one uncached snapshot. The server must resolve only to public
+  addresses. Changing it is Full Admin with a recent sign-in.
 - **No new lock** (`INV-LOCK-001`): the rule's guarded update and the guarded
   position write.
 - **Limits.** Non-standard bounces are not read. A crash between the mark and

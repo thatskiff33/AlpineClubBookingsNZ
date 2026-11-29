@@ -73,6 +73,14 @@ export class BounceMailboxPasswordRequiredError extends Error {
   }
 }
 
+/** Someone else changed or removed the mailbox while this save was being made. */
+export class BounceMailboxChangedError extends Error {
+  constructor() {
+    super("Someone else changed the bounce mailbox at the same time. Reload the page and try again.");
+    this.name = "BounceMailboxChangedError";
+  }
+}
+
 /** What a save changed, for the audit row and the screen. */
 export type BounceMailboxSaveResult = { changedFields: string[]; passwordReplaced: boolean; readPositionReset: boolean };
 
@@ -82,6 +90,11 @@ export type BounceMailboxSaveResult = { changedFields: string[]; passwordReplace
  * or the server or user name changed. A new server, user name or folder is a
  * different mailbox, so the read position and the last check are cleared and
  * the job reads that mailbox from its start.
+ *
+ * The write is claimed on the server and user name it read: a save racing
+ * another that moved the server would otherwise put this save's old server
+ * back beside the other save's new password. The loser changes nothing and
+ * throws `BounceMailboxChangedError`.
  */
 export async function saveBounceMailboxSettings(params: {
   draft: BounceMailboxDraft;
@@ -91,7 +104,8 @@ export async function saveBounceMailboxSettings(params: {
 }): Promise<BounceMailboxSaveResult> {
   const { draft, password, actor } = params;
   return withCredentialTransaction([BOUNCE_MAILBOX_PROVIDER], async (tx) => {
-    const before = storedDraft(await tx.bounceMailboxSettings.findUnique({ where: { id: BOUNCE_MAILBOX_SETTINGS_ID } }));
+    const row = await tx.bounceMailboxSettings.findUnique({ where: { id: BOUNCE_MAILBOX_SETTINGS_ID } });
+    const before = storedDraft(row);
     const stored = await readIntegrationCredentialRow(tx, BOUNCE_MAILBOX_PROVIDER, BOUNCE_MAILBOX_PASSWORD_KEY);
     const serverChanged = before?.host !== draft.host || before?.username !== draft.username;
     if (password === null && (serverChanged || stored.status !== "configured")) {
@@ -109,11 +123,19 @@ export async function saveBounceMailboxSettings(params: {
         ? { uidValidity: null, lastSeenUid: null, lastCheckedAt: null, lastCheckOutcome: null, lastBouncesApplied: null }
         : {}),
     };
-    await tx.bounceMailboxSettings.upsert({
-      where: { id: BOUNCE_MAILBOX_SETTINGS_ID },
-      create: { id: BOUNCE_MAILBOX_SETTINGS_ID, ...data },
-      update: data,
-    });
+    if (row) {
+      const { count } = await tx.bounceMailboxSettings.updateMany({
+        where: { id: BOUNCE_MAILBOX_SETTINGS_ID, host: row.host, username: row.username },
+        data,
+      });
+      if (count !== 1) throw new BounceMailboxChangedError();
+    } else {
+      // A racing first save makes this create fail on the primary key.
+      await tx.bounceMailboxSettings.create({ data: { id: BOUNCE_MAILBOX_SETTINGS_ID, ...data } }).catch((error: unknown) => {
+        if ((error as { code?: string } | null)?.code === "P2002") throw new BounceMailboxChangedError();
+        throw error;
+      });
+    }
     if (password !== null) {
       // The form posts the password it wants stored outright; the server and
       // user name it was entered for are written in this same transaction.

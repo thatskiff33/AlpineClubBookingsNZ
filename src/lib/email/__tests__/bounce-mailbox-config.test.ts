@@ -25,9 +25,15 @@ const mocks = vi.hoisted(() => ({
 const tx = vi.hoisted(() => ({
   bounceMailboxSettings: {
     findUnique: vi.fn(async () => state.row),
-    upsert: vi.fn(async ({ create, update }: { create: Record<string, unknown>; update: Record<string, unknown> }) => {
-      state.row = state.row ? { ...state.row, ...update } : { ...create };
+    create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
+      state.row = { ...data };
       return state.row;
+    }),
+    updateMany: vi.fn(async ({ where, data }: { where: Record<string, unknown>; data: Record<string, unknown> }) => {
+      const row = state.row;
+      if (!row || Object.entries(where).some(([key, value]) => row[key] !== value)) return { count: 0 };
+      state.row = { ...row, ...data };
+      return { count: 1 };
     }),
     deleteMany: vi.fn(async () => {
       state.row = null;
@@ -51,6 +57,7 @@ vi.mock("@/lib/integration-credentials", () => ({
 vi.mock("@/lib/audit", () => ({ createAuditLog: mocks.createAuditLog }));
 
 const {
+  BounceMailboxChangedError,
   BounceMailboxPasswordRequiredError,
   recordBounceMailboxCheck,
   resolveBounceMailboxConnection,
@@ -129,6 +136,23 @@ describe("saveBounceMailboxSettings", () => {
     await saveBounceMailboxSettings({ draft: { ...DRAFT, host: "imap.elsewhere.example.net" }, password: "their password", actor: ACTOR });
     expect(state.row).toMatchObject({ host: "imap.elsewhere.example.net", lastSeenUid: null });
     expect(mocks.setCredential).toHaveBeenCalledWith(expect.objectContaining({ value: "their password", tx }));
+  });
+});
+
+describe("saveBounceMailboxSettings against a save that moved the server first", () => {
+  it("claims its write on the server it read, so it cannot put the old server back beside a new password", async () => {
+    storedMailbox();
+    // Another save moved the server between this save's read and its write.
+    tx.bounceMailboxSettings.findUnique.mockImplementationOnce(async () => {
+      const read = state.row;
+      state.row = { ...state.row, host: "imap.elsewhere.example.net" };
+      return read;
+    });
+    await expect(
+      saveBounceMailboxSettings({ draft: { ...DRAFT, port: 143, tls: "STARTTLS" }, password: null, actor: ACTOR }),
+    ).rejects.toBeInstanceOf(BounceMailboxChangedError);
+    expect(state.row).toMatchObject({ host: "imap.elsewhere.example.net", port: 993 });
+    expect(mocks.createAuditLog).not.toHaveBeenCalled();
   });
 });
 
