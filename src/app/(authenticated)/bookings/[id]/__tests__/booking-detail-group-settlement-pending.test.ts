@@ -6,7 +6,7 @@
   The decision is the projection's: the reference is handed to the card only
   while the settlement is bound to its invoice.
 */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { FeatureFlags } from "@/config/schema";
 import { storedXeroInvoiceSendOutcome, type XeroInvoiceSendOutcome } from "@/lib/xero-booking-invoice-outcome";
@@ -15,6 +15,9 @@ import { resolveBookingDetailLinkedParty } from "../_lib/booking-detail-linked-p
 import type { BookingDetailRecord } from "../_lib/load-booking-detail";
 import type { BookingDetailViewer } from "../_lib/booking-detail-viewer";
 import type { BookingDetailEditAccess } from "../_lib/booking-detail-edit-access";
+
+// `xero-sync` is imported for `sanitizeForJson` alone, the real one; nothing here touches the database.
+vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 
 function organiserSettlement(
   settlement: Record<string, unknown> | null,
