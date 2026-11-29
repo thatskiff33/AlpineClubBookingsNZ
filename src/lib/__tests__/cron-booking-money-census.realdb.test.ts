@@ -10,9 +10,11 @@
  *
  *  1. The run's summary names the disagreeing booking and not the consistent
  *     one.
- *  2. Every table but `AlertCooldown` holds as many rows after the run as
- *     before. (`CronJobRun` is written by the scheduler, not by this run, and
- *     the alert's email rows by the real send, which is replaced here.)
+ *  2. Every table but `AlertCooldown` has the same content after the run as
+ *     before: an md5 hash of each table's full contents is compared, so an
+ *     update that changes no row count still fails. (`CronJobRun` is written
+ *     by the scheduler, not by this run, and the alert's email rows by the
+ *     real send, which is replaced here.)
  *  3. The finding is alerted once: a second run, after the other booking has
  *     drifted too, sends the new finding and not the first again.
  *
