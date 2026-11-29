@@ -12,9 +12,49 @@
 # That setting has no usable default: unset, docker-compose.yml hands Caddy a
 # placeholder it rejects, and the deploy refuses `on` without a real value at
 # step 3. Its companion, `legacy-hosts-on.caddy`, adds the old hostnames.
+#
+# What turning this on accepts (#5611). The dashboard's pages are served on the
+# app's own address, and the app's content security policy does not cover them,
+# so only a dashboard the club runs and trusts belongs here. A page the
+# dashboard serves can still make requests to the app in the officer's browser,
+# as any page on this address can. A separate hostname for the dashboard is the
+# stronger setup. What this file does limit is the app's cookies:
+#
+#  * The dashboard does not receive them. The two `header_up Cookie` lines
+#    remove each app cookie from the forwarded `Cookie` header and leave every
+#    other cookie (the dashboard's own) as it was. The first deletes each app
+#    cookie with the separator in front of it; the second deletes the separator
+#    left at the start when the first cookie was an app cookie. If every cookie
+#    was an app cookie, the dashboard receives an empty `Cookie` header.
+#  * The dashboard cannot set or clear them. `header_down Set-Cookie` empties
+#    any `Set-Cookie` the dashboard sends for an app cookie name, and a browser
+#    ignores an empty one (RFC 6265 section 5.2, step 2).
+#
+# The dashboard needs none of these cookies: its data export uses its own
+# token (LEGACY_DASHBOARD_EXPORT_TOKEN). `forward_auth` still receives them,
+# because it is how the app recognises the officer: `header_up` changes only
+# the request this `reverse_proxy` sends, and Caddy runs `forward_auth` before
+# `reverse_proxy` in a `handle` block.
+#
+# The app cookie names, in one alternation repeated in the three rules (keep
+# them identical):
+#   (__Secure-|__Host-)authjs.* and next-auth.*  every Auth.js cookie: the
+#       session token and its .0, .1 chunks, the CSRF token, callback URL,
+#       PKCE, state, nonce and passkey challenge; next-auth.* is the older
+#       version's session cookie, which a browser may still hold.
+#   the rest  every other cookie the app sets, by its exact name.
+# The rules are Go RE2, written only in syntax that RE2 and JavaScript read the
+# same way, so the test can run them: no `\s`, no `{`, no lookaround.
+# Guarded by src/lib/__tests__/legacy-route-cookies-static.test.ts, which runs
+# the rules over a table of `Cookie` headers and fails if an app cookie defined
+# in src/ or by the installed Auth.js is missing from the list.
 handle /finance-legacy* {
 	forward_auth app:3000 {
 		uri /api/finance/legacy-dashboard/auth
 	}
-	reverse_proxy {$CADDY_FINANCE_LEGACY_UPSTREAM}
+	reverse_proxy {$CADDY_FINANCE_LEGACY_UPSTREAM} {
+		header_up Cookie "(?:^|;)[ \t]*(?:(?:__Secure-|__Host-)?(?:authjs|next-auth)\.[^=;]*|tac_lodge_display_token|tac_lodge_display_pairing|tac_hut_leader_pin_session|acb\.google_link_intent|acb\.google_verify_intent|xero_oauth_state|xero_oauth_return|admin-menu-role|family-invite-return|signed-in-hint|route-error-probe)=[^;]*" ""
+		header_up Cookie "^[ \t]*;[ \t]*" ""
+		header_down Set-Cookie "^[ \t]*(?:(?:__Secure-|__Host-)?(?:authjs|next-auth)\.[^=;]*|tac_lodge_display_token|tac_lodge_display_pairing|tac_hut_leader_pin_session|acb\.google_link_intent|acb\.google_verify_intent|xero_oauth_state|xero_oauth_return|admin-menu-role|family-invite-return|signed-in-hint|route-error-probe)=.*" ""
+	}
 }
