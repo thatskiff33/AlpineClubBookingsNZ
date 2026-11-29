@@ -951,8 +951,7 @@ export async function POST(
       const hasSucceededPayment = canAskCardForIncrease(booking);
       const organiserBilling = await resolveOrganiserBillingForNet(tx, booking, priceDiffCents); // #4299 N-a: refuses only an increase
       const hasIssuedXeroInvoice = organiserBilling !== null || hasIssuedPrimaryXeroInvoice(booking);
-      // #5529 (`INV-PAY-163`): what Xero bills, by the rule the other doors read: this
-      // add on its supplementary invoice, or what an unlinked primary will show as due.
+      // #5529 (`INV-PAY-163`): what Xero bills - this add, or what an unlinked primary will show as due.
       const { xeroAdditionalAmountCents, primaryInvoiceBillsIncrease } = await xeroBilledIncrease(tx, booking, { netAmountCents: priceDiffCents, priceDiffCents, changeFeeCents: 0, hasSucceededPayment, hasIssuedXeroInvoice });
       // #4299 (`INV-PAY-148`): an organiser-paid bank place's add is invoiced to the organiser, never asked of the joiner.
       const billedToOrganiserCents = organiserBilling ? xeroAdditionalAmountCents : 0;
@@ -1177,8 +1176,7 @@ export async function POST(
         promoCoverage,
         oldGuestCount: booking.guests.length,
         hasSucceededPayment,
-        hasIssuedXeroInvoice,
-        primaryInvoiceBillsIncrease, // #5529
+        hasIssuedXeroInvoice, primaryInvoiceBillsIncrease, // #5529
         paymentStatus: booking.payment?.status ?? null,
         paymentSource: booking.payment?.source ?? null,
         paymentReference: booking.payment?.reference ?? null,
@@ -1329,16 +1327,12 @@ export async function POST(
       logger.error({ err, bookingId }, "Failed to queue Xero settlement for guest addition")
     );
 
-    // Send email
-    // #3369: the OWNER, not a re-read of a member row. A school's booking has no
+    // Send email. #3369: the OWNER, not a re-read of a member row. A school's booking has no
     // member to re-read, and the projection carries the same person-shaped name
     // and address the invented school member used to supply — so the school still
     // receives the message it received before this stage, at the same address.
     // The relation was loaded in the same transaction, so this is no staler than
     // the read it replaces.
-    // #3369: the owner as the transaction already resolved them — a school's
-    // booking has no member row to re-read, and these are the person-shaped
-    // projection the invented school member used to supply.
     const member = {
       email: result.memberEmail,
       firstName: result.memberFirstName,
