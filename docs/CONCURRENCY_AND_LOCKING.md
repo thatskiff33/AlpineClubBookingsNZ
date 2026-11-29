@@ -35,9 +35,13 @@ After locking it claims a pending adjustment with `updateMany`; only the
 winner writes the credit lot and outbox row. It changes no booking or
 settlement money and calls no provider inside the transaction. Its other
 route, `reserveAgeUpCreditInvoice`, is one guarded `updateMany` with no lock,
-run before the note is sent to Xero; each claim requires that the other has
-not happened, so one adjustment takes one route. Billing confirm still takes
-only the season key (`INV-LOCK-001`–`003`).
+run before the note is sent to Xero, that freezes the invoice and its share of
+the credit; each claim requires that the other has not happened, so one
+adjustment takes one route. After the note is allocated,
+`settleAgeUpCreditOnInvoice` takes the same member credit-ledger lock, claims
+the reserved adjustment with `updateMany`, and only the winner writes the
+remainder's credit lot, if any. Billing confirm still takes only the season
+key (`INV-LOCK-001`–`003`).
 
 **The two-tier protocol (#1881).**
 [Two tiers, and where the rule lives](#two-tiers-and-where-the-rule-lives) ·
