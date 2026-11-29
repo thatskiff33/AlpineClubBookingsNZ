@@ -224,7 +224,7 @@ describe("the review queue when the invoice check is scoped (#2402)", () => {
     ).toBe(false);
     // And the row explains itself rather than sitting inertly disabled.
     expect(
-      screen.getByText(/already inactive or cancelled/i),
+      screen.getByText(/already inactive .*reactivate the membership first/i),
     ).toBeDefined();
   });
 
@@ -239,6 +239,10 @@ describe("the review queue when the invoice check is scoped (#2402)", () => {
     expect(
       screen.getByRole("button", { name: /Approve$/ }).hasAttribute("disabled"),
     ).toBe(true);
+    // #5556: never "reactivate" — both reactivation paths refuse a cancelled
+    // member (INV-LIFE-013), so rejecting is the only way out offered.
+    expect(screen.getByText(/already cancelled/i)).toBeDefined();
+    expect(screen.queryByText(/reactivate/i)).toBeNull();
   });
 
   it("keeps the original wording for a member who has not confirmed", async () => {
