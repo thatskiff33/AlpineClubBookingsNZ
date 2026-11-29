@@ -26,6 +26,9 @@ export async function kickQueuedXeroOperation(queued: { queueOperationId: string
  * worth as due. The booking-changed email has already asked for what is due
  * after the credit, and is the only ask.
  *
+ * A create already waiting is reused, and takes the edit's instruction while
+ * no worker has claimed it (#5552, `enqueueXeroBookingInvoiceOperation`).
+ *
  * The allocation is queued only behind an invoice operation: the one just
  * queued, or one already waiting. A refused enqueue - a linked or externally
  * settled invoice, or a create an officer resolved by hand in Xero (#3635) -

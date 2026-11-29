@@ -668,6 +668,48 @@ describe("enqueueXeroBookingInvoiceOperation", () => {
     );
   });
 
+  describe("a create queued before the edit (#5552)", () => {
+    // The dedup lookup answers the waiting create; every other lookup (the
+    // resolved-in-Xero fence) finds nothing.
+    function waitingCreate(status: string, invoiceEmailDelivery: string | null) {
+      mocks.findFirstOperation.mockImplementation(async (args: { where?: Record<string, unknown> }) =>
+        args?.where?.correlationKey && args.where.status ? { id: "op_waiting", status, invoiceEmailDelivery } : null,
+      );
+      mocks.updateManyOperation.mockResolvedValue({ count: 1 });
+    }
+
+    it.each([null, "SEND", "unrecognised"])(
+      "marks a waiting create recorded %s ASKED_BY_EDIT, guarded on it still being unclaimed",
+      async (recorded) => {
+        waitingCreate("PENDING", recorded);
+
+        await expect(
+          enqueueXeroBookingInvoiceOperation("booking_1", { invoiceEmailDelivery: "ASKED_BY_EDIT" }),
+        ).resolves.toMatchObject({ queueOperationId: "op_waiting" });
+
+        expect(mocks.startXeroSyncOperation).not.toHaveBeenCalled();
+        expect(mocks.updateManyOperation).toHaveBeenCalledWith({
+          where: { id: "op_waiting", status: "PENDING", invoiceEmailDelivery: recorded },
+          data: { invoiceEmailDelivery: "ASKED_BY_EDIT" },
+        });
+      },
+    );
+
+    it.each([
+      { case: "an enqueuer with no instruction", invoiceEmailDelivery: null, status: "PENDING", recorded: null },
+      { case: "a create withheld at creation", invoiceEmailDelivery: "ASKED_BY_EDIT", status: "PENDING", recorded: "WITHHELD_AT_CREATION" },
+      { case: "a create already running", invoiceEmailDelivery: "ASKED_BY_EDIT", status: "RUNNING", recorded: null },
+    ] as const)("leaves the waiting create as it is for $case", async ({ invoiceEmailDelivery, status, recorded }) => {
+      waitingCreate(status, recorded);
+
+      await expect(enqueueXeroBookingInvoiceOperation("booking_1", { invoiceEmailDelivery })).resolves.toMatchObject({
+        queueOperationId: "op_waiting",
+      });
+
+      expect(mocks.updateManyOperation).not.toHaveBeenCalled();
+    });
+  });
+
   it("records no instruction for the fifteen enqueuers with no choice to express, when nothing was recorded before (#2929)", async () => {
     // THE ONE PLACE THE LIVE POPULATION IS COUNTED. Seventeen call sites reach
     // this function; the two in `booking-create` carry the officer's answer and

@@ -477,17 +477,33 @@ async function expectFeeAskedOnNewPrimaryInvoice(): Promise<void> {
     await expectFeeAskedOnNewPrimaryInvoice();
   }, 60_000);
 
-  it("a primary invoice already queued is not queued twice", async () => {
+  it("a primary invoice queued before the edit is not queued twice, and is raised unemailed (#5552)", async () => {
+    // As the missing-invoices tool queues it while Xero is down: no instruction.
     const before = await outbox.enqueueXeroBookingInvoiceOperation(BOOKING_ID, { invoiceEmailDelivery: null });
     expect(before.queueOperationId).not.toBeNull();
 
     await moveByDates();
     await drainXeroWork();
 
-    // The queued create keeps the instruction it was enqueued with: the column
-    // is written once (#2929), so this one is emailed by the ordinary rules.
-    expect(await primaryInvoiceOps()).toEqual([{ id: before.queueOperationId, status: "PENDING", invoiceEmailDelivery: null }]);
+    // The waiting create takes the edit's instruction, so Xero does not email
+    // the gross before the allocation queued behind it runs.
+    expect(await primaryInvoiceOps()).toEqual([{ id: before.queueOperationId, status: "PENDING", invoiceEmailDelivery: "ASKED_BY_EDIT" }]);
+    expect(await allocationOps()).toEqual([{ status: "PENDING" }]);
     expect(await supplementaryInvoiceOps()).toEqual([]);
+    expect(await expectEmailAsksInvoiceDue()).toBe(FEE_CENTS);
+  }, 60_000);
+
+  it("MUTATION: a create a worker claimed before the edit is left as it was", async () => {
+    const before = await outbox.enqueueXeroBookingInvoiceOperation(BOOKING_ID, { invoiceEmailDelivery: null });
+    await prisma.xeroSyncOperation.update({ where: { id: before.queueOperationId! }, data: { status: "RUNNING" } });
+
+    await moveByDates();
+    await drainXeroWork();
+
+    // Its run has read its instruction already: rewriting the row would only
+    // misrecord what that run did.
+    expect(await primaryInvoiceOps()).toEqual([{ id: before.queueOperationId, status: "RUNNING", invoiceEmailDelivery: null }]);
+    expect(await allocationOps()).toEqual([{ status: "PENDING" }]);
   }, 60_000);
 
   it("the primary invoice raised later bills the fee once, and its gap check queues nothing", async () => {

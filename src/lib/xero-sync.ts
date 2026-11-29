@@ -45,9 +45,11 @@ export interface XeroSyncOperationInput {
    * operation (#2929), or absent where the enqueuer has none to record: every
    * one but the on-behalf booking create and #5288's edit (`ASKED_BY_EDIT`).
    *
-   * Written once here and NEVER updated afterwards, for the same reason
+   * Written once here and not updated afterwards, for the same reason
    * `queueType` is: the handlers that rewrite `requestPayload` wholesale would
-   * otherwise destroy it on the first provider round-trip. Typed rather than a
+   * otherwise destroy it on the first provider round-trip. The one exception
+   * runs before any handler: an edit marks a still-PENDING booking-invoice
+   * create `ASKED_BY_EDIT` (#5552). Typed rather than a
    * bare string so an enqueuer cannot invent a third value, and read back only
    * through `readXeroInvoiceEmailInstruction`.
    */
