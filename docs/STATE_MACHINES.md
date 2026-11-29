@@ -4568,10 +4568,12 @@ returns and whose `to` is the report's failed recipient. That row moves to
 same threshold (`5.x.x` permanent, `4.x.x` temporary). A delay warning, a
 report returning no Message-ID, one naming an id the app never issued or
 another address, and any other mail change nothing. A report read again finds
-its row already `BOUNCED` and changes nothing. **Stated limits:** a bounce
-that is not a standard report (plain text only) is not read; a crash after the
-row is marked but before the suppression is written loses that suppression,
-because the report then matches no row.
+its row already `BOUNCED` and changes nothing. The job lists only mail that
+arrived within the same 30 days. **Stated limits:** a bounce that is not a
+standard report (plain text only) is not read, nor is one whose
+human-readable part runs past the first 256 KiB the job reads; a crash after
+the row is marked but before the suppression is written loses that
+suppression, because the report then matches no row.
 
 ```text
 email queued -> send attempted -> sent

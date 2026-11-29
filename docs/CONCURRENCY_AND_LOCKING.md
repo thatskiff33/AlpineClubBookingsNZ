@@ -940,8 +940,9 @@ no new row-lock statement, `INV-LOCK-003`):
   beside the new password. A racing first save fails on the primary key the
   same way. Proven in one order against real PostgreSQL, behind a held row
   lock, by `bounce-mailbox.realdb.test.ts`.
-- **Turning reading off** deletes the row and the password in one
-  transaction; a save racing it matches no row and is refused.
+- **Turning reading off** deletes the row and then the password in one
+  transaction, the order a save writes them in, so the two cannot deadlock;
+  a save racing it matches no row and is refused.
 - **The job** writes its outcome and read position with one `updateMany`
   guarded on the host, user name and folder it read, so a run that read a
   mailbox an admin has since replaced records nothing. It reads the settings

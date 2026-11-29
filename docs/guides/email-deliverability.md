@@ -117,9 +117,9 @@ What the site does with the mailbox, and what it does not:
 - It opens only standard delivery-failure reports. Of other mail it reads
   only the line saying what kind of message it is, and a report about an email
   the site did not send changes nothing.
-- A bounce counts only for an email the site sent within the last 30 days, to
-  the address the report names. A forged "bounce" from someone else cannot
-  block a member.
+- It looks only at mail that arrived in the last 30 days, and a bounce counts
+  only for an email the site sent within those 30 days, to the address the
+  report names. A forged "bounce" from someone else cannot block a member.
 - Warnings that a server is still trying ("delayed") change nothing. Spam
   complaints are not reported this way.
 - Changing the server or user name needs the password again. **Turn off

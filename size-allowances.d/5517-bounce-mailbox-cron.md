@@ -6,13 +6,13 @@ registries of every job; splitting either is a refactor of its own, not part of
 adding a job.
 
 file: src/instrumentation.node.ts
-lines: 1700
+lines: 1705
 reason: the scheduler registers every cron job in one place; the new job's
-  thirteen lines reuse runRecordedCronTask rather than copying the recording
+  eighteen lines reuse runRecordedCronTask rather than copying the recording
   boilerplate, and moving the registry out is its own refactor.
 
 function: src/instrumentation.node.ts#register
-lines: 1642
+lines: 1647
 reason: the same registration, inside the one function that schedules every
   job on the cron leader; splitting it is a refactor of every job, not this one.
 
