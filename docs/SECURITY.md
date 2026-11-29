@@ -641,7 +641,9 @@ keyed hash of a token whose prefix is the kind (`TOTP`, `EMAIL`, or
 is a security floor, not a club setting (`INV-AUTH-008`).
 
 **Failed attempts.** A wrong authenticator code counts toward the existing
-two-factor lockout (five failures, then fifteen minutes). A wrong password
+two-factor lockout (five failures, then fifteen minutes). Failed attempts
+recorded at the same moment are each counted, because the count is kept by
+the database rather than read and written back (#5610). A wrong password
 counts toward the per-account password throttle, the same budget as sign-in.
 A proof the person is not allowed to use still counts, so the dialog is not a
 free guessing oracle.

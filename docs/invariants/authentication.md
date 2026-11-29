@@ -339,7 +339,10 @@ This file holds only the rules.
   (`INV-AUTH-008`) both call it, so a code used at one is refused at the
   other. The matcher is not exported.
 - **A refused reuse looks like a wrong code**: the same message, status and
-  count toward the two-factor lockout.
+  count toward the two-factor lockout. Failed attempts recorded at the same
+  moment are each counted: `recordTwoFactorFailure` increments in the
+  database, and the lock at the ceiling is one guarded write that resets the
+  count and never moves a stored lock backwards.
 - **The step belongs to the secret.** Enrolment saves the enrolling code's
   step with the new secret, so that code cannot sign in afterwards. Every
   write that clears or replaces the secret sets the step too; only the

@@ -126,7 +126,7 @@ the legacy `hashtext(<memberId>)` contact-link key's in
 **Operations.**
 [Migration lock timeout (#3377)](#the-migration-lock-timeout-3377) ·
 [reauthentication challenge (#4616)](#reauthentication-challenge-4616) ·
-[authenticator code step claim (#5610)](#authenticator-code-step-claim-5610) ·
+[authenticator code step claim and failure count (#5610)](#authenticator-code-step-claim-and-the-failure-count-5610) ·
 [rules of thumb](#rules-of-thumb-when-working-here).
 
 ## AI app connection writers (ALP-653)
@@ -9887,7 +9887,7 @@ delete-and-count claim, also no advisory lock) and the per-account password
 throttle (#4609). `session-reauth.realdb.test.ts` proves one of two concurrent
 consumes succeeds.
 
-## Authenticator code step claim (#5610)
+## Authenticator code step claim and the failure count (#5610)
 
 Accepting an authenticator code is one `updateMany` on the member row
 (`claimStoredTotpCode` in `src/lib/two-factor.ts`, `INV-AUTH-014`) whose
@@ -9900,12 +9900,22 @@ challenge. No advisory lock, no transaction and no `FOR UPDATE`, so the lock
 inventory is unchanged (`INV-LOCK-001`, `INV-LOCK-003`); a single row claim,
 not the global → lodge → member tiers (`INV-LOCK-002`).
 
-A refused claim then records a two-factor failure, the same unlocked
-read-then-update the wrong-code path already uses. Counterparts reconciled:
+A refused claim then records a two-factor failure through
+`recordTwoFactorFailure`, which is also a set of single-row statements with no
+lock: a database-side `increment` that returns the new count, so failed
+attempts recorded at the same moment are each counted; at the ceiling, one
+`updateMany` guarded on the count still being at the ceiling and on no later
+lock being stored sets the lock and resets the counter. Of several failures
+over the ceiling the first such write wins and the rest report its lock; a
+later stored lock is kept and the counter reset beside it; a successful proof
+(`clearTwoFactorLockout`) landing between the count and the lock leaves no
+lock. Counterparts reconciled:
 the enrolment write and every clear of the secret set the step in the member
 update each already makes (enrolment, officer reset, erasure, retention
 anonymisation), and a claim that read the secret before that update is refused
 by its secret guard; the data-key re-wrap's guarded
 `updateMany` on `totpSecret` leaves the step, and a claim that reads the old
 ciphertext loses to it and is refused. `two-factor-totp-single-use.realdb.test.ts`
-queues two claims of one code on the row and proves exactly one is accepted.
+queues two claims of one code on the row and proves exactly one is accepted,
+and queues failures on the row and proves each is counted and the ceiling
+locks once.

@@ -6246,6 +6246,10 @@ verification accepted -> replace document at server-resolved destination
 rejected or failed request -> retain challenge and correction flow, no navigation
 ```
 
+Failed attempts recorded at the same moment are each counted: the counter is a
+database-side increment, and the lock at the fifth is one guarded write that
+resets the counter and never moves a stored lock backwards (#5610).
+
 To verify: Auth.js JWT callback claim handling, challenge-token single-use
 consumption, protected route-group layout redirects, API guard rejection,
 email-code expiry, TOTP skew window, TOTP single use (`INV-AUTH-014`:
