@@ -57,6 +57,7 @@ let serialization: typeof import("@/lib/xero-applied-credit-operation-serializat
 let refusal: typeof import("@/lib/xero-cash-credit-refusal");
 let coverage: typeof import("@/lib/invoice-clearing-amount");
 let lots: typeof import("@/lib/xero-applied-credit-lots");
+let cashQueue: typeof import("@/lib/xero-cash-credits");
 let role: SuiteEnvironmentRoleDeclaration | undefined;
 
 (RUN ? describe : describe.skip)("overpayment-backed credit spent and returned - real PostgreSQL (#5204)", { timeout: 60_000 }, () => {
@@ -138,6 +139,7 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     refusal = await import("@/lib/xero-cash-credit-refusal");
     coverage = await import("@/lib/invoice-clearing-amount");
     lots = await import("@/lib/xero-applied-credit-lots");
+    cashQueue = await import("@/lib/xero-cash-credits");
     await clean();
     await db.member.deleteMany({ where: { id: MEMBER_ID } });
     await db.lodgeSettings.deleteMany({ where: { lodgeId: LODGE_ID } });
@@ -430,11 +432,15 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
       expect((held as Error).message).toContain(PERIOD_LOCKED);
     }
     expect(xero().creditNotes).toEqual([]);
+    // The finance queue flags the document, in the same words, with the operation to retry.
+    const flagged = (await cashQueue.listXeroCashCreditQueue(db)).rows.find((row) => row.id === CASH_ROW_ID)!;
+    expect(flagged.problems).toEqual([{ kind: "RETURN_FAILED", bookingId: BOOKING_ID, cents: 4_000, message: PERIOD_LOCKED, operationId: operation!.id }]);
 
     // Finance unlocks the period and retries: the return goes through and the note may proceed.
     fake.lockPeriod(false);
     await worker.returnCashCreditForBooking(await returnPayload());
     await db.xeroSyncOperation.update({ where: { id: operation!.id }, data: { status: "SUCCEEDED" } });
+    expect((await cashQueue.listXeroCashCreditQueue(db)).rows.find((row) => row.id === CASH_ROW_ID)!.problems).toEqual([]);
     await expect(serialization.findUnfinishedCashCreditReturn(PAYMENT_ID, db)).resolves.toBeNull();
     expect(liveCashAllocations().map((allocation) => allocation.amountCents)).toEqual([2_000]);
   });

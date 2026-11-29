@@ -20,8 +20,8 @@ import XeroUnallocatedPaymentsPage from "@/app/(admin)/admin/finance/xero/unallo
 const QUEUE = {
   refreshedAt: "2026-06-30T14:00:00.000Z",
   rows: [
-    { id: "a", kind: "OVERPAYMENT", xeroDocumentId: "op-1", xeroContactId: "contact-1", currencyCode: "NZD", documentDate: "2026-06-20", totalCents: 20_000, remainingCents: 12_345, member: { id: "member-1", name: "Cash Credit" } },
-    { id: "b", kind: "PREPAYMENT", xeroDocumentId: "pp-1", xeroContactId: "contact-2", currencyCode: "AUD", documentDate: null, totalCents: 5_000, remainingCents: 5_000, member: null },
+    { id: "a", kind: "OVERPAYMENT", xeroDocumentId: "op-1", xeroContactId: "contact-1", currencyCode: "NZD", documentDate: "2026-06-20", totalCents: 20_000, remainingCents: 12_345, member: { id: "member-1", name: "Cash Credit" }, problems: [] },
+    { id: "b", kind: "PREPAYMENT", xeroDocumentId: "pp-1", xeroContactId: "contact-2", currencyCode: "AUD", documentDate: null, totalCents: 5_000, remainingCents: 5_000, member: null, problems: [] },
   ],
 };
 
@@ -56,6 +56,39 @@ describe("XeroUnallocatedPaymentsPage", () => {
     expect(within(second!).getByText("in AUD")).toBeInTheDocument();
     expect(within(second!).queryByText(/^of /)).not.toBeInTheDocument();
     expect(within(second!).getByRole("link", { name: "Open contact in Xero" })).toHaveAttribute("href", expect.stringContaining("contact-2"));
+  });
+
+  it("shows under a document what went wrong returning or applying its credit, in the stored words", async () => {
+    const lockedPeriod =
+      "Xero could not return this credit because the accounting period is locked or closed. Finance needs to resolve this in Xero, then retry. The invoice has not been cleared.";
+    const flagged = {
+      ...QUEUE,
+      rows: [
+        {
+          ...QUEUE.rows[0]!,
+          remainingCents: 0,
+          problems: [
+            { kind: "RETURN_FAILED", bookingId: "booking-9", cents: 4_000, message: lockedPeriod, operationId: "operation-1" },
+            { kind: "ALLOCATION_LEFT_BEHIND", bookingId: "booking-8", cents: 0, message: "This credit is recorded as returned, but an allocation is still recorded.", operationId: null },
+          ],
+        },
+        QUEUE.rows[1]!,
+      ],
+    };
+    fetchMock.mockImplementation(async (url: string) => (url === "/api/admin/xero/organisation" ? json(200, { shortCode: null }) : json(200, flagged)));
+    render(<XeroUnallocatedPaymentsPage />);
+
+    const [failed, leftBehind] = within(await screen.findByRole("list", { name: /Needs attention: overpayment/ })).getAllByRole("listitem");
+    expect(within(failed!).getByText(lockedPeriod)).toBeInTheDocument();
+    expect(within(failed!).getByText(/40\.00/)).toBeInTheDocument();
+    expect(within(failed!).getByRole("link", { name: "Open booking" })).toHaveAttribute("href", expect.stringMatching(/\/booking-9$/));
+    expect(within(failed!).getByRole("link", { name: "Retry in Xero operations" })).toHaveAttribute("href", expect.stringContaining("section=operations"));
+    // Nothing to retry, and no cents held up, where the app has no failed operation to point at.
+    expect(within(leftBehind!).getByRole("link", { name: "Open booking" })).toHaveAttribute("href", expect.stringMatching(/\/booking-8$/));
+    expect(within(leftBehind!).queryByRole("link", { name: "Retry in Xero operations" })).not.toBeInTheDocument();
+    expect(within(leftBehind!).queryByText(/0\.00/)).not.toBeInTheDocument();
+    // A document with nothing wrong carries no list.
+    expect(screen.getAllByRole("list")).toHaveLength(1);
   });
 
   it("disables Refresh for a finance view-only officer", async () => {
