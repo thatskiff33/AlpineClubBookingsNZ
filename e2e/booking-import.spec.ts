@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import { type APIRequestContext, expect, test } from "./helpers/accessibility";
+import { adminHref, adminUrlPattern } from "./helpers/admin-url";
 import { storageStatePath } from "./helpers/auth";
 import { E2E_ADMIN } from "./helpers/fixtures";
 import { personas } from "./helpers/personas";
@@ -70,7 +71,7 @@ test("imports a paid booking from a file, shows it paid, and reverses the batch"
   await expect(dialog.getByText("Will import", { exact: true }).first()).toBeVisible();
 
   await dialog.getByRole("button", { name: /^Import 1 booking \(/ }).click();
-  await expect(page).toHaveURL(/\/admin\/(booking-desk\/)?booking-import\/[^/]+$/);
+  await expect(page).toHaveURL(adminUrlPattern(adminHref("booking-import"), { child: true }));
   await expect(page.getByRole("heading", { name: "Import Batch", level: 1 })).toBeVisible();
   const batchRow = page.getByRole("row").filter({ hasText: ref });
   // "Untouched" means still paid, nothing changed since the import (INV-PAY-164).

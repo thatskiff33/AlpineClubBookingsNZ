@@ -60,6 +60,8 @@ const CAPACITY = 4;
 /** The frozen test day (`TESTING.md`): stays after it are in the future. */
 const TODAY = new Date("2026-07-01T00:00:00.000Z");
 const FORMAT = { locale: CLUB_FORMAT_TEST.locale };
+/** What a reversal says on a row whose booking failed mid-run (reverse.ts), so the run carried on. */
+const ROW_FAILED = "It could not be reversed just now; reverse the batch again to retry it";
 
 const PEOPLE = {
   owner: { id: OWNER, email: "owner@race-5005.invalid", first: "Ann", last: "Owner" },
@@ -893,7 +895,11 @@ async function existingBooking(ref: string, guests: Line[]) {
       const cancel = await import("@/lib/booking-cancel");
       const spy = vi.spyOn(cancel, "cancelBooking").mockRejectedValueOnce(new Error("the process stopped"));
       try {
-        await expect(reverse(batchId)).rejects.toThrow("the process stopped");
+        // R1's cancel fails, which is reported on its row and does not stop R2 (INV-PAY-164).
+        expect(await reverse(batchId)).toMatchObject({ outcome: "reversed", rows: [
+          { bookingRef: "R1", outcome: "CANCEL_PENDING", reasons: expect.arrayContaining([ROW_FAILED]) },
+          { bookingRef: "R2", outcome: "REVERSED" },
+        ] });
       } finally {
         spy.mockRestore();
       }
@@ -902,10 +908,8 @@ async function existingBooking(ref: string, guests: Line[]) {
       expect(await prisma.booking.findUniqueOrThrow({ where: { id: firstId }, select: { status: true } })).toEqual({ status: "PAYMENT_PENDING" });
       expect(await heldBeds("2026-08-10", "2026-08-12")).toEqual([0, 0]);
 
-      // Bounded: one booking per call, then the rest after the cursor.
-      const first = await reverse(batchId, 1);
-      expect(first).toMatchObject({ rows: [{ bookingRef: "R1", outcome: "REVERSED" }], remaining: 1, nextAfterLineNumber: 2 });
-      expect(await reverse(batchId, 1, 2)).toMatchObject({ rows: [{ bookingRef: "R2", outcome: "REVERSED" }], remaining: 0 });
+      // The next run finishes R1's cancel.
+      expect(await reverse(batchId)).toMatchObject({ rows: [{ bookingRef: "R1", outcome: "REVERSED" }], remaining: 0 });
       expect(await prisma.booking.count({ where: { lodgeId: LODGE, status: { not: "CANCELLED" } } })).toBe(0);
       for (const id of await lodgeBookingIds()) await expectCensusClean(id);
     }, 120_000);
@@ -945,7 +949,7 @@ async function existingBooking(ref: string, guests: Line[]) {
       const cancel = await import("@/lib/booking-cancel");
       const spy = vi.spyOn(cancel, "cancelBooking").mockRejectedValueOnce(new Error("the process stopped"));
       try {
-        await expect(reverse(batchId)).rejects.toThrow("the process stopped");
+        expect(await reverse(batchId)).toMatchObject({ rows: [{ bookingRef: "Q1", outcome: "CANCEL_PENDING", reasons: expect.arrayContaining([ROW_FAILED]) }] });
       } finally {
         spy.mockRestore();
       }

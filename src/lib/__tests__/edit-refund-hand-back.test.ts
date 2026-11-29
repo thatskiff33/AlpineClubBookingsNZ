@@ -244,6 +244,7 @@ describe("the queue payload marks an edit refund hand-back for the card", () => 
         parentBookingId: null,
         status: "CONFIRMED",
         payment: null,
+        importRow: null,
       },
     };
     expect(toOpenManualRefundTaskPayload(row, null).editRefundHandBack).toBe(true);
