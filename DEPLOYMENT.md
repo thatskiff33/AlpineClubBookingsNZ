@@ -1105,8 +1105,8 @@ full order, its refusals and its recovery messages are in
 3. Deploy that tag from the host's source checkout:
 
    ```bash
-   git fetch origin tag v0.14.0
-   DEPLOY_REF=v0.14.0 ./scripts/run-production-blue-green-deploy.sh
+   git fetch origin tag v0.15.0
+   DEPLOY_REF=v0.15.0 ./scripts/run-production-blue-green-deploy.sh
    ```
 
    `DEPLOY_REF` pins the deploy to the tagged commit even if `main` has moved
@@ -1208,8 +1208,8 @@ rather than by hand. Build the release you are about to deploy, not whatever
 (see [the release-tag refusal](#the-deploy-refuses-a-commit-that-is-not-a-release-4978)):
 
 ```bash
-git fetch origin tag v0.14.0
-DEPLOY_REF=v0.14.0 ./scripts/run-production-blue-green-deploy.sh --build-and-push-images
+git fetch origin tag v0.15.0
+DEPLOY_REF=v0.15.0 ./scripts/run-production-blue-green-deploy.sh --build-and-push-images
 ```
 
 **This mode pushes, so the host needs a GHCR token with `write:packages`** —
@@ -1238,7 +1238,7 @@ Then deploy the same commit. The build prints the exact command, with
 thing:
 
 ```bash
-DEPLOY_REF=v0.14.0 ./scripts/run-production-blue-green-deploy.sh
+DEPLOY_REF=v0.15.0 ./scripts/run-production-blue-green-deploy.sh
 ```
 
 ### A failed deploy leaves a record (#3539)
