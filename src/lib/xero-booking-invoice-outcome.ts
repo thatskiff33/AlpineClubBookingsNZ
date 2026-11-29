@@ -80,7 +80,8 @@
  * payment an officer repaired stayed PARTIAL for an email it was never due.
  *
  * So the email leg is STORED under `invoiceSend...` keys, which no redaction
- * rule matches, and the names are written and read in this one module:
+ * rule matches (`INV-INT-026`), and the names are written and read in this one
+ * module:
  * {@link storedXeroInvoiceSendOutcome} is the only place that spells them for a
  * writer, {@link readXeroInvoiceOperationOutcome} the only place that reads
  * them. The fields a caller reads keep their names; only the stored spelling

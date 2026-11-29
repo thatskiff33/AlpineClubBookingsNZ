@@ -1211,7 +1211,7 @@ staleness threshold as an intervention state rather than as progress, and asks
 `getXeroOperationRetryMeta` whether a retry is even possible rather than
 re-deriving it — so the booking page and the Xero operations screen cannot
 describe one row differently. A deliberately withheld invoice email (#2258,
-#2929, #3035) is not a fault and raises nothing; only `invoiceEmailError` does,
+#2929, #3035) is not a fault and raises nothing; only `invoiceSendError` does,
 and the payload now records WHICH of its three causes it was. When it fires, the
 vaguer paid-with-no-invoice row is suppressed rather than stacked beneath it.
 
