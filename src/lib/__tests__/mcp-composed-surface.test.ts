@@ -55,7 +55,9 @@ function matrix(levels: Partial<AdminPermissionMatrix> = {}): AdminPermissionMat
   return { ...emptyAdminPermissionMatrix(), ...levels };
 }
 
-const EVERY_AREA_EDIT = matrix(Object.fromEntries(ADMIN_PERMISSION_AREAS.map((area) => [area.key, "edit"])));
+const EVERY_AREA_EDIT = matrix(
+  Object.fromEntries(ADMIN_PERMISSION_AREAS.map((area) => [area.key, "edit"])) as Partial<AdminPermissionMatrix>,
+);
 
 function context(
   adminPermissionMatrix: AdminPermissionMatrix,
@@ -105,13 +107,13 @@ describe("the composed action set (ALP-727)", () => {
   it("offers each officer action to an officer holding exactly its area and level, and to no one with less", async () => {
     for (const action of OFFICER_ACTIONS) {
       const requirement = mcpActionAdminRequirement(action) as AdminAccessRequirement;
-      const exactly = matrix({ [requirement.area]: requirement.level });
+      const exactly = matrix({ [requirement.area]: requirement.level } as Partial<AdminPermissionMatrix>);
       expect(await reachesDispatcher(context(exactly), action), action.id).toBe(true);
       // Every other area at edit does not stand in for this one.
       const elsewhere = { ...EVERY_AREA_EDIT, [requirement.area]: "none" } as AdminPermissionMatrix;
       expect(await reachesDispatcher(context(elsewhere), action), `${action.id} elsewhere`).toBe(false);
       if (requirement.level === "edit") {
-        const viewer = matrix({ [requirement.area]: "view" });
+        const viewer = matrix({ [requirement.area]: "view" } as Partial<AdminPermissionMatrix>);
         expect(await reachesDispatcher(context(viewer), action), `${action.id} at view`).toBe(false);
       }
     }
