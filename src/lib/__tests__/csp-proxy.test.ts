@@ -1456,7 +1456,7 @@ describe("anonymous public-page cache headers (#2322)", () => {
     // indeed the same — which is the point: writing it ourselves costs nothing
     // observable and stops the invariant below depending on a route export. As it
     // stood, a signed-in GET of `/` left with the marker `Set-Cookie` and NO directive
-    // of the proxy's, so #2352 slice 2 (which makes `/` static) would have shipped
+    // of the proxy's, so any change making `/` static would have shipped
     // `s-maxage` beside that cookie on the busiest URL in the app.
     const response = await proxy(
       requestWithCookie("https://example.org/", "authjs.session-token=abc"),

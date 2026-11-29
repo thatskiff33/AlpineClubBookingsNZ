@@ -203,7 +203,7 @@ export function GroupDiscountSection() {
         <Card {...section.sectionRegionProps}>
           <CardHeader className="flex flex-row items-center justify-between">
             <div>
-              <CardTitle {...section.titleProps}>Group Discount</CardTitle>
+              <CardTitle headingLevel={2} {...section.titleProps}>Group Discount</CardTitle>
               <CardDescription>
                 When a booking has enough guests, all guests are charged at member rates.
               </CardDescription>

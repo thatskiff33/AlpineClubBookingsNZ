@@ -144,7 +144,7 @@ const CASES = {
 /** A case's owner's address: a walk-in placeholder for the one case about it (round 2, item 2). */
 const ownerEmail = (ids: CaseIds) =>
   ids === CASES.placeholderAtOffer ? `${ids.ownerId}@${PLACEHOLDER_CONTACT_EMAIL_DOMAIN}` : `${ids.ownerId}@example.test`;
-/** The cases whose owner's address is on the SES suppression list (round 2, items 2 and 6). */
+/** The cases whose owner's address is on the email block list (round 2, items 2 and 6). */
 const SUPPRESSED = [CASES.suppressedAtOffer, CASES.suppressedAtSweep];
 
 const ADMIN_ID = "race-5433w-admin";
