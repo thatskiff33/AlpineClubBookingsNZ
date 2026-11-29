@@ -8,6 +8,6 @@
   Such an alert is now kept as a small file on the server and sent, once, by
   the payments job within 15 minutes of the database coming back. It is never
   sent twice. One the database still refuses after seven days is dropped
-  with an error, as an owed alert already is. Docker installs keep the file on a new `admin_alert_spool`
-  volume shared by every app container; installs without Docker should set
+  with an error, as an owed alert already is. Docker installs keep the file
+  on a new `admin_alert_spool` volume shared by every app container; installs without Docker should set
   `ADMIN_ALERT_SPOOL_DIR` to a lasting directory (see `DEPLOYMENT.md`).
