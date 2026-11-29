@@ -84,6 +84,47 @@ Support & System edit. Exhausted failures to that address then show whatever
 can still be done for them, which for some (an email about a booking since
 deleted, say) is nothing but **Archive**.
 
+### Connect bounce reports from your mail service
+
+Bounces and complaints are read automatically for AWS SES. A club sending
+through **SMTP2GO, Mailgun, Postmark, SendGrid or Resend** connects that
+service once (#5520):
+
+1. Ask whoever runs the deployment to set `EMAIL_RELAY_SERVICE` to the
+   service's name (`smtp2go`, `mailgun`, `postmark`, `sendgrid` or `resend`)
+   beside the other mail settings
+   ([`CONFIGURATION.md`](../../CONFIGURATION.md#bounce-and-complaint-reports-from-a-relay-service)).
+   Until then this page says bounce reports are not read.
+2. Open **Email Deliverability**. A card at the top, **Bounce and complaint
+   reports from** your service, shows **Not connected**, the webhook address to
+   give the service, and what to switch on there.
+3. In the service, add the webhook:
+   - **SMTP2GO:** add a webhook with the address shown, choose JSON output,
+     and select the bounce and spam events. Choose **Generate** on the card
+     first and put the password where the address says `<password>`.
+   - **Postmark:** on the transactional message stream's webhooks, add the
+     address shown and select **Bounce** and **Spam Complaint**. Generate the
+     password as for SMTP2GO.
+   - **Mailgun:** add the address for **Permanent Failure**, **Temporary
+     Failure** and **Spam Complaints**, then copy the **HTTP webhook signing
+     key** from **Settings → API Security**.
+   - **SendGrid:** in **Settings → Mail Settings → Event Webhook**, add the
+     address, select **Bounced**, **Blocked** and **Spam Reports**, switch on
+     **Signed Event Webhook**, save, and copy the verification key it shows.
+   - **Resend:** add a webhook with the address for `email.bounced` and
+     `email.complained`, then copy its signing secret (it starts `whsec_`).
+4. Paste the password, key or secret into the card and save. Only a Full
+   Admin can, and it is never shown again. The card then reads **Connected**,
+   and so does the **Email Delivery** step on the setup page.
+
+From then on a bounce or complaint from the service is handled exactly as
+above: the address is blocked, a bounced email shows as bounced, and officers
+are told about a complaint. A delay the service is still retrying changes
+nothing. A report that does not carry the right password, key or signature is
+refused and changes nothing; a report sent twice counts once. To change the
+secret, save a new one here and in the service at the same time: reports sent
+in between are refused and the service retries them.
+
 ### Deal with an exhausted email failure
 
 Each row in **Exhausted Email Failures** shows **Open booking** when the email
@@ -202,10 +243,13 @@ from this page.
 
 ## Settings reference
 
-This is a monitoring page — it has no configuration. The figures it shows:
+This is a monitoring page; its one setting is the relay service's bounce-report
+secret ([Connect bounce reports from your mail service](#connect-bounce-reports-from-your-mail-service)).
+The figures it shows:
 
 | Section | Key figures | Action available |
 | --- | --- | --- |
+| Bounce and complaint reports (relay services only) | Whether the declared service's webhook is connected, its address | Save the service's webhook secret (Full Admin) |
 | Email Deliverability | Active suppressions (bounced/complained recipients) | Clear a suppression (support edit) |
 | Token Email Recovery | Active / reissued / scanned counts, per-failure list | Reissue a token email (support edit) |
 | Exhausted Email Failures | Active / reviewed / total exhausted / max attempts / scanned counts, plus each row's failure reason, booking and member links | Try again when the row holds a copy of the message; for a booking confirmation, pre-arrival reminder or guest payment link, send a fresh copy from the booking (bookings edit); otherwise follow the displayed recovery instruction; then archive (support edit) |
@@ -216,6 +260,8 @@ This is a monitoring page — it has no configuration. The figures it shows:
 | Symptom | Likely cause | Fix |
 | --- | --- | --- |
 | A member never got any email | Their address is suppressed after a bounce/complaint | Confirm the address, then clear the suppression here |
+| An address keeps bouncing but is never blocked, on SMTP2GO, Mailgun, Postmark, SendGrid or Resend | The service's bounce reports are not connected | Connect them: [Connect bounce reports from your mail service](#connect-bounce-reports-from-your-mail-service) |
+| The service's webhook log shows failed deliveries with a 401 | The password, key or secret saved here differs from the service's, or none is saved | Save it again here, copied from the service (or generate a new password and update the webhook address) |
 | A member who marked an email as spam still got an invoice | Invoices are emailed by Xero, which the block does not cover (owner decision D7) | Nothing to fix in the app; contact the member if needed |
 | An exhausted failure says the address is blocked | The recipient bounced or complained | Clear the suppression if they want email again; otherwise archive the failure |
 | A nomination, account-setup or membership-cancellation email never arrived | The tokenised email failed | Reissue it from **Token Email Recovery** |
