@@ -425,6 +425,105 @@ season, so a record for another season keeps its note.
 **Rollback.** Nothing to undo: the note is display only, and moving a member's
 membership type is an ordinary edit.
 
+### A bounce marks one email; the email log gets a column and an index (#5469)
+
+**What changes.** Two migrations run. The first adds the nullable column
+`EmailLog.providerMessageId`, with no backfill; the second builds its index,
+`EmailLog_providerMessageId_idx`. From this release the app stores, for each
+email it sends with `USE_AWS_SES=true`, the id AWS SES gives it, and a bounce
+report marks as bounced only the email it names. A complaint marks no email
+and sends officers the new **Admin Email Complaint** alert. Emails the
+previous rule already marked bounced stay as they are: nothing is rewritten.
+
+**Who needs to act.** A club with a large email log. The index build takes a
+lock that lets the email log be read but makes every write wait, so the app's
+email sends wait until the build ends: about one pass over the table. The log
+grows without limit unless Privacy retention's log pruning is turned on, and
+it is off by default. Count the rows first, on the live environment's database:
+
+```sql
+SELECT count(*) FROM "EmailLog";
+```
+
+If sends cannot wait that long, deploy in a quiet moment, or build the index
+before the deploy without blocking writes, as the safety ledger rows for
+`20270107090000_add_email_log_provider_message_id` and
+`20270107090100_add_email_log_provider_message_id_index` describe:
+
+```sql
+ALTER TABLE "EmailLog" ADD COLUMN IF NOT EXISTS "providerMessageId" TEXT;
+CREATE INDEX CONCURRENTLY IF NOT EXISTS "EmailLog_providerMessageId_idx" ON "EmailLog"("providerMessageId");
+```
+
+Nothing checks automatically that a pre-built index is valid. Check it before
+the deploy:
+
+```sql
+SELECT indisvalid FROM pg_index WHERE indexrelid = '"EmailLog_providerMessageId_idx"'::regclass;
+```
+
+If it says `false`, run `DROP INDEX CONCURRENTLY "EmailLog_providerMessageId_idx";`
+and build it again. Both migrations then find what they would create and do
+nothing.
+
+**Optional: include the original headers in SES notifications.** Emails sent
+before this release stored no SES id, so a bounce report about one can mark it
+only if the sending identity's bounce and complaint notifications include the
+original email headers (`SetIdentityHeadersInNotificationsEnabled`; see
+[`CONFIGURATION.md`](../CONFIGURATION.md#ses-bounce-and-complaint-feedback)).
+Without it, the address is still blocked and the email keeps showing as sent.
+
+**During the switch.** A server still running the previous release, handling
+some reports, marks every email to the address as before and sends no
+complaint alert.
+
+**Rollback.** Nothing to undo: the previous release never reads the column or
+the index, so leave both in place.
+
+### Give older activity records a seven-year expiry (#5265)
+
+**Who needs it.** Every club whose database is older than v0.14.0. Before that
+release, 82 kinds of activity record were written with no category, so they got
+no retention class and no expiry and are kept for ever. The owner decided on
+20 Nov 2026 (#5265) that they get the same seven years new records get, counted
+from the day each was recorded. **Nothing changes at deploy**: there is no
+migration, and the records keep their current retention until the owner runs
+the apply below.
+
+**What to do, once this release alone serves.** Read the counts first, because
+records already more than seven years old are deleted for good at the next
+nightly clean-up after the apply.
+
+```bash
+DATABASE_URL=<database> pnpm run audit:expiry-backfill              # census: counts by kind, writes nothing
+DATABASE_URL=<database> pnpm run audit:expiry-backfill -- --dry-run # the same, the batch plan and the apply command
+DATABASE_URL=<operator connection> pnpm run audit:expiry-backfill -- --apply \
+  --actor <your member id> --confirm-total <n> [--allow-delete <n>]
+```
+
+The census and dry run can be pointed at a copy or at the live database. Apply
+refuses unless `--confirm-total` is the live total and, when some records would
+be deleted, `--allow-delete` is that count. Under the
+[least-privilege roles](../DEPLOYMENT.md#least-privilege-database-roles) only the
+operator connection may change an expiry. The full steps:
+[`AUDIT_RETENTION_ARCHIVE_RUNBOOK.md`](AUDIT_RETENTION_ARCHIVE_RUNBOOK.md#older-entries-with-no-expiry-5265).
+This census replaces the read-only retention query in
+[the #2581 section](#one-off-categorisation-of-older-activity-entries-with-no-category-2581).
+
+**How to check it worked.** The census reports 0, and the activity log has one
+`AUDIT_EXPIRY_BACKFILLED` entry, under Admin, per batch.
+
+**Rollback.** Before the next nightly clean-up (03:30 club time), the apply can
+be undone without a restore: the census reports "entries with an expiry and no
+retention class", which reads 0 before the first apply and afterwards counts
+exactly what the apply wrote, and the runbook's
+[undo](AUDIT_RETENTION_ARCHIVE_RUNBOOK.md#older-entries-with-no-expiry-5265)
+clears those expiries, refusing if the count is not the one you give it. Take a
+backup just before the apply all the same. It is the fallback: the only way to
+get back a record the clean-up has already deleted, and the only way back if
+that line did not read 0 beforehand. Restoring it also takes back every booking
+and payment made since.
+
 ## v0.13.2 → v0.14.0
 
 ### Upgrade checklist for this release
@@ -3095,6 +3194,8 @@ WHERE "category" IS NOT NULL
 GROUP BY 1;
 
 -- Retention on the entries the backfill categorised: what they were recorded with.
+-- Superseded by `pnpm run audit:expiry-backfill`'s census since #5265, which
+-- gives them seven years by owner decision; kept for a database not yet there.
 -- Expect every row to have neither a retention class nor an expiry (kept
 -- indefinitely); a non-zero "withClass" or "withExpiry" is worth reading, not alarming.
 SELECT count(*)                                              AS "backfilled",
