@@ -37,16 +37,21 @@ on:
 permissions:
   contents: read
 
-# Pull-request runs share a group per ref and cancel superseded runs. Pushes to
-# main share one group that never cancels a run in progress: GitHub keeps one
-# running and one pending run in it, so a newer merge replaces only main's
-# QUEUED run, a started run still reports, and the newest main commit always
-# gets its full set (owner decision, #5356). Pushes to epic/** keep a group per
-# commit. Why: INV-OPS-021 (docs/invariants/operations.md).
+# Pull-request runs share a group per ref and cancel superseded runs. Other
+# pushes to main share one group that cancels in progress: a newer merge
+# cancels main's running and queued runs, so main runs this workflow only for
+# its newest commit and an intermediate merge may get no result and no
+# images (owner decision 29 Nov 2026, superseding #5356's queued-only rule).
+# A release merge (its head commit message names a release/v branch) gets a
+# group of its own and is never cancelled, so it always runs to the end and
+# publishes the images release:cut tags. Pushes to epic/** keep a group per
+# commit and never cancel.
+# The same expressions are used by every workflow that census lists. Why:
+# INV-OPS-021 (docs/invariants/operations.md).
 # Pinned by scripts/ci/main-push-superseded-runs.test.ts.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'push' && github.ref != 'refs/heads/main' && github.sha || github.event_name }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'push' && (github.ref != 'refs/heads/main' || contains(github.event.head_commit.message, '/release/v')) && github.sha || github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main' && !contains(github.event.head_commit.message, '/release/v')) }}
 
 jobs:
   dependency-review:
@@ -949,7 +954,7 @@ jobs:
         run: node scripts/ci/check-workflow-suite-checkout-depth.mjs
 
       # #5356: the commit a push to main is judged from by the push-only gates
-      # below (doc index, file-size ratchet). A newer merge may replace main's queued run, so the previous main
+      # below (doc index, file-size ratchet). A newer merge cancels main's run, so the previous main
       # commit (`github.event.before`) may never have been judged; this finds
       # the last main commit whose `ci.yml` run ran the gate steps named here
       # (INV-OPS-021). Keep the names in step with those steps; a rename keeps
@@ -1194,7 +1199,7 @@ jobs:
           fetch-depth: 0
 
       # #5356: the commit a push to main is judged from by the migration-safety
-      # ledger check below. A newer merge may replace main's queued run, so the previous main
+      # ledger check below. A newer merge cancels main's run, so the previous main
       # commit (`github.event.before`) may never have been judged; this finds
       # the last main commit whose `ci.yml` run ran the gate steps named here
       # (INV-OPS-021). Keep the names in step with those steps; a rename keeps
