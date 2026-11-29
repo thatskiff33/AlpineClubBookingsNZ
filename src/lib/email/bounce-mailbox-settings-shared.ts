@@ -1,3 +1,5 @@
+import type { BounceMailboxCheckOutcome } from "@prisma/client";
+
 import type { IntegrationCredentialNamespace } from "@/lib/integration-credential-namespaces";
 import { isBlockedDestinationHost, normaliseDestinationHost } from "@/lib/private-destination-hosts";
 
@@ -18,9 +20,15 @@ export const BOUNCE_MAILBOX_SETTINGS_ID = "default";
 
 export type BounceMailboxTlsMode = "IMPLICIT" | "STARTTLS";
 
+/** IMAP's standard port for each mode: what the form offers, and what its labels say. */
+export const BOUNCE_MAILBOX_STANDARD_PORT: Readonly<Record<BounceMailboxTlsMode, number>> = {
+  IMPLICIT: 993,
+  STARTTLS: 143,
+};
+
 export const BOUNCE_MAILBOX_TLS_LABEL: Readonly<Record<BounceMailboxTlsMode, string>> = {
-  IMPLICIT: "TLS (usually port 993)",
-  STARTTLS: "STARTTLS (usually port 143)",
+  IMPLICIT: `TLS (usually port ${BOUNCE_MAILBOX_STANDARD_PORT.IMPLICIT})`,
+  STARTTLS: `STARTTLS (usually port ${BOUNCE_MAILBOX_STANDARD_PORT.STARTTLS})`,
 };
 
 export const BOUNCE_MAILBOX_LIMITS = {
@@ -38,9 +46,18 @@ export type BounceMailboxDraft = {
   folder: string;
 };
 
+/** What the admin route answers and the screen shows; never the password. */
+export type BounceMailboxStatus = {
+  settings: BounceMailboxDraft | null;
+  password: "set" | "not-set" | "needs-reentry";
+  lastCheckedAt: string | null;
+  lastCheckOutcome: BounceMailboxCheckOutcome | null;
+  lastBouncesApplied: number | null;
+};
+
 /** Where a new setup starts: IMAP over TLS on its standard port, reading the inbox. */
 export const BOUNCE_MAILBOX_DEFAULTS: Omit<BounceMailboxDraft, "host" | "username"> = {
-  port: 993,
+  port: BOUNCE_MAILBOX_STANDARD_PORT.IMPLICIT,
   tls: "IMPLICIT",
   folder: "INBOX",
 };

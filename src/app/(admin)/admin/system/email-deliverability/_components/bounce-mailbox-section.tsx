@@ -21,8 +21,10 @@ import { apiRefusalFromResponse, refusalMessageOr } from "@/lib/api-error-messag
 import {
   BOUNCE_MAILBOX_DEFAULTS,
   BOUNCE_MAILBOX_LIMITS,
+  BOUNCE_MAILBOX_STANDARD_PORT,
   BOUNCE_MAILBOX_TLS_LABEL,
   type BounceMailboxDraft,
+  type BounceMailboxStatus,
   type BounceMailboxTlsMode,
 } from "@/lib/email/bounce-mailbox-settings-shared";
 
@@ -31,31 +33,23 @@ const LOAD_FALLBACK = "Failed to load the bounce mailbox settings";
 const SAVE_FALLBACK = "Failed to save the bounce mailbox";
 const TURN_OFF_FALLBACK = "Failed to turn off bounce reading";
 
-type CheckOutcome = "OK" | "UNREACHABLE" | "SIGN_IN_FAILED" | "FOLDER_NOT_FOUND" | "FAILED";
-
-/** What GET, PUT and DELETE answer (`getBounceMailboxStatus`). */
-type BounceMailboxStatusPayload = {
-  settings: BounceMailboxDraft | null;
-  password: "set" | "not-set" | "needs-reentry";
-  lastCheckedAt: string | null;
-  lastCheckOutcome: CheckOutcome | null;
-  lastBouncesApplied: number | null;
-};
 
 /** The form: the stored fields, plus a password typed this edit (never loaded). */
 type Draft = BounceMailboxDraft & { password: string; configured: boolean };
 
-const CHECK_OUTCOME_TEXT: Record<CheckOutcome, string> = {
+/** One line per outcome the server can record; a new outcome fails to compile until it has one. */
+const CHECK_OUTCOME_TEXT: Record<NonNullable<BounceMailboxStatus["lastCheckOutcome"]>, string> = {
   OK: "read the mailbox",
   UNREACHABLE: "could not reach the mail server",
   SIGN_IN_FAILED: "could not sign in: check the user name and password",
   FOLDER_NOT_FOUND: "could not find the folder",
-  FAILED: "stopped part-way, and carries on from there next time",
+  // Recorded both when the folder could not be opened and when a read stopped part-way.
+  FAILED: "could not finish reading the mailbox, and tries again next time",
 };
 
 const EMPTY_DRAFT: Draft = { host: "", username: "", ...BOUNCE_MAILBOX_DEFAULTS, password: "", configured: false };
 
-function toDraft(payload: BounceMailboxStatusPayload): Draft {
+function toDraft(payload: BounceMailboxStatus): Draft {
   return payload.settings
     ? { ...payload.settings, password: "", configured: true }
     : EMPTY_DRAFT;
@@ -77,7 +71,7 @@ export function BounceMailboxSection() {
   const { data: session } = useSession();
   const canEdit =
     canEditSupport === undefined ? undefined : canEditSupport && Boolean(session?.user && isFullAdmin(session.user));
-  const [status, setStatus] = useState<BounceMailboxStatusPayload | null>(null);
+  const [status, setStatus] = useState<BounceMailboxStatus | null>(null);
   const [confirmingTurnOff, setConfirmingTurnOff] = useState(false);
   const [turningOff, setTurningOff] = useState(false);
   const turnOffFailure = useActionFailure();
@@ -87,7 +81,7 @@ export function BounceMailboxSection() {
     load: async (signal) => {
       const res = await fetch(ENDPOINT, { signal });
       if (!res.ok) throw await apiRefusalFromResponse(res, LOAD_FALLBACK);
-      const payload = (await res.json()) as BounceMailboxStatusPayload;
+      const payload = (await res.json()) as BounceMailboxStatus;
       setStatus(payload);
       return toDraft(payload);
     },
@@ -105,7 +99,7 @@ export function BounceMailboxSection() {
         }),
       });
       if (!res.ok) throw await saveRefusalFromResponse(res, SAVE_FALLBACK);
-      const payload = (await res.json()) as BounceMailboxStatusPayload;
+      const payload = (await res.json()) as BounceMailboxStatus;
       setStatus(payload);
       return toDraft(payload);
     },
@@ -249,7 +243,7 @@ export function BounceMailboxSection() {
                     <Radio
                       name="bounce-mailbox-tls"
                       checked={draft.tls === mode}
-                      onChange={() => section.setDraft({ tls: mode, port: mode === "IMPLICIT" ? 993 : 143 })}
+                      onChange={() => section.setDraft({ tls: mode, port: BOUNCE_MAILBOX_STANDARD_PORT[mode] })}
                       disabled={!editing}
                     />
                     {BOUNCE_MAILBOX_TLS_LABEL[mode]}

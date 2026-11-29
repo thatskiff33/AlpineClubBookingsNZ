@@ -17,6 +17,7 @@ import {
   BOUNCE_MAILBOX_PROVIDER,
   BOUNCE_MAILBOX_SETTINGS_ID,
   type BounceMailboxDraft,
+  type BounceMailboxStatus,
 } from "./bounce-mailbox-settings-shared";
 
 /**
@@ -34,15 +35,6 @@ import {
  */
 
 type AdminActor = Extract<CredentialActor, { kind: "admin" }>;
-
-/** What the admin screen shows; never the password. */
-export type BounceMailboxStatus = {
-  settings: BounceMailboxDraft | null;
-  password: "set" | "not-set" | "needs-reentry";
-  lastCheckedAt: string | null;
-  lastCheckOutcome: BounceMailboxCheckOutcome | null;
-  lastBouncesApplied: number | null;
-};
 
 /** The stored draft, or null while no mailbox is named. */
 function storedDraft(row: BounceMailboxSettings | null): BounceMailboxDraft | null {
