@@ -121,7 +121,10 @@ let resetCache: (typeof import("@/lib/integration-credentials"))["resetIntegrati
 
     await expect(runBounceMailboxJob({ open })).resolves.toMatchObject({ status: "SUCCESS", bouncesApplied: 1, emailsMarked: 1 });
 
-    expect(open).toHaveBeenCalledWith(expect.objectContaining({ host: "mail.club.example.org", password: "correct horse" }));
+    expect(open).toHaveBeenCalledWith(
+      expect.objectContaining({ host: "mail.club.example.org", password: "correct horse" }),
+      expect.anything(),
+    );
     expect(await statusOf(named.id)).toBe("BOUNCED");
     expect(await statusOf(other.id)).toBe("SENT");
     expect(await suppression()).toMatchObject({ eventCount: 1, lastBounceSubType: "5.1.1" });

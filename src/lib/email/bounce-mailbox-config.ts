@@ -176,6 +176,9 @@ export async function saveBounceMailboxSettings(params: {
 /** Stop reading bounces: the settings row and the password go together, with an audit row. */
 export async function turnOffBounceMailbox(params: { actor: AdminActor; request?: CredentialRequestContext }): Promise<void> {
   await withCredentialTransaction([BOUNCE_MAILBOX_PROVIDER], async (tx) => {
+    // The settings row first, then the password, the order a save takes them
+    // in, so a save and a turn-off cannot deadlock.
+    await tx.bounceMailboxSettings.deleteMany({ where: { id: BOUNCE_MAILBOX_SETTINGS_ID } });
     await deleteIntegrationCredentialInTransaction({
       tx,
       provider: BOUNCE_MAILBOX_PROVIDER,
@@ -184,7 +187,6 @@ export async function turnOffBounceMailbox(params: { actor: AdminActor; request?
       expect: { expect: "any" },
       request: params.request,
     });
-    await tx.bounceMailboxSettings.deleteMany({ where: { id: BOUNCE_MAILBOX_SETTINGS_ID } });
     await createAuditLog(
       {
         action: "email.bounce_mailbox.turn_off",

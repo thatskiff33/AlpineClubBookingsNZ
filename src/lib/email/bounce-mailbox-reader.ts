@@ -18,8 +18,10 @@ import { isDeliveryStatusReportHeaders } from "./delivery-status-notification";
  *   offer (`doSTARTTLS: true`), so the password never crosses in cleartext.
  *   The server's certificate is checked against the name the club gave.
  * - Only a public server: the name is resolved here, refused if any address
- *   it gives is loopback or private, and the connection goes to the address
- *   checked, so a name that later re-resolves cannot redirect it.
+ *   it gives is loopback or private (for IPv6, anything outside global
+ *   unicast, and the 6to4 and Teredo ranges that carry an IPv4 address), and
+ *   the connection goes to the address checked, IPv4 first, so a name that
+ *   later re-resolves cannot redirect it.
  * - The folder is opened READ-ONLY (IMAP `EXAMINE`) and every fetch is a
  *   `BODY.PEEK`, so nothing in the mailbox changes, not even the read flag:
  *   the job leaves every message where it found it, and remembers where it got
@@ -27,16 +29,18 @@ import { isDeliveryStatusReportHeaders } from "./delivery-status-notification";
  * - Of a message it reads the headers first, and its body only when they say
  *   it is a delivery status notification, and then at most the first bytes
  *   the caller asks for. Other mail in the mailbox is never opened.
- * - Every wait and every response is bounded, so a slow or hostile server can
- *   hold the job for minutes at most and cannot make it buffer without limit.
+ * - Every wait and every response is bounded, and the whole session has a
+ *   deadline after which the connection is closed, so a slow or hostile
+ *   server can hold the job for minutes at most and cannot make it buffer
+ *   without limit.
  */
 
 /** What the job may ask of an open mailbox. */
 export interface BounceMailboxSession {
   /** The folder's UIDVALIDITY: when it changes, earlier UIDs mean nothing. */
   readonly uidValidity: bigint;
-  /** The UIDs of messages after `afterUid`, oldest first, at most `limit`. */
-  uidsAfter(afterUid: bigint, limit: number): Promise<bigint[]>;
+  /** The UIDs of messages after `afterUid` that arrived on or after `since`, oldest first, at most `limit`. */
+  uidsAfter(afterUid: bigint, limit: number, since: Date): Promise<bigint[]>;
   /** Which of these messages are delivery status notifications, by their headers alone. */
   deliveryReports(uids: readonly bigint[]): Promise<Set<bigint>>;
   /** The first `maxBytes` of one message, or null when it is gone. */
@@ -44,7 +48,13 @@ export interface BounceMailboxSession {
   close(): Promise<void>;
 }
 
-export type OpenBounceMailbox = (connection: BounceMailboxConnection) => Promise<BounceMailboxSession>;
+export type OpenBounceMailbox = (
+  connection: BounceMailboxConnection,
+  options: {
+    /** After this long the connection is closed, whatever is in flight; the pending call then fails. */
+    sessionDeadlineMs: number;
+  },
+) => Promise<BounceMailboxSession>;
 
 /** The mailbox could not be opened; `outcome` says why, in the app's own words. */
 export class BounceMailboxOpenError extends Error {
@@ -75,18 +85,53 @@ function connectOutcome(error: unknown): Exclude<BounceMailboxCheckOutcome, "OK"
   return "UNREACHABLE";
 }
 
-/** A public address the server's name resolves to, or null when it resolves to none or to any private one. */
+/** The eight 16-bit groups of an IPv6 address, or null when it is not one. */
+function ipv6Groups(address: string): number[] | null {
+  const halves = address.toLowerCase().split("::");
+  if (halves.length > 2) return null;
+  const toGroups = (part: string | undefined) => (part ? part.split(":") : []);
+  const head = toGroups(halves[0]);
+  const tail = toGroups(halves[1]);
+  const fill = halves.length === 2 ? 8 - head.length - tail.length : 0;
+  const groups = [...head, ...Array<string>(Math.max(fill, 0)).fill("0"), ...tail];
+  if (groups.length !== 8 || groups.some((group) => !/^[0-9a-f]{1,4}$/.test(group))) return null;
+  return groups.map((group) => parseInt(group, 16));
+}
+
+/**
+ * True for an IPv6 address the job may connect to: global unicast
+ * (2000::/3), but not 6to4 (2002::/16) or Teredo (2001::/32), whose embedded
+ * IPv4 address could be a private one. Everything else, NAT64 and the
+ * IPv4-compatible and site-local forms included, is refused, which is
+ * stricter than `isBlockedDestinationHost` on purpose: this is where the
+ * password is sent.
+ */
+function isPublicIpv6(address: string): boolean {
+  const groups = ipv6Groups(address);
+  const [first, second] = groups ?? [];
+  if (first === undefined || second === undefined) return false;
+  if (first < 0x2000 || first > 0x3fff) return false;
+  return first !== 0x2002 && !(first === 0x2001 && second === 0);
+}
+
+/**
+ * A public address the server's name resolves to, IPv4 first (the cron
+ * container may have no IPv6 route), or null when it resolves to none or to
+ * any private one.
+ */
 async function publicAddressOf(host: string): Promise<string | null> {
   try {
     const addresses = await lookup(host, { all: true, verbatim: true });
-    if (addresses.some(({ address }) => isBlockedDestinationHost(address))) return null;
-    return addresses[0]?.address ?? null;
+    const allowed = ({ address, family }: { address: string; family: number }) =>
+      family === 6 ? isPublicIpv6(address) : !isBlockedDestinationHost(address);
+    if (!addresses.every(allowed)) return null;
+    return (addresses.find(({ family }) => family === 4) ?? addresses[0])?.address ?? null;
   } catch {
     return null;
   }
 }
 
-export const openBounceMailbox: OpenBounceMailbox = async (connection) => {
+export const openBounceMailbox: OpenBounceMailbox = async (connection, { sessionDeadlineMs }) => {
   const address = await publicAddressOf(connection.host);
   if (!address) throw new BounceMailboxOpenError("UNREACHABLE");
   const client = new ImapFlow({
@@ -105,10 +150,21 @@ export const openBounceMailbox: OpenBounceMailbox = async (connection) => {
   // A socket error after connect is surfaced by the command it breaks; an
   // unhandled 'error' event would otherwise crash the process.
   client.on("error", () => undefined);
+  const deadline = setTimeout(() => client.close(), sessionDeadlineMs);
+  const signOut = async () => {
+    try {
+      await client.logout();
+    } catch {
+      client.close();
+    } finally {
+      clearTimeout(deadline);
+    }
+  };
 
   try {
     await client.connect();
   } catch (error) {
+    clearTimeout(deadline);
     client.close();
     throw new BounceMailboxOpenError(connectOutcome(error));
   }
@@ -118,14 +174,14 @@ export const openBounceMailbox: OpenBounceMailbox = async (connection) => {
     const mailbox = await client.mailboxOpen(connection.folder, { readOnly: true });
     uidValidity = mailbox.uidValidity;
   } catch (error) {
-    await client.logout().catch(() => client.close());
+    await signOut();
     throw new BounceMailboxOpenError((error as ImapFlowError | null)?.mailboxMissing ? "FOLDER_NOT_FOUND" : "FAILED");
   }
 
   return {
     uidValidity,
-    async uidsAfter(afterUid, limit) {
-      const found = await client.search({ uid: `${afterUid + 1n}:*` }, { uid: true });
+    async uidsAfter(afterUid, limit, since) {
+      const found = await client.search({ uid: `${afterUid + 1n}:*`, since }, { uid: true });
       // `n:*` always includes the newest message, even when its UID is below n.
       return (found || [])
         .map((uid) => BigInt(uid))
@@ -145,8 +201,6 @@ export const openBounceMailbox: OpenBounceMailbox = async (connection) => {
       const message = await client.fetchOne(String(uid), { uid: true, source: { start: 0, maxLength: maxBytes } }, { uid: true });
       return message ? (message.source ?? null) : null;
     },
-    async close() {
-      await client.logout().catch(() => client.close());
-    },
+    close: signOut,
   };
 };

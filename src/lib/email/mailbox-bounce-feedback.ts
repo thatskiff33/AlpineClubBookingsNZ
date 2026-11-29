@@ -36,6 +36,11 @@ export const MAILBOX_BOUNCE_MATCH_WINDOW_DAYS = 30;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+/** The start of the matching window at `now`: the oldest an email, or a report about one, can be and still count. */
+export function mailboxBounceWindowStart(now: Date): Date {
+  return new Date(now.getTime() - MAILBOX_BOUNCE_MATCH_WINDOW_DAYS * DAY_MS);
+}
+
 /** At most this many emails share one Message-ID; it is one message, so one is the norm. */
 const MAX_ROWS_PER_MESSAGE_ID = 10;
 
@@ -109,7 +114,7 @@ export async function applyMailboxBounce(raw: Buffer | string, now: Date): Promi
     where: {
       messageId: { in: headerIdCandidates([report.originalMessageId]) },
       status: { in: [...BOUNCE_MARKABLE_STATUSES] },
-      createdAt: { gte: new Date(now.getTime() - MAILBOX_BOUNCE_MATCH_WINDOW_DAYS * DAY_MS) },
+      createdAt: { gte: mailboxBounceWindowStart(now) },
     },
     select: { id: true, to: true, messageId: true, providerMessageId: true },
     orderBy: { createdAt: "desc" },

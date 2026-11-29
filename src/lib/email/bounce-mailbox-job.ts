@@ -12,7 +12,7 @@ import {
   type BounceMailboxSession,
   type OpenBounceMailbox,
 } from "./bounce-mailbox-reader";
-import { applyMailboxBounce } from "./mailbox-bounce-feedback";
+import { applyMailboxBounce, mailboxBounceWindowStart } from "./mailbox-bounce-feedback";
 
 /**
  * #5517: THE BOUNCE MAILBOX JOB, every 30 minutes (`instrumentation.node.ts`,
@@ -23,7 +23,8 @@ import { applyMailboxBounce } from "./mailbox-bounce-feedback";
  *
  * - No mailbox named, or no password: SKIPPED, with no connection made.
  * - Bounded per run: `BOUNCE_MAILBOX_RUN_LIMITS` messages, bytes of each and
- *   minutes; the rest wait, still unread by the job, for the next run.
+ *   minutes, and only mail from the matching window; the rest wait, still
+ *   unread by the job, for the next run.
  * - Where it got to (the folder's UIDVALIDITY and the last UID it finished)
  *   is saved even when the run fails part-way, so a message is read again
  *   only if its own handling did not finish. A message read again changes
@@ -38,10 +39,18 @@ export const BOUNCE_MAILBOX_JOB_NAME = "bounce-mailbox";
 
 export const BOUNCE_MAILBOX_RUN_LIMITS = {
   maxMessages: 200,
-  /** A DSN's report part comes first; the returned headers follow within this, attachments of the original rarely matter. */
+  /**
+   * How much of one report is read. Its human-readable part comes first and is
+   * normally short; one past this is read as no report (a stated limit). The
+   * returned headers come after the status part, before any attachment.
+   */
   maxSourceBytes: 256 * 1024,
+  /** Checked between messages: the rest wait for the next run. */
   budgetMs: 2 * 60 * 1000,
+  /** After this the reader closes the connection, whatever is in flight, so a trickling server cannot hold the job. */
+  sessionDeadlineMs: 3 * 60 * 1000,
 } as const;
+
 
 export type BounceMailboxRunSummary = {
   messagesRead: number;
@@ -84,7 +93,10 @@ async function readNewMessages(
   elapsedMs: () => number,
   progress: { lastSeenUid: bigint; summary: BounceMailboxRunSummary },
 ): Promise<void> {
-  const uids = await session.uidsAfter(startAfter, BOUNCE_MAILBOX_RUN_LIMITS.maxMessages);
+  // Mail older than the matching window cannot be about an email it matches,
+  // so it is not listed: a first read of a busy mailbox starts there.
+  const since = mailboxBounceWindowStart(now);
+  const uids = await session.uidsAfter(startAfter, BOUNCE_MAILBOX_RUN_LIMITS.maxMessages, since);
   progress.summary.stoppedEarly = uids.length === BOUNCE_MAILBOX_RUN_LIMITS.maxMessages;
   const reports = await session.deliveryReports(uids);
   for (const uid of uids) {
@@ -115,7 +127,7 @@ async function checkMailbox(connection: BounceMailboxConnection, deps: JobDeps):
 
   let session: BounceMailboxSession;
   try {
-    session = await deps.open(connection);
+    session = await deps.open(connection, { sessionDeadlineMs: BOUNCE_MAILBOX_RUN_LIMITS.sessionDeadlineMs });
   } catch (error) {
     const outcome = error instanceof BounceMailboxOpenError ? error.outcome : "FAILED";
     await record(outcome, null);

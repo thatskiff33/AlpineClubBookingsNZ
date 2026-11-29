@@ -19,12 +19,17 @@ vi.mock("../bounce-mailbox-config", () => ({
   resolveBounceMailboxConnection: mocks.resolve,
   recordBounceMailboxCheck: mocks.record,
 }));
-vi.mock("../mailbox-bounce-feedback", () => ({ applyMailboxBounce: mocks.apply }));
+vi.mock("@/lib/prisma", () => ({ prisma: {} }));
+vi.mock("../mailbox-bounce-feedback", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("../mailbox-bounce-feedback")),
+  applyMailboxBounce: mocks.apply,
+}));
 
 const { BounceMailboxOpenError } = await import("../bounce-mailbox-reader");
 const { BOUNCE_MAILBOX_RUN_LIMITS, BounceMailboxRunError, runBounceMailboxJob } = await import("../bounce-mailbox-job");
 
 const NOW = new Date("2026-07-01T00:00:00.000Z");
+const WINDOW_START = new Date("2026-06-01T00:00:00.000Z");
 const MAILBOX = { host: "mail.club.example.org", port: 993, tls: "IMPLICIT", username: "bounces@club.example.org", folder: "INBOX" } as const;
 
 type Message = { uid: bigint; report: boolean; body: string };
@@ -95,6 +100,9 @@ describe("runBounceMailboxJob", () => {
       stoppedEarly: false,
     });
     expect(mailbox.asked.sources).toEqual([6n, 7n]);
+    expect(mailbox.open).toHaveBeenCalledWith(expect.objectContaining({ host: MAILBOX.host }), {
+      sessionDeadlineMs: BOUNCE_MAILBOX_RUN_LIMITS.sessionDeadlineMs,
+    });
     expect(mailbox.session.source).toHaveBeenCalledWith(6n, BOUNCE_MAILBOX_RUN_LIMITS.maxSourceBytes);
     expect(mocks.apply).toHaveBeenCalledWith(Buffer.from("bounce-applied"), NOW);
     expect(mocks.record).toHaveBeenCalledWith({
@@ -111,7 +119,7 @@ describe("runBounceMailboxJob", () => {
     configured({ uidValidity: 9n, lastSeenUid: 6n });
     const mailbox = fakeMailbox(MESSAGES);
     await runBounceMailboxJob({ open: mailbox.open, now: () => NOW });
-    expect(mailbox.session.uidsAfter).toHaveBeenCalledWith(6n, BOUNCE_MAILBOX_RUN_LIMITS.maxMessages);
+    expect(mailbox.session.uidsAfter).toHaveBeenCalledWith(6n, BOUNCE_MAILBOX_RUN_LIMITS.maxMessages, WINDOW_START);
     expect(mailbox.asked.sources).toEqual([7n]);
   });
 
@@ -119,7 +127,7 @@ describe("runBounceMailboxJob", () => {
     configured({ uidValidity: 3n, lastSeenUid: 6n });
     const mailbox = fakeMailbox(MESSAGES, 9n);
     await runBounceMailboxJob({ open: mailbox.open, now: () => NOW });
-    expect(mailbox.session.uidsAfter).toHaveBeenCalledWith(0n, BOUNCE_MAILBOX_RUN_LIMITS.maxMessages);
+    expect(mailbox.session.uidsAfter).toHaveBeenCalledWith(0n, BOUNCE_MAILBOX_RUN_LIMITS.maxMessages, WINDOW_START);
   });
 
   it.each(["UNREACHABLE", "SIGN_IN_FAILED", "FOLDER_NOT_FOUND"] as const)(

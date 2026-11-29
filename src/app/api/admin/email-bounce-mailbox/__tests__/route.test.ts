@@ -150,7 +150,7 @@ describe("PUT /api/admin/email-bounce-mailbox", () => {
 
 describe("PUT racing another save", () => {
   it("answers 409 when someone else changed the mailbox first", async () => {
-    mocks.saveBounceMailboxSettings.mockRejectedValue(new BounceMailboxChangedError("changed"));
+    mocks.saveBounceMailboxSettings.mockRejectedValue(new BounceMailboxChangedError());
     expect((await PUT(request("PUT", VALID))).status).toBe(409);
   });
 });
