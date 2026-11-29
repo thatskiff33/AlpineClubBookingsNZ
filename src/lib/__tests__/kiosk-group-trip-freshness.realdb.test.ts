@@ -771,7 +771,7 @@ describe("kiosk Group Trip freshness race DB safety guard (#5239)", () => {
         where: { sourceBookingId: IDS.joinerBooking, processedAt: null },
         data: {
           attempts: 1,
-          claimToken: "race-5239-live-claim",
+          claimToken: "claim-held",
           claimExpiresAt: new Date("2099-01-01T00:00:00.000Z"),
         },
       });
