@@ -11,16 +11,30 @@ import {
 import { verifyMailgunSignature } from "./verify";
 
 /**
- * #5520: THE MAILGUN ADAPTER (Mailgun, "Webhook payloads" and "Securing
- * webhooks"). One event per request: `{ signature, "event-data" }`.
+ * #5520: THE MAILGUN ADAPTER (Mailgun, "Webhook payloads", "Securing
+ * webhooks" and its metric definitions; the field names are those of
+ * Mailgun's own SDK event types). One event per request:
+ * `{ signature, "event-data" }`.
  *
- * - `failed` with `severity: "permanent"` is a permanent bounce. A `failed`
- *   with `severity: "temporary"` that carries `delivery-status.retry-seconds`
- *   is a deferral Mailgun will retry, and changes nothing, so a slow server
- *   cannot block an address; one with no retry left is a temporary bounce.
- * - A `failed` whose `reason` starts `suppress-` is Mailgun declining to send
- *   to an address already on its own list (bounced, unsubscribed or
- *   complained), and changes nothing, as SendGrid's `dropped` does.
+ * `severity: "permanent"` says only that Mailgun has stopped trying, not that
+ * the address is bad: Mailgun also reports a message it gave up on after its
+ * retry window that way (`reason: "old"`). The `reason` decides:
+ *
+ * - `bounce` with `severity: "permanent"` is the receiving server refusing
+ *   the address: a permanent bounce. Where Mailgun marks it a soft bounce
+ *   (`delivery-status.bounce-type: "soft"`, a full mailbox for instance) it
+ *   is a temporary one.
+ * - Any other permanent `failed` (`old`, `generic`…) is a temporary bounce:
+ *   delivery failed for good, but nothing says the address does not exist.
+ * - A `failed` that is not permanent and carries
+ *   `delivery-status.retry-seconds` is a deferral Mailgun will retry, and
+ *   changes nothing, so a slow server cannot block an address; one with no
+ *   retry left is a temporary bounce.
+ * - `espblock` is the receiving service refusing the sender, not the address,
+ *   and changes nothing at either severity.
+ * - A `reason` starting `suppress-` is Mailgun declining to send to an
+ *   address already on its own list, and changes nothing: the rule every
+ *   adapter follows for a service's own suppression (`INV-INT-044`).
  * - `complained` is a complaint. Every other event changes nothing.
  * - `message.headers.message-id` is the Message-ID the app sent (Mailgun's
  *   reply to an SMTP send, `250 Great success`, names no id); `id` is the
@@ -33,6 +47,7 @@ function toEvent(data: Record<string, unknown>): DeliveryFeedbackEvent | null {
   if (!recipient) return null;
   const messageId = text(record(record(data.message).headers)["message-id"]);
   const severity = text(data.severity);
+  const reason = text(data.reason)?.toLowerCase() ?? null;
   const base = {
     service: "mailgun" as const,
     recipients: [recipient],
@@ -42,9 +57,13 @@ function toEvent(data: Record<string, unknown>): DeliveryFeedbackEvent | null {
     providerDetail: providerDetail(severity, text(data.reason)),
   };
   if (eventName === "complained") return { ...base, kind: "complaint", complaintType: "not-given" };
-  if (text(data.reason)?.toLowerCase().startsWith("suppress-")) return null;
-  if (severity?.toLowerCase() === "permanent") return { ...base, kind: "permanent-bounce" };
-  const retrySeconds = Number(record(data["delivery-status"])["retry-seconds"]);
+  if (reason?.startsWith("suppress-") || reason === "espblock") return null;
+  const deliveryStatus = record(data["delivery-status"]);
+  if (severity?.toLowerCase() === "permanent") {
+    const addressRefused = reason === "bounce" && text(deliveryStatus["bounce-type"])?.toLowerCase() !== "soft";
+    return { ...base, kind: addressRefused ? "permanent-bounce" : "temporary-bounce" };
+  }
+  const retrySeconds = Number(deliveryStatus["retry-seconds"]);
   if (Number.isFinite(retrySeconds) && retrySeconds > 0) return null;
   return { ...base, kind: "temporary-bounce" };
 }

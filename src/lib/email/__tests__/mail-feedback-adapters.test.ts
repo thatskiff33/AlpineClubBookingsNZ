@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 
 // #5520: each relay service's adapter turns its reports into the one neutral
-// event the rule acts on. Samples follow each service's documented payloads,
-// with no real addresses. Pure: nothing here touches the database.
+// event the rule acts on. Samples follow each service's documented fields,
+// with no real addresses; where a service documents no example payload the
+// sample says so. Pure: nothing here touches the database.
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 
 import { MAIL_FEEDBACK_ADAPTERS } from "@/lib/email/mail-feedback/adapters";
@@ -17,41 +18,58 @@ const reportsOf = (service: RelayMailService, body: unknown, headers: Record<str
   });
 
 describe("the SMTP2GO adapter (#5520)", () => {
-  const bounce = (kind: string) => ({
+  // Every field in SMTP2GO's "Webhooks overview" parameter table for an email
+  // event. The page gives the names and meanings and no example payload, so
+  // the values are made up to fit them.
+  const report = (overrides: Record<string, unknown> = {}) => ({
     event: "bounce",
-    bounce: kind,
+    bounce: "hard",
+    time: "2026-07-01T00:00:05Z",
+    sendtime: "2026-07-01T00:00:00Z",
+    sender: "bookings@club.example.test",
+    from: "Club <bookings@club.example.test>",
+    from_address: "bookings@club.example.test",
+    from_name: "Club",
     rcpt: "member@example.test",
-    email_id: "1TTTHD-0001Su-V0",
-    id: "whk-1",
-    "message-id": "<sent-1@club.example.test>",
+    recipients: ["member@example.test"],
+    auth: "club-smtp-user",
     host: "mx.example.test",
     message: "550 mailbox unavailable",
+    context: "RCPT TO",
+    email_id: "1TTTHD-0001Su-V0",
+    // "The unique id for the webhook": the same on every report here, as it
+    // would be if it named the club's webhook rather than the report.
+    id: "club-webhook-7",
+    "message-id": "<sent-1@club.example.test>",
+    subject: "Your booking",
+    ...overrides,
   });
+  const keyOf = (body: unknown, headers?: Record<string, string>) => reportsOf("smtp2go", body, headers)?.[0]?.eventId;
 
   it("MUTATION: a hard bounce is a permanent bounce, with every id the rule can match", () => {
-    expect(reportsOf("smtp2go", bounce("hard"))).toEqual([
-      {
-        eventId: "whk-1",
-        logType: "permanent-bounce",
-        event: {
-          service: "smtp2go",
-          kind: "permanent-bounce",
-          recipients: ["member@example.test"],
-          providerMessageId: "1TTTHD-0001Su-V0",
-          sentMessageIds: ["<sent-1@club.example.test>"],
-          reportId: "whk-1",
-          providerDetail: { bounceType: "hard", bounceSubType: null, complaintFeedbackType: null },
-        },
+    const [bounce] = reportsOf("smtp2go", report()) ?? [];
+    expect(bounce?.eventId).toMatch(/^report-sha256:[0-9a-f]{64}$/);
+    expect(bounce).toEqual({
+      eventId: bounce?.eventId,
+      logType: "permanent-bounce",
+      event: {
+        service: "smtp2go",
+        kind: "permanent-bounce",
+        recipients: ["member@example.test"],
+        providerMessageId: "1TTTHD-0001Su-V0",
+        sentMessageIds: ["<sent-1@club.example.test>"],
+        reportId: bounce?.eventId,
+        providerDetail: { bounceType: "hard", bounceSubType: null, complaintFeedbackType: null },
       },
-    ]);
+    });
   });
 
   it("MUTATION: a soft bounce is a temporary bounce", () => {
-    expect(reportsOf("smtp2go", bounce("soft"))?.[0]?.event).toMatchObject({ kind: "temporary-bounce" });
+    expect(reportsOf("smtp2go", report({ bounce: "soft" }))?.[0]?.event).toMatchObject({ kind: "temporary-bounce" });
   });
 
   it("MUTATION: a spam report is a complaint with no type given", () => {
-    expect(reportsOf("smtp2go", { event: "spam", rcpt: "member@example.test", email_id: "1A-2B-3C", id: "whk-2" })?.[0]?.event).toMatchObject({
+    expect(reportsOf("smtp2go", report({ event: "spam", bounce: undefined, email_id: "1A-2B-3C" }))?.[0]?.event).toMatchObject({
       kind: "complaint",
       complaintType: "not-given",
       providerMessageId: "1A-2B-3C",
@@ -59,23 +77,59 @@ describe("the SMTP2GO adapter (#5520)", () => {
   });
 
   it("reads the form-encoded output type too", () => {
-    const form = new URLSearchParams({ event: "bounce", bounce: "hard", rcpt: "member@example.test", id: "whk-3" }).toString();
-    expect(
-      reportsOf("smtp2go", form, { "content-type": "application/x-www-form-urlencoded" })?.[0]?.event,
-    ).toMatchObject({ kind: "permanent-bounce", recipients: ["member@example.test"] });
+    const form = new URLSearchParams({
+      event: "bounce",
+      bounce: "hard",
+      rcpt: "member@example.test",
+      email_id: "1TTTHD-0001Su-V0",
+      time: "2026-07-01T00:00:05Z",
+      id: "club-webhook-7",
+    }).toString();
+    const [bounce] = reportsOf("smtp2go", form, { "content-type": "application/x-www-form-urlencoded" }) ?? [];
+    expect(bounce?.event).toMatchObject({ kind: "permanent-bounce", recipients: ["member@example.test"] });
+    // The same report as JSON is the same report.
+    expect(bounce?.eventId).toBe(keyOf(report()));
   });
 
   it.each([["delivered"], ["processed"], ["open"], ["unsubscribe"], ["reject"]])("MUTATION: a %s event changes nothing", (event) => {
-    expect(reportsOf("smtp2go", { event, rcpt: "member@example.test", id: "whk-4" })).toEqual([
-      { eventId: "whk-4", logType: "ignored", event: null },
-    ]);
+    expect(reportsOf("smtp2go", report({ event, bounce: undefined }))?.[0]).toMatchObject({ logType: "ignored", event: null });
   });
 
-  it("dedups a report with no id of its own on its body", () => {
-    const [first] = reportsOf("smtp2go", { event: "spam", rcpt: "member@example.test" }) ?? [];
-    const [again] = reportsOf("smtp2go", { event: "spam", rcpt: "member@example.test" }) ?? [];
+  it("MUTATION: a redelivery of one report is the same report", () => {
+    expect(keyOf(report())).toBe(keyOf(report()));
+    // Nothing else in the body decides it: not the webhook's id, not the error text.
+    expect(keyOf(report({ id: "another-webhook", message: "550 no such user", subject: "Changed" }))).toBe(keyOf(report()));
+  });
+
+  it.each([
+    ["another email", { email_id: "1TTTHE-0002Ab-V1" }],
+    ["another recipient", { rcpt: "other@example.test", recipients: ["other@example.test"] }],
+    ["another event", { event: "spam", bounce: undefined }],
+    ["another time", { time: "2026-07-01T06:00:00Z" }],
+  ])("MUTATION: %s is a different report although the webhook's id is the same", (_label, overrides) => {
+    expect(keyOf(report(overrides))).not.toBe(keyOf(report()));
+  });
+
+  it("keeps no address in the report's id", () => {
+    expect(keyOf(report())).not.toContain("member@example.test");
+  });
+
+  it("MUTATION: acts on the address the report is about, not on everyone the email went to", () => {
+    const everyone = ["member@example.test", "partner@example.test"];
+    expect(reportsOf("smtp2go", report({ rcpt: "partner@example.test", recipients: everyone }))?.[0]?.event).toMatchObject({
+      recipients: ["partner@example.test"],
+    });
+    // With no `rcpt`, a single address is the one; several say nothing about who bounced.
+    expect(reportsOf("smtp2go", report({ rcpt: undefined }))?.[0]?.event).toMatchObject({ recipients: ["member@example.test"] });
+    expect(reportsOf("smtp2go", report({ rcpt: undefined, recipients: everyone }))?.[0]?.event).toBeNull();
+  });
+
+  it("dedups a report with no email id or time on its body", () => {
+    const [first] = reportsOf("smtp2go", { event: "spam", rcpt: "member@example.test", id: "club-webhook-7" }) ?? [];
+    const [again] = reportsOf("smtp2go", { event: "spam", rcpt: "member@example.test", id: "club-webhook-7" }) ?? [];
     expect(first?.eventId).toMatch(/^body-sha256:[0-9a-f]{64}$/);
     expect(again?.eventId).toBe(first?.eventId);
+    expect(keyOf(report({ time: undefined }))).toMatch(/^body-sha256:/);
   });
 
   it("refuses a body that is not an SMTP2GO report", () => {
@@ -86,18 +140,54 @@ describe("the SMTP2GO adapter (#5520)", () => {
 
 describe("the Mailgun adapter (#5520)", () => {
   const signature = { timestamp: "1782864000", token: "t".repeat(50), signature: "0".repeat(64) };
-  const failed = (severity: string, deliveryStatus: Record<string, unknown> = { code: 550 }) => ({
+  // A `failed` event with the fields of Mailgun's own SDK event type
+  // (`events.Failed` and its `DeliveryStatus`) and the `reason` and `severity`
+  // values that type lists. The values are made up to fit them.
+  const failed = (
+    severity: string,
+    deliveryStatus: Record<string, unknown> = {},
+    reason = "bounce",
+  ) => ({
     signature,
     "event-data": {
       event: "failed",
       id: "2kFItcrLQuKTdp-Ia2Xr7w",
+      timestamp: 1782864000.123,
       severity,
-      reason: "bounce",
+      reason,
       recipient: "member@example.test",
-      message: { headers: { "message-id": "20260701000000.abc@club.example.test", to: "member@example.test" } },
-      "delivery-status": deliveryStatus,
+      "recipient-domain": "example.test",
+      envelope: { sender: "bookings@club.example.test", transport: "smtp", targets: "member@example.test" },
+      message: {
+        headers: {
+          "message-id": "20260701000000.abc@club.example.test",
+          to: "member@example.test",
+          from: "Club <bookings@club.example.test>",
+          subject: "Your booking",
+        },
+        attachments: [],
+        size: 1024,
+      },
+      flags: { "is-authenticated": true, "is-system-test": false, "is-test-mode": false },
+      "delivery-status": {
+        code: 550,
+        "attempt-no": 1,
+        description: "",
+        message: "5.1.1 The email account that you tried to reach does not exist.",
+        "session-seconds": 0.4,
+        "enhanced-code": "5.1.1",
+        "mx-host": "mx.example.test",
+        tls: true,
+        "certificate-verified": true,
+        utf8: true,
+        ...deliveryStatus,
+      },
+      tags: [],
+      campaigns: [],
+      "user-variables": {},
     },
   });
+  const eventOf = (body: unknown) => reportsOf("mailgun", body)?.[0]?.event;
 
   it("MUTATION: a permanent failure is a permanent bounce, named by its Message-ID", () => {
     expect(reportsOf("mailgun", failed("permanent"))).toEqual([
@@ -118,22 +208,50 @@ describe("the Mailgun adapter (#5520)", () => {
     ]);
   });
 
+  it("MUTATION: only the receiving server refusing the address is a permanent bounce", () => {
+    expect(eventOf(failed("permanent", { "bounce-type": "hard" }))).toMatchObject({ kind: "permanent-bounce" });
+    // Mailgun's soft bounce (a full mailbox, say) is permanent to Mailgun and temporary here.
+    expect(eventOf(failed("permanent", { code: 552, "bounce-type": "soft" }))).toMatchObject({ kind: "temporary-bounce" });
+  });
+
+  it("MUTATION: a message Mailgun gave up on after its retry window is a temporary bounce", () => {
+    const tooOld = failed("permanent", { code: 602, message: "Too old", "attempt-no": 31 }, "old");
+    expect(reportsOf("mailgun", tooOld)?.[0]).toMatchObject({
+      logType: "temporary-bounce",
+      event: {
+        kind: "temporary-bounce",
+        recipients: ["member@example.test"],
+        providerDetail: { bounceType: "permanent", bounceSubType: "old" },
+      },
+    });
+  });
+
+  it.each([["generic"], ["unknown"], ["greylisted"], ["blacklisted"], ["hardfail"]])(
+    "MUTATION: a permanent failure for another reason (%s) is a temporary bounce",
+    (reason) => {
+      expect(eventOf(failed("permanent", {}, reason))).toMatchObject({ kind: "temporary-bounce" });
+    },
+  );
+
+  it.each([["permanent"], ["temporary"]])("MUTATION: the receiving service blocking the sender (espblock, %s) changes nothing", (severity) => {
+    expect(reportsOf("mailgun", failed(severity, { code: 554 }, "espblock"))?.[0]).toMatchObject({ logType: "ignored", event: null });
+  });
+
   it("MUTATION: a temporary failure Mailgun will retry changes nothing", () => {
-    expect(reportsOf("mailgun", failed("temporary", { code: 421, "retry-seconds": 600 }))?.[0]).toMatchObject({
+    expect(reportsOf("mailgun", failed("temporary", { code: 421, "retry-seconds": 600 }, "generic"))?.[0]).toMatchObject({
       logType: "ignored",
       event: null,
     });
   });
 
   it("MUTATION: a temporary failure with no retry left is a temporary bounce", () => {
-    expect(reportsOf("mailgun", failed("temporary", { code: 421 }))?.[0]?.event).toMatchObject({ kind: "temporary-bounce" });
+    expect(eventOf(failed("temporary", { code: 421 }, "generic"))).toMatchObject({ kind: "temporary-bounce" });
   });
 
   it.each([["suppress-bounce"], ["suppress-unsubscribe"], ["suppress-complaint"]])(
     "MUTATION: Mailgun declining to send (%s) changes nothing",
     (reason) => {
-      const report = failed("permanent");
-      expect(reportsOf("mailgun", { ...report, "event-data": { ...report["event-data"], reason } })?.[0]?.event).toBeNull();
+      expect(eventOf(failed("permanent", { code: 605, message: "Not delivering to previously bounced address" }, reason))).toBeNull();
     },
   );
 
@@ -322,6 +440,20 @@ describe("the Resend adapter (#5520)", () => {
     const data = { email_id: "e-1", to: ["member@example.test"] };
     expect(reportsOf("resend", { type: "email.complained", data }, svix)?.[0]?.event).toMatchObject({ kind: "complaint" });
     expect(reportsOf("resend", { type: "email.delivery_delayed", data }, svix)?.[0]).toMatchObject({ logType: "ignored", event: null });
+  });
+
+  it("MUTATION: Resend declining to send to an address on its own suppression list changes nothing", () => {
+    // The `bounce` object of Resend's documented `email.bounced` example.
+    const suppressed = bounced("Permanent");
+    suppressed.data.bounce = {
+      message:
+        "The recipient's email address is on the suppression list because it has a recent history of producing hard bounces.",
+      subType: "Suppressed",
+      type: "Permanent",
+    };
+    expect(reportsOf("resend", suppressed, svix)?.[0]).toMatchObject({ logType: "ignored", event: null });
+    const data = { email_id: "e-2", to: ["member@example.test"], suppressed: { type: "OnAccountSuppressionList", message: "Suppressed" } };
+    expect(reportsOf("resend", { type: "email.suppressed", data }, svix)?.[0]).toMatchObject({ logType: "ignored", event: null });
   });
 
   it("refuses a report with no Svix id", () => {

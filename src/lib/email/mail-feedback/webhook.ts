@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 
+import { resolveEmailDeliveryConfigFromEnv } from "@/lib/email-delivery";
 import { applyDeliveryFeedback } from "@/lib/email/delivery-feedback";
 import { MAIL_SERVICE_LABEL, type RelayMailService } from "@/lib/email/provider-message-id";
 import logger from "@/lib/logger";
@@ -24,17 +25,33 @@ import type { FeedbackReport } from "./types";
 const MAIL_FEEDBACK_MAX_BODY_BYTES = 1024 * 1024;
 
 /**
+ * The one answer to a request that is not let in, whatever the reason: the
+ * service is not the declared one, no secret is stored, or the check failed.
+ * A caller cannot tell from it which services a club has connected; the
+ * webhook log row carries the reason for the operator.
+ */
+function refused(): Response {
+  return NextResponse.json({ error: "Webhook authentication failed" }, { status: 401 });
+}
+
+/**
  * #5520: ONE RELAY SERVICE'S BOUNCE AND COMPLAINT WEBHOOK, in this order:
  *
  * 1. Rate limited by sending address (`rateLimiters.mailFeedbackWebhook`).
- * 2. Refused (401) when the service is not connected: no secret is stored, so
- *    a club that does not use it sees no change.
+ * 2. Refused (401) unless the service is the one the club's relay declares
+ *    (`EMAIL_RELAY_SERVICE`) and its secret is stored. A secret left stored
+ *    for a service the club has moved away from lets nothing in.
  * 3. A bounded body, then the service's authenticity check against the stored
- *    secret (401 on failure, nothing read or written beyond the webhook log).
- * 4. Each report claims the shared processing lease on the service's own
- *    report id (`INV-INT-039`): a completed one is a duplicate and changes
- *    nothing; one another attempt holds answers 503 so the service retries.
- * 5. The report's neutral event goes to `applyDeliveryFeedback`, the one rule
+ *    secret (the same 401 on failure, nothing read or written beyond the
+ *    webhook log).
+ * 4. A report the rule does not act on (a delivery, an open, a delay) is
+ *    counted and takes no lease, so a service sending every event leaves no
+ *    row behind. A signed value that may be used once (Mailgun's token) is
+ *    still spent, so it cannot later carry a different report.
+ * 5. Every other report claims the shared processing lease on its report id
+ *    (`INV-INT-039`): a completed one is a duplicate and changes nothing; one
+ *    another attempt holds answers 503 so the service retries.
+ * 6. The report's neutral event goes to `applyDeliveryFeedback`, the one rule
  *    (`INV-INT-044`); a failure releases the lease and answers 500 so the
  *    service redelivers.
  *
@@ -51,10 +68,15 @@ export async function handleMailFeedbackWebhook(service: RelayMailService, reque
   const log = (eventType: string, eventId: string, status: "success" | "failure", error?: string) =>
     recordWebhookLog({ source, eventType, eventId, status, durationMs: Date.now() - startedAt, error });
 
+  if (resolveEmailDeliveryConfigFromEnv(process.env).relayService !== service) {
+    await log("unknown", "unknown", "failure", "Not the declared relay service (EMAIL_RELAY_SERVICE)");
+    return refused();
+  }
+
   const secret = await getMailFeedbackSecret(service);
   if (!secret) {
     await log("unknown", "unknown", "failure", "Not connected: no webhook secret is stored");
-    return NextResponse.json({ error: `${label} bounce reports are not connected` }, { status: 401 });
+    return refused();
   }
 
   let rawBody: string;
@@ -77,7 +99,7 @@ export async function handleMailFeedbackWebhook(service: RelayMailService, reque
   const verification = adapter.verify(parts, secret);
   if (!verification.ok) {
     await log("unknown", "unknown", "failure", verification.error);
-    return NextResponse.json({ error: "Webhook authentication failed" }, { status: 401 });
+    return refused();
   }
 
   const reports = adapter.reports(parts);
@@ -86,8 +108,7 @@ export async function handleMailFeedbackWebhook(service: RelayMailService, reque
     return NextResponse.json({ error: "Unrecognised report" }, { status: 400 });
   }
 
-  let processed = 0;
-  let duplicates = 0;
+  const counts = { processed: 0, duplicate: 0, ignored: 0 };
   for (const report of reports) {
     const outcome = await processReport(service, report, startedAt, log);
     if (outcome === "in_progress") {
@@ -96,10 +117,16 @@ export async function handleMailFeedbackWebhook(service: RelayMailService, reque
     if (outcome === "failed") {
       return NextResponse.json({ error: `Failed to process ${label} webhook` }, { status: 500 });
     }
-    if (outcome === "duplicate") duplicates++;
-    else processed++;
+    counts[outcome]++;
   }
-  return NextResponse.json({ received: true, processed, duplicates });
+  // One row for the request's ignored reports, so an operator can see they arrived.
+  if (counts.ignored > 0) await log(`${service}.ignored`, `${counts.ignored} of ${reports.length}`, "success");
+  return NextResponse.json({
+    received: true,
+    processed: counts.processed,
+    duplicates: counts.duplicate,
+    ignored: counts.ignored,
+  });
 }
 
 type LogWebhook = (eventType: string, eventId: string, status: "success" | "failure", error?: string) => Promise<void>;
@@ -121,14 +148,17 @@ async function processReport(
   report: FeedbackReport,
   startedAt: number,
   log: LogWebhook,
-): Promise<"processed" | "duplicate" | "in_progress" | "failed"> {
+): Promise<"processed" | "duplicate" | "ignored" | "in_progress" | "failed"> {
   const source = `mail-feedback-${service}` as const;
   const eventType = `${service}.${report.logType}`;
   const { eventId } = report;
-  // Leases this attempt holds: the signed value's (Mailgun's token), then the report's.
+  // Leases to take: the signed value's (Mailgun's token), then the report's,
+  // which only a report the rule acts on needs.
+  const leaseIds = [...(report.signatureId ? [report.signatureId] : []), ...(report.event ? [eventId] : [])];
+  // Leases this attempt holds.
   const held: Array<{ eventId: string; leaseToken: Date }> = [];
   try {
-    for (const id of report.signatureId ? [report.signatureId, eventId] : [eventId]) {
+    for (const id of leaseIds) {
       const claimed = await claim(source, id, eventType, startedAt);
       if (claimed === "in_progress") {
         await log(eventType, eventId, "failure", "Concurrent delivery already in progress (lease held); forcing a retry");
@@ -146,6 +176,7 @@ async function processReport(
     }
     if (report.event) await applyDeliveryFeedback(report.event);
     for (const lease of held) await completeWebhookEventLease({ source, ...lease });
+    if (!report.event) return "ignored";
     await log(eventType, eventId, "success");
     return "processed";
   } catch (err) {

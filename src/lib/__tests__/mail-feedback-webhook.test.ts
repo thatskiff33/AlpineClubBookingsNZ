@@ -1,11 +1,12 @@
 import { createHmac } from "node:crypto";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 
 // #5520: the relay services' bounce and complaint webhook. Rate limited, then
-// authenticated with the stored secret before anything is read, then each
-// report claims the shared processing lease (`INV-INT-039`) and goes to the
-// one rule (`INV-INT-044`).
+// let in only for the service the relay declares, then authenticated with the
+// stored secret before anything is read; each report the rule acts on claims
+// the shared processing lease (`INV-INT-039`) and goes to the one rule
+// (`INV-INT-044`).
 const mocks = vi.hoisted(() => ({
   applyRateLimit: vi.fn(),
   getIntegrationCredentialValue: vi.fn(),
@@ -49,17 +50,30 @@ const HARD_BOUNCE = {
   Email: "member@example.test",
 };
 
-function post(service: string, body: unknown, authorization: string | null = `Basic ${Buffer.from(`webhook:${PASSWORD}`).toString("base64")}`) {
-  const headers: Record<string, string> = { "content-type": "application/json" };
+const BASIC = `Basic ${Buffer.from(`webhook:${PASSWORD}`).toString("base64")}`;
+
+function post(service: string, body: unknown, authorization: string | null = BASIC, extraHeaders: Record<string, string> = {}) {
+  const headers: Record<string, string> = { "content-type": "application/json", ...extraHeaders };
   if (authorization) headers.authorization = authorization;
   return POST(
     new NextRequest(`http://localhost/api/webhooks/mail-feedback/${service}`, {
       method: "POST",
       headers,
-      body: JSON.stringify(body),
+      body: typeof body === "string" ? body : JSON.stringify(body),
     }),
     { params: Promise.resolve({ service }) },
   );
+}
+
+/** The club's relay, declared as going through `service` (`EMAIL_RELAY_SERVICE`); none when null. */
+function declareRelayService(service: string | null) {
+  vi.stubEnv("USE_SMTP_RELAY", "true");
+  vi.stubEnv("EMAIL_FROM", "club@example.test");
+  vi.stubEnv("EMAIL_SERVER_HOST", "smtp.example.test");
+  vi.stubEnv("EMAIL_SERVER_PORT", "2525");
+  vi.stubEnv("EMAIL_SERVER_USER", "relay-user");
+  vi.stubEnv("EMAIL_SERVER_PASSWORD", "relay-pass");
+  vi.stubEnv("EMAIL_RELAY_SERVICE", service ?? "");
 }
 
 /** Nothing the report names was changed, and no lease was taken. */
@@ -78,13 +92,18 @@ describe("the relay services' bounce and complaint webhook (#5520)", () => {
     mocks.completeWebhookEventLease.mockResolvedValue(undefined);
     mocks.releaseWebhookEventLease.mockResolvedValue(undefined);
     mocks.recordWebhookLog.mockResolvedValue(undefined);
+    declareRelayService("postmark");
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
   });
 
   it("MUTATION: applies a verified report through the one rule, under the service's own lease", async () => {
     const response = await post("postmark", HARD_BOUNCE);
 
     expect(response.status).toBe(200);
-    await expect(response.json()).resolves.toEqual({ received: true, processed: 1, duplicates: 0 });
+    await expect(response.json()).resolves.toEqual({ received: true, processed: 1, duplicates: 0, ignored: 0 });
     expect(mocks.getIntegrationCredentialValue).toHaveBeenCalledWith("mail-feedback", "postmark_webhook_password");
     expect(mocks.claimWebhookEventLease).toHaveBeenCalledWith(
       expect.objectContaining({ source: "mail-feedback-postmark", eventId: "Bounce:692560173", eventType: "postmark.permanent-bounce" }),
@@ -111,12 +130,88 @@ describe("the relay services' bounce and complaint webhook (#5520)", () => {
   });
 
   it("MUTATION: refuses every report for a service that is not connected, so a club not using it sees no change", async () => {
+    declareRelayService("smtp2go");
     mocks.getIntegrationCredentialValue.mockResolvedValue(null);
 
     const response = await post("smtp2go", { event: "bounce", bounce: "hard", rcpt: "member@example.test", id: "w-1" });
 
     expect(response.status).toBe(401);
     expectNothingChanged();
+  });
+
+  it("MUTATION: a stored secret lets nothing in for a service the relay does not declare", async () => {
+    // The club moved from SMTP2GO to Postmark; SMTP2GO's password is still stored and still correct.
+    const response = await post("smtp2go", { event: "bounce", bounce: "hard", rcpt: "member@example.test", id: "w-1" });
+
+    expect(response.status).toBe(401);
+    expect(mocks.getIntegrationCredentialValue).not.toHaveBeenCalled();
+    expectNothingChanged();
+    expect(mocks.recordWebhookLog).toHaveBeenCalledWith(
+      expect.objectContaining({ source: "mail-feedback-smtp2go", status: "failure", error: expect.stringContaining("EMAIL_RELAY_SERVICE") }),
+    );
+  });
+
+  it.each([
+    ["the relay declares no service", () => declareRelayService(null)],
+    ["the relay is not how email is sent", () => vi.stubEnv("USE_SMTP_RELAY", "")],
+  ])("MUTATION: refuses every report when %s, whatever is stored", async (_label, arrange) => {
+    arrange();
+
+    const response = await post("postmark", HARD_BOUNCE);
+
+    expect(response.status).toBe(401);
+    expect(mocks.getIntegrationCredentialValue).not.toHaveBeenCalled();
+    expectNothingChanged();
+  });
+
+  it("MUTATION: answers alike for an undeclared service, an unconnected one and a wrong password", async () => {
+    const answer = async (response: Response) => ({ status: response.status, body: await response.text() });
+
+    const wrongPassword = await answer(await post("postmark", HARD_BOUNCE, `Basic ${Buffer.from("webhook:wrong").toString("base64")}`));
+    const undeclared = await answer(await post("mailgun", HARD_BOUNCE));
+    mocks.getIntegrationCredentialValue.mockResolvedValue(null);
+    const unconnected = await answer(await post("postmark", HARD_BOUNCE));
+
+    expect(wrongPassword).toEqual({ status: 401, body: JSON.stringify({ error: "Webhook authentication failed" }) });
+    expect(undeclared).toEqual(wrongPassword);
+    expect(unconnected).toEqual(wrongPassword);
+  });
+
+  describe("the 1 MiB body cap", () => {
+    const CAP = 1024 * 1024;
+    /** A real hard-bounce report padded to exactly `bytes` long. */
+    const reportOfSize = (bytes: number) => {
+      const empty = JSON.stringify({ ...HARD_BOUNCE, Details: "" });
+      return JSON.stringify({ ...HARD_BOUNCE, Details: "x".repeat(bytes - empty.length) });
+    };
+
+    it("MUTATION: reads a report of exactly the cap", async () => {
+      const body = reportOfSize(CAP);
+      expect(Buffer.byteLength(body)).toBe(CAP);
+
+      const response = await post("postmark", body);
+
+      expect(response.status).toBe(200);
+      expect(mocks.applyDeliveryFeedback).toHaveBeenCalledTimes(1);
+    });
+
+    it("MUTATION: refuses a report one byte over the cap with 413 and changes nothing", async () => {
+      const response = await post("postmark", reportOfSize(CAP + 1));
+
+      expect(response.status).toBe(413);
+      await expect(response.json()).resolves.toEqual({ error: "Webhook payload too large" });
+      expectNothingChanged();
+      expect(mocks.recordWebhookLog).toHaveBeenCalledWith(
+        expect.objectContaining({ source: "mail-feedback-postmark", status: "failure", error: "Payload too large" }),
+      );
+    });
+
+    it("MUTATION: refuses a declared length over the cap without reading the body", async () => {
+      const response = await post("postmark", HARD_BOUNCE, BASIC, { "content-length": String(CAP + 1) });
+
+      expect(response.status).toBe(413);
+      expectNothingChanged();
+    });
   });
 
   it("MUTATION: the same report delivered twice changes nothing the second time", async () => {
@@ -127,7 +222,7 @@ describe("the relay services' bounce and complaint webhook (#5520)", () => {
     const again = await post("postmark", HARD_BOUNCE);
 
     expect(again.status).toBe(200);
-    await expect(again.json()).resolves.toEqual({ received: true, processed: 0, duplicates: 1 });
+    await expect(again.json()).resolves.toEqual({ received: true, processed: 0, duplicates: 1, ignored: 0 });
     expect(mocks.applyDeliveryFeedback).toHaveBeenCalledTimes(1);
   });
 
@@ -141,12 +236,30 @@ describe("the relay services' bounce and complaint webhook (#5520)", () => {
     expectNothingChanged();
   });
 
-  it("completes the lease of a report the rule does not act on, without acting", async () => {
+  it("MUTATION: a report the rule does not act on takes no lease and is counted as ignored", async () => {
     const response = await post("postmark", { ...HARD_BOUNCE, Type: "Transient", TypeCode: 2 });
 
     expect(response.status).toBe(200);
-    expect(mocks.applyDeliveryFeedback).not.toHaveBeenCalled();
-    expect(mocks.completeWebhookEventLease).toHaveBeenCalledTimes(1);
+    await expect(response.json()).resolves.toEqual({ received: true, processed: 0, duplicates: 0, ignored: 1 });
+    expectNothingChanged();
+    expect(mocks.completeWebhookEventLease).not.toHaveBeenCalled();
+    expect(mocks.recordWebhookLog).toHaveBeenCalledWith(
+      expect.objectContaining({ source: "mail-feedback-postmark", eventType: "postmark.ignored", status: "success" }),
+    );
+  });
+
+  it("MUTATION: a service sending every delivery leaves no lease row behind", async () => {
+    declareRelayService("smtp2go");
+
+    const response = await post("smtp2go", {
+      event: "delivered",
+      rcpt: "member@example.test",
+      email_id: "1TTTHD-0001Su-V0",
+      time: "2026-07-01T00:00:05Z",
+    });
+
+    expect(response.status).toBe(200);
+    expectNothingChanged();
   });
 
   it("MUTATION: releases the lease and answers 500 when the rule fails, so the service redelivers", async () => {
@@ -189,17 +302,21 @@ describe("the relay services' bounce and complaint webhook (#5520)", () => {
 
   describe("Mailgun, whose signature does not cover the report", () => {
     const KEY = "mailgun-signing-key-0123456789";
-    const signed = (id: string) => {
+    const signed = (id: string, event = "failed") => {
       const timestamp = String(Math.floor(Date.now() / 1000));
       const token = "t".repeat(50);
       return {
         signature: { timestamp, token, signature: createHmac("sha256", KEY).update(timestamp + token).digest("hex") },
-        "event-data": { event: "failed", severity: "permanent", id, recipient: "member@example.test" },
+        "event-data": { event, severity: "permanent", reason: "bounce", id, recipient: "member@example.test" },
       };
     };
 
-    it("MUTATION: a used signature carrying another report changes nothing", async () => {
+    beforeEach(() => {
+      declareRelayService("mailgun");
       mocks.getIntegrationCredentialValue.mockResolvedValue(KEY);
+    });
+
+    it("MUTATION: a used signature carrying another report changes nothing", async () => {
       mocks.claimWebhookEventLease.mockImplementation(async ({ eventId }: { eventId: string }) =>
         eventId.startsWith("token:") ? { outcome: "duplicate_completed" } : { outcome: "claimed", leaseToken: LEASE },
       );
@@ -207,12 +324,11 @@ describe("the relay services' bounce and complaint webhook (#5520)", () => {
       const response = await post("mailgun", signed("forged-new-id"), null);
 
       expect(response.status).toBe(200);
-      await expect(response.json()).resolves.toEqual({ received: true, processed: 0, duplicates: 1 });
+      await expect(response.json()).resolves.toEqual({ received: true, processed: 0, duplicates: 1, ignored: 0 });
       expect(mocks.applyDeliveryFeedback).not.toHaveBeenCalled();
     });
 
     it("MUTATION: a fresh signature on a report already done is spent, not given back", async () => {
-      mocks.getIntegrationCredentialValue.mockResolvedValue(KEY);
       mocks.claimWebhookEventLease.mockImplementation(async ({ eventId }: { eventId: string }) =>
         eventId.startsWith("token:") ? { outcome: "claimed", leaseToken: LEASE } : { outcome: "duplicate_completed" },
       );
@@ -226,12 +342,21 @@ describe("the relay services' bounce and complaint webhook (#5520)", () => {
     });
 
     it("claims and completes both the token's lease and the report's", async () => {
-      mocks.getIntegrationCredentialValue.mockResolvedValue(KEY);
-
       expect((await post("mailgun", signed("e-1"), null)).status).toBe(200);
 
       expect(mocks.applyDeliveryFeedback).toHaveBeenCalledTimes(1);
       expect(mocks.completeWebhookEventLease.mock.calls.map(([lease]) => lease.eventId)).toEqual([`token:${"t".repeat(50)}`, "e-1"]);
+    });
+
+    it("MUTATION: spends the token of a report the rule does not act on, and takes no lease for the report", async () => {
+      const response = await post("mailgun", signed("d-1", "delivered"), null);
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toEqual({ received: true, processed: 0, duplicates: 0, ignored: 1 });
+      expect(mocks.applyDeliveryFeedback).not.toHaveBeenCalled();
+      const token = `token:${"t".repeat(50)}`;
+      expect(mocks.claimWebhookEventLease.mock.calls.map(([lease]) => lease.eventId)).toEqual([token]);
+      expect(mocks.completeWebhookEventLease.mock.calls.map(([lease]) => lease.eventId)).toEqual([token]);
     });
   });
 });

@@ -18,6 +18,10 @@ import { verifySvixSignature } from "./verify";
  * - `email.bounced` with `data.bounce.type` `Permanent` is a permanent
  *   bounce; `Transient` or `Undetermined` (or none) a temporary one, as SES,
  *   which Resend's types follow, has always been read.
+ * - `email.bounced` with `data.bounce.subType` `Suppressed` is Resend
+ *   declining to send to an address on its own suppression list, and changes
+ *   nothing, as does `email.suppressed`: the rule every adapter follows for
+ *   a service's own suppression (`INV-INT-044`).
  * - `email.complained` is a complaint. `email.delivery_delayed` is a delay
  *   Resend retries, so it changes nothing, as does every other event.
  * - `data.to` lists the recipients; `data.email_id` is Resend's id (its SMTP
@@ -40,6 +44,7 @@ function toEvent(data: Record<string, unknown>, type: string, reportId: string):
     providerDetail: providerDetail(bounceType, text(bounce.subType)),
   };
   if (type === "email.complained") return { ...base, kind: "complaint", complaintType: "not-given" };
+  if (text(bounce.subType)?.toLowerCase() === "suppressed") return null;
   return { ...base, kind: bounceType?.toLowerCase() === "permanent" ? "permanent-bounce" : "temporary-bounce" };
 }
 
