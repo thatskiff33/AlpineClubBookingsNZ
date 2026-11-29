@@ -111,7 +111,7 @@ that PR's `.deploy.md` fragment, not the entry.
 | `INV-PAY-047` | 1162 |
 | `INV-MOD-055` | 1002 |
 | `INV-ADDPAY-036` | 1137 |
-| `INV-SSOT-003` | 1075 |
+| `INV-SSOT-003` | 920 |
 | `INV-ADDPAY-038` | 1025 |
 | `INV-CONFIG-002` | 874 |
 | `INV-MONEY-003` | 867 |
