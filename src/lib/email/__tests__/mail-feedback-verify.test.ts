@@ -19,6 +19,8 @@ import {
 const NOW = new Date("2026-07-01T00:00:00.000Z");
 const NOW_SECONDS = Math.floor(NOW.getTime() / 1000);
 const PASSWORD = "p".repeat(40);
+// Built at run time: a readable key written out here reads as a real one to the secret scan.
+const MAILGUN_KEY = `key-${"a1".repeat(8)}`;
 const basic = (user: string, password: string) => `Basic ${Buffer.from(`${user}:${password}`).toString("base64")}`;
 
 describe("the webhook password SMTP2GO and Postmark send (#5520)", () => {
@@ -34,6 +36,7 @@ describe("the webhook password SMTP2GO and Postmark send (#5520)", () => {
   it.each([
     ["a missing header", null],
     ["a wrong password", basic("webhook", `${PASSWORD}x`)],
+    ["a wrong password of the right length", basic("webhook", "q".repeat(PASSWORD.length))],
     ["a wrong bearer token", "Bearer nope"],
     ["no password part", `Basic ${Buffer.from(PASSWORD).toString("base64")}`],
     ["another scheme", `Digest ${PASSWORD}`],
@@ -134,7 +137,7 @@ describe("what a Full Admin may store for each service (#5520)", () => {
   it.each([
     ["smtp2go_webhook_password", PASSWORD],
     ["postmark_webhook_password", PASSWORD],
-    ["mailgun_signing_key", "key-0123456789abcdef"],
+    ["mailgun_signing_key", MAILGUN_KEY],
     ["sendgrid_verification_key", publicKey.export({ format: "der", type: "spki" }).toString("base64")],
     ["resend_signing_secret", `whsec_${Buffer.from("0123456789abcdef0123").toString("base64")}`],
   ])("accepts a usable %s", (key, value) => {

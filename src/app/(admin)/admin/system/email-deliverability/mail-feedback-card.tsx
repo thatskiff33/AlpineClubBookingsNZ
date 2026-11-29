@@ -115,7 +115,7 @@ export function MailFeedbackCard({ setup }: { setup: MailFeedbackSetup }) {
       {setup.kind === "relay-undeclared" ? (
         <Card>
           <CardHeader>
-            <CardTitle>Bounce and complaint reports</CardTitle>
+            <CardTitle headingLevel={2}>Bounce and complaint reports</CardTitle>
             <CardDescription>
               Email goes out through an SMTP relay that does not say which mail service it is, so bounces
               and spam complaints are not read. If it is SMTP2GO, Mailgun, Postmark, SendGrid or Resend,
@@ -160,7 +160,7 @@ function UnusedSecretsCard({ secrets }: { secrets: UnusedMailFeedbackSecret[] })
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Stored secrets for mail services not in use</CardTitle>
+        <CardTitle headingLevel={2}>Stored secrets for mail services not in use</CardTitle>
         <CardDescription>
           A webhook secret is stored for a mail service the club&apos;s email does not go through. Reports
           from that service are refused, whatever is stored. Remove a secret the club no longer needs.
@@ -285,7 +285,7 @@ function RelayServiceCard({ setup }: { setup: Extract<MailFeedbackSetup, { kind:
     <Card>
       <CardHeader>
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <CardTitle>Bounce and complaint reports from {setup.serviceLabel}</CardTitle>
+          <CardTitle headingLevel={2}>Bounce and complaint reports from {setup.serviceLabel}</CardTitle>
           <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ${STATE_TONE[state]}`}>
             {STATE_LABEL[state]}
           </span>

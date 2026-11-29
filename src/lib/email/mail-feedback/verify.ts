@@ -5,7 +5,7 @@
  * malformed value. A report that fails is refused before anything is read
  * from it (`INV-INT-046`).
  */
-import { createHash, createHmac, timingSafeEqual, verify as verifySignature } from "node:crypto";
+import { createHmac, timingSafeEqual, verify as verifySignature } from "node:crypto";
 
 import { parseSendGridVerificationKey, svixSecretBytes } from "./credentials";
 
@@ -13,9 +13,15 @@ export type WebhookVerification = { ok: true } | { ok: false; error: string };
 
 const fail = (error: string): WebhookVerification => ({ ok: false, error });
 
-/** Constant-time equality of two strings of any length (compared as SHA-256 digests). */
+/**
+ * Constant-time equality of two strings. Only a difference in length answers
+ * early, as in `isValidCronSecret`: the length of a webhook password or a hex
+ * digest is not the secret.
+ */
 function sameText(a: string, b: string): boolean {
-  return timingSafeEqual(createHash("sha256").update(a).digest(), createHash("sha256").update(b).digest());
+  const left = Buffer.from(a, "utf8");
+  const right = Buffer.from(b, "utf8");
+  return left.length === right.length && timingSafeEqual(left, right);
 }
 
 /**

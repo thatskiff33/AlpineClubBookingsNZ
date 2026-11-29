@@ -238,6 +238,10 @@ regexes = ['''^test-secret-for-alp-653-principal$''']
 description = "The readable outbox label `race-4324-other-ask` that commit 2437ce376 in PR #5301's history (#5220) wrote as the `correlationKey` and `idempotencyKey` of a fabricated second supplementary-invoice row in `kept-change-capture-record.realdb.test.ts`, the another-invoice-queued refusal case. A test's own label for a throwaway row in the disposable race database: it authorises nothing and names no credential. `generic-api-key` fired on the `...Key` identifiers, not the value. The test now names it through the `OTHER_ASK_LABEL` constant, so the tree no longer carries the flagged lines; the literal is forgiven only because history keeps it, and this file's header rules out fingerprints. Only this exact literal is forgiven."
 regexes = ['''^race-4324-other-ask$''']
 
+[[allowlists]]
+description = "The made-up Mailgun signing key `key-0123456789abcdef` that commit aa5760b8e in PR #5602's history (#5520) wrote into `mail-feedback-verify.test.ts` as a sample the credential shape check must accept. It is the word `key-` and the sixteen hex digits in order, typed by hand: Mailgun issued it to nobody and it signs nothing outside that test. `generic-api-key` fired on the `mailgun_signing_key` name beside it. The test now builds its sample at run time, so the tree no longer carries it; the literal is forgiven only because history keeps it, and this file's header rules out fingerprints. Only this exact literal is forgiven."
+regexes = ['''^key-0123456789abcdef$''']
+
 # ---------------------------------------------------------------------------
 # Repository-owned rules
 # ---------------------------------------------------------------------------
