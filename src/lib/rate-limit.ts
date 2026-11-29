@@ -380,7 +380,7 @@ export const rateLimiters = {
   api: { id: "api", limit: 100, windowSeconds: 60 } as RateLimitConfig,
   /**
    * Relay mail services' bounce and complaint webhooks (#5520): 300 requests per
-   * minute per sending address, checked before the signature. A mailing to a
+   * minute per IP address, checked before the signature. A mailing to a
    * stale list sends a burst of reports, and every service retries a refused
    * one, so the limit bounds cost without losing a report.
    */

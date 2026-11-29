@@ -13,7 +13,8 @@ import { verifySendGridSignature } from "./verify";
 
 /**
  * #5520: THE SENDGRID ADAPTER (Twilio SendGrid, "Event webhook reference").
- * Each request is a JSON array of events.
+ * Each request is a JSON array of events; the webhook's body cap is the only
+ * bound on how many, as SendGrid batches by size and documents no count.
  *
  * - `bounce` with `type: "bounce"` is a permanent bounce; with
  *   `type: "blocked"` (or any other), a temporary one.
@@ -26,8 +27,6 @@ import { verifySendGridSignature } from "./verify";
  *   (`queued as <id>`), followed by a dot; `smtp-id` is the Message-ID header
  *   the app sent; `sg_event_id` is the event's own id.
  */
-export const MAX_SENDGRID_EVENTS_PER_REQUEST = 1000;
-
 function toEvent(item: Record<string, unknown>): DeliveryFeedbackEvent | null {
   const eventName = text(item.event)?.toLowerCase();
   if (eventName !== "bounce" && eventName !== "spamreport") return null;
@@ -56,7 +55,7 @@ export const sendgridAdapter: MailFeedbackAdapter = {
     } catch {
       return null;
     }
-    if (!Array.isArray(parsed) || parsed.length > MAX_SENDGRID_EVENTS_PER_REQUEST) return null;
+    if (!Array.isArray(parsed)) return null;
     const reports: FeedbackReport[] = [];
     for (const entry of parsed) {
       const item = record(entry);

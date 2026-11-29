@@ -109,7 +109,7 @@ service once (#5520):
      Failure** and **Spam Complaints**, then copy the **HTTP webhook signing
      key** from **Settings → API Security**.
    - **SendGrid:** in **Settings → Mail Settings → Event Webhook**, add the
-     address, select **Bounced**, **Blocked** and **Spam Reports**, switch on
+     address, select **Bounced** and **Spam Reports**, switch on
      **Signed Event Webhook**, save, and copy the verification key it shows.
    - **Resend:** add a webhook with the address for `email.bounced` and
      `email.complained`, then copy its signing secret (it starts `whsec_`).

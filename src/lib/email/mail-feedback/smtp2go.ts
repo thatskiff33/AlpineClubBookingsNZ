@@ -32,12 +32,13 @@ function readFields(request: WebhookRequestParts): Record<string, unknown> | nul
   const contentType = request.headers.get("content-type")?.toLowerCase() ?? "";
   if (contentType.includes("application/x-www-form-urlencoded")) {
     const form = new URLSearchParams(request.rawBody);
-    const fields: Record<string, unknown> = {};
-    for (const key of new Set(form.keys())) {
-      const values = form.getAll(key);
-      fields[key] = values.length === 1 ? values[0] : values;
-    }
-    return fields;
+    // `fromEntries` defines own properties, so a field named `__proto__` is only a field.
+    return Object.fromEntries(
+      Array.from(new Set(form.keys()), (key) => {
+        const values = form.getAll(key);
+        return [key, values.length === 1 ? values[0] : values];
+      }),
+    );
   }
   return parseJsonObject(request.rawBody);
 }

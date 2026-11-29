@@ -1,6 +1,7 @@
 import type { DeliveryFeedbackEvent } from "@/lib/email/delivery-feedback";
 import { POSTMARK_EMAIL_ID_METADATA } from "@/lib/email/provider-message-id";
 import {
+  eventIdOrBodyDigest,
   leaseEventId,
   logTypeOf,
   parseJsonObject,
@@ -25,7 +26,8 @@ import { verifyWebhookPassword } from "./verify";
  * - `Metadata["club-email-id"]` is the id the app tagged the send with, which
  *   the row stores (`provider-message-id.ts`); Postmark's own `MessageID` is
  *   not returned over SMTP. A report carries no Message-ID header.
- * - `RecordType` and `ID` together are the report's own id.
+ * - `RecordType` and `ID` together are the report's own id. Postmark's other
+ *   records (Delivery, Open, Click…) carry no `ID` and change nothing.
  */
 const PERMANENT_TYPE_CODES = new Set([1, 100000]);
 const TEMPORARY_TYPE_CODES = new Set([4096, 256, 100006]);
@@ -58,8 +60,15 @@ export const postmarkAdapter: MailFeedbackAdapter = {
   reports(request) {
     const body = parseJsonObject(request.rawBody);
     const recordType = text(body?.RecordType);
-    const id = text(body?.ID);
-    if (!body || !recordType || !id) return null;
+    if (!body || !recordType) return null;
+    const id = text(body.ID);
+    if (!id) {
+      // Only a bounce or a complaint carries an `ID`. A delivery, open or click
+      // sent to the same address changes nothing, and is not refused, which
+      // Postmark would retry.
+      if (recordType === "Bounce" || recordType === "SpamComplaint") return null;
+      return [{ eventId: eventIdOrBodyDigest(null, request.rawBody), logType: "ignored", event: null }];
+    }
     const event = toEvent(body, recordType);
     return [{ eventId: leaseEventId(`${recordType}:${id}`), logType: logTypeOf(event), event }];
   },

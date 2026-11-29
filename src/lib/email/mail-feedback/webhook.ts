@@ -37,13 +37,14 @@ function refused(): Response {
 /**
  * #5520: ONE RELAY SERVICE'S BOUNCE AND COMPLAINT WEBHOOK, in this order:
  *
- * 1. Rate limited by sending address (`rateLimiters.mailFeedbackWebhook`).
+ * 1. Rate limited by the caller's IP address
+ *    (`rateLimiters.mailFeedbackWebhook`), and the body bounded (413 over the
+ *    cap, whichever service the request names).
  * 2. Refused (401) unless the service is the one the club's relay declares
  *    (`EMAIL_RELAY_SERVICE`) and its secret is stored. A secret left stored
  *    for a service the club has moved away from lets nothing in.
- * 3. A bounded body, then the service's authenticity check against the stored
- *    secret (the same 401 on failure, nothing read or written beyond the
- *    webhook log).
+ * 3. The service's authenticity check against the stored secret (the same 401
+ *    on failure, nothing parsed or written beyond the webhook log).
  * 4. A report the rule does not act on (a delivery, an open, a delay) is
  *    counted and takes no lease, so a service sending every event leaves no
  *    row behind. A signed value that may be used once (Mailgun's token) is
@@ -53,7 +54,7 @@ function refused(): Response {
  *    another attempt holds answers 503 so the service retries.
  * 6. The report's neutral event goes to `applyDeliveryFeedback`, the one rule
  *    (`INV-INT-044`); a failure releases the lease and answers 500 so the
- *    service redelivers.
+ *    service redelivers. The rest of a batch (SendGrid's) is still tried.
  *
  * Every service retries a non-2xx answer, so no report is lost to a refusal
  * that clears (a limit, a lease held by another attempt).
@@ -68,17 +69,9 @@ export async function handleMailFeedbackWebhook(service: RelayMailService, reque
   const log = (eventType: string, eventId: string, status: "success" | "failure", error?: string) =>
     recordWebhookLog({ source, eventType, eventId, status, durationMs: Date.now() - startedAt, error });
 
-  if (resolveEmailDeliveryConfigFromEnv(process.env).relayService !== service) {
-    await log("unknown", "unknown", "failure", "Not the declared relay service (EMAIL_RELAY_SERVICE)");
-    return refused();
-  }
-
-  const secret = await getMailFeedbackSecret(service);
-  if (!secret) {
-    await log("unknown", "unknown", "failure", "Not connected: no webhook secret is stored");
-    return refused();
-  }
-
+  // Bounded before the service is known to be the declared one, as the SES
+  // route does: a too-large body is answered the same for every service, so
+  // the answer cannot say which one is connected.
   let rawBody: string;
   try {
     rawBody = await readBoundedWebhookText(request, MAIL_FEEDBACK_MAX_BODY_BYTES);
@@ -92,6 +85,17 @@ export async function handleMailFeedbackWebhook(service: RelayMailService, reque
       return NextResponse.json({ error: "Invalid content-length header" }, { status: 400 });
     }
     throw error;
+  }
+
+  if (resolveEmailDeliveryConfigFromEnv(process.env).relayService !== service) {
+    await log("unknown", "unknown", "failure", "Not the declared relay service (EMAIL_RELAY_SERVICE)");
+    return refused();
+  }
+
+  const secret = await getMailFeedbackSecret(service);
+  if (!secret) {
+    await log("unknown", "unknown", "failure", "Not connected: no webhook secret is stored");
+    return refused();
   }
 
   const adapter = MAIL_FEEDBACK_ADAPTERS[service];
@@ -108,19 +112,21 @@ export async function handleMailFeedbackWebhook(service: RelayMailService, reque
     return NextResponse.json({ error: "Unrecognised report" }, { status: 400 });
   }
 
-  const counts = { processed: 0, duplicate: 0, ignored: 0 };
+  // Every report is tried, so one that fails cannot hold back the rest of its
+  // batch on every redelivery; the leases make the redelivery a no-op for the
+  // reports already done.
+  const counts = { processed: 0, duplicate: 0, ignored: 0, in_progress: 0, failed: 0 };
   for (const report of reports) {
-    const outcome = await processReport(service, report, startedAt, log);
-    if (outcome === "in_progress") {
-      return NextResponse.json({ error: "Webhook processing already in progress" }, { status: 503 });
-    }
-    if (outcome === "failed") {
-      return NextResponse.json({ error: `Failed to process ${label} webhook` }, { status: 500 });
-    }
-    counts[outcome]++;
+    counts[await processReport(service, report, startedAt, log)]++;
   }
   // One row for the request's ignored reports, so an operator can see they arrived.
   if (counts.ignored > 0) await log(`${service}.ignored`, `${counts.ignored} of ${reports.length}`, "success");
+  if (counts.failed > 0) {
+    return NextResponse.json({ error: `Failed to process ${label} webhook` }, { status: 500 });
+  }
+  if (counts.in_progress > 0) {
+    return NextResponse.json({ error: "Webhook processing already in progress" }, { status: 503 });
+  }
   return NextResponse.json({
     received: true,
     processed: counts.processed,

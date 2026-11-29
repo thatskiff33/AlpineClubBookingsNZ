@@ -15,11 +15,7 @@
 import { createPublicKey, type KeyObject } from "node:crypto";
 
 import { prisma } from "@/lib/prisma";
-import {
-  getIntegrationCredentialValue,
-  providerUnreadableKeys,
-  readIntegrationCredentialRow,
-} from "@/lib/integration-credentials";
+import { getIntegrationCredentialValue, readIntegrationCredentialRow } from "@/lib/integration-credentials";
 import type { RelayMailService } from "@/lib/email/provider-message-id";
 
 export const MAIL_FEEDBACK_PROVIDER = "mail-feedback" as const;
@@ -163,15 +159,6 @@ export async function listStoredMailFeedbackSecrets(): Promise<StoredMailFeedbac
 
 /** The relay services whose webhook secret is stored and readable: the connected ones (the setup check). */
 export async function getConnectedMailFeedbackServices(): Promise<RelayMailService[]> {
-  const [rows, unreadable] = await Promise.all([
-    prisma.integrationCredential.findMany({
-      where: { provider: MAIL_FEEDBACK_PROVIDER },
-      select: { key: true },
-    }),
-    providerUnreadableKeys(MAIL_FEEDBACK_PROVIDER),
-  ]);
-  const readable = new Set(rows.map((row) => row.key).filter((key) => !unreadable.includes(key)));
-  return (Object.keys(MAIL_FEEDBACK_CREDENTIAL_KEYS) as RelayMailService[]).filter((service) =>
-    readable.has(MAIL_FEEDBACK_CREDENTIAL_KEYS[service]),
-  );
+  const stored = await listStoredMailFeedbackSecrets();
+  return stored.filter((secret) => secret.state === "set").map((secret) => secret.service);
 }

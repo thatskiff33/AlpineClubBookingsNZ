@@ -1,4 +1,4 @@
-import { createHmac } from "node:crypto";
+import { createHmac, generateKeyPairSync, sign } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 
@@ -212,6 +212,18 @@ describe("the relay services' bounce and complaint webhook (#5520)", () => {
       expect(response.status).toBe(413);
       expectNothingChanged();
     });
+
+    it("MUTATION: answers a too-large body alike for the connected service and one that is not declared", async () => {
+      const answer = async (response: Response) => ({ status: response.status, body: await response.text() });
+      const oversize = { "content-length": String(CAP + 1) };
+
+      const connected = await answer(await post("postmark", HARD_BOUNCE, BASIC, oversize));
+      const undeclared = await answer(await post("mailgun", HARD_BOUNCE, BASIC, oversize));
+
+      expect(connected.status).toBe(413);
+      expect(undeclared).toEqual(connected);
+      expect(mocks.getIntegrationCredentialValue).not.toHaveBeenCalled();
+    });
   });
 
   it("MUTATION: the same report delivered twice changes nothing the second time", async () => {
@@ -283,6 +295,67 @@ describe("the relay services' bounce and complaint webhook (#5520)", () => {
 
     expect(response.status).toBe(503);
     expect(mocks.applyDeliveryFeedback).not.toHaveBeenCalled();
+  });
+
+  describe("a SendGrid batch", () => {
+    const { publicKey, privateKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+    const TIMESTAMP = "1782864000";
+    const bounce = (id: string) => ({
+      event: "bounce",
+      type: "bounce",
+      email: `${id}@example.test`,
+      sg_event_id: id,
+      sg_message_id: `${id}.filter0001`,
+    });
+    const postBatch = (events: unknown[]) => {
+      const body = JSON.stringify(events);
+      return post("sendgrid", body, null, {
+        "x-twilio-email-event-webhook-timestamp": TIMESTAMP,
+        "x-twilio-email-event-webhook-signature": sign("sha256", Buffer.from(TIMESTAMP + body), privateKey).toString("base64"),
+      });
+    };
+
+    beforeEach(() => {
+      declareRelayService("sendgrid");
+      mocks.getIntegrationCredentialValue.mockResolvedValue(
+        publicKey.export({ format: "der", type: "spki" }).toString("base64"),
+      );
+    });
+
+    it("MUTATION: a report that fails does not hold back the rest, and the batch is answered 500 for a redelivery", async () => {
+      mocks.applyDeliveryFeedback.mockImplementation(async (event: { recipients: string[] }) => {
+        if (event.recipients[0] === "second@example.test") throw new Error("database unavailable");
+        return {};
+      });
+
+      const response = await postBatch([bounce("first"), bounce("second"), bounce("third")]);
+
+      expect(response.status).toBe(500);
+      expect(mocks.applyDeliveryFeedback).toHaveBeenCalledTimes(3);
+      expect(mocks.completeWebhookEventLease.mock.calls.map(([lease]) => lease.eventId)).toEqual(["first", "third"]);
+      expect(mocks.releaseWebhookEventLease.mock.calls.map(([lease]) => lease.eventId)).toEqual(["second"]);
+    });
+
+    it("MUTATION: a report another attempt holds does not hold back the rest, and the batch is answered 503", async () => {
+      mocks.claimWebhookEventLease.mockImplementation(async ({ eventId }: { eventId: string }) =>
+        eventId === "first" ? { outcome: "in_progress" } : { outcome: "claimed", leaseToken: LEASE },
+      );
+
+      const response = await postBatch([bounce("first"), bounce("second")]);
+
+      expect(response.status).toBe(503);
+      expect(mocks.applyDeliveryFeedback).toHaveBeenCalledTimes(1);
+      expect(mocks.completeWebhookEventLease.mock.calls.map(([lease]) => lease.eventId)).toEqual(["second"]);
+    });
+
+    it("reads a batch of more than a thousand events", async () => {
+      const events = Array.from({ length: 1200 }, (_unused, index) => ({ event: "delivered", sg_event_id: `d${index}` }));
+
+      const response = await postBatch([...events, bounce("last")]);
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toEqual({ received: true, processed: 1, duplicates: 0, ignored: 1200 });
+    });
   });
 
   it("refuses a verified body that is not a report the service sends", async () => {

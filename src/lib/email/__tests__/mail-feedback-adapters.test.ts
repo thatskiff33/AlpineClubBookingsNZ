@@ -332,9 +332,25 @@ describe("the Postmark adapter (#5520)", () => {
     ).toMatchObject({ eventId: "SpamComplaint:692560174", event: { kind: "complaint", complaintType: "not-given" } });
   });
 
-  it("a delivery record changes nothing, and a body with no record id is refused", () => {
-    expect(reportsOf("postmark", { RecordType: "Delivery", ID: 5, Recipient: "m@example.test" })?.[0]?.event).toBeNull();
-    expect(reportsOf("postmark", { RecordType: "Bounce" })).toBeNull();
+  // Postmark's Delivery, Open and Click records carry `MessageID` and no `ID`
+  // (Postmark, "Delivery webhook"): refusing one would have Postmark retry it.
+  it("MUTATION: a delivery record, which has no record id, changes nothing and is not refused", () => {
+    const delivery = {
+      RecordType: "Delivery",
+      MessageStream: "outbound",
+      ServerID: 23,
+      MessageID: "00000000-0000-0000-0000-000000000000",
+      Recipient: "member@example.test",
+      DeliveredAt: "2026-07-01T00:00:05Z",
+    };
+
+    expect(reportsOf("postmark", delivery)).toEqual([
+      { eventId: expect.stringMatching(/^body-sha256:[0-9a-f]{64}$/), logType: "ignored", event: null },
+    ]);
+  });
+
+  it.each(["Bounce", "SpamComplaint"])("a %s with no record id is refused", (RecordType) => {
+    expect(reportsOf("postmark", { RecordType, Email: "member@example.test", TypeCode: 1 })).toBeNull();
   });
 });
 

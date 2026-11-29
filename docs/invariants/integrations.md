@@ -1137,8 +1137,8 @@ that service's authenticity check.
 
 - **One route,** `/api/webhooks/mail-feedback/<service>`, for SMTP2GO,
   Mailgun, Postmark, SendGrid and Resend (`email/mail-feedback/webhook.ts`):
-  rate limited, then one 401, with nothing read, when the service is not the
-  one `EMAIL_RELAY_SERVICE` declares, its secret is not stored
+  rate limited, body bounded, then one 401, nothing parsed, when the service
+  is not the one `EMAIL_RELAY_SERVICE` declares, its secret is not stored
   (`mail-feedback` credentials: Full Admin, write-only, removable at the
   version shown) or the check fails.
 - **The check is the service's own,** constant-time and fail-closed
@@ -1150,12 +1150,13 @@ that service's authenticity check.
 - **Not a bounce:** an event the service is still retrying, and a service
   declining to send to an address on its own list (Mailgun `suppress-*`,
   SendGrid `dropped`, SMTP2GO `reject`, Resend `Suppressed`), change nothing
-  and claim no lease. Mailgun's `permanent` blocks only with
+  and claim no lease but Mailgun's token. Mailgun's `permanent` blocks only with
   `reason: "bounce"`.
 - **Idempotent:** each report acted on claims the `INV-INT-039` lease by its
   own id (SMTP2GO's: a digest of email id, recipient, event and time);
   Mailgun's, which signs no report body, by its signed token too, so a used
-  token carries no other report; what it changes is `INV-INT-044`.
+  token carries no other report; what it changes is `INV-INT-044`. A failed
+  report answers 500; its batch continues.
 - **Limits.** Matching by Message-ID misses an email whose header the service
   replaced; the address is still blocked. A crash between the rule and the
   lease's completion reapplies the report on takeover. An email the service

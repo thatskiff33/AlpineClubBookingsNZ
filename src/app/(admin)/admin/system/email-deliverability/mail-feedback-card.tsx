@@ -53,7 +53,7 @@ const SERVICE_SETUP: Readonly<
     secretLabel: "Verification key",
     password: false,
     steps:
-      "In SendGrid, open Settings, Mail Settings, Event Webhook: add the address below, select Bounced, Blocked and Spam Reports, switch on Signed Event Webhook, save, and copy the verification key it shows.",
+      "In SendGrid, open Settings, Mail Settings, Event Webhook: add the address below, select Bounced and Spam Reports, switch on Signed Event Webhook, save, and copy the verification key it shows.",
   },
   resend: {
     secretLabel: "Signing secret",

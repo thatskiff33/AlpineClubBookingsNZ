@@ -32,7 +32,7 @@ function relayFeedbackDetail(
 ): string | null {
   if (!relayService) {
     return mode === "smtp-relay"
-      ? "Bounce and complaint reports: not read. If the relay is SMTP2GO, Mailgun, Postmark, SendGrid or Resend, set EMAIL_RELAY_SERVICE and connect it under Email Deliverability."
+      ? "Bounce and complaint reports: not read. If the relay is SMTP2GO, Mailgun, Postmark, SendGrid or Resend, set EMAIL_RELAY_SERVICE and connect it under Admin > Monitoring & Support > Email Deliverability."
       : null;
   }
   const label = MAIL_SERVICE_LABEL[relayService];

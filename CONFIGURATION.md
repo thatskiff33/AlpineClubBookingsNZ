@@ -2855,13 +2855,14 @@ by a Full Admin; it is never an environment variable. The step-by-step guide is
 | Resend | The webhook's signing secret (`whsec_…`) | The Message-ID header (Resend's reply names no id) |
 
 The webhook answers only for the service `EMAIL_RELAY_SERVICE` declares, and
-only once that service's secret is stored. A report for any other service, for
+only once that service's secret is stored. A report for another of the five, for
 the declared one before its secret is stored, or one that fails the check gets
 the same `401` with nothing changed, so the answer does not say which services
 a club has connected. A club not using the feature sees no change. A report
 delivered twice changes nothing the second time (`INV-INT-039`); each service
 retries a refused report. The webhook is rate limited to 300 requests a minute
-per sending address, and a request body over 1 MiB is refused.
+per IP address, and a request body over 1 MiB is refused (`413`) whichever
+service it names.
 
 A secret stored for a service that is not the declared one (left from a
 service the club used before, say) lets nothing in. The Email Deliverability
@@ -2893,8 +2894,12 @@ What each report is read as (`INV-INT-046`):
   recipient, event and time together.
 
 A report that changes nothing is counted in the webhook's answer (`ignored`)
-and leaves no processed-event row. Mailgun signs only a timestamp and token, so
-the app honours each signed token once and for no more than a day. Limit:
+and leaves no processed-event row, with one exception. Mailgun signs only a
+timestamp and token, so the app honours each signed token once and for no more
+than a day, and keeps a row for every token it has seen, whatever the report.
+Selecting only the failure and complaint events in Mailgun keeps those rows
+few. One report failing in a SendGrid batch does not stop the others; the
+batch is answered `500` and SendGrid sends it again. Limit:
 where the app matches by Message-ID (Mailgun, Resend, older emails elsewhere),
 an email whose header the service replaced is not marked, though the address is
 still blocked.
