@@ -343,13 +343,20 @@ describe("Caddyfile legacy finance routes are opt-in (#4981)", () => {
     const on = readEdgeConfig(`${SNIPPET_DIR}/legacy-routes-on.caddy`)
       .split("\n")
       .map((line) => line.trim())
-      .filter(Boolean);
+      .filter(Boolean)
+      // The cookie rules inside the reverse_proxy (#5611) are pinned, and run,
+      // by legacy-route-cookies-static.test.ts; here only their place counts.
+      .map((line) => line.replace(/^(header_up Cookie|header_down Set-Cookie) .*$/, "$1 <rule>"));
     expect(on).toEqual([
       "handle /finance-legacy* {",
       "forward_auth app:3000 {",
       "uri /api/finance/legacy-dashboard/auth",
       "}",
-      "reverse_proxy {$CADDY_FINANCE_LEGACY_UPSTREAM}",
+      "reverse_proxy {$CADDY_FINANCE_LEGACY_UPSTREAM} {",
+      "header_up Cookie <rule>",
+      "header_up Cookie <rule>",
+      "header_down Set-Cookie <rule>",
+      "}",
       "}",
     ]);
     // No header directive of its own: the app site's are the ones that apply.
