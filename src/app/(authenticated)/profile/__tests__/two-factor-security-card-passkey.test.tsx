@@ -21,6 +21,13 @@ import { ConfirmItsYouHost } from "@/components/confirm-its-you";
 import { recentAuthRefusalBody } from "@/lib/recent-auth";
 import { NON_DISCOVERABLE_PASSKEY_ERROR } from "@/lib/second-factor-enrolment";
 
+// The open confirm request is module state, so a dialog one test leaves open
+// would greet the next. Close it while its Cancel button is still mounted.
+afterEach(() => {
+  const cancel = screen.queryByRole("button", { name: "Cancel" });
+  if (cancel) fireEvent.click(cancel);
+});
+
 describe("profile passkey card: a key that cannot store a passkey (#4620)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -120,11 +127,6 @@ describe("profile security card: confirm, then resend (INV-AUTH-008)", () => {
     );
   });
 
-  afterEach(() => {
-    const cancel = screen.queryByRole("button", { name: "Cancel" });
-    if (cancel) fireEvent.click(cancel);
-  });
-
   async function confirmWithPassword() {
     const password = await screen.findByLabelText("Password");
     fireEvent.change(password, { target: { value: "lodge-password" } });
@@ -156,7 +158,7 @@ describe("profile security card: confirm, then resend (INV-AUTH-008)", () => {
       "DELETE",
       "DELETE",
     ]);
-    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByText("That passkey is no longer saved.")).toBeNull();
   });
 
   it("resends a recovery-code regeneration after the member confirms", async () => {

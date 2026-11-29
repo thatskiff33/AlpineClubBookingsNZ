@@ -189,7 +189,7 @@ This file holds only the rules.
   still owed.** An email factor is not owed. An authenticator-app or passkey
   sign-in writes it. Enrolment never does: the code that sets up an app is
   challenge kind `TOTP_ENROLMENT`. An emailed link, Google, a recovery code
-  and an emailed code do not, and none clears a stamp already there.
+  and an emailed code do not; none clears an existing stamp.
   The `jwt` callback in [`auth.ts`](../../src/lib/auth.ts) decides from
   server-side facts only, including the kind prefixed into the hashed
   two-factor challenge. A reauthentication challenge writes it. A
@@ -197,15 +197,16 @@ This file holds only the rules.
   Each challenge is server-minted, stored as a keyed hash and bound to one
   member; the reauthentication challenge is consumed by one status-guarded
   claim.
-- **Adding an app or passkey, or removing a passkey, needs a recent stamp**
-  (`requireEnrolmentProof`). A member holding neither may instead use a
-  sign-in from the last five minutes. A session the factor gate holds for
-  enrolment may still open the confirm route.
+- **Changing a factor needs a recent stamp** (`requireEnrolmentProof`):
+  adding an app, passkey or emailed code, removing a passkey, replacing
+  recovery codes. With no app or passkey, a sign-in from the last five
+  minutes also passes. A session held for enrolment may still open the
+  confirm route.
 - **The confirm dialog accepts an authenticator-app code, a passkey once one
   exists (`INV-AUTH-009`), or the password only when the person has neither.**
   Never an emailed or recovery code. A failed proof counts toward the
   two-factor lockout, or the password throttle for a password.
-- **The confirm dialog replays the refused request once, with the same body.**
+- **The confirm dialog replays the refused request once, body unchanged.**
 
 ## INV-AUTH-009
 
@@ -293,7 +294,8 @@ This file holds only the rules.
 - **A lost factor has a way back.** Any other Full Admin may reset it after
   their own step-up, never themselves. The officer is emailed and their
   sessions end. The operator command is the way back when that Full Admin is
-  the only one.
+  the only one. A recovery-code sign-in is not one: it writes no stamp, so it
+  cannot add a factor or replace the codes (`INV-AUTH-008`).
 
 ## INV-AUTH-013
 

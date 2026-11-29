@@ -652,14 +652,25 @@ free guessing oracle.
 
 - **The routes that ask are listed in `step-up-routes.ts` (#4619).** Until
   #4620 turns the check on, none of them asks.
-- **Adding a factor asks for a fresh proof first (#4620 review).** Adding an
-  authenticator app or a passkey, or removing a passkey, needs a confirmation
-  from the last five minutes, made with a factor the member already holds. A
+- **Changing a factor asks for a fresh proof first (#4620 review).** Adding an
+  authenticator app, a passkey or an emailed-code factor, removing a passkey,
+  or regenerating recovery codes needs a confirmation from the last five
+  minutes, made with a factor the member already holds. A
   member with no app or passkey may instead use a sign-in from the last five
   minutes, so an officer whose factors were reset can enrol straight after
   signing in, by password, Google or emailed link. After that, they confirm
   with their password; a member with no password signs out and back in. An
   officer past grace can still open the dialog from the enrolment pages.
+  `factor-change-proof-census.test.ts` lists every route that changes a factor
+  and fails when one does not ask.
+- **A recovery code signs a member in but does not let them change their
+  factors.** It writes no stamp, and the dialog accepts only the app or a
+  passkey from someone who holds one. So an officer who lost their
+  authenticator app and signed in with a recovery code cannot add a passkey
+  or regenerate their codes themselves. The way back is the factor reset
+  under [Officer two-factor](#officer-two-factor-4618): another Full Admin's
+  reset button, or `pnpm run auth:reset-factors` on the server. They then
+  enrol afresh at their next sign-in.
 - **A passkey confirms the same way it signs in (`INV-AUTH-009`).** The dialog
   offers it only for a passkey this member has saved. The public key is not
   in the session or the audit row.

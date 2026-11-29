@@ -6255,10 +6255,11 @@ replay, expiry, another member, or a forged token -> claim matches nothing, stam
 five wrong authenticator proofs -> the existing two-factor lockout
 wrong password proofs -> the existing per-account password throttle
 requireRecentAuth -> pass while the stamp is at most 5 minutes old; otherwise 403 REAUTH_REQUIRED
-add an app or passkey, or remove a passkey -> requireEnrolmentProof
+add an app, passkey or emailed-code factor, remove a passkey, or regenerate recovery codes -> requireEnrolmentProof
   stamp at most 5 minutes old -> pass
   no app and no passkey held, signed in at most 5 minutes ago -> pass
   otherwise -> 403 REAUTH_REQUIRED; the enrolment pages may still reach /api/auth/reauth
+  signed in with a recovery code, app or passkey still stored -> no stamp, so 403; the way back is the factor reset
 the dialog replays the refused request once, body unchanged; a second refusal is not replayed
 ```
 
@@ -6267,8 +6268,9 @@ refusal, and an emailed-link session with no stamp), `auth-session-refresh.test.
 (a client-supplied stamp is ignored; a password or authenticator app writes it;
 an emailed link, Google, a recovery code, an emailed code, and an app
 enrolment do not; a consumed reauthentication challenge refreshes it),
-`enrolment-step-up.test.ts` (adding a factor without a recent proof is
-refused), `session-reauth.test.ts` (an emailed code is
+`enrolment-step-up.test.ts` (changing a factor without a recent proof is
+refused), `factor-change-proof-census.test.ts` (every route that changes a
+factor asks), `session-reauth.test.ts` (an emailed code is
 refused and a failed proof counts), `session-reauth.realdb.test.ts` (two
 concurrent consumes, one success), `confirm-its-you-dialog.test.tsx` (the
 replay is once, body unchanged), and `webauthn.realdb.test.ts` (one of two
