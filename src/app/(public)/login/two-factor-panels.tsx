@@ -179,7 +179,7 @@ export function TwoFactorEnrollPanel({
     setLoading(true);
     setError("");
     try {
-      const response = await fetch("/api/auth/2fa/enroll/email", {
+      const response = await fetchWithRecentAuth("/api/auth/2fa/enroll/email", {
         method: "POST",
         credentials: "same-origin",
         headers: { "Content-Type": "application/json" },

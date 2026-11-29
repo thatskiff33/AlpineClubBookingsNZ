@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 
 import "@testing-library/jest-dom/vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({ startRegistration: vi.fn() }));
 
@@ -82,5 +82,95 @@ describe("profile passkey card: adding a passkey needs a recent proof (INV-AUTH-
 
     expect(await screen.findByRole("dialog")).toBeInTheDocument();
     expect(mocks.startRegistration).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * A refused remove or regenerate opens "Confirm it's you" and, once the member
+ * confirms, sends the same request once more (INV-AUTH-008, #5585 review).
+ */
+describe("profile security card: confirm, then resend (INV-AUTH-008)", () => {
+  const calls: Array<{ url: string; method: string }> = [];
+  let refusalsLeft = 0;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    calls.length = 0;
+    refusalsLeft = 1;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? "GET";
+        calls.push({ url, method });
+        if (url.includes("/api/auth/reauth")) {
+          return new Response(
+            JSON.stringify(method === "POST" ? { ok: true } : { factors: ["PASSWORD"] }),
+            { status: 200 },
+          );
+        }
+        if (refusalsLeft > 0) {
+          refusalsLeft -= 1;
+          return new Response(JSON.stringify(recentAuthRefusalBody()), { status: 403 });
+        }
+        return new Response(JSON.stringify({ ok: true, recoveryCodes: ["NEW1-CODE"] }), {
+          status: 200,
+        });
+      }),
+    );
+  });
+
+  afterEach(() => {
+    const cancel = screen.queryByRole("button", { name: "Cancel" });
+    if (cancel) fireEvent.click(cancel);
+  });
+
+  async function confirmWithPassword() {
+    const password = await screen.findByLabelText("Password");
+    fireEvent.change(password, { target: { value: "lodge-password" } });
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+  }
+
+  function sentTo(fragment: string) {
+    return calls.filter((call) => call.url.includes(fragment));
+  }
+
+  it("resends a passkey removal after the member confirms", async () => {
+    render(
+      <>
+        <TwoFactorSecurityCard
+          enabled
+          method="TOTP"
+          moduleEnabled
+          passkeys={[{ id: "pk-1", name: "Laptop", createdAtLabel: "1 July 2026" }]}
+        />
+        <ConfirmItsYouHost />
+      </>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    await confirmWithPassword();
+
+    await waitFor(() => expect(sentTo("/api/auth/2fa/webauthn/pk-1")).toHaveLength(2));
+    expect(sentTo("/api/auth/2fa/webauthn/pk-1").map((call) => call.method)).toEqual([
+      "DELETE",
+      "DELETE",
+    ]);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("resends a recovery-code regeneration after the member confirms", async () => {
+    render(
+      <>
+        <TwoFactorSecurityCard enabled method="TOTP" moduleEnabled passkeys={[]} />
+        <ConfirmItsYouHost />
+      </>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Regenerate codes" }));
+    await confirmWithPassword();
+
+    expect(await screen.findByText("NEW1-CODE")).toBeInTheDocument();
+    expect(sentTo("/api/auth/2fa/recovery/regenerate")).toHaveLength(2);
   });
 });

@@ -1,4 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const officerSignIn = vi.hoisted(() => ({ on: false }));
+vi.mock("@/lib/officer-sign-in-switch", () => ({
+  get OFFICER_SIGN_IN_ENFORCED() {
+    return officerSignIn.on;
+  },
+}));
 import {
   buildTwoFactorGatePath,
   factorGateRedirect,
@@ -109,6 +116,25 @@ describe("two-factor route gate", () => {
   // Enrolment needs a recent proof (INV-AUTH-008), so a session that may
   // enrol may also confirm it's them, with its password if it has no factor.
   describe("the step-up route while an enrolment is owed", () => {
+    beforeEach(() => {
+      officerSignIn.on = true;
+    });
+    afterEach(() => {
+      officerSignIn.on = false;
+    });
+
+    it("keeps the old answer while officer sign-in is off", () => {
+      officerSignIn.on = false;
+      expect(
+        factorGateRedirect({
+          sessionUser: { twoFactorRequired: true, twoFactorVerified: false },
+          member: { twoFactorEnabled: false },
+          pathname: "/api/auth/reauth",
+          method: "POST",
+        }),
+      ).toMatch(/^\/login\/enroll\?/);
+    });
+
     it("is on the gated officer's allowlist for GET and POST only", () => {
       expect(isOfficerEnrolmentPathAllowed("/api/auth/reauth", "GET")).toBe(true);
       expect(isOfficerEnrolmentPathAllowed("/api/auth/reauth", "POST")).toBe(true);

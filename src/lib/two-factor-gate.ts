@@ -1,5 +1,6 @@
 import { getSafeInternalReturnPath } from "@/lib/internal-return-path";
 import { officerClaimsAreGated } from "@/lib/officer-two-factor-claims";
+import { OFFICER_SIGN_IN_ENFORCED } from "@/lib/officer-sign-in-switch";
 import { REAUTH_ROUTE_PATH } from "@/lib/recent-auth";
 import { isSecondFactorEnrolled } from "@/lib/second-factor-enrolment";
 
@@ -75,6 +76,8 @@ function isStepUpMethod(method: string | null | undefined): boolean {
  * A session the club-wide module sends to enrol (it holds no factor yet) may
  * still confirm with its password before enrolling. One that owes the
  * challenge for a factor it holds is not: it finishes signing in first.
+ * Only while officer sign-in is on: with it off, enrolment asks for no proof,
+ * so the gate keeps its old answer.
  */
 function isModuleEnrolmentStepUp(params: {
   sessionUser?: TwoFactorSessionUser | null;
@@ -82,6 +85,7 @@ function isModuleEnrolmentStepUp(params: {
   pathname?: string | null;
   method?: string | null;
 }): boolean {
+  if (!OFFICER_SIGN_IN_ENFORCED) return false;
   const path = params.pathname?.split("?")[0];
   if (path !== REAUTH_ROUTE_PATH || !isStepUpMethod(params.method)) return false;
   return !isSecondFactorEnrolled({

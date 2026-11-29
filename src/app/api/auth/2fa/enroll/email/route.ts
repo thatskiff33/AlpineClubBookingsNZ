@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { applyRateLimit, rateLimiters } from "@/lib/rate-limit";
 import { getAuditRequestContext } from "@/lib/audit";
+import { requireEnrolmentProof } from "@/lib/require-recent-auth";
 import {
   enrollTwoFactor,
   recordTwoFactorFailure,
@@ -50,6 +51,11 @@ export async function POST(request: NextRequest) {
       { status: 409 },
     );
   }
+
+  // Every factor add asks for the same recent proof (INV-AUTH-008), even
+  // this one, which needs the inbox and never counts for step-up.
+  const proof = await requireEnrolmentProof(guard.session, guard.member);
+  if (!proof.ok) return proof.response;
 
   const jsonBody = await parseJsonRequestBody(request, {
     error: "Invalid JSON payload",

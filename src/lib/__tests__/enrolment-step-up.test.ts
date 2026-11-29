@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => ({
   verifyPasskeyRegistration: vi.fn(),
   deletePasskey: vi.fn(),
   enrollTwoFactor: vi.fn().mockResolvedValue(["ABCD-EFGH-IJKL"]),
+  replaceRecoveryCodes: vi.fn().mockResolvedValue(["MNOP-QRST-UVWX"]),
 }));
 
 vi.mock("server-only", () => ({}));
@@ -60,6 +61,8 @@ vi.mock("@/lib/webauthn", () => ({
 vi.mock("@/lib/two-factor", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/two-factor")),
   enrollTwoFactor: mocks.enrollTwoFactor,
+  replaceRecoveryCodes: mocks.replaceRecoveryCodes,
+  verifyTwoFactorEmailCode: vi.fn().mockResolvedValue(true),
   recordTwoFactorFailure: vi.fn().mockResolvedValue(null),
   verifyTotpCode: vi.fn().mockReturnValue(true),
   generateTotpEnrollment: vi.fn().mockReturnValue({
@@ -76,6 +79,8 @@ import { DELETE as deletePasskeyRoute } from "@/app/api/auth/2fa/webauthn/[id]/r
 import { POST as passkeyRegisterOptions } from "@/app/api/auth/2fa/webauthn/register/options/route";
 import { POST as passkeyRegisterVerify } from "@/app/api/auth/2fa/webauthn/register/verify/route";
 import { POST as enrollTotp } from "@/app/api/auth/2fa/enroll/totp/route";
+import { POST as enrollEmail } from "@/app/api/auth/2fa/enroll/email/route";
+import { POST as regenerateRecoveryCodes } from "@/app/api/auth/2fa/recovery/regenerate/route";
 import { GET as setupTotp } from "@/app/api/auth/2fa/totp/setup/route";
 import {
   enrolmentProofSatisfied,
@@ -151,6 +156,9 @@ const ENROL_HOLDER: [Factors, Gates] = [
   { passkey: true },
   { moduleRequired: true, moduleVerified: true },
 ];
+// Emailed-code enrolment is open only while the module is owed and no app is
+// stored; it needs the inbox but asks for the same proof as every other add.
+const EMAIL_HOLDER: [Factors, Gates] = [{ passkey: true }, { moduleRequired: true }];
 
 const ADD_FACTOR_ROUTES: Array<
   [string, Factors, Gates, () => Promise<Response>]
@@ -188,6 +196,19 @@ const ADD_FACTOR_ROUTES: Array<
         }),
       ),
   ],
+  [
+    "emailed-code enrolment",
+    ...EMAIL_HOLDER,
+    () => enrollEmail(request("/api/auth/2fa/enroll/email", "POST", { code: "123456" })),
+  ],
+  // New recovery codes void the old ones and pass an officer's sign-in
+  // challenge, so an open session must not mint them (#5585 review).
+  [
+    "recovery-code regeneration",
+    PASSKEY_HOLDER,
+    {},
+    () => regenerateRecoveryCodes(request("/api/auth/2fa/recovery/regenerate")),
+  ],
 ];
 
 function nothingWritten() {
@@ -195,6 +216,7 @@ function nothingWritten() {
   expect(mocks.verifyPasskeyRegistration).not.toHaveBeenCalled();
   expect(mocks.deletePasskey).not.toHaveBeenCalled();
   expect(mocks.enrollTwoFactor).not.toHaveBeenCalled();
+  expect(mocks.replaceRecoveryCodes).not.toHaveBeenCalled();
   expect(mocks.markTwoFactorSessionVerified).not.toHaveBeenCalled();
 }
 
@@ -343,5 +365,13 @@ describe("adding a factor with officer sign-in on", () => {
     expect(mocks.createPasskeyRegistrationOptions).toHaveBeenCalled();
     expect(mocks.deletePasskey).toHaveBeenCalled();
     expect(mocks.enrollTwoFactor).toHaveBeenCalled();
+    expect(mocks.replaceRecoveryCodes).toHaveBeenCalled();
+  });
+
+  it("lets a member who just confirmed replace their recovery codes", async () => {
+    signedIn({ app: true }, { stampedAt: FRESH });
+    const response = await regenerateRecoveryCodes(request("/api/auth/2fa/recovery/regenerate"));
+    expect(response.status).toBe(200);
+    expect(mocks.replaceRecoveryCodes).toHaveBeenCalled();
   });
 });

@@ -26,7 +26,10 @@
  *   member like that; the way out is a factor reset. Pinned at the bottom.
  */
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+
+// The walk is of the gate as it behaves once officer sign-in is switched on.
+vi.mock("@/lib/officer-sign-in-switch", () => ({ OFFICER_SIGN_IN_ENFORCED: true }));
 
 import { requireClubTimeZone } from "@/lib/club-time";
 import { buildOfficerTwoFactorClaims } from "@/lib/officer-two-factor-claims";

@@ -64,7 +64,7 @@ export function TwoFactorSecurityCard({
     setCodes(null);
     setCopied(false);
     try {
-      const response = await fetch("/api/auth/2fa/recovery/regenerate", {
+      const response = await fetchWithRecentAuth("/api/auth/2fa/recovery/regenerate", {
         method: "POST",
         credentials: "same-origin",
       });
