@@ -175,6 +175,14 @@ export function BounceMailboxSection() {
       : draft.configured
         ? "Not checked yet. The first check runs within 30 minutes."
         : null;
+  // A count is all the site keeps of mail here that was not a bounce report.
+  const otherMail = draft.configured ? (status?.nonBounceMessagesSeen ?? 0) : 0;
+  const otherMailNote =
+    otherMail === 1
+      ? "1 message in this mailbox was not a bounce report. It was left as it was."
+      : otherMail > 1
+        ? `${otherMail} messages in this mailbox were not bounce reports. They were left as they were.`
+        : null;
 
   return (
     <div>
@@ -185,9 +193,10 @@ export function BounceMailboxSection() {
             <CardTitle headingLevel={2} {...section.titleProps}>Bounce mailbox</CardTitle>
             <CardDescription>
               If your mail server sends &ldquo;delivery failed&rdquo; messages back to a mailbox, name it here. Every 30
-              minutes the site reads it, without changing anything in it, and stops emailing an address that bounces
-              (at once for a permanent failure, from the second for a temporary one). Clubs sending through Amazon SES
-              get bounces from SES and do not need this. Spam complaints are not reported this way.
+              minutes the site reads it and stops emailing an address that bounces (at once for a permanent failure,
+              from the second for a temporary one). It marks each bounce report it has handled as read and changes
+              nothing else: other mail there is left as it was, and only counted. Clubs sending through Amazon SES get
+              bounces from SES and do not need this. Spam complaints are not reported this way.
             </CardDescription>
           </div>
           {!editing && (
@@ -323,6 +332,7 @@ export function BounceMailboxSection() {
                   {lastCheck}
                 </p>
               ) : null}
+              {otherMailNote ? <p className="text-sm text-muted-foreground">{otherMailNote}</p> : null}
             </>
           )}
 

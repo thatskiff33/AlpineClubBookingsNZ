@@ -53,6 +53,8 @@ export type BounceMailboxStatus = {
   lastCheckedAt: string | null;
   lastCheckOutcome: BounceMailboxCheckOutcome | null;
   lastBouncesApplied: number | null;
+  /** Messages read in this mailbox that were not bounce reports. Only the number is kept. */
+  nonBounceMessagesSeen: number;
 };
 
 /** Where a new setup starts: IMAP over TLS on its standard port, reading the inbox. */

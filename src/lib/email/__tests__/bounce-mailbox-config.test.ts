@@ -69,7 +69,7 @@ const ACTOR = { kind: "admin", memberId: "admin-1" } as const;
 const DRAFT = { host: "mail.club.example.org", port: 993, tls: "IMPLICIT", username: "bounces@club.example.org", folder: "INBOX" } as const;
 
 function storedMailbox(overrides: Record<string, unknown> = {}) {
-  state.row = { id: "default", ...DRAFT, uidValidity: 7n, lastSeenUid: 42n, lastCheckOutcome: "OK", ...overrides };
+  state.row = { id: "default", ...DRAFT, uidValidity: 7n, lastSeenUid: 42n, lastCheckOutcome: "OK", nonBounceMessagesSeen: 12, ...overrides };
   state.password = { status: "configured", value: "old password" };
 }
 
@@ -118,7 +118,7 @@ describe("saveBounceMailboxSettings", () => {
       passwordReplaced: false,
       readPositionReset: false,
     });
-    expect(state.row).toMatchObject({ port: 143, uidValidity: 7n, lastSeenUid: 42n });
+    expect(state.row).toMatchObject({ port: 143, uidValidity: 7n, lastSeenUid: 42n, nonBounceMessagesSeen: 12 });
     expect(mocks.setCredential).not.toHaveBeenCalled();
   });
 
@@ -128,15 +128,15 @@ describe("saveBounceMailboxSettings", () => {
       passwordReplaced: true,
       readPositionReset: false,
     });
-    expect(state.row).toMatchObject({ uidValidity: 7n, lastSeenUid: 42n, lastCheckOutcome: null });
+    expect(state.row).toMatchObject({ uidValidity: 7n, lastSeenUid: 42n, lastCheckOutcome: null, nonBounceMessagesSeen: 12 });
   });
 
-  it("reads another folder from its start, keeping the password", async () => {
+  it("reads another folder from its start, its count of other mail with it, keeping the password", async () => {
     storedMailbox();
     await expect(saveBounceMailboxSettings({ draft: { ...DRAFT, folder: "Bounces" }, password: null, actor: ACTOR })).resolves.toMatchObject({
       readPositionReset: true,
     });
-    expect(state.row).toMatchObject({ folder: "Bounces", uidValidity: null, lastSeenUid: null, lastCheckOutcome: null });
+    expect(state.row).toMatchObject({ folder: "Bounces", uidValidity: null, lastSeenUid: null, lastCheckOutcome: null, nonBounceMessagesSeen: 0 });
     expect(mocks.setCredential).not.toHaveBeenCalled();
   });
 
@@ -199,15 +199,79 @@ describe("resolveBounceMailboxConnection", () => {
 });
 
 describe("recordBounceMailboxCheck", () => {
-  it("writes only while the mailbox it read is still the one named", async () => {
-    mocks.updateMany.mockResolvedValue({ count: 0 });
-    const checkedAt = new Date("2026-07-01T00:00:00.000Z");
+  const checkedAt = new Date("2026-07-01T00:00:00.000Z");
+  const mailbox = { id: "default", host: DRAFT.host, username: DRAFT.username, folder: DRAFT.folder };
+  const check = { lastCheckedAt: checkedAt, lastCheckOutcome: "OK", lastBouncesApplied: 1 };
+
+  it("moves the position and adds to the count in one write, claimed on the mailbox and the position it started from", async () => {
+    mocks.updateMany.mockResolvedValue({ count: 1 });
     await expect(
-      recordBounceMailboxCheck({ mailbox: DRAFT, checkedAt, outcome: "OK", bouncesApplied: 1, position: { uidValidity: 7n, lastSeenUid: 50n } }),
-    ).resolves.toBe(false);
+      recordBounceMailboxCheck({
+        mailbox: DRAFT,
+        checkedAt,
+        outcome: "OK",
+        bouncesApplied: 1,
+        progress: { from: { uidValidity: 7n, lastSeenUid: 42n }, uidValidity: 7n, lastSeenUid: 50n, nonBounceMessages: 3 },
+      }),
+    ).resolves.toBe(true);
+    expect(mocks.updateMany).toHaveBeenCalledTimes(1);
     expect(mocks.updateMany).toHaveBeenCalledWith({
-      where: { id: "default", host: DRAFT.host, username: DRAFT.username, folder: DRAFT.folder },
-      data: { lastCheckedAt: checkedAt, lastCheckOutcome: "OK", lastBouncesApplied: 1, uidValidity: 7n, lastSeenUid: 50n },
+      where: { ...mailbox, uidValidity: 7n, lastSeenUid: 42n },
+      data: { ...check, uidValidity: 7n, lastSeenUid: 50n, nonBounceMessagesSeen: { increment: 3 } },
+    });
+  });
+
+  it("starts the count again when the folder is read again from its start", async () => {
+    mocks.updateMany.mockResolvedValue({ count: 1 });
+    await recordBounceMailboxCheck({
+      mailbox: DRAFT,
+      checkedAt,
+      outcome: "OK",
+      bouncesApplied: 1,
+      progress: { from: { uidValidity: 3n, lastSeenUid: 42n }, uidValidity: 7n, lastSeenUid: 50n, nonBounceMessages: 3 },
+    });
+    expect(mocks.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ uidValidity: 7n, nonBounceMessagesSeen: 3 }) }),
+    );
+  });
+
+  it("records only that it checked when another run moved the position first, so nothing is counted twice", async () => {
+    mocks.updateMany.mockResolvedValueOnce({ count: 0 }).mockResolvedValueOnce({ count: 1 });
+    await expect(
+      recordBounceMailboxCheck({
+        mailbox: DRAFT,
+        checkedAt,
+        outcome: "OK",
+        bouncesApplied: 1,
+        progress: { from: { uidValidity: 7n, lastSeenUid: 42n }, uidValidity: 7n, lastSeenUid: 50n, nonBounceMessages: 3 },
+      }),
+    ).resolves.toBe(true);
+    expect(mocks.updateMany).toHaveBeenLastCalledWith({ where: mailbox, data: check });
+  });
+
+  it("writes nothing while the mailbox it read is no longer the one named", async () => {
+    mocks.updateMany.mockResolvedValue({ count: 0 });
+    await expect(
+      recordBounceMailboxCheck({
+        mailbox: DRAFT,
+        checkedAt,
+        outcome: "OK",
+        bouncesApplied: 1,
+        progress: { from: { uidValidity: 7n, lastSeenUid: 42n }, uidValidity: 7n, lastSeenUid: 50n, nonBounceMessages: 3 },
+      }),
+    ).resolves.toBe(false);
+    for (const [call] of mocks.updateMany.mock.calls) {
+      expect(call.where).toMatchObject({ host: DRAFT.host, username: DRAFT.username, folder: DRAFT.folder });
+    }
+  });
+
+  it("records a check that read nothing without touching the position or the count", async () => {
+    mocks.updateMany.mockResolvedValue({ count: 1 });
+    await recordBounceMailboxCheck({ mailbox: DRAFT, checkedAt, outcome: "UNREACHABLE", bouncesApplied: null });
+    expect(mocks.updateMany).toHaveBeenCalledTimes(1);
+    expect(mocks.updateMany).toHaveBeenCalledWith({
+      where: mailbox,
+      data: { lastCheckedAt: checkedAt, lastCheckOutcome: "UNREACHABLE", lastBouncesApplied: null },
     });
   });
 });

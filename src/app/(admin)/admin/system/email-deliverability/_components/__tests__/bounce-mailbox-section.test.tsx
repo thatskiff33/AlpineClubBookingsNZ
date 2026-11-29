@@ -28,8 +28,16 @@ const CONFIGURED = {
   lastCheckedAt: "2026-06-30T23:40:00.000Z",
   lastCheckOutcome: "OK",
   lastBouncesApplied: 2,
+  nonBounceMessagesSeen: 0,
 };
-const NOT_CONFIGURED = { settings: null, password: "not-set", lastCheckedAt: null, lastCheckOutcome: null, lastBouncesApplied: null };
+const NOT_CONFIGURED = {
+  settings: null,
+  password: "not-set",
+  lastCheckedAt: null,
+  lastCheckOutcome: null,
+  lastBouncesApplied: null,
+  nonBounceMessagesSeen: 0,
+};
 
 type Call = { method: string; body: Record<string, unknown> | null };
 
@@ -91,6 +99,25 @@ describe("BounceMailboxSection", () => {
     expect(await screen.findByDisplayValue("mail.club.example.org")).toBeDisabled();
     expect(screen.getByText("Saved")).toBeInTheDocument();
     expect(screen.getByText(/^Last checked .*: read the mailbox, 2 bounces applied\.$/)).toBeInTheDocument();
+  });
+
+  it("says how many messages in the mailbox were not bounce reports, and nothing when there were none", async () => {
+    stubApi({ ...CONFIGURED, nonBounceMessagesSeen: 14 });
+    const { unmount } = renderSection();
+    expect(
+      await screen.findByText("14 messages in this mailbox were not bounce reports. They were left as they were."),
+    ).toBeInTheDocument();
+    unmount();
+
+    stubApi({ ...CONFIGURED, nonBounceMessagesSeen: 1 });
+    const one = renderSection();
+    expect(await screen.findByText("1 message in this mailbox was not a bounce report. It was left as it was.")).toBeInTheDocument();
+    one.unmount();
+
+    stubApi(CONFIGURED);
+    renderSection();
+    await screen.findByText(/^Last checked /);
+    expect(screen.queryByText(/not a bounce report|not bounce reports/)).not.toBeInTheDocument();
   });
 
   it("shows a failed check as a warning in plain words", async () => {

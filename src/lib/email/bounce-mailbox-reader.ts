@@ -22,10 +22,13 @@ import { isDeliveryStatusReportHeaders } from "./delivery-status-notification";
  *   unicast, and the 6to4 and Teredo ranges that carry an IPv4 address), and
  *   the connection goes to the address checked, IPv4 first, so a name that
  *   later re-resolves cannot redirect it.
- * - The folder is opened READ-ONLY (IMAP `EXAMINE`) and every fetch is a
- *   `BODY.PEEK`, so nothing in the mailbox changes, not even the read flag:
- *   the job leaves every message where it found it, and remembers where it got
- *   to instead (`BounceMailboxSettings.lastSeenUid`).
+ * - One change to the mailbox, and only one: `markSeen` adds the read flag
+ *   (`\Seen`) to a single message, which the job asks for each bounce report
+ *   it has handled (owner decision, 29 Nov 2026, #5517). The folder is opened
+ *   read-write for that (IMAP `SELECT`), but every fetch is a `BODY.PEEK`, so
+ *   reading flags nothing: other mail keeps the flags it had. Nothing is ever
+ *   moved, deleted or otherwise flagged, and the job still remembers where it
+ *   got to itself (`BounceMailboxSettings.lastSeenUid`).
  * - Of a message it reads the headers first, and its body only when they say
  *   it is a delivery status notification, and then at most the first bytes
  *   the caller asks for. Other mail in the mailbox is never opened.
@@ -45,6 +48,8 @@ export interface BounceMailboxSession {
   deliveryReports(uids: readonly bigint[]): Promise<Set<bigint>>;
   /** The first `maxBytes` of one message, or null when it is gone. */
   source(uid: bigint, maxBytes: number): Promise<Buffer | null>;
+  /** Mark one message as read. False when the server would not, as for a user who may not set flags. */
+  markSeen(uid: bigint): Promise<boolean>;
   close(): Promise<void>;
 }
 
@@ -171,7 +176,7 @@ export const openBounceMailbox: OpenBounceMailbox = async (connection, { session
 
   let uidValidity: bigint;
   try {
-    const mailbox = await client.mailboxOpen(connection.folder, { readOnly: true });
+    const mailbox = await client.mailboxOpen(connection.folder, { readOnly: false });
     uidValidity = mailbox.uidValidity;
   } catch (error) {
     await signOut();
@@ -201,6 +206,10 @@ export const openBounceMailbox: OpenBounceMailbox = async (connection, { session
     async source(uid, maxBytes) {
       const message = await client.fetchOne(String(uid), { uid: true, source: { start: 0, maxLength: maxBytes } }, { uid: true });
       return message ? (message.source ?? null) : null;
+    },
+    async markSeen(uid) {
+      // `UID STORE <uid> +FLAGS.SILENT (\Seen)`: this message, this flag, added.
+      return client.messageFlagsAdd(String(uid), ["\\Seen"], { uid: true, silent: true });
     },
     close: signOut,
   };

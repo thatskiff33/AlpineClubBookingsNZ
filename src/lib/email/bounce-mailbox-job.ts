@@ -5,6 +5,7 @@ import {
   recordBounceMailboxCheck,
   resolveBounceMailboxConnection,
   type BounceMailboxConnection,
+  type BounceMailboxReadProgress,
 } from "./bounce-mailbox-config";
 import {
   BounceMailboxOpenError,
@@ -16,11 +17,19 @@ import { applyMailboxBounce, mailboxBounceWindowStart } from "./mailbox-bounce-f
 
 /**
  * #5517: THE BOUNCE MAILBOX JOB, every 30 minutes (`instrumentation.node.ts`,
- * `INV-INT-046`). Reads the club's bounce mailbox, read-only, from where the
- * last run stopped, and hands each delivery status notification to the
- * mailbox adapter (`mailbox-bounce-feedback.ts`), which decides what it
- * changes.
+ * `INV-INT-046`). Reads the club's bounce mailbox from where the last run
+ * stopped, and hands each delivery status notification to the mailbox adapter
+ * (`mailbox-bounce-feedback.ts`), which decides what it changes.
  *
+ * - Every message is one of two things (owner decisions, 29 Nov 2026). A
+ *   BOUNCE REPORT, a delivery status notification that reports a failure, is
+ *   marked as read in the mailbox once it has been handled, whether or not it
+ *   named an email the app sent. ANYTHING ELSE, ordinary mail and a
+ *   notification that reports no failure alike, is left exactly as it was and
+ *   counted; only that count is kept, never who sent it or what it said.
+ * - A server that will not set the read flag (the mailbox user may not) does
+ *   not fail the run: the bounce still counted, and the run says how many
+ *   reports it could not mark.
  * - No mailbox named, or no password: SKIPPED, with no connection made.
  * - Bounded per run: `BOUNCE_MAILBOX_RUN_LIMITS` messages, bytes of each and
  *   minutes, and only mail from the matching window; the rest wait, still
@@ -58,6 +67,10 @@ export type BounceMailboxRunSummary = {
   bouncesApplied: number;
   emailsMarked: number;
   reportsNamingNoEmail: number;
+  /** Messages that were not bounce reports: left untouched, and only counted. */
+  nonBounceMessages: number;
+  /** Bounce reports handled that the server would not mark as read. */
+  reportsNotMarkedRead: number;
   /** Messages left for the next run because a limit was reached. */
   stoppedEarly: boolean;
 };
@@ -104,14 +117,25 @@ async function readNewMessages(
       progress.summary.stoppedEarly = true;
       return;
     }
-    if (reports.has(uid)) {
+    if (!reports.has(uid)) {
+      progress.summary.nonBounceMessages++;
+    } else {
       const raw = await session.source(uid, BOUNCE_MAILBOX_RUN_LIMITS.maxSourceBytes);
+      // A message gone since it was listed is neither kind: nothing to count.
       if (raw) {
         progress.summary.deliveryReports++;
         const result = await applyMailboxBounce(raw, now);
-        if (result.outcome === "applied") progress.summary.bouncesApplied++;
-        if (result.outcome === "names-no-email") progress.summary.reportsNamingNoEmail++;
-        progress.summary.emailsMarked += result.emailLogsMarked;
+        if (result.outcome === "not-a-bounce") {
+          progress.summary.nonBounceMessages++;
+        } else {
+          if (result.outcome === "applied") progress.summary.bouncesApplied++;
+          if (result.outcome === "names-no-email") progress.summary.reportsNamingNoEmail++;
+          progress.summary.emailsMarked += result.emailLogsMarked;
+          // After its handling is saved and before the position moves past it:
+          // a run that dies here reads the report again, changes nothing, and
+          // marks it then.
+          if (!(await session.markSeen(uid))) progress.summary.reportsNotMarkedRead++;
+        }
       }
     }
     progress.summary.messagesRead++;
@@ -122,8 +146,8 @@ async function readNewMessages(
 async function checkMailbox(connection: BounceMailboxConnection, deps: JobDeps): Promise<BounceMailboxJobResult> {
   const now = deps.now();
   const elapsedMs = deps.elapsedMs ?? elapsedSince();
-  const record = (outcome: BounceMailboxCheckOutcome, bouncesApplied: number | null, position?: { uidValidity: bigint; lastSeenUid: bigint }) =>
-    recordBounceMailboxCheck({ mailbox: connection, checkedAt: now, outcome, bouncesApplied, position });
+  const record = (outcome: BounceMailboxCheckOutcome, bouncesApplied: number | null, progress?: BounceMailboxReadProgress) =>
+    recordBounceMailboxCheck({ mailbox: connection, checkedAt: now, outcome, bouncesApplied, progress });
 
   let session: BounceMailboxSession;
   try {
@@ -139,22 +163,44 @@ async function checkMailbox(connection: BounceMailboxConnection, deps: JobDeps):
   const startAfter = samePositionSpace && connection.lastSeenUid !== null ? connection.lastSeenUid : 0n;
   const progress = {
     lastSeenUid: startAfter,
-    summary: { messagesRead: 0, deliveryReports: 0, bouncesApplied: 0, emailsMarked: 0, reportsNamingNoEmail: 0, stoppedEarly: false },
+    summary: {
+      messagesRead: 0,
+      deliveryReports: 0,
+      bouncesApplied: 0,
+      emailsMarked: 0,
+      reportsNamingNoEmail: 0,
+      nonBounceMessages: 0,
+      reportsNotMarkedRead: 0,
+      stoppedEarly: false,
+    },
   };
+  /** How far this run got, claimed on the position it started from. */
+  const readSoFar = (): BounceMailboxReadProgress => ({
+    from: { uidValidity: connection.uidValidity, lastSeenUid: connection.lastSeenUid },
+    uidValidity: session.uidValidity,
+    lastSeenUid: progress.lastSeenUid,
+    nonBounceMessages: progress.summary.nonBounceMessages,
+  });
   try {
     await readNewMessages(session, startAfter, now, elapsedMs, progress);
   } catch (error) {
-    await record("FAILED", progress.summary.bouncesApplied, { uidValidity: session.uidValidity, lastSeenUid: progress.lastSeenUid });
+    await record("FAILED", progress.summary.bouncesApplied, readSoFar());
     logger.error(
       { job: BOUNCE_MAILBOX_JOB_NAME, err: error instanceof Error ? error.name : "unknown", ...progress.summary },
       "The bounce mailbox check stopped part-way; it carries on from the last message it finished next run (#5517)",
     );
     throw new BounceMailboxRunError("FAILED");
   } finally {
+    if (progress.summary.reportsNotMarkedRead > 0) {
+      logger.warn(
+        { job: BOUNCE_MAILBOX_JOB_NAME, reportsNotMarkedRead: progress.summary.reportsNotMarkedRead },
+        "The bounce mailbox would not mark bounce reports as read; its user needs permission to set flags. The bounces still counted (#5517)",
+      );
+    }
     await session.close();
   }
 
-  await record("OK", progress.summary.bouncesApplied, { uidValidity: session.uidValidity, lastSeenUid: progress.lastSeenUid });
+  await record("OK", progress.summary.bouncesApplied, readSoFar());
   return { status: "SUCCESS", ...progress.summary };
 }
 

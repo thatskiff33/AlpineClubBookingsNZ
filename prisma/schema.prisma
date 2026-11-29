@@ -7435,8 +7435,9 @@ enum BounceMailboxCheckOutcome {
 }
 
 /// The mailbox a club's mail server sends "delivery failed" messages back to
-/// (#5517, `email/bounce-mailbox-*.ts`). The scheduled job reads it, read-only,
-/// for standard delivery status notifications about emails the app sent. A
+/// (#5517, `email/bounce-mailbox-*.ts`). The scheduled job reads it for
+/// standard delivery status notifications about emails the app sent, and marks
+/// each bounce report it has handled as read; it changes nothing else there. A
 /// singleton: no row, or a row with no host, means no mailbox is set up and
 /// the job does nothing. The password is in the encrypted credential store
 /// (provider "bounce-mailbox"), never here.
@@ -7460,6 +7461,11 @@ model BounceMailboxSettings {
   lastCheckedAt      DateTime?
   lastCheckOutcome   BounceMailboxCheckOutcome?
   lastBouncesApplied Int?
+
+  // How many messages the job has read in this mailbox that were not bounce
+  // reports. A count only: nothing about a message is kept. It moves with the
+  // read position, and starts again when the position does.
+  nonBounceMessagesSeen Int @default(0)
 
   updatedByMemberId String?
   createdAt         DateTime @default(now())

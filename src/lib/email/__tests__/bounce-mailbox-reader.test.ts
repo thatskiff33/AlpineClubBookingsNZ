@@ -3,8 +3,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 /**
  * #5517 (INV-INT-046): what the IMAP connection to the bounce mailbox is
  * allowed to do, against a stand-in for the IMAP library: TLS only, a public
- * server only, the folder opened read-only, bodies fetched only for delivery
- * reports, and failures read into the app's own words.
+ * server only, bodies fetched only for delivery reports, the read flag on one
+ * named message as the only change it can make, and failures read into the
+ * app's own words.
  */
 
 vi.mock("server-only", () => ({}));
@@ -16,6 +17,9 @@ const imap = vi.hoisted(() => ({
   search: vi.fn(),
   fetch: vi.fn(),
   fetchOne: vi.fn(),
+  messageFlagsAdd: vi.fn(),
+  // What the connection must never use: any other way to change a message.
+  otherChanges: vi.fn(),
   logout: vi.fn(),
   close: vi.fn(),
 }));
@@ -33,6 +37,13 @@ vi.mock("imapflow", () => ({
     search = imap.search;
     fetch = imap.fetch;
     fetchOne = imap.fetchOne;
+    messageFlagsAdd = imap.messageFlagsAdd;
+    messageFlagsSet = imap.otherChanges;
+    messageFlagsRemove = imap.otherChanges;
+    messageDelete = imap.otherChanges;
+    messageMove = imap.otherChanges;
+    messageCopy = imap.otherChanges;
+    append = imap.otherChanges;
     logout = imap.logout;
     close = imap.close;
   },
@@ -89,9 +100,9 @@ describe("openBounceMailbox", () => {
     expect(imap.options).toMatchObject({ secure: false, doSTARTTLS: true });
   });
 
-  it("opens the folder read-only", async () => {
+  it("opens the folder so a handled bounce report can be marked as read", async () => {
     const session = await openBounceMailbox(CONNECTION, OPTIONS);
-    expect(imap.mailboxOpen).toHaveBeenCalledWith("INBOX", { readOnly: true });
+    expect(imap.mailboxOpen).toHaveBeenCalledWith("INBOX", { readOnly: false });
     expect(session.uidValidity).toBe(77n);
   });
 
@@ -177,5 +188,38 @@ describe("a bounce mailbox session", () => {
     const session = await openBounceMailbox(CONNECTION, OPTIONS);
     await expect(session.source(11n, 1024)).resolves.toEqual(Buffer.from("raw"));
     expect(imap.fetchOne).toHaveBeenCalledWith("11", { uid: true, source: { start: 0, maxLength: 1024 } }, { uid: true });
+  });
+
+  it("marks only the one message it is asked to as read, adding that flag and no other", async () => {
+    imap.messageFlagsAdd.mockResolvedValue(true);
+    const session = await openBounceMailbox(CONNECTION, OPTIONS);
+    await expect(session.markSeen(11n)).resolves.toBe(true);
+    expect(imap.messageFlagsAdd).toHaveBeenCalledTimes(1);
+    expect(imap.messageFlagsAdd).toHaveBeenCalledWith("11", ["\\Seen"], { uid: true, silent: true });
+    expect(imap.otherChanges).not.toHaveBeenCalled();
+  });
+
+  it("says so, without failing, when the server will not set the flag", async () => {
+    imap.messageFlagsAdd.mockResolvedValue(false);
+    const session = await openBounceMailbox(CONNECTION, OPTIONS);
+    await expect(session.markSeen(11n)).resolves.toBe(false);
+  });
+
+  it("changes nothing in the mailbox by listing or reading: other mail keeps the flags it had", async () => {
+    imap.search.mockResolvedValue([11, 12]);
+    imap.fetch.mockReturnValue(
+      (async function* () {
+        yield { uid: 11, headers: Buffer.from("Content-Type: multipart/report; report-type=delivery-status; boundary=b\r\n\r\n") };
+        yield { uid: 12, headers: Buffer.from("Content-Type: text/plain\r\n\r\n") };
+      })(),
+    );
+    imap.fetchOne.mockResolvedValue({ uid: 11, source: Buffer.from("raw") });
+    const session = await openBounceMailbox(CONNECTION, OPTIONS);
+    await session.uidsAfter(0n, 10, new Date("2026-06-01T00:00:00.000Z"));
+    await session.deliveryReports([11n, 12n]);
+    await session.source(11n, 1024);
+    await session.close();
+    expect(imap.messageFlagsAdd).not.toHaveBeenCalled();
+    expect(imap.otherChanges).not.toHaveBeenCalled();
   });
 });

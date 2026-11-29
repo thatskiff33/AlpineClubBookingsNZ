@@ -12,9 +12,14 @@
  * 4. Two runs reading one temporary bounce at once, both having found its
  *    email still unmarked: one marks it and writes the suppression, the other
  *    writes nothing, and neither fails on the suppression's unique address.
- * 5. A position write from a run that read a mailbox an admin has since
+ * 5. The bounce report is marked as read and no other message is. Of mail
+ *    that is not a bounce report only a count is stored: it moves with the
+ *    read position, so a later run adds only what is new and two runs that
+ *    read the same message count it once, and it starts again with a new
+ *    folder.
+ * 6. A position write from a run that read a mailbox an admin has since
  *    replaced is dropped.
- * 6. Two saves racing, one moving the server with a new password and one
+ * 7. Two saves racing, one moving the server with a new password and one
  *    changing only the port, both having read the old server: the move,
  *    queued first, lands and the port-only save is refused, so the old server
  *    never comes back beside the new password.
@@ -64,16 +69,35 @@ function expiredBounce(messageId: string): Buffer {
   return Buffer.from(raw, "latin1");
 }
 
-/** A mailbox holding these messages under UIDVALIDITY 4000000000 (above Int's range). */
-function fakeMailbox(messages: Array<{ uid: bigint; raw: Buffer }>) {
-  return vi.fn(async () => ({
+type FakeMessage = { uid: bigint; raw: Buffer; /** True for mail whose headers say it is no delivery report. */ ordinary?: boolean };
+
+/**
+ * A mailbox holding these messages under UIDVALIDITY 4000000000 (above Int's
+ * range). `markedRead` lists the messages the job asked it to mark as read.
+ */
+function fakeMailbox(messages: FakeMessage[]) {
+  const markedRead: bigint[] = [];
+  const open = vi.fn(async () => ({
     uidValidity: 4_000_000_000n,
     uidsAfter: async (after: bigint, limit: number) => messages.map((m) => m.uid).filter((uid) => uid > after).slice(0, limit),
-    deliveryReports: async (uids: readonly bigint[]) => new Set(uids),
+    deliveryReports: async (uids: readonly bigint[]) =>
+      new Set(uids.filter((uid) => !messages.find((m) => m.uid === uid)?.ordinary)),
     source: async (uid: bigint) => messages.find((m) => m.uid === uid)?.raw ?? null,
+    markSeen: async (uid: bigint) => {
+      markedRead.push(uid);
+      return true;
+    },
     close: async () => undefined,
   }));
+  return Object.assign(open, { markedRead });
 }
+
+/** Mail that is not a delivery report: its content never reaches the database. */
+const ordinaryMail = (uid: bigint): FakeMessage => ({
+  uid,
+  raw: Buffer.from(`Subject: ${P} not a report\r\n\r\nHello`),
+  ordinary: true,
+});
 
 let prisma: (typeof import("@/lib/prisma"))["prisma"];
 let config: typeof import("../bounce-mailbox-config");
@@ -283,6 +307,41 @@ let resetCache: (typeof import("@/lib/integration-credentials"))["resetIntegrati
     expect(resolved.connection).toMatchObject({ host: "imap.elsewhere.example.net", password: "their password", port: 993 });
   });
 
+  it("marks the bounce report as read, and of other mail keeps only a count that moves with the read position", async () => {
+    await sent(NAMED_ID);
+    await nameMailbox();
+    const first = [ordinaryMail(20n), { uid: 21n, raw: postfixBounce(NAMED_ID) }, ordinaryMail(22n)];
+    const open = fakeMailbox(first);
+
+    await expect(runBounceMailboxJob({ open })).resolves.toMatchObject({
+      bouncesApplied: 1,
+      nonBounceMessages: 2,
+      reportsNotMarkedRead: 0,
+    });
+    expect(open.markedRead).toEqual([21n]);
+    expect(await config.getBounceMailboxStatus()).toMatchObject({ lastBouncesApplied: 1, nonBounceMessagesSeen: 2 });
+
+    // A later run reads only what has arrived since, and adds only that.
+    const second = [...first, ordinaryMail(23n)];
+    const later = fakeMailbox(second);
+    await runBounceMailboxJob({ open: later });
+    expect(later.markedRead).toEqual([]);
+    expect(await config.getBounceMailboxStatus()).toMatchObject({ nonBounceMessagesSeen: 3 });
+
+    // Two runs that both read the same new message count it once.
+    const third = [...second, ordinaryMail(24n)];
+    await Promise.all([runBounceMailboxJob({ open: fakeMailbox(third) }), runBounceMailboxJob({ open: fakeMailbox(third) })]);
+    expect(await config.getBounceMailboxStatus()).toMatchObject({ nonBounceMessagesSeen: 4 });
+
+    // Another folder is another mailbox: its count starts again.
+    await config.saveBounceMailboxSettings({
+      draft: { host: "mail.club.example.org", port: 993, tls: "IMPLICIT", username: `${P}-bounces@club.example.org`, folder: "Bounces" },
+      password: null,
+      actor: { kind: "admin", memberId: adminId },
+    });
+    expect(await config.getBounceMailboxStatus()).toMatchObject({ nonBounceMessagesSeen: 0 });
+  });
+
   it("drops a run's record once an admin has named another mailbox", async () => {
     await nameMailbox();
     const read = await config.resolveBounceMailboxConnection();
@@ -295,13 +354,14 @@ let resetCache: (typeof import("@/lib/integration-credentials"))["resetIntegrati
         checkedAt: NOW,
         outcome: "OK",
         bouncesApplied: 0,
-        position: { uidValidity: 9n, lastSeenUid: 99n },
+        progress: { from: { uidValidity: null, lastSeenUid: null }, uidValidity: 9n, lastSeenUid: 99n, nonBounceMessages: 4 },
       }),
     ).resolves.toBe(false);
     expect(await prisma.bounceMailboxSettings.findUniqueOrThrow({ where: { id: "default" } })).toMatchObject({
       host: "imap.elsewhere.example.net",
       uidValidity: null,
       lastSeenUid: null,
+      nonBounceMessagesSeen: 0,
     });
   });
 });

@@ -55,6 +55,7 @@ export async function getBounceMailboxStatus(): Promise<BounceMailboxStatus> {
     lastCheckedAt: row?.lastCheckedAt?.toISOString() ?? null,
     lastCheckOutcome: row?.lastCheckOutcome ?? null,
     lastBouncesApplied: row?.lastBouncesApplied ?? null,
+    nonBounceMessagesSeen: row?.nonBounceMessagesSeen ?? 0,
   };
 }
 
@@ -81,8 +82,9 @@ export type BounceMailboxSaveResult = { changedFields: string[]; passwordReplace
  * Save a validated draft and, when given, a new password, as one transaction
  * with its audit row. The password is required when no readable one is stored
  * or the server or user name changed. A new server, user name or folder is a
- * different mailbox, so the read position and the last check are cleared and
- * the job reads that mailbox from its start.
+ * different mailbox, so the read position, the last check and the count of
+ * messages that were not bounce reports are cleared, and the job reads that
+ * mailbox from its start.
  *
  * The write is claimed on the server and user name it read: a save racing
  * another that moved the server would otherwise put this save's old server
@@ -115,7 +117,7 @@ export async function saveBounceMailboxSettings(params: {
     const data = {
       ...draft,
       updatedByMemberId: actor.memberId,
-      ...(readPositionReset ? { uidValidity: null, lastSeenUid: null } : {}),
+      ...(readPositionReset ? { uidValidity: null, lastSeenUid: null, nonBounceMessagesSeen: 0 } : {}),
       ...(lastCheckCleared ? { lastCheckedAt: null, lastCheckOutcome: null, lastBouncesApplied: null } : {}),
     };
     if (row) {
@@ -235,31 +237,61 @@ export async function resolveBounceMailboxConnection(): Promise<BounceMailboxRes
   };
 }
 
+/** How far a run read, from where, and what it passed on the way. */
+export type BounceMailboxReadProgress = {
+  /** The stored position the run started from: its write is claimed on it. */
+  from: { uidValidity: bigint | null; lastSeenUid: bigint | null };
+  uidValidity: bigint;
+  lastSeenUid: bigint;
+  /** Messages it read past that were not bounce reports. A number, and nothing about them. */
+  nonBounceMessages: number;
+};
+
 /**
  * Record what a run found, and how far it read. Guarded on the mailbox the run
  * read: if an admin named another mailbox meanwhile, that save's fresh start
  * wins and this run's record is dropped.
+ *
+ * The position and the count of messages that were not bounce reports move
+ * together, in one write claimed on the position the run started from. A
+ * message is therefore counted once: a run that stopped part-way saves the
+ * count with how far it got, and of two runs that read the same messages only
+ * the first moves either. A folder whose UIDVALIDITY changed is read again
+ * from its start, so its count starts again with it.
  */
 export async function recordBounceMailboxCheck(params: {
   mailbox: Pick<BounceMailboxDraft, "host" | "username" | "folder">;
   checkedAt: Date;
   outcome: BounceMailboxCheckOutcome;
   bouncesApplied: number | null;
-  position?: { uidValidity: bigint; lastSeenUid: bigint };
+  progress?: BounceMailboxReadProgress;
 }): Promise<boolean> {
-  const { count } = await prisma.bounceMailboxSettings.updateMany({
-    where: {
-      id: BOUNCE_MAILBOX_SETTINGS_ID,
-      host: params.mailbox.host,
-      username: params.mailbox.username,
-      folder: params.mailbox.folder,
-    },
-    data: {
-      lastCheckedAt: params.checkedAt,
-      lastCheckOutcome: params.outcome,
-      lastBouncesApplied: params.bouncesApplied,
-      ...(params.position ?? {}),
-    },
-  });
+  const mailbox = {
+    id: BOUNCE_MAILBOX_SETTINGS_ID,
+    host: params.mailbox.host,
+    username: params.mailbox.username,
+    folder: params.mailbox.folder,
+  };
+  const check = {
+    lastCheckedAt: params.checkedAt,
+    lastCheckOutcome: params.outcome,
+    lastBouncesApplied: params.bouncesApplied,
+  };
+  if (params.progress) {
+    const { from, uidValidity, lastSeenUid, nonBounceMessages } = params.progress;
+    const moved = await prisma.bounceMailboxSettings.updateMany({
+      where: { ...mailbox, uidValidity: from.uidValidity, lastSeenUid: from.lastSeenUid },
+      data: {
+        ...check,
+        uidValidity,
+        lastSeenUid,
+        nonBounceMessagesSeen: from.uidValidity === uidValidity ? { increment: nonBounceMessages } : nonBounceMessages,
+      },
+    });
+    if (moved.count === 1) return true;
+    // Another run moved the position first and counted what it read; this
+    // one records only that it checked.
+  }
+  const { count } = await prisma.bounceMailboxSettings.updateMany({ where: mailbox, data: check });
   return count === 1;
 }

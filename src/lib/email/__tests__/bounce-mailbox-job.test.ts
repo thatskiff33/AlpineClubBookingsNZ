@@ -2,8 +2,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
  * #5517 (INV-INT-046): the bounce mailbox job against a fake mailbox. What it
- * reads, where it resumes, and what it records when the mailbox cannot be
- * reached or a message cannot be handled.
+ * reads, which messages it marks as read and which it only counts, where it
+ * resumes, and what it records when the mailbox cannot be reached or a message
+ * cannot be handled.
  */
 
 vi.mock("server-only", () => ({}));
@@ -36,7 +37,7 @@ type Message = { uid: bigint; report: boolean; body: string };
 
 /** A mailbox holding `messages`, recording what the job asked of it. */
 function fakeMailbox(messages: Message[], uidValidity = 9n) {
-  const asked = { sources: [] as bigint[], closed: false };
+  const asked = { sources: [] as bigint[], markedRead: [] as bigint[], closed: false, flagsAllowed: true };
   const session = {
     uidValidity,
     uidsAfter: vi.fn(async (after: bigint, limit: number) =>
@@ -50,6 +51,10 @@ function fakeMailbox(messages: Message[], uidValidity = 9n) {
       const message = messages.find((m) => m.uid === uid);
       return message ? Buffer.from(message.body) : null;
     }),
+    markSeen: vi.fn(async (uid: bigint) => {
+      if (asked.flagsAllowed) asked.markedRead.push(uid);
+      return asked.flagsAllowed;
+    }),
     close: vi.fn(async () => {
       asked.closed = true;
     }),
@@ -61,6 +66,8 @@ function configured(position: { uidValidity: bigint | null; lastSeenUid: bigint 
   mocks.resolve.mockResolvedValue({ state: "ready", connection: { ...MAILBOX, password: "secret", ...position } });
 }
 
+const NOT_READ_YET = { uidValidity: null, lastSeenUid: null };
+
 const MESSAGES: Message[] = [
   { uid: 5n, report: false, body: "newsletter" },
   { uid: 6n, report: true, body: "bounce-applied" },
@@ -71,9 +78,11 @@ const MESSAGES: Message[] = [
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.record.mockResolvedValue(true);
-  mocks.apply.mockImplementation(async (raw: Buffer) =>
-    raw.toString() === "bounce-applied" ? { outcome: "applied", emailLogsMarked: 1 } : { outcome: "names-no-email", emailLogsMarked: 0 },
-  );
+  mocks.apply.mockImplementation(async (raw: Buffer) => {
+    if (raw.toString() === "bounce-applied") return { outcome: "applied", emailLogsMarked: 1 };
+    if (raw.toString() === "delay-warning") return { outcome: "not-a-bounce", emailLogsMarked: 0 };
+    return { outcome: "names-no-email", emailLogsMarked: 0 };
+  });
 });
 
 describe("runBounceMailboxJob", () => {
@@ -97,6 +106,8 @@ describe("runBounceMailboxJob", () => {
       bouncesApplied: 1,
       emailsMarked: 1,
       reportsNamingNoEmail: 1,
+      nonBounceMessages: 2,
+      reportsNotMarkedRead: 0,
       stoppedEarly: false,
     });
     expect(mailbox.asked.sources).toEqual([6n, 7n]);
@@ -110,9 +121,54 @@ describe("runBounceMailboxJob", () => {
       checkedAt: NOW,
       outcome: "OK",
       bouncesApplied: 1,
-      position: { uidValidity: 9n, lastSeenUid: 8n },
+      progress: { from: NOT_READ_YET, uidValidity: 9n, lastSeenUid: 8n, nonBounceMessages: 2 },
     });
     expect(mailbox.asked.closed).toBe(true);
+  });
+
+  it("marks each bounce report it handled as read, and no other message", async () => {
+    configured();
+    const mailbox = fakeMailbox([...MESSAGES, { uid: 9n, report: true, body: "delay-warning" }]);
+
+    const result = await runBounceMailboxJob({ open: mailbox.open, now: () => NOW });
+
+    // The applied bounce and the one naming no email; not the newsletter, the
+    // auto-reply, or the notification that reported no failure.
+    expect(mailbox.asked.markedRead).toEqual([6n, 7n]);
+    expect(result).toMatchObject({ deliveryReports: 3, nonBounceMessages: 3, reportsNotMarkedRead: 0 });
+  });
+
+  it("marks a report as read only after its bounce is saved", async () => {
+    configured();
+    const mailbox = fakeMailbox(MESSAGES);
+    await runBounceMailboxJob({ open: mailbox.open, now: () => NOW });
+    const applied = mocks.apply.mock.invocationCallOrder[0] ?? Infinity;
+    const flagged = mailbox.session.markSeen.mock.invocationCallOrder[0] ?? -Infinity;
+    expect(flagged).toBeGreaterThan(applied);
+  });
+
+  it("still counts the bounce, and says so, when the server will not mark it as read", async () => {
+    configured();
+    const mailbox = fakeMailbox(MESSAGES);
+    mailbox.asked.flagsAllowed = false;
+
+    const result = await runBounceMailboxJob({ open: mailbox.open, now: () => NOW });
+
+    expect(result).toMatchObject({ status: "SUCCESS", bouncesApplied: 1, reportsNotMarkedRead: 2 });
+    expect(mocks.record).toHaveBeenCalledWith(
+      expect.objectContaining({ outcome: "OK", progress: expect.objectContaining({ lastSeenUid: 8n }) }),
+    );
+  });
+
+  it("counts mail that is not a bounce report from where it resumed, so a message is counted once", async () => {
+    configured({ uidValidity: 9n, lastSeenUid: 6n });
+    const mailbox = fakeMailbox(MESSAGES);
+    await runBounceMailboxJob({ open: mailbox.open, now: () => NOW });
+    expect(mocks.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        progress: { from: { uidValidity: 9n, lastSeenUid: 6n }, uidValidity: 9n, lastSeenUid: 8n, nonBounceMessages: 1 },
+      }),
+    );
   });
 
   it("resumes after the last message it read in the same folder generation", async () => {
@@ -141,7 +197,7 @@ describe("runBounceMailboxJob", () => {
       await expect(run).rejects.toBeInstanceOf(BounceMailboxRunError);
       await expect(run).rejects.toMatchObject({ outcome });
       // No position: the next run starts where the last good one stopped.
-      expect(mocks.record).toHaveBeenCalledWith({ mailbox: expect.anything(), checkedAt: NOW, outcome, bouncesApplied: null, position: undefined });
+      expect(mocks.record).toHaveBeenCalledWith({ mailbox: expect.anything(), checkedAt: NOW, outcome, bouncesApplied: null, progress: undefined });
       expect(mocks.apply).not.toHaveBeenCalled();
     },
   );
@@ -164,8 +220,14 @@ describe("runBounceMailboxJob", () => {
 
     await expect(runBounceMailboxJob({ open: mailbox.open, now: () => NOW })).rejects.toMatchObject({ outcome: "FAILED" });
     expect(mocks.record).toHaveBeenCalledWith(
-      expect.objectContaining({ outcome: "FAILED", bouncesApplied: 1, position: { uidValidity: 9n, lastSeenUid: 6n } }),
+      expect.objectContaining({
+        outcome: "FAILED",
+        bouncesApplied: 1,
+        progress: { from: NOT_READ_YET, uidValidity: 9n, lastSeenUid: 6n, nonBounceMessages: 1 },
+      }),
     );
+    // The report whose handling failed is not marked: the next run reads it again.
+    expect(mailbox.asked.markedRead).toEqual([6n]);
     expect(mailbox.asked.closed).toBe(true);
   });
 
@@ -175,7 +237,9 @@ describe("runBounceMailboxJob", () => {
     const elapsed = [0, BOUNCE_MAILBOX_RUN_LIMITS.budgetMs + 1];
     const result = await runBounceMailboxJob({ open: mailbox.open, now: () => NOW, elapsedMs: () => elapsed.shift() ?? Infinity });
     expect(result).toMatchObject({ status: "SUCCESS", messagesRead: 1, stoppedEarly: true });
-    expect(mocks.record).toHaveBeenCalledWith(expect.objectContaining({ outcome: "OK", position: { uidValidity: 9n, lastSeenUid: 5n } }));
+    expect(mocks.record).toHaveBeenCalledWith(
+      expect.objectContaining({ outcome: "OK", progress: { from: NOT_READ_YET, uidValidity: 9n, lastSeenUid: 5n, nonBounceMessages: 1 } }),
+    );
   });
 
   it("says it stopped early when a run's message limit was reached", async () => {

@@ -27,6 +27,7 @@ CREATE TABLE "BounceMailboxSettings" (
     "lastCheckedAt" TIMESTAMP(3),
     "lastCheckOutcome" "BounceMailboxCheckOutcome",
     "lastBouncesApplied" INTEGER,
+    "nonBounceMessagesSeen" INTEGER NOT NULL DEFAULT 0,
     "updatedByMemberId" TEXT,
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
