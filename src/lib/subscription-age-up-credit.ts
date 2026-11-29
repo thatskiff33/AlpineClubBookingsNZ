@@ -101,9 +101,8 @@ type SeasonInvoice =
 /**
  * Where the credit goes, from the season charge it was measured from. Pure:
  * `seasonEnded` is whether the club's today is past the season's last day.
- * Exported for its table test.
  */
-export function seasonInvoiceOf(input: {
+function seasonInvoiceOf(input: {
   seasonCharge: { id: string; xeroInvoiceId: string | null; status: string };
   subscription: { status: string; chargeCoverage: Array<{ chargeId: string }> };
   seasonEnded: boolean;
