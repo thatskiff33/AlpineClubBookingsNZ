@@ -209,7 +209,7 @@ async function linkInvoice(): Promise<void> {
 }
 
 /** An officer adds one paying non-member guest for the whole stay, through the real route; the member is emailed. */
-async function addPayingGuest(): Promise<{ additionalAmountCents: number }> {
+async function addPayingGuest(): Promise<{ additionalAmountCents: number; priceDiffCents: number }> {
   const { NextRequest } = await import("next/server");
   raceSession.current = { user: { id: OFFICER_ID, role: "ADMIN", accessRoles: ["ADMIN"], canLogin: true } };
   try {
