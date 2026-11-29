@@ -3500,7 +3500,7 @@ expiry has not yet reverted is revived this way. The restart moves only
 and the cross-lodge confirm's later phases treat it as the same offer. When
 less than the waitlist wait (`WAITLIST_NOTICE_SWEEP_AFTER_MS`) would remain,
 or no email can go, nothing is restarted. With too little left, or an owner
-address that is missing, a placeholder or on the SES suppression list (read
+address that is missing, a placeholder or on the email block list (read
 before the restart, outside its transaction), no offer email goes and the
 officers are alerted instead; with the booking's "No emails", the email is
 recorded as withheld, which counts as told.

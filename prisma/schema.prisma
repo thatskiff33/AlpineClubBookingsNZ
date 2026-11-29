@@ -7395,7 +7395,10 @@ model EmailSuppression {
   lastBounceType            String?
   lastBounceSubType         String?
   lastComplaintFeedbackType String?
-  lastSesMessageId          String?
+  /// The id the mail service gave the email in the latest report, whichever
+  /// service sent it (#5558). The column keeps its pre-#5469 name so the
+  /// rename needs no migration (docs/BLUE_GREEN_MIGRATION_POLICY.md).
+  lastProviderMessageId     String?                @map("lastSesMessageId")
   clearedAt                 DateTime?
   clearedById               String?
   clearReason               String?

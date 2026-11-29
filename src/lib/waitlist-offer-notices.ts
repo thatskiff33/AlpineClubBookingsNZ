@@ -34,7 +34,7 @@
  * (`sendOfferEmailFromSweep`) first reads the offer email's state
  * (`OfferEmailState`, review B): told, it clears; the email retry cron's, it
  * waits; undeliverable, or to an address no email can reach (none, a
- * placeholder, or SES-suppressed: round 2, item 6), it alerts the officers.
+ * placeholder, or suppressed: round 2, item 6), it alerts the officers.
  * Only an email that never reached its row is sent by the sweep, in order:
  * 1. restart the window in its own locked transaction
  *    (`restartWaitlistOfferWindow`): once per offer, and not at all when too

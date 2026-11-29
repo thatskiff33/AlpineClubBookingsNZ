@@ -46,7 +46,7 @@ type Suppression = {
   suppressedAt: Date | null;
   clearedAt: Date | null;
   lastEventType: string;
-  lastSesMessageId: string | null;
+  lastProviderMessageId: string | null;
   [key: string]: unknown;
 };
 
