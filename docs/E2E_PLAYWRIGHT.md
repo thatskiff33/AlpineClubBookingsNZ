@@ -1134,6 +1134,22 @@ record URLs when requests begin. A live Google loader returning 200 does not
 guarantee a hit will arrive (run 44464520408). Neither a quiet-period timeout
 nor the live service is a reliable readiness signal.
 
+### 10. An authenticator code is accepted once (issue #5610)
+
+The app refuses an authenticator code for a step at or before the last one it
+accepted for that member, and the suite runs on real time, so two sign-ins
+inside one 30-second step cannot both use "the current code". Every code a
+spec submits comes from `acceptableTotpCode(secret)` in
+`e2e/helpers/auth.ts`, never from otpauth directly: it uses the current step
+when that is past the last one used, otherwise the next step once, and when
+that is used too it waits (a bounded poll on the clock, at most one period)
+for the step after. It records the step per secret under
+`e2e/.auth/totp-steps/` before the code is submitted, so a retry never reuses
+an accepted code. The record is safe without a lock only because one sign-in
+runs at a time (`workers: 1`); raising the worker count needs a cross-process
+lock around it. The cost is real time: a persona signed in three times within
+half a minute waits for the third.
+
 ### What is deliberately NOT the fix
 
 Bumping `retries`, widening a `toBeVisible` timeout, `page.waitForTimeout`, or
