@@ -152,7 +152,7 @@ function providerMessageIdFromSendResult(
 }
 
 /** The two ids a `SENT` row stores for an accepted message. */
-type SentEmailIds = { messageId: string | null; providerMessageId: string | null };
+export type SentEmailIds = { messageId: string | null; providerMessageId: string | null };
 
 /**
  * What one send adds for the mail service, and the ids its `SENT` row then

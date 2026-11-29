@@ -1061,7 +1061,7 @@ resent automatically (#5298).
 
 - **Claim.** The sender must win `PENDING` at attempt 1 to `STARTED` before sending;
   `handover_lost` sends nothing. Sender and replay writes check row ownership. Retry
-  claims write `STARTED`. SES offers no idempotency key or delivery confirmation here.
+  claims write `STARTED`.
 - **Sweep.** Each 30-minute retry run checks up to 50 rows past
   `strandedQueuedAfterMs()`, ignoring rows older than seven days. Guarding each write
   against the row as read, it releases unclaimed first attempts for owner-retried alerts
@@ -1076,7 +1076,8 @@ resent automatically (#5298).
 - **No new lock** (`INV-LOCK-001`); in the writer index (`INV-LOCK-003`).
 - **Known limits.** Only a log line records a lost copy the sender hands to the job if
   that write fails or the sweep claimed the row first (the sender stalled past the
-  threshold). Release depends on the owner retrying: a past-cutoff marker beyond its
+  threshold). Late replay SENTs store no mail-server id; their bounces match no row.
+  Release depends on the owner retrying: a past-cutoff marker beyond its
   hard ceiling clears unsent. `owedOfficerAlertOutcome` alerts (bump, waitlist, hold-ended
   cancellation, saved-card-unusable) may arrive twice after a crash under their
   at-least-once contract. Classifying them as owner-retried would lose alerts when every
