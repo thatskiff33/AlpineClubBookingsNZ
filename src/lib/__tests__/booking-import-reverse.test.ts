@@ -184,6 +184,14 @@ describe("importedBookingTouches", () => {
     ]);
   });
 
+  it("names a refund seen only in the payment's refunded total, or only in a refund row", async () => {
+    // Either half alone is a touch: the total can move with no row behind it and a row can sit beside an unmoved total.
+    paidBooking("total-only").payment!.refundedAmountCents = 100;
+    expect(await touches("total-only", "imported")).toEqual(["Money has been refunded on it"]);
+    paidBooking("row-only", 60_000, { refunds: 1 });
+    expect(await touches("row-only", "imported")).toEqual(["Money has been refunded on it"]);
+  });
+
   it("names an unpaid booking at stage imported, and an edit seen only in the price", async () => {
     paidBooking("b1", 60_000, { status: BookingStatus.PAYMENT_PENDING, finalPriceCents: 61_000 });
     expect(await touches("b1", "imported")).toEqual(["It is no longer marked paid", "It has been edited since the import"]);
