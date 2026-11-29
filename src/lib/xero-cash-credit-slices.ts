@@ -27,6 +27,8 @@ import { buildXeroIdempotencyKey, startXeroSyncOperation } from "@/lib/xero-sync
 import { XERO_OUTBOX_APPLIED_CREDIT_CASH_RETURN_TYPE } from "@/lib/xero-operation-outbox-payload";
 import { XERO_RERUNNABLE_OPERATION_STATUSES } from "@/lib/xero-active-operation-statuses";
 import { appliedCreditSettledByCancel } from "@/lib/xero-applied-credit-ledger-state";
+import { XeroAppliedCreditOperationBusyError } from "@/lib/xero-applied-credit-operation-serialization";
+import { fillLotsInOrder, type AppliedCreditLot, type PlannedCashSlice } from "@/lib/xero-applied-credit-plan";
 
 /**
  * The Xero idempotency key of one allocation of a slice: its id, the cents
@@ -212,4 +214,76 @@ export async function memberCashReturnsInFlight(
     orderBy: { createdAt: "asc" },
   });
   return { returningCents: slices.reduce((sum, slice) => sum + slice.returningCents, 0), operations };
+}
+
+/**
+ * Refuse a draw that only the cents on their way back could fund. While the
+ * return is PENDING or RUNNING the allocation waits (PENDING again); once it
+ * has FAILED, only finance and an operator's retry move it, so the allocation
+ * fails too, naming it, rather than wait for ever.
+ */
+export async function assertCashReturnsLeaveEnough(
+  tx: Prisma.TransactionClient,
+  memberId: string,
+  lots: readonly AppliedCreditLot[],
+  appliedCents: number,
+): Promise<void> {
+  if (fillLotsInOrder(lots, appliedCents).outstanding <= 0) return;
+  const inFlight = await memberCashReturnsInFlight(tx, memberId);
+  if (inFlight.returningCents === 0) return;
+  const failed = inFlight.operations.find((operation) => operation.status === "FAILED" || operation.status === "PARTIAL");
+  if (failed) {
+    throw new Error(
+      `This allocation needs credit that is still being returned to its overpayment by Xero operation ${failed.id}, which failed: ${failed.lastErrorMessage ?? "no reason recorded"}. Retry that operation once finance has resolved it, then retry this one.`,
+    );
+  }
+  throw new XeroAppliedCreditOperationBusyError(
+    `This allocation waits for ${inFlight.returningCents} cents of overpayment-backed credit still on their way back in Xero`,
+    inFlight.operations[0]?.status ?? "PENDING",
+  );
+}
+
+/** The booking's overpayment slices that still hold cents, as `assertPlanKeepsCommittedSlices` reads a committed slice. */
+export async function committedCashSlices(
+  tx: Pick<Prisma.TransactionClient, "memberCreditCashAllocation">,
+  bookingId: string,
+): Promise<Array<{ memberCreditId: string; xeroCreditNoteId: string; amountCents: number }>> {
+  const rows = await tx.memberCreditCashAllocation.findMany({
+    where: { appliedToBookingId: bookingId, heldCents: { gt: 0 } },
+    select: { memberCreditId: true, xeroCashCreditId: true, heldCents: true },
+  });
+  return rows.map((row) => ({ memberCreditId: row.memberCreditId, xeroCreditNoteId: row.xeroCashCreditId, amountCents: row.heldCents }));
+}
+
+/**
+ * Write the plan's overpayment slices, one per (lot, booking). A retry finds
+ * its own rows at the planned cents and writes nothing. A slice the booking
+ * handed back in full is spent again on the same row: its generation was
+ * raised when Xero confirmed the return, so the new allocation's key is new
+ * even at the same amount. `assertPlanKeepsCommittedSlices` has already
+ * refused a plan that would move cents a slice still holds.
+ */
+export async function recordPlannedCashSlices(
+  tx: Prisma.TransactionClient,
+  bookingId: string,
+  slices: readonly PlannedCashSlice[],
+): Promise<void> {
+  for (const slice of slices) {
+    const key = { memberCreditId_appliedToBookingId: { memberCreditId: slice.memberCreditId, appliedToBookingId: bookingId } };
+    const existing = await tx.memberCreditCashAllocation.findUnique({ where: key, select: { id: true, heldCents: true, returningCents: true } });
+    if (!existing) {
+      await tx.memberCreditCashAllocation.create({
+        data: { memberCreditId: slice.memberCreditId, xeroCashCreditId: slice.xeroCashCreditId, appliedToBookingId: bookingId, heldCents: slice.amountCents },
+      });
+    } else if (existing.heldCents === 0 && existing.returningCents === 0) {
+      await tx.memberCreditCashAllocation.updateMany({
+        where: { id: existing.id, heldCents: 0, returningCents: 0 },
+        data: { heldCents: slice.amountCents, xeroAllocationId: null },
+      });
+    } else if (existing.heldCents !== slice.amountCents || existing.returningCents > 0) {
+      throw new XeroAppliedCreditOperationBusyError(
+        `Overpayment slice ${existing.id} is still being returned or holds other cents; booking ${bookingId}'s allocation waits for it`,
+      );
+    }
+  }
 }

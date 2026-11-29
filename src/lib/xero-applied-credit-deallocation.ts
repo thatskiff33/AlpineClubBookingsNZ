@@ -17,6 +17,7 @@ import {
 import {
   XERO_OUTBOX_APPLIED_CREDIT_ALLOCATION_TYPE,
   XERO_OUTBOX_APPLIED_CREDIT_DEALLOCATION_TYPE,
+  XERO_OUTBOX_APPLIED_CREDIT_CASH_RETURN_TYPE,
 } from "./xero-operation-outbox-payload";
 import { busyWhileCardAllocationUnfinished } from "./xero-card-allocation-busy";
 import {
@@ -711,6 +712,8 @@ export async function deallocateExcessAppliedCreditForBooking(
         in: [
           XERO_OUTBOX_APPLIED_CREDIT_ALLOCATION_TYPE,
           XERO_OUTBOX_APPLIED_CREDIT_DEALLOCATION_TYPE,
+          // #5204: an overpayment return changes the same invoice's allocations.
+          XERO_OUTBOX_APPLIED_CREDIT_CASH_RETURN_TYPE,
         ],
       },
       status: "RUNNING",

@@ -254,7 +254,7 @@ export type QueuedOutboxPayload =
 
 export interface QueuedOutboxExpectedOperation {
   entityType: "INVOICE" | "CREDIT_NOTE" | "ALLOCATION" | "CONTACT" | "PAYMENT";
-  operationType: "CREATE" | "UPDATE" | "ALLOCATE";
+  operationType: "CREATE" | "UPDATE" | "ALLOCATE" | "DELETE";
   localModels: ReadonlyArray<
     | "Member"
     | "Payment"

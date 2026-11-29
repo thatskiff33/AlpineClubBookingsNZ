@@ -14,6 +14,7 @@ import {
   subscriptionInvoiceChargeId,
   XERO_OUTBOX_APPLIED_CREDIT_ALLOCATION_TYPE,
   XERO_OUTBOX_APPLIED_CREDIT_DEALLOCATION_TYPE,
+  XERO_OUTBOX_APPLIED_CREDIT_CASH_RETURN_TYPE,
   XERO_OUTBOX_KEPT_LATE_CAPTURE_INVOICE_TYPE,
   XERO_OUTBOX_MODIFICATION_ACCOUNT_CREDIT_NOTE_TYPE,
   XERO_OUTBOX_MODIFICATION_CREDIT_NOTE_TYPE,
@@ -448,6 +449,10 @@ function appliedCreditRequeueType(
     return queueType;
   }
   if (queueType === XERO_OUTBOX_APPLIED_CREDIT_DEALLOCATION_TYPE && operation.operationType === "UPDATE") {
+    return queueType;
+  }
+  // #5204: the overpayment return, retried once finance has resolved Xero's refusal.
+  if (queueType === XERO_OUTBOX_APPLIED_CREDIT_CASH_RETURN_TYPE && operation.operationType === "DELETE") {
     return queueType;
   }
   return null;
@@ -1254,6 +1259,12 @@ export function getXeroOperationRetryMeta(operation: RetryableOperation): XeroOp
       ? { supported: true, reason: null }
       : { supported: false, reason: "Stored applied-credit deallocation payload is incomplete." };
   }
+  if (operation.entityType === "ALLOCATION" && operation.operationType === "DELETE") {
+    // #5204: retried through the outbox, like the other applied-credit ledger rows.
+    return readQueuedOutboxPayload(operation.requestPayload)?.queueType === XERO_OUTBOX_APPLIED_CREDIT_CASH_RETURN_TYPE
+      ? { supported: true, reason: null }
+      : { supported: false, reason: "Stored overpayment return payload is incomplete." };
+  }
 
   if (
     operation.entityType === "SUBSCRIPTION" &&
@@ -1353,10 +1364,11 @@ export async function retryXeroSyncOperation(
     }
     return {
       message:
-        appliedCreditType ===
-        XERO_OUTBOX_APPLIED_CREDIT_ALLOCATION_TYPE
+        appliedCreditType === XERO_OUTBOX_APPLIED_CREDIT_ALLOCATION_TYPE
           ? "Queued applied-credit allocation retry."
-          : "Queued applied-credit deallocation retry.",
+          : appliedCreditType === XERO_OUTBOX_APPLIED_CREDIT_CASH_RETURN_TYPE
+            ? "Queued overpayment return retry."
+            : "Queued applied-credit deallocation retry.",
     };
   }
 
