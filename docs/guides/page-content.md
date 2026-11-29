@@ -15,6 +15,11 @@ It also holds two site-wide controls: which **authoritative fee and policy
 blocks** may be published by content tokens, and the public header's **Book Now**
 button. Page Content is edited under the **content** permission area.
 
+The home, Join, Contact and Apply pages are built afresh on every visit by
+design, not stored like the other pages: they carry forms and per-visitor
+state, and the home page already keeps a one-minute copy for signed-out
+visitors (#2322, #5264).
+
 ## When you'd use it
 
 - You want to reword a public page (About, Rules, FAQ) or add a new page.
