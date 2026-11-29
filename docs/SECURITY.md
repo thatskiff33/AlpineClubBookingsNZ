@@ -648,8 +648,12 @@ free guessing oracle.
 
 **Stated limits.**
 
-- **No route asks yet.** The check and the dialog exist; #4619 decides where
-  they apply.
+- **The routes that ask are listed in `step-up-routes.ts` (#4619).** Until
+  #4620 turns the check on, none of them asks.
+- **Adding a factor does not yet ask for a fresh proof (#4620).** An
+  authenticator app's enrolment code starts the clock, and a just-added
+  passkey is offered by the dialog, so whoever holds an open session could
+  pass it. The check stays off while this is open.
 - **A passkey confirms the same way it signs in (`INV-AUTH-009`).** The dialog
   offers it only for a passkey this member has saved. The public key is not
   in the session or the audit row.
@@ -675,8 +679,11 @@ report, the reset button and both routes are absent or answer 404.
 passkey stamps `twoFactorGraceStartedAt` once, with the database clock. Grace
 is a club setting, 0 to 60 days (14 by default), counted in club days. After
 it, the officer reaches only the enrolment pages, the profile security card
-and sign-out. A required officer cannot delete their last passkey; the check
-runs under their member row lock.
+and sign-out. An officer who is also being made to change their password can
+still do that, because enrolment waits for it; the signed-in pages hold back
+the "confirm your details" wizard until they have enrolled, because it would
+cover the passkey card and could not be saved. A required officer cannot
+delete their last passkey; the check runs under their member row lock.
 
 **Lost factor.** Another Full Admin opens the member and resets it after
 confirming it is them (step-up, `INV-AUTH-010`). They cannot reset
@@ -693,7 +700,10 @@ Admin lost their factor runs, on the server,
 
 **Stated limits.** The report lists who is required and not yet enrolled; it
 is a Full Admin view only. An emailed code still signs a member in where the
-club-wide module allows it; it just does not meet this rule.
+club-wide module allows it; it just does not meet this rule. While the
+club-wide module is off, an enrolled officer's app or passkey is not yet asked
+for at sign-in, only at "Confirm it's you", which falls short of
+`INV-AUTH-012`. The release constant stays off while this is open (#4620).
 
 ## AI app connections (ALP-653)
 
@@ -998,6 +1008,50 @@ conditions hold: behind more than one proxy the nearest hop must resolve and
 overwrite the header, and with no proxy the caller sets both headers freely.
 Not every audit row holds a visitor's address in that column: a scheduled job
 can record its own tag there, and a row written without a request has none.
+
+## The site's own address in links (GHSA-q9f4-243m-6f54)
+
+Audience: Operator, Developer.
+
+The site's own origin comes from configuration, `NEXTAUTH_URL`, and server code
+reads it through `getAppBaseUrl()` in `src/lib/app-url.ts`. That function takes
+no argument. The address a request claims (`Host`, `X-Forwarded-Host`,
+`request.nextUrl`, which Next.js derives from them, and `request.url`) is
+whatever the caller sent wherever a proxy does not overwrite it, so no link,
+redirect or stored address is based on it. With no `NEXTAUTH_URL` set the
+origin is the built-in `http://localhost:3000`.
+
+Where a member tells the app which page they were on (the issue-report widget
+posts the browser's address), `rebaseOntoAppOrigin()` keeps the path, query and
+fragment and places them on the configured origin. The host that was sent is
+discarded. `src/lib/issue-report-page-url.ts` applies it when a report is
+stored and again when the admin list and detail read one, so a row written
+before this rule is held to it as well.
+
+`src/lib/__tests__/request-origin-census.test.ts` fails on a new read of the
+request's host, or of the request's address as a base address, outside the two
+expressions it lists with their reasons. Both send the value back only to the
+caller who supplied it: the Content-Security-Policy for the display pages adds
+the request's own origin, and the sign-in rate-limit answer carries a login
+address built from the request's own URL. The census matches text and names in
+its header what it cannot see.
+
+What this does not cover:
+
+- Many email builders read `NEXTAUTH_URL` directly instead of calling
+  `getAppBaseUrl()`. They use the configured value, not the request's.
+- Pages in the browser build share links from the address the browser is on.
+- A member's own words in an alert (a page title, a description) are shown as
+  escaped text. The app makes none of it a link, but a mail client may turn an
+  address a member typed into one.
+
+Before this rule, the issue-report route accepted an origin taken from
+`X-Forwarded-Host` or `Host`; three other places fell back to the request's
+origin, and five redirects to the request's URL, when `NEXTAUTH_URL` was unset.
+In a deployment where a caller could set those headers, a signed-in member
+could make the link in the officers' issue-report alert, and the page link in
+the admin issue-report page, point at another site. The reference deployment
+was not affected: its Caddy sets the forwarded headers itself.
 
 ## Token-bearing URL paths
 
