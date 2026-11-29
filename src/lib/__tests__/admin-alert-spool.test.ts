@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -12,6 +12,13 @@ vi.mock("@/lib/prisma", async () => {
   const { createAlertCooldownFake } = await import("./helpers/alert-cooldown-fake");
   db.fake = createAlertCooldownFake();
   return { prisma: { alertCooldown: db.fake.delegate } };
+});
+const fsCalls = vi.hoisted(() => ({ rename: null as unknown as ReturnType<typeof vi.fn>, unlink: null as unknown as ReturnType<typeof vi.fn> }));
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = (await importOriginal()) as typeof import("node:fs/promises");
+  fsCalls.rename = vi.fn(actual.rename);
+  fsCalls.unlink = vi.fn(actual.unlink);
+  return { ...actual, default: actual, rename: fsCalls.rename, unlink: fsCalls.unlink };
 });
 const logger = vi.hoisted(() => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }));
 vi.mock("@/lib/logger", () => ({ default: logger }));
@@ -28,6 +35,9 @@ const T0 = new Date("2026-07-01T00:00:00.000Z");
 const KEY = "once-ever-owed:capacity-race-refund-shortfall:b1";
 const REPLAY = { label: "shortfall alert", alert: { kind: "payment-recovery", bookingId: "b1", amountCents: 2000, paymentIntentId: "pi_1", errorMessage: "Refund $20.00 by hand" } };
 const LOG = { label: "shortfall alert", context: { bookingId: "b1" } };
+const GIVE_UP_MS = 7 * 86_400_000;
+const ingest = (now = T0) => ingestSpooledAlerts(now, { giveUpAfterMs: GIVE_UP_MS });
+const fsError = (code: string) => Object.assign(new Error(code), { code });
 const owed = (key = KEY, now = T0) => ({ key, due: "after-retry" as const, retryAfterMs: 0, replayAlert: REPLAY, now });
 
 let root: string;
@@ -38,6 +48,8 @@ const databaseDown = () => vi.spyOn(db.fake.delegate, "create").mockRejectedValu
 beforeEach(() => {
   vi.clearAllMocks();
   vi.restoreAllMocks();
+  fsCalls.rename.mockReset();
+  fsCalls.unlink.mockReset();
   db.fake.reset();
   root = mkdtempSync(path.join(tmpdir(), "admin-alert-spool-test-"));
   dir = path.join(root, "spool");
@@ -103,14 +115,14 @@ describe("ingestSpooledAlerts", () => {
   }
 
   it("finds nothing when no alert was ever spooled", async () => {
-    await expect(ingestSpooledAlerts(T0)).resolves.toEqual({ ingested: 0, failed: 0 });
+    await expect(ingest()).resolves.toEqual({ ingested: 0, dropped: 0, failed: 0 });
   });
 
   it("writes the row the database refused, stamped when it was raised, and deletes the file", async () => {
     const raisedAt = new Date(T0.getTime() - 3_600_000);
     await spool(KEY, raisedAt);
 
-    await expect(ingestSpooledAlerts(T0)).resolves.toEqual({ ingested: 1, failed: 0 });
+    await expect(ingest()).resolves.toEqual({ ingested: 1, dropped: 0, failed: 0 });
     expect(db.fake.rows.get(KEY)).toMatchObject({ lastAlertedAt: raisedAt, replayAlert: REPLAY });
     expect(files()).toEqual([]);
   });
@@ -119,10 +131,10 @@ describe("ingestSpooledAlerts", () => {
     await spool();
     const [name] = files();
     const copy = readFileSync(path.join(dir, name!), "utf8");
-    await ingestSpooledAlerts(T0);
+    await ingest();
     writeFileSync(path.join(dir, name!), copy);
 
-    await expect(ingestSpooledAlerts(T0)).resolves.toEqual({ ingested: 1, failed: 0 });
+    await expect(ingest()).resolves.toEqual({ ingested: 1, dropped: 0, failed: 0 });
     expect([...db.fake.rows.keys()]).toEqual([KEY]);
     expect(files()).toEqual([]);
   });
@@ -130,7 +142,7 @@ describe("ingestSpooledAlerts", () => {
   it("keeps the file for the next run while the database still refuses it", async () => {
     await spool();
     databaseDown();
-    await expect(ingestSpooledAlerts(T0)).resolves.toEqual({ ingested: 0, failed: 1 });
+    await expect(ingest()).resolves.toEqual({ ingested: 0, dropped: 0, failed: 1 });
     expect(files()).toHaveLength(1);
   });
 
@@ -139,9 +151,58 @@ describe("ingestSpooledAlerts", () => {
     writeFileSync(path.join(dir, "garbled.json"), "{not json");
     writeFileSync(path.join(dir, "future.json"), JSON.stringify({ v: 2, key: "k" }));
 
-    await expect(ingestSpooledAlerts(T0)).resolves.toEqual({ ingested: 1, failed: 0 });
+    await expect(ingest()).resolves.toEqual({ ingested: 1, dropped: 0, failed: 0 });
     expect(files()).toEqual([]);
     expect(logger.error).toHaveBeenCalledWith(expect.anything(), expect.stringContaining("cannot read"));
+  });
+
+  it("writes no row for a file it cannot claim, however many runs, and leaves the file", async () => {
+    await spool();
+    fsCalls.rename.mockRejectedValue(fsError("EROFS"));
+
+    for (let run = 0; run < 3; run += 1) await expect(ingest()).resolves.toEqual({ ingested: 0, dropped: 0, failed: 1 });
+    expect(db.fake.rows.size).toBe(0);
+    expect(files()).toHaveLength(1);
+  });
+
+  it("renames aside a file whose delete fails after its row is written, so a drained row is never written again", async () => {
+    await spool();
+    fsCalls.unlink.mockRejectedValueOnce(fsError("EPERM"));
+
+    await expect(ingest()).resolves.toEqual({ ingested: 1, dropped: 0, failed: 0 });
+    expect(files()).toEqual([expect.stringMatching(/^\.ingested-/)]);
+    db.fake.rows.delete(KEY); // the drain sent the alert and cleared its row
+
+    await expect(ingest(new Date(T0.getTime() + 15 * 60_000))).resolves.toEqual({ ingested: 0, dropped: 0, failed: 0 });
+    await ingest(new Date(T0.getTime() + 2 * 3_600_000));
+    expect(db.fake.rows.size).toBe(0);
+    expect(files()).toEqual([]);
+  });
+
+  it("hands back a claim a crash left before its row was written, once it is an hour old", async () => {
+    await spool();
+    const [name] = files();
+    const claim = `.ingesting-${T0.getTime() - 30 * 60_000}-00000000-0000-4000-8000-000000000000-${name!}`;
+    renameSync(path.join(dir, name!), path.join(dir, claim));
+
+    await expect(ingest()).resolves.toEqual({ ingested: 0, dropped: 0, failed: 0 });
+    expect(files()).toEqual([claim]);
+    await ingest(new Date(T0.getTime() + 31 * 60_000));
+    expect(files()).toEqual([name]);
+    await expect(ingest(new Date(T0.getTime() + 32 * 60_000))).resolves.toEqual({ ingested: 1, dropped: 0, failed: 0 });
+    expect(db.fake.rows.get(KEY)).toMatchObject({ lastAlertedAt: T0 });
+    expect(files()).toEqual([]);
+  });
+
+  it("gives up, with an error, on a file the database has refused for the owed row's give-up period", async () => {
+    await spool();
+    vi.spyOn(db.fake.delegate, "create").mockRejectedValue(new Error("invalid byte sequence for encoding UTF8: 0x00"));
+
+    await expect(ingest(new Date(T0.getTime() + GIVE_UP_MS - 1))).resolves.toEqual({ ingested: 0, dropped: 0, failed: 1 });
+    expect(files()).toHaveLength(1);
+    await expect(ingest(new Date(T0.getTime() + GIVE_UP_MS))).resolves.toEqual({ ingested: 0, dropped: 1, failed: 0 });
+    expect(files()).toEqual([]);
+    expect(logger.error).toHaveBeenCalledWith(expect.objectContaining({ key: KEY }), expect.stringContaining("Gave up on a spooled admin alert"));
   });
 
   it("removes a temporary file an unfinished write left, once it is an hour old", async () => {
@@ -151,9 +212,9 @@ describe("ingestSpooledAlerts", () => {
     const written = new Date(T0.getTime() - 30 * 60_000);
     utimesSync(temp, written, written);
 
-    await ingestSpooledAlerts(T0);
+    await ingest();
     expect(files()).toEqual([".tmp-abandoned"]);
-    await ingestSpooledAlerts(new Date(T0.getTime() + 31 * 60_000));
+    await ingest(new Date(T0.getTime() + 31 * 60_000));
     expect(files()).toEqual([]);
   });
 });

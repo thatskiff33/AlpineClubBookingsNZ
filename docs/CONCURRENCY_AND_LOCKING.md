@@ -2961,10 +2961,13 @@ mispricing a booking.
 
 - **Owed-alert spool ingest** — `src/lib/admin-alert-spool.ts`
   (`markAlertOwedOrSpool`, `ingestSpooledAlerts`, #5297, `INV-INT-045`),
-  called first by `sweepOnceEverAlerts`. A spooled owed row is written with
+  called first by `sweepOnceEverAlerts`. Each file is first renamed to a
+  `.ingesting-` claim, so of two sweeps only one reads it and a file that
+  cannot be renamed is never written; the owed row is written with
   `markAlertOwed`'s plain `create`, a duplicate key ignored, and only then is
-  its file deleted; two sweeps or a re-read after a crash write one row. The
-  file itself is replaced by an atomic rename, one per key. Nothing here sends:
+  the claim deleted (or renamed aside, never read again). A claim a crash left
+  is handed back after an hour. The file itself is replaced by an atomic
+  rename, one per key. Nothing here sends:
   the send is the once-ever claim's, registered above. No transaction, no
   advisory key, tier or order (INV-LOCK-001, INV-LOCK-002); this entry is the
   site's registration (INV-LOCK-003).

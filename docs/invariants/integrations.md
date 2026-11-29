@@ -1103,13 +1103,13 @@ the database answers, never twice (owner decision, 20 Nov 2026).
 - **No second channel.** The spool never sends: a direct send would have no
   claim or `EmailLog` row. The error log line (Sentry when configured) is the
   signal as it fires.
-- **Ingest.** The once-ever alert sweep first moves each file into the
-  database through `markAlertOwed`, which only creates and ignores a duplicate,
-  stamped when spooled, then deletes the file. A crash between the two writes
-  nothing new. The sweep sends only through the alert's once-ever claim, so a
-  file for an alert sent meanwhile is settled unsent, a lost-reply claim is
-  given back after 15 minutes first, and an email row a crash left `QUEUED`
-  is `INV-INT-043`'s alone. The 7-day give-up runs from the spool time.
+- **Ingest.** The once-ever alert sweep renames each file to a claim (one it
+  cannot rename is skipped), writes it through create-only `markAlertOwed`
+  stamped when spooled, then deletes the claim or renames it aside, never
+  re-read. A crash's claim is handed back after an hour. Sends go only through
+  the once-ever claim: an alert sent meanwhile is settled unsent, a lost-reply
+  claim given back after 15 minutes, a `QUEUED` email row `INV-INT-043`'s.
+  The 7-day give-up runs from the spool time, file included.
 - **Privacy.** A file holds exactly the owed row's fields: ids, cents and
   error text. Mode 0600 in a 0700 directory, outside anything web-served, not
   backed up, deleted once ingested, at most 500 files; an unreadable one is

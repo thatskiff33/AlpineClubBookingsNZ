@@ -45,6 +45,11 @@ export const ADMIN_ALERT_SPOOL_MAX_FILES = 500;
 const ABANDONED_TEMP_MS = 60 * 60_000;
 const TEMP_PREFIX = ".tmp-";
 const SPOOL_SUFFIX = ".json";
+/** A file a sweep has taken to write: `.ingesting-<claimed at, ms>-<uuid>-<spool file name>`. */
+const CLAIM_PREFIX = ".ingesting-";
+const CLAIM_NAME = /^\.ingesting-(\d+)-[0-9a-f-]{36}-(.+\.json)$/;
+/** A claim whose row is written but whose delete failed; deleted when it can be, never read. */
+const INGESTED_PREFIX = ".ingested-";
 
 /**
  * `ADMIN_ALERT_SPOOL_DIR`, or `.admin-alert-spool` under the working directory.
@@ -119,14 +124,21 @@ async function spoolOwedAlert(owed: OwedAlert & { now: Date }): Promise<boolean>
 }
 
 /**
- * Move every spooled owed row into the database, then delete its file. The
- * write only creates and ignores a row already there, so a file read twice (a
- * crash before its delete, or two sweeps at once) writes one row. A file this
- * release cannot read is logged and deleted. Never throws; `failed` counts
- * what could not be read or written, left for the next run.
+ * Move every spooled owed row into the database, then delete its file. A file
+ * is first renamed to a claim (`.ingesting-…`), so a file the sweep cannot
+ * rename is left alone and never written twice, and one whose delete fails
+ * after its row is written is renamed aside (`.ingested-…`) and never read
+ * again. The write only creates and ignores a row already there, so a claim
+ * a crash left, handed back after an hour, writes no second row while the
+ * first is still owed. A file this release cannot read is logged and deleted;
+ * one the database has refused for `giveUpAfterMs` since it was spooled is
+ * logged and dropped. Never throws; `failed` counts what is left for the next run.
  */
-export async function ingestSpooledAlerts(now: Date = new Date()): Promise<{ ingested: number; failed: number }> {
-  const result = { ingested: 0, failed: 0 };
+export async function ingestSpooledAlerts(
+  now: Date,
+  { giveUpAfterMs }: { giveUpAfterMs: number },
+): Promise<SpoolIngestResult> {
+  const result: SpoolIngestResult = { ingested: 0, dropped: 0, failed: 0 };
   const dir = adminAlertSpoolDir();
   let names: string[];
   try {
@@ -140,25 +152,39 @@ export async function ingestSpooledAlerts(now: Date = new Date()): Promise<{ ing
   for (const name of names.sort()) {
     const file = path.join(dir, name);
     if (name.startsWith(TEMP_PREFIX)) await removeAbandonedTemp(file, now);
-    else if (name.endsWith(SPOOL_SUFFIX)) await ingestFile(file, result);
+    else if (name.startsWith(INGESTED_PREFIX)) await unlink(file).catch(() => undefined);
+    else if (name.startsWith(CLAIM_PREFIX)) await handBackStaleClaim(dir, name, now);
+    else if (name.endsWith(SPOOL_SUFFIX)) await ingestFile(dir, name, now, giveUpAfterMs, result);
   }
   return result;
 }
 
-async function ingestFile(file: string, result: { ingested: number; failed: number }): Promise<void> {
-  let text: string;
+export type SpoolIngestResult = { ingested: number; dropped: number; failed: number };
+
+async function ingestFile(dir: string, name: string, now: Date, giveUpAfterMs: number, result: SpoolIngestResult): Promise<void> {
+  const file = path.join(dir, name);
+  const claim = path.join(dir, `${CLAIM_PREFIX}${now.getTime()}-${randomUUID()}-${name}`);
   try {
-    text = await readFile(file, "utf8");
+    await rename(file, claim);
   } catch (err) {
     if (isMissing(err)) return;
     result.failed += 1;
+    logger.error({ err, file }, "Failed to claim a spooled admin alert; it is left on disk and not written until it can be (#5297)");
+    return;
+  }
+  let text: string;
+  try {
+    text = await readFile(claim, "utf8");
+  } catch (err) {
+    result.failed += 1;
     logger.error({ err, file }, "Failed to read a spooled admin alert");
+    await handBack(claim, file);
     return;
   }
   const record = parseSpooledOwedAlert(text);
   if (!record) {
     logger.error({ file }, "Dropped a spooled admin alert this release cannot read; the error log is its only record (#5297)");
-    await removeSpoolFile(file, result);
+    await removeClaim(claim, result);
     return;
   }
   try {
@@ -170,17 +196,67 @@ async function ingestFile(file: string, result: { ingested: number; failed: numb
       now: new Date(record.spooledAt),
     });
   } catch (err) {
+    if (now.getTime() - new Date(record.spooledAt).getTime() >= giveUpAfterMs) {
+      result.dropped += 1;
+      logger.error(
+        { err, key: record.key, spooledAt: record.spooledAt },
+        "Gave up on a spooled admin alert the database has refused since it was spooled; the error log is its only record (#5297)",
+      );
+      await removeClaim(claim, result);
+      return;
+    }
     result.failed += 1;
     logger.error({ err, key: record.key }, "Failed to move a spooled admin alert into the database; the next sweep tries again");
+    await handBack(claim, file);
     return;
   }
-  if (await removeSpoolFile(file, result)) {
-    result.ingested += 1;
-    logger.warn(
-      { key: record.key, spooledAt: record.spooledAt },
-      "Moved an admin alert kept on disk during a database outage into the database (#5297)",
-    );
+  result.ingested += 1;
+  logger.warn(
+    { key: record.key, spooledAt: record.spooledAt },
+    "Moved an admin alert kept on disk during a database outage into the database (#5297)",
+  );
+  await removeClaim(claim, result);
+}
+
+/**
+ * Delete a claim, or rename it aside (`.ingested-…`) when the delete fails, so
+ * it is never read again. Only a claim neither can touch is left as it is: a
+ * directory that refuses both refuses the hand-back too.
+ */
+async function removeClaim(claim: string, result: { failed: number }): Promise<void> {
+  try {
+    await unlink(claim);
+    return;
+  } catch (err) {
+    if (isMissing(err)) return;
+    try {
+      await rename(claim, path.join(path.dirname(claim), `${INGESTED_PREFIX}${randomUUID()}`));
+      logger.warn({ err, file: claim }, "Failed to delete a spooled admin alert; renamed it aside, never to be read again (#5297)");
+    } catch (renameErr) {
+      result.failed += 1;
+      logger.error(
+        { err: renameErr, file: claim },
+        "Failed to delete or rename aside a spooled admin alert; it stays claimed, and is only handed back once its directory can be written (#5297)",
+      );
+    }
   }
+}
+
+/** Return a claim to its spool name, unless a newer file for the same key is there. */
+async function handBack(claim: string, file: string): Promise<void> {
+  try {
+    if (await exists(file)) await unlink(claim);
+    else await rename(claim, file);
+  } catch (err) {
+    if (!isMissing(err)) logger.error({ err, file: claim }, "Failed to hand back a claimed admin alert; the sweep tries again in an hour (#5297)");
+  }
+}
+
+/** A claim older than an hour was left by a sweep that crashed before writing its row: hand it back. */
+async function handBackStaleClaim(dir: string, name: string, now: Date): Promise<void> {
+  const match = CLAIM_NAME.exec(name);
+  if (!match || now.getTime() - Number(match[1]) < ABANDONED_TEMP_MS) return;
+  await handBack(path.join(dir, name), path.join(dir, match[2]!));
 }
 
 function parseSpooledOwedAlert(text: string): SpooledOwedAlert | null {
@@ -205,19 +281,6 @@ function parseSpooledOwedAlert(text: string): SpooledOwedAlert | null {
     ...(replayAlert === undefined ? {} : { replayAlert: replayAlert as Prisma.InputJsonObject }),
     spooledAt,
   };
-}
-
-/** Returns whether the file is gone. */
-async function removeSpoolFile(file: string, result: { failed: number }): Promise<boolean> {
-  try {
-    await unlink(file);
-    return true;
-  } catch (err) {
-    if (isMissing(err)) return true;
-    result.failed += 1;
-    logger.error({ err, file }, "Failed to delete a spooled admin alert; the next sweep reads it again and writes nothing new");
-    return false;
-  }
 }
 
 async function removeAbandonedTemp(file: string, now: Date): Promise<void> {

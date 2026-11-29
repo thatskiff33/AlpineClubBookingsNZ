@@ -38,8 +38,15 @@ import { exactPrefix } from "@/lib/prisma-exact-prefix";
  * read or written, for the run's warning.
  */
 export async function sweepOnceEverAlerts(now: Date = new Date()): Promise<OnceEverAlertSweepResult> {
-  const spool = await ingestSpooledAlerts(now);
-  const result: OnceEverAlertSweepResult = { spooled: spool.ingested, released: 0, resent: 0, settled: 0, dropped: 0, failed: spool.failed };
+  const spool = await ingestSpooledAlerts(now, { giveUpAfterMs: ONCE_EVER_OWED_GIVE_UP_MS });
+  const result: OnceEverAlertSweepResult = {
+    spooled: spool.ingested,
+    released: 0,
+    resent: 0,
+    settled: 0,
+    dropped: spool.dropped,
+    failed: spool.failed,
+  };
   await releaseStaleUnsentClaims(now, result);
   await drainOwedAlerts(now, result);
   return result;
@@ -54,7 +61,7 @@ export type OnceEverAlertSweepResult = {
   resent: number;
   /** Owed rows whose alert was already sent. */
   settled: number;
-  /** Owed rows given up on, each logged as an error. */
+  /** Owed rows, or spooled files the database kept refusing, given up on; each logged as an error. */
   dropped: number;
   /** Reads or writes that failed; retried next run. */
   failed: number;

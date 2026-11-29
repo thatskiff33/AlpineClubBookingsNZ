@@ -5569,8 +5569,9 @@ awaiting send, 15 minutes on -> once-ever-alert-sweep gives it back -> no claim
 no claim -> the caller's next run claims and sends
 raised-once alert -> stored owed row -> sweep re-sends while no claim holds it
   -> settled once kept; dropped with an error after 7 days
-owed row refused by the database -> spool file (one per key) -> sweep writes
-  the owed row, deletes the file -> as a stored owed row above
+owed row refused by the database -> spool file (one per key) -> sweep renames
+  it to a claim, writes the owed row, deletes the claim -> as a stored owed row
+  above; refused for 7 days -> dropped with an error
 ```
 
 The give-back and the first email row race on the `AlertCooldown` row's lock:
