@@ -151,7 +151,7 @@ export function auditPrerenderManifest(manifest) {
         `${route} is prerendered at BUILD time (manifest routes). A build has no ` +
           "database and no request, so it would freeze an empty page carrying inline " +
           "scripts with no CSP nonce. It must keep `export const dynamic = " +
-          '"force-dynamic"` until #2352 slice 2 answers the build-time nonce question.',
+          '"force-dynamic"`: it is built on every visit by design (#5264).',
       );
     }
     if (dynamicRoutes.includes(route)) {
