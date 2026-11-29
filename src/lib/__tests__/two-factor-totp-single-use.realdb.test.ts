@@ -76,7 +76,7 @@ async function storedStep(): Promise<number | null> {
   return row.totpLastAcceptedStep;
 }
 
-(RUN ? describe : describe.skip)("an authenticator code is accepted once — real PostgreSQL (#5610)", { timeout: 120_000 }, () => {
+(RUN ? describe : describe.skip)("an authenticator code is accepted once, against real PostgreSQL (#5610)", { timeout: 120_000 }, () => {
   beforeAll(async () => {
     const url = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
     assertSafeRaceDbUrl(url, "#5610 authenticator single use");

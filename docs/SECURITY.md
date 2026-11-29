@@ -660,6 +660,45 @@ free guessing oracle.
 - **During a blue/green cutover the old slot has no stamp and no check.** The
   migration only adds the challenge table. Draining code never reads it.
 
+## Single-use authenticator codes (#5610)
+
+Audience: Operator, Developer.
+
+**Why.** An authenticator-app code is accepted for its 30-second step and one
+step either side, so allowing for a phone clock that is slightly out. Emailed
+codes and recovery codes were already single-use; an authenticator code could
+be accepted again within that time. Now it is accepted once, as RFC 6238
+section 5.2 recommends (`INV-AUTH-014`).
+
+**What a member sees.** Nothing, normally. A member who signs in, or confirms
+it is them, twice inside the same half-minute is told the code did not match
+the second time, and enters the next code their app shows. The refusal is the
+same answer as a wrong code and counts toward the same two-factor lockout (five
+failures, then fifteen minutes).
+
+**What is stored.** `Member.totpLastAcceptedStep`, the time step of the last
+code accepted: a whole number, not a secret, and never logged with a code. A
+correct code is accepted by one guarded update that records its step only while
+the stored step is lower; a code for that step or an earlier one is refused.
+Enrolment saves the step of the code that enrolled the app, so that code cannot
+then be used to sign in. Clearing the app (an officer reset, an account
+erasure, retention anonymisation, or a switch to emailed codes) clears the
+step with it.
+
+**Stated limits.**
+
+- **Single use is complete once the previous release has drained.** During a
+  blue/green switch the old colour neither reads nor records the step, so a
+  code it accepts is not recorded, and it can accept a code the new colour has
+  already used. The migration only adds the column.
+- **A code one step ahead uses up the current step too.** If a phone runs
+  slightly fast and its next code is accepted, every code up to that step is
+  then refused, so the member's next attempt may wait for one more code.
+- **A data-key re-wrap at the same instant refuses one attempt.** The claim is
+  guarded on the stored secret it read, as recovery codes are on their hash, so
+  a secret re-written under a new key between the read and the claim refuses
+  that code. The member enters the next one.
+
 ## Officer two-factor (#4618)
 
 Audience: Operator, Developer.

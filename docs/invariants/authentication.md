@@ -12,8 +12,9 @@ password throttle, what a refused or throttled sign-in answers, the
 per-account limits on password-reset and sign-in-link requests, anything that
 keys a limit on an account rather than an internet address, any code that
 writes `passwordHash`, the session token's `jwt` callback and
-`sessionIssuedAt`, `lastAuthenticatedAt` and `requireRecentAuth`, or a
-passkey used as a second sign-in step.
+`sessionIssuedAt`, `lastAuthenticatedAt` and `requireRecentAuth`, a
+passkey used as a second sign-in step, or how an authenticator-app code is
+accepted.
 
 Index: [`docs/DOMAIN_INVARIANTS.md`](../DOMAIN_INVARIANTS.md) — every `INV-*` ID
 with a one-line description of what it covers. ID scheme and allocation rules:
@@ -320,3 +321,27 @@ This file holds only the rules.
   meanwhile is never overwritten. A refused or failed sign-in never writes.
 - **A wrong password against a lower-cost hash spends the shortfall** before
   refusing, so it answers no faster than an unknown email's dummy compare.
+
+## INV-AUTH-014
+
+- **An authenticator-app code is accepted once** (#5610, RFC 6238 section
+  5.2). A code is good for its 30-second step and one step either side, so
+  `Member.totpLastAcceptedStep` records the step of the last code accepted.
+  A code for that step or an earlier one is refused.
+- **The claim is one guarded update.** `claimStoredTotpCode` in
+  [`two-factor.ts`](../../src/lib/two-factor.ts) matches the code to its
+  step, then runs one `updateMany` that matches only while the stored step is
+  null or lower and the secret is the one read, and sets the step. One row
+  updated accepts; anything else refuses. Of two requests with the same code,
+  exactly one is accepted. No advisory lock and no transaction
+  (`INV-LOCK-001`).
+- **Every check of a stored code claims.** Sign-in and the identity re-check
+  (`INV-AUTH-008`) both call it, so a code used at one is refused at the
+  other. The matcher is not exported.
+- **A refused reuse looks like a wrong code**: the same message, status and
+  count toward the two-factor lockout.
+- **The step belongs to the secret.** Enrolment saves the enrolling code's
+  step with the new secret, so that code cannot sign in afterwards. Every
+  write that clears or replaces the secret sets the step too; only the
+  data-key re-wrap of the same secret leaves it.
+  `two-factor-secret-census.test.ts` enforces this.

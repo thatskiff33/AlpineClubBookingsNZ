@@ -158,6 +158,21 @@ as a red flag and check the release notes before deploying.
 
 ## Unreleased
 
+### An authenticator code is accepted once (#5610)
+
+Nothing to do: the usual migration step adds one nullable column,
+`Member.totpLastAcceptedStep`, which records the time step of the last
+authenticator-app code each member used. Existing members start with none
+recorded; their next accepted code sets it.
+
+During the blue/green switch the server still on the previous release neither
+reads nor records the step, so a code it accepts is not recorded and it can
+accept a code the new release has already used. Single use is complete once
+the previous release has drained. A rollback to the previous release leaves
+the column in place, unused; upgrading again picks it up.
+
+See [Single-use authenticator codes](SECURITY.md#single-use-authenticator-codes-5610).
+
 ---
 
 ## v0.14.0 → v0.15.0

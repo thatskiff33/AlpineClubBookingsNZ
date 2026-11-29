@@ -35,7 +35,7 @@ const TWO_FACTOR_WRITE_SITES: Record<string, string> = {
   "src/lib/two-factor.ts::replaceRecoveryCodes#1":
     "twoFactorRecoveryCode.createMany — same transaction and row",
   "src/lib/two-factor.ts::claimStoredTotpCode.claimed#0":
-    "member.updateMany{totpLastAcceptedStep} — claims ONE authenticator code's step during sign-in or identity re-check (#5610), guarded on the step being lower and the secret unchanged; it mints and clears nothing, and is a sign-in event rather than a credential change",
+    "member.updateMany{totpLastAcceptedStep}: claims ONE authenticator code's step during sign-in or identity re-check (#5610), guarded on the step being lower and the secret unchanged; it mints and clears nothing, and is a sign-in event rather than a credential change",
   "src/lib/two-factor.ts::consumeRecoveryCode.updated#0":
     "twoFactorRecoveryCode.updateMany — marks ONE code used during sign-in; it mints and clears nothing, and is a sign-in event rather than a credential change",
   "src/app/api/admin/deletion-requests/[id]/route.ts::POST#0":

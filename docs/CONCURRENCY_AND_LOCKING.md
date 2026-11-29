@@ -126,6 +126,7 @@ the legacy `hashtext(<memberId>)` contact-link key's in
 **Operations.**
 [Migration lock timeout (#3377)](#the-migration-lock-timeout-3377) ·
 [reauthentication challenge (#4616)](#reauthentication-challenge-4616) ·
+[authenticator code step claim (#5610)](#authenticator-code-step-claim-5610) ·
 [rules of thumb](#rules-of-thumb-when-working-here).
 
 ## AI app connection writers (ALP-653)
@@ -9885,3 +9886,26 @@ counter. Counterparts reconciled: the two-factor session challenge (a
 delete-and-count claim, also no advisory lock) and the per-account password
 throttle (#4609). `session-reauth.realdb.test.ts` proves one of two concurrent
 consumes succeeds.
+
+## Authenticator code step claim (#5610)
+
+Accepting an authenticator code is one `updateMany` on the member row
+(`claimStoredTotpCode` in `src/lib/two-factor.ts`, `INV-AUTH-014`) whose
+`where` requires that member, the stored secret it read, and
+`totpLastAcceptedStep` null or lower than the code's step, and which sets the
+step. Two requests with one code: PostgreSQL updates the row for one; the
+other waits on the row, re-checks the guard against the committed step,
+matches nothing and is refused, having written nothing and minted no
+challenge. No advisory lock, no transaction and no `FOR UPDATE`, so the lock
+inventory is unchanged (`INV-LOCK-001`, `INV-LOCK-003`); a single row claim,
+not the global → lodge → member tiers (`INV-LOCK-002`).
+
+A refused claim then records a two-factor failure, the same unlocked
+read-then-update the wrong-code path already uses. Counterparts reconciled:
+the enrolment write and every clear of the secret set the step in the member
+update each already makes (enrolment, officer reset, erasure, retention
+anonymisation), and a claim that read the secret before that update is refused
+by its secret guard; the data-key re-wrap's guarded
+`updateMany` on `totpSecret` leaves the step, and a claim that reads the old
+ciphertext loses to it and is refused. `two-factor-totp-single-use.realdb.test.ts`
+queues two claims of one code on the row and proves exactly one is accepted.
