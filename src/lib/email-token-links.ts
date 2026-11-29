@@ -190,6 +190,46 @@ export function upgradeLegacyTokenLink(body: string, templateName: string): stri
   return body.replace(legacy, `{{${entry.link}}}`);
 }
 
+/**
+ * A saved override with a body in the old default link form moved to the link
+ * value, every other word kept (`upgradeLegacyTokenLink`). The editor shows
+ * this and the send path uses it; nothing is stored until the officer saves.
+ */
+export function upgradeTemplateOverride<
+  T extends { templateName: string; bodyText: string | null; bodyHtml?: string | null },
+>(override: T): T {
+  if (!isTokenLinkTemplate(override.templateName)) return override;
+  const upgrade = (body: string | null | undefined) =>
+    body == null ? body : upgradeLegacyTokenLink(body, override.templateName);
+  return { ...override, bodyText: upgrade(override.bodyText), bodyHtml: upgrade(override.bodyHtml) };
+}
+
+/**
+ * Why a saved override for a token-link email may not be sent: its link is not
+ * standing alone, a required link is missing, or the body still uses the raw
+ * `{{token}}`, which no sender supplies. Read from the template validator's
+ * result. Only these set an override aside; the template's other rules keep
+ * their usual meaning, and the editor flags them.
+ */
+export function tokenLinkOverrideProblems(
+  templateName: string,
+  validation: {
+    tokenLinksNotAlone: string[];
+    missingRequiredTokens: string[];
+    unknownTokens: string[];
+    disallowedTokens: string[];
+  },
+): string[] {
+  if (!isTokenLinkTemplate(templateName)) return [];
+  const requiredLink = requiredTokenLinkValue(templateName);
+  const usedTokens = [...validation.unknownTokens, ...validation.disallowedTokens];
+  return [
+    validation.tokenLinksNotAlone.length > 0 ? "token_link_not_alone" : null,
+    requiredLink && validation.missingRequiredTokens.includes(requiredLink) ? "token_link_missing" : null,
+    usedTokens.includes("token") ? "raw_token" : null,
+  ].filter((problem): problem is string => problem !== null);
+}
+
 /** What the admin preview shows for a template's link value. */
 export function sampleTokenLinkData(templateName: string): Record<string, string> {
   if (!isTokenLinkTemplate(templateName)) return {};

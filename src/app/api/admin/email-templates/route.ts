@@ -33,11 +33,8 @@ import {
   plainTextToEmailBodyHtml,
   sanitiseEmailBodyHtml,
 } from "@/lib/email-body-html";
-import {
-  tokenLinkOverrideProblems,
-  upgradeTemplateOverride,
-  validateEmailTemplateContent,
-} from "@/lib/email-message-renderer";
+import { validateEmailTemplateContent } from "@/lib/email-message-renderer";
+import { tokenLinkOverrideProblems, upgradeTemplateOverride } from "@/lib/email-token-links";
 import { prisma } from "@/lib/prisma";
 import { isSameText } from "@/lib/text-diff";
 import { requireAdmin } from "@/lib/session-guards";
@@ -69,7 +66,12 @@ async function loadOverrides() {
   }).emailTemplateOverride;
 
   if (!delegate) return [];
-  return delegate.findMany();
+  // INV-AUTH-014: a body in the old single-use link form is shown, checked and
+  // sent as its link value; the #2269 strip comparison reads it as stored.
+  return (await delegate.findMany()).map((override) => ({
+    ...upgradeTemplateOverride(override),
+    storedBodyText: override.bodyText,
+  }));
 }
 
 // #2269 (second review): the migration that stripped the authoring notes this
@@ -177,14 +179,7 @@ export async function GET(request: NextRequest) {
   const query = readTemplateQuery(request);
   if (!query.ok) return query.response;
 
-  // INV-AUTH-014: a body saved in the old single-use link form is shown, checked
-  // and sent as its link value (`upgradeTemplateOverride`); only the #2269
-  // strip comparison below reads the row exactly as stored.
-  const storedOverrides = await loadOverrides();
-  const storedByTemplate = new Map(
-    storedOverrides.map((override) => [override.templateName, override]),
-  );
-  const overrides = storedOverrides.map(upgradeTemplateOverride);
+  const overrides = await loadOverrides();
   const staleOverrides = overrides
     .filter((override) => !EMAIL_TEMPLATE_KEY_SET.has(override.templateName))
     .map((override) => ({
@@ -391,11 +386,10 @@ export async function GET(request: NextRequest) {
     // which is the safe direction: the failure mode is telling an admin
     // something they have already dealt with, never staying silent.
     const stripped = strippedAnnotationsByTemplate.get(definition.key);
-    const stored = storedByTemplate.get(definition.key) ?? override;
     const untouchedSinceStrip =
       stripped !== undefined &&
-      (stored.subject ?? null) === stripped.newSubject &&
-      (stored.bodyText ?? null) === stripped.newBody &&
+      (override.subject ?? null) === stripped.newSubject &&
+      (override.storedBodyText ?? null) === stripped.newBody &&
       override.updatedAt.getTime() <= stripped.createdAt.getTime();
     const strippedAnnotations =
       untouchedSinceStrip && stripped ? stripped.removedAnnotations : [];
@@ -413,11 +407,8 @@ export async function GET(request: NextRequest) {
         : [];
 
     const reasons = [
-      // INV-AUTH-014: the send path does not use this row at all
-      // (`usableTemplateOverride`), so the officer is told it is set aside.
-      tokenLinkOverrideProblems(definition.key, validation).length > 0
-        ? "token_link_override_set_aside"
-        : null,
+      // INV-AUTH-014: the send path sets this row aside, from the same rule.
+      tokenLinkOverrideProblems(definition.key, validation).length > 0 ? "token_link_override_set_aside" : null,
       validation.missingRequiredTokens.length > 0
         ? "missing_required_token"
         : null,

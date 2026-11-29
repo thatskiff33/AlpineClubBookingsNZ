@@ -16,8 +16,8 @@ import {
 import {
   findGluedTokenLinks,
   isTokenLinkTemplate,
-  requiredTokenLinkValue,
-  upgradeLegacyTokenLink,
+  tokenLinkOverrideProblems,
+  upgradeTemplateOverride,
 } from "@/lib/email-token-links";
 import logger from "@/lib/logger";
 import {
@@ -504,8 +504,7 @@ export function validateEmailTemplateContent({
     });
   }
 
-  // INV-AUTH-014: a single-use link is placed as a value of its own. Text
-  // touching it on either side could make it part of another address.
+  // INV-AUTH-014: text touching a single-use link could join it to another address.
   const tokenLinksNotAlone = findGluedTokenLinks(bodyText, templateName);
   if (tokenLinksNotAlone.length > 0) {
     issues.push({
@@ -847,71 +846,20 @@ function buildEmailTemplateData(
   };
 }
 
-/**
- * The settings pass for one template: an email carrying a single-use link
- * keeps every address on the configured origin (`INV-AUTH-014`).
- */
+/** A token-link email keeps every address on the configured origin (`INV-AUTH-014`). */
 function settingsPassFor(templateName: string): EmailMessageSettingsPass {
   return { rewriteOrigin: !isTokenLinkTemplate(templateName) };
 }
 
 /**
- * A stored override with a body saved in the old default form of a single-use
- * link (`{{BASE_URL}}/reset-password?token={{token}}`) moved to the link value
- * (`{{resetUrl}}`), keeping every other word. The editor shows this; nothing is
- * stored until the officer saves.
+ * A stored override as the send path uses it (`INV-AUTH-014`): for a token-link
+ * email, upgraded from the old link form, and set aside (the code-built message
+ * goes out) while `tokenLinkOverrideProblems` finds anything. The editor reports
+ * the same rule.
  */
-export function upgradeTemplateOverride<
-  T extends Pick<EmailTemplateOverrideRecord, "templateName" | "bodyText" | "bodyHtml">,
->(override: T): T {
-  if (!isTokenLinkTemplate(override.templateName)) return override;
-  return {
-    ...override,
-    bodyText:
-      override.bodyText == null
-        ? override.bodyText
-        : upgradeLegacyTokenLink(override.bodyText, override.templateName),
-    bodyHtml:
-      override.bodyHtml == null
-        ? override.bodyHtml
-        : upgradeLegacyTokenLink(override.bodyHtml, override.templateName),
-  };
-}
-
-/**
- * Whether a saved override for an email carrying a single-use link puts that
- * link at risk or breaks it (`INV-AUTH-014`): the link is not standing on its
- * own, a required link is missing, or the body still uses the raw `{{token}}`,
- * which no sender supplies any more. Only these rules set an override aside;
- * the template's other rules keep their usual meaning (the editor flags them).
- */
-export function tokenLinkOverrideProblems(
-  templateName: string,
-  validation: EmailTemplateValidationResult,
-): string[] {
-  if (!isTokenLinkTemplate(templateName)) return [];
-  const requiredLink = requiredTokenLinkValue(templateName);
-  return [
-    ...(validation.tokenLinksNotAlone.length > 0 ? ["token_link_not_alone"] : []),
-    ...(requiredLink && validation.missingRequiredTokens.includes(requiredLink)
-      ? ["token_link_missing"]
-      : []),
-    ...([...validation.unknownTokens, ...validation.disallowedTokens].includes("token")
-      ? ["raw_token"]
-      : []),
-  ];
-}
-
-/**
- * A stored override as the send path uses it. For an email carrying a
- * single-use link, a body saved in the old default form is upgraded to the
- * link value, and an override whose link is still at risk or broken is not
- * used at all: the code-built message goes out instead (`INV-AUTH-014`). The
- * editor reports such a row as set aside, from the same rule.
- */
-export function usableTemplateOverride<T extends EmailTemplateOverrideRecord>(
-  override: T | null,
-): T | null {
+function usableTemplateOverride(
+  override: EmailTemplateOverrideRecord | null,
+): EmailTemplateOverrideRecord | null {
   if (!override || !isTokenLinkTemplate(override.templateName)) return override;
   const upgraded = upgradeTemplateOverride(override);
   const richBody = upgraded.bodyHtml?.trim();
