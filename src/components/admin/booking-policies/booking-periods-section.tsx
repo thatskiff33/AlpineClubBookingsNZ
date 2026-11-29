@@ -551,7 +551,7 @@ export function BookingPeriodsSection() {
         {policyScopeReady && !loadingPeriods && !scopeKnown ? (
           <Card>
             <CardHeader>
-              <CardTitle>
+              <CardTitle headingLevel={2}>
                 Could not load the booking periods for{" "}
                 {scopeLodgeName ?? "the club"}
               </CardTitle>
@@ -576,7 +576,7 @@ export function BookingPeriodsSection() {
             <CardHeader>
               <div className="flex items-center justify-between">
                 <div>
-                  <CardTitle {...editorFocus.titleProps}>
+                  <CardTitle headingLevel={2} {...editorFocus.titleProps}>
                     {scopeLodgeName
                       ? `${getAdminPage("booking-policies-periods").label} — ${scopeLodgeName}`
                       : getAdminPage("booking-policies-periods").label}
@@ -626,7 +626,7 @@ export function BookingPeriodsSection() {
                         <div className="flex items-start justify-between mb-3">
                           <div>
                             <div className="flex items-center gap-2">
-                              <h4 className="font-semibold" {...rowHeadings.headingProps(period.id)}>{period.name}</h4>
+                              <h3 className="font-semibold" {...rowHeadings.headingProps(period.id)}>{period.name}</h3>
                               <Badge variant={period.active ? "default" : "outline"}>
                                 {period.active ? "Active" : "Inactive"}
                               </Badge>

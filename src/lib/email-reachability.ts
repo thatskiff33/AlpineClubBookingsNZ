@@ -6,7 +6,7 @@ import { canReceiveEmail, isPlaceholderContactEmail } from "@/lib/placeholder-co
  * Whether an email to this address can go at all, decided before anything is
  * claimed or changed on the strength of it (#5433 round 3, item 4): one rule
  * for the additional-payment chase and the waitlist offer's restart. Present,
- * not a club placeholder, and not on the SES suppression list. A suppression
+ * not a club placeholder, and not on the email block list. A suppression
  * read that fails is `unknown`, which every caller treats as "not now, try
  * again later": never as reachable, and never as a reason to act as if the
  * address were dead. Each caller logs its own outcome, and the failed read
