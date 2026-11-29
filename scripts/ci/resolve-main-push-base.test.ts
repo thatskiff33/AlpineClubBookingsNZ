@@ -12,9 +12,9 @@ import { parseWorkflowYaml } from "./check-workflow-suite-checkout-depth.mjs";
 import { type WorkflowRun, MainPushBaseError, main, parseArgs, resolveMainPushBase } from "./resolve-main-push-base.mjs";
 
 /*
-  INV-OPS-021 (#5356): a push to main is judged from the last main commit
-  whose ci.yml run ran the caller's gate steps, so a merge whose queued run a
-  newer merge replaced, or whose run stopped before the gates, is still judged.
+  INV-OPS-021: a push to main is judged from the last main commit whose
+  ci.yml run ran the caller's gate steps, so a merge whose run a newer merge
+  cancelled, or whose run stopped before the gates, is still judged.
   These cases drive the resolver over a fake GitHub API, then pin how ci.yml
   wires it, because a step that quietly stops running leaves every consumer
   on `github.event.before` with nothing red.

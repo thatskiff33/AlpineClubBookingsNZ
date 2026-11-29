@@ -7,7 +7,7 @@ construction and row locking, the client/server bundle boundary, production
 deployment including the worked windowed column drop, changing what values
 already stored in a column mean, what may be used as test input, which money
 seams a test may mock (`INV-OPS-015`), and which CI runs a newer merge may
-replace and what a release may tag (`INV-OPS-021`) — and
+cancel and what a release may tag (`INV-OPS-021`) — and
 **`INV-LOCK`** (#2722), the two-tier advisory-lock protocol: which tier a writer
 takes, the order it takes them in, and the registration every global site
 carries. `INV-LOCK` sits here because advisory locking is the sibling of the row
@@ -880,32 +880,32 @@ installation.
 
 ## INV-OPS-021
 
-A newer push to `main` may replace its queued run of `ci.yml`, `e2e.yml`,
-`money-coverage.yml` and `docs-link-check.yml`, never one that has started.
-Pushes to `main` share one concurrency group per workflow with
-`cancel-in-progress: false`: GitHub keeps one running and one pending run and
-drops the older pending one, so the newest `main` commit gets its full set
-unless a manual re-run of an older commit replaces its pending run. Pushes to
-`epic/**` keep a group per commit. Pull-request runs keep one group per ref and
-cancel superseded runs.
+A newer push to `main` cancels `main`'s running and queued runs of `ci.yml`,
+`e2e.yml`, `money-coverage.yml` and `docs-link-check.yml`, except a release
+merge's. Ordinary `main` pushes share one concurrency group per workflow with
+`cancel-in-progress` true, so an intermediate merge may get no CI result and
+no published images. A release merge (its head commit message names a
+`release/v` branch) gets its own group and never cancels, so it always runs to
+the end and publishes. Pushes to `epic/**` keep a group per commit and never
+cancel; pull-request runs keep one group per ref and cancel superseded runs.
+All four workflows use identical expressions.
 
 The push-only gates (doc index, file-size ratchet, migration-safety ledger)
 judge a push to `main` from the last judged `main` commit: the head of the
 newest earlier finished `ci.yml` push run on `main`, for an ancestor of HEAD,
-whose gate steps ran, so a merge whose run was dropped is judged with the next.
+whose gate steps ran, so a merge whose run was cancelled is judged with the next.
 It fails closed when no such run exists or GitHub cannot say.
 
-A release tags only a commit whose `ci.yml` push run on `main` had a
-successful `Publish GHCR images` job. `release:cut publish` asks GitHub for
-that job's result on the commit it would tag (on a resume, the tagged commit)
-and refuses before any tag or release unless GitHub says that job succeeded.
-A dropped intermediate commit has no images; the default, `origin/main`,
-normally has a successful run; `release:cut publish` refuses otherwise.
+`release:cut publish` tags only a commit whose `ci.yml` push run on `main`
+published (its `Publish GHCR images` job succeeded), asking GitHub about the
+commit it would tag (on a resume, the tagged commit) and otherwise refusing
+before tagging. Without `--commit` it tags `origin/main`. A non-release commit
+whose run was cancelled has no images; re-run its CI.
 
-- Why: queuing a full CI run (about 48 minutes) per merge held every open
-  pull request behind `main` (#5356, owner decision 22 Nov 2026, replacing
-  #4989's every-push-run-completes rule). A dropped run publishes no images
-  and judges nothing, hence the last-judged base and the release check.
+- Why: owner decision, 29 Nov 2026: only the newest merge and release merges
+  run to the end, superseding #5356's queued-only rule (22 Nov 2026), which
+  replaced #4989's. A cancelled run publishes no images and judges nothing,
+  hence the last-judged base and the release check.
 - Enforced by `scripts/ci/main-push-superseded-runs.test.ts`,
   `scripts/ci/resolve-main-push-base.test.ts` and the `requirePublishedImages`
   cases in `scripts/release/cut-release.test.mjs`.
