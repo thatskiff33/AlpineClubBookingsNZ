@@ -393,7 +393,7 @@ export function SubscriptionLockoutSettingsPanel({
       <div className="space-y-6">
       <Card>
         <CardHeader>
-          <CardTitle>Booking lockout</CardTitle>
+          <CardTitle headingLevel={2}>Booking lockout</CardTitle>
           <CardDescription>
             What happens when a member with an unpaid Annual Membership Fee tries
             to book.
@@ -469,7 +469,7 @@ export function SubscriptionLockoutSettingsPanel({
 
       <Card>
         <CardHeader>
-          <CardTitle>Financial year</CardTitle>
+          <CardTitle headingLevel={2}>Financial year</CardTitle>
           <CardDescription>
             Sets the subscription season window (when an annual invoice is raised
             and the period it covers).
@@ -539,7 +539,7 @@ export function SubscriptionLockoutSettingsPanel({
       {canFinance ? (
       <Card>
         <CardHeader>
-          <CardTitle>Paid-subscription detection</CardTitle>
+          <CardTitle headingLevel={2}>Paid-subscription detection</CardTitle>
           <CardDescription>
             How a Xero invoice is recognised as a paid membership subscription.
           </CardDescription>
@@ -749,7 +749,7 @@ export function SubscriptionLockoutSettingsPanel({
       {canBookings ? (
       <Card>
         <CardHeader>
-          <CardTitle>Age tiers</CardTitle>
+          <CardTitle headingLevel={2}>Age tiers</CardTitle>
           <CardDescription>
             Which age tiers must have a paid subscription to book. Edit these on
             the age tier settings page.

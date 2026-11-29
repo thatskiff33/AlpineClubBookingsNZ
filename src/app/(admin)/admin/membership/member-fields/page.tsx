@@ -287,7 +287,7 @@ export default function AdminMemberFieldsPage() {
                     />
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <CardTitle className="text-base">
+                        <CardTitle headingLevel="none" className="text-base">
                           <label htmlFor={checkboxId}>{field.label}</label>
                         </CardTitle>
                         <Badge variant={enabled ? "success" : "secondary"}>

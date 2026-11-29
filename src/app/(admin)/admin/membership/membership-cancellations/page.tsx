@@ -801,7 +801,7 @@ function MembershipCancellationRequests() {
 
       <Card>
         <CardHeader>
-          <CardTitle>Archive Review Queue</CardTitle>
+          <CardTitle headingLevel={3}>Archive Review Queue</CardTitle>
           <CardDescription>
             {archiveData
               ? `${archiveData.pendingCount} archive request${
@@ -953,7 +953,7 @@ function MembershipCancellationRequests() {
 
       <Card>
         <CardHeader>
-          <CardTitle>Cancellation Review Queue</CardTitle>
+          <CardTitle headingLevel={3}>Cancellation Review Queue</CardTitle>
           <CardDescription>
             {data ? `${data.total} request${data.total === 1 ? "" : "s"}` : "Loading requests"}
           </CardDescription>
