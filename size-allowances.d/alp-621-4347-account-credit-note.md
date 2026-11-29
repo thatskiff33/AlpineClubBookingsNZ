@@ -8,14 +8,14 @@ reconcile between its link writes and its stamp and mirror, and the outbound
 create's completion links.
 
 file: src/lib/xero-sync.ts
-lines: 1221
+lines: 1227
 reason: the account-credit branch must run in the link normaliser, before the
   refund-note branches that read or lock the Payment row, so the account-credit
   write locks only its own row (INV-LOCK-002); moving it out would split the
   normaliser's one ordering.
 
 file: src/lib/xero-inbound/credit-note-repairs.ts
-lines: 994
+lines: 961
 reason: the recount reads both roles' rows under its Payment row lock, and the
   allocation repair re-judges the reading under the member's credit lock; each
   is a call inside a transaction that already lives in this file, which was
@@ -38,7 +38,7 @@ reason: the same completion link literal, inside this function, which was
   already over its limit before this change.
 
 function: src/lib/xero-inbound/credit-note.ts#reconcileXeroCreditNote
-lines: 529
+lines: 528
 reason: the stamp and mirror gates must read the account-credit row after this
   function's own link writes and before its stamp and mirror calls; splitting
   the reconcile is a refactor of its own, not part of this fix.
