@@ -34,6 +34,7 @@ import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
 import { assertSafeRaceDbUrl } from "@/lib/__tests__/support/race-db-url";
 import { realElapsedMs } from "@/lib/__tests__/helpers/clock";
 import { memberMoneyTestContext } from "@/lib/__tests__/support/member-money-fixtures";
+import { fakeXero, type SentDocument } from "@/lib/__tests__/support/xero-queued-request-fixtures";
 
 const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
 const RACE_DB_URL = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
@@ -258,6 +259,45 @@ async function supplementaryInvoiceOps() {
     where: { localModel: "BookingModification", localId: { in: await modificationIds() }, queueType: "SUPPLEMENTARY_INVOICE" },
     select: { localId: true, status: true, requestPayload: true },
   });
+}
+
+/**
+ * A create queued before the edit with no instruction, as the missing-invoices
+ * tool queues it, that failed while Xero was down; then the edit, whose own
+ * create fails too. Returns the first create's id.
+ */
+async function createFailedBeforeTheEdit(): Promise<string> {
+  const queued = await outbox.enqueueXeroBookingInvoiceOperation(BOOKING_ID, { invoiceEmailDelivery: null });
+  const failed = queued.queueOperationId!;
+  await prisma.xeroSyncOperation.update({ where: { id: failed }, data: { status: "FAILED" } });
+  await moveByDates();
+  await drainXeroWork();
+  // One create may be active per booking, so a Retry of the first waits on this one ending.
+  await prisma.xeroSyncOperation.updateMany({ where: { localId: PAYMENT_ID, entityType: "INVOICE", status: "PENDING" }, data: { status: "FAILED" } });
+  return failed;
+}
+
+/**
+ * An officer's Retry of a primary-invoice create (`retryXeroSyncOperation`)
+ * against a fake Xero, on an installation cleared to send invoice emails: what
+ * Xero was sent, and how many invoice emails it was asked for. No provider is
+ * called.
+ */
+async function officerRetry(operationId: string): Promise<{ sent: SentDocument[]; invoiceEmails: number }> {
+  const sent: SentDocument[] = [];
+  const invoiceEmail = await import("@/lib/xero-invoice-email");
+  const { retryXeroSyncOperation } = await import("@/lib/xero-operation-retry");
+  const restoreXero = await fakeXero("race-5288-", sent, new Map());
+  const policy = vi.spyOn(invoiceEmail, "resolveXeroInvoiceEmailPolicy").mockResolvedValue({ kind: "allow", clearance: {} } as never);
+  const email = vi.spyOn(invoiceEmail, "sendXeroInvoiceEmail").mockResolvedValue({ body: { emailed: true } } as never);
+  try {
+    await retryXeroSyncOperation(operationId, CLUB_FORMAT_TEST, { createdByMemberId: OFFICER_ID });
+    await drainXeroWork();
+    return { sent, invoiceEmails: email.mock.calls.length };
+  } finally {
+    for (const spy of [policy, email]) spy.mockRestore();
+    restoreXero();
+  }
 }
 
 /**
@@ -504,6 +544,27 @@ async function expectFeeAskedOnNewPrimaryInvoice(): Promise<void> {
     // misrecord what that run did.
     expect(await primaryInvoiceOps()).toEqual([{ id: before.queueOperationId, status: "RUNNING", invoiceEmailDelivery: null }]);
     expect(await allocationOps()).toEqual([{ status: "PENDING" }]);
+  }, 60_000);
+
+  it("a create that failed before the edit is raised unemailed on an officer's Retry (#5552)", async () => {
+    const failed = await createFailedBeforeTheEdit();
+
+    // The edit minted its own create, and the failed one took its instruction too.
+    const asked = { invoiceEmailDelivery: "ASKED_BY_EDIT" };
+    const creates = await primaryInvoiceOps();
+    expect(creates).toHaveLength(2);
+    expect(creates).toEqual(expect.arrayContaining([{ id: failed, status: "FAILED", ...asked }, expect.objectContaining({ status: "FAILED", ...asked })]));
+
+    // Raised at the booking's whole worth, the credit not yet allocated: Xero is not asked to email it.
+    expect(await officerRetry(failed)).toEqual({ sent: [{ operation: "createInvoices", cents: PRICE_CENTS + FEE_CENTS }], invoiceEmails: 0 });
+    expect((await primaryInvoiceOps()).find((create) => create.id === failed)).toEqual({ id: failed, status: "SUCCEEDED", ...asked });
+  }, 60_000);
+
+  it("MUTATION: left with no instruction, as before the fix, the retried create is emailed", async () => {
+    const failed = await createFailedBeforeTheEdit();
+    await prisma.xeroSyncOperation.update({ where: { id: failed }, data: { invoiceEmailDelivery: null } });
+
+    expect(await officerRetry(failed)).toMatchObject({ invoiceEmails: 1 });
   }, 60_000);
 
   it("the primary invoice raised later bills the fee once, and its gap check queues nothing", async () => {

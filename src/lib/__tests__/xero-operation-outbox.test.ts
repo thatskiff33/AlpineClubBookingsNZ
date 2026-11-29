@@ -520,6 +520,8 @@ describe("enqueueXeroBookingInvoiceOperation", () => {
       },
     });
     mocks.findFirstOperation.mockResolvedValue(null);
+    // The edit's marking of failed creates (#5552) finds none unless a test says so.
+    mocks.updateManyOperation.mockResolvedValue({ count: 0 });
     mocks.startXeroSyncOperation.mockResolvedValue({ id: "op_booking_1" });
   });
 
@@ -678,6 +680,27 @@ describe("enqueueXeroBookingInvoiceOperation", () => {
       mocks.updateManyOperation.mockResolvedValue({ count: 1 });
     }
 
+    // Every failed create for this booking's invoice that Xero would still
+    // email: one statement, guarded on FAILED, as an officer's Retry claims it.
+    const failedCreatesMarking = {
+      where: {
+        correlationKey: "booking:booking_1:invoice:v1",
+        direction: "OUTBOUND",
+        entityType: "INVOICE",
+        operationType: "CREATE",
+        localModel: "Payment",
+        localId: "payment_1",
+        status: "FAILED",
+        OR: [
+          { invoiceEmailDelivery: null },
+          { invoiceEmailDelivery: { notIn: ["ASKED_BY_EDIT", "WITHHELD_AT_CREATION"] } },
+        ],
+      },
+      data: { invoiceEmailDelivery: "ASKED_BY_EDIT" },
+    };
+    const waitingCreateMarkings = () =>
+      mocks.updateManyOperation.mock.calls.filter(([args]) => args.where.id === "op_waiting");
+
     it.each([null, "SEND", "unrecognised"])(
       "marks a waiting create recorded %s ASKED_BY_EDIT, guarded on it still being unclaimed",
       async (recorded) => {
@@ -696,15 +719,37 @@ describe("enqueueXeroBookingInvoiceOperation", () => {
     );
 
     it.each([
-      { case: "an enqueuer with no instruction", invoiceEmailDelivery: null, status: "PENDING", recorded: null },
-      { case: "a create withheld at creation", invoiceEmailDelivery: "ASKED_BY_EDIT", status: "PENDING", recorded: "WITHHELD_AT_CREATION" },
-      { case: "a create already running", invoiceEmailDelivery: "ASKED_BY_EDIT", status: "RUNNING", recorded: null },
-    ] as const)("leaves the waiting create as it is for $case", async ({ invoiceEmailDelivery, status, recorded }) => {
+      { case: "a create withheld at creation", status: "PENDING", recorded: "WITHHELD_AT_CREATION" },
+      { case: "a create already running", status: "RUNNING", recorded: null },
+    ] as const)("leaves the waiting create as it is for $case", async ({ status, recorded }) => {
       waitingCreate(status, recorded);
 
-      await expect(enqueueXeroBookingInvoiceOperation("booking_1", { invoiceEmailDelivery })).resolves.toMatchObject({
-        queueOperationId: "op_waiting",
-      });
+      await expect(
+        enqueueXeroBookingInvoiceOperation("booking_1", { invoiceEmailDelivery: "ASKED_BY_EDIT" }),
+      ).resolves.toMatchObject({ queueOperationId: "op_waiting" });
+
+      expect(waitingCreateMarkings()).toEqual([]);
+    });
+
+    it.each([
+      { case: "beside a waiting create", waiting: true },
+      { case: "before it mints a fresh one", waiting: false },
+    ])("marks every failed create ASKED_BY_EDIT, guarded on FAILED, $case", async ({ waiting }) => {
+      if (waiting) waitingCreate("PENDING", null);
+
+      await enqueueXeroBookingInvoiceOperation("booking_1", { invoiceEmailDelivery: "ASKED_BY_EDIT" });
+
+      expect(mocks.updateManyOperation).toHaveBeenCalledWith(failedCreatesMarking);
+      expect(mocks.startXeroSyncOperation).toHaveBeenCalledTimes(waiting ? 0 : 1);
+    });
+
+    it.each([
+      { case: "beside a waiting create", waiting: true },
+      { case: "with none waiting", waiting: false },
+    ])("an enqueuer with no instruction marks nothing, $case", async ({ waiting }) => {
+      if (waiting) waitingCreate("PENDING", null);
+
+      await enqueueXeroBookingInvoiceOperation("booking_1", { invoiceEmailDelivery: null });
 
       expect(mocks.updateManyOperation).not.toHaveBeenCalled();
     });

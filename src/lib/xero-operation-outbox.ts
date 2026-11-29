@@ -98,7 +98,7 @@ import {
   membershipChargeNeedsNoInvoice,
 } from "@/lib/subscription-charge-already-paid";
 import { readXeroInvoiceEmailInstruction, type XeroInvoiceEmailInstruction } from "@/lib/xero-invoice-email-instruction";
-import { markWaitingBookingInvoiceAskedByEdit } from "@/lib/xero-booking-invoice-asked-by-edit";
+import { markBookingInvoiceCreatesAskedByEdit } from "@/lib/xero-booking-invoice-asked-by-edit";
 import {
   getQueuedOutboxExpectedOperation,
   readQueuedOutboxRequestFor,
@@ -587,8 +587,8 @@ export async function enqueueXeroBookingInvoiceOperation(
     },
   });
 
+  await markBookingInvoiceCreatesAskedByEdit(bookingId, booking.payment.id, existingQueuedOperation, options.invoiceEmailDelivery);
   if (existingQueuedOperation) {
-    await markWaitingBookingInvoiceAskedByEdit(bookingId, existingQueuedOperation, options.invoiceEmailDelivery);
     return {
       queueOperationId: existingQueuedOperation.id,
       message: "Xero booking invoice is already queued for background processing.",

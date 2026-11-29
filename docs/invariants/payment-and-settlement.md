@@ -4594,7 +4594,7 @@ and what the primary invoice bills), **`INV-PAY-136`** (the edit's claim),
   reference; a linked booking's edit keeps "additional". Nothing is minted.
 - **The bill.** After commit, the edit queues the primary invoice unemailed
   (`XERO_INVOICE_EMAIL_ASKED_BY_EDIT`: Xero's email precedes the allocation,
-  showing the gross; an earlier `PENDING` create takes it, #5552), then the
+  showing the gross; an earlier `PENDING`/`FAILED` create takes it, #5552), then the
   applied-credit allocation, only behind an invoice operation. Never a
   supplementary invoice without a link. Xero off: nothing queued, F20's $0
   invoice too; the email goes (`INV-INT-040`).

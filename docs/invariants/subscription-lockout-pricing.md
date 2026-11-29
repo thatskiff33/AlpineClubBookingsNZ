@@ -1253,8 +1253,8 @@ withholds that one send. The invoice is still raised and AUTHORISED, the
 withhold is a `SKIPPED_NO_EMAILS` row naming this reason under its own sync-
 operation key, and nothing persistent moves. The instruction is **persisted** on
 `XeroSyncOperation.invoiceEmailDelivery`, written once at enqueue like
-`queueType` and never updated bar an edit's `ASKED_BY_EDIT` on a waiting,
-unwithheld create (#5552), so a retry still withholds deliberately. **Every
+`queueType` and never updated bar an edit's `ASKED_BY_EDIT` on an unwithheld
+`PENDING`/`FAILED` create (#5552), so a retry still withholds deliberately. **Every
 booking-invoice enqueuer must state it** — required-and-nullable, so a new one
 cannot compile until its author answers — and a `null` **inherits** the last
 instruction under the same correlation key, so a re-mint cannot forget it. It

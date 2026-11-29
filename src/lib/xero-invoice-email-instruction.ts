@@ -49,8 +49,8 @@
  * the payload rewrite and then failed. The column is immutable after enqueue for
  * the same reason `queueType` is, and that is a property of where it lives
  * rather than a rule somebody has to remember. One write follows enqueue: a
- * booking edit marks a create still waiting, unclaimed, {@link
- * XERO_INVOICE_EMAIL_ASKED_BY_EDIT} (#5552), before any handler has run.
+ * booking edit marks a create that is waiting unclaimed, or failed, {@link
+ * XERO_INVOICE_EMAIL_ASKED_BY_EDIT} (#5552), while no handler is running it.
  *
  * The column is `XeroSyncOperation.invoiceEmailDelivery` — it names how this
  * invoice email is to be DELIVERED, while the values below are the INSTRUCTION
@@ -78,8 +78,8 @@ export const XERO_INVOICE_EMAIL_WITHHELD_AT_CREATION = "WITHHELD_AT_CREATION";
  * - more than the member owes. Not a withhold: nothing the member is owed goes
  * unsent, so no withheld-email row is written, as none is for an edit's
  * supplementary invoice, which Xero never emails either. An officer can still
- * send it from Xero. A create queued before the edit and still waiting takes
- * it too (#5552, `markWaitingBookingInvoiceAskedByEdit`).
+ * send it from Xero. A create queued before the edit takes it too, while it
+ * waits or after it failed (#5552, `markBookingInvoiceCreatesAskedByEdit`).
  */
 export const XERO_INVOICE_EMAIL_ASKED_BY_EDIT = "ASKED_BY_EDIT";
 
