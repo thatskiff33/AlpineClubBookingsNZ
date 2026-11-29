@@ -624,7 +624,7 @@ export function PolicyExceptionRequestsPanel({
                   <CardHeader>
                     <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                       <div>
-                        <CardTitle className="text-lg">{requester}</CardTitle>
+                        <CardTitle headingLevel={2} className="text-lg">{requester}</CardTitle>
                         <p className="text-sm text-muted-foreground">
                           {item.source === "NEW_BOOKING"
                             ? "New booking"

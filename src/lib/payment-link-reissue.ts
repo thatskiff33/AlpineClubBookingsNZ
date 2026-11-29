@@ -133,7 +133,7 @@ export async function reissuePaymentLinkForToken(
     : await sendBookingRequestApprovedEmail(emailParams, format);
 
   if (emailOutcome.status === "suppressed") {
-    // sendEmail delivered nothing (recipient is SES-suppressed after a prior
+    // sendEmail delivered nothing (recipient is suppressed after a prior
     // bounce/complaint). Report truthfully so the page can tell the requester
     // to contact the club instead of watching an inbox that stays empty.
     logger.warn(

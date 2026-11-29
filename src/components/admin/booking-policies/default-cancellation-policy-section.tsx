@@ -475,7 +475,7 @@ export function DefaultCancellationPolicySection() {
         {policyScopeReady && !loading && !scopeKnown ? (
           <Card>
             <CardHeader>
-              <CardTitle>
+              <CardTitle headingLevel={2}>
                 Could not load the policy for{" "}
                 {scopeIsLodge ? (scopeLodgeName ?? "this lodge") : "the club"}
               </CardTitle>
@@ -498,7 +498,7 @@ export function DefaultCancellationPolicySection() {
         {policyScopeReady && !loading && scopeIsLodge && scopeKnown && !hasOverride ? (
           <Card>
             <CardHeader>
-              <CardTitle>{scopeLodgeName ?? "Lodge"} uses the club-wide rules</CardTitle>
+              <CardTitle headingLevel={2}>{scopeLodgeName ?? "Lodge"} uses the club-wide rules</CardTitle>
               <CardDescription>
                 No override exists for this lodge, so cancellations here follow
                 the club-wide policy. An override replaces the club-wide rules
@@ -520,7 +520,7 @@ export function DefaultCancellationPolicySection() {
           <Card {...section.sectionRegionProps}>
             <CardHeader className="flex flex-row items-center justify-between">
               <div>
-                <CardTitle {...section.titleProps}>
+                <CardTitle headingLevel={2} {...section.titleProps}>
                   {scopeIsLodge
                     ? `${scopeLodgeName ?? "Lodge"} Override`
                     : "Default Policy"}
