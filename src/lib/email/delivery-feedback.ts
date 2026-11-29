@@ -12,7 +12,9 @@ import { MAIL_SERVICE_LABEL, type MailService } from "./provider-message-id";
  * #5469: THE ONE RULE FOR A BOUNCE OR COMPLAINT REPORT, whichever mail service
  * sent it (`INV-INT-044`). Each service has an adapter that turns its own
  * report into a `DeliveryFeedbackEvent` (SES: `ses-feedback.ts`, reached from
- * the SNS webhook); this module is the only place the event is acted on.
+ * the SNS webhook; any other mail server: `mailbox-bounce-feedback.ts`, for
+ * the "delivery failed" messages it sends to the club's bounce mailbox, #5517,
+ * `INV-INT-045`); this module is the only place the event is acted on.
  * Adding a service is an adapter, a route and a `provider-message-id.ts`
  * entry; nothing here changes.
  *
@@ -41,9 +43,22 @@ import { MAIL_SERVICE_LABEL, type MailService } from "./provider-message-id";
  */
 export type ComplaintType = "abuse" | "fraud" | "virus" | "auth-failure" | "other" | "not-given" | "unrecognised";
 
+/**
+ * Who reported: a mail service that reports by notification, or the club's
+ * bounce mailbox, read for the delivery status notifications any mail server
+ * sends (#5517).
+ */
+export type DeliveryFeedbackSource = MailService | "bounce-mailbox";
+
+/** How each source is named in the note a bounced email's row carries. */
+const DELIVERY_FEEDBACK_SOURCE_LABEL: Readonly<Record<DeliveryFeedbackSource, string>> = {
+  ...MAIL_SERVICE_LABEL,
+  "bounce-mailbox": "the club's bounce mailbox",
+};
+
 /** What every report carries, whatever it says happened. */
 type DeliveryFeedbackReport = {
-  service: MailService;
+  service: DeliveryFeedbackSource;
   /** The addresses the report is about, as the service gave them. */
   recipients: string[];
   /** The id the service gave the message when it accepted it (`EmailLog.providerMessageId`). */
@@ -79,13 +94,13 @@ export type ComplaintFeedbackEvent = Extract<DeliveryFeedbackEvent, { kind: "com
  * matched, so a repeat of the same report writes nothing (`INV-INT-039`); a
  * withheld row was never sent and keeps saying so.
  */
-const BOUNCE_MARKABLE_STATUSES = ["QUEUED", "SENT", "FAILED"] as const;
+export const BOUNCE_MARKABLE_STATUSES = ["QUEUED", "SENT", "FAILED"] as const;
 
 /**
  * Each header id bare and in angle brackets, so the form a report uses does
  * not decide the match. Blank values are dropped.
  */
-function headerIdCandidates(sentMessageIds: readonly string[]): string[] {
+export function headerIdCandidates(sentMessageIds: readonly string[]): string[] {
   const ids = new Set<string>();
   for (const value of sentMessageIds) {
     const bare = value.trim().replace(/^<\s*/, "").replace(/\s*>$/, "").trim();
@@ -139,7 +154,7 @@ async function markBouncedEmail(event: DeliveryFeedbackEvent & { kind: "permanen
     where: { id, status: { in: [...BOUNCE_MARKABLE_STATUSES] } },
     data: {
       status: "BOUNCED",
-      errorMessage: `${event.kind === "permanent-bounce" ? "Permanent" : "Temporary"} bounce reported by ${MAIL_SERVICE_LABEL[event.service]}`,
+      errorMessage: `${event.kind === "permanent-bounce" ? "Permanent" : "Temporary"} bounce reported by ${DELIVERY_FEEDBACK_SOURCE_LABEL[event.service]}`,
     },
   });
   return count;

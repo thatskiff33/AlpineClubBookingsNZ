@@ -1,0 +1,236 @@
+import { readFileSync } from "node:fs";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+/*
+  #5517 (INV-INT-045): what one message read from the club's bounce mailbox
+  changes, through the mailbox adapter and the one feedback rule
+  (`delivery-feedback.ts`, INV-INT-044), with only the database faked.
+
+  The store honours every filter it is given (the Message-ID, the status and
+  the sent-since date), so an adapter that dropped one would match a row here
+  that it must not.
+*/
+
+type Row = {
+  id: string;
+  to: string;
+  status: "QUEUED" | "SENT" | "FAILED" | "BOUNCED" | "SUPPRESSED";
+  messageId: string | null;
+  providerMessageId: string | null;
+  errorMessage: string | null;
+  createdAt: Date;
+};
+
+type Suppression = {
+  id: string;
+  email: string;
+  eventCount: number;
+  suppressedAt: Date | null;
+  clearedAt: Date | null;
+  lastEventType: string;
+  lastSesMessageId: string | null;
+  lastBounceType: string | null;
+  lastBounceSubType: string | null;
+  [key: string]: unknown;
+};
+
+const store = vi.hoisted(() => ({ rows: [] as Row[], suppressions: [] as Suppression[] }));
+
+function matches(row: Record<string, unknown>, where: Record<string, unknown>): boolean {
+  return Object.entries(where).every(([key, condition]) => {
+    if (condition === undefined) return true;
+    const value = row[key];
+    if (condition && typeof condition === "object" && !(condition instanceof Date)) {
+      const filter = condition as { in?: unknown[]; not?: unknown; gte?: Date };
+      if ("in" in filter) return (filter.in ?? []).includes(value);
+      if ("not" in filter) return value !== filter.not;
+      if ("gte" in filter) return value instanceof Date && value.getTime() >= filter.gte!.getTime();
+    }
+    return value === condition;
+  });
+}
+
+const newestFirst = (a: Row, b: Row) => b.createdAt.getTime() - a.createdAt.getTime();
+
+vi.mock("@/lib/prisma", () => ({
+  prisma: {
+    emailLog: {
+      findMany: vi.fn(async ({ where, take }: { where: Record<string, unknown>; take?: number }) =>
+        store.rows.filter((row) => matches(row, where)).sort(newestFirst).slice(0, take),
+      ),
+      findFirst: vi.fn(async ({ where }: { where: Record<string, unknown> }) =>
+        store.rows.filter((row) => matches(row, where)).sort(newestFirst)[0] ?? null,
+      ),
+      updateMany: vi.fn(async ({ where, data }: { where: Record<string, unknown>; data: Partial<Row> }) => {
+        const hit = store.rows.filter((row) => matches(row, where));
+        for (const row of hit) Object.assign(row, data);
+        return { count: hit.length };
+      }),
+    },
+    emailSuppression: {
+      findUnique: vi.fn(async ({ where }: { where: { email: string } }) =>
+        store.suppressions.find((s) => s.email === where.email) ?? null,
+      ),
+      findFirst: vi.fn(async ({ where }: { where: Record<string, unknown> }) =>
+        store.suppressions.find((s) => s.email === where.email && s.suppressedAt && !s.clearedAt) ?? null,
+      ),
+      create: vi.fn(async ({ data }: { data: Suppression }) => {
+        const row = { ...data, id: `sup-${store.suppressions.length + 1}` };
+        store.suppressions.push(row);
+        return row;
+      }),
+      update: vi.fn(async ({ where, data }: { where: { email: string }; data: Partial<Suppression> }) => {
+        const row = store.suppressions.find((s) => s.email === where.email)!;
+        Object.assign(row, data);
+        return row;
+      }),
+    },
+  },
+}));
+vi.mock("@/lib/logger", () => ({ default: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } }));
+
+const { applyMailboxBounce, MAILBOX_BOUNCE_MATCH_WINDOW_DAYS } = await import("../mailbox-bounce-feedback");
+
+const NOW = new Date("2026-07-01T00:00:00.000Z");
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function sample(name: string): string {
+  return readFileSync(new URL(`./fixtures/bounces/${name}`, import.meta.url), "latin1");
+}
+
+function sentRow(overrides: Partial<Row> & Pick<Row, "id">): Row {
+  return {
+    to: "member@example.com",
+    status: "SENT",
+    messageId: null,
+    providerMessageId: null,
+    errorMessage: null,
+    createdAt: new Date(NOW.getTime() - DAY_MS),
+    ...overrides,
+  };
+}
+
+const POSTFIX_ID = "<0f6b2a1c-postfix-sample@club.example.org>";
+const SENDMAIL_ID = "<5c2d0e91-sendmail-sample@club.example.org>";
+
+function statusOf(id: string) {
+  return store.rows.find((row) => row.id === id)?.status;
+}
+
+function activeSuppression(email: string) {
+  return store.suppressions.find((s) => s.email === email && s.suppressedAt && !s.clearedAt) ?? null;
+}
+
+beforeEach(() => {
+  store.rows = [];
+  store.suppressions = [];
+});
+
+describe("applyMailboxBounce", () => {
+  it("blocks the address of a permanent bounce at once and marks only the email it returns", async () => {
+    store.rows = [
+      sentRow({ id: "named", messageId: POSTFIX_ID }),
+      sentRow({ id: "other-to-same-address", messageId: "<another@club.example.org>" }),
+    ];
+
+    await expect(applyMailboxBounce(sample("postfix-permanent.eml"), NOW)).resolves.toEqual({
+      outcome: "applied",
+      emailLogsMarked: 1,
+    });
+
+    expect(statusOf("named")).toBe("BOUNCED");
+    expect(store.rows.find((row) => row.id === "named")?.errorMessage).toBe(
+      "Permanent bounce reported by the club's bounce mailbox",
+    );
+    expect(statusOf("other-to-same-address")).toBe("SENT");
+    expect(activeSuppression("member@example.com")).toMatchObject({
+      eventCount: 1,
+      lastBounceType: "Permanent",
+      lastBounceSubType: "5.1.1",
+    });
+  });
+
+  it("matches an address whatever its case, and a header id however it is bracketed", async () => {
+    store.rows = [sentRow({ id: "exim", to: "Member@Example.com", messageId: "7d1e33aa-exim-sample@club.example.org" })];
+
+    await expect(applyMailboxBounce(sample("exim-permanent.eml"), NOW)).resolves.toMatchObject({ outcome: "applied" });
+    expect(statusOf("exim")).toBe("BOUNCED");
+    expect(activeSuppression("member@example.com")).not.toBeNull();
+  });
+
+  it("blocks after a server gives up retrying only from the second such bounce, the existing threshold", async () => {
+    store.rows = [
+      sentRow({ id: "first", messageId: SENDMAIL_ID }),
+      sentRow({ id: "second", messageId: "<second-reminder@club.example.org>" }),
+    ];
+
+    await applyMailboxBounce(sample("sendmail-expired.eml"), NOW);
+    expect(statusOf("first")).toBe("BOUNCED");
+    expect(activeSuppression("member@example.com")).toBeNull();
+
+    const second = sample("sendmail-expired.eml").replace(SENDMAIL_ID, "<second-reminder@club.example.org>");
+    await applyMailboxBounce(second, NOW);
+    expect(statusOf("second")).toBe("BOUNCED");
+    expect(activeSuppression("member@example.com")).toMatchObject({ eventCount: 2 });
+  });
+
+  it("changes nothing the second time it reads the same bounce", async () => {
+    store.rows = [sentRow({ id: "first", messageId: SENDMAIL_ID })];
+
+    await applyMailboxBounce(sample("sendmail-expired.eml"), NOW);
+    const afterFirst = structuredClone({ rows: store.rows, suppressions: store.suppressions });
+
+    await expect(applyMailboxBounce(sample("sendmail-expired.eml"), NOW)).resolves.toEqual({
+      outcome: "names-no-email",
+      emailLogsMarked: 0,
+    });
+    // One temporary bounce counted twice would have blocked the address.
+    expect({ rows: store.rows, suppressions: store.suppressions }).toEqual(afterFirst);
+  });
+
+  describe("changes nothing", () => {
+    beforeEach(() => {
+      store.rows = [sentRow({ id: "named", messageId: POSTFIX_ID })];
+    });
+
+    async function expectUnchanged(raw: string, outcome: "not-a-bounce" | "names-no-email") {
+      const before = structuredClone(store.rows);
+      await expect(applyMailboxBounce(raw, NOW)).resolves.toEqual({ outcome, emailLogsMarked: 0 });
+      expect(store.rows).toEqual(before);
+      expect(store.suppressions).toEqual([]);
+    }
+
+    it("for mail that is not a bounce", async () => {
+      await expectUnchanged(sample("auto-reply.eml"), "not-a-bounce");
+    });
+
+    it("for a delay warning", async () => {
+      await expectUnchanged(sample("postfix-delayed.eml").replace("<9a8b7c6d-delayed-sample@club.example.org>", POSTFIX_ID), "not-a-bounce");
+    });
+
+    it("for a bounce that returns no Message-ID", async () => {
+      await expectUnchanged(sample("no-returned-message.eml"), "names-no-email");
+    });
+
+    it("for a bounce carrying an id the app never issued", async () => {
+      await expectUnchanged(sample("postfix-permanent.eml").replace(POSTFIX_ID, "<forged-guess@club.example.org>"), "names-no-email");
+    });
+
+    it("for a bounce naming a real id but another address, as a forger who saw one email would", async () => {
+      await expectUnchanged(
+        sample("postfix-permanent.eml").replace(/member@example\.com/g, "victim@example.com"),
+        "names-no-email",
+      );
+    });
+
+    it("for a bounce about an email sent before the matching window", async () => {
+      store.rows[0].createdAt = new Date(NOW.getTime() - (MAILBOX_BOUNCE_MATCH_WINDOW_DAYS + 1) * DAY_MS);
+      await expectUnchanged(sample("postfix-permanent.eml"), "names-no-email");
+    });
+
+    it("for a bounce about an email that was withheld, not sent", async () => {
+      store.rows[0].status = "SUPPRESSED";
+      await expectUnchanged(sample("postfix-permanent.eml"), "names-no-email");
+    });
+  });
+});
