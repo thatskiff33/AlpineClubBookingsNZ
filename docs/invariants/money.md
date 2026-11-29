@@ -1260,22 +1260,31 @@ Under *Their age today*, season billing starts at the season-start tier. When
 a birthday makes a member liable, the next confirmed annual run invoices the
 whole months left, including the birthday month (or joining month if later).
 The annual difference times months divided by twelve rounds half-up in cents.
-No DOB means the stored tier and no birthday adjustment.
+No DOB means the stored tier and no birthday adjustment. Approval sets an empty
+Joined Date to the approval day; the preview warns
+(`AGE_UP_CHECK_JOINED_DATE`) when a member added on or after their age-up day
+has none, since the months are then counted from the birthday.
 
 ## INV-MONEY-052
 
 A move between paying tiers bills only a positive prorated difference. The
 top-up covers no additional member, and no more months than the season charge
 billed. One member and season identify one adjustment; neither a rerun, a
-corrected date of birth, nor voiding a top-up raises another.
+corrected date of birth, nor voiding a top-up raises another. Each adjustment
+names the season charge it was measured from (`seasonChargeId`); once that
+charge is voided the preview says to settle the adjustment in Xero.
 
 ## INV-MONEY-053
 
-A negative difference is one positive credit, rounded on its magnitude. If
-the season invoice still owes at least that much, reserve that invoice on the
-adjustment, then allocate a Xero credit note to it; a retry keeps to the
-reserved invoice whatever it owes by then. Otherwise grant the full amount as
-one member credit lot and queue its credit note. A balance Xero does not
-report is not zero, and an invoice Xero holds voided, deleted or not yet
-approved is not a paid one: the credit waits for the season to be invoiced.
-Never use both routes or refund through Stripe.
+A negative difference is one positive credit, rounded on its magnitude, on
+the `ageUpCredit` mapping (Subscription Income while unset). It is settled only
+against its own season charge's invoice. While that invoice owes anything,
+reserve it and the lesser of the credit and what it owes on the adjustment,
+then allocate a Xero credit note for that share; any remainder becomes one
+member credit lot in the same claim. A retry keeps to the reserved invoice and
+share whatever it owes by then. Once the invoice is paid, grant the whole
+credit as one lot. A balance Xero does not report is not zero, and an invoice
+Xero holds voided, deleted or not yet approved is not a paid one: the credit
+waits. A voided season charge re-billed on another, or not re-billed by the
+season's end, fails the operation for Finance. Never credit one share twice or
+refund through Stripe.

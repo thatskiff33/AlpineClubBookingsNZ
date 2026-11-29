@@ -393,7 +393,9 @@ nights, so counting them as repriced would inflate the violation's count and emi
 a rate notice about a charge nobody received. Under *Their age today*, aging
 into liability does not block booking until the part-season invoice is issued.
 An issued unpaid or overdue top-up also blocks, even if the annual invoice is
-paid. A credit never blocks (`INV-MONEY-051`–`053`).
+paid. A credit never blocks (`INV-MONEY-051`–`053`). Aging into a free tier
+clears only the months from the birthday: an issued, unpaid season invoice
+still blocks (owner decision, 29 Nov 2026).
 
 ### INV-LOCKOUT-021
 

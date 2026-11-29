@@ -316,7 +316,11 @@ edit**, because it changes who is invoiced; an officer with Membership edit
 alone sees the rule but cannot change it, and can still change the other
 lockout settings. A chosen rule can be changed but not set back to *Not
 chosen*. With **Their age today**, a birthday alone does not block booking. An
-issued, unpaid part-season invoice or top-up does; a credit never does. A season
+issued, unpaid part-season invoice or top-up does; a credit never does. A
+member who ages into a free tier owes nothing for the months from their
+birthday, but still owes the months before it: while their season invoice is
+issued and unpaid, even after the credit comes off it, they are held to the
+usual rule until it is paid. A season
 that has ended is read by the member's age on its last day, and one not yet
 begun by their age on its first. The same preview is available to
 scripts at

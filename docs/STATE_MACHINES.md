@@ -3147,11 +3147,16 @@ granular/flat mapping amount; a current schedule always wins.
 A birthday adjustment starts `PENDING`. A top-up follows its linked invoice's
 payment status, or becomes `VOIDED` if that invoice is voided or deleted. A
 credit waits while its season has no invoice, or Xero holds that invoice
-voided, deleted or not yet approved. It reserves its season invoice before sending a note to Xero. A retry uses
-that same invoice even if its balance has changed; a reserved credit cannot
-also become a member credit lot. It becomes `CREDITED_ON_INVOICE` after allocation, or
-`CREDITED_TO_ACCOUNT` in the transaction that posts its member credit lot and
-queues the note. Neither outcome is eligible to grant another credit.
+voided, deleted or not yet approved. It is only ever settled against the
+season charge it was measured from: if that charge is voided and the season
+billed on another, or the season ends without one, the operation fails for
+Finance and the adjustment stays `PENDING`. It reserves its season invoice, and
+the share of the credit that invoice still owes, before sending a note to Xero.
+A retry uses that same invoice and share even if its balance has changed. It
+becomes `CREDITED_ON_INVOICE` after allocation, in the transaction that posts a
+member credit lot for any remainder, or `CREDITED_TO_ACCOUNT` (the invoice was
+paid) in the transaction that posts its member credit lot and queues the note.
+Neither outcome is eligible to grant another credit.
 
 ```text
 annual preview (read-only) -> explicit unchanged-token confirmation -> QUEUED

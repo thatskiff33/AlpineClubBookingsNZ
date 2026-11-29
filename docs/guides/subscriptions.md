@@ -124,19 +124,29 @@ instruction to settle the change in Xero rather than billing the family twice.
 A member gets one age-group adjustment a season, for no more months than their
 season invoice billed. If a date of birth or join date is corrected after an
 adjustment was raised, the preview names the earlier one and raises no second:
-settle the difference in Xero. A member approved after their birthday is
-billed from the birthday month unless their **Joined Date** is filled in:
-approval does not set it, so check it before running the preview.
+settle the difference in Xero. Approving a membership application fills in
+**Joined Date** with the approval day, where it is empty, so a member approved
+after their birthday is billed from joining. For a member added some other way
+on or after their birthday with no Joined Date, the preview warns that the
+age-group change is counted from the birthday: fill in their Joined Date and
+preview again if they joined later.
 
 A credit comes off the member's season invoice in Xero, once that invoice is
-raised and while it still owes at least the credit; otherwise it becomes credit
-on the member's account. While the season invoice is voided, deleted or still a
-draft in Xero the credit waits for it to be raised again, since nothing was
-paid. Once the app has chosen the invoice it keeps to it, so
-a member is never credited twice. If that invoice is paid or voided before the
-credit note is applied, the credit shows as failed under **Xero Operations**
-(see [Xero](xero.md)). Find its credit note in Xero by the reference starting
-`MEMSUB-AGEUP-` and settle the credit there.
+raised, for as much as the invoice still owes; any rest becomes credit on the
+member's account. Once the invoice is paid, the whole credit goes to their
+account. A credit is only ever set against the season invoice it was worked
+out from. While that invoice is voided, deleted or still a draft in Xero, the
+credit waits for it to be raised again, since nothing was paid. If the season
+was billed again on a new invoice, or ends with none, the credit is not
+applied: it shows as failed under **Xero Operations** for Finance to settle in
+Xero, and the billing preview names it too. Once the app has chosen the
+invoice and how much goes on it, it keeps to that, so a member is never
+credited twice. If the invoice is paid or voided after that choice but before
+the credit note is applied, the credit shows as failed under **Xero
+Operations** (see [Xero](xero.md)). Find its credit note in Xero by the
+reference starting `MEMSUB-AGEUP-` and settle the credit there. Age-up credit
+notes post to the **Age-up Credits** account mapping, or to Subscription
+Income until the club sets one.
 
 1. In **Annual Membership Fee billing**, set the **Decision date** and click
    **Refresh preview**. Confirm the **Invoice due days** (default 30) and the
