@@ -35,6 +35,7 @@ import {
   sendXeroInvoiceEmail,
 } from "@/lib/xero-invoice-email";
 import { providerAmountToCents } from "@/lib/money-provider-amount";
+import { storedXeroInvoiceSendWithheldForEnvironment } from "@/lib/xero-booking-invoice-outcome";
 import { refreshFinancialYearConfig } from "@/lib/financial-year-server";
 import { seasonYearsLabel } from "@/lib/season-label";
 import {
@@ -648,8 +649,9 @@ export async function createXeroMembershipSubscriptionInvoice(input: {
         invoice: providerInvoice, adopted, email: null,
         emailError: emailPolicy.error ? emailPolicy.error.message : null,
         // A THIRD reason distinct from a provider failure and from the club's own
-        // choice: this installation is a confirmed copy.
-        invoiceEmailWithheldForEnvironment: emailPolicy.suppressedForNonProduction,
+        // choice: this installation is a confirmed copy. #5420: stored under a
+        // key the redactor leaves alone.
+        ...storedXeroInvoiceSendWithheldForEnvironment(emailPolicy.suppressedForNonProduction),
       },
       xeroObjectType: "INVOICE", xeroObjectId: invoiceId, xeroObjectNumber: invoiceNumber,
       xeroObjectUrl: buildXeroInvoiceUrl(invoiceId),

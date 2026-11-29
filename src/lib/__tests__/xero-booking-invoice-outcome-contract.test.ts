@@ -44,6 +44,7 @@ vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 
 const BOOKING_WRITER = path.join(process.cwd(), "src/lib/xero-booking-invoices.ts");
 const GROUP_WRITER = path.join(process.cwd(), "src/lib/xero-group-settlement-invoice-email.ts");
+const SUBSCRIPTION_WRITER = path.join(process.cwd(), "src/lib/xero-subscription-invoices.ts");
 
 /** The payment-leg keys the reader depends on, which the booking writer spells itself. */
 const PAYMENT_KEYS = ["paymentError", "paymentSkipped"] as const;
@@ -74,6 +75,7 @@ const NO_EMAIL_OUTCOME = {
 describe("the invoice-create completion payload contract", () => {
   const bookingWriter = readFileSync(BOOKING_WRITER, "utf8");
   const groupWriter = readFileSync(GROUP_WRITER, "utf8");
+  const subscriptionWriter = readFileSync(SUBSCRIPTION_WRITER, "utf8");
 
   it.each(PAYMENT_KEYS)(
     "`%s` is still written by createXeroInvoiceForBooking",
@@ -85,10 +87,12 @@ describe("the invoice-create completion payload contract", () => {
   );
 
   it.each([
-    ["booking invoice", bookingWriter],
-    ["group settlement invoice", groupWriter],
-  ])("the %s writer stores its email leg through the one builder, whose keys the cases below prove survive storage", (_name, source) => {
-    expect(source).toMatch(/^\s*\.\.\.storedXeroInvoiceSendOutcome\(\{$/m);
+    ["booking invoice", bookingWriter, /^\s*\.\.\.storedXeroInvoiceSendOutcome\(\{$/m],
+    ["group settlement invoice", groupWriter, /^\s*\.\.\.storedXeroInvoiceSendOutcome\(\{$/m],
+    // It records the copy-environment withhold alone, beside keys of its own that nothing reads back.
+    ["subscription invoice", subscriptionWriter, /^\s*\.\.\.storedXeroInvoiceSendWithheldForEnvironment\(/m],
+  ])("the %s writer stores its email leg through the one builder, whose keys the cases below prove survive storage", (_name, source, builder) => {
+    expect(source).toMatch(builder);
     // #5420: the keys every stored row came back "[REDACTED]" under, and which the reader took for a failure.
     expect(source).not.toMatch(/^\s*invoiceEmail(?:Error|FailureCause|Withheld\w+)(?::|,\s*$)/m);
   });
@@ -108,9 +112,30 @@ describe("the email leg of the completion payload, read back as it is stored (#5
     });
 
     // Every value here is one the sanitiser leaves alone by its shape, so a
-    // difference can only come from a key it redacts by NAME.
-    expect(stored(written)).toEqual(written);
-    expect(Object.values(stored(written))).not.toContain(REDACTED_SECRET);
+    // difference can only come from a key it redacts by NAME. The one key set
+    // aside is the marker for older releases, pinned in the next case.
+    const withoutMarker = (payload: Record<string, unknown>) =>
+      Object.fromEntries(Object.entries(payload).filter(([key]) => key !== "invoiceEmailError"));
+    const readBack = withoutMarker(stored(written));
+    expect(readBack).toEqual(withoutMarker(written));
+    expect(Object.values(readBack)).not.toContain(REDACTED_SECRET);
+  });
+
+  it("MUTATION: a fault, and only a fault, also stores the key a release before #5420 reads it from, so that release keeps refusing", () => {
+    /*
+      The other colour of a blue/green cutover, or a rollback, reads these rows
+      with the old rule: the email failed where `invoiceEmailError != null`. On
+      a row without the key that code reads "no email fault", and its retry
+      fence would offer to record a payment against an unpaid Internet Banking
+      invoice whose email failed. This release never reads the key back.
+    */
+    const readByAReleaseBefore5420 = (send: Partial<XeroInvoiceSendOutcome>) =>
+      stored(storedXeroInvoiceSendOutcome({ ...NOTHING_SENT, ...send })).invoiceEmailError != null;
+
+    expect(readByAReleaseBefore5420({ error: new Error("Xero 500 on the email"), failureCause: "PROVIDER" })).toBe(true);
+    expect(readByAReleaseBefore5420({})).toBe(false);
+    expect(readByAReleaseBefore5420({ withheldByNoEmails: true, withheldByCreationChoice: true, withheldForEnvironment: true })).toBe(false);
+    expect(readByAReleaseBefore5420({ accepted: true, response: {}, skipped: false })).toBe(false);
   });
 
   it("a stored payload with no email fault does not read as an email failure, and a stored withhold still reads as one", () => {

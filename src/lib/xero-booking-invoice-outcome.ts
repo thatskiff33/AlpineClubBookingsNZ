@@ -88,6 +88,9 @@
  * output through the real `sanitizeForJson` and reads it back, so a key renamed
  * into a redacted spelling fails there.
  *
+ * One old key is still written, on purpose, and only beside a fault: see
+ * {@link faultMarkerForReleasesBefore5420}.
+ *
  * ## THE WRITERS
  *
  * `createXeroInvoiceForBooking` in `xero-booking-invoices.ts`, and the group
@@ -95,7 +98,8 @@
  * payment leg, no creation-time choice and records no cause: those read here as
  * `false` and `null`, honest, because that workflow never made either decision.
  * The subscription invoice workflow writes its own keys, which nothing reads
- * back.
+ * back; it stores its copy-environment withhold through
+ * {@link storedXeroInvoiceSendWithheldForEnvironment}.
  *
  * ## ROWS STORED BEFORE #5420
  *
@@ -197,7 +201,9 @@ export interface XeroInvoiceSendOutcome {
  * The email leg of an invoice-create completion payload, as it is STORED
  * (#5420). No key here may contain a fragment `sanitizeForJson` redacts by key
  * name ("email" above all), or the stored row reads back as a failure: see the
- * file comment. The "No emails" switch is the booking's own, hence its key.
+ * file comment. The "No emails" switch is the booking's own, hence its key. The
+ * one exception is the marker this release never reads, explained on
+ * {@link faultMarkerForReleasesBefore5420}.
  */
 export function storedXeroInvoiceSendOutcome(outcome: XeroInvoiceSendOutcome) {
   return {
@@ -208,9 +214,42 @@ export function storedXeroInvoiceSendOutcome(outcome: XeroInvoiceSendOutcome) {
     ...(outcome.skipped === undefined ? {} : { invoiceSendSkipped: outcome.skipped }),
     invoiceSendWithheldByBookingSwitch: outcome.withheldByNoEmails,
     invoiceSendWithheldByCreationChoice: outcome.withheldByCreationChoice ?? false,
-    invoiceSendWithheldForEnvironment: outcome.withheldForEnvironment,
+    ...storedXeroInvoiceSendWithheldForEnvironment(outcome.withheldForEnvironment),
+    ...faultMarkerForReleasesBefore5420(outcome.error),
   };
 }
+
+/**
+ * What keeps a release from before #5420 refusing, should it read a row this
+ * one stored: the other colour during a blue/green cutover, or a rollback.
+ *
+ * That code knows the email fault only as `invoiceEmailError != null`. A row
+ * without the key reads there as "no email fault", and its retry fence would
+ * then offer to record a payment against an Internet Banking invoice whose
+ * email failed and which nobody has paid. So a FAULT, and only a fault, also
+ * stores the old key. Its value is redacted on the way in like every other
+ * `...email...` key, which is all that code ever saw, and nothing in this
+ * release reads it: a row carrying `invoiceSendError` is read from that key
+ * alone. With no fault the key is absent, which that code reads correctly too.
+ */
+function faultMarkerForReleasesBefore5420(error: unknown) {
+  return error == null ? {} : { invoiceEmailError: true };
+}
+
+/**
+ * #3035's "this installation is a copy, so nothing was transmitted", as it is
+ * stored. On its own for the subscription invoice workflow, which records this
+ * one reason beside keys of its own.
+ */
+export function storedXeroInvoiceSendWithheldForEnvironment(withheld: boolean) {
+  return { invoiceSendWithheldForEnvironment: withheld };
+}
+
+/** A key the email leg is stored under, for a module that reads one off a payload not yet stored. */
+export type StoredXeroInvoiceSendKey = Exclude<
+  keyof ReturnType<typeof storedXeroInvoiceSendOutcome>,
+  keyof ReturnType<typeof faultMarkerForReleasesBefore5420>
+>;
 
 type InvoiceSendRead = Pick<
   XeroInvoiceOperationOutcome,
