@@ -104,6 +104,8 @@ export async function clearMemberSecondFactors(params: {
       where: { id: params.memberId },
       data: {
         totpSecret: null,
+        // Goes with the secret it belongs to (#5610).
+        totpLastAcceptedStep: null,
         twoFactorMethod: null,
         twoFactorEnabled: false,
         twoFactorEnrolledAt: null,

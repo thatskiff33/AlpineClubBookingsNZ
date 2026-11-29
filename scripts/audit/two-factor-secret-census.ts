@@ -17,7 +17,8 @@
  *
  *  1. A Prisma write (`create`, `createMany`, `update`, `updateMany`, `upsert`
  *     and their `…AndReturn` forms) whose `data`, `create` or `update` object
- *     names `totpSecret`, `twoFactorEnabled` or `twoFactorMethod` — as a key or
+ *     names `totpSecret`, `twoFactorEnabled`, `twoFactorMethod` or
+ *     `totpLastAcceptedStep` (#5610) — as a key or
  *     a shorthand property — AT ANY DEPTH of nested relation writes
  *     (`data: { member: { update: { totpSecret: null } } }`). A nested
  *     `where`, `select`, `include`, `orderBy` or `cursor` is a filter or a
@@ -58,7 +59,19 @@ export const TWO_FACTOR_SECRET_FIELDS = [
   "twoFactorMethod",
 ] as const;
 
-const SECRET_FIELD_SET: ReadonlySet<string> = new Set(TWO_FACTOR_SECRET_FIELDS);
+/**
+ * The step of the last authenticator code accepted for `totpSecret` (#5610).
+ * Not a secret, but it belongs to one: a write that sets or clears the secret
+ * must set or clear this too, or a new authenticator inherits the old one's
+ * step. Scanned beside the secret so the census test can hold every secret
+ * writer to that, and so the sign-in claim that advances it is pinned.
+ */
+export const TOTP_LAST_ACCEPTED_STEP_FIELD = "totpLastAcceptedStep";
+
+const SECRET_FIELD_SET: ReadonlySet<string> = new Set([
+  ...TWO_FACTOR_SECRET_FIELDS,
+  TOTP_LAST_ACCEPTED_STEP_FIELD,
+]);
 
 const RECOVERY_CODE_DELEGATE = "twoFactorRecoveryCode";
 

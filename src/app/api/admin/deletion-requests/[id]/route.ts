@@ -907,6 +907,8 @@ export async function POST(
           googleSub: null,
           emailVerified: false,
           totpSecret: null,
+          // Goes with the secret it belongs to (#5610).
+          totpLastAcceptedStep: null,
           twoFactorEnabled: false,
           twoFactorMethod: null,
           twoFactorEnrolledAt: null,

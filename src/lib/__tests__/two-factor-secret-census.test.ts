@@ -14,7 +14,10 @@ import { join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { scanTwoFactorSecretCensus } from "../../../scripts/audit/two-factor-secret-census";
+import {
+  scanTwoFactorSecretCensus,
+  TOTP_LAST_ACCEPTED_STEP_FIELD,
+} from "../../../scripts/audit/two-factor-secret-census";
 
 /**
  * Every write site, with how it is recorded. The audited ones write their row
@@ -31,6 +34,8 @@ const TWO_FACTOR_WRITE_SITES: Record<string, string> = {
     "twoFactorRecoveryCode.deleteMany — `security.two_factor.recovery_codes_replaced` in the same transaction",
   "src/lib/two-factor.ts::replaceRecoveryCodes#1":
     "twoFactorRecoveryCode.createMany — same transaction and row",
+  "src/lib/two-factor.ts::claimStoredTotpCode.claimed#0":
+    "member.updateMany{totpLastAcceptedStep} — claims ONE authenticator code's step during sign-in or identity re-check (#5610), guarded on the step being lower and the secret unchanged; it mints and clears nothing, and is a sign-in event rather than a credential change",
   "src/lib/two-factor.ts::consumeRecoveryCode.updated#0":
     "twoFactorRecoveryCode.updateMany — marks ONE code used during sign-in; it mints and clears nothing, and is a sign-in event rather than a credential change",
   "src/app/api/admin/deletion-requests/[id]/route.ts::POST#0":
@@ -69,6 +74,27 @@ describe("two-factor secret census: the tree (#3454)", { timeout: 180_000 }, () 
         "`src/lib/two-factor.ts` / `two-factor-audit.ts` (INV-PRIV-020), then add " +
         "its row to TWO_FACTOR_WRITE_SITES saying how it is recorded.",
     ).toEqual(Object.keys(TWO_FACTOR_WRITE_SITES).sort());
+  });
+
+  // #5610: the accepted step belongs to the secret. A writer that sets or
+  // clears `totpSecret` without the step would let a new authenticator inherit
+  // the old one's step (refusing its first codes) or leave a cleared one's
+  // step behind. The one exception re-wraps the SAME secret under a new key.
+  const SAME_SECRET_REWRAP = "src/lib/two-factor-rekey.ts::rewrapTwoFactorSecret.claimed#0";
+
+  it("every writer of the authenticator secret writes its accepted step too, bar the same-secret re-wrap (#5610)", () => {
+    const secretWriters = census.sites.filter((site) =>
+      /[{,]totpSecret[,}]/.test(site.statement),
+    );
+    expect(secretWriters.map((site) => site.id)).toContain(SAME_SECRET_REWRAP);
+    expect(
+      secretWriters
+        .filter((site) => site.id !== SAME_SECRET_REWRAP)
+        .filter((site) => !site.statement.includes(TOTP_LAST_ACCEPTED_STEP_FIELD))
+        .map((site) => `${site.id} (${site.statement})`),
+      "Set `totpLastAcceptedStep` in the same write: null when the secret is " +
+        "cleared, the enrolling code's step when one is saved.",
+    ).toEqual([]);
   });
 });
 
@@ -113,6 +139,20 @@ describe("two-factor secret census: the scanner discriminates (#3454)", () => {
       "member.upsert{totpSecret}",
       "twoFactorRecoveryCode.deleteMany",
     ]);
+  });
+
+  it("REPORTS a write of the accepted authenticator step, alone or beside the secret (#5610)", () => {
+    expect(
+      tree({
+        "src/lane.ts": `
+          export async function step(tx: any) {
+            await tx.member.updateMany({ where: { totpLastAcceptedStep: null }, data: { totpLastAcceptedStep: 7 } });
+            await tx.member.update({ where: { id: "m" }, data: { totpSecret: null, totpLastAcceptedStep: null } });
+            await tx.member.findMany({ where: { totpLastAcceptedStep: { lt: 7 } } });
+          }
+        `,
+      }),
+    ).toEqual(["member.updateMany{totpLastAcceptedStep}", "member.update{totpLastAcceptedStep,totpSecret}"]);
   });
 
   it("REPORTS nested relation writes of the secret and of the recovery codes", () => {

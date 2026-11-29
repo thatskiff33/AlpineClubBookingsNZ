@@ -464,7 +464,8 @@ export const SELECT_GRANTS: readonly AiDiagnosticsSelectGrant[] = [
      *    as a `count` on an equality against the server-written sentinel, on the
      *    APPLICATION connection, which is a `server_owned` read this grant does not
      *    govern. No SQL entry names it and this credential cannot read it.
-     *  - SECURITY POSTURE: every `twoFactor*` column, `forcePasswordChange`,
+     *  - SECURITY POSTURE: every `twoFactor*` column, `totpLastAcceptedStep`
+     *    (#5610: it shows when a member last used their authenticator), `forcePasswordChange`,
      *    `passwordChangedAt`, `lastLoginAt`, `emailVerified`. `twoFactorEnabled` and
      *    `twoFactorLockedUntil` are INDEXED, so a leak there is also efficiently
      *    queryable — "list every administrator without two-factor" is the query this
