@@ -17,12 +17,12 @@ reason: two lines, at the one point a message is handed to the mail
   SENT write that stores the id.
 
 function: src/lib/cron-email-retry.ts#retryFailedEmails
-lines: 501
+lines: 418
 reason: the same two lines as sendEmail, in the retry job's own send; the
   tag is fresh per send, so it cannot be hoisted out of the per-row loop.
 
 function: src/lib/setup-readiness-db.ts#getSetupDatabaseSnapshot
-lines: 528
+lines: 519
 reason: one more fail-soft read in the snapshot that gathers every setup
   fact; it follows the Stripe credential read beside it, and the Email
   Delivery check it feeds now lives in its own module.
