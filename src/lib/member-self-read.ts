@@ -16,12 +16,18 @@ import { bookingOwner } from "@/lib/booking-owner";
 import { calendarDateOfDateOnlyInstant } from "@/lib/club-time";
 import { prisma } from "@/lib/prisma";
 
+/**
+ * A booking the member made, or one they are a guest on, deleted or not: the
+ * one query form of "this member's booking" (#5459). `memberId` is the owning
+ * member, so an organisation-owned booking never matches.
+ */
+export function bookingOwnerOrGuestWhere(memberId: string): Prisma.BookingWhereInput {
+  return { OR: [{ memberId }, { guests: { some: { memberId } } }] };
+}
+
 /** A booking the member made, or one they are a guest on. Never a deleted one. */
 export function memberVisibleBookingWhere(memberId: string): Prisma.BookingWhereInput {
-  return {
-    deletedAt: null,
-    OR: [{ memberId }, { guests: { some: { memberId } } }],
-  };
+  return { deletedAt: null, ...bookingOwnerOrGuestWhere(memberId) };
 }
 
 /** A member's bookings as they are listed: newest stay first, stable within a day (#771). */

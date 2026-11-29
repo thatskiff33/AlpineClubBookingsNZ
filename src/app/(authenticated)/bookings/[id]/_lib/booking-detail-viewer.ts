@@ -1,5 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import { bookingOwner } from "@/lib/booking-owner";
+import { bookingOwnerOrGuestWhere } from "@/lib/member-self-read";
 import type { auth } from "@/lib/auth";
 import { hasAdminAccess } from "@/lib/access-roles";
 import {
@@ -15,11 +16,10 @@ export type BookingDetailSession = NonNullable<Awaited<ReturnType<typeof auth>>>
  * WHO IS LOOKING, and what that lets them do on this booking (#2958).
  *
  * Every viewer predicate the booking page gates on, resolved once from the
- * session and the loaded booking. Pure: it reads no database and redirects
- * nobody — the page keeps the `redirect("/bookings")` that sits between
- * `canViewAsAdmin` and `canAdminEditBookings` here, on exactly the three
- * predicates it always used. The authorization helpers this composes are the
- * canonical ones; nothing here re-derives a role.
+ * session and the loaded booking. Pure: it reads no database and refuses
+ * nobody — the page keeps the `notFound()` (a redirect until #5459) that gates
+ * on exactly the three predicates it always used. The authorization helpers
+ * this composes are the canonical ones; nothing here re-derives a role.
  *
  * Moved verbatim from `page.tsx`, comments included.
  */
@@ -49,10 +49,7 @@ export function resolveBookingDetailViewer({
   // This is a genuinely read-only path (same shape as isLinkedGuestViewer):
   // every write/cancel/pay/modify/notes/admin-tools control below stays gated
   // on canManageBooking or isAdmin, so this predicate never widens a mutation.
-  const canViewAsAdmin = hasAdminAreaAccess(session.user, {
-    area: "bookings",
-    level: "view",
-  });
+  const canViewAsAdmin = canViewBookingsAsAdmin(session.user);
   // Issue #1313 (option A2): a Booking Officer (the ADMIN_BOOKINGS bundle carries
   // bookings:edit) may operate the admin-tooling cluster AND the member-facing
   // write controls on ANY booking, not just one they own. The admin-tooling
@@ -113,19 +110,29 @@ export function resolveBookingDetailViewer({
   };
 }
 
+/**
+ * Whether this viewer reads ANY live booking on this page, read-only: the
+ * bookings-area view grant (#1289). One spelling for the viewer rule above and
+ * the page's read (`resolveBookingDetailEntry`), so the read never refuses a
+ * viewer the page admits.
+ */
+export function canViewBookingsAsAdmin(user: BookingDetailSession["user"]): boolean {
+  return hasAdminAreaAccess(user, { area: "bookings", level: "view" });
+}
+
 export type BookingDetailViewer = ReturnType<typeof resolveBookingDetailViewer>;
 
 /**
  * A REMOVED booking this member would be let onto as its owner or as a guest on
- * it — the query form of `isBookingOwner || viewerGuestRow !== null` above, kept
- * beside it so the two answers cannot drift (owner decision 20 Nov 2026, #5266;
- * `INV-ADDPAY-034`).
+ * it — `bookingOwnerOrGuestWhere`, the query form of `isBookingOwner ||
+ * viewerGuestRow !== null` above, which the page's live read uses too (owner
+ * decision 20 Nov 2026, #5266; `INV-ADDPAY-034`; #5459).
  *
- * Role grants nothing here: a Booking Officer or read-only admin who is neither
- * the owner nor a guest is not entitled to be told what became of a removed
- * booking, and gets the same "not found" as a stranger. `memberId` is the owning
- * member, so an organisation-owned booking matches no member through this arm,
- * exactly as `bookingOwner(booking).memberId` never equals a member's id there.
+ * Role grants nothing here: a Booking Officer or read-only admin is admitted to
+ * a live booking by `canViewAsAdmin`, not by this filter, and one who is
+ * neither the owner nor a guest is not entitled to be told what became of a
+ * removed booking. An organisation-owned booking matches no member, exactly as
+ * `bookingOwner(booking).memberId` never equals a member's id there.
  */
 export function removedBookingEntitledViewerWhere(
   bookingId: string,
@@ -134,9 +141,6 @@ export function removedBookingEntitledViewerWhere(
   return {
     id: bookingId,
     deletedAt: { not: null },
-    OR: [
-      { memberId: viewerMemberId },
-      { guests: { some: { memberId: viewerMemberId } } },
-    ],
+    ...bookingOwnerOrGuestWhere(viewerMemberId),
   };
 }

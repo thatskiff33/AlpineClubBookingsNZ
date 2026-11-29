@@ -934,7 +934,7 @@ sixty lines to a six-hundred-line file both pass their own pull-request run,
 merge cleanly to 720 against a 700 budget, and nothing would ever say so — after
 which the next change to that file is measured against 720. The workflow
 therefore passes the last judged `main` commit as `--base` (`INV-OPS-021`: the
-push event's own pre-push commit, unless a newer merge replaced that commit's
+push event's own pre-push commit, unless a newer merge cancelled that commit's
 run or its run stopped before the ratchet), and keys that on the event name,
 because a `pull_request` payload carries a `before` field too and it means
 something else entirely.
@@ -3963,14 +3963,16 @@ are set — see [`DEPLOYMENT.md`](../DEPLOYMENT.md#the-deploy-refuses-a-commit-t
    - its `ci.yml` push run on `main` has not published its images: GitHub
      reports no run whose `Publish GHCR images` job succeeded, because the run
      is still going, failed, was cancelled by hand, never started, or was
-     replaced while queued by a newer merge (`INV-OPS-021`, #5356; normally
-     only an intermediate commit given with `--commit`, since the default
-     `origin/main` loses its pending run only to a manual re-run). The refusal
-     names the commit and the run. Wait for the run, or re-run it with
-     `gh run rerun <run-id>` and publish once that job succeeds. A re-run joins
-     `main`'s queue and replaces whatever is pending there, so start it only
-     when nothing is pending on `main`
-     (`gh run list --workflow ci.yml --branch main --status pending`). The
+     cancelled by a newer merge (`INV-OPS-021`, owner decision 29 Nov 2026).
+     A release merge's run has a group of its own and is never cancelled by a
+     merge, so this normally refuses only a non-release commit: one given with
+     `--commit`, or `origin/main` after another merge landed (for example
+     with `--carry-late-fragments`). The refusal names the commit and the
+     run. Wait for the run, or re-run it with `gh run rerun <run-id>` and
+     publish once that job succeeds. A non-release commit's re-run joins
+     `main`'s shared group: it cancels the run in progress there and the next
+     merge cancels it, so start it only when no `main` run is queued or in
+     progress (`gh run list --workflow ci.yml --branch main --limit 5`). The
      check runs in the dry run too, on the commit that would be tagged (on a
      resume, the tagged commit), and refuses when GitHub's answer cannot be
      read — a fine-grained token needs **Actions: Read**;
