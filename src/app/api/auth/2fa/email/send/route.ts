@@ -2,12 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { sendTwoFactorCodeEmail } from "@/lib/email";
 import { applyRateLimit, rateLimiters } from "@/lib/rate-limit";
 import { createTwoFactorEmailCode } from "@/lib/two-factor";
-import {
-  FINISH_SIGN_IN_BEFORE_ENROLMENT_ERROR,
-  officerSignInChallengePending,
-} from "@/lib/second-factor-enrolment";
-import { enrolmentWaitsForSignInChallenge } from "@/lib/officer-two-factor-claims";
-import { memberHasStoredPasskey } from "@/lib/webauthn";
+import { officerSignInChallengePending } from "@/lib/second-factor-enrolment";
+import { signInChallengeEnrolmentBlock } from "@/lib/sign-in-challenge-enrolment";
 import {
   passwordChangeRequiredResponse,
   requireTwoFactorApiSession,
@@ -36,7 +32,7 @@ export async function POST(request: NextRequest) {
   }
 
   // ALP-810 (INV-AUTH-012): an emailed code never completes an officer's
-  // challenge, so it is neither sent nor enrolled while one is open.
+  // challenge, so none is sent while one is open.
   if (officerSignInChallengePending(guard.session.user)) {
     return NextResponse.json(
       { error: "Use your authenticator app or passkey" },
@@ -64,18 +60,9 @@ export async function POST(request: NextRequest) {
   // ALP-810 (INV-AUTH-012): with no emailed code enrolled this send starts
   // enrolment. A member who already holds a factor answers the sign-in
   // challenge with it; enrolling another would stand in for it.
-  if (
-    !guard.member.twoFactorEnabled &&
-    enrolmentWaitsForSignInChallenge({
-      ...guard.session.user,
-      twoFactorEnabled: guard.member.twoFactorEnabled,
-      hasPasskey: await memberHasStoredPasskey(guard.member.id),
-    })
-  ) {
-    return NextResponse.json(
-      { error: FINISH_SIGN_IN_BEFORE_ENROLMENT_ERROR },
-      { status: 403 },
-    );
+  if (!guard.member.twoFactorEnabled) {
+    const signInFirst = await signInChallengeEnrolmentBlock(guard);
+    if (signInFirst) return signInFirst;
   }
 
   const { code, expiresAt } = await createTwoFactorEmailCode(guard.member.id);

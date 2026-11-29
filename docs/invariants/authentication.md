@@ -219,8 +219,9 @@ This file holds only the rules.
   to remove their last such factor, are `INV-AUTH-012`.
 - **No new factor is enrolled while a held one is owed.** While a sign-in
   challenge is owed and not passed, and the member already holds a factor, the
-  routes that send or enrol an emailed code or set up an app refuse
-  (`enrolmentWaitsForSignInChallenge`). A member with no factor still enrols.
+  routes that send or enrol an emailed code or set up or enrol an app refuse
+  through `signInChallengeEnrolmentBlock`, whose rule is
+  `enrolmentWaitsForSignInChallenge`. A member with no factor still enrols.
 - **The relying party comes from `NEXTAUTH_URL`.** The id is its hostname and
   the expected origin is its origin. A missing or unparseable URL throws. No
   host is hardcoded (`INV-CONFIG-001`).

@@ -16,12 +16,7 @@ import {
   twoFactorLockoutResponse,
 } from "@/lib/two-factor-api";
 import { parseJsonRequestBody } from "@/lib/api-json";
-import {
-  FINISH_SIGN_IN_BEFORE_ENROLMENT_ERROR,
-  officerSignInChallengePending,
-} from "@/lib/second-factor-enrolment";
-import { enrolmentWaitsForSignInChallenge } from "@/lib/officer-two-factor-claims";
-import { memberHasStoredPasskey } from "@/lib/webauthn";
+import { signInChallengeEnrolmentBlock } from "@/lib/sign-in-challenge-enrolment";
 
 const enrollEmailSchema = z
   .object({
@@ -50,34 +45,15 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  // ALP-810 (INV-AUTH-012): an emailed code never completes an officer's
-  // challenge, so it is neither sent nor enrolled while one is open.
-  if (officerSignInChallengePending(guard.session.user)) {
-    return NextResponse.json(
-      { error: "Use your authenticator app or passkey" },
-      { status: 403 },
-    );
-  }
+  // ALP-810 (INV-AUTH-009): a member who already holds a factor answers the
+  // sign-in challenge with it before adding another.
+  const signInFirst = await signInChallengeEnrolmentBlock(guard);
+  if (signInFirst) return signInFirst;
 
   if (guard.member.twoFactorEnabled) {
     return NextResponse.json(
       { error: "Two-factor authentication is already enrolled" },
       { status: 409 },
-    );
-  }
-
-  // ALP-810 (INV-AUTH-012): a member who already holds a factor answers the
-  // sign-in challenge with it; enrolling another would stand in for it.
-  if (
-    enrolmentWaitsForSignInChallenge({
-      ...guard.session.user,
-      twoFactorEnabled: guard.member.twoFactorEnabled,
-      hasPasskey: await memberHasStoredPasskey(guard.member.id),
-    })
-  ) {
-    return NextResponse.json(
-      { error: FINISH_SIGN_IN_BEFORE_ENROLMENT_ERROR },
-      { status: 403 },
     );
   }
 

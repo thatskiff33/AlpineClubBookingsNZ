@@ -706,18 +706,22 @@ module or that claim. The challenge takes an app code, a passkey or a
 recovery code; an emailed code is refused with 403 and not counted as a
 wrong attempt, and the verify page does not offer it. A recovery code
 finishes the challenge but never counts as a fresh proof (`INV-AUTH-008`).
-While it is open, the routes that send or enrol an emailed code or set up an
-authenticator app refuse the session with 403, so a password alone cannot
-enrol a new factor in place of a passkey (`officerSignInChallengePending`).
-The same holds for every member: while any sign-in challenge is owed and not
-passed, a member who already holds a factor (a passkey included) cannot
-enrol another until they have answered it (`enrolmentWaitsForSignInChallenge`).
-A member with nothing enrolled still enrols, which is how they get a factor.
+While it is open, no emailed code is sent to that session
+(`officerSignInChallengePending`).
 An officer with only an emailed code is not challenged while the module is
 off: they see the grace reminder, then the enrolment gate. Once the switch is
 on, an officer's open session is sent to verify on its next request, and an
 AI app connection they approved earlier is refused until they approve it
 again after passing the challenge (`INV-MCP-005`).
+
+**Adding a factor waits for the sign-in challenge (ALP-810).** For every
+member, officer or not: while a sign-in challenge is owed and not passed, a
+member who already holds a factor (a passkey included) is refused with 403 by
+the routes that send or enrol an emailed code or set up or enrol an
+authenticator app. The rule is `enrolmentWaitsForSignInChallenge`, asked
+through `signInChallengeEnrolmentBlock`. A member with nothing enrolled still
+enrols, which is how they get a factor. Passkey registration already waited
+for the challenge.
 
 **Stated limits.** The report lists who is required and not yet enrolled; it
 is a Full Admin view only. An emailed code still signs a member in where the

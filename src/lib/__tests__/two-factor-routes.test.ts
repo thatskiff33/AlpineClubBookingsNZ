@@ -526,6 +526,24 @@ describe("an officer's sign-in challenge", () => {
     expect(mocks.generateTotpEnrollment).not.toHaveBeenCalled();
   });
 
+  // The officer's own refusal, which the every-member rule does not reach:
+  // with an emailed code enrolled, a send is the challenge, not an enrolment.
+  it("sends no emailed code to an officer who has one enrolled beside a passkey", async () => {
+    mocks.memberHasStoredPasskey.mockResolvedValue(true);
+    mocks.requireTwoFactorApiSession.mockResolvedValue(
+      sessionGuard({ required: true, officerChallenge: true, enrolled: true, method: "EMAIL" }),
+    );
+
+    const response = await sendEmailCode(request("/api/auth/2fa/email/send"));
+
+    expect(response.status).toBe(403);
+    await expect(response.json()).resolves.toEqual({
+      error: "Use your authenticator app or passkey",
+    });
+    expect(mocks.createTwoFactorEmailCode).not.toHaveBeenCalled();
+    expect(mocks.sendTwoFactorCodeEmail).not.toHaveBeenCalled();
+  });
+
   // Under the module a passkey-only officer has no app or email enrolled, so
   // the module's own checks would let a password alone enrol a new factor and
   // mark the session verified with it.
@@ -624,5 +642,26 @@ describe("enrolment while a member's sign-in challenge is open", () => {
 
     expect(response.status).toBe(200);
     expect(mocks.enrollTwoFactor).toHaveBeenCalled();
+    // Nothing waits on a passed challenge, so stored passkeys are not read.
+    expect(mocks.memberHasStoredPasskey).not.toHaveBeenCalled();
   });
+
+  it.each(enrolmentCalls.slice(1))(
+    "asks a member who has an app to finish signing in before they %s",
+    async (_name, call) => {
+      mocks.memberHasStoredPasskey.mockResolvedValue(false);
+      mocks.requireTwoFactorApiSession.mockResolvedValue(
+        sessionGuard({ required: true, verified: false, enrolled: true, method: "TOTP" }),
+      );
+
+      const response = await call();
+
+      expect(response.status).toBe(403);
+      await expect(response.json()).resolves.toEqual({
+        error: "Finish signing in before changing your authenticator.",
+      });
+      expect(mocks.enrollTwoFactor).not.toHaveBeenCalled();
+      expect(mocks.generateTotpEnrollment).not.toHaveBeenCalled();
+    },
+  );
 });

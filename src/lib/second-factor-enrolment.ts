@@ -122,9 +122,9 @@ export function officerMayEnrolAuthenticatorApp(user: {
 
 /**
  * A required officer's sign-in challenge is still open (ALP-810,
- * INV-AUTH-012). Only their app, passkey or a recovery code closes it, so no
- * route may enrol a new factor on this session and mark it verified with
- * that, module on or off.
+ * INV-AUTH-012). Only their app, passkey or a recovery code closes it, so an
+ * emailed code is not sent to this session, module on or off. Adding a factor
+ * meanwhile is refused for every member by `signInChallengeEnrolmentBlock`.
  */
 export function officerSignInChallengePending(user: {
   officerSignInChallenge?: boolean | null;
@@ -144,20 +144,11 @@ export function authenticatorEnrolmentBlock(input: {
   twoFactorVerified?: boolean | null;
   officerTwoFactorRequired?: boolean | null;
   twoFactorSatisfiesOfficer?: boolean | null;
-  officerSignInChallenge?: boolean | null;
   twoFactorEnabled?: boolean | null;
   twoFactorMethod?: string | null;
   /** Setup refuses a session that has already finished the module challenge. */
   refuseVerifiedModuleSession?: boolean;
 }): { status: 400 | 403 | 409; error: string } | null {
-  // A passkey-only officer under the module would otherwise pass every check
-  // below and swap a new app in for the passkey on a password alone.
-  if (officerSignInChallengePending(input)) {
-    return {
-      status: 403,
-      error: FINISH_SIGN_IN_BEFORE_ENROLMENT_ERROR,
-    };
-  }
   if (officerMayEnrolAuthenticatorApp(input)) {
     // An enrolled factor still owed at sign-in must be passed first, or a
     // password alone could replace it (as passkey registration refuses).
