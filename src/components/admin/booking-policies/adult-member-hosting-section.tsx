@@ -392,7 +392,7 @@ export function AdultMemberHostingSection() {
         {policyScopeReady && !section.loading && (!scopeKnown || !draft) ? (
           <Card>
             <CardHeader>
-              <CardTitle>
+              <CardTitle headingLevel={2}>
                 Could not load the adult-member hosting policy for{" "}
                 {scopeLodgeName ?? "the club"}
               </CardTitle>
@@ -415,7 +415,7 @@ export function AdultMemberHostingSection() {
           <Card {...section.sectionRegionProps}>
             <CardHeader className="flex flex-row items-center justify-between">
               <div>
-                <CardTitle {...section.titleProps}>
+                <CardTitle headingLevel={2} {...section.titleProps}>
                   {scopeLodgeName
                     ? `Adult Member Hosting — ${scopeLodgeName}`
                     : "Adult Member Hosting"}

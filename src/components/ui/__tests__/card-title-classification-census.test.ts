@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { BOOKINGS_HUB } from "@/lib/admin-hubs/hubs/bookings";
 import { FINANCE_HUB } from "@/lib/admin-hubs/hubs/finance";
+import { RULES_HUB } from "@/lib/admin-hubs/hubs/rules";
 import {
   CARD_TITLE_OPEN,
   headingClassification,
@@ -52,13 +54,20 @@ const SWEPT_ROOTS = [
   "src/app/(admin)/admin/finance/",
   "src/app/(finance)/",
   "src/components/finance/",
+  // #5216 PR 3, the Bookings area: the admin Bookings hub's pages, the Fees &
+  // booking rules hub's pages, and the booking-policy sections and
+  // booking-request queues only those pages draw.
+  "src/app/(admin)/admin/booking-desk/",
+  "src/app/(admin)/admin/rules/",
+  "src/components/admin/booking-policies/",
+  "src/components/admin/booking-requests/",
 ];
 
 /**
- * Where the Finance hub's pages lived before the admin hubs epic (#4468) moved
- * them under `admin/finance/`. None holds a file today; they are forbidden too,
- * so a branch cut before the move, or a move undone, cannot bring an
- * unclassified Finance title back by path.
+ * Where the swept hubs' pages lived before the admin hubs epic (#4468) moved
+ * them under `admin/finance/`, `admin/booking-desk/` and `admin/rules/`. None
+ * holds a file today; they are forbidden too, so a branch cut before the move,
+ * or a move undone, cannot bring an unclassified title back by path.
  */
 const LEGACY_SWEPT_ROOTS = [
   "src/app/(admin)/admin/payments/",
@@ -67,6 +76,22 @@ const LEGACY_SWEPT_ROOTS = [
   "src/app/(admin)/admin/subscriptions/",
   "src/app/(admin)/admin/reports/",
   "src/app/(admin)/admin/xero/",
+  // Bookings hub (#5216 PR 3).
+  "src/app/(admin)/admin/bookings/",
+  "src/app/(admin)/admin/booking-requests/",
+  "src/app/(admin)/admin/booking-approvals/",
+  "src/app/(admin)/admin/booking-change-requests/",
+  "src/app/(admin)/admin/book/",
+  "src/app/(admin)/admin/bed-allocation/",
+  "src/app/(admin)/admin/waitlist/",
+  // Fees & booking rules hub (#5216 PR 3).
+  "src/app/(admin)/admin/fees/",
+  "src/app/(admin)/admin/fee-configuration/",
+  "src/app/(admin)/admin/seasons/",
+  "src/app/(admin)/admin/age-tier-settings/",
+  "src/app/(admin)/admin/promo-codes/",
+  "src/app/(admin)/admin/booking-policies/",
+  "src/app/(admin)/admin/bookings-setup/",
 ];
 
 /** Every root where an unclassified `CardTitle` is never allowed. */
@@ -126,14 +151,25 @@ const FINANCE_SHARED_FILES = [
   "src/components/admin/xero-record-activity-panel.tsx",
 ];
 
+/**
+ * Shared components the Bookings sweep (#5216 PR 3) classified that live
+ * outside its roots: the member-guest policy card `/admin/rules/bookings-setup`
+ * draws under its h1.
+ */
+const BOOKINGS_SHARED_FILES = ["src/components/admin/member-guest-settings-card.tsx"];
+
 /** Every single file where an unclassified `CardTitle` is never allowed. */
-const FORBIDDEN_FILES = [...MEMBER_FACING_SHARED_FILES, ...FINANCE_SHARED_FILES];
+const FORBIDDEN_FILES = [
+  ...MEMBER_FACING_SHARED_FILES,
+  ...FINANCE_SHARED_FILES,
+  ...BOOKINGS_SHARED_FILES,
+];
 
 /**
  * The number of production `CardTitle`s that still omit `headingLevel`. Only
  * ever lower it: a sweep that classifies titles sets it to the new count.
  */
-const UNCLASSIFIED_BASELINE = 198;
+const UNCLASSIFIED_BASELINE = 164;
 
 function isForbidden(file: string) {
   return (
@@ -195,10 +231,11 @@ describe("every CardTitle declares a heading level or \"none\" (#4951)", () => {
     }
   });
 
-  it("forbids only legacy roots the Finance hub really moved", () => {
+  it("forbids only legacy roots a swept hub really moved", () => {
     // A legacy root holds no file, so it cannot prove itself by matching one;
     // it must instead be the old home of a page the hub registry says moved.
-    const movedFrom = FINANCE_HUB.pages
+    const movedFrom = [FINANCE_HUB, BOOKINGS_HUB, RULES_HUB]
+      .flatMap((hub) => hub.pages)
       .filter((page) => page.moved)
       .map((page) => `src/app/(admin)${page.oldPath}/`);
     for (const root of LEGACY_SWEPT_ROOTS) {
