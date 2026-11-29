@@ -82,7 +82,7 @@ describe("two-factor secret census: the tree (#3454)", { timeout: 180_000 }, () 
   // step behind. The one exception re-wraps the SAME secret under a new key.
   const SAME_SECRET_REWRAP = "src/lib/two-factor-rekey.ts::rewrapTwoFactorSecret.claimed#0";
 
-  it("every writer of the authenticator secret writes its accepted step too, bar the same-secret re-wrap (#5610)", () => {
+  it("MUTATION: every writer of the authenticator secret writes its accepted step too, bar the same-secret re-wrap (#5610)", () => {
     const secretWriters = census.sites.filter((site) =>
       /[{,]totpSecret[,}]/.test(site.statement),
     );

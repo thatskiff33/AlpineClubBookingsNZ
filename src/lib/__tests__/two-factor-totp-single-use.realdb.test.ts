@@ -1,0 +1,198 @@
+/**
+ * #5610 against real PostgreSQL: an authenticator code is accepted once
+ * (INV-AUTH-014), including when two requests present the same code for the
+ * same member at the same moment.
+ *
+ * `claimStoredTotpCode` reads the stored secret, matches the code to its time
+ * step, then claims the step with one guarded `updateMany` (stored step null or
+ * lower, secret unchanged). No advisory lock and no transaction. So:
+ *
+ * - two claims of one code race: a session of the case holds the member row,
+ *   both claims read, match and queue on the row behind it (each wait matched to
+ *   the backend it waits on), then the hold ends. PostgreSQL lets one update
+ *   the row; the other re-checks the guard against the committed step, matches
+ *   nothing and is refused. Exactly one is accepted and the step is set once.
+ *   Without the step guard both would be accepted, so the case fails if it goes;
+ * - a code accepted once is refused again, and the next step's code is not;
+ * - an officer factor reset clears the step with the secret.
+ *
+ * Codes are generated for the frozen clock's step. Ordinary Vitest runs skip
+ * the file; CI's `realdb-all` job runs it against the guarded loopback race
+ * database.
+ */
+import type { PrismaClient } from "@prisma/client";
+import * as OTPAuth from "otpauth";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { createRaceMember } from "./support/member-merge-race";
+import { assertSafeRaceDbUrl } from "./support/race-db-url";
+import { backendPid, RACE_TRANSACTION_BUDGET, untilBlockedBy } from "./support/race-lock-waits";
+
+vi.hoisted(() => {
+  if (process.env.RUN_CONCURRENCY_RACE_TESTS === "1" && process.env.CONCURRENCY_RACE_DATABASE_URL) {
+    process.env.DATABASE_URL = process.env.CONCURRENCY_RACE_DATABASE_URL;
+  }
+});
+
+/** The issuer label is metadata only; a fixed one keeps the identity cache off the race database. */
+vi.mock("@/lib/club-identity-settings", () => ({
+  getClubIdentitySync: () => ({ name: "Race Club", bookingsName: "Race Club - Bookings" }),
+}));
+
+const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
+const PREFIX = "race-5610-totp-";
+const MEMBER = `${PREFIX}member`;
+const ADMIN = `${PREFIX}admin`;
+const STEP_MS = 30_000;
+/** Fixed, so the codes are the same on every run of the frozen clock. */
+const SECRET = OTPAuth.Secret.fromUTF8("single-use-authenticator-race-5610").base32;
+
+const savedAuthSecret: { saved: boolean; value: string | undefined } = { saved: false, value: undefined };
+
+let prisma: PrismaClient;
+let twoFactor: typeof import("@/lib/two-factor");
+let reset: typeof import("@/lib/officer-factor-reset");
+
+const nowStep = () => Math.floor(Date.now() / STEP_MS);
+
+function codeAt(stepOffset = 0): string {
+  return OTPAuth.TOTP.generate({
+    secret: OTPAuth.Secret.fromBase32(SECRET),
+    timestamp: Date.now() + stepOffset * STEP_MS,
+  });
+}
+
+function gate<T = void>() {
+  let open!: (value: T) => void;
+  const opened = new Promise<T>((resolve) => { open = resolve; });
+  return { open, opened };
+}
+
+async function storedStep(): Promise<number | null> {
+  const row = await prisma.member.findUniqueOrThrow({
+    where: { id: MEMBER },
+    select: { totpLastAcceptedStep: true },
+  });
+  return row.totpLastAcceptedStep;
+}
+
+(RUN ? describe : describe.skip)("an authenticator code is accepted once — real PostgreSQL (#5610)", { timeout: 120_000 }, () => {
+  beforeAll(async () => {
+    const url = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
+    assertSafeRaceDbUrl(url, "#5610 authenticator single use");
+    process.env.DATABASE_URL = url;
+    savedAuthSecret.value = process.env.AUTH_SECRET;
+    savedAuthSecret.saved = true;
+    process.env.AUTH_SECRET ??= "totp-single-use-race-secret";
+
+    ({ prisma } = await import("@/lib/prisma"));
+    twoFactor = await import("@/lib/two-factor");
+    reset = await import("@/lib/officer-factor-reset");
+
+    await cleanup();
+    await createRaceMember(prisma, ADMIN, { firstName: "Race", canLogin: true });
+    await createRaceMember(prisma, MEMBER, {
+      firstName: "Race",
+      canLogin: true,
+      twoFactorEnabled: true,
+      twoFactorMethod: "TOTP",
+      totpSecret: twoFactor.encryptTwoFactorSecret(SECRET),
+    });
+  }, 60_000);
+
+  beforeEach(async () => {
+    await prisma.member.update({
+      where: { id: MEMBER },
+      data: {
+        twoFactorEnabled: true,
+        twoFactorMethod: "TOTP",
+        totpSecret: twoFactor.encryptTwoFactorSecret(SECRET),
+        totpLastAcceptedStep: null,
+        twoFactorFailedAttempts: 0,
+        twoFactorLockedUntil: null,
+        factorsResetAt: null,
+      },
+    });
+  });
+
+  afterAll(async () => {
+    if (prisma) await cleanup();
+    if (savedAuthSecret.saved) {
+      if (savedAuthSecret.value === undefined) delete process.env.AUTH_SECRET;
+      else process.env.AUTH_SECRET = savedAuthSecret.value;
+    }
+  }, 60_000);
+
+  async function cleanup() {
+    const members = { startsWith: PREFIX };
+    await prisma.auditLog
+      .deleteMany({ where: { OR: [{ subjectMemberId: members }, { memberId: members }] } })
+      .catch(() => undefined);
+    await prisma.twoFactorRecoveryCode.deleteMany({ where: { memberId: members } }).catch(() => undefined);
+    await prisma.member.deleteMany({ where: { id: members } }).catch(() => undefined);
+  }
+
+  it("accepts exactly one of two claims presenting one code at the same moment, and sets the step once", async () => {
+    const code = codeAt();
+    const release = gate();
+    const holding = gate<number>();
+
+    // A session of the case holds the member row, so both claims read, match
+    // and then queue on the row: the claim's guard decides between them, not
+    // the order of their reads.
+    const holder = prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT 1 FROM "Member" WHERE "id" = ${MEMBER} FOR UPDATE`;
+      holding.open(await backendPid(tx));
+      await release.opened;
+    }, RACE_TRANSACTION_BUDGET);
+
+    const holderPid = await holding.opened;
+    let claims: Promise<boolean>[] = [];
+    try {
+      claims = [
+        twoFactor.claimStoredTotpCode(MEMBER, code),
+        twoFactor.claimStoredTotpCode(MEMBER, code),
+      ];
+      // Both claims are waiting on the row: the first behind the holder, the
+      // second behind the holder or the first.
+      const first = await untilBlockedBy(prisma, [holderPid], 1);
+      await untilBlockedBy(prisma, [holderPid, ...first], 2);
+    } finally {
+      release.open();
+    }
+    await holder;
+
+    const accepted = await Promise.all(claims);
+    expect(accepted.filter(Boolean)).toHaveLength(1);
+    expect(await storedStep()).toBe(nowStep());
+  });
+
+  it("refuses a code accepted once, then accepts the next step's code", async () => {
+    const code = codeAt();
+    await expect(twoFactor.claimStoredTotpCode(MEMBER, code)).resolves.toBe(true);
+    await expect(twoFactor.claimStoredTotpCode(MEMBER, code)).resolves.toBe(false);
+    expect(await storedStep()).toBe(nowStep());
+
+    await expect(twoFactor.claimStoredTotpCode(MEMBER, codeAt(1))).resolves.toBe(true);
+    expect(await storedStep()).toBe(nowStep() + 1);
+    // The current step is now behind the recorded one.
+    await expect(twoFactor.claimStoredTotpCode(MEMBER, codeAt())).resolves.toBe(false);
+  });
+
+  it("clears the step with the secret at an officer factor reset", async () => {
+    await expect(twoFactor.claimStoredTotpCode(MEMBER, codeAt())).resolves.toBe(true);
+    expect(await storedStep()).toBe(nowStep());
+
+    const cleared = await reset.clearMemberSecondFactors({
+      memberId: MEMBER,
+      actor: { kind: "admin", memberId: ADMIN },
+    });
+    expect(cleared.ok).toBe(true);
+
+    const row = await prisma.member.findUniqueOrThrow({
+      where: { id: MEMBER },
+      select: { totpSecret: true, totpLastAcceptedStep: true },
+    });
+    expect(row).toEqual({ totpSecret: null, totpLastAcceptedStep: null });
+  });
+});

@@ -69,11 +69,22 @@ import {
   hashTwoFactorCode,
   recordTwoFactorFailure,
   twoFactorChallengeProofKind,
-  verifyTotpCode,
+  verifyTotpEnrolmentCode,
   verifyTwoFactorEmailCode,
   TWO_FACTOR_MAX_FAILED_ATTEMPTS,
 } from "@/lib/two-factor";
 import { DataKeyRingMissingError } from "@/lib/data-encryption-legacy-write-guard";
+
+/**
+ * A verified enrolment code for `secret` at the frozen clock (#5610): the only
+ * thing `enrollTwoFactor` takes for an authenticator.
+ */
+function enrolmentProof(secret: string) {
+  const code = OTPAuth.TOTP.generate({ secret: OTPAuth.Secret.fromBase32(secret) });
+  const proof = verifyTotpEnrolmentCode(secret, code);
+  if (!proof) throw new Error("the enrolment code did not verify");
+  return proof;
+}
 
 describe("two-factor helpers", () => {
   beforeEach(() => {
@@ -88,7 +99,7 @@ describe("two-factor helpers", () => {
     expect(decryptTwoFactorSecret(encrypted)).toBe("BASE32SECRET");
   });
 
-  it("verifies TOTP codes with a small skew window", () => {
+  it("verifies an enrolment code against a new authenticator's secret, within a small skew window", () => {
     const setup = generateTotpEnrollment("member@example.test");
     const totp = new OTPAuth.TOTP({
       issuer: setup.issuer,
@@ -96,8 +107,11 @@ describe("two-factor helpers", () => {
       secret: OTPAuth.Secret.fromBase32(setup.secret),
     });
 
-    expect(verifyTotpCode(setup.secret, totp.generate())).toBe(true);
-    expect(verifyTotpCode(setup.secret, "123")).toBe(false);
+    expect(verifyTotpEnrolmentCode(setup.secret, totp.generate())).toMatchObject({
+      secret: setup.secret,
+      step: totp.counter(),
+    });
+    expect(verifyTotpEnrolmentCode(setup.secret, "123")).toBeNull();
   });
 
   it("stores and verifies email OTP codes by HMAC hash", async () => {
@@ -163,7 +177,7 @@ describe("two-factor helpers", () => {
     const recoveryCodes = await enrollTwoFactor({
       memberId: "member-1",
       method: "TOTP",
-      totpSecret: "BASE32SECRET",
+      authenticator: enrolmentProof("BASE32SECRET"),
       actor: { kind: "member", memberId: "member-1" },
     });
 
@@ -182,6 +196,8 @@ describe("two-factor helpers", () => {
     const updateCall = mockPrisma.member.update.mock.calls[0]?.[0];
     expect(updateCall.data.twoFactorEnabled).toBe(true);
     expect(updateCall.data.twoFactorMethod).toBe("TOTP");
+    // #5610: the enrolling code's step is saved in the same write.
+    expect(updateCall.data.totpLastAcceptedStep).toBe(Math.floor(Date.now() / 30_000));
     expect(updateCall.data.totpSecret).not.toBe("BASE32SECRET");
     expect(decryptTwoFactorSecret(updateCall.data.totpSecret)).toBe(
       "BASE32SECRET",
@@ -262,7 +278,7 @@ describe("two-factor helpers", () => {
       enrollTwoFactor({
         memberId: "member-1",
         method: "TOTP",
-        totpSecret: "BASE32SECRET",
+        authenticator: enrolmentProof("BASE32SECRET"),
         actor: undefined as never,
       }),
     ).rejects.toThrow(/no usable actor/);
@@ -292,14 +308,14 @@ describe("two-factor helpers", () => {
     await enrollTwoFactor({
       memberId: "member-1",
       method: "TOTP",
-      totpSecret: SENTINEL,
+      authenticator: enrolmentProof(SENTINEL),
       actor: { kind: "member", memberId: "member-1" },
     });
     try {
       await enrollTwoFactor({
         memberId: "member-1",
         method: "TOTP",
-        totpSecret: SENTINEL,
+        authenticator: enrolmentProof(SENTINEL),
         actor: { kind: "nobody" } as never,
       });
     } catch (error) {
@@ -392,7 +408,7 @@ describe("no two-factor write under AUTH_SECRET while stored data names a ring k
   ).toString("base64");
   const writers = {
     "a TOTP enrolment": () =>
-      enrollTwoFactor({ memberId: "member-1", method: "TOTP", totpSecret: "BASE32SECRET", actor: MEMBER }),
+      enrollTwoFactor({ memberId: "member-1", method: "TOTP", authenticator: enrolmentProof("BASE32SECRET"), actor: MEMBER }),
     "an email enrolment": () => enrollTwoFactor({ memberId: "member-1", method: "EMAIL", actor: MEMBER }),
     "replacement recovery codes": () => replaceRecoveryCodes({ memberId: "member-1", actor: MEMBER }),
   };
