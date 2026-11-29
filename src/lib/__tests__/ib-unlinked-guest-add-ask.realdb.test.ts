@@ -49,6 +49,14 @@ const NIGHT_CENTS = 5_000;
 const PRICE_CENTS = 2 * NIGHT_CENTS;
 /** The added guest's two nights, at the same rate. */
 const GUEST_CENTS = 2 * NIGHT_CENTS;
+/**
+ * A change fee an earlier edit recorded and nobody asked for. It makes what the
+ * new primary invoice shows as due differ from the added guest's price, so an
+ * ask of `priceDiffCents` alone fails here, not only in the census source check.
+ */
+const EARLIER_FEE_CENTS = 1_500;
+/** What the raised primary invoice shows as due: both guests and the fee, less the credit allocated. */
+const DUE_CENTS = GUEST_CENTS + EARLIER_FEE_CENTS;
 const IB_ASK = /An additional Internet Banking payment of \$100\.00 is required\./;
 const BALANCE_ASK = /The amount now due on this booking is \$(\d+)\.(\d\d) by Internet Banking\. This replaces any earlier amount we asked for\./;
 
@@ -123,9 +131,10 @@ async function setXeroModule(on: boolean): Promise<void> {
 /**
  * The #5529 shape: a PAID Internet Banking booking whose whole price account
  * credit settled, nothing captured, no primary invoice linked yet - one guest,
- * two nights, the credit on the ledger as the settle posted it.
+ * two nights, the credit on the ledger as the settle posted it - plus an
+ * earlier edit's recorded fee, owed but not yet asked for.
  */
-async function seed(bankCashCents = 0): Promise<void> {
+async function seed(bankCashCents = 0, changeFeeCents = EARLIER_FEE_CENTS): Promise<void> {
   const creditCents = PRICE_CENTS - bankCashCents;
   await prisma.booking.create({
     data: {
@@ -167,6 +176,7 @@ async function seed(bankCashCents = 0): Promise<void> {
       source: "INTERNET_BANKING",
       status: "SUCCEEDED",
       reference: REFERENCE,
+      changeFeeCents,
       internetBankingHoldSlots: false,
       transactions: {
         create: {
@@ -399,23 +409,26 @@ async function buildPrimaryInvoiceAsTheCreateDoes() {
   it("asks for what the new primary invoice shows as due, raises it unemailed with the credit allocated, and the census says billed in Xero", async () => {
     const json = await addPayingGuest();
 
-    // $200 of nights on the invoice, $100 of credit against it: $100 is due.
+    // $200 of nights and the $15 fee on the invoice, the $100 of credit allocated
+    // against it: $115 is due - not the added guest's $100.
     const { lineTotalCents } = await buildPrimaryInvoiceAsTheCreateDoes();
-    expect(lineTotalCents).toBe(PRICE_CENTS + GUEST_CENTS);
-    const dueCents = lineTotalCents - (await appliedCreditState.unallocatedAppliedCents(BOOKING_ID));
-    expect(dueCents).toBe(GUEST_CENTS);
-    expect(json.additionalAmountCents).toBe(dueCents);
+    expect(lineTotalCents).toBe(PRICE_CENTS + GUEST_CENTS + EARLIER_FEE_CENTS);
+    const allocatedCreditCents = await appliedCreditState.unallocatedAppliedCents(BOOKING_ID);
+    expect(allocatedCreditCents).toBe(PRICE_CENTS);
+    expect(lineTotalCents - allocatedCreditCents).toBe(DUE_CENTS);
+    expect(DUE_CENTS).not.toBe(json.priceDiffCents);
+    expect(json.additionalAmountCents).toBe(DUE_CENTS);
     const html = await modifiedEmailHtml();
     expect(html).not.toContain("An additional Internet Banking payment");
-    expect(await emailAskedCents()).toBe(dueCents);
+    expect(await emailAskedCents()).toBe(DUE_CENTS);
     expect(html).toContain(`Payment reference: ${REFERENCE}.`);
 
     expect(await primaryInvoiceOps()).toEqual([expect.objectContaining({ status: "PENDING", invoiceEmailDelivery: "ASKED_BY_EDIT" })]);
     expect(await allocationOps()).toEqual([{ status: "PENDING" }]);
     expect(await supplementaryInvoiceOps()).toEqual([]);
     const { typed, raw } = await censusVerdicts();
-    expect(typed).toMatchObject({ residualCents: GUEST_CENTS, verdict: "billedInXero" });
-    expect(raw).toMatchObject({ residualCents: GUEST_CENTS, billedInXero: true });
+    expect(typed).toMatchObject({ residualCents: DUE_CENTS, verdict: "billedInXero" });
+    expect(raw).toMatchObject({ residualCents: DUE_CENTS, billedInXero: true });
   }, 60_000);
 
   it("the primary invoice raised later bills the added guest once, and its gap check queues nothing", async () => {
@@ -423,7 +436,7 @@ async function buildPrimaryInvoiceAsTheCreateDoes() {
     const [operation] = await primaryInvoiceOps();
 
     const { booking, built, markedModificationIdsAtBuild, lineTotalCents } = await buildPrimaryInvoiceAsTheCreateDoes();
-    expect(lineTotalCents).toBe(PRICE_CENTS + GUEST_CENTS);
+    expect(lineTotalCents).toBe(PRICE_CENTS + GUEST_CENTS + EARLIER_FEE_CENTS);
     const atLink = await gap.persistPrimaryInvoiceLink({
       operationId: operation.id,
       paymentId: PAYMENT_ID,
@@ -444,6 +457,9 @@ async function buildPrimaryInvoiceAsTheCreateDoes() {
   }, 60_000);
 
   it("a booking whose primary invoice is linked is billed on a supplementary invoice, as before", async () => {
+    // No earlier fee here: the supplementary invoice bills only this add either way.
+    await clean();
+    await seed(0, 0);
     await linkInvoice();
 
     const json = await addPayingGuest();
@@ -463,7 +479,7 @@ async function buildPrimaryInvoiceAsTheCreateDoes() {
 
     await addPayingGuest();
 
-    expect(await emailAskedCents()).toBe(GUEST_CENTS);
+    expect(await emailAskedCents()).toBe(DUE_CENTS);
     expect(await modifiedEmailHtml()).toContain(`Payment reference: ${REFERENCE}.`);
     expect(await primaryInvoiceOps()).toEqual([]);
     expect(await allocationOps()).toEqual([]);
@@ -481,6 +497,6 @@ async function buildPrimaryInvoiceAsTheCreateDoes() {
     expect(await primaryInvoiceOps()).toEqual([]);
     expect(await allocationOps()).toEqual([]);
     expect(await supplementaryInvoiceOps()).toEqual([]);
-    expect((await censusVerdicts()).typed).toMatchObject({ residualCents: GUEST_CENTS, verdict: "unasked" });
+    expect((await censusVerdicts()).typed).toMatchObject({ residualCents: DUE_CENTS, verdict: "unasked" });
   }, 60_000);
 });
