@@ -46,8 +46,8 @@ permissions:
 # group of its own and is never cancelled, so it always runs to the end and
 # publishes the images release:cut tags. Pushes to epic/** keep a group per
 # commit and never cancel.
-# The expressions are identical in ci.yml, e2e.yml, money-coverage.yml and
-# docs-link-check.yml. Why: INV-OPS-021 (docs/invariants/operations.md).
+# The same expressions are used by every workflow that census lists. Why:
+# INV-OPS-021 (docs/invariants/operations.md).
 # Pinned by scripts/ci/main-push-superseded-runs.test.ts.
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'push' && (github.ref != 'refs/heads/main' || contains(github.event.head_commit.message, '/release/v')) && github.sha || github.event_name }}
