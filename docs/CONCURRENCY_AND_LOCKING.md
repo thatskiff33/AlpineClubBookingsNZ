@@ -50,7 +50,8 @@ Guarded row claims and leases:
 [Xero token refresh (#3454)](#the-xero-token-refresh-uses-a-row-lease-3454-3806) ·
 [data-key re-encrypt (#4456)](#the-data-key-re-encrypt-joins-the-row-claims-and-takes-no-advisory-key-4456) ·
 [password cost upgrade (#5261)](#stored-password-cost-upgrade-5261) ·
-[once-ever alert sweep (#5255)](#once-ever-alert-sweep-against-the-alerts-email-row-5255).
+[once-ever alert sweep (#5255)](#once-ever-alert-sweep-against-the-alerts-email-row-5255) ·
+[bounce mailbox (#5517)](#the-bounce-mailbox-settings-and-read-position-compare-and-sets-no-advisory-key-5517).
 
 [AI app connections and settings (ALP-653)](#ai-app-connection-writers-alp-653).
 
@@ -924,6 +925,28 @@ report says to run again. `data-encryption-key-ring.realdb.test.ts` proves it:
 with the lease held, and with it expired but its refresh still in flight, the
 re-encrypt loses and the refresh saves; queued behind a held `XeroConnection` row
 lock in each order, the refresh's save wins and no refresh token is lost.
+
+### The bounce mailbox settings and read position: compare-and-sets, no advisory key (#5517)
+
+Three writers share the `BounceMailboxSettings` singleton (`INV-INT-045`),
+none under an advisory key (`INV-LOCK-001`; no key or order, `INV-LOCK-002`;
+no new row-lock statement, `INV-LOCK-003`):
+
+- **The admin save** (`saveBounceMailboxSettings`) reads the row, then writes
+  it with one `updateMany` claimed on the host and user name it read, in the
+  same transaction as the password (`withCredentialTransaction`). A save that
+  read the old server and lost to one that moved it matches nothing and
+  throws `BounceMailboxChangedError` (409), so the old server never returns
+  beside the new password. A racing first save fails on the primary key the
+  same way. Proven in one order against real PostgreSQL, behind a held row
+  lock, by `bounce-mailbox.realdb.test.ts`.
+- **Turning reading off** deletes the row and the password in one
+  transaction; a save racing it matches no row and is refused.
+- **The job** writes its outcome and read position with one `updateMany`
+  guarded on the host, user name and folder it read, so a run that read a
+  mailbox an admin has since replaced records nothing. It reads the settings
+  and the password in one `RepeatableRead` snapshot. Its bounces go through
+  the feedback rule's own status-guarded update (`INV-INT-044`).
 
 ## The lock families
 
