@@ -45,9 +45,12 @@ import {
 } from "@/components/admin/email-settings/email-message-settings-panel";
 import { getEmailTemplateDefinition } from "@/lib/email-message-registry";
 
-function stubEmailFetches() {
-  const definition = getEmailTemplateDefinition("booking-confirmed");
-  if (!definition) throw new Error("missing booking-confirmed");
+function stubEmailFetches(
+  templateName = "booking-confirmed",
+  extra: Record<string, unknown> = { override: null },
+) {
+  const definition = getEmailTemplateDefinition(templateName);
+  if (!definition) throw new Error(`missing ${templateName}`);
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL) => {
@@ -67,7 +70,7 @@ function stubEmailFetches() {
           ? {
               // The panel selects the first template on load, exactly as the
               // real GET response is ordered per template.
-              templates: [{ ...definition, override: null }],
+              templates: [{ ...definition, ...extra }],
               staleOverrideCount: 0,
             }
           : null;
@@ -108,8 +111,48 @@ describe("email template editor required-token surfacing (#2267)", () => {
     ).toBeNull();
     expect(requiredTokenSentence(null)).toBeNull();
     // A required token with no registered alternative is named on its own.
-    expect(requiredTokenSentence({ requiredTokens: ["token"] })).toBe(
-      "Keep these in the body: {{token}}.",
+    expect(requiredTokenSentence({ requiredTokens: ["resetUrl"] })).toBe(
+      "Keep these in the body: {{resetUrl}}.",
     );
+  });
+});
+
+// INV-AUTH-014: an email carrying a single-use link requires the whole link
+// value, never the raw token, and a saved copy the send path sets aside says so.
+describe("email template editor for a single-use link email", () => {
+  it("asks for the whole link value in the password-reset body", async () => {
+    stubEmailFetches("password-reset");
+    render(<EmailMessageSettingsPanel />);
+
+    const sentence = await screen.findByText(/Keep these in the body/);
+    expect(sentence).toHaveTextContent("{{resetUrl}}");
+    expect(sentence).not.toHaveTextContent("{{token}}");
+  });
+
+  it("tells the officer a saved copy whose link is not on its own is not being sent", async () => {
+    stubEmailFetches("password-reset", {
+      override: {
+        subject: null,
+        bodyText: "Reset\n\nGo https://elsewhere.example/?next={{resetUrl}}",
+        bodyHtml: null,
+        updatedAt: "2026-06-30T00:00:00.000Z",
+        updatedByMemberId: "admin-1",
+      },
+      staleContent: {
+        differsFromDefault: true,
+        subjectDiffersFromDefault: false,
+        bodyDiffersFromDefault: true,
+        reasons: ["token_link_override_set_aside", "invalid_content"],
+        missingRequiredTokens: [],
+        retiredTokens: [],
+        bracketAnnotations: [],
+        danglingLines: [],
+        strippedAnnotations: [],
+        unconditionalLines: [],
+      },
+    });
+    render(<EmailMessageSettingsPanel />);
+
+    expect(await screen.findByText(/Your saved copy is not being sent/)).toBeInTheDocument();
   });
 });

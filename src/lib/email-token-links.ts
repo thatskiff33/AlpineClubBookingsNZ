@@ -45,6 +45,12 @@ const BOOKING_CALENDAR_PATH = "/api/booking-calendar/";
 
 type TokenLinkRoute = TokenLinkKind | "booking-calendar";
 
+/** Every path a token link is built on: `token-email-sender-census.test.ts` reads it. */
+export const TOKEN_LINK_PATHS: readonly string[] = [
+  ...Object.values(TOKEN_LINK_ROUTES).map((route) => route.path),
+  BOOKING_CALENDAR_PATH,
+];
+
 /** A token link built on the configured origin. Only this module makes one. */
 export type TokenLink = string & { readonly __tokenLink: unique symbol };
 

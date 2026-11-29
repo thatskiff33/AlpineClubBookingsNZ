@@ -538,6 +538,42 @@ describe("admin email message APIs", () => {
     expect(body.retiredTokenOverrides).toEqual([]);
   });
 
+  // INV-AUTH-014: a body saved in the old single-use link form is shown as its
+  // link value, and a row whose link is not on its own is reported set aside.
+  it("shows an old-form single-use link as its link value, and flags a link with text against it", async () => {
+    mocks.emailTemplateOverrideFindMany.mockResolvedValue([
+      {
+        templateName: "password-reset",
+        subject: null,
+        bodyText: "Reset\n\nOur words.\n\nReset Password: {{BASE_URL}}/reset-password?token={{token}}",
+        bodyHtml: null,
+        updatedAt: new Date("2026-05-23T00:00:00.000Z"),
+        updatedByMemberId: "admin-1",
+      },
+      {
+        templateName: "magic-link-login",
+        subject: null,
+        bodyText: "Sign in\n\nGo https://elsewhere.example/?next={{loginUrl}}",
+        bodyHtml: null,
+        updatedAt: new Date("2026-05-23T00:00:00.000Z"),
+        updatedByMemberId: "admin-1",
+      },
+    ]);
+
+    const response = await getEmailTemplates(new NextRequest("http://localhost/api/admin/email-templates"));
+    const body = await response.json();
+    const byKey = new Map(
+      body.templates.map((template: { key: string }) => [template.key, template]),
+    ) as Map<string, { override: { bodyText: string }; staleContent: { reasons: string[] } }>;
+
+    const reset = byKey.get("password-reset")!;
+    expect(reset.override.bodyText).toBe("Reset\n\nOur words.\n\nReset Password: {{resetUrl}}");
+    expect(reset.staleContent.reasons).toEqual([]);
+    expect(byKey.get("magic-link-login")!.staleContent.reasons).toContain(
+      "token_link_override_set_aside",
+    );
+  });
+
   // #2269 (F3): the advisory half. `staleContent` reports the plain FACT that a
   // saved copy differs from the built-in wording (which drives the diff view),
   // and separately the short list of things that are objectively wrong with it.

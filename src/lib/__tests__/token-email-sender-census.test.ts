@@ -1,0 +1,192 @@
+/**
+ * Every email carrying a single-use link builds it in one place (`INV-AUTH-014`).
+ *
+ * `src/lib/email-token-links.ts` joins each token to its route on the
+ * configured origin and names the emails that carry one. This census reads
+ * every production source file under `src/`, with comments removed, and holds
+ * the rest of the tree to that:
+ *
+ * - no other file joins a token-link path to an origin (`${base}/pay/`,
+ *   `origin + "/pay/"`, `{{BASE_URL}}/pay/` in a default body);
+ * - a `sendEmail` call for an email that requires a link sits in a file that
+ *   builds it with `buildTokenLink`;
+ * - every route `buildTokenLink` is called with belongs to a registered
+ *   token-link email, and every registered route is built somewhere;
+ * - no template may use the raw `{{token}}`, every token-link email keeps its
+ *   rendered HTML out of the logs, and its link never reaches a subject.
+ *
+ * What it does not see, stated so nobody takes it for more than it is: a path
+ * held in a variable and joined later, or a `templateName` passed through a
+ * helper other than `sendEmail` (the chores and calendar links are built in
+ * the files that call `buildTokenLink` directly, and the path rule covers
+ * them).
+ */
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+
+import { balancedBrackets } from "@/lib/__tests__/support/balanced-brackets";
+import { blankLiterals, stripComments } from "@/lib/__tests__/support/strip-comments";
+import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
+import {
+  APPROVED_EMAIL_TEMPLATE_TOKEN_SET,
+  EMAIL_TEMPLATE_DEFINITIONS,
+  getSensitiveEmailSubjectTokens,
+} from "@/lib/email-message-registry";
+import { TOKEN_LINK_PATHS, TOKEN_LINK_TEMPLATES } from "@/lib/email-token-links";
+import { SENSITIVE_EMAIL_LOG_TEMPLATES } from "@/lib/email/internal";
+
+const HOME = "src/lib/email-token-links.ts";
+
+function productionSourceFiles(): string[] {
+  return execFileSync("git", ["ls-files", "src"], { encoding: "utf8" })
+    .split("\n")
+    .filter((file) => /\.(ts|tsx)$/.test(file))
+    .filter((file) => !/(^|\/)__tests__\//.test(file))
+    .filter((file) => !/\.(test|spec)\.tsx?$/.test(file))
+    .filter((file) => !file.startsWith("src/test/"));
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * A token-link path straight after an origin: a template string that opens
+ * with an interpolation, `{{BASE_URL}}`, or a string added to something.
+ */
+const PATH_ON_AN_ORIGIN = new RegExp(
+  `(?:\`\\$\\{[^}]*\\}|\\{\\{\\s*BASE_URL\\s*\\}\\}|\\+\\s*["'\`])(?:${TOKEN_LINK_PATHS.map(escapeRegExp).join("|")})`,
+);
+
+const ENTRIES = Object.entries(TOKEN_LINK_TEMPLATES) as Array<
+  [string, (typeof TOKEN_LINK_TEMPLATES)[keyof typeof TOKEN_LINK_TEMPLATES]]
+>;
+const REQUIRED_LINK_TEMPLATES = new Set(
+  ENTRIES.filter(([, entry]) => entry.placement === "required").map(([name]) => name),
+);
+
+/** `const NAME = "template-name"` across the tree, so a constant resolves. */
+function templateNameConstants(sources: Map<string, string>): Map<string, string> {
+  const constants = new Map<string, string>();
+  for (const code of sources.values()) {
+    for (const match of code.matchAll(/\bconst\s+([A-Z][A-Z0-9_]*)\s*(?::[^=]+)?=\s*"([a-z0-9-]+)"/g)) {
+      constants.set(match[1]!, match[2]!);
+    }
+  }
+  return constants;
+}
+
+/** The template names each `sendEmail(...)` call in `source` sends. */
+function sentTemplateNames(source: string, constants: Map<string, string>): string[] {
+  const masked = blankLiterals(source);
+  const names: string[] = [];
+  for (const call of masked.matchAll(/\bsendEmail\s*\(/g)) {
+    const open = (call.index ?? 0) + call[0].length - 1;
+    const { text } = balancedBrackets(source, open, masked);
+    const named = text.match(/\btemplateName:\s*(?:"([a-z0-9-]+)"|([A-Z][A-Z0-9_]*))/);
+    const name = named?.[1] ?? (named?.[2] ? constants.get(named[2]) : undefined);
+    if (name) names.push(name);
+  }
+  return names;
+}
+
+function loadSources(): Map<string, string> {
+  return new Map(
+    productionSourceFiles().map((file) => [file, stripComments(readFileSync(file, "utf8"))]),
+  );
+}
+
+describe("single-use email links are built in one place", () => {
+  it(
+    "no file but the token-link module joins a token-link path to an origin",
+    () => {
+      const found = [...loadSources()]
+        .filter(([file, code]) => file !== HOME && PATH_ON_AN_ORIGIN.test(code))
+        .map(([file, code]) => `${file}: ${code.match(PATH_ON_AN_ORIGIN)?.[0]}`);
+      expect(found).toEqual([]);
+    },
+    CENSUS_TIMEOUT_MS,
+  );
+
+  it(
+    "every sendEmail for an email that requires a link sits in a file that calls buildTokenLink",
+    () => {
+      const sources = loadSources();
+      const constants = templateNameConstants(sources);
+      const missing: string[] = [];
+      const seen = new Set<string>();
+      for (const [file, code] of sources) {
+        if (!/\bsendEmail\s*\(/.test(code)) continue;
+        const source = readFileSync(file, "utf8");
+        for (const name of sentTemplateNames(source, constants)) {
+          if (!REQUIRED_LINK_TEMPLATES.has(name)) continue;
+          seen.add(name);
+          if (!/\bbuildTokenLink\s*\(/.test(code)) missing.push(`${file}: ${name}`);
+        }
+      }
+      expect(missing).toEqual([]);
+      // Every required-link email was found being sent, so the scan is reading
+      // the senders rather than passing on an empty list.
+      expect([...REQUIRED_LINK_TEMPLATES].filter((name) => !seen.has(name))).toEqual([]);
+    },
+    CENSUS_TIMEOUT_MS,
+  );
+
+  it(
+    "every route buildTokenLink is called with belongs to a registered email, and each is built",
+    () => {
+      const registeredRoutes = new Set<string>(ENTRIES.map(([, entry]) => entry.route));
+      const builtRoutes = new Set<string>();
+      for (const [file, code] of loadSources()) {
+        if (file === HOME) continue;
+        for (const match of code.matchAll(/\bbuildTokenLink\s*\(\s*"([a-z-]+)"/g)) {
+          builtRoutes.add(match[1]!);
+        }
+        if (/\bbuildBookingCalendarLink\s*\(/.test(code)) builtRoutes.add("booking-calendar");
+      }
+      expect([...builtRoutes].filter((route) => !registeredRoutes.has(route))).toEqual([]);
+      expect([...registeredRoutes].filter((route) => !builtRoutes.has(route))).toEqual([]);
+    },
+    CENSUS_TIMEOUT_MS,
+  );
+
+  it("no template may use the raw {{token}}", () => {
+    expect(APPROVED_EMAIL_TEMPLATE_TOKEN_SET.has("token")).toBe(false);
+    expect(
+      EMAIL_TEMPLATE_DEFINITIONS.filter((definition) =>
+        definition.allowedTokens.includes("token"),
+      ).map((definition) => definition.key),
+    ).toEqual([]);
+  });
+
+  it.each(ENTRIES)("%s is registered, kept out of the logs, and its link kept out of the subject", (name, entry) => {
+    const definition = EMAIL_TEMPLATE_DEFINITIONS.find((candidate) => candidate.key === name);
+    expect(definition).toBeDefined();
+    expect(definition?.allowedTokens).toContain(entry.link);
+    expect(SENSITIVE_EMAIL_LOG_TEMPLATES.has(name)).toBe(true);
+    expect(getSensitiveEmailSubjectTokens(name).has(entry.link)).toBe(true);
+    if (entry.placement === "required") {
+      expect(definition?.requiredTokens).toContain(entry.link);
+    }
+  });
+
+  it("recognises each way of joining a path to an origin", () => {
+    for (const sample of [
+      "const u = `${baseUrl}/pay/${token}`;",
+      "const u = getAppBaseUrl() + \"/reset-password?token=\" + t;",
+      '"Reset: {{BASE_URL}}/reset-password?token={{token}}"',
+      "`${origin}/api/booking-calendar/${id}`",
+    ]) {
+      expect(PATH_ON_AN_ORIGIN.test(sample), sample).toBe(true);
+    }
+    for (const sample of [
+      "window.location.href = `/pay/${encodeURIComponent(token)}`;",
+      'redirect(buildLoginPath(`/nominations/${token}`));',
+      "fetch(`/api/pay/${encodeURIComponent(token)}`)",
+      "`/api/admin/member-applications/${applicationId}/nominations/refresh`",
+    ]) {
+      expect(PATH_ON_AN_ORIGIN.test(sample), sample).toBe(false);
+    }
+  });
+});
