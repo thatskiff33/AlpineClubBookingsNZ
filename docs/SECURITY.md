@@ -752,8 +752,8 @@ rules are `INV-MCP-001` … `INV-MCP-009`
   holding its admin area at the level its route's guard demands, on a
   connection approved on the officer screen; the route still decides with
   the officer's real permissions. `mcp-composed-surface.test.ts` walks every
-  catalogued action at once for member and officer reach, view only, the
-  officer's approval and the website-only answers.
+  catalogued action at once for member and officer reach, view only and the
+  website-only answers.
 - **Rate limits.** `mcpClientRegister` 20 an hour per address;
   `mcpToken` 60 per 10 minutes per address (token and revoke);
   `mcpUnauthenticated` 60 a minute per address for a request without a valid

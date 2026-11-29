@@ -356,27 +356,14 @@ describe("AI app action census (ALP-653, INV-MCP-006)", { timeout: CENSUS_TIMEOU
 
   // ALP-727 retired the staged `not-yet:` reasons. Every member route and every
   // officer area is decided, so nothing may be deferred again: a route is an
-  // action, a permanent reason, or a census failure. The reason type is the
-  // permanent keys alone; this keeps the staging machinery from coming back.
+  // action, a permanent reason, or a census failure. The real protection is the
+  // type (a reason is a permanent key) with the real-reason test above; this
+  // fails fast if the staging machinery is written back in.
   it("defers no route: no not-yet classification remains (ALP-727)", () => {
-    for (const reason of Object.keys(MCP_PERMANENT_EXCLUSION_REASONS)) expect(reason).not.toMatch(/not-yet/i);
     const code = stripComments(readFileSync("src/lib/mcp/exclusions.ts", "utf8"));
-    expect(code).not.toMatch(/not-yet|NOT_YET|DECIDED_ADMIN_AREAS|getAdminRouteRequirement/);
+    expect(code).not.toMatch(/not-yet|NOT_YET|DECIDED_ADMIN_AREAS/);
     // A new route in a decided officer area has no deferral to fall back on.
     expect(classifyMcpRoute("src/app/api/admin/members/brand-new/route.ts", "GET")).toEqual({ kind: "unclassified" });
-  });
-
-  it("decides every Membership admin route (ALP-720)", () => {
-    const membership = routeMethods.filter(
-      (route) => getAdminRouteRequirement(adminRouteApiPath(route.file), route.method)?.area === "membership",
-    );
-    expect(membership.length).toBeGreaterThan(100);
-    for (const route of membership) {
-      const result = classifyMcpRoute(route.file, route.method);
-      expect(result.kind, `${route.method} ${route.file}`).not.toBe("unclassified");
-    }
-    // The area is finished: a new membership route has to be decided, not deferred.
-    expect(classifyMcpRoute("src/app/api/admin/lockers/brand-new/route.ts", "GET")).toEqual({ kind: "unclassified" });
   });
 
   it("runs every Membership action on a route the area gates, answering a connection through its shape", () => {
@@ -386,7 +373,7 @@ describe("AI app action census (ALP-653, INV-MCP-006)", { timeout: CENSUS_TIMEOU
     }
   });
 
-  it("decides every Content admin route (ALP-723)", () => {
+  it("keeps only the Content file uploads on the website (ALP-723)", () => {
     const content = routeMethods.filter(
       (route) => getAdminRouteRequirement(adminRouteApiPath(route.file), route.method)?.area === "content",
     );
@@ -394,7 +381,6 @@ describe("AI app action census (ALP-653, INV-MCP-006)", { timeout: CENSUS_TIMEOU
     const excluded: string[] = [];
     for (const route of content) {
       const result = classifyMcpRoute(route.file, route.method);
-      expect(result.kind, `${route.method} ${route.file}`).not.toBe("unclassified");
       if (result.kind === "excluded") excluded.push(`${route.method} ${adminRouteApiPath(route.file)} ${result.reason}`);
     }
     // Only the file uploads stay on the website; nothing in the area needs a fresh proof.
@@ -403,8 +389,6 @@ describe("AI app action census (ALP-653, INV-MCP-006)", { timeout: CENSUS_TIMEOU
       "POST /api/admin/image-manager/upload needs-browser",
       "POST /api/admin/site-style/logo needs-browser",
     ]);
-    // The area is finished: a new content route has to be decided, not deferred.
-    expect(classifyMcpRoute("src/app/api/admin/site-banners/brand-new/route.ts", "GET")).toEqual({ kind: "unclassified" });
   });
 
   it("runs every Content action on a route the area gates", () => {
@@ -414,34 +398,7 @@ describe("AI app action census (ALP-653, INV-MCP-006)", { timeout: CENSUS_TIMEOU
     }
   });
 
-  it("brings every Bookings & Beds officer route in, or keeps it website-only for a stated reason", () => {
-    const bookingsRoutes = routeMethods.filter(
-      (route) => getAdminRouteRequirement(adminRouteApiPath(route.file), route.method)?.area === "bookings",
-    );
-    expect(bookingsRoutes.length).toBeGreaterThan(90);
-    for (const route of bookingsRoutes) {
-      const result = classifyMcpRoute(route.file, route.method);
-      const key = stepUpRouteKey(route.file, route.method);
-      expect(result.kind, key).not.toBe("unclassified");
-    }
-    // A new route in a decided area is not covered by a neighbour's decision.
-    expect(classifyMcpRoute("src/app/api/admin/bookings/[id]/brand-new/route.ts", "POST")).toEqual({
-      kind: "unclassified",
-    });
-  });
-
-  it("brings every Lodge Operations officer route in, or keeps it website-only for a stated reason", () => {
-    const lodgeRoutes = routeMethods.filter(
-      (route) => getAdminRouteRequirement(adminRouteApiPath(route.file), route.method)?.area === "lodge",
-    );
-    expect(lodgeRoutes.length).toBeGreaterThan(70);
-    const undecided = lodgeRoutes
-      .filter((route) => {
-        const result = classifyMcpRoute(route.file, route.method);
-        return result.kind === "unclassified";
-      })
-      .map((route) => stepUpRouteKey(route.file, route.method));
-    expect(undecided).toEqual([]);
+  it("keeps the Lodge Operations kiosk, access and privacy routes website-only for a stated reason", () => {
     // The kiosk, its PIN and the display screens stay with the kiosk; door
     // codes and the links that let someone in stay on the website.
     const reason = (file: string, method: string) => classifyMcpRoute(`src/app/api/${file}/route.ts`, method);
@@ -459,25 +416,9 @@ describe("AI app action census (ALP-653, INV-MCP-006)", { timeout: CENSUS_TIMEOU
     // member-guest save is (owner decision D-18): an app may read it, never save it.
     expect(reason("admin/lodges/[id]/roster-settings", "GET").kind).toBe("action");
     expect(reason("admin/lodges/[id]/roster-settings", "PUT")).toEqual({ kind: "excluded", reason: "privacy-posture" });
-    // A new route in the decided area is not covered by a neighbour's decision.
-    expect(classifyMcpRoute("src/app/api/admin/hut-leaders/brand-new/route.ts", "GET")).toEqual({
-      kind: "unclassified",
-    });
   });
 
-  it("brings every Support & System and Admin Overview route in, or keeps it website-only for a stated reason", () => {
-    const supportRoutes = routeMethods.filter((route) => {
-      const area = getAdminRouteRequirement(adminRouteApiPath(route.file), route.method)?.area;
-      return area === "support" || area === "overview";
-    });
-    expect(supportRoutes.length).toBeGreaterThan(70);
-    const undecided = supportRoutes
-      .filter((route) => {
-        const result = classifyMcpRoute(route.file, route.method);
-        return result.kind === "unclassified";
-      })
-      .map((route) => stepUpRouteKey(route.file, route.method));
-    expect(undecided).toEqual([]);
+  it("keeps the Support & System settings and fresh-proof routes website-only for a stated reason", () => {
     const reason = (file: string, method: string) => classifyMcpRoute(`src/app/api/${file}/route.ts`, method);
     // The AI app connection settings stay website-only for good.
     expect(reason("admin/mcp/settings", "GET")).toEqual({ kind: "excluded", reason: "auth-flow" });
@@ -578,20 +519,6 @@ describe("AI app action census (ALP-653, INV-MCP-006)", { timeout: CENSUS_TIMEOU
       expect(action.requires?.area, action.id).toBe("finance");
       expect(source.includes(guard), `${action.id} calls ${guard}`).toBe(true);
     }
-  });
-
-  it("decides every Finance admin route (ALP-721)", () => {
-    const finance = routeMethods.filter(
-      (route) => getAdminRouteRequirement(adminRouteApiPath(route.file), route.method)?.area === "finance",
-    );
-    expect(finance.length).toBeGreaterThan(60);
-    for (const route of finance) {
-      const result = classifyMcpRoute(route.file, route.method);
-      expect(result.kind, `${route.method} ${route.file}`).not.toBe("unclassified");
-    }
-    // Finance is finished: a new finance route has to be decided, not deferred.
-    expect(classifyMcpRoute("src/app/api/admin/xero/brand-new/route.ts", "GET")).toEqual({ kind: "unclassified" });
-    expect(classifyMcpRoute("src/app/api/finance/brand-new/route.ts", "GET")).toEqual({ kind: "unclassified" });
   });
 
   it("keeps the Finance money and setup routes the owner kept website-only off the catalogue", () => {

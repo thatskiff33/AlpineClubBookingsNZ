@@ -1599,10 +1599,12 @@ Automated, on every pull request:
   member is offered every member action and no officer action; each officer
   action is offered to an officer holding exactly its area and level, and
   refused with the area missing or at view for an edit action; an officer
-  without the officer approval is told to reconnect, for every officer
-  action, and keeps member actions; a view-only connection is shown no change
-  tool, runs no change and records each attempt; and every website-only
-  action answers with the page and runs nothing.
+  without the officer approval keeps every member action; a view-only
+  connection is shown no change tool, runs no change and records each
+  attempt, and sends every read; and every website-only action answers with
+  the page and runs nothing. The
+  officer's own approval is walked catalogue-wide in
+  `mcp-bookings-officer-visibility.test.ts`.
 - **Each area's own suites** (`mcp-*-actions.test.ts`,
   `mcp-*-visibility.test.ts`): what each route sends a connection.
 - **Connections**: `mcp-oauth.test.ts`, `mcp-grant-lifecycle.test.ts`,
