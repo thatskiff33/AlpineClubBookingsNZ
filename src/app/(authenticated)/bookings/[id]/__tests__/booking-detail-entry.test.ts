@@ -95,8 +95,8 @@ vi.mock("next/navigation", () => ({
 
 import { notFound } from "next/navigation";
 import { resolveBookingDetailEntry } from "../_lib/booking-detail-entry";
+import { bookingOwnerOrGuestWhere } from "@/lib/member-self-read";
 import {
-  bookingEntitledViewerWhere,
   removedBookingEntitledViewerWhere,
   resolveBookingDetailViewer,
 } from "../_lib/booking-detail-viewer";
@@ -277,7 +277,7 @@ describe("never existed, live-but-not-yours and removed-but-not-yours are the sa
 });
 
 describe("the where form agrees with the page's own viewer rule", () => {
-  // `bookingEntitledViewerWhere` is the query spelling of
+  // `bookingOwnerOrGuestWhere` is the query spelling of
   // `isBookingOwner || viewerGuestRow !== null`; if one ever widens alone, a
   // booking would be shown or explained to somebody the page's own rule turns
   // away, or hidden from somebody it admits.
@@ -293,7 +293,7 @@ describe("the where form agrees with the page's own viewer rule", () => {
         });
         const live = ruled.isBookingOwner || ruled.viewerGuestRow !== null;
         expect(matches(booking, removedBookingEntitledViewerWhere(booking.id, viewer) as never)).toBe(live);
-        expect(matches(booking, bookingEntitledViewerWhere(viewer) as never)).toBe(live);
+        expect(matches(booking, bookingOwnerOrGuestWhere(viewer) as never)).toBe(live);
       });
     }
   }

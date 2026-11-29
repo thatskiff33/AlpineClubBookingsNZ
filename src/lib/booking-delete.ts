@@ -336,7 +336,7 @@ async function softDeleteCancelledBookingInTransaction(
     const booking = await loadBookingForDelete(tx, bookingId);
 
     if (!booking) {
-      return { result: { status: 404, error: "Booking not found" }, payment: null };
+      return { result: BOOKING_NOT_FOUND, payment: null };
     }
     if (booking.status !== BookingStatus.CANCELLED) {
       return {

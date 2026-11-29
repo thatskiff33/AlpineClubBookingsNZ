@@ -1,8 +1,8 @@
 import { hasAdminAccess } from "@/lib/access-roles";
+import { bookingOwnerOrGuestWhere } from "@/lib/member-self-read";
 import { prisma } from "@/lib/prisma";
 import { loadBookingDetail, type BookingDetailRecord } from "./load-booking-detail";
 import {
-  bookingEntitledViewerWhere,
   canViewBookingsAsAdmin,
   removedBookingEntitledViewerWhere,
   type BookingDetailSession,
@@ -47,7 +47,7 @@ export async function resolveBookingDetailEntry({
   const readsAnyLiveBooking = isAdmin || canViewBookingsAsAdmin(session.user);
   const booking = await loadBookingDetail(id, {
     includeDeleted: isAdmin,
-    onlyIf: readsAnyLiveBooking ? undefined : bookingEntitledViewerWhere(session.user.id),
+    onlyIf: readsAnyLiveBooking ? undefined : bookingOwnerOrGuestWhere(session.user.id),
   });
   if (booking) return { kind: "FOUND", booking };
   if (isAdmin) return { kind: "NOT_FOUND" };

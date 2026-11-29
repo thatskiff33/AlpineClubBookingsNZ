@@ -1,5 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import { bookingOwner } from "@/lib/booking-owner";
+import { bookingOwnerOrGuestWhere } from "@/lib/member-self-read";
 import type { auth } from "@/lib/auth";
 import { hasAdminAccess } from "@/lib/access-roles";
 import {
@@ -122,32 +123,16 @@ export function canViewBookingsAsAdmin(user: BookingDetailSession["user"]): bool
 export type BookingDetailViewer = ReturnType<typeof resolveBookingDetailViewer>;
 
 /**
- * THE BOOKINGS A PLAIN MEMBER IS ENTITLED TO OPEN: the ones they own or are a
- * guest on. The query form of `isBookingOwner || viewerGuestRow !== null`
- * above, kept beside it so the two answers cannot drift (owner decision 20 Nov
- * 2026, #5266; `INV-ADDPAY-034`; #5459).
+ * A REMOVED booking this member would be let onto as its owner or as a guest on
+ * it — `bookingOwnerOrGuestWhere`, the query form of `isBookingOwner ||
+ * viewerGuestRow !== null` above, which the page's live read uses too (owner
+ * decision 20 Nov 2026, #5266; `INV-ADDPAY-034`; #5459).
  *
  * Role grants nothing here: a Booking Officer or read-only admin is admitted to
  * a live booking by `canViewAsAdmin`, not by this filter, and one who is
  * neither the owner nor a guest is not entitled to be told what became of a
- * removed booking. `memberId` is the owning member, so an organisation-owned
- * booking matches no member through this arm, exactly as
+ * removed booking. An organisation-owned booking matches no member, exactly as
  * `bookingOwner(booking).memberId` never equals a member's id there.
- */
-export function bookingEntitledViewerWhere(
-  viewerMemberId: string,
-): Prisma.BookingWhereInput {
-  return {
-    OR: [
-      { memberId: viewerMemberId },
-      { guests: { some: { memberId: viewerMemberId } } },
-    ],
-  };
-}
-
-/**
- * A REMOVED booking this member would be let onto as its owner or as a guest
- * on it (#5266).
  */
 export function removedBookingEntitledViewerWhere(
   bookingId: string,
@@ -156,6 +141,6 @@ export function removedBookingEntitledViewerWhere(
   return {
     id: bookingId,
     deletedAt: { not: null },
-    ...bookingEntitledViewerWhere(viewerMemberId),
+    ...bookingOwnerOrGuestWhere(viewerMemberId),
   };
 }
