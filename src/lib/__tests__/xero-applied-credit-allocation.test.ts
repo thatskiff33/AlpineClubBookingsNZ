@@ -293,6 +293,7 @@ function noteLot(
     creditType: CreditType.CANCELLATION_REFUND,
     openingCredit: false,
     xeroCreditNoteId,
+    xeroCashCreditId: null,
     remainingCents,
   };
 }
@@ -303,6 +304,7 @@ function adminLot(id: string, remainingCents: number): AppliedCreditLot {
     creditType: CreditType.ADMIN_ADJUSTMENT,
     openingCredit: false,
     xeroCreditNoteId: null,
+    xeroCashCreditId: null,
     remainingCents,
   };
 }
@@ -314,6 +316,7 @@ function restoredLot(id: string, remainingCents: number): AppliedCreditLot {
     creditType: CreditType.CANCELLATION_REFUND,
     openingCredit: false,
     xeroCreditNoteId: null,
+    xeroCashCreditId: null,
     remainingCents,
   };
 }
@@ -381,6 +384,7 @@ describe("planAppliedCreditAllocation (#1620 allocate-existing)", () => {
       creditType: CreditType.ADMIN_ADJUSTMENT,
       openingCredit: false,
       xeroCreditNoteId: "cn-grant",
+      xeroCashCreditId: null,
       remainingCents: 2000,
     };
     const plan = planAppliedCreditAllocation([stamped, adminLot("legacy", 1000)], 3000);

@@ -2087,7 +2087,11 @@ describe("processStoredXeroInboundEvents", () => {
             // #3792: read and written by the applied-credit restore.
             findMany: mocks.memberCreditFindMany,
             createMany: mocks.memberCreditCreateMany,
+            // #5204: the restore then looks up its own row, to hand overpayment cents back with it.
+            findUnique: async () => ({ id: "credit_restored_cap" }),
           },
+          // #5204: this booking was paid with no overpayment-backed credit, so nothing is handed back.
+          memberCreditCashAllocation: { findMany: async () => [] },
           // #3369: the durable record of money the system cannot move itself.
           manualRefundTask: {
             findFirst: mocks.manualRefundTaskFindFirst,

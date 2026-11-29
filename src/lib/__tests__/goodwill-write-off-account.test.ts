@@ -75,6 +75,8 @@ const h = vi.hoisted(() => {
           type: l.type,
           xeroCreditNoteId: l.xeroCreditNoteId,
           openingCreditBatchId: l.openingCreditBatchId,
+          // #5204: no lot here is backed by an overpayment or prepayment.
+          xeroCashCreditId: null,
         })),
       updateMany: async () => ({ count: 1 }),
     },
@@ -84,6 +86,17 @@ const h = vi.hoisted(() => {
       // The committed slice of a lot that holds its own floating note, when a case has one.
       findUnique: async () => state.floatingSlice,
       // #4013: the committed slices a retry must keep; none here.
+      findMany: async () => [],
+    },
+    // #5204: the lot loader and the engine also read overpayment slices and their returns. None here.
+    memberCreditCashAllocation: {
+      groupBy: async () => [],
+      findMany: async () => [],
+      findUnique: async () => null,
+      count: async () => 0,
+    },
+    memberCreditCashReturn: {
+      groupBy: async () => [],
       findMany: async () => [],
     },
     xeroObjectLink: {
