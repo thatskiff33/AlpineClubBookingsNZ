@@ -118,6 +118,28 @@ describe("parseDeliveryStatusNotification on mail that is not a bounce, or is br
     });
   });
 
+  it("refuses an id or address carrying a control character, which would fail the email lookup itself", () => {
+    const raw = [
+      'Content-Type: multipart/report; report-type=delivery-status; boundary="b"',
+      "",
+      "--b",
+      "Content-Type: message/delivery-status",
+      "",
+      "Final-Recipient: rfc822; mem\u0000ber@example.com",
+      "Action: failed",
+      "Status: 5.1.1",
+      "--b",
+      "Content-Type: text/rfc822-headers",
+      "",
+      "Message-ID: <a\u0000b@club.example.org>",
+      "--b--",
+    ].join("\r\n");
+    expect(parseDeliveryStatusNotification(raw)).toEqual({
+      recipients: [{ finalRecipient: null, originalRecipient: null, action: "failed", status: "5.1.1" }],
+      originalMessageId: null,
+    });
+  });
+
   it("keeps what a message cut short still holds, and never a partial last header line", () => {
     const full = sample("postfix-permanent.txt");
     const cutInsideMessageId = full.slice(0, full.indexOf("<0f6b2a1c-postfix-sample") + 10);

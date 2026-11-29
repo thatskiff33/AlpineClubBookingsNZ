@@ -90,6 +90,7 @@ vi.mock("@/lib/prisma", () => ({
 vi.mock("@/lib/logger", () => ({ default: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } }));
 
 const { applyMailboxBounce, MAILBOX_BOUNCE_MATCH_WINDOW_DAYS } = await import("../mailbox-bounce-feedback");
+const { applyDeliveryFeedback } = await import("../delivery-feedback");
 
 const NOW = new Date("2026-07-01T00:00:00.000Z");
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -186,6 +187,32 @@ describe("applyMailboxBounce", () => {
     });
     // One temporary bounce counted twice would have blocked the address.
     expect({ rows: store.rows, suppressions: store.suppressions }).toEqual(afterFirst);
+  });
+
+  it("marks the row it matched on the recipient, even when a newer row shares its Message-ID", async () => {
+    store.rows = [
+      sentRow({ id: "to-member", messageId: POSTFIX_ID, createdAt: new Date(NOW.getTime() - 2 * DAY_MS) }),
+      sentRow({ id: "newer-to-someone-else", to: "someone@example.net", messageId: POSTFIX_ID }),
+    ];
+    await applyMailboxBounce(sample("postfix-permanent.txt"), NOW);
+    expect(statusOf("to-member")).toBe("BOUNCED");
+    expect(statusOf("newer-to-someone-else")).toBe("SENT");
+  });
+
+  it("counts a mailbox report and SES's report of one temporary bounce once, for a club on SES that names a mailbox", async () => {
+    store.rows = [sentRow({ id: "via-ses", messageId: SENDMAIL_ID, providerMessageId: "0100018c-ses-assigned-000000" })];
+    await applyMailboxBounce(sample("sendmail-expired.txt"), NOW);
+    await applyDeliveryFeedback({
+      service: "aws-ses",
+      kind: "temporary-bounce",
+      recipients: ["member@example.com"],
+      providerMessageId: "0100018c-ses-assigned-000000",
+      sentMessageIds: [],
+      emailLogId: null,
+      reportId: "fb-1",
+      providerDetail: { bounceType: "Transient", bounceSubType: "General", complaintFeedbackType: null },
+    });
+    expect(store.suppressions).toEqual([expect.objectContaining({ eventCount: 1, suppressedAt: null })]);
   });
 
   describe("changes nothing", () => {

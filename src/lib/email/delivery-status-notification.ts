@@ -187,7 +187,8 @@ function recipientAddress(value: string | null): string | null {
     .trim()
     .toLowerCase();
   if (!address || address.length > DSN_PARSE_LIMITS.maxAddressLength) return null;
-  if (!/^[^\s@<>]+@[^\s@<>]+$/.test(address)) return null;
+  // No control character: a NUL in a query string fails the whole lookup.
+  if (!/^[^\s@<>\u0000-\u001f\u007f]+@[^\s@<>\u0000-\u001f\u007f]+$/.test(address)) return null;
   return address;
 }
 
@@ -214,12 +215,16 @@ function parseDeliveryStatusFields(text: string): DsnRecipient[] {
   return recipients;
 }
 
-/** The first `<id>` in a Message-ID value, or the bare value when it carries no brackets. */
+/**
+ * The first `<id>` in a Message-ID value, or the bare value when it carries no
+ * brackets. A message id is printable ASCII (RFC 5322); anything else, a NUL
+ * that would fail the lookup included, is no id.
+ */
 function messageIdFrom(value: string | null): string | null {
   if (!value) return null;
   const bracketed = /<[^<>\s]+>/.exec(value)?.[0];
   const id = bracketed ?? value.trim();
-  if (!id || /\s/.test(id) || id.length > DSN_PARSE_LIMITS.maxMessageIdLength || !id.includes("@")) return null;
+  if (!/^<?[\x21-\x3b\x3d\x3f-\x7e]+>?$/.test(id) || id.length > DSN_PARSE_LIMITS.maxMessageIdLength || !id.includes("@")) return null;
   return id;
 }
 

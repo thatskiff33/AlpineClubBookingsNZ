@@ -65,18 +65,24 @@ function bounceKind(status: string): "permanent-bounce" | "temporary-bounce" {
   return status.startsWith("5.") ? "permanent-bounce" : "temporary-bounce";
 }
 
-/** The neutral event for one failed recipient matched to one email. */
-function mailboxBounceEvent(
-  recipient: FailedRecipient,
-  email: { to: string; messageId: string },
-): DeliveryFeedbackEvent {
+type MatchedEmail = { id: string; to: string; messageId: string; providerMessageId: string | null };
+
+/**
+ * The neutral event for one failed recipient matched to one email. It names
+ * that row, so the rule marks it and no other, and carries the row's stored
+ * server id (SES's, for a club on SES that also names a mailbox), so the
+ * suppression counts a mailbox report and an SES report of one bounce once
+ * (`INV-INT-039`).
+ */
+function mailboxBounceEvent(recipient: FailedRecipient, email: MatchedEmail): DeliveryFeedbackEvent {
   const kind = bounceKind(recipient.status);
   return {
     service: "bounce-mailbox",
     kind,
     recipients: [normalizeEmailAddress(email.to)],
-    providerMessageId: null,
+    providerMessageId: email.providerMessageId,
     sentMessageIds: [email.messageId],
+    emailLogId: email.id,
     reportId: null,
     // The suppression's display labels, in the words the deliverability page
     // already shows for SES: the kind, and the server's status code.
@@ -105,7 +111,7 @@ export async function applyMailboxBounce(raw: Buffer | string, now: Date): Promi
       status: { in: [...BOUNCE_MARKABLE_STATUSES] },
       createdAt: { gte: new Date(now.getTime() - MAILBOX_BOUNCE_MATCH_WINDOW_DAYS * DAY_MS) },
     },
-    select: { id: true, to: true, messageId: true },
+    select: { id: true, to: true, messageId: true, providerMessageId: true },
     orderBy: { createdAt: "desc" },
     take: MAX_ROWS_PER_MESSAGE_ID,
   });
@@ -121,7 +127,7 @@ export async function applyMailboxBounce(raw: Buffer | string, now: Date): Promi
     );
     if (!email?.messageId) continue;
     applied.add(email.id);
-    const outcome = await applyDeliveryFeedback(mailboxBounceEvent(recipient, { to: email.to, messageId: email.messageId }));
+    const outcome = await applyDeliveryFeedback(mailboxBounceEvent(recipient, { ...email, messageId: email.messageId }));
     emailLogsMarked += outcome.emailLogsMarked;
   }
 

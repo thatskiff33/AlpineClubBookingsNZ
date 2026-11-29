@@ -65,6 +65,12 @@ type DeliveryFeedbackReport = {
   providerMessageId: string | null;
   /** Message-ID headers the app sent, when the report carries the original headers. */
   sentMessageIds: string[];
+  /**
+   * The email an adapter has already matched the report to itself, or null.
+   * The mailbox adapter sets it (#5517): it matches on the recipient as well,
+   * so the rule must mark that row and not re-choose by the ids alone.
+   */
+  emailLogId: string | null;
   /** The service's own id for this report, which makes one complaint one alert. */
   reportId: string | null;
   /** The service's own labels, recorded on the suppression for operators to read; never decides anything. */
@@ -112,7 +118,8 @@ export function headerIdCandidates(sentMessageIds: readonly string[]): string[] 
 }
 
 /**
- * THE ONE ANSWER TO "WHICH EMAIL IS THIS REPORT ABOUT": the newest row whose
+ * THE ONE ANSWER TO "WHICH EMAIL IS THIS REPORT ABOUT": the row the adapter
+ * already matched, when it did (the mailbox adapter, #5517); else the newest row whose
  * stored server id matches; failing that, the newest whose Message-ID header
  * the report carries (a Message-ID names one message), whatever id that row
  * stored. A header match on a row whose stored id differs from the report's
@@ -121,6 +128,7 @@ export function headerIdCandidates(sentMessageIds: readonly string[]): string[] 
  * place of it. Null when the report names nothing we can find.
  */
 async function findNamedEmailId(event: DeliveryFeedbackEvent): Promise<string | null> {
+  if (event.emailLogId) return event.emailLogId;
   const serverId = event.providerMessageId?.trim();
   if (serverId) {
     const byStoredId = await prisma.emailLog.findFirst({
