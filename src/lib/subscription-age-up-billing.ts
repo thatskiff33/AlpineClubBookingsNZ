@@ -164,6 +164,34 @@ function describeChange(event: Pick<AgeUpEvent, "fromTier" | "toTier" | "ageUpDa
   return `age group changed from ${formatAgeTierName(event.fromTier)} to ${formatAgeTierName(event.toTier)} on ${event.ageUpDate}`;
 }
 
+/**
+ * Why an age-up may be counted from a birthday that predates the member's
+ * membership, or null when it may not (#5190 PR 3):
+ * - no Joined Date, and added to this app on or after the age-up day. A day's
+ *   margin, because `createdAt` is an instant and the club's zone cannot be
+ *   read inside the confirm's transaction;
+ * - a Joined Date before the season's first day, for a member the season's
+ *   billing run did not bill (`billedThisSeason` false: a part-season charge
+ *   for a member the season-start rule exempted). Approval keeps the Joined
+ *   Date of a rejoining member who already holds a season row or assignment
+ *   (`stampJoinedDateOnApproval`), and nothing records when they rejoined, so
+ *   an old date cannot be told from a stale one.
+ */
+function joinedDateDoubt(
+  member: Pick<AgeUpPlanMember, "joinedDate" | "createdAt">,
+  event: Pick<AgeUpEvent, "ageUpDate">,
+  seasonYear: number,
+  billedThisSeason: boolean,
+): string | null {
+  if (!member.joinedDate) {
+    const dayBefore = dateOnlyInstantOf(addCalendarDays(requireCalendarDate(event.ageUpDate), -1));
+    return member.createdAt < dayBefore ? null : "they were added on or after that day and have no Joined Date";
+  }
+  const joinedOn = calendarDateOfDateOnlyInstant(member.joinedDate);
+  if (billedThisSeason || compareCalendarDates(joinedOn, getSeasonStartCalendarDate(seasonYear)) >= 0) return null;
+  return `their Joined Date (${joinedOn}) is before this season and they were not billed for this season before that day`;
+}
+
 export function createAgeUpPlanner(input: {
   db: Db;
   seasonYear: number;
@@ -221,33 +249,15 @@ export function createAgeUpPlanner(input: {
   };
 
   // Raised all the same, with a warning to check the Joined Date first, when
-  // the age-up may be counted from a birthday that predates the member's
-  // membership (#5190 PR 3):
-  // - no Joined Date, and added to this app on or after the age-up day. A
-  //   day's margin, because `createdAt` is an instant and the club's zone
-  //   cannot be read inside the confirm's transaction;
-  // - a Joined Date before the season's first day, for a member the season's
-  //   billing run did not bill (`billedThisSeason` false: a part-season charge
-  //   for a member the season-start rule exempted). Approval keeps the Joined
-  //   Date of a rejoining member who already holds a season row or assignment
-  //   (`stampJoinedDateOnApproval`), and nothing records when they rejoined, so
-  //   an old date cannot be told from a stale one.
+  // {@link joinedDateDoubt} has one.
   const warnIfJoinedDateUnsure = (
     member: AgeUpPlanMember,
     type: MembershipTypeRef,
     event: AgeUpEvent,
     billedThisSeason: boolean,
   ) => {
-    let why: string;
-    if (!member.joinedDate) {
-      const dayBefore = dateOnlyInstantOf(addCalendarDays(requireCalendarDate(event.ageUpDate), -1));
-      if (member.createdAt < dayBefore) return;
-      why = "they were added on or after that day and have no Joined Date";
-    } else {
-      const joinedOn = calendarDateOfDateOnlyInstant(member.joinedDate);
-      if (billedThisSeason || compareCalendarDates(joinedOn, getSeasonStartCalendarDate(input.seasonYear)) >= 0) return;
-      why = `their Joined Date (${joinedOn}) is before this season and they were not billed for this season before that day`;
-    }
+    const why = joinedDateDoubt(member, event, input.seasonYear, billedThisSeason);
+    if (why === null) return;
     input.warn({
       kind: "check-joined-date",
       memberId: member.id,
