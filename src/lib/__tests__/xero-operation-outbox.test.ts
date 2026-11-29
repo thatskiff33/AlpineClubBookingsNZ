@@ -67,6 +67,7 @@ const mocks = vi.hoisted(() => ({
   createXeroCardRefundReversalInvoice: vi.fn(),
   recordAdditionalCaptureReceipt: vi.fn(),
   createAdminGrantCreditNote: vi.fn(),
+  completeAdminCreditDeductionCorrection: vi.fn(),
   createAgeUpCredit: vi.fn(),
   syncOrganisationContactDetails: vi.fn(),
   enqueueAdditionalCaptureReceiptOperation: vi.fn(),
@@ -304,6 +305,9 @@ vi.mock("@/lib/organisation-xero-contact-details", () => ({
 
 vi.mock("@/lib/xero-admin-grant-credit-note", () => ({
   createAdminGrantCreditNote: mocks.createAdminGrantCreditNote,
+}));
+vi.mock("@/lib/xero-admin-credit-deduction-correction", () => ({
+  completeAdminCreditDeductionCorrection: mocks.completeAdminCreditDeductionCorrection,
 }));
 // #5190 PR 3: the worker is mocked; its scan spacing is the real one.
 vi.mock("@/lib/subscription-age-up-credit", async (importOriginal) => ({
@@ -2600,8 +2604,8 @@ describe("processQueuedXeroOutboxOperations", () => {
       // #5228: never a row whose request names no queue type.
       NOT: NAMES_NO_QUEUE_TYPE,
     });
-    // #4299, #4369, #4431, #5245 and #5190: the pinned types, the organiser extra, the reversal, the admin grant note, a school's contact details, and an age-up credit.
-    expect(args.where.queueType.in).toHaveLength(23);
+    // #4299, #4369, #4431, #5241, #5245 and #5190: the pinned types, the organiser extra, the reversal, the admin grant note, the deduction correction, a school's contact details, and an age-up credit.
+    expect(args.where.queueType.in).toHaveLength(24);
     expect(args.where.queueType.in).toContain("AGE_UP_CREDIT");
     expect(args.where.queueType.in).toContain("ORGANISER_EXTRA_ADJUSTMENT");
     expect(args.where.queueType.in).toContain("CARD_REFUND_REVERSAL_INVOICE");
@@ -4008,6 +4012,17 @@ describe("processQueuedXeroOutboxOperations dispatch domain (#1272)", () => {
       },
       handler: mocks.createAdminGrantCreditNote,
     },
+    // #5241: the correction row is the anchor; the payload names it.
+    ADMIN_CREDIT_DEDUCTION_CORRECTION: {
+      op: {
+        id: "op_admin_deduction_1",
+        localId: "correction_1",
+        localModel: "AdminCreditDeductionCorrection",
+        createdByMemberId: "admin_1",
+        requestPayload: { queueType: "ADMIN_CREDIT_DEDUCTION_CORRECTION", correctionId: "correction_1" },
+      },
+      handler: mocks.completeAdminCreditDeductionCorrection,
+    },
     // #5190 PR 3: the adjustment is the anchor; the worker reads it fresh.
     AGE_UP_CREDIT: {
       op: {
@@ -4061,6 +4076,7 @@ describe("processQueuedXeroOutboxOperations dispatch domain (#1272)", () => {
     mocks.voidXeroInvoiceForCancelledGroupSettlement.mockResolvedValue(undefined);
     mocks.createXeroMembershipSubscriptionInvoice.mockResolvedValue("inv");
     mocks.createAdminGrantCreditNote.mockResolvedValue(undefined);
+    mocks.completeAdminCreditDeductionCorrection.mockResolvedValue(undefined);
     mocks.createAgeUpCredit.mockResolvedValue(undefined);
     mocks.syncOrganisationContactDetails.mockResolvedValue(undefined);
   });

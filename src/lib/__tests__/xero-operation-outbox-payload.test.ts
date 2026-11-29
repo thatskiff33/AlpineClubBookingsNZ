@@ -306,6 +306,7 @@ describe("xero operation outbox payload parsing", () => {
       "ADDITIONAL_CAPTURE_RECEIPT",
       "ORGANISER_EXTRA_ADJUSTMENT",
       "ADMIN_GRANT_CREDIT_NOTE",
+      "ADMIN_CREDIT_DEDUCTION_CORRECTION",
       "ORGANISATION_CONTACT_DETAILS",
       "AGE_UP_CREDIT",
     ]);
@@ -451,6 +452,7 @@ describe("xero operation outbox payload parsing", () => {
       ["CARD_REFUND_REVERSAL_INVOICE", "INVOICE"],
       ["ADDITIONAL_CAPTURE_RECEIPT", "PAYMENT"],
       ["ADMIN_GRANT_CREDIT_NOTE", "CREDIT_NOTE"],
+      ["ADMIN_CREDIT_DEDUCTION_CORRECTION", "CREDIT_NOTE"],
       ["ORGANISATION_CONTACT_DETAILS", "CONTACT"],
       ["AGE_UP_CREDIT", "CREDIT_NOTE"],
     ]);
@@ -496,6 +498,20 @@ describe("admin grant credit note payload (#4431)", () => {
       entityType: "CREDIT_NOTE",
       operationType: "CREATE",
       localModels: ["MemberCredit"],
+    });
+  });
+});
+
+describe("admin credit deduction correction payload (#5241)", () => {
+  it("parses the correction id and expects a credit-note update on the correction row", () => {
+    const queued = { queueType: "ADMIN_CREDIT_DEDUCTION_CORRECTION" as const, correctionId: "correction_1" };
+    expect(readQueuedOutboxPayload(queued)).toEqual(queued);
+    expect(readQueuedOutboxPayload({ ...queued, correctionId: "" })).toBeNull();
+    expect(readQueuedOutboxPayload({ queueType: "ADMIN_CREDIT_DEDUCTION_CORRECTION" })).toBeNull();
+    expect(getQueuedOutboxExpectedOperation("ADMIN_CREDIT_DEDUCTION_CORRECTION")).toEqual({
+      entityType: "CREDIT_NOTE",
+      operationType: "UPDATE",
+      localModels: ["AdminCreditDeductionCorrection"],
     });
   });
 });

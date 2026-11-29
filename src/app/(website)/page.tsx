@@ -20,10 +20,7 @@ import { buildEmbeddedBody } from "@/lib/page-content-embeds";
  * `scripts/ci/check-prerendered-script-nonces.mjs` refuses build-time HTML whose
  * inline scripts are unnonced.
  *
- * Slice 2 makes this page static, and its first task is choosing how a build-time
- * render acquires the per-release nonce. That is a design question of its own, which
- * is exactly why D4 split the work and why this route waits for a measured gate
- * rather than riding along.
+ * The home, Join, Contact and Apply pages are built on every visit by design (#5264).
  */
 export const dynamic = "force-dynamic";
 

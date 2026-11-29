@@ -15,6 +15,7 @@ import { settleHostingCoverageAfterCommit } from "@/lib/adult-member-hosting-cov
 import { clubToday } from "@/lib/club-time";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import { clubSeasonYear } from "@/lib/financial-year";
+import { refreshFinancialYearConfig } from "@/lib/financial-year-server";
 import {
   clearStaleNotRequiredRows,
   clearedRowsAuditMetadata,
@@ -528,7 +529,8 @@ async function clearStaleRowsAfterImport(
   };
   try {
     const zone = await readClubTimeZoneOutsideRequest();
-    const seasonYear = clubSeasonYear(zone);
+    // The year-end as the import left it (#5259).
+    const seasonYear = clubSeasonYear(zone, undefined, await refreshFinancialYearConfig());
     attemptedSeasonYear = seasonYear;
     const today = clubToday(zone);
     // The clear-up waits on the billing season key, which a confirm may hold

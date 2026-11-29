@@ -19,7 +19,7 @@ import {
 import { claimXeroSyncOperationToRunning } from "@/lib/xero-operation-claim";
 import { cardRefundNoteKey, readCardRefundNoteShare } from "@/lib/card-refund-own-note-share";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
-import { clubSeasonYear } from "@/lib/financial-year";
+import { clubCurrentSeasonYear } from "@/lib/financial-year-server";
 import { buildXeroBookingInvoiceCorrelationKey } from "@/lib/xero-booking-invoice-key";
 import { findActivePrimaryInvoiceLink } from "@/lib/xero-booking-invoice-evidence";
 import {
@@ -2077,7 +2077,7 @@ export async function queueApprovedMembershipCancellationXeroOperations(params: 
   participantId: string;
   createdByMemberId?: string;
 }) {
-  const seasonYear = clubSeasonYear(await readClubTimeZoneOutsideRequest());
+  const seasonYear = await clubCurrentSeasonYear(await readClubTimeZoneOutsideRequest());
   const subscription = await prisma.memberSubscription.findUnique({
     where: {
       memberId_seasonYear: {
@@ -2343,7 +2343,7 @@ export async function processQueuedXeroOutboxOperations(options?: {
           format,
           { createdByMemberId: queuedOperation.createdByMemberId ?? undefined, syncOperation: claimed, memberCreditId: payload.memberCreditId }
         );
-      } else if (isCreditLotOutboxPayload(payload)) { // #4431 grant note, #5190 PR 3 age-up credit
+      } else if (isCreditLotOutboxPayload(payload)) { // #4431 grant note, #5241 deduction correction, #5190 PR 3 age-up credit
         await runCreditLotOutboxOperation(payload, claimed, queuedOperation.createdByMemberId);
       } else if (payload?.queueType === XERO_OUTBOX_ORGANISATION_CONTACT_DETAILS_TYPE && contactDetailsOrganisationId) { // #5245: read fresh at send time
         await syncOrganisationContactDetails({ organisationId: contactDetailsOrganisationId, syncOperation: claimed, createdByMemberId: queuedOperation.createdByMemberId ?? undefined });
