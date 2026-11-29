@@ -330,7 +330,7 @@ This file holds only the rules.
   runs with `rewriteOrigin: false`, so `{{BASE_URL}}` and every address stay on
   `NEXTAUTH_URL`.
 - **No template may use `{{token}}`, and a link value must stand alone**: only
-  the start or end of the body, or whitespace, may touch it. The editor refuses
+  the start or end of the body, a space, a tab or a line break may touch it. The editor refuses
   a save that breaks either.
 - **The send path sets aside a saved template whose link is not alone, is
   missing, or uses `{{token}}`,** and sends the code-built message. A body in
