@@ -261,6 +261,10 @@ export const MEMBER_MERGE_SNAPSHOT_SCALAR_COLUMNS: readonly string[] = [
   "BookingRequest.reviewedByMemberId",
   "BookingRequestQuote.createdByMemberId",
   "BookingRequestSettings.updatedByMemberId",
+  // Bounce mailbox settings singleton (#5517): WHO last named the mailbox the
+  // bounce job reads, kept as history on merge like every settings updater
+  // here. Its password is a row in IntegrationCredential, covered above.
+  "BounceMailboxSettings.updatedByMemberId",
   "CalendarEvent.createdById",
   "CalendarEventSeries.createdById",
   "ClubIdentitySettings.updatedByMemberId",

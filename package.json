@@ -158,6 +158,7 @@
     "date-fns": "^4.4.0",
     "fflate": "^0.8.3",
     "html2canvas": "^1.4.1",
+    "imapflow": "^2.12.2",
     "jsdom": "^31.0.1",
     "jspdf": "^4.2.1",
     "lucide-react": "^1.73.0",

@@ -154,6 +154,7 @@ export const SUBJECT_ACCESS_EXPORT_COVERAGE = {
   OtherLodge: CLUB_CONFIG,
   ServerNzSettings: CLUB_CONFIG,
   MirotalkSettings: CLUB_CONFIG,
+  BounceMailboxSettings: CLUB_CONFIG,
   LodgeSettings: CLUB_CONFIG,
   EmailMessageSetting: CLUB_CONFIG,
   ClubIdentitySettings: CLUB_CONFIG,

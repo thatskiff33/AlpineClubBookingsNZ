@@ -7382,6 +7382,7 @@ model EmailLog {
   @@index([templateName, status, createdAt])
   @@index([bookingId, createdAt])
   @@index([providerMessageId])
+  @@index([messageId])
 }
 
 model EmailSuppression {
@@ -7406,6 +7407,60 @@ model EmailSuppression {
   @@index([clearedAt])
   @@index([reason, suppressedAt])
   @@index([lastEventAt])
+}
+
+/// How the bounce mailbox is reached over TLS (#5517). There is no cleartext
+/// mode: the password never crosses the wire unencrypted.
+enum BounceMailboxTls {
+  /// TLS from the first byte, usually port 993.
+  IMPLICIT
+  /// A plain connection that must upgrade with STARTTLS, usually port 143.
+  STARTTLS
+}
+
+/// What the bounce mailbox job found the last time it tried the mailbox
+/// (#5517). A fixed vocabulary, never the server's own words, which could
+/// carry anything.
+enum BounceMailboxCheckOutcome {
+  OK
+  UNREACHABLE
+  SIGN_IN_FAILED
+  FOLDER_NOT_FOUND
+  FAILED
+}
+
+/// The mailbox a club's mail server sends "delivery failed" messages back to
+/// (#5517, `email/bounce-mailbox-*.ts`). The scheduled job reads it, read-only,
+/// for standard delivery status notifications about emails the app sent. A
+/// singleton: no row, or a row with no host, means no mailbox is set up and
+/// the job does nothing. The password is in the encrypted credential store
+/// (provider "bounce-mailbox"), never here.
+model BounceMailboxSettings {
+  id       String            @id @default("default")
+  host     String?           @db.VarChar(253)
+  port     Int?
+  tls      BounceMailboxTls?
+  username String?           @db.VarChar(320)
+  folder   String?           @db.VarChar(200)
+
+  // Where the job got to: the IMAP UIDVALIDITY of the folder and the highest
+  // UID it has read in it. Both are unsigned 32-bit numbers in IMAP, too large
+  // for Int. Cleared when the mailbox changes, and ignored when the server
+  // reports a different UIDVALIDITY, so the job then reads the folder again
+  // from the start (a bounce it already applied changes nothing the second
+  // time).
+  uidValidity BigInt?
+  lastSeenUid BigInt?
+
+  lastCheckedAt      DateTime?
+  lastCheckOutcome   BounceMailboxCheckOutcome?
+  lastBouncesApplied Int?
+
+  updatedByMemberId String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @default(now()) @updatedAt
+
+  @@index([updatedByMemberId])
 }
 
 /// Where an issue-report screenshot was captured FROM, as a privilege context

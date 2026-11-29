@@ -142,6 +142,7 @@ export const PRIVACY_RETENTION_CLASSIFICATION = {
   Amenity: "non-personal",
   ServerNzSettings: "personal",
   MirotalkSettings: "personal",
+  BounceMailboxSettings: "personal",
   LodgeSettings: "personal",
   EmailMessageSetting: "personal",
   ClubIdentitySettings: "personal",

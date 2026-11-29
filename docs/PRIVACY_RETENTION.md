@@ -283,6 +283,7 @@ kinds stay as they were either way:
 | `OtherLodge` | Partner lodge booking officer contact | While partner lodge registry / historical booking reference is needed | Keep |
 | `ServerNzSettings` | Club configuration and last updating officer | While configuration is in use; keep updater attribution for administration | Keep |
 | `MirotalkSettings` | Club configuration and last updating officer | While configuration is in use; keep updater attribution for administration | Keep |
+| `BounceMailboxSettings` | Club configuration (the bounce mailbox's server and user name) and last updating officer | While configuration is in use; keep updater attribution for administration | Keep |
 | `LodgeSettings` | Club configuration and last updating officer | While configuration is in use; keep updater attribution for administration | Keep |
 | `EmailMessageSetting` | Club configuration and last updating officer | While configuration is in use; keep updater attribution for administration | Keep |
 | `PrivacyHostingSettings` | Hosting disclosure and last updating officer | While configuration is in use; keep updater attribution for administration | Keep |
