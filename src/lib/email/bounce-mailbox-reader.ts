@@ -79,8 +79,8 @@ function connectOutcome(error: unknown): Exclude<BounceMailboxCheckOutcome, "OK"
 async function publicAddressOf(host: string): Promise<string | null> {
   try {
     const addresses = await lookup(host, { all: true, verbatim: true });
-    if (addresses.length === 0 || addresses.some(({ address }) => isBlockedDestinationHost(address))) return null;
-    return addresses[0].address;
+    if (addresses.some(({ address }) => isBlockedDestinationHost(address))) return null;
+    return addresses[0]?.address ?? null;
   } catch {
     return null;
   }

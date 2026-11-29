@@ -26,7 +26,11 @@ vi.mock("@/lib/audit", () => ({
 }));
 vi.mock("@/lib/integration-credentials", () => ({ INTEGRATION_CREDENTIAL_VALUE_MAX_LENGTH: 4096 }));
 vi.mock("@/lib/email/bounce-mailbox-config", async () => {
-  class BounceMailboxPasswordRequiredError extends Error {}
+  class BounceMailboxPasswordRequiredError extends Error {
+    constructor() {
+      super("Enter the mailbox's password.");
+    }
+  }
   return {
     BounceMailboxPasswordRequiredError,
     getBounceMailboxStatus: mocks.getBounceMailboxStatus,
@@ -135,7 +139,7 @@ describe("PUT /api/admin/email-bounce-mailbox", () => {
   });
 
   it("says the password is needed when the save would pair a new server with the old one", async () => {
-    mocks.saveBounceMailboxSettings.mockRejectedValue(new BounceMailboxPasswordRequiredError("Enter the mailbox's password."));
+    mocks.saveBounceMailboxSettings.mockRejectedValue(new BounceMailboxPasswordRequiredError());
     const response = await PUT(request("PUT", { ...VALID, password: "" }));
     expect(response.status).toBe(400);
     await expect(response.json()).resolves.toEqual({ error: "Enter the mailbox's password." });

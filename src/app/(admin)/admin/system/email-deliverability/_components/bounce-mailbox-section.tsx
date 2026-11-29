@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Radio } from "@/components/ui/radio";
 import { SecretInput } from "@/components/ui/secret-input";
 import { useActionFailure } from "@/hooks/use-action-failure";
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
@@ -245,8 +246,7 @@ export function BounceMailboxSection() {
                 <legend className="text-sm font-medium">Encryption</legend>
                 {(Object.keys(BOUNCE_MAILBOX_TLS_LABEL) as BounceMailboxTlsMode[]).map((mode) => (
                   <label key={mode} className="flex items-center gap-2 text-sm">
-                    <input
-                      type="radio"
+                    <Radio
                       name="bounce-mailbox-tls"
                       checked={draft.tls === mode}
                       onChange={() => section.setDraft({ tls: mode, port: mode === "IMPLICIT" ? 993 : 143 })}

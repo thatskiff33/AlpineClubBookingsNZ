@@ -90,13 +90,14 @@ function splitEntity(text: string): { fields: HeaderField[]; body: string } {
 
 /** `type/subtype; name=value; name="quoted value"`, names and type lower-cased. */
 function parseContentType(value: string | null): ContentType {
+  const text = value ?? "";
   const segments: string[] = [];
   let current = "";
   let quoted = false;
-  for (let i = 0; i < (value ?? "").length; i++) {
-    const char = value![i];
-    if (quoted && char === "\\" && i + 1 < value!.length) {
-      current += value![++i];
+  for (let i = 0; i < text.length; i++) {
+    const char = text.charAt(i);
+    if (quoted && char === "\\" && i + 1 < text.length) {
+      current += text.charAt(++i);
     } else if (char === '"') {
       quoted = !quoted;
     } else if (char === ";" && !quoted) {
@@ -106,14 +107,14 @@ function parseContentType(value: string | null): ContentType {
       current += char;
     }
   }
-  segments.push(current);
+  const [mediaType, ...paramSegments] = [...segments, current];
   const params = new Map<string, string>();
-  for (const segment of segments.slice(1)) {
+  for (const segment of paramSegments) {
     const eq = segment.indexOf("=");
     if (eq <= 0) continue;
     params.set(segment.slice(0, eq).trim().toLowerCase(), segment.slice(eq + 1).trim());
   }
-  return { mediaType: segments[0].trim().toLowerCase(), params };
+  return { mediaType: (mediaType ?? "").trim().toLowerCase(), params };
 }
 
 /** True for the top-level content type of a delivery status notification. */
