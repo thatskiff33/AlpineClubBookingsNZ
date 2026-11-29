@@ -3,7 +3,7 @@
  * webhooks, one per signing scheme, each from the service's own documentation.
  * Every comparison is constant-time; every check fails closed on a missing or
  * malformed value. A report that fails is refused before anything is read
- * from it (`INV-INT-045`).
+ * from it (`INV-INT-046`).
  */
 import { createHash, createHmac, timingSafeEqual, verify as verifySignature } from "node:crypto";
 

@@ -766,11 +766,14 @@ Four rules, and they are all deliberate:
 fails when any `CardTitle` under `src/app/(public)`, `src/app/(authenticated)`,
 `src/app/(website-dynamic)`, `src/app/(website)`, `src/components/website`,
 the Finance area (`src/app/(admin)/admin/finance`, `src/app/(finance)`,
-`src/components/finance`, and the Finance pages' folders from before the admin
-hubs move, #4468) or in the shared cards it lists omits `headingLevel`, and
-holds the count of unclassified titles
+`src/components/finance`), the Bookings area (`src/app/(admin)/admin/booking-desk`,
+`src/app/(admin)/admin/rules`, `src/components/admin/booking-policies`,
+`src/components/admin/booking-requests`), those hubs' page folders from before
+the admin hubs move (#4468), or in the shared cards it lists omits
+`headingLevel`, and holds the count of unclassified titles
 everywhere else at exactly `UNCLASSIFIED_BASELINE` (253 when #4951 landed, 231
-after the member sweep, 198 after the Finance sweep, #5216). It fails both ways: a new unclassified title
+after the member sweep, 198 after the Finance sweep, 164 after the Bookings
+sweep, #5216). It fails both ways: a new unclassified title
 must be classified rather than raise the number, and a sweep that classifies
 titles lowers the constant in the same change and adds what it swept to the
 census's forbidden roots or shared-file list, so it cannot regress. The member
@@ -778,7 +781,9 @@ sweep covered the components several kinds of page share (the booking editor,
 the edit-booking panel, the guest-consent card, the officer's cards on
 `/bookings/[id]`) and the public website, including the membership application
 page. The Finance sweep covered the Finance hub, the `/finance` workspace and
-the refund and Xero activity cards they draw. The remaining admin and lodge
+the refund and Xero activity cards they draw. The Bookings sweep covered the
+Bookings and Fees & booking rules hubs, the booking-policy sections and
+booking-request queues they draw, and the member-guest policy card. The remaining admin and lodge
 screens are swept by area. When the baseline
 reaches zero, `headingLevel` becomes required by the type and the census
 retires.
@@ -3603,7 +3608,7 @@ ingested for bounce and complaint suppression: the SES adapter
 (SMTP2GO, Mailgun, Postmark, SendGrid, Resend; #5520) reports through
 `/api/webhooks/mail-feedback/<service>`, authenticated with its secret from the
 credential store, and its adapter in `email/mail-feedback/` builds the same
-event (`INV-INT-045`). One rule
+event (`INV-INT-046`). One rule
 (`email/delivery-feedback.ts`) suppresses the address, marks a bounced email,
 and alerts officers of a complaint (`INV-INT-044`). To add another mail
 service: an entry in `email/provider-message-id.ts` saying how its reply to a

@@ -19,7 +19,7 @@ import { verifyWebhookPassword } from "./verify";
  * `bounce`, with `bounce` `hard` or `soft`, or `spam` for a complaint; every
  * other event (`processed`, `delivered`, `open`, `click`, `unsubscribe`…)
  * changes nothing, and nor does `reject`, SMTP2GO declining to send (the
- * rule every adapter follows for a service's own refusal, `INV-INT-045`).
+ * rule every adapter follows for a service's own refusal, `INV-INT-046`).
  * The recipient is `rcpt`, "the email address the email was addressed to";
  * `recipients` lists everyone the email went to, so it names who bounced
  * only when it holds one address and `rcpt` is missing. `email_id` is the id

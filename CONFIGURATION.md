@@ -2867,7 +2867,7 @@ A secret stored for a service that is not the declared one (left from a
 service the club used before, say) lets nothing in. The Email Deliverability
 page lists every stored secret, and a Full Admin can remove any of them there.
 
-What each report is read as (`INV-INT-045`):
+What each report is read as (`INV-INT-046`):
 
 - **A delay the service is still retrying changes nothing** (SendGrid
   `deferred`, Resend `email.delivery_delayed`, Postmark `Transient`, a Mailgun

@@ -715,7 +715,7 @@ export function MinimumNightStaySection() {
         {policyScopeReady && !loadingMinStay && !scopeKnown ? (
           <Card {...editorFocus.regionProps}>
             <CardHeader>
-              <CardTitle {...editorFocus.titleProps}>
+              <CardTitle headingLevel={2} {...editorFocus.titleProps}>
                 Could not load the minimum-stay policies for{" "}
                 {scopeLodgeName ?? "the club"}
               </CardTitle>
@@ -740,7 +740,7 @@ export function MinimumNightStaySection() {
             <CardHeader>
               <div className="flex items-center justify-between">
                 <div>
-                  <CardTitle {...editorFocus.titleProps}>
+                  <CardTitle headingLevel={2} {...editorFocus.titleProps}>
                     {scopeLodgeName
                       ? `${getAdminPage("booking-policies-minimum-stay").label} — ${scopeLodgeName}`
                       : getAdminPage("booking-policies-minimum-stay").label}
@@ -791,7 +791,7 @@ export function MinimumNightStaySection() {
                         <div className="flex items-start justify-between mb-2">
                           <div>
                             <div className="flex items-center gap-2">
-                              <h4 className="font-semibold" {...rowHeadings.headingProps(policy.id)}>{policy.name}</h4>
+                              <h3 className="font-semibold" {...rowHeadings.headingProps(policy.id)}>{policy.name}</h3>
                               <Badge variant={policy.active ? "default" : "outline"}>
                                 {policy.active ? "Active" : "Inactive"}
                               </Badge>
