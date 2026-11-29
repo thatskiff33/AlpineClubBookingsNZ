@@ -20,8 +20,7 @@ import { getSeasonStartCalendarDate } from "@/lib/policies/age-tier";
 import {
   NOT_CHOSEN_LIABILITY_SETTINGS,
   liabilityRuleFor,
-  resolveMemberSubscriptionLiability,
-  seasonChargeLiabilityRule,
+  resolveMemberSeasonLiability,
   type SubscriptionLiabilitySettings,
 } from "@/lib/policies/subscription";
 
@@ -245,20 +244,28 @@ export async function readSubscriptionLiabilitySettings(
 }
 
 /**
- * Whether one member owes a subscription on the access side of the liability
- * rule, reading the club's settings and age tiers itself (#5190). For the Xero
- * sync (`checkMembershipStatus`), which judges one member outside any booking
- * transaction: while the club has not chosen its rule that is the pre-#5190 sync
- * rule exactly — a `BASED_ON_AGE_TIER` member whose season row is already
- * `NOT_REQUIRED` stays not required (#2041 dominance, so a mid-season tier
- * promotion cannot re-mint an invoice), and otherwise the stored tier decides.
- * Once chosen, the club's pair decides and the row exempts nobody. The
- * settings read is strict: a failed read rejects rather than falling back to
- * NOT_CHOSEN, because the sync persists its answer as the season row.
+ * Whether one member has a subscription for the season on the access side of
+ * the liability rule, reading the club's settings and age tiers itself (#5190).
+ * For the Xero sync (`checkMembershipStatus`), which judges one member outside
+ * any booking transaction and writes `NOT_REQUIRED` over the season row when
+ * the answer is no. While the club has not chosen its rule that is the
+ * pre-#5190 sync rule exactly — a `BASED_ON_AGE_TIER` member whose season row is
+ * already `NOT_REQUIRED` stays not required (#2041 dominance, so a mid-season
+ * tier promotion cannot re-mint an invoice), and otherwise the stored tier
+ * decides. Once chosen, the club's pair decides and the row exempts nobody.
+ *
+ * Under "Age today" it is the season answer (`resolveMemberSeasonLiability`,
+ * the one {@link resolveMemberSubscriptionSettlement} reads): a member who has
+ * aged into a free tier still has the season invoice they were sent, so the
+ * sync keeps following it and never clears an unpaid, or a paid, row
+ * (`INV-LOCKOUT-020`).
+ *
+ * The settings read is strict: a failed read rejects rather than falling back
+ * to NOT_CHOSEN, because the sync persists its answer as the season row.
  */
 export async function owesSubscriptionForAccess(
   input: Omit<
-    Parameters<typeof resolveMemberSubscriptionLiability>[0],
+    Parameters<typeof resolveMemberSeasonLiability>[0],
     "rule" | "ageTierSettings" | "asOf"
   >,
 ): Promise<boolean> {
@@ -267,12 +274,12 @@ export async function owesSubscriptionForAccess(
     getAgeTierSettings(),
     readClubTimeZoneOutsideRequest(),
   ]);
-  return resolveMemberSubscriptionLiability({
+  return resolveMemberSeasonLiability({
     ...input,
     asOf: clubToday(zone),
     rule: liabilityRuleFor("access", lockoutSettings),
     ageTierSettings,
-  }).owes;
+  }).owesForSeason;
 }
 
 /**
@@ -341,7 +348,7 @@ export function subscriptionIsUnpaid(
  * Both loaders below and `findUnpaidMemberGuests` call this and nothing else, so
  * the owner gate, the member-guest gate and the pricing reprice cannot drift
  * apart no matter how differently they read their rows. Liability itself is
- * `resolveMemberSubscriptionLiability`, the rule billing shares (#5190); keep
+ * `resolveMemberSeasonLiability`, the rule billing shares (#5190); keep
  * every branch there or here — a caller that "just adds one more condition" at
  * its own call site is the exact failure this function exists to prevent.
  */
@@ -366,24 +373,21 @@ export function resolveMemberSubscriptionSettlement(input: {
   ageTierSettings: AgeTierSettingData[];
   liabilitySettings: SubscriptionLiabilitySettings;
 }): MemberSubscriptionSettlement {
-  const rule = liabilityRuleFor("access", input.liabilitySettings);
-  const facts = {
+  const { owes, owedAtSeasonStart } = resolveMemberSeasonLiability({
     subscriptionBehavior: input.subscriptionBehavior,
     member: input.member,
     seasonRowStatus: input.subscriptionStatus,
     seasonYear: input.seasonYear,
     asOf: input.today,
+    rule: liabilityRuleFor("access", input.liabilitySettings),
     ageTierSettings: input.ageTierSettings,
-  };
-  const { owes } = resolveMemberSubscriptionLiability({ ...facts, rule });
-  const owedAtSeasonStart =
-    rule.ageSource === "CURRENT_AGE" &&
-    resolveMemberSubscriptionLiability({ ...facts, rule: seasonChargeLiabilityRule(rule) }).owes;
+  });
   const seasonInvoiceUnpaid = isIssuedUnpaidStatus(input.subscriptionStatus);
-  // "Age today" grace (owner decision, 20 Nov 2026): a member who ages INTO
-  // owing mid-season owes nothing to book until their part-season invoice is
+  // The two answers differ only under "Age today".
+  // Its grace (owner decision, 20 Nov 2026): a member who ages INTO owing
+  // mid-season owes nothing to book until their part-season invoice is
   // issued, which leaves their season row UNPAID or OVERDUE.
-  const agedIntoOwing = owes && rule.ageSource === "CURRENT_AGE" && !owedAtSeasonStart;
+  const agedIntoOwing = owes && !owedAtSeasonStart;
   // Ageing into a free tier clears the months from the birthday only (owner
   // decision, 29 Nov 2026): while their season invoice still owes for the
   // months before it, the usual rule holds until it is paid.

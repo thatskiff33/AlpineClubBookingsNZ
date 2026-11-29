@@ -16,7 +16,7 @@ import { memberDisplayName } from "@/lib/member-serialization";
 import {
   hasChosenLiabilityRule,
   liabilityRuleFor,
-  resolveMemberSubscriptionLiability,
+  resolveMemberSeasonLiability,
   type SubscriptionLiabilitySettings,
 } from "@/lib/policies/subscription";
 import { isInSubscriptionBillingPopulation } from "@/lib/subscription-billing-population";
@@ -120,7 +120,9 @@ async function owesOnBillingSide(
     }),
     getAgeTierSettingsStrict(db),
   ]);
-  return resolveMemberSubscriptionLiability({
+  // The season answer: under "Age today" billing charges the season-start
+  // tier, so a member who has since aged into a free tier still owes one.
+  return resolveMemberSeasonLiability({
     subscriptionBehavior: params.subscriptionBehavior,
     member,
     // The row being reconciled is the NOT_REQUIRED one; billing's side of the
@@ -130,7 +132,7 @@ async function owesOnBillingSide(
     asOf: params.today,
     rule: liabilityRuleFor("billing", params.settings),
     ageTierSettings,
-  }).owes;
+  }).owesForSeason;
 }
 
 /**
@@ -378,7 +380,7 @@ export async function findStaleNotRequiredRows(
     const policy = policies.get(member.id);
     if (
       policy !== undefined &&
-      resolveMemberSubscriptionLiability({
+      resolveMemberSeasonLiability({
         subscriptionBehavior: policy.subscriptionBehavior,
         member,
         seasonRowStatus: "NOT_REQUIRED",
@@ -386,7 +388,7 @@ export async function findStaleNotRequiredRows(
         asOf: today,
         rule,
         ageTierSettings,
-      }).owes
+      }).owesForSeason
     ) {
       stale.push(member);
     }

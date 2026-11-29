@@ -14,6 +14,7 @@ import {
   hasChosenLiabilityRule,
   liabilityRuleFor,
   resolveLiabilityAgeTier,
+  resolveMemberSeasonLiability,
   resolveMemberSubscriptionLiability,
   type SubscriptionLiabilitySettings,
   type SubscriptionLiabilitySide,
@@ -233,6 +234,85 @@ describe("resolveSubscriptionLiability: the rule table (#5190)", () => {
               .toBe(owes({ behavior, member, row, settings: chosen, side: "access" }));
           }
         }
+      }
+    }
+  });
+});
+
+// #5190 PR 3 review: under "Age today" the season charge is billed at the
+// season-start tier, so "does this member have a subscription this season" has
+// two answers. Booking access, the Xero sync and the admin lists read this one
+// function for both, never a second copy (`INV-SSOT`, `INV-LOCKOUT-020`).
+describe("resolveMemberSeasonLiability (#5190 PR 3)", () => {
+  // YOUTH owes and ADULT is free here, so turning 18 is ageing out of owing.
+  const freeAdultTiers = tiers.map((tier) =>
+    tier.tier === "ADULT" ? { ...tier, subscriptionRequiredForBooking: false } : tier,
+  );
+  /** 17 when season 2026 started, 18 on 15 June 2026. */
+  const agedOut = { dateOfBirth: new Date("2008-06-15T00:00:00.000Z"), ageTier: "ADULT" as AgeTier };
+  const season = (input: {
+    member: { dateOfBirth: Date | null; ageTier: AgeTier };
+    chosen: SubscriptionLiabilitySettings;
+    ageTierSettings?: typeof tiers;
+    side?: SubscriptionLiabilitySide;
+  }) =>
+    resolveMemberSeasonLiability({
+      subscriptionBehavior: "BASED_ON_AGE_TIER",
+      member: input.member,
+      seasonRowStatus: null,
+      seasonYear: SEASON,
+      asOf: TODAY,
+      rule: liabilityRuleFor(input.side ?? "access", input.chosen),
+      ageTierSettings: input.ageTierSettings ?? tiers,
+    });
+  const ageToday = settings("AGE_TIER_EXEMPTS", "CURRENT_AGE");
+
+  it("keeps a member who aged into a free tier owing for the season", () => {
+    expect(season({ member: agedOut, chosen: ageToday, ageTierSettings: freeAdultTiers })).toEqual({
+      owes: false,
+      owedAtSeasonStart: true,
+      owesForSeason: true,
+    });
+  });
+
+  it("has a member who aged into an owing tier owing for the season, though not at its start", () => {
+    expect(season({ member: agesUpMidSeason, chosen: ageToday })).toEqual({
+      owes: true,
+      owedAtSeasonStart: false,
+      owesForSeason: true,
+    });
+  });
+
+  it("has a member in a free tier at both ends not owing", () => {
+    expect(season({ member: child, chosen: ageToday })).toEqual({
+      owes: false,
+      owedAtSeasonStart: false,
+      owesForSeason: false,
+    });
+  });
+
+  it.each([
+    NOT_CHOSEN_LIABILITY_SETTINGS,
+    settings("AGE_TIER_EXEMPTS", "SEASON_START"),
+    settings("AGE_TIER_EXEMPTS", "SEASON_END"),
+    settings("ALWAYS_OWES", "SEASON_END"),
+  ])("gives one answer, the rule's own, under every other rule: %o", (chosen) => {
+    for (const side of ["billing", "access"] as const) {
+      for (const member of [agedOut, agesUpMidSeason, child, childNoDob]) {
+        const expected = resolveMemberSubscriptionLiability({
+          subscriptionBehavior: "BASED_ON_AGE_TIER",
+          member,
+          seasonRowStatus: null,
+          seasonYear: SEASON,
+          asOf: TODAY,
+          rule: liabilityRuleFor(side, chosen),
+          ageTierSettings: freeAdultTiers,
+        }).owes;
+        expect(season({ member, chosen, side, ageTierSettings: freeAdultTiers })).toEqual({
+          owes: expected,
+          owedAtSeasonStart: expected,
+          owesForSeason: expected,
+        });
       }
     }
   });

@@ -11,7 +11,7 @@ import type { AgeTierSettingData } from "@/lib/policies/age-tier";
 import {
   ADMIN_LIST_LIABILITY_SIDE,
   liabilityRuleFor,
-  resolveMemberSubscriptionLiability,
+  resolveMemberSeasonLiability,
   type SubscriptionLiabilitySettings,
 } from "@/lib/policies/subscription";
 import { buildUniqueCatalogueKey, normalizeCatalogueText } from "@/lib/catalogue-key";
@@ -518,12 +518,15 @@ export function effectiveSubscriptionBehavior(
 /**
  * Shared "subscription not required" (exempt) decision for display surfaces
  * (#2149): the admin members list, its CSV export and the subscriptions list.
- * It is the ONE liability rule (#5190, `resolveMemberSubscriptionLiability`) on
+ * It is the ONE liability rule (#5190, `resolveMemberSeasonLiability`) on
  * the side `ADMIN_LIST_LIABILITY_SIDE` names: billing (owner decision Q2,
  * 22 Nov 2026). While the club is `NOT_CHOSEN` the flag says who the billing
  * run charges, which can differ from who booking access lets book; once the
- * club has chosen, the two are the same rule. Their SQL filters are built from
- * the same settings and side by `subscriptionNotRequiredMemberConditions`.
+ * club has chosen, the two are the same rule. Under "Age today" a member is
+ * not required only when neither their tier today nor their season-start tier
+ * owes, so one who aged into a free tier keeps showing their season invoice's
+ * status. Their SQL filters are built from the same settings and side by
+ * `subscriptionNotRequiredMemberConditions`.
  */
 export function isSubscriptionNotRequiredForMembershipType(params: {
   subscriptionBehavior: MembershipTypeSubscriptionBehavior | null | undefined;
@@ -535,7 +538,7 @@ export function isSubscriptionNotRequiredForMembershipType(params: {
   ageTierSettings: AgeTierSettingData[];
   liabilitySettings: SubscriptionLiabilitySettings;
 }): boolean {
-  return !resolveMemberSubscriptionLiability({
+  return !resolveMemberSeasonLiability({
     subscriptionBehavior: params.subscriptionBehavior,
     member: params.member,
     seasonRowStatus: params.seasonRowStatus,
@@ -543,7 +546,7 @@ export function isSubscriptionNotRequiredForMembershipType(params: {
     asOf: params.today,
     rule: liabilityRuleFor(ADMIN_LIST_LIABILITY_SIDE, params.liabilitySettings),
     ageTierSettings: params.ageTierSettings,
-  }).owes;
+  }).owesForSeason;
 }
 
 // test seam

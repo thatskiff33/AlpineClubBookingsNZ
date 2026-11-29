@@ -8,6 +8,7 @@ import {
   ADMIN_LIST_LIABILITY_SIDE,
   liabilityReferenceDate,
   liabilityRuleFor,
+  seasonChargeLiabilityRule,
   type LiabilityAgeTierSource,
   type SubscriptionLiabilitySettings,
 } from "@/lib/policies/subscription";
@@ -18,7 +19,7 @@ import {
 
 /**
  * The SQL form of "this member owes no subscription this season" (#5190): the
- * shared liability rule (`resolveMemberSubscriptionLiability`) on the side the
+ * shared liability rule (`resolveMemberSeasonLiability`) on the side the
  * admin lists show (`ADMIN_LIST_LIABILITY_SIDE`, billing until the club chooses
  * a rule — owner decision Q2, 22 Nov 2026) as a Prisma `OR` list, for the admin members list, its CSV export and the
  * subscriptions list, which filter in the database and then display the rule's
@@ -52,12 +53,16 @@ export function subscriptionNotRequiredMemberConditions(input: {
       some: { seasonYear, membershipType: { subscriptionBehavior } },
     },
   });
-  const exemptTier = exemptAgeTierWhere(
-    rule.ageSource,
-    seasonYear,
-    input.today,
-    input.ageTierSettings,
-  );
+  const exemptOn = (source: LiabilityAgeTierSource) =>
+    exemptAgeTierWhere(source, seasonYear, input.today, input.ageTierSettings);
+  // `resolveMemberSeasonLiability`: under "Age today" a member is exempt for
+  // the season only when the tier today AND the season-start tier, which the
+  // season charge is billed at, are both exempt.
+  const seasonChargeSource = seasonChargeLiabilityRule(rule).ageSource;
+  const exemptTier =
+    seasonChargeSource === rule.ageSource
+      ? exemptOn(rule.ageSource)
+      : { AND: [exemptOn(rule.ageSource), exemptOn(seasonChargeSource)] };
   return [
     // #2149: the role's default type is NOT_REQUIRED and no assignment overrides it.
     {

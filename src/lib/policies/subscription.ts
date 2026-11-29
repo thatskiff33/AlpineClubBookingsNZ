@@ -380,6 +380,34 @@ export function resolveMemberSubscriptionLiability(input: {
   };
 }
 
+/**
+ * Whether a member has a subscription for the SEASON, and how it moved (#5190
+ * PR 3, `INV-SSOT`). Under "Age today" the season charge is billed at the
+ * season-start tier ({@link seasonChargeLiabilityRule}) and an age-up part
+ * settles the rest, so one answer is not enough:
+ *  - `owes`: by the rule's own age, which is the tier today under "Age today";
+ *  - `owedAtSeasonStart`: by the rule the season charge is judged by. Under
+ *    every other rule it is `owes`;
+ *  - `owesForSeason`: either. A member who has aged into a free tier still has
+ *    their season invoice, and one who has aged into owing has their
+ *    part-season one.
+ *
+ * The booking gates, the Xero membership sync and the admin lists all read
+ * this, so a member is "not required" for a season only when neither answer
+ * owes. `subscription-liability-where.ts` is its SQL form.
+ */
+export function resolveMemberSeasonLiability(
+  input: Parameters<typeof resolveMemberSubscriptionLiability>[0],
+): { owes: boolean; owedAtSeasonStart: boolean; owesForSeason: boolean } {
+  const { owes } = resolveMemberSubscriptionLiability(input);
+  const seasonChargeRule = seasonChargeLiabilityRule(input.rule);
+  const owedAtSeasonStart =
+    seasonChargeRule === input.rule
+      ? owes
+      : resolveMemberSubscriptionLiability({ ...input, rule: seasonChargeRule }).owes;
+  return { owes, owedAtSeasonStart, owesForSeason: owes || owedAtSeasonStart };
+}
+
 // ---------------------------------------------------------------------------
 // Part-season proration, shared by the season charge and the age-up parts
 // (#5190 PR 3, `INV-MONEY-051`). One definition, so a part-season invoice, a

@@ -7,7 +7,7 @@ import { resolveMembershipTypePoliciesForMembers } from "@/lib/membership-type-p
 import type { AgeTierSettingData } from "@/lib/policies/age-tier";
 import {
   liabilityRuleFor,
-  resolveMemberSubscriptionLiability,
+  resolveMemberSeasonLiability,
   type SubscriptionLiabilitySettings,
 } from "@/lib/policies/subscription";
 import { memberDisplayName } from "@/lib/member-serialization";
@@ -43,7 +43,7 @@ import {
  *    the clear-up's own selection), including those of members outside the
  *    billing population (inactive or archived), each flagged.
  *
- * Every answer comes from the shared rule (`resolveMemberSubscriptionLiability`)
+ * Every answer comes from the shared rule (`resolveMemberSeasonLiability`)
  * with the same inputs billing and the booking gates read; nothing here is a
  * second copy of it. The admin liability section on the subscription-lockout
  * page shows this list before an officer saves a rule.
@@ -71,7 +71,7 @@ export interface SubscriptionLiabilityImpact {
 export interface LiabilityImpactFacts {
   memberId: string;
   name: string;
-  subscriptionBehavior: Parameters<typeof resolveMemberSubscriptionLiability>[0]["subscriptionBehavior"];
+  subscriptionBehavior: Parameters<typeof resolveMemberSeasonLiability>[0]["subscriptionBehavior"];
   member: { ageTier: AgeTier; dateOfBirth: Date | null };
   /** Read with `SEASON_ROW_STATE_SELECT`, plus the invoice number. */
   seasonRow: (SeasonRowState & { xeroInvoiceNumber: string | null }) | null;
@@ -104,8 +104,10 @@ export function classifyLiabilityImpact(input: {
     staleRecords: input.staleRecords,
   };
   for (const facts of input.members) {
+    // The season answer: under "Age today" a member who aged into a free
+    // tier still has the season invoice billing sends them.
     const owes = (rule: typeof proposedRule) =>
-      resolveMemberSubscriptionLiability({
+      resolveMemberSeasonLiability({
         subscriptionBehavior: facts.subscriptionBehavior,
         member: facts.member,
         seasonRowStatus: facts.seasonRow?.status,
@@ -113,7 +115,7 @@ export function classifyLiabilityImpact(input: {
         asOf: input.today,
         rule,
         ageTierSettings: input.ageTierSettings,
-      }).owes;
+      }).owesForSeason;
     const billingNow = owes(currentBilling);
     const accessNow = owes(currentAccess);
     const after = owes(proposedRule);
