@@ -60,7 +60,6 @@ export const BOUNCE_MAILBOX_RUN_LIMITS = {
   sessionDeadlineMs: 3 * 60 * 1000,
 } as const;
 
-
 export type BounceMailboxRunSummary = {
   messagesRead: number;
   deliveryReports: number;
