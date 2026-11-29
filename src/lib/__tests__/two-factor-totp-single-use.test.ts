@@ -8,8 +8,13 @@
  * the claim's guard is evaluated, not assumed. Codes are generated for the
  * frozen clock's time step and the steps either side.
  *
- * Two requests presenting one code at the same moment are proved against real
- * PostgreSQL in `two-factor-totp-single-use.realdb.test.ts`.
+ * A refused reuse is counted as a failed attempt, so the failure counter is
+ * here too: failed attempts recorded at the same moment are each counted, and
+ * the lock at the ceiling never moves backwards (the store applies an
+ * `{ increment }` within the statement, as PostgreSQL does).
+ *
+ * Two requests presenting one code, and failures recorded together, are proved
+ * against real PostgreSQL in `two-factor-totp-single-use.realdb.test.ts`.
  */
 import { NextRequest, NextResponse } from "next/server";
 import * as OTPAuth from "otpauth";
@@ -37,6 +42,8 @@ type MemberRow = {
 const store = vi.hoisted(() => ({
   row: null as unknown as MemberRow,
   afterRead: null as null | ((row: MemberRow) => void),
+  /** Runs once just after the next `updateManyAndReturn` applies, as a concurrent writer landing then. */
+  afterReturningWrite: null as null | ((row: MemberRow) => void),
 }));
 
 const mockPrisma = vi.hoisted(() => {
@@ -66,6 +73,7 @@ const mockPrisma = vi.hoisted(() => {
       findUnique: vi.fn(),
       update: vi.fn(),
       updateMany: vi.fn(),
+      updateManyAndReturn: vi.fn(),
     },
   };
   return db;
@@ -99,8 +107,11 @@ import { POST as verifyCode } from "@/app/api/auth/2fa/verify/route";
 import { proveSessionReauth, type ReauthMember } from "@/lib/session-reauth";
 import {
   claimStoredTotpCode,
+  clearTwoFactorLockout,
   encryptTwoFactorSecret,
   enrollTwoFactor,
+  recordTwoFactorFailure,
+  TWO_FACTOR_MAX_FAILED_ATTEMPTS,
   verifyTotpEnrolmentCode,
 } from "@/lib/two-factor";
 
@@ -119,6 +130,24 @@ function codeAt(secret: string, stepOffset = 0): string {
     secret: OTPAuth.Secret.fromBase32(secret),
     timestamp: Date.now() + stepOffset * STEP_MS,
   });
+}
+
+/** A Prisma `data` payload: plain values, or `{ increment }` on a number. */
+type WriteData = Record<string, unknown>;
+
+/**
+ * Apply a write as PostgreSQL would within one statement: an `{ increment }`
+ * adds to the value the row holds at that moment, never to one read earlier.
+ */
+function applyWrite(row: MemberRow, data: WriteData) {
+  const target = row as unknown as Record<string, unknown>;
+  for (const [key, value] of Object.entries(data)) {
+    if (value !== null && typeof value === "object" && !(value instanceof Date) && "increment" in value) {
+      target[key] = (target[key] as number) + (value as { increment: number }).increment;
+    } else {
+      target[key] = value;
+    }
+  }
 }
 
 function storedRow(overrides: Partial<MemberRow> = {}): MemberRow {
@@ -167,6 +196,7 @@ beforeEach(() => {
   vi.stubEnv("AUTH_SECRET", "test-auth-secret-for-totp-single-use");
   store.row = storedRow();
   store.afterRead = null;
+  store.afterReturningWrite = null;
 
   mockPrisma.member.findUnique.mockImplementation(async ({ where }: { where: { id: string } }) => {
     if (where.id !== store.row.id) return null;
@@ -177,16 +207,27 @@ beforeEach(() => {
     return snapshot;
   });
   mockPrisma.member.update.mockImplementation(
-    async ({ where, data }: { where: { id: string }; data: Partial<MemberRow> }) => {
+    async ({ where, data }: { where: { id: string }; data: WriteData }) => {
       if (where.id !== store.row.id) throw new Error("no such member");
-      Object.assign(store.row, data);
+      applyWrite(store.row, data);
       return { ...store.row };
     },
   );
+  mockPrisma.member.updateManyAndReturn.mockImplementation(
+    async ({ where, data }: { where: Record<string, unknown>; data: WriteData }) => {
+      if (!matchesWhere(store.row as unknown as Record<string, unknown>, where)) return [];
+      applyWrite(store.row, data);
+      const written = { ...store.row };
+      const hook = store.afterReturningWrite;
+      store.afterReturningWrite = null;
+      hook?.(store.row);
+      return [written];
+    },
+  );
   mockPrisma.member.updateMany.mockImplementation(
-    async ({ where, data }: { where: Record<string, unknown>; data: Partial<MemberRow> }) => {
+    async ({ where, data }: { where: Record<string, unknown>; data: WriteData }) => {
       if (!matchesWhere(store.row as unknown as Record<string, unknown>, where)) return { count: 0 };
-      Object.assign(store.row, data);
+      applyWrite(store.row, data);
       return { count: 1 };
     },
   );
@@ -362,5 +403,77 @@ describe("enrolment saves the enrolling code's step with the secret (#5610)", ()
     });
 
     expect(store.row).toMatchObject({ twoFactorMethod: "EMAIL", totpSecret: null, totpLastAcceptedStep: null });
+  });
+});
+
+describe("recordTwoFactorFailure: failed attempts recorded at the same moment are each counted (#5610)", () => {
+  const LOCKOUT_MS = 15 * 60 * 1000;
+  const lockAt = (ms: number) => new Date(Date.now() + ms);
+
+  it("counts each failure, then locks at the ceiling with the counter back at 0", async () => {
+    for (let attempt = 1; attempt < TWO_FACTOR_MAX_FAILED_ATTEMPTS; attempt += 1) {
+      await expect(recordTwoFactorFailure(MEMBER_ID)).resolves.toBeNull();
+      expect(store.row.twoFactorFailedAttempts).toBe(attempt);
+    }
+    expect(store.row.twoFactorLockedUntil).toBeNull();
+
+    await expect(recordTwoFactorFailure(MEMBER_ID)).resolves.toEqual(lockAt(LOCKOUT_MS));
+    expect(store.row).toMatchObject({ twoFactorFailedAttempts: 0, twoFactorLockedUntil: lockAt(LOCKOUT_MS) });
+  });
+
+  it("MUTATION: counts every one of several failures recorded together", async () => {
+    const results = await Promise.all([1, 2, 3].map(() => recordTwoFactorFailure(MEMBER_ID)));
+
+    expect(results).toEqual([null, null, null]);
+    expect(store.row.twoFactorFailedAttempts).toBe(3);
+  });
+
+  it("MUTATION: two failures both over the ceiling set one lock, leave the counter at 0, and both report it", async () => {
+    store.row.twoFactorFailedAttempts = TWO_FACTOR_MAX_FAILED_ATTEMPTS - 1;
+
+    const results = await Promise.all([recordTwoFactorFailure(MEMBER_ID), recordTwoFactorFailure(MEMBER_ID)]);
+
+    expect(results).toEqual([lockAt(LOCKOUT_MS), lockAt(LOCKOUT_MS)]);
+    expect(store.row).toMatchObject({ twoFactorFailedAttempts: 0, twoFactorLockedUntil: lockAt(LOCKOUT_MS) });
+  });
+
+  it("MUTATION: a failure recorded while the member is locked counts, and leaves the lock as it was", async () => {
+    store.row.twoFactorLockedUntil = lockAt(10 * 60 * 1000);
+
+    await expect(recordTwoFactorFailure(MEMBER_ID)).resolves.toBeNull();
+    expect(store.row).toMatchObject({ twoFactorFailedAttempts: 1, twoFactorLockedUntil: lockAt(10 * 60 * 1000) });
+  });
+
+  it("MUTATION: never moves a stored later lock backwards, and still resets the counter beside it", async () => {
+    store.row.twoFactorFailedAttempts = TWO_FACTOR_MAX_FAILED_ATTEMPTS - 1;
+    store.row.twoFactorLockedUntil = lockAt(30 * 60 * 1000);
+
+    await expect(recordTwoFactorFailure(MEMBER_ID)).resolves.toEqual(lockAt(30 * 60 * 1000));
+    expect(store.row).toMatchObject({ twoFactorFailedAttempts: 0, twoFactorLockedUntil: lockAt(30 * 60 * 1000) });
+  });
+
+  it("sets no lock when a successful proof resets the counter between the count and the lock", async () => {
+    store.row.twoFactorFailedAttempts = TWO_FACTOR_MAX_FAILED_ATTEMPTS - 1;
+    store.afterReturningWrite = (row) => {
+      row.twoFactorFailedAttempts = 0;
+      row.twoFactorLockedUntil = null;
+    };
+
+    await expect(recordTwoFactorFailure(MEMBER_ID)).resolves.toBeNull();
+    expect(store.row).toMatchObject({ twoFactorFailedAttempts: 0, twoFactorLockedUntil: null });
+  });
+
+  it("counts nothing and returns null for a member that does not exist", async () => {
+    await expect(recordTwoFactorFailure("no-such-member")).resolves.toBeNull();
+    expect(mockPrisma.member.updateMany).not.toHaveBeenCalled();
+    expect(store.row.twoFactorFailedAttempts).toBe(0);
+  });
+
+  it("a successful proof clears the count and the lock", async () => {
+    store.row.twoFactorFailedAttempts = 3;
+    store.row.twoFactorLockedUntil = lockAt(LOCKOUT_MS);
+
+    await clearTwoFactorLockout(MEMBER_ID);
+    expect(store.row).toMatchObject({ twoFactorFailedAttempts: 0, twoFactorLockedUntil: null });
   });
 });

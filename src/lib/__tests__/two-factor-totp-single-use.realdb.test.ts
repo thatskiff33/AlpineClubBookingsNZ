@@ -14,7 +14,11 @@
  *   nothing and is refused. Exactly one is accepted and the step is set once.
  *   Without the step guard both would be accepted, so the case fails if it goes;
  * - a code accepted once is refused again, and the next step's code is not;
- * - an officer factor reset clears the step with the secret.
+ * - an officer factor reset clears the step with the secret;
+ * - failed attempts recorded at the same moment are each counted: queued on the
+ *   row the same way, one short of the ceiling they all count and nothing is
+ *   locked, and at the ceiling exactly one reports the lock, which is stored
+ *   with the counter back at 0. A read-then-write count would lose some.
  *
  * Codes are generated for the frozen clock's step. Ordinary Vitest runs skip
  * the file; CI's `realdb-all` job runs it against the guarded loopback race
@@ -132,14 +136,16 @@ async function storedStep(): Promise<number | null> {
     await prisma.member.deleteMany({ where: { id: members } }).catch(() => undefined);
   }
 
-  it("accepts exactly one of two claims presenting one code at the same moment, and sets the step once", async () => {
-    const code = codeAt();
+  /**
+   * Hold the member row in a session of the case, start `writers`, wait until
+   * every one of them is queued on the row (each wait matched to the backend it
+   * waits on: the holder, or a writer already queued behind it), then let go.
+   * So all of them pass any read first and meet at the write: the statement's
+   * own guard or increment decides between them, not the order of their reads.
+   */
+  async function queuedOnMemberRow<T>(writers: Array<() => Promise<T>>): Promise<T[]> {
     const release = gate();
     const holding = gate<number>();
-
-    // A session of the case holds the member row, so both claims read, match
-    // and then queue on the row: the claim's guard decides between them, not
-    // the order of their reads.
     const holder = prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT 1 FROM "Member" WHERE "id" = ${MEMBER} FOR UPDATE`;
       holding.open(await backendPid(tx));
@@ -147,24 +153,63 @@ async function storedStep(): Promise<number | null> {
     }, RACE_TRANSACTION_BUDGET);
 
     const holderPid = await holding.opened;
-    let claims: Promise<boolean>[] = [];
+    let started: Promise<T>[] = [];
     try {
-      claims = [
-        twoFactor.claimStoredTotpCode(MEMBER, code),
-        twoFactor.claimStoredTotpCode(MEMBER, code),
-      ];
-      // Both claims are waiting on the row: the first behind the holder, the
-      // second behind the holder or the first.
-      const first = await untilBlockedBy(prisma, [holderPid], 1);
-      await untilBlockedBy(prisma, [holderPid, ...first], 2);
+      started = writers.map((write) => write());
+      let waiting: number[] = [];
+      while (waiting.length < writers.length) {
+        waiting = await untilBlockedBy(prisma, [holderPid, ...waiting], waiting.length + 1);
+      }
     } finally {
       release.open();
     }
     await holder;
+    return Promise.all(started);
+  }
 
-    const accepted = await Promise.all(claims);
+  it("accepts exactly one of two claims presenting one code at the same moment, and sets the step once", async () => {
+    const code = codeAt();
+
+    const accepted = await queuedOnMemberRow([
+      () => twoFactor.claimStoredTotpCode(MEMBER, code),
+      () => twoFactor.claimStoredTotpCode(MEMBER, code),
+    ]);
+
     expect(accepted.filter(Boolean)).toHaveLength(1);
     expect(await storedStep()).toBe(nowStep());
+  });
+
+  it("counts every one of the failures recorded at the same moment, one short of the ceiling", async () => {
+    const failures = twoFactor.TWO_FACTOR_MAX_FAILED_ATTEMPTS - 1;
+
+    const locks = await queuedOnMemberRow(
+      Array.from({ length: failures }, () => () => twoFactor.recordTwoFactorFailure(MEMBER)),
+    );
+
+    expect(locks).toEqual(Array.from({ length: failures }, () => null));
+    expect(await prisma.member.findUniqueOrThrow({
+      where: { id: MEMBER },
+      select: { twoFactorFailedAttempts: true, twoFactorLockedUntil: true },
+    })).toEqual({ twoFactorFailedAttempts: failures, twoFactorLockedUntil: null });
+  });
+
+  it("locks the member when failures recorded at the same moment reach the ceiling, with the counter back at 0", async () => {
+    const failures = twoFactor.TWO_FACTOR_MAX_FAILED_ATTEMPTS;
+
+    const locks = await queuedOnMemberRow(
+      Array.from({ length: failures }, () => () => twoFactor.recordTwoFactorFailure(MEMBER)),
+    );
+
+    // Exactly one failure took the count to the ceiling, and it reports the lock.
+    const reported = locks.filter((lock): lock is Date => lock !== null);
+    expect(reported).toHaveLength(1);
+    const row = await prisma.member.findUniqueOrThrow({
+      where: { id: MEMBER },
+      select: { twoFactorFailedAttempts: true, twoFactorLockedUntil: true },
+    });
+    expect(row.twoFactorFailedAttempts).toBe(0);
+    expect(row.twoFactorLockedUntil?.getTime()).toBe(reported[0]?.getTime());
+    expect(row.twoFactorLockedUntil!.getTime()).toBeGreaterThan(Date.now());
   });
 
   it("refuses a code accepted once, then accepts the next step's code", async () => {

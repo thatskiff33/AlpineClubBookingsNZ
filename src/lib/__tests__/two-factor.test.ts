@@ -48,6 +48,9 @@ const mockPrisma = vi.hoisted(() => ({
   member: {
     findUnique: vi.fn(),
     update: vi.fn().mockResolvedValue({ id: "member-1" }),
+    // #5610: the failure count is a database-side increment, then a guarded lock.
+    updateManyAndReturn: vi.fn().mockResolvedValue([{ twoFactorFailedAttempts: 1 }]),
+    updateMany: vi.fn().mockResolvedValue({ count: 1 }),
     count: vi.fn().mockResolvedValue(0),
   },
 }));
@@ -383,20 +386,30 @@ describe("two-factor helpers", () => {
   });
 
   it("locks the member after repeated invalid two-factor attempts", async () => {
-    mockPrisma.member.findUnique.mockResolvedValue({
-      twoFactorFailedAttempts: TWO_FACTOR_MAX_FAILED_ATTEMPTS - 1,
-    });
+    // The database-side increment returns the count this failure reached.
+    mockPrisma.member.updateManyAndReturn.mockResolvedValueOnce([
+      { twoFactorFailedAttempts: TWO_FACTOR_MAX_FAILED_ATTEMPTS },
+    ]);
 
     const lockedUntil = await recordTwoFactorFailure("member-1");
 
     expect(lockedUntil).toBeInstanceOf(Date);
-    expect(mockPrisma.member.update).toHaveBeenCalledWith({
+    expect(mockPrisma.member.updateManyAndReturn).toHaveBeenCalledWith({
       where: { id: "member-1" },
-      data: {
-        twoFactorFailedAttempts: 0,
-        twoFactorLockedUntil: lockedUntil,
-      },
+      data: { twoFactorFailedAttempts: { increment: 1 } },
+      select: { twoFactorFailedAttempts: true },
     });
+    // #5610: the lock and reset are one write guarded on the count still being
+    // at the ceiling and on no later lock being stored.
+    expect(mockPrisma.member.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: "member-1",
+        twoFactorFailedAttempts: { gte: TWO_FACTOR_MAX_FAILED_ATTEMPTS },
+        OR: [{ twoFactorLockedUntil: null }, { twoFactorLockedUntil: { lt: lockedUntil } }],
+      },
+      data: { twoFactorFailedAttempts: 0, twoFactorLockedUntil: lockedUntil },
+    });
+    expect(mockPrisma.member.update).not.toHaveBeenCalled();
   });
 });
 
