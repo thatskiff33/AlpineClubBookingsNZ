@@ -921,7 +921,7 @@ No row is "unknown". Codes:
 | 070, 063, 071, 072 | L | the Xero leg bills the anchor's slice; a shortfall is a slice whose lines post after the invoice was sent |
 | 064 | L | recovery replays close debt only when an ask row exists — unchanged in shape, `owed(b)` replaces the stored figure |
 | 065 | L | a card refund caps at Σ `CARD_CAPTURE` − Σ `CARD_REFUND` for the anchor, derived |
-| 066 | U | the four doors an open review fences; DB constraints unchanged |
+| 066 | U | the edit fence an open review held (retired by #4344 wave C2); DB constraints unchanged |
 | 002–008 | U | credit election and $0 settlement; 007's "$0 settle" posts no settlement line and `owed(b) = 0` |
 | 013, 014, 015 | U | Stripe and IB paths stay distinct; the line records the method, the anchor the provider |
 | 016, 017 | U | holds and hold-expiry release (§5.2: no line) |
