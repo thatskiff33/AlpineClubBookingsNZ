@@ -24,7 +24,7 @@ lines: 362
 reason: the club's today beside the season year, from the same zone read.
 
 file: src/lib/admin-members-service.ts
-lines: 1667
+lines: 1666
 reason: the club's today at the listing's pinned moment, for the filter and
   the per-row rule.
 
@@ -61,12 +61,12 @@ reason: the age-up planner must see each member at the point the season
   preview; the planner itself is subscription-age-up-billing.ts.
 
 function: src/lib/xero-membership-sync.ts#checkMembershipStatus
-lines: 453
+lines: 454
 reason: a top-up invoice is filtered out before the season invoice is matched,
   so it is never taken for the member's subscription.
 
 function: src/lib/xero-membership-sync.ts#refreshAllMembershipStatuses
-lines: 308
+lines: 310
 reason: a top-up has no coverage row, so the changed-invoice fan-out hands
   its invoices to subscription-age-up-sync.ts at the one place it has them.
 
