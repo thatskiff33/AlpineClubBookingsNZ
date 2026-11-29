@@ -149,7 +149,7 @@ export async function enqueueActiveHostingIncidentPolicyReconciliation(
 ): Promise<number> {
   const { afterPolicies, candidates } = await readPoliciesAndCandidates(
     params.todayDateOnly,
-    {},
+    null,
     db,
   );
   const queueRows = policyQueueRows(candidates, (lodgeId) =>
@@ -251,7 +251,7 @@ export async function requeueReviewOnlyGroupTripCoverage(
 
 async function readPoliciesAndCandidates(
   todayDateOnlySeam: string | undefined,
-  narrow: Prisma.BookingWhereInput,
+  narrow: Prisma.BookingWhereInput | null,
   db: HostingPolicyReconciliationDb,
 ) {
   // The club's own lodge-night boundary, from its PERSISTED timezone rather
@@ -268,15 +268,11 @@ async function readPoliciesAndCandidates(
     select: HOSTING_POLICY_RECONCILIATION_SELECT,
   })) as HostingPolicyReconciliationSnapshot[];
 
+  const candidateWhere = hostingPolicyReconciliationCandidateWhere(
+    dateOnlyInstantOf(todayDateOnly),
+  );
   const candidates = await db.booking.findMany({
-    where: {
-      AND: [
-        hostingPolicyReconciliationCandidateWhere(
-          dateOnlyInstantOf(todayDateOnly),
-        ),
-        narrow,
-      ],
-    },
+    where: narrow ? { AND: [candidateWhere, narrow] } : candidateWhere,
     orderBy: [{ checkIn: "asc" }, { id: "asc" }],
     select: {
       id: true,

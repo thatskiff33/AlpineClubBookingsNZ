@@ -6,8 +6,12 @@ import { matchesWhere } from "@/lib/__tests__/support/prisma-where";
 import { GROUP_TRIP_COVERAGE_DEPENDENT_LIMIT } from "@/lib/adult-member-hosting-coverage-ceilings";
 import {
   enqueueActiveHostingIncidentPolicyReconciliation,
+  enqueueReviewOnlyGroupTripCoverageRecheck,
+  requeueReviewOnlyGroupTripCoverage,
   type HostingPolicyReconciliationSnapshot,
 } from "@/lib/adult-member-hosting-policy-reconciliation";
+import { ADULT_MEMBER_HOSTING_POLICY_SET_LOCK_KEY } from "@/lib/adult-member-hosting-policy-set";
+import { inAnyGroupTripWhere } from "@/lib/group-trip-identity";
 import { kioskPendingReevaluationWhere } from "@/lib/kiosk-group-trip";
 
 const club = (
@@ -386,5 +390,141 @@ describe("policy windows end with a re-check the kiosk can see (#5239, INV-HOST-
       ),
     ).resolves.toBe(candidates.length);
     kioskSeesEveryRow(createMany.mock.calls[0][0].data, candidates);
+  });
+});
+
+describe("#5572 after-deploy re-queue at review-only lodges", () => {
+  const reviewOnlyTrips = lodge("lodge-review", {
+    mode: "ADMIN_REVIEW_REQUIRED",
+    hostScopeSameBooking: true,
+    hostScopeSameBookingOwner: false,
+    hostScopeSameGroupTrip: true,
+  });
+
+  function recheckDouble(params: {
+    afterPolicies: HostingPolicyReconciliationSnapshot[];
+    candidates: ReturnType<typeof candidate>[];
+    pendingSourceBookingIds?: string[];
+  }) {
+    const double = dbDouble(params);
+    const findPending = vi.fn().mockResolvedValue(
+      (params.pendingSourceBookingIds ?? []).map((sourceBookingId) => ({
+        sourceBookingId,
+      })),
+    );
+    const db = double.db as unknown as {
+      hostingCoverageReevaluation: Record<string, unknown>;
+    };
+    db.hostingCoverageReevaluation.findMany = findPending;
+    return { ...double, findPending };
+  }
+
+  it("queues each Group Trip booking at a review-only lodge, and only there", async () => {
+    const { db, createMany, findCandidates } = recheckDouble({
+      afterPolicies: [
+        // Enforced club-wide, Group Trip cover off; lodge-enforced inherits it.
+        club({ mode: "ENFORCED" }),
+        lodge("lodge-enforced-trips", {
+          mode: "ENFORCED",
+          hostScopeSameBooking: true,
+          hostScopeSameBookingOwner: false,
+          hostScopeSameGroupTrip: true,
+        }),
+        reviewOnlyTrips,
+        lodge("lodge-review-no-trips", { mode: "ADMIN_REVIEW_REQUIRED" }),
+        lodge("lodge-disabled", { mode: "DISABLED" }),
+      ],
+      candidates: [
+        candidate("review", "lodge-review"),
+        candidate("enforced", "lodge-enforced-trips"),
+        candidate("no-trips", "lodge-review-no-trips"),
+        candidate("disabled", "lodge-disabled"),
+      ],
+    });
+
+    await expect(
+      enqueueReviewOnlyGroupTripCoverageRecheck(
+        { todayDateOnly: "2026-08-01" },
+        db,
+      ),
+    ).resolves.toEqual({ queued: 1, alreadyPending: 0 });
+    // Narrowed to bookings in some Group Trip, on top of the policy candidates.
+    expect(findCandidates.mock.calls[0][0].where).toEqual({
+      AND: [expect.any(Object), inAnyGroupTripWhere()],
+    });
+    expect(createMany).toHaveBeenCalledWith({
+      data: [
+        expect.objectContaining({
+          memberId: "owner-review",
+          lodgeId: "lodge-review",
+          nights: ["2026-08-01", "2026-08-02"],
+          cause: "SYSTEM_CHANGE",
+          sourceBookingId: "booking-review",
+          actorMemberId: null,
+        }),
+      ],
+    });
+  });
+
+  it("is idempotent while a booking's re-check is still queued", async () => {
+    const { db, createMany } = recheckDouble({
+      afterPolicies: [reviewOnlyTrips],
+      candidates: [candidate("queued", "lodge-review"), candidate("new", "lodge-review")],
+      pendingSourceBookingIds: ["booking-queued"],
+    });
+
+    await expect(
+      enqueueReviewOnlyGroupTripCoverageRecheck(
+        { todayDateOnly: "2026-08-01" },
+        db,
+      ),
+    ).resolves.toEqual({ queued: 1, alreadyPending: 1 });
+    expect(createMany.mock.calls[0][0].data).toEqual([
+      expect.objectContaining({ sourceBookingId: "booking-new" }),
+    ]);
+  });
+
+  it("writes nothing on a dry run", async () => {
+    const { db, createMany } = recheckDouble({
+      afterPolicies: [reviewOnlyTrips],
+      candidates: [candidate("a", "lodge-review"), candidate("b", "lodge-review")],
+    });
+
+    await expect(
+      enqueueReviewOnlyGroupTripCoverageRecheck(
+        { dryRun: true, todayDateOnly: "2026-08-01" },
+        db,
+      ),
+    ).resolves.toEqual({ queued: 2, alreadyPending: 0 });
+    expect(createMany).not.toHaveBeenCalled();
+  });
+
+  it("takes the hosting policy-set key before it reads anything", async () => {
+    const { db, findPolicies } = recheckDouble({
+      afterPolicies: [reviewOnlyTrips],
+      candidates: [],
+    });
+    const order: string[] = [];
+    const executeRaw = vi.fn(async (strings: TemplateStringsArray) => {
+      order.push(`lock:${strings.join("")}`);
+      return 1;
+    });
+    findPolicies.mockImplementation(async () => {
+      order.push("read-policies");
+      return [reviewOnlyTrips];
+    });
+    const tx = Object.assign(db as object, { $executeRaw: executeRaw });
+    const prisma = {
+      $transaction: vi.fn(async (fn: (client: unknown) => unknown) => fn(tx)),
+    };
+
+    await requeueReviewOnlyGroupTripCoverage(prisma as never, {
+      dryRun: false,
+      todayDateOnly: "2026-08-01",
+    });
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    expect(order[0]).toMatch(/^lock:SELECT pg_advisory_xact_lock\(hashtext\(/);
+    expect(executeRaw.mock.calls[0][1]).toBe(ADULT_MEMBER_HOSTING_POLICY_SET_LOCK_KEY);
+    expect(order[1]).toBe("read-policies");
   });
 });
