@@ -2221,6 +2221,8 @@ describe("the registry is inert", () => {
     "src/lib/__tests__/admin-page-exact-path-proxy.test.ts":
       "C4: the proxy's 404 for every registered page spelled another way",
     "src/app/(admin)/admin/booking-desk/book/page.tsx": "C5: the Xero setup link is adminHref",
+    "src/app/(admin)/admin/booking-desk/book/__tests__/heading-outline.test.tsx":
+      "#5216: the h1 the outline test expects is the page's registry label",
     "src/app/(admin)/admin/dashboard/page.tsx":
       "C5: the payments and refunds links, and the payments permission check, are adminHref; " +
       "C6: the seasons and promo-code links; C10: the Bookings, Booking Requests and Bed Allocation links; " +
@@ -2497,6 +2499,8 @@ describe("the registry is inert", () => {
       "#4968: its heading is the registry label; C11 (#4808): the print link is adminHref",
     "src/app/(admin)/admin/lodge-ops/roster/[date]/print/page.tsx": "C11 (#4808): its back link is adminHref",
     "src/app/(admin)/admin/rules/age-tier-settings/page.tsx": "#4968: its heading is the registry label",
+    "src/app/(admin)/admin/rules/age-tier-settings/__tests__/heading-outline.test.tsx":
+      "#5216: the h1 the outline test expects is the page's registry label",
     "src/app/(admin)/admin/system/backups/setup/page.tsx": "#4968: its heading is the registry label",
     "src/app/(admin)/admin/video-meetings/setup/page.tsx": "#4968: its heading is the registry label",
     "src/app/(admin)/admin/system/backups/setup/backup-setup-wizard.tsx":
@@ -2562,7 +2566,7 @@ describe("the registry is inert", () => {
     "src/lib/csp.ts":
       "C11 part 1 (#4808): the preview and builder CSP allowlists hold each page's old path and hub path",
     "src/components/ui/__tests__/card-title-classification-census.test.ts":
-      "#5216: each forbidden pre-move Finance folder is a moved Finance page's old path",
+      "#5216: each forbidden pre-move Finance, Bookings or Fees & booking rules folder is a moved page's old path",
   };
   const SOURCE = /\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs)$/;
   const IMPORT = /(?:\bfrom\s*|\bimport\s*\(\s*|\brequire\s*\(\s*|^\s*import\s+)["'][^"']*admin-hubs(?:\/[^"']*)?["']/m;

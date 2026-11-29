@@ -223,7 +223,7 @@ export function MemberGuestSettingsCard({
       <Card {...section.sectionRegionProps}>
         <CardHeader className="flex flex-row items-start justify-between gap-3">
           <div>
-            <CardTitle {...section.titleProps}>Member guests</CardTitle>
+            <CardTitle headingLevel={2} {...section.titleProps}>Member guests</CardTitle>
             <CardDescription>
               Lets a member add another club member — outside their own family
               group — as a guest on their booking.
