@@ -211,6 +211,20 @@ describe("the relay services' bounce and complaint webhook (#5520)", () => {
       expect(mocks.applyDeliveryFeedback).not.toHaveBeenCalled();
     });
 
+    it("MUTATION: a fresh signature on a report already done is spent, not given back", async () => {
+      mocks.getIntegrationCredentialValue.mockResolvedValue(KEY);
+      mocks.claimWebhookEventLease.mockImplementation(async ({ eventId }: { eventId: string }) =>
+        eventId.startsWith("token:") ? { outcome: "claimed", leaseToken: LEASE } : { outcome: "duplicate_completed" },
+      );
+
+      const response = await post("mailgun", signed("e-1"), null);
+
+      expect(response.status).toBe(200);
+      expect(mocks.applyDeliveryFeedback).not.toHaveBeenCalled();
+      expect(mocks.releaseWebhookEventLease).not.toHaveBeenCalled();
+      expect(mocks.completeWebhookEventLease.mock.calls.map(([lease]) => lease.eventId)).toEqual([`token:${"t".repeat(50)}`]);
+    });
+
     it("claims and completes both the token's lease and the report's", async () => {
       mocks.getIntegrationCredentialValue.mockResolvedValue(KEY);
 

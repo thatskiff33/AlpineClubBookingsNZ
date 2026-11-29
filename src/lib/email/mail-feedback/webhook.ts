@@ -136,8 +136,10 @@ async function processReport(
         return "in_progress";
       }
       if (claimed === "duplicate") {
-        // A used signature with another report is a replay; either way nothing changes.
-        await releaseHeld(source, held, service);
+        // A used signature with another report is a replay; either way nothing
+        // changes. A fresh signature on a done report is spent, not given back,
+        // so it cannot later carry a different report.
+        for (const lease of held) await completeWebhookEventLease({ source, ...lease });
         return "duplicate";
       }
       held.push({ eventId: id, leaseToken: claimed.leaseToken });
