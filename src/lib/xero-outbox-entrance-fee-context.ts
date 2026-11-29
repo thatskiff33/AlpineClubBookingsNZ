@@ -13,7 +13,7 @@ import {
   XERO_OUTBOX_ENTRANCE_FEE_TYPE,
   type QueuedOutboxPayload,
 } from "@/lib/xero-operation-outbox-payload";
-import { asArray, asRecord, readString } from "@/lib/xero-json";
+import { asArray, asRecord, readString, storedInvoiceRequestLines } from "@/lib/xero-json";
 import { providerAmountToCents } from "@/lib/money-provider-amount";
 
 export function buildPrecomputedEntranceFeeContext(
@@ -65,8 +65,7 @@ export function entranceFeeContextForRetry(
 
   const { localId: memberId, correlationKey } = operation;
   if (!memberId || !correlationKey) return null;
-  const invoices = asArray(asRecord(operation.requestPayload)?.invoices);
-  const lines = invoices.length === 1 ? asArray(asRecord(invoices[0])?.lineItems) : [];
+  const lines = asArray(storedInvoiceRequestLines(operation.requestPayload).storedLines);
   const line = lines.length === 1 ? asRecord(lines[0]) : null;
   if (!line || line.quantity !== 1) return null;
   const amountCents = providerAmountToCents(line.unitAmount);
