@@ -1,0 +1,188 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { NextRequest } from "next/server";
+
+// #5520: the relay services' bounce and complaint webhook. Rate limited, then
+// authenticated with the stored secret before anything is read, then each
+// report claims the shared processing lease (`INV-INT-039`) and goes to the
+// one rule (`INV-INT-044`).
+const mocks = vi.hoisted(() => ({
+  applyRateLimit: vi.fn(),
+  getIntegrationCredentialValue: vi.fn(),
+  applyDeliveryFeedback: vi.fn(),
+  claimWebhookEventLease: vi.fn(),
+  completeWebhookEventLease: vi.fn(),
+  releaseWebhookEventLease: vi.fn(),
+  recordWebhookLog: vi.fn(),
+  reportWebhookError: vi.fn(),
+}));
+
+vi.mock("@/lib/prisma", () => ({ prisma: {} }));
+vi.mock("@/lib/rate-limit", () => ({
+  applyRateLimit: mocks.applyRateLimit,
+  rateLimiters: { mailFeedbackWebhook: { id: "mail-feedback-webhook", limit: 300, windowSeconds: 60 } },
+}));
+vi.mock("@/lib/integration-credentials", () => ({
+  getIntegrationCredentialValue: mocks.getIntegrationCredentialValue,
+  providerUnreadableKeys: vi.fn(),
+}));
+vi.mock("@/lib/email/delivery-feedback", () => ({ applyDeliveryFeedback: mocks.applyDeliveryFeedback }));
+vi.mock("@/lib/webhook-claim-lease", () => ({
+  claimWebhookEventLease: mocks.claimWebhookEventLease,
+  completeWebhookEventLease: mocks.completeWebhookEventLease,
+  releaseWebhookEventLease: mocks.releaseWebhookEventLease,
+}));
+vi.mock("@/lib/webhook-log", () => ({ recordWebhookLog: mocks.recordWebhookLog }));
+vi.mock("@/lib/observability-bridge", () => ({ reportWebhookError: mocks.reportWebhookError }));
+vi.mock("@/lib/logger", () => ({ default: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } }));
+
+import { POST } from "@/app/api/webhooks/mail-feedback/[service]/route";
+
+const PASSWORD = "w".repeat(40);
+const LEASE = new Date("2026-07-01T00:00:00.000Z");
+const HARD_BOUNCE = {
+  RecordType: "Bounce",
+  ID: 692560173,
+  Type: "HardBounce",
+  TypeCode: 1,
+  Metadata: { "club-email-id": "0b6f2f8e-2a4c-4b47-9f3e-1d2c3b4a5f60" },
+  Email: "member@example.test",
+};
+
+function post(service: string, body: unknown, authorization: string | null = `Basic ${Buffer.from(`webhook:${PASSWORD}`).toString("base64")}`) {
+  const headers: Record<string, string> = { "content-type": "application/json" };
+  if (authorization) headers.authorization = authorization;
+  return POST(
+    new NextRequest(`http://localhost/api/webhooks/mail-feedback/${service}`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(body),
+    }),
+    { params: Promise.resolve({ service }) },
+  );
+}
+
+/** Nothing the report names was changed, and no lease was taken. */
+function expectNothingChanged() {
+  expect(mocks.claimWebhookEventLease).not.toHaveBeenCalled();
+  expect(mocks.applyDeliveryFeedback).not.toHaveBeenCalled();
+}
+
+describe("the relay services' bounce and complaint webhook (#5520)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.applyRateLimit.mockResolvedValue(null);
+    mocks.getIntegrationCredentialValue.mockResolvedValue(PASSWORD);
+    mocks.applyDeliveryFeedback.mockResolvedValue({});
+    mocks.claimWebhookEventLease.mockResolvedValue({ outcome: "claimed", leaseToken: LEASE });
+    mocks.completeWebhookEventLease.mockResolvedValue(undefined);
+    mocks.releaseWebhookEventLease.mockResolvedValue(undefined);
+    mocks.recordWebhookLog.mockResolvedValue(undefined);
+  });
+
+  it("MUTATION: applies a verified report through the one rule, under the service's own lease", async () => {
+    const response = await post("postmark", HARD_BOUNCE);
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({ received: true, processed: 1, duplicates: 0 });
+    expect(mocks.getIntegrationCredentialValue).toHaveBeenCalledWith("mail-feedback", "postmark_webhook_password");
+    expect(mocks.claimWebhookEventLease).toHaveBeenCalledWith(
+      expect.objectContaining({ source: "mail-feedback-postmark", eventId: "Bounce:692560173", eventType: "postmark.permanent-bounce" }),
+    );
+    expect(mocks.applyDeliveryFeedback).toHaveBeenCalledWith(
+      expect.objectContaining({ service: "postmark", kind: "permanent-bounce", recipients: ["member@example.test"] }),
+    );
+    expect(mocks.completeWebhookEventLease).toHaveBeenCalledWith({
+      source: "mail-feedback-postmark",
+      eventId: "Bounce:692560173",
+      leaseToken: LEASE,
+    });
+  });
+
+  it.each([
+    ["a wrong password", `Basic ${Buffer.from(`webhook:${PASSWORD}x`).toString("base64")}`],
+    ["no credentials", null],
+  ])("MUTATION: refuses a report with %s and changes nothing", async (_label, authorization) => {
+    const response = await post("postmark", HARD_BOUNCE, authorization);
+
+    expect(response.status).toBe(401);
+    expectNothingChanged();
+    expect(mocks.recordWebhookLog).toHaveBeenCalledWith(expect.objectContaining({ source: "mail-feedback-postmark", status: "failure" }));
+  });
+
+  it("MUTATION: refuses every report for a service that is not connected, so a club not using it sees no change", async () => {
+    mocks.getIntegrationCredentialValue.mockResolvedValue(null);
+
+    const response = await post("smtp2go", { event: "bounce", bounce: "hard", rcpt: "member@example.test", id: "w-1" });
+
+    expect(response.status).toBe(401);
+    expectNothingChanged();
+  });
+
+  it("MUTATION: the same report delivered twice changes nothing the second time", async () => {
+    mocks.claimWebhookEventLease.mockResolvedValueOnce({ outcome: "claimed", leaseToken: LEASE });
+    mocks.claimWebhookEventLease.mockResolvedValueOnce({ outcome: "duplicate_completed" });
+
+    expect((await post("postmark", HARD_BOUNCE)).status).toBe(200);
+    const again = await post("postmark", HARD_BOUNCE);
+
+    expect(again.status).toBe(200);
+    await expect(again.json()).resolves.toEqual({ received: true, processed: 0, duplicates: 1 });
+    expect(mocks.applyDeliveryFeedback).toHaveBeenCalledTimes(1);
+  });
+
+  it("MUTATION: is rate limited before the secret is read", async () => {
+    mocks.applyRateLimit.mockResolvedValue(new Response("slow down", { status: 429 }));
+
+    const response = await post("postmark", HARD_BOUNCE);
+
+    expect(response.status).toBe(429);
+    expect(mocks.getIntegrationCredentialValue).not.toHaveBeenCalled();
+    expectNothingChanged();
+  });
+
+  it("completes the lease of a report the rule does not act on, without acting", async () => {
+    const response = await post("postmark", { ...HARD_BOUNCE, Type: "Transient", TypeCode: 2 });
+
+    expect(response.status).toBe(200);
+    expect(mocks.applyDeliveryFeedback).not.toHaveBeenCalled();
+    expect(mocks.completeWebhookEventLease).toHaveBeenCalledTimes(1);
+  });
+
+  it("MUTATION: releases the lease and answers 500 when the rule fails, so the service redelivers", async () => {
+    mocks.applyDeliveryFeedback.mockRejectedValue(new Error("database unavailable"));
+
+    const response = await post("postmark", HARD_BOUNCE);
+
+    expect(response.status).toBe(500);
+    expect(mocks.completeWebhookEventLease).not.toHaveBeenCalled();
+    expect(mocks.releaseWebhookEventLease).toHaveBeenCalledWith({
+      source: "mail-feedback-postmark",
+      eventId: "Bounce:692560173",
+      leaseToken: LEASE,
+    });
+  });
+
+  it("MUTATION: answers 503 while another attempt holds the report's lease", async () => {
+    mocks.claimWebhookEventLease.mockResolvedValue({ outcome: "in_progress" });
+
+    const response = await post("postmark", HARD_BOUNCE);
+
+    expect(response.status).toBe(503);
+    expect(mocks.applyDeliveryFeedback).not.toHaveBeenCalled();
+  });
+
+  it("refuses a verified body that is not a report the service sends", async () => {
+    const response = await post("postmark", { hello: "world" });
+
+    expect(response.status).toBe(400);
+    expectNothingChanged();
+  });
+
+  it("answers 404 for a service the app does not know, before anything else", async () => {
+    const response = await post("mailchimp", HARD_BOUNCE);
+
+    expect(response.status).toBe(404);
+    expect(mocks.applyRateLimit).not.toHaveBeenCalled();
+    expectNothingChanged();
+  });
+});

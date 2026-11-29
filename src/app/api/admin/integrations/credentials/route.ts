@@ -52,6 +52,11 @@ import {
   SERVERNZ_WRITABLE_CREDENTIAL_KEYS,
 } from "@/lib/servernz-config";
 import { registerAfterKeySave } from "@/lib/servernz-push-registration";
+import {
+  MAIL_FEEDBACK_PROVIDER,
+  MAIL_FEEDBACK_WRITABLE_CREDENTIAL_KEYS,
+  mailFeedbackCredentialError,
+} from "@/lib/email/mail-feedback/credentials";
 import { prisma } from "@/lib/prisma";
 import logger from "@/lib/logger";
 import { requireRecentAuth } from "@/lib/require-recent-auth";
@@ -103,6 +108,10 @@ const WRITABLE_CREDENTIALS: Partial<Record<IntegrationCredentialNamespace, reado
   // the encrypted store. Reachable whether or not the module is enabled so the
   // key can be entered during setup.
   [SERVERNZ_PROVIDER]: [...SERVERNZ_WRITABLE_CREDENTIAL_KEYS],
+  // The relay mail services' bounce-webhook secrets (#5520): one write-only
+  // secret per service, Full Admin, entered on the Email Deliverability page.
+  // Each is shape-checked below before it is stored.
+  [MAIL_FEEDBACK_PROVIDER]: [...MAIL_FEEDBACK_WRITABLE_CREDENTIAL_KEYS],
 };
 
 // GET /api/admin/integrations/credentials?provider=xero — METADATA-ONLY status.
@@ -259,6 +268,13 @@ export async function POST(request: Request) {
       },
       { status: 400 },
     );
+  }
+
+  // A webhook secret the service could never match is refused at entry, with
+  // what to enter instead (#5520); the value is never echoed.
+  if (provider === MAIL_FEEDBACK_PROVIDER) {
+    const error = mailFeedbackCredentialError(key, value);
+    if (error) return NextResponse.json({ error }, { status: 400 });
   }
 
   // ONE request context for everything this Save does — the credential write
