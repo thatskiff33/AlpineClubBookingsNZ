@@ -455,11 +455,13 @@ describe("the invoice reached Xero but something after it did not", () => {
 
     expect(cardRow("PARTIAL", { payment: null, paymentError: { message: "Xero 503" } })?.kind).toBe("PAYMENT_NOT_RECORDED");
     expect(cardRow("SUCCEEDED", { payment: { paymentID: "pay-1", amount: 120 }, paymentError: null })).toBeNull();
-    // Rows stored before the fix: the same card invoice, and one the repair left PARTIAL, which a Retry now closes.
+    // Rows stored before the fix: the same card invoice, and one the repair left PARTIAL. That one no longer says
+    // the member was not sent the invoice: it is a step to check, which Retry on the Xero Operations page closes
+    // (the engine would run it, so it gives no refusal to print here).
     expect(cardRow("PARTIAL", { payment: null, paymentError: { message: "Xero 503" } }, storedBefore5420)?.kind).toBe("PAYMENT_NOT_RECORDED");
     expect(cardRow("PARTIAL", { payment: { paymentID: "pay-1", amount: 120 }, paymentError: null }, storedBefore5420)).toMatchObject({
       kind: "PARTLY_COMPLETED",
-      action: { type: "RETRY" },
+      action: { type: "RESOLVE", engineReason: null },
     });
   });
 
