@@ -297,6 +297,49 @@ one button that reaches Xero at all only asks it a question.
    invite emails; **Repair Canonical Links** and **Scan for Duplicates & Family
    Groups** clean up the link ledger.
 
+Each account mapping offers only the kind of Xero account it can use: a bank
+mapping lists bank accounts, an income mapping lists revenue accounts, and so
+on. **Hut Fee Refunds**, the account refund credit notes are coded to, takes
+either kind your club prefers (#5235), and its list is headed **Revenue
+accounts** and **Expense accounts**:
+
+- a **revenue** account shows refunds as a reduction of hut fee income. This is
+  the default (`200`), so a club that changes nothing sees no change;
+- an **expense** account shows refunds as their own cost line and leaves income
+  gross.
+
+The same account takes the nights a booking edit removes, on whichever invoice
+or credit note the edit raises. With an expense account, an edit that removes
+some nights and adds others therefore shows the removed nights as a cost and
+the added nights as income, not one net figure.
+
+Which is right is your treasurer's or accountant's call. Either way the credit
+note carries the same GST as the invoice it refunds. Xero decides which tax
+rates may be used on an expense account, so when a GST-registered club chooses
+an expense account the save asks Xero, and refuses it on the row if a tax rate
+refund notes can still carry (the rate of any registered period a refundable
+booking was made in, or one in force from today) cannot be used on expenses:
+Xero would reject those credit notes. Map **Hut Fee Refunds** to a revenue
+account instead, or ask your accountant which account and rate to use. The Xero
+check on [System Health](health.md) warns if that changes later in Xero. A
+failed card refund's reversal invoice is coded like the card refund note it
+undoes, even if the mapping has changed since.
+
+**Save refuses the wrong kind of account.** When you set or change a mapping,
+the app checks the code against your chart of accounts, reading it from Xero
+first if its copy is more than an hour old, and refuses, for example, an asset,
+liability or bank account on **Hut Fee Refunds**, or a code that is not an
+active account (an archived one). Revenue mappings take any income account:
+revenue, sales or other income. The message names the mapping and nothing is
+saved. If Xero cannot be reached the save says so; try again. Only while Xero
+is not connected is a code saved unchecked. **Refresh Xero reference data** on
+the mappings card renews the copy; do that first for an account just created in
+Xero. A stored code the chart does not list gets its own notice on its row.
+If a configuration import is running, the save asks you to try again. A code saved before
+this check existed is left alone when you save other mappings, and the setup
+checklist and the mapping row point it out. The checklist uses the last stored chart even after its hour is up; refresh it if the account has changed in Xero. If another save changes an account
+code after yours starts checking it but before it writes, reload and try again.
+
 ### Subscribe to Xero webhooks, including credit notes
 
 This app does not register webhook events. In the Xero developer portal
@@ -340,6 +383,10 @@ count; reload once the update has finished.
 Each change has an audit entry (`xero.credit_note.outside_spend_mirrored` or
 `xero.credit_note.outside_spend_restored`). A note voided or deleted in Xero is never
 changed automatically; it is reported to the error log for an officer to look at.
+The exception is the app's own change: while an officer's deduction is correcting
+a note, the note is left alone and looked at again later, and a note voided by a
+completed deduction is not reported
+([deducting credit that has a Xero note](refund-requests.md#deducting-credit-that-has-a-xero-note)).
 Operators can switch the writes off with no deploy
 ([how](../xero/ARCHITECTURE.md#the-inbound-credit-note-mirror-4270)); while off, the log
 says what it would have done.
@@ -412,12 +459,13 @@ never change; only how much of each price is GST does.
 The Xero health check warns if the tax code in force is missing or inactive in
 Xero, its rate differs, Xero's GST registration disagrees with the card, a
 mapped tax category's rate has gone, the **Opening Credits** account is
-mapped while a GST-registered club has no usable **Exempt** rate, or the
+mapped while a GST-registered club has no usable **Exempt** rate, the
 **Opening Credits** account is stored on the Xero account another mapping
-uses. The account mapping refuses to save that last one, so it appears only
-if two people saved mappings, or one saved while a configuration import ran,
-at the same moment; choose an account for **Opening Credits** that no other
-mapping uses. How
+uses, or **Hut Fee Refunds** is mapped to an expense account and Xero says the
+tax code in force cannot be used on expenses. The account mapping refuses to
+save a shared **Opening Credits** account, so that warning appears only for
+mappings stored before the refusal existed; choose an account for **Opening
+Credits** that no other mapping uses. How
 it works: [Tax treatment](../xero/ARCHITECTURE.md#tax-treatment).
 It checks only today's treatment. Bookings made under an earlier treatment
 still use that treatment's tax code on their later edits, credit notes and

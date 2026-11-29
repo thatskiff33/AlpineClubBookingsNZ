@@ -820,15 +820,17 @@ echo "$GHCR_READ_TOKEN" | docker login ghcr.io -u <owner> --password-stdin
 Do not store that token in the repository or `.env`.
 
 A `main` commit has images exactly when its CI run's `Publish GHCR images`
-job succeeded, not merely because it is on `main`. A newer merge may replace
-`main`'s queued run, so an intermediate `main` commit can have no run and no
-images; a run that has started always finishes, and the newest `main` commit
-normally gets one (a manual re-run can replace its pending run; `INV-OPS-021`,
-#5356). A run whose `Publish GHCR images` job did not succeed (replaced while
-queued, skipped after a failed gate, failed, or cancelled by hand) published
-nothing; re-run it with `gh run rerun <run-id>`. A re-run joins `main`'s queue
-and replaces whatever is pending there, so start it only when nothing is
-pending on `main` (`gh run list --workflow ci.yml --branch main --status pending`).
+job succeeded, not merely because it is on `main`. A newer merge cancels
+`main`'s running and queued runs, so an intermediate `main` commit can have no
+result and no images. A release merge (a merged `release/v<version>` branch)
+has a group of its own and always runs to the end, so a release commit
+normally has images (`INV-OPS-021`, owner decision 29 Nov 2026). A run whose
+`Publish GHCR images` job did not succeed (cancelled by a newer merge or by
+hand, skipped after a failed gate, or failed) published nothing; re-run it
+with `gh run rerun <run-id>`. A re-run of any non-release commit joins
+`main`'s shared group: it cancels the run in progress there and the next merge
+cancels it, so start it only when no `main` run is queued or in progress
+(`gh run list --workflow ci.yml --branch main --limit 5`).
 `pnpm run release:cut publish` tags `origin/main` by default, asks GitHub for
 that job's result, and will not tag a commit without images.
 
@@ -2135,7 +2137,7 @@ role: the in-app restore over the live database is refused.
 An admin alert raised while the database refuses every write (an outage, a
 full disk, a failover) is kept as a small file until the payments cron, every
 15 minutes, moves it into the database and sends it once (#5297,
-`INV-INT-045`). Compose mounts the `admin_alert_spool` named volume at
+`INV-INT-046`). Compose mounts the `admin_alert_spool` named volume at
 `/admin-alert-spool` on `app`, `app_blue` and `app_green` and sets
 `ADMIN_ALERT_SPOOL_DIR` to it, so a file a web slot wrote survives its restart
 or a blue/green swap and the cron leader reads it. The volume is normally

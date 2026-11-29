@@ -582,16 +582,59 @@ describe("deleteBooking", () => {
     });
   });
 
-  it("prevents members from deleting someone else's draft", async () => {
-    mocks.bookingFindUnique.mockResolvedValue(makeBooking());
+  // #5459: a booking somebody else owns answers exactly as a missing id, in
+  // every state, so the refusal tells a member (or their AI app) nothing.
+  it("answers another member's booking as not found, whatever its state", async () => {
+    const states = [
+      null,
+      makeBooking(),
+      makeBooking({ status: "CANCELLED", draftExpiresAt: null }),
+      makeBooking({ status: "CANCELLED", draftExpiresAt: null, deletedAt: new Date("2026-06-01T00:00:00.000Z") }),
+      makeBooking({ status: "CONFIRMED", draftExpiresAt: null }),
+      makeBooking({ status: "PAID", draftExpiresAt: null }),
+      makeBooking({ memberId: null, organisationId: "org-1" }),
+    ];
+
+    for (const booking of states) {
+      mocks.bookingFindUnique.mockResolvedValue(booking);
+      const result = await deleteBooking({
+        bookingId: "booking-1",
+        actor: { memberId: "member-2", role: "MEMBER" },
+        reason: "Probe",
+      });
+      expect(result).toEqual({ status: 404, error: "Booking not found" });
+    }
+    expect(mocks.prismaTransaction).not.toHaveBeenCalled();
+  });
+
+  it("keeps the owner's own answers for a booking they cannot delete", async () => {
+    mocks.bookingFindUnique.mockResolvedValue(
+      makeBooking({ status: "CONFIRMED", draftExpiresAt: null })
+    );
 
     const result = await deleteBooking({
       bookingId: "booking-1",
-      actor: { memberId: "member-2", role: "MEMBER" },
+      actor: { memberId: "member-1", role: "MEMBER" },
     });
 
-    expect(result).toEqual({ status: 403, error: "Forbidden" });
-    expect(mocks.prismaTransaction).not.toHaveBeenCalled();
+    expect(result).toEqual({
+      status: 400,
+      error: "Only draft bookings and eligible cancelled bookings can be deleted",
+    });
+  });
+
+  it("refuses a draft whose ownership changed before the lock as not found", async () => {
+    mocks.bookingFindUnique
+      .mockResolvedValueOnce(makeBooking())
+      .mockResolvedValueOnce(makeBooking({ memberId: "member-3" }));
+
+    const result = await deleteBooking({
+      bookingId: "booking-1",
+      actor: { memberId: "member-1", role: "MEMBER" },
+    });
+
+    expect(result).toEqual({ status: 404, error: "Booking not found" });
+    expect(mocks.bookingDelete).not.toHaveBeenCalled();
   });
 
   // ── #1547: net-zero applied-credit unblock ──────────────────────────────

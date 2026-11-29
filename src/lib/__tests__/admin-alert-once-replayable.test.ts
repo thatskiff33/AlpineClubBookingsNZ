@@ -110,7 +110,7 @@ describe("sendReplayableAdminAlertOnceEver", () => {
     expect(logger.error).toHaveBeenCalledWith(expect.objectContaining({ bookingId: "b1" }), expect.stringContaining("Failed to store the shortfall alert"));
   });
 
-  // #5297 (`INV-INT-045`): an alert raised while the database refuses every
+  // #5297 (`INV-INT-046`): an alert raised while the database refuses every
   // read and write is kept on disk, and sent once, by the sweep, when it answers.
   it("keeps the alert on disk while every database call fails, and the sweep sends it once when the database answers", async () => {
     const outage = (["create", "updateMany", "deleteMany", "findMany", "findUnique"] as const).map((op) =>

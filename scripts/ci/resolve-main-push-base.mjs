@@ -4,14 +4,16 @@
  *   node scripts/ci/resolve-main-push-base.mjs --job <job name> [--job-was <old name> …]
  *     --step <step name> [--step-was <old name> …] [--step …]
  *
- * WHY NOT `github.event.before`. Since #5356 a newer merge may replace `main`'s
- * queued CI run: the push concurrency group holds one running and one pending
- * run, and GitHub drops the older pending one. `before` is the previous `main`
- * tip, and when that commit's run was dropped its change was never judged by
- * the push-only gates (doc index, file-size ratchet, migration-safety ledger).
- * Judging from `before` would then let that change through unseen. So a push to
- * `main` is judged from the LAST JUDGED MAIN COMMIT instead, which covers every
- * merge in between. When nothing was dropped it is `before`.
+ * WHY NOT `github.event.before`. A newer merge cancels `main`'s running and
+ * queued CI runs (owner decision 29 Nov 2026, superseding #5356's queued-only
+ * rule): ordinary pushes share one concurrency group with cancel-in-progress,
+ * and only a release merge, in a group of its own, always finishes. `before` is
+ * the previous `main` tip, and when that commit's run was cancelled its change
+ * was never judged by the push-only gates (doc index, file-size ratchet,
+ * migration-safety ledger). Judging from `before` would then let that change
+ * through unseen. So a push to `main` is judged from the LAST JUDGED MAIN
+ * COMMIT instead, which covers every merge in between. When nothing was
+ * cancelled it is `before`.
  *
  * "Judged" is asked of the caller's own gate steps, not of the run's overall
  * result: a run can end `failure` because a test shard flaked before the
@@ -228,7 +230,8 @@ if (isMainModule(import.meta.url)) {
     process.stderr.write(
       `::error::${message}\n` +
         "Nothing was judged. If GitHub's API failed, re-run this job. If no earlier main run reached these gates, " +
-        "re-run the newest replaced one with `gh run rerun <run-id>` when nothing is pending on main, and once it has finished re-run this job. " +
+        "re-run the newest cancelled one with `gh run rerun <run-id>` when no other main run is queued or in progress (it joins main's group, " +
+        "cancels the run there and is cancelled by the next merge), and once it has finished re-run this job. " +
         "If a change renamed the job or a gate step, a re-run cannot help: add --job-was or --step-was with the old name " +
         "(CONTRIBUTING.md, \"Finding which merge broke main\").\n",
     );

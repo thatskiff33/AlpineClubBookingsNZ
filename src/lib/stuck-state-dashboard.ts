@@ -622,7 +622,7 @@ async function addEmailItems(
   addItem(items, {
     id: "email-active-suppressions",
     domain: "email",
-    title: "Active SES suppressions",
+    title: "Active email suppressions",
     severity: "warning",
     owner: "Admin",
     count: deliverability.summary.activeCount,
@@ -631,7 +631,7 @@ async function addEmailItems(
       deliverability.summary.activeCount,
       "address",
       "addresses",
-    )} are actively suppressed after SES bounce or complaint feedback.`,
+    )} are actively suppressed after a bounce or complaint report.`,
   });
 }
 

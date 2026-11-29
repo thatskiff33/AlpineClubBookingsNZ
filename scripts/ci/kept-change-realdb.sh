@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Disposable, loopback-only PostgreSQL proof for #4324, #3403, #4930, #4069, #5239, #5298 and #5297 in Sekreton.
+# Disposable, loopback-only PostgreSQL proof for #4324, #3403, #4930, #4069, #5239, #5298, #5297 and #5391 in Sekreton.
 set -euo pipefail
 
 # The cluster start lives in one sourced helper (INV-SSOT); it sets pg_dir,
@@ -43,6 +43,8 @@ files=(
   # #5297: an alert raised while the database refuses every call, spooled to
   # disk and sent once by the sweep when it answers.
   src/lib/__tests__/admin-alert-db-outage.realdb.test.ts
+  # #5391: two account mapping saves, and a save beside the import's key holder.
+  src/lib/__tests__/xero-account-mapping-save-race.realdb.test.ts
   # #5298: an email a crash left QUEUED, recovered once or flagged, and the
   # requeue proof that runs the same retry job.
   src/lib/email/__tests__/stranded-queued-email.realdb.test.ts

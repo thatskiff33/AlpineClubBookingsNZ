@@ -160,10 +160,9 @@ only the rules.
   `MCP_PERMANENT_EXCLUSION_REASONS`. `fresh-proof` is read from
   `STEP_UP_ROUTES`, never copied. A member or officer route's reason names
   its exact method and path. A permanent exclusion beats a catalogue entry.
-- **A `not-yet:` reason names the officer stage** from `MCP_NOT_YET_TASKS`;
-  that stage's change adds its entries and removes its rule. No member route
-  has one. A route in an undecided or finished area stays unclassified,
-  failing the census.
+- **No route is deferred** (ALP-727): one with neither an entry nor a
+  permanent reason fails the census, which also fails if a `not-yet:`
+  deferral returns.
 - **The catalogue adds no behaviour or permission.** An action's request
   schemas and `returns` shape are its route's, imported from lib modules
   ([`connection-shapes.ts`](../../src/lib/connection-shapes.ts) for shapes,
