@@ -25,6 +25,7 @@ import { readPaidBackRefundRequests } from "@/lib/xero-inbound/refund-request-pa
 import { groupOpenIntentRecoveriesByBooking, intentRecoveryKeyMaps } from "./xero-booking-repair-intent-recoveries";
 import { unallocatedAppliedCreditCentsByBooking } from "@/lib/xero-applied-credit-ledger-state";
 import { findCreditNotesSpentOutsideApp } from "@/lib/xero-credit-note-spent-outside-flag";
+import { loadUnsettledCashSlices } from "@/lib/xero-cash-credit-problems";
 import {
   editReviewChargeShareTaskSelect,
   editReviewChargeShareTaskWhere,
@@ -430,6 +431,8 @@ export async function loadAuditData(
   // fails safe: the builder's live AmountDue read refuses an oversize note (a
   // shortfall, reported for a person, never auto-retried).
   const clearingCoverageByBookingId = await loadInvoiceClearingCoverage(deps.prisma, bookingIds);
+  // #5204: the overpayment slices the cash-credit findings judge; database reads only.
+  const cashCreditSlicesByBookingId = await loadUnsettledCashSlices(deps.prisma, bookingIds);
 
   // #3548 round 3: the unsettled-refund-note finding's links, active or not.
   const refundPaymentLinks: XeroObjectLinkRecord[] =
@@ -646,6 +649,7 @@ export async function loadAuditData(
     ),
     clearingCoverage: clearingCoverageByBookingId.get(booking.id) ?? { xeroAllocatedAppliedCreditCents: 0, xeroAllocatedCashCreditCents: 0 },
     unallocatedAppliedCreditCents: unallocatedAppliedCreditByBookingId.get(booking.id) ?? 0,
+    cashCreditSlices: cashCreditSlicesByBookingId.get(booking.id) ?? [],
     creditNotesSpentOutsideApp: creditNotesSpentOutside.filter(
       (note) => note.bookingIds.includes(booking.id) || note.resolvedAllocations.some((entry) => entry.bookingId === booking.id),
     ),

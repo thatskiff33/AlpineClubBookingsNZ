@@ -59,6 +59,7 @@ import {
   XERO_OUTBOX_APPLIED_CREDIT_ALLOCATION_TYPE,
   XERO_OUTBOX_APPLIED_CREDIT_CASH_RETURN_TYPE,
   XERO_OUTBOX_APPLIED_CREDIT_DEALLOCATION_TYPE,
+  XERO_OUTBOX_BOOKING_INVOICE_TYPE,
 } from "./xero-operation-outbox-payload";
 import type { XeroOperationClaim } from "./xero-operation-outcome-guard";
 import logger from "./logger";
@@ -154,13 +155,17 @@ async function deleteCashAllocation(document: SliceDocument, allocationId: strin
  * changing one invoice's allocations at once could each act on a read the
  * other has made stale, so this one goes back to PENDING (`INV-INT-025`).
  */
-async function assertNoOtherAppliedCreditWorkRunning(paymentId: string, ownOperationId: string | undefined): Promise<void> {
+async function assertNoOtherAppliedCreditWorkRunning(
+  paymentId: string,
+  ownOperationId: string | undefined,
+  alsoWaitFor: readonly string[] = [],
+): Promise<void> {
   const running = await prisma.xeroSyncOperation.findFirst({
     where: {
       ...(ownOperationId ? { id: { not: ownOperationId } } : {}),
       localModel: "Payment",
       localId: paymentId,
-      queueType: { in: [XERO_OUTBOX_APPLIED_CREDIT_ALLOCATION_TYPE, XERO_OUTBOX_APPLIED_CREDIT_DEALLOCATION_TYPE, XERO_OUTBOX_APPLIED_CREDIT_CASH_RETURN_TYPE] },
+      queueType: { in: [XERO_OUTBOX_APPLIED_CREDIT_ALLOCATION_TYPE, XERO_OUTBOX_APPLIED_CREDIT_DEALLOCATION_TYPE, XERO_OUTBOX_APPLIED_CREDIT_CASH_RETURN_TYPE, ...alsoWaitFor] },
       status: "RUNNING",
     },
     select: { id: true },
@@ -290,7 +295,10 @@ export async function returnCashCreditForBooking(
     // A slice is only written against a member's raised invoice; nothing here can hold one.
     throw new Error(`Booking ${bookingId} has no member invoice to return overpayment cents from`);
   }
-  await assertNoOtherAppliedCreditWorkRunning(payment.id, options.syncOperation?.id);
+  // A card booking's invoice operation allocates the slices itself, under no
+  // allocation operation of its own. A return beside it could read the document
+  // before that allocation lands and leave it in Xero, so it waits for that too.
+  await assertNoOtherAppliedCreditWorkRunning(payment.id, options.syncOperation?.id, [XERO_OUTBOX_BOOKING_INVOICE_TYPE]);
   const handedBack = await prisma.memberCreditCashReturn.findMany({
     where: { restorationCreditId },
     select: { cashAllocationId: true, amountCents: true },

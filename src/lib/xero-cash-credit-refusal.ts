@@ -25,6 +25,11 @@ export const XERO_CASH_CREDIT_REFUSAL_CODES = {
 export type XeroCashCreditRefusalCode =
   (typeof XERO_CASH_CREDIT_REFUSAL_CODES)[keyof typeof XERO_CASH_CREDIT_REFUSAL_CODES];
 
+/** Whether a failed operation's `lastErrorCode` is one of these refusals: finance acts before any retry. */
+export function isXeroCashCreditRefusalCode(code: string | null): code is XeroCashCreditRefusalCode {
+  return code !== null && (Object.values(XERO_CASH_CREDIT_REFUSAL_CODES) as string[]).includes(code);
+}
+
 /**
  * A spend or return that must stop for finance rather than retry by itself.
  * Nothing was pushed to Xero by the attempt that raised it, and no credit

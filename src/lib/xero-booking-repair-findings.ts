@@ -24,6 +24,7 @@ import { unsettledRefundNoteRows } from "@/lib/xero-refund-note-unsettled";
 import { isRefundRequestNoteOperation, readRefundRequestIdFromOperation } from "@/lib/refund-request-credit-note";
 import { refundRequestNoteVoidedWithNoLive } from "@/lib/xero-refund-note-status";
 import { isResolvedInXero } from "@/lib/xero-operation-resolution";
+import { isXeroCashCreditRefusalCode } from "@/lib/xero-cash-credit-refusal";
 import { toRetryableOperationMatch } from "./xero-booking-repair-object-resolution";
 
 export function addAction(
@@ -54,7 +55,10 @@ export function addFinding(
 /**
  * A repair offer to re-run an operation. It is auto-applied, so it takes only
  * the `retryable` match (#3635, `INV-INT-025`): a row an officer resolved in
- * Xero, or one the retry helper refuses, cannot reach here.
+ * Xero, or one the retry helper refuses, cannot reach here. #5204
+ * (`INV-PAY-164`): an overpayment spend or return that stopped for finance is
+ * offered but never auto-applied, whichever arm offers it; it would only be
+ * refused again until finance has acted in Xero.
  */
 export function buildRetryAction(
   bookingId: string,
@@ -66,7 +70,7 @@ export function buildRetryAction(
     bookingId,
     type: "REQUEUE_XERO_OPERATION" as const,
     description: `Requeue Xero operation ${operation.id} (${operation.entityType}/${operation.operationType}).`,
-    safeToAutoApply: match.retryMeta.supported,
+    safeToAutoApply: match.retryMeta.supported && !isXeroCashCreditRefusalCode(operation.lastErrorCode),
     payload: {
       operationId: operation.id,
     },

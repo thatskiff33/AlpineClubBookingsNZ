@@ -365,6 +365,26 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     expect((await slice()).xeroAllocationId).toBe(remade.allocationID);
   });
 
+  it("makes a return wait for a card booking's running invoice operation, which allocates the slices itself", async () => {
+    await seed();
+    await engine.allocateAppliedCreditForBooking(BOOKING_ID);
+    await cancelWithRefund(4_000);
+    const invoiceOperation = await db.xeroSyncOperation.create({
+      data: {
+        direction: "OUTBOUND", entityType: "INVOICE", operationType: "CREATE", status: "RUNNING", localModel: "Payment", localId: PAYMENT_ID,
+        queueType: "BOOKING_INVOICE", idempotencyKey: `${P}-invoice-operation`, requestPayload: { queueType: "BOOKING_INVOICE", bookingId: BOOKING_ID },
+      },
+    });
+
+    await expect(worker.returnCashCreditForBooking(await returnPayload())).rejects.toBeInstanceOf(serialization.XeroAppliedCreditOperationBusyError);
+    expect(liveCashAllocations().map((allocation) => allocation.amountCents)).toEqual([APPLIED_CENTS]);
+    expect(await slice()).toMatchObject({ heldCents: 2_000, returningCents: 4_000, generation: 1 });
+
+    await db.xeroSyncOperation.update({ where: { id: invoiceOperation.id }, data: { status: "SUCCEEDED" } });
+    await worker.returnCashCreditForBooking(await returnPayload());
+    expect(liveCashAllocations().map((allocation) => allocation.amountCents)).toEqual([2_000]);
+  });
+
   it("allocates the same amount again after a full return as a new request, never a replay of the removed one", async () => {
     await seed({ bookingStatus: "CONFIRMED" });
     await engine.allocateAppliedCreditForBooking(BOOKING_ID);

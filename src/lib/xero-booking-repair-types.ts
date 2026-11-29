@@ -12,6 +12,7 @@ import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
 import type { AdditionalCaptureReceiptEvidence } from "./xero-booking-repair-additional-capture";
 import type { KeptChangeCaptureRepairEvidence } from "./xero-booking-repair-kept-change-evidence";
 import type { CreditNoteSpentOutsideApp } from "@/lib/xero-credit-note-spent-outside-flag";
+import type { CashSliceProblemRecord } from "@/lib/xero-cash-credit-problems";
 
 export const XERO_BOOKING_REPAIR_FINDING_CODES = [
   "MISSING_PRIMARY_INVOICE",
@@ -85,6 +86,13 @@ export const XERO_BOOKING_REPAIR_FINDING_CODES = [
   // #4220: a credit note this booking still has to draw on was spent in Xero outside
   // the app, so Xero will refuse the allocation. Report-only: no action, no Xero call.
   "APPLIED_CREDIT_NOTE_CONSUMED_EXTERNALLY",
+  // #5204 (`INV-PAY-164`): overpayment- or prepayment-backed credit Xero does not
+  // hold the way the app records it. A failed return (the stored message); held
+  // cents Xero never confirmed; a returned slice that may still be allocated.
+  // Retry is the only action, never auto-applied after a refusal.
+  "CASH_CREDIT_RETURN_FAILED",
+  "CASH_CREDIT_SPEND_UNCONFIRMED",
+  "CASH_CREDIT_XERO_ALLOCATION_UNRESOLVED",
 ] as const;
 
 export type XeroBookingRepairFindingCode =
@@ -675,6 +683,8 @@ export interface BookingClassificationContext {
   openAdditionalIntentRecoveryModificationIds: Set<string>;
   /** #4220: the credit notes this booking waits to draw on that Xero shows spent outside the app. */
   creditNotesSpentOutsideApp?: CreditNoteSpentOutsideApp[];
+  /** #5204: the booking's overpayment slices that are not simply held and confirmed, or fully returned. */
+  cashCreditSlices?: CashSliceProblemRecord[];
 }
 
 export interface MutableFinding {

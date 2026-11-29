@@ -368,6 +368,9 @@ function createDependencies(state: {
   allocatedAppliedCreditByBookingId?: Record<string, number>;
   // #3836: applied credit with no Xero note stamped, per booking.
   unallocatedAppliedCreditByBookingId?: Record<string, number>;
+  // #5204: overpayment cents held on the invoice, per booking, and the slices not simply held or returned.
+  heldCashCreditByBookingId?: Record<string, number>;
+  cashCreditSlices?: Array<Record<string, any> & { appliedToBookingId: string }>;
 }) {
   const links = state.links ?? [];
   const operations = state.operations ?? [];
@@ -619,7 +622,20 @@ function createDependencies(state: {
             }))
         ),
       },
-      memberCreditCashAllocation: { groupBy: vi.fn().mockResolvedValue([]) },
+      memberCreditCashAllocation: {
+        // #5204: the held overpayment cents (INV-PAY-017's cash term), and the slices the cash-credit findings judge.
+        groupBy: vi.fn().mockImplementation(async ({ where }: any) =>
+          (where?.appliedToBookingId?.in ?? [])
+            .filter((bookingId: string) => bookingId in (state.heldCashCreditByBookingId ?? {}))
+            .map((bookingId: string) => ({
+              appliedToBookingId: bookingId,
+              _sum: { heldCents: state.heldCashCreditByBookingId![bookingId] },
+            })),
+        ),
+        findMany: vi.fn().mockImplementation(async ({ where }: any) =>
+          (state.cashCreditSlices ?? []).filter((slice) => (where?.appliedToBookingId?.in ?? []).includes(slice.appliedToBookingId)),
+        ),
+      },
       memberCredit: {
         groupBy: vi.fn().mockImplementation(async ({ where }: any) =>
           (where?.appliedToBookingId?.in ?? [])
@@ -2926,6 +2942,222 @@ describe("runBookingXeroRepair", () => {
     expect(fullyBooking.findings.map((finding) => finding.code)).not.toContain(
       "CANCELLED_BOOKING_OPEN_INVOICE"
     );
+  });
+
+  // #5204 (`INV-PAY-017`, `INV-PAY-163`, `INV-PAY-164`): overpayment- and
+  // prepayment-backed credit. Held cents are coverage, returning cents are not;
+  // the arm queues no clearing note beside a return; a failed return or spend
+  // is reported with its stored message and only ever retried.
+  describe("overpayment-backed credit on a booking invoice (#5204)", () => {
+    const cancelledUnpaid = () =>
+      makeBooking({ status: "CANCELLED", payment: { ...makeBooking().payment, status: "FAILED", changeFeeCents: 500 } });
+    const slice = (overrides: Record<string, unknown> = {}) => ({
+      id: "slice_1",
+      appliedToBookingId: "booking_1",
+      xeroCashCreditId: "cash_1",
+      heldCents: 0,
+      returningCents: 0,
+      xeroAllocationId: null,
+      updatedAt: new Date("2026-06-20T00:00:00.000Z"),
+      xeroCashCredit: { kind: "OVERPAYMENT", remainingCents: 0, syncedAt: new Date("2026-06-10T00:00:00.000Z") },
+      ...overrides,
+    });
+    const cashReturnOp = (overrides: Record<string, unknown> = {}) =>
+      makeOperation({
+        id: "op_cash_return", localModel: "Payment", localId: "payment_1", entityType: "ALLOCATION", operationType: "DELETE",
+        status: "FAILED", queueType: "APPLIED_CREDIT_CASH_RETURN", xeroObjectType: null, xeroObjectId: null, completedAt: null,
+        correlationKey: "xero:v1:credit:credit_restore:cash-credit-return:v1",
+        requestPayload: { queueType: "APPLIED_CREDIT_CASH_RETURN", bookingId: "booking_1", restorationCreditId: "credit_restore", clearReturnedCents: true },
+        ...overrides,
+      });
+    const allocationOp = (overrides: Record<string, unknown> = {}) =>
+      makeOperation({
+        id: "op_cash_spend", localModel: "Payment", localId: "payment_1", entityType: "ALLOCATION", operationType: "ALLOCATE",
+        status: "FAILED", queueType: "APPLIED_CREDIT_ALLOCATION", xeroObjectType: null, xeroObjectId: null, completedAt: null,
+        requestPayload: { queueType: "APPLIED_CREDIT_ALLOCATION", bookingId: "booking_1" },
+        ...overrides,
+      });
+    const run = async (state: Parameters<typeof createDependencies>[0]) =>
+      (await runBookingXeroRepair(CLUB_FORMAT_TEST, { dependencies: createDependencies(state), scope: { all: true } })).passes[0].bookings[0];
+
+    it("sizes the clearing note net of the overpayment cents still held, beside the credit-note cents", async () => {
+      const booking = await run({
+        bookings: [cancelledUnpaid()],
+        allocatedAppliedCreditByBookingId: { booking_1: 4000 },
+        heldCashCreditByBookingId: { booking_1: 2500 },
+      });
+      expect(booking.actions.find((action) => action.type === "QUEUE_MODIFICATION_CREDIT_NOTE")?.payload).toMatchObject({
+        refundAmountCents: 10000 + 500 - 4000 - 2500,
+      });
+    });
+
+    it("queues no clearing note when held overpayment cents cover the whole invoice", async () => {
+      const booking = await run({ bookings: [cancelledUnpaid()], heldCashCreditByBookingId: { booking_1: 10500 } });
+      expect(booking.actions.map((action) => action.type)).not.toContain("QUEUE_MODIFICATION_CREDIT_NOTE");
+      expect(booking.findings.map((finding) => finding.code)).not.toContain("CANCELLED_BOOKING_OPEN_INVOICE");
+    });
+
+    it.each(["PENDING", "RUNNING", "FAILED"])("queues no clearing note beside a %s overpayment return", async (status) => {
+      const booking = await run({
+        bookings: [cancelledUnpaid()],
+        operations: [cashReturnOp({ status, lastErrorCode: status === "FAILED" ? "CASH_CREDIT_RETURN_PERIOD_LOCKED" : null })],
+        cashCreditSlices: [slice({ returningCents: 6000, xeroAllocationId: "alloc_1" })],
+      });
+      expect(booking.actions.map((action) => action.type)).not.toContain("QUEUE_MODIFICATION_CREDIT_NOTE");
+      expect(booking.findings).toContainEqual(
+        expect.objectContaining({
+          code: "BLOCKED_BY_XERO_OPERATION",
+          safeToAutoApply: false,
+          details: { operationId: "op_cash_return", operationStatus: status },
+        }),
+      );
+    });
+
+    it("MUTATION: queues no clearing note while cents are still marked returning, even with no return operation on record", async () => {
+      const booking = await run({ bookings: [cancelledUnpaid()], cashCreditSlices: [slice({ returningCents: 6000, xeroAllocationId: "alloc_1" })] });
+      expect(booking.actions.map((action) => action.type)).not.toContain("QUEUE_MODIFICATION_CREDIT_NOTE");
+      expect(booking.findings).toContainEqual(
+        expect.objectContaining({
+          code: "CASH_CREDIT_XERO_ALLOCATION_UNRESOLVED",
+          severity: "warning",
+          safeToAutoApply: false,
+          actions: [],
+          details: expect.objectContaining({ problem: "RETURN_NOT_QUEUED", cents: 6000, cashAllocationIds: ["slice_1"] }),
+        }),
+      );
+    });
+
+    it("reports a return Xero refused for a locked period in the owner's exact words, with a retry that is never auto-applied", async () => {
+      const lockedMessage =
+        "Xero could not return this credit because the accounting period is locked or closed. Finance needs to resolve this in Xero, then retry. The invoice has not been cleared.";
+      const state = {
+        bookings: [cancelledUnpaid()],
+        operations: [cashReturnOp({ lastErrorCode: "CASH_CREDIT_RETURN_PERIOD_LOCKED", lastErrorMessage: lockedMessage })],
+        cashCreditSlices: [
+          slice({ returningCents: 6000, xeroAllocationId: "alloc_1" }),
+          slice({ id: "slice_2", xeroCashCreditId: "cash_2", heldCents: 500, returningCents: 1500, xeroAllocationId: "alloc_2" }),
+        ],
+      };
+      const booking = await run(state);
+      const failed = booking.findings.filter((finding) => finding.code === "CASH_CREDIT_RETURN_FAILED");
+      // One finding for the one failed operation, however many slices it holds up.
+      expect(failed).toEqual([
+        expect.objectContaining({
+          severity: "critical",
+          summary: lockedMessage,
+          safeToAutoApply: false,
+          details: {
+            problem: "RETURN_FAILED",
+            cents: 7500,
+            cashAllocationIds: ["slice_1", "slice_2"],
+            xeroCashCreditIds: ["cash_1", "cash_2"],
+            operationId: "op_cash_return",
+            operationStatus: "FAILED",
+            lastErrorCode: "CASH_CREDIT_RETURN_PERIOD_LOCKED",
+          },
+          actions: [expect.objectContaining({ key: "retry:op_cash_return", type: "REQUEUE_XERO_OPERATION", safeToAutoApply: false })],
+        }),
+      ]);
+
+      // --apply leaves the refused return alone: nothing is requeued and no note is queued.
+      const deps = createDependencies(state);
+      const applied = await runBookingXeroRepair(CLUB_FORMAT_TEST, { dependencies: deps, scope: { all: true }, apply: true });
+      expect(applied.passes[0].bookings[0].actions.find((action) => action.key === "retry:op_cash_return")?.status).toBe("planned");
+      expect(deps.enqueueXeroModificationCreditNoteOperation).not.toHaveBeenCalled();
+    });
+
+    it("shows Xero's own reason for any other refused return, and auto-retries a return that failed without a refusal", async () => {
+      const refused = await run({
+        bookings: [cancelledUnpaid()],
+        operations: [cashReturnOp({ lastErrorCode: "CASH_CREDIT_RETURN_REFUSED", lastErrorMessage: "Xero refused to return this credit: The invoice is part of a batch payment." })],
+        cashCreditSlices: [slice({ returningCents: 6000, xeroAllocationId: "alloc_1" })],
+      });
+      expect(refused.findings).toContainEqual(
+        expect.objectContaining({
+          code: "CASH_CREDIT_RETURN_FAILED",
+          summary: "Xero refused to return this credit: The invoice is part of a batch payment.",
+          safeToAutoApply: false,
+        }),
+      );
+
+      const transient = await run({
+        bookings: [cancelledUnpaid()],
+        operations: [cashReturnOp({ lastErrorCode: "503", lastErrorMessage: "Xero is unavailable" })],
+        cashCreditSlices: [slice({ returningCents: 6000, xeroAllocationId: "alloc_1" })],
+      });
+      expect(transient.findings).toContainEqual(
+        expect.objectContaining({
+          code: "CASH_CREDIT_RETURN_FAILED",
+          summary: "Xero is unavailable",
+          safeToAutoApply: true,
+          actions: [expect.objectContaining({ key: "retry:op_cash_return", safeToAutoApply: true })],
+        }),
+      );
+    });
+
+    it.each([
+      ["CASH_CREDIT_CONTACT_MISMATCH", "The overpayment op-1 is not on the same Xero contact as invoice inv_primary, so Xero would refuse to apply it."],
+      ["CASH_CREDIT_EXHAUSTED", "The overpayment op-1 no longer holds the 60 this booking needs from it (it was used or voided in Xero)."],
+    ])("reports held cents Xero never confirmed after a %s refusal, with its message and no auto-retry", async (code, message) => {
+      const booking = await run({
+        bookings: [makeBooking()],
+        operations: [makePrimaryInvoiceCreateOperation(), allocationOp({ lastErrorCode: code, lastErrorMessage: message })],
+        cashCreditSlices: [slice({ heldCents: 6000 })],
+      });
+      expect(booking.findings.filter((finding) => finding.code === "CASH_CREDIT_SPEND_UNCONFIRMED")).toEqual([
+        expect.objectContaining({
+          severity: "critical",
+          summary: message,
+          safeToAutoApply: false,
+          details: expect.objectContaining({ problem: "SPEND_FAILED", cents: 6000, operationId: "op_cash_spend", lastErrorCode: code }),
+          actions: [expect.objectContaining({ key: "retry:op_cash_spend", type: "REQUEUE_XERO_OPERATION", safeToAutoApply: false })],
+        }),
+      ]);
+      // Never a credit note in the overpayment's place.
+      expect(booking.actions.map((action) => action.type).filter((type) => type.includes("CREDIT_NOTE"))).toEqual([]);
+    });
+
+    it("warns, with no action, when a refresh taken since shows the document short of an unconfirmed slice", async () => {
+      const short = slice({ heldCents: 6000, xeroCashCredit: { kind: "PREPAYMENT", remainingCents: 2000, syncedAt: new Date("2026-06-25T00:00:00.000Z") } });
+      const booking = await run({ bookings: [makeBooking()], operations: [makePrimaryInvoiceCreateOperation()], cashCreditSlices: [short] });
+      expect(booking.findings.filter((finding) => finding.code === "CASH_CREDIT_SPEND_UNCONFIRMED")).toEqual([
+        expect.objectContaining({
+          severity: "warning",
+          safeToAutoApply: false,
+          actions: [],
+          summary: expect.stringContaining("this prepayment held less in Xero than a booking still needs from it"),
+          details: expect.objectContaining({ problem: "DOCUMENT_SHORT", cents: 6000 }),
+        }),
+      ]);
+      // A reading older than the slice says nothing about it: the app's own allocations may explain it.
+      const stale = await run({
+        bookings: [makeBooking()],
+        operations: [makePrimaryInvoiceCreateOperation()],
+        cashCreditSlices: [slice({ heldCents: 6000, xeroCashCredit: { kind: "PREPAYMENT", remainingCents: 2000, syncedAt: new Date("2026-06-10T00:00:00.000Z") } })],
+      });
+      expect(stale.findings.map((finding) => finding.code)).not.toContain("CASH_CREDIT_SPEND_UNCONFIRMED");
+    });
+
+    it("reports a returned slice that still records a Xero allocation, and offers nothing", async () => {
+      const booking = await run({
+        bookings: [makeBooking()],
+        operations: [makePrimaryInvoiceCreateOperation()],
+        cashCreditSlices: [slice({ xeroAllocationId: "alloc_left" })],
+      });
+      expect(booking.findings.filter((finding) => finding.code === "CASH_CREDIT_XERO_ALLOCATION_UNRESOLVED")).toEqual([
+        expect.objectContaining({
+          severity: "warning",
+          safeToAutoApply: false,
+          actions: [],
+          details: expect.objectContaining({ problem: "ALLOCATION_LEFT_BEHIND", cashAllocationIds: ["slice_1"] }),
+        }),
+      ]);
+    });
+
+    it("reports nothing for a booking with no unsettled slice", async () => {
+      const booking = await run({ bookings: [makeBooking()], operations: [makePrimaryInvoiceCreateOperation()] });
+      expect(booking.findings.map((finding) => finding.code).filter((code) => code.startsWith("CASH_CREDIT_"))).toEqual([]);
+    });
   });
 
   describe("ordinary price-increase payment plan (#4413)", () => {

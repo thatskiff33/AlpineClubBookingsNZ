@@ -11,6 +11,7 @@ import type {
 } from "./xero-booking-repair-types";
 import { getBlockingOperation, isStuckOperation } from "./xero-booking-repair-object-resolution";
 import { addAction, addFinding, addResolvedInXeroFinding, buildRetryAction } from "./xero-booking-repair-findings";
+import { addCashCreditFindings, unfinishedCashReturnOperation } from "./xero-booking-repair-cash-credit";
 
 /**
  * A retry action, auto-applied only where Xero did not refuse the operation
@@ -168,6 +169,7 @@ export function addAppliedCreditFindings(
 ): void {
   addUnallocatedCardAppliedCreditFindings(findings, actionMap, context);
   addCreditNoteSpentOutsideFindings(findings, context); // #4220
+  addCashCreditFindings(findings, actionMap, context); // #5204
 }
 
 /**
@@ -178,12 +180,32 @@ export function addAppliedCreditFindings(
  * arm waits: it offers that operation's retry, or reports the wait, and queues
  * no clearing note beside it. A failed or partial row that cannot be retried
  * will not run again, so it is not waited for. Returns whether it is waiting.
+ *
+ * #5204 (`INV-PAY-163`): an overpayment return that has not succeeded is always
+ * waited for, failed or not, as is any cent still marked returning: the return
+ * takes cents off the invoice and queues its own note for them, so a note
+ * sized now would clear them twice. Its failure is reported with its retry by
+ * `addCashCreditFindings`.
  */
 export function waitForAppliedCreditWorkBeforeClearing(
   findings: MutableFinding[],
   actionMap: Map<string, BookingXeroRepairAction>,
   context: BookingClassificationContext,
 ): boolean {
+  const cashReturn = unfinishedCashReturnOperation(context);
+  if ((cashReturn && cashReturn.kind !== "resolved") || (context.cashCreditSlices ?? []).some((slice) => slice.returningCents > 0)) {
+    const operation = cashReturn && cashReturn.kind !== "resolved" ? cashReturn.operation : null;
+    addFinding(findings, {
+      code: "BLOCKED_BY_XERO_OPERATION",
+      severity: "warning",
+      summary:
+        "A cancelled booking's invoice-clearing note waits for the return of its overpayment-backed credit to Xero, which takes cents off the invoice and clears them itself.",
+      safeToAutoApply: false,
+      details: operation ? { operationId: operation.id, operationStatus: operation.status } : {},
+      actionKeys: [],
+    });
+    return true;
+  }
   const blocking = [
     getBlockingOperation(context.paymentOperations, "INVOICE", "CREATE", { payloadQueueType: XERO_OUTBOX_BOOKING_INVOICE_TYPE }),
     getBlockingOperation(context.paymentOperations, "ALLOCATION", "ALLOCATE", { payloadQueueType: XERO_OUTBOX_APPLIED_CREDIT_ALLOCATION_TYPE }),
