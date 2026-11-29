@@ -208,8 +208,8 @@ export type XeroInvoiceEmailPolicy =
  * behind it holding one of its own), so it records what its email GATE returned
  * rather than what this function said. It used to record this answer
  * unconditionally, and on a copy whose organiser had "No emails" on, the sync
- * payload asserted `invoiceEmailWithheldByNoEmails: true` AND
- * `invoiceEmailWithheldForEnvironment: true` — two reasons claiming one event,
+ * payload asserted the "No emails" withhold AND the environment withhold
+ * together — two reasons claiming one event,
  * which is precisely the conflation INV-CONFIG-004 exists to forbid (#3035
  * review).
  */

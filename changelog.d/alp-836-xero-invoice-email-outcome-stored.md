@@ -17,6 +17,9 @@
   A group organiser's booking page now says "Invoice emailed" only when Xero
   accepted the email. It used to say so for every finished group invoice,
   including one the club had held back; those now read "Invoice raised".
+  While an upgrade is switching over, or after rolling back to an earlier
+  release, a group invoice finished by this release can read "Invoice raised"
+  on the earlier one although it was emailed.
 
   Rows stored before this release keep their blanked values. A card invoice row
   left Partial by an earlier repair can be closed by pressing Retry once: it

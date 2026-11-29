@@ -2573,6 +2573,7 @@ describe("createXeroInvoiceForBooking", () => {
       expect.objectContaining({
         status: "SUCCEEDED",
         responsePayload: expect.objectContaining({
+          invoiceSendAccepted: true,
           invoiceSendResponse: {},
           invoiceSendSkipped: false,
         }),

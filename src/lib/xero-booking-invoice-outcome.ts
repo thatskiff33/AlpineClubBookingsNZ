@@ -83,9 +83,10 @@
  * rule matches (`INV-INT-026`), and the names are written and read in this one
  * module:
  * {@link storedXeroInvoiceSendOutcome} is the only place that spells them for a
- * writer, {@link readXeroInvoiceOperationOutcome} the only place that reads
- * them. The fields a caller reads keep their names; only the stored spelling
- * changed. `xero-booking-invoice-outcome-contract.test.ts` sends the builder's
+ * writer, {@link readXeroInvoiceOperationOutcome} the only place that reads a
+ * stored row. The late-PARTIAL trace names two of them, off a payload not yet
+ * stored, and takes the spelling from {@link StoredXeroInvoiceSendKey}. The
+ * fields a caller reads keep their names; only the stored spelling changed. `xero-booking-invoice-outcome-contract.test.ts` sends the builder's
  * output through the real `sanitizeForJson` and reads it back, so a key renamed
  * into a redacted spelling fails there.
  *
@@ -268,21 +269,30 @@ type InvoiceSendRead = Pick<
  *
  * - The payment leg ran (`payment` or `paymentError` is set): a card invoice.
  *   The writer records a Xero payment only for a card payment and emails the
- *   invoice only for an Internet Banking one, and has since the email existed,
- *   so this row was never due an email and no fault is read. That is what lets
- *   a card row an officer repairs close SUCCEEDED, and one the repair left
- *   PARTIAL before #5420 be retried to SUCCEEDED.
+ *   invoice only for an Internet Banking one, so this row was never due an
+ *   email and no fault is read. That is what lets a card row an officer repairs
+ *   close SUCCEEDED, and one the repair left PARTIAL before #5420 be retried to
+ *   SUCCEEDED.
  * - Otherwise it reads as it always has: a fault of unknown cause wherever the
  *   key was written. On a PARTIAL row that is true, since only an email fault
  *   makes an Internet Banking row PARTIAL; and the retry fence keeps refusing
  *   to record a payment against an invoice the member has not paid. Reading
  *   the lost keys as "nothing failed" instead would let that payment through.
  *
- * No withheld reason is recovered: each reads `false`, not recorded. Stated
- * limit: a card row repaired before #5420 with no cash to record (`payment`
- * null, `paymentSkipped` true) cannot be told from an Internet Banking row and
- * keeps reading as a fault; `zeroCashRepairOutcome` says why that is not
- * reached in practice.
+ * No withheld reason is recovered: each reads `false`, not recorded. Two
+ * stated limits:
+ *
+ * - a card row repaired before #5420 with no cash to record (`payment` null,
+ *   `paymentSkipped` true) cannot be told from an Internet Banking row and
+ *   keeps reading as a fault; `zeroCashRepairOutcome` says why that is not
+ *   reached in practice;
+ * - the two legs have been exclusive since `bb13c9961b` ("Fix Xero payment
+ *   source integrity", 7 Jun 2026). For the seven commits before it, on that
+ *   one day, the first Internet Banking build also recorded a payment for an
+ *   Internet Banking invoice already paid. A PARTIAL row from that build whose
+ *   email failed would read here as a card row, and Retry would be offered;
+ *   Xero refuses a payment over what an invoice is still owed. Whether any
+ *   club stores such a row is not checked here.
  */
 function readInvoiceSendStoredBefore5420(payload: Record<string, unknown>): InvoiceSendRead {
   const paymentLegRan = payload.payment != null || payload.paymentError != null;
