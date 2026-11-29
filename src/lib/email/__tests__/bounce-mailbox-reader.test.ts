@@ -77,6 +77,13 @@ describe("openBounceMailbox", () => {
     expect(imap.options?.tls).not.toHaveProperty("rejectUnauthorized", false);
   });
 
+  it("refuses a TLS version older than 1.2, whichever way the connection is encrypted", async () => {
+    await openBounceMailbox(CONNECTION, OPTIONS);
+    expect(imap.options?.tls).toEqual({ minVersion: "TLSv1.2" });
+    await openBounceMailbox({ ...CONNECTION, port: 143, tls: "STARTTLS" }, OPTIONS);
+    expect(imap.options?.tls).toEqual({ minVersion: "TLSv1.2" });
+  });
+
   it("insists on the STARTTLS upgrade when the club chose it, so the password never goes in cleartext", async () => {
     await openBounceMailbox({ ...CONNECTION, port: 143, tls: "STARTTLS" }, OPTIONS);
     expect(imap.options).toMatchObject({ secure: false, doSTARTTLS: true });

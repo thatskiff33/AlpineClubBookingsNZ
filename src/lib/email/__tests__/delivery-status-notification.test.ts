@@ -50,6 +50,14 @@ describe("parseDeliveryStatusNotification on each server's bounce", () => {
       recipient: { finalRecipient: "member@example.com", originalRecipient: null, action: "failed", status: "5.2.2" },
       messageId: "<e1f2a3b4-base64-sample@club.example.org>",
     },
+    {
+      // No blank line ends any part: each runs straight into the next delimiter,
+      // whose line break belongs to the delimiter (RFC 2046), and the returned
+      // headers' last line is the Message-ID.
+      name: "headers-end-at-boundary.txt",
+      recipient: { finalRecipient: "member@example.com", originalRecipient: null, action: "failed", status: "5.1.1" },
+      messageId: "<a4c81d07-closed-at-boundary-sample@club.example.org>",
+    },
   ])("reads the recipient, the outcome and the returned Message-ID from $name", ({ name, recipient, messageId }) => {
     expect(parseDeliveryStatusNotification(sample(name))).toEqual({
       recipients: [recipient],
@@ -119,25 +127,38 @@ describe("parseDeliveryStatusNotification on mail that is not a bounce, or is br
   });
 
   it("refuses an id or address carrying a control character, which would fail the email lookup itself", () => {
-    const raw = [
-      'Content-Type: multipart/report; report-type=delivery-status; boundary="b"',
-      "",
-      "--b",
-      "Content-Type: message/delivery-status",
-      "",
-      "Final-Recipient: rfc822; mem\u0000ber@example.com",
-      "Action: failed",
-      "Status: 5.1.1",
-      "--b",
-      "Content-Type: text/rfc822-headers",
-      "",
-      "Message-ID: <a\u0000b@club.example.org>",
-      "--b--",
-    ].join("\r\n");
-    expect(parseDeliveryStatusNotification(raw)).toEqual({
+    // Both parts end as a mail server writes them, with a blank line, so the
+    // header lines are read in full and it is the character check that refuses.
+    const report = (recipient: string, messageId: string) =>
+      [
+        'Content-Type: multipart/report; report-type=delivery-status; boundary="b"',
+        "",
+        "--b",
+        "Content-Type: message/delivery-status",
+        "",
+        `Final-Recipient: rfc822; ${recipient}`,
+        "Action: failed",
+        "Status: 5.1.1",
+        "",
+        "--b",
+        "Content-Type: text/rfc822-headers",
+        "",
+        `Message-ID: ${messageId}`,
+        "Subject: Your booking",
+        "",
+        "--b--",
+        "",
+      ].join("\r\n");
+    expect(parseDeliveryStatusNotification(report("member@example.com", "<ab@club.example.org>"))).toEqual({
+      recipients: [{ finalRecipient: "member@example.com", originalRecipient: null, action: "failed", status: "5.1.1" }],
+      originalMessageId: "<ab@club.example.org>",
+    });
+    expect(parseDeliveryStatusNotification(report("mem\u0000ber@example.com", "<a\u0000b@club.example.org>"))).toEqual({
       recipients: [{ finalRecipient: null, originalRecipient: null, action: "failed", status: "5.1.1" }],
       originalMessageId: null,
     });
+    // A bare id, without brackets, is held to the same characters.
+    expect(parseDeliveryStatusNotification(report("member@example.com", "a\u0007b@club.example.org"))?.originalMessageId).toBeNull();
   });
 
   it("keeps what a message cut short still holds, and never a partial last header line", () => {
@@ -178,6 +199,25 @@ describe("parseDeliveryStatusNotification on mail that is not a bounce, or is br
     // The same part with no closing delimiter may be cut short, so its last line still is not trusted.
     const cut = raw.slice(0, raw.indexOf("--B--") - 2);
     expect(parseDeliveryStatusNotification(cut)?.originalMessageId).toBeNull();
+  });
+
+  it("reads no more parts than its limit, so a report part after them is not reached", () => {
+    const withFillerParts = (count: number) =>
+      [
+        'Content-Type: multipart/report; report-type=delivery-status; boundary="b"',
+        "",
+        ...Array.from({ length: count }, (_, i) => ["--b", "Content-Type: text/plain", "", `filler ${i}`]).flat(),
+        "--b",
+        "Content-Type: message/delivery-status",
+        "",
+        "Final-Recipient: rfc822; member@example.com",
+        "Action: failed",
+        "Status: 5.1.1",
+        "--b--",
+      ].join("\r\n");
+    // The report part is the last one inside the limit, then the first one past it.
+    expect(parseDeliveryStatusNotification(withFillerParts(DSN_PARSE_LIMITS.maxParts - 1))?.recipients).toHaveLength(1);
+    expect(parseDeliveryStatusNotification(withFillerParts(DSN_PARSE_LIMITS.maxParts))).toBeNull();
   });
 
   it("reads no more recipients than its limit, however many a report lists", () => {

@@ -34,6 +34,13 @@ const P = "race-5517";
 const MEMBER = `${P}-member@example.com`;
 const NAMED_ID = `<${P}-named@club.example.org>`;
 const OTHER_ID = `<${P}-other@club.example.org>`;
+// Which clock: `new Date()` here is the frozen test clock, as in every suite
+// (docs/TESTING.md, "The frozen test clock"), and the job's own `now` reads the
+// same one. PostgreSQL's clock is real, and its column default would stamp an
+// email's `createdAt` with it, which the 30-day matching window then compares
+// against the frozen `now`. So each email below is created with
+// `createdAt: NOW`, and the window is tested on one clock, wherever the frozen
+// instant is moved to.
 const NOW = new Date();
 const savedAuthSecret = process.env.AUTH_SECRET;
 
@@ -72,7 +79,7 @@ let resetCache: (typeof import("@/lib/integration-credentials"))["resetIntegrati
   };
   const sent = (messageId: string, to = MEMBER) =>
     prisma.emailLog.create({
-      data: { to, subject: `${P} notice`, templateName: "booking-confirmed", status: "SENT", messageId, sentAt: NOW },
+      data: { to, subject: `${P} notice`, templateName: "booking-confirmed", status: "SENT", messageId, sentAt: NOW, createdAt: NOW },
     });
   const statusOf = async (id: string) => (await prisma.emailLog.findUniqueOrThrow({ where: { id } })).status;
   const suppression = () => prisma.emailSuppression.findUnique({ where: { email: MEMBER } });
