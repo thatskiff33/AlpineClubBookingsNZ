@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Disposable, loopback-only PostgreSQL proof for #4324, #3403, #4930, #4069, #5239 and #5298 in Sekreton.
+# Disposable, loopback-only PostgreSQL proof for #4324, #3403, #4930, #4069, #5239, #5298 and #5517 in Sekreton.
 set -euo pipefail
 
 # The cluster start lives in one sourced helper (INV-SSOT); it sets pg_dir,
@@ -46,6 +46,9 @@ files=(
   src/lib/__tests__/email-failure-requeue.realdb.test.ts
   # #5239: the Group Trip cover-freshness trigger and its evaluation races.
   src/lib/__tests__/kiosk-group-trip-freshness.realdb.test.ts
+  # #5517: a bounce read from the club's mailbox, through the real job, rule,
+  # settings and credential store, with the IMAP connection faked.
+  src/lib/email/__tests__/bounce-mailbox.realdb.test.ts
 )
 # An explicit report plus the existing validator rejects green describe.skip.
 pnpm exec vitest run --maxWorkers=1 --reporter=json --outputFile="$race_dir/report.json" "${files[@]}"

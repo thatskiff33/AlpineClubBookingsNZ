@@ -1,0 +1,183 @@
+/**
+ * Real-PostgreSQL proof for #5517 (`INV-INT-045`): a bounce read from the
+ * club's mailbox, through the real job, adapter, feedback rule, settings and
+ * credential store, with only the IMAP connection replaced by a fake mailbox.
+ *
+ * 1. A Full Admin's save stores the server and the encrypted password together;
+ *    the job reads both, applies a permanent bounce to the one email it names,
+ *    blocks the address, and saves its read position (UIDs as BIGINT).
+ * 2. The same message read again after the position is lost changes nothing.
+ * 3. A forged report (an id the app never issued) and a report naming another
+ *    address change nothing.
+ * 4. A position write from a run that read a mailbox an admin has since
+ *    replaced is dropped.
+ *
+ * Ordinary Vitest runs skip the file; Sekreton's `kept-change-realdb` check
+ * runs it against a disposable loopback PostgreSQL. It cleans its own
+ * `race-5517` rows and the bounce mailbox singleton.
+ */
+import { readFileSync } from "node:fs";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { assertSafeRaceDbUrl } from "../../__tests__/support/race-db-url";
+
+vi.mock("server-only", () => ({}));
+
+const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
+const RACE_DB_URL = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
+
+const P = "race-5517";
+const MEMBER = `${P}-member@example.com`;
+const NAMED_ID = `<${P}-named@club.example.org>`;
+const OTHER_ID = `<${P}-other@club.example.org>`;
+const NOW = new Date();
+const savedAuthSecret = process.env.AUTH_SECRET;
+
+/** The Postfix sample, about `messageId`, to `recipient`. */
+function postfixBounce(messageId: string, recipient = MEMBER): Buffer {
+  const raw = readFileSync(new URL("./fixtures/bounces/postfix-permanent.txt", import.meta.url), "latin1")
+    .replace("<0f6b2a1c-postfix-sample@club.example.org>", messageId)
+    .replace(/member@example\.com/g, recipient);
+  return Buffer.from(raw, "latin1");
+}
+
+/** A mailbox holding these messages under UIDVALIDITY 4000000000 (above Int's range). */
+function fakeMailbox(messages: Array<{ uid: bigint; raw: Buffer }>) {
+  return vi.fn(async () => ({
+    uidValidity: 4_000_000_000n,
+    uidsAfter: async (after: bigint, limit: number) => messages.map((m) => m.uid).filter((uid) => uid > after).slice(0, limit),
+    deliveryReports: async (uids: readonly bigint[]) => new Set(uids),
+    source: async (uid: bigint) => messages.find((m) => m.uid === uid)?.raw ?? null,
+    close: async () => undefined,
+  }));
+}
+
+let prisma: (typeof import("@/lib/prisma"))["prisma"];
+let config: typeof import("../bounce-mailbox-config");
+let runBounceMailboxJob: (typeof import("../bounce-mailbox-job"))["runBounceMailboxJob"];
+let resetCache: (typeof import("@/lib/integration-credentials"))["resetIntegrationCredentialCacheForTests"];
+
+(RUN ? describe : describe.skip)("bounces read from the club's mailbox - real PostgreSQL (#5517)", { timeout: 120_000 }, () => {
+  let adminId: string;
+
+  const cleanUp = async () => {
+    await prisma.emailLog.deleteMany({ where: { to: { startsWith: P } } });
+    await prisma.emailSuppression.deleteMany({ where: { email: { startsWith: P } } });
+    await prisma.bounceMailboxSettings.deleteMany({});
+    await prisma.integrationCredential.deleteMany({ where: { provider: "bounce-mailbox" } });
+  };
+  const sent = (messageId: string, to = MEMBER) =>
+    prisma.emailLog.create({
+      data: { to, subject: `${P} notice`, templateName: "booking-confirmed", status: "SENT", messageId, sentAt: NOW },
+    });
+  const statusOf = async (id: string) => (await prisma.emailLog.findUniqueOrThrow({ where: { id } })).status;
+  const suppression = () => prisma.emailSuppression.findUnique({ where: { email: MEMBER } });
+
+  beforeAll(async () => {
+    assertSafeRaceDbUrl(RACE_DB_URL, "bounce mailbox proof");
+    process.env.DATABASE_URL = RACE_DB_URL;
+    // The credential store refuses a placeholder auth secret.
+    process.env.AUTH_SECRET = "race5517Only_8c1f4e2a9b7d3c6e0f5a2b8d4c1e7f93";
+    ({ prisma } = await import("@/lib/prisma"));
+    config = await import("../bounce-mailbox-config");
+    ({ runBounceMailboxJob } = await import("../bounce-mailbox-job"));
+    ({ resetIntegrationCredentialCacheForTests: resetCache } = await import("@/lib/integration-credentials"));
+    const admin = await prisma.member.create({
+      data: { email: `${P}-admin@example.com`, firstName: "Race", lastName: "Admin", passwordHash: "not-a-real-hash" },
+    });
+    adminId = admin.id;
+  }, 60_000);
+
+  beforeEach(async () => {
+    await cleanUp();
+    resetCache();
+  });
+
+  afterAll(async () => {
+    await cleanUp();
+    await prisma.auditLog.deleteMany({ where: { memberId: adminId } });
+    await prisma.member.deleteMany({ where: { id: adminId } });
+    if (savedAuthSecret === undefined) delete process.env.AUTH_SECRET;
+    else process.env.AUTH_SECRET = savedAuthSecret;
+  });
+
+  async function nameMailbox(host = "mail.club.example.org") {
+    await config.saveBounceMailboxSettings({
+      draft: { host, port: 993, tls: "IMPLICIT", username: `${P}-bounces@club.example.org`, folder: "INBOX" },
+      password: "correct horse",
+      actor: { kind: "admin", memberId: adminId },
+    });
+  }
+
+  it("applies a bounce to the one email it names, blocks the address, and records where it got to", async () => {
+    const named = await sent(NAMED_ID);
+    const other = await sent(OTHER_ID);
+    await nameMailbox();
+    const open = fakeMailbox([{ uid: 3_000_000_001n, raw: postfixBounce(NAMED_ID) }]);
+
+    await expect(runBounceMailboxJob({ open })).resolves.toMatchObject({ status: "SUCCESS", bouncesApplied: 1, emailsMarked: 1 });
+
+    expect(open).toHaveBeenCalledWith(expect.objectContaining({ host: "mail.club.example.org", password: "correct horse" }));
+    expect(await statusOf(named.id)).toBe("BOUNCED");
+    expect(await statusOf(other.id)).toBe("SENT");
+    expect(await suppression()).toMatchObject({ eventCount: 1, lastBounceSubType: "5.1.1" });
+    expect((await suppression())?.suppressedAt).not.toBeNull();
+    expect(await prisma.bounceMailboxSettings.findUniqueOrThrow({ where: { id: "default" } })).toMatchObject({
+      uidValidity: 4_000_000_000n,
+      lastSeenUid: 3_000_000_001n,
+      lastCheckOutcome: "OK",
+      lastBouncesApplied: 1,
+    });
+  });
+
+  it("changes nothing reading the same bounce again", async () => {
+    await sent(NAMED_ID);
+    await nameMailbox();
+    const message = { uid: 7n, raw: postfixBounce(NAMED_ID) };
+    await runBounceMailboxJob({ open: fakeMailbox([message]) });
+    const before = await suppression();
+    // The position is lost, so the job reads the message a second time.
+    await prisma.bounceMailboxSettings.update({ where: { id: "default" }, data: { uidValidity: null, lastSeenUid: null } });
+
+    await expect(runBounceMailboxJob({ open: fakeMailbox([message]) })).resolves.toMatchObject({
+      bouncesApplied: 0,
+      reportsNamingNoEmail: 1,
+    });
+    expect(await suppression()).toEqual(before);
+  });
+
+  it("changes nothing for a forged id or another address", async () => {
+    const named = await sent(NAMED_ID);
+    await nameMailbox();
+    await runBounceMailboxJob({
+      open: fakeMailbox([
+        { uid: 1n, raw: postfixBounce(`<${P}-never-issued@club.example.org>`) },
+        { uid: 2n, raw: postfixBounce(NAMED_ID, `${P}-victim@example.com`) },
+      ]),
+    });
+    expect(await statusOf(named.id)).toBe("SENT");
+    expect(await prisma.emailSuppression.count({ where: { email: { startsWith: P } } })).toBe(0);
+  });
+
+  it("drops a run's record once an admin has named another mailbox", async () => {
+    await nameMailbox();
+    const read = await config.resolveBounceMailboxConnection();
+    if (read.state !== "ready") throw new Error("expected a ready mailbox");
+    await nameMailbox("imap.elsewhere.example.net");
+
+    await expect(
+      config.recordBounceMailboxCheck({
+        mailbox: read.connection,
+        checkedAt: NOW,
+        outcome: "OK",
+        bouncesApplied: 0,
+        position: { uidValidity: 9n, lastSeenUid: 99n },
+      }),
+    ).resolves.toBe(false);
+    expect(await prisma.bounceMailboxSettings.findUniqueOrThrow({ where: { id: "default" } })).toMatchObject({
+      host: "imap.elsewhere.example.net",
+      uidValidity: null,
+      lastSeenUid: null,
+    });
+  });
+});

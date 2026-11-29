@@ -1121,6 +1121,5 @@ only when it names an email the app sent, to that address.
   the suppression loses that suppression.
 
 Pinned by `delivery-status-notification.test.ts`,
-`mailbox-bounce-feedback.test.ts`, `bounce-mailbox-job.test.ts`,
-`bounce-mailbox-reader.test.ts`, `bounce-mailbox-config.test.ts` and the
-route's `route.test.ts`.
+`mailbox-bounce-feedback.test.ts`, the `bounce-mailbox-*.test.ts` suites and,
+on PostgreSQL, `bounce-mailbox.realdb.test.ts`.
