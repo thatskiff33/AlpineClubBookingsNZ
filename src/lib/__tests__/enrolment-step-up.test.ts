@@ -58,7 +58,7 @@ vi.mock("@/lib/webauthn", () => ({
 }));
 
 vi.mock("@/lib/two-factor", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/two-factor")>()),
+  ...((await importOriginal()) as typeof import("@/lib/two-factor")),
   enrollTwoFactor: mocks.enrollTwoFactor,
   recordTwoFactorFailure: vi.fn().mockResolvedValue(null),
   verifyTotpCode: vi.fn().mockReturnValue(true),
