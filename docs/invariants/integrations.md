@@ -1108,10 +1108,11 @@ webhook is connected and the report passes that service's authenticity check.
 - **A deferral is not a bounce:** an event the service is still retrying
   changes nothing.
 - **Idempotent:** each report claims the `INV-INT-039` lease by its own id;
-  what it changes is `INV-INT-044`.
-- **Limits.** Mailgun signs no report body, so a captured signature is
-  accepted for a day. Matching by Message-ID misses an email whose header the
-  service replaced; the address is still blocked.
+  Mailgun's, which signs no report body, by its signed token too, so a used
+  token carries no other report; what it changes is `INV-INT-044`.
+- **Limits.** Matching by Message-ID misses an email whose header the service
+  replaced; the address is still blocked. A crash between the rule and the
+  lease's completion reapplies the report on takeover.
 
 Pinned by `mail-feedback-webhook.test.ts`, `mail-feedback-verify.test.ts`,
 `mail-feedback-adapters.test.ts` and `api-route-boundaries.test.ts`.

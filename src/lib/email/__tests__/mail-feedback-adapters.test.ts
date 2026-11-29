@@ -103,6 +103,7 @@ describe("the Mailgun adapter (#5520)", () => {
     expect(reportsOf("mailgun", failed("permanent"))).toEqual([
       {
         eventId: "2kFItcrLQuKTdp-Ia2Xr7w",
+        signatureId: `token:${"t".repeat(50)}`,
         logType: "permanent-bounce",
         event: {
           service: "mailgun",
@@ -126,6 +127,18 @@ describe("the Mailgun adapter (#5520)", () => {
 
   it("MUTATION: a temporary failure with no retry left is a temporary bounce", () => {
     expect(reportsOf("mailgun", failed("temporary", { code: 421 }))?.[0]?.event).toMatchObject({ kind: "temporary-bounce" });
+  });
+
+  it.each([["suppress-bounce"], ["suppress-unsubscribe"], ["suppress-complaint"]])(
+    "MUTATION: Mailgun declining to send (%s) changes nothing",
+    (reason) => {
+      const report = failed("permanent");
+      expect(reportsOf("mailgun", { ...report, "event-data": { ...report["event-data"], reason } })?.[0]?.event).toBeNull();
+    },
+  );
+
+  it("refuses a report with no signed token", () => {
+    expect(reportsOf("mailgun", { ...failed("permanent"), signature: {} })).toBeNull();
   });
 
   it("MUTATION: a complaint is a complaint", () => {
@@ -240,8 +253,14 @@ describe("the SendGrid adapter (#5520)", () => {
     ]);
   });
 
-  it("MUTATION: a blocked message is a temporary bounce", () => {
-    expect(reportsOf("sendgrid", [event({ type: "blocked" })])?.[0]?.event).toMatchObject({ kind: "temporary-bounce" });
+  it.each([["blocked"], [undefined]])("MUTATION: a bounce of type %s is a temporary bounce", (type) => {
+    expect(reportsOf("sendgrid", [event({ type })])?.[0]?.event).toMatchObject({ kind: "temporary-bounce" });
+  });
+
+  it("MUTATION: skips an entry it cannot deduplicate rather than refusing the batch", () => {
+    expect(reportsOf("sendgrid", [event({ sg_event_id: undefined }), "junk", event({ sg_event_id: "ok-1" })])?.map((r) => r.eventId)).toEqual([
+      "ok-1",
+    ]);
   });
 
   it("MUTATION: reads every event in a batch, a spam report as a complaint and a deferral as nothing", () => {
@@ -257,9 +276,8 @@ describe("the SendGrid adapter (#5520)", () => {
     ]);
   });
 
-  it("refuses a body that is not a batch, or an event with no id", () => {
+  it("refuses a body that is not a batch", () => {
     expect(reportsOf("sendgrid", event({}))).toBeNull();
-    expect(reportsOf("sendgrid", [event({ sg_event_id: undefined })])).toBeNull();
   });
 });
 

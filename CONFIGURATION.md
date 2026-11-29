@@ -2864,8 +2864,9 @@ A delay the service is still retrying (SendGrid `deferred`, Resend
 `email.delivery_delayed`, Postmark `Transient`, a Mailgun temporary failure with
 a retry scheduled) changes nothing, so a slow mail server cannot block a
 member's address; a temporary bounce counts toward the block only once the
-service has given up. Limits: Mailgun signs only a timestamp and token, so the
-app accepts a signature for up to a day; and where the app matches by
+service has given up. Mailgun signs only a timestamp and token, so the app
+honours each signed token once and for no more than a day. Limit: where the
+app matches by
 Message-ID (Mailgun, Resend, older emails elsewhere), an email whose header the
 service replaced is not marked, though the address is still blocked.
 

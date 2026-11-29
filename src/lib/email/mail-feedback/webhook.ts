@@ -104,6 +104,18 @@ export async function handleMailFeedbackWebhook(service: RelayMailService, reque
 
 type LogWebhook = (eventType: string, eventId: string, status: "success" | "failure", error?: string) => Promise<void>;
 
+/** Claim one lease; the token to complete or release it with, or the outcome that ends the report. */
+async function claim(
+  source: `mail-feedback-${RelayMailService}`,
+  eventId: string,
+  eventType: string,
+  startedAt: number,
+): Promise<{ leaseToken: Date } | "duplicate" | "in_progress"> {
+  const result = await claimWebhookEventLease({ source, eventId, eventType, now: new Date(startedAt) });
+  if (result.outcome === "claimed") return { leaseToken: result.leaseToken };
+  return result.outcome === "duplicate_completed" ? "duplicate" : "in_progress";
+}
+
 async function processReport(
   service: RelayMailService,
   report: FeedbackReport,
@@ -113,26 +125,29 @@ async function processReport(
   const source = `mail-feedback-${service}` as const;
   const eventType = `${service}.${report.logType}`;
   const { eventId } = report;
-  let leaseToken: Date | null = null;
+  // Leases this attempt holds: the signed value's (Mailgun's token), then the report's.
+  const held: Array<{ eventId: string; leaseToken: Date }> = [];
   try {
-    const claim = await claimWebhookEventLease({ source, eventId, eventType, now: new Date(startedAt) });
-    if (claim.outcome === "duplicate_completed") return "duplicate";
-    if (claim.outcome === "in_progress") {
-      await log(eventType, eventId, "failure", "Concurrent delivery already in progress (lease held); forcing a retry");
-      return "in_progress";
+    for (const id of report.signatureId ? [report.signatureId, eventId] : [eventId]) {
+      const claimed = await claim(source, id, eventType, startedAt);
+      if (claimed === "in_progress") {
+        await log(eventType, eventId, "failure", "Concurrent delivery already in progress (lease held); forcing a retry");
+        await releaseHeld(source, held, service);
+        return "in_progress";
+      }
+      if (claimed === "duplicate") {
+        // A used signature with another report is a replay; either way nothing changes.
+        await releaseHeld(source, held, service);
+        return "duplicate";
+      }
+      held.push({ eventId: id, leaseToken: claimed.leaseToken });
     }
-    leaseToken = claim.leaseToken;
     if (report.event) await applyDeliveryFeedback(report.event);
-    await completeWebhookEventLease({ source, eventId, leaseToken });
+    for (const lease of held) await completeWebhookEventLease({ source, ...lease });
     await log(eventType, eventId, "success");
     return "processed";
   } catch (err) {
-    if (leaseToken) {
-      const token = leaseToken;
-      await releaseWebhookEventLease({ source, eventId, leaseToken: token }).catch((cleanupError) => {
-        logger.error({ err: cleanupError, eventId, mailService: service }, "Failed to release a mail-service webhook claim after a handler failure");
-      });
-    }
+    await releaseHeld(source, held, service);
     reportWebhookError({
       tag: source,
       err,
@@ -141,5 +156,18 @@ async function processReport(
     });
     await log(eventType, eventId, "failure", err instanceof Error ? err.message : String(err));
     return "failed";
+  }
+}
+
+/** Give back the leases an attempt holds, so a redelivery can take them; a failure is only logged. */
+async function releaseHeld(
+  source: `mail-feedback-${RelayMailService}`,
+  held: ReadonlyArray<{ eventId: string; leaseToken: Date }>,
+  service: RelayMailService,
+): Promise<void> {
+  for (const lease of held) {
+    await releaseWebhookEventLease({ source, ...lease }).catch((cleanupError) => {
+      logger.error({ err: cleanupError, eventId: lease.eventId, mailService: service }, "Failed to release a mail-service webhook claim after a handler failure");
+    });
   }
 }

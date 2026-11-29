@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 
@@ -184,5 +185,39 @@ describe("the relay services' bounce and complaint webhook (#5520)", () => {
     expect(response.status).toBe(404);
     expect(mocks.applyRateLimit).not.toHaveBeenCalled();
     expectNothingChanged();
+  });
+
+  describe("Mailgun, whose signature does not cover the report", () => {
+    const KEY = "mailgun-signing-key-0123456789";
+    const signed = (id: string) => {
+      const timestamp = String(Math.floor(Date.now() / 1000));
+      const token = "t".repeat(50);
+      return {
+        signature: { timestamp, token, signature: createHmac("sha256", KEY).update(timestamp + token).digest("hex") },
+        "event-data": { event: "failed", severity: "permanent", id, recipient: "member@example.test" },
+      };
+    };
+
+    it("MUTATION: a used signature carrying another report changes nothing", async () => {
+      mocks.getIntegrationCredentialValue.mockResolvedValue(KEY);
+      mocks.claimWebhookEventLease.mockImplementation(async ({ eventId }: { eventId: string }) =>
+        eventId.startsWith("token:") ? { outcome: "duplicate_completed" } : { outcome: "claimed", leaseToken: LEASE },
+      );
+
+      const response = await post("mailgun", signed("forged-new-id"), null);
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toEqual({ received: true, processed: 0, duplicates: 1 });
+      expect(mocks.applyDeliveryFeedback).not.toHaveBeenCalled();
+    });
+
+    it("claims and completes both the token's lease and the report's", async () => {
+      mocks.getIntegrationCredentialValue.mockResolvedValue(KEY);
+
+      expect((await post("mailgun", signed("e-1"), null)).status).toBe(200);
+
+      expect(mocks.applyDeliveryFeedback).toHaveBeenCalledTimes(1);
+      expect(mocks.completeWebhookEventLease.mock.calls.map(([lease]) => lease.eventId)).toEqual([`token:${"t".repeat(50)}`, "e-1"]);
+    });
   });
 });

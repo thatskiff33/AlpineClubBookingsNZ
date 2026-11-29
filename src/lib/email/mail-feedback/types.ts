@@ -15,6 +15,13 @@ export type FeedbackReport = {
   logType: DeliveryFeedbackEvent["kind"] | "ignored";
   /** Null for a report the rule does not act on: a delivery, an open, a deferral the service will retry. */
   event: DeliveryFeedbackEvent | null;
+  /**
+   * For a service whose signature does not cover the report (Mailgun signs
+   * only a timestamp and token), the signed value that may be used once: it
+   * claims a lease of its own, so a captured signature cannot carry a
+   * different report.
+   */
+  signatureId?: string;
 };
 
 /**

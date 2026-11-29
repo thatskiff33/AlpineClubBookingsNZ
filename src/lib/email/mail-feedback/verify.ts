@@ -46,7 +46,8 @@ export function verifyWebhookPassword(authorization: string | null, password: st
  * How old a Mailgun signature may be. Mailgun signs `timestamp + token` only,
  * not the report, and says to check the timestamp without being "too
  * aggressive" because delivery can be delayed; it retries for eight hours.
- * A day bounds how long a captured signature could be replayed.
+ * A day bounds how long a signature is honoured; the webhook also honours
+ * each signed token only once (`FeedbackReport.signatureId`).
  */
 export const MAILGUN_SIGNATURE_MAX_AGE_SECONDS = 24 * 60 * 60;
 

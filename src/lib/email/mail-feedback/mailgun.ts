@@ -18,6 +18,9 @@ import { verifyMailgunSignature } from "./verify";
  *   with `severity: "temporary"` that carries `delivery-status.retry-seconds`
  *   is a deferral Mailgun will retry, and changes nothing, so a slow server
  *   cannot block an address; one with no retry left is a temporary bounce.
+ * - A `failed` whose `reason` starts `suppress-` is Mailgun declining to send
+ *   to an address already on its own list (bounced, unsubscribed or
+ *   complained), and changes nothing, as SendGrid's `dropped` does.
  * - `complained` is a complaint. Every other event changes nothing.
  * - `message.headers.message-id` is the Message-ID the app sent (Mailgun's
  *   reply to an SMTP send, `250 Great success`, names no id); `id` is the
@@ -39,6 +42,7 @@ function toEvent(data: Record<string, unknown>): DeliveryFeedbackEvent | null {
     providerDetail: providerDetail(severity, text(data.reason)),
   };
   if (eventName === "complained") return { ...base, kind: "complaint", complaintType: "not-given" };
+  if (text(data.reason)?.toLowerCase().startsWith("suppress-")) return null;
   if (severity?.toLowerCase() === "permanent") return { ...base, kind: "permanent-bounce" };
   const retrySeconds = Number(record(data["delivery-status"])["retry-seconds"]);
   if (Number.isFinite(retrySeconds) && retrySeconds > 0) return null;
@@ -50,10 +54,13 @@ export const mailgunAdapter: MailFeedbackAdapter = {
   verify: (request, signingKey) =>
     verifyMailgunSignature(parseJsonObject(request.rawBody)?.signature, signingKey, request.now),
   reports(request) {
-    const data = record(parseJsonObject(request.rawBody)?.["event-data"]);
+    const body = parseJsonObject(request.rawBody);
+    const data = record(body?.["event-data"]);
     const id = text(data.id);
-    if (!id || !text(data.event)) return null;
+    const token = text(record(body?.signature).token);
+    if (!id || !token || !text(data.event)) return null;
     const event = toEvent(data);
-    return [{ eventId: leaseEventId(id), logType: logTypeOf(event), event }];
+    // Mailgun's advice: honour each signed token once.
+    return [{ eventId: leaseEventId(id), logType: logTypeOf(event), event, signatureId: leaseEventId(`token:${token}`) }];
   },
 };
