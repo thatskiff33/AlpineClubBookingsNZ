@@ -47,13 +47,15 @@ reason: an age-up credit's failed row is retried through the stored-payload
   requeue, beside the admin grant credit note it mirrors.
 
 function: src/app/(admin)/admin/finance/subscriptions/_components/subscription-billing-panel.tsx#SubscriptionBillingPanel
-lines: 439
+lines: 444
 reason: the confirm dialog quotes the invoice and credit totals and the list
-  of adjustments renders beside the charges; both live in
-  age-up-adjustments-list.tsx, so only the calls remain here.
+  of adjustments renders beside the charges, and keeps its earlier wording for
+  a batch with no age-ups; the list and the totals live in
+  age-up-adjustments-list.tsx and membership-charge-calculation.ts, so only
+  the calls remain here.
 
 function: src/lib/membership-subscription-billing.ts#buildSubscriptionBillingPreview
-lines: 1826
+lines: 1829
 reason: the age-up planner must see each member at the point the season
   charge is judged, priced and put in the token, so its hooks sit inside the
   preview; the planner itself is subscription-age-up-billing.ts.
@@ -72,3 +74,9 @@ function: src/lib/xero-subscription-invoices.ts#createXeroMembershipSubscription
 lines: 420
 reason: marking a top-up's adjustment issued has to share the transaction that
   records the invoice, or a member could book against an invoice already sent.
+
+function: src/lib/nomination.ts#approveMemberApplication
+lines: 1103
+reason: one call that fills in an empty Joined Date with the approval day
+  (member-joined-date.ts), inside the approval's transaction beside the writes
+  that create and map the members; the file itself does not grow.
