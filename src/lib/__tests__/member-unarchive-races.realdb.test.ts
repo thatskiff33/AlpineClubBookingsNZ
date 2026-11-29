@@ -144,10 +144,13 @@ async function memberState(id: string) {
       { action: "ARCHIVE", status: "APPROVED" },
       { action: "UNARCHIVE", status: "APPROVED" },
     ]);
-    const audits = await prisma.auditLog.findMany({ where: { subjectMemberId: memberId }, orderBy: { createdAt: "asc" }, select: { action: true } });
-    expect(audits.map((row) => row.action)).toEqual([
-      "member_lifecycle.archive_requested",
+    // Every event is audited. Their order is asserted by the lifecycle rows
+    // above; audit rows written in the same frozen-clock instant share a
+    // createdAt, so their order is not defined (#5575).
+    const audits = await prisma.auditLog.findMany({ where: { subjectMemberId: memberId }, select: { action: true } });
+    expect(audits.map((row) => row.action).sort()).toEqual([
       "member_lifecycle.archive_approved",
+      "member_lifecycle.archive_requested",
       "member_lifecycle.unarchived",
     ]);
   });
