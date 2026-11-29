@@ -126,6 +126,16 @@ export function isDeliveryStatusReportContentType(value: string | null): boolean
 }
 
 /**
+ * True when a message's header block (as a mailbox returns it on its own,
+ * before the body is fetched) says the message is a delivery status
+ * notification, so only those bodies are read.
+ */
+export function isDeliveryStatusReportHeaders(rawHeaders: Buffer | string): boolean {
+  const text = typeof rawHeaders === "string" ? rawHeaders : rawHeaders.toString("latin1");
+  return isDeliveryStatusReportContentType(fieldValue(parseHeaderFields(text, true), "content-type"));
+}
+
+/**
  * The body parts between the boundary's delimiter lines. A message cut short
  * before its closing delimiter keeps the parts read so far, the last perhaps
  * partial.

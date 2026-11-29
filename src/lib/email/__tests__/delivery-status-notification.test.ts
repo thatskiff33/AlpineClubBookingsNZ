@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import {
   DSN_PARSE_LIMITS,
   isDeliveryStatusReportContentType,
+  isDeliveryStatusReportHeaders,
   parseDeliveryStatusNotification,
 } from "../delivery-status-notification";
 
@@ -156,5 +157,15 @@ describe("isDeliveryStatusReportContentType", () => {
     [null, false],
   ])("%s is %s", (value, expected) => {
     expect(isDeliveryStatusReportContentType(value)).toBe(expected);
+  });
+});
+
+describe("isDeliveryStatusReportHeaders", () => {
+  it("tells a bounce's header block from another message's, folded content type included", () => {
+    const headersOf = (name: string) => sample(name).split(/\n\n/)[0] + "\n\n";
+    expect(isDeliveryStatusReportHeaders(headersOf("postfix-permanent.eml"))).toBe(true);
+    expect(isDeliveryStatusReportHeaders(Buffer.from(headersOf("exchange-permanent.eml"), "latin1"))).toBe(true);
+    expect(isDeliveryStatusReportHeaders(headersOf("auto-reply.eml"))).toBe(false);
+    expect(isDeliveryStatusReportHeaders("")).toBe(false);
   });
 });
