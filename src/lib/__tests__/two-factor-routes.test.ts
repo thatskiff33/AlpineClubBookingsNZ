@@ -99,13 +99,17 @@ import { GET as setupTotp } from "@/app/api/auth/2fa/totp/setup/route";
 import { POST as regenerateRecoveryCodes } from "@/app/api/auth/2fa/recovery/regenerate/route";
 import { POST as passkeyRegisterOptions } from "@/app/api/auth/2fa/webauthn/register/options/route";
 import { POST as passkeyRegisterVerify } from "@/app/api/auth/2fa/webauthn/register/verify/route";
+import { authenticationAllowed } from "@/app/api/auth/2fa/webauthn/guard";
 
 function sessionGuard(overrides?: {
   required?: boolean;
   verified?: boolean;
   enrolled?: boolean;
   method?: "TOTP" | "EMAIL" | null;
+  /** A required officer whose app or passkey satisfies the rule (ALP-810). */
+  officerChallenge?: boolean;
 }) {
+  const officer = overrides?.officerChallenge === true;
   return {
     ok: true as const,
     session: {
@@ -113,6 +117,9 @@ function sessionGuard(overrides?: {
         id: "member-1",
         twoFactorRequired: overrides?.required ?? true,
         twoFactorVerified: overrides?.verified ?? false,
+        officerTwoFactorRequired: officer,
+        twoFactorSatisfiesOfficer: officer,
+        officerSignInChallenge: officer,
       },
     },
     member: {
@@ -387,5 +394,125 @@ describe("passkey registration while the sign-in challenge is owed", () => {
     expect(mocks.createPasskeyRegistrationOptions).toHaveBeenCalledWith(
       expect.objectContaining({ memberId: "member-1" }),
     );
+  });
+});
+
+// ALP-810 (INV-AUTH-012): with officer sign-in on and the module off, a required
+// officer who has an app or a passkey owes it at sign-in. The module-only
+// routes keep refusing that session, so it cannot swap in an emailed code.
+describe("an officer's sign-in challenge", () => {
+  const officerOnly = { required: false, verified: false, officerChallenge: true };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.applyRateLimit.mockReturnValue(null);
+  });
+
+  it.each([
+    ["an authenticator-app code", "TOTP", "TOTP"],
+    ["a recovery code", "RECOVERY", "TOTP"],
+    ["a recovery code beside an email method", "RECOVERY", "EMAIL"],
+  ] as const)("accepts %s with the module off", async (_name, method, enrolledMethod) => {
+    mocks.requireTwoFactorApiSession.mockResolvedValue(
+      sessionGuard({ ...officerOnly, enrolled: true, method: enrolledMethod }),
+    );
+
+    const response = await verifyCode(
+      request("/api/auth/2fa/verify", { method, code: "ABCD-EFGH-IJKL" }),
+    );
+
+    expect(response.status).toBe(200);
+    expect(mocks.markTwoFactorSessionVerified).toHaveBeenCalledWith(method);
+  });
+
+  it.each([
+    ["module off", false],
+    ["module on", true],
+  ])("refuses an emailed code, %s, without counting a failure", async (_name, required) => {
+    mocks.requireTwoFactorApiSession.mockResolvedValue(
+      sessionGuard({ required, officerChallenge: true, enrolled: true, method: "EMAIL" }),
+    );
+
+    const response = await verifyCode(
+      request("/api/auth/2fa/verify", { method: "EMAIL", code: "123456" }),
+    );
+
+    expect(response.status).toBe(403);
+    await expect(response.json()).resolves.toEqual({
+      error: "Use your authenticator app or passkey",
+    });
+    expect(mocks.verifyTwoFactorEmailCode).not.toHaveBeenCalled();
+    expect(mocks.recordTwoFactorFailure).not.toHaveBeenCalled();
+    expect(mocks.markTwoFactorSessionVerified).not.toHaveBeenCalled();
+  });
+
+  it("still takes a member's emailed code when the module is on", async () => {
+    mocks.requireTwoFactorApiSession.mockResolvedValue(
+      sessionGuard({ required: true, enrolled: true, method: "EMAIL" }),
+    );
+
+    const response = await verifyCode(
+      request("/api/auth/2fa/verify", { method: "EMAIL", code: "123456" }),
+    );
+
+    expect(response.status).toBe(200);
+  });
+
+  it("lets the officer start a passkey assertion and refuses one once verified", () => {
+    const pending = sessionGuard({ ...officerOnly, enrolled: false });
+    expect(
+      authenticationAllowed({ ...pending, request: request("/api/auth/2fa/webauthn/authenticate/options") }),
+    ).toBeNull();
+
+    const verified = sessionGuard({ ...officerOnly, verified: true });
+    expect(
+      authenticationAllowed({ ...verified, request: request("/api/auth/2fa/webauthn/authenticate/options") })
+        ?.status,
+    ).toBe(400);
+  });
+
+  it("refuses passkey registration until the officer's challenge is passed", async () => {
+    mocks.requireTwoFactorApiSession.mockResolvedValue(
+      sessionGuard({ ...officerOnly, enrolled: true, method: "TOTP" }),
+    );
+
+    const response = await passkeyRegisterOptions(
+      request("/api/auth/2fa/webauthn/register/options"),
+    );
+
+    expect(response.status).toBe(403);
+    expect(mocks.createPasskeyRegistrationOptions).not.toHaveBeenCalled();
+  });
+
+  it("refuses new recovery codes until the officer's challenge is passed", async () => {
+    mocks.requireTwoFactorApiSession.mockResolvedValue(
+      sessionGuard({ ...officerOnly, enrolled: true, method: "TOTP" }),
+    );
+
+    const response = await regenerateRecoveryCodes(
+      request("/api/auth/2fa/recovery/regenerate"),
+    );
+
+    expect(response.status).toBe(403);
+    expect(mocks.replaceRecoveryCodes).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["send an emailed code", () => sendEmailCode(request("/api/auth/2fa/email/send"))],
+    ["enrol an emailed code", () => enrollEmail(request("/api/auth/2fa/enroll/email", { code: "123456" }))],
+    ["set up an authenticator app", () => setupTotp()],
+    ["enrol an authenticator app", () => enrollTotp(request("/api/auth/2fa/enroll/totp", { secret: "BASE32SECRET", code: "123456" }))],
+  ])("keeps refusing to %s for an officer-only session", async (_name, call) => {
+    mocks.requireTwoFactorApiSession.mockResolvedValue(
+      sessionGuard({ ...officerOnly, enrolled: true, method: "TOTP" }),
+    );
+
+    const response = await call();
+
+    expect(response.status).toBeGreaterThanOrEqual(400);
+    expect(mocks.createTwoFactorEmailCode).not.toHaveBeenCalled();
+    expect(mocks.sendTwoFactorCodeEmail).not.toHaveBeenCalled();
+    expect(mocks.enrollTwoFactor).not.toHaveBeenCalled();
+    expect(mocks.generateTotpEnrollment).not.toHaveBeenCalled();
   });
 });

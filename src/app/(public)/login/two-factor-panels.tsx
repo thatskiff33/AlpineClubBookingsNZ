@@ -341,16 +341,24 @@ export function TwoFactorVerifyPanel({
   callbackUrl,
   enrolledMethod,
   hasPasskey = false,
+  emailAccepted = true,
   recoveryCodesRetired = false,
 }: {
   callbackUrl: string;
   enrolledMethod: "TOTP" | "EMAIL" | null;
   /** A passkey is saved. It sits beside the app or email code. */
   hasPasskey?: boolean;
+  /**
+   * False for an officer's challenge (ALP-810): an emailed code is not
+   * offered, leaving the passkey and a recovery code.
+   */
+  emailAccepted?: boolean;
   /** The member's saved recovery codes were retired by a key change (#4456). */
   recoveryCodesRetired?: boolean;
 }) {
-  const [method, setMethod] = useState<VerifyMethod>(enrolledMethod ?? "RECOVERY");
+  // The code the member may type besides a recovery code, if any.
+  const codeMethod = enrolledMethod === "EMAIL" && !emailAccepted ? null : enrolledMethod;
+  const [method, setMethod] = useState<VerifyMethod>(codeMethod ?? "RECOVERY");
   const [code, setCode] = useState("");
   const [emailSent, setEmailSent] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -446,9 +454,11 @@ export function TwoFactorVerifyPanel({
             anywhere in the tree — this card is the page's whole content. */}
         <CardTitle headingLevel={1}>Verify your sign-in</CardTitle>
         <CardDescription>
-          {enrolledMethod
+          {codeMethod
             ? "Enter a two-factor code to continue."
-            : "Use your passkey to continue."}
+            : enrolledMethod
+              ? "Use your passkey or a recovery code to continue."
+              : "Use your passkey to continue."}
         </CardDescription>
       </CardHeader>
       <form noValidate onSubmit={submitVerify}>
@@ -457,19 +467,23 @@ export function TwoFactorVerifyPanel({
 
           {recoveryCodesRetired ? (
             <RetiredRecoveryCodesNotice>
-              Sign in with your {enrolledMethod === "EMAIL" ? "email" : "app"} code, then
+              {codeMethod
+                ? `Sign in with your ${codeMethod === "EMAIL" ? "email" : "app"} code, then`
+                : "Sign in with your passkey, then"}{" "}
               generate new recovery codes from your profile.
             </RetiredRecoveryCodesNotice>
           ) : null}
 
           {enrolledMethod ? (
             <OptionCardGroup label="Verification method">
-              <OptionCard
-                icon={enrolledMethod === "EMAIL" ? Mail : KeyRound}
-                title={enrolledMethod === "EMAIL" ? "Email" : "App"}
-                selected={method === enrolledMethod}
-                onSelect={() => setMethod(enrolledMethod)}
-              />
+              {codeMethod ? (
+                <OptionCard
+                  icon={codeMethod === "EMAIL" ? Mail : KeyRound}
+                  title={codeMethod === "EMAIL" ? "Email" : "App"}
+                  selected={method === codeMethod}
+                  onSelect={() => setMethod(codeMethod)}
+                />
+              ) : null}
               <OptionCard
                 icon={ShieldCheck}
                 title="Recovery"
@@ -491,7 +505,7 @@ export function TwoFactorVerifyPanel({
             </Button>
           ) : null}
 
-          {enrolledMethod && method === "EMAIL" ? (
+          {codeMethod === "EMAIL" && method === "EMAIL" ? (
             <Button
               type="button"
               variant="outline"

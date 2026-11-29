@@ -135,6 +135,11 @@ declare module "next-auth" {
       twoFactorSatisfiesOfficer?: boolean;
       /** Epoch ms, or null when they are not required or they already satisfy. */
       officerTwoFactorGraceEndsAt?: number | null;
+      /**
+       * A required officer's app or passkey is owed at sign-in (ALP-810).
+       * Read through `signInChallengeOwed`, never on its own.
+       */
+      officerSignInChallenge?: boolean;
       /** A passkey is stored. The public key is not. Absent means none. */
       hasPasskey?: boolean;
       twoFactorMethod: "TOTP" | "EMAIL" | null;
