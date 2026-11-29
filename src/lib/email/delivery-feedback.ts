@@ -1,3 +1,5 @@
+import type { Prisma } from "@prisma/client";
+
 import logger from "@/lib/logger";
 import { prisma } from "@/lib/prisma";
 import {
@@ -28,6 +30,11 @@ import { MAIL_SERVICE_LABEL, type MailService } from "./provider-message-id";
  *   the one whose Message-ID header the report carries. Every other row to the
  *   address keeps its status. A report that names no email we can find marks
  *   nothing.
+ * - A bounce whose adapter already matched its email (the bounce mailbox,
+ *   #5517) is claimed on that row: the mark and the suppression are one
+ *   transaction, and the suppression is written only by the call whose mark
+ *   moved the row. Two readers of one report count it once, and a run that
+ *   dies part-way leaves neither write.
  * - A complaint marks nothing (owner decision D3, 27 Nov 2026): the email
  *   arrived, so its row keeps saying sent. Officers are told once per report,
  *   for each address it names, instead (`alertOfficersOfComplaint`, D4, D6).
@@ -65,7 +72,7 @@ type DeliveryFeedbackReport = {
    * The id the service gave the message when it accepted it
    * (`EmailLog.providerMessageId`). The mailbox adapter, whose mail server may
    * have given none, falls back to the Message-ID the app sent, so the
-   * suppression can still tell a repeat of one bounce from a new one.
+   * suppression still records which message its last bounce was about.
    */
   providerMessageId: string | null;
   /** Message-ID headers the app sent, when the report carries the original headers. */
@@ -73,7 +80,8 @@ type DeliveryFeedbackReport = {
   /**
    * The email an adapter has already matched the report to itself, or null.
    * The mailbox adapter sets it (#5517): it matches on the recipient as well,
-   * so the rule must mark that row and not re-choose by the ids alone.
+   * so the rule must mark that row and not re-choose by the ids alone, and it
+   * writes the suppression only when its own mark moved that row.
    */
   emailLogId: string | null;
   /** The service's own id for this report, which makes one complaint one alert. */
@@ -159,11 +167,14 @@ async function findNamedEmailId(event: DeliveryFeedbackEvent): Promise<string | 
   return byHeader?.id ?? null;
 }
 
-/** Mark the email a bounce names; 0 when it names none, or it is already marked. */
-async function markBouncedEmail(event: DeliveryFeedbackEvent & { kind: "permanent-bounce" | "temporary-bounce" }): Promise<number> {
-  const id = await findNamedEmailId(event);
-  if (!id) return 0;
-  const { count } = await prisma.emailLog.updateMany({
+type BounceFeedbackEvent = DeliveryFeedbackEvent & { kind: "permanent-bounce" | "temporary-bounce" };
+
+/**
+ * Move one email to `BOUNCED`, guarded on its status: 1 when this call moved
+ * it, 0 when it is already marked, was never sent, or is gone.
+ */
+async function markEmailBounced(db: Pick<Prisma.TransactionClient, "emailLog">, id: string, event: BounceFeedbackEvent): Promise<number> {
+  const { count } = await db.emailLog.updateMany({
     where: { id, status: { in: [...BOUNCE_MARKABLE_STATUSES] } },
     data: {
       status: "BOUNCED",
@@ -171,6 +182,12 @@ async function markBouncedEmail(event: DeliveryFeedbackEvent & { kind: "permanen
     },
   });
   return count;
+}
+
+/** Mark the email a bounce names; 0 when it names none, or it is already marked. */
+async function markBouncedEmail(event: BounceFeedbackEvent): Promise<number> {
+  const id = await findNamedEmailId(event);
+  return id ? markEmailBounced(prisma, id, event) : 0;
 }
 
 /**
@@ -206,15 +223,28 @@ export async function applyDeliveryFeedback(event: DeliveryFeedbackEvent) {
     return { recipients, emailLogsMarked: 0, suppressionsProcessed: 0, suppressionsActive: 0 };
   }
 
-  const suppressionResult = await recordEmailFeedbackSuppression(
-    recipients.map((email) => suppressionEvent(event, email)),
-  );
-
-  // The mark comes last: a source that reads a report again only while its
-  // email is unmarked (the bounce mailbox, #5517) then finishes a report whose
-  // run died between the two writes, and the suppression above, recognised by
-  // the event's id, is not counted twice.
-  const emailLogsMarked = event.kind === "complaint" ? 0 : await markBouncedEmail(event);
+  const suppressionEvents = recipients.map((email) => suppressionEvent(event, email));
+  const matchedEmailLogId = event.kind === "complaint" ? null : event.emailLogId;
+  let suppressionResult: Awaited<ReturnType<typeof recordEmailFeedbackSuppression>>;
+  let emailLogsMarked = 0;
+  if (event.kind !== "complaint" && matchedEmailLogId) {
+    // The adapter matched the email itself, so the mark is the claim: the
+    // suppression is written only by the call that moved the row, in the same
+    // transaction. A second reader of the same report waits on the row, finds
+    // it marked, and writes nothing; a run that dies leaves neither write, so
+    // the next read does both.
+    ({ emailLogsMarked, suppressionResult } = await prisma.$transaction(async (tx) => {
+      const marked = await markEmailBounced(tx, matchedEmailLogId, event);
+      if (marked === 0) return { emailLogsMarked: 0, suppressionResult: { processed: 0, suppressed: 0 } };
+      return { emailLogsMarked: marked, suppressionResult: await recordEmailFeedbackSuppression(suppressionEvents, tx) };
+    }));
+  } else {
+    // A report matched here by its ids: the suppression first, which the
+    // service's redelivery of the report is recognised by (`INV-INT-039`),
+    // then the mark.
+    suppressionResult = await recordEmailFeedbackSuppression(suppressionEvents);
+    if (event.kind !== "complaint") emailLogsMarked = await markBouncedEmail(event);
+  }
 
   // After the suppression is written, outside any transaction (there is none
   // here), and only while it is active, so the alert never says an address is

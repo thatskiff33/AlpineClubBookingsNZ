@@ -28,10 +28,10 @@ import { parseDeliveryStatusNotification, type DsnRecipient } from "./delivery-s
  *
  * Read twice, a bounce changes nothing the second time: its email is already
  * `BOUNCED`, which is not a status a bounce matches, so no event is built and
- * the suppression is not counted again. The mark is the rule's last write, so
- * a run that died before it reads the report again and finishes; the
- * suppression it had already written is recognised by the id the event
- * carries and not counted twice.
+ * the suppression is not counted again. The rule marks the email and writes
+ * the suppression as one transaction, the suppression only when its own mark
+ * moved the row: a run that died part-way left neither, so the next read does
+ * both, and two runs reading one report at once count it once.
  */
 
 /** How far back an email may have been sent for a bounce to be about it. Servers give up retrying within days. */
@@ -50,9 +50,12 @@ const MAX_ROWS_PER_MESSAGE_ID = 10;
 export type MailboxBounceOutcome =
   /** Not a delivery status notification, or one that reports no failure. */
   | "not-a-bounce"
-  /** A failure report that names no email the app sent to that address, or one already marked. */
+  /**
+   * A failure report that names no email the app sent to that address, or one
+   * already marked, by an earlier read or by another run reading it just now.
+   */
   | "names-no-email"
-  /** At least one email was matched and its bounce applied. */
+  /** At least one email was matched and this call applied its bounce. */
   | "applied";
 
 export type MailboxBounceResult = { outcome: MailboxBounceOutcome; emailLogsMarked: number };
@@ -82,7 +85,7 @@ type MatchedEmail = { id: string; to: string; messageId: string; providerMessage
  * stored server id when it has one (SES's, for a club on SES that also names
  * a mailbox, so a mailbox report and an SES report of one bounce count once),
  * else the Message-ID the app sent, the only id an ordinary mail server's
- * report has, so a report read again after a failed run counts once too.
+ * report has.
  */
 function mailboxBounceEvent(recipient: FailedRecipient, email: MatchedEmail): DeliveryFeedbackEvent {
   const kind = bounceKind(recipient.status);
@@ -126,26 +129,27 @@ export async function applyMailboxBounce(raw: Buffer | string, now: Date): Promi
     take: MAX_ROWS_PER_MESSAGE_ID,
   });
 
-  const applied = new Set<string>();
+  const matched = new Set<string>();
   let emailLogsMarked = 0;
   for (const recipient of failed) {
     const reported = [recipient.finalRecipient, recipient.originalRecipient]
       .filter((address): address is string => Boolean(address))
       .map(normalizeEmailAddress);
     const email = emails.find(
-      (row) => !applied.has(row.id) && row.messageId && reported.includes(normalizeEmailAddress(row.to)),
+      (row) => !matched.has(row.id) && row.messageId && reported.includes(normalizeEmailAddress(row.to)),
     );
     if (!email?.messageId) continue;
-    applied.add(email.id);
+    matched.add(email.id);
+    // 0 when another run marked the row first: that run wrote the suppression.
     const outcome = await applyDeliveryFeedback(mailboxBounceEvent(recipient, { ...email, messageId: email.messageId }));
     emailLogsMarked += outcome.emailLogsMarked;
   }
 
-  if (applied.size === 0) {
+  if (emailLogsMarked === 0) {
     // Counts only: the report's addresses and ids are a stranger's to choose.
     logger.info(
-      { failedRecipients: failed.length, emailsWithThatId: emails.length },
-      "A bounce in the club's bounce mailbox named no email the app sent to that address; nothing changed (#5517)",
+      { failedRecipients: failed.length, emailsWithThatId: emails.length, emailsMarkedElsewhere: matched.size },
+      "A bounce in the club's bounce mailbox named no email the app sent to that address, or one already marked; nothing changed (#5517)",
     );
     return { outcome: "names-no-email", emailLogsMarked: 0 };
   }

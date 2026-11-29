@@ -1,3 +1,5 @@
+import type { Prisma } from "@prisma/client";
+
 import { prisma } from "@/lib/prisma";
 import logger from "@/lib/logger";
 
@@ -76,7 +78,18 @@ export async function getActiveEmailSuppression(email: string) {
   });
 }
 
-export async function recordEmailFeedbackSuppression(events: EmailFeedbackSuppressionEvent[]) {
+/** The suppression table, on the shared client or inside a caller's transaction. */
+type EmailSuppressionStore = Pick<Prisma.TransactionClient, "emailSuppression">;
+
+/**
+ * Record each address's bounce or complaint. `db` is the caller's transaction
+ * when the record must commit or roll back with another write (the bounce
+ * mailbox's mark, #5517); otherwise each write commits on its own.
+ */
+export async function recordEmailFeedbackSuppression(
+  events: EmailFeedbackSuppressionEvent[],
+  db: EmailSuppressionStore = prisma,
+) {
   const now = new Date();
   const uniqueEvents = new Map<string, EmailFeedbackSuppressionEvent>();
 
@@ -91,7 +104,7 @@ export async function recordEmailFeedbackSuppression(events: EmailFeedbackSuppre
   let suppressed = 0;
 
   for (const event of uniqueEvents.values()) {
-    const existing = await prisma.emailSuppression.findUnique({
+    const existing = await db.emailSuppression.findUnique({
       where: { email: event.email },
     });
     if (existing && isSameFeedbackEvent(existing, event)) {
@@ -130,12 +143,12 @@ export async function recordEmailFeedbackSuppression(events: EmailFeedbackSuppre
     };
 
     if (existing) {
-      await prisma.emailSuppression.update({
+      await db.emailSuppression.update({
         where: { email: event.email },
         data,
       });
     } else {
-      await prisma.emailSuppression.create({
+      await db.emailSuppression.create({
         data: {
           email: event.email,
           ...data,

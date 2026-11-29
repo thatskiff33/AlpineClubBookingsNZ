@@ -52,8 +52,8 @@ function matches(row: Record<string, unknown>, where: Record<string, unknown>): 
 
 const newestFirst = (a: Row, b: Row) => b.createdAt.getTime() - a.createdAt.getTime();
 
-vi.mock("@/lib/prisma", () => ({
-  prisma: {
+vi.mock("@/lib/prisma", () => {
+  const client = {
     emailLog: {
       findMany: vi.fn(async ({ where, take }: { where: Record<string, unknown>; take?: number }) =>
         store.rows.filter((row) => matches(row, where)).sort(newestFirst).slice(0, take),
@@ -85,8 +85,25 @@ vi.mock("@/lib/prisma", () => ({
         return row;
       }),
     },
-  },
-}));
+  };
+  return {
+    prisma: {
+      ...client,
+      // One transaction, as PostgreSQL runs it: every write in it lands, or,
+      // when the work throws, none does.
+      $transaction: vi.fn(async (work: (tx: typeof client) => Promise<unknown>) => {
+        const before = structuredClone({ rows: store.rows, suppressions: store.suppressions });
+        try {
+          return await work(client);
+        } catch (error) {
+          store.rows = before.rows;
+          store.suppressions = before.suppressions;
+          throw error;
+        }
+      }),
+    },
+  };
+});
 vi.mock("@/lib/logger", () => ({ default: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } }));
 
 const { applyMailboxBounce, MAILBOX_BOUNCE_MATCH_WINDOW_DAYS } = await import("../mailbox-bounce-feedback");
@@ -124,6 +141,7 @@ function activeSuppression(email: string) {
 }
 
 beforeEach(() => {
+  vi.clearAllMocks();
   store.rows = [];
   store.suppressions = [];
 });
@@ -190,16 +208,54 @@ describe("applyMailboxBounce", () => {
     expect({ rows: store.rows, suppressions: store.suppressions }).toEqual(afterFirst);
   });
 
-  it("finishes a bounce whose run died after the suppression and before the mark, counting it once", async () => {
+  it("marks the email and writes the suppression as one transaction, the mark first", async () => {
     store.rows = [sentRow({ id: "first", messageId: SENDMAIL_ID })];
-    vi.mocked(prisma.emailLog.updateMany).mockRejectedValueOnce(new Error("connection lost"));
+    await applyMailboxBounce(sample("sendmail-expired.txt"), NOW);
+
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    const markedAt = vi.mocked(prisma.emailLog.updateMany).mock.invocationCallOrder[0];
+    const suppressedAt = vi.mocked(prisma.emailSuppression.create).mock.invocationCallOrder[0];
+    expect(markedAt).toBeLessThan(suppressedAt);
+  });
+
+  it("writes no suppression when another run marked the email first, so one temporary bounce is counted once", async () => {
+    store.rows = [sentRow({ id: "first", messageId: SENDMAIL_ID })];
+    // Both runs found the row still markable; the other one's mark then landed
+    // first, with the suppression it wrote, so this run's guarded mark moves nothing.
+    vi.mocked(prisma.emailLog.updateMany).mockImplementationOnce(async () => {
+      store.rows[0].status = "BOUNCED";
+      store.suppressions.push({
+        id: "sup-other-run",
+        email: "member@example.com",
+        eventCount: 1,
+        suppressedAt: null,
+        clearedAt: null,
+        lastEventType: "bounce",
+        lastProviderMessageId: SENDMAIL_ID,
+        lastBounceType: "Transient",
+        lastBounceSubType: "4.4.7",
+      });
+      return { count: 0 };
+    });
+
+    await expect(applyMailboxBounce(sample("sendmail-expired.txt"), NOW)).resolves.toEqual({
+      outcome: "names-no-email",
+      emailLogsMarked: 0,
+    });
+    expect(prisma.emailSuppression.findUnique).not.toHaveBeenCalled();
+    expect(prisma.emailSuppression.create).not.toHaveBeenCalled();
+    expect(prisma.emailSuppression.update).not.toHaveBeenCalled();
+    expect(store.suppressions).toEqual([expect.objectContaining({ eventCount: 1, suppressedAt: null })]);
+  });
+
+  it("leaves neither write when the run dies between them, and the next read does both, counting once", async () => {
+    store.rows = [sentRow({ id: "first", messageId: SENDMAIL_ID })];
+    vi.mocked(prisma.emailSuppression.create).mockRejectedValueOnce(new Error("connection lost"));
 
     await expect(applyMailboxBounce(sample("sendmail-expired.txt"), NOW)).rejects.toThrow("connection lost");
     expect(statusOf("first")).toBe("SENT");
-    expect(store.suppressions).toEqual([expect.objectContaining({ eventCount: 1 })]);
+    expect(store.suppressions).toEqual([]);
 
-    // The next run reads the report again: the row is still markable, and the
-    // suppression already holds this report's id, so it is not counted twice.
     await expect(applyMailboxBounce(sample("sendmail-expired.txt"), NOW)).resolves.toEqual({
       outcome: "applied",
       emailLogsMarked: 1,

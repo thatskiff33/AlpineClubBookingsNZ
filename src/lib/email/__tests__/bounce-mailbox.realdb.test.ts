@@ -9,9 +9,12 @@
  * 2. The same message read again after the position is lost changes nothing.
  * 3. A forged report (an id the app never issued) and a report naming another
  *    address change nothing.
- * 4. A position write from a run that read a mailbox an admin has since
+ * 4. Two runs reading one temporary bounce at once, both having found its
+ *    email still unmarked: one marks it and writes the suppression, the other
+ *    writes nothing, and neither fails on the suppression's unique address.
+ * 5. A position write from a run that read a mailbox an admin has since
  *    replaced is dropped.
- * 5. Two saves racing, one moving the server with a new password and one
+ * 6. Two saves racing, one moving the server with a new password and one
  *    changing only the port, both having read the old server: the move,
  *    queued first, lands and the port-only save is refused, so the old server
  *    never comes back beside the new password.
@@ -21,6 +24,7 @@
  * `race-5517` rows and the bounce mailbox singleton.
  */
 import { readFileSync } from "node:fs";
+import type { Prisma } from "@prisma/client";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { assertSafeRaceDbUrl } from "../../__tests__/support/race-db-url";
@@ -49,6 +53,14 @@ function postfixBounce(messageId: string, recipient = MEMBER): Buffer {
   const raw = readFileSync(new URL("./fixtures/bounces/postfix-permanent.txt", import.meta.url), "latin1")
     .replace("<0f6b2a1c-postfix-sample@club.example.org>", messageId)
     .replace(/member@example\.com/g, recipient);
+  return Buffer.from(raw, "latin1");
+}
+
+/** The sendmail sample, a temporary failure (4.4.7) after the retry period ran out, about `messageId`. */
+function expiredBounce(messageId: string): Buffer {
+  const raw = readFileSync(new URL("./fixtures/bounces/sendmail-expired.txt", import.meta.url), "latin1")
+    .replace("<5c2d0e91-sendmail-sample@club.example.org>", messageId)
+    .replace(/member@example\.com/g, MEMBER);
   return Buffer.from(raw, "latin1");
 }
 
@@ -173,15 +185,15 @@ let resetCache: (typeof import("@/lib/integration-credentials"))["resetIntegrati
     expect(await prisma.emailSuppression.count({ where: { email: { startsWith: P } } })).toBe(0);
   });
 
-  /** Hold the settings row's lock until released, so both saves read it and then queue behind it. */
-  async function holdSettingsRow() {
+  /** Hold a row lock, taken by `lock`, until released, so writers of that row queue behind it. */
+  async function holdRowLock(lock: (tx: Prisma.TransactionClient) => Promise<unknown>) {
     let release!: () => void;
     const held = new Promise<void>((resolve) => (release = resolve));
     let locked!: () => void;
     const lockTaken = new Promise<void>((resolve) => (locked = resolve));
     const holder = prisma.$transaction(
       async (tx) => {
-        await tx.$queryRaw`SELECT id FROM "BounceMailboxSettings" WHERE id = 'default' FOR UPDATE`;
+        await lock(tx);
         locked();
         await held;
       },
@@ -194,17 +206,63 @@ let resetCache: (typeof import("@/lib/integration-credentials"))["resetIntegrati
     };
   }
 
-  async function waitForLockWaiters(n: number) {
+  /** Hold the settings row's lock until released, so both saves read it and then queue behind it. */
+  const holdSettingsRow = () =>
+    holdRowLock((tx) => tx.$queryRaw`SELECT id FROM "BounceMailboxSettings" WHERE id = 'default' FOR UPDATE`);
+
+  async function waitForLockWaiters(n: number, table: "BounceMailboxSettings" | "EmailLog" = "BounceMailboxSettings") {
     for (let attempt = 0; attempt < 200; attempt += 1) {
       const [row] = await prisma.$queryRaw<{ waiting: number }[]>`
         SELECT count(*)::int AS waiting FROM pg_stat_activity
         WHERE datname = current_database() AND wait_event_type = 'Lock'
-          AND query LIKE '%"BounceMailboxSettings"%'`;
+          AND query LIKE ${`%"${table}"%`}`;
       if ((row?.waiting ?? 0) >= n) return;
       await new Promise((resolve) => setTimeout(resolve, 25));
     }
-    throw new Error(`never saw ${n} queued lock waits`);
+    throw new Error(`never saw ${n} queued lock waits on ${table}`);
   }
+
+  /** What two runs that read one temporary bounce must leave: one mark, one count, the address not yet blocked. */
+  async function expectCountedOnce(emailLogId: string, runs: PromiseSettledResult<Awaited<ReturnType<typeof runBounceMailboxJob>>>[]) {
+    expect(runs.map((run) => (run.status === "rejected" ? String(run.reason) : run.status))).toEqual(["fulfilled", "fulfilled"]);
+    const applied = runs.map((run) => (run.status === "fulfilled" && run.value.status === "SUCCESS" ? run.value.bouncesApplied : 0));
+    expect([...applied].sort()).toEqual([0, 1]);
+    expect(await statusOf(emailLogId)).toBe("BOUNCED");
+    expect(await suppression()).toMatchObject({ eventCount: 1, suppressedAt: null, lastBounceSubType: "4.4.7" });
+  }
+
+  it("counts one temporary bounce once when two runs reach its email together", async () => {
+    const named = await sent(NAMED_ID);
+    await nameMailbox();
+    const message = { uid: 11n, raw: expiredBounce(NAMED_ID) };
+    // Both runs find the email unmarked, then queue on its row to mark it.
+    const release = await holdRowLock((tx) => tx.$queryRaw`SELECT id FROM "EmailLog" WHERE id = ${named.id} FOR UPDATE`);
+    const both = Promise.allSettled([
+      runBounceMailboxJob({ open: fakeMailbox([message]) }),
+      runBounceMailboxJob({ open: fakeMailbox([message]) }),
+    ]);
+    await waitForLockWaiters(2, "EmailLog");
+    await release();
+
+    await expectCountedOnce(named.id, await both);
+  });
+
+  it("counts one temporary bounce once across runs started together, round after round", async () => {
+    for (let round = 0; round < 5; round += 1) {
+      await cleanUp();
+      resetCache();
+      const named = await sent(NAMED_ID);
+      await nameMailbox();
+      const message = { uid: 11n, raw: expiredBounce(NAMED_ID) };
+
+      const runs = await Promise.allSettled([
+        runBounceMailboxJob({ open: fakeMailbox([message]) }),
+        runBounceMailboxJob({ open: fakeMailbox([message]) }),
+      ]);
+
+      await expectCountedOnce(named.id, runs);
+    }
+  });
 
   it("never puts the old server back beside a new password when two saves race", async () => {
     await nameMailbox();
