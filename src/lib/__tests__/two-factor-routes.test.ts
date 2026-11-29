@@ -254,6 +254,29 @@ describe("two-factor auth routes", () => {
     expect(mocks.markTwoFactorSessionVerified).not.toHaveBeenCalled();
   });
 
+  // #5610: a refused code that leaves a lock in force (set by this failure, or
+  // written by another request since the route's check) is answered as the
+  // check answers a locked member.
+  it("answers a refused code with the lockout response when a lock is in force once it is counted", async () => {
+    const lockedUntil = new Date(Date.now() + 15 * 60 * 1000);
+    mocks.requireTwoFactorApiSession.mockResolvedValue(
+      sessionGuard({ enrolled: true, method: "TOTP" }),
+    );
+    mocks.claimStoredTotpCode.mockResolvedValueOnce(false);
+    mocks.recordTwoFactorFailure.mockResolvedValueOnce(lockedUntil);
+
+    const response = await verifyCode(
+      request("/api/auth/2fa/verify", { method: "TOTP", code: "123456" }),
+    );
+
+    expect(response.status).toBe(429);
+    await expect(response.json()).resolves.toEqual({
+      error: "Too many invalid two-factor attempts",
+      lockedUntil: lockedUntil.toISOString(),
+    });
+    expect(mocks.markTwoFactorSessionVerified).not.toHaveBeenCalled();
+  });
+
   it("verifies recovery codes for enrolled accounts", async () => {
     mocks.requireTwoFactorApiSession.mockResolvedValue(
       sessionGuard({ enrolled: true, method: "TOTP" }),

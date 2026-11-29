@@ -78,7 +78,13 @@ export async function POST(request: NextRequest) {
   }
 
   if (!valid) {
-    await recordTwoFactorFailure(guard.member.id);
+    // A lock in force once this failure is counted (set by it, or written by
+    // another request since the check above, which the claim then refused) is
+    // answered as the check above answers a locked member (#5610), as the
+    // identity re-check already does.
+    const lockedUntil = await recordTwoFactorFailure(guard.member.id);
+    const lockedOut = twoFactorLockoutResponse({ ...guard.member, twoFactorLockedUntil: lockedUntil });
+    if (lockedOut) return lockedOut;
     return NextResponse.json({ error: "Invalid code" }, { status: 400 });
   }
 

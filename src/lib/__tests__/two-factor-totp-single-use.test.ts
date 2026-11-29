@@ -44,6 +44,8 @@ const store = vi.hoisted(() => ({
   afterRead: null as null | ((row: MemberRow) => void),
   /** Runs once just after the next `updateManyAndReturn` applies, as a concurrent writer landing then. */
   afterReturningWrite: null as null | ((row: MemberRow) => void),
+  /** Runs once just after the next `updateMany` is evaluated, matched or not. */
+  afterGuardedWrite: null as null | ((row: MemberRow) => void),
 }));
 
 const mockPrisma = vi.hoisted(() => {
@@ -95,7 +97,15 @@ vi.mock("@/lib/two-factor-api", () => ({
   passwordChangeRequiredResponse: vi.fn(() =>
     NextResponse.json({ error: "Password change required" }, { status: 403 }),
   ),
-  twoFactorLockoutResponse: vi.fn(() => null),
+  // As two-factor-routes.test.ts stands it in: 429 with the lock while one is in force.
+  twoFactorLockoutResponse: vi.fn((member: { twoFactorLockedUntil?: Date | null }) =>
+    member.twoFactorLockedUntil && member.twoFactorLockedUntil.getTime() > Date.now()
+      ? NextResponse.json(
+          { error: "Too many invalid two-factor attempts", lockedUntil: member.twoFactorLockedUntil.toISOString() },
+          { status: 429 },
+        )
+      : null,
+  ),
 }));
 vi.mock("@/lib/login-throttle", () => ({
   claimPasswordAttempt: vi.fn().mockResolvedValue({ allowed: true }),
@@ -150,6 +160,13 @@ function applyWrite(row: MemberRow, data: WriteData) {
   }
 }
 
+/** The enrolment proof for `code`, which must match (the parameter takes no null). */
+function proofFor(secret: string, code: string) {
+  const proof = verifyTotpEnrolmentCode(secret, code);
+  if (!proof) throw new Error("the enrolment code did not verify");
+  return proof;
+}
+
 function storedRow(overrides: Partial<MemberRow> = {}): MemberRow {
   return {
     id: MEMBER_ID,
@@ -197,6 +214,7 @@ beforeEach(() => {
   store.row = storedRow();
   store.afterRead = null;
   store.afterReturningWrite = null;
+  store.afterGuardedWrite = null;
 
   mockPrisma.member.findUnique.mockImplementation(async ({ where }: { where: { id: string } }) => {
     if (where.id !== store.row.id) return null;
@@ -226,9 +244,12 @@ beforeEach(() => {
   );
   mockPrisma.member.updateMany.mockImplementation(
     async ({ where, data }: { where: Record<string, unknown>; data: WriteData }) => {
-      if (!matchesWhere(store.row as unknown as Record<string, unknown>, where)) return { count: 0 };
-      applyWrite(store.row, data);
-      return { count: 1 };
+      const matched = matchesWhere(store.row as unknown as Record<string, unknown>, where);
+      if (matched) applyWrite(store.row, data);
+      const hook = store.afterGuardedWrite;
+      store.afterGuardedWrite = null;
+      hook?.(store.row);
+      return { count: matched ? 1 : 0 };
     },
   );
   routeMocks.requireTwoFactorApiSession.mockImplementation(async () => ({
@@ -363,8 +384,7 @@ describe("enrolment saves the enrolling code's step with the secret (#5610)", ()
   it("MUTATION: the code used to enrol cannot then sign in; the next step's code can", async () => {
     store.row = storedRow({ totpSecret: null, twoFactorEnabled: false, twoFactorMethod: null });
     const code = codeAt(SECRET);
-    const authenticator = verifyTotpEnrolmentCode(SECRET, code);
-    expect(authenticator).not.toBeNull();
+    const authenticator = proofFor(SECRET, code);
 
     await enrollTwoFactor({
       memberId: MEMBER_ID,
@@ -386,7 +406,7 @@ describe("enrolment saves the enrolling code's step with the secret (#5610)", ()
     await enrollTwoFactor({
       memberId: MEMBER_ID,
       method: "TOTP",
-      authenticator: verifyTotpEnrolmentCode(OTHER_SECRET, codeAt(OTHER_SECRET)),
+      authenticator: proofFor(OTHER_SECRET, codeAt(OTHER_SECRET)),
       actor: { kind: "member", memberId: MEMBER_ID },
     });
 
@@ -437,10 +457,10 @@ describe("recordTwoFactorFailure: failed attempts recorded at the same moment ar
     expect(store.row).toMatchObject({ twoFactorFailedAttempts: 0, twoFactorLockedUntil: lockAt(LOCKOUT_MS) });
   });
 
-  it("MUTATION: a failure recorded while the member is locked counts, and leaves the lock as it was", async () => {
+  it("MUTATION: a failure recorded while the member is locked counts, leaves the lock as it was, and reports it", async () => {
     store.row.twoFactorLockedUntil = lockAt(10 * 60 * 1000);
 
-    await expect(recordTwoFactorFailure(MEMBER_ID)).resolves.toBeNull();
+    await expect(recordTwoFactorFailure(MEMBER_ID)).resolves.toEqual(lockAt(10 * 60 * 1000));
     expect(store.row).toMatchObject({ twoFactorFailedAttempts: 1, twoFactorLockedUntil: lockAt(10 * 60 * 1000) });
   });
 
@@ -475,5 +495,127 @@ describe("recordTwoFactorFailure: failed attempts recorded at the same moment ar
 
     await clearTwoFactorLockout(MEMBER_ID);
     expect(store.row).toMatchObject({ twoFactorFailedAttempts: 0, twoFactorLockedUntil: null });
+  });
+});
+
+describe("a correct code is not accepted while the member is locked out (#5610)", () => {
+  it("MUTATION: refuses a correct code while a lock is in force, and leaves the lock", async () => {
+    const lockedUntil = new Date(Date.now() + 60_000);
+    store.row.twoFactorLockedUntil = lockedUntil;
+
+    await expect(claimStoredTotpCode(MEMBER_ID, codeAt(SECRET))).resolves.toBe(false);
+    expect(store.row).toMatchObject({ totpLastAcceptedStep: null, twoFactorLockedUntil: lockedUntil });
+  });
+
+  it("accepts a correct code once the lock has ended", async () => {
+    store.row.twoFactorLockedUntil = new Date(Date.now() - 1);
+
+    await expect(claimStoredTotpCode(MEMBER_ID, codeAt(SECRET))).resolves.toBe(true);
+  });
+
+  it("sign-in answers a correct code refused for a lock written since its check as a locked member, and the lock stays", async () => {
+    const lockedUntil = new Date(Date.now() + 15 * 60 * 1000);
+    // Another request's failure locks the member after this request's lockout
+    // check read the row, and before its claim.
+    store.afterRead = (row) => {
+      row.twoFactorLockedUntil = lockedUntil;
+    };
+
+    const answer = await signIn(codeAt(SECRET));
+
+    expect(answer).toEqual({
+      status: 429,
+      body: { error: "Too many invalid two-factor attempts", lockedUntil: lockedUntil.toISOString() },
+    });
+    expect(store.row).toMatchObject({ twoFactorLockedUntil: lockedUntil, totpLastAcceptedStep: null });
+    expect(routeMocks.markTwoFactorSessionVerified).not.toHaveBeenCalled();
+  });
+
+  it("re-confirming identity answers the same case as a locked member, and the lock stays", async () => {
+    const lockedUntil = new Date(Date.now() + 15 * 60 * 1000);
+    const member = reauthMember();
+    store.afterRead = (row) => {
+      row.twoFactorLockedUntil = lockedUntil;
+    };
+
+    const result = await proveSessionReauth({ member, factor: "TOTP", code: codeAt(SECRET) });
+
+    expect(result).toEqual({
+      ok: false,
+      status: 429,
+      error: "Too many invalid two-factor attempts",
+      lockedUntil: lockedUntil.toISOString(),
+    });
+    expect(store.row.twoFactorLockedUntil).toEqual(lockedUntil);
+    expect(mockPrisma.sessionReauthChallenge.create).not.toHaveBeenCalled();
+  });
+});
+
+describe("the counter is reset only beside a lock (#5610)", () => {
+  it("MUTATION: a failure whose lock write lost to a successful proof does not wipe five failures counted since", async () => {
+    store.row.twoFactorFailedAttempts = TWO_FACTOR_MAX_FAILED_ATTEMPTS - 1;
+    // This failure takes the count to the ceiling; then a successful proof
+    // clears count and lock, so its lock write matches nothing; then five more
+    // failures are counted before its next statement runs.
+    store.afterReturningWrite = (row) => {
+      row.twoFactorFailedAttempts = 0;
+      row.twoFactorLockedUntil = null;
+    };
+    store.afterGuardedWrite = (row) => {
+      row.twoFactorFailedAttempts = TWO_FACTOR_MAX_FAILED_ATTEMPTS;
+    };
+
+    await expect(recordTwoFactorFailure(MEMBER_ID)).resolves.toBeNull();
+    expect(store.row).toMatchObject({ twoFactorFailedAttempts: TWO_FACTOR_MAX_FAILED_ATTEMPTS, twoFactorLockedUntil: null });
+
+    // The fifth of those failures then completes its own statements (one more
+    // increment stands in for them) and locks the member.
+    const lockedUntil = await recordTwoFactorFailure(MEMBER_ID);
+    expect(lockedUntil).toBeInstanceOf(Date);
+    expect(store.row).toMatchObject({ twoFactorFailedAttempts: 0, twoFactorLockedUntil: lockedUntil });
+  });
+});
+
+describe("a used step does not hide a fresh one during matching (#5610)", () => {
+  // Found by an offline search: at the frozen clock's step this secret shows
+  // the same code one step before and one step after (asserted below).
+  const COLLIDING = OTPAuth.Secret.fromUTF8("collision-5610-1558974").base32;
+
+  it("MUTATION: accepts a code that matches both a used step and a fresh one, for the fresh step", async () => {
+    const code = codeAt(COLLIDING, -1);
+    expect(codeAt(COLLIDING, 1)).toBe(code);
+    expect(codeAt(COLLIDING)).not.toBe(code);
+    store.row = storedRow({ totpSecret: encryptTwoFactorSecret(COLLIDING), totpLastAcceptedStep: nowStep() - 1 });
+
+    await expect(claimStoredTotpCode(MEMBER_ID, code)).resolves.toBe(true);
+    expect(store.row.totpLastAcceptedStep).toBe(nowStep() + 1);
+  });
+});
+
+describe("re-enrolling the same authenticator never moves its step backwards (#5610)", () => {
+  it("MUTATION: keeps the greater step when the secret enrolled is the one stored", async () => {
+    store.row.totpLastAcceptedStep = nowStep() + 1;
+
+    await enrollTwoFactor({
+      memberId: MEMBER_ID,
+      method: "TOTP",
+      authenticator: proofFor(SECRET, codeAt(SECRET)),
+      actor: { kind: "member", memberId: MEMBER_ID },
+    });
+
+    expect(store.row.totpLastAcceptedStep).toBe(nowStep() + 1);
+  });
+
+  it("takes the enrolling code's step when it is ahead of the stored one for the same secret", async () => {
+    store.row.totpLastAcceptedStep = nowStep() - 1;
+
+    await enrollTwoFactor({
+      memberId: MEMBER_ID,
+      method: "TOTP",
+      authenticator: proofFor(SECRET, codeAt(SECRET)),
+      actor: { kind: "member", memberId: MEMBER_ID },
+    });
+
+    expect(store.row.totpLastAcceptedStep).toBe(nowStep());
   });
 });

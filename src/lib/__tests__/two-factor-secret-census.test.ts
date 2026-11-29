@@ -15,6 +15,8 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import {
+  OTPAUTH_IMPORTER,
+  scanOtpauthImporters,
   scanTwoFactorSecretCensus,
   TOTP_LAST_ACCEPTED_STEP_FIELD,
 } from "../../../scripts/audit/two-factor-secret-census";
@@ -191,5 +193,47 @@ describe("two-factor secret census: the scanner discriminates (#3454)", () => {
         `,
       }),
     ).toEqual([]);
+  });
+});
+
+// #5610: an authenticator code is accepted once only because every check of a
+// stored code claims its step in two-factor.ts. A second module loading
+// otpauth under src/ could check codes without claiming them.
+describe("otpauth is loaded under src/ by two-factor.ts alone (#5610)", { timeout: 180_000 }, () => {
+  it("MUTATION: finds exactly the one importer in the tree", () => {
+    expect(
+      scanOtpauthImporters(),
+      "Check authenticator codes only through src/lib/two-factor.ts " +
+        "(claimStoredTotpCode or verifyTotpEnrolmentCode), never a second otpauth import.",
+    ).toEqual([OTPAUTH_IMPORTER]);
+  });
+
+  it("reports every way of loading it, and skips tests and e2e", () => {
+    const root = mkdtempSync(join(tmpdir(), "otpauth-importers-"));
+    try {
+      const files: Record<string, string> = {
+        "src/lib/two-factor.ts": "import * as OTPAuth from \"otpauth\";",
+        "src/lib/static.ts": "import { TOTP } from \"otpauth\";",
+        "src/lib/reexport.ts": "export { TOTP } from \"otpauth\";",
+        "src/lib/dynamic.ts": "export const load = () => import(\"otpauth\");",
+        "src/lib/required.ts": "export const otp = require(\"otpauth\");",
+        "src/lib/unrelated.ts": "import { z } from \"zod\"; export const s = \"otpauth\";",
+        "src/lib/__tests__/codes.test.ts": "import * as OTPAuth from \"otpauth\";",
+        "e2e/helpers/auth.ts": "import * as OTPAuth from \"otpauth\";",
+      };
+      for (const [path, contents] of Object.entries(files)) {
+        mkdirSync(join(root, path, ".."), { recursive: true });
+        writeFileSync(join(root, path), contents, "utf8");
+      }
+      expect(scanOtpauthImporters(root)).toEqual([
+        "src/lib/dynamic.ts",
+        "src/lib/reexport.ts",
+        "src/lib/required.ts",
+        "src/lib/static.ts",
+        "src/lib/two-factor.ts",
+      ]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });

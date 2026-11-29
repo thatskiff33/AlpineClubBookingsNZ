@@ -41,6 +41,14 @@ import {
   type TwoFactorRequestContext,
 } from "@/lib/two-factor-audit";
 
+// The failed-attempt count and lockout live in their own module (#5610).
+export {
+  clearTwoFactorLockout,
+  getActiveTwoFactorLockout,
+  recordTwoFactorFailure,
+  TWO_FACTOR_MAX_FAILED_ATTEMPTS,
+} from "@/lib/two-factor-lockout";
+
 const ENCRYPTION_ALGORITHM = "aes-256-gcm";
 const IV_LENGTH = 16;
 const AUTH_TAG_LENGTH = 16;
@@ -54,9 +62,6 @@ export const TWO_FACTOR_SESSION_CHALLENGE_TTL_MS = 2 * 60 * 1000;
 const TWO_FACTOR_RECOVERY_CODE_COUNT = 10;
 const TWO_FACTOR_TOTP_PERIOD_SECONDS = 30;
 const TWO_FACTOR_TOTP_WINDOW = 1;
-// test seam
-export const TWO_FACTOR_MAX_FAILED_ATTEMPTS = 5;
-const TWO_FACTOR_LOCKOUT_MS = 15 * 60 * 1000;
 
 /**
  * The key every two-factor WRITE uses (`data-encryption-keys.ts`): the ring's
@@ -273,8 +278,20 @@ export function generateTotpEnrollment(label: string) {
  *
  * One instant feeds both the match and the counter it is measured from, so a
  * step boundary between two clock reads cannot shift the answer by one.
+ *
+ * `usedStep` (the stored last accepted step) is skipped, with every step
+ * before it: otpauth 9 `afterCounter` tests only steps above it. validate()
+ * tries the current step, then the one before, then the one after, and keeps
+ * the first match, so without this a code that also happens to match a used
+ * step would be matched to that step and refused. The claim stays the
+ * authority; this only stops a used step hiding a fresh one.
  */
-function matchTotpStep(secretBase32: string, code: string, nowMs: number): number | null {
+function matchTotpStep(
+  secretBase32: string,
+  code: string,
+  nowMs: number,
+  usedStep: number | null = null,
+): number | null {
   const token = normalizeOtpCode(code);
   if (!/^\d{6}$/.test(token)) {
     return null;
@@ -288,6 +305,7 @@ function matchTotpStep(secretBase32: string, code: string, nowMs: number): numbe
     token,
     timestamp: nowMs,
     window: TWO_FACTOR_TOTP_WINDOW,
+    afterCounter: usedStep,
   });
   if (delta === null) return null;
   return OTPAuth.TOTP.counter({ period: TWO_FACTOR_TOTP_PERIOD_SECONDS, timestamp: nowMs }) + delta;
@@ -449,83 +467,6 @@ export async function consumeTwoFactorSessionChallenge(
   return deleted.count === 1;
 }
 
-export function getActiveTwoFactorLockout(member?: {
-  twoFactorLockedUntil?: Date | null;
-} | null) {
-  if (
-    member?.twoFactorLockedUntil instanceof Date &&
-    member.twoFactorLockedUntil.getTime() > Date.now()
-  ) {
-    return member.twoFactorLockedUntil;
-  }
-
-  return null;
-}
-
-/**
- * Count one failed two-factor attempt and, at the ceiling, lock the member for
- * `TWO_FACTOR_LOCKOUT_MS` with the counter back at 0 (#5610). Returns the lock
- * when this failure took the count to the ceiling, otherwise null.
- *
- * Failed attempts recorded at the same moment are each counted: the count is a
- * database-side increment returning the new value, never read and written back
- * here. Each step is one guarded single-row write; no advisory lock and no
- * transaction (INV-LOCK-001).
- * - Below the ceiling nothing else is written: a failure while locked counts
- *   and leaves the lock as it was.
- * - At the ceiling, one write guarded on the count still being there and on
- *   any stored lock ending earlier sets the lock and resets the counter, so a
- *   lock never moves backwards. Of two over the ceiling, the first resets the
- *   counter; the second matches nothing and reports the lock in force.
- * - A later stored lock is kept and the counter reset beside it.
- * - A successful proof (`clearTwoFactorLockout`) landing between the count and
- *   the lock has reset the counter, so no lock is set: as if it came just after.
- * - No such member: nothing to count, and null.
- */
-export async function recordTwoFactorFailure(memberId: string): Promise<Date | null> {
-  const [counted] = await prisma.member.updateManyAndReturn({
-    where: { id: memberId },
-    data: { twoFactorFailedAttempts: { increment: 1 } },
-    select: { twoFactorFailedAttempts: true },
-  });
-  if (!counted || counted.twoFactorFailedAttempts < TWO_FACTOR_MAX_FAILED_ATTEMPTS) return null;
-
-  const lockedUntil = new Date(Date.now() + TWO_FACTOR_LOCKOUT_MS);
-  const atCeiling = { id: memberId, twoFactorFailedAttempts: { gte: TWO_FACTOR_MAX_FAILED_ATTEMPTS } };
-  const locked = await prisma.member.updateMany({
-    where: {
-      ...atCeiling,
-      OR: [{ twoFactorLockedUntil: null }, { twoFactorLockedUntil: { lt: lockedUntil } }],
-    },
-    data: { twoFactorFailedAttempts: 0, twoFactorLockedUntil: lockedUntil },
-  });
-  if (locked.count === 1) return lockedUntil;
-
-  // A lock ending no earlier is already stored: keep it, reset the counter.
-  const [kept] = await prisma.member.updateManyAndReturn({
-    where: atCeiling,
-    data: { twoFactorFailedAttempts: 0 },
-    select: { twoFactorLockedUntil: true },
-  });
-  if (kept) return getActiveTwoFactorLockout(kept);
-
-  // The counter was reset since this failure counted it: by another failure
-  // that set the lock (report it), or by a successful proof (no lock).
-  return getActiveTwoFactorLockout(
-    await prisma.member.findUnique({ where: { id: memberId }, select: { twoFactorLockedUntil: true } }),
-  );
-}
-
-export async function clearTwoFactorLockout(memberId: string) {
-  await prisma.member.update({
-    where: { id: memberId },
-    data: {
-      twoFactorFailedAttempts: 0,
-      twoFactorLockedUntil: null,
-    },
-  });
-}
-
 /**
  * Accept an authenticator code against the member's stored secret ONCE
  * (#5610, INV-AUTH-014; RFC 6238 section 5.2).
@@ -539,32 +480,47 @@ export async function clearTwoFactorLockout(memberId: string) {
  * after the first commits, matches nothing and is refused. No advisory lock and
  * no transaction (INV-LOCK-001): one single-row statement is the whole claim.
  *
+ * The same update also requires the member not to be locked out at the
+ * instant the code is matched, so a correct code that arrives after another
+ * request wrote the lock is refused, and the lock stays: the routes check the
+ * lock on an earlier read, which cannot see a lock written since.
+ *
  * The claim is also guarded on the ciphertext read, as recovery codes are on
  * their hash (#4456), so a secret cleared or replaced since the read is not
- * claimed. A data-key re-wrap of the same secret in that instant refuses one
- * attempt; the member uses the next code.
+ * claimed. A data-key re-wrap of the same secret committing between the read
+ * and the update refuses that attempt, which the caller counts as a failure;
+ * no step was recorded, so the same code works again on a retry.
  *
- * Returns false for a wrong code AND for a reused one, so a caller treats both
- * the same way: same message, same status, same failure count.
+ * Returns false for a wrong, reused or locked-out code, so a caller treats all
+ * three the same way: same message, same status, same failure count.
  */
 export async function claimStoredTotpCode(memberId: string, code: string): Promise<boolean> {
   const member = await prisma.member.findUnique({
     where: { id: memberId },
-    select: { totpSecret: true },
+    select: { totpSecret: true, totpLastAcceptedStep: true },
   });
 
   if (!member?.totpSecret) {
     return false;
   }
 
-  const step = matchTotpStep(decryptTwoFactorSecret(member.totpSecret), code, Date.now());
+  const nowMs = Date.now();
+  const step = matchTotpStep(
+    decryptTwoFactorSecret(member.totpSecret),
+    code,
+    nowMs,
+    member.totpLastAcceptedStep,
+  );
   if (step === null) return false;
 
   const claimed = await prisma.member.updateMany({
     where: {
       id: memberId,
       totpSecret: member.totpSecret,
-      OR: [{ totpLastAcceptedStep: null }, { totpLastAcceptedStep: { lt: step } }],
+      AND: [
+        { OR: [{ totpLastAcceptedStep: null }, { totpLastAcceptedStep: { lt: step } }] },
+        { OR: [{ twoFactorLockedUntil: null }, { twoFactorLockedUntil: { lte: new Date(nowMs) } }] },
+      ],
     },
     data: { totpLastAcceptedStep: step },
   });
@@ -632,15 +588,34 @@ export async function replaceRecoveryCodes(params: {
   return recoveryCodes;
 }
 
-export async function enrollTwoFactor(params: {
+/**
+ * What is being enrolled. An authenticator comes only with the proof from
+ * `verifyTotpEnrolmentCode`, which carries the step its enrolling code matched,
+ * so a TOTP enrolment without it does not compile (#5610).
+ */
+type EnrolledFactor =
+  | { method: Extract<TwoFactorMethod, "TOTP">; authenticator: TotpEnrolmentProof }
+  | { method: Extract<TwoFactorMethod, "EMAIL">; authenticator?: never };
+
+/**
+ * The step to store with an enrolment. A new secret starts from its enrolling
+ * code's step. Re-enrolling the secret already stored never moves its step
+ * backwards, so a code already accepted for it stays used (#5610). An
+ * unreadable stored secret is treated as a different one.
+ */
+function enrolmentStep(proof: TotpEnrolmentProof, stored: { totpSecret: string | null; totpLastAcceptedStep: number | null } | null): number {
+  if (!stored?.totpSecret || stored.totpLastAcceptedStep === null) return proof.step;
+  let sameSecret = false;
+  try {
+    sameSecret = decryptTwoFactorSecret(stored.totpSecret) === proof.secret;
+  } catch {
+    sameSecret = false;
+  }
+  return sameSecret ? Math.max(proof.step, stored.totpLastAcceptedStep) : proof.step;
+}
+
+export async function enrollTwoFactor(params: EnrolledFactor & {
   memberId: string;
-  method: TwoFactorMethod;
-  /**
-   * The new authenticator and the step its enrolling code matched, from
-   * `verifyTotpEnrolmentCode`. Saved with the secret, so that code cannot then
-   * be used again to sign in (#5610).
-   */
-  authenticator?: TotpEnrolmentProof | null;
   /** Who enrolled — the member themself on the enrolment routes (#3454). Never a job. */
   actor: TwoFactorPersonActor;
   request?: TwoFactorRequestContext;
@@ -650,7 +625,7 @@ export async function enrollTwoFactor(params: {
   // A member actor must be the member being enrolled (#3454 review).
   assertTwoFactorActorMayAct(TWO_FACTOR_AUDIT_ACTIONS.enrolled, params.actor, params.memberId);
   const recoveryCodes = generateRecoveryCodes();
-  const authenticator = params.method === "TOTP" ? (params.authenticator ?? null) : null;
+  const authenticator = params.method === "TOTP" ? params.authenticator : null;
   const storesTotpSecret = authenticator !== null;
   const encryptedTotpSecret = authenticator ? encryptTwoFactorSecret(authenticator.secret) : null;
 
@@ -660,14 +635,23 @@ export async function enrollTwoFactor(params: {
   await prisma.$transaction(async (tx) => {
     await assertEnrolmentNotSuperseded(tx, params.memberId, params.sessionIssuedAt ?? null);
     await assertTwoFactorWriteAllowed(tx);
+    // Read under the member row lock the check above took, so the comparison
+    // with the stored secret holds until this transaction writes.
+    const stored = authenticator
+      ? await tx.member.findUnique({
+          where: { id: params.memberId },
+          select: { totpSecret: true, totpLastAcceptedStep: true },
+        })
+      : null;
     await tx.member.update({
       where: { id: params.memberId },
       data: {
         twoFactorEnabled: true,
         twoFactorMethod: params.method,
         totpSecret: encryptedTotpSecret,
-        // The enrolling code's step, or null with no authenticator (#5610).
-        totpLastAcceptedStep: authenticator?.step ?? null,
+        // The enrolling code's step (never behind the stored step of the same
+        // secret), or null with no authenticator (#5610).
+        totpLastAcceptedStep: authenticator ? enrolmentStep(authenticator, stored) : null,
         twoFactorEnrolledAt: new Date(),
         twoFactorFailedAttempts: 0,
         twoFactorLockedUntil: null,

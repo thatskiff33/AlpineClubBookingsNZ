@@ -18,13 +18,15 @@
  * - failed attempts recorded at the same moment are each counted: queued on the
  *   row the same way, one short of the ceiling they all count and nothing is
  *   locked, and at the ceiling exactly one reports the lock, which is stored
- *   with the counter back at 0. A read-then-write count would lose some.
+ *   with the counter back at 0. A read-then-write count would lose some;
+ * - a correct code queued on the row while another request writes the lock is
+ *   refused, and the lock stays: the claim requires no lock in force.
  *
  * Codes are generated for the frozen clock's step. Ordinary Vitest runs skip
  * the file; CI's `realdb-all` job runs it against the guarded loopback race
  * database.
  */
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import * as OTPAuth from "otpauth";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -142,12 +144,18 @@ async function storedStep(): Promise<number | null> {
    * waits on: the holder, or a writer already queued behind it), then let go.
    * So all of them pass any read first and meet at the write: the statement's
    * own guard or increment decides between them, not the order of their reads.
+   * `inHolder` runs inside the holding transaction, so what it writes commits
+   * only when the hold ends, after the writers have read.
    */
-  async function queuedOnMemberRow<T>(writers: Array<() => Promise<T>>): Promise<T[]> {
+  async function queuedOnMemberRow<T>(
+    writers: Array<() => Promise<T>>,
+    inHolder?: (tx: Prisma.TransactionClient) => Promise<unknown>,
+  ): Promise<T[]> {
     const release = gate();
     const holding = gate<number>();
     const holder = prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT 1 FROM "Member" WHERE "id" = ${MEMBER} FOR UPDATE`;
+      await inHolder?.(tx);
       holding.open(await backendPid(tx));
       await release.opened;
     }, RACE_TRANSACTION_BUDGET);
@@ -210,6 +218,21 @@ async function storedStep(): Promise<number | null> {
     expect(row.twoFactorFailedAttempts).toBe(0);
     expect(row.twoFactorLockedUntil?.getTime()).toBe(reported[0]?.getTime());
     expect(row.twoFactorLockedUntil!.getTime()).toBeGreaterThan(Date.now());
+  });
+
+  it("refuses a correct code queued on the row while another request writes the lock, and the lock stays", async () => {
+    const lockedUntil = new Date(Date.now() + 15 * 60 * 1000);
+
+    const [accepted] = await queuedOnMemberRow(
+      [() => twoFactor.claimStoredTotpCode(MEMBER, codeAt())],
+      (tx) => tx.member.update({ where: { id: MEMBER }, data: { twoFactorLockedUntil: lockedUntil } }),
+    );
+
+    expect(accepted).toBe(false);
+    expect(await prisma.member.findUniqueOrThrow({
+      where: { id: MEMBER },
+      select: { twoFactorLockedUntil: true, totpLastAcceptedStep: true },
+    })).toEqual({ twoFactorLockedUntil: lockedUntil, totpLastAcceptedStep: null });
   });
 
   it("refuses a code accepted once, then accepts the next step's code", async () => {

@@ -397,7 +397,7 @@ describe("two-factor helpers", () => {
     expect(mockPrisma.member.updateManyAndReturn).toHaveBeenCalledWith({
       where: { id: "member-1" },
       data: { twoFactorFailedAttempts: { increment: 1 } },
-      select: { twoFactorFailedAttempts: true },
+      select: { twoFactorFailedAttempts: true, twoFactorLockedUntil: true },
     });
     // #5610: the lock and reset are one write guarded on the count still being
     // at the ceiling and on no later lock being stored.
