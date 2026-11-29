@@ -557,6 +557,15 @@ describe("admin email message APIs", () => {
         bodyHtml: null,
         updatedAt: new Date("2026-05-23T00:00:00.000Z"),
         updatedByMemberId: "admin-1",
+      },      {
+        // A rich row whose old link a tag splits: its text upgrades, its HTML
+        // does not, and the editor says what the send path will do.
+        templateName: "member-setup-invite",
+        subject: null,
+        bodyText: "Set up\n\nSet Up My Password: {{BASE_URL}}/reset-password?token={{token}}",
+        bodyHtml: "<h2>Set up</h2><p>Set Up My Password: <b>{{BASE_URL}}</b>/reset-password?token={{token}}</p>",
+        updatedAt: new Date("2026-05-23T00:00:00.000Z"),
+        updatedByMemberId: "admin-1",
       },
     ]);
 
@@ -570,6 +579,9 @@ describe("admin email message APIs", () => {
     expect(reset.override.bodyText).toBe("Reset\n\nOur words.\n\nReset Password: {{resetUrl}}");
     expect(reset.staleContent.reasons).toEqual([]);
     expect(byKey.get("magic-link-login")!.staleContent.reasons).toContain(
+      "token_link_override_set_aside",
+    );
+    expect(byKey.get("member-setup-invite")!.staleContent.reasons).toContain(
       "token_link_override_set_aside",
     );
   });

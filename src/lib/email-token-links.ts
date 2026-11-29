@@ -138,15 +138,19 @@ export function requiredTokenLinkValue(templateName: string): string | null {
   return entry.placement === "required" ? entry.link : null;
 }
 
+const LINK_SEPARATOR = /^[ \t\r\n]$/;
+
 const TOKEN_LINK_REFERENCE = (link: string) =>
   new RegExp(String.raw`\{\{\s*${link}\s*\}\}`, "g");
 
 /**
  * Each place `body` puts the template's bare link value next to other text.
- * A link value stands alone when nothing but the start or end of the body, or
- * whitespace, touches it: anything else can join it to an address of another
- * site. The check reads the body's text (a rich body's validation text, whose
- * tags are already gone), so a tag between the two halves does not hide them.
+ * A link value stands alone when nothing but the start or end of the body, a
+ * space, a tab or a line break touches it: anything else can join it to an
+ * address of another site. That includes Unicode spaces and invisible
+ * characters, which a mail client may not treat as the end of an address. The
+ * check reads the body's text (a rich body's validation text, whose tags are
+ * already gone), so a tag between the two halves does not hide them.
  */
 export function findGluedTokenLinks(body: string, templateName: string): string[] {
   if (!isTokenLinkTemplate(templateName)) return [];
@@ -158,7 +162,7 @@ export function findGluedTokenLinks(body: string, templateName: string): string[
     const end = start + match[0].length;
     const before = start === 0 ? "" : body.charAt(start - 1);
     const after = body.charAt(end);
-    if ((before && !/\s/.test(before)) || (after && !/\s/.test(after))) {
+    if ((before && !LINK_SEPARATOR.test(before)) || (after && !LINK_SEPARATOR.test(after))) {
       const lineStart = body.lastIndexOf("\n", start - 1) + 1;
       const lineEnd = body.indexOf("\n", end);
       glued.push(body.slice(lineStart, lineEnd < 0 ? undefined : lineEnd).trim());

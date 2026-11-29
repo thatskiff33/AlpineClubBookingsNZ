@@ -5,7 +5,7 @@ set-aside rule live in a new file, `src/lib/email-token-links.ts`. What lands in
 these already-oversized files is only where each one meets that rule.
 
 file: src/lib/email-message-renderer.ts
-lines: 1029
+lines: 1034
 reason: the editor's validator gains the stand-alone link check, and the send
   path gains the settings pass and the set-aside of an unsafe saved template.
   Both have to sit beside `validateEmailTemplateContent` and
@@ -18,7 +18,7 @@ reason: one sentence in `staleContentSentences` telling the officer a saved
   copy is not being sent; it belongs with the other stale-content sentences.
 
 file: src/app/api/admin/email-templates/route.ts
-lines: 667
+lines: 670
 reason: the stored overrides are read through the legacy-form upgrade, and the
   stale-content reasons gain the set-aside flag; both extend logic already in
   this handler.

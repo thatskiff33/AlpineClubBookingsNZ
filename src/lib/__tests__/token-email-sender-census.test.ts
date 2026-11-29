@@ -52,11 +52,12 @@ function escapeRegExp(value: string): string {
 }
 
 /**
- * A token-link path straight after an origin: a template string that opens
- * with an interpolation, `{{BASE_URL}}`, or a string added to something.
+ * A token-link path joined to an origin: straight after a template string's
+ * opening interpolation, `{{BASE_URL}}`, or a string added to something, or
+ * as the path `new URL(...)` resolves against a base.
  */
 const PATH_ON_AN_ORIGIN = new RegExp(
-  `(?:\`\\$\\{[^}]*\\}|\\{\\{\\s*BASE_URL\\s*\\}\\}|\\+\\s*["'\`])(?:${TOKEN_LINK_PATHS.map(escapeRegExp).join("|")})`,
+  `(?:\`\\$\\{[^}]*\\}|\\{\\{\\s*BASE_URL\\s*\\}\\}|\\+\\s*["'\`]|new URL\\(\\s*["'\`])(?:${TOKEN_LINK_PATHS.map(escapeRegExp).join("|")})`,
 );
 
 const ENTRIES = Object.entries(TOKEN_LINK_TEMPLATES) as Array<
@@ -177,6 +178,7 @@ describe("single-use email links are built in one place", () => {
       "const u = getAppBaseUrl() + \"/reset-password?token=\" + t;",
       '"Reset: {{BASE_URL}}/reset-password?token={{token}}"',
       "`${origin}/api/booking-calendar/${id}`",
+      "new URL(`/chores/${token}`, getAppBaseUrl())",
     ]) {
       expect(PATH_ON_AN_ORIGIN.test(sample), sample).toBe(true);
     }

@@ -852,30 +852,35 @@ function settingsPassFor(templateName: string): EmailMessageSettingsPass {
 }
 
 /**
- * A stored override as the send path uses it (`INV-AUTH-014`): for a token-link
- * email, upgraded from the old link form, and set aside (the code-built message
- * goes out) while `tokenLinkOverrideProblems` finds anything. The editor reports
- * the same rule.
+ * Why a saved override for a token-link email is set aside (`INV-AUTH-014`),
+ * read the same way by the send path and the editor: upgraded from the old
+ * link form, then checked on its rich body's text when it has one.
  */
-function usableTemplateOverride(
-  override: EmailTemplateOverrideRecord | null,
-): EmailTemplateOverrideRecord | null {
-  if (!override || !isTokenLinkTemplate(override.templateName)) return override;
+export function savedOverrideTokenLinkProblems(
+  override: Pick<EmailTemplateOverrideRecord, "templateName" | "subject" | "bodyText" | "bodyHtml">,
+): string[] {
+  if (!isTokenLinkTemplate(override.templateName)) return [];
   const upgraded = upgradeTemplateOverride(override);
   const richBody = upgraded.bodyHtml?.trim();
-  const problems = tokenLinkOverrideProblems(
+  return tokenLinkOverrideProblems(
     upgraded.templateName,
     validateEmailTemplateContent({
       templateName: upgraded.templateName,
       subject: upgraded.subject ?? "",
-      bodyText: richBody
-        ? emailBodyHtmlToValidationText(richBody)
-        : (upgraded.bodyText ?? ""),
+      bodyText: richBody ? emailBodyHtmlToValidationText(richBody) : (upgraded.bodyText ?? ""),
     }),
   );
-  if (problems.length === 0) return upgraded;
+}
+
+/** A stored override as the send path uses it: upgraded, or set aside while it has a problem above. */
+function usableTemplateOverride(
+  override: EmailTemplateOverrideRecord | null,
+): EmailTemplateOverrideRecord | null {
+  if (!override || !isTokenLinkTemplate(override.templateName)) return override;
+  const problems = savedOverrideTokenLinkProblems(override);
+  if (problems.length === 0) return upgradeTemplateOverride(override);
   logger.warn(
-    { templateName: upgraded.templateName, problems },
+    { templateName: override.templateName, problems },
     "Saved email template set aside: its single-use link was not placed safely, so the built-in wording was sent",
   );
   return null;

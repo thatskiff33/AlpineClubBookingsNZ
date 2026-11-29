@@ -156,7 +156,11 @@ describe("a saved template for a token-link email", () => {
     "Reset: {{BASE_URL}}{{resetUrl}}",
     "Reset: ({{resetUrl}})",
     "Reset: {{resetUrl}}&next=https://elsewhere.example",
-  ])("refuses a link with text against it: %s", (bodyText) => {
+    // Unicode spaces and invisible characters a mail client may read through.
+    "Reset: https://elsewhere.example/?next=\uFEFF{{resetUrl}}",
+    "Reset: https://elsewhere.example/?next=\u2028{{resetUrl}}",
+    "Reset: https://elsewhere.example/?next=\u00A0{{resetUrl}}",
+  ])("refuses a link with text against it: %j", (bodyText) => {
     const validation = validateEmailTemplateContent({
       templateName: "password-reset",
       subject: "Reset",

@@ -33,8 +33,11 @@ import {
   plainTextToEmailBodyHtml,
   sanitiseEmailBodyHtml,
 } from "@/lib/email-body-html";
-import { validateEmailTemplateContent } from "@/lib/email-message-renderer";
-import { tokenLinkOverrideProblems, upgradeTemplateOverride } from "@/lib/email-token-links";
+import {
+  savedOverrideTokenLinkProblems,
+  validateEmailTemplateContent,
+} from "@/lib/email-message-renderer";
+import { upgradeTemplateOverride } from "@/lib/email-token-links";
 import { prisma } from "@/lib/prisma";
 import { isSameText } from "@/lib/text-diff";
 import { requireAdmin } from "@/lib/session-guards";
@@ -408,7 +411,7 @@ export async function GET(request: NextRequest) {
 
     const reasons = [
       // INV-AUTH-014: the send path sets this row aside, from the same rule.
-      tokenLinkOverrideProblems(definition.key, validation).length > 0 ? "token_link_override_set_aside" : null,
+      savedOverrideTokenLinkProblems(override).length > 0 ? "token_link_override_set_aside" : null,
       validation.missingRequiredTokens.length > 0
         ? "missing_required_token"
         : null,
