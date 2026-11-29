@@ -4470,15 +4470,23 @@ A `QUEUED` row a crash strands is settled by the retry job (#5298,
 `INV-INT-043`). `EmailLog.handoverState` records how far the send got: the
 sender writes `PENDING` with the row, and moves it to `STARTED` with one guarded
 `updateMany` (id, `QUEUED`, `PENDING`, attempts 1) before it calls the mail server; a lost
-or failed claim sends nothing (`handover_lost`). Each other write the sender
-makes to its row is guarded on the row still being its own (`PENDING` before
-the claim, the claim's `STARTED` after it), so a sender that stalls past the
-threshold cannot undo the sweep. The retry job's own claim also writes
-`STARTED`, and every write it makes after that claim (a replay's SENT or FAILED) is
-guarded on the claim (#5569). A late SENT that misses is only logged, as the email went
-out. Its writes before the claim (a blocked address, "No emails", a booking email with
-no booking) are guarded on the row as it read it. Null means the previous release wrote the row. Before it
-selects, each run takes up to 50 rows `QUEUED` for more than 30 minutes (or
+or failed claim sends nothing (`handover_lost`). A null `handoverState` means the
+previous release wrote the row. The mail server offers no idempotency key or delivery
+confirmation, so a row that may have reached it is never re-sent automatically. Each
+other write the sender makes to its row is guarded on the row still being its own
+(`PENDING` before the claim, the claim's `STARTED` after it), so a sender that stalls
+past the threshold cannot undo the sweep.
+
+The retry job is guarded the same way (#5569). Its claim also writes `STARTED`; every
+write after the claim (a replay's SENT or FAILED) is guarded on the row as the claim
+left it, and every write before the claim (a blocked address, "No emails", a booking
+email with no booking) on the row as the job read it. A late SENT that matches nothing
+is only logged, as the email went out. It stores no mail-server id on the row, so a
+bounce report about that copy matches no row; the address is still blocked, and the id
+is in the log. A slow re-send that overlaps an officer's Try again can still reach the
+member twice, and the queue warns the officer of that before Try again.
+
+Before it selects, each run takes up to 50 rows `QUEUED` for more than 30 minutes (or
 `replayInFlightWindowMs()` if longer) and less than 7 days, each with a write
 guarded on the row as read:
 
