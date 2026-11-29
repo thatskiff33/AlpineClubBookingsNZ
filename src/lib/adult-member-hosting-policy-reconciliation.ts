@@ -1,5 +1,6 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 
+import { hostingCoverageReevaluationsWaitingToRun } from "@/lib/adult-member-hosting-coverage-queue";
 import { lockAdultMemberHostingPolicySet } from "@/lib/adult-member-hosting-policy-set";
 import { hostingCoverageParticipantOwnerId } from "@/lib/adult-member-hosting-queue-participants";
 import { policyShowsGroupTripCover } from "@/lib/adult-member-hosting-stored-review";
@@ -181,10 +182,14 @@ export async function enqueueActiveHostingIncidentPolicyReconciliation(
  * for the transaction, exactly as a policy edit does: that is what excludes a
  * member merge while bookings are enumerated and rows inserted.
  *
- * Idempotent while its rows are pending: a booking that already has an
- * unprocessed queue row is skipped, so a second run before the drain adds
- * nothing. A run after the drain queues the re-check again, which the drain
- * settles to the same answer.
+ * Idempotent while its rows wait: a booking is skipped only when a row about it
+ * is still waiting to run from the start and names the same owner and lodge and
+ * every night this one would (`hostingCoverageReevaluationsWaitingToRun`), so a
+ * second run before the drain adds nothing. A processed or retired row, a row a
+ * worker holds, and a row with another owner or fewer nights do not count: none
+ * of them promises the full re-check, so the booking is queued again. A run
+ * after the drain queues the re-check again, which the drain settles to the
+ * same answer.
  */
 export async function enqueueReviewOnlyGroupTripCoverageRecheck(
   params: {
@@ -210,17 +215,20 @@ export async function enqueueReviewOnlyGroupTripCoverageRecheck(
   const rows = policyQueueRows(candidates, reviewOnly);
   if (rows.length === 0) return { queued: 0, alreadyPending: 0 };
 
-  const pending = await db.hostingCoverageReevaluation.findMany({
-    where: {
-      processedAt: null,
-      sourceBookingId: {
-        in: rows.flatMap((row) => (row.sourceBookingId ? [row.sourceBookingId] : [])),
-      },
-    },
-    select: { sourceBookingId: true },
-  });
-  const pendingIds = new Set(pending.map((row) => row.sourceBookingId));
-  const fresh = rows.filter((row) => !pendingIds.has(row.sourceBookingId ?? null));
+  const waiting = await hostingCoverageReevaluationsWaitingToRun(
+    rows.map((row) => row.sourceBookingId),
+    db,
+  );
+  const fresh = rows.filter(
+    (row) =>
+      !waiting.some(
+        (queued) =>
+          queued.sourceBookingId === row.sourceBookingId &&
+          queued.memberId === row.memberId &&
+          queued.lodgeId === row.lodgeId &&
+          row.nights.every((night) => queued.nights.includes(night)),
+      ),
+  );
   const alreadyPending = rows.length - fresh.length;
   if (fresh.length === 0 || params.dryRun) {
     return { queued: params.dryRun ? fresh.length : 0, alreadyPending };
@@ -238,7 +246,18 @@ export async function enqueueReviewOnlyGroupTripCoverageRecheck(
  * policy route does (docs/CONCURRENCY_AND_LOCKING.md, the policy-set key) and
  * adds no lock order. The entry point of
  * `scripts/hosting-review-only-group-trip-recheck.ts`.
+ *
+ * The key is taken blocking, so the wait for it counts against the
+ * transaction's own time limit. Prisma's default of five seconds would end the
+ * run behind any member merge still working; the limit here outlasts merge's
+ * 120-second budget. Running out is safe either way: nothing is written, and
+ * the operator runs it again.
  */
+const REVIEW_ONLY_RECHECK_TRANSACTION_OPTIONS = {
+  maxWait: 10_000,
+  timeout: 150_000,
+} as const;
+
 export async function requeueReviewOnlyGroupTripCoverage(
   prisma: Pick<PrismaClient, "$transaction">,
   params: { dryRun: boolean; todayDateOnly?: string },
@@ -246,7 +265,7 @@ export async function requeueReviewOnlyGroupTripCoverage(
   return prisma.$transaction(async (tx) => {
     await lockAdultMemberHostingPolicySet(tx);
     return enqueueReviewOnlyGroupTripCoverageRecheck(params, tx);
-  });
+  }, REVIEW_ONLY_RECHECK_TRANSACTION_OPTIONS);
 }
 
 async function readPoliciesAndCandidates(
@@ -285,6 +304,12 @@ async function readPoliciesAndCandidates(
   return { afterPolicies, candidates };
 }
 
+/** One queue row as written, with the scope it re-checks typed for comparison. */
+type PolicyQueueRow = Prisma.HostingCoverageReevaluationCreateManyInput & {
+  sourceBookingId: string;
+  nights: string[];
+};
+
 function policyQueueRows(
   candidates: readonly {
     id: string;
@@ -294,9 +319,9 @@ function policyQueueRows(
     checkOut: Date;
   }[],
   lodgeAffected: (lodgeId: string) => boolean,
-): Prisma.HostingCoverageReevaluationCreateManyInput[] {
+): PolicyQueueRow[] {
   const affectedByLodge = new Map<string, boolean>();
-  const queueRows: Prisma.HostingCoverageReevaluationCreateManyInput[] = [];
+  const queueRows: PolicyQueueRow[] = [];
   for (const booking of candidates) {
     let affected = affectedByLodge.get(booking.lodgeId);
     if (affected === undefined) {

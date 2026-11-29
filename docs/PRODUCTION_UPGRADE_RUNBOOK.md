@@ -1889,9 +1889,10 @@ pnpm run hosting:review-only-group-trip-recheck --apply  # queues the re-checks
 
 It queues one re-check per Group Trip booking with a night ahead at each
 review-only lodge with Group Trip cover on, behind the hosting policy-set lock.
-A re-run skips bookings whose re-check is still queued. The hosting cron
-drains them; until then the kiosk shows those cards as "needs re-checking".
-See `INV-HOST-045`.
+A re-run skips bookings whose re-check is still queued. If it stops with a
+transaction timeout it was waiting behind a member merge and wrote nothing: run
+it again. The hosting cron drains them; until then the kiosk shows those cards
+as "needs re-checking". See `INV-HOST-045`.
 
 ### 3.2 Re-run the audit category backfills
 

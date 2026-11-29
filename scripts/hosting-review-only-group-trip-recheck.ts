@@ -21,7 +21,9 @@ import { requeueReviewOnlyGroupTripCoverage } from "../src/lib/adult-member-host
 import { prisma } from "../src/lib/prisma";
 
 async function main() {
-  const args = process.argv.slice(2);
+  // `pnpm run <script> -- --apply` hands the separator through as an argument.
+  const given = process.argv.slice(2);
+  const args = given[0] === "--" ? given.slice(1) : given;
   if (args.includes("--help") || args.includes("-h")) {
     console.log(
       "Usage: pnpm run hosting:review-only-group-trip-recheck [--apply]",

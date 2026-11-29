@@ -401,22 +401,38 @@ describe("#5572 after-deploy re-queue at review-only lodges", () => {
     hostScopeSameGroupTrip: true,
   });
 
+  /** A queue row about `candidate(id, "lodge-review")`, waiting to run in full. */
+  function queueRow(id: string, overrides: Record<string, unknown> = {}) {
+    return {
+      sourceBookingId: `booking-${id}`,
+      memberId: `owner-${id}`,
+      lodgeId: "lodge-review",
+      nights: ["2026-08-01", "2026-08-02"],
+      processedAt: null,
+      attempts: 0,
+      claimToken: null,
+      claimExpiresAt: null,
+      ...overrides,
+    };
+  }
+
   function recheckDouble(params: {
     afterPolicies: HostingPolicyReconciliationSnapshot[];
     candidates: ReturnType<typeof candidate>[];
-    pendingSourceBookingIds?: string[];
+    queueRows?: ReturnType<typeof queueRow>[];
   }) {
     const double = dbDouble(params);
-    const findPending = vi.fn().mockResolvedValue(
-      (params.pendingSourceBookingIds ?? []).map((sourceBookingId) => ({
-        sourceBookingId,
-      })),
+    // The stored rows answer the production `where`, as PostgreSQL would: a
+    // double that returned them whatever was asked would pass with the filter
+    // deleted.
+    const findQueued = vi.fn(async ({ where }: { where: Record<string, unknown> }) =>
+      (params.queueRows ?? []).filter((row) => matchesWhere(row, where)),
     );
     const db = double.db as unknown as {
       hostingCoverageReevaluation: Record<string, unknown>;
     };
-    db.hostingCoverageReevaluation.findMany = findPending;
-    return { ...double, findPending };
+    db.hostingCoverageReevaluation.findMany = findQueued;
+    return { ...double, findQueued };
   }
 
   it("queues each Group Trip booking at a review-only lodge, and only there", async () => {
@@ -470,7 +486,15 @@ describe("#5572 after-deploy re-queue at review-only lodges", () => {
     const { db, createMany } = recheckDouble({
       afterPolicies: [reviewOnlyTrips],
       candidates: [candidate("queued", "lodge-review"), candidate("new", "lodge-review")],
-      pendingSourceBookingIds: ["booking-queued"],
+      queueRows: [
+        queueRow("queued"),
+        // A lease that has run out is claimable again, so it still counts.
+        queueRow("queued", {
+          attempts: 1,
+          claimToken: "abandoned",
+          claimExpiresAt: new Date("2026-06-30T23:00:00.000Z"),
+        }),
+      ],
     });
 
     await expect(
@@ -482,6 +506,53 @@ describe("#5572 after-deploy re-queue at review-only lodges", () => {
     expect(createMany.mock.calls[0][0].data).toEqual([
       expect.objectContaining({ sourceBookingId: "booking-new" }),
     ]);
+  });
+
+  it.each([
+    ["was already processed", { processedAt: new Date("2026-06-30T00:00:00.000Z") }],
+    ["is retired at the attempt limit", { attempts: 5 }],
+    [
+      "is held by a worker that may already have re-read its facts",
+      { attempts: 1, claimToken: "live", claimExpiresAt: new Date("2026-07-01T00:10:00.000Z") },
+    ],
+    ["covers fewer nights", { nights: ["2026-08-01"] }],
+    ["names another owner", { memberId: "owner-before-a-transfer" }],
+    ["names another lodge", { lodgeId: "lodge-elsewhere" }],
+    ["carries a night list that is not one", { nights: "2026-08-01" }],
+  ])("queues the booking again when its only row %s", async (_why, overrides) => {
+    const { db, createMany } = recheckDouble({
+      afterPolicies: [reviewOnlyTrips],
+      candidates: [candidate("a", "lodge-review")],
+      queueRows: [queueRow("a", overrides)],
+    });
+
+    await expect(
+      enqueueReviewOnlyGroupTripCoverageRecheck(
+        { todayDateOnly: "2026-08-01" },
+        db,
+      ),
+    ).resolves.toEqual({ queued: 1, alreadyPending: 0 });
+    expect(createMany.mock.calls[0][0].data).toEqual([
+      expect.objectContaining({ sourceBookingId: "booking-a" }),
+    ]);
+  });
+
+  it("counts a waiting row that covers more nights than the booking has", async () => {
+    const { db, createMany } = recheckDouble({
+      afterPolicies: [reviewOnlyTrips],
+      candidates: [candidate("a", "lodge-review")],
+      queueRows: [
+        queueRow("a", { nights: ["2026-07-31", "2026-08-01", "2026-08-02"] }),
+      ],
+    });
+
+    await expect(
+      enqueueReviewOnlyGroupTripCoverageRecheck(
+        { todayDateOnly: "2026-08-01" },
+        db,
+      ),
+    ).resolves.toEqual({ queued: 0, alreadyPending: 1 });
+    expect(createMany).not.toHaveBeenCalled();
   });
 
   it("writes nothing on a dry run", async () => {
@@ -515,7 +586,9 @@ describe("#5572 after-deploy re-queue at review-only lodges", () => {
     });
     const tx = Object.assign(db as object, { $executeRaw: executeRaw });
     const prisma = {
-      $transaction: vi.fn(async (fn: (client: unknown) => unknown) => fn(tx)),
+      $transaction: vi.fn<
+        (fn: (client: unknown) => unknown, options?: unknown) => Promise<unknown>
+      >(async (fn) => fn(tx)),
     };
 
     await requeueReviewOnlyGroupTripCoverage(prisma as never, {
@@ -523,6 +596,12 @@ describe("#5572 after-deploy re-queue at review-only lodges", () => {
       todayDateOnly: "2026-08-01",
     });
     expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    // The blocking key can wait out a member merge (120 s), so the limit is
+    // explicit and longer than that, never Prisma's five-second default.
+    expect(prisma.$transaction.mock.calls[0][1]).toEqual({
+      maxWait: 10_000,
+      timeout: 150_000,
+    });
     expect(order[0]).toMatch(/^lock:SELECT pg_advisory_xact_lock\(hashtext\(/);
     expect(executeRaw.mock.calls[0][1]).toBe(ADULT_MEMBER_HOSTING_POLICY_SET_LOCK_KEY);
     expect(order[1]).toBe("read-policies");

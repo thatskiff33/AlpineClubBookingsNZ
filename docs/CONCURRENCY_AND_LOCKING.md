@@ -1381,6 +1381,13 @@ compare-and-swaps on the revision it read inside the same transaction. The set i
 one club row plus at most one row per lodge, so a single global configuration key
 is deliberately preferred to per-scope concurrency.
 
+The #5572 after-deploy re-queue (`pnpm run hosting:review-only-group-trip-recheck`,
+`requeueReviewOnlyGroupTripCoverage`) holds the key too. It takes the blocking
+form first in its own transaction, before it reads a policy, booking or queue
+row, and takes no other key, so it adds no order: it waits behind a policy edit
+or a member merge and they wait behind it. Its transaction limit outlasts
+merge's; if it still times out it has written nothing and is run again.
+
 Configuration transfer composes three global configuration keys in one fixed
 order: `config-transfer-import`, then `minimum-stay-policy-set`, then
 `adult-member-hosting-policy-set`, all before the booking-policy category
