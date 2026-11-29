@@ -2,7 +2,9 @@
 // explains a REMOVED booking to whoever the page would admit if it were live as
 // its owner or a member guest, and gives everybody else the same plain "not
 // found" as an id that never existed — by the same database reads, so a guessed
-// or forwarded id is no deleted-versus-live oracle.
+// or forwarded id is no deleted-versus-live oracle. #5459 (folding in #5477)
+// extends that to a LIVE booking the viewer may not open: the same reads and
+// the same `notFound()`, never a redirect that tells it from a made-up id.
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactElement } from "react";
@@ -41,6 +43,8 @@ function matches(row: Fixture, where: Record<string, unknown>): boolean {
         throw new Error(`unmodelled deletedAt filter ${JSON.stringify(value)}`);
       case "OR":
         return (value as Array<Record<string, unknown>>).some((arm) => matches(row, arm));
+      case "AND":
+        return (value as Array<Record<string, unknown>>).every((arm) => matches(row, arm));
       case "guests": {
         const some = (value as { some?: { memberId?: string } }).some;
         if (!some || Object.keys(some).join() !== "memberId") {
@@ -91,6 +95,7 @@ vi.mock("next/navigation", () => ({
 
 import { notFound } from "next/navigation";
 import { resolveBookingDetailEntry } from "../_lib/booking-detail-entry";
+import { bookingOwnerOrGuestWhere } from "@/lib/member-self-read";
 import {
   removedBookingEntitledViewerWhere,
   resolveBookingDetailViewer,
@@ -192,7 +197,30 @@ describe("who is told a booking was removed (#5266)", () => {
   });
 });
 
-describe("never existed and removed-but-not-yours are the same answer", () => {
+describe("who reads a live booking (#5459)", () => {
+  it("loads it for a member guest on it", async () => {
+    expect(await resolveBookingDetailEntry({ id: LIVE.id, session: session(GUEST) })).toMatchObject({
+      kind: "FOUND",
+      booking: { id: LIVE.id },
+    });
+  });
+
+  it("loads nothing for another member", async () => {
+    expect(await resolveBookingDetailEntry({ id: LIVE.id, session: session(OTHER) })).toEqual({
+      kind: "NOT_FOUND",
+    });
+  });
+
+  it("still loads any live booking for an admin-area viewer, read-only as before", async () => {
+    for (const role of ["ADMIN", "ADMIN_BOOKINGS", "ADMIN_READONLY"]) {
+      expect(
+        await resolveBookingDetailEntry({ id: LIVE.id, session: session("m-officer", role) }),
+      ).toMatchObject({ kind: "FOUND", booking: { id: LIVE.id } });
+    }
+  });
+});
+
+describe("never existed, live-but-not-yours and removed-but-not-yours are the same answer", () => {
   /** Every prisma call, with the booking id normalised so the shapes compare. */
   function recordedCalls(bookingId: string) {
     return [mocks.findUnique, mocks.findFirst].map((fn) =>
@@ -208,6 +236,11 @@ describe("never existed and removed-but-not-yours are the same answer", () => {
 
     expect(notYours).toEqual(neverExisted);
     expect(recordedCalls(REMOVED.id)).toEqual(neverCalls);
+
+    vi.clearAllMocks();
+    const liveNotYours = await resolveBookingDetailEntry({ id: LIVE.id, session: session(OTHER) });
+    expect(liveNotYours).toEqual(neverExisted);
+    expect(recordedCalls(LIVE.id)).toEqual(neverCalls);
   });
 
   it("is one notFound() on the page with nothing rendered, for both", async () => {
@@ -218,7 +251,9 @@ describe("never existed and removed-but-not-yours are the same answer", () => {
       expect(notFound).toHaveBeenCalledTimes(1);
       return recordedCalls(id);
     }
-    expect(await visit(REMOVED.id)).toEqual(await visit("bk-made-up"));
+    const neverExisted = await visit("bk-made-up");
+    expect(await visit(REMOVED.id)).toEqual(neverExisted);
+    expect(await visit(LIVE.id)).toEqual(neverExisted);
   });
 
   it("renders the shared sentence to the owner, on the page", async () => {
@@ -242,9 +277,9 @@ describe("never existed and removed-but-not-yours are the same answer", () => {
 });
 
 describe("the where form agrees with the page's own viewer rule", () => {
-  // `removedBookingEntitledViewerWhere` is the query spelling of
+  // `bookingOwnerOrGuestWhere` is the query spelling of
   // `isBookingOwner || viewerGuestRow !== null`; if one ever widens alone, a
-  // removed booking would be explained to somebody the live page would turn
+  // booking would be shown or explained to somebody the page's own rule turns
   // away, or hidden from somebody it admits.
   const table: Fixture[] = [REMOVED, REMOVED_SCHOOL, { ...REMOVED, id: "bk-no-guests", guests: [] }];
   const viewers = [OWNER, GUEST, OTHER];
@@ -258,6 +293,7 @@ describe("the where form agrees with the page's own viewer rule", () => {
         });
         const live = ruled.isBookingOwner || ruled.viewerGuestRow !== null;
         expect(matches(booking, removedBookingEntitledViewerWhere(booking.id, viewer) as never)).toBe(live);
+        expect(matches(booking, bookingOwnerOrGuestWhere(viewer) as never)).toBe(live);
       });
     }
   }
