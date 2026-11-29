@@ -5,6 +5,11 @@ import {
   getBookingInvoiceSyncFault,
   type BookingInvoiceSyncContext,
 } from "@/lib/booking-invoice-sync-status";
+import { storedXeroInvoiceSendOutcome, type XeroInvoiceSendOutcome } from "@/lib/xero-booking-invoice-outcome";
+import { sanitizeForJson } from "@/lib/xero-sync";
+
+// `xero-sync` is imported for `sanitizeForJson` alone, the real one; the one case that reads rows mocks its own client.
+vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 
 /**
  * WHAT THE BOOKING PAGE SAYS ABOUT ITS XERO INVOICE (#3001, MAD epic #2725).
@@ -74,13 +79,43 @@ function evidenceOf(
   return { evidence: { exists: true, invoiceNumber }, now };
 }
 
-/** The completion payload a real invoice create writes, with its invoice total. */
-function completionPayload(extra: Record<string, unknown>) {
+/** The completion payload a real invoice create writes, with its invoice total, before it is stored. */
+function writtenPayload(extra: Record<string, unknown>, send: Partial<XeroInvoiceSendOutcome> = {}) {
   return {
     invoice: { invoices: [{ total: 120 }] },
     paymentSkipped: false,
     ...extra,
+    ...storedXeroInvoiceSendOutcome({ accepted: false, response: null, error: null, withheldByNoEmails: false, withheldForEnvironment: false, ...send }),
   };
+}
+
+/**
+ * That payload as the row STORES it and the page reads it (#5420): through the
+ * real `sanitizeForJson`, which redacts by key name. A hand-written payload
+ * here is what hid every email key reading back "[REDACTED]".
+ */
+function completionPayload(extra: Record<string, unknown>, send: Partial<XeroInvoiceSendOutcome> = {}) {
+  return sanitizeForJson(writtenPayload(extra, send));
+}
+
+/**
+ * A row stored before #5420: the payload the writer wrote then, every
+ * `invoiceEmail...` value of which the sanitiser stores as "[REDACTED]".
+ */
+function storedBefore5420(extra: Record<string, unknown>, emailLeg: Record<string, unknown> = {}) {
+  return sanitizeForJson({
+    invoice: { invoices: [{ total: 120 }] },
+    paymentSkipped: false,
+    ...extra,
+    invoiceEmail: null,
+    invoiceEmailError: null,
+    invoiceEmailFailureCause: null,
+    invoiceEmailSkipped: true,
+    invoiceEmailWithheldByNoEmails: false,
+    invoiceEmailWithheldByCreationChoice: false,
+    invoiceEmailWithheldForEnvironment: false,
+    ...emailLeg,
+  });
 }
 
 describe("nothing to warn about", () => {
@@ -135,16 +170,16 @@ describe("a deliberately withheld invoice email is not a failure", () => {
     listed here rather than assumed to be visible somewhere else.
   */
   it.each([
-    ["the per-booking No emails switch (#2258)", "invoiceEmailWithheldByNoEmails"],
-    ["the creation-time choice (#2929)", "invoiceEmailWithheldByCreationChoice"],
-    ["the non-production suppression (#3035)", "invoiceEmailWithheldForEnvironment"],
-  ])("raises no warning for %s", (_label, key) => {
+    ["the per-booking No emails switch (#2258)", "withheldByNoEmails"],
+    ["the creation-time choice (#2929)", "withheldByCreationChoice"],
+    ["the non-production suppression (#3035)", "withheldForEnvironment"],
+  ] as const)("raises no warning for %s", (_label, key) => {
     expect(
       classifyBookingInvoiceSyncFault(
         operation({
           status: "SUCCEEDED",
           xeroObjectId: "inv_1",
-          responsePayload: completionPayload({ [key]: true, invoiceEmailSkipped: true }),
+          responsePayload: completionPayload({}, { [key]: true, skipped: true }),
         }),
         evidenceOf("INV-0041"),
       ),
@@ -157,10 +192,10 @@ describe("a deliberately withheld invoice email is not a failure", () => {
         operation({
           status: "SUCCEEDED",
           xeroObjectId: "inv_1",
-          responsePayload: completionPayload({
-            invoiceEmailWithheldByNoEmails: true,
-            invoiceEmailWithheldByCreationChoice: true,
-            invoiceEmailWithheldForEnvironment: true,
+          responsePayload: completionPayload({}, {
+            withheldByNoEmails: true,
+            withheldByCreationChoice: true,
+            withheldForEnvironment: true,
           }),
         }),
         evidenceOf("INV-0041"),
@@ -176,9 +211,9 @@ describe("a deliberately withheld invoice email is not a failure", () => {
         status: "PARTIAL",
         xeroObjectId: "inv_1",
         xeroObjectNumber: "INV-0042",
-        responsePayload: completionPayload({
-          invoiceEmailError: { message: "SMTP refused" },
-          invoiceEmailFailureCause: "PROVIDER",
+        responsePayload: completionPayload({}, {
+          error: { message: "SMTP refused" },
+          failureCause: "PROVIDER",
         }),
       }),
       evidenceOf("INV-0042"),
@@ -345,9 +380,9 @@ describe("the invoice reached Xero but something after it did not", () => {
       operation({
         status: "PARTIAL",
         xeroObjectId: "inv_3",
-        responsePayload: completionPayload({
-          invoiceEmailError: { message: "send failed" },
-          invoiceEmailFailureCause: "PROVIDER",
+        responsePayload: completionPayload({}, {
+          error: { message: "send failed" },
+          failureCause: "PROVIDER",
         }),
       }),
       evidenceOf(null),
@@ -364,16 +399,16 @@ describe("the invoice reached Xero but something after it did not", () => {
     ["PROVIDER"],
     ["NO_EMAILS_UNREADABLE"],
     ["ROLE_UNCONFIRMED"],
-  ])("carries the email fault's own cause (%s) rather than flattening it", (cause) => {
+  ] as const)("carries the email fault's own cause (%s) rather than flattening it", (cause) => {
     // Three unrelated events share this kind, and the remedy for one of them —
     // an unreadable "No emails" switch — is the opposite of the other two.
     const fault = classifyBookingInvoiceSyncFault(
       operation({
         status: "PARTIAL",
         xeroObjectId: "inv_7",
-        responsePayload: completionPayload({
-          invoiceEmailError: { message: "stopped" },
-          invoiceEmailFailureCause: cause,
+        responsePayload: completionPayload({}, {
+          error: { message: "stopped" },
+          failureCause: cause,
         }),
       }),
       evidenceOf(null),
@@ -386,13 +421,14 @@ describe("the invoice reached Xero but something after it did not", () => {
   });
 
   it("reports an unnamed cause as unknown rather than guessing one", () => {
-    // Every row written before #3001 is this shape.
+    // A group settlement invoice records no cause. So does every Internet Banking
+    // row stored before #5420, whose cause was redacted: the second row here.
     const fault = classifyBookingInvoiceSyncFault(
       operation({
         status: "PARTIAL",
         xeroObjectId: "inv_8",
-        responsePayload: completionPayload({
-          invoiceEmailError: { message: "stopped" },
+        responsePayload: completionPayload({}, {
+          error: { message: "stopped" },
         }),
       }),
       evidenceOf(null),
@@ -401,6 +437,29 @@ describe("the invoice reached Xero but something after it did not", () => {
     expect(fault).toMatchObject({
       kind: "MEMBER_NOT_SENT_INVOICE",
       emailFailureCause: null,
+    });
+    expect(
+      classifyBookingInvoiceSyncFault(
+        operation({ status: "PARTIAL", xeroObjectId: "inv_8", responsePayload: storedBefore5420({ payment: null, paymentSkipped: true }, { invoiceEmailError: { message: "stopped" }, invoiceEmailFailureCause: "PROVIDER" }) }),
+        evidenceOf(null),
+      ),
+    ).toMatchObject({ kind: "MEMBER_NOT_SENT_INVOICE", emailFailureCause: null });
+  });
+
+  it("a card invoice is never said to be unsent: its payment fault is named, and once repaired nothing is (#5420)", () => {
+    // The issue's symptom. A card invoice is never emailed, yet every stored row
+    // read back as "the email failed": after a repair recorded the payment, the
+    // booking page warned that the member was not sent the invoice.
+    const cardRow = (status: string, payment: Record<string, unknown>, storedPayload = completionPayload) =>
+      classifyBookingInvoiceSyncFault(operation({ status, xeroObjectId: "inv_10", responsePayload: storedPayload(payment) }), evidenceOf(null));
+
+    expect(cardRow("PARTIAL", { payment: null, paymentError: { message: "Xero 503" } })?.kind).toBe("PAYMENT_NOT_RECORDED");
+    expect(cardRow("SUCCEEDED", { payment: { paymentID: "pay-1", amount: 120 }, paymentError: null })).toBeNull();
+    // Rows stored before the fix: the same card invoice, and one the repair left PARTIAL, which a Retry now closes.
+    expect(cardRow("PARTIAL", { payment: null, paymentError: { message: "Xero 503" } }, storedBefore5420)?.kind).toBe("PAYMENT_NOT_RECORDED");
+    expect(cardRow("PARTIAL", { payment: { paymentID: "pay-1", amount: 120 }, paymentError: null }, storedBefore5420)).toMatchObject({
+      kind: "PARTLY_COMPLETED",
+      action: { type: "RETRY" },
     });
   });
 
@@ -413,10 +472,10 @@ describe("the invoice reached Xero but something after it did not", () => {
         operation({
           status: "PARTIAL",
           xeroObjectId: "inv_4",
-          responsePayload: completionPayload({
-            paymentError: { message: "payment write rejected" },
-            invoiceEmailError: { message: "send failed" },
-          }),
+          responsePayload: completionPayload(
+            { paymentError: { message: "payment write rejected" } },
+            { error: { message: "send failed" } },
+          ),
         }),
         evidenceOf(null),
       )?.kind,
@@ -433,8 +492,8 @@ describe("the invoice reached Xero but something after it did not", () => {
           status: "PARTIAL",
           xeroObjectId: "inv_5",
           lastErrorMessage: "Xero rejected the invoice (previous attempt)",
-          responsePayload: completionPayload({
-            invoiceEmailError: { message: "send failed" },
+          responsePayload: completionPayload({}, {
+            error: { message: "send failed" },
           }),
         }),
         evidenceOf(null),
@@ -459,24 +518,27 @@ describe("the invoice reached Xero but something after it did not", () => {
 describe("what the stored payload is allowed to put in front of a person", () => {
   it("reads no VALUE out of the completion payload, only its booleans", () => {
     /*
-      `INV-INT-005`. `paymentError` and `invoiceEmailError` have been through
+      `INV-INT-005`. `paymentError` and `invoiceSendError` are stored through
       `sanitizeForJson` — a serialisation guard, NOT the operator-text redactor.
       The only redacted field on the row is `lastErrorMessage`. This drives the
-      real payload through the real classifier, so a change that started reading
-      an error value out of it fails HERE rather than in production.
+      payload as it was WRITTEN, unsanitised, through the real classifier, so a
+      change that started reading an error value out of it fails HERE rather
+      than in production.
     */
     const fault = classifyBookingInvoiceSyncFault(
       operation({
         status: "PARTIAL",
         xeroObjectId: "inv_9",
         xeroObjectNumber: "INV-0044",
-        responsePayload: completionPayload({
-          paymentError: {
-            message: "Bearer sk_live_secret rejected for member@example.org",
-            response: { headers: { authorization: "Bearer sk_live_secret" } },
+        responsePayload: writtenPayload(
+          {
+            paymentError: {
+              message: "Bearer sk_live_secret rejected for member@example.org",
+              response: { headers: { authorization: "Bearer sk_live_secret" } },
+            },
           },
-          invoiceEmailError: { message: "client_secret=hunter2" },
-        }),
+          { error: { message: "client_secret=hunter2" } },
+        ),
       }),
       evidenceOf("INV-0044"),
     );
