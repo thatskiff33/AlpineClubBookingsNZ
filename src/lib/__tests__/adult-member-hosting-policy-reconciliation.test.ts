@@ -505,8 +505,8 @@ describe("#5572 after-deploy re-queue at review-only lodges", () => {
       candidates: [],
     });
     const order: string[] = [];
-    const executeRaw = vi.fn(async (strings: TemplateStringsArray) => {
-      order.push(`lock:${strings.join("")}`);
+    const executeRaw = vi.fn(async (...args: [TemplateStringsArray, ...unknown[]]) => {
+      order.push(`lock:${args[0].join("")}`);
       return 1;
     });
     findPolicies.mockImplementation(async () => {
