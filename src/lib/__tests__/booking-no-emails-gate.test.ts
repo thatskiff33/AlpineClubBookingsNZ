@@ -136,7 +136,7 @@ describe('sendEmail gate: booking "No emails" switch on', () => {
         bookingId: "bk_1",
         reason: "booking_no_emails",
       });
-      // Nothing was transmitted, and the SES suppression lookup is never even
+      // Nothing was transmitted, and the suppression lookup is never even
       // reached (the booking gate runs first).
       expect(mocks.sendMail).not.toHaveBeenCalled();
       expect(mocks.getActiveEmailSuppression).not.toHaveBeenCalled();

@@ -2169,9 +2169,12 @@ describe("the registry is inert", () => {
     "src/components/admin/membership-cancellation-blocker-notice.tsx":
       "S1: the settings link is the queue's Settings tab",
     "src/lib/setup-readiness.ts":
-      "S1: the cancellation step links the Settings tab; C5: Xero setup and its label; #4972: the mappings step opens Xero Setup at its mapping step; " +
+      "S1: the cancellation step links the Settings tab; C5: Xero setup; " +
       "C6: the booking policies, age tier and seasons steps; C7: the System Health steps; " +
       "C9: the members step",
+    "src/lib/setup-readiness-xero-mapping.ts":
+      "#5235: the mappings step, moved out of setup-readiness.ts; C5: Xero Setup's label; " +
+      "#4972: the step opens Xero Setup at its mapping step",
     "src/lib/__tests__/admin-feature-search-index.test.ts":
       "S2: the palette census and its fail-closed property over every grid and seeded role",
     "src/lib/__tests__/contextual-help.test.ts":
@@ -2221,6 +2224,8 @@ describe("the registry is inert", () => {
     "src/lib/__tests__/admin-page-exact-path-proxy.test.ts":
       "C4: the proxy's 404 for every registered page spelled another way",
     "src/app/(admin)/admin/booking-desk/book/page.tsx": "C5: the Xero setup link is adminHref",
+    "src/app/(admin)/admin/booking-desk/book/__tests__/heading-outline.test.tsx":
+      "#5216: the h1 the outline test expects is the page's registry label",
     "src/app/(admin)/admin/dashboard/page.tsx":
       "C5: the payments and refunds links, and the payments permission check, are adminHref; " +
       "C6: the seasons and promo-code links; C10: the Bookings, Booking Requests and Bed Allocation links; " +
@@ -2420,6 +2425,8 @@ describe("the registry is inert", () => {
       "C9: the parent link is adminHref",
     "src/app/(admin)/admin/membership/members/[id]/_components/member-partner-link-card.tsx":
       "C9: the partner link is adminHref",
+    "src/app/(admin)/admin/membership/members/[id]/_components/pending-credit-corrections.tsx":
+      "C9 (#5241): the Xero operations link is adminHref",
     "src/app/(admin)/admin/membership/members/[id]/merge/page.tsx": "C9: its links are adminHref and adminLink",
     "src/app/(admin)/admin/membership/members/[id]/page.tsx": "C9: its links are adminHref",
     "src/app/(admin)/admin/membership/members/_components/member-table.tsx": "C9: the member links are adminHref",
@@ -2495,6 +2502,8 @@ describe("the registry is inert", () => {
       "#4968: its heading is the registry label; C11 (#4808): the print link is adminHref",
     "src/app/(admin)/admin/lodge-ops/roster/[date]/print/page.tsx": "C11 (#4808): its back link is adminHref",
     "src/app/(admin)/admin/rules/age-tier-settings/page.tsx": "#4968: its heading is the registry label",
+    "src/app/(admin)/admin/rules/age-tier-settings/__tests__/heading-outline.test.tsx":
+      "#5216: the h1 the outline test expects is the page's registry label",
     "src/app/(admin)/admin/system/backups/setup/page.tsx": "#4968: its heading is the registry label",
     "src/app/(admin)/admin/video-meetings/setup/page.tsx": "#4968: its heading is the registry label",
     "src/app/(admin)/admin/system/backups/setup/backup-setup-wizard.tsx":
@@ -2559,6 +2568,8 @@ describe("the registry is inert", () => {
       "C11 part 1 (#4808): pins the Display Settings stub's redirect to Display Devices' adminHref",
     "src/lib/csp.ts":
       "C11 part 1 (#4808): the preview and builder CSP allowlists hold each page's old path and hub path",
+    "src/components/ui/__tests__/card-title-classification-census.test.ts":
+      "#5216: each forbidden pre-move Finance, Bookings or Fees & booking rules folder is a moved page's old path",
   };
   const SOURCE = /\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs)$/;
   const IMPORT = /(?:\bfrom\s*|\bimport\s*\(\s*|\brequire\s*\(\s*|^\s*import\s+)["'][^"']*admin-hubs(?:\/[^"']*)?["']/m;

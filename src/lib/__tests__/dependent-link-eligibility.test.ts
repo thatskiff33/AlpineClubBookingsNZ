@@ -1032,6 +1032,7 @@ describe("dependentParentStateBlocker (#2282)", () => {
     email: "current@example.test",
     deletedAt: null as Date | string | null,
     archivedAt: null as Date | string | null,
+    cancelledAt: null as Date | string | null,
   };
 
   it("clears an active, non-archived member", () => {
@@ -1132,6 +1133,44 @@ describe("dependentParentStateBlocker (#2282)", () => {
     ).toBe("ARCHIVED");
   });
 
+  it("blocks a cancelled, not-archived member as CANCELLED, not INACTIVE", () => {
+    // #5556: cancellation clears `active`, so this member used to read
+    // INACTIVE — "reactivate them" — and both reactivation paths refuse a
+    // cancelled member with a 409 (INV-LIFE-013). An unarchived member is
+    // exactly this state (#5540).
+    expect(
+      dependentParentStateBlocker({
+        ...CURRENT,
+        active: false,
+        cancelledAt: "2026-01-01T00:00:00.000Z",
+      }),
+    ).toBe("CANCELLED");
+    // Archived beats cancelled: an archived member is always cancelled too.
+    expect(
+      dependentParentStateBlocker({
+        ...CURRENT,
+        active: false,
+        cancelledAt: new Date("2026-01-01"),
+        archivedAt: new Date("2026-02-01"),
+      }),
+    ).toBe("ARCHIVED");
+  });
+
+  it("tells the admin of a cancelled member to use another family member, never to reactivate", () => {
+    // #5556 acceptance: the copy names an action that works. Pinned on all
+    // three surfaces, because the create and link 422s said "Reactivate this
+    // member first" for the same member.
+    expect(DEPENDENT_PARENT_BLOCK_EXPLANATIONS.CANCELLED).toBe(
+      "This member is cancelled, and a cancelled member cannot be reactivated — add the dependent under another member of the family instead.",
+    );
+    expect(DEPENDENT_PARENT_LINK_ERRORS.CANCELLED).toBe(
+      "Dependents cannot be linked under a cancelled member. Link them under another member of the family instead.",
+    );
+    expect(DEPENDENT_PARENT_CREATE_ERRORS.CANCELLED).toBe(
+      "Dependents cannot be created under a cancelled member. Add them under another member of the family instead.",
+    );
+  });
+
   it("accepts a serialised date, so the admin UI shares one predicate", () => {
     // The member detail page passes the JSON response straight in; if this only
     // took `Date`, the client would need its own copy of the rule and the two
@@ -1174,6 +1213,7 @@ describe("dependentParentStateBlocker (#2282)", () => {
       { active: true },
       ...notDeletedAccountWhere(),
       { archivedAt: null },
+      { cancelledAt: null },
     ]);
 
     const { sql } = await compileMemberWhereToSql({
