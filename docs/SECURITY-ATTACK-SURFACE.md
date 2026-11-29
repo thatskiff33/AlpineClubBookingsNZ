@@ -1957,8 +1957,8 @@ The security-relevant properties:
   of `/` (the anonymous rule is GET-only), neither rule wrote a directive while
   the D2 marker `Set-Cookie` was still written — so the structural invariant
   below held on the busiest URL in the app only by virtue of a route export, which
-  is the class of assumption #2578 exists to stop relying on and which #2352
-  slice 2 (making `/` static) intends to change. The proxy now covers `/` exactly
+  is the class of assumption #2578 exists to stop relying on, even though `/` is
+  built on every visit by design (#5264). The proxy now covers `/` exactly
   when the anonymous rule does not; today that value is byte-identical to Next's
   own, so nothing on the wire changes yet.
 - **Two shapes deliberately keep another layer's directive, and the marker cookie

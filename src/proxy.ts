@@ -481,7 +481,7 @@ export function stripSignedInHintFromCookieHeader(
  * Worth stating because reasoning from the OLD premise is what produced #2578: the
  * pre-fix `getPrivateOnlyCacheControl()` docblock argued that only a public-website
  * path could pick up a framework `s-maxage`, and shipped the stored-404 hole on that
- * basis. #2352 slice 2 makes `/` static, and anyone adding a second entry to
+ * basis. Anyone adding a second entry to
  * `CACHEABLE_ANONYMOUS_PATHS` needs the current relationship rather than that one.
  */
 // test seam
@@ -586,8 +586,8 @@ export function getAnonymousPageCacheControl(
  * {@link syncSignedInHint} still wrote the marker `Set-Cookie` — so the structural
  * invariant in {@link isPageShapedPath} was held on `/` only by that `force-dynamic`
  * export, which is
- * exactly the class of assumption #2578 exists to stop relying on, and which #2352
- * slice 2 intends to change. Asking `getAnonymousPageCacheControl()` costs nothing
+ * exactly the class of assumption #2578 exists to stop relying on, even though `/` is
+ * built on every visit by design (#5264). Asking `getAnonymousPageCacheControl()` costs nothing
  * observable today — for a `force-dynamic` `/` the value written is byte-identical to
  * Next's own — and it keeps the two functions in one relationship rather than two:
  * this one covers `/` exactly when that one does not.

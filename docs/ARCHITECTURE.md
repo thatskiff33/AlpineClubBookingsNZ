@@ -3112,7 +3112,8 @@ With those reads gone, each route states its own mode:
   `trips/hut-leader-instructions` — which no route claims — is still a perfectly good
   page.
 - `/`, `/join`, `/contact` and `/join/apply` declare
-  `export const dynamic = "force-dynamic"` as a hold pending #2352 slices 2 and 3.
+  `export const dynamic = "force-dynamic"`: they are built on every visit by design
+  (#5264).
 - The eight `(website-dynamic)` routes declare it permanently, and their group layout
   declares it as well so a page added there is per-request by default rather than by
   remembering: a per-assignment PIN-gated page, the token-bearing screens, and the

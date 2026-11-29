@@ -52,6 +52,7 @@ type MockMember = {
   ageTier: "INFANT" | "CHILD" | "YOUTH" | "ADULT" | "NOT_APPLICABLE";
   active: boolean;
   archivedAt: Date | null;
+  cancelledAt?: Date | null;
   parentMemberId: string | null;
   secondaryParentId: string | null;
   inheritEmailFromId: string | null;
@@ -1381,6 +1382,29 @@ describe("POST /api/admin/members/[id]/dependents/link", () => {
       expect(res.status).toBe(422);
       expect((await res.json()).error).toBe(
         DEPENDENT_PARENT_LINK_ERRORS.ARCHIVED,
+      );
+      expect(tx.member.update).not.toHaveBeenCalled();
+    });
+
+    it("refuses a cancelled parent, and says CANCELLED rather than INACTIVE", async () => {
+      // #5556: cancellation clears `active` too, and both reactivation paths
+      // refuse a cancelled member (INV-LIFE-013), so "Reactivate this member
+      // first" would send the admin to an action that 409s.
+      const tx = setupTransaction([
+        makeParent({ active: false, cancelledAt: new Date("2026-01-01") }),
+        makeMember(),
+      ]);
+
+      const res = await linkDependent({
+        memberId: "target-1",
+        inheritEmail: false,
+        disableLogin: false,
+        addToFamilyGroupIds: [],
+      });
+
+      expect(res.status).toBe(422);
+      expect((await res.json()).error).toBe(
+        DEPENDENT_PARENT_LINK_ERRORS.CANCELLED,
       );
       expect(tx.member.update).not.toHaveBeenCalled();
     });
