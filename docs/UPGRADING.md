@@ -166,10 +166,21 @@ authenticator-app code each member used. Existing members start with none
 recorded; their next accepted code sets it.
 
 During the blue/green switch the server still on the previous release neither
-reads nor records the step, so a code it accepts is not recorded and it can
-accept a code the new release has already used. Single use is complete once
-the previous release has drained. A rollback to the previous release leaves
-the column in place, unused; upgrading again picks it up.
+reads nor records the step, so until it has drained:
+
+- a code it accepts is not recorded, and it can accept a code the new release
+  has already used;
+- if it enrols or clears an authenticator it leaves the previous step in place,
+  so a new authenticator's codes can be refused (and counted as failed
+  attempts) for up to about a minute after the last code the new release
+  accepted;
+- its failed-attempt count is still read and written back, so failures it
+  records at the same moment can count as one, and a failure it records below
+  the limit clears a lockout the new release set.
+
+All of this ends when the previous release has drained. A rollback to the
+previous release leaves the column in place, unused; upgrading again picks it
+up.
 
 See [Single-use authenticator codes](SECURITY.md#single-use-authenticator-codes-5610).
 

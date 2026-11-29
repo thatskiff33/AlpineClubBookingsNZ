@@ -676,14 +676,19 @@ section 5.2 recommends (`INV-AUTH-014`).
 it is them, twice inside the same half-minute is told the code did not match
 the second time, and enters the next code their app shows. The refusal is the
 same answer as a wrong code and counts toward the same two-factor lockout (five
-failures, then fifteen minutes).
+failures, then fifteen minutes). At sign-in, the failure that locks the account
+is now answered with the lockout message straight away, as confirming it is you
+already was.
 
 **What is stored.** `Member.totpLastAcceptedStep`, the time step of the last
 code accepted: a whole number, not a secret, and never logged with a code. A
 correct code is accepted by one guarded update that records its step only while
-the stored step is lower; a code for that step or an earlier one is refused.
-Enrolment saves the step of the code that enrolled the app, so that code cannot
-then be used to sign in. Clearing the app (an officer reset, an account
+the stored step is lower and the member is not locked out; a code for that
+step or an earlier one is refused, and so is a correct code while the account
+is locked out, even when the lock was written after the request checked for
+one. Enrolment saves the step of the code that enrolled the app, so that code
+cannot then be used to sign in; enrolling the same app again never moves its
+step backwards. Clearing the app (an officer reset, an account
 erasure, retention anonymisation, or a switch to emailed codes) clears the
 step with it.
 
@@ -699,7 +704,17 @@ step with it.
 - **A data-key re-wrap at the same instant refuses one attempt.** The claim is
   guarded on the stored secret it read, as recovery codes are on their hash, so
   a secret re-written under a new key between the read and the claim refuses
-  that code. The member enters the next one.
+  that code, and the refusal counts as a failed attempt. No step was recorded,
+  so the same code works if the member tries it again.
+- **A used code takes one more database step than a wrong one.** A wrong code
+  is refused before anything is written; a correct code that was already used
+  is refused by the update. The difference in time says only that the code's
+  step is already spent, which makes the code useless.
+- **The failed-attempt counter is reset only beside a lock.** When failures
+  reach the ceiling at the same moment as a successful sign-in, the success
+  wins and no lock is set; failures counted after it count afresh. Failures
+  recorded while a lock is in force still count, and reaching the ceiling
+  again moves the lock to fifteen minutes from that failure, never earlier.
 
 ## Officer two-factor (#4618)
 

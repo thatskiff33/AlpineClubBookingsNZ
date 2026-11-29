@@ -330,21 +330,23 @@ This file holds only the rules.
   A code for that step or an earlier one is refused.
 - **The claim is one guarded update.** `claimStoredTotpCode` in
   [`two-factor.ts`](../../src/lib/two-factor.ts) matches the code to its
-  step, then runs one `updateMany` that matches only while the stored step is
-  null or lower and the secret is the one read, and sets the step. One row
-  updated accepts; anything else refuses. Of two requests with the same code,
+  step, skipping steps already used, then runs one `updateMany` that matches
+  only while the stored step is null or lower, the secret is the one read and
+  no lock is in force, and sets the step. One row updated accepts; anything
+  else refuses, so no code is accepted while the member is locked out. Of two requests with the same code,
   exactly one is accepted. No advisory lock and no transaction
   (`INV-LOCK-001`).
 - **Every check of a stored code claims.** Sign-in and the identity re-check
   (`INV-AUTH-008`) both call it, so a code used at one is refused at the
-  other. The matcher is not exported.
+  other. The matcher is not exported, and the census allows `otpauth` only in
+  `two-factor.ts`.
 - **A refused reuse looks like a wrong code**: the same message, status and
   count toward the two-factor lockout. Failed attempts recorded at the same
   moment are each counted: `recordTwoFactorFailure` increments in the
-  database, and the lock at the ceiling is one guarded write that resets the
-  count and never moves a stored lock backwards.
+  database; the counter is reset only beside a lock, never moved backwards.
 - **The step belongs to the secret.** Enrolment saves the enrolling code's
-  step with the new secret, so that code cannot sign in afterwards. Every
+  step with the new secret, so that code cannot sign in afterwards; the same
+  secret enrolled again keeps the greater step. Every
   write that clears or replaces the secret sets the step too; only the
   data-key re-wrap of the same secret leaves it.
   `two-factor-secret-census.test.ts` enforces this.

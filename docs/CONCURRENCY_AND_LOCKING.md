@@ -9891,9 +9891,12 @@ consumes succeeds.
 
 Accepting an authenticator code is one `updateMany` on the member row
 (`claimStoredTotpCode` in `src/lib/two-factor.ts`, `INV-AUTH-014`) whose
-`where` requires that member, the stored secret it read, and
-`totpLastAcceptedStep` null or lower than the code's step, and which sets the
-step. Two requests with one code: PostgreSQL updates the row for one; the
+`where` requires that member, the stored secret it read,
+`totpLastAcceptedStep` null or lower than the code's step, and no
+`twoFactorLockedUntil` in force at the instant the code was matched, and which
+sets the step. A lock written by another request after the route's own
+lockout check (an earlier read) is therefore seen by the claim: a correct code
+queued behind that write is refused and the lock stays. Two requests with one code: PostgreSQL updates the row for one; the
 other waits on the row, re-checks the guard against the committed step,
 matches nothing and is refused, having written nothing and minted no
 challenge. No advisory lock, no transaction and no `FOR UPDATE`, so the lock
@@ -9901,15 +9904,17 @@ inventory is unchanged (`INV-LOCK-001`, `INV-LOCK-003`); a single row claim,
 not the global → lodge → member tiers (`INV-LOCK-002`).
 
 A refused claim then records a two-factor failure through
-`recordTwoFactorFailure`, which is also a set of single-row statements with no
-lock: a database-side `increment` that returns the new count, so failed
+`recordTwoFactorFailure` (`src/lib/two-factor-lockout.ts`), which is also a set
+of single-row statements with no lock: a database-side `increment` that returns the new count, so failed
 attempts recorded at the same moment are each counted; at the ceiling, one
 `updateMany` guarded on the count still being at the ceiling and on no later
 lock being stored sets the lock and resets the counter. Of several failures
 over the ceiling the first such write wins and the rest report its lock; a
-later stored lock is kept and the counter reset beside it; a successful proof
-(`clearTwoFactorLockout`) landing between the count and the lock leaves no
-lock. Counterparts reconciled:
+later stored lock is kept and the counter reset beside it, by a write guarded
+on that lock ending no earlier than this call's, so the counter is never reset
+with no lock; a successful proof (`clearTwoFactorLockout`) landing between the
+count and the lock leaves no lock, and failures counted after it count afresh
+(the failure that takes the count back to the ceiling locks). Counterparts reconciled:
 the enrolment write and every clear of the secret set the step in the member
 update each already makes (enrolment, officer reset, erasure, retention
 anonymisation), and a claim that read the secret before that update is refused
@@ -9917,5 +9922,6 @@ by its secret guard; the data-key re-wrap's guarded
 `updateMany` on `totpSecret` leaves the step, and a claim that reads the old
 ciphertext loses to it and is refused. `two-factor-totp-single-use.realdb.test.ts`
 queues two claims of one code on the row and proves exactly one is accepted,
-and queues failures on the row and proves each is counted and the ceiling
-locks once.
+queues failures on the row and proves each is counted and the ceiling locks
+once, and queues a correct claim behind a write of the lock and proves it is
+refused.

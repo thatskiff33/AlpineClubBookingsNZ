@@ -6237,7 +6237,7 @@ module off -> session treated verified for normal routing
 module on + unenrolled -> protected layout redirects to /login/enroll
 module on + enrolled -> protected layout redirects to /login/verify
 valid TOTP/email/recovery code -> server mints `<KIND>.<secret>` (the whole token is hashed, short TTL)
-TOTP code -> its time step claimed once (stored step null or lower -> set; else refused as a wrong code)
+TOTP code -> its time step claimed once (stored step null or lower, and no lock in force -> set; else refused as a wrong code)
 session update carrying that token -> jwt callback consumes it -> twoFactorVerified=true
 client-forged session update without a valid token -> ignored, session stays unverified
 invalid attempts -> per-member counter increments -> 15 minute lockout after 5 failures
@@ -6247,8 +6247,9 @@ rejected or failed request -> retain challenge and correction flow, no navigatio
 ```
 
 Failed attempts recorded at the same moment are each counted: the counter is a
-database-side increment, and the lock at the fifth is one guarded write that
-resets the counter and never moves a stored lock backwards (#5610).
+database-side increment, and it is reset only beside a lock, which never moves
+backwards. No code is accepted while the member is locked out, even when the
+lock was written after the request checked for one (#5610).
 
 To verify: Auth.js JWT callback claim handling, challenge-token single-use
 consumption, protected route-group layout redirects, API guard rejection,
