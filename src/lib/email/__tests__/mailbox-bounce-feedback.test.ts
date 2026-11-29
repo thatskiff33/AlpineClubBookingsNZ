@@ -133,7 +133,7 @@ describe("applyMailboxBounce", () => {
       sentRow({ id: "other-to-same-address", messageId: "<another@club.example.org>" }),
     ];
 
-    await expect(applyMailboxBounce(sample("postfix-permanent.eml"), NOW)).resolves.toEqual({
+    await expect(applyMailboxBounce(sample("postfix-permanent.txt"), NOW)).resolves.toEqual({
       outcome: "applied",
       emailLogsMarked: 1,
     });
@@ -153,7 +153,7 @@ describe("applyMailboxBounce", () => {
   it("matches an address whatever its case, and a header id however it is bracketed", async () => {
     store.rows = [sentRow({ id: "exim", to: "Member@Example.com", messageId: "7d1e33aa-exim-sample@club.example.org" })];
 
-    await expect(applyMailboxBounce(sample("exim-permanent.eml"), NOW)).resolves.toMatchObject({ outcome: "applied" });
+    await expect(applyMailboxBounce(sample("exim-permanent.txt"), NOW)).resolves.toMatchObject({ outcome: "applied" });
     expect(statusOf("exim")).toBe("BOUNCED");
     expect(activeSuppression("member@example.com")).not.toBeNull();
   });
@@ -164,11 +164,11 @@ describe("applyMailboxBounce", () => {
       sentRow({ id: "second", messageId: "<second-reminder@club.example.org>" }),
     ];
 
-    await applyMailboxBounce(sample("sendmail-expired.eml"), NOW);
+    await applyMailboxBounce(sample("sendmail-expired.txt"), NOW);
     expect(statusOf("first")).toBe("BOUNCED");
     expect(activeSuppression("member@example.com")).toBeNull();
 
-    const second = sample("sendmail-expired.eml").replace(SENDMAIL_ID, "<second-reminder@club.example.org>");
+    const second = sample("sendmail-expired.txt").replace(SENDMAIL_ID, "<second-reminder@club.example.org>");
     await applyMailboxBounce(second, NOW);
     expect(statusOf("second")).toBe("BOUNCED");
     expect(activeSuppression("member@example.com")).toMatchObject({ eventCount: 2 });
@@ -177,10 +177,10 @@ describe("applyMailboxBounce", () => {
   it("changes nothing the second time it reads the same bounce", async () => {
     store.rows = [sentRow({ id: "first", messageId: SENDMAIL_ID })];
 
-    await applyMailboxBounce(sample("sendmail-expired.eml"), NOW);
+    await applyMailboxBounce(sample("sendmail-expired.txt"), NOW);
     const afterFirst = structuredClone({ rows: store.rows, suppressions: store.suppressions });
 
-    await expect(applyMailboxBounce(sample("sendmail-expired.eml"), NOW)).resolves.toEqual({
+    await expect(applyMailboxBounce(sample("sendmail-expired.txt"), NOW)).resolves.toEqual({
       outcome: "names-no-email",
       emailLogsMarked: 0,
     });
@@ -201,36 +201,36 @@ describe("applyMailboxBounce", () => {
     }
 
     it("for mail that is not a bounce", async () => {
-      await expectUnchanged(sample("auto-reply.eml"), "not-a-bounce");
+      await expectUnchanged(sample("auto-reply.txt"), "not-a-bounce");
     });
 
     it("for a delay warning", async () => {
-      await expectUnchanged(sample("postfix-delayed.eml").replace("<9a8b7c6d-delayed-sample@club.example.org>", POSTFIX_ID), "not-a-bounce");
+      await expectUnchanged(sample("postfix-delayed.txt").replace("<9a8b7c6d-delayed-sample@club.example.org>", POSTFIX_ID), "not-a-bounce");
     });
 
     it("for a bounce that returns no Message-ID", async () => {
-      await expectUnchanged(sample("no-returned-message.eml"), "names-no-email");
+      await expectUnchanged(sample("no-returned-message.txt"), "names-no-email");
     });
 
     it("for a bounce carrying an id the app never issued", async () => {
-      await expectUnchanged(sample("postfix-permanent.eml").replace(POSTFIX_ID, "<forged-guess@club.example.org>"), "names-no-email");
+      await expectUnchanged(sample("postfix-permanent.txt").replace(POSTFIX_ID, "<forged-guess@club.example.org>"), "names-no-email");
     });
 
     it("for a bounce naming a real id but another address, as a forger who saw one email would", async () => {
       await expectUnchanged(
-        sample("postfix-permanent.eml").replace(/member@example\.com/g, "victim@example.com"),
+        sample("postfix-permanent.txt").replace(/member@example\.com/g, "victim@example.com"),
         "names-no-email",
       );
     });
 
     it("for a bounce about an email sent before the matching window", async () => {
       store.rows[0].createdAt = new Date(NOW.getTime() - (MAILBOX_BOUNCE_MATCH_WINDOW_DAYS + 1) * DAY_MS);
-      await expectUnchanged(sample("postfix-permanent.eml"), "names-no-email");
+      await expectUnchanged(sample("postfix-permanent.txt"), "names-no-email");
     });
 
     it("for a bounce about an email that was withheld, not sent", async () => {
       store.rows[0].status = "SUPPRESSED";
-      await expectUnchanged(sample("postfix-permanent.eml"), "names-no-email");
+      await expectUnchanged(sample("postfix-permanent.txt"), "names-no-email");
     });
   });
 });

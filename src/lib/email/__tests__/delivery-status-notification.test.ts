@@ -12,7 +12,9 @@ import {
  * #5517: the bounce parser on sample delivery status notifications in the
  * shapes Postfix, Exim, Exchange Online and sendmail write them, with
  * documentation-only addresses (`example.com`, `example.net`, `example.org`)
- * and made-up ids in place of anything real.
+ * and made-up ids in place of anything real. Each sample is a raw message as
+ * a mailbox returns it, kept as `.txt` because the file-size gate classifies
+ * every extension under `src/`.
  */
 function sample(name: string): string {
   return readFileSync(new URL(`./fixtures/bounces/${name}`, import.meta.url), "latin1");
@@ -21,30 +23,30 @@ function sample(name: string): string {
 describe("parseDeliveryStatusNotification on each server's bounce", () => {
   it.each([
     {
-      name: "postfix-permanent.eml",
+      name: "postfix-permanent.txt",
       recipient: { finalRecipient: "member@example.com", originalRecipient: "member@example.com", action: "failed", status: "5.1.1" },
       messageId: "<0f6b2a1c-postfix-sample@club.example.org>",
     },
     {
       // Exim returns only the headers, with the Message-ID folded onto a second line.
-      name: "exim-permanent.eml",
+      name: "exim-permanent.txt",
       recipient: { finalRecipient: "member@example.com", originalRecipient: null, action: "failed", status: "5.0.0" },
       messageId: "<7d1e33aa-exim-sample@club.example.org>",
     },
     {
       // A quoted report-type, a nested alternative part first, and a five-character status.
-      name: "exchange-permanent.eml",
+      name: "exchange-permanent.txt",
       recipient: { finalRecipient: "someone@example.net", originalRecipient: "someone@example.net", action: "failed", status: "5.1.10" },
       messageId: "<3b9f7c2e-exchange-sample@club.example.org>",
     },
     {
       // A failure after the retry period ran out carries a temporary status.
-      name: "sendmail-expired.eml",
+      name: "sendmail-expired.txt",
       recipient: { finalRecipient: "member@example.com", originalRecipient: null, action: "failed", status: "4.4.7" },
       messageId: "<5c2d0e91-sendmail-sample@club.example.org>",
     },
     {
-      name: "base64-parts.eml",
+      name: "base64-parts.txt",
       recipient: { finalRecipient: "member@example.com", originalRecipient: null, action: "failed", status: "5.2.2" },
       messageId: "<e1f2a3b4-base64-sample@club.example.org>",
     },
@@ -56,20 +58,20 @@ describe("parseDeliveryStatusNotification on each server's bounce", () => {
   });
 
   it("reads CRLF line endings, as a mail server writes them, the same as LF", () => {
-    const crlf = sample("postfix-permanent.eml").replace(/\n/g, "\r\n");
+    const crlf = sample("postfix-permanent.txt").replace(/\n/g, "\r\n");
     expect(parseDeliveryStatusNotification(crlf)).toEqual(
-      parseDeliveryStatusNotification(sample("postfix-permanent.eml")),
+      parseDeliveryStatusNotification(sample("postfix-permanent.txt")),
     );
   });
 
   it("reports a delay warning as the delay it is, not a failure", () => {
-    expect(parseDeliveryStatusNotification(sample("postfix-delayed.eml"))?.recipients).toEqual([
+    expect(parseDeliveryStatusNotification(sample("postfix-delayed.txt"))?.recipients).toEqual([
       { finalRecipient: "member@example.com", originalRecipient: null, action: "delayed", status: "4.4.1" },
     ]);
   });
 
   it("yields no Message-ID when the report returns neither the message nor its headers", () => {
-    expect(parseDeliveryStatusNotification(sample("no-returned-message.eml"))).toEqual({
+    expect(parseDeliveryStatusNotification(sample("no-returned-message.txt"))).toEqual({
       recipients: [{ finalRecipient: "member@example.com", originalRecipient: null, action: "failed", status: "5.1.1" }],
       originalMessageId: null,
     });
@@ -78,7 +80,7 @@ describe("parseDeliveryStatusNotification on each server's bounce", () => {
 
 describe("parseDeliveryStatusNotification on mail that is not a bounce, or is broken", () => {
   it("is null for an auto-reply, whatever bounce-like words its text carries", () => {
-    expect(parseDeliveryStatusNotification(sample("auto-reply.eml"))).toBeNull();
+    expect(parseDeliveryStatusNotification(sample("auto-reply.txt"))).toBeNull();
   });
 
   it.each([
@@ -117,7 +119,7 @@ describe("parseDeliveryStatusNotification on mail that is not a bounce, or is br
   });
 
   it("keeps what a message cut short still holds, and never a partial last header line", () => {
-    const full = sample("postfix-permanent.eml");
+    const full = sample("postfix-permanent.txt");
     const cutInsideMessageId = full.slice(0, full.indexOf("<0f6b2a1c-postfix-sample") + 10);
     expect(parseDeliveryStatusNotification(cutInsideMessageId)).toEqual({
       recipients: [{ finalRecipient: "member@example.com", originalRecipient: "member@example.com", action: "failed", status: "5.1.1" }],
@@ -163,9 +165,9 @@ describe("isDeliveryStatusReportContentType", () => {
 describe("isDeliveryStatusReportHeaders", () => {
   it("tells a bounce's header block from another message's, folded content type included", () => {
     const headersOf = (name: string) => sample(name).split(/\n\n/)[0] + "\n\n";
-    expect(isDeliveryStatusReportHeaders(headersOf("postfix-permanent.eml"))).toBe(true);
-    expect(isDeliveryStatusReportHeaders(Buffer.from(headersOf("exchange-permanent.eml"), "latin1"))).toBe(true);
-    expect(isDeliveryStatusReportHeaders(headersOf("auto-reply.eml"))).toBe(false);
+    expect(isDeliveryStatusReportHeaders(headersOf("postfix-permanent.txt"))).toBe(true);
+    expect(isDeliveryStatusReportHeaders(Buffer.from(headersOf("exchange-permanent.txt"), "latin1"))).toBe(true);
+    expect(isDeliveryStatusReportHeaders(headersOf("auto-reply.txt"))).toBe(false);
     expect(isDeliveryStatusReportHeaders("")).toBe(false);
   });
 });

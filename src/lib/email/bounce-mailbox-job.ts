@@ -57,12 +57,9 @@ export type BounceMailboxJobResult =
   | { status: "SKIPPED"; reason: "no-mailbox" }
   | ({ status: "SUCCESS" } & BounceMailboxRunSummary);
 
-/** A failed run, carrying what it managed for the cron-run record (`resultSummary`). */
+/** A failed run; its message, recorded on the cron run, names the outcome. */
 export class BounceMailboxRunError extends Error {
-  constructor(
-    readonly outcome: Exclude<BounceMailboxCheckOutcome, "OK">,
-    readonly resultSummary: Record<string, unknown>,
-  ) {
+  constructor(readonly outcome: Exclude<BounceMailboxCheckOutcome, "OK">) {
     super(`The bounce mailbox check failed: ${outcome}`);
     this.name = "BounceMailboxRunError";
   }
@@ -122,7 +119,7 @@ async function checkMailbox(connection: BounceMailboxConnection, deps: JobDeps):
   } catch (error) {
     const outcome = error instanceof BounceMailboxOpenError ? error.outcome : "FAILED";
     await record(outcome, null);
-    throw new BounceMailboxRunError(outcome, { outcome });
+    throw new BounceMailboxRunError(outcome);
   }
 
   // The saved position counts only in the folder generation it was saved in.
@@ -140,7 +137,7 @@ async function checkMailbox(connection: BounceMailboxConnection, deps: JobDeps):
       { job: BOUNCE_MAILBOX_JOB_NAME, err: error instanceof Error ? error.name : "unknown", ...progress.summary },
       "The bounce mailbox check stopped part-way; it carries on from the last message it finished next run (#5517)",
     );
-    throw new BounceMailboxRunError("FAILED", { outcome: "FAILED", ...progress.summary });
+    throw new BounceMailboxRunError("FAILED");
   } finally {
     await session.close();
   }
@@ -160,7 +157,7 @@ export async function runBounceMailboxJob(deps?: Partial<JobDeps>): Promise<Boun
   if (resolution.state === "password-unreadable") {
     // The key it was stored under changed: only an admin re-entering it helps.
     await recordBounceMailboxCheck({ mailbox: resolution.mailbox, checkedAt: resolved.now(), outcome: "SIGN_IN_FAILED", bouncesApplied: null });
-    throw new BounceMailboxRunError("SIGN_IN_FAILED", { outcome: "SIGN_IN_FAILED", reason: "password-unreadable" });
+    throw new BounceMailboxRunError("SIGN_IN_FAILED");
   }
   return checkMailbox(resolution.connection, resolved);
 }

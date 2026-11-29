@@ -1458,43 +1458,18 @@ export async function register() {
 
     logger.info({ job: "email-retry" }, "Scheduled email retry (every 30 minutes)");
 
-    // #5517: read the club's bounce mailbox, when one is named (every 30
-    // minutes, at :10 and :40 so it never starts with the email retry).
+    // #5517: read the club's bounce mailbox, when one is named, at :10 and :40.
     let isBounceMailboxRunning = false;
     cron.default.schedule("10,40 * * * *", async () => {
-      if (isBounceMailboxRunning) {
-        logger.info({ job: "bounce-mailbox" }, "Already running, skipping");
-        return;
-      }
+      if (isBounceMailboxRunning) return;
       isBounceMailboxRunning = true;
-      const startedAt = new Date();
-
-      const checkInId = Sentry.captureCheckIn(
-        { monitorSlug: "bounce-mailbox", status: "in_progress" },
-        sentryCronMonitorConfig("10,40 * * * *", { checkinMargin: 10, maxRuntime: 10 })
-      );
-
-      try {
-        const { runBounceMailboxJob } = await import("./lib/email/bounce-mailbox-job");
-        const result = await runBounceMailboxJob();
-        if (result.status === "SKIPPED") {
-          await recordCronRun("bounce-mailbox", startedAt, "SKIPPED", { reason: result.reason });
-        } else {
-          logger.info({ job: "bounce-mailbox", ...result }, "Bounce mailbox check complete");
-          await recordCronRun("bounce-mailbox", startedAt, "SUCCESS", result);
-        }
-        Sentry.captureCheckIn({ checkInId, monitorSlug: "bounce-mailbox", status: "ok" });
-      } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
-        reportCronError({ tag: "bounce-mailbox", err, message: "Error reading the bounce mailbox" });
-        await recordCronRun("bounce-mailbox", startedAt, "FAILURE", (err as { resultSummary?: Record<string, unknown> } | null)?.resultSummary, message);
-        Sentry.captureCheckIn({ checkInId, monitorSlug: "bounce-mailbox", status: "error" });
-      } finally {
-        isBounceMailboxRunning = false;
-      }
+      const checkInId = Sentry.captureCheckIn({ monitorSlug: "bounce-mailbox", status: "in_progress" }, sentryCronMonitorConfig("10,40 * * * *", { checkinMargin: 10, maxRuntime: 10 }));
+      const { runBounceMailboxJob } = await import("./lib/email/bounce-mailbox-job");
+      const { runRecordedCronTask } = await import("./lib/cron-recorded-task");
+      const outcome = await runRecordedCronTask({ jobName: "bounce-mailbox", work: () => runBounceMailboxJob(), statusFor: (result) => result.status, onFailure: (err, message) => reportCronError({ tag: "bounce-mailbox", err, message }) });
+      Sentry.captureCheckIn({ checkInId, monitorSlug: "bounce-mailbox", status: outcome.ok ? "ok" : "error" });
+      isBounceMailboxRunning = false;
     });
-
-    logger.info({ job: "bounce-mailbox" }, "Scheduled bounce mailbox check (every 30 minutes)");
 
     // Cron job - Complete bookings. Fires at 01:00 in the CLUB's timezone via
     // the timezone option below; the exact fire time is NOT load-bearing.

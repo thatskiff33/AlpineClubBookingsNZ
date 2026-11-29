@@ -131,7 +131,7 @@ describe("runBounceMailboxJob", () => {
       });
       const run = runBounceMailboxJob({ open, now: () => NOW });
       await expect(run).rejects.toBeInstanceOf(BounceMailboxRunError);
-      await expect(run).rejects.toMatchObject({ outcome, resultSummary: { outcome } });
+      await expect(run).rejects.toMatchObject({ outcome });
       // No position: the next run starts where the last good one stopped.
       expect(mocks.record).toHaveBeenCalledWith({ mailbox: expect.anything(), checkedAt: NOW, outcome, bouncesApplied: null, position: undefined });
       expect(mocks.apply).not.toHaveBeenCalled();
