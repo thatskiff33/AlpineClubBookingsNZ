@@ -4482,8 +4482,10 @@ write after the claim (a replay's SENT or FAILED) is guarded on the row as the c
 left it, and every write before the claim (a blocked address, "No emails", a booking
 email with no booking) on the row as the job read it. A late SENT that matches nothing
 is only logged, as the email went out. It stores no mail-server id on the row, so a
-bounce report about that copy matches no row; the address is still blocked, and the id
-is in the log. A slow re-send that overlaps an officer's Try again can still reach the
+bounce report about that copy matches no row, and the id is in the log. A report from
+SES still blocks the address. One read from the club's bounce mailbox (#5517,
+`INV-INT-046`) blocks an address only through the row it matches, so it changes
+nothing. A slow re-send that overlaps an officer's Try again can still reach the
 member twice, and the queue warns the officer of that before Try again.
 
 Before it selects, each run takes up to 50 rows `QUEUED` for more than 30 minutes (or
