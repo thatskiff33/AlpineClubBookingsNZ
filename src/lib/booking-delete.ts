@@ -50,6 +50,16 @@ type BookingForDelete = NonNullable<
   Awaited<ReturnType<typeof loadBookingForDelete>>
 >;
 
+const BOOKING_NOT_FOUND = { status: 404, error: "Booking not found" } as const;
+
+/** The booking's owning member, or a Full Admin acting on any booking. */
+function mayActOnBooking(
+  booking: Pick<BookingForDelete, "memberId">,
+  actor: BookingDeleteActor,
+): boolean {
+  return actor.role === "ADMIN" || bookingOwner(booking).memberId === actor.memberId;
+}
+
 export async function deleteBooking(input: {
   bookingId: string;
   actor: BookingDeleteActor;
@@ -57,22 +67,19 @@ export async function deleteBooking(input: {
 }): Promise<DeleteBookingResult> {
   const booking = await loadBookingForDelete(prisma, input.bookingId);
 
-  if (!booking) {
-    return { status: 404, error: "Booking not found" };
+  // #5459: ownership first. A member who does not own the booking gets the
+  // answer a missing id gets, whatever the booking's state, so neither a
+  // browser nor an AI app connection can tell its existence or status
+  // (`INV-ADDPAY-031`'s byte-identical not-found body).
+  if (!booking || !mayActOnBooking(booking, input.actor)) {
+    return BOOKING_NOT_FOUND;
   }
 
   if (booking.deletedAt && input.actor.role !== "ADMIN") {
-    return { status: 404, error: "Booking not found" };
+    return BOOKING_NOT_FOUND;
   }
 
   if (booking.status === BookingStatus.DRAFT) {
-    if (
-      bookingOwner(booking).memberId !== input.actor.memberId &&
-      input.actor.role !== "ADMIN"
-    ) {
-      return { status: 403, error: "Forbidden" };
-    }
-
     return hardDeleteDraftBooking(input.bookingId, input.actor);
   }
 
@@ -109,17 +116,14 @@ async function hardDeleteDraftBooking(
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
     const booking = await loadBookingForDelete(tx, bookingId);
 
-    if (!booking) {
-      return { status: 404, error: "Booking not found" };
+    if (!booking || !mayActOnBooking(booking, actor)) {
+      return BOOKING_NOT_FOUND;
     }
     if (booking.status !== BookingStatus.DRAFT) {
       return {
         status: 400,
         error: "Only draft bookings can be hard-deleted",
       };
-    }
-    if (bookingOwner(booking).memberId !== actor.memberId && actor.role !== "ADMIN") {
-      return { status: 403, error: "Forbidden" };
     }
 
     // D1 (#4482, `INV-MONEY-043`): the cleanup withholds, writing nothing, a
