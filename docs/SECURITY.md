@@ -698,12 +698,25 @@ Admin lost their factor runs, on the server,
 `pnpm run auth:reset-factors -- --member <email>`; its audit row names the
 `officer-factor-reset` system actor.
 
+**Sign-in (ALP-810).** A required officer who has an app or a passkey is
+asked for it at every sign-in (password, emailed link or Google), whether or
+not the club-wide module is on. The session carries `officerSignInChallenge`,
+and every check of "is a second step owed" reads `signInChallengeOwed`, the
+module or that claim. The challenge takes an app code, a passkey or a
+recovery code; an emailed code is refused with 403 and not counted as a
+wrong attempt, and the verify page does not offer it. A recovery code
+finishes the challenge but never counts as a fresh proof (`INV-AUTH-008`).
+An officer with only an emailed code is not challenged while the module is
+off: they see the grace reminder, then the enrolment gate. Once the switch is
+on, an officer's open session is sent to verify on its next request, and an
+AI app connection they approved earlier is refused until they approve it
+again after passing the challenge (`INV-MCP-005`).
+
 **Stated limits.** The report lists who is required and not yet enrolled; it
 is a Full Admin view only. An emailed code still signs a member in where the
-club-wide module allows it; it just does not meet this rule. While the
-club-wide module is off, an enrolled officer's app or passkey is not yet asked
-for at sign-in, only at "Confirm it's you", which falls short of
-`INV-AUTH-012`. The release constant stays off while this is open (#4620).
+club-wide module allows it; it just does not meet this rule. A required
+officer with an emailed code and a passkey, at a club with the module on, can
+no longer finish sign-in with the emailed code.
 
 ## AI app connections (ALP-653)
 

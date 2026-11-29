@@ -284,8 +284,9 @@ This file holds only the rules.
   change, which enrolment waits for. While the release constant is off, nobody
   is required and nothing is stamped. #4620 is the edit that turns the constant
   on.
-- **A required officer's app or passkey is owed at a password sign-in.** That
-  password does not write the recent-proof stamp (`INV-AUTH-008`).
+- **A required officer's app or passkey is owed at every sign-in,** module on
+  or off (`signInChallengeOwed`). Only that factor or a recovery code completes
+  it. The password does not write the recent-proof stamp (`INV-AUTH-008`).
 - **A required officer cannot remove their last satisfying factor.**
   `assertLastFactorRemovable` refuses that delete. A member the rule does not
   require can still remove a passkey.

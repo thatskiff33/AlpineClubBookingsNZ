@@ -30,6 +30,9 @@ same Full Admin sees who has not set one up yet. Resetting a lost factor is a
 button on the other person's account, after the Full Admin has confirmed it is
 them. It emails that person and ends their sessions. A club with one Full
 Admin uses `pnpm run auth:reset-factors -- --member <email>` instead.
+Once an officer has an app or a passkey, they are asked for it every time they
+sign in, even if two-factor sign-in is off for the rest of the club. An emailed
+code does not count for them; a recovery code still gets them in.
 
 Suspected exposure or account compromise? Follow the [privacy-incident
 procedure](privacy-incidents.md) for containment, evidence and notification.

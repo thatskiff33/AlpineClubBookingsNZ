@@ -6204,10 +6204,12 @@ To verify: `saved-card-charge-claim.test.ts`, `cron-confirm-pending.test.ts`
 ## Two-Factor Login Lifecycle
 
 ```text
-password accepted -> JWT session issued with twoFactorVerified=false
-module off -> session treated verified for normal routing
+password, emailed link or Google accepted -> JWT session issued with twoFactorVerified=false
+no challenge owed (signInChallengeOwed: module off, no officer challenge) -> session treated verified for normal routing
 module on + unenrolled -> protected layout redirects to /login/enroll
 module on + enrolled -> protected layout redirects to /login/verify
+required officer with an app or passkey (officerSignInChallenge, module on or off) -> /login/verify (ALP-810)
+  app code, passkey or recovery code -> verified; emailed code -> 403, not counted, session stays unverified
 valid TOTP/email/recovery code -> server mints `<KIND>.<secret>` (the whole token is hashed, short TTL)
 session update carrying that token -> jwt callback consumes it -> twoFactorVerified=true
 client-forged session update without a valid token -> ignored, session stays unverified
@@ -6287,6 +6289,7 @@ reset -> gated: the next sign-in of a required officer; no new grace period
 reset -> in grace: a member reset before the rule reached them, on first exposure
 reset -> enrolled: enrolment from a session issued after the reset; an older session gets 409
 required -> not required: the role or policy goes, or the member can no longer sign in
+enrolled, any sign-in -> challenge owed until an app code, a passkey or a recovery code passes (ALP-810)
 ```
 
 To verify: `officer-two-factor-required.test.ts` (who is required, grace on the
@@ -6294,7 +6297,9 @@ club calendar at 0, 14 and 60 days, no grace after a reset, first grace for a
 member reset before promotion),
 `officer-two-factor-gate-callers.test.ts` (the allowlist and every gate
 caller), `officer-factor-reset-route.test.ts` (each refusal of the reset
-route), and `webauthn.test.ts` (the last passkey is kept, under the member lock).
+route), `webauthn.test.ts` (the last passkey is kept, under the member lock),
+and `officer-lockout-walk.test.ts` (who is challenged at sign-in, module on and
+off, how each factor state finishes, and that each still gets in).
 
 ## Password Sign-In Throttle (#4609)
 
