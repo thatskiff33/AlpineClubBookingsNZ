@@ -1875,6 +1875,24 @@ never reads the new columns. See
 [its upgrade note](UPGRADING.md#old-stays-dietary-notes-are-cleared-on-the-first-night-after-upgrading-4916)
 and `INV-PRIV-023`.
 
+### 3.1d Re-check review-only Group Trip cover once the old colour stops (#5572)
+
+Before #5572 a lodge whose adult-hosting rule is review-only
+(`ADMIN_REVIEW_REQUIRED`) queued no cover re-check when a Group Trip sibling
+was reverted or an adult's membership lapsed, and the draining colour still
+queues none. Once the previous colour has stopped serving, run:
+
+```bash
+pnpm run hosting:review-only-group-trip-recheck          # dry run: prints the count
+pnpm run hosting:review-only-group-trip-recheck --apply  # queues the re-checks
+```
+
+It queues one re-check per Group Trip booking with a night ahead at each
+review-only lodge with Group Trip cover on, behind the hosting policy-set lock.
+A re-run skips bookings whose re-check is still queued. The hosting cron
+drains them; until then the kiosk shows those cards as "needs re-checking".
+See `INV-HOST-045`.
+
 ### 3.2 Re-run the audit category backfills
 
 Two data-only migrations rewrite the stored audit `category` and each wants one

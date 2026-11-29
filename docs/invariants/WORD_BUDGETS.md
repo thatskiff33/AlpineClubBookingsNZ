@@ -86,6 +86,10 @@ rows and 56,846 words (70,395 before it). Wave 2 compacted the sixteen
 `INV-HOST-045`, `INV-HOST-046` and `INV-HOST-050` stay at their new counts
 while exceptions are proposed on their deciding issues (#2576, #3040, #3039,
 #3232). The table now holds 76 rows and 46,700 words.
+`INV-HOST-045` then went 467 to 515 on #5572 under the same owner-amendment
+exception as `INV-MONEY-029`: the owner decided (29 Nov 2026, decision pop-up)
+that the blue/green overlap is repaired by an after-deploy re-queue, and the
+entry records that rule.
 
 | ID | Words |
 | --- | ---: |
@@ -96,7 +100,7 @@ while exceptions are proposed on their deciding issues (#2576, #3040, #3039,
 | `INV-PRIV-012` | 857 |
 | `INV-CONFIG-005` | 676 |
 | `INV-HOST-046` | 409 |
-| `INV-HOST-045` | 467 |
+| `INV-HOST-045` | 515 |
 | `INV-ADDPAY-039` | 931 |
 | `INV-SSOT-001` | 427 |
 | `INV-PRIV-016` | 1512 |
