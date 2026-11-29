@@ -749,7 +749,7 @@ Journey: Inspect connection and operations status; open a failed item to follow 
 
 Screen: `/admin/xero/unallocated-payments`.
 
-Shows: Open Xero overpayments and prepayments: date, balance, member or "No member linked", contact link (#5204).
+Shows: Open Xero overpayments and prepayments: date, balance, member or "No member linked", contact link; above the table, a "Needs attention" list of credit from one that Xero could not apply or return, each with its message, booking link and retry link (#5204).
 
 Journey: Read the nightly list; finance edit can Refresh from Xero.
 

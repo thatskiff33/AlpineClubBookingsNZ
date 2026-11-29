@@ -866,6 +866,7 @@ module every provider call goes through (`INV-OPS-013`). Shared JSON-guard micro
 | `xero-resolve-refund-note` | "Resolve by hand" on a FAILED payment refund-note create that names no note (#4421, `INV-INT-028`): which rows ask for the Xero note's number (`refundNoteResolveShape`, `resolveCreditNotePrompt`), the note's check (reusing `verifyHandMadeRefundNote`), the `lock(1)`-then-Payment-row claim that records it on the row and as the payment's link (`writeHandMadeRefundNoteLink`), refusing a retry that ran or a note any other create row or link records, and the withdrawal that retires both (alerting if it fails). It also carries the resolve route's refund-note half (`resolveRecordingRefundNote`, `withdrawRecordedNoteOrAlert`, `answerExistingResolveMark`), and `xero-operation-resolve-guards.ts` its other pre-mark checks and plain mark writes, so the route stays a thin handler. Its words live in `bank-refund-void-follow-up-copy.ts`; the operator reason bounds in `xero-operation-resolution.ts`. |
 | `xero-credit-sync-checker` | #2501 detect-and-warn reconciliation of **applied account credit**: compares each booking's stamped `BOOKING_APPLIED` sum (BookingApp's known credit, the same figure the #2483 email nets from) against its live Xero invoice `amountCredited`, and warns admins on drift with the exact per-booking amount. Read-only, idempotent, fail-safe. See "Credit-sync drift checker" below. |
 | `xero-cash-credits` | #5204: the snapshot of unallocated receive overpayments and prepayments (`XeroCashCredit`) and the finance queue read from it. Read-only toward Xero; a refresh reads every page before it writes, and an older read never overwrites a newer one. See "Unallocated overpayments and prepayments (#5204)" below. |
+| `xero-cash-credit-slices`, `xero-cash-credit-allocation`, `xero-cash-credit-refusal`, `xero-cash-credit-problems` | #5204: credit backed by one of those documents. The ledger side of a spend and a hand-back (slices, return records, the queued return), the Xero side (allocate at spend, remove at return), the refusal codes and words, and the one judgement of what needs finance that the queue and the repair check both read. See "Spending and returning backed credit (#5204)" below. |
 | `xero-cron-runner` | Maps each Xero cron task to its worker above, records `CronJobRun` rows, gates on module + connection. |
 | `xero-admin-failures`, `xero-admin-health`, `xero-record-activity`, `xero-admin-cache` | Admin overviews: failed-operation triage states, missing-invoice/missing-credit-note health snapshot, per-record activity timeline, cached chart-of-accounts/items. |
 
@@ -5047,12 +5048,13 @@ findings rather than replacing them.
 
 A member who pays more than they owe, or before any invoice exists, leaves the
 money in Xero as a **receive overpayment** or **receive prepayment** on their
-contact. This release lets finance see that money from inside the app. It does
-not turn it into credit, allocate it or change any clearing amount; those are
-later releases on the same issue, and the schema for them
-(`MemberCredit.xeroCashCreditId`, `AdminCreditAdjustmentRequest.xeroCashCreditId`,
-`MemberCreditCashAllocation`, `MemberCreditCashReturn`) is created now and left
-unwritten.
+contact. Finance sees that money from inside the app, and the app knows how to
+spend credit backed by one of these documents on a booking's invoice and how to
+return it ("Spending and returning backed credit" below). Turning a document
+into member credit is a later release on the same issue: no screen creates
+backed credit yet (`MemberCredit.xeroCashCreditId`,
+`AdminCreditAdjustmentRequest.xeroCashCreditId`), so the spend and the return
+have nothing to act on until it ships.
 
 **The snapshot.** `refreshXeroCashCredits` (`src/lib/xero-cash-credits.ts`)
 pages `getOverpayments` and `getPrepayments` with `Status=="AUTHORISED"`, 100 a
@@ -5102,3 +5104,89 @@ marks a document not in the club's currency. Its cents are in that currency.
 
 **Stated limits.** No live Xero call was made to build this: the paging, `where` filter and
 field shapes rest on the vendored `xero-node` SDK and the in-repo Xero fake.
+
+### Spending and returning backed credit (#5204)
+
+Credit backed by an overpayment or prepayment is the member's own money
+already in Xero, so spending it **allocates the document to the booking's
+invoice** and never mints a credit note (owner decision, 17 Nov 2026).
+Cancelling **removes that allocation** (owner decision, 18 Nov 2026).
+`INV-PAY-164` is the rule; this is how it is built.
+
+**The slice.** `MemberCreditCashAllocation` holds one row per backed lot and
+booking: the cents held on the invoice (`heldCents`), the cents handed back and
+not yet returned in Xero (`returningCents`), a `generation` and the Xero
+allocation's id. `xero-cash-credit-slices.ts` is the ledger side, written
+inside the caller's transaction; `xero-cash-credit-allocation.ts` is the Xero
+side, run by the outbox with every Xero call outside a transaction.
+
+**The spend.** The applied-credit allocation engine plans backed lots as
+slices beside its credit-note allocations, and the same
+`APPLIED_CREDIT_ALLOCATION` operation (a card booking's `BOOKING_INVOICE`
+operation) calls `spendCashSlicesForBooking`. It reads the document first. A
+document on a different contact from the invoice fails
+`CASH_CREDIT_CONTACT_MISMATCH`, and one that no longer holds the cents fails
+`CASH_CREDIT_EXHAUSTED`; both send nothing. Otherwise it allocates under an
+idempotency key built from the slice, its cents and its generation, and stamps
+the allocation's id with a guarded update. A run that died between the two
+adopts the allocation Xero already lists.
+
+**The return.** A restore of applied credit (cancel, hold expiry, a later
+give-back) moves the cents from held to returning in the same transaction that
+restores the credit, records which restored credit row they belong to
+(`MemberCreditCashReturn`), and queues one `APPLIED_CREDIT_CASH_RETURN`
+operation for it (`INV-PAY-019`). The worker, `returnCashCreditForBooking`,
+takes each slice in turn: read the document, delete the allocation, read back
+to confirm, allocate again whatever the club keeps under the next generation's
+key, then clear the returning cents and raise the generation under the
+member's credit-ledger key. A crash at any step resumes without a second
+allocation. Because the generation rises, spending the same cents again later
+is a new request to Xero, never a replay of the removed one. Removing an
+allocation reopens the invoice by that much. A cancel or hold expiry with
+nothing captured sizes its own clearing note to include it; a cancel of a
+captured booking, and a give-back on an already cancelled one, have the return
+queue a clearing note for the returned cents once Xero confirms them.
+
+**The clearing amount.** `invoice-clearing-amount.ts` subtracts the cents still
+held, beside credit-note allocations, through one loader (`INV-PAY-017`):
+`max(0, finalPrice + changeFee - noteAllocations - heldCashCents)`. Cents on
+their way back are not subtracted, and cancel and hold expiry read the figure
+after the restore.
+
+**Nothing clears early.** A modification credit note on the payment goes back
+to PENDING while a return is PENDING or RUNNING, and fails as held, with the
+return's reason, while one is FAILED or PARTIAL. So the invoice is never
+cleared while Xero still shows the credit allocated to it.
+
+**A refusal stops for finance** (`INV-PAY-165`, `xero-cash-credit-refusal.ts`).
+A return Xero refuses with a 400 fails the operation: a lock date or closed
+period as `CASH_CREDIT_RETURN_PERIOD_LOCKED`, with the owner's exact words
+("Xero could not return this credit because the accounting period is locked or
+closed. Finance needs to resolve this in Xero, then retry. The invoice has not
+been cleared."), anything else as `CASH_CREDIT_RETURN_REFUSED` with Xero's own
+reason. The repair check never retries one of these four codes by itself; an
+officer retries from Xero operations once the cause is fixed.
+
+**One judgement, two readers.** `cashCreditProblemsForBooking`
+(`xero-cash-credit-problems.ts`) decides what finance has to look at, from the
+slices and the payment's operations:
+
+| What it finds | Repair check finding | Severity |
+| --- | --- | --- |
+| A return that failed | `CASH_CREDIT_RETURN_FAILED` | critical |
+| A spend whose operation failed | `CASH_CREDIT_SPEND_UNCONFIRMED` | critical |
+| Held cents not yet allocated, on a document a later refresh shows too small | `CASH_CREDIT_SPEND_UNCONFIRMED` | warning |
+| Cents returning with no return operation left to run | `CASH_CREDIT_XERO_ALLOCATION_UNRESOLVED` | warning, report-only |
+| An allocation still recorded on a slice that holds and returns nothing | `CASH_CREDIT_XERO_ALLOCATION_UNRESOLVED` | warning, report-only |
+
+The finance queue reads the same judgement: each row of
+`listXeroCashCreditQueue` carries `problems` (the message, the booking, the
+cents and the operation to retry), the page lists them under **Needs
+attention** above the table, and a document with a problem stays listed even
+when Xero shows it fully used.
+
+**Stated limits.** No live Xero call was made to build this either: the
+allocation and delete calls rest on the vendored `xero-node` SDK and the
+in-repo Xero fake, and the owner's demo-company pass is where Xero's own
+answer to removing an allocation is confirmed. The last two findings are
+judged from the app's own records, not a fresh read of the document.
