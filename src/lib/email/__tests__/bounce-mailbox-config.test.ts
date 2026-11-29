@@ -59,6 +59,7 @@ vi.mock("@/lib/audit", () => ({ createAuditLog: mocks.createAuditLog }));
 const {
   BounceMailboxChangedError,
   BounceMailboxPasswordRequiredError,
+  getBounceMailboxStatus,
   recordBounceMailboxCheck,
   resolveBounceMailboxConnection,
   saveBounceMailboxSettings,
@@ -77,6 +78,33 @@ beforeEach(() => {
   vi.clearAllMocks();
   state.row = null;
   state.password = { status: "not_configured" };
+});
+
+describe("getBounceMailboxStatus", () => {
+  it("tells the card the mailbox, whether a password is stored, the last check and the count of other mail, never the password", async () => {
+    storedMailbox({ lastCheckedAt: new Date("2026-07-01T00:00:00.000Z"), lastBouncesApplied: 2 });
+    const status = await getBounceMailboxStatus();
+    expect(status).toEqual({
+      settings: DRAFT,
+      password: "set",
+      lastCheckedAt: "2026-07-01T00:00:00.000Z",
+      lastCheckOutcome: "OK",
+      lastBouncesApplied: 2,
+      nonBounceMessagesSeen: 12,
+    });
+    expect(JSON.stringify(status)).not.toContain("old password");
+  });
+
+  it("reports no mailbox and no other mail before one is saved", async () => {
+    await expect(getBounceMailboxStatus()).resolves.toEqual({
+      settings: null,
+      password: "not-set",
+      lastCheckedAt: null,
+      lastCheckOutcome: null,
+      lastBouncesApplied: null,
+      nonBounceMessagesSeen: 0,
+    });
+  });
 });
 
 describe("saveBounceMailboxSettings", () => {
