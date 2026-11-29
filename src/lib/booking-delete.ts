@@ -49,14 +49,9 @@ export type DeleteBookingResult =
 type BookingForDelete = NonNullable<
   Awaited<ReturnType<typeof loadBookingForDelete>>
 >;
-
 const BOOKING_NOT_FOUND = { status: 404, error: "Booking not found" } as const;
-
 /** The booking's owning member, or a Full Admin acting on any booking. */
-function mayActOnBooking(
-  booking: Pick<BookingForDelete, "memberId">,
-  actor: BookingDeleteActor,
-): boolean {
+function mayActOnBooking(booking: Pick<BookingForDelete, "memberId">, actor: BookingDeleteActor) {
   return actor.role === "ADMIN" || bookingOwner(booking).memberId === actor.memberId;
 }
 
@@ -67,10 +62,8 @@ export async function deleteBooking(input: {
 }): Promise<DeleteBookingResult> {
   const booking = await loadBookingForDelete(prisma, input.bookingId);
 
-  // #5459: ownership first. A member who does not own the booking gets the
-  // answer a missing id gets, whatever the booking's state, so neither a
-  // browser nor an AI app connection can tell its existence or status
-  // (`INV-ADDPAY-031`'s byte-identical not-found body).
+  // #5459: ownership first, so a non-owner gets a missing id's answer whatever
+  // the state (`INV-ADDPAY-031`'s byte-identical not-found body).
   if (!booking || !mayActOnBooking(booking, input.actor)) {
     return BOOKING_NOT_FOUND;
   }
