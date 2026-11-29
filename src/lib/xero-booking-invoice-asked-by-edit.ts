@@ -21,8 +21,10 @@ import {
  * would have.
  *
  * The one write of the instruction after enqueue, and safe where the rule
- * against one is about: the create has not run, so no handler has rewritten its
- * payload, and the worker reads the instruction only after it claims the row.
+ * against one is about: the instruction has its own column, which no handler's
+ * payload rewrite touches, and the worker reads it only after it claims the
+ * row. A create returned to `PENDING` for a retry takes it too, which can only
+ * withhold an email, never send one.
  * The update is a compare-and-set on the row still `PENDING` with the
  * instruction read here, so it and the worker's claim (`status: "PENDING"`
  * too) exclude each other: either the create runs unemailed, or it was claimed
