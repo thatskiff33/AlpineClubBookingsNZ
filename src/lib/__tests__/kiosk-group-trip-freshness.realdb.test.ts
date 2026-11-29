@@ -681,5 +681,45 @@ describe("kiosk Group Trip freshness race DB safety guard (#5239)", () => {
         ),
       ).toEqual({ groupBookingId: IDS.group, revision: 1 });
     });
+
+    it("re-queues a review-only lodge's Group Trip bookings once, and never an enforced one (#5572)", async () => {
+      const { requeueReviewOnlyGroupTripCoverage } = await import(
+        "@/lib/adult-member-hosting-policy-reconciliation"
+      );
+      const queued = () =>
+        observer.hostingCoverageReevaluation.findMany({
+          where: { sourceBookingId: { in: BOOKING_IDS }, processedAt: null },
+          select: { sourceBookingId: true, memberId: true, lodgeId: true, nights: true, cause: true },
+          orderBy: { sourceBookingId: "asc" },
+        });
+      const run = () =>
+        requeueReviewOnlyGroupTripCoverage(primary, {
+          dryRun: false,
+          todayDateOnly: "2099-04-01",
+        });
+
+      await run();
+      expect(await queued(), "the seeded lodge is ENFORCED: nothing to repair").toEqual([]);
+
+      await primary.adultMemberHostingPolicy.update({
+        where: { id: IDS.policy },
+        data: { mode: "ADMIN_REVIEW_REQUIRED", version: { increment: 1 } },
+      });
+      await requeueReviewOnlyGroupTripCoverage(primary, {
+        dryRun: true,
+        todayDateOnly: "2099-04-01",
+      });
+      expect(await queued(), "a dry run writes nothing").toEqual([]);
+
+      await run();
+      const nights = ["2099-05-01", "2099-05-02"];
+      expect(await queued()).toEqual([
+        { sourceBookingId: IDS.joinerBooking, memberId: IDS.joinerMember, lodgeId: IDS.lodge, nights, cause: "SYSTEM_CHANGE" },
+        { sourceBookingId: IDS.organiserBooking, memberId: IDS.organiserMember, lodgeId: IDS.lodge, nights, cause: "SYSTEM_CHANGE" },
+      ]);
+
+      await run();
+      expect(await queued(), "a re-run while the re-checks are pending adds none").toHaveLength(2);
+    });
   },
 );
