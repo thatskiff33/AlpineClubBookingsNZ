@@ -4,7 +4,7 @@ import logger from "@/lib/logger";
 import { prisma } from "@/lib/prisma";
 import { recordEmailAttempt } from "./attempt-log";
 import { senderEmailRow } from "./handover";
-import { sentEmailIdsFromResult } from "./provider-message-id";
+import { tagOutgoingEmail } from "./provider-message-id";
 import {
   formatEmailFromAddressWithSettings,
 } from "@/lib/email-message-settings";
@@ -528,6 +528,8 @@ export async function sendEmail({
     );
     // #5298 (INV-INT-043): lost or unwritable, send nothing; the sweep owns it.
     if (row && !(await row.claimHandover(templateName))) return { status: "handover_lost", emailLogId: row.id };
+    // #5520: what the mail service needs to name this email in its reports.
+    const serviceTag = tagOutgoingEmail(mailService);
     const result = await transporter.sendMail({
       from,
       to,
@@ -535,6 +537,7 @@ export async function sendEmail({
       html: prepared.html,
       text: plainTextBody,
       attachments,
+      ...serviceTag.mailOptions,
     });
 
     // Which transport carried it, at a level an operator sees when that matters
@@ -546,7 +549,7 @@ export async function sendEmail({
     });
 
     // A write that misses is only logged: the email went out. #5469: both ids.
-    await row?.write({ status: "SENT", sentAt: new Date(), ...sentEmailIdsFromResult(mailService, result) }, "a sent email");
+    await row?.write({ status: "SENT", sentAt: new Date(), ...serviceTag.sentIds(result) }, "a sent email");
     return {
       status: "sent",
       emailLogId,

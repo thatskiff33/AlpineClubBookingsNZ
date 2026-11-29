@@ -13,7 +13,7 @@ import {
   REPLAYABLE_FAILED_EMAIL_WHERE,
 } from "@/lib/email/retry-selection";
 import { retireReplayableEmailRow } from "@/lib/email/retire-replayable";
-import { sentEmailIdsFromResult } from "@/lib/email/provider-message-id";
+import { tagOutgoingEmail } from "@/lib/email/provider-message-id";
 import { replayStillWanted } from "@/lib/email/retry-still-wanted";
 import {
   describeDeliveryDecision,
@@ -633,6 +633,8 @@ export async function retryFailedEmails(): Promise<{
     }
 
     let result: SentMessageInfo;
+    // #5520: what the mail service needs to name this email in its reports.
+    const serviceTag = tagOutgoingEmail(mailService);
     try {
       const attachments = await retryCalendarRemovalAttachments(emailLog);
       const deliveryHtml = calendarRemovalRetryHtml(retryHtml, emailLog.templateName, attachments.length > 0);
@@ -643,6 +645,7 @@ export async function retryFailedEmails(): Promise<{
         html: deliveryHtml,
         text: htmlToPlainText(deliveryHtml),
         attachments,
+        ...serviceTag.mailOptions,
       });
     } catch (err) {
       await recordReplayFailure({ emailLog, newAttempts, claimedAt, err });
@@ -660,7 +663,7 @@ export async function retryFailedEmails(): Promise<{
         data: {
           status: "SENT",
           sentAt: new Date(),
-          ...sentEmailIdsFromResult(mailService, result), // #5469
+          ...serviceTag.sentIds(result), // #5469
           errorMessage: null,
           // #3035: the row is delivered, so nothing about it is being withheld.
           // Leaving a stale `deliveryBlockReason` here would keep a SENT message
