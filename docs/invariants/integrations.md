@@ -1091,28 +1091,36 @@ Pinned by `ses-feedback-named-message.test.ts`,
 
 ### INV-INT-045
 
-A relay mail service's bounce or complaint report changes nothing unless its
-webhook is connected and the report passes that service's authenticity check.
+A relay mail service's bounce or complaint report changes nothing unless the
+service is the declared one, its webhook is connected and the report passes
+that service's authenticity check.
 
 - **One route,** `/api/webhooks/mail-feedback/<service>`, for SMTP2GO,
   Mailgun, Postmark, SendGrid and Resend (`email/mail-feedback/webhook.ts`):
-  rate limited, then 401 with nothing read while the service's secret is not
-  stored (`mail-feedback` credentials, Full Admin, write-only) or the check
-  fails.
+  rate limited, then one 401, with nothing read, when the service is not the
+  one `EMAIL_RELAY_SERVICE` declares, its secret is not stored
+  (`mail-feedback` credentials: Full Admin, write-only, removable at the
+  version shown) or the check fails.
 - **The check is the service's own,** constant-time and fail-closed
   (`email/mail-feedback/verify.ts`): Mailgun's HMAC over timestamp and token,
   SendGrid's ECDSA over timestamp and body, Resend's Svix HMAC with a
   five-minute window, and for SMTP2GO and Postmark, which do not sign, the
   generated password in the webhook address. A stored secret is shape-checked
   on entry.
-- **A deferral is not a bounce:** an event the service is still retrying
-  changes nothing.
-- **Idempotent:** each report claims the `INV-INT-039` lease by its own id;
+- **Not a bounce:** an event the service is still retrying, and a service
+  declining to send to an address on its own list (Mailgun `suppress-*`,
+  SendGrid `dropped`, SMTP2GO `reject`, Resend `Suppressed`), change nothing
+  and claim no lease. Mailgun's `permanent` blocks only with
+  `reason: "bounce"`.
+- **Idempotent:** each report acted on claims the `INV-INT-039` lease by its
+  own id (SMTP2GO's: a digest of email id, recipient, event and time);
   Mailgun's, which signs no report body, by its signed token too, so a used
   token carries no other report; what it changes is `INV-INT-044`.
 - **Limits.** Matching by Message-ID misses an email whose header the service
   replaced; the address is still blocked. A crash between the rule and the
-  lease's completion reapplies the report on takeover.
+  lease's completion reapplies the report on takeover. An email the service
+  declined to send still reads as sent.
 
 Pinned by `mail-feedback-webhook.test.ts`, `mail-feedback-verify.test.ts`,
-`mail-feedback-adapters.test.ts` and `api-route-boundaries.test.ts`.
+`mail-feedback-adapters.test.ts`, `mail-feedback-setup.test.ts` and
+`api-route-boundaries.test.ts`.

@@ -14,7 +14,11 @@
   setup page's Email Delivery step says whether it is connected. Steps for
   each service are in
   [the Email Deliverability guide](../docs/guides/email-deliverability.md#connect-bounce-reports-from-your-mail-service).
-  Nothing changes for a club that does not set it: each service's webhook
-  refuses every report until its secret is saved. A report that fails its
-  check is refused and changes nothing, and a report sent twice counts once.
-  A delay the service is still retrying is not treated as a bounce.
+  Nothing changes for a club that does not set it: the webhook listens only
+  to the service `EMAIL_RELAY_SERVICE` names, and refuses every report until
+  that service's secret is saved. A report that fails its check is refused and
+  changes nothing, and a report sent twice counts once. A delay the service is
+  still retrying is not treated as a bounce, and nor is the service declining
+  to send to an address already on its own suppression list. The page lists
+  every stored secret, including one left from a service no longer in use, and
+  a Full Admin can remove any of them.

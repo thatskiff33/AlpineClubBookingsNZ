@@ -34,7 +34,7 @@ import { verifyMailgunSignature } from "./verify";
  *   and changes nothing at either severity.
  * - A `reason` starting `suppress-` is Mailgun declining to send to an
  *   address already on its own list, and changes nothing: the rule every
- *   adapter follows for a service's own suppression (`INV-INT-044`).
+ *   adapter follows for a service's own suppression (`INV-INT-045`).
  * - `complained` is a complaint. Every other event changes nothing.
  * - `message.headers.message-id` is the Message-ID the app sent (Mailgun's
  *   reply to an SMTP send, `250 Great success`, names no id); `id` is the

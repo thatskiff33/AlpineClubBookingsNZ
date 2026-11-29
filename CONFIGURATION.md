@@ -2854,21 +2854,50 @@ by a Full Admin; it is never an environment variable. The step-by-step guide is
 | SendGrid | The Signed Event Webhook verification key (a public key) | The id in SendGrid's reply (`250 Ok: queued as …`), the first part of `sg_message_id`; else the Message-ID header |
 | Resend | The webhook's signing secret (`whsec_…`) | The Message-ID header (Resend's reply names no id) |
 
-Until a service's secret is stored its webhook refuses every report, so a club
-not using it sees no change. A report that fails the check is refused with
-nothing changed; a report delivered twice changes nothing the second time
-(`INV-INT-039`); each service retries a refused report. The webhook is rate
-limited to 300 requests a minute per sending address.
+The webhook answers only for the service `EMAIL_RELAY_SERVICE` declares, and
+only once that service's secret is stored. A report for any other service, for
+the declared one before its secret is stored, or one that fails the check gets
+the same `401` with nothing changed, so the answer does not say which services
+a club has connected. A club not using the feature sees no change. A report
+delivered twice changes nothing the second time (`INV-INT-039`); each service
+retries a refused report. The webhook is rate limited to 300 requests a minute
+per sending address, and a request body over 1 MiB is refused.
 
-A delay the service is still retrying (SendGrid `deferred`, Resend
-`email.delivery_delayed`, Postmark `Transient`, a Mailgun temporary failure with
-a retry scheduled) changes nothing, so a slow mail server cannot block a
-member's address; a temporary bounce counts toward the block only once the
-service has given up. Mailgun signs only a timestamp and token, so the app
-honours each signed token once and for no more than a day. Limit: where the
-app matches by
-Message-ID (Mailgun, Resend, older emails elsewhere), an email whose header the
-service replaced is not marked, though the address is still blocked.
+A secret stored for a service that is not the declared one (left from a
+service the club used before, say) lets nothing in. The Email Deliverability
+page lists every stored secret, and a Full Admin can remove any of them there.
+
+What each report is read as (`INV-INT-045`):
+
+- **A delay the service is still retrying changes nothing** (SendGrid
+  `deferred`, Resend `email.delivery_delayed`, Postmark `Transient`, a Mailgun
+  temporary failure with a retry scheduled), so a slow mail server cannot block
+  a member's address. A temporary bounce counts toward the block only once the
+  service has given up.
+- **A service declining to send because the address is already on its own
+  suppression list changes nothing** (Mailgun's `suppress-bounce`,
+  `suppress-complaint` and `suppress-unsubscribe` reasons, SendGrid `dropped`,
+  SMTP2GO `reject`, Resend `email.suppressed` and a bounce whose sub-type is
+  `Suppressed`). It is the service's record of an earlier bounce or complaint,
+  not a new one. Limit: such an email still reads as sent here, and it keeps
+  being declined until the address is cleared from the service's own list.
+- **Mailgun:** a permanent failure blocks the address only when its `reason`
+  is `bounce`, and counts as temporary when Mailgun marks it a soft bounce.
+  A permanent failure for another reason (`old`, a message Mailgun gave up on
+  after its retry window, for one) is a temporary bounce. `espblock`, the
+  receiving service refusing the sender rather than the address, changes
+  nothing.
+- **SMTP2GO:** the report is about the address in `rcpt`, not everyone the
+  email went to. Its documentation describes the report's `id` only as "The
+  unique id for the webhook.", so a repeat is recognised by the email id,
+  recipient, event and time together.
+
+A report that changes nothing is counted in the webhook's answer (`ignored`)
+and leaves no processed-event row. Mailgun signs only a timestamp and token, so
+the app honours each signed token once and for no more than a day. Limit:
+where the app matches by Message-ID (Mailgun, Resend, older emails elsewhere),
+an email whose header the service replaced is not marked, though the address is
+still blocked.
 
 ## Address Autocomplete
 

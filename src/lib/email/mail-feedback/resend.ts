@@ -21,7 +21,7 @@ import { verifySvixSignature } from "./verify";
  * - `email.bounced` with `data.bounce.subType` `Suppressed` is Resend
  *   declining to send to an address on its own suppression list, and changes
  *   nothing, as does `email.suppressed`: the rule every adapter follows for
- *   a service's own suppression (`INV-INT-044`).
+ *   a service's own suppression (`INV-INT-045`).
  * - `email.complained` is a complaint. `email.delivery_delayed` is a delay
  *   Resend retries, so it changes nothing, as does every other event.
  * - `data.to` lists the recipients; `data.email_id` is Resend's id (its SMTP

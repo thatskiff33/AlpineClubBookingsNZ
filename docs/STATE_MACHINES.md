@@ -4480,7 +4480,8 @@ Bounce and complaint reports (#5469, owner decisions of 27 and 28 Nov 2026,
 SMTP2GO's, Mailgun's, Postmark's, SendGrid's and Resend's are in
 `email/mail-feedback/` behind one authenticated webhook, #5520 and
 `INV-INT-045`), and one rule acts on it. A relay service's deferral, a delay
-it is still retrying, is not a bounce and changes nothing. It records the address's suppression as before: a
+it is still retrying, is not a bounce and changes nothing; nor is the service
+declining to send to an address already on its own suppression list. It records the address's suppression as before: a
 complaint or a permanent bounce suppresses at once, a temporary bounce from
 the second on, decided by the event's kind (the provider's labels are kept
 for display only). A bounce, permanent or temporary, moves to `BOUNCED` only

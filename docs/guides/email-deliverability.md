@@ -125,6 +125,20 @@ refused and changes nothing; a report sent twice counts once. To change the
 secret, save a new one here and in the service at the same time: reports sent
 in between are refused and the service retries them.
 
+Only the service named in `EMAIL_RELAY_SERVICE` is listened to. To stop
+reading its reports, a Full Admin chooses the card's **Remove stored …**
+button (it names the password, key or secret); the service's reports are then
+refused until a new one is saved. If a secret is still stored for a service the club no longer uses, the
+page lists it under **Stored secrets for mail services not in use**. It lets
+nothing in, and a Full Admin can remove it there. If someone else replaced a
+secret after you opened the page, removing it is refused: reload and try again.
+
+When a mail service has put an address on its own suppression list, it stops
+sending to that address and reports that it declined. The app does not treat
+that as a new bounce or complaint, and the email still shows as sent here. If
+a member is not getting email and is not blocked on this page, check the
+service's own suppression list and clear the address there.
+
 ### Deal with an exhausted email failure
 
 Each row in **Exhausted Email Failures** shows **Open booking** when the email
@@ -249,7 +263,7 @@ The figures it shows:
 
 | Section | Key figures | Action available |
 | --- | --- | --- |
-| Bounce and complaint reports (relay services only) | Whether the declared service's webhook is connected, its address | Save the service's webhook secret (Full Admin) |
+| Bounce and complaint reports (relay services only) | Whether the declared service's webhook is connected, its address | Save or remove the service's webhook secret; remove a secret stored for a service not in use (Full Admin) |
 | Email Deliverability | Active suppressions (bounced/complained recipients) | Clear a suppression (support edit) |
 | Token Email Recovery | Active / reissued / scanned counts, per-failure list | Reissue a token email (support edit) |
 | Exhausted Email Failures | Active / reviewed / total exhausted / max attempts / scanned counts, plus each row's failure reason, booking and member links | Try again when the row holds a copy of the message; for a booking confirmation, pre-arrival reminder or guest payment link, send a fresh copy from the booking (bookings edit); otherwise follow the displayed recovery instruction; then archive (support edit) |
@@ -260,7 +274,7 @@ The figures it shows:
 | Symptom | Likely cause | Fix |
 | --- | --- | --- |
 | A member never got any email | Their address is suppressed after a bounce/complaint | Confirm the address, then clear the suppression here |
-| An address keeps bouncing but is never blocked, on SMTP2GO, Mailgun, Postmark, SendGrid or Resend | The service's bounce reports are not connected | Connect them: [Connect bounce reports from your mail service](#connect-bounce-reports-from-your-mail-service) |
+| An address keeps bouncing but is never blocked, on SMTP2GO, Mailgun, Postmark, SendGrid or Resend | The service's bounce reports are not connected, or `EMAIL_RELAY_SERVICE` names a different service | Connect them: [Connect bounce reports from your mail service](#connect-bounce-reports-from-your-mail-service) |
 | The service's webhook log shows failed deliveries with a 401 | The password, key or secret saved here differs from the service's, or none is saved | Save it again here, copied from the service (or generate a new password and update the webhook address) |
 | A member who marked an email as spam still got an invoice | Invoices are emailed by Xero, which the block does not cover (owner decision D7) | Nothing to fix in the app; contact the member if needed |
 | An exhausted failure says the address is blocked | The recipient bounced or complained | Clear the suppression if they want email again; otherwise archive the failure |
