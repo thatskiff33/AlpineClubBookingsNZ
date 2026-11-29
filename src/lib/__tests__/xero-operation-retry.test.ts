@@ -246,6 +246,8 @@ import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import { cardRefundNoteKeyTag } from "@/lib/card-refund-paid-another-way-cash";
 import { setXeroInvoicingEnabled } from "@/lib/__tests__/helpers/xero-invoicing-guard-mock";
 import { SUBSCRIPTION_INVOICING_XERO_OFF_MESSAGE } from "@/lib/xero-invoicing-off";
+import { buildEntranceFeeInvoiceIdempotencyKey } from "@/lib/xero-mappings";
+import { ENTRANCE_FEE_RETRY_UNREADABLE_MESSAGE } from "@/lib/xero-outbox-entrance-fee-context";
 
 /** #5228: a Retry's requeue (`returnOutboxRowToPending`) - its guard, narrowed to the request it read. */
 function requeuedWhere(guard: unknown) {
@@ -1291,23 +1293,82 @@ describe("retryXeroSyncOperation", () => {
     });
   });
 
-  it("replays entrance-fee invoice creation with contact relink enabled", async () => {
-    mocks.findUniqueOperation.mockResolvedValue(
-      makeOperation({
-        localModel: "Member",
-        localId: "mem_123",
-      })
-    );
-
-    await expect(
-      retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST, { createdByMemberId: "admin_1" })
-    ).resolves.toEqual({
-      message: "Retried Xero joining fee invoice creation.",
+  // #5419: the fee comes from the row - its queued request, else the invoice it saved - never the club's settings.
+  describe("a joining fee invoice row (#5419)", () => {
+    const correlationKey = buildEntranceFeeInvoiceIdempotencyKey("mem_123", "YOUTH", 7_500);
+    const joiningFeeRow = (overrides: Record<string, unknown> = {}) =>
+      makeOperation({ localModel: "Member", localId: "mem_123", correlationKey, ...overrides });
+    const executionRequest = (line: Record<string, unknown>) => ({
+      invoices: [{ type: "ACCREC", reference: "Entrance fee (Youth) - mem_123", lineItems: [line] }],
     });
 
-    expect(mocks.createXeroEntranceFeeInvoice).toHaveBeenCalledWith("mem_123", {
-      createdByMemberId: "admin_1",
-      repairExistingLink: true,
+    it("sends the queued amount and narration on the claimed row", async () => {
+      mocks.findUniqueOperation.mockResolvedValue(joiningFeeRow({
+        requestPayload: { queueType: "ENTRANCE_FEE_INVOICE", category: "YOUTH", itemCode: null, feeAmountCents: 7_500, description: "Joining fee as agreed" },
+      }));
+      mocks.createXeroEntranceFeeInvoice.mockResolvedValue("inv_1");
+
+      await expect(retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST, { createdByMemberId: "admin_1" })).resolves.toEqual({
+        message: "Retried Xero joining fee invoice creation.",
+      });
+      expect(mocks.updateManyOperation).toHaveBeenCalledWith(expect.objectContaining({
+        where: expect.objectContaining({ id: "op_123", status: { in: ["FAILED", "PARTIAL"] } }),
+        data: expect.objectContaining({ status: "RUNNING" }),
+      }));
+      expect(mocks.createXeroEntranceFeeInvoice).toHaveBeenCalledWith("mem_123", {
+        createdByMemberId: "admin_1",
+        repairExistingLink: true,
+        syncOperation: { id: "op_123", startedAt: expect.any(Date) },
+        precomputedEntranceFee: {
+          category: "YOUTH",
+          feeMapping: { itemCode: null, amountCents: 7_500 },
+          description: "Joining fee as agreed",
+        },
+      });
+    });
+
+    it("reads the amount from the invoice the row saved once its queued request is gone, only where the row's key agrees", async () => {
+      mocks.findUniqueOperation.mockResolvedValue(joiningFeeRow({
+        requestPayload: executionRequest({ quantity: 1, unitAmount: 75, itemCode: "JOIN", description: "Joining fee as agreed", accountCode: "200" }),
+      }));
+      mocks.createXeroEntranceFeeInvoice.mockResolvedValue("inv_1");
+
+      await retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST, { createdByMemberId: "admin_1" });
+      expect(mocks.createXeroEntranceFeeInvoice).toHaveBeenCalledWith("mem_123", expect.objectContaining({
+        precomputedEntranceFee: {
+          category: "YOUTH",
+          feeMapping: { itemCode: "JOIN", amountCents: 7_500 },
+          description: "Joining fee as agreed",
+        },
+      }));
+    });
+
+    it.each([
+      ["a line whose amount the row's key does not name", { requestPayload: executionRequest({ quantity: 1, unitAmount: 80 }) }],
+      ["a row with no correlation key", { correlationKey: null, requestPayload: executionRequest({ quantity: 1, unitAmount: 75 }) }],
+      ["a line of another quantity", { requestPayload: executionRequest({ quantity: 2, unitAmount: 37.5 }) }],
+      ["a row holding no request", { requestPayload: null }],
+    ])("MUTATION: refuses with 409 and sends nothing for %s", async (_label, overrides) => {
+      mocks.findUniqueOperation.mockResolvedValue(joiningFeeRow(overrides));
+
+      await expect(retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST, { createdByMemberId: "admin_1" })).rejects.toMatchObject({
+        status: 409,
+        message: ENTRANCE_FEE_RETRY_UNREADABLE_MESSAGE,
+      });
+      expect(mocks.updateManyOperation).not.toHaveBeenCalled();
+      expect(mocks.createXeroEntranceFeeInvoice).not.toHaveBeenCalled();
+    });
+
+    it("MUTATION: never reports success when the handler closed the row with no invoice", async () => {
+      mocks.findUniqueOperation
+        .mockResolvedValueOnce(joiningFeeRow({ requestPayload: executionRequest({ quantity: 1, unitAmount: 75 }) }))
+        .mockResolvedValueOnce({ responsePayload: { conflict: "PROVIDER_MISMATCH", reference: "Entrance fee (Youth) - mem_123" } });
+      mocks.createXeroEntranceFeeInvoice.mockResolvedValue(null);
+
+      await expect(retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST, { createdByMemberId: "admin_1" })).rejects.toMatchObject({
+        status: 409,
+        message: expect.stringContaining("No joining fee invoice was sent"),
+      });
     });
   });
 
