@@ -1,3 +1,4 @@
+import type { Prisma } from "@prisma/client";
 import { ASK_CAUSE_ROWS } from "@/lib/additional-ask-cause";
 import { prisma } from "@/lib/prisma";
 import {
@@ -33,11 +34,21 @@ export async function loadBookingDetail(
      * (`INV-ADDPAY-034`, #5266).
      */
     includeDeleted?: boolean;
+    /**
+     * A further filter the booking must match to load at all. The booking page
+     * passes the viewer-entitlement filter for a plain member, so a booking
+     * they may not open reads as `null` like an unknown id (#5459).
+     */
+    onlyIf?: Prisma.BookingWhereInput;
   } = {},
 ) {
-  const { includeDeleted = true } = options;
+  const { includeDeleted = true, onlyIf } = options;
   const booking = await prisma.booking.findUnique({
-    where: includeDeleted ? { id } : { id, deletedAt: null },
+    where: {
+      id,
+      ...(includeDeleted ? {} : { deletedAt: null }),
+      ...(onlyIf ? { AND: [onlyIf] } : {}),
+    },
     include: {
       // Deterministic order (#2266 MED-4): the edit panel derives promo
       // beneficiary bindings and pricing rows from this list, so it must be

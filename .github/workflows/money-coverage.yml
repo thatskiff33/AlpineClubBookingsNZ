@@ -68,16 +68,21 @@ on:
 permissions:
   contents: read
 
-# Pull-request runs share a group per ref and cancel superseded runs. Pushes to
-# main share one group that never cancels a run in progress: GitHub keeps one
-# running and one pending run in it, so a newer merge replaces only main's
-# QUEUED run, a started run still reports, and the newest main commit always
-# gets its full set (owner decision, #5356). Pushes to epic/** keep a group per
-# commit. Why: INV-OPS-021 (docs/invariants/operations.md).
+# Pull-request runs share a group per ref and cancel superseded runs. Other
+# pushes to main share one group that cancels in progress: a newer merge
+# cancels main's running and queued runs, so main runs this workflow only for
+# its newest commit and an intermediate merge may get no result (owner
+# decision 29 Nov 2026, superseding #5356's queued-only rule). A release merge
+# (its head commit message names a release/v branch) gets a group of its own
+# and is never cancelled, so it always runs to the end. Pushes to epic/**
+# keep a group per commit and never cancel.
+# A manual dispatch keeps its own group and never cancels.
+# The expressions are identical in ci.yml, e2e.yml, money-coverage.yml and
+# docs-link-check.yml. Why: INV-OPS-021 (docs/invariants/operations.md).
 # Pinned by scripts/ci/main-push-superseded-runs.test.ts.
 concurrency:
-  group: money-coverage-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'push' && github.ref != 'refs/heads/main' && github.sha || github.event_name }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: money-coverage-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'push' && (github.ref != 'refs/heads/main' || contains(github.event.head_commit.message, '/release/v')) && github.sha || github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main' && !contains(github.event.head_commit.message, '/release/v')) }}
 
 jobs:
   coverage-shard:
