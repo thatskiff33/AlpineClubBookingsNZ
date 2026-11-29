@@ -26,7 +26,7 @@ import type { Prisma } from "@prisma/client";
 import type { ClubFormat } from "@/lib/club-format";
 import { formatCents } from "@/lib/utils";
 import { buildXeroIdempotencyKey, startXeroSyncOperation } from "@/lib/xero-sync";
-import { XERO_OUTBOX_APPLIED_CREDIT_CASH_RETURN_TYPE } from "@/lib/xero-operation-outbox-payload";
+import { XERO_OUTBOX_APPLIED_CREDIT_CASH_RETURN_TYPE } from "@/lib/xero-cash-credit-return-payload";
 import { XERO_RERUNNABLE_OPERATION_STATUSES } from "@/lib/xero-active-operation-statuses";
 import { appliedCreditSettledByCancel } from "@/lib/xero-applied-credit-ledger-state";
 import { XeroAppliedCreditOperationBusyError } from "@/lib/xero-applied-credit-operation-serialization";

@@ -21,8 +21,9 @@
  */
 import { CreditNote } from "xero-node";
 import { storedShortBookingId } from "@/lib/booking-reference";
-import { CreditType, Prisma } from "@prisma/client";
-import { appliedCreditSettledByCancel, unallocatedAppliedCents, UNSTAMPED_APPLIED_CREDIT } from "./xero-applied-credit-ledger-state";
+import type { Prisma } from "@prisma/client";
+import { appliedCreditSettledByCancel, unallocatedAppliedCents } from "./xero-applied-credit-ledger-state";
+import { appliedCreditStamp, stampAppliedCreditAllocated } from "./xero-applied-credit-stamp";
 import { hasUnallocatedCashSlices, spendCashSlicesForBooking } from "./xero-cash-credit-allocation";
 import { assertCashReturnsLeaveEnough, committedCashSlices, recordPlannedCashSlices } from "./xero-cash-credit-slices";
 import { prisma } from "./prisma";
@@ -658,31 +659,10 @@ export async function allocateAppliedCreditForBooking(
   // key + per-row completion links make that retry idempotent.
   // A cancel-settled booking is never stamped (#3836): the cancel restored its
   // credit, and only the slices it had already counted were finished.
-  const representativeNoteId =
-    plan.noteAllocations[0]?.xeroCreditNoteId ?? remainderNoteId;
   // #5204: with no note at all, the overpayment that covered the booking is its stamp.
-  const stamp = representativeNoteId
-    ? { xeroCreditNoteId: representativeNoteId }
-    : plan.cashSlices[0] ? { xeroCashCreditId: plan.cashSlices[0].xeroCashCreditId } : null;
+  const stamp = appliedCreditStamp(plan.noteAllocations[0]?.xeroCreditNoteId ?? remainderNoteId, plan.cashSlices);
   if (stamp && !plan.settled && (plan.mintTotalCents === 0 || mintStillDue)) {
-    await prisma.$transaction(async (tx) => {
-      const creditLedgerMemberId = creditOwnerMemberId;
-      // #3369: applied credit is a MEMBER ledger entry, so an organisation-owned
-      // booking has no ledger to lock and cannot reach this worker with credit
-      // applied. A null key would degenerate to a shared advisory key, which is
-      // an `INV-LOCK` hazard visible only under concurrency.
-      if (creditLedgerMemberId) {
-        await lockMemberCreditLedger(creditLedgerMemberId, tx);
-      }
-      await tx.memberCredit.updateMany({
-        where: {
-          appliedToBookingId: bookingId,
-          type: CreditType.BOOKING_APPLIED,
-          ...UNSTAMPED_APPLIED_CREDIT,
-        },
-        data: stamp,
-      });
-    });
+    await stampAppliedCreditAllocated(bookingId, creditOwnerMemberId, stamp);
   }
 
   logger.info(

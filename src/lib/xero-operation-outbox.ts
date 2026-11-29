@@ -64,8 +64,7 @@ import { scanSpacesAdminGrantNotesAwaitingRetry } from "@/lib/admin-grant-credit
 import { scanSpacesGroupInvoiceEmailsDeferred } from "@/lib/xero-group-settlement-invoice-outbox";
 import { isAdminCreditQueuePayload, runAdminCreditQueueOperation } from "@/lib/xero-admin-credit-outbox";
 import { unallocatedAppliedCreditCentsByBooking } from "@/lib/xero-applied-credit-ledger-state";
-import { deallocateExcessAppliedCreditForBooking } from "@/lib/xero-applied-credit-deallocation";
-import { returnCashCreditForBooking } from "@/lib/xero-cash-credit-allocation";
+import { isAppliedCreditRemovalPayload, runAppliedCreditRemovalOperation } from "@/lib/xero-applied-credit-removal-outbox";
 import { outboxScanLeavesAwaitingOwnNote, OWN_NOTE_EXPECTED_KEY } from "@/lib/unpaid-ask-billed-offset-order";
 import {
   findResolvedBookingInvoiceCreate,
@@ -107,8 +106,6 @@ import {
   subscriptionInvoiceChargeId,
   XERO_OUTBOX_ACCOUNT_CREDIT_NOTE_TYPE,
   XERO_OUTBOX_APPLIED_CREDIT_ALLOCATION_TYPE,
-  XERO_OUTBOX_APPLIED_CREDIT_DEALLOCATION_TYPE,
-  XERO_OUTBOX_APPLIED_CREDIT_CASH_RETURN_TYPE,
   XERO_OUTBOX_BOOKING_INVOICE_TYPE,
   XERO_OUTBOX_BOOKING_INVOICE_UPDATE_TYPE,
   XERO_OUTBOX_CREDIT_NOTE_ALLOCATION_TYPE,
@@ -2450,18 +2447,8 @@ export async function processQueuedXeroOutboxOperations(options?: {
           createdByMemberId: queuedOperation.createdByMemberId ?? undefined,
           syncOperation: claimed,
         });
-      } else if (
-        payload?.queueType === XERO_OUTBOX_APPLIED_CREDIT_DEALLOCATION_TYPE
-      ) {
-        await deallocateExcessAppliedCreditForBooking(payload.bookingId, {
-          syncOperation: claimed,
-        });
-      } else if (payload?.queueType === XERO_OUTBOX_APPLIED_CREDIT_CASH_RETURN_TYPE) {
-        // #5204: remove a cancelled or given-back booking's overpayment allocation in Xero.
-        await returnCashCreditForBooking(payload, {
-          syncOperation: claimed,
-          createdByMemberId: queuedOperation.createdByMemberId ?? undefined,
-        });
+      } else if (isAppliedCreditRemovalPayload(payload)) { // deallocation, #5204 overpayment return
+        await runAppliedCreditRemovalOperation(claimed, payload, queuedOperation.createdByMemberId ?? undefined);
       } else {
         throw new Error("Queued Xero outbox payload is incomplete.");
       }

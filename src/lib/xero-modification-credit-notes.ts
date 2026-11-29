@@ -175,26 +175,8 @@ export async function createXeroCreditNoteForModification(params: {
     }
   }
 
-  // #5204 (`INV-PAY-164`): an overpayment return on this payment removes cents
-  // from the invoice, and every note on the booking - a clearing note above all
-  // - is sized on the invoice that return leaves. While it is on its way the
-  // note waits (PENDING again); once Xero has refused it, the note fails, held,
-  // with the return's reason, and is retried after it. No clearing attempt
-  // gets past a return that has not succeeded.
-  const cashReturn = await findUnfinishedCashCreditReturn(booking.payment.id, prisma);
-  if (cashReturn) {
-    if (cashReturn.status !== "FAILED" && cashReturn.status !== "PARTIAL") {
-      throw new XeroAppliedCreditOperationBusyError(
-        `Credit note waits for overpayment return ${cashReturn.id} (${cashReturn.status}) on payment ${booking.payment.id}`,
-        cashReturn.status,
-      );
-    }
-    const held = new Error(
-      `Credit note held: overpayment return ${cashReturn.id} is ${cashReturn.status}${cashReturn.lastErrorMessage ? ` (${cashReturn.lastErrorMessage})` : ""}. Retry that Xero operation once finance has resolved it, then retry this note.`,
-    );
-    if (syncOperation) await failXeroSyncOperation(syncOperation, held);
-    throw held;
-  }
+  // #5204 (`INV-PAY-164`): no note gets past an overpayment return that has not succeeded.
+  await holdNoteForUnfinishedCashReturn(booking.payment.id, syncOperation);
 
   // #3954 round 6: a reduction's billed-offset note is raised AFTER the edit's
   // own note on the same anchor, never before it: while that note is still
@@ -538,6 +520,30 @@ export async function createXeroCreditNoteForModification(params: {
     await failXeroSyncOperation(operationClaim!, error);
     throw error;
   }
+}
+
+/**
+ * #5204 (`INV-PAY-164`): an overpayment return on this payment removes cents
+ * from the invoice, and every note on the booking - a clearing note above all
+ * - is sized on the invoice that return leaves. While it is on its way the
+ * note waits (PENDING again); once Xero has refused it, the note fails, held,
+ * with the return's reason, and is retried after it. No clearing attempt
+ * gets past a return that has not succeeded.
+ */
+async function holdNoteForUnfinishedCashReturn(paymentId: string, syncOperation: XeroOperationClaim | undefined): Promise<void> {
+  const cashReturn = await findUnfinishedCashCreditReturn(paymentId, prisma);
+  if (!cashReturn) return;
+  if (cashReturn.status !== "FAILED" && cashReturn.status !== "PARTIAL") {
+    throw new XeroAppliedCreditOperationBusyError(
+      `Credit note waits for overpayment return ${cashReturn.id} (${cashReturn.status}) on payment ${paymentId}`,
+      cashReturn.status,
+    );
+  }
+  const held = new Error(
+    `Credit note held: overpayment return ${cashReturn.id} is ${cashReturn.status}${cashReturn.lastErrorMessage ? ` (${cashReturn.lastErrorMessage})` : ""}. Retry that Xero operation once finance has resolved it, then retry this note.`,
+  );
+  if (syncOperation) await failXeroSyncOperation(syncOperation, held);
+  throw held;
 }
 
 /**

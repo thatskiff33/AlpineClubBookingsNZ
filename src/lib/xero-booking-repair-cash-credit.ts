@@ -1,5 +1,5 @@
 import { cashCreditProblemsForBooking, type XeroCashCreditProblem } from "@/lib/xero-cash-credit-problems";
-import { XERO_OUTBOX_APPLIED_CREDIT_CASH_RETURN_TYPE } from "@/lib/xero-operation-outbox-payload";
+import { XERO_OUTBOX_APPLIED_CREDIT_CASH_RETURN_TYPE } from "@/lib/xero-cash-credit-return-payload";
 import type {
   BookingClassificationContext,
   BookingXeroRepairAction,

@@ -2,9 +2,9 @@ import { XERO_RERUNNABLE_OPERATION_STATUSES } from "./xero-active-operation-stat
 import { Prisma } from "@prisma/client";
 import {
   XERO_OUTBOX_APPLIED_CREDIT_ALLOCATION_TYPE,
-  XERO_OUTBOX_APPLIED_CREDIT_CASH_RETURN_TYPE,
   XERO_OUTBOX_APPLIED_CREDIT_DEALLOCATION_TYPE,
 } from "./xero-operation-outbox-payload";
+import { XERO_OUTBOX_APPLIED_CREDIT_CASH_RETURN_TYPE } from "@/lib/xero-cash-credit-return-payload";
 import { asRecord, readString } from "./xero-json";
 import {
   GROUP_SETTLEMENT_INVOICE_EMAIL_DEFERRED_CODE,

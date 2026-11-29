@@ -1,4 +1,5 @@
 import { readAdminCreditDeductionPayload, XERO_OUTBOX_ADMIN_CREDIT_DEDUCTION_CORRECTION_TYPE, type AdminCreditDeductionPayload } from "@/lib/admin-credit-deduction-payload";
+import { readCashCreditReturnPayload, XERO_OUTBOX_APPLIED_CREDIT_CASH_RETURN_TYPE, type CashCreditReturnPayload } from "@/lib/xero-cash-credit-return-payload";
 import type { EntranceFeeCategory } from "@prisma/client";
 import { readAdminGrantCreditNotePayload, XERO_OUTBOX_ADMIN_GRANT_CREDIT_NOTE_TYPE, type AdminGrantCreditNotePayload } from "@/lib/admin-grant-credit-note-payload";
 import { readOrganiserExtraAdjustmentPayload, XERO_OUTBOX_ORGANISER_EXTRA_ADJUSTMENT_TYPE, type OrganiserExtraAdjustmentPayload } from "@/lib/organiser-extra-adjustment-payload";
@@ -26,8 +27,6 @@ export const XERO_OUTBOX_CREDIT_NOTE_ALLOCATION_TYPE = "CREDIT_NOTE_ALLOCATION";
 // #1620: allocate the member's existing notes; this row is not itself one Xero call.
 export const XERO_OUTBOX_APPLIED_CREDIT_ALLOCATION_TYPE = "APPLIED_CREDIT_ALLOCATION";
 export const XERO_OUTBOX_APPLIED_CREDIT_DEALLOCATION_TYPE = "APPLIED_CREDIT_DEALLOCATION";
-// #5204: hand a cancelled booking's overpayment or prepayment cents back to the document in Xero.
-export const XERO_OUTBOX_APPLIED_CREDIT_CASH_RETURN_TYPE = "APPLIED_CREDIT_CASH_RETURN";
 export const XERO_OUTBOX_MEMBERSHIP_CANCELLATION_CREDIT_NOTE_TYPE = "MEMBERSHIP_CANCELLATION_CREDIT_NOTE";
 export const XERO_OUTBOX_MEMBERSHIP_CANCELLATION_CONTACT_TYPE = "MEMBERSHIP_CANCELLATION_CONTACT";
 export const XERO_OUTBOX_GROUP_SETTLEMENT_INVOICE_TYPE = "GROUP_SETTLEMENT_INVOICE";
@@ -170,15 +169,6 @@ interface QueuedAppliedCreditDeallocationOutboxPayload {
   queueType: typeof XERO_OUTBOX_APPLIED_CREDIT_DEALLOCATION_TYPE;
   bookingId: string;
 }
-/** #5204: one hand-back of a booking's overpayment cents (`xero-cash-credit-allocation.ts`). */
-export interface QueuedAppliedCreditCashReturnOutboxPayload {
-  queueType: typeof XERO_OUTBOX_APPLIED_CREDIT_CASH_RETURN_TYPE;
-  bookingId: string;
-  /** The positive credit row whose writing handed the cents back. */
-  restorationCreditId: string;
-  /** The invoice stood paid, so no caller clears it: the return queues the clearing note itself. */
-  clearReturnedCents: boolean;
-}
 
 interface QueuedMembershipCancellationCreditNoteOutboxPayload {
   queueType: typeof XERO_OUTBOX_MEMBERSHIP_CANCELLATION_CREDIT_NOTE_TYPE;
@@ -242,7 +232,7 @@ export type QueuedOutboxPayload =
   | QueuedCreditNoteAllocationOutboxPayload
   | QueuedAppliedCreditAllocationOutboxPayload
   | QueuedAppliedCreditDeallocationOutboxPayload
-  | QueuedAppliedCreditCashReturnOutboxPayload
+  | CashCreditReturnPayload // #5204
   | QueuedMembershipCancellationCreditNoteOutboxPayload
   | QueuedMembershipCancellationContactOutboxPayload
   | QueuedGroupSettlementInvoiceOutboxPayload
@@ -332,6 +322,7 @@ export function readQueuedOutboxPayload(
 
   if (queueType === XERO_OUTBOX_ORGANISER_EXTRA_ADJUSTMENT_TYPE) return readOrganiserExtraAdjustmentPayload(value);
   if (queueType === XERO_OUTBOX_ADMIN_CREDIT_DEDUCTION_CORRECTION_TYPE) return readAdminCreditDeductionPayload(value);
+  if (queueType === XERO_OUTBOX_APPLIED_CREDIT_CASH_RETURN_TYPE) return readCashCreditReturnPayload(value); // #5204
   if (queueType === XERO_OUTBOX_ADMIN_GRANT_CREDIT_NOTE_TYPE) return readAdminGrantCreditNotePayload(value);
   if (queueType === XERO_OUTBOX_ORGANISATION_CONTACT_DETAILS_TYPE) return readOrganisationContactDetailsPayload(value);
   if (queueType === XERO_OUTBOX_BOOKING_INVOICE_TYPE) {
@@ -470,13 +461,6 @@ export function readQueuedOutboxPayload(
     const bookingId = readString(payload.bookingId);
     return bookingId ? { queueType, bookingId } : null;
   }
-  if (queueType === XERO_OUTBOX_APPLIED_CREDIT_CASH_RETURN_TYPE) {
-    const bookingId = readString(payload.bookingId);
-    const restorationCreditId = readString(payload.restorationCreditId);
-    return bookingId && restorationCreditId
-      ? { queueType, bookingId, restorationCreditId, clearReturnedCents: payload.clearReturnedCents === true }
-      : null;
-  }
 
   if (queueType === XERO_OUTBOX_MEMBERSHIP_CANCELLATION_CREDIT_NOTE_TYPE) {
     const subscriptionId = readString(payload.subscriptionId);
@@ -603,6 +587,8 @@ export function getQueuedOutboxExpectedOperation(
 
   if (queueType === XERO_OUTBOX_ADDITIONAL_CAPTURE_RECEIPT_TYPE) return { entityType: "PAYMENT", operationType: "CREATE", localModels: ["PaymentTransaction"] };
   if (queueType === XERO_OUTBOX_ADMIN_CREDIT_DEDUCTION_CORRECTION_TYPE) return { entityType: "CREDIT_NOTE", operationType: "UPDATE", localModels: ["AdminCreditDeductionCorrection"] };
+  // #5204: removes (and may recreate smaller) an overpayment allocation.
+  if (queueType === XERO_OUTBOX_APPLIED_CREDIT_CASH_RETURN_TYPE) return { entityType: "ALLOCATION", operationType: "DELETE", localModels: ["Payment"] };
   if (queueType === XERO_OUTBOX_ADMIN_GRANT_CREDIT_NOTE_TYPE) return { entityType: "CREDIT_NOTE", operationType: "CREATE", localModels: ["MemberCredit"] };
   if (queueType === XERO_OUTBOX_ORGANISATION_CONTACT_DETAILS_TYPE) return { entityType: "CONTACT", operationType: "UPDATE", localModels: ["Organisation"] };
   if (queueType === XERO_OUTBOX_GROUP_SETTLEMENT_INVOICE_VOID_TYPE) {
@@ -650,14 +636,6 @@ export function getQueuedOutboxExpectedOperation(
     return {
       entityType: "ALLOCATION",
       operationType: "UPDATE",
-      localModels: ["Payment"],
-    };
-  }
-  if (queueType === XERO_OUTBOX_APPLIED_CREDIT_CASH_RETURN_TYPE) {
-    // #5204: removes (and may recreate smaller) an overpayment allocation.
-    return {
-      entityType: "ALLOCATION",
-      operationType: "DELETE",
       localModels: ["Payment"],
     };
   }

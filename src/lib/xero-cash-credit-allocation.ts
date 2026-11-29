@@ -59,10 +59,10 @@ import {
 } from "./xero-applied-credit-operation-serialization";
 import {
   XERO_OUTBOX_APPLIED_CREDIT_ALLOCATION_TYPE,
-  XERO_OUTBOX_APPLIED_CREDIT_CASH_RETURN_TYPE,
   XERO_OUTBOX_APPLIED_CREDIT_DEALLOCATION_TYPE,
   XERO_OUTBOX_BOOKING_INVOICE_TYPE,
 } from "./xero-operation-outbox-payload";
+import { XERO_OUTBOX_APPLIED_CREDIT_CASH_RETURN_TYPE } from "@/lib/xero-cash-credit-return-payload";
 import type { XeroOperationClaim } from "./xero-operation-outcome-guard";
 import logger from "./logger";
 

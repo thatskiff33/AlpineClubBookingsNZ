@@ -24,9 +24,9 @@ import { XERO_ACTIVE_OPERATION_STATUSES, XERO_RERUNNABLE_OPERATION_STATUSES } fr
 import { isXeroCashCreditRefusalCode } from "./xero-cash-credit-refusal";
 import {
   XERO_OUTBOX_APPLIED_CREDIT_ALLOCATION_TYPE,
-  XERO_OUTBOX_APPLIED_CREDIT_CASH_RETURN_TYPE,
   XERO_OUTBOX_BOOKING_INVOICE_TYPE,
 } from "./xero-operation-outbox-payload";
+import { XERO_OUTBOX_APPLIED_CREDIT_CASH_RETURN_TYPE } from "@/lib/xero-cash-credit-return-payload";
 import { isResolvedInXero } from "./xero-operation-resolution";
 
 export const XERO_CASH_CREDIT_PROBLEM_KINDS = [
