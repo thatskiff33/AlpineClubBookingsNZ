@@ -260,8 +260,9 @@ than with a screenshot:
   **When Add Dependent is disabled** it says why, on both the *create new* and
   *link existing* paths: the member is inactive (reactivate them), the member is
   cancelled or archived (neither can be undone into an active member, so add the
-  dependent under someone else in the family), or the record is an organisation or school account, which is not a
-  person and so cannot be recorded as anyone's parent.
+  dependent under someone else in the family), or the record is an organisation
+  or school account, which is not a person and so cannot be recorded as anyone's
+  parent.
 - **Membership** — life-member status, the seasonal membership-type change
   (preview + admin reason required before saving), and subscription history.
 - **Finance** — account credit (request an adjustment for a second admin to

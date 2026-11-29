@@ -1002,8 +1002,8 @@ to solve a records problem.
 ## INV-LIFE-033
 
 What remains on the parent side is `active`, `archivedAt`, `cancelledAt`, and
-whether the record is a PERSON at all — whether it is CURRENT and real, never capacity to
-take responsibility — shared by both write paths, by the "Add Parent" candidate
+whether the record is a PERSON at all — whether it is CURRENT and real, never
+capacity to take responsibility — shared by both write paths, by the "Add Parent" candidate
 search and by the admin UI as `dependentParentStateBlocker` /
 `dependentParentEligibleWhere` in `src/lib/dependent-link-eligibility.ts`. An
 inactive, cancelled or archived member, and an organisation or school account,
