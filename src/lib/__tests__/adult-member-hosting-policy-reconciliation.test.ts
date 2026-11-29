@@ -555,6 +555,46 @@ describe("#5572 after-deploy re-queue at review-only lodges", () => {
     expect(createMany).not.toHaveBeenCalled();
   });
 
+  it("queues a booking whose nights sit inside another booking's waiting row", async () => {
+    // One owner, two Group Trip bookings at the same review-only lodge: A holds
+    // 1 to 3 August and B the 2nd alone. A's waiting row names the same owner
+    // and lodge and covers B's night, but it is a re-check of A, not of B.
+    const longer = {
+      ...candidate("a", "lodge-review", "owner-shared"),
+      checkOut: new Date("2026-08-04T00:00:00.000Z"),
+    };
+    const inside = {
+      ...candidate("b", "lodge-review", "owner-shared"),
+      checkIn: new Date("2026-08-02T00:00:00.000Z"),
+      checkOut: new Date("2026-08-03T00:00:00.000Z"),
+    };
+    const { db, createMany } = recheckDouble({
+      afterPolicies: [reviewOnlyTrips],
+      candidates: [longer, inside],
+      queueRows: [
+        queueRow("a", {
+          memberId: "owner-shared",
+          nights: ["2026-08-01", "2026-08-02", "2026-08-03"],
+        }),
+      ],
+    });
+
+    await expect(
+      enqueueReviewOnlyGroupTripCoverageRecheck(
+        { todayDateOnly: "2026-08-01" },
+        db,
+      ),
+    ).resolves.toEqual({ queued: 1, alreadyPending: 1 });
+    expect(createMany.mock.calls[0][0].data).toEqual([
+      expect.objectContaining({
+        sourceBookingId: "booking-b",
+        memberId: "owner-shared",
+        lodgeId: "lodge-review",
+        nights: ["2026-08-02"],
+      }),
+    ]);
+  });
+
   it("writes nothing on a dry run", async () => {
     const { db, createMany } = recheckDouble({
       afterPolicies: [reviewOnlyTrips],

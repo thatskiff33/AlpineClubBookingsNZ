@@ -86,11 +86,6 @@ rows and 56,846 words (70,395 before it). Wave 2 compacted the sixteen
 `INV-HOST-045`, `INV-HOST-046` and `INV-HOST-050` stay at their new counts
 while exceptions are proposed on their deciding issues (#2576, #3040, #3039,
 #3232). The table now holds 76 rows and 46,700 words.
-`INV-HOST-045` then went 467 to 478 on #5572 under the same amendment exception
-as `INV-MONEY-029`: #5572 changes the rule itself (a review-only lodge's Group
-Trip cover is verified too, on a `queuedAtEveryActiveMode` stamp). The
-after-deploy re-queue the owner decided (29 Nov 2026, decision pop-up) is in
-that PR's `.deploy.md` fragment, not the entry.
 
 | ID | Words |
 | --- | ---: |
@@ -101,7 +96,7 @@ that PR's `.deploy.md` fragment, not the entry.
 | `INV-PRIV-012` | 857 |
 | `INV-CONFIG-005` | 676 |
 | `INV-HOST-046` | 409 |
-| `INV-HOST-045` | 478 |
+| `INV-HOST-045` | 467 |
 | `INV-ADDPAY-039` | 931 |
 | `INV-SSOT-001` | 427 |
 | `INV-PRIV-016` | 1512 |

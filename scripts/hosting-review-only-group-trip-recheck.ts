@@ -32,6 +32,10 @@ async function main() {
   }
   const unknown = args.filter((arg) => arg !== "--apply" && arg !== "--dry-run");
   if (unknown.length > 0) throw new Error(`Unknown option: ${unknown.join(" ")}`);
+  // The two contradict each other, and guessing which was meant could write.
+  if (args.includes("--apply") && args.includes("--dry-run")) {
+    throw new Error("Give --apply or --dry-run, not both.");
+  }
   const dryRun = !args.includes("--apply");
 
   const result = await requeueReviewOnlyGroupTripCoverage(prisma, { dryRun });
