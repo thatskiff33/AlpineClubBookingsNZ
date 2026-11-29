@@ -1306,6 +1306,38 @@ async function getBookingModificationRetryData(bookingModificationId: string) {
   return modification;
 }
 
+/**
+ * #5419: an officer's Retry of a joining fee invoice row. The fee comes from
+ * the row, never the club's current settings, and the row is claimed like the
+ * booking invoice's, so the outcome lands on it and a resolve or second retry
+ * makes this one lose. A retry that sends nothing answers 409, never success.
+ */
+async function retryEntranceFeeInvoice(
+  operation: XeroSyncOperation,
+  xero: XeroModule,
+  createdByMemberId: string | undefined,
+): Promise<{ message: string }> {
+  const entranceFee = entranceFeeContextForRetry(operation);
+  if (!entranceFee) {
+    throw new XeroOperationRetryError(ENTRANCE_FEE_RETRY_UNREADABLE_MESSAGE, 409);
+  }
+  const invoiceId = await runWithClaimedOriginal(operation.id, (claim) =>
+    xero.createXeroEntranceFeeInvoice(operation.localId!, {
+      createdByMemberId,
+      repairExistingLink: true,
+      syncOperation: claim,
+      precomputedEntranceFee: entranceFee,
+    }),
+  );
+  if (invoiceId === null) {
+    // The handler closed the row without an invoice (an exempt member, or a
+    // conflicting invoice already in Xero).
+    const closed = await prisma.xeroSyncOperation.findUnique({ where: { id: operation.id }, select: { responsePayload: true } });
+    throw new XeroOperationRetryError(entranceFeeRetrySentNothingMessage(closed?.responsePayload), 409);
+  }
+  return { message: "Retried Xero joining fee invoice creation." };
+}
+
 export async function retryXeroSyncOperation(
   operationId: string,
   format: ClubFormat,
@@ -1680,28 +1712,7 @@ export async function retryXeroSyncOperation(
     }
 
     if (operation.localModel === "Member") {
-      // #5419: the fee comes from the row, never the club's current settings,
-      // and the row is claimed like the booking invoice's above, so the
-      // outcome lands on it and a resolve or second retry makes this one lose.
-      const entranceFee = entranceFeeContextForRetry(operation);
-      if (!entranceFee) {
-        throw new XeroOperationRetryError(ENTRANCE_FEE_RETRY_UNREADABLE_MESSAGE, 409);
-      }
-      const invoiceId = await runWithClaimedOriginal(operation.id, (claim) =>
-        xero.createXeroEntranceFeeInvoice(operation.localId!, {
-          createdByMemberId,
-          repairExistingLink: true,
-          syncOperation: claim,
-          precomputedEntranceFee: entranceFee,
-        }),
-      );
-      if (invoiceId === null) {
-        // The handler closed the row without an invoice (an exempt member, or
-        // a conflicting invoice already in Xero). Never reported as success.
-        const closed = await prisma.xeroSyncOperation.findUnique({ where: { id: operation.id }, select: { responsePayload: true } });
-        throw new XeroOperationRetryError(entranceFeeRetrySentNothingMessage(closed?.responsePayload), 409);
-      }
-      return { message: "Retried Xero joining fee invoice creation." };
+      return retryEntranceFeeInvoice(operation, xero, createdByMemberId);
     }
 
     if (operation.localModel === "BookingModification") {
