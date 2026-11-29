@@ -72,8 +72,9 @@ const SWEPT_ROOTS = [
 /**
  * Where the swept hubs' pages lived before the admin hubs epic (#4468) moved
  * them under `admin/finance/`, `admin/booking-desk/`, `admin/rules/` and
- * `admin/membership/`. None holds a file today; they are forbidden too, so a branch cut before the move,
- * or a move undone, cannot bring an unclassified title back by path.
+ * `admin/membership/`. None holds a file today; they are forbidden too, so a
+ * branch cut before the move, or a move undone, cannot bring an unclassified
+ * title back by path.
  */
 const LEGACY_SWEPT_ROOTS = [
   "src/app/(admin)/admin/payments/",

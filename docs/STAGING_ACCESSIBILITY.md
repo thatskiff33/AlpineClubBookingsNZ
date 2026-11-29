@@ -706,3 +706,65 @@ Stated limits:
   heading.
 - These are DOM-level checks of roles and levels. A real screen-reader
   walkthrough stays a human manual-QA task.
+
+## #5216 Membership card titles as headings (2026-11-30)
+
+Static fix, the fourth of the seven card-title sweeps. Every card title on the
+admin Membership screens now says whether it is a heading. Nothing looks
+different.
+
+- **Swept.** 36 card titles. Committee's three cards; Deletion Requests' two
+  queues; each application's card on Applications; Induction's two cards and
+  Induction Settings' two; Subscription Lockout's four; all level 2 under the
+  page's h1. On Family Groups and Cancellation Requests the tab already draws a
+  level 2, so the two queue cards on each, the new-group form and the group
+  editor are level 3. The member page's twelve titles, across eleven cards,
+  are level 3 under their group. Four titles are not headings: the three counts on the Family Groups
+  suggestions tab are figures, and each Member fields card's title is the
+  label of its checkbox.
+- **Skipped and misplaced levels.** The member page's eight groups were h3
+  straight under the h1; each is now an h2, and the Subject access report moves
+  from level 2 to level 3 beside the other cards. Sub-headings inside a level-3
+  card move from h3 to h4: the committee assignment form and each assignment,
+  Seasonal Membership's three booking counts, the family-group editor's two
+  sections, and each cancellation request. Committee's role and assignment
+  forms move from h2 to h3, so they sit under their card rather than beside
+  it. The app styles these levels alike.
+- **Missing h1.** Member fields while loading, and the member page while
+  loading, when the member is not found and when the read fails, had no h1.
+  Each now has a visually hidden one: "Member fields", and the page's registry
+  name, "Member".
+- **Census.** `UNCLASSIFIED_BASELINE` falls from 164 to 128. An unclassified
+  title is now refused under `src/app/(admin)/admin/membership/`,
+  `src/components/admin/family-groups/`, the Members hub pages' folders from
+  before the admin hubs move (each checked against the hub registry), and in
+  the seven shared committee, family-group, induction and subscription cards
+  the census lists.
+
+Pinned by a `heading-outline.test.tsx` beside each screen, each covering
+loading, loaded for an editor and a view-only officer, and a failed read:
+Committee (and each form open), Induction and Induction Settings (and an empty
+register), Subscription Lockout (and an officer with Membership access only,
+one with none, and the rule preview open), Deletion Requests and Applications
+(and empty), Member fields (and while editing), Family Groups (both tabs,
+empty, the new-group form, and the editor loading, open and failed),
+Cancellation Requests (both tabs, and empty queues) and the member page (not
+found, groups collapsed, every group open for a Full Admin and for a view-only
+officer, a single-lodge club, every card's read failed, the committee form
+open).
+
+Stated limits:
+
+- Dialogs are not outline-tested, as in the earlier sweeps: a modal dialog
+  hides the page behind it and carries its own title. That includes the member
+  page's Family Group Editor dialog, where the editor's level-3 title sits
+  under the dialog's level-2 title.
+- The members list, Merge, Membership Setup, Membership Types, Subscription
+  Categories and the induction print sheet hold no card title of their own and
+  gain no outline test here. Membership Setup's link cards are drawn by the
+  shared `AdminHubPage`, left to a later sweep as the Bookings entry records.
+- A collapsed group on the member page puts its one-line preview inside its
+  h2, so a screen reader hears the preview as part of the heading's name. That
+  is how the group header was built before this sweep; only its level changed.
+- These are DOM-level checks of roles and levels. A real screen-reader
+  walkthrough stays a human manual-QA task.

@@ -132,7 +132,11 @@ describe("/admin/membership/induction heading outline (#5216)", () => {
     expectSoundOutline(H1);
   });
 
-  it("with an induction in the register", async () => {
+  it.each([
+    ["an officer who can edit", true],
+    ["a view-only officer", false],
+  ])("with an induction in the register, for %s", async (_who, canEdit) => {
+    access.canEdit = canEdit;
     serve(() => Response.json({}));
     renderPage(<AdminInductionPage />);
     await screen.findByText("Ada Lovelace");
@@ -143,6 +147,15 @@ describe("/admin/membership/induction heading outline (#5216)", () => {
   it("with an empty register", async () => {
     serve(() => Response.json({}), []);
     renderPage(<AdminInductionPage />);
+    await screen.findByText("No induction records found.");
+    expectLevelTwo(CARDS);
+    expectSoundOutline(H1);
+  });
+
+  it("the register failed to load", async () => {
+    serve(() => Response.json({ error: "down" }, { status: 500 }));
+    renderPage(<AdminInductionPage />);
+    // A failed read settles on the empty register.
     await screen.findByText("No induction records found.");
     expectLevelTwo(CARDS);
     expectSoundOutline(H1);
