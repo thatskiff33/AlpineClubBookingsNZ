@@ -799,7 +799,7 @@ export function PromoCodesPageClient({
         <CardHeader>
           <div className="flex items-center justify-between">
             <div className="flex items-center space-x-3">
-              <CardTitle className="text-xl font-mono">
+              <CardTitle headingLevel={2} className="text-xl font-mono">
                 {promo.code}
               </CardTitle>
               <Badge
@@ -1045,7 +1045,7 @@ export function PromoCodesPageClient({
     return (
       <div>
         {viewOnlyBanner}
-        <div className="text-center py-8">Loading promo codes...</div>
+        <div className="text-center py-8"><h1 className="sr-only">Promo Codes</h1>Loading promo codes...</div>
       </div>
     );
   }
@@ -1094,7 +1094,7 @@ export function PromoCodesPageClient({
       {lodgeScopeReady && showForm && (
         <Card>
           <CardHeader>
-            <CardTitle>
+            <CardTitle headingLevel={2}>
               {editingId ? "Edit Promo Code" : "New Promo Code"}
             </CardTitle>
             <CardDescription>

@@ -352,19 +352,21 @@ legitimately depend on being offered an out-of-service lodge.
   10 Aug 2026, #2717): an account filter, a fallback for while unset, a setup
   prompt saying so. Never a hard failure on upgrade, never a silent default.
 - **Filter on the account's CLASS, not its type** — Xero types four kinds of
-  account as expenses; class is the field meaning "an expense account".
+  account as expenses; class means "an expense account".
   `normalizeXeroAccountClass` is the ONE reading of it, shared with the finance
-  reports. A definition may narrow to types within its class.
-- **Structural: that a filter exists, and that the picker obeys it.**
-  `accountClass` is REQUIRED on every definition in
+  reports. A definition may narrow to types within a class or accept several
+  (`hutFeeRefunds`, #5235).
+- **Structural: a filter exists and the picker obeys it.**
+  `accepts` is REQUIRED on every definition in
   `src/lib/xero-account-mapping-keys.ts`, the one registry the picker, API
   allowlist, resolver and seed derive from; `accountsForMappingKey` is a
   picker's only filter.
-- **NOT structural: the stored code.** Judging it needs
-  the org's chart, so config transfer and the API are TRUSTED for the value.
-  `mappingWriteViolation` refuses only what the registry sees: unknown key,
-  account code on an item-only key, item code on a key reading none, blank code.
-  The setup screen flags a stored code outside the filter.
+- **A code set or changed is checked against a fresh chart** (owner,
+  22/28 Nov 2026, #5235): save and config transfer refuse one outside
+  `accepts` or unlisted (`changedCodeRefusals`), fetching a stale chart (503
+  if unreachable). Unchecked only while disconnected. `mappingWriteViolation` refuses what the registry
+  sees: unknown key, account code on an item-only key, item code on a key
+  reading none, blank code.
 - **The fallback is ONE hop, and verbatim**: while unset,
   `getResolvedAccountMappingWithFallback` returns the fallback key's resolution
   unchanged, so an upgrading club posts where it did. A fallback key declares
@@ -372,7 +374,7 @@ legitimately depend on being offered an out-of-service lodge.
 - **"Configured" means the club CHOSE a code** — `isCodeExplicitlyConfigured`,
   asked of the code being shown, never a server flag that stales mid-edit.
 - **The prompt is in TWO places**, the mapping row and the `xero-mappings` setup
-  step: the mappings section is collapsed by default.
+  step: the mappings section starts collapsed.
 - **`goodwillWriteOffs` is the first instance**: whole EXPENSE class, falling
   back to `hutFeeRefunds`, reclassifying nothing. Only a noteless legacy
   `ADMIN_ADJUSTMENT` mint, or a Goodwill grant while unset, routes to it.
@@ -647,6 +649,44 @@ second note.
 Pinned by `xero-admin-grant-credit-note.test.ts`, `member-credit.test.ts`,
 `xero-operation-outbox-payload.test.ts` and
 `xero-admin-grant-credit-note-contact-repair.realdb.test.ts`.
+
+## Deducting credit that has a Xero note (#5241)
+
+### INV-INT-045
+
+An approved deduction of credit with a Xero credit note corrects that note in
+Xero; the member's free credit on the note then equals Xero's remaining credit
+to the cent. It never raises a second credit note.
+
+- **Reserved, then corrected.** Approval writes the deduction under the member's
+  credit-ledger lock as write-down rows stamped with the note
+  (`reserveNotedCreditDeduction`) and queues one
+  `ADMIN_CREDIT_DEDUCTION_CORRECTION`. Noteless credit is taken first. A grant
+  note still queued refuses the deduction.
+- **Void or bill back, one line per note.** A note is voided only when it funds
+  one lot, wholly unused and taken whole. Otherwise the app raises an unemailed
+  invoice for only the cents taken back, with the note's contact, account and
+  tax basis, and allocates it to the note. `correctXeroCreditNote`
+  (`xero-credit-note-correction.ts`) is the one helper, for #4517 and #5204 to
+  reuse.
+- **Applied once.** Each write has its own `buildXeroIdempotencyKey` key. A
+  retry reads the note and finds the invoice by reference before writing. A
+  note changed in Xero, or with mixed lines, fails without a write; several
+  notes are all read before the first write.
+- **Cancel only when untouched.** Cancel reads the operation, then Xero: no live
+  invoice with the reference, and a void line's note not voided. Under the lock
+  it claims the operation exactly as read, then the correction, and writes
+  restore rows. The fence (`providerMutationStartedAt`) refuses cancel; it lifts
+  only with no line completed and a definite refusal. Never marked resolved.
+- **Readers wait.** The outside-spend mirror, the converge and the flag skip a
+  note while its correction is RESERVED (`admin-credit-deduction-note-guard.ts`).
+  A note voided by a completed correction raises no alert.
+- **Lock.** The member credit-ledger key only (`INV-LOCK-001`, `INV-LOCK-003`).
+
+Pinned by `admin-credit-deduction-plan.test.ts`,
+`admin-credit-deduction-reserve.test.ts`, `xero-credit-note-correction.test.ts`,
+`admin-credit-deduction-lifecycle.test.ts` and, against real PostgreSQL,
+`admin-credit-deduction-correction.realdb.test.ts`.
 
 ## One outcome per Xero operation row (#4356)
 
@@ -1021,7 +1061,7 @@ resent automatically (#5298).
 
 - **Claim.** The sender must win `PENDING` at attempt 1 to `STARTED` before sending;
   `handover_lost` sends nothing. Sender and replay writes check row ownership. Retry
-  claims write `STARTED`. SES offers no idempotency key or delivery confirmation here.
+  claims write `STARTED`.
 - **Sweep.** Each 30-minute retry run checks up to 50 rows past
   `strandedQueuedAfterMs()`, ignoring rows older than seven days. Guarding each write
   against the row as read, it releases unclaimed first attempts for owner-retried alerts
@@ -1036,7 +1076,8 @@ resent automatically (#5298).
 - **No new lock** (`INV-LOCK-001`); in the writer index (`INV-LOCK-003`).
 - **Known limits.** Only a log line records a lost copy the sender hands to the job if
   that write fails or the sweep claimed the row first (the sender stalled past the
-  threshold). Release depends on the owner retrying: a past-cutoff marker beyond its
+  threshold). Late replay SENTs store no mail-server id; their bounces match no row.
+  Release depends on the owner retrying: a past-cutoff marker beyond its
   hard ceiling clears unsent. `owedOfficerAlertOutcome` alerts (bump, waitlist, hold-ended
   cancellation, saved-card-unusable) may arrive twice after a crash under their
   at-least-once contract. Classifying them as owner-retried would lose alerts when every
