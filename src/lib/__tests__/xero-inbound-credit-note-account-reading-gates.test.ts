@@ -63,10 +63,17 @@ vi.mock("@/lib/xero-inbound/audit", () => ({ writeXeroInboundAuditLogs: async ()
 vi.mock("@/lib/xero-inbound/modification-note-refunds", () => ({ resolveModificationRefundAmountsByPaymentId: async () => new Map() }));
 vi.mock("@/lib/xero-inbound/retire-unlisted-credit-note-allocations", () => ({
   creditNoteAllocationSnapshotStamp: () => ({}),
+  directRecountPaymentIds: ({ linkedPaymentIds }: { linkedPaymentIds: string[] }) => [...new Set(linkedPaymentIds)],
   readStoredCreditNoteSnapshots: async () => [],
-  retireUnlistedCreditNoteAllocations: async () => undefined,
-  withHeldFloorAlerts: async (run: (held: { alerts: unknown[] }) => unknown) => run({ alerts: [] }),
+  retireUnlistedCreditNoteAllocations: async () => ({ retired: 0, decidedPaymentIds: [] }),
+  withHeldFloorAlerts: async (run: (held: { alerts: unknown[]; recountedPaymentIds?: Set<string> }) => unknown) => run({ alerts: [] }),
   writeCurrentCreditNoteAllocations: async () => undefined,
+}));
+// #5251's status write: an account-credit note has no modification links, so every link goes through the funnel.
+vi.mock("@/lib/xero-inbound/modification-note-status-write", () => ({
+  writeCreditNoteLinks: async (_id: string, links: unknown[]) => {
+    for (const link of links) await mocks.upsertXeroObjectLink(link);
+  },
 }));
 vi.mock("@/lib/xero-inbound/credit-note-repairs", () => ({
   repairAccountCreditAllocationBusinessState: mocks.allocationRepair,
