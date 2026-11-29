@@ -17,8 +17,8 @@ export type BookingDetailSession = NonNullable<Awaited<ReturnType<typeof auth>>>
  * Every viewer predicate the booking page gates on, resolved once from the
  * session and the loaded booking. Pure: it reads no database and refuses
  * nobody — the page keeps the `notFound()` (a redirect until #5459) that gates
- * on exactly the three predicates it always used. The authorization helpers this composes are the
- * canonical ones; nothing here re-derives a role.
+ * on exactly the three predicates it always used. The authorization helpers
+ * this composes are the canonical ones; nothing here re-derives a role.
  *
  * Moved verbatim from `page.tsx`, comments included.
  */

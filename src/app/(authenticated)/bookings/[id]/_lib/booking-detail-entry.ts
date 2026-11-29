@@ -30,7 +30,7 @@ export type BookingDetailEntry =
  * that can turn "not found" into "removed".
  *
  * WHY THE "NOT FOUND" PATHS ARE THE SAME CALLS. For a plain member, a booking
- * that never existed, a live booking somebody else's, and a removed booking
+ * that never existed, somebody else's live booking, and a removed booking
  * this viewer is not entitled to all run exactly the same two queries with the
  * same arguments and all come back `NOT_FOUND`, so a guessed or forwarded id
  * tells a stranger nothing — not by the page, not by the number of round
