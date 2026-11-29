@@ -58,7 +58,7 @@ describe("XeroUnallocatedPaymentsPage", () => {
     expect(within(second!).getByRole("link", { name: "Open contact in Xero" })).toHaveAttribute("href", expect.stringContaining("contact-2"));
   });
 
-  it("shows under a document what went wrong returning or applying its credit, in the stored words", async () => {
+  it("shows above the list what went wrong returning or applying a document's credit, in the stored words", async () => {
     const lockedPeriod =
       "Xero could not return this credit because the accounting period is locked or closed. Finance needs to resolve this in Xero, then retry. The invoice has not been cleared.";
     const flagged = {
@@ -78,17 +78,24 @@ describe("XeroUnallocatedPaymentsPage", () => {
     fetchMock.mockImplementation(async (url: string) => (url === "/api/admin/xero/organisation" ? json(200, { shortCode: null }) : json(200, flagged)));
     render(<XeroUnallocatedPaymentsPage />);
 
-    const [failed, leftBehind] = within(await screen.findByRole("list", { name: /Needs attention: overpayment/ })).getAllByRole("listitem");
+    const [failed, leftBehind] = within(await screen.findByRole("region", { name: "Needs attention" })).getAllByRole("listitem");
     expect(within(failed!).getByText(lockedPeriod)).toBeInTheDocument();
-    expect(within(failed!).getByText(/40\.00/)).toBeInTheDocument();
+    expect(failed).toHaveTextContent(/40\.00 from the overpayment of .*2026, Cash Credit/);
     expect(within(failed!).getByRole("link", { name: "Open booking" })).toHaveAttribute("href", expect.stringMatching(/\/booking-9$/));
     expect(within(failed!).getByRole("link", { name: "Retry in Xero operations" })).toHaveAttribute("href", expect.stringContaining("section=operations"));
     // Nothing to retry, and no cents held up, where the app has no failed operation to point at.
     expect(within(leftBehind!).getByRole("link", { name: "Open booking" })).toHaveAttribute("href", expect.stringMatching(/\/booking-8$/));
     expect(within(leftBehind!).queryByRole("link", { name: "Retry in Xero operations" })).not.toBeInTheDocument();
-    expect(within(leftBehind!).queryByText(/0\.00/)).not.toBeInTheDocument();
-    // A document with nothing wrong carries no list.
-    expect(screen.getAllByRole("list")).toHaveLength(1);
+    expect(leftBehind).toHaveTextContent(/The overpayment of .*2026, Cash Credit/);
+    expect(leftBehind).not.toHaveTextContent(/0\.00/);
+    // The document is still listed below, though Xero shows it used up.
+    expect(screen.getAllByRole("row")).toHaveLength(3);
+  });
+
+  it("shows no attention section when nothing is wrong", async () => {
+    render(<XeroUnallocatedPaymentsPage />);
+    await screen.findByText("Cash Credit");
+    expect(screen.queryByRole("region", { name: "Needs attention" })).not.toBeInTheDocument();
   });
 
   it("disables Refresh for a finance view-only officer", async () => {

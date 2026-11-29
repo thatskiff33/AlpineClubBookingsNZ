@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { RefreshCw, Wallet } from "lucide-react";
-import { Fragment, useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { AdminPageHeader } from "@/components/admin/admin-page-header";
 import { AdminViewOnlySectionBanner, ViewOnlyActionButton } from "@/components/admin/view-only-action";
 import { useClubFormat } from "@/components/club-format-provider";
@@ -31,9 +31,10 @@ const KIND_LABEL: Record<QueueRow["kind"], string> = { OVERPAYMENT: "Overpayment
 /**
  * #5204: money a contact paid the club in Xero that no invoice has taken yet.
  * Finance sees each document and who it belongs to, and finance edit can
- * refresh the list from Xero. Under a document sits anything that went wrong
- * spending its credit on a booking's invoice or returning it (`INV-PAY-164`):
- * the failed operation's own message, the booking, and where to retry.
+ * refresh the list from Xero. Above the list sits anything that went wrong
+ * spending a document's credit on a booking's invoice or returning it
+ * (`INV-PAY-164`): the failed operation's own message, the booking, and where
+ * to retry. It is outside the table so a narrow screen never clips the message.
  */
 export default function XeroUnallocatedPaymentsPage() {
   const format = useClubFormat();
@@ -83,6 +84,8 @@ export default function XeroUnallocatedPaymentsPage() {
     }
   }, [clearActionError, failAction]);
 
+  const flagged = (queue?.rows ?? []).flatMap((row) => row.problems.map((problem) => ({ row, problem })));
+
   return (
     <div>
       <AdminViewOnlySectionBanner canEdit={canEdit} className="mb-6" />
@@ -118,6 +121,36 @@ export default function XeroUnallocatedPaymentsPage() {
         {loadError ? <p className="text-sm text-danger" role="alert">{loadError}</p> : null}
         <FocusedActionError id="xero-unallocated-payments-action-error" error={actionError} attentionKey={attentionKey} />
 
+        {flagged.length > 0 ? (
+          <section aria-labelledby="xero-unallocated-payments-attention" className="space-y-2">
+            <h2 id="xero-unallocated-payments-attention" className="text-sm font-medium">Needs attention</h2>
+            <ul className="space-y-2">
+              {flagged.map(({ row, problem }) => (
+                <li key={`${row.id}-${problem.kind}-${problem.bookingId}-${problem.operationId ?? "none"}`} className="rounded-md border border-danger-6 bg-danger-3 px-3 py-2 text-sm text-danger-11">
+                  <p>{problem.message}</p>
+                  <p className="mt-1 flex flex-wrap gap-x-4 gap-y-1">
+                    <span>
+                      {problem.cents > 0 ? <span className="font-medium">{formatCents(problem.cents, format)}</span> : null}
+                      {problem.cents > 0 ? " from the " : "The "}
+                      {KIND_LABEL[row.kind].toLowerCase()}
+                      {row.documentDate ? ` of ${formatStayDateOrNull(row.documentDate, format)}` : ""}
+                      {row.member ? `, ${row.member.name}` : ""}
+                    </span>
+                    <Link href={`${adminHref("bookings")}/${problem.bookingId}`} className="underline">
+                      Open booking
+                    </Link>
+                    {problem.operationId ? (
+                      <Link href={`${adminHref("xero")}?section=operations`} className="underline">
+                        Retry in Xero operations
+                      </Link>
+                    ) : null}
+                  </p>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ) : null}
+
         {queue && queue.rows.length === 0 ? (
           <EmptyState icon={Wallet} title="No unallocated payments" description="Xero showed no overpayment or prepayment with a balance left at the last refresh, and none needs attention." />
         ) : queue ? (
@@ -135,62 +168,36 @@ export default function XeroUnallocatedPaymentsPage() {
                 </TableHeader>
                 <TableBody>
                   {queue.rows.map((row) => (
-                    <Fragment key={row.id}>
-                      <TableRow>
-                        <TableCell>{KIND_LABEL[row.kind]}</TableCell>
-                        <TableCell className="whitespace-nowrap">{formatStayDateOrNull(row.documentDate, format) ?? "No date"}</TableCell>
-                        <TableCell className="whitespace-nowrap text-right">
-                          <span className="font-medium">{formatCents(row.remainingCents, format)}</span>
-                          {row.currencyCode !== format.currencyCode ? (
-                            // Xero holds the cents in the document's own currency.
-                            <span className="block text-xs text-warning">in {row.currencyCode}</span>
-                          ) : null}
-                          {row.remainingCents !== row.totalCents ? (
-                            <span className="block text-xs text-muted-foreground">of {formatCents(row.totalCents, format)}</span>
-                          ) : null}
-                        </TableCell>
-                        <TableCell>
-                          {row.member ? (
-                            <Link href={adminHref("member-detail", { id: row.member.id })} className="text-primary hover:underline">
-                              {row.member.name}
-                            </Link>
-                          ) : (
-                            <span className="text-muted-foreground">No member linked</span>
-                          )}
-                        </TableCell>
-                        <TableCell>
-                          {/* Xero documents no web address for an overpayment or prepayment;
-                              the contact's page lists it. */}
-                          <a href={buildXeroContactUrl(row.xeroContactId, { shortCode })} target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">
-                            Open contact in Xero
-                          </a>
-                        </TableCell>
-                      </TableRow>
-                      {row.problems.length > 0 ? (
-                        <TableRow>
-                          <TableCell colSpan={5} className="whitespace-normal">
-                            <ul className="space-y-2" aria-label={`Needs attention: ${KIND_LABEL[row.kind].toLowerCase()} ${formatStayDateOrNull(row.documentDate, format) ?? "with no date"}`}>
-                              {row.problems.map((problem) => (
-                                <li key={`${problem.kind}-${problem.bookingId}-${problem.operationId ?? "none"}`} className="rounded-md border border-danger-6 bg-danger-3 px-3 py-2 text-sm text-danger-11">
-                                  <p>{problem.message}</p>
-                                  <p className="mt-1 flex flex-wrap gap-x-4 gap-y-1">
-                                    {problem.cents > 0 ? <span className="font-medium">{formatCents(problem.cents, format)}</span> : null}
-                                    <Link href={`${adminHref("bookings")}/${problem.bookingId}`} className="underline">
-                                      Open booking
-                                    </Link>
-                                    {problem.operationId ? (
-                                      <Link href={`${adminHref("xero")}?section=operations`} className="underline">
-                                        Retry in Xero operations
-                                      </Link>
-                                    ) : null}
-                                  </p>
-                                </li>
-                              ))}
-                            </ul>
-                          </TableCell>
-                        </TableRow>
-                      ) : null}
-                    </Fragment>
+                    <TableRow key={row.id}>
+                      <TableCell>{KIND_LABEL[row.kind]}</TableCell>
+                      <TableCell className="whitespace-nowrap">{formatStayDateOrNull(row.documentDate, format) ?? "No date"}</TableCell>
+                      <TableCell className="whitespace-nowrap text-right">
+                        <span className="font-medium">{formatCents(row.remainingCents, format)}</span>
+                        {row.currencyCode !== format.currencyCode ? (
+                          // Xero holds the cents in the document's own currency.
+                          <span className="block text-xs text-warning">in {row.currencyCode}</span>
+                        ) : null}
+                        {row.remainingCents !== row.totalCents ? (
+                          <span className="block text-xs text-muted-foreground">of {formatCents(row.totalCents, format)}</span>
+                        ) : null}
+                      </TableCell>
+                      <TableCell>
+                        {row.member ? (
+                          <Link href={adminHref("member-detail", { id: row.member.id })} className="text-primary hover:underline">
+                            {row.member.name}
+                          </Link>
+                        ) : (
+                          <span className="text-muted-foreground">No member linked</span>
+                        )}
+                      </TableCell>
+                      <TableCell>
+                        {/* Xero documents no web address for an overpayment or prepayment;
+                            the contact's page lists it. */}
+                        <a href={buildXeroContactUrl(row.xeroContactId, { shortCode })} target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">
+                          Open contact in Xero
+                        </a>
+                      </TableCell>
+                    </TableRow>
                   ))}
                 </TableBody>
               </Table>
