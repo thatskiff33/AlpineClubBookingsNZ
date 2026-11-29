@@ -541,6 +541,12 @@ for recipients, data flows and enablement; they do not keep recipient lists.
   release may write one again until it has drained.
 - `xero-oauth` — the system-managed Xero OAuth token set (#3806).
 - `mirotalk` — the video-meeting server API key and JWT signing key.
+- `bounce-mailbox` — the password of the mailbox the bounce job reads (#5517).
+  Stranding it stops bounce reading until a Full Admin re-enters it under
+  Admin → System → Email deliverability. The server, user name and folder
+  live in `BounceMailboxSettings`; changing the server or user name requires
+  the password again in the same save, so a stored password is never sent to
+  a server it was not entered for.
 - `stripe` — secret key, publishable key, webhook signing secret (#2082).
 - `google` — OAuth client id and secret, plus a non-secret `verified_at`
   marker (#2087).

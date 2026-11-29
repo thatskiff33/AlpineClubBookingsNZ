@@ -206,6 +206,12 @@ const CREDENTIAL_WRITE_SITES: Record<string, string> = {
   // key, claimed on the version read on its own transaction.
   "src/lib/data-encryption-reencrypt.ts::moveCredential#0":
     "setIntegrationCredentialInTransaction system / version",
+  // #5517 — the bounce mailbox password, written with the server it is for in
+  // one transaction, and removed with the settings when reading is turned off.
+  "src/lib/email/bounce-mailbox-config.ts::saveBounceMailboxSettings#0":
+    "setIntegrationCredentialInTransaction (forwarded) actor / any",
+  "src/lib/email/bounce-mailbox-config.ts::turnOffBounceMailbox#0":
+    "deleteIntegrationCredentialInTransaction (forwarded) params.actor / any",
 };
 
 /**
@@ -229,6 +235,10 @@ const ACTOR_FORWARDED_SITES: Record<string, string> = {
   "src/app/api/admin/backups/config/route.ts::POST#6": "same hoisted admin actor",
   "src/app/api/admin/backups/config/route.ts::POST#7": "same hoisted admin actor",
   "src/app/api/admin/backups/config/route.ts::POST#8": "same hoisted admin actor",
+  "src/lib/email/bounce-mailbox-config.ts::saveBounceMailboxSettings#0":
+    "the actor is this helper's own required admin parameter, built by the bounce mailbox route from the acting Full Admin; the expectation is a literal `any` because the form posts the password it wants stored outright, paired with the server in the same transaction (#5517)",
+  "src/lib/email/bounce-mailbox-config.ts::turnOffBounceMailbox#0":
+    "the actor is this helper's own required admin parameter, built by the bounce mailbox route from the acting Full Admin; turning reading off wants the password gone whatever it was (#5517)",
   "src/lib/google-config.ts::clearGoogleVerified#0":
     "the actor is this helper's own required parameter: a verify-reset belongs to the administrator whose credential write caused it, not to a background job",
   "src/lib/mirotalk-config-write.ts::clearMirotalkSecret#0":

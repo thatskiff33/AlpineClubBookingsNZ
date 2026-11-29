@@ -539,6 +539,11 @@ const PERMANENT_ROUTES: ReadonlyArray<{
     ],
   },
 
+  // The bounce mailbox setup card's own read (#5517): the server and user
+  // name it edits. Its changes need a fresh proof, and whether the job is
+  // reading bounces shows in the health action's background jobs.
+  { reason: "website-flow", routes: ["GET /api/admin/email-bounce-mailbox"] },
+
   // Answers with a redirect into the old finance dashboard, not with data.
   { reason: "website-flow", routes: ["GET /api/finance/legacy-dashboard/auth"] },
   // Also needs the dashboard's shared bearer key, which no person holds.

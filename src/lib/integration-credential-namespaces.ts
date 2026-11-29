@@ -9,6 +9,7 @@ export const INTEGRATION_CREDENTIAL_NAMESPACES = [
   "anthropic-diagnostics",
   "servernz",
   "mirotalk",
+  "bounce-mailbox",
 ] as const;
 
 export type IntegrationCredentialNamespace = (typeof INTEGRATION_CREDENTIAL_NAMESPACES)[number];

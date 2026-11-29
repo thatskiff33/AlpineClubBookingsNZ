@@ -1,0 +1,246 @@
+import "server-only";
+
+import type { BounceMailboxCheckOutcome, BounceMailboxSettings } from "@prisma/client";
+
+import { createAuditLog } from "@/lib/audit";
+import type { CredentialActor, CredentialRequestContext } from "@/lib/integration-credential-actor";
+import {
+  deleteIntegrationCredentialInTransaction,
+  readIntegrationCredentialRow,
+  setIntegrationCredentialInTransaction,
+  withCredentialTransaction,
+} from "@/lib/integration-credentials";
+import { prisma } from "@/lib/prisma";
+import {
+  BOUNCE_MAILBOX_DEFAULTS,
+  BOUNCE_MAILBOX_PASSWORD_KEY,
+  BOUNCE_MAILBOX_PROVIDER,
+  BOUNCE_MAILBOX_SETTINGS_ID,
+  type BounceMailboxDraft,
+} from "./bounce-mailbox-settings-shared";
+
+/**
+ * #5517: THE BOUNCE MAILBOX'S STORED CONFIGURATION, its one reader and its
+ * writers (`INV-INT-045`).
+ *
+ * The server, user name and folder are in the `BounceMailboxSettings`
+ * singleton, the password in the encrypted credential store. A password is
+ * meaningful only to the server and user it was entered for, and the job sends
+ * it to whatever server the settings name, so the two move as ONE unit: a save
+ * that changes the server or the user name must carry the password, in the
+ * same transaction, and the job reads both in one snapshot, from the database
+ * rather than the credential cache. No moment exists, in any process, when the
+ * stored password is paired with a server it was not entered for.
+ */
+
+type AdminActor = Extract<CredentialActor, { kind: "admin" }>;
+
+/** What the admin screen shows; never the password. */
+export type BounceMailboxStatus = {
+  settings: BounceMailboxDraft | null;
+  password: "set" | "not-set" | "needs-reentry";
+  lastCheckedAt: string | null;
+  lastCheckOutcome: BounceMailboxCheckOutcome | null;
+  lastBouncesApplied: number | null;
+};
+
+/** The stored draft, or null while no mailbox is named. */
+function storedDraft(row: BounceMailboxSettings | null): BounceMailboxDraft | null {
+  if (!row?.host || !row.username || !row.port || !row.tls) return null;
+  return { host: row.host, port: row.port, tls: row.tls, username: row.username, folder: row.folder ?? BOUNCE_MAILBOX_DEFAULTS.folder };
+}
+
+export async function getBounceMailboxStatus(): Promise<BounceMailboxStatus> {
+  const [row, password] = await Promise.all([
+    prisma.bounceMailboxSettings.findUnique({ where: { id: BOUNCE_MAILBOX_SETTINGS_ID } }),
+    readIntegrationCredentialRow(prisma, BOUNCE_MAILBOX_PROVIDER, BOUNCE_MAILBOX_PASSWORD_KEY),
+  ]);
+  return {
+    settings: storedDraft(row),
+    password:
+      password.status === "configured" ? "set" : password.status === "needs_reentry" ? "needs-reentry" : "not-set",
+    lastCheckedAt: row?.lastCheckedAt?.toISOString() ?? null,
+    lastCheckOutcome: row?.lastCheckOutcome ?? null,
+    lastBouncesApplied: row?.lastBouncesApplied ?? null,
+  };
+}
+
+/** A save that would leave a server or user name without a password entered for it. */
+export class BounceMailboxPasswordRequiredError extends Error {
+  constructor() {
+    super("Enter the mailbox's password: it is needed whenever the server or user name is new.");
+    this.name = "BounceMailboxPasswordRequiredError";
+  }
+}
+
+/** What a save changed, for the audit row and the screen. */
+export type BounceMailboxSaveResult = { changedFields: string[]; passwordReplaced: boolean; readPositionReset: boolean };
+
+/**
+ * Save a validated draft and, when given, a new password, as one transaction
+ * with its audit row. The password is required when no readable one is stored
+ * or the server or user name changed. A new server, user name or folder is a
+ * different mailbox, so the read position and the last check are cleared and
+ * the job reads that mailbox from its start.
+ */
+export async function saveBounceMailboxSettings(params: {
+  draft: BounceMailboxDraft;
+  password: string | null;
+  actor: AdminActor;
+  request?: CredentialRequestContext;
+}): Promise<BounceMailboxSaveResult> {
+  const { draft, password, actor } = params;
+  return withCredentialTransaction([BOUNCE_MAILBOX_PROVIDER], async (tx) => {
+    const before = storedDraft(await tx.bounceMailboxSettings.findUnique({ where: { id: BOUNCE_MAILBOX_SETTINGS_ID } }));
+    const stored = await readIntegrationCredentialRow(tx, BOUNCE_MAILBOX_PROVIDER, BOUNCE_MAILBOX_PASSWORD_KEY);
+    const serverChanged = before?.host !== draft.host || before?.username !== draft.username;
+    if (password === null && (serverChanged || stored.status !== "configured")) {
+      throw new BounceMailboxPasswordRequiredError();
+    }
+
+    const changedFields = (Object.keys(draft) as Array<keyof BounceMailboxDraft>).filter(
+      (field) => before?.[field] !== draft[field],
+    );
+    const readPositionReset = serverChanged || before?.folder !== draft.folder;
+    const data = {
+      ...draft,
+      updatedByMemberId: actor.memberId,
+      ...(readPositionReset
+        ? { uidValidity: null, lastSeenUid: null, lastCheckedAt: null, lastCheckOutcome: null, lastBouncesApplied: null }
+        : {}),
+    };
+    await tx.bounceMailboxSettings.upsert({
+      where: { id: BOUNCE_MAILBOX_SETTINGS_ID },
+      create: { id: BOUNCE_MAILBOX_SETTINGS_ID, ...data },
+      update: data,
+    });
+    if (password !== null) {
+      // The form posts the password it wants stored outright; the server and
+      // user name it was entered for are written in this same transaction.
+      await setIntegrationCredentialInTransaction({
+        tx,
+        provider: BOUNCE_MAILBOX_PROVIDER,
+        key: BOUNCE_MAILBOX_PASSWORD_KEY,
+        value: password,
+        actor,
+        expect: { expect: "any" },
+        request: params.request,
+      });
+    }
+
+    await createAuditLog(
+      {
+        action: "email.bounce_mailbox.update",
+        category: "admin",
+        severity: "info",
+        outcome: "success",
+        memberId: actor.memberId,
+        actorMemberId: actor.memberId,
+        entityType: "BounceMailboxSettings",
+        entityId: BOUNCE_MAILBOX_SETTINGS_ID,
+        summary: "Updated the bounce mailbox",
+        // The server and user name are not secret, and where the password now
+        // goes is what a reader of this row needs to know.
+        details:
+          `changed: ${changedFields.join(", ") || "none"}; mailbox ${draft.username} at ${draft.host}:${draft.port}, folder ${draft.folder}` +
+          (password !== null ? "; password replaced" : ""),
+      },
+      tx,
+    );
+    return { changedFields, passwordReplaced: password !== null, readPositionReset };
+  });
+}
+
+/** Stop reading bounces: the settings row and the password go together, with an audit row. */
+export async function turnOffBounceMailbox(params: { actor: AdminActor; request?: CredentialRequestContext }): Promise<void> {
+  await withCredentialTransaction([BOUNCE_MAILBOX_PROVIDER], async (tx) => {
+    await deleteIntegrationCredentialInTransaction({
+      tx,
+      provider: BOUNCE_MAILBOX_PROVIDER,
+      key: BOUNCE_MAILBOX_PASSWORD_KEY,
+      actor: params.actor,
+      expect: { expect: "any" },
+      request: params.request,
+    });
+    await tx.bounceMailboxSettings.deleteMany({ where: { id: BOUNCE_MAILBOX_SETTINGS_ID } });
+    await createAuditLog(
+      {
+        action: "email.bounce_mailbox.turn_off",
+        category: "admin",
+        severity: "info",
+        outcome: "success",
+        memberId: params.actor.memberId,
+        actorMemberId: params.actor.memberId,
+        entityType: "BounceMailboxSettings",
+        entityId: BOUNCE_MAILBOX_SETTINGS_ID,
+        summary: "Turned off bounce mailbox reading and removed its password",
+      },
+      tx,
+    );
+  });
+}
+
+/** Everything the job needs to read the mailbox once. */
+export type BounceMailboxConnection = BounceMailboxDraft & {
+  password: string;
+  /** Where the last run got to in this mailbox, or nulls when it has not read it yet. */
+  uidValidity: bigint | null;
+  lastSeenUid: bigint | null;
+};
+
+export type BounceMailboxResolution =
+  | { state: "not-configured" }
+  /** Settings are stored but the password cannot be decrypted (its key changed): an admin must enter it again. */
+  | { state: "password-unreadable"; mailbox: BounceMailboxDraft }
+  | { state: "ready"; connection: BounceMailboxConnection };
+
+/**
+ * The mailbox to read, from ONE snapshot of the settings and the password,
+ * read through the database and never the credential cache, so a server and a
+ * password saved together are read together.
+ */
+export async function resolveBounceMailboxConnection(): Promise<BounceMailboxResolution> {
+  const [row, password] = await prisma.$transaction(
+    async (tx) => [
+      await tx.bounceMailboxSettings.findUnique({ where: { id: BOUNCE_MAILBOX_SETTINGS_ID } }),
+      await readIntegrationCredentialRow(tx, BOUNCE_MAILBOX_PROVIDER, BOUNCE_MAILBOX_PASSWORD_KEY),
+    ] as const,
+    { isolationLevel: "RepeatableRead" },
+  );
+  const mailbox = storedDraft(row);
+  if (!mailbox || password.status === "not_configured") return { state: "not-configured" };
+  if (password.status === "needs_reentry") return { state: "password-unreadable", mailbox };
+  return {
+    state: "ready",
+    connection: { ...mailbox, password: password.value, uidValidity: row?.uidValidity ?? null, lastSeenUid: row?.lastSeenUid ?? null },
+  };
+}
+
+/**
+ * Record what a run found, and how far it read. Guarded on the mailbox the run
+ * read: if an admin named another mailbox meanwhile, that save's fresh start
+ * wins and this run's record is dropped.
+ */
+export async function recordBounceMailboxCheck(params: {
+  mailbox: Pick<BounceMailboxDraft, "host" | "username" | "folder">;
+  checkedAt: Date;
+  outcome: BounceMailboxCheckOutcome;
+  bouncesApplied: number | null;
+  position?: { uidValidity: bigint; lastSeenUid: bigint };
+}): Promise<boolean> {
+  const { count } = await prisma.bounceMailboxSettings.updateMany({
+    where: {
+      id: BOUNCE_MAILBOX_SETTINGS_ID,
+      host: params.mailbox.host,
+      username: params.mailbox.username,
+      folder: params.mailbox.folder,
+    },
+    data: {
+      lastCheckedAt: params.checkedAt,
+      lastCheckOutcome: params.outcome,
+      lastBouncesApplied: params.bouncesApplied,
+      ...(params.position ?? {}),
+    },
+  });
+  return count === 1;
+}
