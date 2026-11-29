@@ -10,7 +10,7 @@
  */
 import type { Prisma } from "@prisma/client";
 
-import { EMAIL_RETRY_MAX_ATTEMPTS } from "@/lib/email/retry-selection";
+import { EMAIL_RETRY_MAX_ATTEMPTS, emailRetryClaimWhere } from "@/lib/email/retry-selection";
 import { prisma } from "@/lib/prisma";
 
 export async function retireReplayableEmailRow(
@@ -25,13 +25,7 @@ export async function retireReplayableEmailRow(
   db: Pick<Prisma.TransactionClient, "emailLog"> = prisma,
 ): Promise<{ count: number }> {
   return db.emailLog.updateMany({
-    where: {
-      id: row.id,
-      status: "FAILED",
-      attempts: row.attempts,
-      htmlBody: row.htmlBody,
-      bookingRetryHtmlBody: row.bookingRetryHtmlBody,
-    },
+    where: emailRetryClaimWhere(row),
     data: {
       attempts: EMAIL_RETRY_MAX_ATTEMPTS,
       lastAttemptAt: new Date(),

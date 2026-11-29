@@ -17,6 +17,29 @@ below it.
  */
 export const EMAIL_RETRY_MAX_ATTEMPTS = 3;
 
+/**
+ * A `FAILED` row exactly as a caller read it: its attempts and both bodies.
+ * The guard on the email retry job's pre-send claim (F33, #1885), on every
+ * write that job makes before its claim (#5569), and on a retirement
+ * (`retireReplayableEmailRow`). A row another run claimed, or whose body
+ * `releaseUnreceivedAlertCopies` dropped (#4669), matches nothing, so of two
+ * writers that read the same row only the first one's write lands.
+ */
+export function emailRetryClaimWhere(row: {
+  id: string;
+  attempts: number;
+  htmlBody: string | null;
+  bookingRetryHtmlBody: string | null;
+}): Prisma.EmailLogWhereInput {
+  return {
+    id: row.id,
+    status: "FAILED",
+    attempts: row.attempts,
+    htmlBody: row.htmlBody,
+    bookingRetryHtmlBody: row.bookingRetryHtmlBody,
+  };
+}
+
 /** `EmailLog.attempts`'s default: a row no retry has claimed yet. */
 export const FIRST_EMAIL_ATTEMPT = 1;
 

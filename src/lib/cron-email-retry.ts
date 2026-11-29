@@ -11,6 +11,7 @@ import {
   EMAIL_RETRY_BACKOFF_MS,
   EMAIL_RETRY_MAX_ATTEMPTS,
   REPLAYABLE_FAILED_EMAIL_WHERE,
+  emailRetryClaimWhere,
 } from "@/lib/email/retry-selection";
 import { retireReplayableEmailRow } from "@/lib/email/retire-replayable";
 import { sentEmailIdsFromResult } from "@/lib/email/provider-message-id";
@@ -33,25 +34,6 @@ import {
 } from "@/lib/booking-email-html";
 import { alertOfficersOfUndeliveredEmail } from "@/lib/email/delivery-failed-alert";
 import { sweepStrandedQueuedEmails } from "@/lib/email/handover";
-
-/**
- * The guard on this job's pre-send claim (F33, #1885): the row is still
- * `FAILED` with exactly the attempts and bodies the run read. A row another run
- * claimed, or whose body `releaseUnreceivedAlertCopies` dropped (#4669), matches
- * nothing. Exported so the real-database proof of that race issues this claim.
- * Every write the job makes before its claim is guarded on it too (#5569).
- */
-export function emailRetryClaimWhere(
-  row: Pick<EmailLog, "id" | "attempts" | "htmlBody" | "bookingRetryHtmlBody">,
-): Prisma.EmailLogWhereInput {
-  return {
-    id: row.id,
-    status: "FAILED",
-    attempts: row.attempts,
-    htmlBody: row.htmlBody,
-    bookingRetryHtmlBody: row.bookingRetryHtmlBody,
-  };
-}
 
 async function retireUnverifiableBookingEmail(params: {
   emailLogId: string;
