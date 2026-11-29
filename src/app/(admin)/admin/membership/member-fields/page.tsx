@@ -45,6 +45,9 @@ interface FieldsResponse {
 
 const ENDPOINT = "/api/admin/member-fields";
 
+/** The page's h1, in the loaded header and (out of sight) while it loads. */
+const PAGE_TITLE = "Member fields";
+
 /**
  * Every key the route knows, taken from the response and never from a draft
  * spread, so the PUT body is always exactly the route's strict schema.
@@ -161,6 +164,9 @@ export default function AdminMemberFieldsPage() {
         {viewOnlyBanner}
         <div className="space-y-6">
           <BackLink {...adminLink("membership-setup")} />
+          {/* The loaded page's h1, out of sight until its header renders, so
+              the loading state has its one level-1 heading (`INV-PUB-006`). */}
+          <h1 className="sr-only">{PAGE_TITLE}</h1>
           <div className="flex min-h-[320px] items-center justify-center">
             <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
           </div>
@@ -176,7 +182,7 @@ export default function AdminMemberFieldsPage() {
         <BackLink {...adminLink("membership-setup")} />
         <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
           <div>
-            <h1 {...section.titleProps} className="text-2xl font-bold text-foreground">Member fields</h1>
+            <h1 {...section.titleProps} className="text-2xl font-bold text-foreground">{PAGE_TITLE}</h1>
             <p className="mt-1 max-w-3xl text-sm text-muted-foreground">
               Choose which optional member fields the club collects and displays.
               Turn a field off to avoid collecting data the club does not need.

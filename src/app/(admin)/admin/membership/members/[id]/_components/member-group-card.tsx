@@ -40,8 +40,11 @@ export function MemberGroupCard({
       )}
     >
       {/* Header is composed from parts so `actions` can sit beside the
-          trigger without nesting interactive elements inside the button. */}
-      <AccordionHeader className="items-center gap-2 px-6">
+          trigger without nesting interactive elements inside the button. It
+          is an h2, not Radix's default h3: each group sits directly under the
+          member's h1, and the cards inside it are level 3 (`INV-PUB-006`). */}
+      <AccordionHeader asChild className="items-center gap-2 px-6">
+        <h2>
         <AccordionPlainTrigger
           className={cn(
             "group flex flex-1 items-center justify-between gap-4 py-5",
@@ -60,6 +63,7 @@ export function MemberGroupCard({
           <ChevronDown className="h-4 w-4 shrink-0" />
         </AccordionPlainTrigger>
         {actions ? <div className="shrink-0">{actions}</div> : null}
+        </h2>
       </AccordionHeader>
       <AccordionContent className={cn("px-6 pb-6", contentClassName)}>
         {children}
