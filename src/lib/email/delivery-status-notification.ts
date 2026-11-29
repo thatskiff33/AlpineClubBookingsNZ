@@ -78,10 +78,14 @@ function fieldValue(fields: readonly HeaderField[], name: string): string | null
   return fields.find((field) => field.name === name)?.value ?? null;
 }
 
-/** Headers and body of an entity; `complete` is false when no blank line ends the headers. */
-function splitEntity(text: string): { fields: HeaderField[]; body: string } {
+/**
+ * Headers and body of an entity. With no blank line ending the headers, the
+ * last line is dropped only when the text itself may be cut short
+ * (`complete` false): a part closed by its boundary delimiter is whole.
+ */
+function splitEntity(text: string, complete = false): { fields: HeaderField[]; body: string } {
   const end = /\r?\n\r?\n/.exec(text);
-  if (!end) return { fields: parseHeaderFields(text, false), body: "" };
+  if (!end) return { fields: parseHeaderFields(text, complete), body: "" };
   return {
     fields: parseHeaderFields(text.slice(0, end.index), true),
     body: text.slice(end.index + end[0].length),
@@ -136,29 +140,31 @@ export function isDeliveryStatusReportHeaders(rawHeaders: Buffer | string): bool
   return isDeliveryStatusReportContentType(fieldValue(parseHeaderFields(text, true), "content-type"));
 }
 
+type BodyPart = { text: string; /** False for a last part no delimiter closed: the read may have cut it short. */ complete: boolean };
+
 /**
  * The body parts between the boundary's delimiter lines. A message cut short
  * before its closing delimiter keeps the parts read so far, the last perhaps
  * partial.
  */
-function splitMultipart(body: string, boundary: string): string[] {
-  const parts: string[] = [];
+function splitMultipart(body: string, boundary: string): BodyPart[] {
+  const parts: BodyPart[] = [];
   let current: string[] | null = null;
   for (const line of body.split(/\r?\n/)) {
     const trimmed = line.trimEnd();
     if (trimmed === `--${boundary}--`) {
-      if (current) parts.push(current.join("\r\n"));
+      if (current) parts.push({ text: current.join("\r\n"), complete: true });
       return parts;
     }
     if (trimmed === `--${boundary}`) {
-      if (current) parts.push(current.join("\r\n"));
+      if (current) parts.push({ text: current.join("\r\n"), complete: true });
       if (parts.length >= DSN_PARSE_LIMITS.maxParts) return parts;
       current = [];
       continue;
     }
     current?.push(line);
   }
-  if (current) parts.push(current.join("\r\n"));
+  if (current) parts.push({ text: current.join("\r\n"), complete: false });
   return parts;
 }
 
@@ -243,13 +249,13 @@ export function parseDeliveryStatusNotification(raw: Buffer | string): DeliveryS
 
   let recipients: DsnRecipient[] | null = null;
   let originalMessageId: string | null = null;
-  for (const partText of splitMultipart(top.body, boundary)) {
-    const part = splitEntity(partText);
+  for (const { text: partText, complete } of splitMultipart(top.body, boundary)) {
+    const part = splitEntity(partText, complete);
     const partType = parseContentType(fieldValue(part.fields, "content-type")).mediaType;
     if (DELIVERY_STATUS_PART_TYPES.has(partType) && recipients === null) {
       recipients = parseDeliveryStatusFields(decodePartBody(part.fields, part.body));
     } else if (RETURNED_HEADERS_PART_TYPES.has(partType) && originalMessageId === null) {
-      const returned = splitEntity(decodePartBody(part.fields, part.body));
+      const returned = splitEntity(decodePartBody(part.fields, part.body), complete);
       originalMessageId = messageIdFrom(fieldValue(returned.fields, "message-id"));
     }
   }

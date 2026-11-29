@@ -153,6 +153,33 @@ describe("parseDeliveryStatusNotification on mail that is not a bounce, or is br
     );
   });
 
+  it("keeps a returned header that ends right at the next delimiter, with no blank line after it", () => {
+    const raw = [
+      'Content-Type: multipart/report; report-type=delivery-status; boundary="B"',
+      "",
+      "--B",
+      "Content-Type: message/delivery-status",
+      "",
+      "Reporting-MTA: dns; mx.example.net",
+      "",
+      "Final-Recipient: rfc822; member@example.com",
+      "Action: failed",
+      "Status: 5.1.1",
+      "",
+      "--B",
+      "Content-Type: text/rfc822-headers",
+      "",
+      "From: club@example.org",
+      "Message-ID: <closed-part@club.example.org>",
+      "--B--",
+      "",
+    ].join("\r\n");
+    expect(parseDeliveryStatusNotification(raw)?.originalMessageId).toBe("<closed-part@club.example.org>");
+    // The same part with no closing delimiter may be cut short, so its last line still is not trusted.
+    const cut = raw.slice(0, raw.indexOf("--B--") - 2);
+    expect(parseDeliveryStatusNotification(cut)?.originalMessageId).toBeNull();
+  });
+
   it("reads no more recipients than its limit, however many a report lists", () => {
     const blocks = Array.from(
       { length: DSN_PARSE_LIMITS.maxRecipients + 5 },

@@ -108,12 +108,14 @@ export async function saveBounceMailboxSettings(params: {
       (field) => before?.[field] !== draft[field],
     );
     const readPositionReset = serverChanged || before?.folder !== draft.folder;
+    // A new password makes the last check's result stale too (a sign-in
+    // failure it fixes would otherwise still show); the position stays.
+    const lastCheckCleared = readPositionReset || password !== null;
     const data = {
       ...draft,
       updatedByMemberId: actor.memberId,
-      ...(readPositionReset
-        ? { uidValidity: null, lastSeenUid: null, lastCheckedAt: null, lastCheckOutcome: null, lastBouncesApplied: null }
-        : {}),
+      ...(readPositionReset ? { uidValidity: null, lastSeenUid: null } : {}),
+      ...(lastCheckCleared ? { lastCheckedAt: null, lastCheckOutcome: null, lastBouncesApplied: null } : {}),
     };
     if (row) {
       const { count } = await tx.bounceMailboxSettings.updateMany({

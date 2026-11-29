@@ -122,6 +122,15 @@ describe("saveBounceMailboxSettings", () => {
     expect(mocks.setCredential).not.toHaveBeenCalled();
   });
 
+  it("clears the last check's result, but not the read position, when only the password is replaced", async () => {
+    storedMailbox({ lastCheckOutcome: "SIGN_IN_FAILED" });
+    await expect(saveBounceMailboxSettings({ draft: DRAFT, password: "corrected password", actor: ACTOR })).resolves.toMatchObject({
+      passwordReplaced: true,
+      readPositionReset: false,
+    });
+    expect(state.row).toMatchObject({ uidValidity: 7n, lastSeenUid: 42n, lastCheckOutcome: null });
+  });
+
   it("reads another folder from its start, keeping the password", async () => {
     storedMailbox();
     await expect(saveBounceMailboxSettings({ draft: { ...DRAFT, folder: "Bounces" }, password: null, actor: ACTOR })).resolves.toMatchObject({
