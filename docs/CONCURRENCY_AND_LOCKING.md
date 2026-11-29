@@ -256,7 +256,7 @@ sends nothing. The club's timezone and the sweep's clock are passed in; no
 settings read, provider call or new key. The "No emails" switch is set
 without `lock(1)`, so the re-read of it can be stale by a moment: the only
 effect is an extended window for an email then withheld. Whether the owner's
-address can be emailed at all (not a placeholder, not on the SES suppression
+address can be emailed at all (not a placeholder, not on the email block
 list) is read by the caller before the restart, outside any transaction; an
 address suppressed between that read and the send is recorded `BOUNCED` by the
 email core, which the post-send read counts as not told.
