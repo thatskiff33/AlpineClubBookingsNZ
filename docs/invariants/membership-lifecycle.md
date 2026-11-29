@@ -1001,15 +1001,16 @@ to solve a records problem.
 
 ## INV-LIFE-033
 
-What remains on the parent side is `active`, `archivedAt`, and whether the
-record is a PERSON at all — whether it is CURRENT and real, never capacity to
-take responsibility — shared by both write paths, by the "Add Parent" candidate
+What remains on the parent side is `active`, `archivedAt`, `cancelledAt`, and
+whether the record is a PERSON at all — whether it is CURRENT and real, never
+capacity to take responsibility — shared by both write paths, by the "Add Parent" candidate
 search and by the admin UI as `dependentParentStateBlocker` /
 `dependentParentEligibleWhere` in `src/lib/dependent-link-eligibility.ts`. An
-inactive or archived member, and an organisation or school account, therefore
-shows "Add Dependent" **disabled with the reason** ("This member is inactive —
-reactivate them to add dependents") on both the create and link paths, rather
-than the control vanishing or failing on save.
+inactive, cancelled or archived member, and an organisation or school account,
+therefore shows "Add Dependent" **disabled with the reason** on both the create
+and link paths, rather than the control vanishing or failing on save. Only an
+inactive member is told to reactivate; a cancelled or archived one is pointed at
+another family member, since `INV-LIFE-013` refuses their reactivation (#5556).
 
 ## INV-LIFE-034
 

@@ -9,7 +9,8 @@ import {
 } from "@/lib/page-content-html";
 
 /**
- * Held back from static rendering (#2352 slice 1, owner decision D4) — slice 3.
+ * Held back from static rendering (#2352 slice 1, owner decision D4). The home, Join,
+ * Contact and Apply pages are built on every visit by design (#5264).
  * See `(website)/page.tsx` for why the line is required rather than tidy: with the
  * shared layout no longer reading the request, a fixed route without it is
  * prerendered at build, with no database and no CSP nonce.

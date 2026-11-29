@@ -262,9 +262,9 @@ export const NON_WEBSITE_ROOT_SEGMENTS: ReadonlySet<string> = new Set([
  * group, compares it with this list, and fails until the two agree.
  *
  * `/[...slug]` is the CMS catch-all and is the only one of the five that is stored.
- * The other four are still `force-dynamic` pending #2352 slices 2 and 3 — they are
+ * The other four are `force-dynamic`, built on every visit by design (#5264). They are
  * listed because the nonce split is about which POLICY an address is served under,
- * not about which addresses happen to be cached today, and a slice-2 change must not
+ * not about which addresses happen to be cached today, and a change to that must not
  * have to touch this list to keep the policy right.
  */
 export const FIXED_NONCE_WEBSITE_ROUTES = [
