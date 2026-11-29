@@ -659,3 +659,50 @@ Stated limits:
   already did. The outline is valid but flatter than the page's layout.
 - These are DOM-level checks of roles and levels. A real screen-reader
   walkthrough stays a human manual-QA task.
+
+## #5216 Bookings card titles as headings (2026-11-29)
+
+Static fix, the third of the seven card-title sweeps. Every card title on the
+admin Bookings and Fees & booking rules screens now says whether it is a
+heading. Nothing looks different.
+
+- **Swept.** 34 card titles. Bed Allocation's four cards; Book on Behalf's
+  Select Dates, Add Guests and Booking Summary cards; each request card on all
+  four Booking Requests tabs; the Booking Policies hub's link cards and every
+  card on its six policy pages, including their "Could not load" and "uses the
+  club-wide rules" cards; Age Groups' two cards; the joining, annual membership
+  and family billing panels on Fees; each code's card and the add/edit form on
+  Promo Codes; and the Member guests card on Bookings Setup. All are level 2
+  under the page's h1. The promo redemptions report's stat labels are not
+  headings: each is a small label over its figure.
+- **Skipped levels.** The Booking Summary's "Guests", and each row's name in
+  the Booking Periods and Minimum Stay lists, move from h4 to h3, so none skips
+  a level under its level-2 card. The app styles h3 and h4 alike.
+- **Promo Codes while loading** had no h1. It now has a visually hidden "Promo
+  Codes" h1 until the list arrives.
+- **Census.** `UNCLASSIFIED_BASELINE` falls from 198 to 164. An unclassified
+  title is now refused under `src/app/(admin)/admin/booking-desk/`,
+  `src/app/(admin)/admin/rules/`, `src/components/admin/booking-policies/`,
+  `src/components/admin/booking-requests/`, the Bookings and Fees & booking
+  rules pages' folders from before the admin hubs move (each checked against
+  the hub registry), and in `member-guest-settings-card.tsx`.
+
+Pinned by a `heading-outline.test.tsx` beside each screen: Bed Allocation
+(loading, loaded for an editor and a view-only officer, no rooms, error), Book
+on Behalf (each step), Booking Requests (each tab with a request for both
+kinds of officer, and empty), the Booking Policies hub and its six pages
+(loading, loaded for both kinds of officer, failed, a lodge with no
+cancellation override), Age Groups, Fees, Promo Codes (including the add form
+and the redemptions report) and Bookings Setup.
+
+Stated limits:
+
+- The Bookings Setup hub's link cards are drawn by the shared `AdminHubPage`,
+  which eight hub pages use. It is left to a later sweep, so those cards are
+  not headings yet.
+- Book on Behalf's tests wrap the real calendar and guest form with a shortcut
+  button rather than driving the calendar grid; the Booking Policies tests
+  swap the lodge-scope picker for a native select. Neither stand-in draws a
+  heading.
+- These are DOM-level checks of roles and levels. A real screen-reader
+  walkthrough stays a human manual-QA task.

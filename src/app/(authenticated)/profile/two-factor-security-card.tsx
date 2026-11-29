@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { startRegistration, WebAuthnError } from "@simplewebauthn/browser";
 import { Copy, Fingerprint, Loader2, ShieldCheck, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { useActionFocusReturn } from "@/hooks/use-scroll-to-feedback";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -48,6 +49,7 @@ export function TwoFactorSecurityCard({
   const router = useRouter();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const focusReturn = useActionFocusReturn();
   const [codes, setCodes] = useState<string[] | null>(null);
   const [copied, setCopied] = useState(false);
   const [passkeyName, setPasskeyName] = useState("");
@@ -59,6 +61,7 @@ export function TwoFactorSecurityCard({
   });
 
   async function regenerate() {
+    focusReturn.capture();
     setLoading(true);
     setError("");
     setCodes(null);
@@ -84,6 +87,7 @@ export function TwoFactorSecurityCard({
       );
     } finally {
       setLoading(false);
+      focusReturn.release();
     }
   }
 
@@ -94,6 +98,7 @@ export function TwoFactorSecurityCard({
   }
 
   async function addPasskey() {
+    focusReturn.capture();
     setLoading(true);
     setError("");
     try {
@@ -141,6 +146,7 @@ export function TwoFactorSecurityCard({
       );
     } finally {
       setLoading(false);
+      focusReturn.release();
     }
   }
 
