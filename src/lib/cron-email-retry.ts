@@ -148,7 +148,8 @@ async function recordReplaySent(claim: ReplayClaim, sentIds: Partial<ReturnType<
       },
     });
     if (count === 0) {
-      logger.warn({ emailLogId: claim.emailLogId }, "A replay the mail server accepted found its row already settled by the stranded-email sweep; left as it is (#5569)");
+      // The ids are kept here only, so a bounce about this copy can be traced.
+      logger.warn({ emailLogId: claim.emailLogId, ...sentIds }, "A replay the mail server accepted found its row already settled by the stranded-email sweep; left as it is (#5569)");
     }
   } catch (err) {
     logger.error({ err, emailLogId: claim.emailLogId }, "Failed to update EmailLog to SENT after retry; leaving the row QUEUED so it is not re-sent");

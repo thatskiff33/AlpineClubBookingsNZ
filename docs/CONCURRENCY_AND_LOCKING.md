@@ -475,9 +475,10 @@ money mutation. It reads the booking and recipient only to decide whether a
 retained authenticated detail URL may still be disclosed to the current
 direct/inherited mailbox, re-finalizes the local delivery copy, then keeps the
 existing `EmailLog` `FAILED -> QUEUED` guarded `updateMany` claim before SMTP.
-Both that claim and a fail-closed retirement match the selected row's status,
+That claim, a fail-closed retirement, and every other write before the claim
+(#5569) match the selected row's status,
 attempt count, legacy body, and rollback-isolated booking body, so only one
-concurrent runner can move the snapshot; losing either guard sends nothing.
+concurrent runner can move the snapshot; losing any of these guards sends nothing.
 The additive `EmailLog` authority columns introduce no advisory-lock key or
 transaction participant; provider delivery remains outside a database
 transaction. Since #5433 the job first sweeps the owed notices
@@ -2972,8 +2973,11 @@ mispricing a booking.
   SENT and FAILED writes) is guarded the same way: on the claim's own guard
   before the claim, on `STARTED` at the claim's `lastAttemptAt` after it, so a
   sender that stalls past the threshold cannot write over a row the sweep has
-  settled. A failed replay's FAILED write is guarded on the row as the retry
-  job claimed it, for the same reason. The sweep settles a row whose
+  settled. The retry job is guarded the same way (#5569): every write after
+  its claim (a replay's SENT or FAILED) on the row as it claimed it, and every
+  write before it (a blocked address, "No emails", a booking email with no
+  booking) on the row as it read it. A late SENT that matches nothing is only
+  logged, since the email went out. The sweep settles a row whose
   `lastAttemptAt` is strictly older than `strandedQueuedAfterMs()`, the
   greater of 30 minutes and `replayInFlightWindowMs()` (up to about 110
   minutes with the largest transport timeouts), with one `updateMany` guarded

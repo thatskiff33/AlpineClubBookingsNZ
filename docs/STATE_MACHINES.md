@@ -4474,7 +4474,10 @@ or failed claim sends nothing (`handover_lost`). Each other write the sender
 makes to its row is guarded on the row still being its own (`PENDING` before
 the claim, the claim's `STARTED` after it), so a sender that stalls past the
 threshold cannot undo the sweep. The retry job's own claim also writes
-`STARTED`, and its FAILED write after a failed replay is guarded on that claim. Null means the previous release wrote the row. Before it
+`STARTED`, and every write it makes after that claim (a replay's SENT or FAILED) is
+guarded on the claim (#5569). A late SENT that misses is only logged, as the email went
+out. Its writes before the claim (a blocked address, "No emails", a booking email with
+no booking) are guarded on the row as it read it. Null means the previous release wrote the row. Before it
 selects, each run takes up to 50 rows `QUEUED` for more than 30 minutes (or
 `replayInFlightWindowMs()` if longer) and less than 7 days, each with a write
 guarded on the row as read:

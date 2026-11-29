@@ -23,7 +23,7 @@
  *    previous release's retry job claimed. A takeover alert is released like
  *    a caller-retried one (#5496 re-review), and a sender or a replay that
  *    stalls inside its hand-over past the threshold is flagged, and its late
- *    SENT or FAILED write leaves the flag.
+ *    SENT or FAILED write leaves the flag (the replay's SENT since #5569).
  *
  * Only the delivery policy and the mail transport are replaced (a harness is
  * never the club's live site, and no provider is contacted). Ordinary Vitest
@@ -317,11 +317,13 @@ let retryFailedEmails: (typeof import("@/lib/cron-email-retry"))["retryFailedEma
     expect(sendsTo(to)).toBe(1);
   });
 
-  // The same for the retry job's own replay (`recordReplayFailure`): a replay
-  // that stalls past the threshold is flagged by the next run's sweep, and its
-  // late failure must not set its attempts back below the ceiling.
-  it("keeps the flag on a replay that stalled past the threshold and then failed", async () => {
-    const to = `stalled-replay@${P}.test`;
+  // The same for the retry job's own replay: a replay that stalls past the
+  // threshold is flagged by the next run's sweep. Its late failure
+  // (`recordReplayFailure`) must not set its attempts back below the ceiling,
+  // and its late SENT write (`recordReplaySent`, #5569) must not mark a flagged
+  // row sent while an officer's Try again may be sending it again.
+  it.each(["throws", "returns"] as const)("keeps the flag on a replay that stalled past the threshold, whose send then %s", async (outcome) => {
+    const to = `stalled-replay-${outcome}@${P}.test`;
     const row = await recorded(to, { status: "FAILED" });
     const stalled = stallNextSendMail();
     const firstRun = retryFailedEmails();
@@ -333,8 +335,12 @@ let retryFailedEmails: (typeof import("@/lib/cron-email-retry"))["retryFailedEma
     const flagged = await read(row.id);
     expect(flagged).toEqual(expect.objectContaining({ status: "FAILED", attempts: 3, handoverState: "UNCONFIRMED" }));
 
-    stalled.finish!("throws");
-    await firstRun;
+    stalled.finish!(outcome);
+    // A late copy the mail server accepted still counts as sent (rows other
+    // suites left may add to either count); its write matched nothing, so the
+    // row is as the sweep left it.
+    const late = await firstRun;
+    expect(outcome === "returns" ? late.succeeded : late.failed).toBeGreaterThanOrEqual(1);
     expect(await read(row.id)).toEqual(flagged);
 
     moveClock(THIRTY_ONE_MINUTES);

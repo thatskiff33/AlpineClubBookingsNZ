@@ -427,7 +427,8 @@ describe("retryFailedEmails (issue #820)", () => {
     expect(mocks.update).not.toHaveBeenCalled();
     expect(mocks.sendEmail).not.toHaveBeenCalled();
     expect(result).toEqual({ retried: 1, succeeded: 1, failed: 0, skipped: 0 });
-    expect(logger.warn).toHaveBeenCalledWith({ emailLogId: "email_1" }, expect.stringContaining("already settled"));
+    // The late copy's id is kept in the log, the one place left to trace a bounce about it.
+    expect(logger.warn).toHaveBeenCalledWith(expect.objectContaining({ emailLogId: "email_1", messageId: "msg_1" }), expect.stringContaining("already settled"));
   });
 
   it("MUTATION: leaves a blocked address's row another run changed since it was read (#5569)", async () => {
