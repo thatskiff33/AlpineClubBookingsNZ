@@ -392,7 +392,7 @@ export function BookingChangeRequestsPanel({
                   {request === pinnedRequest ? <PinnedQueueRecordNote /> : null}
                   <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                     <div>
-                      <CardTitle className="text-lg">{owner.firstName} {owner.lastName}</CardTitle>
+                      <CardTitle headingLevel={2} className="text-lg">{owner.firstName} {owner.lastName}</CardTitle>
                       <p className="text-sm text-muted-foreground">
                         Requested by {request.requestedBy.firstName} {request.requestedBy.lastName} on{" "}
                         {formatDateTime(request.createdAt)}

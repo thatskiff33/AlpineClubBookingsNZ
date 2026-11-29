@@ -977,7 +977,7 @@ export default function AdminBookPage() {
       {step === "dates" && selectedMember && (
         <Card>
           <CardHeader>
-            <CardTitle>Select Dates</CardTitle>
+            <CardTitle headingLevel={2}>Select Dates</CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
             {/*
@@ -1063,7 +1063,7 @@ export default function AdminBookPage() {
       {step === "guests" && selectedMember && (
         <Card>
           <CardHeader>
-            <CardTitle>
+            <CardTitle headingLevel={2}>
               Add Guests
               {checkIn && checkOut && (
                 <span className="ml-2 text-sm font-normal text-muted-foreground">
@@ -1190,7 +1190,7 @@ export default function AdminBookPage() {
         <div className="space-y-4">
           <Card>
             <CardHeader>
-              <CardTitle>Booking Summary</CardTitle>
+              <CardTitle headingLevel={2}>Booking Summary</CardTitle>
             </CardHeader>
             <CardContent className="space-y-4">
               <div className="grid grid-cols-2 gap-4 text-sm">
@@ -1217,7 +1217,7 @@ export default function AdminBookPage() {
               </div>
 
               <div className="border-t pt-4">
-                <h4 className="font-medium mb-2">Guests</h4>
+                <h3 className="font-medium mb-2">Guests</h3>
                 {guests.map((g, i) => (
                   <div key={i} className="flex justify-between text-sm py-1">
                     <span>

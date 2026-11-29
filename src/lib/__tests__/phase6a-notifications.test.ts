@@ -419,7 +419,7 @@ describe("N-10: EmailLog tracking", () => {
       lastBounceType: null,
       lastBounceSubType: null,
       lastComplaintFeedbackType: "abuse",
-      lastSesMessageId: "ses-message-1",
+      lastProviderMessageId: "ses-message-1",
     });
 
     const { sendEmail } = await import("../email");
@@ -761,7 +761,7 @@ describe("N-02: sendAdminNewBookingAlert", () => {
         lastBounceType: "Permanent",
         lastBounceSubType: "General",
         lastComplaintFeedbackType: null,
-        lastSesMessageId: "ses-1",
+        lastProviderMessageId: "ses-1",
       };
     });
     mockTransporter.sendMail.mockRejectedValueOnce(new Error("SMTP down"));

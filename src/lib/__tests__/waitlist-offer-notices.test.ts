@@ -387,7 +387,7 @@ describe("the sweep's offer email (owner decision D2; the told rule, review B)",
     expect(send.unsent).toHaveBeenCalledWith(expect.objectContaining({ notice: "offer" }));
   });
 
-  it("alerts the officers instead, restarting and sending nothing, for an address on the SES suppression list (round 2, item 6)", async () => {
+  it("alerts the officers instead, restarting and sending nothing, for an address on the email block list (round 2, item 6)", async () => {
     db.suppression.mockResolvedValue({ email: "ada@example.test" });
     const handle = ref(memberMarker);
     await expect(sweep(MEMBER, handle)).resolves.toBe("delivered");
