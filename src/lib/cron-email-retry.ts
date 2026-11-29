@@ -633,8 +633,7 @@ export async function retryFailedEmails(): Promise<{
     }
 
     let result: SentMessageInfo;
-    // #5520: what the mail service needs to name this email in its reports.
-    const serviceTag = tagOutgoingEmail(mailService);
+    const serviceTag = tagOutgoingEmail(mailService); // #5520: how its reports name it
     try {
       const attachments = await retryCalendarRemovalAttachments(emailLog);
       const deliveryHtml = calendarRemovalRetryHtml(retryHtml, emailLog.templateName, attachments.length > 0);

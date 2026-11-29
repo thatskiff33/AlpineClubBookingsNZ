@@ -528,8 +528,7 @@ export async function sendEmail({
     );
     // #5298 (INV-INT-043): lost or unwritable, send nothing; the sweep owns it.
     if (row && !(await row.claimHandover(templateName))) return { status: "handover_lost", emailLogId: row.id };
-    // #5520: what the mail service needs to name this email in its reports.
-    const serviceTag = tagOutgoingEmail(mailService);
+    const serviceTag = tagOutgoingEmail(mailService); // #5520: how its reports name it
     const result = await transporter.sendMail({
       from,
       to,

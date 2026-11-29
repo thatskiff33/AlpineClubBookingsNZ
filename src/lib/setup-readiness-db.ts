@@ -538,14 +538,8 @@ export async function getSetupDatabaseSnapshot(): Promise<SetupDatabaseSnapshot>
     stripeNeedsReentry = false;
   }
 
-  // #5520: which relay services' bounce webhooks are connected. A hiccup here
-  // leaves it unknown rather than sinking the snapshot.
-  let mailFeedbackConnectedServices: SetupDatabaseSnapshot["mailFeedbackConnectedServices"];
-  try {
-    mailFeedbackConnectedServices = await getConnectedMailFeedbackServices();
-  } catch {
-    mailFeedbackConnectedServices = undefined;
-  }
+  // #5520: a hiccup leaves the connected relay services unknown, never fatal.
+  const mailFeedbackConnectedServices = await getConnectedMailFeedbackServices().catch(() => undefined);
 
   return {
     adminCount,
