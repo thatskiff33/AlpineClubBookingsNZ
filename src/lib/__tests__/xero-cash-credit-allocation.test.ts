@@ -1,5 +1,5 @@
 /**
- * #5204 (`INV-PAY-163`, `INV-PAY-164`): the hand-back contract and the refusal
+ * #5204 (`INV-PAY-164`, `INV-PAY-165`): the hand-back contract and the refusal
  * wording, without a database. The Xero round trips, crash checkpoints and the
  * race are proved against PostgreSQL and the Xero fake in
  * `xero-cash-credit-allocation.realdb.test.ts` and
@@ -53,7 +53,7 @@ beforeEach(() => {
   mocks.appliedCreditSettledByCancel.mockReset().mockResolvedValue(true);
 });
 
-describe("the hand-back of overpayment cents (INV-PAY-019, INV-PAY-163)", () => {
+describe("the hand-back of overpayment cents (INV-PAY-019, INV-PAY-164)", () => {
   it("returns the cents restored, oldest slice first, and leaves what the club keeps allocated", async () => {
     const { tx, slices, returns } = ledger([
       { id: "s1", heldCents: 3_000, returningCents: 0, generation: 1 },
@@ -128,7 +128,7 @@ describe("the allocation key (#5204)", () => {
   });
 });
 
-describe("a return Xero refuses (INV-PAY-164)", () => {
+describe("a return Xero refuses (INV-PAY-165)", () => {
   /** Xero's 400 as xero-node rejects with it: a JSON string. */
   const xero400 = (message: string) =>
     JSON.stringify({

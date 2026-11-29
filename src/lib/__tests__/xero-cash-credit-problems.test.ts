@@ -1,5 +1,5 @@
 /**
- * #5204 (`INV-PAY-164`): the one judgement of what finance has to look at on
+ * #5204 (`INV-PAY-165`): the one judgement of what finance has to look at on
  * overpayment-backed credit, as the finance queue and the repair check both
  * read it. Stubbed rows only; nothing here reaches a database or Xero.
  */

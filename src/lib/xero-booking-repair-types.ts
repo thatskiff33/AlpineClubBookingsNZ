@@ -86,7 +86,7 @@ export const XERO_BOOKING_REPAIR_FINDING_CODES = [
   // #4220: a credit note this booking still has to draw on was spent in Xero outside
   // the app, so Xero will refuse the allocation. Report-only: no action, no Xero call.
   "APPLIED_CREDIT_NOTE_CONSUMED_EXTERNALLY",
-  // #5204 (`INV-PAY-164`): overpayment- or prepayment-backed credit Xero does not
+  // #5204 (`INV-PAY-165`): overpayment- or prepayment-backed credit Xero does not
   // hold the way the app records it. A failed return (the stored message); held
   // cents Xero never confirmed; a returned slice that may still be allocated.
   // Retry is the only action, never auto-applied after a refusal.

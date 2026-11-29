@@ -1,5 +1,5 @@
 /**
- * #5204 (`INV-PAY-163`, `INV-PAY-164`): the XERO SIDE of overpayment- and
+ * #5204 (`INV-PAY-164`, `INV-PAY-165`): the XERO SIDE of overpayment- and
  * prepayment-backed credit spent on a booking invoice. The ledger side, and
  * what each slice column means, is `xero-cash-credit-slices.ts`.
  *

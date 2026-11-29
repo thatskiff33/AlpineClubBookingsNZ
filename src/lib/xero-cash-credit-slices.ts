@@ -1,5 +1,5 @@
 /**
- * #5204 (`INV-PAY-163`): the LEDGER SIDE of overpayment- and prepayment-backed
+ * #5204 (`INV-PAY-164`): the LEDGER SIDE of overpayment- and prepayment-backed
  * credit spent on a booking invoice. Database reads and writes only, made
  * under the member's credit-ledger lock; the Xero calls are the workers' in
  * `xero-cash-credit-allocation.ts`, outside every transaction.
@@ -85,7 +85,7 @@ export async function cashCentsDrawnByLot(
 export type CashReturnCause = "restore" | "give-back";
 
 /**
- * THE HAND-BACK (`INV-PAY-019`, `INV-PAY-163`): called in the same transaction,
+ * THE HAND-BACK (`INV-PAY-019`, `INV-PAY-164`): called in the same transaction,
  * under the member's ledger lock, right after `creditRowId` (a positive credit
  * row worth `cents`) restored credit applied to `bookingId`. Moves up to
  * `cents` of the booking's held overpayment cents to returning, oldest slice
