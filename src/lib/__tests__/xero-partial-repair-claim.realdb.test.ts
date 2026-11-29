@@ -29,6 +29,8 @@
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { storedXeroInvoiceSendOutcome } from "@/lib/xero-booking-invoice-outcome";
+
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import { realElapsedMs } from "./helpers/clock";
 
@@ -98,15 +100,36 @@ let retry: typeof import("@/lib/xero-operation-retry");
       await prisma.xeroObjectLink.deleteMany({ where: { localId: PAYMENT_ID } });
     }
 
-    /** A primary booking invoice whose create raised the invoice and failed its payment write. */
+    /**
+     * A primary booking invoice whose create raised the invoice and failed its
+     * payment write: the payload as the booking invoice writer composes it for
+     * a card payment, whose invoice email is never due.
+     */
     const partialPayload = (totalDollars: number) => ({
       invoice: { invoices: [{ invoiceID: INVOICE_ID, total: totalDollars }] },
       payment: null,
       paymentError: { message: "Xero 503 on the payment write" },
       paymentSkipped: false,
+      ...storedXeroInvoiceSendOutcome({
+        accepted: false,
+        response: null,
+        error: null,
+        failureCause: null,
+        skipped: true,
+        withheldByNoEmails: false,
+        withheldByCreationChoice: false,
+        withheldForEnvironment: false,
+      }),
     });
 
+    /**
+     * #5420: the row is completed PARTIAL by the real completion, so its
+     * payload is what a row really STORES. Seeding the column directly skipped
+     * the stored-payload redactor, which is what hid that a repaired card
+     * invoice closed PARTIAL naming an email that was never due.
+     */
     async function seedPartial(totalDollars: number) {
+      const startedAt = new Date("2026-06-30T12:00:00.000Z");
       await prisma.xeroSyncOperation.create({
         data: {
           id: OPERATION_ID,
@@ -115,16 +138,25 @@ let retry: typeof import("@/lib/xero-operation-retry");
           operationType: "CREATE",
           localModel: "Payment",
           localId: PAYMENT_ID,
-          status: "PARTIAL",
+          status: "RUNNING",
+          startedAt,
           idempotencyKey: INVOICE_KEY,
           correlationKey: INVOICE_KEY,
+        },
+      });
+      const { completeXeroSyncOperation } = await import("@/lib/xero-sync");
+      const completed = await completeXeroSyncOperation(
+        { id: OPERATION_ID, startedAt },
+        {
+          status: "PARTIAL",
           responsePayload: partialPayload(totalDollars),
           xeroObjectType: "INVOICE",
           xeroObjectId: INVOICE_ID,
           xeroObjectNumber: "INV-4256",
-          completedAt: new Date(),
         },
-      });
+        { alert: false },
+      );
+      expect(completed).toMatchObject({ status: "PARTIAL", responsePayload: partialPayload(totalDollars) });
     }
 
     const readRow = () => prisma.xeroSyncOperation.findUniqueOrThrow({ where: { id: OPERATION_ID } });
@@ -295,7 +327,8 @@ let retry: typeof import("@/lib/xero-operation-retry");
       await expect(retry.retryXeroSyncOperation(OPERATION_ID, CLUB_FORMAT_TEST)).resolves.toEqual({
         message: "Repaired Xero booking invoice payment recording.",
       });
-      expect((await readRow()).status).toBe("SUCCEEDED");
+      // #5420: finished, and naming no invoice email (a card payment's is never due).
+      expect(await readRow()).toMatchObject({ status: "SUCCEEDED", lastErrorMessage: null });
     });
 
     // Review F1: a repair whose process died mid-claim is stranded RUNNING. The
