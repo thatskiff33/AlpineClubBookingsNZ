@@ -264,6 +264,17 @@ describe("MemberDependentsCard — who may be offered a dependant (#2282)", () =
     ).toBeInTheDocument();
   });
 
+  it("says CANCELLED rather than INACTIVE for a cancelled member (#5556)", () => {
+    renderCard(
+      buildMember({ active: false, cancelledAt: "2026-01-01T00:00:00.000Z" }),
+    );
+    expect(screen.getByRole("button", { name: /add dependent/i })).toBeDisabled();
+    expect(
+      screen.getByText(DEPENDENT_PARENT_BLOCK_EXPLANATIONS.CANCELLED),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/reactivate them/i)).not.toBeInTheDocument();
+  });
+
   it("names the adult a dependant's club email would reach", () => {
     renderCard(
       buildMember({
@@ -542,6 +553,16 @@ describe("MemberDetailHeader — the toolbar copy of the same control (#2282)", 
     expect(screen.getByRole("button", { name: /add dependent/i })).toBeDisabled();
     expect(
       screen.getByText(DEPENDENT_PARENT_BLOCK_EXPLANATIONS.ARCHIVED),
+    ).toBeInTheDocument();
+  });
+
+  it("disables it WITH the cancelled reason when the member is cancelled", () => {
+    renderHeader(
+      buildMember({ active: false, cancelledAt: "2026-01-01T00:00:00.000Z" }),
+    );
+    expect(screen.getByRole("button", { name: /add dependent/i })).toBeDisabled();
+    expect(
+      screen.getByText(DEPENDENT_PARENT_BLOCK_EXPLANATIONS.CANCELLED),
     ).toBeInTheDocument();
   });
 });
