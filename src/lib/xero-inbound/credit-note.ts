@@ -163,7 +163,7 @@ export async function reconcileXeroCreditNote(creditNoteId: string) {
   // them, still take this reading. One they refused (a stored void, a newer
   // snapshot) neither stamps a member's credit nor mirrors outside spend.
   const readingMetadata = xeroCreditNoteSnapshotMetadata(creditNote);
-  const readingIsCurrentNow = () => accountCreditNoteReadingIsCurrent(creditNote.creditNoteID!, readingMetadata, prisma);
+  const readingIsCurrentOn = (db: Prisma.TransactionClient | typeof prisma) => accountCreditNoteReadingIsCurrent(creditNote.creditNoteID!, readingMetadata, db);
 
   const linkedRefundPaymentIds = creditNoteLinks
     .filter((link) => isRefundNoteLinkOf(link))
@@ -250,7 +250,7 @@ export async function reconcileXeroCreditNote(creditNoteId: string) {
   // credit that row named is stamped by id, else one equal credit, oldest
   // first; the first stamp ends the pass.
   const raisedFor =
-    creditNoteAmountCents !== null && accountCreditPayments.length > 0 && (await readingIsCurrentNow()) && !(await accountCreditNoteHeld(creditNote.creditNoteID))
+    creditNoteAmountCents !== null && accountCreditPayments.length > 0 && (await readingIsCurrentOn(prisma)) && !(await accountCreditNoteHeld(creditNote.creditNoteID))
       ? await accountCreditNoteRaisedFor({ creditNoteId: creditNote.creditNoteID, paymentIds: accountCreditPayments.map((payment) => payment.id) })
       : null;
   if (raisedFor && creditNoteAmountCents !== null) {
@@ -515,8 +515,8 @@ export async function reconcileXeroCreditNote(creditNoteId: string) {
   let mirrorFailed = false;
   try {
     const mirrorEvidence = creditNoteMirrorEvidenceFrom(creditNote);
-    const readingIsCurrent = (tx: Prisma.TransactionClient) => accountCreditNoteReadingIsCurrent(creditNote.creditNoteID!, readingMetadata, tx); // #4347: again under its lock
-    if (mirrorEvidence && (await readingIsCurrentNow())) await mirrorCreditNoteOutsideSpend(mirrorEvidence, { readingIsCurrent });
+    // #4347: checked now, then again under the mirror's member-credit lock.
+    if (mirrorEvidence && (await readingIsCurrentOn(prisma))) await mirrorCreditNoteOutsideSpend(mirrorEvidence, { readingIsCurrent: readingIsCurrentOn });
   } catch (err) {
     mirrorFailed = true;
     logger.error({ err, creditNoteId: creditNote.creditNoteID }, "Mirroring a credit note spent outside the app failed; the sweep will try again");

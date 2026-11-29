@@ -41,10 +41,10 @@ export type CountedNoteRow = { active: boolean; metadata: unknown };
  * VOIDED/DELETED: an account-credit row beside a refund-note row vetoes only by
  * its status, since its `active` is kept as stored (#4347), not a void.
  */
-export function countedNoteRowsCount(rows: readonly CountedNoteRow[] | undefined): boolean | null {
-  const [first] = rows ?? [];
+export function countedNoteRowsCount(rows: readonly CountedNoteRow[] = []): boolean | null {
+  const [first] = rows;
   if (!first) return null;
-  return first.active && (rows ?? []).every((row) => isIncludedRefundCreditNoteStatus(asRecord(row.metadata)?.status));
+  return first.active && rows.every((row) => isIncludedRefundCreditNoteStatus(asRecord(row.metadata)?.status));
 }
 
 /**
