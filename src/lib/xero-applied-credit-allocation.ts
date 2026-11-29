@@ -475,7 +475,7 @@ export async function allocateAppliedCreditForBooking(
     }
     const lots = await gatherAppliedCreditLots(creditOwnerMemberId, bookingId, tx);
     // #5204: overpayment cents on their way back cannot fund this draw yet.
-    await assertCashReturnsLeaveEnough(tx, creditOwnerMemberId, lots, lockedApplied);
+    await assertCashReturnsLeaveEnough(tx, creditOwnerMemberId, lots, lockedApplied, format);
     const planned = planAppliedCreditAllocation(lots, lockedApplied, format);
     // #4013: a retry must keep what an earlier attempt committed; refuse before any write.
     const committed = await tx.memberCreditNoteAllocation.findMany({ where: { appliedToBookingId: bookingId }, select: { memberCreditId: true, xeroCreditNoteId: true, amountCents: true } });

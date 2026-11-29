@@ -3097,7 +3097,7 @@ describe("runBookingXeroRepair", () => {
 
     it.each([
       ["CASH_CREDIT_CONTACT_MISMATCH", "The overpayment op-1 is not on the same Xero contact as invoice inv_primary, so Xero would refuse to apply it."],
-      ["CASH_CREDIT_EXHAUSTED", "The overpayment op-1 no longer holds the 60 this booking needs from it (it was used or voided in Xero)."],
+      ["CASH_CREDIT_EXHAUSTED", "The overpayment op-1 no longer holds the $60.00 this booking needs from it (it was used or voided in Xero)."],
     ])("reports held cents Xero never confirmed after a %s refusal, with its message and no auto-retry", async (code, message) => {
       const booking = await run({
         bookings: [makeBooking()],

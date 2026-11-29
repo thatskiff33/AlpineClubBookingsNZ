@@ -35,6 +35,8 @@
  */
 import type { XeroCashCreditKind } from "@prisma/client";
 import { prisma } from "./prisma";
+import { getClubFormat } from "./club-format-settings";
+import { formatCents } from "./utils";
 import { callXeroApi, getAuthenticatedXeroClient } from "./xero-api-client";
 import { completeXeroSyncOperation } from "./xero-sync";
 import { getXeroErrorStatusCode } from "./xero-error-shape";
@@ -255,7 +257,7 @@ export async function spendCashSlicesForBooking(params: {
       if (read.status !== "AUTHORISED" || read.remainingCents < slice.heldCents) {
         throw new XeroCashCreditRefusalError(
           XERO_CASH_CREDIT_REFUSAL_CODES.exhausted,
-          `The ${kind} ${document.xeroDocumentId} no longer holds the ${slice.heldCents / 100} this booking needs from it (it was used or voided in Xero). Finance needs to resolve this in Xero; nothing was sent and no credit note was raised.`,
+          `The ${kind} ${document.xeroDocumentId} no longer holds the ${formatCents(slice.heldCents, await getClubFormat())} this booking needs from it (it was used or voided in Xero). Finance needs to resolve this in Xero; nothing was sent and no credit note was raised.`,
         );
       }
       allocationId = await createCashAllocation(document, invoiceId, slice.heldCents, cashSliceIdempotencyKey(slice.id, slice.heldCents, slice.generation));

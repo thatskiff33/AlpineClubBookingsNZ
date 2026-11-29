@@ -23,6 +23,8 @@
  * as its own free credit: the money is counted once ({@link cashCentsDrawnByLot}).
  */
 import type { Prisma } from "@prisma/client";
+import type { ClubFormat } from "@/lib/club-format";
+import { formatCents } from "@/lib/utils";
 import { buildXeroIdempotencyKey, startXeroSyncOperation } from "@/lib/xero-sync";
 import { XERO_OUTBOX_APPLIED_CREDIT_CASH_RETURN_TYPE } from "@/lib/xero-operation-outbox-payload";
 import { XERO_RERUNNABLE_OPERATION_STATUSES } from "@/lib/xero-active-operation-statuses";
@@ -227,6 +229,7 @@ export async function assertCashReturnsLeaveEnough(
   memberId: string,
   lots: readonly AppliedCreditLot[],
   appliedCents: number,
+  format: ClubFormat,
 ): Promise<void> {
   if (fillLotsInOrder(lots, appliedCents).outstanding <= 0) return;
   const inFlight = await memberCashReturnsInFlight(tx, memberId);
@@ -238,7 +241,7 @@ export async function assertCashReturnsLeaveEnough(
     );
   }
   throw new XeroAppliedCreditOperationBusyError(
-    `This allocation waits for ${inFlight.returningCents} cents of overpayment-backed credit still on their way back in Xero`,
+    `This allocation waits for ${formatCents(inFlight.returningCents, format)} of overpayment-backed credit still on its way back in Xero`,
     inFlight.operations[0]?.status ?? "PENDING",
   );
 }

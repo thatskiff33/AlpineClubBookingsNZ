@@ -221,6 +221,8 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     const failure = await engine.allocateAppliedCreditForBooking(BOOKING_ID).catch((error: unknown) => error);
 
     expect((failure as { code: string }).code).toBe(refusal.XERO_CASH_CREDIT_REFUSAL_CODES.exhausted);
+    // The amount reads as money, in the club's format (`INV-SSOT-001`).
+    expect((failure as Error).message).toContain("no longer holds the $60.00 this booking needs from it");
     expect(liveCashAllocations()).toEqual([]);
     expect(xero().creditNotes).toEqual([]);
   });
