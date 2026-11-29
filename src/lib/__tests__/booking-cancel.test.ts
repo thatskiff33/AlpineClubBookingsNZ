@@ -445,6 +445,8 @@ describe("cancelBooking credit refunds", () => {
             memberCreditNoteAllocation: {
               aggregate: mocks.txMemberCreditAggregate,
             },
+            // #5204: no overpayment cents held on the invoice.
+            memberCreditCashAllocation: { aggregate: async () => ({ _sum: { heldCents: null } }) },
             manualRefundTask: {
               // #3827 (`INV-PAY-117`): no open edit refund hand-back on file
               // unless a test says otherwise.

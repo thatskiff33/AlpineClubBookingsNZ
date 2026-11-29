@@ -259,6 +259,8 @@ describe("releaseExpiredInternetBankingHolds credit-note durability (#1357)", ()
           memberCreditNoteAllocation: {
             aggregate: mocks.txMemberCreditAggregate,
           },
+          // #5204: no overpayment cents held on the invoice.
+          memberCreditCashAllocation: { aggregate: async () => ({ _sum: { heldCents: null } }) },
           paymentTransaction: {
             findMany: mocks.txPaymentTransactionFindMany,
           },
@@ -633,6 +635,8 @@ describe("releaseExpiredInternetBankingHolds credit-note durability (#1357)", ()
           memberCreditNoteAllocation: {
             aggregate: mocks.txMemberCreditAggregate,
           },
+          // #5204: no overpayment cents held on the invoice.
+          memberCreditCashAllocation: { aggregate: async () => ({ _sum: { heldCents: null } }) },
           paymentTransaction: { findMany: mocks.txPaymentTransactionFindMany },
         };
         txRef.current = tx;
@@ -723,6 +727,8 @@ describe("releaseExpiredInternetBankingHolds invoice-clearing sizing (#1597)", (
           memberCreditNoteAllocation: {
             aggregate: mocks.txMemberCreditAggregate,
           },
+          // #5204: no overpayment cents held on the invoice.
+          memberCreditCashAllocation: { aggregate: async () => ({ _sum: { heldCents: null } }) },
           paymentTransaction: {
             findMany: mocks.txPaymentTransactionFindMany,
           },
@@ -907,6 +913,8 @@ describe("releaseExpiredInternetBankingHolds adult-member hosting (#3209)", () =
           memberCreditNoteAllocation: {
             aggregate: mocks.txMemberCreditAggregate,
           },
+          // #5204: no overpayment cents held on the invoice.
+          memberCreditCashAllocation: { aggregate: async () => ({ _sum: { heldCents: null } }) },
           paymentTransaction: { findMany: mocks.txPaymentTransactionFindMany },
         };
         txRef.current = tx;
@@ -1055,6 +1063,8 @@ describe("releaseExpiredInternetBankingHolds keeps a hold with money against it 
           memberCreditNoteAllocation: {
             aggregate: mocks.txMemberCreditAggregate,
           },
+          // #5204: no overpayment cents held on the invoice.
+          memberCreditCashAllocation: { aggregate: async () => ({ _sum: { heldCents: null } }) },
           paymentTransaction: { findMany: mocks.txPaymentTransactionFindMany },
         }),
     );
@@ -1493,6 +1503,8 @@ describe("releaseExpiredInternetBankingHolds delta round (#3643 D4, D5, D9)", ()
           payment: { findUnique: mocks.txPaymentFindUnique, update: mocks.txPaymentUpdate },
           booking: { update: mocks.txBookingUpdate },
           memberCreditNoteAllocation: { aggregate: mocks.txMemberCreditAggregate },
+          // #5204: no overpayment cents held on the invoice.
+          memberCreditCashAllocation: { aggregate: async () => ({ _sum: { heldCents: null } }) },
           paymentTransaction: { findMany: mocks.txPaymentTransactionFindMany },
         }),
     );

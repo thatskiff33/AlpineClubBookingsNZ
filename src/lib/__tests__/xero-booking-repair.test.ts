@@ -619,6 +619,7 @@ function createDependencies(state: {
             }))
         ),
       },
+      memberCreditCashAllocation: { groupBy: vi.fn().mockResolvedValue([]) },
       memberCredit: {
         groupBy: vi.fn().mockImplementation(async ({ where }: any) =>
           (where?.appliedToBookingId?.in ?? [])

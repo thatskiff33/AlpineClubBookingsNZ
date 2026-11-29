@@ -358,6 +358,8 @@ describe("cancel-after-reduction conservation matrix (#1031)", () => {
                 .fn()
                 .mockResolvedValue({ _sum: { amountCents: null } }),
             },
+            // #5204: no overpayment cents held on the invoice.
+            memberCreditCashAllocation: { aggregate: async () => ({ _sum: { heldCents: null } }) },
           };
           return arg(mockTx);
         }
