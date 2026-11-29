@@ -13,19 +13,17 @@ import {
  * where it reuses a waiting create, with its caller's instruction. A booking
  * edit that asked the member itself, net of credit, can reuse a primary-invoice
  * create queued before it - by the missing-invoices or repair tools while Xero
- * was down, say. Left as it was,
- * that create would raise the invoice at the edited booking's whole worth and
- * Xero would email it before the allocation operation put the credit against
- * it: a second, larger amount due than the one the booking-changed email asked
- * for. So the waiting create takes the edit's `ASKED_BY_EDIT`, as a fresh one
+ * was down, say. Left as it was, that create would raise the invoice at the
+ * edited booking's whole worth and Xero would email it before the allocation
+ * operation put the credit against it: a second, larger amount due than the one
+ * the booking-changed email asked for. So the waiting create takes the edit's `ASKED_BY_EDIT`, as a fresh one
  * would have.
  *
  * The one write of the instruction after enqueue, and safe where the rule
  * against one is about: the instruction has its own column, which no handler's
  * payload rewrite touches, and the worker reads it only after it claims the
  * row. A create returned to `PENDING` for a retry takes it too, which can only
- * withhold an email, never send one.
- * The update is a compare-and-set on the row still `PENDING` with the
+ * withhold an email, never send one. The update is a compare-and-set on the row still `PENDING` with the
  * instruction read here, so it and the worker's claim (`status: "PENDING"`
  * too) exclude each other: either the create runs unemailed, or it was claimed
  * first and is already in flight, which this cannot reach and only logs. A
