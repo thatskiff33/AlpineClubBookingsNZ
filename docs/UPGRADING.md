@@ -158,6 +158,82 @@ as a red flag and check the release notes before deploying.
 
 ## Unreleased
 
+---
+
+## v0.14.0 → v0.15.0
+
+### Upgrade checklist for this release
+
+The order to work in, from `v0.14.0` to this release. Every step points at the
+section that explains it; none of them repeats it. The production runbook
+([`PRODUCTION_UPGRADE_RUNBOOK.md`](PRODUCTION_UPGRADE_RUNBOOK.md)) is the
+procedure these steps fit into.
+
+#### Before the deploy
+
+1. Confirm the release you run is `v0.14.0` or later. A club on an older
+   release deploys `v0.14.0` first:
+   [Starter privacy policy lists its recipients and names your host (#5007)](#starter-privacy-policy-lists-its-recipients-and-names-your-host-5007).
+   The v0.14.0
+   [saved-card boundary](#saved-card-upgrade-and-rollback-boundary-5270) still
+   sets the rollback floor.
+2. Work through the runbook's
+   [§1 pre-flight](PRODUCTION_UPGRADE_RUNBOOK.md#1-pre-flight), including the
+   [restore-tested backup](PRODUCTION_UPGRADE_RUNBOOK.md#11-verified-restore-tested-database-backup-with-s3-durability-confirmed),
+   and cross-check the pending migrations against the ledger
+   ([how to read it](#how-to-read-docsblue_green_migration_safetytsv)).
+3. If the club has a large email log, do the before-the-deploy part of
+   [A bounce marks one email; the email log gets a column and an index (#5469)](#a-bounce-marks-one-email-the-email-log-gets-a-column-and-an-index-5469).
+4. If the club wants browser error reports, set `NEXT_PUBLIC_SENTRY_DSN` before
+   upgrading (#4982): the upgrade action under
+   [Sentry](../CONFIGURATION.md#sentry) in `CONFIGURATION.md`.
+5. Do the two steps marked "Before or during the deploy" in
+   [After deploying this release](#after-deploying-this-release).
+6. Read, so that a later upgrade is not blocked:
+   [Four unused columns leave the app's queries (#5396, #5407)](#four-unused-columns-leave-the-apps-queries-5396-5407).
+
+#### During the deploy
+
+1. This release adds no windowed migration: every migration added since
+   `v0.14.0` has a safety ledger row marked compatible with the old release, so
+   it runs in the ordinary blue/green deploy.
+2. While both colours serve, keep to what these say about the switch:
+   - [A bounce marks one email; the email log gets a column and an index (#5469)](#a-bounce-marks-one-email-the-email-log-gets-a-column-and-an-index-5469),
+     under "During the switch";
+   - the privacy page editor, in
+     [Starter privacy policy lists its recipients and names your host (#5007)](#starter-privacy-policy-lists-its-recipients-and-names-your-host-5007)
+     and
+     [Starter privacy policy names the AI apps members connect (#5305)](#starter-privacy-policy-names-the-ai-apps-members-connect-5305);
+   - the step in [After deploying this release](#after-deploying-this-release)
+     that says when a subscription liability rule may be chosen;
+   - the safety ledger row for `20270107030000_member_lifecycle_unarchive`
+     (#5540), whose operator note is to build subject access reports after
+     cutover.
+
+#### After the deploy
+
+1. Once the new colour is serving, if AI Diagnostics uses its read-only
+   database role:
+   [Re-provision the AI Diagnostics role after the upgrade (#5402)](#re-provision-the-ai-diagnostics-role-after-the-upgrade-5402).
+2. Work through the runbook's
+   [§3 post-upgrade checklist](PRODUCTION_UPGRADE_RUNBOOK.md#3-post-upgrade-checklist),
+   including the
+   [§3.4 money and integrations spot-check](PRODUCTION_UPGRADE_RUNBOOK.md#34-spot-check-money-and-integrations).
+3. Do the after-the-upgrade part of each of these sections:
+   - [Starter privacy policy lists its recipients and names your host (#5007)](#starter-privacy-policy-lists-its-recipients-and-names-your-host-5007)
+   - [Starter privacy policy names the AI apps members connect (#5305)](#starter-privacy-policy-names-the-ai-apps-members-connect-5305)
+   - [Check members marked "Not required" that billing treats as owing (#5190)](#check-members-marked-not-required-that-billing-treats-as-owing-5190)
+   - [Find refund notes Xero voided that the app still counts (#4336)](#find-refund-notes-xero-voided-that-the-app-still-counts-4336)
+   - [A bounce marks one email; the email log gets a column and an index (#5469)](#a-bounce-marks-one-email-the-email-log-gets-a-column-and-an-index-5469),
+     for its optional SES setting
+4. Read [Owed notices get their own table (#5433)](#owed-notices-get-their-own-table-5433).
+   It needs nothing done, and says what a rollback leaves behind.
+5. Once this release alone serves, and only when the owner decides:
+   [Give older activity records a seven-year expiry (#5265)](#give-older-activity-records-a-seven-year-expiry-5265).
+   Read its counts before applying.
+6. Work through the rest of
+   [After deploying this release](#after-deploying-this-release).
+
 ### Find refund notes Xero voided that the app still counts (#4336)
 
 **Who needs it.** A deployment that ran any version before #4341 (v0.13.2 or
@@ -379,8 +455,6 @@ or administrator set it.
 **Rollback.** Nothing to undo: no database change. A rolled-back release names
 the columns again, and they still exist.
 
----
-
 ### Check members marked "Not required" that billing treats as owing (#5190)
 
 **Who needs it.** Every club. The migration adds the club's subscription
@@ -523,6 +597,324 @@ backup just before the apply all the same. It is the fallback: the only way to
 get back a record the clean-up has already deleted, and the only way back if
 that line did not read 0 beforehand. Restoring it also takes back every booking
 and payment made since.
+
+### After deploying this release
+
+Do these once the release is deployed, except a step marked "before or during the deploy": that one cannot wait, so do it before you deploy. Each was written by the pull request that needs it, and `release:cut publish` opens a checklist issue with the same steps.
+
+<!-- deploy-steps:start -->
+- [ ] **Owner:** Once, after the deploy, read `pnpm run booking-ledger:census` (it only reads)
+  for hand-back drift, as #4998's rollout says.
+
+  How to check it worked: The census has run and you have read what it reports on hand-back drift.
+
+  From [#4998](https://github.com/thatskiff33/AlpineClubBookingsNZ/pull/4998).
+
+- [ ] **Officer:** Open Admin, Setup, Foundations Setup, Bookings, Book on Behalf and Export &
+  Import once each. Then search the palette for "Setup Wizard" and "Chore
+  Templates".
+
+  How to check it worked: Each page's heading matches its menu entry, and each palette search finds its
+  page.
+
+  From [#5107](https://github.com/thatskiff33/AlpineClubBookingsNZ/pull/5107).
+
+- [ ] **Officer:** Open Admin, Audit log and look for `booking.saved_card_claim_recovered` and
+  `booking.saved_card_claim_release_failed` rows.
+
+  How to check it worked: The audit log shows any rows of those two kinds.
+
+  From [#5129](https://github.com/thatskiff33/AlpineClubBookingsNZ/pull/5129).
+
+- [ ] **Officer:** With Support and System edit access, press Try again on one exhausted row in
+  Admin, Email Deliverability.
+
+  How to check it worked: The email goes out on the next retry run, usually within 30 minutes.
+
+  From [#5135](https://github.com/thatskiff33/AlpineClubBookingsNZ/pull/5135).
+
+- [ ] **Owner:** Only if the club is GST-registered and imports opening member credit that is
+  already recorded in Xero: a Finance Admin or Full Admin maps **Exempt** to an
+  active 0% Xero tax rate (Admin → Xero → Setup), then maps **Opening Credits** to
+  a liability account that no other mapping uses.
+
+  If that credit was never recorded in Xero, leave Opening Credits unset. If you
+  map it while the club is not registered, map Exempt before any scheduled GST
+  registration begins.
+
+  How to check it worked: The Xero health check shows no Opening Credits line, or the club imports no
+  opening credit.
+
+  From [#5150](https://github.com/thatskiff33/AlpineClubBookingsNZ/pull/5150).
+
+- [ ] **Operator:** Before or during the deploy, check that your Stripe webhook endpoint sends the
+  four `charge.dispute.*` events added by #5061, as `DEPLOYMENT.md` lists them.
+
+  How to check it worked: The endpoint's event list in the Stripe dashboard includes
+  `charge.dispute.created`, `charge.dispute.funds_withdrawn`,
+  `charge.dispute.funds_reinstated` and `charge.dispute.closed`.
+
+  From [#5151](https://github.com/thatskiff33/AlpineClubBookingsNZ/pull/5151).
+
+- [ ] **Officer:** Optional spot check: open a booking whose confirmation failed and has run out of
+  retries.
+
+  How to check it worked: It shows the officer panel and a link to the queue.
+
+  From [#5165](https://github.com/thatskiff33/AlpineClubBookingsNZ/pull/5165).
+
+- [ ] **Owner:** When convenient, do the read-only render-parity run for the export manifests
+  (#5166, #5186) that #4525 describes.
+
+  How to check it worked: The run completes.
+
+  From [#5166](https://github.com/thatskiff33/AlpineClubBookingsNZ/pull/5166).
+
+- [ ] **Officer:** Optional spot check: open Stuck States as a Finance or Membership viewer, then
+  as a Support-only viewer.
+
+  How to check it worked: Finance and Membership viewers see the bookings named; a Support-only viewer
+  sees only counts.
+
+  From [#5168](https://github.com/thatskiff33/AlpineClubBookingsNZ/pull/5168).
+
+- [ ] **Owner:** Fill in Admin → Club Identity → **Where members' data is held**, then open the
+  club's `/privacy` page.
+
+  How to check it worked: `/privacy` names the hosting provider and where the data is held, with no blank
+  or placeholder left.
+
+  From [#5170](https://github.com/thatskiff33/AlpineClubBookingsNZ/pull/5170).
+
+- [ ] **Owner:** If the club relies on SES bounce and complaint suppression, confirm the SNS
+  subscription's HTTP/S delivery policy, as `CONFIGURATION.md` describes under
+  "SNS delivery policy for SES feedback".
+
+  How to check it worked: The SNS subscription shows the delivery policy `CONFIGURATION.md` gives, or the
+  club does not use SES suppression.
+
+  From [#5176](https://github.com/thatskiff33/AlpineClubBookingsNZ/pull/5176).
+
+- [ ] **Operator:** Confirm that the `Publish GHCR images` job passes on a `main` push run after the
+  `docker/login-action` 4.8.0 update.
+
+  How to check it worked: The job succeeded on that run.
+
+  From [#5178](https://github.com/thatskiff33/AlpineClubBookingsNZ/pull/5178).
+
+- [ ] **Owner:** Click **Update from upstream** once on the Mountain Conditions admin page. If it
+  names a field it could not read, fix or clear that selector and save.
+
+  How to check it worked: Update from upstream finishes without naming a field.
+
+  From [#5183](https://github.com/thatskiff33/AlpineClubBookingsNZ/pull/5183).
+
+- [ ] **Operator:** Before or during the deploy, if you build the app's image on your own server,
+  set `NODE_BUILD_OPTIONS=--max-old-space-size=8192` for the build. A server with
+  less than about 8 GB of free memory should deploy a published image instead.
+  `docs/UPGRADING.md`, "Building on your own server: raise `NODE_BUILD_OPTIONS` to
+  8192 (#5164)", has the detail.
+
+  How to check it worked: The image build finishes without running out of memory, or the server runs a
+  published image.
+
+  From [#5189](https://github.com/thatskiff33/AlpineClubBookingsNZ/pull/5189).
+
+- [ ] **Owner:** When convenient, check the booking page's invoice and credit-note PDF downloads
+  against a Xero demo organisation (#5299).
+
+  How to check it worked: Each download opens the matching document from the demo organisation.
+
+  From [#5201](https://github.com/thatskiff33/AlpineClubBookingsNZ/pull/5201).
+
+- [ ] **Owner:** Once, after the deploy, run the read-only query given in pull request #5227
+  against production. If it returns rows, release them with the statement given
+  there **before** anyone presses Retry on a FAILED row it listed.
+
+  How to check it worked: The query returns no rows.
+
+  From [#5227](https://github.com/thatskiff33/AlpineClubBookingsNZ/pull/5227).
+
+- [ ] **Owner:** Once, after the deploy, run `pnpm run xero:revived-refund-note-report --list`.
+  If it stops part way, resume it later with `--resume-from <id>`. Go through what
+  it lists with the treasurer. `docs/UPGRADING.md`, "Find refund notes Xero voided
+  that the app still counts (#4336)", has the detail.
+
+  How to check it worked: The run reached the end, and the treasurer has agreed what to do about each note
+  it listed.
+
+  From [#5230](https://github.com/thatskiff33/AlpineClubBookingsNZ/pull/5230).
+
+- [ ] **Officer:** Optional spot check: open the finance queue, then a booking's Admin tools card.
+
+  How to check it worked: Neither shows the review settle box or the night-price tool.
+
+  From [#5275](https://github.com/thatskiff33/AlpineClubBookingsNZ/pull/5275).
+
+- [ ] **Operator:** Only if the club will switch on AI app connections, which are off by default:
+  before switching them on, make sure your reverse proxy forwards
+  `/.well-known/oauth-*` to the app. `docs/guides/mcp-server.md` explains why.
+
+  How to check it worked: Requesting `/.well-known/oauth-authorization-server` on the club's site returns
+  the app's JSON document, not the proxy's 404 page.
+
+  From [#5286](https://github.com/thatskiff33/AlpineClubBookingsNZ/pull/5286).
+
+- [ ] **Owner:** If the club has edited its privacy page, compare its sections 5 and 6 with the
+  recipient register (`docs/PRIVACY_RECIPIENTS.md`) and add the "AI apps you
+  connect" entry by hand. The migration only updates pages nobody has edited.
+
+  How to check it worked: `/privacy` lists the AI apps members connect, or the page had never been edited
+  and the migration added the entry.
+
+  From [#5286](https://github.com/thatskiff33/AlpineClubBookingsNZ/pull/5286).
+
+- [ ] **Owner:** Read the #4383 note in `docs/MAINTENANCE.md`, under "Reconcile booking and Xero
+  records", about refund notes raised before this release that are larger than a
+  capped late card payment's receipt. Reduce those notes by hand in Xero where the
+  note says to.
+
+  How to check it worked: Each refund note the note describes is no larger than the receipt it refunds.
+
+  From [#5304](https://github.com/thatskiff33/AlpineClubBookingsNZ/pull/5304).
+
+- [ ] **Owner:** Measure the public-page stall fix (#5264, part A). Poll `/`, `/faq` and
+  `/family-invite/x` on the public site every 2 seconds for 90 seconds, and
+  compare the 24-hour Caddy median for `/` with the 1,311 ms measured on 20 Nov
+  2026. The orchestrator can run the poll if asked.
+
+  How to check it worked: No render takes over 300 ms, and you have compared the 24-hour Caddy median
+  for `/` with the 1,311 ms measured on 20 Nov 2026.
+
+  From [#5306](https://github.com/thatskiff33/AlpineClubBookingsNZ/pull/5306).
+
+- [ ] **Owner:** Use the poll and the median from the public-page stall check to decide #5264
+  part B: whether to serve the four public pages statically.
+
+  How to check it worked: #5264 records the decision.
+
+  From [#5306](https://github.com/thatskiff33/AlpineClubBookingsNZ/pull/5306).
+
+- [ ] **Owner:** Once, after the deploy, run `pnpm run xero:stuck-queued-report` against
+  production. It only reads. If it lists rows, review them, then run it again with
+  `--release`. `docs/MAINTENANCE.md`, "Release Xero outbox rows stuck without a
+  queued request (#5228)", explains each row.
+
+  How to check it worked: Another read-only run lists no rows.
+
+  From [#5309](https://github.com/thatskiff33/AlpineClubBookingsNZ/pull/5309).
+
+- [ ] **Owner:** Do not choose a subscription-liability rule (Admin, Membership lockout settings)
+  until the old deployment colour has fully drained.
+
+  How to check it worked: No old-colour pods remain before the rule is chosen, and the subscriptions list
+  shows the expected Not invoiced rows after the choice.
+
+  From [#5322](https://github.com/thatskiff33/AlpineClubBookingsNZ/pull/5322).
+
+- [ ] **Operator:** Watch one `main` push run of `ci.yml` complete end to end on the ubuntu-26.04
+  runners (#5193).
+
+  How to check it worked: Every job in that run succeeded.
+
+  From [#5358](https://github.com/thatskiff33/AlpineClubBookingsNZ/pull/5358).
+
+- [ ] **Owner:** On a deployment whose member-money journal is active, run the read-only
+  receipt census once the new release is serving:
+  `pnpm run member-money:receipt-catch-up --dry-run`. It changes nothing.
+  Look in its JSON `findings` for any `MERGED_DEBTOR_BALANCE` row: a receivable
+  left on a merged-away member by a refund-debt withdrawal posted before #5367.
+  Record the result on #5438. If there are none, write "checked, none"; if
+  there are any, a one-off repair is the owner's decision and needs its own plan.
+
+  How to check it worked: #5438 records the result of the run, and the census output lists no
+  `MERGED_DEBTOR_BALANCE` finding, or each one found is tracked on #5438.
+
+  From [#5367](https://github.com/thatskiff33/AlpineClubBookingsNZ/pull/5367).
+
+- [ ] **Operator:** If AI Diagnostics is turned on with its read-only database role
+  (`AI_DIAGNOSTICS_DATABASE_URL`), re-run `pnpm run diagnostics:provision-role`
+  once the new release is serving, from the live app's environment and with the
+  settings you used the first time: the password the role's connection string
+  already uses, and `AI_DIAGNOSTICS_DB_ROLE` and
+  `AI_DIAGNOSTICS_DB_PRESERVE_TEMP_ROLES` if you set them. Until then every
+  SQL-backed diagnostics tool refuses to run. Do it after cutover, not before:
+  the previous release still expects the old grant. `docs/UPGRADING.md`,
+  "Re-provision the AI Diagnostics role after the upgrade (#5402)", has the
+  command and the rollback.
+
+  How to check it worked: Admin → AI Diagnostics no longer shows the database role as `over_privileged`,
+  or the deployment does not use AI Diagnostics with its read-only role.
+
+  From [#5424](https://github.com/thatskiff33/AlpineClubBookingsNZ/pull/5424).
+
+- [ ] **Officer:** If the club's privacy notice lists what an AI app receives, the privacy officer
+  or an administrator updates it from the `ai-apps` row in
+  `docs/PRIVACY_RECIPIENTS.md`. The new categories are:
+
+  - email preferences;
+  - notices addressed to a committee role;
+  - account activity summaries, which may name other members;
+  - lodge roster names and nights;
+  - committee entries, including free-text descriptions;
+  - two-step sign-in status.
+
+  AI connections stay off unless switched on in Admin → System → AI connections.
+
+  How to check it worked: The published notice lists each category, or the club confirms AI connections
+  are not switched on.
+
+  From [#5430](https://github.com/thatskiff33/AlpineClubBookingsNZ/pull/5430).
+
+- [ ] **Officer:** Once, about two and a half hours after the old release has finished draining (the end of the blue/green switchover), open Admin, Email Deliverability and look in Exhausted Email Failures for rows marked "May already have been delivered". Emails still QUEUED that the old release wrote during the blue/green drain, or before this release within the last 7 days, are flagged there and never re-sent automatically; an email the old release had already sent or failed is left alone. A row stranded during the drain is flagged only once it is past the stranded threshold (30 minutes with the default mail settings) and the next 30-minute retry run has passed, so up to about 2 hours 20 minutes after the drain ends with the largest mail timeouts.
+
+  The first runs may send a burst of officer alert emails, one per flagged row and at most 50 a run. For each flagged row, check with the recipient whether it arrived, then choose Try again or Archive.
+
+  How to check it worked: No row marked "May already have been delivered" remains unarchived, unless you are still waiting to hear back from its recipient.
+
+  From [#5496](https://github.com/thatskiff33/AlpineClubBookingsNZ/pull/5496).
+
+- [ ] **Owner:** Run the mid-stay edit audit against production with
+  `pnpm run --silent bookings:audit-mid-stay-edits --summary` and post its output
+  on https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/5242.
+
+  The summary holds counts and money only. The full list (without `--summary`)
+  carries booking ids, so keep it off the public issue and out of the checkout
+  (redirect it to `~/`). If this install began running the #2743 and #2744 fixes
+  at a different time from the cut-off the header prints, re-run with `--before`
+  set to that moment. Every edit after check-in that gave nights back is listed
+  as a possible #2744 case, so a zero on that line means no such edit was made.
+  All zeros closes #5242; otherwise a follow-up decision issue is filed with the
+  counts and money, and nothing is adjusted without that decision. The runbook is
+  the "Audit mid-stay edits made before the #2743 and #2744 fixes" section of
+  `docs/MAINTENANCE.md`.
+
+  How to check it worked: The audit's summary is posted as a comment on #5242.
+
+  From [#5533](https://github.com/thatskiff33/AlpineClubBookingsNZ/pull/5533).
+
+- [ ] **Operator:** After cutover, once all old workers have stopped, run `pnpm run xero:booking-repair --dry-run`. While both colours ran, an old worker may have cancelled a Xero receipt queued by the new "Paid another way" close of a late booking-change payment. The dry run lists each one as `KEPT_LATE_CAPTURE_NOT_RECORDED_IN_XERO`. Review those bookings with the treasurer, checking that no one entered the receipt by hand. For each missing receipt, run `pnpm run xero:booking-repair --booking <bookingId> --apply --apply-action '<exact-action-key>'` with the key from the dry run. That key does not narrow the run: the queue action is safe to apply automatically, so `--apply` on that booking also applies every other safe action the dry run lists for it. Check the booking's whole dry run before applying.
+
+  How to check it worked: Repeat the dry run for the affected bookings. The missing receipt should no longer be listed; check that the receipt and its bank refund note reach Xero once each.
+
+  From [#5534](https://github.com/thatskiff33/AlpineClubBookingsNZ/pull/5534).
+
+- [ ] **Owner:** Once this release alone serves, run `pnpm run audit:expiry-backfill` (it only
+  reads) and read the counts by kind, then `-- --dry-run`, which prints the exact
+  apply command. Note the line "Entries with an expiry and no retention class",
+  which should read 0. Run that command, `--apply --actor <your member id>
+  --confirm-total <n> [--allow-delete <n>]`, with `DATABASE_URL` naming the
+  operator connection. Entries already past seven years are deleted for good at
+  the next nightly clean-up, so read the counts first and take a backup. The
+  steps, and how to undo an apply before that clean-up runs, are in
+  `docs/AUDIT_RETENTION_ARCHIVE_RUNBOOK.md`, "Older entries with no expiry (#5265)".
+
+  How to check it worked: Running the census again reports 0 older entries with no retention class and no
+  expiry, and the activity log has one "AUDIT_EXPIRY_BACKFILLED" entry, filed under
+  Admin, for each batch the apply reported.
+
+  From [#5531](https://github.com/thatskiff33/AlpineClubBookingsNZ/pull/5531).
+<!-- deploy-steps:end -->
 
 ## v0.13.2 → v0.14.0
 
