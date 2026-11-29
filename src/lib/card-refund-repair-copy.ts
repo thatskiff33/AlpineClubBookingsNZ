@@ -1,0 +1,78 @@
+/**
+ * #5268: what Stuck States says about a dead card refund none of its buttons
+ * can settle. One home (`INV-SSOT`), so the buttons, the row's hint, the held
+ * row's note and the repair tool agree on where a developer is sent.
+ *
+ * Every sentence here that asks for a developer names a procedure of the
+ * written, tested repair (`docs/MAINTENANCE.md`, the section named below; the
+ * tool is `scripts/card-refund-dead-row-repair.ts`). A refusal that is only a
+ * wrong button names the right one and asks for nobody. The census
+ * (`card-refund-developer-census.test.ts`) fails on a card refund sentence
+ * that asks for a developer and is not built here.
+ */
+
+/** The section of `docs/MAINTENANCE.md` holding the three procedures. */
+export const DEAD_CARD_REFUND_REPAIR_SECTION = "Repair a card refund Stuck States cannot settle";
+
+/** The command the procedures run. Dry run unless `--apply` is given. */
+export const DEAD_CARD_REFUND_REPAIR_COMMAND = "pnpm run card-refund:dead-row-repair";
+
+/**
+ * A: a superseded payment's refund whose charge holds less than the row owes.
+ * B: nothing owed on the payment and no Stripe refund matched to the row.
+ * C: report only, for a row neither A nor B may write.
+ */
+export type DeadCardRefundRepairProcedure = "A" | "B" | "C";
+
+/** "procedure A of ... in docs/MAINTENANCE.md": the one way a procedure is named to a person. */
+export function deadCardRefundRepairPointer(procedure: DeadCardRefundRepairProcedure): string {
+  return `procedure ${procedure} of "${DEAD_CARD_REFUND_REPAIR_SECTION}" in docs/MAINTENANCE.md`;
+}
+
+const askDeveloper = (procedure: DeadCardRefundRepairProcedure) =>
+  `Ask a developer to follow ${deadCardRefundRepairPointer(procedure)}.`;
+
+/** "Paid another way" on a superseded payment's refund whose charge does not hold exactly what the row owes. */
+export const SUPERSEDED_CHARGE_GAP_CLOSE_REFUSAL = `This superseded payment's refund no longer matches what its charge still holds, so it cannot be closed here. Part of it may already have gone back to the member, so check before paying. ${askDeveloper("A")}`;
+
+/** The same close where the payment, not the charge, holds less than the row's own unsent amount. */
+export const SUPERSEDED_PAYMENT_GAP_CLOSE_REFUSAL = `This superseded payment's refund no longer matches what its payment still holds, so it cannot be closed here. Part of it may already have gone back to the member, so check before paying. ${askDeveloper("A")}`;
+
+/** What "Try the card again" adds to its refusal where "Paid another way" cannot close the row either. */
+export const SUPERSEDED_CHARGE_GAP_HINT = `Paid another way cannot close it either, so ask a developer to follow ${deadCardRefundRepairPointer("A")}.`;
+
+/** "Nothing left owed" where nothing is owed and no Stripe refund is matched to the row. */
+export const NOTHING_OWED_NO_REFUND_MATCHED_REFUSAL = `No Stripe refund on this payment is matched to this card refund, so it cannot be closed here. ${askDeveloper("B")}`;
+
+/** The end of a held row's note: a refund that failed after a "Paid another way" close that paid back everything. */
+export const HELD_ROW_NOTHING_LEFT_OWED_ADVICE = `If nothing is left owed, there is nothing to close there: ask a developer to follow ${deadCardRefundRepairPointer("B")}`;
+
+/**
+ * The row's booking is not its payment's booking. No writer of either makes
+ * that (`card-refund-other-booking-census.test.ts`), so the guard is kept and
+ * the row is only reported.
+ */
+export const DEAD_CARD_REFUND_OTHER_BOOKING_REFUSAL = `This card refund is recorded against a different booking from its payment, which should not happen, so nothing was changed. ${askDeveloper("C")}`;
+
+/** A single-booking button asked to settle a row it never shows: a stale screen or a direct request. Nobody's repair. */
+export const DEAD_CARD_REFUND_WRONG_BUTTON_REFUSAL =
+  "This card refund is not settled with this button. Refresh the list and use the buttons shown on its row.";
+
+/** A single-booking button asked to settle a refund out of the group organiser's card: its own row's buttons do. */
+export const ORGANISER_CARD_REFUND_WRONG_BUTTON_REFUSAL =
+  "This refund comes out of the group organiser's card payment. Refresh the list and use Try the card again or Paid another way on its own row.";
+
+/** A group refund whose recorded card payment is not the organiser's one. Reported, never written. */
+export const GROUP_CARD_REFUND_NOT_THIS_INTENT_REFUSAL = `This refund does not match the group organiser's card payment, so it cannot be settled here. Nothing was written. ${askDeveloper("C")}`;
+
+/**
+ * #4851 review: an old whole-group bank close whose plan's bookings no longer
+ * take the whole plan total. Officers would be told to credit less in Xero
+ * than the bank paid, so nothing is written. How one bank payment is split
+ * across those bookings is the club's decision, so the tool only reports it.
+ */
+export const GROUP_CARD_REFUND_LEGACY_PLAN_MISMATCH = `This old whole-group refund's plan no longer matches its cancelled bookings, so a bank payment cannot be recorded from here. Nothing was written. ${askDeveloper("C")}`;
+
+/** What `lastError` says on a row procedure B closed, for a person reading it. Nothing parses it. */
+export const DEAD_CARD_REFUND_REPAIR_CLOSED_MARKER =
+  "Closed by a developer's repair: nothing left owed on this payment and Stripe agrees with the app (#5268)";

@@ -160,7 +160,7 @@ const SETTLE_NOT_IN_DASHBOARD = 'settle it with "Paid another way", never with a
  * #4210 (`INV-PAY-142`; #4361 decision 7): what an officer does with a refund
  * held because a "Paid another way" close came first.
  */
-const PAID_ANOTHER_WAY_CHECK = `The bank transfer that close recorded may already have paid this money back, so it is not asked for again automatically. Check whether the member is still owed anything: after a part close the figure can include what that close recorded as no longer owed, so check its record before paying. If they are owed, pay them another way and ${CLOSE_IT_WHERE}: ${SETTLE_NOT_IN_DASHBOARD}. If nothing is left owed, there is nothing to close there: ask a developer to reconcile it`;
+const PAID_ANOTHER_WAY_CHECK = `The bank transfer that close recorded may already have paid this money back, so it is not asked for again automatically. Check whether the member is still owed anything: after a part close the figure can include what that close recorded as no longer owed, so check its record before paying. If they are owed, pay them another way and ${CLOSE_IT_WHERE}: ${SETTLE_NOT_IN_DASHBOARD}. ${HELD_ROW_NOTHING_LEFT_OWED_ADVICE}`;
 
 /** What the row says, for a person reading it; nothing parses it. */
 function failedLaterLastError(refundId: string, outcome: FailedLaterCardRefundDebt["outcome"]): string {

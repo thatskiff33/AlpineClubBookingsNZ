@@ -365,7 +365,8 @@ export function supersededCloseFillsItsCharge(
 /**
  * Review S1, R1: where "Paid another way" cannot close this row either, say so.
  * The three #4492 refusals stop there. A superseded charge that does not hold
- * exactly what the row owes (`supersededCloseFillsItsCharge`) still asks a developer.
+ * exactly what the row owes (`supersededCloseFillsItsCharge`) asks a developer
+ * to follow the written repair's procedure A (#5268).
  */
 export function deadRowSettleHint(
   operation: Pick<ReArmedRow, "type" | "paymentId" | "paymentTransaction">,
@@ -376,7 +377,7 @@ export function deadRowSettleHint(
   const canClose =
     operation.type !== "REFUND_SUPERSEDED_PAYMENT" ||
     supersededCloseFillsItsCharge(operation.paymentTransaction, operation.paymentId, owed);
-  return canClose ? "Settle it with Paid another way." : "Paid another way cannot close it either, so ask a developer to reconcile it.";
+  return canClose ? "Settle it with Paid another way." : SUPERSEDED_CHARGE_GAP_HINT;
 }
 
 /** A superseded intent's refund with no stored plan: its runner sizes one request on its charge's ledger (S1). */

@@ -46,7 +46,7 @@ const REFUSALS: DeadCardRefundRowRefusals = {
   organiserChild: "This card refund cannot be tried again from here.",
   closed: DEAD_CARD_REFUND_CLOSED,
   notGivenUp: "This card refund is being tried again, so it is not waiting for you. Refresh the list.",
-  otherBooking: "This card refund's payment belongs to another booking, so it cannot be settled here. Ask a developer to reconcile it.",
+  otherBooking: DEAD_CARD_REFUND_OTHER_BOOKING_REFUSAL,
 };
 
 const CHANGED = DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING;

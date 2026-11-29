@@ -111,13 +111,12 @@ const REFUSALS: DeadCardRefundRowRefusals = {
   organiserChild: "This is not a group organiser's card refund that can be closed here.",
   closed: DEAD_CARD_REFUND_CLOSED,
   notGivenUp: "This card refund is still being retried, so it cannot be closed yet.",
-  otherBooking: "This card refund's payment belongs to another booking, so it cannot be closed here. Ask a developer to reconcile it.",
+  otherBooking: DEAD_CARD_REFUND_OTHER_BOOKING_REFUSAL,
 };
 
 const CHANGED = DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING;
 
-const NOT_THIS_INTENT =
-  "This refund does not match the group organiser's card payment, so it cannot be settled here. Ask a developer to reconcile it.";
+const NOT_THIS_INTENT = GROUP_CARD_REFUND_NOT_THIS_INTENT_REFUSAL;
 
 export interface GroupCardRefundPaidAnotherWayInput {
   operationId: string;

@@ -400,7 +400,7 @@ function paidAnotherWayReason(bookingId: string, paidBack: PaidBackChoice, rest:
  * A superseded intent's refund closes only while what it owes is exactly what
  * its transaction still holds, so the whole of it lands there and the
  * transaction reads fully refunded (#3924 round 4, M7). Anything else is a
- * state the close cannot make true; a developer reconciles it.
+ * state the close cannot make true: the written repair's procedure A (#5268).
  */
 async function assertSupersededCloseFillsItsTransaction(
   tx: Prisma.TransactionClient,
@@ -415,10 +415,7 @@ async function assertSupersededCloseFillsItsTransaction(
     : null;
   // #4368 review R2 (`INV-SSOT`): the one rule (`supersededCloseFillsItsCharge`), which "Try the card again" reads too.
   if (!supersededCloseFillsItsCharge(transaction, operation.paymentId, owed)) {
-    throw new CardRefundPaidAnotherWayError(
-      "This superseded payment's refund no longer matches what its charge still holds, so it cannot be closed here. Ask a developer to reconcile it.",
-      409,
-    );
+    throw new CardRefundPaidAnotherWayError(SUPERSEDED_CHARGE_GAP_CLOSE_REFUSAL, 409);
   }
 }
 
@@ -487,10 +484,10 @@ export async function closeCardRefundPaidAnotherWay(
     // The record and its line are read by the booking (the census loads both by it), so the payment's booking must be the row's.
     const { operation, payment, booking } = await lockDeadCardRefundRow(tx, input.operationId, {
       notOwedKind: "This is not a card refund that can be closed here.",
-      organiserChild: "This refund comes out of the group organiser's card payment, so it cannot be closed here. Ask a developer to reconcile it.",
+      organiserChild: ORGANISER_CARD_REFUND_WRONG_BUTTON_REFUSAL,
       closed: DEAD_CARD_REFUND_CLOSED,
       notGivenUp: "This card refund is still being retried, so it cannot be closed yet.",
-      otherBooking: "This card refund's payment belongs to another booking, so it cannot be closed here. Ask a developer to reconcile it.",
+      otherBooking: DEAD_CARD_REFUND_OTHER_BOOKING_REFUSAL,
     });
     const owed = deadCardRefundStillOwed(payment, operation.id);
     const { ownCents, owedCents, unsentTransactionIds, unsent } = owed;
@@ -526,10 +523,7 @@ export async function closeCardRefundPaidAnotherWay(
       // F3: never capped below its own unsent amount, and never for nothing -
       // either would read the transaction refunded when it is not.
       if (ownCents === 0 || owedCents !== ownCents) {
-        throw new CardRefundPaidAnotherWayError(
-          "This superseded payment's refund no longer matches what its payment still holds, so it cannot be closed here. Ask a developer to reconcile it.",
-          409,
-        );
+        throw new CardRefundPaidAnotherWayError(SUPERSEDED_PAYMENT_GAP_CLOSE_REFUSAL, 409);
       }
       await assertSupersededCloseFillsItsTransaction(tx, operation, { ownCents, owedCents });
     }

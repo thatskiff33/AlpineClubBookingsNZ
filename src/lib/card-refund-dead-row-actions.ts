@@ -44,7 +44,8 @@ import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
  *   saying why (`NOTHING_LEFT_OWED_MARKER`; nothing parses it). Refused (409)
  *   unless, under the locks, nothing is owed, the attribution names a refund,
  *   and the refunds it names are the ones the treasurer saw. A $0 read off the
- *   payment's cap alone names no refund that paid the row: a developer's.
+ *   payment's cap alone names no refund that paid the row: a developer closes
+ *   it with the written repair's procedure B (#5268, `card-refund-dead-row-repair.ts`).
  * - **Try the card again** (`tryDeadCardRefundAgain`, decision 5). The row is
  *   put back to run from the start (`rearmedPaymentRecoveryOperationData`):
  *   PENDING, attempts reset, due now. Nothing is sent here. The runner claims
@@ -76,11 +77,11 @@ export { DeadCardRefundActionError };
 
 /** What these two say when the row is not one they may settle (`lockDeadCardRefundRow`). */
 const REFUSALS: DeadCardRefundRowRefusals = {
-  notOwedKind: "This card refund cannot be settled here. Ask a developer to reconcile it.",
-  organiserChild: "This card refund cannot be settled here. Ask a developer to reconcile it.",
+  notOwedKind: DEAD_CARD_REFUND_WRONG_BUTTON_REFUSAL,
+  organiserChild: ORGANISER_CARD_REFUND_WRONG_BUTTON_REFUSAL,
   closed: DEAD_CARD_REFUND_CLOSED,
   notGivenUp: "This card refund is being tried again, so it is not waiting for you. Refresh the list.",
-  otherBooking: "This card refund's payment belongs to another booking, so it cannot be settled here. Ask a developer to reconcile it.",
+  otherBooking: DEAD_CARD_REFUND_OTHER_BOOKING_REFUSAL,
 };
 
 const CHANGED_WHILE_SETTLING = DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING;
@@ -118,10 +119,7 @@ export async function closeCardRefundNothingLeftOwed(input: NothingLeftOwedInput
     // read off the payment's cap alone names nothing that paid it.
     const coveredBy = laterStripeRefundsCovering(payment, operation.id);
     if (coveredBy.length === 0) {
-      throw new DeadCardRefundActionError(
-        "No Stripe refund on this payment is matched to this card refund, so it cannot be closed here. Ask a developer to reconcile it.",
-        409,
-      );
+      throw new DeadCardRefundActionError(NOTHING_OWED_NO_REFUND_MATCHED_REFUSAL, 409);
     }
     const found = coveredBy.map((refund) => refund.stripeRefundId).sort();
     if (found.length !== expected.length || found.some((id, index) => id !== expected[index])) {
