@@ -35,6 +35,7 @@ import { codeHashKeyId, twoFactorSecretKeyId } from "@/lib/two-factor-key-format
 import { collapseHutFeeColumns } from "@/lib/public-hut-fee-columns";
 import { getXeroTokenReadability } from "@/lib/xero-token-store";
 import { getStripeSetupState } from "@/lib/stripe-config";
+import { getConnectedMailFeedbackServices } from "@/lib/email/mail-feedback/credentials";
 import {
   ACCOUNT_MAPPING_FALLBACK_KEYS,
   ACCOUNT_MAPPING_KEYS_ASKING_WHILE_UNSET,
@@ -537,6 +538,15 @@ export async function getSetupDatabaseSnapshot(): Promise<SetupDatabaseSnapshot>
     stripeNeedsReentry = false;
   }
 
+  // #5520: which relay services' bounce webhooks are connected. A hiccup here
+  // leaves it unknown rather than sinking the snapshot.
+  let mailFeedbackConnectedServices: SetupDatabaseSnapshot["mailFeedbackConnectedServices"];
+  try {
+    mailFeedbackConnectedServices = await getConnectedMailFeedbackServices();
+  } catch {
+    mailFeedbackConnectedServices = undefined;
+  }
+
   return {
     adminCount,
     adminModuleSettings,
@@ -565,6 +575,7 @@ export async function getSetupDatabaseSnapshot(): Promise<SetupDatabaseSnapshot>
     stripePublishableKeySet,
     stripeWebhookSecretSet,
     stripeNeedsReentry,
+    mailFeedbackConnectedServices,
     xeroAccountMappingCount,
     xeroUnsetFallbackMappingLabels: ACCOUNT_MAPPING_KEYS_WITH_FALLBACK.filter(
       (key) =>

@@ -133,3 +133,18 @@ export async function getMailFeedbackSecretState(
     setAt: row.updatedAt.toISOString(),
   };
 }
+
+/** The relay services whose webhook secret is stored and readable: the connected ones (the setup check). */
+export async function getConnectedMailFeedbackServices(): Promise<RelayMailService[]> {
+  const [rows, unreadable] = await Promise.all([
+    prisma.integrationCredential.findMany({
+      where: { provider: MAIL_FEEDBACK_PROVIDER },
+      select: { key: true },
+    }),
+    providerUnreadableKeys(MAIL_FEEDBACK_PROVIDER),
+  ]);
+  const readable = new Set(rows.map((row) => row.key).filter((key) => !unreadable.includes(key)));
+  return (Object.keys(MAIL_FEEDBACK_CREDENTIAL_KEYS) as RelayMailService[]).filter((service) =>
+    readable.has(MAIL_FEEDBACK_CREDENTIAL_KEYS[service]),
+  );
+}

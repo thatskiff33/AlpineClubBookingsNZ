@@ -2349,7 +2349,7 @@ describe("the registry is inert", () => {
       "C9: and the Members setup pages'; C11 (#4808): and Rooms & Beds'",
     "src/app/(admin)/admin/system/audit-log/page.tsx": "C7: its own address is adminHref",
     "src/app/(admin)/admin/system/background-jobs/page.tsx": "C7: its back link is adminLink",
-    "src/app/(admin)/admin/system/email-deliverability/page.tsx": "C7: its back link is adminLink",
+    "src/app/(admin)/admin/system/email-deliverability/email-deliverability-client.tsx": "C7: its back link is adminLink",
     "src/app/(admin)/admin/system/backups/backups-client.tsx": "C7: the backup setup link is adminHref",
     "src/app/(admin)/admin/system/backups/setup/backup-wizard-steps.tsx":
       "C7: the Database Backups link is adminHref",

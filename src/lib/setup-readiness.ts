@@ -42,6 +42,7 @@ import {
   type AdminModuleSettingsSnapshot,
 } from "./admin-modules";
 import { resolveEmailDeliveryConfigFromEnv } from "@/lib/email-delivery";
+import { MAIL_SERVICE_LABEL, type RelayMailService } from "@/lib/email/provider-message-id";
 import { XERO_REQUIRED_REPORT_OAUTH_SCOPES, detectLegacyProviderEnv } from "@/lib/xero-config";
 import { authSecretWeaknessReason } from "@/lib/integration-crypto";
 import { BROWSER_SENTRY_OFF_DETAIL, getBrowserSentryDsn } from "@/lib/observability/browser-sentry-config";
@@ -108,6 +109,11 @@ export interface SetupDatabaseSnapshot {
   stripePublishableKeySet?: boolean;
   stripeWebhookSecretSet?: boolean;
   stripeNeedsReentry?: boolean;
+  /**
+   * #5520: the relay mail services whose bounce-webhook secret is stored and
+   * readable. Absent when it could not be read.
+   */
+  mailFeedbackConnectedServices?: readonly RelayMailService[];
   xeroAccountMappingCount: number;
   /**
    * Labels of the mapping keys that have a registered fallback and are still
@@ -1732,6 +1738,7 @@ function buildStripeCheck(
 
 function buildEmailCheck(
   env: Env,
+  db: SetupDatabaseSnapshot | undefined,
   progress: SetupProgressState,
 ): SetupStepCheck {
   const emailDelivery = resolveEmailDeliveryConfigFromEnv(env);
@@ -1749,6 +1756,27 @@ function buildEmailCheck(
     issues.push("SES_SNS_TOPIC_ARN is missing for deployed SES feedback");
   }
 
+  // #5520: whether the declared relay service's bounce reports are connected.
+  // Not connected is a warning, never a block: email still goes out.
+  const relayService = emailDelivery.relayService;
+  const feedbackConnected = relayService
+    ? db?.mailFeedbackConnectedServices?.includes(relayService) ?? null
+    : null;
+  if (relayService) {
+    const label = MAIL_SERVICE_LABEL[relayService];
+    details.push(
+      feedbackConnected === null
+        ? `Bounce and complaint reports from ${label}: unknown (could not be read).`
+        : feedbackConnected
+          ? `Bounce and complaint reports from ${label}: connected.`
+          : `Bounce and complaint reports from ${label}: not connected. Connect them under Admin > Monitoring & Support > Email Deliverability, or bounced addresses keep being emailed.`,
+    );
+  } else if (emailDelivery.mode === "smtp-relay") {
+    details.push(
+      "Bounce and complaint reports: not read. If the relay is SMTP2GO, Mailgun, Postmark, SendGrid or Resend, set EMAIL_RELAY_SERVICE and connect it under Email Deliverability.",
+    );
+  }
+
   if (issues.length === 0) {
     details.push("Secrets are set; values are not displayed.");
   }
@@ -1758,8 +1786,8 @@ function buildEmailCheck(
       id: "email-ses",
       title: "Email Delivery",
       description:
-        "Email sending via AWS SES or SMTP relay, plus optional SES SNS feedback.",
-      status: issues.length === 0 ? "complete" : "blocked",
+        "Email sending via AWS SES or SMTP relay, plus bounce and complaint feedback (SES through SNS, a relay service through its webhook).",
+      status: issues.length > 0 ? "blocked" : relayService && feedbackConnected === false ? "warning" : "complete",
       required: true,
       message:
         issues.length === 0
@@ -2130,7 +2158,7 @@ export function buildSetupReadiness(
     ],
     integrations: [
       buildStripeCheck(env, input.database, progress),
-      buildEmailCheck(env, progress),
+      buildEmailCheck(env, input.database, progress),
       buildSentryCheck(env, progress),
       buildAddressAutocompleteCheck(env, input.database, progress),
       buildOperationalXeroCheck(
