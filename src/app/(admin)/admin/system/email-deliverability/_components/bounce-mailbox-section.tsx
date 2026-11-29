@@ -57,6 +57,42 @@ function toDraft(payload: BounceMailboxStatus): Draft {
 }
 
 /**
+ * What the last check of a saved mailbox found, and how many messages in it
+ * were not bounce reports: a count is all the site keeps of that mail.
+ */
+function BounceMailboxLastCheck({ status }: { status: BounceMailboxStatus | null }) {
+  const clubTime = useClubTime();
+  const lastCheck =
+    status?.lastCheckedAt && status.lastCheckOutcome
+      ? `Last checked ${clubTime.instantDateTime(new Date(status.lastCheckedAt))}: ${CHECK_OUTCOME_TEXT[status.lastCheckOutcome]}` +
+        (status.lastCheckOutcome === "OK" && status.lastBouncesApplied !== null
+          ? `, ${status.lastBouncesApplied} ${status.lastBouncesApplied === 1 ? "bounce" : "bounces"} applied.`
+          : ".")
+      : "Not checked yet. The first check runs within 30 minutes.";
+  const otherMail = status?.nonBounceMessagesSeen ?? 0;
+  const otherMailNote =
+    otherMail === 1
+      ? "1 message in this mailbox was not a bounce report. It was left as it was."
+      : otherMail > 1
+        ? `${otherMail} messages in this mailbox were not bounce reports. They were left as they were.`
+        : null;
+  return (
+    <>
+      <p
+        className={
+          status?.lastCheckOutcome && status.lastCheckOutcome !== "OK"
+            ? "rounded-md border border-warning-6 bg-warning-3 px-3 py-2 text-sm text-warning-11"
+            : "text-sm text-muted-foreground"
+        }
+      >
+        {lastCheck}
+      </p>
+      {otherMailNote ? <p className="text-sm text-muted-foreground">{otherMailNote}</p> : null}
+    </>
+  );
+}
+
+/**
  * Admin → System → Email deliverability: the club's bounce mailbox (#5517,
  * INV-INT-046). A club whose mail server sends "delivery failed" messages back
  * to a mailbox names it here, and the bounce job reads it every 30 minutes.
@@ -69,7 +105,6 @@ function toDraft(payload: BounceMailboxStatus): Draft {
  * `fetchWithRecentAuth`, which asks the person to confirm and sends again.
  */
 export function BounceMailboxSection() {
-  const clubTime = useClubTime();
   const canEditSupport = useAdminAreaEditAccess("support");
   const { data: session } = useSession();
   const canEdit =
@@ -165,24 +200,6 @@ export function BounceMailboxSection() {
       </div>
     );
   }
-
-  const lastCheck =
-    status?.lastCheckedAt && status.lastCheckOutcome
-      ? `Last checked ${clubTime.instantDateTime(new Date(status.lastCheckedAt))}: ${CHECK_OUTCOME_TEXT[status.lastCheckOutcome]}` +
-        (status.lastCheckOutcome === "OK" && status.lastBouncesApplied !== null
-          ? `, ${status.lastBouncesApplied} ${status.lastBouncesApplied === 1 ? "bounce" : "bounces"} applied.`
-          : ".")
-      : draft.configured
-        ? "Not checked yet. The first check runs within 30 minutes."
-        : null;
-  // A count is all the site keeps of mail here that was not a bounce report.
-  const otherMail = draft.configured ? (status?.nonBounceMessagesSeen ?? 0) : 0;
-  const otherMailNote =
-    otherMail === 1
-      ? "1 message in this mailbox was not a bounce report. It was left as it was."
-      : otherMail > 1
-        ? `${otherMail} messages in this mailbox were not bounce reports. They were left as they were.`
-        : null;
 
   return (
     <div>
@@ -321,18 +338,7 @@ export function BounceMailboxSection() {
                 )}
               </div>
 
-              {lastCheck ? (
-                <p
-                  className={
-                    status?.lastCheckOutcome && status.lastCheckOutcome !== "OK"
-                      ? "rounded-md border border-warning-6 bg-warning-3 px-3 py-2 text-sm text-warning-11"
-                      : "text-sm text-muted-foreground"
-                  }
-                >
-                  {lastCheck}
-                </p>
-              ) : null}
-              {otherMailNote ? <p className="text-sm text-muted-foreground">{otherMailNote}</p> : null}
+              {draft.configured ? <BounceMailboxLastCheck status={status} /> : null}
             </>
           )}
 
