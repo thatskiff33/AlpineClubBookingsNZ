@@ -4,7 +4,6 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, render, screen } from "@/lib/__tests__/support/club-time-render";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { getAdminPage } from "@/lib/admin-hubs";
 import { expectSoundOutline } from "@/lib/__tests__/support/heading-outline";
 
 /**
@@ -170,7 +169,7 @@ afterEach(() => {
   location.search = "";
 });
 
-const H1 = getAdminPage("membership-cancellations").label;
+const H1 = "Cancellation Requests";
 
 function names(level: number) {
   return screen.queryAllByRole("heading", { level }).map((heading) => heading.textContent);

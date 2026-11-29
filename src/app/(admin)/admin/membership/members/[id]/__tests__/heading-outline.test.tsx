@@ -6,7 +6,6 @@ import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@/lib/__tests__/support/club-season-render";
 import { Suspense } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { getAdminPage } from "@/lib/admin-hubs";
 import { memberSectionStorageKeys } from "@/lib/admin-member-detail-helpers";
 import { expectSoundOutline } from "@/lib/__tests__/support/heading-outline";
 
@@ -239,7 +238,7 @@ async function renderPage({ open = false }: { open?: boolean } = {}) {
   });
 }
 
-const PAGE_NAME = getAdminPage("member-detail").label;
+const PAGE_NAME = "Member";
 const MEMBER_NAME = "Alice Smith";
 const GROUPS = [
   "Contact & Personal",
