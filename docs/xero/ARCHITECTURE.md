@@ -5197,6 +5197,12 @@ to PENDING while a return is PENDING or RUNNING, and fails as held, with the
 return's reason, while one is FAILED or PARTIAL. So the invoice is never
 cleared while Xero still shows the credit allocated to it.
 
+**A deduction leaves it alone.** An officer's deduction (`INV-INT-045`) never
+takes backed credit. `reserveNotedCreditDeduction` counts as backed what the
+backed lots still hold free, plus the cents on their way back. So credit a
+cancel handed back is never deducted as if it had no backing, and cents held
+on a booking do not stop a deduction of the member's other credit.
+
 **A refusal stops for finance** (`INV-PAY-165`, `xero-cash-credit-refusal.ts`).
 A return Xero refuses with a 400 fails the operation: a lock date or closed
 period as `CASH_CREDIT_RETURN_PERIOD_LOCKED`, with the owner's exact words
