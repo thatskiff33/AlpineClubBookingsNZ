@@ -435,7 +435,7 @@ describe("stopped addresses", () => {
           lastBounceType: "Permanent",
           lastBounceSubType: "General",
           lastComplaintFeedbackType: null,
-          lastSesMessageId: "ses-message-1",
+          lastProviderMessageId: "ses-message-1",
         },
       ],
     });

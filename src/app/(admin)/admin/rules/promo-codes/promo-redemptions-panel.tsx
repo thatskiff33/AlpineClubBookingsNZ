@@ -203,7 +203,7 @@ function StatTile({
   return (
     <Card>
       <CardHeader className="pb-2">
-        <CardTitle className="text-sm font-medium text-muted-foreground">
+        <CardTitle headingLevel="none" className="text-sm font-medium text-muted-foreground">
           {title}
         </CardTitle>
       </CardHeader>
