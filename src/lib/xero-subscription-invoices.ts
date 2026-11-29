@@ -649,8 +649,7 @@ export async function createXeroMembershipSubscriptionInvoice(input: {
         invoice: providerInvoice, adopted, email: null,
         emailError: emailPolicy.error ? emailPolicy.error.message : null,
         // A THIRD reason distinct from a provider failure and from the club's own
-        // choice: this installation is a confirmed copy. #5420: stored under a
-        // key the redactor leaves alone.
+        // choice: this installation is a confirmed copy (#5420: a stored key the redactor keeps).
         ...storedXeroInvoiceSendWithheldForEnvironment(emailPolicy.suppressedForNonProduction),
       },
       xeroObjectType: "INVOICE", xeroObjectId: invoiceId, xeroObjectNumber: invoiceNumber,

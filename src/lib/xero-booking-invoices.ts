@@ -1161,28 +1161,22 @@ export async function createXeroInvoiceForBooking(
         paymentSkipReason: paymentSkipped ? paymentSkipReason : null,
         // #3955 round 5 (finding 3): the captured cash no document records, or null.
         primaryInvoiceCashShortfall,
-        // #5420: stored under keys the redactor leaves alone, spelled in one
-        // place and read back through `readXeroInvoiceOperationOutcome`.
+        // #5420: stored under keys the redactor keeps; read back through `readXeroInvoiceOperationOutcome`.
         ...storedXeroInvoiceSendOutcome({
           accepted: invoiceEmailAccepted,
           response: invoiceEmailResponseBody,
           error: invoiceEmailError,
-          // #3001: which of the three faults it was.
-          failureCause: invoiceEmailFailureCause,
+          failureCause: invoiceEmailFailureCause, // #3001: which of the three faults it was.
           skipped:
-            !shouldEmailInvoice ||
-            invoiceEmailWithheld ||
-            invoiceEmailWithheldByCreationChoice ||
-            invoiceEmailGateUnreadable ||
-            invoiceEmailPolicy?.kind === "withhold",
+            !shouldEmailInvoice || invoiceEmailWithheld || invoiceEmailWithheldByCreationChoice ||
+            invoiceEmailGateUnreadable || invoiceEmailPolicy?.kind === "withhold",
           // #2258: a DELIBERATE withhold only. An unreadable switch is a fault and
           // is reported through the error above (status PARTIAL), never
           // here — the two must stay distinguishable to an operator.
           withheldByNoEmails: invoiceEmailWithheld,
-          // #2929: the administrator's creation-time "do not email the member"
-          // choice, which is the club's own decision like the switch above but
-          // spent on this one invoice creation. Reported as its own key so an
-          // operator is never told the persistent switch is on when it is not.
+          // #2929: the administrator's creation-time "do not email the member" choice:
+          // the club's own decision like the switch above, but spent on this one invoice
+          // creation. Its own key, so an operator is never told the switch is on when it is not.
           withheldByCreationChoice: invoiceEmailWithheldByCreationChoice,
           // #3035: the environment-safety suppression, which is a THIRD reason and
           // must not be read as either of the two above. A confirmed copy did not
