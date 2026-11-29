@@ -320,7 +320,9 @@ issued, unpaid part-season invoice or top-up does; a credit never does. A
 member who ages into a free tier owes nothing for the months from their
 birthday, but still owes the months before it: while their season invoice is
 issued and unpaid, even after the credit comes off it, they are held to the
-usual rule until it is paid. A season
+usual rule until it is paid. The Xero sync and the members and
+subscriptions lists follow the same rule: such a member's season stays unpaid,
+or paid, and is not shown or saved as not required. A season
 that has ended is read by the member's age on its last day, and one not yet
 begun by their age on its first. The same preview is available to
 scripts at
