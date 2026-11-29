@@ -10,6 +10,7 @@ import type { ParsedImportBooking } from "@/lib/booking-import/parse";
 import { bookingImportBatchKey, planBookingImport, type BookingImportPlan } from "@/lib/booking-import/plan";
 import { planBookingImportReversal, type BookingImportReversalPlan } from "@/lib/booking-import/reverse";
 import type { ClubDateFormat } from "@/lib/club-time";
+import { clubFinancialYearEndMonth } from "@/lib/financial-year-server";
 import { prisma } from "@/lib/prisma";
 
 export type BookingImportTotalsSummary = {
@@ -162,6 +163,8 @@ export async function previewBookingImport(input: {
     where: { batchKey: bookingImportBatchKey(input.lodgeId, input.bookings) },
     select: { id: true, status: true },
   });
-  const plan = await planBookingImport(prisma, { ...input, batchId: existingBatch?.id ?? null });
+  // The year-end month the confirm resolves too (#5259), so both price the app's rate in one season year and share a digest.
+  const yearEndMonth = await clubFinancialYearEndMonth();
+  const plan = await planBookingImport(prisma, { ...input, yearEndMonth, batchId: existingBatch?.id ?? null });
   return { plan, existingBatch };
 }

@@ -18,6 +18,8 @@ const h = vi.hoisted(() => ({
 }));
 
 vi.mock("@/lib/prisma", () => ({ prisma: h.prisma }));
+// June, not the March default, so a preview that dropped the club's month would show.
+vi.mock("@/lib/financial-year-server", () => ({ clubFinancialYearEndMonth: vi.fn(async () => 6) }));
 vi.mock("@/lib/booking-import/plan", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/booking-import/plan")),
   planBookingImport: vi.fn(),
@@ -138,7 +140,7 @@ describe("previewBookingImport", () => {
     vi.mocked(planBookingImport).mockResolvedValueOnce({ digest: "d" } as never);
     expect(await previewBookingImport(input)).toEqual({ plan: { digest: "d" }, existingBatch: { id: "b-1", status: BookingImportBatchStatus.OPEN } });
     expect(h.prisma.bookingImportBatch.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { batchKey: bookingImportBatchKey("lodge-1", []) } }));
-    expect(planBookingImport).toHaveBeenCalledWith(h.prisma, { ...input, batchId: "b-1" });
+    expect(planBookingImport).toHaveBeenCalledWith(h.prisma, { ...input, yearEndMonth: 6, batchId: "b-1" });
   });
 
   it("plans a new file with no batch", async () => {
@@ -146,7 +148,7 @@ describe("previewBookingImport", () => {
     h.prisma.bookingImportBatch.findUnique.mockResolvedValueOnce(null);
     vi.mocked(planBookingImport).mockResolvedValueOnce({ digest: "d" } as never);
     expect(await previewBookingImport(input)).toMatchObject({ existingBatch: null });
-    expect(planBookingImport).toHaveBeenCalledWith(h.prisma, { ...input, batchId: null });
+    expect(planBookingImport).toHaveBeenCalledWith(h.prisma, { ...input, yearEndMonth: 6, batchId: null });
   });
 });
 
