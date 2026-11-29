@@ -183,10 +183,11 @@ export const openBounceMailbox: OpenBounceMailbox = async (connection, { session
     async uidsAfter(afterUid, limit, since) {
       const found = await client.search({ uid: `${afterUid + 1n}:*`, since }, { uid: true });
       // `n:*` always includes the newest message, even when its UID is below n.
+      // A UID is a 32-bit number, so it sorts exactly as one.
       return (found || [])
+        .sort((a, b) => a - b)
         .map((uid) => BigInt(uid))
         .filter((uid) => uid > afterUid)
-        .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
         .slice(0, limit);
     },
     async deliveryReports(uids) {

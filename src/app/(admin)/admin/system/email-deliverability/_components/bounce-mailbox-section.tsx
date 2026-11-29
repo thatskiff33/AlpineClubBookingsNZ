@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useSession } from "next-auth/react";
 
 import { useClubTime } from "@/components/club-time-provider";
+import { fetchWithRecentAuth } from "@/components/confirm-its-you";
 import { FocusedActionError } from "@/components/focused-action-error";
 import { PolicyFeedback } from "@/components/admin/booking-policies/policy-feedback";
 import { AdminViewOnlySectionBanner, ViewOnlyActionButton } from "@/components/admin/view-only-action";
@@ -64,6 +65,8 @@ function toDraft(payload: BounceMailboxStatus): Draft {
  * layer"): read-only on mount, Edit → Save/Cancel, dirty-gated Save. Editing is
  * Full Admin only, as the route enforces: the server named here is where the
  * password is sent. The password is write-only: it is typed, never shown back.
+ * Save and Turn off need a recent sign-in, so both go through
+ * `fetchWithRecentAuth`, which asks the person to confirm and sends again.
  */
 export function BounceMailboxSection() {
   const clubTime = useClubTime();
@@ -86,7 +89,7 @@ export function BounceMailboxSection() {
       return toDraft(payload);
     },
     save: async (draft) => {
-      const res = await fetch(ENDPOINT, {
+      const res = await fetchWithRecentAuth(ENDPOINT, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -119,7 +122,7 @@ export function BounceMailboxSection() {
     turnOffFailure.clear();
     setTurningOff(true);
     try {
-      const res = await fetch(ENDPOINT, { method: "DELETE" });
+      const res = await fetchWithRecentAuth(ENDPOINT, { method: "DELETE" });
       if (!res.ok) throw await apiRefusalFromResponse(res, TURN_OFF_FALLBACK);
       setConfirmingTurnOff(false);
       await section.reload();
@@ -179,7 +182,7 @@ export function BounceMailboxSection() {
       <Card {...section.sectionRegionProps}>
         <CardHeader className="flex flex-row items-start justify-between gap-3">
           <div>
-            <CardTitle {...section.titleProps}>Bounce mailbox</CardTitle>
+            <CardTitle headingLevel={2} {...section.titleProps}>Bounce mailbox</CardTitle>
             <CardDescription>
               If your mail server sends &ldquo;delivery failed&rdquo; messages back to a mailbox, name it here. Every 30
               minutes the site reads it, without changing anything in it, and stops emailing an address that bounces

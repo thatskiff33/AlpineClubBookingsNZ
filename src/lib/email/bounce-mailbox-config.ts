@@ -11,6 +11,7 @@ import {
   withCredentialTransaction,
 } from "@/lib/integration-credentials";
 import { prisma } from "@/lib/prisma";
+import { isPrismaUniqueConstraintError } from "@/lib/prisma-errors";
 import {
   BOUNCE_MAILBOX_DEFAULTS,
   BOUNCE_MAILBOX_PASSWORD_KEY,
@@ -126,7 +127,7 @@ export async function saveBounceMailboxSettings(params: {
     } else {
       // A racing first save makes this create fail on the primary key.
       await tx.bounceMailboxSettings.create({ data: { id: BOUNCE_MAILBOX_SETTINGS_ID, ...data } }).catch((error: unknown) => {
-        if ((error as { code?: string } | null)?.code === "P2002") throw new BounceMailboxChangedError();
+        if (isPrismaUniqueConstraintError(error)) throw new BounceMailboxChangedError();
         throw error;
       });
     }
