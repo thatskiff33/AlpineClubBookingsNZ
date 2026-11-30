@@ -17,6 +17,7 @@ import {
   getStuckStateAffectedCount,
   resetStuckStateAffectedCountCache,
 } from "@/lib/stuck-state-affected-count";
+import { EXHAUSTED_CARD_REFUND_NOT_LISTED_HINT } from "@/lib/card-refund-repair-copy";
 import { STUCK_STATE_DETAIL_ROW_CAP } from "@/lib/stuck-state-payment-signals";
 import { adminAnchorHref, adminHref } from "@/lib/admin-hubs";
 
@@ -1307,6 +1308,29 @@ describe("named rows behind the stuck-state signals (#4959)", () => {
     const details = dashboard.items.find((item) => item.id === "payment-recovery-exhausted")?.details ?? [];
     expect(details[0]?.summary).toContain('Settle it under "Card refunds Stripe gave up on"');
     expect(details.slice(1).some((detail) => detail.summary.includes("Card refunds Stripe gave up on"))).toBe(false);
+  });
+
+  it("MUTATION: a given-up card refund the settle list leaves out names the written repair, and no other operation does (#5268)", async () => {
+    const { deps, recoveryFindMany } = paymentDeps(ALL_SIGNALS);
+    const exhausted = async () =>
+      (await getStuckStateDashboard({ deps, now: NOW, viewerCanViewFinance: true, viewerCanViewMembership: true })).items.find(
+        (item) => item.id === "payment-recovery-exhausted",
+      )?.details ?? [];
+    // Row 0 is on the settle list; the rest are card refunds it leaves out: nothing owed, no Stripe refund matched.
+    const cardRefunds = await exhausted();
+    expect(cardRefunds.length).toBeGreaterThan(1);
+    expect(cardRefunds[0]?.summary).not.toContain(EXHAUSTED_CARD_REFUND_NOT_LISTED_HINT);
+    for (const detail of cardRefunds.slice(1)) {
+      expect(detail.summary).toBe(`Card refund of $123.45, raised 2026-06-01. ${EXHAUSTED_CARD_REFUND_NOT_LISTED_HINT}`);
+    }
+    // An operation that is not a card refund is nobody's repair here.
+    const minted = recoveryFindMany.getMockImplementation();
+    recoveryFindMany.mockImplementation(async (args) =>
+      ((await minted?.(args)) ?? []).map((row) => ({ ...row, type: "CANCEL_PAYMENT_INTENT" })),
+    );
+    for (const detail of (await exhausted()).slice(1)) {
+      expect(detail.summary).toBe("Cancel an unused card payment of $123.45, raised 2026-06-01.");
+    }
   });
 
   it("MUTATION: reads each signal's rows with the very where its count reads", async () => {

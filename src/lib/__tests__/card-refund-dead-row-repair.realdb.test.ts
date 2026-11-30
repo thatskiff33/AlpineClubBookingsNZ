@@ -271,6 +271,8 @@ let raisedSeconds = 0;
       const applied = await repair("A", true);
       expect(applied).toMatchObject({ mode: "apply", outcome: "written", change: { kind: "owed-lowered", toAmountCents: HELD_CENTS } });
       expect(applied.next).toContain("Paid another way");
+      // What A cannot decide is said, not left out: the money already back may have been another debt's.
+      expect(applied.next).toContain("the member is still owed that much");
       // Only the amount moved: the row is still given up on, on the same plan and error.
       expect(await rowNow()).toEqual({ ...before, amountCents: HELD_CENTS, updatedAt: expect.any(Date) });
       expect(await repairAudits()).toEqual([{ action: LOWERED, details: NOTE, category: "payment", severity: "critical" }]);

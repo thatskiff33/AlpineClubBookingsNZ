@@ -48,6 +48,13 @@ export const NOTHING_OWED_NO_REFUND_MATCHED_REFUSAL = `No Stripe refund on this 
 export const HELD_ROW_NOTHING_LEFT_OWED_ADVICE = `If nothing is left owed, there is nothing to close there: ask a developer to follow ${deadCardRefundRepairPointer("B")}`;
 
 /**
+ * What an Exhausted recovery operations row says of a given-up card refund
+ * that is not on "Card refunds Stripe gave up on". The list leaves out only a
+ * refund with nothing owed and no Stripe refund matched (`listDeadCardRefunds`).
+ */
+export const EXHAUSTED_CARD_REFUND_NOT_LISTED_HINT = `Nothing is left owed on it, so no button closes it: ask a developer to follow ${deadCardRefundRepairPointer("B")}.`;
+
+/**
  * The row's booking is not its payment's booking. No writer of either makes
  * that (`card-refund-other-booking-census.test.ts`), so the guard is kept and
  * the row is only reported.

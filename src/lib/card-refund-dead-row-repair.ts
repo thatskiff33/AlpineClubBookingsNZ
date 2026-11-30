@@ -325,10 +325,23 @@ export function planOwedShrink({ operation, payment, charges }: RepairFacts): Re
     kind: "write",
     change: { kind: "owed-lowered", fromAmountCents: operation.amountCents, toAmountCents, gapCents, explainedByStripeRefundIds: others.map((refund) => refund.stripeRefundId) },
     says: `Lower this refund from ${money(operation.amountCents)} to ${money(toAmountCents)}: ${money(gapCents)} of it already went back to the card on its charge (${others.map((refund) => `${refund.stripeRefundId} ${money(refund.amountCents)}`).join(", ")}), and the charge still holds ${money(charge.heldCents)}. No money moves and Xero is not written.`,
-    next: charge.heldCents === 0
-      ? `Nothing is left to pay back. Close the row with ${DEAD_CARD_REFUND_REPAIR_COMMAND} --operation ${operation.id} --procedure B (dry run first).`
-      : `Pay the member ${money(charge.heldCents)} if they have not been paid, then close the row with Paid another way in Stuck States. That close records the payment and its Xero entries.`,
+    next: `${
+      charge.heldCents === 0
+        ? `Nothing is left to pay back on this charge. Close the row with ${DEAD_CARD_REFUND_REPAIR_COMMAND} --operation ${operation.id} --procedure B (dry run first).`
+        : `Pay the member ${money(charge.heldCents)} if they have not been paid, then close the row with Paid another way in Stuck States. That close records the payment and its Xero entries.`
+    } ${gapMayStillBeOwed(gapCents)}`,
   };
+}
+
+/**
+ * What procedure A cannot decide. Lowering the row counts the refunds already
+ * on its charge as part of this refund. Where one of them was sent for another
+ * debt (an edit's price decrease before #4879 kept other doors off a superseded
+ * charge), the member is still owed that much out of the booking's other card
+ * payment, and only a person comparing the booking with its price can tell.
+ */
+function gapMayStillBeOwed(gapCents: number): string {
+  return `Then check the ${money(gapCents)} that had already gone back: if it was sent for something else the member was owed (a price decrease after an edit, for example), the member is still owed that much. Compare what the booking's payment still holds with the booking's price, and refund any difference from the booking in the ordinary way.`;
 }
 
 /** Where a row with nothing of its own unsent goes next: its button, or procedure B. */
