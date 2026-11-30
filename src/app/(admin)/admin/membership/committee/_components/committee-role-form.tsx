@@ -64,9 +64,9 @@ export function CommitteeRoleForm({
         className="rounded-md border border-border bg-card p-4 text-card-foreground"
       >
         <div className="mb-4 flex items-center justify-between">
-          <h2 className="font-medium text-foreground">
+          <h3 className="font-medium text-foreground">
             {editing ? "Edit Role" : "Add Role"}
-          </h2>
+          </h3>
           <Button
             type="button"
             variant="ghost"

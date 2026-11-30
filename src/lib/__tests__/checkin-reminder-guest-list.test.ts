@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
 
 // #2307 — the check-in reminder's guest list.
 //
@@ -50,13 +50,18 @@ const GUESTS = [
 ];
 
 describe("check-in reminder guest list (#2307)", () => {
+  let sendCheckinReminderEmail: (typeof import("../email/booking"))["sendCheckinReminderEmail"];
+
+  // The sender pulls in the whole booking email graph. Load it once here, so
+  // no case's own budget pays for a cold import (the one flaky cold run).
+  beforeAll(async () => {
+    ({ sendCheckinReminderEmail } = await import("../email/booking"));
+  }, 30_000);
   beforeEach(() => {
     vi.clearAllMocks();
   });
 
   it("gives each guest their own first AND last name, one per line", async () => {
-    const { sendCheckinReminderEmail } = await import("../email/booking");
-
     await sendCheckinReminderEmail(
       { bookingId: "bk_test", recipientMemberId: "member_1" },
       "member@example.org",
@@ -85,8 +90,6 @@ describe("check-in reminder guest list (#2307)", () => {
   it("still renders one list item per guest in the delivered HTML", async () => {
     // Unchanged behaviour, asserted because this fix must not touch what members
     // actually receive — only what the audit and an override render.
-    const { sendCheckinReminderEmail } = await import("../email/booking");
-
     await sendCheckinReminderEmail(
       { bookingId: "bk_test", recipientMemberId: "member_1" },
       "member@example.org",
@@ -105,8 +108,6 @@ describe("check-in reminder guest list (#2307)", () => {
   });
 
   it("copes with a single guest and with an empty guest list", async () => {
-    const { sendCheckinReminderEmail } = await import("../email/booking");
-
     await sendCheckinReminderEmail(
       { bookingId: "bk_test", recipientMemberId: "member_1" },
       "member@example.org",
@@ -144,7 +145,6 @@ describe("check-in reminder guest list (#2307)", () => {
   // than the misattribution it replaced, and a silent one.
 
   it("still names every guest in a body saved with the OLD pair of tokens", async () => {
-    const { sendCheckinReminderEmail } = await import("../email/booking");
     await sendCheckinReminderEmail(
       { bookingId: "bk_test", recipientMemberId: "member_1" },
       "member@example.org",
@@ -181,7 +181,6 @@ describe("check-in reminder guest list (#2307)", () => {
     // plainTextEmailTemplate trims every blank-line-separated block, so that
     // space disappears at the end of the last line, and a booking with no guests
     // collapses the whole block away instead of leaving a stray blank paragraph.
-    const { sendCheckinReminderEmail } = await import("../email/booking");
     const { renderTemplateString } = await import("../email-message-renderer");
     const { plainTextEmailTemplate } = await import("@/lib/email-templates/layout");
     const savedOverrideBody =
@@ -228,7 +227,6 @@ describe("check-in reminder guest list (#2307)", () => {
   });
 
   it("keeps a body that uses ONE of the old tokens truthful", async () => {
-    const { sendCheckinReminderEmail } = await import("../email/booking");
     const { renderTemplateString } = await import("../email-message-renderer");
     await sendCheckinReminderEmail(
       { bookingId: "bk_test", recipientMemberId: "member_1" },
@@ -289,7 +287,6 @@ describe("check-in reminder guest list (#2307)", () => {
     // DEFAULT body renders correctly from the sender's own data is what makes
     // the sender and the registry agree — a fix to only one of them would leave
     // either "{{guestName}}" unresolved or the names still mis-joined.
-    const { sendCheckinReminderEmail } = await import("../email/booking");
     await sendCheckinReminderEmail(
       { bookingId: "bk_test", recipientMemberId: "member_1" },
       "member@example.org",
