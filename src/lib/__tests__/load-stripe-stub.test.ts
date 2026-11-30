@@ -136,6 +136,11 @@ describe("load Stripe stub (#4940)", () => {
       expand: ["x", "y"],
       flags: ["z"],
     });
+    // A request key can never reach Object.prototype (#5613), at any depth.
+    for (const unsafe of ["__proto__[polluted]=1", "metadata[__proto__][polluted]=1", "constructor[prototype][polluted]=1", "expand[0][prototype]=1"]) {
+      expect(() => parseStripeForm(unsafe), unsafe).toThrow(/Unsafe Stripe form key/);
+    }
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
     expect(signStripePayload("{}", "whsec_x", 1)).toMatch(/^t=1,v1=[0-9a-f]{64}$/);
   });
 });
