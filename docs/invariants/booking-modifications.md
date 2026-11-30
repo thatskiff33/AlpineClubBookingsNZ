@@ -170,7 +170,8 @@ second ask for the same money. Not recorded means not raised.
   settlement options, and the writers compare them before any settlement is
   written. So a refund tier crossed at an unchanged price, or an unpaid ask
   raised or paid since the preview, refuses with 409 `EDIT_PRICE_CHANGED` and
-  writes nothing, as a moved price does.
+  writes nothing, as a moved price does. The give-back settled on its own
+  re-read under the member credit-ledger key must equal the bound figure too.
 - Price-only figures, from a page served before this rule, read as none, so
   that save gets the `EDIT_FIGURES_REQUIRED` reload refusal.
 - A work-party correction (`INV-MOD-063`) hands the edit no figures. It binds
@@ -182,7 +183,8 @@ second ask for the same money. Not recorded means not raised.
   the panel's `edit-booking-panel-price-changed` suite, and
   `edit-quoted-figures.realdb.test.ts`, which crosses a refund tier at an
   unchanged price between preview and save at both writers on PostgreSQL, for
-  a cash-paid and a credit-paid booking.
+  a cash-paid and a credit-paid booking, and moves the applied credit or pays
+  the unpaid ask between them.
 
 ## INV-MOD-004
 
