@@ -1,12 +1,13 @@
-import type { AgeTier, Prisma, SubscriptionStatus } from "@prisma/client";
+import type { AgeTier, Prisma } from "@prisma/client";
 
 import { getAgeTierSettingsStrict } from "@/lib/age-tier";
+import type { CalendarDate } from "@/lib/club-time";
 import { loadMembershipLockoutSettingsStrict } from "@/lib/membership-lockout-settings";
 import { resolveMembershipTypePoliciesForMembers } from "@/lib/membership-type-policy";
 import type { AgeTierSettingData } from "@/lib/policies/age-tier";
 import {
   liabilityRuleFor,
-  resolveMemberSubscriptionLiability,
+  resolveMemberSeasonLiability,
   type SubscriptionLiabilitySettings,
 } from "@/lib/policies/subscription";
 import { memberDisplayName } from "@/lib/member-serialization";
@@ -15,6 +16,7 @@ import {
   type StaleNotRequiredRow,
 } from "@/lib/member-subscription-defaults";
 import { SUBSCRIPTION_BILLING_POPULATION_WHERE } from "@/lib/subscription-billing-population";
+import { isIssuedUnpaidStatus } from "@/lib/subscription-lockout-facts";
 import {
   SEASON_ROW_STATE_SELECT,
   type SeasonRowState,
@@ -41,7 +43,7 @@ import {
  *    the clear-up's own selection), including those of members outside the
  *    billing population (inactive or archived), each flagged.
  *
- * Every answer comes from the shared rule (`resolveMemberSubscriptionLiability`)
+ * Every answer comes from the shared rule (`resolveMemberSeasonLiability`)
  * with the same inputs billing and the booking gates read; nothing here is a
  * second copy of it. The admin liability section on the subscription-lockout
  * page shows this list before an officer saves a rule.
@@ -69,13 +71,11 @@ export interface SubscriptionLiabilityImpact {
 export interface LiabilityImpactFacts {
   memberId: string;
   name: string;
-  subscriptionBehavior: Parameters<typeof resolveMemberSubscriptionLiability>[0]["subscriptionBehavior"];
+  subscriptionBehavior: Parameters<typeof resolveMemberSeasonLiability>[0]["subscriptionBehavior"];
   member: { ageTier: AgeTier; dateOfBirth: Date | null };
   /** Read with `SEASON_ROW_STATE_SELECT`, plus the invoice number. */
   seasonRow: (SeasonRowState & { xeroInvoiceNumber: string | null }) | null;
 }
-
-const UNPAID_INVOICE_STATUSES: ReadonlySet<SubscriptionStatus> = new Set(["UNPAID", "OVERDUE"]);
 
 /**
  * The pure comparison, over facts already read. `staleRecords` is passed
@@ -83,6 +83,8 @@ const UNPAID_INVOICE_STATUSES: ReadonlySet<SubscriptionStatus> = new Set(["UNPAI
  */
 export function classifyLiabilityImpact(input: {
   seasonYear: number;
+  /** The club's today: the day "Age today" reads the age on. */
+  today: CalendarDate;
   current: SubscriptionLiabilitySettings;
   proposed: SubscriptionLiabilitySettings;
   ageTierSettings: AgeTierSettingData[];
@@ -102,15 +104,18 @@ export function classifyLiabilityImpact(input: {
     staleRecords: input.staleRecords,
   };
   for (const facts of input.members) {
+    // The season answer: under "Age today" a member who aged into a free
+    // tier still has the season invoice billing sends them.
     const owes = (rule: typeof proposedRule) =>
-      resolveMemberSubscriptionLiability({
+      resolveMemberSeasonLiability({
         subscriptionBehavior: facts.subscriptionBehavior,
         member: facts.member,
         seasonRowStatus: facts.seasonRow?.status,
         seasonYear: input.seasonYear,
+        asOf: input.today,
         rule,
         ageTierSettings: input.ageTierSettings,
-      }).owes;
+      }).owesForSeason;
     const billingNow = owes(currentBilling);
     const accessNow = owes(currentAccess);
     const after = owes(proposedRule);
@@ -128,7 +133,7 @@ export function classifyLiabilityImpact(input: {
         impact.noLongerOwing.push({
           ...change,
           unpaidInvoiceNumber:
-            row && UNPAID_INVOICE_STATUSES.has(row.status) ? row.xeroInvoiceNumber : null,
+            row && isIssuedUnpaidStatus(row.status) ? row.xeroInvoiceNumber : null,
         });
       }
     }
@@ -153,9 +158,14 @@ type ImpactReadDb = Pick<
  */
 export async function buildSubscriptionLiabilityImpact(
   db: ImpactReadDb,
-  params: { seasonYear: number; proposed: SubscriptionLiabilitySettings },
+  params: {
+    seasonYear: number;
+    proposed: SubscriptionLiabilitySettings;
+    /** The club's today, resolved by the route (`INV-CONFIG-002`). */
+    today: CalendarDate;
+  },
 ): Promise<SubscriptionLiabilityImpact> {
-  const { seasonYear } = params;
+  const { seasonYear, today } = params;
   // Stored settings first: the stale list states each row's members-list
   // status under them, which is what the members list shows today.
   const lockoutSettings = await loadMembershipLockoutSettingsStrict(db);
@@ -187,6 +197,7 @@ export async function buildSubscriptionLiabilityImpact(
       seasonYear,
       settings: params.proposed,
       listSettings: current,
+      today,
     }),
   ]);
   const policies = await resolveMembershipTypePoliciesForMembers(db, {
@@ -195,6 +206,7 @@ export async function buildSubscriptionLiabilityImpact(
   });
   return classifyLiabilityImpact({
     seasonYear,
+    today,
     current,
     proposed: params.proposed,
     ageTierSettings,

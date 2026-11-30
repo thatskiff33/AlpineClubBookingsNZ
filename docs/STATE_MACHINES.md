@@ -2681,6 +2681,16 @@ OPEN -> COMPLETED   (#3032: and the confirmed amount now MOVES, down whichever o
                      holds one amount. `INV-PAY-100`.) A Xero modification
                      credit note for the same amount is queued on the same anchor
                      after the commit, through `queueXeroBookingEditSettlement`.)
+OPEN -> COMPLETED   (#5005 child D, `INV-PAY-165`: a cancelled imported
+                     booking's own hand-back only, "Give as account credit",
+                     finance:edit. Claimed on status OPEN and the amount shown,
+                     under lock(1), the booking row, the member's credit ledger
+                     and the Payment row; then the refund allocation, the
+                     CANCELLATION_REFUND credit and its CREDITED event, the
+                     task's `settledAsCreditId`, the journal debt withdrawn and,
+                     with Xero on, the account-credit note's outbox row, all in
+                     the claim's transaction. A task claimed either way cannot
+                     be claimed the other.)
 OPEN -> DISMISSED   (#3030: for an `EDIT_FINANCIAL_REVIEW` task this means
                      REVIEWED, AND THIS SYSTEM MOVED NO MONEY for that occurrence
                      - a real decision, which is why it is not the same thing as
@@ -3136,6 +3146,20 @@ bridge, a category with no current entrance schedule reads its deprecated
 granular/flat mapping amount; a current schedule always wins.
 
 ## Membership Subscription Charge Lifecycle
+
+A birthday adjustment starts `PENDING`. A top-up follows its linked invoice's
+payment status, or becomes `VOIDED` if that invoice is voided or deleted. A
+credit waits while its season has no invoice, or Xero holds that invoice
+voided, deleted or not yet approved. It is only ever settled against the
+season charge it was measured from: if that charge is voided and the season
+billed on another, or the season ends without one, the operation fails for
+Finance and the adjustment stays `PENDING`. It reserves its season invoice, and
+the share of the credit that invoice still owes, before sending a note to Xero.
+A retry uses that same invoice and share even if its balance has changed. It
+becomes `CREDITED_ON_INVOICE` after allocation, in the transaction that posts a
+member credit lot for any remainder, or `CREDITED_TO_ACCOUNT` (the invoice was
+paid) in the transaction that posts its member credit lot and queues the note.
+Neither outcome is eligible to grant another credit.
 
 ```text
 annual preview (read-only) -> explicit unchanged-token confirmation -> QUEUED
@@ -6588,8 +6612,9 @@ date-only comparison in NZ time, and dismissal invalidation keyed on
 ## Paid-booking import batch lifecycle (#5005 child A)
 
 The [import engine](design/booking-import.md) records each booking separately,
-so a stopped batch resumes without creating a second booking. It has no route
-or screen yet.
+so a stopped batch resumes without creating a second booking. Admin → Bookings
+→ Import Paid Bookings drives it (child C): confirm and reverse each run in
+bounded slices the screen repeats.
 
 | Entity | From | To | Guard and effect |
 | --- | --- | --- | --- |
@@ -6598,10 +6623,13 @@ or screen yet.
 | Row | PENDING | IMPORTED | Under global, lodge and member-night locks, repeat all checks; status-guarded claim; booking, cash settlement (or free confirmation), ledger, journal and events commit together. |
 | Row | PENDING | REFUSED | A failed under-lock check rolls back the booking; a PENDING-guarded write records the reason. |
 | Batch | OPEN | COMPLETED | No PENDING rows remain; guarded update records completion once. |
+| Batch | COMPLETED | REVERSED | Child B: the first reversal run claims it with a status-guarded update and records who and when. An OPEN batch cannot be reversed. |
+| Row | IMPORTED | REVERSED | Child B: only while untouched (`INV-PAY-164`). Claimed under the manual reversal's locks, in the transaction that takes the payment back (a free stay: under global and lodge locks). The booking is then cancelled with no email. |
 
-IMPORTED and REFUSED rows are terminal for this engine. Repeated confirms find
-the same batch and skip decided rows. A new file may retry a refused reference;
-the partial unique index excludes only IMPORTED rows. REVERSED values and actor
-columns reserve the schema for child B; no reversal transition is implemented
-here. Confirm refuses an already REVERSED batch. Children C, D and E add access,
-refund-as-credit and part-paid support respectively.
+IMPORTED rows stay IMPORTED when kept by a reversal; REFUSED and REVERSED rows
+are terminal. Repeated confirms find the same batch and skip decided rows. A
+new file may retry a refused or reversed reference; the partial unique index
+covers only IMPORTED rows. Confirm refuses a REVERSED batch. A REVERSED row
+whose booking is not yet cancelled is finished by the next reversal run.
+Children C, D and E add access, refund-as-credit and part-paid support
+respectively.
