@@ -131,7 +131,7 @@ export function MemberLifecycleCard({
   return (
     <Card className={className}>
       <CardHeader>
-        <CardTitle className="flex items-center gap-2 text-base font-medium">
+        <CardTitle headingLevel={3} className="flex items-center gap-2 text-base font-medium">
           <Archive className="h-4 w-4 text-muted-foreground" />
           Lifecycle
         </CardTitle>

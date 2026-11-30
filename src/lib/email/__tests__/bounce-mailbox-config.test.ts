@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
- * #5517 (INV-INT-046): the bounce mailbox's server and password move as one
+ * #5517 (INV-INT-047): the bounce mailbox's server and password move as one
  * unit. A stored password is only ever paired with the server and user name
  * it was entered for, and a different mailbox is read from its start.
  */

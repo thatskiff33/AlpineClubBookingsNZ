@@ -152,3 +152,19 @@ describe("a key that accepts one class", () => {
     expect(screen.getByText("200 - Sales (not an expense account)")).toBeTruthy();
   });
 });
+
+describe("the Stripe Fees picker (#5567)", () => {
+  it("offers every expense account, an overhead one included, and no other kind", () => {
+    mountRow("stripeFees", null);
+    expect(optionValues()).toEqual(["__none__", "404", "429"]);
+  });
+
+  it("shows a stored overhead account as an ordinary choice, with no wrong-kind notice", () => {
+    // Before #5567 this row told the officer an expense account was "not an
+    // expense account", because the key wanted type EXPENSE only.
+    mountRow("stripeFees", "429");
+    expect((screen.getByRole("combobox") as HTMLSelectElement).value).toBe("429");
+    expect(screen.getByRole("option", { name: "429 - General Expenses" })).toBeTruthy();
+    expect(screen.queryByText(/not an expense account/)).toBeNull();
+  });
+});

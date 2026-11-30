@@ -16,7 +16,7 @@ import { MAIL_SERVICE_LABEL, type MailService } from "./provider-message-id";
  * report into a `DeliveryFeedbackEvent` (SES: `ses-feedback.ts`, reached from
  * the SNS webhook; any other mail server: `mailbox-bounce-feedback.ts`, for
  * the "delivery failed" messages it sends to the club's bounce mailbox, #5517,
- * `INV-INT-046`); this module is the only place the event is acted on.
+ * `INV-INT-047`); this module is the only place the event is acted on.
  * Adding a service is an adapter, a route and a `provider-message-id.ts`
  * entry; nothing here changes.
  *

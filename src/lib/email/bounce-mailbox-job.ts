@@ -17,7 +17,7 @@ import { applyMailboxBounce, mailboxBounceWindowStart } from "./mailbox-bounce-f
 
 /**
  * #5517: THE BOUNCE MAILBOX JOB, every 30 minutes (`instrumentation.node.ts`,
- * `INV-INT-046`). Reads the club's bounce mailbox from where the last run
+ * `INV-INT-047`). Reads the club's bounce mailbox from where the last run
  * stopped, and hands each delivery status notification to the mailbox adapter
  * (`mailbox-bounce-feedback.ts`), which decides what it changes.
  *

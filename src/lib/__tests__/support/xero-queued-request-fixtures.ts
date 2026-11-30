@@ -26,9 +26,10 @@ const linesCents = (lines: Lines) => lines.reduce((sum, line) => sum + Math.roun
  * The real senders against a fake Xero: the client, the invoiced party's
  * contact, the contact-repair wrapper and the refund settlement are stood in
  * for, and each create records what it was sent. `refuse` maps a create to the
- * error `callXeroApi` raises for it, once, before any call.
+ * error `callXeroApi` raises for it, once, before any call. Returns the undo of
+ * its own stand-ins, for a suite that cannot restore every mock.
  */
-export async function fakeXero(prefix: string, sent: SentDocument[], refuse: Map<string, () => Error>): Promise<void> {
+export async function fakeXero(prefix: string, sent: SentDocument[], refuse: Map<string, () => Error>): Promise<() => void> {
   const apiClient = await import("@/lib/xero-api-client");
   const contacts = await import("@/lib/xero-contacts");
   const invoicedParty = await import("@/lib/organisation-xero-contacts");
@@ -75,20 +76,23 @@ export async function fakeXero(prefix: string, sent: SentDocument[], refuse: Map
       };
     },
   });
-  vi.spyOn(apiClient, "getAuthenticatedXeroClient").mockResolvedValue({ xero: { accountingApi }, tenantId: `tenant-${prefix}` } as never);
-  vi.spyOn(apiClient, "callXeroApi").mockImplementation((async (call: () => unknown, options?: { operation?: string }) => {
-    const refusal = options?.operation ? refuse.get(options.operation) : undefined;
-    if (refusal) {
-      refuse.delete(options!.operation!);
-      throw refusal();
-    }
-    return call();
-  }) as never);
-  vi.spyOn(invoicedParty, "findOrCreateXeroContactForInvoicedParty").mockResolvedValue(`${prefix}contact`);
-  vi.spyOn(contacts, "findOrCreateXeroContact").mockResolvedValue(`${prefix}contact`);
-  vi.spyOn(contacts, "retryXeroWriteWithContactRepair").mockImplementation((async (options: { run: (input: { contactId: string }) => unknown; currentContactId: string }) =>
-    options.run({ contactId: options.currentContactId })) as never);
-  vi.spyOn(invoicePayments, "resolveRefundSettlement").mockResolvedValue({ kind: "unsettled", reason: prefix });
+  const spies = [
+    vi.spyOn(apiClient, "getAuthenticatedXeroClient").mockResolvedValue({ xero: { accountingApi }, tenantId: `tenant-${prefix}` } as never),
+    vi.spyOn(apiClient, "callXeroApi").mockImplementation((async (call: () => unknown, options?: { operation?: string }) => {
+      const refusal = options?.operation ? refuse.get(options.operation) : undefined;
+      if (refusal) {
+        refuse.delete(options!.operation!);
+        throw refusal();
+      }
+      return call();
+    }) as never),
+    vi.spyOn(invoicedParty, "findOrCreateXeroContactForInvoicedParty").mockResolvedValue(`${prefix}contact`),
+    vi.spyOn(contacts, "findOrCreateXeroContact").mockResolvedValue(`${prefix}contact`),
+    vi.spyOn(contacts, "retryXeroWriteWithContactRepair").mockImplementation((async (options: { run: (input: { contactId: string }) => unknown; currentContactId: string }) =>
+      options.run({ contactId: options.currentContactId })) as never),
+    vi.spyOn(invoicePayments, "resolveRefundSettlement").mockResolvedValue({ kind: "unsettled", reason: prefix }),
+  ];
+  return () => spies.forEach((spy) => spy.mockRestore());
 }
 
 /** The breaker's own refusal, raised before any HTTP (`throwIfXeroTransientOutageActive`). */
