@@ -101,3 +101,116 @@ describe("useConfirm prompt", () => {
     );
   });
 });
+
+function focusAndActivate(name: string) {
+  const trigger = screen.getByRole("button", { name });
+  trigger.focus();
+  expect(document.activeElement).toBe(trigger);
+  fireEvent.click(trigger);
+  return trigger;
+}
+
+async function expectFocusReturned(trigger: HTMLElement) {
+  await waitFor(() => expect(document.activeElement).toBe(trigger));
+}
+
+describe("useConfirm focus return", () => {
+  it("returns focus to the opener when cancelled", async () => {
+    render(<Harness />);
+    const trigger = focusAndActivate("Trigger");
+
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+
+    await expectFocusReturned(trigger);
+  });
+
+  it("returns focus to the opener when confirmed", async () => {
+    render(<Harness />);
+    const trigger = focusAndActivate("Trigger");
+
+    fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
+
+    await expectFocusReturned(trigger);
+  });
+
+  it("returns focus to the opener when dismissed with Escape", async () => {
+    render(<Harness />);
+    const trigger = focusAndActivate("Trigger");
+    await screen.findByRole("dialog", { name: "Delete this thing?" });
+
+    fireEvent.keyDown(document, { key: "Escape", code: "Escape" });
+
+    await expectFocusReturned(trigger);
+  });
+
+  it("returns focus to the opener when a prompt is cancelled", async () => {
+    render(<Harness />);
+    const trigger = focusAndActivate("TriggerPrompt");
+
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+
+    await expectFocusReturned(trigger);
+  });
+
+  it("does not focus an opener that left the page while the dialog was closing", async () => {
+    function Removable() {
+      const { confirm, confirmDialog } = useConfirm();
+      const [show, setShow] = useState(true);
+      return (
+        <div>
+          {confirmDialog}
+          {show ? (
+            <button
+              type="button"
+              onClick={async () => {
+                const confirmed = await confirm({ title: "Delete this thing?" });
+                if (!confirmed) setShow(false);
+              }}
+            >
+              Trigger
+            </button>
+          ) : (
+            <p>Gone</p>
+          )}
+        </div>
+      );
+    }
+
+    render(<Removable />);
+    const trigger = focusAndActivate("Trigger");
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+
+    await waitFor(() => expect(screen.getByText("Gone")).not.toBeNull());
+    await waitFor(() => {
+      expect(trigger.isConnected).toBe(false);
+      expect(document.activeElement).toBe(document.body);
+    });
+  });
+
+  it("leaves focus inside a confirmation opened while the previous one is closing", async () => {
+    function Chained() {
+      const { confirm, confirmDialog } = useConfirm();
+      return (
+        <div>
+          {confirmDialog}
+          <button
+            type="button"
+            onClick={async () => {
+              const first = await confirm({ title: "First?" });
+              if (!first) await confirm({ title: "Second?" });
+            }}
+          >
+            Trigger
+          </button>
+        </div>
+      );
+    }
+
+    render(<Chained />);
+    focusAndActivate("Trigger");
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+
+    const second = await screen.findByRole("dialog", { name: "Second?" });
+    await waitFor(() => expect(second.contains(document.activeElement)).toBe(true));
+  });
+});
