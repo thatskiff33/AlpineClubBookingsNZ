@@ -5566,7 +5566,7 @@ capture's decision by `late-capture-kept-xero.test.ts`,
 ### Overpayment-backed credit: the slice and its return (#5204)
 
 A `MemberCreditCashAllocation` slice has no status column. Its state is read
-from its cents, its Xero allocation id and its `generation` (`INV-PAY-168`).
+from its cents, its Xero allocation id and its `generation` (`INV-PAY-167`).
 
 | State | Row | Leaves by |
 | --- | --- | --- |
@@ -5585,7 +5585,7 @@ The return is an outbox operation (`ALLOCATION` / `DELETE`, queue type
 | PENDING | RUNNING | the outbox claims it |
 | RUNNING | PENDING | another applied-credit operation, or a card booking's invoice operation, is RUNNING on the payment; Xero still lists a removed allocation; the slice changed mid-run |
 | RUNNING | SUCCEEDED | every slice the restore took cents from is cleared |
-| RUNNING | FAILED | Xero refused (`CASH_CREDIT_RETURN_PERIOD_LOCKED`, `CASH_CREDIT_RETURN_REFUSED`); no automatic retry (`INV-PAY-169`). Or Xero no longer returns the document, so nothing can be confirmed returned |
+| RUNNING | FAILED | Xero refused (`CASH_CREDIT_RETURN_PERIOD_LOCKED`, `CASH_CREDIT_RETURN_REFUSED`); no automatic retry (`INV-PAY-168`). Or Xero no longer returns the document, so nothing can be confirmed returned |
 | FAILED | PENDING | an officer retries it from Xero operations |
 
 While a return on a payment is PENDING or RUNNING, a modification credit note

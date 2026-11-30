@@ -829,7 +829,7 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
   changeFee − Xero-allocated applied credit)`, never the credit-reduced payment
   amount (#1597). Only credit allocated to the invoice in Xero is subtracted,
   through one loader: credit notes, and the overpayment cents still held
-  ([INV-PAY-168]), never those returning. Gated on an ISSUED invoice.
+  ([INV-PAY-167]), never those returning. Gated on an ISSUED invoice.
 - **Only an unpaid hold is released**: one with any payment against its
   invoices is kept ([INV-PAY-107]).
 - One note per booking: the enqueue stands down on the booking's active
@@ -4704,9 +4704,9 @@ and what the primary invoice bills), **`INV-PAY-136`** (the edit's claim),
   `stuck-state-money-signals.test.ts`, `stuck-state-dashboard.test.ts` and
   `cron-booking-money-census.realdb.test.ts`.
 
-## INV-PAY-168
+## INV-PAY-167
 
-**Related:** **`INV-PAY-017`**, **`INV-PAY-019`**, **`INV-PAY-169`**.
+**Related:** **`INV-PAY-017`**, **`INV-PAY-019`**, **`INV-PAY-168`**.
 
 - **Credit backed by a Xero overpayment or prepayment is spent as an
   allocation of that document and handed back when the booking's credit is
@@ -4741,9 +4741,9 @@ and what the primary invoice bills), **`INV-PAY-136`** (the edit's claim),
   `xero-cash-credit-allocation.realdb.test.ts` and
   `xero-cash-credit-spend-race.realdb.test.ts`.
 
-## INV-PAY-169
+## INV-PAY-168
 
-**Related:** **`INV-PAY-168`** (the spend and the return), **`INV-PAY-017`**
+**Related:** **`INV-PAY-167`** (the spend and the return), **`INV-PAY-017`**
 (the clearing note), **`INV-INT-025`** (retry authority).
 
 - **An overpayment spend or return Xero would refuse stops for finance and is

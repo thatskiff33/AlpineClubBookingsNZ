@@ -1,5 +1,5 @@
 /**
- * #5204 (`INV-PAY-168`): no credit note on a booking - a clearing note above
+ * #5204 (`INV-PAY-167`): no credit note on a booking - a clearing note above
  * all - is raised while an overpayment return on its payment has not
  * succeeded. The return removes cents from the invoice the note is sized on.
  * PENDING or RUNNING: the note waits (the outbox puts it back to PENDING).

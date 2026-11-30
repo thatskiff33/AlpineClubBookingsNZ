@@ -1,5 +1,5 @@
 /**
- * #5204 (`INV-PAY-168`, `INV-LOCK-001`): two bookings' allocation workers spend
+ * #5204 (`INV-PAY-167`, `INV-LOCK-001`): two bookings' allocation workers spend
  * one overpayment-backed credit lot at the same moment, against real
  * PostgreSQL and the stateful Xero fake. The member's credit-ledger lock orders
  * their plans, so the second sees the first's slice: the slices never add up to

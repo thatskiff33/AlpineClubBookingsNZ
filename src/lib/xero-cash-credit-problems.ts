@@ -1,5 +1,5 @@
 /**
- * #5204 (`INV-PAY-169`): what finance has to look at on overpayment- or
+ * #5204 (`INV-PAY-168`): what finance has to look at on overpayment- or
  * prepayment-backed credit spent on a booking invoice. One judgement, read by
  * the finance queue (`listXeroCashCreditQueue`) and the booking repair check
  * (`addCashCreditFindings`), so the two can never disagree about a slice. It

@@ -1,5 +1,5 @@
 /**
- * #5204 (`INV-PAY-169`): why an overpayment or prepayment could not be spent
+ * #5204 (`INV-PAY-168`): why an overpayment or prepayment could not be spent
  * on, or returned from, a booking invoice, as the operation records it. A leaf
  * module: the failure writer reads the code (`namedXeroErrorCode`), and the
  * finance queue and the repair check show the message, without importing the

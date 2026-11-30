@@ -181,7 +181,7 @@ export function addAppliedCreditFindings(
  * no clearing note beside it. A failed or partial row that cannot be retried
  * will not run again, so it is not waited for. Returns whether it is waiting.
  *
- * #5204 (`INV-PAY-168`): an overpayment return that has not succeeded is always
+ * #5204 (`INV-PAY-167`): an overpayment return that has not succeeded is always
  * waited for, failed or not, as is any cent still marked returning: the return
  * takes cents off the invoice and queues its own note for them, so a note
  * sized now would clear them twice. Its failure is reported with its retry by

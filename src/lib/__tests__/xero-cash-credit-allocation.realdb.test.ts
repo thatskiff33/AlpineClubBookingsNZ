@@ -1,5 +1,5 @@
 /**
- * #5204 (`INV-PAY-168`, `INV-PAY-169`): overpayment-backed credit spent on a
+ * #5204 (`INV-PAY-167`, `INV-PAY-168`): overpayment-backed credit spent on a
  * booking invoice and handed back, against real PostgreSQL and the stateful
  * Xero fake (`src/test/providers/xero-fake.ts`) behind the real client seam,
  * `callXeroApi` and `withXeroRetry`. No live provider.

@@ -56,7 +56,7 @@ export function addFinding(
  * A repair offer to re-run an operation. It is auto-applied, so it takes only
  * the `retryable` match (#3635, `INV-INT-025`): a row an officer resolved in
  * Xero, or one the retry helper refuses, cannot reach here. #5204
- * (`INV-PAY-169`): an overpayment spend or return that stopped for finance is
+ * (`INV-PAY-168`): an overpayment spend or return that stopped for finance is
  * offered but never auto-applied, whichever arm offers it; it would only be
  * refused again until finance has acted in Xero.
  */
