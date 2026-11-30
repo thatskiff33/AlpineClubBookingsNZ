@@ -58,6 +58,7 @@ let refusal: typeof import("@/lib/xero-cash-credit-refusal");
 let coverage: typeof import("@/lib/invoice-clearing-amount");
 let lots: typeof import("@/lib/xero-applied-credit-lots");
 let cashQueue: typeof import("@/lib/xero-cash-credits");
+let legacyRepair: typeof import("@/lib/xero-applied-credit-allocation-repair");
 let role: SuiteEnvironmentRoleDeclaration | undefined;
 
 (RUN ? describe : describe.skip)("overpayment-backed credit spent and returned - real PostgreSQL (#5204)", { timeout: 60_000 }, () => {
@@ -156,6 +157,7 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     coverage = await import("@/lib/invoice-clearing-amount");
     lots = await import("@/lib/xero-applied-credit-lots");
     cashQueue = await import("@/lib/xero-cash-credits");
+    legacyRepair = await import("@/lib/xero-applied-credit-allocation-repair");
     await clean();
     await db.member.deleteMany({ where: { id: MEMBER_ID } });
     await db.lodgeSettings.deleteMany({ where: { lodgeId: LODGE_ID } });
@@ -340,6 +342,36 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     // A rerun finds its own note by key and queues no second one.
     await worker.returnCashCreditForBooking(giveBack);
     expect(await clearingNotes()).toHaveLength(1);
+  });
+
+  it("lets the unpaid cancel's note-slice check pass: the overpayment answers for its cents at every stage", async () => {
+    await seed({ bookingStatus: "CONFIRMED" });
+    await engine.allocateAppliedCreditForBooking(BOOKING_ID);
+    // The check every unpaid cancel, hold expiry and give-back runs before sizing its clearing note.
+    const check = () =>
+      db.$transaction((tx) => legacyRepair.repairLegacyAppliedCreditNoteAllocationsForBooking(BOOKING_ID, invoiceId, tx, CLUB_FORMAT_TEST));
+    const covered = () => coverage.loadCashCoveredAppliedCents(db, BOOKING_ID);
+
+    await expect(check()).resolves.toBe(0);
+    await expect(covered()).resolves.toBe(APPLIED_CENTS);
+
+    // A give-back lowers the applied rows by itself, so its cents leave the overpayment's share.
+    await db.$transaction((tx) =>
+      memberCredit.giveBackAppliedCredit({ memberId: MEMBER_ID, bookingId: BOOKING_ID, giveBackCentsOf: () => 1_000, description: "Given back", format: CLUB_FORMAT_TEST }, tx),
+    );
+    await expect(covered()).resolves.toBe(APPLIED_CENTS - 1_000);
+    await expect(check()).resolves.toBe(0);
+
+    // A cancel's restore is its own row and leaves the applied rows as they were: its cents still count, returned or not.
+    await cancelWithRefund(3_000);
+    await expect(covered()).resolves.toBe(APPLIED_CENTS - 1_000);
+    await expect(check()).resolves.toBe(0);
+    for (const operation of await returnOperations()) {
+      await worker.returnCashCreditForBooking(operation.requestPayload as Awaited<ReturnType<typeof returnPayload>>);
+    }
+    expect(await slice()).toMatchObject({ heldCents: 2_000, returningCents: 0 });
+    await expect(covered()).resolves.toBe(APPLIED_CENTS - 1_000);
+    await expect(check()).resolves.toBe(0);
   });
 
   it("still allocates a committed slice after a zero-refund cancel of a booking nothing was captured on", async () => {

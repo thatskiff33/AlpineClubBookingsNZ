@@ -21,7 +21,7 @@
  * Pure: the caller reads the figures under whatever locks it holds, through
  * {@link loadInvoiceClearingCoverage}, the one loader (`INV-SSOT`).
  */
-import type { Prisma } from "@prisma/client";
+import { CreditType, type Prisma } from "@prisma/client";
 
 export function unpaidInvoiceClearingAmountCents(input: {
   finalPriceCents: number;
@@ -102,4 +102,34 @@ export async function loadBookingClearingCoverage(
     xeroAllocatedAppliedCreditCents: Math.max(0, notes._sum.amountCents ?? 0),
     xeroAllocatedCashCreditCents: Math.max(0, cash._sum.heldCents ?? 0),
   };
+}
+
+/**
+ * #5204: the cents of a booking's net applied credit that overpayment or
+ * prepayment slices answer for, which no credit-note allocation ever holds.
+ * For the readers that size the booking's note allocations from its
+ * `BOOKING_APPLIED` rows, as those rows count backed cents too (the legacy
+ * slice repair, the inbound allocation reconcile): the cents still held, plus
+ * the cents a cancel or hold-expiry restore handed back, because that restore
+ * is its own credit row and leaves the applied rows as they were. A give-back's
+ * cents are left out: its positive applied row has already lowered the net.
+ * One read for a booking with no slice.
+ */
+export async function loadCashCoveredAppliedCents(
+  db: Pick<Prisma.TransactionClient, "memberCreditCashAllocation" | "memberCreditCashReturn">,
+  bookingId: string,
+): Promise<number> {
+  const slices = await db.memberCreditCashAllocation.findMany({
+    where: { appliedToBookingId: bookingId },
+    select: { id: true, heldCents: true },
+  });
+  if (slices.length === 0) return 0;
+  const restored = await db.memberCreditCashReturn.aggregate({
+    where: {
+      cashAllocationId: { in: slices.map((slice) => slice.id) },
+      restorationCredit: { type: { not: CreditType.BOOKING_APPLIED } },
+    },
+    _sum: { amountCents: true },
+  });
+  return slices.reduce((sum, slice) => sum + slice.heldCents, 0) + Math.max(0, restored._sum.amountCents ?? 0);
 }

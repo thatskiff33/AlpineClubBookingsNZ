@@ -656,6 +656,8 @@ describe("processStoredXeroInboundEvents", () => {
         memberCreditNoteAllocation: {
           aggregate: mocks.memberCreditNoteAllocationAggregate,
         },
+        // #5204: no overpayment slices on these bookings, so nothing beyond the note allocations is covered.
+        memberCreditCashAllocation: { findMany: async () => [] },
         xeroSyncOperation: {
           findMany: mocks.txOperationFindMany,
         },

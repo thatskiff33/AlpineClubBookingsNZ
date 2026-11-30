@@ -42,7 +42,11 @@ export async function stampAppliedCreditAllocated(
         type: CreditType.BOOKING_APPLIED,
         ...UNSTAMPED_APPLIED_CREDIT,
       },
-      data: stamp,
+      // Written out, so the credit-row census can read that only a stamp changes, never a row's money.
+      data: {
+        xeroCreditNoteId: "xeroCreditNoteId" in stamp ? stamp.xeroCreditNoteId : undefined,
+        xeroCashCreditId: "xeroCashCreditId" in stamp ? stamp.xeroCashCreditId : undefined,
+      },
     });
   });
 }

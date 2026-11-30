@@ -31,6 +31,9 @@ const db = {
     updateMany: vi.fn(),
     upsert: vi.fn(),
   },
+  // #5204: the booking's overpayment slices, and the cents a cancel's restore handed back from them.
+  memberCreditCashAllocation: { findMany: vi.fn() },
+  memberCreditCashReturn: { aggregate: vi.fn() },
 };
 
 function ledger(amountCents = -3000) {
@@ -90,6 +93,8 @@ describe("repairLegacyAppliedCreditNoteAllocationsForBooking", () => {
     db.xeroObjectLink.findMany.mockResolvedValue([]);
     db.xeroObjectLink.updateMany.mockResolvedValue({ count: 1 });
     db.xeroObjectLink.upsert.mockResolvedValue({});
+    db.memberCreditCashAllocation.findMany.mockResolvedValue([]);
+    db.memberCreditCashReturn.aggregate.mockResolvedValue({ _sum: { amountCents: null } });
   });
 
   it("materializes an inbound-stamped applied row and its provenance link", async () => {
@@ -252,6 +257,55 @@ describe("repairLegacyAppliedCreditNoteAllocationsForBooking", () => {
       }),
     );
     expect(db.memberCredit.findMany).toHaveBeenCalledTimes(1);
+  });
+
+  describe("a booking with overpayment-backed credit (#5204)", () => {
+    const run = () =>
+      repairLegacyAppliedCreditNoteAllocationsForBooking("booking-1", "invoice-1", db as never, CLUB_FORMAT_TEST);
+    const applied = (amountCents: number, xeroCreditNoteId: string | null) => {
+      db.memberCredit.findMany.mockReset();
+      db.memberCredit.findMany.mockResolvedValueOnce([{ memberId: "member-1", amountCents, xeroCreditNoteId }]);
+    };
+
+    it("owes no note slice when the overpayment covers all of it, held or handed back by a cancel", async () => {
+      // Stamped with the document, not a note: before this the repair called its provenance ambiguous.
+      applied(-6000, null);
+      db.memberCreditCashAllocation.findMany.mockResolvedValue([{ id: "cash-1", heldCents: 2000 }]);
+      db.memberCreditCashReturn.aggregate.mockResolvedValue({ _sum: { amountCents: 4000 } });
+
+      await expect(run()).resolves.toBe(0);
+
+      expect(db.memberCreditCashReturn.aggregate).toHaveBeenCalledWith({
+        // A give-back's return is left out: its positive applied row already lowered the net.
+        where: { cashAllocationId: { in: ["cash-1"] }, restorationCredit: { type: { not: "BOOKING_APPLIED" } } },
+        _sum: { amountCents: true },
+      });
+      expect(db.memberCreditNoteAllocation.create).not.toHaveBeenCalled();
+    });
+
+    it("holds the note slices to the share the overpayment does not cover", async () => {
+      // 100.00 applied: 60.00 from the overpayment (all handed back by the cancel), 40.00 from a note.
+      applied(-10000, "cn-1");
+      db.memberCreditNoteAllocation.findMany.mockResolvedValue([slice(4000)]);
+      db.xeroObjectLink.findMany.mockResolvedValue([activeLink(4000)]);
+      db.memberCreditCashAllocation.findMany.mockResolvedValue([{ id: "cash-1", heldCents: 0 }]);
+      db.memberCreditCashReturn.aggregate.mockResolvedValue({ _sum: { amountCents: 6000 } });
+
+      await expect(run()).resolves.toBe(0);
+
+      // A note slice short of that share still fails closed.
+      applied(-10000, "cn-1");
+      db.memberCreditNoteAllocation.findMany.mockResolvedValue([slice(3000)]);
+      await expect(run()).rejects.toThrow("total $30.00 but ledger permits $40.00..$100.00");
+    });
+
+    it("never rebuilds a note slice from the row's stamp, which carries the backed cents too", async () => {
+      applied(-10000, "cn-1");
+      db.memberCreditCashAllocation.findMany.mockResolvedValue([{ id: "cash-1", heldCents: 6000 }]);
+
+      await expect(run()).rejects.toThrow("has $40.00 beyond its overpayment cover and no credit-note slice for it");
+      expect(db.memberCreditNoteAllocation.create).not.toHaveBeenCalled();
+    });
   });
 
   it("fails closed when other slices leave too little of the funding lot", async () => {
