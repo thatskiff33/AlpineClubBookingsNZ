@@ -642,6 +642,7 @@ overwritten. Proven against real PostgreSQL by
 ### A Xero retry claims the original row it writes (#2262 H3, #3462, #4256, #4259)
 
 A retry that writes the original operation row - the booking invoice replay,
+the joining fee invoice replay (#5419),
 the PARTIAL invoice payment repair, the PARTIAL and FAILED refund-note
 repairs, and the PARTIAL modification credit-note repair (#4259) - first claims it with a status-guarded `updateMany`
 (`runWithClaimedOriginal`, `xero-operation-retry.ts`): FAILED/PARTIAL

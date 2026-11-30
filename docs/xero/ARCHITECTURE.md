@@ -521,6 +521,14 @@ DB lock across the provider call, backstopped by the raw partial unique index
 `XeroObjectLink_entrance_fee_active_unique` (at most one ACTIVE entrance-fee link
 per member).
 
+An officer's Retry of a failed entrance-fee row (#5419) bills what the row was
+queued with, never the configured fee: `entranceFeeContextForRetry` reads its
+queued request, or else the invoice line the handler saved over it, trusted only
+when that line's amount reproduces the row's correlation key. The retry claims
+the row (`runWithClaimedOriginal`) and passes the claim, so the outcome lands on
+that row. A row that records no amount, or a handler that closes it without an
+invoice, answers 409 with the reason; it is never reported as a success.
+
 ## Tax treatment
 
 Every document above — membership subscription invoices, entrance-fee
