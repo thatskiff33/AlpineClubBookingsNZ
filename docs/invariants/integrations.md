@@ -802,8 +802,8 @@ and, against real PostgreSQL, `xero-inbound-abandoned-operation.realdb.test.ts`.
 A provider event whose attempt died after its claim is reprocessed, never lost
 as a duplicate and never applied twice by racing takeovers.
 
-- **One lease.** Stripe and SES/SNS claim a `ProcessedWebhookEvent` row
-  through `webhook-claim-lease.ts`: a COMPLETED claim is a duplicate; a
+- **One lease.** Stripe, SES/SNS and relay mail webhooks (#5520) claim a
+  `ProcessedWebhookEvent` row through `webhook-claim-lease.ts`: a COMPLETED claim is a duplicate; a
   PROCESSING one inside `WEBHOOK_PROCESSING_LEASE_MINUTES` forces a provider
   retry (SES answers 503); one past it is taken over in one guarded
   `updateMany`. Completion and release are fenced on the attempt's
@@ -1107,10 +1107,10 @@ suppression and, for a bounce, the one email it is about (owner decisions,
 - **One event, one rule.** Each mail service's adapter turns its report into
   a `DeliveryFeedbackEvent`; `applyDeliveryFeedback`
   (`email/delivery-feedback.ts`) alone acts on it; SES's is
-  `email/ses-feedback.ts`. Another service adds an adapter, a route and an
-  entry in `email/provider-message-id.ts`.
+  `email/ses-feedback.ts`; relay services' `email/mail-feedback/` (#5520).
 - **The id is stored at send** in `EmailLog.providerMessageId` by both send
-  paths, for SES only (`USE_AWS_SES`), in its documented shape.
+  paths, for SES and a declared relay service (`provider-message-id.ts`):
+  the documented id its reply carries, or Postmark's metadata tag.
 - **Which email.** The stored id; failing that, the Message-ID header the
   report carries, warning when that row's stored id differs. Never the
   address.
@@ -1131,7 +1131,8 @@ suppression and, for a bounce, the one email it is about (owner decisions,
   before the store, after the redeliveries end, loses it.
 
 Pinned by `ses-feedback-named-message.test.ts`,
-`ses-feedback-adapter.test.ts`, `provider-message-id.test.ts`,
+`ses-feedback-adapter.test.ts`, `mail-feedback-adapters.test.ts`,
+`provider-message-id.test.ts`,
 `cron-email-retry.test.ts` and `phase6a-notifications.test.ts`.
 
 ## Owed alerts kept on disk during a database outage (#5297)
@@ -1171,3 +1172,42 @@ the database answers, never twice (owner decision, 20 Nov 2026).
 Pinned by `admin-alert-spool.test.ts`, `admin-alert-once-sweep.test.ts`,
 `admin-alert-once-replayable.test.ts`, `internet-banking-payment-cron.test.ts`
 and `admin-alert-db-outage.realdb.test.ts` (PostgreSQL).
+
+## A relay mail service's reports (#5520)
+
+### INV-INT-047
+
+A relay mail service's bounce or complaint report changes nothing unless the
+service is the declared one, its webhook is connected and the report passes
+that service's authenticity check.
+
+- **One route,** `/api/webhooks/mail-feedback/<service>`, for SMTP2GO,
+  Mailgun, Postmark, SendGrid and Resend (`email/mail-feedback/webhook.ts`):
+  rate limited, body bounded, then one 401, nothing parsed, when the service
+  is not the one `EMAIL_RELAY_SERVICE` declares, its secret is not stored
+  (`mail-feedback` credentials: Full Admin, write-only, removable at the
+  version shown) or the check fails.
+- **The check is the service's own,** constant-time and fail-closed
+  (`email/mail-feedback/verify.ts`): Mailgun's HMAC over timestamp and token,
+  SendGrid's ECDSA over timestamp and body, Resend's Svix HMAC with a
+  five-minute window, and for SMTP2GO and Postmark, which do not sign, the
+  generated password in the webhook address. A stored secret is shape-checked
+  on entry.
+- **Not a bounce:** an event the service is still retrying, and a service
+  declining to send to an address on its own list (Mailgun `suppress-*`,
+  SendGrid `dropped`, SMTP2GO `reject`, Resend `Suppressed`), change nothing
+  and claim no lease but Mailgun's token. Mailgun's `permanent` blocks only with
+  `reason: "bounce"`.
+- **Idempotent:** each report acted on claims the `INV-INT-039` lease by its
+  own id (SMTP2GO's: a digest of email id, recipient, event and time);
+  Mailgun's, which signs no report body, by its signed token too, so a used
+  token carries no other report; what it changes is `INV-INT-044`. A failed
+  report answers 500; its batch continues.
+- **Limits.** Matching by Message-ID misses an email whose header the service
+  replaced; the address is still blocked. A crash between the rule and the
+  lease's completion reapplies the report on takeover. An email the service
+  declined to send still reads as sent.
+
+Pinned by `mail-feedback-webhook.test.ts`, `mail-feedback-verify.test.ts`,
+`mail-feedback-adapters.test.ts`, `mail-feedback-setup.test.ts` and
+`api-route-boundaries.test.ts`.

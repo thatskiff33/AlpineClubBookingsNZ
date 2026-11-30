@@ -322,8 +322,8 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
   and (3) AFTER THE FACT — the booking-ledger census (`INV-MONEY-037`) checks
   every booking's `amountCents`, `creditAppliedCents` and uncollected
   addition against its ledger lines over committed data. **(3) is not a safety
-  net for this settle**: it is an operator-run command, not a scheduled job or
-  an alert.
+  net for this settle**: it runs nightly (`INV-PAY-166`), after the fact;
+  repair stays operator-run.
   Either answer is recorded on the mark-paid audit row BOTH ways — with the
   settled figure written, the amount owing, and what was deliberately left
   uncollected. A covered extra also writes
@@ -4117,7 +4117,7 @@ the `organiser-extra-*` suites and `xero-booking-repair-organiser-billing.test.t
 - **Nothing left owed.** A dead row owing nothing, nothing of its own unsent, is
   listed while refunds attributed to it exist, and closes to `SUCCEEDED` naming
   them; it moves no money and makes no Stripe or Xero call. A $0 off the
-  payment's cap alone is `INV-PAY-166`'s. Re-checked under the locks against what
+  payment's cap alone is `INV-PAY-167`'s. Re-checked under the locks against what
   the treasurer saw.
 - **Try the card again** re-arms it (`rearmedPaymentRecoveryOperationData`); the
   runner's preflight reads Stripe first. Outside Stripe's key window, unless a
@@ -4128,7 +4128,7 @@ the `organiser-extra-*` suites and `xero-booking-repair-organiser-billing.test.t
   any failed-later row on the payment, open or paid (#4492); a counted,
   unstamped, unmarked refund Stripe lists from this booking's same door
   (unreadable refuses); or a moved owed figure or plan. Where that close is
-  refused, #4492 says so; only the charge-fill rule needs `INV-PAY-166`.
+  refused, #4492 says so; only the charge-fill rule needs `INV-PAY-167`.
 - **One row, one winner.** All, with `INV-PAY-153`, share `lockDeadCardRefundRow`
   (`lock(1)`, row, Payment row) and its claim: dead, on the plan read. A closed
   row is never re-armed, nor a re-armed one closed until given up again. Each is
@@ -4294,7 +4294,7 @@ Proven by `cancellation-credit-event.realdb.test.ts` and `member-credit.test.ts`
 - Proven by `card-refund-group-settle.test.ts`, its `.realdb` suite and
   `dead-card-refunds-panel.test.tsx`.
 
-## INV-PAY-166
+## INV-PAY-167
 
 **Related: `INV-PAY-149`**, **`INV-PAY-153`**, **`INV-PAY-122`**,
 **`INV-PAY-145`**.
@@ -4703,3 +4703,39 @@ and what the primary invoice bills), **`INV-PAY-136`** (the edit's claim),
   `ib-unlinked-guest-add-ask.realdb.test.ts`,
   `booking-primary-invoice-claim.test.ts`,
   `xero-booking-edit-settlement.test.ts` and `booking-ledger-census.test.ts`.
+
+## INV-PAY-166
+
+**Related:** **`INV-MONEY-037`** (the booking-ledger census),
+**`INV-MONEY-031`** (the booking-money reconciliation census),
+**`INV-PAY-047`** point (3), **`INV-LOCK-001`** (no lock tier).
+
+- **The two booking money censuses run every night, read-only** (#4910). The
+  `booking-money-census` job (05:30 club time) calls
+  `censusBookingLedgerProjection` and `censusBookingMoneyReconciliation` as
+  they are. It reads the zone and `journalInactive` outside the snapshots,
+  takes no lock, repairs nothing. It writes only its `CronJobRun` row (a
+  bounded summary: verdict, counts and up to 20 booking ids per class),
+  alert claims in `AlertCooldown`, and the alert's email rows.
+- **Only drift is emailed, once** (owner decision, 28 Nov 2026). A finding
+  is a census class on a booking; one admin email names each new drift
+  finding, never again. One instance at a time runs the alert step;
+  another skips it. Known classes are never emailed. A send that reached
+  nobody is retried; its run warns on Background Jobs.
+- **No acknowledgements on the server.** Every finding is reported. Drift
+  (disagreements, coverage gaps, integrity findings, any other closed-gate
+  reason) is a critical Stuck States item; known-class instances are an
+  info item, the census's unacknowledged count, outside the sidebar's count.
+- **A check that stopped never reads as clean.** A failed or stale latest
+  run (the cron-health classifier's answer) shows "Money check did not run",
+  beside the last good run's findings, without the error text.
+- **The credit faults are on Stuck States too.** Members with a negative
+  credit balance and cancelled bookings still holding applied credit each
+  have their own item, read as the credit reconciliation reads them; that
+  job still reports both to Sentry and heals nothing.
+- **Still operator-run:** the full report and the owner's `--acknowledged`
+  file (`pnpm run booking-ledger:census`), `--fail-on-gap`, and every repair.
+- Named rows need membership and finance view (`INV-PAY-156`).
+- Proven by `cron-booking-money-census.test.ts`,
+  `stuck-state-money-signals.test.ts`, `stuck-state-dashboard.test.ts` and
+  `cron-booking-money-census.realdb.test.ts`.

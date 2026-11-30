@@ -1,5 +1,5 @@
 /**
- * Real-PostgreSQL proof of #5268 (`INV-PAY-166`): the developer's repair of a
+ * Real-PostgreSQL proof of #5268 (`INV-PAY-167`): the developer's repair of a
  * dead card refund no Stuck States button can settle
  * (`card-refund-dead-row-repair.ts`), through the real locks, the real owed
  * figure and the real "Paid another way" close.

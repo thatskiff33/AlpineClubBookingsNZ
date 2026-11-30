@@ -698,8 +698,9 @@ refunds keep the applied rows) or settled without cash (the fully-credit-covered
 $0 SUCCEEDED payment, whose cancel takes the paid path and may tier the restore
 to 0). The daily credit-reconciliation cron alerts
 (alert-only, no auto-heal — a post-fix hit is a new regression) on any CANCELLED
-booking still holding orphaned applied credit, and
-`scripts/backfill-orphaned-applied-credits.ts` heals pre-fix orphans.
+booking still holding orphaned applied credit, Stuck States lists each one
+(`INV-PAY-166`), and `scripts/backfill-orphaned-applied-credits.ts` heals
+pre-fix orphans.
 
 ### BookingEvent Scope
 
@@ -4532,8 +4533,12 @@ review queue marks an `UNCONFIRMED` row "May already have been delivered"; its
 
 Bounce and complaint reports (#5469, owner decisions of 27 and 28 Nov 2026,
 `INV-INT-044`). Each mail service's report becomes one neutral event
-(`email/delivery-feedback.ts`; SES's adapter is `email/ses-feedback.ts`), and
-one rule acts on it. It records the address's suppression as before: a
+(`email/delivery-feedback.ts`; SES's adapter is `email/ses-feedback.ts`, and
+SMTP2GO's, Mailgun's, Postmark's, SendGrid's and Resend's are in
+`email/mail-feedback/` behind one authenticated webhook, #5520 and
+`INV-INT-047`), and one rule acts on it. A relay service's deferral, a delay
+it is still retrying, is not a bounce and changes nothing; nor is the service
+declining to send to an address already on its own suppression list. It records the address's suppression as before: a
 complaint or a permanent bounce suppresses at once, a temporary bounce from
 the second on, decided by the event's kind (the provider's labels are kept
 for display only). A bounce, permanent or temporary, moves to `BOUNCED` only
@@ -4567,9 +4572,14 @@ again toward suppression, and finds the alert's claim kept (`INV-INT-039`).
 Which row a report names: the one whose `providerMessageId` matches the id
 the service gave the message. Both send paths store that id from the
 server's reply to a successful send (`email/provider-message-id.ts`, one entry
-per recognised service; only SES, recognised from `USE_AWS_SES`, whose reply is
+per recognised service; SES, recognised from `USE_AWS_SES`, whose reply is
 `250 Ok <id>`), only in SES's documented shape (hex groups joined by hyphens,
-at most 128 characters, lower-cased); any other reply stores nothing. When no
+at most 128 characters, lower-cased); any other reply stores nothing. A relay
+service `EMAIL_RELAY_SERVICE` declares (#5520) is read the same way: SMTP2GO's
+`250 OK id=<id>` and SendGrid's `250 Ok: queued as <id>`, kept in their letter
+case; Mailgun and Resend name no id, so their emails are found by Message-ID;
+and each Postmark send carries an id the app makes, as Postmark metadata,
+which the row stores and Postmark's reports return. When no
 row has the report's id, the row whose `messageId` the report carries is
 matched instead, whatever id it stored (a Message-ID names one message): the
 Message-ID header the mail library generated, which SES replaces on the way out and
@@ -5926,7 +5936,7 @@ DEAD -> SUCCEEDED     (#5268 developer repair, procedure B
                        the app's, and the booking's Xero dry run finds nothing
                        to fix; the same status-guarded claim; lastError is the
                        developer-repair marker; no money, journal, Stripe or
-                       Xero change; audited under `payment`; INV-PAY-166)
+                       Xero change; audited under `payment`; INV-PAY-167)
 DEAD -> DEAD          (#5268 developer repair, procedure A: a plan-less
                        superseded refund's amountCents lowered to what its
                        charge holds, where the rest already went back to the
@@ -5934,7 +5944,7 @@ DEAD -> DEAD          (#5268 developer repair, procedure A: a plan-less
                        the amount read; status, attempts and plan unchanged, so
                        "Paid another way" then closes it; no money, journal,
                        Stripe or Xero change; audited under `payment`;
-                       INV-PAY-166)
+                       INV-PAY-167)
 ```
 
 The three settlements of a dead row - "Paid another way", "Nothing left

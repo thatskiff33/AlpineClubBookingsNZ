@@ -213,13 +213,17 @@ describe("update_email_template and reset_email_template", () => {
 });
 
 describe("emailTemplateCarriesAccessToken", () => {
-  it("covers every template that may use a one-time {{token}} link, from the required-token table", async () => {
+  it("covers every template that requires a one-time link, from the token-link table", async () => {
+    const { TOKEN_LINK_TEMPLATES } = await import("@/lib/email-token-links");
     const actual = (await vi.importActual("@/lib/email-message-registry")) as typeof import("@/lib/email-message-registry");
-    const usesToken = actual.EMAIL_TEMPLATE_DEFINITIONS.filter((definition) =>
-      definition.allowedTokens.includes("token"),
-    ).map((definition) => definition.key);
-    expect(usesToken.length).toBeGreaterThan(0);
-    expect(usesToken.filter((key) => !emailTemplateCarriesAccessToken(key))).toEqual([]);
+    const requiresLink = actual.EMAIL_TEMPLATE_DEFINITIONS.filter((definition) => {
+      const entry = TOKEN_LINK_TEMPLATES[definition.key as keyof typeof TOKEN_LINK_TEMPLATES];
+      return entry?.placement === "required" && definition.requiredTokens.includes(entry.link);
+    }).map((definition) => definition.key);
+    expect(requiresLink).toContain("password-reset");
+    expect(requiresLink).toContain("magic-link-login");
+    expect(requiresLink.filter((key) => !emailTemplateCarriesAccessToken(key))).toEqual([]);
+    expect(emailTemplateCarriesAccessToken("booking-pending")).toBe(false);
   });
 });
 

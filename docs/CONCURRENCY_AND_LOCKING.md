@@ -8084,7 +8084,7 @@ claim (`accept` `either-group` and `organiser-child`). The order is unchanged
 and no advisory key is added. Stripe is read before the transaction. Registered
 as `lockDeadCardRefundRow#1`.
 
-#5268 (`INV-PAY-166`): the developer repair `repairDeadCardRefund`
+#5268 (`INV-PAY-167`): the developer repair `repairDeadCardRefund`
 (`src/lib/card-refund-dead-row-repair.ts`, run by
 `pnpm run card-refund:dead-row-repair`) is one more caller of this helper and
 this claim, for procedures A and B, dry run included. It reads Stripe and the

@@ -336,7 +336,11 @@ safe (`browserslist` above is the standing example).
 
 - Keep GitHub Actions default permissions at `contents: read`. Grant elevated
   permissions only on the job that needs them, such as `packages: write` for
-  GHCR publishing on `main`.
+  GHCR publishing on `main`. `deployment-image-contracts.test.ts` fails a
+  workflow whose top-level permissions grant any write, and names each job
+  allowed `contents: write` with its reason (#5613): today the epic branch
+  sync, which merges its pull requests, and the wiki sync, which pushes the
+  wiki.
 - Do not reference GitHub Actions by default branches such as `master` or
   `main`. Use released major tags for trusted first-party and widely used
   actions that Dependabot can track, and use explicit release tags for scanner
@@ -2097,8 +2101,9 @@ its own transaction under the member's credit-ledger advisory lock, re-checking
 the predicate under that lock so a re-run heals nothing. It makes ZERO
 Xero/Stripe/SES calls. The daily credit-reconciliation cron also alerts
 (alert-only, no auto-heal) under the tag
-`credit-reconciliation:orphaned-applied-credits`; a post-fix hit means a NEW
-regression — diagnose before running this script.
+`credit-reconciliation:orphaned-applied-credits`, and Stuck States lists each
+booking under **Cancelled bookings still holding credit** (#4910); a post-fix
+hit means a NEW regression — diagnose before running this script.
 
 Always start with a dry run (the default) against a non-production copy:
 
@@ -2552,6 +2557,25 @@ sign-off goes stale and holds the gate again, so nothing stays "in flight"
 unseen. The census takes no lock, so run it off-peak against
 production; a whole history is read in one transaction, 500 bookings a page.
 
+### The nightly run of both censuses (#4910)
+
+The `booking-money-census` cron job runs this census and `booking-money:census`
+every night at 05:30 club time ([`INV-PAY-166`](invariants/payment-and-settlement.md#inv-pay-166)).
+It is the same code, read-only, with no acknowledgement file, so every finding
+is reported. It records a bounded summary on its `CronJobRun` row (verdict,
+counts per class, up to 20 booking ids per class, the reconciliation totals)
+and emails admins who receive payment failure alerts once per new drift finding
+(a census class on a booking whose records disagree); known classes are never
+emailed, and a night with no new drift sends nothing. Stuck States
+shows the latest good run: drift as **Booking money records disagree**, known
+classes as **Known booking money classes not acknowledged**, and **Money check
+did not run** when the latest run failed or is more than 36 hours old.
+
+What stays operator work: the full report, `--json`, `--fail-on-gap`, checking
+known classes against the owner's `--acknowledged` file, and every repair. Run
+the command above against a non-production copy, or production under a
+SELECT-only role, to see what a finding is.
+
 ### Back-post the booking ledger and open the cut-over gate (#3583)
 
 `pnpm run booking-ledger:back-post` (`scripts/backfill-booking-ledger.ts`) posts
@@ -2896,7 +2920,7 @@ card again** or **Nothing left owed**. A few rows none of those can settle.
 Each one says which procedure below applies, and that guide lists every such
 state and how a refund gets there.
 
-**The tool never moves money and never writes to Xero** (`INV-PAY-166`). It
+**The tool never moves money and never writes to Xero** (`INV-PAY-167`). It
 asks Stripe for nothing but a list of refunds, posts nothing to the booking
 ledger and changes no refunded total. It only corrects the refund's record so
 that a button can settle it, or closes a refund on proof that nothing is owed.

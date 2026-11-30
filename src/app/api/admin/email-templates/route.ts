@@ -33,7 +33,11 @@ import {
   plainTextToEmailBodyHtml,
   sanitiseEmailBodyHtml,
 } from "@/lib/email-body-html";
-import { validateEmailTemplateContent } from "@/lib/email-message-renderer";
+import {
+  savedOverrideTokenLinkProblems,
+  validateEmailTemplateContent,
+} from "@/lib/email-message-renderer";
+import { upgradeTemplateOverride } from "@/lib/email-token-links";
 import { prisma } from "@/lib/prisma";
 import { isSameText } from "@/lib/text-diff";
 import { requireAdmin } from "@/lib/session-guards";
@@ -65,7 +69,12 @@ async function loadOverrides() {
   }).emailTemplateOverride;
 
   if (!delegate) return [];
-  return delegate.findMany();
+  // INV-AUTH-015: a body in the old single-use link form is shown, checked and
+  // sent as its link value; the #2269 strip comparison reads it as stored.
+  return (await delegate.findMany()).map((override) => ({
+    ...upgradeTemplateOverride(override),
+    storedBodyText: override.bodyText,
+  }));
 }
 
 // #2269 (second review): the migration that stripped the authoring notes this
@@ -383,7 +392,7 @@ export async function GET(request: NextRequest) {
     const untouchedSinceStrip =
       stripped !== undefined &&
       (override.subject ?? null) === stripped.newSubject &&
-      (override.bodyText ?? null) === stripped.newBody &&
+      (override.storedBodyText ?? null) === stripped.newBody &&
       override.updatedAt.getTime() <= stripped.createdAt.getTime();
     const strippedAnnotations =
       untouchedSinceStrip && stripped ? stripped.removedAnnotations : [];
@@ -401,6 +410,8 @@ export async function GET(request: NextRequest) {
         : [];
 
     const reasons = [
+      // INV-AUTH-015: the send path sets this row aside, from the same rule.
+      savedOverrideTokenLinkProblems(override).length > 0 ? "token_link_override_set_aside" : null,
       validation.missingRequiredTokens.length > 0
         ? "missing_required_token"
         : null,

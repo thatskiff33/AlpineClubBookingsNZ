@@ -149,6 +149,11 @@ const CREDENTIAL_WRITE_SITES: Record<string, string> = {
     "setIntegrationCredentialInTransaction admin / any",
   "src/app/api/admin/integrations/credentials/route.ts::POST#1":
     "setIntegrationCredential admin / any",
+  // #5520: a Full Admin removes a relay mail service's webhook secret. A
+  // read-modify-write (the page showed a secret is stored), so it names the
+  // version it was shown, as the MiroTalk clear does.
+  "src/app/api/admin/integrations/mail-feedback/credentials/route.ts::DELETE#0":
+    "deleteIntegrationCredential admin / version",
   // #4470: the push secret is stored inside the answer fence's transaction for
   // the connection the registration was sent on, so it is the in-transaction form.
   "src/lib/servernz-push-registration.ts::ensurePushRegistration#0":
