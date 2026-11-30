@@ -14,7 +14,6 @@ import { ibSettlementFigureParagraph } from "@/lib/ib-settlement-figure-note";
 import { duplicateCaptureKeptAction, duplicateCaptureKeptParagraph } from "@/lib/duplicate-capture-kept-note";
 import { supersededCaptureRefusedAction, supersededCaptureRefusedParagraph } from "@/lib/superseded-capture-refused-note";
 import {
-  adminSplitSettlementCancelledLeadParagraph,
   adminSplitSettlementUnpaidLeadParagraph,
   checkoutDayChoreNote,
   duplicateCaptureRefundOutcomeParagraph,
@@ -34,12 +33,8 @@ import {
 import { bookingPaymentDueNote } from "@/lib/email-payment-due-note";
 import { FALLBACK_LODGE_CAPACITY } from "@/lib/lodge-capacity";
 import { BOOKING_URL_TEMPLATE_NAMES } from "@/lib/booking-email-template-contract";
-import { bookingModificationTypeLabel } from "@/lib/booking-money-lines";
-import { bookingBumpReason } from "@/lib/booking-bump-reason";
-import {
-  organiserJoinerAppealRefundSentence,
-  refundRequestApprovedRefundSentence,
-} from "@/lib/booking-modified-email-copy";
+import { refundRequestApprovedRefundSentence } from "@/lib/booking-modified-email-copy";
+import { TEMPLATE_SAMPLE_VALUE_OVERRIDES } from "@/lib/email-message-template-sample-overrides";
 
 type EmailTemplateAudience = "member" | "admin" | "system";
 export type NotificationDeliveryModeValue = "always" | "content_only" | "disabled";
@@ -145,6 +140,9 @@ export const EXTRA_TEMPLATE_TOKENS: Partial<Record<EmailAuditTemplateName, strin
   "booking-review-rejected": ["adminNotes"],
   "split-guest-portion-cancelled": ["bookingReference"],
   "membership-payment-recorded": ["amount"],
+  // #5501: the raw page title behind the composed {{pageTitleLine}}, so an
+  // override saved when the default wrote `Page: {{pageTitle}}` keeps saving.
+  "admin-issue-report": ["pageTitle"],
   // Split-booking parent (#738): a pre-composed sentence describing the
   // provisional non-member portion; empty for a non-split confirmation.
   // #2267: the legacy per-piece promo and door-code tokens left the default
@@ -1654,58 +1652,6 @@ export function sampleValue(token: string): string {
   return token.replace(/[|]/g, " ");
 }
 
-// #2320 review (LOW-4): per-template overrides of the global sampleValue()
-// fallthrough, for the few tokens whose sample must differ by template because
-// their SENDERS compose different text for the same token name. The editor
-// preview is the admin's only picture of what a member reads, so a preview
-// that contradicts its own template (the UNPAID lead paragraph under a
-// cancelled heading) or shows a label the sender never writes ("Notes:" where
-// the send composes "Note from admin:") teaches an admin to distrust it.
-const TEMPLATE_SAMPLE_VALUE_OVERRIDES: Partial<
-  Record<EmailAuditTemplateName, Record<string, string>>
-> = {
-  // The terminal cancellation alert previews the CANCELLED lead paragraph —
-  // the recurring unpaid alert keeps the global sample (the unpaid paragraph).
-  "admin-split-settlement-cancelled": {
-    settlementActionNote: adminSplitSettlementCancelledLeadParagraph(false),
-  },
-  // These two senders compose their own labels around the shared
-  // {{adminNotesLine}} token (src/lib/email/booking.ts), so the preview mirrors
-  // each real send instead of the refund-appeal templates' "Notes:" label.
-  "booking-review-approved": {
-    adminNotesLine: "Note from admin: Reviewed by the committee.\n\n",
-  },
-  "booking-review-rejected": {
-    adminNotesLine: "Reason from admin: No adult guest is listed.\n\n",
-  },
-  // #2269 second review. {{guestLastName}} is now an allowed token again (the
-  // sender still supplies the pre-#2307 pair so an old saved override keeps
-  // naming its guests), and an allowed token gets a preview sample. Left to
-  // sampleValue that sample would be a plausible surname — so an admin who
-  // NEWLY typed {{guestLastName}} would see a name in Preview and get an empty
-  // string on every real send, because sendCheckinReminderEmail supplies it
-  // DELIBERATELY EMPTY (a bare list of surnames cannot be shown truthfully; see
-  // src/lib/email/booking.ts). The preview shows what the send does.
-  "checkin-reminder": {
-    guestLastName: "",
-  },
-  // #3956: the organiser's sentence, not the joiner's card arm the global
-  // {{refundSentence}} sample previews.
-  "group-organiser-joiner-refund": {
-    refundSentence: organiserJoinerAppealRefundSentence("$123.45", "Sam Joiner"),
-  },
-  // #4911 / #5403: each sender's own reason wording, not the bare token name.
-  "admin-stripe-dispute": { reason: "fraudulent" },
-  "admin-booking-bumped": { reason: bookingBumpReason(false) },
-  "group-organiser-extra-invoice": {
-    joinerName: "Sam Joiner",
-    // The sender's own wording of a change (`bookingModificationTypeLabel`).
-    changeSummary: bookingModificationTypeLabel("DATE_CHANGE"),
-    additionalAmount: "$65.00",
-    xeroInvoiceNumber: "INV-0042",
-  },
-};
-
 export const EMAIL_TEMPLATE_DEFINITIONS: EmailTemplateDefinition[] = (
   Object.entries(EMAIL_AUDIT_DEFAULTS) as Array<
     [
@@ -1989,6 +1935,8 @@ const APPROVED_EMAIL_TEMPLATE_TOKENS = [
   "outcomeHeading",
   "outcomeSentence",
   "pageTitle",
+  // #5501: pre-composed "Page title: …" line; empty when the browser sent none.
+  "pageTitleLine",
   "pageUrl",
   "paidAmount",
   "parentName",

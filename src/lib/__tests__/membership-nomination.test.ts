@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const { prismaMock, emailMock, xeroMock, xeroOutboxMock, subscriptionBillingMock } = vi.hoisted(() => ({
   prismaMock: {
     member: {
+      // #5190 PR 3: approval stamps Joined Date on members who have none.
+      updateMany: vi.fn().mockResolvedValue({ count: 0 }),
       findFirst: vi.fn(),
       findMany: vi.fn().mockResolvedValue([]),
     },
@@ -178,6 +180,8 @@ describe("membership nomination workflow", () => {
     const tx = {
       $executeRaw: vi.fn().mockResolvedValue(undefined),
       member: {
+        // #5190 PR 3: approval stamps Joined Date on members who have none.
+        updateMany: vi.fn().mockResolvedValue({ count: 0 }),
         findFirst: vi.fn().mockResolvedValue(null),
         // #2255: creating a family dependant under the applicant checks the
         // applicant's own ancestry against the four-generation cap. The
@@ -353,6 +357,8 @@ describe("membership nomination workflow", () => {
     const tx = {
       $executeRaw: vi.fn().mockResolvedValue(undefined),
       member: {
+        // #5190 PR 3: approval stamps Joined Date on members who have none.
+        updateMany: vi.fn().mockResolvedValue({ count: 0 }),
         findFirst: vi.fn().mockResolvedValue(null),
         // #2255: creating a family dependant under the applicant checks the
         // applicant's own ancestry against the four-generation cap. The
@@ -623,6 +629,8 @@ describe("membership nomination workflow", () => {
     const tx = {
       $executeRaw: vi.fn().mockResolvedValue(undefined),
       member: {
+        // #5190 PR 3: approval stamps Joined Date on members who have none.
+        updateMany: vi.fn().mockResolvedValue({ count: 0 }),
         findFirst: vi.fn().mockResolvedValue(null),
         // #2255: the resolved source is validated before it is stored, which
         // reads the source row back on the same client.
@@ -784,6 +792,12 @@ describe("membership nomination workflow", () => {
     expect(dependentData.profileCompletedAt).toBe(applicantData.profileCompletedAt);
     expect(dependentData.detailsConfirmedAt).toBe(applicantData.detailsConfirmedAt);
     expect(dependentData.onboardingConfirmedAt).toBe(applicantData.onboardingConfirmedAt);
+    // #5190 PR 3: every member the approval created joins today, the frozen
+    // clock's club day, unless a Joined Date is already recorded.
+    expect(tx.member.updateMany).toHaveBeenCalledWith({
+      where: { id: { in: ["member-1", "member-2"] }, joinedDate: null },
+      data: { joinedDate: new Date("2026-07-01T00:00:00.000Z") },
+    });
 
     const bookingDb = {
       familyGroupMember: {
@@ -793,6 +807,8 @@ describe("membership nomination workflow", () => {
         ]),
       },
       member: {
+        // #5190 PR 3: approval stamps Joined Date on members who have none.
+        updateMany: vi.fn().mockResolvedValue({ count: 0 }),
         findMany: vi.fn().mockResolvedValue([
           { id: "member-1", active: true, canLogin: true, ageTier: "ADULT" },
         ]),
@@ -958,6 +974,8 @@ describe("membership nomination workflow", () => {
     const tx = {
       $executeRaw: vi.fn().mockResolvedValue(undefined),
       member: {
+        // #5190 PR 3: approval stamps Joined Date on members who have none.
+        updateMany: vi.fn().mockResolvedValue({ count: 0 }),
         findFirst: vi.fn().mockResolvedValue(null),
         findMany: vi.fn(async ({ where }: any) =>
           where?.id?.in
@@ -1053,6 +1071,8 @@ describe("membership nomination workflow", () => {
     const tx = {
       $executeRaw: vi.fn().mockResolvedValue(undefined),
       member: {
+        // #5190 PR 3: approval stamps Joined Date on members who have none.
+        updateMany: vi.fn().mockResolvedValue({ count: 0 }),
         findFirst: vi.fn().mockResolvedValue(null),
         create: vi.fn().mockResolvedValue({
           id: "member-1",
@@ -1145,6 +1165,8 @@ describe("membership nomination workflow", () => {
     const tx = {
       $executeRaw: vi.fn().mockResolvedValue(undefined),
       member: {
+        // #5190 PR 3: approval stamps Joined Date on members who have none.
+        updateMany: vi.fn().mockResolvedValue({ count: 0 }),
         findFirst: vi.fn().mockResolvedValue(null),
         create: vi.fn().mockResolvedValue({
           id: "member-1",
@@ -1224,6 +1246,8 @@ describe("membership nomination workflow", () => {
     const tx = {
       $executeRaw: vi.fn().mockResolvedValue(undefined),
       member: {
+        // #5190 PR 3: approval stamps Joined Date on members who have none.
+        updateMany: vi.fn().mockResolvedValue({ count: 0 }),
         findFirst: vi.fn().mockResolvedValue(null),
         create: vi.fn().mockResolvedValue({
           id: "member-1",
@@ -1467,6 +1491,8 @@ describe("membership nomination workflow", () => {
         findUnique: vi.fn().mockResolvedValue(application),
       },
       member: {
+        // #5190 PR 3: approval stamps Joined Date on members who have none.
+        updateMany: vi.fn().mockResolvedValue({ count: 0 }),
         findMany: vi.fn().mockResolvedValue([
           {
             id: "nom-2",
