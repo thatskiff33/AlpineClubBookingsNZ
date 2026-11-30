@@ -169,7 +169,13 @@ export async function assertConversionApprovable(
   );
 }
 
-/** The officers' record of where a conversion's credit came from. */
-export function conversionAuditClause(reading: Pick<ConversionReading, "kind" | "xeroDocumentId"> | null): string {
-  return reading ? ` Converted from Xero ${KIND_WORD[reading.kind]} ${reading.xeroDocumentId}; no credit note raised.` : "";
+/**
+ * The officers' record of where a conversion's credit comes from: the request
+ * names the snapshot row; approval, having read Xero, names the document.
+ */
+export function conversionAuditClause(xeroCashCreditId: string | null, reading?: ConversionReading | null): string {
+  if (!xeroCashCreditId) return "";
+  return reading
+    ? ` Converted from Xero ${KIND_WORD[reading.kind]} ${reading.xeroDocumentId}; no credit note raised.`
+    : ` Converts Xero overpayment or prepayment record ${xeroCashCreditId}.`;
 }

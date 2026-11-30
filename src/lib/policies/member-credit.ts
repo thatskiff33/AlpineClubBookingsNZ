@@ -40,6 +40,26 @@ export function assertGrantAccountMatchesAmount(
   }
 }
 
+/**
+ * Where a positive adjustment's money comes from: a grant account (a Xero
+ * credit note is raised at approval), or, for a conversion (#5204), the Xero
+ * overpayment or prepayment that already holds it (no note is ever raised).
+ */
+export type AdminAdjustmentSource = AdminCreditGrantAccount | { xeroCashCreditId: string } | null;
+
+/** The account or document a request stores, refusing a source its amount cannot have. */
+export function resolveAdjustmentSource(
+  amountCents: number,
+  source: AdminAdjustmentSource,
+): { grantAccount: AdminCreditGrantAccount | null; xeroCashCreditId: string | null } {
+  if (source !== null && typeof source === "object") {
+    if (amountCents <= 0) throw new MemberCreditValidationError("A conversion adds credit: enter a positive amount.");
+    return { grantAccount: null, xeroCashCreditId: source.xeroCashCreditId };
+  }
+  assertGrantAccountMatchesAmount(amountCents, source);
+  return { grantAccount: amountCents > 0 ? source : null, xeroCashCreditId: null };
+}
+
 export interface CreditAmountEntry {
   amountCents: number;
 }
