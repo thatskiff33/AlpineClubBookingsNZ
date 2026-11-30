@@ -30,11 +30,14 @@
 #    any `Set-Cookie` the dashboard sends for an app cookie name, and a browser
 #    ignores an empty one (RFC 6265 section 5.2, step 2).
 #
-# The dashboard needs none of these cookies: its data export uses its own
-# token (LEGACY_DASHBOARD_EXPORT_TOKEN). `forward_auth` still receives them,
-# because it is how the app recognises the officer: `header_up` changes only
-# the request this `reverse_proxy` sends, and Caddy runs `forward_auth` before
-# `reverse_proxy` in a `handle` block.
+# So the dashboard no longer receives any cookie the app sets. The app's data
+# export at /api/finance/legacy-dashboard/bookings needs a signed-in finance
+# viewer as well as LEGACY_DASHBOARD_EXPORT_TOKEN, so a dashboard that fetched
+# it from its own server by passing on the officer's cookie no longer can; one
+# that fetches it from the officer's browser is unaffected. `forward_auth`
+# still receives the cookies, because it is how the app recognises the
+# officer: `header_up` changes only the request this `reverse_proxy` sends,
+# and Caddy runs `forward_auth` before `reverse_proxy` in a `handle` block.
 #
 # The app cookie names, in one alternation repeated in the three rules (keep
 # them identical):
