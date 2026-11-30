@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { auth } from "@/lib/auth";
+import { signInChallengeOwed } from "@/lib/officer-two-factor-claims";
 import { buildLoginPath, getExplicitCallbackUrl } from "@/lib/auth-redirect";
 import { readFamilyInviteReturnCookieValue } from "@/lib/family-invite-return-address-cookie";
 import {
@@ -72,9 +73,9 @@ export default async function TwoFactorEnrollPage({
     },
   });
 
-  const moduleChallengePending =
-    session.user.twoFactorRequired && !session.user.twoFactorVerified;
-  if (!moduleChallengePending) {
+  const challengePending =
+    signInChallengeOwed(session.user) && !session.user.twoFactorVerified;
+  if (!challengePending) {
     // A required officer can open the same panel when the club-wide module
     // is off, until they have an authenticator app. A passkey is added from
     // the profile card and does not come through here.

@@ -2942,7 +2942,8 @@ mispricing a booking.
   by a re-read. The officer factor reset (`clearMemberSecondFactors`, from the
   Full Admin route and `pnpm run auth:reset-factors`) takes it, clears every
   factor and stamps `factorsResetAt` and `sessionsRevokedAt` (and, for a
-  required officer, a missing grace stamp, in the same `UPDATE`). Each enrolment
+  required officer once officer sign-in is on, a missing grace stamp, in the
+  same `UPDATE`). Each enrolment
   writer (`enrollTwoFactor`, `replaceRecoveryCodes`,
   `verifyPasskeyRegistration`) takes it through `assertEnrolmentNotSuperseded`
   and refuses a session issued before the reset. `deletePasskey` takes it

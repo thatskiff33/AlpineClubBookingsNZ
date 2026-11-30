@@ -227,6 +227,32 @@ describe("passkey on the sign-in challenge (#4617)", () => {
   });
 });
 
+describe("an officer's sign-in challenge (ALP-810)", () => {
+  it("offers the passkey and a recovery code, never the emailed code", () => {
+    render(
+      <TwoFactorVerifyPanel
+        callbackUrl={deepLink}
+        enrolledMethod="EMAIL"
+        hasPasskey
+        emailAccepted={false}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Use your passkey" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: /Email/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Send email code/ })).toBeNull();
+    expect(screen.getByRole("button", { name: /Recovery/ })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByLabelText("Recovery code")).toBeVisible();
+  });
+
+  it("keeps the app code for an officer on the authenticator app", () => {
+    render(
+      <TwoFactorVerifyPanel callbackUrl={deepLink} enrolledMethod="TOTP" emailAccepted={false} />,
+    );
+    expect(screen.getByRole("button", { name: /App/ })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByLabelText("Two-factor code")).toBeVisible();
+  });
+});
+
 // A browser's implicit submission (#4952): Enter in a field clicks the form's
 // default button — its first submit button — and does nothing when that button
 // is disabled or there is no form. jsdom does not do this on a key press.
