@@ -705,7 +705,9 @@ function blankTemplateLiteral(
     if (char === "$" && source[index + 1] === "{") {
       endRun(index);
       const inner = blankCode(source, index + 2, true, spans);
-      out += `\${${inner.code}`;
+      // The opener stays verbatim, `${` at its own offsets. A plain string
+      // needs no escape to keep it from opening an interpolation (#5613).
+      out += "${" + inner.code;
       index = inner.next;
       runStart = index;
       continue;

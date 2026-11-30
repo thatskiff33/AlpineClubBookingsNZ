@@ -17,6 +17,7 @@ import type { OrganiserBilling } from "@/lib/organiser-billing";
 import { CLUB_NAME } from "@/config/club-identity";
 import { formatCents as formatMoneyCents } from "@/lib/utils";
 import { sendEmail } from "./core";
+import { buildTokenLink } from "@/lib/email-token-links";
 import {
   bookingOwnerEmailContext,
   classifyBookingOwnerContext,
@@ -44,8 +45,7 @@ export async function sendGroupBookingJoinVerificationEmail(params: {
   guestCount: number;
   expiresAt: Date;
 }) {
-  const baseUrl = process.env.NEXTAUTH_URL || "http://localhost:3000";
-  const verifyUrl = `${baseUrl}/join/verify/${params.token}`;
+  const verifyUrl = buildTokenLink("group-join-verify", params.token);
 
   await sendEmail({
     to: params.email,
@@ -62,7 +62,6 @@ export async function sendGroupBookingJoinVerificationEmail(params: {
     templateName: "group-booking-join-verification",
     templateData: {
       firstName: params.firstName,
-      token: params.token,
       verifyUrl,
       checkIn: emailCalendarDay(params.checkIn),
       checkOut: emailCalendarDay(params.checkOut),

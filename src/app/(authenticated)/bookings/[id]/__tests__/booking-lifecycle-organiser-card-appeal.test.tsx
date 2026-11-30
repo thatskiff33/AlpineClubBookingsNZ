@@ -47,7 +47,7 @@ function render(options: {
 describe("booking page organiser-card appeal while the group refund is pending (#3956)", () => {
   it("hides the appeal button and says the appeal waits", () => {
     const html = render({ maxRefundableCents: 0, organiserCardAppealPending: true });
-    expect(html).toContain(WAITING.replace("'", "&#x27;"));
+    expect(html).toContain(WAITING.replaceAll("'", "&#x27;"));
     expect(html).not.toContain("<button");
   });
 

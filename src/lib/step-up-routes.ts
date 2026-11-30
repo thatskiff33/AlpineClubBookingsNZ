@@ -96,6 +96,7 @@ export const STEP_UP_ROUTES = [
   { method: "POST", file: "src/app/api/admin/backups/restore/route.ts" },
   { method: "POST", file: "src/app/api/admin/backups/config/route.ts" },
   { method: "POST", file: "src/app/api/admin/integrations/credentials/route.ts" },
+  { method: "DELETE", file: "src/app/api/admin/integrations/mail-feedback/credentials/route.ts" },
   { method: "POST", file: "src/app/api/admin/integrations/mirotalk/credentials/route.ts" },
   { method: "DELETE", file: "src/app/api/admin/integrations/mirotalk/credentials/route.ts" },
   { method: "PUT", file: "src/app/api/admin/integrations/mirotalk/route.ts" },
