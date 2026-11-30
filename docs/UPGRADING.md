@@ -158,6 +158,68 @@ as a red flag and check the release notes before deploying.
 
 ## Unreleased
 
+### An authenticator code is accepted once (#5610)
+
+Nothing to do: the usual migration step adds one nullable column,
+`Member.totpLastAcceptedStep`, which records the time step of the last
+authenticator-app code each member used. Existing members start with none
+recorded; their next accepted code sets it.
+
+During the blue/green switch the server still on the previous release neither
+reads nor records the step, so until it has drained:
+
+- a code it accepts is not recorded, and it can accept a code the new release
+  has already used;
+- if it enrols or clears an authenticator it leaves the previous step in place,
+  so a new authenticator's codes can be refused (and counted as failed
+  attempts) for up to about a minute after the last code the new release
+  accepted;
+- its failed-attempt count is still read and written back, so failures it
+  records at the same moment can count as one, and a failure it records below
+  the limit clears a lockout the new release set.
+
+All of this ends when the previous release has drained. A rollback to the
+previous release leaves the column in place, unused; upgrading again picks it
+up.
+
+See [Single-use authenticator codes](SECURITY.md#single-use-authenticator-codes-5610).
+
+### The legacy dashboard route no longer forwards the app's cookies (#5611)
+
+Only for an installation with `CADDY_LEGACY_ROUTES=on`. With the route off
+(the default), there is nothing to do.
+
+What changes: Caddy now removes every cookie the app's own code sets, and
+every Auth.js cookie including the session cookie, from each
+`/finance-legacy*` request before forwarding it to the dashboard. The
+dashboard's responses cannot set or clear those cookies: Caddy empties a
+`Set-Cookie` for one of their names or with no cookie name, and removes any
+`Clear-Site-Data` header. The dashboard's own cookies pass through unchanged,
+and so do cookies that third-party scripts the club turns on set on the app's
+address. Officers sign in to the app as before, and the app still checks each
+request first.
+
+What that means for the dashboard's data: the app's export
+(`/api/finance/legacy-dashboard/bookings`) is unchanged and still needs a
+signed-in finance viewer as well as `LEGACY_DASHBOARD_EXPORT_TOKEN`. A
+dashboard behind this route no longer has the officer's cookie, and fetching
+the export from the browser would need the token in the page, which
+`CONFIGURATION.md` says not to do. So in practice the export is not available
+to a dashboard behind this route.
+
+Check the dashboard once the release is serving: sign in as a finance viewer,
+open `https://<DOMAIN>/finance-legacy/`, and confirm the dashboard loads and
+shows current data.
+
+If it loads but its data stops updating, the dashboard depends on the export.
+Keep the route off (`CADDY_LEGACY_ROUTES=off`). A separate hostname for the
+dashboard is the stronger setup, but on its own it does not restore the
+export: the export still needs a signed-in finance viewer, and the app does not
+let a page on another hostname read it.
+
+Read `DEPLOYMENT.md` → "Hostnames and DNS records" for what turning the route
+on accepts.
+
 ---
 
 ## v0.14.0 → v0.15.0

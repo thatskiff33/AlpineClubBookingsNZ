@@ -318,7 +318,7 @@ Prefix `INV-PAY`.
 | `INV-PAY-064` | Recovery replays close debt only when the ask exists; edit-time answer |
 | `INV-PAY-072` | Repair pass dates the primary invoice from operation history; unrequested shares traced |
 | `INV-PAY-065` | Card refunds cap before claiming, task-keyed; anchor is the original edit |
-| `INV-PAY-066` | Live fence on money doors for pre-#4317 reviews; three DB constraints |
+| `INV-PAY-066` | Edit fence for pre-#4317 reviews retired (#4344 C2); three DB constraints |
 | `INV-PAY-002` | Account credit is consumed only at `PAYMENT_PENDING`; a draft election spends nothing |
 | `INV-PAY-003` | The edit path writes an election only onto DRAFT, AWAITING_REVIEW and PAYMENT_PENDING |
 | `INV-PAY-004` | Members edit own drafts; draft edits move no money or capacity |
@@ -488,7 +488,7 @@ Prefix `INV-MOD`.
 | `INV-MOD-038` | Legacy: three consumers read a re-based total; none restates a bill |
 | `INV-MOD-039` | Superseded for edits and re-bases; the grain test survives in a census |
 | `INV-MOD-040` | An edit writes valued amounts again; estimate sources still prohibited |
-| `INV-MOD-041` | Every edit door prices; the legacy open-review fence still refuses |
+| `INV-MOD-041` | Every edit door prices; the open-review fence is retired |
 | `INV-MOD-042` | No door parks or freezes money; promotion changes are applied |
 | `INV-MOD-043` | The in-progress promo notice is built even where nothing calls for it |
 | `INV-MOD-044` | The five edit doors, each priced from stored data |
@@ -988,6 +988,7 @@ File: [`invariants/integrations.md`](invariants/integrations.md). Prefix
 | `INV-INT-043` | A stranded QUEUED email is re-sent once or flagged, never twice |
 | `INV-INT-044` | A bounce or complaint changes only the email and address named |
 | `INV-INT-045` | A deduction of noted credit corrects its Xero note once |
+| `INV-INT-046` | An owed alert the database refuses is spooled, then sent once |
 
 ## Operations
 
@@ -1100,6 +1101,7 @@ headings the index keeps verbatim.
 | `INV-AUTH-011` | Address sign-in limits exempt signout/session; refusals show a network wait |
 | `INV-AUTH-012` | Officers use an app or passkey after grace |
 | `INV-AUTH-013` | Password work off the event loop; unusable placeholders; proof-time upgrade; refusal top-up |
+| `INV-AUTH-014` | An authenticator code is accepted once, by one guarded claim |
 
 ## AI App Connections
 
