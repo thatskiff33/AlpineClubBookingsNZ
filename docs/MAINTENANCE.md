@@ -336,7 +336,11 @@ safe (`browserslist` above is the standing example).
 
 - Keep GitHub Actions default permissions at `contents: read`. Grant elevated
   permissions only on the job that needs them, such as `packages: write` for
-  GHCR publishing on `main`.
+  GHCR publishing on `main`. `deployment-image-contracts.test.ts` fails a
+  workflow whose top-level permissions grant any write, and names each job
+  allowed `contents: write` with its reason (#5613): today the epic branch
+  sync, which merges its pull requests, and the wiki sync, which pushes the
+  wiki.
 - Do not reference GitHub Actions by default branches such as `master` or
   `main`. Use released major tags for trusted first-party and widely used
   actions that Dependabot can track, and use explicit release tags for scanner

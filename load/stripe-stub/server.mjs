@@ -55,12 +55,15 @@ export function parseStripeForm(text) {
   const out = {};
   for (const [rawKey, value] of new URLSearchParams(text || "")) {
     const parts = rawKey.split("[").map((part, i) => (i === 0 ? part : part.replace(/]$/, "")));
-    if (parts.some((part) => ["__proto__", "constructor", "prototype"].includes(part))) {
-      throw new Error("Unsafe Stripe form key");
-    }
     let node = out;
     for (let i = 0; i < parts.length; i += 1) {
       const part = parts[i];
+      // Checked on the very key each read and write below uses, so CodeQL's
+      // js/prototype-polluting-assignment sees the guard (#5613). A throw
+      // discards the whole parse, so a part-built entry never escapes.
+      if (["__proto__", "constructor", "prototype"].includes(part)) {
+        throw new Error("Unsafe Stripe form key");
+      }
       const last = i === parts.length - 1;
       const nextIsIndex = !last && /^\d*$/.test(parts[i + 1]);
       if (Array.isArray(node)) {
