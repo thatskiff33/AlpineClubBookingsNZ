@@ -79,18 +79,34 @@ export function organiserBilledSentence(amount: string, when: "saved" | "quote" 
 }
 
 /**
- * #5288 (`INV-PAY-163`, owner decision 28 Nov 2026): the Internet Banking ask
- * of a "Booking Modified" email, ONE wording for the HTML email and its
- * admin-editable body. An increase billed on the primary invoice the edit
- * raises (`asksAmountNowDue`) asks for the whole amount now due, and says it
- * replaces any earlier ask: two edits before that invoice links would
- * otherwise ask $50, then $100, when $100 is due. Every other Internet Banking
- * increase has its own supplementary invoice, so it is asked as an addition.
+ * THE INTERNET BANKING ASK of a "Booking Modified" email, ONE wording for the
+ * HTML email and its admin-editable body: the figure, which invoice bills it,
+ * the bank reference, and that reconciliation confirms it. Plain text; the
+ * HTML edge escapes it.
+ *
+ * #5288 (`INV-PAY-163`, owner decision 28 Nov 2026): an increase billed on the
+ * primary invoice the edit raises (`asksAmountNowDue`) asks for the whole
+ * amount now due, and says it replaces any earlier ask: two edits before that
+ * invoice links would otherwise ask $50, then $100, when $100 is due.
+ *
+ * #5528 (`INV-PAY-164`, owner decision 27 Nov 2026, "invoice to follow"):
+ * every other Internet Banking increase is billed on a supplementary invoice of
+ * its own, which does not exist yet when this email goes (the outbox raises it
+ * after commit). The email says a separate invoice will follow and names no
+ * invoice number: the primary invoice's number, which it used to quote, is
+ * usually already paid. `sendBookingChangeInvoiceEmail` sends the new number
+ * once Xero has it. The bank reference stays the booking's.
  */
-export function internetBankingAskSentence(amount: string, asksAmountNowDue: boolean): string {
-  return asksAmountNowDue
-    ? `The amount now due on this booking is ${amount} by Internet Banking. This replaces any earlier amount we asked for.`
-    : `An additional Internet Banking payment of ${amount} is required.`;
+export function internetBankingAskNote(params: {
+  amount: string;
+  asksAmountNowDue: boolean;
+  paymentReference?: string | null;
+}): string {
+  const ask = params.asksAmountNowDue
+    ? `The amount now due on this booking is ${params.amount} by Internet Banking. This replaces any earlier amount we asked for. A Xero invoice and payment reference will be used for payment.`
+    : `An additional Internet Banking payment of ${params.amount} is required. A separate invoice for this change will follow.`;
+  const reference = params.paymentReference ? ` Payment reference: ${params.paymentReference}.` : "";
+  return `${ask}${reference} Xero reconciliation confirms the payment before it is treated as paid.`;
 }
 
 /**

@@ -84,24 +84,23 @@ describe("the settlement note", () => {
     );
   });
 
-  it("carries the invoice and reference an internet-banking payment needs", async () => {
-    // The invoice number and the reference are how the member pays: without
-    // them a bank transfer cannot be matched to the booking.
+  it("carries the reference an internet-banking payment needs, and says its invoice will follow (#5528)", async () => {
+    // The reference is how the member pays: without it a bank transfer cannot
+    // be matched to the booking. The addition's own invoice does not exist
+    // yet, so no invoice number is named (`INV-PAY-164`).
     const overrides = {
       additionalAmountCents: 4500,
       additionalPaymentMethod: "INTERNET_BANKING",
-      xeroInvoiceNumber: "INV-0042",
       paymentReference: "TAC-1234",
     };
     const note = await paymentNoteFromSender(overrides);
-    expect(note).toMatch(/An additional Internet Banking payment of \$45\.00 is required/);
-    expect(note).toContain("Xero invoice INV-0042");
-    expect(note).toContain("Payment reference: TAC-1234.");
+    expect(note).toBe(
+      "An additional Internet Banking payment of $45.00 is required. A separate invoice for this change will follow. Payment reference: TAC-1234. Xero reconciliation confirms the payment before it is treated as paid.",
+    );
 
-    // The flat body and the HTML are built by separate code.
+    // The flat body and the HTML are composed from the same note.
     const html = bookingModifiedTemplate(params(overrides), CLUB_FORMAT_TEST);
-    expect(html).toContain("INV-0042");
-    expect(html).toContain("TAC-1234");
+    expect(html).toContain(note);
   });
 });
 

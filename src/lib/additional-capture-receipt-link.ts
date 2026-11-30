@@ -180,6 +180,18 @@ export async function bookingHasPaidUnnamedSupplementary(
 }
 
 /**
+ * A booking change's own card asks: its `PaymentTransaction`s by the change's
+ * stamp, or by its review charge's reason. ONE reading for every question
+ * "was this change asked of a card?" (`INV-SSOT`).
+ */
+export function changeCaptureArms(bookingModificationId: string): Prisma.PaymentTransactionWhereInput[] {
+  return [
+    { bookingModificationId },
+    { reason: buildEditFinancialReviewChargeReason(bookingModificationId) },
+  ];
+}
+
+/**
  * #3953 review round 6 (item 1a): WHETHER A CAPTURE THIS SUPPLEMENTARY INVOICE
  * WOULD RECORD ALREADY HAS A RECEIPT RECORDING IT - its payment linked, its row
  * RUNNING, or a decision stored on it. The supplementary enqueue asks this
@@ -213,12 +225,7 @@ export async function anchorCaptureHasReceipt(
   // can be read from are asked about only for one naming none - the one kind
   // that might be recording them (`bookingHasPaidUnnamedSupplementary`).
   const arms: Prisma.PaymentTransactionWhereInput[] = [
-    ...(input.bookingModificationId
-      ? [
-          { bookingModificationId: input.bookingModificationId },
-          { reason: buildEditFinancialReviewChargeReason(input.bookingModificationId) },
-        ]
-      : []),
+    ...(input.bookingModificationId ? changeCaptureArms(input.bookingModificationId) : []),
     ...(input.paymentIntentId ? [{ stripePaymentIntentId: input.paymentIntentId }] : []),
     ...(input.paymentIntentId ? [] : [unattributedCapturesWhere(input.bookingId)]),
   ];

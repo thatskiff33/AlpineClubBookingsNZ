@@ -733,7 +733,6 @@ describe("booking-modified default body (#2267)", () => {
     additionalPaymentMethod?: "STRIPE" | "INTERNET_BANKING";
     asksAmountNowDue?: boolean;
     paymentReference?: string | null;
-    xeroInvoiceNumber?: string | null;
   }): Promise<{ templateData: EmailTemplateData; html: string }> {
     const { sendBookingModifiedEmail } = await import("../email/booking");
     await sendBookingModifiedEmail({
@@ -897,21 +896,23 @@ describe("booking-modified default body (#2267)", () => {
   });
 
   it("carries the additional-payment story through the pre-composed note", async () => {
-    const { templateData } = await captureModified({
+    const { html, templateData } = await captureModified({
       newFinalPriceCents: 37000,
       additionalAmountCents: 7000,
       additionalPaymentMethod: "INTERNET_BANKING",
       paymentReference: "ABC123",
-      xeroInvoiceNumber: "INV-100",
     });
 
+    // #5528: an addition is billed on a supplementary invoice that does not
+    // exist yet, so both forms say it will follow and name no invoice.
     const rendered = renderDefaultBody("booking-modified", templateData);
-    expect(rendered).toContain(
-      "An additional Internet Banking payment of $70.00 is required.",
-    );
-    expect(rendered).toContain("Xero invoice INV-100");
-    expect(rendered).toContain("Payment reference: ABC123.");
-    expect(rendered).not.toContain("This replaces any earlier amount");
+    for (const body of [rendered, html]) {
+      expect(body).toContain("An additional Internet Banking payment of $70.00 is required. A separate invoice for this change will follow.");
+      expect(body).toContain("Payment reference: ABC123.");
+      expect(body).not.toContain("This replaces any earlier amount");
+      expect(body).not.toContain("will be used for payment");
+    }
+    expect(templateData.xeroInvoiceNumber).toBe("");
     expectCleanBody(rendered);
   });
 

@@ -16,6 +16,8 @@ import { prisma } from "./prisma";
 import { storedShortBookingId } from "@/lib/booking-reference";
 import { resolveOrganiserBilling, resolveOrganiserXeroContact } from "@/lib/organiser-billing";
 import { sendGroupOrganiserExtraInvoiceEmail } from "@/lib/email/groups";
+import { sendBookingChangeInvoiceEmail } from "@/lib/email/booking";
+import { changeCaptureArms } from "@/lib/additional-capture-receipt-link";
 import { ORGANISER_EXTRA_WAIVED_UNRAISED_CODE, organiserExtraWaivedBeforeRaised, readOrganiserExtraState } from "@/lib/organiser-extra-state";
 import { bookingOwner } from "@/lib/booking-owner";
 import logger from "@/lib/logger";
@@ -565,6 +567,39 @@ export async function createXeroSupplementaryInvoice(params: {
           modificationType: bookingModification?.modificationType ?? "BATCH_MODIFY",
         }, params.format);
       }
+    } else if (
+      !requestedRecordPayment &&
+      booking.payment?.source === "INTERNET_BANKING" &&
+      !(await changeWasAskedOfCard(bookingModificationId))
+    ) {
+      // #5528 (`INV-PAY-164`, owner decision 27 Nov 2026, "invoice to follow"):
+      // an Internet Banking booking's change is billed here, unpaid, and the
+      // member's "Booking Modified" email said a separate invoice would follow.
+      // Its number exists only now. Asked of the CALLER's instruction, not the
+      // #4494 downgrade above, which raises a gap invoice unpaid because cash
+      // already covers it; and never for a change asked of a card, whose
+      // invoice an officer's retry also raises unpaid where the capture's own
+      // receipt records the payment. Queued before the row completes, as the
+      // organiser's notice is: a failure fails the row, and its replay is
+      // answered by Xero with this same invoice, whose id keys the notice once.
+      const owner = bookingOwner(booking);
+      if (owner.member.email) {
+        await sendBookingChangeInvoiceEmail({
+          bookingId,
+          recipientMemberId: owner.memberId,
+          email: owner.member.email,
+          firstName: owner.member.firstName,
+          checkIn: booking.checkIn,
+          checkOut: booking.checkOut,
+          invoiceId: created.invoiceID,
+          invoiceNumber: created.invoiceNumber,
+          amountCents: netAmountCents,
+          paymentReference: booking.payment.reference,
+          lodgeId: booking.lodgeId,
+        }, params.format);
+      } else {
+        logger.warn({ bookingId, invoiceId: created.invoiceID }, "No address to send an Internet Banking change's invoice number to");
+      }
     }
     await completeXeroSyncOperation(operationClaim!, {
       status: paymentError ? "PARTIAL" : "SUCCEEDED",
@@ -687,4 +722,16 @@ async function readKeptLateCaptureChargeDate(
   });
   if (task?.status !== "DISMISSED") return null;
   return readStripeCaptureDocumentDate(paymentIntentId, await readClubTimeZoneOutsideRequest());
+}
+
+/**
+ * #5528: whether a booking change was put to a card - an Internet Banking
+ * booking paid with credit is asked by card (#3502) - so its invoice is no
+ * Internet Banking ask of the member's, however it was raised.
+ */
+async function changeWasAskedOfCard(bookingModificationId: string): Promise<boolean> {
+  const asks = await prisma.paymentTransaction.count({
+    where: { kind: "ADDITIONAL", source: "STRIPE", OR: changeCaptureArms(bookingModificationId) },
+  });
+  return asks > 0;
 }

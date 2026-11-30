@@ -66,6 +66,11 @@ const EMAIL_AUDIT_DEFAULTS_BASE = {
     "defaultSubject": "Booking Modified - {{CLUB_LODGE_NAME}}",
     "defaultBody": "Booking Modified\n\nHi {{firstName}}, your booking has been updated.\n\n{{modificationTypeLabel}}\n\n{{changeSummary}}\n{{paymentNote}}\n\n{{calendarUpdateNote}}\n\nYou can view your updated booking details from your account.\n\nView Booking: {{BASE_URL}}/bookings"
   },
+  // #5528 (`INV-PAY-164`): the supplementary invoice an Internet Banking change is billed on.
+  "booking-change-invoice": {
+    "defaultSubject": "Invoice for your booking change - {{CLUB_LODGE_NAME}}",
+    "defaultBody": "Invoice for Your Booking Change\n\nHi {{firstName}}, the invoice for the recent change to your booking is ready. Please pay it by internet banking.\n\nCheck-in: {{checkIn}}\nCheck-out: {{checkOut}}\nAmount to pay: {{additionalAmount}}\nInvoice number: {{xeroInvoiceNumber}}\nPayment reference: {{paymentReference}}\n\nPlease quote the payment reference above when you pay, so the club can match your payment to your booking.\n\nIf you need the club's bank details or think this invoice is wrong, contact the club at {{SUPPORT_EMAIL}}.\n\nView Booking: {{BASE_URL}}/bookings"
+  },
   "checkin-reminder": {
     "defaultSubject": "Check-in Reminder - {{CLUB_LODGE_NAME}}",
     "defaultBody": "Check-in Reminder\n\nHi {{firstName}}, your lodge stay begins tomorrow!\n\nCheck-in: {{checkIn}}\nCheck-out: {{checkOut}}\nGuests: {{guestCount}}\n\nGuest list:\n\n{{guestName}}\n\n{{choreListNote}}Please ensure you arrive prepared for alpine conditions. Check the weather forecast before departing.\n\n{{CLUB_LODGE_TRAVEL_NOTE}}\n\nView Booking: {{BASE_URL}}/bookings"

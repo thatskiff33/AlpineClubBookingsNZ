@@ -210,6 +210,7 @@ export const REGISTRY_KEY_RENDERERS: Record<string, string> = {
   "booking-confirmed": "bookingConfirmedTemplate",
   "booking-guests-cancelled": "bookingGuestsCancelledTemplate",
   "booking-modified": "bookingModifiedTemplate",
+  "booking-change-invoice": "bookingChangeInvoiceTemplate",
   "booking-pending": "bookingPendingTemplate",
   "booking-policy-exception-approved": "bookingPolicyExceptionApprovedTemplate",
   "booking-policy-exception-refused": "bookingPolicyExceptionRefusedTemplate",
