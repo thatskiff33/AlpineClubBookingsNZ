@@ -59,6 +59,7 @@ let coverage: typeof import("@/lib/invoice-clearing-amount");
 let lots: typeof import("@/lib/xero-applied-credit-lots");
 let cashQueue: typeof import("@/lib/xero-cash-credits");
 let legacyRepair: typeof import("@/lib/xero-applied-credit-allocation-repair");
+let holdEvidence: typeof import("@/lib/internet-banking-hold-payment-evidence");
 let role: SuiteEnvironmentRoleDeclaration | undefined;
 
 (RUN ? describe : describe.skip)("overpayment-backed credit spent and returned - real PostgreSQL (#5204)", { timeout: 60_000 }, () => {
@@ -158,6 +159,7 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     lots = await import("@/lib/xero-applied-credit-lots");
     cashQueue = await import("@/lib/xero-cash-credits");
     legacyRepair = await import("@/lib/xero-applied-credit-allocation-repair");
+    holdEvidence = await import("@/lib/internet-banking-hold-payment-evidence");
     await clean();
     await db.member.deleteMany({ where: { id: MEMBER_ID } });
     await db.lodgeSettings.deleteMany({ where: { lodgeId: LODGE_ID } });
@@ -203,6 +205,26 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
 
     await engine.allocateAppliedCreditForBooking(BOOKING_ID);
     expect(liveCashAllocations()).toHaveLength(1);
+  });
+
+  it("never reads its own overpayment allocation as money paid towards the invoice, while an operator's still is", async () => {
+    await seed();
+    await engine.allocateAppliedCreditForBooking(BOOKING_ID);
+    const hold = { id: PAYMENT_ID, bookingId: BOOKING_ID, xeroInvoiceId: invoiceId, xeroInvoiceNumber: null };
+
+    // What the hold expiry and the cancel ask before they release or refund: nothing was paid.
+    await expect(holdEvidence.readHoldPaymentEvidence(hold)).resolves.toMatchObject({ kind: "unpaid" });
+
+    // Still nothing after a part-refund cancel has returned some of it and kept the rest allocated.
+    await cancelWithRefund(4_000);
+    await worker.returnCashCreditForBooking(await returnPayload());
+    expect(liveCashAllocations().map((allocation) => allocation.amountCents)).toEqual([2_000]);
+    await expect(holdEvidence.readHoldPaymentEvidence(hold)).resolves.toMatchObject({ kind: "unpaid" });
+
+    // Member money an operator applied in Xero from another overpayment is a payment, at its own amount.
+    const transfer = fake.createCashCredit(`${P}-transfer`, "OVERPAYMENT", contactId, 5_000, "2026-06-20").cashCreditID;
+    fake.allocateCashCredit(`${P}-operator`, transfer, invoiceId, 5_000);
+    await expect(holdEvidence.readHoldPaymentEvidence(hold)).resolves.toMatchObject({ kind: "paid", paidCents: 5_000, cashComplete: true });
   });
 
   it("adopts the allocation Xero made when the app died before recording it", async () => {

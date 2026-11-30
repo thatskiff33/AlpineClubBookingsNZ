@@ -132,6 +132,11 @@ export function xeroTransport(fake: XeroFake) {
       ? { PaymentType: "ACCRECPAYMENT", Invoice: { InvoiceID: p.invoiceID } }
       : { PaymentType: "ARCREDITPAYMENT", CreditNote: { CreditNoteID: p.creditNoteID } }),
   });
+  const appliedCashCredits = (state: Snapshot, invoiceID: string, kind: "OVERPAYMENT" | "PREPAYMENT") =>
+    state.cashCredits.filter(c => c.kind === kind).flatMap(c => {
+      const appliedCents = state.cashAllocations.filter(a => a.cashCreditID === c.cashCreditID && a.invoiceID === invoiceID).reduce((sum, a) => sum + a.amountCents, 0);
+      return appliedCents === 0 ? [] : [{ [kind === "OVERPAYMENT" ? "OverpaymentID" : "PrepaymentID"]: c.cashCreditID, Date: c.date, Total: c.totalCents / 100, AppliedAmount: appliedCents / 100 }];
+    });
   const invoices = () => {
     const state = fake.snapshot();
     return invoiceWire(fake).Invoices.map(wire => {
@@ -142,6 +147,9 @@ export function xeroTransport(fake: XeroFake) {
         ...(invoice.reference === undefined ? {} : { Reference: invoice.reference }),
         AmountPaid: invoice.amountPaidCents / 100, AmountCredited: invoice.amountCreditedCents / 100,
         Payments: state.payments.filter(p => p.invoiceID === invoice.invoiceID && p.status !== "DELETED").map(paymentWire),
+        // #5204: the overpayments and prepayments applied to the invoice, one entry per document, as Xero lists them.
+        Overpayments: appliedCashCredits(state, invoice.invoiceID, "OVERPAYMENT"),
+        Prepayments: appliedCashCredits(state, invoice.invoiceID, "PREPAYMENT"),
       };
     });
   };
