@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
-import { EditPriceChangedError } from "@/lib/edit-quoted-figures";
+import { EditPriceChangedError, unchangedPriceQuotedFigures } from "@/lib/edit-quoted-figures";
 
 // #4924, #5238 (`INV-MOD-062`): the save door's half of "an edit settles only the
 // figures the member was shown". The comparison itself is pinned by
@@ -48,6 +48,9 @@ const previewed = {
   priceDiffCents: -12_000,
   changeFeeCents: 0,
   netChargeCents: -12_000,
+  unpaidAskOffsetCents: 0,
+  cardRefundAmountCents: 12_000,
+  accountCreditAmountCents: 12_000,
 };
 const fresh = { ...previewed, changeFeeCents: 3_000, netChargeCents: -9_000 };
 
@@ -105,7 +108,7 @@ describe("PUT /api/bookings/[id]/modify-dates quoted figures (#4924)", () => {
 
   it("binds the admin date shift too", async () => {
     h.authorizationRole.mockReturnValue("ADMIN");
-    const shiftFigures = { newFinalPriceCents: 30_000, priceDiffCents: 0, changeFeeCents: 0, netChargeCents: 0 };
+    const shiftFigures = unchangedPriceQuotedFigures(30_000);
     h.adminShiftBookingDates.mockRejectedValue(
       new EditPriceChangedError({ ...shiftFigures, newFinalPriceCents: 31_000 }),
     );

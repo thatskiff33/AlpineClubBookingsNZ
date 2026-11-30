@@ -38,6 +38,9 @@ const PREVIEWED = {
   priceDiffCents: -5000,
   changeFeeCents: 0,
   netChargeCents: -5000,
+  unpaidAskOffsetCents: 0,
+  cardRefundAmountCents: 5000,
+  accountCreditAmountCents: 5000,
 };
 const FRESH = { ...PREVIEWED, changeFeeCents: 2500, netChargeCents: -2500 };
 
@@ -183,6 +186,34 @@ describe("EditBookingPanel — the save binds the previewed figures (#4924)", ()
     await waitFor(() => expect(modifyCalls()).toHaveLength(2));
     expect(modifyCalls()[1].body).toMatchObject({ quotedFigures: FRESH });
     await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
+  });
+
+  it("on EDIT_PRICE_CHANGED for the split alone (#5516), names the refund the member approved and what it is now", async () => {
+    // Same price and net; the refund tier stepped down between preview and save.
+    const FRESH_SPLIT = { ...PREVIEWED, cardRefundAmountCents: 2500, accountCreditAmountCents: 4000 };
+    modifyResponses = [
+      () => {
+        currentQuote = quote(FRESH_SPLIT);
+        return jsonResponse(
+          {
+            code: "EDIT_PRICE_CHANGED",
+            error: "The price changed since you previewed it. Review and save again.",
+            figures: FRESH_SPLIT,
+          },
+          409,
+        );
+      },
+    ];
+    const onDone = vi.fn();
+    render(<EditBookingPanel booking={booking} onDone={onDone} />);
+    await removeGuestAndSave();
+
+    expect(
+      await screen.findByText(
+        "What you get back changed since you previewed it: the refund of $50.00 is now $25.00. Review the new figures and save again.",
+      ),
+    ).toBeInTheDocument();
+    expect(onDone).not.toHaveBeenCalled();
   });
 
   it("a Save pressed before the latest edit is priced prices it instead of sending the old figures", async () => {

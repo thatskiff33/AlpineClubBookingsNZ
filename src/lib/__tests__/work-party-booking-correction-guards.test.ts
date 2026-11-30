@@ -34,7 +34,6 @@ const h = vi.hoisted(() => ({
   modifyCalls: [] as Array<Record<string, unknown>>,
   takenTransactions: 0,
   /** When set, the doubled edit refuses a save quoted with other figures, as `assertEditQuotedFigures` does. */
-  editFreshFigures: null as Record<string, number> | null,
 }));
 
 const tx = {
@@ -81,20 +80,12 @@ vi.mock("@/lib/booking-row-lock", () => ({ lockBookingRowForOwnerRead: vi.fn(asy
 vi.mock("@/lib/booking-exception-approval", () => ({ reauthorizeBookingOfficerFromDb: vi.fn(async () => true) }));
 vi.mock("@/lib/booking-modify-quote-priced", () => ({ isQuotePricedBooking: vi.fn(async () => false) }));
 vi.mock("@/lib/promo-redemption-slot", () => ({ multiPromoCodesEnabled: vi.fn(async () => false) }));
-vi.mock("@/lib/booking-batch-modification-service", async () => {
-  const { EditPriceChangedError } = await import("@/lib/edit-quoted-figures");
-  return {
-    modifyBookingBatch: vi.fn(async (args: { input: Record<string, unknown> }) => {
-      h.modifyCalls.push(args);
-      const quoted = args.input.quotedFigures as Record<string, number> | undefined;
-      const fresh = h.editFreshFigures;
-      if (quoted && fresh && Object.keys(fresh).some((key) => quoted[key] !== fresh[key])) {
-        throw new EditPriceChangedError(fresh as never);
-      }
-      return h.modified;
-    }),
-  };
-});
+vi.mock("@/lib/booking-batch-modification-service", () => ({
+  modifyBookingBatch: vi.fn(async (args: { input: Record<string, unknown> }) => {
+    h.modifyCalls.push(args);
+    return h.modified;
+  }),
+}));
 
 import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
 import { requireCalendarDate } from "@/lib/club-time";
@@ -183,7 +174,6 @@ beforeEach(() => {
   h.parent = null;
   h.modifyCalls = [];
   h.takenTransactions = 0;
-  h.editFreshFigures = null;
   seedBooking();
   edit({ accountCreditAmountCents: 5_000 });
 });
@@ -417,7 +407,7 @@ describe("an unpaid ask that took the whole reduction (B-L1)", () => {
   });
 });
 
-describe("the edit's own quoted-figures check (INV-MOD-062) runs on the save", () => {
+describe("the correction binds every figure itself, in place of the edit's check (INV-MOD-062, #5516)", () => {
   const saved: WorkPartyCorrectionFigures = {
     previousFinalPriceCents: 20_000,
     newFinalPriceCents: 15_000,
@@ -432,28 +422,21 @@ describe("the edit's own quoted-figures check (INV-MOD-062) runs on the save", (
     settlementMethod: "credit",
   };
 
-  it("hands the edit the preview's figures on apply, and none on a dry run", async () => {
+  it("hands the edit no figures, on apply or on a dry run", async () => {
     await addBookingToWorkParty({ ...common, dryRun: true });
-    expect(h.modifyCalls[0]!.input).not.toHaveProperty("quotedFigures");
     await addBookingToWorkParty({ ...common, dryRun: false, expectedFigures: saved });
-    expect(h.modifyCalls[1]!.input).toMatchObject({
-      quotedFigures: { newFinalPriceCents: 15_000, priceDiffCents: -5_000, changeFeeCents: 0, netChargeCents: -5_000 },
-    });
+    expect(h.modifyCalls).toHaveLength(2);
+    for (const call of h.modifyCalls) expect(call.input).not.toHaveProperty("quotedFigures");
   });
 
-  it("M2: builds the edit's figures from the fee shown, and refuses a save shown another fee", async () => {
-    await addBookingToWorkParty({ ...common, dryRun: false, expectedFigures: { ...saved, changeFeeCents: 0 } });
-    expect(h.modifyCalls.at(-1)!.input).toMatchObject({ quotedFigures: { changeFeeCents: 0, netChargeCents: -5_000 } });
+  it("M2: refuses a save shown another fee", async () => {
     await expect(
       addBookingToWorkParty({ ...common, dryRun: false, expectedFigures: { ...saved, changeFeeCents: 100 } }),
     ).rejects.toBeInstanceOf(WorkPartyCorrectionFiguresChangedError);
-    // The edit was handed the fee shown, net of it, and the save refused on the fee alone.
-    expect(h.modifyCalls.at(-1)!.input).toMatchObject({ quotedFigures: { changeFeeCents: 100, netChargeCents: -4_900 } });
   });
 
-  it("answers the edit's refusal as a figures change, with the figures and choices a fresh dry run gives", async () => {
-    // The edit's own figures differ from the ones shown (a fee where none was quoted).
-    h.editFreshFigures = { newFinalPriceCents: 15_000, priceDiffCents: -5_000, changeFeeCents: 100, netChargeCents: -4_900 };
+  it("refuses a save whose edit came out differently, with that edit's figures and choices", async () => {
+    // The edit charges a fee where none was shown.
     h.modified!.changeFeeCents = 100;
     const refused = await addBookingToWorkParty({ ...common, dryRun: false, expectedFigures: saved }).then(
       () => null,
@@ -468,9 +451,16 @@ describe("the edit's own quoted-figures check (INV-MOD-062) runs on the save", (
       paidByOrganiser: false,
       refundTo: "card",
     });
-    // The save, then the dry run that re-read the figures.
-    expect(h.modifyCalls).toHaveLength(2);
-    expect(h.modifyCalls[1]!.input).not.toHaveProperty("quotedFigures");
+    // Read off the refused run itself: no second pass.
+    expect(h.modifyCalls).toHaveLength(1);
+  });
+
+  it("#5516: refuses a save whose split moved, though the price did not", async () => {
+    // Same price, difference and fee; the reduction now comes back as less credit.
+    h.modified!.accountCreditAmountCents = 4_000;
+    await expect(
+      addBookingToWorkParty({ ...common, dryRun: false, expectedFigures: saved }),
+    ).rejects.toBeInstanceOf(WorkPartyCorrectionFiguresChangedError);
   });
 });
 

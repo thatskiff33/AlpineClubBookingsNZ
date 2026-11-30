@@ -17,11 +17,25 @@ import type { HostingCoverageLinkedMoveChoice } from "@/lib/hosting-coverage-lin
  * Integer cents; `netChargeCents` is before the unpaid-ask offset. No server
  * imports: the panel parses the refusal's figures with this same schema.
  */
-export const editQuotedFiguresSchema = z.object({
+const editQuotedPriceFiguresSchema = z.object({
   newFinalPriceCents: z.number().int(),
   priceDiffCents: z.number().int(),
   changeFeeCents: z.number().int(),
   netChargeCents: z.number().int(),
+});
+
+/**
+ * #5516 (owner decision, 27 Nov 2026): and how a reduction settles, so the
+ * member gets the split they were shown. `unpaidAskOffsetCents` is what the
+ * reduction first sets against an unpaid ask (`readReductionAgainstUnpaidAsk`);
+ * `cardRefundAmountCents` and `accountCreditAmountCents` are what is left
+ * coming back as a refund or as account credit, whichever the member chooses
+ * (the settlement options' two arms). All 0 on an increase or a no-money edit.
+ */
+export const editQuotedFiguresSchema = editQuotedPriceFiguresSchema.extend({
+  unpaidAskOffsetCents: z.number().int(),
+  cardRefundAmountCents: z.number().int(),
+  accountCreditAmountCents: z.number().int(),
 });
 
 export type EditQuotedFigures = z.infer<typeof editQuotedFiguresSchema>;
@@ -32,11 +46,23 @@ export type EditQuotedFigures = z.infer<typeof editQuotedFiguresSchema>;
  * booking so a re-ordered or re-shaped stranded set cannot pair one booking's
  * figures with another's.
  */
-const linkedQuotedFiguresSchema = z
-  .array(z.object({ bookingId: z.string().min(1), figures: editQuotedFiguresSchema }).strict())
-  .max(100);
+function linkedFiguresSchema<T extends z.ZodType>(figures: T) {
+  return z.array(z.object({ bookingId: z.string().min(1), figures }).strict()).max(100);
+}
+
+const linkedQuotedFiguresSchema = linkedFiguresSchema(editQuotedFiguresSchema);
 
 export type LinkedQuotedFigures = z.infer<typeof linkedQuotedFiguresSchema>;
+
+/**
+ * #5516: figures from a page served before the settlement was bound carry the
+ * price alone, and nothing else. They read as no figures, so that save gets the
+ * reload refusal rather than a schema 400; the reload previews the settlement
+ * too. Anything else malformed is still a 400.
+ */
+function orPriceOnlyAsMissing<T extends z.ZodType>(current: T, priceOnly: z.ZodType) {
+  return z.union([current, priceOnly.transform(() => undefined)]).optional();
+}
 
 /**
  * The figure fields of a save request, one definition for both edit doors'
@@ -44,8 +70,11 @@ export type LinkedQuotedFigures = z.infer<typeof linkedQuotedFiguresSchema>;
  * refusal (`requireEditQuotedFigures`), not a schema 400.
  */
 export const editSaveFiguresShape = {
-  quotedFigures: editQuotedFiguresSchema.optional(),
-  linkedQuotedFigures: linkedQuotedFiguresSchema.optional(),
+  quotedFigures: orPriceOnlyAsMissing(editQuotedFiguresSchema, editQuotedPriceFiguresSchema.strict()),
+  linkedQuotedFigures: orPriceOnlyAsMissing(
+    linkedQuotedFiguresSchema,
+    linkedFiguresSchema(editQuotedPriceFiguresSchema.strict()),
+  ),
 };
 
 export const EDIT_PRICE_CHANGED_CODE = "EDIT_PRICE_CHANGED";
@@ -109,7 +138,30 @@ export function editQuotedFiguresRefusal(
 
 /** The figures of an edit that moves no money: a date shift, or no change at all. */
 export function unchangedPriceQuotedFigures(finalPriceCents: number): EditQuotedFigures {
-  return { newFinalPriceCents: finalPriceCents, priceDiffCents: 0, changeFeeCents: 0, netChargeCents: 0 };
+  return {
+    newFinalPriceCents: finalPriceCents,
+    priceDiffCents: 0,
+    changeFeeCents: 0,
+    netChargeCents: 0,
+    ...editSettlementQuotedFigures({ offsetCents: 0 }, null),
+  };
+}
+
+/**
+ * #5516: the settlement half of the figures, read off the edit's one unpaid-ask
+ * read and its settlement options. The preview and every save call this, so the
+ * two can only differ where what they read differs. Null options (an increase,
+ * or nothing captured to return) return nothing either way.
+ */
+export function editSettlementQuotedFigures(
+  reduction: { offsetCents: number },
+  settlementOptions: { cardRefundAmountCents: number; accountCreditAmountCents: number } | null,
+): Pick<EditQuotedFigures, "unpaidAskOffsetCents" | "cardRefundAmountCents" | "accountCreditAmountCents"> {
+  return {
+    unpaidAskOffsetCents: reduction.offsetCents,
+    cardRefundAmountCents: settlementOptions?.cardRefundAmountCents ?? 0,
+    accountCreditAmountCents: settlementOptions?.accountCreditAmountCents ?? 0,
+  };
 }
 
 /**
@@ -143,7 +195,9 @@ const QUOTED_FIGURE_KEYS = editQuotedFiguresSchema.keyof().options;
  * approval or change-request execution, or a quote-mode probe. The HTTP doors
  * never pass it absent (`requireEditQuotedFigures`). `netChargeCents` is
  * `priceDiffCents + changeFeeCents` BEFORE the unpaid-ask offset, which is what
- * the preview reports under that name.
+ * the preview reports under that name; the offset and the refund and credit it
+ * leaves are compared beside it (#5516), so `fresh` is read after the
+ * settlement options and before any settlement is written.
  */
 export function assertEditQuotedFigures(
   quoted: EditQuotedFigures | undefined,

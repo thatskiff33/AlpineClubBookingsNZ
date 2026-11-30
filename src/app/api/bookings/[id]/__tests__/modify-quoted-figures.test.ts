@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
-import { EditPriceChangedError } from "@/lib/edit-quoted-figures";
+import { EditPriceChangedError, unchangedPriceQuotedFigures } from "@/lib/edit-quoted-figures";
 
 // #4924 (`INV-MOD-062`): the save door's half of "an edit settles only the
 // figures the member was shown". The comparison itself is pinned by
@@ -50,6 +50,9 @@ const previewed = {
   priceDiffCents: -12_000,
   changeFeeCents: 0,
   netChargeCents: -12_000,
+  unpaidAskOffsetCents: 0,
+  cardRefundAmountCents: 12_000,
+  accountCreditAmountCents: 12_000,
 };
 const fresh = { ...previewed, changeFeeCents: 3_000, netChargeCents: -9_000 };
 
@@ -83,6 +86,16 @@ describe("PUT /api/bookings/[id]/modify quoted figures (#4924)", () => {
     expect(h.adminShiftBookingDates).not.toHaveBeenCalled();
   });
 
+  it("asks a page that previewed the price alone to reload, as the split is bound too (#5516)", async () => {
+    const { newFinalPriceCents, priceDiffCents, changeFeeCents, netChargeCents } = previewed;
+    const priceOnly = { newFinalPriceCents, priceDiffCents, changeFeeCents, netChargeCents };
+    const res = await PUT(req({ checkOut: "2026-08-03", quotedFigures: priceOnly }), { params });
+
+    expect(res.status).toBe(409);
+    await expect(res.json()).resolves.toMatchObject({ code: "EDIT_FIGURES_REQUIRED" });
+    expect(h.modifyBookingBatch).not.toHaveBeenCalled();
+  });
+
   it("refuses an admin date shift without figures too (#5238)", async () => {
     h.authorizationRole.mockReturnValue("ADMIN");
     const res = await PUT(req({ adminOverride: true, pricingMode: "shift", checkIn: "2026-09-12" }), { params });
@@ -107,7 +120,7 @@ describe("PUT /api/bookings/[id]/modify quoted figures (#4924)", () => {
 
   it("binds the admin date shift too", async () => {
     h.authorizationRole.mockReturnValue("ADMIN");
-    const shiftFigures = { newFinalPriceCents: 30_000, priceDiffCents: 0, changeFeeCents: 0, netChargeCents: 0 };
+    const shiftFigures = unchangedPriceQuotedFigures(30_000);
     h.adminShiftBookingDates.mockRejectedValue(
       new EditPriceChangedError({ ...shiftFigures, newFinalPriceCents: 31_000 }),
     );
@@ -125,6 +138,16 @@ describe("PUT /api/bookings/[id]/modify quoted figures (#4924)", () => {
   it("refuses figures that are not integer cents before any save runs", async () => {
     const res = await PUT(
       req({ checkOut: "2026-08-03", quotedFigures: { ...previewed, changeFeeCents: 0.5 } }),
+      { params },
+    );
+
+    expect(res.status).toBe(400);
+    expect(h.modifyBookingBatch).not.toHaveBeenCalled();
+  });
+
+  it("refuses a split that is not integer cents before any save runs (#5516)", async () => {
+    const res = await PUT(
+      req({ checkOut: "2026-08-03", quotedFigures: { ...previewed, cardRefundAmountCents: 0.5 } }),
       { params },
     );
 

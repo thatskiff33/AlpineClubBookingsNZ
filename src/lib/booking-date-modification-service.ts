@@ -1,4 +1,9 @@
-import { assertEditQuotedFigures, unchangedPriceQuotedFigures, type EditQuotedFigures } from "@/lib/edit-quoted-figures";
+import {
+  assertEditQuotedFigures,
+  editSettlementQuotedFigures,
+  unchangedPriceQuotedFigures,
+  type EditQuotedFigures,
+} from "@/lib/edit-quoted-figures";
 import { queueOrganiserExtraForChange } from "@/lib/organiser-extra-invoice-queue";
 import { paidByOrganiserInternetBanking } from "@/lib/group-organiser-paid";
 import { postStoredBookingConfirmationLedgerLines } from "@/lib/booking-ledger-confirmation-sync";
@@ -752,7 +757,6 @@ export async function modifyBookingDates({
     // member shorten a booking inside the cancellation window and recover more
     // than cancelling or removing guests for the same nights would return.
     const netChargeCents = priceDiffCents + changeFeeCents;
-    assertEditQuotedFigures(input.quotedFigures, { newFinalPriceCents, priceDiffCents, changeFeeCents, netChargeCents });
     // #3954: the unpaid ask, read ONCE for this edit and handed to both the
     // options and the save, so a capture between two reads cannot split them.
     const reduction = await readReductionAgainstUnpaidAsk(tx, booking, netChargeCents);
@@ -762,6 +766,15 @@ export async function modifyBookingDates({
       reduction,
       db: tx, // locked transaction; see `CancellationPolicyDb`
       todayAtClub,
+    });
+    // `INV-MOD-062`: before any settlement is written; the promo reprice above
+    // rolls back with a refusal. #5516: the split of a reduction is bound too.
+    assertEditQuotedFigures(input.quotedFigures, {
+      newFinalPriceCents,
+      priceDiffCents,
+      changeFeeCents,
+      netChargeCents,
+      ...editSettlementQuotedFigures(reduction, settlementOptions),
     });
     if (settlementOptions?.requiresSettlementMethod && !settlementMethod) {
       throw new ApiError(

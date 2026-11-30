@@ -1444,6 +1444,10 @@ describe("#4197 re-rates, fees and rate recalculations add up too", () => {
       priceDiffCents: route.body.priceDiffCents,
       changeFeeCents: 1_500,
       netChargeCents: route.body.netChargeCents,
+      // #5516: and the split of a reduction, as the fields shown report it.
+      unpaidAskOffsetCents: route.body.unpaidAskOffsetCents,
+      cardRefundAmountCents: (route.body.settlementOptions as { cardRefundAmountCents?: number } | null)?.cardRefundAmountCents ?? 0,
+      accountCreditAmountCents: (route.body.settlementOptions as { accountCreditAmountCents?: number } | null)?.accountCreditAmountCents ?? 0,
     });
   });
 

@@ -5,15 +5,67 @@ import {
   OVERRIDE_DATE_ONLY_FIELDS,
   isDateOnlyOverrideViolation,
 } from "@/lib/booking-modify-quote-request";
-import { assertEditQuotedFigures, EditPriceChangedError } from "@/lib/edit-quoted-figures";
+import {
+  assertEditQuotedFigures,
+  EditFiguresRequiredError,
+  EditPriceChangedError,
+  editSettlementQuotedFigures,
+  requireEditQuotedFigures,
+} from "@/lib/edit-quoted-figures";
 
-const figures = { newFinalPriceCents: 10000, priceDiffCents: -12000, changeFeeCents: 0, netChargeCents: -12000 };
+const figures = {
+  newFinalPriceCents: 10000,
+  priceDiffCents: -12000,
+  changeFeeCents: 0,
+  netChargeCents: -12000,
+  unpaidAskOffsetCents: 2000,
+  cardRefundAmountCents: 5000,
+  accountCreditAmountCents: 8000,
+};
+// What a page served before #5516 sends: the price alone.
+const priceOnly = { newFinalPriceCents: 10000, priceDiffCents: -12000, changeFeeCents: 0, netChargeCents: -12000 };
 
 describe("booking edit approval (#4924)", () => {
   it("keeps each linked booking's accepted figures on the save request", () => {
     const linkedQuotedFigures = [{ bookingId: "dependent", figures }];
     const parsed = batchModifySchema.parse({ checkIn: "2026-08-01", quotedFigures: figures, linkedQuotedFigures });
     expect(parsed).toMatchObject({ quotedFigures: figures, linkedQuotedFigures });
+  });
+
+  it("reads price-only figures from an older page as none, so the save asks for a reload (#5516)", () => {
+    const parsed = batchModifySchema.parse({
+      checkIn: "2026-08-01",
+      quotedFigures: priceOnly,
+      linkedQuotedFigures: [{ bookingId: "dependent", figures: priceOnly }],
+    });
+    expect(parsed.quotedFigures).toBeUndefined();
+    expect(parsed.linkedQuotedFigures).toBeUndefined();
+    expect(() => requireEditQuotedFigures(parsed)).toThrow(EditFiguresRequiredError);
+  });
+
+  it("asks for a reload when only a linked booking's figures are price-only (#5516)", () => {
+    const parsed = batchModifySchema.parse({
+      checkIn: "2026-08-01",
+      quotedFigures: figures,
+      linkedQuotedFigures: [{ bookingId: "dependent", figures: priceOnly }],
+    });
+    expect(parsed.quotedFigures).toEqual(figures);
+    expect(parsed.linkedQuotedFigures).toBeUndefined();
+    expect(() => requireEditQuotedFigures({ ...parsed, hostingCoverageLinkedMove: { choice: "MOVE_BOTH" } })).toThrow(
+      EditFiguresRequiredError,
+    );
+  });
+
+  it("reads the split off the edit's one ask read and its options (#5516)", () => {
+    expect(
+      editSettlementQuotedFigures({ offsetCents: 2000 }, { cardRefundAmountCents: 5000, accountCreditAmountCents: 8000 }),
+    ).toEqual({ unpaidAskOffsetCents: 2000, cardRefundAmountCents: 5000, accountCreditAmountCents: 8000 });
+    // No options: nothing captured to return, or an increase.
+    expect(editSettlementQuotedFigures({ offsetCents: 0 }, null)).toEqual({
+      unpaidAskOffsetCents: 0,
+      cardRefundAmountCents: 0,
+      accountCreditAmountCents: 0,
+    });
   });
 
   it("derives every preview field without redefining it", () => {
