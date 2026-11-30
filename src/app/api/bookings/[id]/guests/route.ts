@@ -75,6 +75,7 @@ import { resolveOrganiserBillingForNet } from "@/lib/organiser-billing";
 import { primaryInvoiceSettlementHistory, writeEditOnPayment } from "@/lib/booking-primary-invoice-claim";
 import { createModificationAdditionalPaymentIntent } from "@/lib/booking-modification-settlement";
 import { additionalAskEmailTerms } from "@/lib/additional-ask-email-terms";
+import { xeroBilledIncrease } from "@/lib/primary-invoice-bills-increase";
 import logger from "@/lib/logger";
 import { requiredNightPriceCents } from "@/lib/required-price-cents";
 import { parseJsonRequestBody } from "@/lib/api-json";
@@ -913,11 +914,13 @@ export async function POST(
       const hasSucceededPayment = canAskCardForIncrease(booking);
       const organiserBilling = await resolveOrganiserBillingForNet(tx, booking, priceDiffCents); // #4299 N-a: refuses only an increase
       const hasIssuedXeroInvoice = organiserBilling !== null || hasIssuedPrimaryXeroInvoice(booking);
+      // #5529 (`INV-PAY-163`): what Xero bills - this add, or what an unlinked primary will show as due.
+      const { xeroAdditionalAmountCents, primaryInvoiceBillsIncrease } = await xeroBilledIncrease(tx, booking, { netAmountCents: priceDiffCents, priceDiffCents, changeFeeCents: 0, hasSucceededPayment, hasIssuedXeroInvoice });
       // #4299 (`INV-PAY-148`): an organiser-paid bank place's add is invoiced to the organiser, never asked of the joiner.
-      const billedToOrganiserCents = organiserBilling && priceDiffCents > 0 ? priceDiffCents : 0;
+      const billedToOrganiserCents = organiserBilling ? xeroAdditionalAmountCents : 0;
 
       // #3340: this door sizes through sizeAdditionalAsk, like the other four. The Stripe
-      // arm carries the ask minting retires; the Xero arm below bills only this edit.
+      // arm carries the ask minting retires; the Xero arm below never folds it in.
       if (hasSucceededPayment && priceDiffCents > 0 && paidByOrganiserCard(booking)) {
         // #3653: the organiser paid for this booking out of one combined card
         // payment; an ask here would charge the joiner. Refused before commit,
@@ -934,8 +937,8 @@ export async function POST(
           foldedWaitingAskCents: foldedWaitingAsks.cents,
         });
         additionalAmountCents = additionalAsk.amountCents;
-      } else if (hasIssuedXeroInvoice && priceDiffCents > 0) {
-        additionalAmountCents = priceDiffCents - billedToOrganiserCents;
+      } else if (xeroAdditionalAmountCents > 0) {
+        additionalAmountCents = xeroAdditionalAmountCents - billedToOrganiserCents;
       }
 
       // #3980 (`INV-PAY-136`): this door settles for itself, so it makes the edits'
@@ -1136,7 +1139,7 @@ export async function POST(
         promoCoverage,
         oldGuestCount: booking.guests.length,
         hasSucceededPayment,
-        hasIssuedXeroInvoice,
+        hasIssuedXeroInvoice, primaryInvoiceBillsIncrease, // #5529
         paymentStatus: booking.payment?.status ?? null,
         paymentSource: booking.payment?.source ?? null,
         paymentReference: booking.payment?.reference ?? null,
@@ -1279,6 +1282,7 @@ export async function POST(
       priceDiffCents: result.priceDiffCents,
       changeFeeCents: 0,
       datesChanged: false,
+      primaryInvoiceBillsIncrease: result.primaryInvoiceBillsIncrease, // #5529: an unlinked bank increase
       requiresAdditionalStripePayment:
         result.hasIssuedXeroInvoice && result.priceDiffCents > 0 && result.hasSucceededPayment,
       additionalPaymentIntentId: additionalMint.additionalPaymentIntentId,
@@ -1286,16 +1290,12 @@ export async function POST(
       logger.error({ err, bookingId }, "Failed to queue Xero settlement for guest addition")
     );
 
-    // Send email
-    // #3369: the OWNER, not a re-read of a member row. A school's booking has no
+    // Send email. #3369: the OWNER, not a re-read of a member row. A school's booking has no
     // member to re-read, and the projection carries the same person-shaped name
     // and address the invented school member used to supply — so the school still
     // receives the message it received before this stage, at the same address.
     // The relation was loaded in the same transaction, so this is no staler than
     // the read it replaces.
-    // #3369: the owner as the transaction already resolved them — a school's
-    // booking has no member row to re-read, and these are the person-shaped
-    // projection the invented school member used to supply.
     const member = {
       email: result.memberEmail,
       firstName: result.memberFirstName,
