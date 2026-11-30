@@ -502,7 +502,7 @@ export type EntranceFeeMap = Record<string, { itemCode: string | null }>
 // rather than quietly drifting from the set of keys the API accepts.
 export type CreditItemMappingKey = Extract<
   XeroMappingWritableKey,
-  "hutFeeRefundItem" | "membershipCancellationCredit"
+  "hutFeeRefundItem" | "membershipCancellationCredit" | "ageUpCredit"
 >
 
 export type { XeroAccount, XeroItem }

@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   createMany: vi.fn(),
   resolvePolicy: vi.fn(),
   lockoutSettings: vi.fn(),
+  ageTiers: vi.fn(),
   enqueueHostingCoverage: vi.fn(async () => 0),
   settleHostingCoverage: vi.fn(async () => ({})),
 }));
@@ -43,12 +44,13 @@ vi.mock("@/lib/membership-type-policy", () => ({
 // CHILD is age-exempt; YOUTH and ADULT owe a subscription.
 vi.mock("@/lib/age-tier", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/age-tier")),
-  getAgeTierSettings: vi.fn(async () => [
-    { tier: "CHILD", minAge: 5, maxAge: 12, label: "Child", sortOrder: 1, subscriptionRequiredForBooking: false },
-    { tier: "YOUTH", minAge: 13, maxAge: 17, label: "Youth", sortOrder: 2, subscriptionRequiredForBooking: true },
-    { tier: "ADULT", minAge: 18, maxAge: null, label: "Adult", sortOrder: 3, subscriptionRequiredForBooking: true },
-  ]),
+  getAgeTierSettings: mocks.ageTiers,
 }));
+const AGE_TIERS = [
+  { tier: "CHILD", minAge: 5, maxAge: 12, label: "Child", sortOrder: 1, subscriptionRequiredForBooking: false },
+  { tier: "YOUTH", minAge: 13, maxAge: 17, label: "Youth", sortOrder: 2, subscriptionRequiredForBooking: true },
+  { tier: "ADULT", minAge: 18, maxAge: null, label: "Adult", sortOrder: 3, subscriptionRequiredForBooking: true },
+];
 vi.mock("@/lib/membership-lockout-settings", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/membership-lockout-settings")),
   loadMembershipLockoutSettings: mocks.lockoutSettings,
@@ -66,6 +68,7 @@ describe("checkMembershipStatus BASED_ON_AGE_TIER dominance (#2041)", () => {
     mocks.updateMany.mockResolvedValue({ count: 1 });
     mocks.createMany.mockResolvedValue({ count: 0 });
     mocks.lockoutSettings.mockResolvedValue({ mode: "HARD_BLOCK", ...NOT_CHOSEN });
+    mocks.ageTiers.mockResolvedValue(AGE_TIERS);
   });
 
   it("while NOT_CHOSEN, a NOT_REQUIRED row dominates: an exempt member promoted to a requiring tier stays NOT_REQUIRED", async () => {
@@ -161,5 +164,58 @@ describe("checkMembershipStatus BASED_ON_AGE_TIER dominance (#2041)", () => {
     // Required path (no Xero contact, no immutable charge invoice) returns
     // NOT_INVOICED — the dominance branch did NOT fire for a REQUIRED type.
     expect(result.status).toBe("NOT_INVOICED");
+  });
+});
+
+// #5190 PR 3 review (`INV-LOCKOUT-020`): under "Age today" the season charge is
+// billed at the season-start tier, so a member who has since aged into a free
+// tier still has that invoice. The sync must keep following it: writing
+// NOT_REQUIRED would clear an unpaid row's invoice link and let them book.
+describe("checkMembershipStatus under \"Age today\", for a member who aged into a free tier", () => {
+  // YOUTH owes and ADULT is free, so turning 18 in the season is ageing out.
+  const FREE_ADULT_TIERS = AGE_TIERS.map((setting) =>
+    setting.tier === "ADULT" ? { ...setting, subscriptionRequiredForBooking: false } : setting,
+  );
+  const row = (status: string) => ({
+    status, manuallyMarkedPaidAt: null, xeroInvoiceId: "inv-season",
+    xeroOnlineInvoiceUrl: null, paidAt: null,
+  });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.updateMany.mockResolvedValue({ count: 1 });
+    mocks.createMany.mockResolvedValue({ count: 0 });
+    mocks.ageTiers.mockResolvedValue(FREE_ADULT_TIERS);
+    mocks.lockoutSettings.mockResolvedValue({
+      mode: "HARD_BLOCK",
+      requiredTypeAgeRule: "AGE_TIER_EXEMPTS",
+      liabilityAgeSource: "CURRENT_AGE",
+    });
+    mocks.resolvePolicy.mockResolvedValue({ subscriptionBehavior: "BASED_ON_AGE_TIER" });
+  });
+
+  // The frozen clock is 1 July 2026; season 2026 started on 1 April 2026.
+  it.each(["UNPAID", "PAID"])("never writes NOT_REQUIRED over their %s season row", async (status) => {
+    // 17 at the season start, 18 on 15 May 2026.
+    mocks.memberFindUnique.mockResolvedValue({
+      id: "m1", role: "USER", ageTier: "ADULT", dateOfBirth: new Date("2008-05-15T00:00:00.000Z"), xeroContactId: null,
+    });
+    mocks.subFindUnique.mockResolvedValue(row(status));
+
+    const result = await checkMembershipStatus("m1", 2026);
+
+    expect(result.status).not.toBe("NOT_REQUIRED");
+    expect(mocks.updateMany).not.toHaveBeenCalled();
+    expect(mocks.createMany).not.toHaveBeenCalled();
+  });
+
+  it("still writes NOT_REQUIRED for a member who was in the free tier when the season started", async () => {
+    mocks.memberFindUnique.mockResolvedValue({
+      id: "m1", role: "USER", ageTier: "ADULT", dateOfBirth: new Date("2008-03-31T00:00:00.000Z"), xeroContactId: null,
+    });
+    mocks.subFindUnique.mockResolvedValue({ ...row("NOT_INVOICED"), xeroInvoiceId: null });
+
+    await expect(checkMembershipStatus("m1", 2026)).resolves.toMatchObject({ status: "NOT_REQUIRED" });
+    expect(mocks.updateMany).toHaveBeenCalledTimes(1);
   });
 });
