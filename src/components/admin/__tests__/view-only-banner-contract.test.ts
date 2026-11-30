@@ -361,6 +361,7 @@ const NOTICE_ONLY_FILES: readonly string[] = [
   "app/(admin)/admin/lodge-ops/display/builder/page.tsx",
   "app/(admin)/admin/rules/fees/_components/finance-fees-sections.tsx",
   "app/(admin)/admin/system/ai-assistant/ai-assistant-client.tsx",
+  "app/(admin)/admin/system/email-deliverability/mail-feedback-card.tsx",
   "app/(admin)/admin/system/health/_components/email-deliverability-section.tsx",
   "app/(admin)/admin/website/image-manager/image-manager-client.tsx",
   "components/admin/email-settings/notification-delivery-policy-settings.tsx",

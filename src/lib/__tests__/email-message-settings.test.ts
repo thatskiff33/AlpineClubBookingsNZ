@@ -1,6 +1,9 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { normalizeEmailMessagePublicUrl } from "@/lib/email-message-public-url";
 import {
+  applyEmailMessageSettingsToHtml,
+  applyEmailMessageSettingsToSubject,
+  buildEmailTemplateGlobalData,
   formatEmailFromAddressWithSettings,
   normalizeEmailMessageSettings,
   type EmailMessageSettings,
@@ -72,5 +75,46 @@ describe("email message settings", () => {
     expect(withClub.lodgeName).toBe(defaults.lodgeName);
     expect(withClub.lodgeTravelNote).toBe(defaults.lodgeTravelNote);
     expect(withClub.doorCode).toBeNull();
+  });
+});
+
+// INV-AUTH-015: the saved Public URL moves ordinary links, never the ones an
+// email carrying a single-use link holds.
+describe("the settings pass and the configured origin", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  const publicSettings = { ...baseSettings, publicUrl: "https://public.example.net" };
+  const html = '<a href="https://site.example.org/reset-password?token=abc">Reset</a>';
+
+  it("moves configured-origin addresses onto the Public URL for an ordinary email", () => {
+    vi.stubEnv("NEXTAUTH_URL", "https://site.example.org/");
+    expect(applyEmailMessageSettingsToHtml(html, publicSettings, { rewriteOrigin: true })).toContain(
+      "https://public.example.net/reset-password",
+    );
+    expect(
+      buildEmailTemplateGlobalData(publicSettings, { rewriteOrigin: true }).BASE_URL,
+    ).toBe("https://public.example.net");
+  });
+
+  it("leaves every address on NEXTAUTH_URL when origin rewriting is off, and still applies the club's wording", () => {
+    vi.stubEnv("NEXTAUTH_URL", "https://site.example.org/");
+    const renamed = { ...publicSettings, clubName: "River Valley Club" };
+    const defaults = normalizeEmailMessageSettings(null);
+    const out = applyEmailMessageSettingsToHtml(`${defaults.clubName}: ${html}`, renamed, {
+      rewriteOrigin: false,
+    });
+    expect(out).toContain("https://site.example.org/reset-password?token=abc");
+    expect(out).not.toContain("public.example.net");
+    expect(out).toContain("River Valley Club");
+    expect(
+      applyEmailMessageSettingsToSubject("See https://site.example.org", publicSettings, {
+        rewriteOrigin: false,
+      }),
+    ).toBe("See https://site.example.org");
+    expect(
+      buildEmailTemplateGlobalData(publicSettings, { rewriteOrigin: false }).BASE_URL,
+    ).toBe("https://site.example.org");
   });
 });

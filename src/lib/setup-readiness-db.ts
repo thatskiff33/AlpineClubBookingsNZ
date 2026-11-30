@@ -35,6 +35,7 @@ import { codeHashKeyId, twoFactorSecretKeyId } from "@/lib/two-factor-key-format
 import { collapseHutFeeColumns } from "@/lib/public-hut-fee-columns";
 import { getXeroTokenReadability } from "@/lib/xero-token-store";
 import { getStripeSetupState } from "@/lib/stripe-config";
+import { getConnectedMailFeedbackServices } from "@/lib/email/mail-feedback/credentials";
 import { describeStoredXeroMappings } from "@/lib/setup-readiness-xero-mapping";
 import { ACCOUNT_MAPPING_KEYS } from "@/lib/xero-account-mapping-keys";
 import { readLastStoredChartOfAccounts } from "@/lib/xero-admin-cache";
@@ -522,6 +523,9 @@ export async function getSetupDatabaseSnapshot(): Promise<SetupDatabaseSnapshot>
     stripeNeedsReentry = false;
   }
 
+  // #5520: a hiccup leaves the connected relay services unknown, never fatal.
+  const mailFeedbackConnectedServices = await getConnectedMailFeedbackServices().catch(() => undefined);
+
   return {
     adminCount,
     adminModuleSettings,
@@ -550,6 +554,7 @@ export async function getSetupDatabaseSnapshot(): Promise<SetupDatabaseSnapshot>
     stripePublishableKeySet,
     stripeWebhookSecretSet,
     stripeNeedsReentry,
+    mailFeedbackConnectedServices,
     xeroAccountMappingCount,
     ...describeStoredXeroMappings(xeroMappingRows, xeroChartOfAccounts),
     xeroHutFeeItemMappingCount,
