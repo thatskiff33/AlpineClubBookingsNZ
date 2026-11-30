@@ -87,7 +87,7 @@ describe("the settlement note", () => {
   it("carries the reference an internet-banking payment needs, and says its invoice will follow (#5528)", async () => {
     // The reference is how the member pays: without it a bank transfer cannot
     // be matched to the booking. The addition's own invoice does not exist
-    // yet, so no invoice number is named (`INV-PAY-167`).
+    // yet, so no invoice number is named (`INV-PAY-168`).
     const overrides = {
       additionalAmountCents: 4500,
       additionalPaymentMethod: "INTERNET_BANKING",

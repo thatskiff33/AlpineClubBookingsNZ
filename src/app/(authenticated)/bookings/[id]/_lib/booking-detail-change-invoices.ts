@@ -6,7 +6,7 @@ import type { BookingDetailEditAccess } from "./booking-detail-edit-access";
 import type { BookingDetailPayment } from "./booking-detail-payment";
 
 /**
- * #5528 (`INV-PAY-167`, owner decision 27 Nov 2026, "invoice to follow"): the
+ * #5528 (`INV-PAY-168`, owner decision 27 Nov 2026, "invoice to follow"): the
  * change invoices the Internet Banking card names beside the primary invoice.
  * Read only where that card renders (the gate `BookingPaymentCards` applies)
  * and the primary invoice is linked, as only then is a change billed on a

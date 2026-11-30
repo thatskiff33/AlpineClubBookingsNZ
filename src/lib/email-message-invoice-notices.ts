@@ -2,7 +2,7 @@
  * The email-registry entries of the two notices that send a supplementary
  * invoice's number once Xero has raised it: the group organiser's extra invoice
  * (#4299, `INV-PAY-148`) and an Internet Banking member's booking change
- * invoice (#5528, `INV-PAY-167`). Defined here, beside each other, so
+ * invoice (#5528, `INV-PAY-168`). Defined here, beside each other, so
  * `email-message-registry.ts`, past its size budget, spreads each kind once
  * (the `email-message-external-alerts.ts` pattern).
  */

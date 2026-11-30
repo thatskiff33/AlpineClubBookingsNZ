@@ -1,5 +1,5 @@
 /**
- * #5528 (`INV-PAY-167`, owner decision 27 Nov 2026, "invoice to follow"): the
+ * #5528 (`INV-PAY-168`, owner decision 27 Nov 2026, "invoice to follow"): the
  * member's email carrying the number of the supplementary invoice an Internet
  * Banking change is billed on. The "Booking Modified" email said it would
  * follow; this is the message that keeps that promise.

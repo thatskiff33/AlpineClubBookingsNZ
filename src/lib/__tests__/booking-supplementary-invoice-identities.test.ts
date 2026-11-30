@@ -119,7 +119,7 @@ describe("bookingHasAnySupplementaryInvoiceEvidence", () => {
   });
 });
 
-describe("#5528 (INV-PAY-167): the change invoices the booking page's Internet Banking card names", () => {
+describe("#5528 (INV-PAY-168): the change invoices the booking page's Internet Banking card names", () => {
   it("names a raised bank invoice by its linked number, falling back to its Xero id", async () => {
     data.operations = [operation("BookingModification", "mod", "raised"), operation("BookingModification", "mod", "unnumbered", { xeroObjectNumber: null })];
     data.links = [{ ...link("BookingModification", "mod", "raised"), xeroObjectNumber: "INV-0042" }];
@@ -158,5 +158,21 @@ describe("#5528 (INV-PAY-167): the change invoices the booking page's Internet B
     data.operations = [failed, { ...retried, xeroObjectId: null, status: "RUNNING" }];
     data.links = [];
     expect(await readBookingChangeInvoices("booking")).toEqual({ invoiceNumbers: [], awaitingInvoice: true });
+  });
+  it("keeps awaiting a FAILED create when the officer's retry failed too", async () => {
+    // Two FAILED rows on one anchor: neither raised anything, so neither supersedes the other.
+    data.operations = [operation("BookingModification", "mod", null, { status: "FAILED" }), { ...operation("BookingModification", "mod", null, { status: "FAILED" }), id: "op-mod-retry" }];
+    expect(await readBookingChangeInvoices("booking")).toEqual({ invoiceNumbers: [], awaitingInvoice: true });
+  });
+  it("on the legacy Booking anchor, a raised earlier change does not hide a later FAILED one", async () => {
+    const key = (priceDiffCents: number) => buildXeroSupplementaryInvoiceKey({ localModel: "Booking", localId: "booking", priceDiffCents, changeFeeCents: 0 });
+    const earlier = operation("Booking", "booking", "raised", { correlationKey: key(100), xeroObjectNumber: "INV-0042" });
+    const later = { ...operation("Booking", "booking", null, { status: "FAILED", correlationKey: key(250) }), id: "op-booking-later" };
+    data.operations = [earlier, later];
+    data.links = [{ ...link("Booking", "booking", "raised"), xeroObjectNumber: "INV-0042" }];
+    expect((await readBookingChangeInvoices("booking")).awaitingInvoice).toBe(true);
+    // The same change's retry (same key) raised it: nothing follows.
+    data.operations = [{ ...earlier, correlationKey: key(250) }, later];
+    expect((await readBookingChangeInvoices("booking")).awaitingInvoice).toBe(false);
   });
 });

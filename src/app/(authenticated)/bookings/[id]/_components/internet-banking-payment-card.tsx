@@ -12,7 +12,7 @@ import type { BookingDetailPayment } from "../_lib/booking-detail-payment";
  * the booking's own payment is owed. Its amount due and Xero invoice are the
  * primary invoice's.
  *
- * #5528 (`INV-PAY-167`, owner decision 27 Nov 2026, "invoice to follow"): a
+ * #5528 (`INV-PAY-168`, owner decision 27 Nov 2026, "invoice to follow"): a
  * change billed on a supplementary invoice of its own is named once Xero has
  * raised it, and said to follow until then, in the "Booking Modified" email's
  * own words (`CHANGE_INVOICE_FOLLOWS_SENTENCE`). An async server component so

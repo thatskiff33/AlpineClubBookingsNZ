@@ -108,7 +108,7 @@ export type BookingChangeInvoices = {
 };
 
 /**
- * #5528 (`INV-PAY-167`, owner decision 27 Nov 2026, "invoice to follow"): the
+ * #5528 (`INV-PAY-168`, owner decision 27 Nov 2026, "invoice to follow"): the
  * supplementary invoices billing an Internet Banking booking's changes, for the
  * booking page's Internet Banking card. The same bank-demand classification
  * the outstanding-payments section reads (`readBookingSupplementaryInvoiceIdentities`);
@@ -122,15 +122,18 @@ export async function readBookingChangeInvoices(bookingId: string): Promise<Book
     evidence.supplementaryOperations.find((row) => row.xeroObjectId === id && row.xeroObjectNumber)?.xeroObjectNumber ||
     id);
   // A FAILED create an officer retried is superseded, not awaited: the retry
-  // raises the invoice on a NEW row with the same anchor and leaves the failed
-  // row as it was, so a raised row on that anchor (or key) means nothing follows.
-  const raisedOnSameAnchor = (row: XeroOperationRecord) => evidence.supplementaryOperations.some((other) =>
+  // raises the invoice on a NEW row for the same change and leaves the failed
+  // row as it was, so a RAISED row for that change means nothing follows (a
+  // second failed retry does not). A modification or review-task anchor is one
+  // change; the legacy `Booking` anchor can hold several, told apart only by
+  // the amount-bearing correlation key, so there the key must match too.
+  const raisedForSameChange = (row: XeroOperationRecord) => evidence.supplementaryOperations.some((other) =>
     other.id !== row.id && Boolean(other.xeroObjectId) &&
-    ((other.localModel === row.localModel && other.localId === row.localId) ||
+    ((row.localModel !== "Booking" && other.localModel === row.localModel && other.localId === row.localId) ||
       (row.correlationKey != null && other.correlationKey === row.correlationKey)));
   const awaitingInvoice = evidence.supplementaryOperations.some((row) =>
     !row.xeroObjectId && AWAITING_CHANGE_INVOICE_STATUSES.includes(row.status) && !row.manuallyResolvedAt &&
-    !(row.status === "FAILED" && raisedOnSameAnchor(row)) && collectionKind(row, bookingId) === "bank");
+    !(row.status === "FAILED" && raisedForSameChange(row)) && collectionKind(row, bookingId) === "bank");
   return { invoiceNumbers, awaitingInvoice };
 }
 

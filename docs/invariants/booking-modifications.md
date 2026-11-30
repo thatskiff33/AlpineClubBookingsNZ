@@ -1324,7 +1324,7 @@ payment, the amount owed, the invoice, or either ledger. #4661 and #4735, which
 added that fee to an unpaid booking, are withdrawn for every new edit. A fee
 already stored that way is left as it is. A paid edit's fee is recorded on the
 payment once, by `applyPaymentAdjustments`, whatever was captured (#5039),
-and is asked for: by card, on a supplementary invoice (`INV-PAY-167`), or, on
+and is asked for: by card, on a supplementary invoice (`INV-PAY-168`), or, on
 an Internet Banking booking with no primary invoice linked, on that invoice,
 which the edit raises (#5288, `INV-PAY-163`). A finished stay's removal retention is not
 this fee (`INV-PAY-119`). Pinned by `unpaid-edit-change-fee-owed.realdb.test.ts`

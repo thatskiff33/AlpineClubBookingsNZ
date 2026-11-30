@@ -79,14 +79,14 @@ export function organiserBilledSentence(amount: string, when: "saved" | "quote" 
 }
 
 /**
- * #5528 (`INV-PAY-167`): what the member is told while a linked Internet Banking
+ * #5528 (`INV-PAY-168`): what the member is told while a linked Internet Banking
  * change's supplementary invoice is still to be raised. ONE wording for the
  * "Booking Modified" email (`internetBankingAskNote`) and the booking page's
  * Internet Banking card, so the two cannot drift.
  */
 export const CHANGE_INVOICE_FOLLOWS_SENTENCE = "A separate invoice for this change will follow.";
 
-/** #5528 (`INV-PAY-167`): the booking page's label for a change's supplementary invoice once Xero has raised it. */
+/** #5528 (`INV-PAY-168`): the booking page's label for a change's supplementary invoice once Xero has raised it. */
 export const CHANGE_INVOICE_LABEL = "Invoice for this change";
 
 /**
@@ -100,7 +100,7 @@ export const CHANGE_INVOICE_LABEL = "Invoice for this change";
  * amount now due, and says it replaces any earlier ask: two edits before that
  * invoice links would otherwise ask $50, then $100, when $100 is due.
  *
- * #5528 (`INV-PAY-167`, owner decision 27 Nov 2026, "invoice to follow"):
+ * #5528 (`INV-PAY-168`, owner decision 27 Nov 2026, "invoice to follow"):
  * every other Internet Banking increase is billed on a supplementary invoice of
  * its own, which does not exist yet when this email goes (the outbox raises it
  * after commit). The email says a separate invoice will follow and names no
