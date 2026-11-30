@@ -58,6 +58,10 @@ describe("bookingPartPaid (#5008, INV-ADDPAY-053)", () => {
     expect(partPaid([balanceRow("2026-07-25", 30_000), balanceRow("2026-07-15")])).toMatchObject({ dueOn: "2026-07-15" });
   });
 
+  it("reads a balance row written without a due date as part paid with no date", () => {
+    expect(partPaid([{ ...balanceRow(), balanceDueOn: null }])).toEqual({ owingCents: 45_000, dueOn: null });
+  });
+
   it("does not read a balance the newest request did not carry, or one an officer withdrew", () => {
     expect(partPaid([editRow(0), balanceRow()])).toBeNull();
     expect(partPaid([editRow(45_000), balanceRow("2026-07-20", 0, new Date("2026-07-01T00:00:00.000Z"))])).toBeNull();
