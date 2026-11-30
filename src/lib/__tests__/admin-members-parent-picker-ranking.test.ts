@@ -34,6 +34,8 @@ import type { AgeTier } from "@prisma/client";
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
+    // #5451: the stored role-default types the lists fall back to; none here.
+    membershipType: { findMany: async () => [] },
     member: {
       findMany: vi.fn(),
       findUnique: vi.fn(),

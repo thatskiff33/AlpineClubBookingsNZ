@@ -30,10 +30,7 @@ import {
   subscriptionFeeTier,
 } from "@/lib/policies/subscription";
 import { SUBSCRIPTION_BILLING_POPULATION_WHERE } from "@/lib/subscription-billing-population";
-import {
-  SUBSCRIPTION_BILLING_CONFIRM_TIMEOUT_MS,
-  lockSubscriptionBillingSeason,
-} from "@/lib/subscription-billing-season-lock";
+import { SUBSCRIPTION_BILLING_CONFIRM_TIMEOUT_MS, SUBSCRIPTION_BILLING_SEASON_WAITER_TIMEOUT_MS, lockSubscriptionBillingSeason } from "@/lib/subscription-billing-season-lock";
 import { prisma } from "@/lib/prisma";
 import { defaultMembershipTypeKeyForRole, storedRoleDefaultMembershipTypeWhere } from "@/lib/membership-types";
 import { getResolvedAccountMapping } from "@/lib/xero-mappings";
@@ -2114,6 +2111,9 @@ async function resolveSupersededExceptions(
 // race the exception ledger. Does not create or re-message OPEN exceptions
 // (refresh must not persist new rows); the live preview already renders
 // still-open exceptions in the current message format.
+// #5458: it waits on the key with the waiter budget; the preview stays inside it
+// because its fingerprints decide which OPEN rows resolve (a preview read before
+// a concurrent confirm committed would resolve what that confirm recorded).
 export async function reconcileSubscriptionBillingExceptions(input: {
   seasonYear: number;
   decisionDate: Date;
@@ -2139,7 +2139,7 @@ export async function reconcileSubscriptionBillingExceptions(input: {
       scopedMemberIds: null,
     });
     return { resolvedCount: result.count };
-  });
+  }, { timeout: SUBSCRIPTION_BILLING_SEASON_WAITER_TIMEOUT_MS });
 }
 
 export async function confirmSubscriptionBillingPreview(input: {

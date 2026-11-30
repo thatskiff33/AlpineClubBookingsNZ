@@ -5,6 +5,9 @@ import { PLACEHOLDER_CONTACT_EMAIL_DOMAINS } from "@/lib/placeholder-contact-ema
 // Mock dependencies
 vi.mock("@/lib/prisma", () => ({
   prisma: {
+    // #5451: the stored role-default types the lists fall back to; none unless
+    // a test saves some.
+    membershipType: { findMany: vi.fn(async () => []) },
     member: {
       findMany: vi.fn(),
       findFirst: vi.fn(),
@@ -524,9 +527,20 @@ describe("Phase 3: Admin Member Management", () => {
       expect(notCondition?.NOT.OR).toEqual(
         expect.arrayContaining([
           {
-            AND: [
-              { seasonalMembershipAssignments: { none: { seasonYear: 2026 } } },
-              { role: { in: ["ADMIN", "LODGE", "NON_MEMBER", "SCHOOL"] } },
+            // #5451: a NOT_REQUIRED assignment, or none and a role whose stored
+            // default type is NOT_REQUIRED (the seeded values here).
+            OR: [
+              {
+                seasonalMembershipAssignments: {
+                  some: { seasonYear: 2026, membershipType: { subscriptionBehavior: "NOT_REQUIRED" } },
+                },
+              },
+              {
+                AND: [
+                  { seasonalMembershipAssignments: { none: { seasonYear: 2026 } } },
+                  { role: { in: ["ADMIN", "LODGE", "NON_MEMBER", "SCHOOL"] } },
+                ],
+              },
             ],
           },
         ])
@@ -922,9 +936,20 @@ describe("Phase 3: Admin Member Management", () => {
         {
           OR: expect.arrayContaining([
             {
-              AND: [
-                { seasonalMembershipAssignments: { none: { seasonYear: 2026 } } },
-                { role: { in: ["ADMIN", "LODGE", "NON_MEMBER", "SCHOOL"] } },
+              // #5451: a NOT_REQUIRED assignment, or none and a role whose stored
+              // default type is NOT_REQUIRED (the seeded values here).
+              OR: [
+                {
+                  seasonalMembershipAssignments: {
+                    some: { seasonYear: 2026, membershipType: { subscriptionBehavior: "NOT_REQUIRED" } },
+                  },
+                },
+                {
+                  AND: [
+                    { seasonalMembershipAssignments: { none: { seasonYear: 2026 } } },
+                    { role: { in: ["ADMIN", "LODGE", "NON_MEMBER", "SCHOOL"] } },
+                  ],
+                },
               ],
             },
             // #5190 Q2: while NOT_CHOSEN the lists follow billing, which lets
@@ -1708,9 +1733,20 @@ describe("Phase 3: Admin Member Management", () => {
           // matching the members-list filter.
           OR: expect.arrayContaining([
             {
-              AND: [
-                { seasonalMembershipAssignments: { none: { seasonYear: 2026 } } },
-                { role: { in: ["ADMIN", "LODGE", "NON_MEMBER", "SCHOOL"] } },
+              // #5451: a NOT_REQUIRED assignment, or none and a role whose stored
+              // default type is NOT_REQUIRED (the seeded values here).
+              OR: [
+                {
+                  seasonalMembershipAssignments: {
+                    some: { seasonYear: 2026, membershipType: { subscriptionBehavior: "NOT_REQUIRED" } },
+                  },
+                },
+                {
+                  AND: [
+                    { seasonalMembershipAssignments: { none: { seasonYear: 2026 } } },
+                    { role: { in: ["ADMIN", "LODGE", "NON_MEMBER", "SCHOOL"] } },
+                  ],
+                },
               ],
             },
             // #5190 Q2: while NOT_CHOSEN the lists follow billing, which lets
@@ -1910,6 +1946,139 @@ describe("Phase 3: Admin Member Management", () => {
         )).json();
         expect(subs.total).toBe(expected ? 1 : 0);
       }
+    });
+  });
+
+  // #5451: a member with no season assignment is judged by their role's default
+  // membership type AS THE CLUB SAVED IT, the row billing reads, at every place
+  // a list decides "not required". This club saved the reverse of the seeded
+  // values: Full (a USER's default type) does not require a subscription and
+  // Admin does. A list that fell back to the seeded values gets both members
+  // wrong.
+  describe("an unassigned member follows the club's saved role-default type (#5451)", () => {
+    const SAVED_ROLE_DEFAULT_TYPES = [
+      { key: "FULL", subscriptionBehavior: "NOT_REQUIRED" },
+      { key: "ADMIN", subscriptionBehavior: "REQUIRED" },
+    ];
+    const unassigned = (id: string, role: "USER" | "ADMIN", subscriptions: unknown[] = []) => ({
+      id, firstName: id, lastName: "Unassigned", email: `${id}@test.com`,
+      phoneCountryCode: null, phoneAreaCode: null, phoneNumber: null,
+      dateOfBirth: new Date("1980-01-01"), role, financeAccessLevel: "NONE",
+      ageTier: "ADULT", active: true, archivedAt: null, cancelledAt: null, deletedAt: null,
+      canLogin: false, xeroContactId: null, joinedDate: null,
+      createdAt: new Date("2025-01-01"), forcePasswordChange: false,
+      passwordChangedAt: null, lastLoginAt: null,
+      streetAddressLine1: null, streetAddressLine2: null, streetCity: null,
+      streetRegion: null, streetPostalCode: null, streetCountry: null,
+      postalAddressLine1: null, postalAddressLine2: null, postalCity: null,
+      postalRegion: null, postalPostalCode: null, postalCountry: null,
+      familyGroupMemberships: [], passwordResetTokens: [],
+      subscriptions,
+      seasonalMembershipAssignments: [],
+    });
+    const user = unassigned("user-1", "USER");
+    const admin = unassigned("admin-1", "ADMIN");
+
+    beforeEach(() => {
+      mockedAuth.mockResolvedValue(adminSession);
+      vi.mocked(prisma.membershipType.findMany).mockResolvedValue(SAVED_ROLE_DEFAULT_TYPES as any);
+      vi.mocked(prisma.member.findMany).mockResolvedValue([user, admin] as any);
+    });
+    afterEach(() => {
+      // Back to "none saved", and no fixture of this block left for a later test.
+      vi.mocked(prisma.membershipType.findMany).mockReset();
+      vi.mocked(prisma.member.findMany).mockReset();
+    });
+
+    // The liability clauses the route sent to SQL, judged against each member.
+    function liabilityFilterMatches(where: { AND?: unknown[] } | undefined) {
+      const clauses = (where?.AND ?? []).filter((clause) =>
+        JSON.stringify(clause).includes("seasonalMembershipAssignments"),
+      );
+      expect(clauses.length).toBeGreaterThan(0);
+      return {
+        user: matchesWhere(user, { AND: clauses }),
+        admin: matchesWhere(admin, { AND: clauses }),
+      };
+    }
+
+    it("the members list shows the saved type's answer on each row", async () => {
+      const list = await (await getMembers(new NextRequest("http://localhost/api/admin/members"))).json();
+      const statusById = Object.fromEntries(
+        list.members.map((row: { id: string; subscriptionStatus: string | null }) => [row.id, row.subscriptionStatus]),
+      );
+      // The seeded values would say null (owes, no row yet) and "NOT_REQUIRED".
+      expect(statusById).toEqual({ "user-1": "NOT_REQUIRED", "admin-1": null });
+    });
+
+    it.each([
+      ["NOT_REQUIRED", { user: true, admin: false }],
+      ["NONE", { user: false, admin: true }],
+    ])("the members list and CSV %s filters select by the saved type", async (filter, expected) => {
+      await getMembers(new NextRequest(`http://localhost/api/admin/members?subscription=${filter}`));
+      const listWhere = vi.mocked(prisma.member.findMany).mock.calls[0][0]!.where as { AND?: unknown[] };
+      expect(liabilityFilterMatches(listWhere)).toEqual(expected);
+
+      vi.mocked(prisma.member.findMany).mockClear();
+      await exportMembers(new NextRequest(`http://localhost/api/admin/members/export?subscription=${filter}`));
+      const csvWhere = vi.mocked(prisma.member.findMany).mock.calls[0][0]!.where as { AND?: unknown[] };
+      expect(liabilityFilterMatches(csvWhere)).toEqual(expected);
+    });
+
+    it("the CSV shows the saved type's answer in the status column", async () => {
+      const csv = (await (await exportMembers(new NextRequest("http://localhost/api/admin/members/export"))).text()).split("\r\n");
+      const headers = csv[0].split(",");
+      const statusOf = (firstName: string) =>
+        csv.find((line) => line.split(",")[headers.indexOf("First Name")] === firstName)!
+          .split(",")[headers.indexOf("Subscription Status")];
+      expect(statusOf("user-1")).toBe("NOT_REQUIRED");
+      expect(statusOf("admin-1")).toBe("NONE");
+    });
+
+    it("the subscriptions list counts and labels both members by the saved type", async () => {
+      // Each has a season row, so the per-row flag decides what the row shows;
+      // the rule-exempt query is answered as PostgreSQL would answer it.
+      const seasonRow = (member: typeof user) => ({
+        id: `sub-${member.id}`, memberId: member.id, seasonYear: 2026, status: "NOT_INVOICED",
+        xeroInvoiceId: null, xeroInvoiceNumber: null, paidAt: null,
+        manuallyMarkedPaidAt: null, manualPaymentNote: null, chargeCoverage: [], member,
+      });
+      vi.mocked(prisma.memberSubscription.findMany).mockResolvedValue([seasonRow(user), seasonRow(admin)] as any);
+      vi.mocked(prisma.member.findMany).mockImplementation((async (args: { where: Record<string, unknown> }) =>
+        [user, admin].filter((member) => matchesWhere(member, args.where))) as any);
+
+      const subs = await (await getSubscriptions(new NextRequest("http://localhost/api/admin/subscriptions"))).json();
+      const statusByMember = Object.fromEntries(
+        subs.data.map((row: { memberId: string; status: string }) => [row.memberId, row.status]),
+      );
+      expect(statusByMember).toEqual({ "user-1": "NOT_REQUIRED", "admin-1": "NOT_INVOICED" });
+      expect(subs.summary).toMatchObject({ total: 2, notRequired: 1, notInvoiced: 1 });
+    });
+
+    it("the subscriptions list notes an admin's untouched Not required row when the saved type bills them", async () => {
+      // #5190/#5322 note for an unassigned member: the saved Admin type says
+      // REQUIRED, so billing charges them and their saved NOT_REQUIRED row reads
+      // as billing sees it. The seeded Admin answer would leave "Not required"
+      // with no note.
+      const seasonRow = (member: typeof user) => ({
+        id: `sub-${member.id}`, memberId: member.id, seasonYear: 2026, status: "NOT_REQUIRED",
+        xeroInvoiceId: null, xeroInvoiceNumber: null, paidAt: null,
+        manuallyMarkedPaidAt: null, manualPaymentNote: null, chargeCoverage: [], member,
+      });
+      vi.mocked(prisma.memberSubscription.findMany).mockResolvedValue([seasonRow(user), seasonRow(admin)] as any);
+      vi.mocked(prisma.member.findMany).mockImplementation((async (args: { where: Record<string, unknown> }) =>
+        [user, admin].filter((member) => matchesWhere(member, args.where))) as any);
+
+      const subs = await (await getSubscriptions(new NextRequest("http://localhost/api/admin/subscriptions"))).json();
+      const rowByMember = Object.fromEntries(
+        subs.data.map((row: { memberId: string; status: string; billingNote: string | null }) =>
+          [row.memberId, { status: row.status, billingNote: row.billingNote }]),
+      );
+      expect(rowByMember).toEqual({
+        "user-1": { status: "NOT_REQUIRED", billingNote: null },
+        "admin-1": { status: "NOT_INVOICED", billingNote: NOT_REQUIRED_ROW_BILLING_NOTE },
+      });
+      expect(subs.summary).toMatchObject({ total: 2, notRequired: 1, notInvoiced: 1 });
     });
   });
 
@@ -3223,6 +3392,8 @@ describe("Phase 3: Admin Member Management", () => {
       vi.mocked(prisma.member.findFirst).mockResolvedValue({ id: "existing-login" } as any);
       vi.mocked(prisma.$transaction).mockImplementation(async (fn: any) => {
         const tx = {
+          // #5451: the new member's stored role-default type; none here.
+          membershipType: { findMany: async () => [] },
           member: {
             count: vi.fn(),
             create: vi.fn().mockResolvedValue({
@@ -3270,6 +3441,8 @@ describe("Phase 3: Admin Member Management", () => {
       vi.mocked(prisma.member.findFirst).mockResolvedValue(null);
       vi.mocked(prisma.$transaction).mockImplementation(async (fn: any) => {
         const tx = {
+          // #5451: the new member's stored role-default type; none here.
+          membershipType: { findMany: async () => [] },
           member: {
             create: vi.fn().mockResolvedValue({
               id: "m1",
@@ -3315,6 +3488,8 @@ describe("Phase 3: Admin Member Management", () => {
       let createArgs: any;
       vi.mocked(prisma.$transaction).mockImplementation(async (fn: any) => {
         const tx = {
+          // #5451: the new member's stored role-default type; none here.
+          membershipType: { findMany: async () => [] },
           member: {
             create: vi.fn().mockImplementation(async (args: any) => {
               createArgs = args;
@@ -3390,6 +3565,8 @@ describe("Phase 3: Admin Member Management", () => {
       let createArgs: any;
       vi.mocked(prisma.$transaction).mockImplementation(async (fn: any) => {
         const tx = {
+          // #5451: the new member's stored role-default type; none here.
+          membershipType: { findMany: async () => [] },
           member: {
             create: vi.fn().mockImplementation(async (args: any) => {
               createArgs = args;
@@ -3443,6 +3620,8 @@ describe("Phase 3: Admin Member Management", () => {
       let accessRoleCreateArgs: any;
       vi.mocked(prisma.$transaction).mockImplementation(async (fn: any) => {
         const tx = {
+          // #5451: the new member's stored role-default type; none here.
+          membershipType: { findMany: async () => [] },
           member: {
             create: vi.fn().mockImplementation(async (args: any) => {
               createArgs = args;
@@ -3510,6 +3689,8 @@ describe("Phase 3: Admin Member Management", () => {
       vi.mocked(prisma.member.findFirst).mockResolvedValue(null);
       vi.mocked(prisma.$transaction).mockImplementation(async (fn: any) => {
         const tx = {
+          // #5451: the new member's stored role-default type; none here.
+          membershipType: { findMany: async () => [] },
           member: {
             create: vi.fn().mockResolvedValue({
               id: "m1",

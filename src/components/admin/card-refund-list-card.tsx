@@ -23,7 +23,7 @@ export function RefundListCard({ title, children }: { title: string; children: R
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="flex items-center gap-2 text-lg">
+        <CardTitle headingLevel={2} className="flex items-center gap-2 text-lg">
           <CreditCard className="h-5 w-5 text-muted-foreground" />
           {title}
         </CardTitle>

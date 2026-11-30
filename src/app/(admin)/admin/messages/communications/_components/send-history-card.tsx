@@ -94,7 +94,7 @@ export function SendHistoryCard({ refreshVersion }: { refreshVersion: number }) 
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Send History</CardTitle>
+        <CardTitle headingLevel={2}>Send History</CardTitle>
         <CardDescription>Previous bulk communications</CardDescription>
       </CardHeader>
       <CardContent>

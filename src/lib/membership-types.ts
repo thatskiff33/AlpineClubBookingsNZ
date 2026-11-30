@@ -167,6 +167,10 @@ const BUILT_IN_MEMBERSHIP_TYPE_KEYS = BUILT_IN_MEMBERSHIP_TYPES.map(
 export type BuiltInMembershipTypeKey =
   (typeof BUILT_IN_MEMBERSHIP_TYPES)[number]["key"];
 
+function isBuiltInMembershipTypeKey(key: string): key is BuiltInMembershipTypeKey {
+  return (BUILT_IN_MEMBERSHIP_TYPE_KEYS as readonly string[]).includes(key);
+}
+
 const BUILT_IN_MEMBERSHIP_TYPE_ALLOWED_AGE_TIERS = {
   FULL: ["INFANT", "CHILD", "YOUTH", "ADULT"],
   ASSOCIATE: ["ADULT"],
@@ -492,27 +496,60 @@ export function defaultMembershipTypeNameForRole(
 }
 
 /**
+ * Each built-in type's subscription behaviour in THIS club (#5451): the stored,
+ * club-editable row, keyed by built-in key, which a member with no season
+ * assignment falls back to through their role. Billing reads the same rows
+ * (`storedRoleDefaultMembershipTypeWhere`), so the lists agree with it. Only a
+ * missing row (an unseeded database: built-ins cannot be deleted) takes the
+ * seed value, as `resolveMembershipTypePoliciesForMembers` does for booking;
+ * billing raises `MISSING_MEMBERSHIP_ASSIGNMENT` there instead.
+ */
+export type RoleDefaultSubscriptionBehaviors = Readonly<
+  Record<BuiltInMembershipTypeKey, MembershipTypeSubscriptionBehavior>
+>;
+
+/** Overlays the club's stored built-in rows on the seed values. */
+export function roleDefaultSubscriptionBehaviors(
+  storedRows: ReadonlyArray<{ key: string; subscriptionBehavior: MembershipTypeSubscriptionBehavior }>,
+): RoleDefaultSubscriptionBehaviors {
+  const behaviors = Object.fromEntries(
+    BUILT_IN_MEMBERSHIP_TYPES.map((type) => [type.key, type.subscriptionBehavior]),
+  ) as Record<BuiltInMembershipTypeKey, MembershipTypeSubscriptionBehavior>;
+  for (const row of storedRows) {
+    if (isBuiltInMembershipTypeKey(row.key)) behaviors[row.key] = row.subscriptionBehavior;
+  }
+  return behaviors;
+}
+
+/** The stored rows, by billing's unfiltered lookup (archived still counts, `INV-MONEY-016`). */
+export async function loadRoleDefaultSubscriptionBehaviors(
+  db: Pick<Prisma.TransactionClient, "membershipType">,
+): Promise<RoleDefaultSubscriptionBehaviors> {
+  return roleDefaultSubscriptionBehaviors(
+    await db.membershipType.findMany({
+      where: storedRoleDefaultMembershipTypeWhere([...BUILT_IN_MEMBERSHIP_TYPE_KEYS]),
+      select: { key: true, subscriptionBehavior: true },
+    }),
+  );
+}
+
+/**
  * Effective membership-type subscription behaviour for a member (#2149). The
  * membership TYPE is the sole authority for whether a subscription is owed:
  * an explicit season assignment wins; with no assignment the member's role maps
- * to a built-in default type (the same fallback the canonical policy resolver
- * uses). This is the shared, DB-free primitive the admin members list, the
- * subscriptions list, and the CSV export all use so their exempt classification
- * cannot drift from the canonical resolver. Role carries NO exemption of its
- * own; it only selects the fallback type when no assignment exists.
+ * to its default type, read from the club's stored row (#5451,
+ * `RoleDefaultSubscriptionBehaviors`) as billing reads it. This is the shared,
+ * DB-free primitive the admin members list, the subscriptions list, and the CSV
+ * export all use so their exempt classification cannot drift from billing.
+ * Role carries NO exemption of its own; it only selects the fallback type when
+ * no assignment exists.
  */
 export function effectiveSubscriptionBehavior(
   assignmentBehavior: MembershipTypeSubscriptionBehavior | null | undefined,
   role: Role,
+  roleDefaults: RoleDefaultSubscriptionBehaviors,
 ): MembershipTypeSubscriptionBehavior {
-  if (assignmentBehavior) {
-    return assignmentBehavior;
-  }
-  const key = defaultMembershipTypeKeyForRole(role);
-  return (
-    BUILT_IN_MEMBERSHIP_TYPES.find((type) => type.key === key)
-      ?.subscriptionBehavior ?? "REQUIRED"
-  );
+  return assignmentBehavior ?? roleDefaults[defaultMembershipTypeKeyForRole(role)];
 }
 
 /**
