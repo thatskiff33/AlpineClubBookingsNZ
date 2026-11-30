@@ -28,13 +28,19 @@
  *      only if the read lists it (DELETE takes no idempotency key, and Xero
  *      answering "not found" for one already gone is not a refusal);
  *   3. read again to confirm it is gone (a stale read waits, PENDING);
- *   4. if cents stay held (a kept cancellation fee), allocate them again under
- *      the NEXT generation's key, so the same amount is a new request;
- *   5. under the member's ledger lock, a guarded update clears the returning
- *      cents, raises the generation and records the new allocation.
- * Xero refusing the delete or the re-allocation fails the operation: a locked
- * or closed period with the owner's exact words, anything else with Xero's
- * own reason. Every clearing note on the booking waits until it succeeds
+ *   4. under the member's ledger lock, a guarded update clears the returning
+ *      cents and the removed allocation, and raises the generation;
+ *   5. if cents stay held (a kept cancellation fee), allocate them again under
+ *      the raised generation's key, so the same amount is a new request, and
+ *      record the allocation as the spend does.
+ * The removal is recorded before anything is allocated again, so an
+ * allocation Xero holds that a slice has not recorded is always worth the
+ * slice's held plus returning cents, however many hand-backs land between a
+ * dead run and the next: that is how steps 2 and 5 find it.
+ * Xero refusing the delete fails the operation: a locked or closed period
+ * with the owner's exact words, anything else with Xero's own reason. Refusing
+ * the re-allocation fails it too, saying the credit itself is already back.
+ * Every clearing note on the booking waits until it succeeds
  * (`xero-modification-credit-notes.ts`).
  */
 import type { XeroCashCreditKind } from "@prisma/client";
@@ -228,6 +234,22 @@ async function findUnrecordedAllocation(
   return candidates.find((candidate) => !recorded.has(candidate.allocationId))?.allocationId ?? null;
 }
 
+/**
+ * Record the allocation Xero made for a slice, against the generation it was
+ * made for. A hand-back in between changes only the slice's cents, and its
+ * return finds this allocation by its id; a slice another run recorded or
+ * returned meanwhile is left as it is, and this operation waits and reads again.
+ */
+async function recordSliceAllocation(slice: { id: string; generation: number }, allocationId: string): Promise<void> {
+  const stamped = await prisma.memberCreditCashAllocation.updateMany({
+    where: { id: slice.id, generation: slice.generation, xeroAllocationId: null },
+    data: { xeroAllocationId: allocationId },
+  });
+  if (stamped.count !== 1) {
+    throw new XeroAppliedCreditOperationBusyError(`Overpayment slice ${slice.id} changed while it was being allocated; the allocation reads it again`);
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Spend
 // ---------------------------------------------------------------------------
@@ -291,15 +313,7 @@ export async function spendCashSlicesForBooking(params: {
         throw isXeroValidationRefusal(error) ? cashCreditSpendRefusal(error) : error;
       }
     }
-    // Recorded against the generation it was made for; a return that ran in
-    // between raised it and finds this allocation by its id next time.
-    const stamped = await prisma.memberCreditCashAllocation.updateMany({
-      where: { id: slice.id, generation: slice.generation, xeroAllocationId: null },
-      data: { xeroAllocationId: allocationId },
-    });
-    if (stamped.count !== 1) {
-      throw new XeroAppliedCreditOperationBusyError(`Overpayment slice ${slice.id} changed while it was being allocated; the allocation reads it again`);
-    }
+    await recordSliceAllocation(slice, allocationId);
   }
   logger.info({ bookingId, invoiceId, slices: slices.length }, "Allocated overpayment-backed credit against the booking invoice (#5204)");
   return slices.length;
@@ -359,58 +373,57 @@ export async function returnCashCreditForBooking(
 
 /** Steps 1-5 for one slice. Returns whether this run moved it. */
 async function returnOneSlice(sliceId: string, invoiceId: string, memberId: string): Promise<boolean> {
-  const slice = await prisma.memberCreditCashAllocation.findUnique({ where: { id: sliceId }, select: SLICE_SELECT });
-  if (!slice || slice.returningCents === 0) return false;
+  const read = await prisma.memberCreditCashAllocation.findUnique({ where: { id: sliceId }, select: SLICE_SELECT });
+  // Returned already unless cents are returning, or a run died between steps 4 and 5 (kept cents Xero does not hold).
+  if (!read || (read.returningCents === 0 && (read.heldCents === 0 || read.xeroAllocationId !== null))) return false;
+  let slice = read;
   const document = slice.xeroCashCredit;
-
-  // 1-2. Remove what Xero still holds for the slice.
   let settled = await readCashDocumentForReturn(document);
-  const live = slice.xeroAllocationId ?? (await findUnrecordedAllocation(settled, invoiceId, slice.heldCents + slice.returningCents));
-  if (live) {
-    const refused = await deleteCashAllocation(document, live);
-    // 3. Confirm by reading back; Xero's reads can trail its writes.
-    settled = await readCashDocumentForReturn(document);
-    if (settled.allocations.some((allocation) => allocation.allocationId === live)) {
-      if (refused) throw cashCreditReturnRefusal(refused);
-      throw new XeroAppliedCreditDeallocationEventualConsistencyError(
-        `Xero still lists allocation ${live} on ${document.kind.toLowerCase()} ${document.xeroDocumentId} after removing it; reading again shortly`,
-      );
+
+  if (slice.returningCents > 0) {
+    // 1-2. Remove what Xero still holds for the slice.
+    const live = slice.xeroAllocationId ?? (await findUnrecordedAllocation(settled, invoiceId, slice.heldCents + slice.returningCents));
+    if (live) {
+      const refused = await deleteCashAllocation(document, live);
+      // 3. Confirm by reading back; Xero's reads can trail its writes.
+      settled = await readCashDocumentForReturn(document);
+      if (settled.allocations.some((allocation) => allocation.allocationId === live)) {
+        if (refused) throw cashCreditReturnRefusal(refused);
+        throw new XeroAppliedCreditDeallocationEventualConsistencyError(
+          `Xero still lists allocation ${live} on ${document.kind.toLowerCase()} ${document.xeroDocumentId} after removing it; reading again shortly`,
+        );
+      }
     }
+
+    // 4. Record the removal, guarded on what was read, BEFORE anything new is
+    // allocated: an allocation Xero holds that the slice has not recorded is
+    // then always worth exactly its held plus returning cents, which is how
+    // steps 2 and 5 find one a dead run left behind. A hand-back that landed
+    // meanwhile loses this claim and the next run reads the slice again.
+    const returned = { returningCents: 0, generation: slice.generation + 1, xeroAllocationId: null };
+    const claimed = await prisma.$transaction(async (tx) => {
+      await lockMemberCreditLedger(memberId, tx);
+      return tx.memberCreditCashAllocation.updateMany({
+        where: { id: slice.id, generation: slice.generation, returningCents: slice.returningCents, heldCents: slice.heldCents },
+        data: returned,
+      });
+    });
+    if (claimed.count !== 1) {
+      throw new XeroAppliedCreditOperationBusyError(`Overpayment slice ${slice.id} changed while its cents were being returned; the return reads it again`);
+    }
+    slice = { ...slice, ...returned };
   }
 
-  // 4. Cents the club keeps stay allocated, under the next generation's key.
-  const nextGeneration = slice.generation + 1;
-  let recreated: string | null = null;
+  // 5. Cents the club keeps are allocated again as a waiting slice is spent:
+  // under the raised generation's key, so the same amount is a new request.
   if (slice.heldCents > 0) {
-    // A run that died after this step left the recreated allocation in Xero
-    // unrecorded; adopt it rather than trust a key Xero may have forgotten.
-    recreated = await findUnrecordedAllocation(settled, invoiceId, slice.heldCents);
+    let kept = await findUnrecordedAllocation(settled, invoiceId, slice.heldCents);
     try {
-      recreated ??= await createCashAllocation(document, invoiceId, slice.heldCents, cashSliceIdempotencyKey(slice.id, slice.heldCents, nextGeneration));
+      kept ??= await createCashAllocation(document, invoiceId, slice.heldCents, cashSliceIdempotencyKey(slice.id, slice.heldCents, slice.generation));
     } catch (error) {
       throw isXeroValidationRefusal(error) ? cashCreditReturnRefusal(error, "keep") : error;
     }
-  }
-
-  // 5. Record it, guarded on what was read. A hand-back that landed meanwhile
-  // leaves the slice for the next run, which removes `recreated` by its id. The
-  // generation rises with it: its key is used, so the next allocation of the
-  // same amount must be a new request, never a replay of one about to be removed.
-  const recorded = await prisma.$transaction(async (tx) => {
-    await lockMemberCreditLedger(memberId, tx);
-    const done = await tx.memberCreditCashAllocation.updateMany({
-      where: { id: slice.id, generation: slice.generation, returningCents: slice.returningCents, heldCents: slice.heldCents },
-      data: { returningCents: 0, generation: nextGeneration, xeroAllocationId: recreated },
-    });
-    if (done.count === 1) return true;
-    await tx.memberCreditCashAllocation.updateMany({
-      where: { id: slice.id, generation: slice.generation },
-      data: { xeroAllocationId: recreated, ...(recreated ? { generation: nextGeneration } : {}) },
-    });
-    return false;
-  });
-  if (!recorded) {
-    throw new XeroAppliedCreditOperationBusyError(`Overpayment slice ${slice.id} changed while its cents were being returned; the return reads it again`);
+    await recordSliceAllocation(slice, kept);
   }
   return true;
 }

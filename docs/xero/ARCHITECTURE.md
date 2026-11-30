@@ -5225,9 +5225,14 @@ restores the credit, records which restored credit row they belong to
 (`MemberCreditCashReturn`), and queues one `APPLIED_CREDIT_CASH_RETURN`
 operation for it (`INV-PAY-019`). The worker, `returnCashCreditForBooking`,
 takes each slice in turn: read the document, delete the allocation, read back
-to confirm, allocate again whatever the club keeps under the next generation's
-key, then clear the returning cents and raise the generation under the
-member's credit-ledger key. A document Xero no longer returns confirms
+to confirm, clear the returning cents and raise the generation under the
+member's credit-ledger key, then allocate again whatever the club keeps under
+the raised generation's key and stamp it as the spend does. The removal is
+recorded before the kept cents are allocated again, so an allocation Xero
+holds that a slice has not recorded is always worth the slice's held plus
+returning cents, however many hand-backs land before the next run; a return
+that fails at the re-allocation leaves the kept cents held and unallocated,
+and its retry resumes there. A document Xero no longer returns confirms
 nothing: the return fails and the slice keeps its returning cents. A crash at
 any step resumes without a second allocation. Because the generation rises, spending the same cents again later
 is a new request to Xero, never a replay of the removed one. Removing an

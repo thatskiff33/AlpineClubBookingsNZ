@@ -9,6 +9,8 @@
  * - cents are on their way back and the return operation FAILED (the stored
  *   message, the owner's exact words for a locked or closed period), or no
  *   return is left to run them;
+ * - the return removed the allocation and FAILED before it allocated again
+ *   the cents the club keeps;
  * - cents are held but Xero never confirmed the allocation, and the operation
  *   that allocates them failed (a contact mismatch or a used-up document
  *   refuses with its own message), or a refresh taken since shows the
@@ -166,6 +168,15 @@ export function cashCreditProblemsForBooking(
           failedSpend.lastErrorMessage?.trim() ||
             `Applying this ${kindWord} to the booking's invoice failed without a recorded reason. Retry the operation.`,
           failedSpend,
+        );
+      } else if (failedReturn) {
+        // The return records its removal before it allocates the kept cents again, so one refused there leaves them like this.
+        add(
+          "RETURN_FAILED",
+          slice.heldCents,
+          failedReturn.lastErrorMessage?.trim() ||
+            `Applying again the part of this ${kindWord} the club keeps failed without a recorded reason. Retry the operation. The invoice has not been cleared.`,
+          failedReturn,
         );
       } else if (slice.xeroCashCredit.remainingCents < slice.heldCents && slice.xeroCashCredit.syncedAt > slice.updatedAt) {
         // Read from Xero after the slice was last written, so the shortfall is not the app's own doing.

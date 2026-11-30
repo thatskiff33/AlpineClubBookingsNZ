@@ -68,6 +68,22 @@ describe("cashCreditProblemsForBooking (#5204)", () => {
     });
   });
 
+  it("flags the cents the club keeps when the return removed the allocation and failed before applying them again", () => {
+    // The return records its removal first, so the kept cents then read as held with no allocation.
+    const kept = [slice({ heldCents: 2_000 })];
+    const reason = "Xero returned this credit but refused to apply again the part the club keeps: Document not of valid status for allocation. Finance needs to resolve this in Xero, then retry. The invoice has not been cleared.";
+    const failed = operation({ lastErrorCode: XERO_CASH_CREDIT_REFUSAL_CODES.returnRefused, lastErrorMessage: reason });
+
+    expect(cashCreditProblemsForBooking(kept, [failed])).toEqual([
+      expect.objectContaining({ kind: "RETURN_FAILED", cents: 2_000, message: reason, operation: { id: "operation-1", status: "FAILED", lastErrorCode: "CASH_CREDIT_RETURN_REFUSED" } }),
+    ]);
+    expect(cashCreditProblemsForBooking(kept, [operation()])[0]!.message).toBe(
+      "Applying again the part of this overpayment the club keeps failed without a recorded reason. Retry the operation. The invoice has not been cleared.",
+    );
+    // A return still to run, or one that succeeded, leaves a waiting slice to the allocation.
+    expect(cashCreditProblemsForBooking(kept, [operation({ status: "PENDING" })])).toEqual([]);
+  });
+
   it.each(["PENDING", "RUNNING"])("stays quiet while the return is %s", (status) => {
     expect(cashCreditProblemsForBooking([slice({ returningCents: 4_000, xeroAllocationId: "allocation-1" })], [operation({ status })])).toEqual([]);
   });

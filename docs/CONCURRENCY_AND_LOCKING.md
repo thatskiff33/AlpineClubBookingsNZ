@@ -7788,7 +7788,7 @@ inside a transaction.
 | The plan: `recordPlannedCashSlices` (`xero-cash-credit-slices.ts`) | the allocation engine's plan transaction, after its `lockMemberCreditLedger(memberId)` | the slice's held cents are set under the member key; the plan first refuses a draw that only cents still on their way back could fund (`assertCashReturnsLeaveEnough`), and after a captured cancel plans nothing the slices already answer for (`leftToPlanAfterCapturedRestore`) |
 | The hand-back: `markCashSlicesReturning` | the restoring transaction, never its own: a cancel or hold expiry after `lock(1)`, the lodge key and the member key (`restoreCreditFromBooking`), a give-back after the keys its caller already holds and the member key (`giveBackAppliedCredit`) | a guarded `updateMany` per slice moves held cents to returning, oldest slice first; the return record, the restored credit row and the one return operation commit with it (`INV-PAY-019`) |
 | The spend stamp: `spendCashSlicesForBooking` (`xero-cash-credit-allocation.ts`) | no transaction and no advisory key, after the Xero allocation | a guarded `updateMany` on the slice's id, its generation and an empty allocation id; a lost claim writes nothing, and the repeat finds the allocation by its generation key |
-| The return: `returnOneSlice` | a short transaction that takes **the member's credit-ledger key and nothing else**, after every Xero call | a guarded `updateMany` on the slice's generation, held cents and returning cents clears the returning cents and raises the generation; a lost claim (a further hand-back landed meanwhile) records only the kept allocation's id, and the operation goes back to PENDING to read the slice again |
+| The return: `returnOneSlice` | a short transaction that takes **the member's credit-ledger key and nothing else**, after the delete and its confirming read and before any re-allocation | a guarded `updateMany` on the slice's generation, held cents and returning cents clears the returning cents and the removed allocation's id and raises the generation; a lost claim (a further hand-back landed meanwhile) writes nothing and allocates nothing, and the operation goes back to PENDING to read the slice again. Kept cents are then allocated and stamped exactly as the spend stamps (the row above) |
 
 The return takes no global key (`INV-LOCK-001`): the booking's status and what
 it owes were settled by the transaction that handed the cents back, and the
@@ -7808,7 +7808,9 @@ allocated in Xero.
 
 A crash between the Xero call and the claim is safe: the allocation carries the
 slice's generation in its idempotency key, the return reads the document before
-and after its delete, and the claim is the last step. A hand-back that commits
+and after its delete, and its claim comes before it allocates kept cents
+again, so an allocation no slice has recorded always equals that slice's held
+plus returning cents. A hand-back that commits
 while a spend is mid-flight leaves the generation alone, so the spend's stamp
 still lands, and the return, which waits for that spend's operation, then
 removes the allocation by its recorded id.

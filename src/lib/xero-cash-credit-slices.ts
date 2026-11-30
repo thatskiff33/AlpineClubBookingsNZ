@@ -30,7 +30,7 @@ import { buildXeroIdempotencyKey, startXeroSyncOperation } from "@/lib/xero-sync
 import { XERO_OUTBOX_APPLIED_CREDIT_CASH_RETURN_TYPE } from "@/lib/xero-cash-credit-return-payload";
 import { XERO_RERUNNABLE_OPERATION_STATUSES } from "@/lib/xero-active-operation-statuses";
 import { XeroAppliedCreditOperationBusyError } from "@/lib/xero-applied-credit-operation-serialization";
-import { fillLotsInOrder, type AppliedCreditLot, type PlannedCashSlice } from "@/lib/xero-applied-credit-plan";
+import { fillLotsInOrder, type AppliedCreditLot, type AppliedCreditPlan, type PlannedCashSlice } from "@/lib/xero-applied-credit-plan";
 
 /**
  * The Xero idempotency key of one allocation of a slice: its id, the cents
@@ -263,47 +263,65 @@ export async function assertCashReturnsLeaveEnough(
  * booking's slices still hold (what the club keeps) and the cents the restore
  * handed back are answered for already, by the allocation that stays and by
  * the return's clearing note: they are not planned again
- * (`loadCashCoveredAppliedCents`). Without this the retried allocation would
- * find the returned overpayment free and spend it on the cancelled invoice.
+ * (`loadCashCoveredAppliedCents`). What is left was never an overpayment's, so
+ * it is planned from `lots` without the backed ones: the returned overpayment
+ * is free credit again, and a plan given it would spend it on the cancelled
+ * invoice, or move the cents a slice or a note allocation already holds.
  *
  * `answeredFor` is the booking's slices: they stamp the applied rows when no
- * note covers any of them. It is null, and the cents unchanged, for a booking
- * with no slice or that no restore names.
+ * note covers any of them. It is null, and the cents and lots unchanged, for a
+ * booking with no slice (`hasSlices` false) or that no restore names.
  */
 export async function leftToPlanAfterCapturedRestore(
   tx: Prisma.TransactionClient,
   bookingId: string,
   appliedCents: number,
-): Promise<{ appliedCents: number; answeredFor: PlannedCashSlice[] | null }> {
+  lots: AppliedCreditLot[],
+): Promise<{ appliedCents: number; lots: AppliedCreditLot[]; answeredFor: PlannedCashSlice[] | null; hasSlices: boolean }> {
   const slices = await tx.memberCreditCashAllocation.findMany({
     where: { appliedToBookingId: bookingId },
     select: { memberCreditId: true, xeroCashCreditId: true, heldCents: true },
     orderBy: [{ createdAt: "asc" }, { id: "asc" }],
   });
-  if (slices.length === 0) return { appliedCents, answeredFor: null };
+  if (slices.length === 0) return { appliedCents, lots, answeredFor: null, hasSlices: false };
   const restore = await tx.memberCredit.findUnique({ where: { restoredFromBookingId: bookingId }, select: { id: true } });
-  if (!restore) return { appliedCents, answeredFor: null };
+  if (!restore) return { appliedCents, lots, answeredFor: null, hasSlices: true };
   return {
     appliedCents: Math.max(0, appliedCents - (await loadCashCoveredAppliedCents(tx, bookingId))),
+    lots: lots.filter((lot) => lot.xeroCashCreditId === null),
     answeredFor: slices.map((slice) => ({ memberCreditId: slice.memberCreditId, xeroCashCreditId: slice.xeroCashCreditId, amountCents: slice.heldCents })),
+    hasSlices: true,
   };
 }
 
 /**
- * The other half of {@link leftToPlanAfterCapturedRestore}: what is left after
- * the answered-for cents is note credit. A plan that would draw it from an
- * overpayment is refused before any write, as that would allocate an
- * overpayment to the cancelled invoice a second time.
+ * THE LATE HAND-BACK (#5204; owner, 18 Nov 2026: a cancel removes the
+ * allocation, and nothing keeps it applied instead). A captured booking's
+ * cancel that lands before the engine's first plan finds no slice, so its
+ * restore hands nothing back; the plan made afterwards would then allocate the
+ * overpayment to the cancelled invoice and leave the restored credit backed by
+ * nothing. Called in the plan transaction right after that first plan's slices
+ * are written, this hands back what the cancel would have, as a restore that
+ * clears nothing itself. Never more than the restoration row still has free
+ * once this plan's own draws on it are taken off, so the row is not drawn
+ * twice. The spend then leaves the returning slices alone; the return finds
+ * nothing to remove, allocates what the club keeps and queues the clearing
+ * note for the rest.
  */
-export function assertNoCashSpendAfterRestore(
+export async function handBackRestoreAheadOfFirstPlan(
+  tx: Prisma.TransactionClient,
   bookingId: string,
-  answeredFor: readonly PlannedCashSlice[] | null,
-  planned: readonly PlannedCashSlice[],
-): void {
-  if (!answeredFor || planned.length === 0) return;
-  throw new Error(
-    `Booking ${bookingId}'s cancel handed its overpayment-backed credit back, and what is left to allocate would be drawn from an overpayment again. Nothing was sent to Xero; the booking's credit rows need checking before this is retried.`,
-  );
+  left: { hasSlices: boolean; lots: readonly AppliedCreditLot[] },
+  planned: AppliedCreditPlan,
+): Promise<number> {
+  if (left.hasSlices || planned.cashSlices.length === 0) return 0;
+  const restore = await tx.memberCredit.findUnique({ where: { restoredFromBookingId: bookingId }, select: { id: true } });
+  if (!restore) return 0;
+  const plannedFromRestore = [...planned.noteAllocations, ...planned.cashSlices, ...planned.mintSlices]
+    .filter((slice) => slice.memberCreditId === restore.id)
+    .reduce((sum, slice) => sum + slice.amountCents, 0);
+  const freeCents = (left.lots.find((lot) => lot.memberCreditId === restore.id)?.remainingCents ?? 0) - plannedFromRestore;
+  return markCashSlicesReturning(tx, { bookingId, cents: freeCents, creditRowId: restore.id, cause: "restore", callerClearsInvoice: false });
 }
 
 /** The booking's overpayment slices that still hold cents, as `assertPlanKeepsCommittedSlices` reads a committed slice. */

@@ -25,7 +25,7 @@ import type { Prisma } from "@prisma/client";
 import { appliedCreditSettledByCancel, unallocatedAppliedCents } from "./xero-applied-credit-ledger-state";
 import { appliedCreditStamp, stampAppliedCreditAllocated } from "./xero-applied-credit-stamp";
 import { hasUnallocatedCashSlices, spendCashSlicesForBooking } from "./xero-cash-credit-allocation";
-import { assertCashReturnsLeaveEnough, assertNoCashSpendAfterRestore, committedCashSlices, leftToPlanAfterCapturedRestore, recordPlannedCashSlices } from "./xero-cash-credit-slices";
+import { assertCashReturnsLeaveEnough, committedCashSlices, handBackRestoreAheadOfFirstPlan, leftToPlanAfterCapturedRestore, recordPlannedCashSlices } from "./xero-cash-credit-slices";
 import { prisma } from "./prisma";
 import { APPLIED_CREDIT_ALLOCATION_ROLE, APPLIED_CREDIT_REMAINDER_NOTE_ROLE } from "./xero-applied-credit-link-roles";
 import { sliceHeldInXero } from "./xero-applied-credit-slice-lookup";
@@ -474,17 +474,16 @@ export async function allocateAppliedCreditForBooking(
         coveredCents: 0,
       };
     }
-    const lots = await gatherAppliedCreditLots(creditOwnerMemberId, bookingId, tx);
     // #5204: after a captured cancel's restore, nothing its overpayment slices answer for is planned again.
-    const left = await leftToPlanAfterCapturedRestore(tx, bookingId, lockedApplied);
+    const left = await leftToPlanAfterCapturedRestore(tx, bookingId, lockedApplied, await gatherAppliedCreditLots(creditOwnerMemberId, bookingId, tx));
     // #5204: overpayment cents on their way back cannot fund this draw yet.
-    await assertCashReturnsLeaveEnough(tx, creditOwnerMemberId, lots, left.appliedCents, format);
-    const planned = planAppliedCreditAllocation(lots, left.appliedCents, format);
-    assertNoCashSpendAfterRestore(bookingId, left.answeredFor, planned.cashSlices);
+    await assertCashReturnsLeaveEnough(tx, creditOwnerMemberId, left.lots, left.appliedCents, format);
+    const planned = planAppliedCreditAllocation(left.lots, left.appliedCents, format);
     // #4013: a retry must keep what an earlier attempt committed; refuse before any write.
     const committed = await tx.memberCreditNoteAllocation.findMany({ where: { appliedToBookingId: bookingId }, select: { memberCreditId: true, xeroCreditNoteId: true, amountCents: true } });
     assertPlanKeepsCommittedSlices(bookingId, [...committed, ...(left.answeredFor ? [] : await committedCashSlices(tx, bookingId))], planned, format);
     await recordPlannedCashSlices(tx, bookingId, planned.cashSlices);
+    await handBackRestoreAheadOfFirstPlan(tx, bookingId, left, planned); // #5204: the cancel that came before this first plan
     for (const na of planned.noteAllocations) {
       await tx.memberCreditNoteAllocation.upsert({
         where: {

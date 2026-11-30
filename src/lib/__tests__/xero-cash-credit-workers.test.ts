@@ -651,7 +651,7 @@ describe("returning overpayment-backed credit to its document (INV-PAY-166, INV-
   });
 
   it("says the credit is back but the kept part was refused when Xero refuses the re-allocation", async () => {
-    const removed = handedBackKeepingFee();
+    handedBackKeepingFee();
     hooks.createOverpaymentAllocations = refuse(400, "Document not of valid status for allocation.");
 
     await expect(returnCashCreditForBooking(RETURN, { syncOperation: OPERATION })).rejects.toMatchObject({
@@ -659,13 +659,25 @@ describe("returning overpayment-backed credit to its document (INV-PAY-166, INV-
       message: "Xero returned this credit but refused to apply again the part the club keeps: Document not of valid status for allocation. Finance needs to resolve this in Xero, then retry. The invoice has not been cleared.",
     });
 
-    // The removal stands; the slice is left as read, so the retry resumes at the re-allocation.
+    // The removal stands and is recorded; the kept cents wait, held by nothing in Xero.
     expect(liveAllocations()).toEqual([]);
-    expect(row()).toMatchObject({ heldCents: 2_000, returningCents: 4_000, generation: 1, xeroAllocationId: removed });
+    expect(row()).toMatchObject({ heldCents: 2_000, returningCents: 0, generation: 2, xeroAllocationId: null });
+    expect(mocks.completeXeroSyncOperation).not.toHaveBeenCalled();
 
     hooks.createOverpaymentAllocations = refuse(403);
     const failed = returnCashCreditForBooking(RETURN);
     await expect(failed).rejects.toBe(xeroReply(403));
+
+    // The retry resumes at the re-allocation: nothing is removed twice, and the key is the one already asked under.
+    hooks = {};
+    calls = [];
+    await returnCashCreditForBooking(RETURN, { syncOperation: OPERATION });
+
+    expect(sent()).toEqual(["getOverpayment", "createOverpaymentAllocations"]);
+    expect(called("createOverpaymentAllocations")[0]!.args[4]).toBe(cashSliceIdempotencyKey("slice_1", 2_000, 2));
+    expect(liveAllocations()).toEqual([{ id: row().xeroAllocationId, cents: 2_000 }]);
+    expect(row()).toMatchObject({ heldCents: 2_000, returningCents: 0, generation: 2 });
+    expect(mocks.completeXeroSyncOperation).toHaveBeenCalledTimes(1);
   });
 
   it("removes an allocation the spend never recorded, found by its invoice and cents", async () => {
@@ -691,42 +703,91 @@ describe("returning overpayment-backed credit to its document (INV-PAY-166, INV-
     expect(row()).toMatchObject({ returningCents: 0, generation: 2, xeroAllocationId: null });
   });
 
-  it("adopts the re-allocation a crashed run left in Xero rather than keeping the fee twice", async () => {
-    // The earlier run removed the old allocation and made the kept one, then died before recording.
+  /** An earlier run removed the old allocation, recorded that and made the kept one, then died before recording it. */
+  const diedBeforeRecordingTheKeptAllocation = () => {
     const removed = handedBackKeepingFee();
     fake.deleteCashAllocation(overpaymentId, removed);
-    const kept = allocated("crashed-recreate", 2_000);
+    Object.assign(row(), { returningCents: 0, generation: 2, xeroAllocationId: null });
+    return allocated("crashed-recreate", 2_000);
+  };
+
+  it("adopts the re-allocation a crashed run left in Xero rather than keeping the fee twice", async () => {
+    const kept = diedBeforeRecordingTheKeptAllocation();
 
     await returnCashCreditForBooking(RETURN);
 
-    expect(called("createOverpaymentAllocations")).toEqual([]);
+    expect(sent()).toEqual(["getOverpayment"]);
     expect(liveAllocations()).toEqual([{ id: kept, cents: 2_000 }]);
     expect(row()).toMatchObject({ heldCents: 2_000, returningCents: 0, generation: 2, xeroAllocationId: kept });
   });
 
-  it("goes back to wait when a hand-back lands before its final claim, recording only the new allocation and its used key", async () => {
-    handedBackKeepingFee();
-    // A second restoration moves another 10.00 to returning while Xero makes the kept allocation.
-    hooks.createOverpaymentAllocations = async (send) => {
-      const made = await send();
+  it("removes the kept allocation a crashed run never recorded when more of it is handed back before the next run", async () => {
+    // The removal is recorded before anything is allocated again, so what Xero
+    // holds unrecorded is still the slice's held plus returning cents. Recorded
+    // after, the slice would read 10.00 + 50.00 here and the 20.00 would stay
+    // in Xero for good beside a second 10.00.
+    const orphan = diedBeforeRecordingTheKeptAllocation();
+    Object.assign(row(), { heldCents: 1_000, returningCents: 1_000 });
+    state.returns.push({ restorationCreditId: "restore_2", cashAllocationId: "slice_1", amountCents: 1_000 });
+
+    await returnCashCreditForBooking({ ...RETURN, restorationCreditId: "restore_2" });
+
+    expect(called("deleteOverpaymentAllocations")[0]!.args[2]).toBe(orphan);
+    expect(called("createOverpaymentAllocations")[0]!.args[4]).toBe(cashSliceIdempotencyKey("slice_1", 1_000, 3));
+    expect(liveAllocations()).toEqual([{ id: row().xeroAllocationId, cents: 1_000 }]);
+    expect(row()).toMatchObject({ heldCents: 1_000, returningCents: 0, generation: 3 });
+    expect(remainingCents()).toBe(9_000);
+  });
+
+  it("goes back to wait, recording and allocating nothing, when a hand-back lands before the removal is recorded", async () => {
+    const removed = handedBackKeepingFee();
+    // A second restoration moves another 10.00 to returning while Xero removes the allocation.
+    hooks.deleteOverpaymentAllocations = async (send) => {
+      const gone = await send();
       Object.assign(row(), { heldCents: 1_000, returningCents: 5_000 });
-      return made;
+      return gone;
     };
 
     const lost = returnCashCreditForBooking(RETURN, { syncOperation: OPERATION });
 
     await expect(lost).rejects.toBeInstanceOf(XeroAppliedCreditOperationBusyError);
     await expect(lost).rejects.toThrow("Overpayment slice slice_1 changed while its cents were being returned; the return reads it again");
-    const interim = row().xeroAllocationId;
-    expect(liveAllocations()).toEqual([{ id: interim, cents: 2_000 }]);
-    // The returning cents are NOT cleared; the generation rose because its key is used.
-    expect(row()).toMatchObject({ heldCents: 1_000, returningCents: 5_000, generation: 2 });
+    expect(called("createOverpaymentAllocations")).toEqual([]);
+    expect(liveAllocations()).toEqual([]);
+    expect(row()).toMatchObject({ heldCents: 1_000, returningCents: 5_000, generation: 1, xeroAllocationId: removed });
     expect(mocks.completeXeroSyncOperation).not.toHaveBeenCalled();
 
-    // The next run removes that allocation by its id and keeps 10.00 under a key Xero has not seen.
+    // The next run finds the allocation gone, records that and keeps 10.00.
     hooks = {};
     calls = [];
     await returnCashCreditForBooking(RETURN, { syncOperation: OPERATION });
+
+    expect(called("createOverpaymentAllocations")[0]!.args[4]).toBe(cashSliceIdempotencyKey("slice_1", 1_000, 2));
+    expect(liveAllocations()).toEqual([{ id: row().xeroAllocationId, cents: 1_000 }]);
+    expect(row()).toMatchObject({ heldCents: 1_000, returningCents: 0, generation: 2 });
+    expect(remainingCents()).toBe(9_000);
+  });
+
+  it("records the kept allocation it made when a hand-back lands meanwhile, so that restoration's return removes it by id", async () => {
+    handedBackKeepingFee();
+    // A second restoration moves another 10.00 to returning while Xero makes the kept allocation.
+    hooks.createOverpaymentAllocations = async (send) => {
+      const made = await send();
+      Object.assign(row(), { heldCents: 1_000, returningCents: 1_000 });
+      state.returns.push({ restorationCreditId: "restore_2", cashAllocationId: "slice_1", amountCents: 1_000 });
+      return made;
+    };
+
+    await returnCashCreditForBooking(RETURN, { syncOperation: OPERATION });
+
+    const interim = row().xeroAllocationId;
+    expect(liveAllocations()).toEqual([{ id: interim, cents: 2_000 }]);
+    // The new returning cents are NOT cleared: they are the second restoration's to return.
+    expect(row()).toMatchObject({ heldCents: 1_000, returningCents: 1_000, generation: 2 });
+
+    hooks = {};
+    calls = [];
+    await returnCashCreditForBooking({ ...RETURN, restorationCreditId: "restore_2" }, { syncOperation: OPERATION });
 
     expect(called("deleteOverpaymentAllocations")[0]!.args[2]).toBe(interim);
     expect(called("createOverpaymentAllocations")[0]!.args[4]).toBe(cashSliceIdempotencyKey("slice_1", 1_000, 3));
