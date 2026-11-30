@@ -3010,6 +3010,8 @@ changes: an open row that owes nothing and a closed one read the same.
   with no developer;
 - a row that reads $0 only because money owed back by hand on the booking is
   counted first, while its payment still holds money;
+- a row with some of its own amount unsent whose payment reads as holding
+  nothing while one of its captured charges still holds money;
 - any card charge of the payment on which Stripe and the app count different
   refunds, a charge whose refunded total is behind its recorded refunds, or a
   card refund recorded against no charge;

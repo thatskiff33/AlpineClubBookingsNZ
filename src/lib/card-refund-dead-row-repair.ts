@@ -23,7 +23,6 @@ import { deadRowClaimWhere, lockDeadCardRefundRow, type DeadCardRefundRowRefusal
 import {
   DEAD_CARD_REFUND_OTHER_BOOKING_REFUSAL,
   DEAD_CARD_REFUND_REPAIR_CLOSED_MARKER,
-  DEAD_CARD_REFUND_REPAIR_COMMAND,
   deadCardRefundRepairPointer,
   type DeadCardRefundRepairProcedure,
 } from "@/lib/card-refund-repair-copy";
@@ -34,7 +33,7 @@ import { cardRefundsAttributedByOperation, isOwedCardRefundOperation, openCardRe
 import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
 import { isPaymentRecoveryOperationExhausted } from "@/lib/payment-recovery-constants";
 import { isGroupSettlementRefundRecoveryKey, isOrganiserChildRefundKey } from "@/lib/payment-recovery-keys";
-import { isRecordedRefundStatus } from "@/lib/payment-transaction-status";
+import { isCapturedTransactionStatus, isRecordedRefundStatus } from "@/lib/payment-transaction-status";
 import { prisma } from "@/lib/prisma";
 import { formatCentsPlain } from "@/lib/utils";
 import { runBookingXeroRepair } from "@/lib/xero-booking-repair";
@@ -84,6 +83,8 @@ export interface RepairStripeRefund {
 export interface RepairChargeFacts {
   paymentTransactionId: string;
   paymentIntentId: string | null;
+  /** A captured charge (`isCapturedTransactionStatus`): one that took money. */
+  captured: boolean;
   amountCents: number;
   refundedAmountCents: number;
   heldCents: number;
@@ -162,6 +163,7 @@ const REPAIR_CHARGE_SELECT = {
   paymentId: true,
   source: true,
   stripePaymentIntentId: true,
+  status: true,
   amountCents: true,
   refundedAmountCents: true,
 } as const satisfies Prisma.PaymentTransactionSelect;
@@ -225,6 +227,7 @@ export function repairChargeFacts(
     return {
       paymentTransactionId: charge.id,
       paymentIntentId: charge.stripePaymentIntentId,
+      captured: isCapturedTransactionStatus(charge.status),
       amountCents: charge.amountCents,
       refundedAmountCents: charge.refundedAmountCents,
       heldCents: charge.amountCents - charge.refundedAmountCents,
@@ -328,7 +331,7 @@ export function planOwedShrink({ operation, payment, charges }: RepairFacts): Re
     says: `Lower this refund from ${money(operation.amountCents)} to ${money(toAmountCents)}: ${money(gapCents)} of it already went back to the card on its charge (${others.map((refund) => `${refund.stripeRefundId} ${money(refund.amountCents)}`).join(", ")}), and the charge still holds ${money(charge.heldCents)}. No money moves and Xero is not written.`,
     next: `${
       charge.heldCents === 0
-        ? `Nothing is left to pay back on this charge. Close the row with ${DEAD_CARD_REFUND_REPAIR_COMMAND} --operation ${operation.id} --procedure B (dry run first).`
+        ? `Nothing is left to pay back on this charge. ${nothingOwedNext(after, operation)}`
         : `Pay the member ${money(charge.heldCents)} if they have not been paid, then close the row with Paid another way in Stuck States. That close records the payment and its Xero entries.`
     } ${gapMayStillBeOwed(gapCents)}`,
   };
@@ -380,6 +383,13 @@ export function planNothingOwedClose({ operation, payment, charges }: RepairFact
   if (owed.ownCents > 0 && holdsCents > 0) {
     return refuse(
       `This refund still has ${money(owed.ownCents)} of its own unsent and its payment still holds ${money(holdsCents)}. Nothing reads as owed only because money owed back by hand on the booking is counted first. Settle that first, then look at this row again.`,
+    );
+  }
+  // The payment's $0 is trusted only where its captured charges agree: a refunded total drifted above theirs would hide money a charge still holds.
+  const holdingCharges = charges.filter((charge) => charge.captured && charge.heldCents > 0);
+  if (owed.ownCents > 0 && holdingCharges.length > 0) {
+    return refuse(
+      `This refund still has ${money(owed.ownCents)} of its own unsent, and its payment reads as holding nothing while ${holdingCharges.map((charge) => `charge ${charge.paymentTransactionId} holds ${money(charge.heldCents)}`).join(", ")}. ${OWNER}`,
     );
   }
   const reasons: string[] = [];

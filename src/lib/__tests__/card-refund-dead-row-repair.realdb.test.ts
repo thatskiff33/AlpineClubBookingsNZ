@@ -449,7 +449,7 @@ let raisedSeconds = 0;
 
       const lowered = await repair("A", true);
       expect(lowered).toMatchObject({ outcome: "written", change: { kind: "owed-lowered", fromAmountCents: SUPERSEDED_CENTS, toAmountCents: 0, gapCents: SUPERSEDED_CENTS } });
-      expect(lowered.next).toContain("--procedure B");
+      expect(lowered.next).toContain(copy.deadCardRefundRepairPointer("B"));
       // Nothing is owed and no Stripe refund is matched to it: Stuck States no longer lists it, and no button closes it.
       expect((await listDeadCardRefunds()).find((row) => row.operationId === operationId)).toBeUndefined();
       const open = await rowNow();
@@ -546,6 +546,16 @@ let raisedSeconds = 0;
       const report = await repair("B", true);
       expect(report).toMatchObject({ outcome: "refused", owed: { ownUnsentCents: SUPERSEDED_CENTS, owedCents: 0 } });
       expect(report.messages.join(" ")).toContain("only because money owed back by hand on the booking is counted first");
+      await expectUnwritten(before);
+    });
+
+    it("procedure B refuses a row with its own amount unsent whose payment reads as holding nothing while a charge still holds money", async () => {
+      // The payment's refunded total has drifted above its charges': the payment reads $0 held, the superseded charge still holds 65.00.
+      await prisma.payment.update({ where: { id: PAYMENT_ID }, data: { refundedAmountCents: PRIMARY_CENTS + SUPERSEDED_CENTS } });
+      const before = await rowNow();
+      const report = await repair("B", true);
+      expect(report).toMatchObject({ outcome: "refused", owed: { ownUnsentCents: SUPERSEDED_CENTS, owedCents: 0 } });
+      expect(report.messages.join(" ")).toContain(`charge ${SUPERSEDED_TXN} holds 65.00`);
       await expectUnwritten(before);
     });
 
