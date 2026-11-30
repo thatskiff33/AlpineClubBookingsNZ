@@ -774,3 +774,63 @@ Stated limits:
   is how the group header was built before this sweep; only its level changed.
 - These are DOM-level checks of roles and levels. A real screen-reader
   walkthrough stays a human manual-QA task.
+
+## #5216 Website, Messages and System card titles as headings (2026-11-30)
+
+Static fix, the fifth of the seven card-title sweeps. Every card title on the
+admin Website, Messages & email and Support & system screens, and on the admin
+home, now says whether it is a heading. Nothing looks different.
+
+- **Swept.** 47 card titles. Level 2 under the page's h1: Club Identity's
+  three untouched cards, Page Content's two, Mountain Conditions' cache card,
+  Image Manager's Directories, Site Style's two, each Site Banners group and
+  Site Content section; Communications' two, Member notices' three groups,
+  the notice page's Read status, each hub card on Notifications & Email, each
+  admin on Recipients, the message board's Retention; the AI assistant's four,
+  Backups' four, Issue Reports' Reports, Stuck States' Operator Queue and its
+  three refund cards; the dashboard's Handovers this week; and each card of
+  the shared hub grid on a hub page. Level 3 one section deeper: each page
+  card inside Editable Pages, Mountain Conditions' three cards inside the
+  cache card, the dashboard's five Quick Actions under that h2, and the hub
+  grid's cards under System Health's Integration readiness h2 (the grid now
+  takes its level from its caller). Four titles are not headings: the
+  dashboard's four officer key cards are a figure and its label inside a link.
+- **Page title.** The notice editor's card is the whole of New notice and the
+  notice page, so its title ("New notice", "Edit notice") is the h1, and
+  "Notice not found" is the h1 when the notice is missing or fails to load.
+- **Misplaced level.** Site Style's wizard step heading ("Colours" and so on)
+  moves from h2 to h3, inside the wizard's card beside the h3 previews. The
+  app styles these levels alike.
+- **Missing h1.** The notice page while it loads, and System Health when its
+  read answers with no payload, had no h1. The notice page now has a visually
+  hidden one, the page's registry name "Member Notice"; System Health shows its
+  usual "System Health" title.
+- **Census.** `UNCLASSIFIED_BASELINE` falls from 128 to 81. An unclassified
+  title is now refused under `src/app/(admin)/admin/website/`, `messages/`,
+  `system/` and `dashboard/`, those hubs' page folders from before the admin
+  hubs move (checked both ways against the hub registry), and in the nine
+  shared files the census lists.
+
+Pinned by a `heading-outline.test.tsx` in each area's folder: Website (the hub,
+Club Identity, Page Content, Mountain Conditions and Image Manager loading,
+loaded and failed; Site Banners and Site Style for an editor and a view-only
+officer; Site Content), Messages (the Notifications & Email hub, Recipients
+with and without roster access, Communications, Member notices, New notice,
+the notice page loading, loaded for both officers, missing and failed, the
+message board for both officers), System (AI assistant in each key state,
+Backups, Issue Reports, Stuck States with and without Finance access, System
+Health loading, failed and empty) and the admin home (a Full Admin with a
+handover and queue work, and an overview-only officer).
+
+Stated limits:
+
+- Dialogs are not outline-tested, as in the earlier sweeps.
+- Email Messages, Booking Messages, Delivery Rules, Audit Log, Background Jobs,
+  Email Deliverability, AI Diagnostics, AI Connections, Backups setup and the
+  route-error test page hold no card title of their own and gain no outline
+  test here. System Health's loaded checks are not outline-tested; its
+  readiness section is.
+- A heading inside a link: the dashboard's Handovers this week card is one
+  link, so its h2 is part of the link's name, as the card was built.
+- These are DOM-level checks of roles and levels. A real screen-reader
+  walkthrough stays a human manual-QA task.

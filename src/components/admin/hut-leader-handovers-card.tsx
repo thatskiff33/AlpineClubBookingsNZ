@@ -34,7 +34,7 @@ export function HutLeaderHandoversCard({
     <Link href={adminHref("hut-leaders")}>
       <Card className="hover:shadow-md transition-shadow cursor-pointer">
         <CardHeader className="pb-2">
-          <CardTitle className="text-sm font-medium">Handovers this week</CardTitle>
+          <CardTitle headingLevel={2} className="text-sm font-medium">Handovers this week</CardTitle>
         </CardHeader>
         <CardContent>
           <ul className="space-y-1 text-sm">

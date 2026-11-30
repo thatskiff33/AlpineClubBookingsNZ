@@ -57,6 +57,8 @@ files=(
   src/lib/__tests__/kiosk-group-trip-freshness.realdb.test.ts
   # #5419: an officer's Retry of a released joining fee invoice row sends the queued amount.
   src/lib/__tests__/xero-stuck-queued-request.realdb.test.ts
+  # #5008: the deposit settle through the manual arm of the settlement body.
+  src/lib/__tests__/deposit-settle.realdb.test.ts
   # #5268: the developer's repair of a dead card refund no button can settle.
   src/lib/__tests__/card-refund-dead-row-repair.realdb.test.ts
 )

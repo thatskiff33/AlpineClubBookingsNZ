@@ -3,7 +3,10 @@ import type { AdminHubInput } from "@/lib/admin-hubs/define";
 import { BOOKINGS_HUB } from "@/lib/admin-hubs/hubs/bookings";
 import { FINANCE_HUB } from "@/lib/admin-hubs/hubs/finance";
 import { MEMBERS_HUB } from "@/lib/admin-hubs/hubs/members";
+import { MESSAGES_HUB } from "@/lib/admin-hubs/hubs/messages";
 import { RULES_HUB } from "@/lib/admin-hubs/hubs/rules";
+import { SYSTEM_HUB } from "@/lib/admin-hubs/hubs/system";
+import { WEBSITE_HUB } from "@/lib/admin-hubs/hubs/website";
 import {
   CARD_TITLE_OPEN,
   headingClassification,
@@ -67,12 +70,18 @@ const SWEPT_ROOTS = [
   // family-group suggestion and login-holder sections only those pages draw.
   "src/app/(admin)/admin/membership/",
   "src/components/admin/family-groups/",
+  // #5216 PR 5, the Website, Messages and System hubs' pages and the admin
+  // home (`/admin/dashboard`, which never moved).
+  "src/app/(admin)/admin/website/",
+  "src/app/(admin)/admin/messages/",
+  "src/app/(admin)/admin/system/",
+  "src/app/(admin)/admin/dashboard/",
 ];
 
 /**
  * Where the swept hubs' pages lived before the admin hubs epic (#4468) moved
- * them under `admin/finance/`, `admin/booking-desk/`, `admin/rules/` and
- * `admin/membership/`. None holds a file today; they are forbidden too, so a
+ * them under `admin/finance/`, `admin/booking-desk/`, `admin/rules/`,
+ * `admin/membership/`, `admin/website/`, `admin/messages/` and `admin/system/`. None holds a file today; they are forbidden too, so a
  * branch cut before the move, or a move undone, cannot bring an unclassified
  * title back by path.
  */
@@ -113,6 +122,35 @@ const LEGACY_SWEPT_ROOTS = [
   "src/app/(admin)/admin/member-fields/",
   "src/app/(admin)/admin/subscription-lockout/",
   "src/app/(admin)/admin/subscription-categories/",
+  // Website hub (#5216 PR 5).
+  "src/app/(admin)/admin/appearance/",
+  "src/app/(admin)/admin/site-style/",
+  "src/app/(admin)/admin/site-content/",
+  "src/app/(admin)/admin/page-content/",
+  "src/app/(admin)/admin/site-banners/",
+  "src/app/(admin)/admin/image-manager/",
+  "src/app/(admin)/admin/mountain-conditions/",
+  // Messages & email hub (#5216 PR 5).
+  "src/app/(admin)/admin/notifications/",
+  "src/app/(admin)/admin/communications/",
+  "src/app/(admin)/admin/notices/",
+  "src/app/(admin)/admin/message-board/",
+  "src/app/(admin)/admin/email-messages/",
+  "src/app/(admin)/admin/booking-messages/",
+  "src/app/(admin)/admin/notification-rules/",
+  "src/app/(admin)/admin/notification-recipients/",
+  // Support & system hub (#5216 PR 5).
+  "src/app/(admin)/admin/health/",
+  "src/app/(admin)/admin/issue-reports/",
+  "src/app/(admin)/admin/stuck-states/",
+  "src/app/(admin)/admin/background-jobs/",
+  "src/app/(admin)/admin/email-deliverability/",
+  "src/app/(admin)/admin/audit-log/",
+  "src/app/(admin)/admin/ai-diagnostics/",
+  "src/app/(admin)/admin/ai-assistant/",
+  "src/app/(admin)/admin/ai-connections/",
+  "src/app/(admin)/admin/backups/",
+  "src/app/(admin)/admin/testing/",
 ];
 
 /** Every root where an unclassified `CardTitle` is never allowed. */
@@ -198,19 +236,40 @@ const MEMBERSHIP_SHARED_FILES = [
   "src/components/admin/subscription-lockout-settings-panel.tsx",
 ];
 
+/**
+ * Shared components the Website, Messages, System and admin home sweep
+ * (#5216 PR 5) classified that live outside its roots: the website editors
+ * Page Content, Site Banners and Site Content draw; the notice editor (the
+ * notice pages' h1) and the message board's retention card; the Stuck States
+ * refund cards; the dashboard's handovers card; and the hub card grid every
+ * hub page draws, whose level its caller passes.
+ */
+const WEBSITE_MESSAGES_SYSTEM_SHARED_FILES = [
+  "src/components/admin-hub-page.tsx",
+  "src/components/admin/bank-refund-voids-to-answer-panel.tsx",
+  "src/components/admin/card-refund-list-card.tsx",
+  "src/components/admin/club-posts/club-post-retention-section.tsx",
+  "src/components/admin/hut-leader-handovers-card.tsx",
+  "src/components/admin/notice-editor.tsx",
+  "src/components/admin/page-content-panel.tsx",
+  "src/components/admin/site-banners-panel.tsx",
+  "src/components/admin/site-content-panel.tsx",
+];
+
 /** Every single file where an unclassified `CardTitle` is never allowed. */
 const FORBIDDEN_FILES = [
   ...MEMBER_FACING_SHARED_FILES,
   ...FINANCE_SHARED_FILES,
   ...BOOKINGS_SHARED_FILES,
   ...MEMBERSHIP_SHARED_FILES,
+  ...WEBSITE_MESSAGES_SYSTEM_SHARED_FILES,
 ];
 
 /**
  * The number of production `CardTitle`s that still omit `headingLevel`. Only
  * ever lower it: a sweep that classifies titles sets it to the new count.
  */
-const UNCLASSIFIED_BASELINE = 128;
+const UNCLASSIFIED_BASELINE = 81;
 
 function isForbidden(file: string) {
   return (
@@ -277,7 +336,15 @@ describe("every CardTitle declares a heading level or \"none\" (#4951)", () => {
     // it must instead be the old home of a page the hub registry says moved.
     // And every page a swept hub moved has its old home forbidden, so a page
     // the registry gains cannot leave its old folder open.
-    const sweptHubs: readonly AdminHubInput[] = [FINANCE_HUB, BOOKINGS_HUB, RULES_HUB, MEMBERS_HUB];
+    const sweptHubs: readonly AdminHubInput[] = [
+      FINANCE_HUB,
+      BOOKINGS_HUB,
+      RULES_HUB,
+      MEMBERS_HUB,
+      WEBSITE_HUB,
+      MESSAGES_HUB,
+      SYSTEM_HUB,
+    ];
     const movedFrom = sweptHubs
       .flatMap((hub) => hub.pages)
       .filter((page) => page.moved)

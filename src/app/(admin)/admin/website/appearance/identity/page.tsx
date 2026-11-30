@@ -35,7 +35,7 @@ export default function ClubIdentityAdminPage() {
 
       <Card>
         <CardHeader>
-          <CardTitle>{CLUB_IDENTITY_TITLE}</CardTitle>
+          <CardTitle headingLevel={2}>{CLUB_IDENTITY_TITLE}</CardTitle>
           <CardDescription>
             Overrides the file configuration. Blank fields fall back to the
             configured defaults.
@@ -48,7 +48,7 @@ export default function ClubIdentityAdminPage() {
 
       <Card>
         <CardHeader>
-          <CardTitle>Lodge details</CardTitle>
+          <CardTitle headingLevel={2}>Lodge details</CardTitle>
           <CardDescription>
             Name, address, travel note, and door code for your lodge.
           </CardDescription>
@@ -60,7 +60,7 @@ export default function ClubIdentityAdminPage() {
 
       <Card>
         <CardHeader>
-          <CardTitle>Club Contact</CardTitle>
+          <CardTitle headingLevel={2}>Club Contact</CardTitle>
           <CardDescription>
             Which committee role appears in the Contact page&apos;s Club Details
             box.

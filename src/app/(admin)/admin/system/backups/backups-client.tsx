@@ -253,7 +253,7 @@ function StatusCard({
     <Card>
       <CardHeader>
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <CardTitle>Status</CardTitle>
+          <CardTitle headingLevel={2}>Status</CardTitle>
           <div className="flex items-center gap-2">
             {status.anyDestinationEnabled ? (
               <StatusPill tone="success">Enabled</StatusPill>
@@ -473,7 +473,7 @@ function S3BackupCard({
       <CardHeader>
         <div className="flex items-center justify-between">
           <div>
-            <CardTitle {...section.titleProps}>AWS S3 Backup</CardTitle>
+            <CardTitle headingLevel={2} {...section.titleProps}>AWS S3 Backup</CardTitle>
             <CardDescription>
               The enabled switch and retention are operational settings; the S3
               destination and credentials are Full-Admin only.
@@ -779,7 +779,7 @@ function RecentRunsCard({ runs }: { runs: BackupRunSummary[] }) {
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Recent runs</CardTitle>
+        <CardTitle headingLevel={2}>Recent runs</CardTitle>
       </CardHeader>
       <CardContent>
         {runs.length === 0 ? (

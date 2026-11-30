@@ -528,7 +528,7 @@ export function SiteStyleWizard({ initialTheme }: SiteStyleWizardProps) {
         <CardHeader>
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
-              <CardTitle>Style Setup Wizard</CardTitle>
+              <CardTitle headingLevel={2}>Style Setup Wizard</CardTitle>
               <CardDescription>
                 {completedAt
                   ? "The public website, member area, and admin area are using this style."
@@ -568,9 +568,9 @@ export function SiteStyleWizard({ initialTheme }: SiteStyleWizardProps) {
             <section className="space-y-5">
               <div className="flex items-center gap-2">
                 <ActiveStepIcon className="h-5 w-5 text-foreground" />
-                <h2 className="text-lg font-semibold text-foreground">
+                <h3 className="text-lg font-semibold text-foreground">
                   {activeStep.label}
-                </h2>
+                </h3>
               </div>
 
               {step === "colours" && (
