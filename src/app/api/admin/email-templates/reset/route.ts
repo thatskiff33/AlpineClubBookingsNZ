@@ -70,7 +70,7 @@ export async function POST(request: NextRequest) {
   // both state it rather than leaving it as a surprise: the key-value redaction
   // still fires on template text shaped like `password: value`, and it takes
   // the whole LINE, not a fragment. The shipped password-reset body's "Reset
-  // Password: {{BASE_URL}}/reset-password?token={{token}}" is archived as
+  // Password: {{resetUrl}}" is archived as
   // "Reset Password=[REDACTED]". That is the redaction earning its keep, not a
   // defect — but a club restoring that message retypes that one line.
   const before = await prisma.emailTemplateOverride.findUnique({

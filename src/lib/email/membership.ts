@@ -22,6 +22,7 @@ import {
 } from "@/config/club-identity";
 import { formatCents } from "@/lib/utils";
 import { sendEmail, type EmailSendOutcome } from "./core";
+import { buildTokenLink } from "@/lib/email-token-links";
 import { renderEmailHtml } from "@/lib/email-theme";
 import { emailClubDate, emailClubDateTime } from "@/lib/email-templates-club-time";
 import type { ClubFormat } from "@/lib/club-format";
@@ -34,8 +35,7 @@ export async function sendNominationRequestEmail(params: {
   familyMemberCount: number;
   expiresAt: Date;
 }) {
-  const baseUrl = process.env.NEXTAUTH_URL || "http://localhost:3000";
-  const reviewUrl = `${baseUrl}/nominations/${params.token}`;
+  const reviewUrl = buildTokenLink("nomination", params.token);
 
   await sendEmail({
     to: params.email,
@@ -53,7 +53,6 @@ export async function sendNominationRequestEmail(params: {
     templateData: {
       nominatorName: params.nominatorName,
       applicantName: params.applicantName,
-      token: params.token,
       reviewUrl,
       familyMemberCount: params.familyMemberCount,
       expiresAt: emailClubDateTime(params.expiresAt),
@@ -153,8 +152,7 @@ export async function sendMembershipApplicationApprovedEmail(params: {
   token: string;
   adminNotes?: string | null;
 }) {
-  const baseUrl = process.env.NEXTAUTH_URL || "http://localhost:3000";
-  const resetUrl = `${baseUrl}/reset-password?token=${params.token}`;
+  const resetUrl = buildTokenLink("reset-password", params.token);
 
   await sendEmail({
     to: params.email,
@@ -169,7 +167,6 @@ export async function sendMembershipApplicationApprovedEmail(params: {
     templateName: "membership-application-approved",
     templateData: {
       firstName: params.firstName,
-      token: params.token,
       resetUrl,
       adminNotes: params.adminNotes ?? "",
       // #2268: pre-composed optional line — the flat body has no conditional
@@ -249,8 +246,7 @@ export async function sendMembershipCancellationConfirmationEmail(params: {
   token: string;
   expiresAt: Date;
 }) {
-  const baseUrl = process.env.NEXTAUTH_URL || "http://localhost:3000";
-  const confirmationUrl = `${baseUrl}/membership-cancellation/${params.token}`;
+  const confirmationUrl = buildTokenLink("membership-cancellation", params.token);
 
   await sendEmail({
     to: params.email,
@@ -269,7 +265,6 @@ export async function sendMembershipCancellationConfirmationEmail(params: {
       firstName: params.firstName,
       requesterName: params.requesterName,
       participantName: params.participantName,
-      token: params.token,
       confirmationUrl,
       expiresAt: emailClubDateTime(params.expiresAt),
     },
@@ -400,8 +395,7 @@ export async function sendAgeUpInvitationEmail(
   token: string,
   context: AgeUpInvitationEmailContext = {},
 ) {
-  const baseUrl = process.env.NEXTAUTH_URL || "http://localhost:3000";
-  const resetUrl = `${baseUrl}/reset-password?token=${token}`;
+  const resetUrl = buildTokenLink("reset-password", token);
   const targetAgeTier = context.targetAgeTier ?? "ADULT";
   const targetAgeTierLabel =
     context.targetAgeTierLabel?.trim() || "Adult (18+)";
@@ -423,7 +417,6 @@ export async function sendAgeUpInvitationEmail(
     templateName: "age-up-invitation",
     templateData: {
       firstName,
-      token,
       resetUrl,
       targetAgeTier,
       targetAgeTierLabel,
