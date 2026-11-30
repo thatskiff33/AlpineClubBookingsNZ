@@ -135,6 +135,9 @@ describe("#5528 (INV-PAY-166): the change invoices the booking page's Internet B
     expect(await readBookingChangeInvoices("booking")).toEqual({ invoiceNumbers: [], awaitingInvoice: false });
     data.operations = [operation("BookingModification", "mod", null, { status: "CANCELLED" })];
     expect((await readBookingChangeInvoices("booking")).awaitingInvoice).toBe(false);
+    // FAILED, but an officer marked it resolved in Xero (INV-INT-025): made by hand, nothing follows.
+    data.operations = [operation("BookingModification", "mod", null, { status: "FAILED", manuallyResolvedAt: new Date("2026-07-01T00:00:00.000Z") })];
+    expect((await readBookingChangeInvoices("booking")).awaitingInvoice).toBe(false);
     // Still RUNNING, but Xero has already answered with the invoice: no longer awaited.
     data.operations = [operation("BookingModification", "mod", "raised", { status: "RUNNING" })];
     expect((await readBookingChangeInvoices("booking")).awaitingInvoice).toBe(false);

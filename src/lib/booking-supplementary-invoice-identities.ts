@@ -92,7 +92,12 @@ export async function readBookingSupplementaryInvoiceIdentities(bookingId: strin
   return classifySupplementaryInvoiceIdentities(bookingId, await loadSupplementaryInvoiceEvidence(bookingId));
 }
 
-/** An outbox create still to raise its invoice: queued, running, waiting, or failed and retryable. */
+/**
+ * An outbox create still to raise its invoice: queued, running, waiting, or
+ * failed and not marked resolved in Xero (`INV-INT-025`; the same rule as
+ * `supplementaryInvoiceStillComingWhere`). A resolved row was made by hand, so
+ * nothing will follow it.
+ */
 const AWAITING_CHANGE_INVOICE_STATUSES: readonly string[] = [...OUTSTANDING_SUPPLEMENTARY_INVOICE_STATUSES, "FAILED"];
 
 export type BookingChangeInvoices = {
@@ -117,7 +122,7 @@ export async function readBookingChangeInvoices(bookingId: string): Promise<Book
     evidence.supplementaryOperations.find((row) => row.xeroObjectId === id && row.xeroObjectNumber)?.xeroObjectNumber ||
     id);
   const awaitingInvoice = evidence.supplementaryOperations.some((row) =>
-    !row.xeroObjectId && AWAITING_CHANGE_INVOICE_STATUSES.includes(row.status) && collectionKind(row, bookingId) === "bank");
+    !row.xeroObjectId && AWAITING_CHANGE_INVOICE_STATUSES.includes(row.status) && !row.manuallyResolvedAt && collectionKind(row, bookingId) === "bank");
   return { invoiceNumbers, awaitingInvoice };
 }
 
