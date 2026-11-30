@@ -998,6 +998,7 @@ File: [`invariants/integrations.md`](invariants/integrations.md). Prefix
 | `INV-INT-045` | A deduction of noted credit corrects its Xero note once |
 | `INV-INT-046` | An owed alert the database refuses is spooled, then sent once |
 | `INV-INT-047` | A relay service report acts only when declared, connected and authenticated |
+| `INV-INT-048` | A mailbox bounce acts only for an email sent to that address |
 
 ## Operations
 

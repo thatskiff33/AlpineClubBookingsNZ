@@ -1,0 +1,14 @@
+-- #5517: the bounce lookup by the Message-ID header the app sent. A mailbox
+-- bounce names its email only by that header (an ordinary mail server gives
+-- the app no id of its own), so for a club on any SMTP server this is the
+-- feedback rule's only lookup (INV-INT-044, INV-INT-048).
+--
+-- Blue/green EXPAND migration (see docs/BLUE_GREEN_MIGRATION_SAFETY.tsv): one
+-- btree index, in its own file as 20270107090100 built its sibling. A plain
+-- CREATE INDEX takes a SHARE lock: email log reads carry on, inserts and
+-- updates wait for the build. CONCURRENTLY is not possible inside Prisma's
+-- per-migration transaction; for a very large table, an operator can build
+-- this same index CONCURRENTLY out of band before the deploy, and IF NOT
+-- EXISTS then skips it (the ledger row says how). EmailLog is not on the
+-- deploy guard's hot-table list.
+CREATE INDEX IF NOT EXISTS "EmailLog_messageId_idx" ON "EmailLog"("messageId");

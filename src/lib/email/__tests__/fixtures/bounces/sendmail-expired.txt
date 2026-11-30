@@ -1,0 +1,46 @@
+Return-Path: <MAILER-DAEMON>
+Date: Wed, 2 Dec 2026 09:40:12 +1300
+From: Mail Delivery Subsystem <MAILER-DAEMON@mail.club.example.org>
+Message-Id: <202612012040.4B1KeC0a012345@mail.club.example.org>
+To: <bookings@club.example.org>
+MIME-Version: 1.0
+Content-Type: multipart/report; report-type=delivery-status;
+	boundary="4B1KeC0a012345.1764621612/mail.club.example.org"
+Subject: Returned mail: see transcript for details
+Auto-Submitted: auto-generated (failure)
+
+This is a MIME-encapsulated message
+
+--4B1KeC0a012345.1764621612/mail.club.example.org
+
+The original message was received at Fri, 27 Nov 2026 09:40:11 +1300
+from app.club.example.org [192.0.2.10]
+
+   ----- The following addresses had permanent fatal errors -----
+<member@example.com>
+    (reason: 421 4.4.2 mx.example.com Error: timeout exceeded)
+
+--4B1KeC0a012345.1764621612/mail.club.example.org
+Content-Type: message/delivery-status
+
+Reporting-MTA: dns; mail.club.example.org
+Arrival-Date: Fri, 27 Nov 2026 09:40:11 +1300
+
+Final-Recipient: RFC822; member@example.com
+Action: failed
+Status: 4.4.7
+Remote-MTA: DNS; mx.example.com
+Diagnostic-Code: SMTP; 421 4.4.2 mx.example.com Error: timeout exceeded
+Last-Attempt-Date: Wed, 2 Dec 2026 09:40:12 +1300
+
+--4B1KeC0a012345.1764621612/mail.club.example.org
+Content-Type: text/rfc822-headers
+
+Return-Path: <bookings@club.example.org>
+From: Example Alpine Club <bookings@club.example.org>
+To: member@example.com
+Subject: Reminder: your stay starts soon
+Message-ID: <5c2d0e91-sendmail-sample@club.example.org>
+Date: Thu, 26 Nov 2026 20:40:10 +0000
+
+--4B1KeC0a012345.1764621612/mail.club.example.org--
