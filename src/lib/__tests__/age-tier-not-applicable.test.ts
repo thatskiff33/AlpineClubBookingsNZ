@@ -13,6 +13,8 @@ const hostingMocks = vi.hoisted(() => ({
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
+    // #5451: the stored role-default types the lists fall back to; none here.
+    membershipType: { findMany: async () => [] },
     member: {
       findUnique: vi.fn(),
       findFirst: vi.fn(),
@@ -170,6 +172,8 @@ function putMember(id: string, body: Record<string, unknown>) {
 function mockUpdateTransaction() {
   vi.mocked(prisma.$transaction).mockImplementation(async (operation: any) =>
     operation({
+      // #5451: the new member's stored role-default type; none here.
+      membershipType: { findMany: async () => [] },
       $queryRaw: vi.fn().mockResolvedValue([{ held: true }]),
       $executeRaw: vi.fn().mockResolvedValue(1),
       member: {
@@ -331,6 +335,8 @@ describe("#1440 — server-side NOT_APPLICABLE enforcement on member writes", ()
       });
       vi.mocked(prisma.$transaction).mockImplementation(async (fn: any) =>
         fn({
+          // #5451: the new member's stored role-default type; none here.
+          membershipType: { findMany: async () => [] },
           member: { create },
           memberAccessRole: {
             createMany: vi.fn().mockResolvedValue({ count: 1 }),
@@ -367,6 +373,8 @@ describe("#1440 — server-side NOT_APPLICABLE enforcement on member writes", ()
       const upsert = vi.fn().mockResolvedValue({});
       vi.mocked(prisma.$transaction).mockImplementation(async (fn: any) =>
         fn({
+          // #5451: the new member's stored role-default type; none here.
+          membershipType: { findMany: async () => [] },
           member: { create: vi.fn().mockResolvedValue({ ...orgMember, id: "org8" }) },
           memberAccessRole: {
             createMany: vi.fn().mockResolvedValue({ count: 1 }),

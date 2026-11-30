@@ -370,7 +370,7 @@ export function SiteBannersPanel() {
         return (
           <Card key={group.key}>
             <CardHeader>
-              <CardTitle>{group.title}</CardTitle>
+              <CardTitle headingLevel={2}>{group.title}</CardTitle>
               <CardDescription>{group.description}</CardDescription>
             </CardHeader>
             <CardContent>

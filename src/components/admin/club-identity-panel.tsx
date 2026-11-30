@@ -132,8 +132,11 @@ function identityChanged(draft: Draft, saved: Draft): boolean {
  * section alone owns, so there is no sibling card whose fields need merging.
  */
 /** The section's title: the page's visible card title and this panel's
- * region name read the one string, so they cannot drift (INV-SSOT-001). */
-export const CLUB_IDENTITY_TITLE = "Club identity";
+ * region name read the one string, so they cannot drift (INV-SSOT-001). It
+ * is not "Club identity": the page's h1 is "Club Identity", and a second
+ * heading with the same words made the page's outline repeat itself and its
+ * smoke spec's heading lookup ambiguous (#5216). */
+export const CLUB_IDENTITY_TITLE = "Club names and details";
 
 export function ClubIdentityPanel() {
   const canEdit = useAdminAreaEditAccess("content");

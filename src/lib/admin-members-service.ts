@@ -34,6 +34,7 @@ import {
 import {
   effectiveSubscriptionBehavior,
   isSubscriptionNotRequiredForMembershipType,
+  loadRoleDefaultSubscriptionBehaviors,
   membershipTypeAgeExemption,
 } from "@/lib/membership-types";
 import logger from "@/lib/logger";
@@ -290,9 +291,11 @@ export async function listAdminMembers(
   const currentSeasonYear = await resolveClubCurrentSeasonYear(zone, fixedClubClock(now));
   // The club's today at the same moment: the day "Age today" reads ages on.
   const today = clubToday(zone, fixedClubClock(now));
-  const [ageTierSettings, lockoutSettings] = await Promise.all([
+  const [ageTierSettings, lockoutSettings, roleDefaults] = await Promise.all([
     getAgeTierSettings(),
     loadMembershipLockoutSettings(),
+    // #5451: an unassigned member's stored role-default type, as billing reads it.
+    loadRoleDefaultSubscriptionBehaviors(prisma),
   ]);
   // #2149/#5190: the SQL exempt-filter derives from the SAME rule and settings as
   // the displayed flag (`isSubscriptionNotRequiredForMembershipType`): the shared
@@ -303,6 +306,7 @@ export async function listAdminMembers(
     today,
     ageTierSettings,
     liabilitySettings: lockoutSettings,
+    roleDefaults,
   });
 
   // Build where clause
@@ -1054,15 +1058,16 @@ export async function listAdminMembers(
     const currentMembershipType = currentSeasonAssignment?.membershipType ?? null;
     // #2149: role carries no subscription exemption. Membership type is the sole
     // authority via the shared derivation: the assigned season type wins, else
-    // the role→default-type fallback (so a bare ADMIN/LODGE account resolves to
-    // its NOT_REQUIRED built-in type, while a fee-paying admin with a REQUIRED
-    // assignment correctly owes a subscription). The current-season row (already
+    // the club's stored role-default type as billing reads it (#5451: a bare
+    // ADMIN/LODGE account is NOT_REQUIRED unless the club changed that type; a
+    // fee-paying admin with a REQUIRED assignment owes). The current-season row (already
     // selected as m.subscriptions[0]) still lets a NOT_REQUIRED row dominate a
     // BASED_ON_AGE_TIER type after a mid-season tier promotion (#2041).
     const liabilityFacts = {
       subscriptionBehavior: effectiveSubscriptionBehavior(
         currentMembershipType?.subscriptionBehavior,
         m.role,
+        roleDefaults,
       ),
       member: m,
       seasonYear: currentSeasonYear,

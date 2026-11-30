@@ -179,7 +179,7 @@ describe("admin setup hub pages", () => {
     ];
     const cards = (permissionMatrix: AdminPermissionMatrix) =>
       renderToStaticMarkup(
-        <AdminHubSectionCards sections={sections} features={allOn} permissionMatrix={permissionMatrix} />,
+        <AdminHubSectionCards sections={sections} headingLevel={2} features={allOn} permissionMatrix={permissionMatrix} />,
       );
     // The fee console opens on bookings OR finance; Rooms & Beds on lodge OR bookings.
     const financeOnly = cards({ ...emptyAdminPermissionMatrix(), finance: "view" });

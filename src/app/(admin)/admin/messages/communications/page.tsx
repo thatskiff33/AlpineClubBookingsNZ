@@ -231,7 +231,7 @@ export default function CommunicationsPage() {
       {/* Compose Form */}
       <Card>
         <CardHeader>
-          <CardTitle>Compose Message</CardTitle>
+          <CardTitle headingLevel={2}>Compose Message</CardTitle>
           <CardDescription>
             Choose whether this is a club notice or a newsletter: each reaches
             different members. Rate limited to {bulkSendLimit} send
