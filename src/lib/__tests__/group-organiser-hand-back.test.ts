@@ -462,6 +462,7 @@ describe("the finance queue payload marks it for the card's own sentence", () =>
         parentBookingId: null,
         status: "CANCELLED",
         payment: null,
+        importRow: null,
       },
     };
     const payload = toOpenManualRefundTaskPayload(row, null);
