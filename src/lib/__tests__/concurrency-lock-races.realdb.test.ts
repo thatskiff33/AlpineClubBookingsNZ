@@ -330,7 +330,7 @@ import "./organiser-child-refund.realdb.test";
 // `race-3372-paw-` fixtures.
 import "./card-refund-paid-another-way.realdb.test";
 // #5268 reuses it to prove the developer's repair of a dead card refund no
-// button can settle (`INV-PAY-164`): a superseded payment's refund lowered to
+// button can settle (`INV-PAY-166`): a superseded payment's refund lowered to
 // what its charge holds and then closed by "Paid another way" for exactly that,
 // a row that owes nothing closed, and every refusal, dry run and report writing
 // nothing. Skipped unless RUN_CONCURRENCY_RACE_TESTS=1; it owns and cleans its

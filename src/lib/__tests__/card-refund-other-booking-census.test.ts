@@ -101,7 +101,7 @@ const REVIEWED_CREATORS: Record<string, number> = {
   "src/lib/payment-recovery.ts": 6,
 };
 
-describe("a card refund recorded against a different booking from its payment (#5268, `INV-PAY-164`)", () => {
+describe("a card refund recorded against a different booking from its payment (#5268, `INV-PAY-166`)", () => {
   it("nothing moves a payment to another booking", () => {
     const updates = writeSites("payment").filter(isUpdate);
     expect(updates.length).toBeGreaterThan(20);

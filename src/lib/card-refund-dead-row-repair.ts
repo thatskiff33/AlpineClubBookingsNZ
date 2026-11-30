@@ -39,7 +39,7 @@ import { formatCentsPlain } from "@/lib/utils";
 import { runBookingXeroRepair } from "@/lib/xero-booking-repair";
 
 /**
- * #5268 (`INV-PAY-164`): THE DEVELOPER'S REPAIR OF A DEAD CARD REFUND NO
+ * #5268 (`INV-PAY-166`): THE DEVELOPER'S REPAIR OF A DEAD CARD REFUND NO
  * STUCK STATES BUTTON CAN SETTLE. Run by `scripts/card-refund-dead-row-repair.ts`
  * (`pnpm run card-refund:dead-row-repair`), following `docs/MAINTENANCE.md`.
  *
