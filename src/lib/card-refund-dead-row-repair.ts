@@ -312,9 +312,6 @@ export function planOwedShrink({ operation, payment, charges }: RepairFacts): Re
   }
   const own = new Set((cardRefundsAttributedByOperation(payment).get(operation.id) ?? []).map((refund) => refund.stripeRefundId));
   const others = charge.appRefunds.filter((refund) => !own.has(refund.stripeRefundId));
-  if (sum(others) < gapCents) {
-    return refuse(`The refunds on this charge that are not this refund's own add up to ${money(sum(others))}, less than the ${money(gapCents)} gap. ${OWNER}`);
-  }
   const toAmountCents = operation.amountCents - gapCents;
   const after = { ...payment, recoveryOperations: payment.recoveryOperations.map((row) => (row.id === operation.id ? { ...row, amountCents: toAmountCents } : row)) };
   const owedAfter = deadCardRefundStillOwed(after, operation.id);
@@ -354,7 +351,7 @@ function nothingOwedNext(payment: DeadCardRefundPayment, operation: Pick<DeadCar
  * the Xero dry run has nothing to fix for the booking. Closing then changes no
  * money figure: an open row that owes nothing and a closed one read the same.
  */
-export function planNothingOwedClose({ operation, payment, charges }: RepairFacts, xeroFindings: ReadonlyArray<string> | null): RepairDecision {
+export function planNothingOwedClose({ operation, payment, charges }: RepairFacts, xeroFindings: ReadonlyArray<string>): RepairDecision {
   const owed = deadCardRefundStillOwed(payment, operation.id);
   if (owed.owedCents !== 0) {
     return refuse(
@@ -380,8 +377,7 @@ export function planNothingOwedClose({ operation, payment, charges }: RepairFact
       reasons.push(`Charge ${charge.paymentTransactionId} reads ${money(charge.refundedAmountCents)} refunded, less than the ${money(sum(charge.appRefunds))} of card refunds recorded on it.`);
     }
   }
-  if (xeroFindings === null) reasons.push("The booking's Xero dry run was not read.");
-  else reasons.push(...xeroFindings.map((finding) => `Xero dry run: ${finding}`));
+  reasons.push(...xeroFindings.map((finding) => `Xero dry run: ${finding}`));
   if (reasons.length > 0) return refuse("Stripe, the app and Xero do not all agree on this payment, so the row stays open:", ...reasons);
   return {
     kind: "write",
@@ -509,7 +505,7 @@ export async function repairDeadCardRefund(input: DeadCardRefundRepairInput): Pr
   if (procedure === "C") return reportOnly(row, stripe, base);
   const xeroFindings = procedure === "B"
     ? await (input.dependencies?.readXeroFindings ?? readXeroDryRunFindings)(row.bookingId).catch((error: unknown) => [`The Xero dry run could not be read (${error instanceof Error ? error.message : String(error)}).`])
-    : null;
+    : [];
 
   try {
     return await prisma.$transaction(async (tx) => {
