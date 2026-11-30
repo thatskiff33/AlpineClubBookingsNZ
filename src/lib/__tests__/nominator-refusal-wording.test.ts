@@ -90,9 +90,9 @@ const PEOPLE = [FIRST, SECOND];
  * `evaluateNominatorEligibility` words them for a member who fails all three
  * rules. Read from the real module so the test follows its wording.
  */
-const { evaluateNominatorEligibility } = await vi.importActual<
-  typeof import("@/lib/nominator-eligibility")
->("@/lib/nominator-eligibility");
+const { evaluateNominatorEligibility } = (await vi.importActual(
+  "@/lib/nominator-eligibility",
+)) as typeof import("@/lib/nominator-eligibility");
 const ALL_REASONS = evaluateNominatorEligibility({
   gateEnabled: true,
   minimumMembershipMonths: 12,
