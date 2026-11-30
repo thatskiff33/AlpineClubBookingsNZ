@@ -8077,7 +8077,9 @@ as `lockDeadCardRefundRow#1`.
 this claim, for procedures A and B, dry run included. It reads Stripe and the
 booking's Xero dry run before the transaction, re-reads the row, the payment
 and its charges under the keys, and decides on that read. Procedure A's claim
-also names the amount it read, so a second apply matches nothing. It makes no
+also names the amount it read, which the new amount is worked out from, so an
+amount that moved while it waited for the Payment row is never written over.
+It makes no
 provider write, posts nothing to the journal and touches no refunded total.
 Procedure C reads without a lock and writes nothing. No advisory key, order or
 registered site is added (`INV-LOCK-001` to `INV-LOCK-003`).

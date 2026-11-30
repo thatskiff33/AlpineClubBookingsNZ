@@ -806,5 +806,21 @@ let raisedSeconds = 0;
       expect(await repairAudits()).toEqual([]);
       await expectNoMoneyMoved(OTHER_DOOR_CENTS);
     });
+
+    it("MUTATION: the row's amount moved under the Payment row while procedure A waited, and every check A reads still passes: its claim matches nothing", async () => {
+      // The charge holds nothing: 63.00 went back by another door before the refund was raised, and 2.00 after, which is the row's own.
+      const OWN_CENTS = 200;
+      await seedGap(SUPERSEDED_CENTS - OWN_CENTS);
+      await recordOnCharge(stripeRefund("re_race_5268_own", OWN_CENTS, "succeeded", raisedSeconds + 60));
+      // Left alone, A would lower the row to the 2.00 already sent for it.
+      expect(await repair("A")).toMatchObject({ outcome: "would-write", change: { fromAmountCents: SUPERSEDED_CENTS, toAmountCents: OWN_CENTS } });
+      // The row asks 1.00 more by the time A holds the Payment row. A works out the same lowering from the amount it read
+      // first, and nothing it checks refuses: only the claim's amount guard stops it writing a figure worked out from a stale amount.
+      const report = await repairedWhileMoved("A", { amountCents: SUPERSEDED_CENTS + 100 });
+      expect(report).toMatchObject({ mode: "apply", outcome: "refused", change: null, messages: [DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING] });
+      expect(await rowNow()).toMatchObject({ status: "FAILED", amountCents: SUPERSEDED_CENTS + 100 });
+      expect(await repairAudits()).toEqual([]);
+      await expectNoMoneyMoved(SUPERSEDED_CENTS);
+    });
   },
 );

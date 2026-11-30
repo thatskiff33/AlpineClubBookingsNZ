@@ -36,6 +36,7 @@ describe("#5268: the dead card refund repair proof stays wired into CI", () => {
       "RACE: procedure B closes a row owing nothing while a Paid another way from a stale screen is submitted: no bank payment is recorded, before or after",
       "MUTATION: the row moved off dead under the Payment row while procedure B waited: its claim matches nothing, and nothing is written",
       "MUTATION: the row moved off dead, or its amount moved, under the Payment row while procedure A waited: nothing is lowered",
+      "MUTATION: the row's amount moved under the Payment row while procedure A waited, and every check A reads still passes: its claim matches nothing",
     ]) {
       expect(suite).toContain(`it("${proof}"`);
     }

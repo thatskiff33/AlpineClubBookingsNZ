@@ -570,7 +570,7 @@ export async function repairDeadCardRefund(input: DeadCardRefundRepairInput): Pr
       if (!apply) return { ...written, outcome: "would-write" as const };
 
       const { change } = decision;
-      // The dead row's one claim (`deadRowClaimWhere`); A also on the amount it read, so a second apply matches nothing.
+      // The dead row's one claim (`deadRowClaimWhere`); A also on the amount it read, which its new amount is worked out from, so one that moved since is never written over.
       const claim: Prisma.PaymentRecoveryOperationUpdateManyArgs =
         change.kind === "owed-lowered"
           ? { where: { ...deadRowClaimWhere(operation), amountCents: change.fromAmountCents }, data: { amountCents: change.toAmountCents } }
