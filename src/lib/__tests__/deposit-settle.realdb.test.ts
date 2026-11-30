@@ -10,8 +10,8 @@
  *     deposit's cash line; the journal shows the charge (R01), the deposit's
  *     receipt (R08) applied to it and the rest still open, with nothing posted for
  *     the request (R25). Both money records agree and the journal's batches verify.
- *     Applied credit is netted first: balance = worth - credit - deposit. A due date
- *     of today is accepted.
+ *     Applied credit is netted first: balance = worth - credit - deposit, and a
+ *     deposit of worth - credit is refused. A due date of today is accepted.
  *  2. Each refusal writes nothing: a deposit of nothing, or of all that is owing; a
  *     due date in the past, after check-in, or not a date; a moved worth; a request
  *     already open (on its rows, or on the summary columns alone); a booking already
@@ -29,6 +29,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { cleanHistories, createHistoryBooking, historyNames, seedHistoryFixtures } from "./support/booking-ledger-history";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
+import { backendPid, untilBlockedBy } from "./support/race-lock-waits";
 
 vi.hoisted(() => {
   if (process.env.RUN_CONCURRENCY_RACE_TESTS === "1" && process.env.CONCURRENCY_RACE_DATABASE_URL) {
@@ -247,6 +248,22 @@ async function expectNothingWritten(bookingId: string) {
     await prisma.$transaction((tx) => credit.applyCreditToBooking(names.memberId, CREDIT, id, tx, CLUB_FORMAT_TEST));
     await prisma.payment.update({ where: { id: payment.id }, data: { creditAppliedCents: CREDIT } });
 
+    // A deposit of all that is owing net of the credit (worth - credit) is refused, and writes nothing:
+    // the bound is what is owing, not the worth, so no balance request of nothing or less is raised.
+    const writes = async () => ({
+      status: (await prisma.booking.findUniqueOrThrow({ where: { id }, select: { status: true } })).status,
+      payment: await prisma.payment.findUniqueOrThrow({ where: { id: payment.id }, select: { status: true, amountCents: true, creditAppliedCents: true, additionalAmountCents: true, additionalPaymentStatus: true } }),
+      transactions: await prisma.paymentTransaction.count({ where: { paymentId: payment.id } }),
+      ledgerLines: await prisma.bookingLedgerLine.count({ where: { bookingId: id } }),
+      receipts: await prisma.memberMoneyEvent.count({ where: { kind: "RECEIPT", journal: { lines: { some: { bookingId: id } } } } }),
+      paidEvents: await prisma.bookingEvent.count({ where: { bookingId: id, type: { in: ["MEMBER_PAID", "NON_MEMBER_CONFIRMED"] } } }),
+      audits: await prisma.auditLog.count({ where: { targetId: id, action: "booking-payment.deposit.settle" } }),
+    });
+    const before = await writes();
+    expect(before).toMatchObject({ status: "PAYMENT_PENDING", transactions: 0, receipts: 0, paidEvents: 0, audits: 0 });
+    await expect(settle(id, { depositCents: WORTH - CREDIT })).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/less than the amount owing/) });
+    expect(await writes()).toEqual(before);
+
     // No change fee: an unpaid booking's edit records none (INV-MOD-042, owner 10 Nov 2026).
     const balance = WORTH - CREDIT - DEPOSIT;
     const result = await settle(id);
@@ -306,12 +323,11 @@ async function expectNothingWritten(bookingId: string) {
     let settling: Promise<unknown> = Promise.resolve();
     await prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM "Payment" WHERE id = ${payment.id} FOR UPDATE`;
+      const holderPid = await backendPid(tx);
       settling = settle(id).then(() => "settled", (error: unknown) => error);
-      // The settle has found no request open and now waits for this row's lock.
-      await expect.poll(
-        async () => Number((await prisma.$queryRaw<Array<{ waiting: bigint }>>`SELECT count(*) AS waiting FROM pg_locks WHERE NOT granted`)[0]!.waiting),
-        { timeout: 30_000 },
-      ).toBeGreaterThan(0);
+      // The settle has found no request open and now waits for this row's lock: a backend in
+      // this database blocked by this transaction, not any wait elsewhere on the cluster.
+      await untilBlockedBy(prisma, [holderPid]);
       await tx.payment.update({ where: { id: payment.id }, data: { additionalAmountCents: 3_000, additionalPaymentStatus: "PENDING" } });
     }, { timeout: 60_000 });
     expect(await settling).toMatchObject({ status: 409, message: expect.stringMatching(/changed while you were recording/) });
