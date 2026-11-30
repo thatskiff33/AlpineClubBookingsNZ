@@ -127,14 +127,13 @@ declare module "next-auth" {
       twoFactorRequired: boolean;
       twoFactorVerified: boolean;
       twoFactorEnrolled: boolean;
-      /**
-       * Officer rule (#4618). Independent of `twoFactorRequired`, which stays
-       * the club-wide module. Absent on a token that has not been refreshed.
-       */
+      /** Officer rule (#4618), apart from the `twoFactorRequired` module. Absent before a refresh. */
       officerTwoFactorRequired?: boolean;
       twoFactorSatisfiesOfficer?: boolean;
       /** Epoch ms, or null when they are not required or they already satisfy. */
       officerTwoFactorGraceEndsAt?: number | null;
+      /** An officer's app or passkey is owed at sign-in (ALP-810); read via `signInChallengeOwed`. */
+      officerSignInChallenge?: boolean;
       /** A passkey is stored. The public key is not. Absent means none. */
       hasPasskey?: boolean;
       twoFactorMethod: "TOTP" | "EMAIL" | null;

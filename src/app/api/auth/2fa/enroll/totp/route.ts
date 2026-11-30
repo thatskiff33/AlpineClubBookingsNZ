@@ -17,6 +17,7 @@ import {
   twoFactorLockoutResponse,
 } from "@/lib/two-factor-api";
 import { parseJsonRequestBody } from "@/lib/api-json";
+import { signInChallengeEnrolmentBlock } from "@/lib/sign-in-challenge-enrolment";
 
 const enrollTotpSchema = z
   .object({
@@ -38,6 +39,11 @@ export async function POST(request: NextRequest) {
 
   const locked = twoFactorLockoutResponse(guard.member);
   if (locked) return locked;
+
+  // ALP-810 (INV-AUTH-009): a member who already holds a factor answers the
+  // sign-in challenge with it before adding another.
+  const signInFirst = await signInChallengeEnrolmentBlock(guard);
+  if (signInFirst) return signInFirst;
 
   const blocked = authenticatorEnrolmentBlock({
     twoFactorRequired: guard.session.user.twoFactorRequired,

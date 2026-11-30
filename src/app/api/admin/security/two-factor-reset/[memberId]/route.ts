@@ -4,22 +4,26 @@ import { isFullAdmin } from "@/lib/access-roles";
 import { getAuditRequestContext } from "@/lib/audit";
 import { sendOfficerFactorResetEmail } from "@/lib/email/account";
 import logger from "@/lib/logger";
+import { factorResetAvailable } from "@/lib/factor-reset-availability";
+import { loadEffectiveModuleFlags } from "@/lib/module-settings";
 import { clearMemberSecondFactors } from "@/lib/officer-factor-reset";
-import { OFFICER_SIGN_IN_ENFORCED } from "@/lib/officer-sign-in-switch";
 import { requireRecentAuth } from "@/lib/require-recent-auth";
 import { requireAdmin } from "@/lib/session-guards";
 
 /**
  * A Full Admin resets another member's lost authenticator and passkeys (#4618).
  *
- * Listed in `STEP_UP_ROUTES` (#4619). Order: switch, Full Admin, fresh proof,
- * not yourself, then the write.
+ * Open while the club-wide two-factor module is on or officer sign-in is
+ * switched on (`factorResetAvailable`); 404 otherwise. Listed in
+ * `STEP_UP_ROUTES` (#4619), and the fresh proof is asked for in both states,
+ * not only once the switch is on. Order: availability, Full Admin, fresh
+ * proof, not yourself, then the write.
  */
 export async function POST(
   request: Request,
   context: { params: Promise<{ memberId: string }> },
 ) {
-  if (!OFFICER_SIGN_IN_ENFORCED) {
+  if (!factorResetAvailable((await loadEffectiveModuleFlags()).twoFactor)) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
 
@@ -29,7 +33,7 @@ export async function POST(
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
-  const recent = await requireRecentAuth();
+  const recent = await requireRecentAuth({ whileReleaseOff: true });
   if (!recent.ok) return recent.response;
 
   const { memberId } = await context.params;
