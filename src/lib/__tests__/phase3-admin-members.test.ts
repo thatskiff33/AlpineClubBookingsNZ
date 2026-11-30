@@ -2054,6 +2054,32 @@ describe("Phase 3: Admin Member Management", () => {
       expect(statusByMember).toEqual({ "user-1": "NOT_REQUIRED", "admin-1": "NOT_INVOICED" });
       expect(subs.summary).toMatchObject({ total: 2, notRequired: 1, notInvoiced: 1 });
     });
+
+    it("the subscriptions list notes an admin's untouched Not required row when the saved type bills them", async () => {
+      // #5190/#5322 note for an unassigned member: the saved Admin type says
+      // REQUIRED, so billing charges them and their saved NOT_REQUIRED row reads
+      // as billing sees it. The seeded Admin answer would leave "Not required"
+      // with no note.
+      const seasonRow = (member: typeof user) => ({
+        id: `sub-${member.id}`, memberId: member.id, seasonYear: 2026, status: "NOT_REQUIRED",
+        xeroInvoiceId: null, xeroInvoiceNumber: null, paidAt: null,
+        manuallyMarkedPaidAt: null, manualPaymentNote: null, chargeCoverage: [], member,
+      });
+      vi.mocked(prisma.memberSubscription.findMany).mockResolvedValue([seasonRow(user), seasonRow(admin)] as any);
+      vi.mocked(prisma.member.findMany).mockImplementation((async (args: { where: Record<string, unknown> }) =>
+        [user, admin].filter((member) => matchesWhere(member, args.where))) as any);
+
+      const subs = await (await getSubscriptions(new NextRequest("http://localhost/api/admin/subscriptions"))).json();
+      const rowByMember = Object.fromEntries(
+        subs.data.map((row: { memberId: string; status: string; billingNote: string | null }) =>
+          [row.memberId, { status: row.status, billingNote: row.billingNote }]),
+      );
+      expect(rowByMember).toEqual({
+        "user-1": { status: "NOT_REQUIRED", billingNote: null },
+        "admin-1": { status: "NOT_INVOICED", billingNote: NOT_REQUIRED_ROW_BILLING_NOTE },
+      });
+      expect(subs.summary).toMatchObject({ total: 2, notRequired: 1, notInvoiced: 1 });
+    });
   });
 
   // ── A4: CSV Import ──
