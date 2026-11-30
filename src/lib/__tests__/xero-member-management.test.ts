@@ -4,6 +4,8 @@ import { NextRequest } from "next/server";
 // Mock dependencies
 vi.mock("@/lib/prisma", () => ({
   prisma: {
+    // #5451: the stored role-default types the lists fall back to; none here.
+    membershipType: { findMany: async () => [] },
     accessRoleDefinition: {
       // Empty definitions: resolution falls back to legacy bundles.
       findMany: vi.fn().mockResolvedValue([]),

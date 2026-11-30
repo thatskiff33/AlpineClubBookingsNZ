@@ -298,8 +298,14 @@ describe("starterSiteContent location scrub (#2490)", () => {
 // ── Subscription defaults for operational roles ──────────────────────────────
 
 describe("ensureDefaultSeasonSubscriptionForNewMember", () => {
-  function makeDb() {
-    return { memberSubscription: { upsert: vi.fn().mockResolvedValue({}) } };
+  // `stored` is the club's own built-in rows; empty means the seeded values.
+  function makeDb(stored: Array<{ key: string; subscriptionBehavior: string }> = []) {
+    return {
+      memberSubscription: { upsert: vi.fn().mockResolvedValue({}) },
+      membershipType: { findMany: vi.fn().mockResolvedValue(stored) },
+    } as unknown as Parameters<typeof ensureDefaultSeasonSubscriptionForNewMember>[0] & {
+      memberSubscription: { upsert: ReturnType<typeof vi.fn> };
+    };
   }
 
   it("creates a NOT_REQUIRED subscription for ADMIN without overwriting", async () => {
@@ -333,6 +339,22 @@ describe("ensureDefaultSeasonSubscriptionForNewMember", () => {
     await ensureDefaultSeasonSubscriptionForNewMember(db, { id: "m3", role: "USER" }, 2026);
 
     expect(db.memberSubscription.upsert).not.toHaveBeenCalled();
+  });
+
+  // #5451: billing reads the club's stored role-default type, so the new
+  // member's starting row follows that row, not the seed value.
+  it("follows the club's stored role-default type, not the seed value", async () => {
+    const owingAdmins = makeDb([{ key: "ADMIN", subscriptionBehavior: "REQUIRED" }]);
+    await ensureDefaultSeasonSubscriptionForNewMember(owingAdmins, { id: "m4", role: "ADMIN" }, 2026);
+    expect(owingAdmins.memberSubscription.upsert).not.toHaveBeenCalled();
+
+    const exemptMembers = makeDb([{ key: "FULL", subscriptionBehavior: "NOT_REQUIRED" }]);
+    await ensureDefaultSeasonSubscriptionForNewMember(exemptMembers, { id: "m5", role: "USER" }, 2026);
+    expect(exemptMembers.memberSubscription.upsert).toHaveBeenCalledWith({
+      where: { memberId_seasonYear: { memberId: "m5", seasonYear: 2026 } },
+      update: {},
+      create: { memberId: "m5", seasonYear: 2026, status: "NOT_REQUIRED" },
+    });
   });
 });
 

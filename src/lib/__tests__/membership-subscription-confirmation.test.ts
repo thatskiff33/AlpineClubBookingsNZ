@@ -66,6 +66,10 @@ import {
   queueApprovedMembershipSubscriptionCharges,
   reconcileSubscriptionBillingExceptions,
 } from "@/lib/membership-subscription-billing";
+import {
+  SUBSCRIPTION_BILLING_CONFIRM_TIMEOUT_MS,
+  SUBSCRIPTION_BILLING_SEASON_WAITER_TIMEOUT_MS,
+} from "@/lib/subscription-billing-season-lock";
 
 describe("membership subscription confirmation", () => {
   beforeEach(() => {
@@ -548,6 +552,21 @@ describe("membership subscription confirmation", () => {
       });
       const where = (mocks.exceptionUpdateMany.mock.calls[0][0] as { where: { fingerprint?: { notIn: string[] } } }).where;
       expect(where.fingerprint?.notIn).toHaveLength(1);
+    });
+
+    // #5458: the refresh waits on the season key behind a confirm, and Prisma's
+    // timeout counts that wait, so it takes the waiter budget, which outlasts a
+    // confirm's whole hold, not the default 5 s.
+    it("reconcile's transaction outlasts a confirm's hold on the season key", async () => {
+      mocks.exceptionUpdateMany.mockResolvedValue({ count: 0 });
+      await reconcileSubscriptionBillingExceptions({
+        seasonYear: 2026,
+        decisionDate: new Date("2026-07-13T00:00:00.000Z"),
+        yearEndMonth: 3,
+      });
+      const options = mocks.transaction.mock.calls[0]![1] as { timeout?: number } | undefined;
+      expect(options?.timeout).toBe(SUBSCRIPTION_BILLING_SEASON_WAITER_TIMEOUT_MS);
+      expect(SUBSCRIPTION_BILLING_SEASON_WAITER_TIMEOUT_MS).toBeGreaterThan(SUBSCRIPTION_BILLING_CONFIRM_TIMEOUT_MS);
     });
 
     it("reconcile runs under the per-season advisory lock", async () => {
