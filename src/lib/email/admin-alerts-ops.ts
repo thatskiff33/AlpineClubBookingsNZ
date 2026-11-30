@@ -20,7 +20,7 @@ import {
   type FoodOrderUnitValue,
 } from "@/lib/food-order-rules";
 import { renderEmailHtml } from "@/lib/email-theme";
-import { composeOptionalEmailLine } from "@/lib/email-message-notes";
+import { issueReportPageTitleLine } from "@/lib/email-message-notes";
 import { describeServerVersionPause } from "@/lib/servernz-api-version";
 import logger from "@/lib/logger";
 import { shouldSendAdminSystemEmail } from "@/lib/notification-delivery-policies";
@@ -160,7 +160,7 @@ export async function sendAdminIssueReportAlert(data: {
     templateData: {
       ...data,
       pageTitle: data.pageTitle ?? "",
-      pageTitleLine: composeOptionalEmailLine("Page title", data.pageTitle, { trailing: "\n" }),
+      pageTitleLine: issueReportPageTitleLine(data.pageTitle),
     },
     preferenceKey: "adminIssueReport",
   });

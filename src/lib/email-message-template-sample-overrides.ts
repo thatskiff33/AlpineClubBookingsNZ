@@ -7,7 +7,10 @@ import type { EmailAuditTemplateName } from "@/lib/email-message-audit-defaults"
 import { bookingBumpReason } from "@/lib/booking-bump-reason";
 import { bookingModificationTypeLabel } from "@/lib/booking-money-lines";
 import { organiserJoinerAppealRefundSentence } from "@/lib/booking-modified-email-copy";
-import { adminSplitSettlementCancelledLeadParagraph } from "@/lib/email-message-notes";
+import {
+  adminSplitSettlementCancelledLeadParagraph,
+  issueReportPageTitleLine,
+} from "@/lib/email-message-notes";
 
 // #2320 review (LOW-4): per-template overrides of the global sampleValue()
 // fallthrough, for the few tokens whose sample must differ by template because
@@ -53,7 +56,7 @@ export const TEMPLATE_SAMPLE_VALUE_OVERRIDES: Partial<
   "admin-stripe-dispute": { reason: "fraudulent" },
   "admin-booking-bumped": { reason: bookingBumpReason(false) },
   // #5501: the composed title line, as sendAdminIssueReportAlert writes it.
-  "admin-issue-report": { pageTitleLine: "Page title: Book a Stay\n" },
+  "admin-issue-report": { pageTitleLine: issueReportPageTitleLine("Book a Stay") },
   "group-organiser-extra-invoice": {
     joinerName: "Sam Joiner",
     // The sender's own wording of a change (`bookingModificationTypeLabel`).
