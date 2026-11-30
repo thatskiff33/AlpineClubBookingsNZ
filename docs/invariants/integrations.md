@@ -849,11 +849,18 @@ worker reads the stored row. A redacted key reaches it as `"[REDACTED]"`.
   row instead.
 - **Rows stored before a fix still parse.** A blanked key is ignored, and the
   row's Retry on Xero Operations re-runs it.
+- **A completion payload is stored the same way (#5420).**
+  `completeXeroSyncOperation` redacts `responsePayload` too, so the invoice
+  email outcome the retry fence and booking page read back is stored under
+  `invoiceSend...` keys, defined in
+  `xero-booking-invoice-outcome.ts`. An older row, its email keys blanked,
+  reads as no email fault only where its payment leg ran.
 
 Pinned by `xero-operation-outbox.test.ts`: every queue type's stored payload
 must reach its handler with the same arguments as the payload it was queued
 with. The retry is pinned by `xero-operation-retry.test.ts` and, against a real
-database, `xero-subscription-invoice-retry.realdb.test.ts`.
+database, `xero-subscription-invoice-retry.realdb.test.ts`. The completion
+payload is pinned by `xero-booking-invoice-outcome-contract.test.ts`.
 
 ## Alpine Central Server API version (triyder/AlpineClubBookingsNZ#49)
 

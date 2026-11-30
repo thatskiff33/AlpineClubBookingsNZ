@@ -113,7 +113,7 @@ export function InductionSettingsPanel() {
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Nomination eligibility gate</CardTitle>
+        <CardTitle headingLevel={2}>Nomination eligibility gate</CardTitle>
         <CardDescription>
           Control when a member is allowed to nominate new members.
         </CardDescription>

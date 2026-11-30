@@ -22,7 +22,7 @@
  * state may be moved as though the provider had failed. In particular:
  *
  * - **A safety suppression is not an error.** It must not populate the
- *   `invoiceEmailError` that makes a sync operation `PARTIAL`, and it must not
+ *   `invoiceSendError` that makes a sync operation `PARTIAL`, and it must not
  *   write a subscription charge to `EMAIL_FAILED`. Nothing failed: the invoice
  *   exists and we deliberately did not email it.
  * - **A safety suppression is not one of the club's OWN decisions either.** It
@@ -41,7 +41,7 @@
  * - **A CONFIGURATION FAULT IS a fault** — nothing has declared the role, or a
  *   live site has declared a capture mailbox — and reuses the shape the existing
  *   unreadable-switch case already established: no audit row, a populated
- *   `invoiceEmailError` so the sync operation completes `PARTIAL` and stays
+ *   `invoiceSendError` so the sync operation completes `PARTIAL` and stays
  *   visible to an operator, and no business-state change. It clears itself when
  *   the configuration is fixed only in the sense that the operation is visible and
  *   can be re-driven, or the invoice sent from Xero by hand — see the note on
@@ -153,7 +153,7 @@ export type XeroInvoiceEmailClient = {
  * identically.
  *
  * `error` is the whole rule in one field. A confirmed copy gets `null`: nothing
- * failed, so nothing may populate the `invoiceEmailError` that turns a sync
+ * failed, so nothing may populate the `invoiceSendError` that turns a sync
  * operation `PARTIAL`, and a staging run that reported PARTIAL on every invoice
  * would train an operator to ignore PARTIAL. A configuration fault gets a real
  * `Error`, because an invoice went out unemailed and somebody has to see that.
@@ -208,8 +208,8 @@ export type XeroInvoiceEmailPolicy =
  * behind it holding one of its own), so it records what its email GATE returned
  * rather than what this function said. It used to record this answer
  * unconditionally, and on a copy whose organiser had "No emails" on, the sync
- * payload asserted `invoiceEmailWithheldByNoEmails: true` AND
- * `invoiceEmailWithheldForEnvironment: true` — two reasons claiming one event,
+ * payload asserted the "No emails" withhold AND the environment withhold
+ * together — two reasons claiming one event,
  * which is precisely the conflation INV-CONFIG-004 exists to forbid (#3035
  * review).
  */

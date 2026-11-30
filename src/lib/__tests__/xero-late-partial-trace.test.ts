@@ -29,6 +29,7 @@ vi.mock("@/lib/xero-success-after-resolution-alert", async (importOriginal) => (
 }));
 
 import { afterLostClaimPartial, LATE_PARTIAL_NOT_RECORDED_ACTION, partialFaultSummary, traceLostClaimPartial } from "@/lib/xero-late-partial-trace";
+import { storedXeroInvoiceSendOutcome } from "@/lib/xero-booking-invoice-outcome";
 import { xeroClaim } from "./helpers/xero-claim";
 import { STRAY_INVOICE_AFTER_CLOSE_CODE, STRAY_INVOICE_AFTER_CLOSE_OPERATION_REASON } from "@/lib/subscription-charge-already-paid";
 
@@ -148,8 +149,16 @@ describe("a part-success that lost its claim is traced, never recorded (#4686)",
   // PR #4708 review: the part that did not finish reaches the audit row and the alert.
   describe("what did not finish", () => {
     it("MUTATION: a group invoice's failed email is named in the audit metadata, its details and the alert", async () => {
+      // #5420: the email leg as its writer composes it, so the trace follows a renamed key.
+      const groupInvoiceSendRefused = storedXeroInvoiceSendOutcome({
+        accepted: false,
+        response: null,
+        error: new Error("Xero 500: the email failed"),
+        withheldByNoEmails: false,
+        withheldForEnvironment: false,
+      });
       mocks.findUnique.mockResolvedValue(row({ status: "WAITING_PAYMENT" }));
-      const fault = partialFaultSummary({ responsePayload: { invoice: { invoiceID: "inv_late" }, invoiceEmailError: new Error("Xero 500: the email failed") } });
+      const fault = partialFaultSummary({ responsePayload: { invoice: { invoiceID: "inv_late" }, ...groupInvoiceSendRefused } });
       expect(fault).toBe("invoice email: Xero 500: the email failed");
       await traceLostClaimPartial({ ...partial, fault });
       const audit = mocks.audit.mock.calls[0]![0];
@@ -171,7 +180,7 @@ describe("a part-success that lost its claim is traced, never recorded (#4686)",
             refundPaymentError: { message: "refund refused" },
             allocationError: { code: 400 },
             emailError: "smtp down",
-            invoiceEmailFailureCause: "CONFIGURATION",
+            invoiceSendFailureCause: "CONFIGURATION",
           },
           lastErrorMessage: "The invoice email still failed.",
         }),
@@ -221,7 +230,7 @@ describe("a part-success that lost its claim is traced, never recorded (#4686)",
       expect(mocks.findUnique).not.toHaveBeenCalled();
       expect(mocks.audit).not.toHaveBeenCalled();
 
-      await afterLostClaimPartial(partial.claim, { ...partial, responsePayload: { invoiceEmailError: "Xero 500: the email failed" } }, false, true);
+      await afterLostClaimPartial(partial.claim, { ...partial, responsePayload: { invoiceSendError: "Xero 500: the email failed" } }, false, true);
       expect(mocks.audit).toHaveBeenCalledTimes(1);
       expect(mocks.alert).toHaveBeenCalledTimes(1);
       expect(mocks.alert.mock.calls[0]![2]).toContain("Another run of the operation holds it now (running)");
@@ -231,7 +240,7 @@ describe("a part-success that lost its claim is traced, never recorded (#4686)",
   describe("the fault summary's redaction (PR #4708 round 2)", () => {
     it("MUTATION: a part holding an email is redacted alone, keeping its label and the other parts", () => {
       const summary = partialFaultSummary({
-        responsePayload: { paymentError: "card declined", invoiceEmailError: "Xero 400: bad recipient jane@example.org" },
+        responsePayload: { paymentError: "card declined", invoiceSendError: "Xero 400: bad recipient jane@example.org" },
         lastErrorMessage: "Payment reference 123456789 rejected",
       });
       expect(summary).toBe("payment: card declined; invoice email: [REDACTED]; [REDACTED]");

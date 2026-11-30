@@ -104,7 +104,7 @@ export function CommitteePhotoDisplayControl() {
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="text-lg">Committee Photos</CardTitle>
+        <CardTitle headingLevel={2} className="text-lg">Committee Photos</CardTitle>
         <p className="mt-1 text-sm text-muted-foreground">
           Whether published committee members&apos; photos appear on the public
           committee roster, and their shape. Members without a photo show their

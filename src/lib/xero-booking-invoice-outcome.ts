@@ -60,7 +60,8 @@
  * The cause is recorded as its OWN key by the writer rather than inferred from
  * the error VALUE, because the values are not redacted and are never read out of
  * this payload (see the last section). A row written before #3001 carries no
- * cause, which reads back as `null` — honestly unknown, never guessed at.
+ * cause, and one stored before #5420 lost it to the redaction described below:
+ * both read back as `null` — honestly unknown, never guessed at.
  *
  * A COMBINED "was it deliberately withheld?" predicate was drafted here and
  * deliberately removed: both readers below want the three reasons APART, not
@@ -68,25 +69,55 @@
  * two it refuses on today rather than on a set that quietly grew. A predicate
  * with no caller is a predicate whose behaviour nothing pins.
  *
- * ## THE WRITER
+ * ## THE STORED KEYS NEVER SAY "EMAIL" (#5420)
  *
- * `createXeroInvoiceForBooking` in `xero-booking-invoices.ts`, which composes
- * this payload once at `completeXeroSyncOperation`. The group-settlement and
- * subscription invoice workflows write an overlapping subset (they have no
- * payment leg and no creation-time choice), which reads here as the absent
- * fields being `false` — honest, because those workflows never made either
- * decision.
+ * `completeXeroSyncOperation` stores the payload through `sanitizeForJson`,
+ * and that redactor replaces the VALUE of every key whose name contains
+ * "email" with `[REDACTED]` - a `null`, a `false` and an error alike
+ * (`redact-sensitive-json.ts`). Until #5420 every key of the email leg was
+ * named `invoiceEmail...`, so every stored row read back as "the email failed,
+ * cause unknown, nothing withheld", whatever had happened: a card invoice whose
+ * payment an officer repaired stayed PARTIAL for an email it was never due.
  *
- * `xero-booking-invoice-outcome-contract.test.ts` asserts from disk that the
- * writer and this reader still name the same keys.
+ * So the email leg is STORED under `invoiceSend...` keys, which no redaction
+ * rule matches (`INV-INT-026`), and the names are written and read in this one
+ * module:
+ * {@link storedXeroInvoiceSendOutcome} is the only place that spells them for a
+ * writer, {@link readXeroInvoiceOperationOutcome} the only place that reads a
+ * stored row. The late-PARTIAL trace names two of them, off a payload not yet
+ * stored, each checked against {@link StoredXeroInvoiceSendKey} by the
+ * compiler. The fields a caller reads keep their names; only the stored
+ * spelling changed. `xero-booking-invoice-outcome-contract.test.ts` sends the
+ * builder's output through the real `sanitizeForJson` and reads it back, so a
+ * key renamed into a redacted spelling fails there.
+ *
+ * One old key is still written, on purpose, and only beside a fault: see
+ * {@link faultMarkerForReleasesBefore5420}.
+ *
+ * ## THE WRITERS
+ *
+ * `createXeroInvoiceForBooking` in `xero-booking-invoices.ts`, and the group
+ * settlement invoice in `xero-group-settlement-invoice-email.ts`, which has no
+ * payment leg, no creation-time choice and records no cause: those read here as
+ * `false` and `null`, honest, because that workflow never made either decision.
+ * The subscription invoice workflow writes its own keys, which nothing reads
+ * back; it stores its copy-environment withhold through
+ * {@link storedXeroInvoiceSendWithheldForEnvironment}.
+ *
+ * ## ROWS STORED BEFORE #5420
+ *
+ * Their email keys are `[REDACTED]` for good, so they are read from what
+ * survived ({@link readInvoiceSendStoredBefore5420}): a row whose payment leg
+ * ran was a card invoice and never due an email; any other row reads as it
+ * always has.
  *
  * ## WHAT THIS DELIBERATELY DOES NOT RETURN
  *
- * The error VALUES. `paymentError` and `invoiceEmailError` are stored through
+ * The error VALUES. `paymentError` and `invoiceSendError` are stored through
  * `sanitizeForJson`, which is a serialisation guard and not the operator-text
  * redactor that `failXeroSyncOperation` runs over `lastErrorMessage`. So this
  * module reports only whether each is PRESENT, and a surface that wants a
- * reason to show a person takes `lastErrorMessage` — the field that was
+ * reason to show a person takes `lastErrorMessage` - the field that was
  * redacted on the way in (`INV-INT-005`).
  */
 
@@ -120,6 +151,11 @@ export interface XeroInvoiceOperationOutcome {
   /** No Xero payment was written, and that was the intended outcome. */
   paymentSkipped: boolean;
   /**
+   * Xero accepted the request to email the invoice. `false` on a booking
+   * invoice stored before #5420, which did not record it.
+   */
+  invoiceEmailAccepted: boolean;
+  /**
    * A FAULT stopped the invoice email. Never a deliberate withhold — those are
    * the three fields below.
    */
@@ -144,6 +180,148 @@ export interface XeroInvoiceOperationOutcome {
   invoiceEmailWithheldForEnvironment: boolean;
 }
 
+/** What a writer knows about the email of one invoice when its operation completes. */
+export interface XeroInvoiceSendOutcome {
+  /** Xero accepted the request to email the invoice. */
+  accepted: boolean;
+  /** What Xero answered, when it was asked. */
+  response: unknown;
+  /** The fault that stopped the email, or null: a deliberate withhold is never one. */
+  error: unknown;
+  /** Which fault, where the workflow records it (#3001). */
+  failureCause?: XeroInvoiceEmailFailureCause | null;
+  /** Nothing was sent, for any reason; a note for whoever reads the row, which no rule reads back. */
+  skipped?: boolean;
+  /** #2258: the per-booking "No emails" switch withheld it. */
+  withheldByNoEmails: boolean;
+  /** #2929: withheld by the creation-time choice, where the workflow has one. */
+  withheldByCreationChoice?: boolean;
+  /** #3035: this installation is a copy, so nothing was transmitted. */
+  withheldForEnvironment: boolean;
+}
+
+/**
+ * The email leg of an invoice-create completion payload, as it is STORED
+ * (#5420). No key here may contain a fragment `sanitizeForJson` redacts by key
+ * name ("email" above all), or the stored row reads back as a failure: see the
+ * file comment. The "No emails" switch is the booking's own, hence its key. The
+ * one exception is the marker this release never reads, explained on
+ * {@link faultMarkerForReleasesBefore5420}.
+ */
+export function storedXeroInvoiceSendOutcome(outcome: XeroInvoiceSendOutcome) {
+  return {
+    invoiceSendAccepted: outcome.accepted,
+    invoiceSendResponse: outcome.response ?? null,
+    invoiceSendError: outcome.error ?? null,
+    invoiceSendFailureCause: outcome.failureCause ?? null,
+    ...(outcome.skipped === undefined ? {} : { invoiceSendSkipped: outcome.skipped }),
+    invoiceSendWithheldByBookingSwitch: outcome.withheldByNoEmails,
+    invoiceSendWithheldByCreationChoice: outcome.withheldByCreationChoice ?? false,
+    ...storedXeroInvoiceSendWithheldForEnvironment(outcome.withheldForEnvironment),
+    ...faultMarkerForReleasesBefore5420(outcome.error),
+  };
+}
+
+/**
+ * What keeps a release from before #5420 refusing, should it read a row this
+ * one stored: the other colour during a blue/green cutover, or a rollback.
+ *
+ * That code knows the email fault only as `invoiceEmailError != null`. A row
+ * without the key reads there as "no email fault", and its retry fence would
+ * then offer to record a payment against an Internet Banking invoice whose
+ * email failed and which nobody has paid. So a FAULT, and only a fault, also
+ * stores the old key. Its value is redacted on the way in like every other
+ * `...email...` key, which is all that code ever saw, and nothing in this
+ * release reads it: a row carrying `invoiceSendError` is read from that key
+ * alone. With no fault the key is absent, which that code reads correctly too.
+ */
+function faultMarkerForReleasesBefore5420(error: unknown) {
+  return error == null ? {} : { invoiceEmailError: true };
+}
+
+/**
+ * #3035's "this installation is a copy, so nothing was transmitted", as it is
+ * stored. On its own for the subscription invoice workflow, which records this
+ * one reason beside keys of its own.
+ */
+export function storedXeroInvoiceSendWithheldForEnvironment(withheld: boolean) {
+  return { invoiceSendWithheldForEnvironment: withheld };
+}
+
+/** A key the email leg is stored under, for a module that reads one off a payload not yet stored. */
+export type StoredXeroInvoiceSendKey = Exclude<
+  keyof ReturnType<typeof storedXeroInvoiceSendOutcome>,
+  keyof ReturnType<typeof faultMarkerForReleasesBefore5420>
+>;
+
+type InvoiceSendRead = Pick<
+  XeroInvoiceOperationOutcome,
+  | "invoiceEmailFailed"
+  | "invoiceEmailFailureCause"
+  | "invoiceEmailWithheldByNoEmails"
+  | "invoiceEmailWithheldByCreationChoice"
+  | "invoiceEmailWithheldForEnvironment"
+>;
+
+/**
+ * The email leg of a row stored before #5420, whose `invoiceEmail...` keys all
+ * read `[REDACTED]`: the error (even a `null` one), its cause and the three
+ * withheld reasons are lost, and are read from what survived.
+ *
+ * - The payment leg ran (`payment` or `paymentError` is set): a card invoice.
+ *   The writer records a Xero payment only for a card payment and emails the
+ *   invoice only for an Internet Banking one, so this row was never due an
+ *   email and no fault is read. That is what lets a card row an officer repairs
+ *   close SUCCEEDED, and one the repair left PARTIAL before #5420 be retried to
+ *   SUCCEEDED.
+ * - Otherwise it reads as it always has: a fault of unknown cause wherever the
+ *   key was written. On a PARTIAL row that is true, since only an email fault
+ *   makes an Internet Banking row PARTIAL; and the retry fence keeps refusing
+ *   to record a payment against an invoice the member has not paid. Reading
+ *   the lost keys as "nothing failed" instead would let that payment through.
+ *
+ * No withheld reason is recovered: each reads `false`, not recorded. Two
+ * stated limits:
+ *
+ * - a card row repaired before #5420 with no cash to record (`payment` null,
+ *   `paymentSkipped` true) cannot be told from an Internet Banking row and
+ *   keeps reading as a fault; `zeroCashRepairOutcome` says why that is not
+ *   reached in practice;
+ * - the two legs have been exclusive since `bb13c9961b` ("Fix Xero payment
+ *   source integrity", 7 Jun 2026). For the seven commits before it, on that
+ *   one day, the first Internet Banking build also recorded a payment for an
+ *   Internet Banking invoice already paid. A PARTIAL row from that build whose
+ *   email failed would read here as a card row, and Retry would be offered;
+ *   Xero refuses a payment over what an invoice is still owed. Whether any
+ *   club stores such a row is not checked here.
+ */
+function readInvoiceSendStoredBefore5420(payload: Record<string, unknown>): InvoiceSendRead {
+  const paymentLegRan = payload.payment != null || payload.paymentError != null;
+  return {
+    invoiceEmailFailed: payload.invoiceEmailError != null && !paymentLegRan,
+    invoiceEmailFailureCause: null,
+    invoiceEmailWithheldByNoEmails: false,
+    invoiceEmailWithheldByCreationChoice: false,
+    invoiceEmailWithheldForEnvironment: false,
+  };
+}
+
+function readInvoiceSend(payload: Record<string, unknown>): InvoiceSendRead {
+  // The builder always writes this key, `null` when nothing failed.
+  if (!("invoiceSendError" in payload)) return readInvoiceSendStoredBefore5420(payload);
+  return {
+    invoiceEmailFailed: payload.invoiceSendError != null,
+    invoiceEmailFailureCause:
+      typeof payload.invoiceSendFailureCause === "string" &&
+      EMAIL_FAILURE_CAUSES.includes(payload.invoiceSendFailureCause)
+        ? (payload.invoiceSendFailureCause as XeroInvoiceEmailFailureCause)
+        : null,
+    invoiceEmailWithheldByNoEmails: payload.invoiceSendWithheldByBookingSwitch === true,
+    invoiceEmailWithheldByCreationChoice: payload.invoiceSendWithheldByCreationChoice === true,
+    invoiceEmailWithheldForEnvironment: payload.invoiceSendWithheldForEnvironment === true,
+  };
+}
+
 /**
  * Read one operation's completion payload.
  *
@@ -162,17 +340,8 @@ export function readXeroInvoiceOperationOutcome(
   return {
     paymentFailed: payload.paymentError != null,
     paymentSkipped: payload.paymentSkipped === true,
-    invoiceEmailFailed: payload.invoiceEmailError != null,
-    invoiceEmailFailureCause:
-      typeof payload.invoiceEmailFailureCause === "string" &&
-      EMAIL_FAILURE_CAUSES.includes(payload.invoiceEmailFailureCause)
-        ? (payload.invoiceEmailFailureCause as XeroInvoiceEmailFailureCause)
-        : null,
-    invoiceEmailWithheldByNoEmails:
-      payload.invoiceEmailWithheldByNoEmails === true,
-    invoiceEmailWithheldByCreationChoice:
-      payload.invoiceEmailWithheldByCreationChoice === true,
-    invoiceEmailWithheldForEnvironment:
-      payload.invoiceEmailWithheldForEnvironment === true,
+    // The group settlement writer has stored this key, intact, since #4919.
+    invoiceEmailAccepted: payload.invoiceSendAccepted === true,
+    ...readInvoiceSend(payload),
   };
 }

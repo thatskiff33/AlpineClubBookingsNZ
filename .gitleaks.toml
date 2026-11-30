@@ -119,6 +119,10 @@ description = "The readable idempotency-key label the #4285 race test gives its 
 regexes = ['''^race-4285-unplanned-refund$''']
 
 [[allowlists]]
+description = "The readable claim-token label PR #5572's commit 71b16fec6 wrote into `kiosk-group-trip-freshness.realdb.test.ts` to mark a fabricated re-evaluation row as held by a live worker. A test's own label for a row it created: it authorises nothing and was never a credential; `generic-api-key` matched it because the field is called `claimToken`. The test now uses `claim-held`, below the rule's entropy floor, so the tree no longer carries it. Forgive this exact literal in its historical commit only, without exempting any path or shape."
+regexes = ['''^race-5239-live-claim$''']
+
+[[allowlists]]
 description = "A readable snake_case fixture id used as the idempotency key in the pending-charge confirmation tests. Not a UUID and not a credential — it is a test's own label for a row it created."
 regexes = ['''^pending_charge_b1$''']
 

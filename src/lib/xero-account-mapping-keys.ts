@@ -189,7 +189,10 @@ export const XERO_ACCOUNT_MAPPING_DEFINITIONS = [
     key: "stripeFees",
     label: "Stripe Fees",
     description: "Expense account for Stripe transaction fees (optional)",
-    accepts: [{ accountClass: "EXPENSE", accountTypes: ["EXPENSE"] }],
+    // The WHOLE expense class (owner decision, 29 Nov 2026, #5567), as
+    // `goodwillWriteOffs` has it and for the same reason: charts type the
+    // account a club books card fees to, such as Bank Fees, as OVERHEADS.
+    accepts: [{ accountClass: "EXPENSE" }],
     defaultCode: null,
   },
   {
