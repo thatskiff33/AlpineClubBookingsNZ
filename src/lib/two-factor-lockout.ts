@@ -1,0 +1,118 @@
+/**
+ * The two-factor failed-attempt count and lockout (#5610).
+ *
+ * Split out of `two-factor.ts`, which re-exports everything here, so callers
+ * and test doubles keep importing from `@/lib/two-factor`. Five failed
+ * attempts lock the member for fifteen minutes with the counter back at 0; a
+ * successful proof clears both.
+ */
+import type { Prisma } from "@prisma/client";
+
+import { prisma } from "@/lib/prisma";
+
+// test seam
+export const TWO_FACTOR_MAX_FAILED_ATTEMPTS = 5;
+const TWO_FACTOR_LOCKOUT_MS = 15 * 60 * 1000;
+
+/**
+ * The member condition every claim of a guessable code carries (#5610): no
+ * lock in force at `at`, the instant the code was checked. In the claim's own
+ * update, so a lock another request wrote after the route's earlier lockout
+ * check is still seen, and a correct authenticator, emailed or recovery code
+ * is refused while it lasts. A passkey assertion is a signature, not a code
+ * that can be guessed, so its verification does not carry it.
+ */
+export function memberNotLockedOutAt(at: Date) {
+  return {
+    OR: [{ twoFactorLockedUntil: null }, { twoFactorLockedUntil: { lte: at } }],
+  } satisfies Prisma.MemberWhereInput;
+}
+
+export function getActiveTwoFactorLockout(member?: {
+  twoFactorLockedUntil?: Date | null;
+} | null) {
+  if (
+    member?.twoFactorLockedUntil instanceof Date &&
+    member.twoFactorLockedUntil.getTime() > Date.now()
+  ) {
+    return member.twoFactorLockedUntil;
+  }
+
+  return null;
+}
+
+/**
+ * Count one failed two-factor attempt and, at the ceiling, lock the member for
+ * `TWO_FACTOR_LOCKOUT_MS` with the counter back at 0. Returns the lock in
+ * force once this failure is counted (set by it, or already there), or null.
+ *
+ * Failed attempts recorded at the same moment are each counted: the count is a
+ * database-side increment returning the new value, never read and written back
+ * here. Each step is one guarded single-row write; no advisory lock and no
+ * transaction (INV-LOCK-001).
+ *
+ * - Below the ceiling nothing else is written: a failure while locked counts
+ *   and leaves the lock as it was.
+ * - At the ceiling, the counter is reset only beside a lock that ends no
+ *   earlier than this call's own, so it is never reset with no lock:
+ *   - no lock, or an earlier one: one write sets this call's lock and resets
+ *     the counter, guarded on the count still being at the ceiling and on the
+ *     stored lock still ending earlier, so a lock never moves backwards;
+ *   - a later lock already stored: it is kept, and the counter reset beside it.
+ *   Of two failures over the ceiling, the first resets the counter, so the
+ *   second matches neither write and reports the lock in force.
+ * - A successful proof (`clearTwoFactorLockout`) landing between the count and
+ *   the lock has reset the counter, so no lock is set: as if it came just
+ *   after. Failures counted after that are counted afresh.
+ * - No such member: nothing to count, and null.
+ */
+export async function recordTwoFactorFailure(memberId: string): Promise<Date | null> {
+  const [counted] = await prisma.member.updateManyAndReturn({
+    where: { id: memberId },
+    data: { twoFactorFailedAttempts: { increment: 1 } },
+    select: { twoFactorFailedAttempts: true, twoFactorLockedUntil: true },
+  });
+  if (!counted) return null;
+  if (counted.twoFactorFailedAttempts < TWO_FACTOR_MAX_FAILED_ATTEMPTS) {
+    return getActiveTwoFactorLockout(counted);
+  }
+
+  const lockedUntil = new Date(Date.now() + TWO_FACTOR_LOCKOUT_MS);
+  const atCeiling = { id: memberId, twoFactorFailedAttempts: { gte: TWO_FACTOR_MAX_FAILED_ATTEMPTS } };
+  const locked = await prisma.member.updateMany({
+    where: {
+      ...atCeiling,
+      OR: [{ twoFactorLockedUntil: null }, { twoFactorLockedUntil: { lt: lockedUntil } }],
+    },
+    data: { twoFactorFailedAttempts: 0, twoFactorLockedUntil: lockedUntil },
+  });
+  if (locked.count === 1) return lockedUntil;
+
+  // A lock ending no earlier than this call's is already stored: keep it and
+  // reset the counter beside it. Guarded on that lock, so a counter that rose
+  // back to the ceiling after a successful proof cleared the lock is left for
+  // the failure that took it there to lock.
+  const [kept] = await prisma.member.updateManyAndReturn({
+    where: { ...atCeiling, twoFactorLockedUntil: { gte: lockedUntil } },
+    data: { twoFactorFailedAttempts: 0 },
+    select: { twoFactorLockedUntil: true },
+  });
+  if (kept) return getActiveTwoFactorLockout(kept);
+
+  // Neither matched: the counter was reset since this failure counted it, by
+  // another failure that set the lock (report it) or by a successful proof (no
+  // lock); or a later failure is about to lock. Report what is stored.
+  return getActiveTwoFactorLockout(
+    await prisma.member.findUnique({ where: { id: memberId }, select: { twoFactorLockedUntil: true } }),
+  );
+}
+
+export async function clearTwoFactorLockout(memberId: string) {
+  await prisma.member.update({
+    where: { id: memberId },
+    data: {
+      twoFactorFailedAttempts: 0,
+      twoFactorLockedUntil: null,
+    },
+  });
+}
