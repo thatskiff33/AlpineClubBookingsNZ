@@ -2712,8 +2712,7 @@ DISMISSED -> OPEN   (#3498, owner decision D2: an officer with finance:edit puts
                      who dismissed the row, when, and what they said - the claim
                      clears all three off the row, so that entry is the only
                      place they survive. Everything the OPEN status governs
-                     re-arms with it: the pending-review fence, and the
-                     member-facing banner. See `INV-PAY-099`. Since #4343 an
+                     re-arms with it. See `INV-PAY-099`. Since #4343 an
                      `EDIT_FINANCIAL_REVIEW` is refused on this arm, before the
                      claim, and nothing is written: officer edit reviews are
                      retired. Remaining OPEN rows of that kind are settled or
@@ -3077,24 +3076,18 @@ There are FOUR creators, and only the first, second and fourth ever make an OPEN
   the state and #3032 the settlement and the fence; #3031, #3032 and #3166 added
   the raise callers, and #4317 removed every one of them.
 
-**#3032: while a review is OPEN, a MONEY-AFFECTING edit to that booking is
-refused** (legacy: only a review raised before #4317 can be OPEN).
-`assertNoPendingEditFinancialReview` (`src/lib/edit-financial-review.ts`)
-is called by the batch, date and guest-removal edit services, the guest-add route
-and the acceptance re-price under their locks, on
-the post-lock re-read and before any write, and answers `409` with the code
-`EDIT_FINANCIAL_REVIEW_PENDING`. It is deliberately narrow. An identity-only edit,
-a credit election and the price-preserving admin date shift are not fenced,
-because none of them reads the booking's stored money. Nor is a CONSENT-AUTHORITY
-removal (`CONSENT_DECLINE` / `CONSENT_EXPIRY`): owner decision D-14 says a member
-who never consented must always be able to come off a booking, so that removal
-proceeds rather than being held behind a pricing question nobody has answered.
-No removal parks its money since #4317, so the exemption's only effect is that
-the fence does not refuse it. The removal already credited the guest, so
+**An OPEN review no longer refuses an edit** (#4344 wave C2). #3032's
+pending-review fence refused a money-affecting edit while a review on the
+booking was OPEN, with a `409` coded `EDIT_FINANCIAL_REVIEW_PENDING`; a
+consent-authority removal (owner decision D-14) was exempt. Wave C2 removed the
+fence and its pending-review banner, list label, pay-link note and email note.
+That rests on no review being OPEN: #4343's clean-up settles them, and the
+owner confirms its census reads zero before this release serves. A consent removal that came
+off while a review was open already credited the guest, so
 `bookings:edit-review-cleanup` dismisses the review that guest was on instead of
 settling it, and its own completion is refused under the same lock if a removal
-lands mid-run. An officer settling it by hand is warned, not refused (owner,
-24 Oct 2026).
+lands mid-run. An officer cannot close one by hand: the task route refuses an
+edit review (wave C1).
 
 The transition is a status-fenced conditional update, so a double click can
 never double-apply the allocation, and the row is never processed by any cron —
@@ -5608,14 +5601,18 @@ awaiting send, 15 minutes on -> once-ever-alert-sweep gives it back -> no claim
 no claim -> the caller's next run claims and sends
 raised-once alert -> stored owed row -> sweep re-sends while no claim holds it
   -> settled once kept; dropped with an error after 7 days
+owed row refused by the database -> spool file (one per key) -> sweep renames
+  it to a claim, writes the owed row, deletes the claim -> as a stored owed row
+  above; refused for 7 days -> dropped with an error
 ```
 
 The give-back and the first email row race on the `AlertCooldown` row's lock:
 whichever commits first wins, and the loser changes nothing, so the sweep never
 makes a second send (`INV-INT-042`). A claim taken before #5255 has no mark and
-is never swept. Known limits, not owner-accepted: an alert raised while every
-database write fails (#5297). An email row a crash leaves `QUEUED` is settled
-by the stranded-email sweep (#5298, `INV-INT-043`).
+is never swept. An owed row raised while every database write fails is kept on
+disk and written by the sweep's first step, before it sends (#5297,
+`INV-INT-046`). An email row a crash leaves `QUEUED` is settled by the
+stranded-email sweep (#5298, `INV-INT-043`).
 
 ### Shared Xero inbound run authority (#4432)
 
