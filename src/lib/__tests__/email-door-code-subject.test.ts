@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { declareEnvironmentRole } from "@/lib/__tests__/helpers/environment-role";
+import type { TokenLink } from "@/lib/email-token-links";
 
 // Live credentials must never reach an email subject: EmailLog persists the
 // subject for every template (including sensitive ones whose HTML is not
@@ -8,7 +9,7 @@ import { declareEnvironmentRole } from "@/lib/__tests__/helpers/environment-role
 // stored override puts a sensitive placeholder or literal value in a subject.
 
 const LIVE_DOOR_CODE = "97531";
-const LIVE_CHORE_LINK = "https://bookings.example.org/chores/live-bearer-token";
+const LIVE_CHORE_LINK = "https://bookings.example.org/chores/live-bearer-token" as TokenLink;
 const LIVE_QUOTE_TOKEN = "live-quote-bearer-token";
 const LIVE_QUOTE_RESPONSE_URL =
   `https://bookings.example.org/booking-requests/respond/${LIVE_QUOTE_TOKEN}`;
