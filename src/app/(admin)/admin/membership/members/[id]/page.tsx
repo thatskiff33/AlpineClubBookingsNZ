@@ -41,6 +41,7 @@ import { subscriptionStatusLabel } from "@/lib/status-colors";
 import { SubjectAccessReport } from "./_components/subject-access-report";
 import { MemberDetailHeader } from "./_components/member-detail-header";
 import { MemberGroupCard } from "./_components/member-group-card";
+import { MemberPageUnavailable } from "./_components/member-page-unavailable";
 import { MemberSummaryStrip } from "./_components/member-summary-strip";
 import { MemberContactGroup } from "./_components/member-contact-group";
 import { MemberAccountAccessGroup } from "./_components/member-account-access-group";
@@ -99,7 +100,7 @@ import {
   isXeroPartialSuccessRecovery,
   XERO_PARTIAL_SUCCESS_MESSAGES,
 } from "@/lib/xero-partial-success";
-import { adminHref, getAdminPage } from "@/lib/admin-hubs";
+import { adminHref } from "@/lib/admin-hubs";
 
 // Re-exports preserve the existing import paths used by tests and other callers
 // that previously imported these helpers from the page route.
@@ -694,38 +695,25 @@ export default function MemberDetailPage({
     />
   );
 
-  // The member's name is the h1 once it has loaded. Until then, and when the
-  // member cannot be shown at all, the page still needs its one level-1
-  // heading (`INV-PUB-006`), so it carries the page's own name out of sight.
-  const fallbackHeading = (
-    <h1 className="sr-only">{getAdminPage("member-detail").label}</h1>
-  );
-
   if (loading) {
     return (
-      <div>
-        {viewOnlyBanner}
-        {xeroRecoveryAlert}
-        {fallbackHeading}
+      <MemberPageUnavailable banner={viewOnlyBanner} alert={xeroRecoveryAlert}>
         <div className="py-12 text-center">
           <p className="text-sm text-muted-foreground">Loading member details...</p>
         </div>
-      </div>
+      </MemberPageUnavailable>
     );
   }
   if (pageError || !member) {
     return (
-      <div>
-        {viewOnlyBanner}
-        {xeroRecoveryAlert}
-        {fallbackHeading}
+      <MemberPageUnavailable banner={viewOnlyBanner} alert={xeroRecoveryAlert}>
         <div className="space-y-4">
           <BackLink href={backHref} label={backLabel} />
           <div className="p-3 bg-danger-3 border border-danger-6 text-danger-11 rounded-md text-sm">
             {pageError || "Member not found"}
           </div>
         </div>
-      </div>
+      </MemberPageUnavailable>
     );
   }
 
