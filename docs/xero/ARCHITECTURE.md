@@ -5184,10 +5184,13 @@ member's credit-ledger key. A document Xero no longer returns confirms
 nothing: the return fails and the slice keeps its returning cents. A crash at
 any step resumes without a second allocation. Because the generation rises, spending the same cents again later
 is a new request to Xero, never a replay of the removed one. Removing an
-allocation reopens the invoice by that much. A cancel or hold expiry with
-nothing captured sizes its own clearing note to include it; a cancel of a
-captured booking, and a give-back on an already cancelled one, have the return
-queue a clearing note for the returned cents once Xero confirms them.
+allocation reopens the invoice by that much. Only the never-captured cancel
+and the hold expiry raise a clearing note of their own, sized after the
+restore so it includes the returned cents, and they tell the restore so
+(`callerClearsInvoice`). Every other restore (a capacity cancel, a captured or
+part-paid cancel, the orphaned-credit heal) and a give-back on an already
+cancelled booking have the return queue a clearing note for the returned cents
+once Xero confirms them.
 
 **The clearing amount.** `invoice-clearing-amount.ts` subtracts the cents still
 held, beside credit-note allocations, through one loader (`INV-PAY-017`):

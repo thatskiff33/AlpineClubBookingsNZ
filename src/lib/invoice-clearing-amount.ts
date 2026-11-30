@@ -12,7 +12,10 @@
  * as a credit note (the `MemberCreditNoteAllocation` slices), and (#5204,
  * owner option A, 17 Nov 2026) as an overpayment or prepayment allocation, its
  * own covered amount (the `heldCents` of the `MemberCreditCashAllocation`
- * slices). Cents on their way back to the overpayment (`returningCents`) are
+ * slices), whether or not Xero has confirmed the allocation yet: a slice
+ * planned before a cancel is still spent after it, and a note that also
+ * cleared its cents would leave the invoice no room for that allocation.
+ * Cents on their way back to the overpayment (`returningCents`) are
  * NOT coverage: the return removes them from the invoice, which the clearing
  * note must then close, and the note waits for that return
  * (`xero-modification-credit-notes.ts`). Credit applied locally never reduced

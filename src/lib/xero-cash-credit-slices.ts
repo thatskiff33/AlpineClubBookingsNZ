@@ -29,7 +29,6 @@ import { formatCents } from "@/lib/utils";
 import { buildXeroIdempotencyKey, startXeroSyncOperation } from "@/lib/xero-sync";
 import { XERO_OUTBOX_APPLIED_CREDIT_CASH_RETURN_TYPE } from "@/lib/xero-cash-credit-return-payload";
 import { XERO_RERUNNABLE_OPERATION_STATUSES } from "@/lib/xero-active-operation-statuses";
-import { appliedCreditSettledByCancel } from "@/lib/xero-applied-credit-ledger-state";
 import { XeroAppliedCreditOperationBusyError } from "@/lib/xero-applied-credit-operation-serialization";
 import { fillLotsInOrder, type AppliedCreditLot, type PlannedCashSlice } from "@/lib/xero-applied-credit-plan";
 
@@ -84,8 +83,16 @@ export async function cashCentsDrawnByLot(
   return drawn;
 }
 
-/** Why cents are handed back: they decide whether anything else will clear the invoice. */
+/** Why cents are handed back: with {@link CashReturnClearing}, it decides who clears the reopened invoice. */
 export type CashReturnCause = "restore" | "give-back";
+
+/**
+ * Whether the restore's caller raises its own clearing note, sized after the
+ * hand-back so it already counts the returned cents: the never-captured cancel
+ * and the hold expiry only. Any other restore (a capacity cancel, a captured or
+ * part-paid cancel) raises none, so the return clears what it reopens.
+ */
+export type CashReturnClearing = { callerClearsInvoice: boolean };
 
 /**
  * THE HAND-BACK (`INV-PAY-019`, `INV-PAY-164`): called in the same transaction,
@@ -102,15 +109,15 @@ export type CashReturnCause = "restore" | "give-back";
  * slices hold comes from them.
  *
  * `clearReturnedCents` on the operation: removing an allocation reopens the
- * invoice by that much. A cancel or expiry of a booking with nothing captured
- * sizes its own clearing note after this call (held cents only), so the note
- * already includes them. A captured booking's invoice stands as paid, and a
- * give-back on a cancelled booking comes after the clearing note, so for those
- * the return queues the clearing note itself once Xero confirms it.
+ * invoice by that much, and the return queues a clearing note for it once Xero
+ * confirms, unless something else clears it. A restore whose caller sizes its
+ * own clearing note after this call (held cents only) already includes them
+ * ({@link CashReturnClearing}). A give-back on a live booking reopens nothing
+ * the member owes; on a cancelled one it comes after any clearing note.
  */
 export async function markCashSlicesReturning(
   tx: Prisma.TransactionClient,
-  input: { bookingId: string; cents: number; creditRowId: string; cause: CashReturnCause },
+  input: { bookingId: string; cents: number; creditRowId: string; cause: CashReturnCause } & Partial<CashReturnClearing>,
 ): Promise<number> {
   const { bookingId, creditRowId } = input;
   if (input.cents <= 0) return 0;
@@ -149,7 +156,7 @@ export async function markCashSlicesReturning(
     throw new Error(`Booking ${bookingId} holds overpayment slices but has no payment to return them through`);
   }
   const clearReturnedCents =
-    input.cause === "restore" ? !(await appliedCreditSettledByCancel(bookingId, tx)) : booking.status === "CANCELLED";
+    input.cause === "restore" ? !input.callerClearsInvoice : booking.status === "CANCELLED";
   const key = buildXeroIdempotencyKey("credit", creditRowId, "cash-credit-return", "v1");
   await startXeroSyncOperation({
     direction: "OUTBOUND",
@@ -181,11 +188,12 @@ export async function handBackRestoredCashCredit(
   tx: Prisma.TransactionClient | undefined,
   bookingId: string,
   cents: number,
+  clearing: CashReturnClearing = { callerClearsInvoice: false },
 ): Promise<number> {
   if (!tx || cents <= 0) return 0;
   const row = await tx.memberCredit.findUnique({ where: { restoredFromBookingId: bookingId }, select: { id: true } });
   if (!row) return 0;
-  return markCashSlicesReturning(tx, { bookingId, cents, creditRowId: row.id, cause: "restore" });
+  return markCashSlicesReturning(tx, { bookingId, cents, creditRowId: row.id, cause: "restore", ...clearing });
 }
 
 /**

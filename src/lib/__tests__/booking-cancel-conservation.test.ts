@@ -585,10 +585,10 @@ describe("cancel-after-reduction conservation matrix (#1031)", () => {
     if (!("data" in result)) {
       throw new Error("expected a success response");
     }
-    // Exactly one restore, with the tx client and NO 4th (override) arg — the
+    // Exactly one restore, with the tx client and NO override (4th arg) — the
     // never-captured path never tiers the restore.
     expect(mocks.restoreCreditFromBooking).toHaveBeenCalledTimes(1);
-    expect(mocks.restoreCreditFromBooking.mock.calls[0]).toHaveLength(3);
+    expect(mocks.restoreCreditFromBooking.mock.calls[0][3]).toBeUndefined();
     expect(mocks.restoreCreditFromBooking.mock.calls[0][0]).toBe("member_1");
     expect(mocks.restoreCreditFromBooking.mock.calls[0][1]).toBe("booking_nc");
     // The full applied amount is returned to the member (ledger delta 0).

@@ -30,7 +30,7 @@ import { buildXeroIdempotencyKey, startXeroSyncOperation } from "@/lib/xero-sync
 import { XERO_OUTBOX_APPLIED_CREDIT_DEALLOCATION_TYPE } from "@/lib/xero-operation-outbox-payload";
 import { repairLegacyAppliedCreditNoteAllocationsForBooking } from "@/lib/xero-applied-credit-allocation-repair";
 import { assertNoAppliedCreditDeallocationFence } from "@/lib/xero-applied-credit-operation-serialization";
-import { handBackRestoredCashCredit, markCashSlicesReturning } from "@/lib/xero-cash-credit-slices";
+import { handBackRestoredCashCredit, markCashSlicesReturning, type CashReturnClearing } from "@/lib/xero-cash-credit-slices";
 import { loadBookingClearingCoverage } from "@/lib/invoice-clearing-amount";
 import {
   assertGrantAccountMatchesAmount,
@@ -613,6 +613,9 @@ export async function applyCreditToBooking(
  * restored — the payment-reconciliation `capacity_failed` system void relies on
  * this default (a system void must never penalise the member).
  *
+ * `cashReturn` (#5204): only a caller that raises its own clearing note after
+ * this call says so; otherwise the overpayment return clears what it reopens.
+ *
  * Idempotency (#1636): the restore row carries `restoredFromBookingId = bookingId`,
  * a nullable-unique key that only this function sets, so at most ONE restore row
  * per booking can exist REGARDLESS of the caller's advisory-lock granularity. The
@@ -638,7 +641,8 @@ export async function restoreCreditFromBooking(
   memberId: string,
   bookingId: string,
   tx?: Prisma.TransactionClient,
-  restoreAmountCentsOverride?: number
+  restoreAmountCentsOverride?: number,
+  cashReturn?: CashReturnClearing,
 ): Promise<number> {
   const db = tx || prisma;
   // #3792: the member ledger lock, before the read, so the inbound Xero
@@ -701,7 +705,7 @@ export async function restoreCreditFromBooking(
   if (inserted.count === 0) {
     return 0;
   }
-  await handBackRestoredCashCredit(tx, bookingId, amount); // #5204: overpayment cents go back with it, same tx
+  await handBackRestoredCashCredit(tx, bookingId, amount, cashReturn); // #5204: overpayment cents go back with it, same tx
   return amount;
 }
 

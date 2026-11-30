@@ -3766,14 +3766,16 @@ describe("cancelBooking credit refunds", () => {
       );
 
       const data = expectSuccess(result);
-      // Restore ran exactly once, inside the claim tx (3 args — NO override).
+      // Restore ran exactly once, inside the claim tx, with NO override. #5204:
+      // no invoice, so no clearing note of its own for an overpayment return to lean on.
       expect(mocks.restoreCreditFromBooking).toHaveBeenCalledTimes(1);
       expect(mocks.restoreCreditFromBooking).toHaveBeenCalledWith(
         "member_1",
         "bk_nc",
-        mocks.lastTx
+        mocks.lastTx,
+        undefined,
+        { callerClearsInvoice: false },
       );
-      expect(mocks.restoreCreditFromBooking.mock.calls[0]).toHaveLength(3);
       // Booking flipped + payment flattened inside the claim.
       expect(mocks.bookingUpdateMany).toHaveBeenCalledWith({
         where: {
@@ -3983,7 +3985,8 @@ describe("cancelBooking credit refunds", () => {
       // edit of this booking ran through the give-back, so it keeps main's
       // full restore (owner decision of 4 Oct 2026: never short).
       expect(mocks.restoreCreditFromBooking).toHaveBeenCalledTimes(1);
-      expect(mocks.restoreCreditFromBooking.mock.calls[0]).toHaveLength(3);
+      // #5204: and with no clearing note, an overpayment return clears what it reopens.
+      expect(mocks.restoreCreditFromBooking.mock.calls[0]!.slice(3)).toEqual([undefined, { callerClearsInvoice: false }]);
       expect(mocks.paymentUpdate).not.toHaveBeenCalled();
       expect(
         mocks.enqueueXeroModificationCreditNoteOperation
@@ -4022,7 +4025,8 @@ describe("cancelBooking credit refunds", () => {
       // path tiers it - the override is the tier's figure - while the captured
       // payment's status is preserved and no invoice-clearing note is queued.
       expect(mocks.restoreCreditFromBooking).toHaveBeenCalledTimes(1);
-      expect(mocks.restoreCreditFromBooking.mock.calls[0]).toHaveLength(4);
+      expect(mocks.restoreCreditFromBooking.mock.calls[0]![3]).toEqual(expect.any(Number));
+      expect(mocks.restoreCreditFromBooking.mock.calls[0]![4]).toEqual({ callerClearsInvoice: false });
       expect(mocks.paymentUpdate).not.toHaveBeenCalled();
       expect(
         mocks.enqueueXeroModificationCreditNoteOperation

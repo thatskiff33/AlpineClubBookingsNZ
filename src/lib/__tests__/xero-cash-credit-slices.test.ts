@@ -11,6 +11,8 @@ import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import type { AppliedCreditLot } from "@/lib/xero-applied-credit-plan";
 
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
+const startXeroSyncOperation = vi.hoisted(() => vi.fn<(input: { requestPayload: { clearReturnedCents: boolean } }) => Promise<void>>(async () => undefined));
+vi.mock("@/lib/xero-sync", async (importOriginal) => ({ ...((await importOriginal()) as typeof import("@/lib/xero-sync")), startXeroSyncOperation }));
 
 const {
   assertCashReturnsLeaveEnough,
@@ -112,6 +114,31 @@ describe("the hand-back's guards (INV-PAY-164)", () => {
     expect(restored.memberCreditCashReturn.create).toHaveBeenCalledWith({
       data: { restorationCreditId: "restore_1", cashAllocationId: "slice_1", amountCents: 6_000, generation: 1 },
     });
+  });
+});
+
+describe("who clears the invoice a return reopens (#5204)", () => {
+  const tx = (status: string) => ({
+    memberCreditCashAllocation: { findMany: vi.fn(async () => [row()]), updateMany: vi.fn(async () => ({ count: 1 })) },
+    memberCreditCashReturn: { create: vi.fn() },
+    booking: { findUnique: vi.fn(async () => ({ status, payment: { id: "pay_1" } })) },
+  }) as unknown as Prisma.TransactionClient;
+  const clears = async (input: Partial<Parameters<typeof markCashSlicesReturning>[1]>, status = "CANCELLED") => {
+    startXeroSyncOperation.mockClear();
+    await markCashSlicesReturning(tx(status), { bookingId: "b1", cents: 6_000, creditRowId: "restore_1", cause: "restore", ...input });
+    return startXeroSyncOperation.mock.calls[0]![0].requestPayload.clearReturnedCents;
+  };
+
+  it("leaves it to a restore's caller only when that caller says its own clearing note counts the cents", async () => {
+    await expect(clears({ callerClearsInvoice: true })).resolves.toBe(false);
+    // A capacity cancel, a captured or part-paid cancel, the orphan heal: no note of their own.
+    await expect(clears({ callerClearsInvoice: false })).resolves.toBe(true);
+    await expect(clears({})).resolves.toBe(true);
+  });
+
+  it("clears a give-back's cents on a cancelled booking only: a live booking's invoice still stands", async () => {
+    await expect(clears({ cause: "give-back" }, "CANCELLED")).resolves.toBe(true);
+    await expect(clears({ cause: "give-back" }, "CONFIRMED")).resolves.toBe(false);
   });
 });
 

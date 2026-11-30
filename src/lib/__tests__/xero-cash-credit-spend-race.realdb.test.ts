@@ -47,6 +47,7 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
   async function clean() {
     await db.xeroSyncOperation.deleteMany({ where: { localId: { in: BOOKINGS.map((id) => `${id}-payment`) } } });
     await db.memberCreditCashAllocation.deleteMany({ where: { appliedToBookingId: { in: [...BOOKINGS] } } });
+    await db.memberCreditNoteAllocation.deleteMany({ where: { appliedToBookingId: { in: [...BOOKINGS] } } });
     await releaseBookingJournalForTeardown(db, [...BOOKINGS]);
     await releaseBookingFinancialHistoryForTeardown(db, [...BOOKINGS]);
     await db.memberCredit.deleteMany({ where: { memberId: MEMBER_ID } });

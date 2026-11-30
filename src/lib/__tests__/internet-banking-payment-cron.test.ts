@@ -544,12 +544,15 @@ describe("releaseExpiredInternetBankingHolds credit-note durability (#1357)", ()
     // Exactly one restore, on the SAME transaction client as the claim, with
     // NO override arg (100% — nothing was captured).
     expect(mocks.restoreCreditFromBooking).toHaveBeenCalledTimes(1);
+    // #5204: the release raises the invoice's clearing note after the restore,
+    // so an overpayment return leaves clearing to it.
     expect(mocks.restoreCreditFromBooking).toHaveBeenCalledWith(
       "mem_1",
       "booking_ib_1",
       txRef.current,
+      undefined,
+      { callerClearsInvoice: true },
     );
-    expect(mocks.restoreCreditFromBooking.mock.calls[0]).toHaveLength(3);
     // The CANCELLED narrative, audit metadata, and email all carry the amount.
     expect(mocks.recordBookingEvent).toHaveBeenCalledWith(
       expect.objectContaining({

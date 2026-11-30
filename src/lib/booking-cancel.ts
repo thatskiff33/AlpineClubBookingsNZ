@@ -1231,11 +1231,11 @@ async function performBookingCancellation(
           })
         : null;
       const appliedAtCancelCents = tiered ? await deriveBookingAppliedCreditCents(bookingId, tx) : 0;
+      // The one test for whether this cancel raises the invoice's clearing note below (#5204).
+      const raisesClearingNote = Boolean(fresh.payment?.xeroInvoiceId) && !freshPaymentCaptured && !manualPartPayment;
       const creditRestoredCents = !restoreMemberId
         ? 0
-        : tiered
-          ? await restoreCreditFromBooking(restoreMemberId, bookingId, tx, tiered.creditToRestoreCents)
-          : await restoreCreditFromBooking(restoreMemberId, bookingId, tx);
+        : await restoreCreditFromBooking(restoreMemberId, bookingId, tx, tiered?.creditToRestoreCents, { callerClearsInvoice: raisesClearingNote });
       // #3611: nothing kept, so only the stay is reversed (if confirmed on the ledger) -
       // unless the tier kept credit (#3809), which the ledger keeps so owed(b) reaches zero.
       const creditKept = tiered ? { keptCents: appliedAtCancelCents - creditRestoredCents, policyKeptCents: tiered.appliedCreditBaseCents - creditRestoredCents } : { keptCents: 0 };
@@ -1289,6 +1289,7 @@ async function performBookingCancellation(
         additionalCancellation,
         creditRestoredCents,
         clearingCoverage,
+        raisesClearingNote,
         partPaymentReviewTaskRaised,
         // #3809: the tiered credit's frozen figures, for a later review's netting (`INV-PAY-113`).
         creditLedger: tiered ? { ...creditKept, policyKeptCents: creditKept.policyKeptCents ?? 0, keptBeyondPolicyCents: creditKept.keptCents - (creditKept.policyKeptCents ?? 0), appliedCreditCents: appliedAtCancelCents, creditRestoredCents, appliedCreditBaseCents: tiered.appliedCreditBaseCents } : null,
@@ -1321,6 +1322,7 @@ async function performBookingCancellation(
       additionalCancellation,
       creditRestoredCents,
       clearingCoverage,
+      raisesClearingNote,
       partPaymentReviewTaskRaised,
       creditLedger,
     } = claim;
@@ -1368,7 +1370,7 @@ async function performBookingCancellation(
     // src/lib/xero-inbound/credit-note-repairs.ts). Subtract exactly those
     // (floored at 0) so the clearing note never over-allocates the invoice.
     const xeroClearingAmountCents =
-      fresh.payment?.xeroInvoiceId && !freshPaymentCaptured && !manualPartPayment
+      raisesClearingNote && fresh.payment
         ? unpaidInvoiceClearingAmountCents({
             finalPriceCents: fresh.finalPriceCents,
             changeFeeCents: fresh.payment.changeFeeCents,
