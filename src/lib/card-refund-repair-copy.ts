@@ -73,6 +73,17 @@ export const GROUP_CARD_REFUND_NOT_THIS_INTENT_REFUSAL = `This refund does not m
  */
 export const GROUP_CARD_REFUND_LEGACY_PLAN_MISMATCH = `This old whole-group refund's plan no longer matches its cancelled bookings, so a bank payment cannot be recorded from here. Nothing was written. ${askDeveloper("C")}`;
 
+/**
+ * A live refund of this row's amount with no joiner key. It cannot be told
+ * apart from this refund. Do not point the officer at the other button.
+ * Matching a Stripe dashboard refund to a refund here is #4361 stage 3's; until
+ * it ships, procedure C reports what Stripe holds and writes nothing.
+ */
+export const GROUP_CARD_REFUND_UNKEYED_SAME_AMOUNT = `Stripe holds a refund for this amount on the organiser's card that cannot be told apart from this refund, so nothing was written. ${askDeveloper("C")}`;
+
+/** A live refund on the old whole-group intent that is not the frozen plan's one refund. #4361 stage 3's too. */
+export const GROUP_CARD_REFUND_LEGACY_OTHER_LIVE = `Stripe holds another refund on the organiser's card, so this old whole-group refund cannot be settled from here. Nothing was written. ${askDeveloper("C")}`;
+
 /** What `lastError` says on a row procedure B closed, for a person reading it. Nothing parses it. */
 export const DEAD_CARD_REFUND_REPAIR_CLOSED_MARKER =
   "Closed by a developer's repair: nothing left owed on this payment and Stripe agrees with the app (#5268)";

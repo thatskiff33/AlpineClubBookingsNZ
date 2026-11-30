@@ -21,12 +21,7 @@ import {
   type GroupCardRefundCloseOperation,
   type GroupCardRefundXeroQueued,
 } from "@/lib/card-refund-group-paid-another-way-xero";
-import {
-  GROUP_CARD_REFUND_LEGACY_OTHER_LIVE,
-  GROUP_CARD_REFUND_LEGACY_PLAN_MISMATCH,
-  GROUP_CARD_REFUND_STRIPE_UNREADABLE,
-  GROUP_CARD_REFUND_UNKEYED_SAME_AMOUNT,
-} from "@/lib/card-refund-group-copy";
+import { GROUP_CARD_REFUND_STRIPE_UNREADABLE } from "@/lib/card-refund-group-copy";
 import {
   classifyLegacyGroupIntentRefunds,
   classifyOrganiserChildIntentRefunds,
@@ -38,6 +33,14 @@ import {
 } from "@/lib/card-refund-dead-row";
 import { deadRowClaimWhere, lockDeadCardRefundRow, type DeadCardRefundRowRefusals } from "@/lib/card-refund-dead-row-lock";
 import { PAID_ANOTHER_WAY_MARKER, postPaidAnotherWayLine } from "@/lib/card-refund-paid-another-way";
+import {
+  DEAD_CARD_REFUND_OTHER_BOOKING_REFUSAL,
+  DEAD_CARD_REFUND_WRONG_BUTTON_REFUSAL,
+  GROUP_CARD_REFUND_LEGACY_OTHER_LIVE,
+  GROUP_CARD_REFUND_LEGACY_PLAN_MISMATCH,
+  GROUP_CARD_REFUND_NOT_THIS_INTENT_REFUSAL,
+  GROUP_CARD_REFUND_UNKEYED_SAME_AMOUNT,
+} from "@/lib/card-refund-repair-copy";
 import { paidAnotherWayXeroAuditFollowUp, paidAnotherWayXeroQueuedARow } from "@/lib/card-refund-paid-another-way-xero";
 import type { PaidBackChoice } from "@/lib/card-refund-paid-back";
 import { getClubFormat } from "@/lib/club-format-settings";
@@ -107,8 +110,8 @@ import { describeRefundMethod } from "@/lib/xero-refund-method";
  */
 
 const REFUSALS: DeadCardRefundRowRefusals = {
-  notOwedKind: "This is not a group organiser's card refund that can be closed here.",
-  organiserChild: "This is not a group organiser's card refund that can be closed here.",
+  notOwedKind: DEAD_CARD_REFUND_WRONG_BUTTON_REFUSAL,
+  organiserChild: DEAD_CARD_REFUND_WRONG_BUTTON_REFUSAL,
   closed: DEAD_CARD_REFUND_CLOSED,
   notGivenUp: "This card refund is still being retried, so it cannot be closed yet.",
   otherBooking: DEAD_CARD_REFUND_OTHER_BOOKING_REFUSAL,

@@ -1,6 +1,7 @@
 import type { Prisma } from "@prisma/client";
 
 import { netCollectedPaymentSelect } from "@/lib/additional-ledger-gap";
+import { SUPERSEDED_CHARGE_GAP_HINT } from "@/lib/card-refund-repair-copy";
 import {
   CARD_REFUND_OPERATION_WHERE,
   cardRefundsAttributedByOperation,
@@ -167,8 +168,8 @@ export function lastErrorSuggestsStripeMayHaveRefunded(lastError: string | null)
  * oldest first. "Nothing left owed" names them, and the treasurer checks them
  * in Stripe before closing. Empty while the row still has anything unsent of
  * its own: a $0 read only off the payment's cap (it holds nothing more to
- * refund) names no refund that paid this row, and is a developer's to
- * reconcile, never closed here.
+ * refund) names no refund that paid this row, and is never closed here: a
+ * developer closes it with the written repair's procedure B (#5268).
  */
 export function laterStripeRefundsCovering(payment: DeadCardRefundPayment, operationId: string): LaterStripeRefund[] {
   if (deadCardRefundStillOwed(payment, operationId).ownCents !== 0) return [];
@@ -218,8 +219,8 @@ function raisedForAPerson(idempotencyKey: string): boolean {
  *   runner sizes one request on its charge's ledger (review S1).
  * Where "Paid another way" cannot close the row either, the refusal says so
  * (`deadRowSettleHint`): the three #4492 refusals do not ask a developer; a
- * superseded charge that does not hold exactly what the row owes still does
- * (review S1).
+ * superseded charge that does not hold exactly what the row owes names the
+ * written repair's procedure A (review S1, #5268).
  * - #4492: ANY refund Stripe failed later (`card_refund_failed_later_<refund>`)
  *   on the same payment, open or closed: it may be the same money as this row
  *   (a refund this row's door made whose answer was lost, then failed), and
@@ -235,7 +236,7 @@ export function tryCardAgainRefusal(
   if (owed.owedCents === 0) {
     return "Nothing is left owed on this card refund, so there is nothing to send to the card.";
   }
-  // Review S1: where "Paid another way" cannot close it either, the refusal says so and points to a developer.
+  // Review S1: where "Paid another way" cannot close it either, the refusal says so and names the written repair (#5268).
   const settle = deadRowSettleHint(operation, owed, bankCloseRefusal);
   if (raisedForAPerson(operation.idempotencyKey)) {
     return `The app raised this refund for a person to settle, not to send to the card again. Check what the member is owed. ${settle}`;

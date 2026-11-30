@@ -5,7 +5,6 @@ import { bookingOwner } from "@/lib/booking-owner";
 import {
   GROUP_CARD_REFUND_ALREADY_ON_STRIPE,
   GROUP_CARD_REFUND_STRIPE_UNREADABLE,
-  GROUP_CARD_REFUND_UNKEYED_SAME_AMOUNT,
   LEGACY_GROUP_CARD_REFUND_TRY_AGAIN_REFUSAL,
 } from "@/lib/card-refund-group-copy";
 import { classifyOrganiserChildIntentRefunds, organiserChildRearmAt } from "@/lib/card-refund-group-intent";
@@ -15,6 +14,11 @@ import {
   DeadCardRefundActionError,
 } from "@/lib/card-refund-dead-row";
 import { deadRowClaimWhere, lockDeadCardRefundRow, type DeadCardRefundRowRefusals } from "@/lib/card-refund-dead-row-lock";
+import {
+  DEAD_CARD_REFUND_OTHER_BOOKING_REFUSAL,
+  DEAD_CARD_REFUND_WRONG_BUTTON_REFUSAL,
+  GROUP_CARD_REFUND_UNKEYED_SAME_AMOUNT,
+} from "@/lib/card-refund-repair-copy";
 import { getClubFormat } from "@/lib/club-format-settings";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import logger from "@/lib/logger";
@@ -42,8 +46,8 @@ import { formatCents } from "@/lib/utils";
  */
 
 const REFUSALS: DeadCardRefundRowRefusals = {
-  notOwedKind: "This card refund cannot be tried again from here.",
-  organiserChild: "This card refund cannot be tried again from here.",
+  notOwedKind: DEAD_CARD_REFUND_WRONG_BUTTON_REFUSAL,
+  organiserChild: DEAD_CARD_REFUND_WRONG_BUTTON_REFUSAL,
   closed: DEAD_CARD_REFUND_CLOSED,
   notGivenUp: "This card refund is being tried again, so it is not waiting for you. Refresh the list.",
   otherBooking: DEAD_CARD_REFUND_OTHER_BOOKING_REFUSAL,

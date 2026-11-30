@@ -19,6 +19,12 @@ import {
   DEAD_CARD_REFUND_CLOSED,
 } from "@/lib/card-refund-dead-row";
 import { deadRowClaimWhere, lockDeadCardRefundRow, type DeadCardRefundRowRefusals } from "@/lib/card-refund-dead-row-lock";
+import {
+  DEAD_CARD_REFUND_OTHER_BOOKING_REFUSAL,
+  DEAD_CARD_REFUND_WRONG_BUTTON_REFUSAL,
+  NOTHING_OWED_NO_REFUND_MATCHED_REFUSAL,
+  ORGANISER_CARD_REFUND_WRONG_BUTTON_REFUSAL,
+} from "@/lib/card-refund-repair-copy";
 import logger from "@/lib/logger";
 import { parseRefundAllocationPlan } from "@/lib/open-card-refund-owed";
 import { prisma } from "@/lib/prisma";

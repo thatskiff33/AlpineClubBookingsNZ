@@ -43,6 +43,13 @@ import {
   DEAD_CARD_REFUND_CLOSED,
 } from "@/lib/card-refund-dead-row";
 import { deadRowClaimWhere, lockDeadCardRefundRow } from "@/lib/card-refund-dead-row-lock";
+import {
+  DEAD_CARD_REFUND_OTHER_BOOKING_REFUSAL,
+  DEAD_CARD_REFUND_WRONG_BUTTON_REFUSAL,
+  ORGANISER_CARD_REFUND_WRONG_BUTTON_REFUSAL,
+  SUPERSEDED_CHARGE_GAP_CLOSE_REFUSAL,
+  SUPERSEDED_PAYMENT_GAP_CLOSE_REFUSAL,
+} from "@/lib/card-refund-repair-copy";
 import { groupCardRefundXeroPromise } from "@/lib/card-refund-group-paid-another-way-xero";
 import { isOwedCardRefundOperation } from "@/lib/open-card-refund-owed";
 import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
@@ -239,8 +246,8 @@ export interface DeadCardRefundRow {
  * them, for its "Nothing left owed" close - "Paid another way" never records
  * $0 (#3924 round 7, M6), and no Xero plan is read for it. One that owes
  * nothing with no such refund is left out: it still counts among the payment
- * recovery operations the stuck-states page says need reconciling, for a
- * developer.
+ * recovery operations the stuck-states page says need reconciling, and a
+ * developer closes it with the written repair's procedure B (#5268).
  */
 export async function listDeadCardRefunds(): Promise<DeadCardRefundRow[]> {
   const operations = await prisma.paymentRecoveryOperation.findMany({
@@ -483,7 +490,7 @@ export async function closeCardRefundPaidAnotherWay(
     // `lock(1)`, the row re-read, then (C1) the payment row before the payment is read (`lockDeadCardRefundRow`, #4368 review D).
     // The record and its line are read by the booking (the census loads both by it), so the payment's booking must be the row's.
     const { operation, payment, booking } = await lockDeadCardRefundRow(tx, input.operationId, {
-      notOwedKind: "This is not a card refund that can be closed here.",
+      notOwedKind: DEAD_CARD_REFUND_WRONG_BUTTON_REFUSAL,
       organiserChild: ORGANISER_CARD_REFUND_WRONG_BUTTON_REFUSAL,
       closed: DEAD_CARD_REFUND_CLOSED,
       notGivenUp: "This card refund is still being retried, so it cannot be closed yet.",
