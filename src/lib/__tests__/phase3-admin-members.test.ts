@@ -5,6 +5,8 @@ import { PLACEHOLDER_CONTACT_EMAIL_DOMAINS } from "@/lib/placeholder-contact-ema
 // Mock dependencies
 vi.mock("@/lib/prisma", () => ({
   prisma: {
+    // #5451: the stored role-default types the lists fall back to; none here.
+    membershipType: { findMany: async () => [] },
     member: {
       findMany: vi.fn(),
       findFirst: vi.fn(),
@@ -524,9 +526,20 @@ describe("Phase 3: Admin Member Management", () => {
       expect(notCondition?.NOT.OR).toEqual(
         expect.arrayContaining([
           {
-            AND: [
-              { seasonalMembershipAssignments: { none: { seasonYear: 2026 } } },
-              { role: { in: ["ADMIN", "LODGE", "NON_MEMBER", "SCHOOL"] } },
+            // #5451: a NOT_REQUIRED assignment, or none and a role whose stored
+            // default type is NOT_REQUIRED (the seeded values here).
+            OR: [
+              {
+                seasonalMembershipAssignments: {
+                  some: { seasonYear: 2026, membershipType: { subscriptionBehavior: "NOT_REQUIRED" } },
+                },
+              },
+              {
+                AND: [
+                  { seasonalMembershipAssignments: { none: { seasonYear: 2026 } } },
+                  { role: { in: ["ADMIN", "LODGE", "NON_MEMBER", "SCHOOL"] } },
+                ],
+              },
             ],
           },
         ])
@@ -922,9 +935,20 @@ describe("Phase 3: Admin Member Management", () => {
         {
           OR: expect.arrayContaining([
             {
-              AND: [
-                { seasonalMembershipAssignments: { none: { seasonYear: 2026 } } },
-                { role: { in: ["ADMIN", "LODGE", "NON_MEMBER", "SCHOOL"] } },
+              // #5451: a NOT_REQUIRED assignment, or none and a role whose stored
+              // default type is NOT_REQUIRED (the seeded values here).
+              OR: [
+                {
+                  seasonalMembershipAssignments: {
+                    some: { seasonYear: 2026, membershipType: { subscriptionBehavior: "NOT_REQUIRED" } },
+                  },
+                },
+                {
+                  AND: [
+                    { seasonalMembershipAssignments: { none: { seasonYear: 2026 } } },
+                    { role: { in: ["ADMIN", "LODGE", "NON_MEMBER", "SCHOOL"] } },
+                  ],
+                },
               ],
             },
             // #5190 Q2: while NOT_CHOSEN the lists follow billing, which lets
@@ -1708,9 +1732,20 @@ describe("Phase 3: Admin Member Management", () => {
           // matching the members-list filter.
           OR: expect.arrayContaining([
             {
-              AND: [
-                { seasonalMembershipAssignments: { none: { seasonYear: 2026 } } },
-                { role: { in: ["ADMIN", "LODGE", "NON_MEMBER", "SCHOOL"] } },
+              // #5451: a NOT_REQUIRED assignment, or none and a role whose stored
+              // default type is NOT_REQUIRED (the seeded values here).
+              OR: [
+                {
+                  seasonalMembershipAssignments: {
+                    some: { seasonYear: 2026, membershipType: { subscriptionBehavior: "NOT_REQUIRED" } },
+                  },
+                },
+                {
+                  AND: [
+                    { seasonalMembershipAssignments: { none: { seasonYear: 2026 } } },
+                    { role: { in: ["ADMIN", "LODGE", "NON_MEMBER", "SCHOOL"] } },
+                  ],
+                },
               ],
             },
             // #5190 Q2: while NOT_CHOSEN the lists follow billing, which lets
@@ -3223,6 +3258,8 @@ describe("Phase 3: Admin Member Management", () => {
       vi.mocked(prisma.member.findFirst).mockResolvedValue({ id: "existing-login" } as any);
       vi.mocked(prisma.$transaction).mockImplementation(async (fn: any) => {
         const tx = {
+          // #5451: the new member's stored role-default type; none here.
+          membershipType: { findMany: async () => [] },
           member: {
             count: vi.fn(),
             create: vi.fn().mockResolvedValue({
@@ -3270,6 +3307,8 @@ describe("Phase 3: Admin Member Management", () => {
       vi.mocked(prisma.member.findFirst).mockResolvedValue(null);
       vi.mocked(prisma.$transaction).mockImplementation(async (fn: any) => {
         const tx = {
+          // #5451: the new member's stored role-default type; none here.
+          membershipType: { findMany: async () => [] },
           member: {
             create: vi.fn().mockResolvedValue({
               id: "m1",
@@ -3315,6 +3354,8 @@ describe("Phase 3: Admin Member Management", () => {
       let createArgs: any;
       vi.mocked(prisma.$transaction).mockImplementation(async (fn: any) => {
         const tx = {
+          // #5451: the new member's stored role-default type; none here.
+          membershipType: { findMany: async () => [] },
           member: {
             create: vi.fn().mockImplementation(async (args: any) => {
               createArgs = args;
@@ -3390,6 +3431,8 @@ describe("Phase 3: Admin Member Management", () => {
       let createArgs: any;
       vi.mocked(prisma.$transaction).mockImplementation(async (fn: any) => {
         const tx = {
+          // #5451: the new member's stored role-default type; none here.
+          membershipType: { findMany: async () => [] },
           member: {
             create: vi.fn().mockImplementation(async (args: any) => {
               createArgs = args;
@@ -3443,6 +3486,8 @@ describe("Phase 3: Admin Member Management", () => {
       let accessRoleCreateArgs: any;
       vi.mocked(prisma.$transaction).mockImplementation(async (fn: any) => {
         const tx = {
+          // #5451: the new member's stored role-default type; none here.
+          membershipType: { findMany: async () => [] },
           member: {
             create: vi.fn().mockImplementation(async (args: any) => {
               createArgs = args;
@@ -3510,6 +3555,8 @@ describe("Phase 3: Admin Member Management", () => {
       vi.mocked(prisma.member.findFirst).mockResolvedValue(null);
       vi.mocked(prisma.$transaction).mockImplementation(async (fn: any) => {
         const tx = {
+          // #5451: the new member's stored role-default type; none here.
+          membershipType: { findMany: async () => [] },
           member: {
             create: vi.fn().mockResolvedValue({
               id: "m1",

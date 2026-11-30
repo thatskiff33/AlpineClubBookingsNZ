@@ -11,6 +11,7 @@ import {
   getXeroContactIdsForGroup,
 } from "@/lib/xero-contact-groups";
 import { loadMembershipLockoutSettings } from "@/lib/membership-lockout-settings";
+import { loadRoleDefaultSubscriptionBehaviors } from "@/lib/membership-types";
 import { subscriptionNotRequiredMemberConditions } from "@/lib/subscription-liability-where";
 import {
   listSubscriptionStatus,
@@ -148,11 +149,19 @@ export async function GET(request: NextRequest) {
     parsed.data.seasonYear ?? (await clubCurrentSeasonYear(await clubTimeZone()));
 
   try {
-    const [ageTierSettings, lockoutSettings] = await Promise.all([
+    const [ageTierSettings, lockoutSettings, roleDefaults] = await Promise.all([
       getAgeTierSettings(),
       loadMembershipLockoutSettings(),
+      // #5451: a member with no assignment falls back to the club's stored
+      // role-default type, the row billing reads.
+      loadRoleDefaultSubscriptionBehaviors(prisma),
     ]);
-    const liabilityRule = { seasonYear, ageTierSettings, liabilitySettings: lockoutSettings };
+    const liabilityRule = {
+      seasonYear,
+      ageTierSettings,
+      liabilitySettings: lockoutSettings,
+      roleDefaults,
+    };
     const memberWhere: Prisma.MemberWhereInput = { archivedAt: null };
 
     if (ageTier !== "all") {

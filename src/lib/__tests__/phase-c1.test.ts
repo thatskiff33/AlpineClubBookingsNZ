@@ -5,6 +5,8 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 // ---------------------------------------------------------------------------
 
 const mockPrisma = {
+  // #5451: the stored role-default types the lists fall back to; none here.
+  membershipType: { findMany: async () => [] },
   // #3372 (owner, 7 Oct 2026): Refunds owed / Credits owed, as at today.
   manualRefundTask: { findMany: vi.fn(async (): Promise<unknown[]> => []) },
   // #4911: no payment on the page is disputed.

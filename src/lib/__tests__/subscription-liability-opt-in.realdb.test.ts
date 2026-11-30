@@ -882,6 +882,8 @@ let priorLockoutSettings: MembershipLockoutSettings | null = null;
               seasonYear: input.seasonYear,
               ageTierSettings: [...AGE_TIER_SETTINGS],
               liabilitySettings,
+              // Every member here has an assignment, so the role defaults never apply.
+              roleDefaults: membershipTypes.roleDefaultSubscriptionBehaviors([]),
             });
             const [notRequired, owing] = await Promise.all([
               prisma.member.findMany({ where: { id: { in: ids }, OR: conditions }, select: { id: true } }),

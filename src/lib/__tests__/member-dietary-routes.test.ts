@@ -29,6 +29,8 @@ vi.mock("@/lib/subject-access-export-sections", () => ({
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
+    // #5451: the stored role-default types the lists fall back to; none here.
+    membershipType: { findMany: async () => [] },
     seasonalMembershipAssignment: { findUnique: vi.fn().mockResolvedValue(null) },
     accessRoleDefinition: { findMany: vi.fn().mockResolvedValue([]) },
     member: {

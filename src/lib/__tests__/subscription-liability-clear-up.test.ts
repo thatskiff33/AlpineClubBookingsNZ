@@ -126,6 +126,8 @@ function makeTx(input: {
         input.members.filter((candidate) => args.where.id.in.includes(candidate.id)),
       ),
     },
+    // #5451: the stored role-default types the list status falls back to.
+    membershipType: { findMany: vi.fn(async () => []) },
     // CHILD is age-exempt; YOUTH and ADULT owe a subscription.
     ageTierSetting: {
       findMany: vi.fn(async () => [

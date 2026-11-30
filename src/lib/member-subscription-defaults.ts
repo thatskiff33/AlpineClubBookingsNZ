@@ -10,6 +10,7 @@ import { resolveMembershipTypePoliciesForMembers } from "@/lib/membership-type-p
 import {
   effectiveSubscriptionBehavior,
   isSubscriptionNotRequiredForMembershipType,
+  loadRoleDefaultSubscriptionBehaviors,
 } from "@/lib/membership-types";
 import { memberDisplayName } from "@/lib/member-serialization";
 import {
@@ -32,8 +33,10 @@ import {
 } from "@/lib/subscription-season-row-note";
 
 // Structural client type so the helper works with PrismaClient, a transaction
-// client, and the seed script alike.
-interface MemberSubscriptionUpsertDb {
+// client, and the seed script alike. `membershipType` reads the club's stored
+// role-default type (#5451).
+interface MemberSubscriptionUpsertDb
+  extends Pick<Prisma.TransactionClient, "membershipType"> {
   memberSubscription: {
     upsert(args: {
       where: { memberId_seasonYear: { memberId: string; seasonYear: number } };
@@ -51,13 +54,13 @@ interface MemberSubscriptionUpsertDb {
  * (`SUBSCRIPTION_NOT_REQUIRED_ROLES`), a parallel role authority that contradicted
  * the PR's headline principle (membership TYPE is the sole subscription
  * authority; role carries no exemption of its own). A new member has no explicit
- * season assignment yet, so their effective type is the role's built-in default
- * (`defaultMembershipTypeKeyForRole` via `effectiveSubscriptionBehavior(null,
- * role)`) — the SAME shared resolver every read surface, the booking gate, and the
- * Xero sync use. For every real `Role` enum value this is byte-identical to the
- * retired role-set check (ADMIN/LODGE/SCHOOL/NON_MEMBER → NOT_REQUIRED built-ins,
- * USER → FULL/REQUIRED), so creation behaviour is unchanged — but the seed no
- * longer encodes its own role authority.
+ * season assignment yet, so their effective type is the role's default type as
+ * the club has stored it (`defaultMembershipTypeKeyForRole` via
+ * `effectiveSubscriptionBehavior`, #5451) — the SAME row billing and the admin
+ * lists read. With the seeded values this is the retired role-set check
+ * (ADMIN/LODGE/SCHOOL/NON_MEMBER → NOT_REQUIRED built-ins, USER → FULL/REQUIRED),
+ * but a club that changed a role-default type's subscription behaviour gets its
+ * own answer, and the seed no longer encodes its own role authority.
  *
  * Never overwrites an existing row (`update: {}`), so re-runs are no-ops.
  */
@@ -78,7 +81,8 @@ export async function ensureDefaultSeasonSubscriptionForNewMember(
    */
   seasonYear: number
 ): Promise<void> {
-  if (effectiveSubscriptionBehavior(null, member.role) !== "NOT_REQUIRED") {
+  const roleDefaults = await loadRoleDefaultSubscriptionBehaviors(db);
+  if (effectiveSubscriptionBehavior(null, member.role, roleDefaults) !== "NOT_REQUIRED") {
     return;
   }
 
@@ -338,7 +342,7 @@ export async function findStaleNotRequiredRows(
     return [];
   }
   const memberIds = rows.map((row) => row.memberId);
-  const [policies, members, ageTierSettings] = await Promise.all([
+  const [policies, members, ageTierSettings, roleDefaults] = await Promise.all([
     resolveMembershipTypePoliciesForMembers(db, { memberIds, seasonYear }),
     db.member.findMany({
       where: { id: { in: memberIds } },
@@ -360,6 +364,7 @@ export async function findStaleNotRequiredRows(
       },
     }),
     getAgeTierSettingsStrict(db),
+    loadRoleDefaultSubscriptionBehaviors(db),
   ]);
   const rule = liabilityRuleFor("billing", settings);
   const stale: typeof members = [];
@@ -394,6 +399,7 @@ export async function findStaleNotRequiredRows(
         subscriptionBehavior: effectiveSubscriptionBehavior(
           member.seasonalMembershipAssignments[0]?.membershipType.subscriptionBehavior,
           member.role,
+          roleDefaults,
         ),
         member,
         seasonYear,

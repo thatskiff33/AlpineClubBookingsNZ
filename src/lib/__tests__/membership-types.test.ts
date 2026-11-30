@@ -12,13 +12,18 @@ import {
   effectiveSubscriptionBehavior,
   ensureBuiltInMembershipTypes,
   isSubscriptionNotRequiredForMembershipType,
+  loadRoleDefaultSubscriptionBehaviors,
   membershipTypeAgeExemption,
   membershipTypeForcedEditOffendingTiers,
   normalizeMembershipTypeAgeTiers,
+  roleDefaultSubscriptionBehaviors,
   validateMembershipTypeRuleConfiguration,
 } from "@/lib/membership-types";
 import { ROLE_VALUES } from "@/lib/member-roles";
 import { Role as RoleEnum, type Role } from "@prisma/client";
+
+// A club that kept the seeded subscription behaviour on every built-in type.
+const SEEDED_ROLE_DEFAULTS = roleDefaultSubscriptionBehaviors([]);
 
 function readRepoFile(relativePath: string) {
   // Test helper: reads a fixed repo file under process.cwd(); relativePath is test-controlled, not user input.
@@ -216,14 +221,48 @@ describe("built-in membership type seed helpers", () => {
   describe("shared subscription-required derivation (#2149)", () => {
     it("resolves the effective behaviour from the assignment, else the role default", () => {
       // Assignment wins.
-      expect(effectiveSubscriptionBehavior("REQUIRED", "ADMIN")).toBe("REQUIRED");
+      expect(effectiveSubscriptionBehavior("REQUIRED", "ADMIN", SEEDED_ROLE_DEFAULTS)).toBe("REQUIRED");
       // No assignment: operational roles fall back to their NOT_REQUIRED types.
-      expect(effectiveSubscriptionBehavior(null, "ADMIN")).toBe("NOT_REQUIRED");
-      expect(effectiveSubscriptionBehavior(undefined, "LODGE")).toBe("NOT_REQUIRED");
-      expect(effectiveSubscriptionBehavior(null, "SCHOOL")).toBe("NOT_REQUIRED");
-      expect(effectiveSubscriptionBehavior(null, "NON_MEMBER")).toBe("NOT_REQUIRED");
+      expect(effectiveSubscriptionBehavior(null, "ADMIN", SEEDED_ROLE_DEFAULTS)).toBe("NOT_REQUIRED");
+      expect(effectiveSubscriptionBehavior(undefined, "LODGE", SEEDED_ROLE_DEFAULTS)).toBe("NOT_REQUIRED");
+      expect(effectiveSubscriptionBehavior(null, "SCHOOL", SEEDED_ROLE_DEFAULTS)).toBe("NOT_REQUIRED");
+      expect(effectiveSubscriptionBehavior(null, "NON_MEMBER", SEEDED_ROLE_DEFAULTS)).toBe("NOT_REQUIRED");
       // Ordinary members fall back to FULL (billable).
-      expect(effectiveSubscriptionBehavior(null, "USER")).toBe("REQUIRED");
+      expect(effectiveSubscriptionBehavior(null, "USER", SEEDED_ROLE_DEFAULTS)).toBe("REQUIRED");
+    });
+
+    // #5451: billing reads the club's stored role-default row, which a club can
+    // edit, so the lists' fallback must read it too, not the seed value.
+    it("falls back to the club's stored role-default type, not the seed value (#5451)", () => {
+      const clubDefaults = roleDefaultSubscriptionBehaviors([
+        { key: "ADMIN", subscriptionBehavior: "REQUIRED" },
+        { key: "FULL", subscriptionBehavior: "BASED_ON_AGE_TIER" },
+        // Not a built-in key: ignored.
+        { key: "CLUB_OWN", subscriptionBehavior: "NOT_REQUIRED" },
+      ]);
+      expect(effectiveSubscriptionBehavior(null, "ADMIN", clubDefaults)).toBe("REQUIRED");
+      expect(effectiveSubscriptionBehavior(null, "USER", clubDefaults)).toBe("BASED_ON_AGE_TIER");
+      // A role whose row the club left alone keeps the seeded behaviour.
+      expect(effectiveSubscriptionBehavior(null, "LODGE", clubDefaults)).toBe("NOT_REQUIRED");
+      // An assignment still wins over any role default.
+      expect(effectiveSubscriptionBehavior("NOT_REQUIRED", "ADMIN", clubDefaults)).toBe("NOT_REQUIRED");
+    });
+
+    it("loads every built-in row with billing's unfiltered stored-row lookup (#5451)", async () => {
+      const findMany = vi.fn().mockResolvedValue([
+        { key: "LODGE", subscriptionBehavior: "REQUIRED" },
+      ]);
+      const loaded = await loadRoleDefaultSubscriptionBehaviors({
+        membershipType: { findMany },
+      } as never);
+      const where = findMany.mock.calls[0]![0].where;
+      // No `isActive` filter: an archived role-default row still governs
+      // unassigned members, as it does for billing (INV-MONEY-016).
+      expect(where).toEqual({
+        key: { in: BUILT_IN_MEMBERSHIP_TYPES.map((type) => type.key) },
+      });
+      expect(loaded.LODGE).toBe("REQUIRED");
+      expect(loaded.ADMIN).toBe("NOT_REQUIRED");
     });
 
     // The access side of the shared liability rule (#5190), on a club that has
@@ -263,7 +302,7 @@ describe("built-in membership type seed helpers", () => {
     it("treats a fee-paying admin (REQUIRED assignment) as owing", () => {
       expect(
         judge({
-          subscriptionBehavior: effectiveSubscriptionBehavior("REQUIRED", "ADMIN"),
+          subscriptionBehavior: effectiveSubscriptionBehavior("REQUIRED", "ADMIN", SEEDED_ROLE_DEFAULTS),
           ageTier: "ADULT",
         }),
       ).toBe(false);
@@ -273,7 +312,7 @@ describe("built-in membership type seed helpers", () => {
       for (const role of ["ADMIN", "LODGE"] as const) {
         expect(
           judge({
-            subscriptionBehavior: effectiveSubscriptionBehavior(null, role),
+            subscriptionBehavior: effectiveSubscriptionBehavior(null, role, SEEDED_ROLE_DEFAULTS),
             ageTier: "ADULT",
           }),
         ).toBe(true);
