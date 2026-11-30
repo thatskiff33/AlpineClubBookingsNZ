@@ -57,6 +57,17 @@ function applicantNominatorRefusal(email: string) {
   return `${email} cannot be used as a nominator. Check the address, or choose another current ${CLUB_NAME} member.`;
 }
 
+/**
+ * The officer's refusal for an email with no usable member account or no paid
+ * subscription: one sentence for both, as before #5612.
+ */
+function officerNotActivePaidUpRefusal(normalizedEmail: string): NominatorAssessment {
+  return {
+    usable: false,
+    officerMessage: `${normalizedEmail} is not an active, paid-up ${CLUB_NAME} member`,
+  };
+}
+
 async function assessNominator(email: string): Promise<NominatorAssessment> {
   const seasonYear = await clubCurrentSeasonYear(await readClubTimeZoneOutsideRequest());
   const normalizedEmail = cleanString(email).toLowerCase();
@@ -90,10 +101,7 @@ async function assessNominator(email: string): Promise<NominatorAssessment> {
   // the query above, so a missing candidate is always a genuinely ineligible
   // email — reject it before any paid-up reasoning.
   if (!nominator) {
-    return {
-      usable: false,
-      officerMessage: `${normalizedEmail} is not an active, paid-up ${CLUB_NAME} member`,
-    };
+    return officerNotActivePaidUpRefusal(normalizedEmail);
   }
 
   // Paid-up determination aligns the nominator check with the booking side
@@ -118,10 +126,7 @@ async function assessNominator(email: string): Promise<NominatorAssessment> {
     nominator.subscriptions.length > 0;
 
   if (!paidUp) {
-    return {
-      usable: false,
-      officerMessage: `${normalizedEmail} is not an active, paid-up ${CLUB_NAME} member`,
-    };
+    return officerNotActivePaidUpRefusal(normalizedEmail);
   }
 
   // Nomination eligibility gate: a member can only nominate once their own

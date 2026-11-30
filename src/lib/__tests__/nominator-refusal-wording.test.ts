@@ -289,6 +289,16 @@ describe("public application form: nominator refusals (#5612)", () => {
 
     expect(result.status).toBe(201);
     expect(emailMock.sendNominationRequestEmail).toHaveBeenCalledTimes(2);
+    // MUTATION: the success body is exactly these keys, and nothing from either
+    // nominator's record (or the created row beyond its id and status) is in
+    // the response.
+    expect(result.body).toEqual({
+      success: true,
+      applicationId: "app-1",
+      status: "PENDING_NOMINATORS",
+      warnings: [],
+    });
+    expectNoMemberDetails(result.serialised);
   });
 });
 
