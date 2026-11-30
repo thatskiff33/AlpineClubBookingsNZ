@@ -4,6 +4,9 @@ const mocks = vi.hoisted(() => ({
   bookingFindUnique: vi.fn(),
   groupBookingFindUnique: vi.fn(),
   sendOrganiserEmail: vi.fn(),
+  // #5528: the member's notice of an Internet Banking change's invoice number.
+  sendChangeInvoiceEmail: vi.fn(),
+  paymentTransactionCount: vi.fn(),
   // #4299 F4: the organiser extra state the notice is sized from.
   bookingModificationFindMany: vi.fn(),
   xeroSyncOperationFindMany: vi.fn(),
@@ -66,7 +69,7 @@ vi.mock("@/lib/prisma", () => ({
       findMany: mocks.bookingModificationFindMany,
     },
     xeroObjectLink: { findMany: async () => [] },
-    paymentTransaction: { findMany: async () => [] },
+    paymentTransaction: { findMany: async () => [], count: mocks.paymentTransactionCount },
     manualRefundTask: {
       findMany: mocks.manualRefundTaskFindMany,
       // #3635 round-3 R2: no kept late capture unless a test says so.
@@ -81,6 +84,7 @@ vi.mock("@/lib/prisma", () => ({
 }));
 
 vi.mock("@/lib/email/groups", () => ({ sendGroupOrganiserExtraInvoiceEmail: mocks.sendOrganiserEmail }));
+vi.mock("@/lib/email/booking", () => ({ sendBookingChangeInvoiceEmail: mocks.sendChangeInvoiceEmail }));
 
 vi.mock("@/lib/logger", () => ({
   default: {
@@ -1276,5 +1280,81 @@ describe("organiser-paid bank group supplementary invoice (#4299)", () => {
     await expect(create()).rejects.toThrow("email queue unavailable");
     expect(mocks.failXeroSyncOperation).toHaveBeenCalled();
     expect(mocks.completeXeroSyncOperation).not.toHaveBeenCalled();
+  });
+});
+
+describe("an Internet Banking change's invoice number goes to the member (#5528, INV-PAY-164)", () => {
+  const CHECK_IN = new Date("2026-07-20T00:00:00.000Z");
+  const CHECK_OUT = new Date("2026-07-22T00:00:00.000Z");
+  const bankBooking = (payment: Record<string, unknown> = {}) => ({
+    id: "bk1", memberId: "mem1", organisationId: null, lodgeId: "lodge-1", checkIn: CHECK_IN, checkOut: CHECK_OUT,
+    member: { id: "mem1", firstName: "Eve", lastName: "Member", email: "eve@example.test" }, organisation: null,
+    payment: { source: "INTERNET_BANKING", xeroInvoiceId: "inv_orig", xeroInvoiceNumber: "INV-PRIMARY", reference: "BOOKING-BK1", ...payment },
+  });
+  const createPayments = vi.fn();
+  beforeEach(() => {
+    vi.resetAllMocks();
+    mocks.manualRefundTaskFindMany.mockResolvedValue([]);
+    mocks.bookingFindUnique.mockResolvedValue(bankBooking());
+    mocks.bookingModificationFindUnique.mockResolvedValue({ createdAt: new Date("2026-07-01T00:00:00.000Z"), modificationType: "DATE_CHANGE" });
+    mocks.getAuthenticatedXeroClient.mockResolvedValue({ xero: { accountingApi: { createPayments } }, tenantId: "tenant" });
+    mocks.findOrCreateXeroContact.mockResolvedValue("member-contact");
+    mocks.getResolvedAccountMapping.mockResolvedValue({ code: "200", codeExplicitlyConfigured: true });
+    mocks.getAccountMapping.mockResolvedValue("606");
+    mocks.startXeroSyncOperation.mockResolvedValue({ id: "operation" });
+    mocks.retryXeroWriteWithContactRepair.mockResolvedValue({ body: { invoices: [{ invoiceID: "supplementary", invoiceNumber: "INV-SUPP" }] } });
+    mocks.callXeroApi.mockImplementation((fn: () => unknown) => fn());
+    createPayments.mockResolvedValue({ body: { payments: [{ paymentID: "payment" }] } });
+    mocks.sendChangeInvoiceEmail.mockResolvedValue({ status: "queued" });
+    mocks.paymentTransactionCount.mockResolvedValue(0);
+  });
+  const create = (recordPayment = false) => createXeroSupplementaryInvoice({ format: CLUB_FORMAT_TEST, bookingId: "bk1",
+    bookingModificationId: "change", priceDiffCents: 0, changeFeeCents: 5000, recordPayment });
+
+  it("sends the supplementary invoice's number, never the primary's, before the row completes", async () => {
+    expect(await create()).toBe("supplementary");
+    expect(mocks.sendChangeInvoiceEmail).toHaveBeenCalledOnce();
+    expect(mocks.sendChangeInvoiceEmail).toHaveBeenCalledWith({
+      bookingId: "bk1", recipientMemberId: "mem1", email: "eve@example.test", firstName: "Eve",
+      checkIn: CHECK_IN, checkOut: CHECK_OUT, invoiceId: "supplementary", invoiceNumber: "INV-SUPP",
+      amountCents: 5000, paymentReference: "BOOKING-BK1", lodgeId: "lodge-1",
+    }, CLUB_FORMAT_TEST);
+    expect(mocks.sendChangeInvoiceEmail.mock.invocationCallOrder[0]).toBeLessThan(mocks.completeXeroSyncOperation.mock.invocationCallOrder[0]!);
+    expect(createPayments).not.toHaveBeenCalled();
+  });
+
+  it("a notice that cannot be queued fails the row, so its retry sends it", async () => {
+    mocks.sendChangeInvoiceEmail.mockRejectedValue(new Error("email queue unavailable"));
+    await expect(create()).rejects.toThrow("email queue unavailable");
+    expect(mocks.failXeroSyncOperation).toHaveBeenCalled();
+    expect(mocks.completeXeroSyncOperation).not.toHaveBeenCalled();
+  });
+
+  it("MUTATION: a change asked of a card is not told to pay by bank, even when its invoice is raised unpaid", async () => {
+    // An officer's retry raises a card change's invoice unpaid when the
+    // capture's own receipt records the payment.
+    mocks.paymentTransactionCount.mockResolvedValue(1);
+    expect(await create()).toBe("supplementary");
+    expect(mocks.sendChangeInvoiceEmail).not.toHaveBeenCalled();
+    expect(mocks.paymentTransactionCount).toHaveBeenCalledWith({ where: expect.objectContaining({ kind: "ADDITIONAL", source: "STRIPE" }) });
+  });
+
+  it("MUTATION: an invoice that records a card payment owes the member nothing, so no notice", async () => {
+    expect(await create(true)).toBe("supplementary");
+    expect(createPayments).toHaveBeenCalled();
+    expect(mocks.sendChangeInvoiceEmail).not.toHaveBeenCalled();
+  });
+
+  it("MUTATION: a card-paid booking's unpaid invoice sends no Internet Banking notice", async () => {
+    mocks.bookingFindUnique.mockResolvedValue(bankBooking({ source: "STRIPE" }));
+    expect(await create()).toBe("supplementary");
+    expect(mocks.sendChangeInvoiceEmail).not.toHaveBeenCalled();
+  });
+
+  it("an owner with no address on file is logged, and the invoice still completes", async () => {
+    mocks.bookingFindUnique.mockResolvedValue({ ...bankBooking(), member: { id: "mem1", firstName: "Eve", lastName: "Member", email: "" } });
+    expect(await create()).toBe("supplementary");
+    expect(mocks.sendChangeInvoiceEmail).not.toHaveBeenCalled();
+    expect(mocks.completeXeroSyncOperation).toHaveBeenCalled();
   });
 });
