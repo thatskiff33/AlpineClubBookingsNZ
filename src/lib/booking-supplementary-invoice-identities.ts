@@ -11,6 +11,7 @@ import { stableDigest } from "@/lib/stable-digest";
 import { compareOrdinal } from "@/lib/ordinal-order";
 import { buildXeroBookingInvoiceCorrelationKey } from "@/lib/xero-booking-invoice-key";
 import { isXeroSupplementaryInvoiceKeyForAnchor } from "@/lib/xero-supplementary-invoice-key";
+import { OUTSTANDING_SUPPLEMENTARY_INVOICE_STATUSES } from "@/lib/xero-supplementary-invoice-statuses";
 
 export type SupplementaryInvoiceIdentities = {
   invoiceIds: string[];
@@ -88,7 +89,42 @@ export async function bookingHasAnySupplementaryInvoiceEvidence(bookingId: strin
 
 /** Complete display discovery; intentionally separate from the narrower clearing selector. */
 export async function readBookingSupplementaryInvoiceIdentities(bookingId: string): Promise<SupplementaryInvoiceIdentities> {
-  const { tasks, eligibleTasks, anchors, links, operations, supplementaryOperations } = await loadSupplementaryInvoiceEvidence(bookingId);
+  return classifySupplementaryInvoiceIdentities(bookingId, await loadSupplementaryInvoiceEvidence(bookingId));
+}
+
+/** An outbox create still to raise its invoice: queued, running, waiting, or failed and retryable. */
+const AWAITING_CHANGE_INVOICE_STATUSES: readonly string[] = [...OUTSTANDING_SUPPLEMENTARY_INVOICE_STATUSES, "FAILED"];
+
+export type BookingChangeInvoices = {
+  /** Each change invoice Xero has raised for the member to pay by bank: its number, else its Xero id. */
+  invoiceNumbers: string[];
+  /** A change invoice billed to the member by bank is queued but not yet raised in Xero. */
+  awaitingInvoice: boolean;
+};
+
+/**
+ * #5528 (`INV-PAY-167`, owner decision 27 Nov 2026, "invoice to follow"): the
+ * supplementary invoices billing an Internet Banking booking's changes, for the
+ * booking page's Internet Banking card. The same bank-demand classification
+ * the outstanding-payments section reads (`readBookingSupplementaryInvoiceIdentities`);
+ * numbers come from the local link, so no Xero call is made.
+ */
+export async function readBookingChangeInvoices(bookingId: string): Promise<BookingChangeInvoices> {
+  const evidence = await loadSupplementaryInvoiceEvidence(bookingId);
+  const { invoiceIds } = classifySupplementaryInvoiceIdentities(bookingId, evidence);
+  const invoiceNumbers = invoiceIds.map((id) =>
+    evidence.links.find((row) => row.active && row.xeroObjectId === id)?.xeroObjectNumber ||
+    evidence.supplementaryOperations.find((row) => row.xeroObjectId === id && row.xeroObjectNumber)?.xeroObjectNumber ||
+    id);
+  const awaitingInvoice = evidence.supplementaryOperations.some((row) =>
+    !row.xeroObjectId && AWAITING_CHANGE_INVOICE_STATUSES.includes(row.status) && collectionKind(row, bookingId) === "bank");
+  return { invoiceNumbers, awaitingInvoice };
+}
+
+function classifySupplementaryInvoiceIdentities(
+  bookingId: string,
+  { tasks, eligibleTasks, anchors, links, operations, supplementaryOperations }: Awaited<ReturnType<typeof loadSupplementaryInvoiceEvidence>>,
+): SupplementaryInvoiceIdentities {
   const bankIds = new Set<string>();
   const receiptIds = new Set<string>();
   let incomplete = tasks.length !== eligibleTasks.length;

@@ -4650,7 +4650,7 @@ and what the primary invoice bills), **`INV-PAY-136`** (the edit's claim),
   allocates (`unallocatedAppliedCents`), never one edit's increase. Nothing
   due: no ask, no invoice. The "Booking Modified" email names it as the
   amount now due (`internetBankingAskNote`), with the payment reference;
-  a linked booking's edit keeps "additional" (`INV-PAY-166`). Nothing is minted.
+  a linked booking's edit keeps "additional" (`INV-PAY-167`). Nothing is minted.
 - **The bill.** After commit, the edit queues the primary invoice unemailed
   (`XERO_INVOICE_EMAIL_ASKED_BY_EDIT`: Xero's email precedes the allocation,
   showing the gross; an earlier `PENDING`/`FAILED` create takes it, #5552), then the
@@ -4668,38 +4668,38 @@ and what the primary invoice bills), **`INV-PAY-136`** (the edit's claim),
   `booking-primary-invoice-claim.test.ts`,
   `xero-booking-edit-settlement.test.ts` and `booking-ledger-census.test.ts`.
 
-## INV-PAY-166
+## INV-PAY-167
 
 **Related:** **`INV-PAY-163`** (the unlinked increase), **`INV-PAY-148`** (the
 organiser's extra invoice), **`INV-LOCKOUT-073`** (the notify choice).
 
 - **A linked Internet Banking increase's invoice is said to follow, and its
-  number is sent** (#5528; owner, 27 Nov 2026, "invoice to follow"). An edit
-  raising an Internet Banking booking's price with a linked primary invoice
-  is billed on a supplementary invoice the outbox raises after commit.
-- **The edit's email.** The "Booking Modified" email asks for the addition and
-  says a separate invoice for this change will follow
-  (`internetBankingAskNote`, one wording for the HTML and the editable body).
-  It names no invoice number (the primary's is usually already paid). The bank
-  reference stays the booking's.
+  number is sent** (#5528; owner, 27 Nov 2026, "invoice to follow"). It is
+  billed on a supplementary invoice the outbox raises after commit.
+- **The edit's email** asks for the addition and says a separate invoice
+  will follow (`internetBankingAskNote`, HTML and editable body). It names no
+  invoice number; the bank reference stays the booking's.
   `{{xeroInvoiceNumber}}` is supplied empty, so a saved override still renders.
 - **The number.** Once Xero has created the invoice,
   `createXeroSupplementaryInvoice` queues `booking-change-invoice` to the
-  booking's owner: invoice number (else its id), amount, the booking's
-  reference. Durable, keyed on the Xero invoice id, so a replay queues nothing
-  more; queued before the row completes, so a failure fails the row and its
-  retry sends it.
+  booking's owner: number (else id), amount, the booking's reference. Keyed
+  on the Xero invoice id, so a replay queues nothing more; queued before the
+  row completes, so a failure fails the row and its retry sends it.
 - **Who.** An invoice the caller raised unpaid, on an Internet Banking
   booking, not an organiser's place (`INV-PAY-148` notifies the organiser),
   and for a change never asked of a card (`changeCaptureArms`; an unstamped
   card ask taken since the change counts as its). A gap invoice the #4494
   overlap downgraded to unpaid is not one, nor one on a booking cancelled
   while it was queued: the cancellation settles it.
-- **Always sent**, as the member's payment instruction: outside the officer's
-  per-edit notify choice, like the primary invoice's email
-  (`INV-LOCKOUT-073`); the per-booking "No emails" switch still withholds it.
-- **Unchanged:** the unlinked increase (`INV-PAY-163`) still names the amount
-  now due on the primary invoice the edit raises.
+- **Always sent**, as a payment instruction: outside the per-edit notify
+  choice, like the primary invoice's email (`INV-LOCKOUT-073`); the booking's
+  "No emails" switch still withholds it.
+- **The booking page's** Internet Banking card (shown while the primary is
+  owed, with its amount and number) adds the change's invoice number once
+  raised (`readBookingChangeInvoices`), else says it will follow
+  (`CHANGE_INVOICE_FOLLOWS_SENTENCE`, the email's wording).
+- **Unchanged:** the unlinked increase (`INV-PAY-163`).
 - Pinned by `ib-unlinked-fee-ask.realdb.test.ts`,
-  `booking-change-invoice-email.test.ts`, `xero-supplementary-invoices.test.ts`
-  and `booking-modified-email-money.test.ts`.
+  `booking-change-invoice-email.test.ts`, `xero-supplementary-invoices.test.ts`,
+  `booking-modified-email-money.test.ts`, `booking-ib-change-invoice-card.test.tsx`
+  and `booking-supplementary-invoice-identities.test.ts`.

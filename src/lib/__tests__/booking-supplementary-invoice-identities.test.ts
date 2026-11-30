@@ -8,7 +8,7 @@ vi.mock("@/lib/prisma", () => ({ prisma: {
   xeroSyncOperation: { findMany: vi.fn(async () => data.operations) },
 } }));
 import { prisma } from "@/lib/prisma";
-import { bookingHasAnySupplementaryInvoiceEvidence, readBookingSupplementaryInvoiceIdentities } from "@/lib/booking-supplementary-invoice-identities";
+import { bookingHasAnySupplementaryInvoiceEvidence, readBookingChangeInvoices, readBookingSupplementaryInvoiceIdentities } from "@/lib/booking-supplementary-invoice-identities";
 import { observationReviewContext } from "./support/booking-observation-fixtures";
 import { buildXeroSupplementaryInvoiceKey } from "@/lib/xero-supplementary-invoice-key";
 import { buildXeroBookingInvoiceCorrelationKey } from "@/lib/xero-booking-invoice-key";
@@ -116,5 +116,27 @@ describe("bookingHasAnySupplementaryInvoiceEvidence", () => {
     data.links = [];
     data.tasks = [{ id: "task", reviewContext: null }];
     expect(await bookingHasAnySupplementaryInvoiceEvidence("booking")).toBe(true);
+  });
+});
+
+describe("#5528 (INV-PAY-167): the change invoices the booking page's Internet Banking card names", () => {
+  it("names a raised bank invoice by its linked number, falling back to its Xero id", async () => {
+    data.operations = [operation("BookingModification", "mod", "raised"), operation("BookingModification", "mod", "unnumbered", { xeroObjectNumber: null })];
+    data.links = [{ ...link("BookingModification", "mod", "raised"), xeroObjectNumber: "INV-0042" }];
+    expect(await readBookingChangeInvoices("booking")).toEqual({ invoiceNumbers: ["INV-0042", "unnumbered"], awaitingInvoice: false });
+  });
+  it.each(["PENDING", "RUNNING", "WAITING_PAYMENT", "FAILED"])("says a bank invoice queued %s and not yet raised is awaited", async (status) => {
+    data.operations = [operation("BookingModification", "mod", null, { status })];
+    expect(await readBookingChangeInvoices("booking")).toEqual({ invoiceNumbers: [], awaitingInvoice: true });
+  });
+  it("awaits nothing for a card receipt's invoice, a create that will not run, or one already raised", async () => {
+    const op = operation("BookingModification", "mod", null, { status: "PENDING" });
+    data.operations = [{ ...op, requestPayload: { ...op.requestPayload, recordPayment: true } }];
+    expect(await readBookingChangeInvoices("booking")).toEqual({ invoiceNumbers: [], awaitingInvoice: false });
+    data.operations = [operation("BookingModification", "mod", null, { status: "CANCELLED" })];
+    expect((await readBookingChangeInvoices("booking")).awaitingInvoice).toBe(false);
+    // Still RUNNING, but Xero has already answered with the invoice: no longer awaited.
+    data.operations = [operation("BookingModification", "mod", "raised", { status: "RUNNING" })];
+    expect((await readBookingChangeInvoices("booking")).awaitingInvoice).toBe(false);
   });
 });
