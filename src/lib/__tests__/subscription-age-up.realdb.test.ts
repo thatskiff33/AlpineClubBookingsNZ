@@ -55,6 +55,14 @@ const YEAR_END_MONTH = 3;
 const RUN_DATE = new Date("2026-07-01T00:00:00.000Z");
 const BIRTHDAY = "2026-06-15";
 const BIRTHDAY_DATE = new Date(`${BIRTHDAY}T00:00:00.000Z`);
+/**
+ * When a continuing member's assignment was rolled forward: before the season.
+ * Stated, because the database stamps `createdAt` from the real clock and an
+ * assignment made in the season is the day its member joined it.
+ */
+const ROLLED_FORWARD = new Date("2026-03-01T00:00:00.000Z");
+/** A Child fee on the built-in Full type, for a member with no assignment. */
+const FULL_CHILD_FEE_ID = `${PREFIX}full-child-fee`;
 const MAPPING_KEY = "subscriptionIncome";
 
 const ELLA = `${PREFIX}ella`;
@@ -147,8 +155,12 @@ let ageTierSettings: Awaited<ReturnType<(typeof import("@/lib/age-tier"))["getAg
       await prisma.membershipBillingException.deleteMany({ where: { memberId: owned } });
       await prisma.memberSubscription.deleteMany({ where: { memberId: owned } });
       await prisma.seasonalMembershipAssignment.deleteMany({ where: { memberId: owned } });
-      await prisma.membershipAnnualFeeComponent.deleteMany({ where: { membershipAnnualFee: { membershipTypeId: { in: TYPE_IDS } } } });
-      await prisma.membershipAnnualFee.deleteMany({ where: { membershipTypeId: { in: TYPE_IDS } } });
+      await prisma.membershipAnnualFeeComponent.deleteMany({
+        where: { OR: [{ membershipAnnualFee: { membershipTypeId: { in: TYPE_IDS } } }, { membershipAnnualFeeId: FULL_CHILD_FEE_ID }] },
+      });
+      await prisma.membershipAnnualFee.deleteMany({
+        where: { OR: [{ membershipTypeId: { in: TYPE_IDS } }, { id: FULL_CHILD_FEE_ID }] },
+      });
       await prisma.membershipType.deleteMany({ where: { id: { in: TYPE_IDS } } });
       await prisma.member.deleteMany({ where: { id: owned } });
     }
@@ -209,7 +221,9 @@ let ageTierSettings: Awaited<ReturnType<(typeof import("@/lib/age-tier"))["getAg
       await createMember(TOM, "CHILD", bornToTurn(youthFrom));
       await createMember(CARA, "YOUTH", bornToTurn(adultFrom));
       for (const [memberId, membershipTypeId] of [[ELLA, DEARER_TYPE_ID], [TOM, DEARER_TYPE_ID], [CARA, CHEAPER_TYPE_ID]] as const) {
-        await prisma.seasonalMembershipAssignment.create({ data: { memberId, seasonYear: SEASON_YEAR, membershipTypeId } });
+        await prisma.seasonalMembershipAssignment.create({
+          data: { memberId, seasonYear: SEASON_YEAR, membershipTypeId, createdAt: ROLLED_FORWARD },
+        });
       }
     }
 
@@ -774,8 +788,8 @@ let ageTierSettings: Awaited<ReturnType<(typeof import("@/lib/age-tier"))["getAg
     });
 
     it("a member approved after their in-season birthday is billed from joining, not from the birthday", async () => {
-      // A Child at season start who reaches the owing tier on 15 June 2026, and
-      // is approved on 1 February 2027. Approval stamps Joined Date with the day.
+      // Children at season start who reach the owing tier on 15 June 2026. The
+      // run is on 1 February 2027, the day an approval brought three of them in.
       await createMember(OFFICER_ID, "ADULT");
       await prisma.membershipType.create({
         data: { id: OFFICER_TYPE_ID, key: OFFICER_TYPE_ID, name: "Race 5190 Officer", subscriptionBehavior: "NOT_REQUIRED" },
@@ -785,15 +799,48 @@ let ageTierSettings: Awaited<ReturnType<(typeof import("@/lib/age-tier"))["getAg
       });
       await createType(DEARER_TYPE_ID, "Race 5190 Dearer", { YOUTH: 12_000, ADULT: 12_000 });
       const approved = new Date("2027-02-01T00:00:00.000Z");
+      const longAgo = new Date("2015-05-01T00:00:00.000Z");
+      // Approval stamped their Joined Date with the day.
       const late = `${PREFIX}late-joiner`;
+      // Added that day with no Joined Date, and assigned their type then.
       const unstamped = `${PREFIX}late-unstamped`;
-      await createMember(late, "CHILD", bornToTurn(youthFrom));
-      await prisma.member.update({ where: { id: late }, data: { joinedDate: approved, createdAt: approved } });
-      await createMember(unstamped, "CHILD", bornToTurn(youthFrom));
-      await prisma.member.update({ where: { id: unstamped }, data: { createdAt: approved } });
-      for (const memberId of [late, unstamped]) {
-        await prisma.seasonalMembershipAssignment.create({ data: { memberId, seasonYear: SEASON_YEAR, membershipTypeId: DEARER_TYPE_ID } });
+      // Rejoined that day: approval kept their 2015 Joined Date and wrote their season row.
+      const rejoined = `${PREFIX}rejoined`;
+      // A member since 2015 whose assignment was rolled forward before the season.
+      const continuous = `${PREFIX}continuous`;
+      // A member since 2015 with no assignment and no season row.
+      const unrecorded = `${PREFIX}unrecorded`;
+      for (const memberId of [late, unstamped, rejoined, continuous, unrecorded]) {
+        await createMember(memberId, "CHILD", bornToTurn(youthFrom));
       }
+      await prisma.member.update({ where: { id: late }, data: { joinedDate: approved, createdAt: approved } });
+      await prisma.member.update({ where: { id: unstamped }, data: { createdAt: approved } });
+      await prisma.member.updateMany({
+        where: { id: { in: [rejoined, continuous, unrecorded] } },
+        data: { joinedDate: longAgo, createdAt: longAgo },
+      });
+      for (const [memberId, createdAt] of [[late, approved], [unstamped, approved], [rejoined, approved], [continuous, ROLLED_FORWARD]] as const) {
+        await prisma.seasonalMembershipAssignment.create({
+          data: { memberId, seasonYear: SEASON_YEAR, membershipTypeId: DEARER_TYPE_ID, createdAt },
+        });
+      }
+      await prisma.memberSubscription.create({
+        data: { memberId: rejoined, seasonYear: SEASON_YEAR, status: "NOT_REQUIRED", createdAt: approved },
+      });
+      // With no assignment the built-in Full type applies, priced by the stored tier.
+      const full = await prisma.membershipType.findUniqueOrThrow({ where: { key: "FULL" }, select: { id: true } });
+      await prisma.membershipAnnualFee.create({
+        data: {
+          id: FULL_CHILD_FEE_ID,
+          membershipTypeId: full.id,
+          ageTier: "CHILD",
+          amountCents: 12_000,
+          billingBasis: "PER_MEMBER",
+          prorationRule: "NONE",
+          effectiveFrom: new Date("2026-04-01T00:00:00.000Z"),
+          components: { create: [{ label: "Subscription", amountCents: 12_000, prorate: true }] },
+        },
+      });
 
       const preview = await billing.buildSubscriptionBillingPreview({
         seasonYear: SEASON_YEAR,
@@ -804,12 +851,16 @@ let ageTierSettings: Awaited<ReturnType<(typeof import("@/lib/age-tier"))["getAg
         preview.entries.find((entry) => entry.coveredMembers.some((covered) => covered.id === memberId));
 
       // Joined 1 February: two months, February and March, of a 12000c fee.
-      expect(chargeFor(late)).toMatchObject({ coveredMonths: 2, chargedAmountCents: 2_000 });
-      // No Joined Date: counted from the June birthday, ten months, and the
-      // preview tells the officer to check the date before confirming.
-      expect(chargeFor(unstamped)).toMatchObject({ coveredMonths: 10, chargedAmountCents: 10_000 });
+      for (const memberId of [late, unstamped, rejoined]) {
+        expect(chargeFor(memberId), memberId).toMatchObject({ coveredMonths: 2, chargedAmountCents: 2_000 });
+      }
+      // A member all season: ten months from the June birthday.
+      expect(chargeFor(continuous)).toMatchObject({ coveredMonths: 10, chargedAmountCents: 10_000 });
+      // Nothing says when they joined this season: counted from the birthday,
+      // and the preview tells the officer to check the date before confirming.
+      expect(chargeFor(unrecorded)).toMatchObject({ coveredMonths: 10, chargedAmountCents: 10_000 });
       expect(preview.exceptions.filter((item) => item.code === "AGE_UP_CHECK_JOINED_DATE").map((item) => item.memberId))
-        .toEqual([unstamped]);
+        .toEqual([unrecorded]);
     });
   },
 );

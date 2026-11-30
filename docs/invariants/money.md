@@ -1261,11 +1261,13 @@ a birthday makes a member liable, the next confirmed annual run invoices the
 whole months left, including the birthday month (or joining month if later).
 The annual difference times months divided by twelve rounds half-up in cents.
 No DOB means the stored tier and no birthday adjustment. Approval sets an empty
-Joined Date to the approval day; the preview warns
-(`AGE_UP_CHECK_JOINED_DATE`) when a member added on or after their age-up day
-has none, or a part-season charge's member has one before the season (a
-rejoining member keeps theirs), since the months are then counted from the
-birthday.
+Joined Date to the approval day. A part-season charge's member with no Joined
+Date in the season joined on the club day of their first season record
+(assignment or subscription row). The preview warns
+(`AGE_UP_CHECK_JOINED_DATE`), since the months are then counted from the
+birthday, when a member added on or after their age-up day has no Joined Date,
+or a part-season charge's member has one before the season and no season
+record.
 
 ## INV-MONEY-052
 

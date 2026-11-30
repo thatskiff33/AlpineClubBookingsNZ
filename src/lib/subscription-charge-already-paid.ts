@@ -241,8 +241,9 @@ export const AGE_UP_SETTLE_IN_XERO_CODE = "AGE_UP_SETTLE_IN_XERO";
  * day the member may not yet have joined on: they were added on or after it
  * and have no Joined Date, or a part-season charge is counted for a member
  * whose Joined Date is before the season (a rejoining member keeps their old
- * one). Confirming raises it; the officer corrects the date and previews again
- * if they joined later.
+ * one) and who has no assignment or subscription row for the season to date
+ * their joining by. Confirming raises it; the officer corrects the date and
+ * previews again if they joined later.
  */
 export const AGE_UP_CHECK_JOINED_DATE_CODE = "AGE_UP_CHECK_JOINED_DATE";
 

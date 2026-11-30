@@ -218,8 +218,7 @@ export const XERO_ACCOUNT_MAPPING_DEFINITIONS = [
     label: "Age-up Credits",
     description:
       "Credit note account and item for a member's mid-season move to a cheaper or free age group under the \"Age today\" subscription rule: the part-season difference credited against their season invoice, or to their account. Leave it unset to post these credits to the Subscription Income account.",
-    accountClass: "REVENUE",
-    accountTypes: ["REVENUE"],
+    accepts: [{ accountClass: "REVENUE", accountTypes: INCOME_ACCOUNT_TYPES }],
     defaultCode: null,
     fallbackKey: "subscriptionIncome",
     unsetEntriesLabel: "age-up credits",

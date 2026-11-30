@@ -152,6 +152,9 @@ function fee(overrides: Record<string, unknown> = {}) {
   };
 }
 
+// #5190 PR 3: an assignment made in a season is the day its member joined it.
+const ASSIGNED_BEFORE_ANY_SEASON = new Date("2020-01-01T00:00:00.000Z");
+
 function member(id: string, overrides: Record<string, unknown> = {}) {
   return {
     id,
@@ -164,6 +167,7 @@ function member(id: string, overrides: Record<string, unknown> = {}) {
     // #2067: the annual fee resolves per the member's age tier (default ADULT).
     ageTier: "ADULT",
     seasonalMembershipAssignments: [{
+      createdAt: ASSIGNED_BEFORE_ANY_SEASON,
       membershipType: {
         id: "type-1",
         key: "FULL",
@@ -172,6 +176,7 @@ function member(id: string, overrides: Record<string, unknown> = {}) {
         annualFees: [fee()],
       },
     }],
+    subscriptions: [],
     familyGroupMemberships: [],
     ...overrides,
   };
@@ -3255,6 +3260,7 @@ describe("subscription liability rule on billing (#5190)", () => {
       dateOfBirth: dateOfBirth ? storedDateOfBirth(dateOfBirth) : null,
       ageTier,
       seasonalMembershipAssignments: [{
+        createdAt: ASSIGNED_BEFORE_ANY_SEASON,
         membershipType: { id: `type-${subscriptionBehavior}`, key: subscriptionBehavior, name: subscriptionBehavior, subscriptionBehavior, annualFees: [fee()] },
       }],
     });

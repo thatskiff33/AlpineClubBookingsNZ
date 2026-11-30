@@ -485,10 +485,14 @@ export async function buildSubscriptionBillingPreview(input: {
         joinedDate: true, // #5190 PR 3: an in-season join after the birthday is the age-up day
         createdAt: true, // #5190 PR 3: flags an age-up for a member added after it with no Joined Date
         billingFamilyGroupId: true,
+        // #5190 PR 3: with the assignment's `createdAt`, when the member came
+        // onto this season's books (`partSeasonJoin`).
+        subscriptions: { where: { seasonYear: input.seasonYear }, take: 1, select: { createdAt: true } },
         seasonalMembershipAssignments: {
           where: { seasonYear: input.seasonYear },
           take: 1,
           select: {
+            createdAt: true,
             membershipType: {
               select: {
                 id: true,

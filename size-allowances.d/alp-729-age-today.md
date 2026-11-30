@@ -55,7 +55,7 @@ reason: the confirm dialog quotes the invoice and credit totals and the list
   the calls remain here.
 
 function: src/lib/membership-subscription-billing.ts#buildSubscriptionBillingPreview
-lines: 1829
+lines: 1833
 reason: the age-up planner must see each member at the point the season
   charge is judged, priced and put in the token, so its hooks sit inside the
   preview; the planner itself is subscription-age-up-billing.ts.

@@ -62,10 +62,12 @@ function member(id: string, dateOfBirth: string, ageTier: AgeTier, overrides: Pa
     email: `${id}@example.test`,
     dateOfBirth: day(dateOfBirth),
     joinedDate: null,
-    // Long before the season, so no Joined Date warning unless a test asks.
+    // Long before the season, with an assignment rolled forward before it
+    // began: a member all season, so no Joined Date warning unless a test asks.
     createdAt: day("2020-01-01"),
     ageTier,
-    seasonalMembershipAssignments: [{ subscriptionCategory: null }],
+    seasonalMembershipAssignments: [{ createdAt: day("2026-03-01"), subscriptionCategory: null }],
+    subscriptions: [],
     type: FULL,
     ...overrides,
   };
@@ -75,6 +77,8 @@ function member(id: string, dateOfBirth: string, ageTier: AgeTier, overrides: Pa
 const turnsEighteen = (overrides: Partial<Member> = {}) => member("ella", "2008-06-15", "YOUTH", overrides);
 /** Turns 10 on 2026-06-15: an exempt Child at season start, a Youth from that day. */
 const turnsTen = (overrides: Partial<Member> = {}) => member("tom", "2016-06-15", "CHILD", overrides);
+/** Nothing places the member in the season: no assignment and no subscription row. */
+const NO_SEASON_RECORD = { seasonalMembershipAssignments: [], subscriptions: [] } satisfies Partial<Member>;
 
 type Fee = { id: string; amountCents: number; billingBasis: "PER_MEMBER" | "PER_FAMILY" | "NO_INVOICE" };
 let fees: Partial<Record<AgeTier, Fee>>;
@@ -142,6 +146,7 @@ function planner(options: {
 } = {}) {
   const warnings: AgeUpWarning[] = [];
   const db = {
+    clubTimeSettings: { findUnique: vi.fn(async () => ({ timeZone: "Pacific/Auckland" })) },
     memberSubscription: {
       findMany: vi.fn(async (args: { where: { memberId: { in: string[] } } }) =>
         stored.filter((row) => args.where.memberId.in.includes(row.memberId))),
@@ -205,7 +210,8 @@ describe("a member who ages into owing: the part-season charge (INV-MONEY-051)",
     // Joined Date: counted from June (10 months) unless the date is filled in.
     const { built, warnings } = planner({ decisionDate: "2027-02-01" });
 
-    expect(await built.partSeasonCharge(turnsTen({ createdAt: new Date("2027-02-01T03:00:00.000Z") }), FULL))
+    const addedLater = turnsTen({ createdAt: new Date("2027-02-01T03:00:00.000Z"), ...NO_SEASON_RECORD });
+    expect(await built.partSeasonCharge(addedLater, FULL))
       .toEqual({ feeTier: "YOUTH", decisionDate: day("2026-06-15") });
     expect(warnings).toEqual([expect.objectContaining({
       kind: "check-joined-date",
@@ -222,33 +228,78 @@ describe("a member who ages into owing: the part-season charge (INV-MONEY-051)",
     expect(filledIn.warnings).toEqual([]);
 
     const addedEarlier = planner({ decisionDate: "2027-02-01" });
-    await addedEarlier.built.partSeasonCharge(turnsTen({ createdAt: day("2026-06-13") }), FULL);
+    await addedEarlier.built.partSeasonCharge(turnsTen({ createdAt: day("2026-06-13"), ...NO_SEASON_RECORD }), FULL);
     expect(addedEarlier.warnings).toEqual([]);
   });
 
-  it("warns to check the Joined Date of a rejoining member whose recorded date is before the season", async () => {
-    // The lane's scenario: rejoined after the birthday, keeping a 2015 Joined
-    // Date, exempt at season start and a Youth from 15 June.
+  it("bills a long-standing member from the birthday and says nothing of their old Joined Date", async () => {
+    // A member since 2015, exempt at season start and a Youth from 15 June.
+    // Their assignment was rolled forward in March; the season row was made
+    // at 09:00 on 1 April in the club's zone, the season's first day.
+    const { built, warnings } = planner({ decisionDate: "2027-02-01" });
+    const continuous = turnsTen({
+      joinedDate: day("2015-05-01"),
+      subscriptions: [{ createdAt: new Date("2026-03-31T20:00:00.000Z") }],
+    });
+
+    expect(await built.partSeasonCharge(continuous, FULL))
+      .toEqual({ feeTier: "YOUTH", decisionDate: day("2026-06-15") });
+    expect(warnings).toEqual([]);
+  });
+
+  it("bills a rejoined member from the day they were mapped to the season, not the birthday", async () => {
+    // Rejoined after the birthday, keeping a 2015 Joined Date. The approval
+    // that mapped them wrote their season row at 10:30 on 3 September in the
+    // club's zone (2 September in UTC): 7 months, not the birthday's 10.
+    const { built, warnings } = planner({ decisionDate: "2027-02-01" });
+    const rejoined = turnsTen({
+      joinedDate: day("2015-05-01"),
+      seasonalMembershipAssignments: [],
+      subscriptions: [{ createdAt: new Date("2026-09-02T22:30:00.000Z") }],
+    });
+
+    expect(await built.partSeasonCharge(rejoined, FULL))
+      .toEqual({ feeTier: "YOUTH", decisionDate: day("2026-09-03") });
+    expect(warnings).toEqual([]);
+  });
+
+  it("takes the earlier of the assignment and the season row as the day they came into the season", async () => {
+    // Mapped in September, and given a membership type by hand in November.
+    const mappedThenAssigned = turnsTen({
+      seasonalMembershipAssignments: [{ createdAt: new Date("2026-11-20T01:00:00.000Z"), subscriptionCategory: null }],
+      subscriptions: [{ createdAt: new Date("2026-09-02T22:30:00.000Z") }],
+    });
+    expect(await planner({ decisionDate: "2027-02-01" }).built.partSeasonCharge(mappedThenAssigned, FULL))
+      .toMatchObject({ decisionDate: day("2026-09-03") });
+
+    // A member all season whose assignment was only rolled forward in August.
+    const lateRollForward = turnsTen({
+      seasonalMembershipAssignments: [{ createdAt: new Date("2026-08-10T01:00:00.000Z"), subscriptionCategory: null }],
+      subscriptions: [{ createdAt: day("2026-03-20") }],
+    });
+    expect(await planner({ decisionDate: "2027-02-01" }).built.partSeasonCharge(lateRollForward, FULL))
+      .toMatchObject({ decisionDate: day("2026-06-15") });
+  });
+
+  it("warns to check an old Joined Date only when nothing places the member in the season", async () => {
+    // Season 2026 starts on 1 April 2026 (year-end March).
     const { built, warnings } = planner({ decisionDate: "2027-02-01" });
 
-    expect(await built.partSeasonCharge(turnsTen({ joinedDate: day("2015-05-01") }), FULL))
+    expect(await built.partSeasonCharge(turnsTen({ joinedDate: day("2015-05-01"), ...NO_SEASON_RECORD }), FULL))
       .toEqual({ feeTier: "YOUTH", decisionDate: day("2026-06-15") });
     expect(warnings).toEqual([expect.objectContaining({
       kind: "check-joined-date",
       memberId: "tom",
-      message: expect.stringContaining("Joined Date (2015-05-01) is before this season"),
+      message: "Tom Member's age group changed from Child to Youth on 2026-06-15, but their Joined Date (2015-05-01) is before this season and they have no membership record for this season, so it is counted from that day. If they joined or rejoined later, set their Joined Date to that day and preview again before confirming.",
     })]);
-  });
-
-  it("says nothing of a Joined Date on or after the season's first day", async () => {
-    // Season 2026 starts on 1 April 2026 (year-end March).
-    const onTheFirstDay = planner({ decisionDate: "2027-02-01" });
-    await onTheFirstDay.built.partSeasonCharge(turnsTen({ joinedDate: day("2026-04-01") }), FULL);
-    expect(onTheFirstDay.warnings).toEqual([]);
 
     const dayBefore = planner({ decisionDate: "2027-02-01" });
-    await dayBefore.built.partSeasonCharge(turnsTen({ joinedDate: day("2026-03-31") }), FULL);
+    await dayBefore.built.partSeasonCharge(turnsTen({ joinedDate: day("2026-03-31"), ...NO_SEASON_RECORD }), FULL);
     expect(dayBefore.warnings).toEqual([expect.objectContaining({ kind: "check-joined-date" })]);
+
+    const onTheFirstDay = planner({ decisionDate: "2027-02-01" });
+    await onTheFirstDay.built.partSeasonCharge(turnsTen({ joinedDate: day("2026-04-01"), ...NO_SEASON_RECORD }), FULL);
+    expect(onTheFirstDay.warnings).toEqual([]);
   });
 
   it("is not raised before the birthday, and is raised on the day itself", async () => {
@@ -257,7 +308,12 @@ describe("a member who ages into owing: the part-season charge (INV-MONEY-051)",
   });
 
   it("is decided on the join date for a member who joined after their birthday", async () => {
-    const joinedLater = turnsTen({ joinedDate: day("2026-09-03") });
+    // The Joined Date is the officer's own answer: a later season row does not move it.
+    const joinedLater = turnsTen({
+      joinedDate: day("2026-09-03"),
+      subscriptions: [{ createdAt: new Date("2026-10-10T01:00:00.000Z") }],
+      seasonalMembershipAssignments: [],
+    });
 
     expect(await planner({ decisionDate: "2026-10-01" }).built.partSeasonCharge(joinedLater, FULL))
       .toMatchObject({ decisionDate: day("2026-09-03") });
