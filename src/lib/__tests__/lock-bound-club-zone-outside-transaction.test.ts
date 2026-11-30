@@ -531,6 +531,9 @@ const TRANSACTION_OPENERS = [
   // own allocation runs its claim, pointer, links and decision inside the
   // transaction that took the Payment rows first.
   "completeUnderPaymentRows(",
+  // #5005 (child B): the manual reversal runs its caller's `beforeReverse`
+  // under its locks (a paid-booking import's batch reversal claims its row).
+  "reverseManualBookingPayment(",
 ] as const;
 
 /**

@@ -22,7 +22,11 @@ vi.mock("@/lib/two-factor", () => ({
   getActiveTwoFactorLockout: vi.fn(() => null),
 }));
 
-import { markTwoFactorSessionVerified } from "@/lib/two-factor-api";
+vi.mock("@/lib/webauthn", () => ({
+  memberHasStoredPasskey: vi.fn().mockResolvedValue(true),
+}));
+
+import { getTwoFactorStatusPayload, markTwoFactorSessionVerified } from "@/lib/two-factor-api";
 
 describe("markTwoFactorSessionVerified", () => {
   beforeEach(() => {
@@ -60,5 +64,34 @@ describe("markTwoFactorSessionVerified", () => {
     expect(mocks.clearTwoFactorLockout).not.toHaveBeenCalled();
     expect(mocks.createTwoFactorSessionChallenge).not.toHaveBeenCalled();
     expect(mocks.updateSession).not.toHaveBeenCalled();
+  });
+});
+
+// ALP-810: the password and emailed-link sign-in pages read `required` here to
+// decide whether to detour to /login/verify, so an officer's challenge must
+// show up in it even with the club-wide module off.
+describe("getTwoFactorStatusPayload", () => {
+  const member = {
+    id: "member-1",
+    email: "officer@example.test",
+    forcePasswordChange: false,
+    twoFactorEnabled: true,
+    twoFactorMethod: "EMAIL",
+    twoFactorLockedUntil: null,
+  };
+
+  it.each([
+    ["an officer, module off", { twoFactorRequired: false, officerSignInChallenge: true }, true, false],
+    ["an officer, module on", { twoFactorRequired: true, officerSignInChallenge: true }, true, false],
+    ["a member, module on", { twoFactorRequired: true, officerSignInChallenge: false }, true, true],
+    ["a member, module off", { twoFactorRequired: false }, false, true],
+  ])("%s: required %s, email accepted %s", async (_name, claims, required, emailAccepted) => {
+    const payload = await getTwoFactorStatusPayload(
+      { user: { id: "member-1", twoFactorVerified: false, ...claims } } as never,
+      member as never,
+    );
+    expect(payload).toEqual(
+      expect.objectContaining({ required, verified: false, enrolled: true, emailAccepted }),
+    );
   });
 });

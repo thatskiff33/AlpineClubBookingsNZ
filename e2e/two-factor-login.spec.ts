@@ -4,7 +4,7 @@ import {
   enrollTotp,
   readStoredTwoFactor,
   submitLoginForm,
-  totpCode,
+  acceptableTotpCode,
   wrongTotpCode,
 } from "./helpers/auth";
 import { personas } from "./helpers/personas";
@@ -89,7 +89,7 @@ test("re-login rejects a wrong code and accepts a valid TOTP code", async ({
   await expect(page.getByText(/invalid|incorrect|failed/i)).toBeVisible();
   await expect(page).toHaveURL(/\/login\/verify/);
 
-  await page.locator("#two-factor-code").fill(totpCode(stored!.secret));
+  await page.locator("#two-factor-code").fill(await acceptableTotpCode(stored!.secret));
   await page.getByRole("button", { name: "Verify" }).click();
   // Bob (finance VIEWER) defaults to his first accessible admin page (#2090
   // D-D3): /admin/payments, re-resolved server-side at /login/verify.

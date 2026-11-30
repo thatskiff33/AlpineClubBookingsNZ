@@ -1,5 +1,5 @@
 import { getSafeInternalReturnPath } from "@/lib/internal-return-path";
-import { officerClaimsAreGated } from "@/lib/officer-two-factor-claims";
+import { officerClaimsAreGated, signInChallengeOwed } from "@/lib/officer-two-factor-claims";
 import { OFFICER_SIGN_IN_ENFORCED } from "@/lib/officer-sign-in-switch";
 import { REAUTH_ROUTE_PATH } from "@/lib/recent-auth";
 import { isSecondFactorEnrolled } from "@/lib/second-factor-enrolment";
@@ -15,6 +15,8 @@ export type TwoFactorSessionUser = {
   twoFactorSatisfiesOfficer?: boolean;
   /** Epoch ms. Null when they are not required or they already satisfy. */
   officerTwoFactorGraceEndsAt?: number | null;
+  /** A required officer's app or passkey is owed at sign-in (ALP-810). */
+  officerSignInChallenge?: boolean;
 };
 
 export type TwoFactorGateMember = {
@@ -40,7 +42,7 @@ export function isTwoFactorSessionBlocked(params: {
 }) {
   const { sessionUser } = params;
 
-  if (!sessionUser?.twoFactorRequired || sessionUser.twoFactorVerified) {
+  if (!sessionUser || !signInChallengeOwed(sessionUser) || sessionUser.twoFactorVerified) {
     return false;
   }
 
@@ -97,8 +99,9 @@ function isModuleEnrolmentStepUp(params: {
 
 /**
  * Pages and routes a required officer can still open after grace (#4618).
- * Sign-in assertion routes are not on this list. A module challenge is a
- * separate gate and is not waived by being listed here.
+ * Sign-in assertion routes are not on this list. A sign-in challenge (the
+ * module's or an officer's) is a separate gate and is not waived by being
+ * listed here.
  */
 export function isOfficerEnrolmentPathAllowed(
   pathname: string | null | undefined,
@@ -165,7 +168,7 @@ export function isOfficerInGrace(
 }
 
 /**
- * After the club-wide challenge is done (or when there is none): a gated
+ * After the sign-in challenge is done (or when there is none): a gated
  * officer is blocked everywhere except the enrolment allowlist.
  */
 export function isOfficerEnrolmentSessionBlocked(params: {
@@ -179,10 +182,10 @@ export function isOfficerEnrolmentSessionBlocked(params: {
 }
 
 /**
- * One answer for every caller of the club-wide challenge: the existing
+ * One answer for every caller of the sign-in challenge: the existing
  * enrol-or-verify redirect, then the officer enrolment gate. Null means the
  * request proceeds. Allowlisted paths proceed through the officer gate; they
- * do not skip a club-wide challenge that is still owed, except the step-up
+ * do not skip a sign-in challenge that is still owed, except the step-up
  * route for a session that is owed an enrolment.
  */
 export function factorGateRedirect(params: {

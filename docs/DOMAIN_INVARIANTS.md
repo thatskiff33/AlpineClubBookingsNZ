@@ -140,6 +140,9 @@ File: [`invariants/money.md`](invariants/money.md). Prefix `INV-MONEY`.
 | `INV-MONEY-048` | Card refund debts post at their doors; slices reserve before Stripe |
 | `INV-MONEY-049` | Bank and cash hand-backs post debt and payment; censuses check them |
 | `INV-MONEY-050` | Caps C1–C4 refuse by code; cash trims, reservations stop before Stripe |
+| `INV-MONEY-051` | A birthday that starts liability bills the remaining whole months |
+| `INV-MONEY-052` | A dearer age tier raises one top-up for the difference |
+| `INV-MONEY-053` | A cheaper age tier credits the invoice or the member, never both |
 
 ## Booking Dates And Capacity
 
@@ -318,7 +321,7 @@ Prefix `INV-PAY`.
 | `INV-PAY-064` | Recovery replays close debt only when the ask exists; edit-time answer |
 | `INV-PAY-072` | Repair pass dates the primary invoice from operation history; unrequested shares traced |
 | `INV-PAY-065` | Card refunds cap before claiming, task-keyed; anchor is the original edit |
-| `INV-PAY-066` | Live fence on money doors for pre-#4317 reviews; three DB constraints |
+| `INV-PAY-066` | Edit fence for pre-#4317 reviews retired (#4344 C2); three DB constraints |
 | `INV-PAY-002` | Account credit is consumed only at `PAYMENT_PENDING`; a draft election spends nothing |
 | `INV-PAY-003` | The edit path writes an election only onto DRAFT, AWAITING_REVIEW and PAYMENT_PENDING |
 | `INV-PAY-004` | Members edit own drafts; draft edits move no money or capacity |
@@ -390,6 +393,9 @@ Prefix `INV-PAY`.
 | `INV-PAY-161` | An imported paid booking is settled manually in its creating transaction |
 | `INV-PAY-162` | An opening-credit file posts once, from one approval; reversal needs it unspent |
 | `INV-PAY-163` | An unlinked Internet Banking increase is asked, billed on the primary invoice |
+| `INV-PAY-164` | A batch reversal takes back only imported bookings nobody touched |
+| `INV-PAY-165` | An imported booking's refund may be given as credit, by an officer |
+| `INV-PAY-166` | The booking money censuses run nightly, read-only; each disagreement alerts once |
 | `INV-PAY-031` | Organiser-pays settlement applies only if payment matches the settleable children |
 | `INV-PAY-032` | Group children confirmed before payment have a reaper releasing beds and notifying |
 | `INV-PAY-033` | Reverted group children end terminally: a second reap window cancels once |
@@ -488,7 +494,7 @@ Prefix `INV-MOD`.
 | `INV-MOD-038` | Legacy: three consumers read a re-based total; none restates a bill |
 | `INV-MOD-039` | Superseded for edits and re-bases; the grain test survives in a census |
 | `INV-MOD-040` | An edit writes valued amounts again; estimate sources still prohibited |
-| `INV-MOD-041` | Every edit door prices; the legacy open-review fence still refuses |
+| `INV-MOD-041` | Every edit door prices; the open-review fence is retired |
 | `INV-MOD-042` | No door parks or freezes money; promotion changes are applied |
 | `INV-MOD-043` | The in-progress promo notice is built even where nothing calls for it |
 | `INV-MOD-044` | The five edit doors, each priced from stored data |
@@ -987,6 +993,8 @@ File: [`invariants/integrations.md`](invariants/integrations.md). Prefix
 | `INV-INT-043` | A stranded QUEUED email is re-sent once or flagged, never twice |
 | `INV-INT-044` | A bounce or complaint changes only the email and address named |
 | `INV-INT-045` | A deduction of noted credit corrects its Xero note once |
+| `INV-INT-046` | An owed alert the database refuses is spooled, then sent once |
+| `INV-INT-047` | A relay service report acts only when declared, connected and authenticated |
 
 ## Operations
 
@@ -1025,7 +1033,7 @@ the row-locking rules it is the sibling of.
 | `INV-OPS-017` | Third-party deployment and workflow container images require digest pins |
 | `INV-OPS-018` | First Bootstrap provisions restricted roles and a separate data key |
 | `INV-OPS-019` | Production deploys only a published annotated release tag, or a recorded override |
-| `INV-OPS-021` | Newer merges replace main's queued runs; releases tag published commits |
+| `INV-OPS-021` | Newer merges cancel main's runs, bar release merges; releases tag published commits |
 | `INV-OPS-022` | The documented Docker first install, seed included, is what CI runs |
 
 ## Product Configuration
@@ -1099,6 +1107,8 @@ headings the index keeps verbatim.
 | `INV-AUTH-011` | Address sign-in limits exempt signout/session; refusals show a network wait |
 | `INV-AUTH-012` | Officers use an app or passkey after grace |
 | `INV-AUTH-013` | Password work off the event loop; unusable placeholders; proof-time upgrade; refusal top-up |
+| `INV-AUTH-014` | An authenticator code is accepted once, by one guarded claim |
+| `INV-AUTH-015` | Email single-use links built on configured origin; templates place them alone |
 
 ## AI App Connections
 

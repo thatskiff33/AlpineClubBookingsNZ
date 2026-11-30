@@ -40,6 +40,20 @@ deeper reference for what each category contains and the import safety model.
   connected Xero organisation gets a **warning** only. The plan asks Xero
   nothing, so it does not judge a mapped rate's current percentage; the Xero
   health check does.
+- **An imported account code must be the right kind of account (#5235):** the
+  plan checks each account code the bundle would set or change against this
+  install's stored chart of accounts, by the rule the account mapping screen's
+  save uses (`mappingCodeClassViolation`, `INV-INT-021`; owner decision,
+  22 Nov 2026). A code the chart shows is the wrong kind, such as a bank account
+  on **Hut Fee Refunds**, or a code the chart does not list (an archived
+  account), is an **error** that disables Apply (`changedCodeRefusals`). While
+  Xero is connected but no chart was read in the last hour, the plan, which
+  asks Xero nothing, errors and says to refresh the reference data on the
+  account mapping screen, then import again (owner decision, 28 Nov 2026).
+  Only while Xero is not connected is a code not judged; a code the import
+  leaves as stored is not either. Each account mapping key may appear only once in the
+  CSV; a duplicate blocks Apply. The bundle format is unchanged: the rule lives in
+  code, not in the bundle.
 - **Validation blocks apply:** every row is strictly validated at plan time —
   malformed dates, unknown enum values, non-integer/negative money, and
   invalid or reserved page slugs (the same rules the admin page editor
@@ -140,8 +154,8 @@ deeper reference for what each category contains and the import safety model.
   and chosen: a bundle naming `NOT_CHOSEN`, or only one of the two, carries
   nothing for them, so it never moves a chosen target back. Choosing the pair
   needs membership edit and finance edit (owner, 23 Nov 2026); import is
-  full-admin only, and a full admin holds both, so it needs no check of its own. A bundle naming
-  `CURRENT_AGE` fails the dry-run. An import that changes the singleton runs the
+  full-admin only, and a full admin holds both, so it needs no check of its own. A bundle may name
+  any age source, `CURRENT_AGE` ("Their age today") included. An import that changes the singleton runs the
   stale-row clear-up in its own transaction once the import commits; when it
   moves any row it writes a `configuration.imported.liability_clear_up` audit
   row with the total and up to 50 of the member ids. If that clear-up fails,

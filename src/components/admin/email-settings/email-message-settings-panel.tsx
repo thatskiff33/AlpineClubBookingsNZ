@@ -188,6 +188,11 @@ function staleContentSentences(
 ): string[] {
   if (!staleContent) return [];
   const sentences: string[] = [];
+  if (staleContent.reasons.includes("token_link_override_set_aside")) {
+    sentences.push(
+      "Your saved copy is not being sent. This email carries a single-use link, and a saved copy that breaks the rules below is set aside so members get the built-in wording instead. Fix it and press Save Template, or restore the default.",
+    );
+  }
   if (staleContent.missingRequiredTokens.length > 0) {
     sentences.push(
       `Your saved copy no longer shows something this email is required to tell the recipient. Add back ${staleContent.missingRequiredTokens

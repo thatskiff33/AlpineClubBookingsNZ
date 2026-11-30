@@ -26,13 +26,58 @@
  *   member like that; the way out is a factor reset. Pinned at the bottom.
  */
 
-import { describe, expect, it, vi } from "vitest";
+import { NextRequest, NextResponse } from "next/server";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-// The walk is of the gate as it behaves once officer sign-in is switched on.
-vi.mock("@/lib/officer-sign-in-switch", () => ({ OFFICER_SIGN_IN_ENFORCED: true }));
+// The sign-in challenge walk (ALP-810) runs the real verify route and passkey
+// guard over each session. Only the session load, the stored-code checks and
+// the session stamp are stood in: every code is treated as correct, so a
+// refusal can only be the route's rule about which method may finish.
+const routeMocks = vi.hoisted(() => ({
+  session: null as unknown,
+  markTwoFactorSessionVerified: vi.fn(),
+}));
+
+// Off, as it is on main. The lost-factor case turns it on to ask
+// `factorResetAvailable` about both releases, and the enrolment-after-reset
+// walk turns it on because the step-up route's gate exception applies only then.
+const releaseSwitch = vi.hoisted(() => ({ on: false }));
+vi.mock("@/lib/officer-sign-in-switch", () => ({
+  get OFFICER_SIGN_IN_ENFORCED() {
+    return releaseSwitch.on;
+  },
+}));
+
+vi.mock("@/lib/rate-limit", () => ({
+  applyRateLimit: vi.fn().mockReturnValue(null),
+  rateLimiters: { twoFactorVerify: {} },
+}));
+
+vi.mock("@/lib/two-factor-api", () => ({
+  requireTwoFactorApiSession: vi.fn(async () => routeMocks.session),
+  markTwoFactorSessionVerified: routeMocks.markTwoFactorSessionVerified,
+  passwordChangeRequiredResponse: () =>
+    NextResponse.json({ error: "Password change required" }, { status: 403 }),
+  twoFactorLockoutResponse: () => null,
+}));
+
+vi.mock("@/lib/two-factor", () => ({
+  consumeRecoveryCode: vi.fn().mockResolvedValue(true),
+  recordTwoFactorFailure: vi.fn().mockResolvedValue(null),
+  claimStoredTotpCode: vi.fn().mockResolvedValue(true),
+  verifyTwoFactorEmailCode: vi.fn().mockResolvedValue(true),
+}));
+
+import { POST as verifyCode } from "@/app/api/auth/2fa/verify/route";
+import { authenticationAllowed } from "@/app/api/auth/2fa/webauthn/guard";
 
 import { requireClubTimeZone } from "@/lib/club-time";
-import { buildOfficerTwoFactorClaims } from "@/lib/officer-two-factor-claims";
+import { factorResetAvailable } from "@/lib/factor-reset-availability";
+import {
+  buildOfficerTwoFactorClaims,
+  enrolmentWaitsForSignInChallenge,
+  signInChallengeOwed,
+} from "@/lib/officer-two-factor-claims";
 import {
   passwordSignInOwesStrongerFactor,
   RECENT_AUTH_WINDOW_MS,
@@ -127,6 +172,7 @@ function fullAdminSession(state: FactorState, module: { on: boolean; verified: b
     officerTwoFactorRequired: claims.officerTwoFactorRequired,
     twoFactorSatisfiesOfficer: claims.twoFactorSatisfiesOfficer,
     officerTwoFactorGraceEndsAt: claims.officerTwoFactorGraceEndsAt,
+    officerSignInChallenge: claims.officerSignInChallenge,
   };
   return { claims, sessionUser };
 }
@@ -183,8 +229,8 @@ describe("officer lock-out walk (#4620)", () => {
           expect(next === null || next.split("?")[0] === target).toBe(true);
         });
 
-        it("reaches every enrolment page and route once any module challenge is passed", () => {
-          if (sessionUser.twoFactorRequired && !sessionUser.twoFactorVerified) return;
+        it("reaches every enrolment page and route once any sign-in challenge is passed", () => {
+          if (signInChallengeOwed(sessionUser) && !sessionUser.twoFactorVerified) return;
           for (const [path, method] of ENROLMENT_PATHS) {
             expect(
               factorGateRedirect({ sessionUser, member, pathname: path, method, now: NOW }),
@@ -314,6 +360,13 @@ describe("officer enrolment after a factor reset (#4620 review)", () => {
   const STALE = NOW.getTime() - RECENT_AUTH_WINDOW_MS - 1000;
   const SIGN_INS: RecentAuthSignInProof[] = ["password", "google", "magic-link"];
 
+  beforeEach(() => {
+    releaseSwitch.on = true;
+  });
+  afterEach(() => {
+    releaseSwitch.on = false;
+  });
+
   for (const phase of PHASES) {
     describe(phase.label, () => {
       const { claims, sessionUser } = fullAdminSession(reset, phase);
@@ -375,4 +428,322 @@ describe("officer enrolment after a factor reset (#4620 review)", () => {
       });
     });
   }
+});
+
+/**
+ * The sign-in challenge (ALP-810, INV-AUTH-012). With officer sign-in on, a
+ * required officer who has an authenticator app or a passkey owes it at every
+ * sign-in, module on or off, and an emailed code never finishes that
+ * challenge. A password, an emailed link and a Google sign-in all reach the
+ * same session (the refresh reads `signIn`, not the provider; one case each
+ * in `auth-session-refresh.test.ts`), so the walk is over factor states and
+ * the ways to finish: an app code, an emailed code, a passkey, a recovery
+ * code. A recovery code finishes the challenge but never starts the
+ * fresh-proof clock (INV-AUTH-008, `recent-auth`).
+ */
+describe("officer sign-in challenge walk (ALP-810)", () => {
+  type Finish = "TOTP" | "EMAIL" | "PASSKEY" | "RECOVERY";
+  type Who = { label: string; assignments: Array<{ role: string }>; kiosk: boolean };
+
+  const OFFICER: Who = { label: "Full Admin", assignments: [{ role: "ADMIN" }], kiosk: false };
+  const MEMBER: Who = { label: "member", assignments: [{ role: "USER" }], kiosk: false };
+  const KIOSK: Who = { label: "lodge kiosk", assignments: [{ role: "ADMIN" }], kiosk: true };
+
+  const FACTORS: FactorState[] = [
+    { name: "authenticator app", twoFactorEnabled: true, twoFactorMethod: "TOTP", hasPasskey: false, graceStartedAt: LONG_AGO, factorsResetAt: null },
+    { name: "passkey only", twoFactorEnabled: false, twoFactorMethod: null, hasPasskey: true, graceStartedAt: LONG_AGO, factorsResetAt: null },
+    { name: "emailed code and a passkey", twoFactorEnabled: true, twoFactorMethod: "EMAIL", hasPasskey: true, graceStartedAt: LONG_AGO, factorsResetAt: null },
+    { name: "emailed code only", twoFactorEnabled: true, twoFactorMethod: "EMAIL", hasPasskey: false, graceStartedAt: LONG_AGO, factorsResetAt: null },
+    { name: "emailed code only, inside grace", twoFactorEnabled: true, twoFactorMethod: "EMAIL", hasPasskey: false, graceStartedAt: AN_HOUR_AGO, factorsResetAt: null },
+    { name: "no factor", twoFactorEnabled: false, twoFactorMethod: null, hasPasskey: false, graceStartedAt: LONG_AGO, factorsResetAt: null },
+  ];
+
+  function signedIn(params: { state: FactorState; who: Who; moduleOn: boolean; release: boolean }) {
+    const { state, who, moduleOn, release } = params;
+    const claims = buildOfficerTwoFactorClaims({
+      releaseEnabled: release,
+      policyEnabled: true,
+      graceDays: GRACE_DAYS,
+      kiosk: who.kiosk,
+      canLogin: true,
+      assignments: who.assignments,
+      twoFactorEnabled: state.twoFactorEnabled,
+      twoFactorMethod: state.twoFactorMethod,
+      hasPasskey: state.hasPasskey,
+      graceStartedAt: state.graceStartedAt,
+      factorsResetAt: state.factorsResetAt,
+      zone: ZONE,
+      now: NOW,
+    });
+    const owed = signInChallengeOwed({
+      twoFactorRequired: moduleOn,
+      officerSignInChallenge: claims.officerSignInChallenge,
+    });
+    // As the refresh stamps a fresh sign-in: verified only when nothing is owed.
+    const sessionUser = {
+      id: "officer-1",
+      twoFactorRequired: moduleOn,
+      twoFactorVerified: !owed,
+      twoFactorEnrolled: isSecondFactorEnrolled(state),
+      hasPasskey: state.hasPasskey,
+      twoFactorMethod: state.twoFactorMethod,
+      officerTwoFactorRequired: claims.officerTwoFactorRequired,
+      twoFactorSatisfiesOfficer: claims.twoFactorSatisfiesOfficer,
+      officerTwoFactorGraceEndsAt: claims.officerTwoFactorGraceEndsAt,
+      officerSignInChallenge: claims.officerSignInChallenge,
+    };
+    const member = {
+      id: "officer-1",
+      email: "officer@example.test",
+      firstName: "Officer",
+      forcePasswordChange: false,
+      twoFactorEnabled: state.twoFactorEnabled,
+      twoFactorMethod: state.twoFactorMethod,
+      twoFactorLockedUntil: null,
+    };
+    return { claims, owed, sessionUser, member };
+  }
+
+  async function finishes(session: ReturnType<typeof signedIn>, state: FactorState): Promise<Finish[]> {
+    const guard = { ok: true as const, session: { user: session.sessionUser }, member: session.member };
+    routeMocks.session = guard;
+    const accepted: Finish[] = [];
+    for (const method of ["TOTP", "EMAIL", "RECOVERY"] as const) {
+      const response = await verifyCode(
+        new NextRequest("http://localhost/api/auth/2fa/verify", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ method, code: "123456" }),
+        }),
+      );
+      if (response.status === 200) accepted.push(method);
+    }
+    const passkey = authenticationAllowed({
+      ...guard,
+      request: new NextRequest("http://localhost/api/auth/2fa/webauthn/authenticate/options"),
+    } as never);
+    if (passkey === null && state.hasPasskey) accepted.push("PASSKEY");
+    return accepted.sort();
+  }
+
+  beforeEach(() => {
+    routeMocks.markTwoFactorSessionVerified.mockClear();
+    releaseSwitch.on = false;
+  });
+
+  // [factor state, module on] -> how a required officer may finish, or null
+  // when no challenge is owed at sign-in.
+  const EXPECTED: Record<string, { off: Finish[] | null; on: Finish[] | null }> = {
+    "authenticator app": { off: ["RECOVERY", "TOTP"], on: ["RECOVERY", "TOTP"] },
+    "passkey only": { off: ["PASSKEY"], on: ["PASSKEY"] },
+    // Module on, this officer's emailed code stops counting (the plan's
+    // called-out change); the passkey and a recovery code still do.
+    "emailed code and a passkey": { off: ["PASSKEY", "RECOVERY"], on: ["PASSKEY", "RECOVERY"] },
+    "emailed code only": { off: null, on: ["EMAIL", "RECOVERY"] },
+    "emailed code only, inside grace": { off: null, on: ["EMAIL", "RECOVERY"] },
+    // Nothing enrolled: the gate sends them to enrol, not to verify.
+    "no factor": { off: null, on: [] },
+  };
+
+  for (const state of FACTORS) {
+    for (const moduleOn of [false, true]) {
+      it(`${state.name}, module ${moduleOn ? "on" : "off"}: who is challenged, how they finish, and that they get in`, async () => {
+        const session = signedIn({ state, who: OFFICER, moduleOn, release: true });
+        const expected = EXPECTED[state.name][moduleOn ? "on" : "off"];
+
+        expect(session.owed).toBe(expected !== null);
+        if (session.owed) {
+          expect(await finishes(session, state)).toEqual(expected);
+        }
+
+        // Before finishing, the gate sends them somewhere they may open.
+        const first = factorGateRedirect({
+          sessionUser: session.sessionUser,
+          member: session.member,
+          pathname: "/admin",
+          callbackPath: "/admin",
+          now: NOW,
+        });
+        if (session.owed) {
+          expect(first).toMatch(expected?.length ? /^\/login\/verify\?/ : /^\/login\/enroll\?/);
+        }
+        if (first !== null) {
+          expect(isOfficerEnrolmentPathAllowed(first.split("?")[0], "GET")).toBe(true);
+        }
+
+        // After finishing (or with nothing owed), an officer who satisfies the
+        // rule, or is still in grace, is let in; anyone else is sent to enrol.
+        const after = factorGateRedirect({
+          sessionUser: { ...session.sessionUser, twoFactorVerified: true },
+          member: session.member,
+          pathname: "/admin",
+          callbackPath: "/admin",
+          now: NOW,
+        });
+        const inGrace =
+          session.claims.officerTwoFactorGraceEndsAt !== null &&
+          session.claims.officerTwoFactorGraceEndsAt > NOW.getTime();
+        expect(after).toBe(
+          session.claims.twoFactorSatisfiesOfficer || inGrace
+            ? null
+            : "/login/enroll?callbackUrl=%2Fadmin",
+        );
+      });
+    }
+  }
+
+  it("never lets an emailed code finish an officer's challenge, and never counts it as a miss", async () => {
+    const state = FACTORS.find((entry) => entry.name === "emailed code and a passkey")!;
+    const session = signedIn({ state, who: OFFICER, moduleOn: false, release: true });
+    routeMocks.session = { ok: true, session: { user: session.sessionUser }, member: session.member };
+    const response = await verifyCode(
+      new NextRequest("http://localhost/api/auth/2fa/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ method: "EMAIL", code: "123456" }),
+      }),
+    );
+    expect(response.status).toBe(403);
+    expect(routeMocks.markTwoFactorSessionVerified).not.toHaveBeenCalled();
+  });
+
+  for (const who of [MEMBER, KIOSK]) {
+    it(`does not challenge a ${who.label} with the module off, whatever they hold`, () => {
+      for (const state of FACTORS) {
+        expect(signedIn({ state, who, moduleOn: false, release: true }).owed).toBe(false);
+      }
+    });
+  }
+
+  it("a module-on club challenges the same people with officer sign-in off and on", () => {
+    for (const who of [OFFICER, MEMBER, KIOSK]) {
+      for (const state of FACTORS) {
+        const off = signedIn({ state, who, moduleOn: true, release: false });
+        const on = signedIn({ state, who, moduleOn: true, release: true });
+        expect(on.owed).toBe(off.owed);
+      }
+    }
+  });
+
+  // A new factor waits for the sign-in challenge only when the member already
+  // holds one that answers it; that member can always finish with it. A
+  // member with nothing enrolled is never held back, so enrolment stays their
+  // way in.
+  it("holds enrolment back only from someone who can finish the challenge", async () => {
+    for (const who of [OFFICER, MEMBER, KIOSK]) {
+      for (const state of FACTORS) {
+        for (const moduleOn of [false, true]) {
+          for (const release of [false, true]) {
+            const session = signedIn({ state, who, moduleOn, release });
+            const factors = {
+              twoFactorEnabled: state.twoFactorEnabled,
+              hasPasskey: state.hasPasskey,
+            };
+            const waits = enrolmentWaitsForSignInChallenge({ ...session.sessionUser, ...factors });
+            const label = `${who.label}, ${state.name}, module ${moduleOn}, release ${release}`;
+            expect(waits, label).toBe(session.owed && isSecondFactorEnrolled(state));
+            if (waits) {
+              expect((await finishes(session, state)).length, label).toBeGreaterThan(0);
+            }
+            expect(
+              enrolmentWaitsForSignInChallenge({
+                ...session.sessionUser,
+                ...factors,
+                twoFactorVerified: true,
+              }),
+              label,
+            ).toBe(false);
+          }
+        }
+      }
+    }
+  });
+
+  // Owner decision, 30 Nov 2026 (#4620). The rule above holds a member who
+  // has lost their only factor at the challenge: they cannot finish it and
+  // may not add another. Wherever that can happen the Full Admin reset is
+  // open (the operator command asks the same rule), module on with officer
+  // sign-in still off included. After it they hold nothing, so nothing holds
+  // enrolment back and they set a factor up again.
+  it("gives anyone who can be held at a challenge an admin reset, and enrolment after it", () => {
+    let heldUnderModuleAlone = 0;
+    for (const who of [OFFICER, MEMBER]) {
+      for (const state of FACTORS) {
+        for (const moduleOn of [false, true]) {
+          for (const release of [false, true]) {
+            releaseSwitch.on = release;
+            const label = `${who.label}, ${state.name}, module ${moduleOn}, release ${release}`;
+            const before = signedIn({ state, who, moduleOn, release });
+            const held = enrolmentWaitsForSignInChallenge({
+              ...before.sessionUser,
+              twoFactorEnabled: state.twoFactorEnabled,
+              hasPasskey: state.hasPasskey,
+            });
+            if (held) expect(factorResetAvailable(moduleOn), label).toBe(true);
+            if (held && moduleOn && !release) heldUnderModuleAlone += 1;
+            // Never open where nobody is made to hold a factor.
+            expect(factorResetAvailable(moduleOn), label).toBe(moduleOn || release);
+
+            const cleared: FactorState = {
+              name: "after the reset",
+              twoFactorEnabled: false,
+              twoFactorMethod: null,
+              hasPasskey: false,
+              graceStartedAt: state.graceStartedAt,
+              factorsResetAt: NOW,
+            };
+            const after = signedIn({ state: cleared, who, moduleOn, release });
+            expect(
+              enrolmentWaitsForSignInChallenge({
+                ...after.sessionUser,
+                twoFactorEnabled: false,
+                hasPasskey: false,
+              }),
+              label,
+            ).toBe(false);
+            // Whoever must hold a factor may set one up again. Anyone else
+            // is not asked to, exactly as before the reset.
+            if (moduleOn || after.claims.officerTwoFactorRequired) {
+              expect(
+                authenticatorEnrolmentBlock({
+                  twoFactorRequired: moduleOn,
+                  twoFactorVerified: after.sessionUser.twoFactorVerified,
+                  officerTwoFactorRequired: after.claims.officerTwoFactorRequired,
+                  twoFactorSatisfiesOfficer: after.claims.twoFactorSatisfiesOfficer,
+                  twoFactorEnabled: false,
+                  twoFactorMethod: null,
+                }),
+                label,
+              ).toBeNull();
+            }
+            if (moduleOn) {
+              expect(
+                factorGateRedirect({
+                  sessionUser: after.sessionUser,
+                  member: { twoFactorEnabled: false, forcePasswordChange: false },
+                  pathname: "/admin",
+                  callbackPath: "/admin",
+                  now: NOW,
+                }),
+                label,
+              ).toMatch(/^\/login\/enroll\?/);
+            }
+          }
+        }
+      }
+    }
+    // Not vacuous: the module alone does hold people, a passkey-only member
+    // among them, and those are the cases the decision opened the reset for.
+    expect(heldUnderModuleAlone).toBeGreaterThan(0);
+  });
+
+  it("is inert while officer sign-in is switched off: the module alone decides", () => {
+    for (const state of FACTORS) {
+      for (const moduleOn of [false, true]) {
+        const session = signedIn({ state, who: OFFICER, moduleOn, release: false });
+        expect(session.claims.officerSignInChallenge).toBe(false);
+        expect(session.owed).toBe(moduleOn);
+      }
+    }
+  });
 });

@@ -150,6 +150,24 @@ describe("two-factor verification completion", () => {
     },
   );
 
+  // #5610: an authenticator code is accepted once, so a second submit of the
+  // same code would be counted as a failure. The form stays disabled from the
+  // first submit until the page unloads, including after the accepted response.
+  it("MUTATION: submits one code once, and stays disabled after it is accepted while the page unloads", async () => {
+    const fetchMock = vi.fn(async () => response({ success: true }));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<TwoFactorVerifyPanel callbackUrl={deepLink} enrolledMethod="TOTP" />);
+    const field = screen.getByLabelText("Two-factor code");
+    fireEvent.change(field, { target: { value: "123456" } });
+    fireEvent.submit(field.closest("form")!);
+    fireEvent.click(screen.getByRole("button", { name: "Verify" }));
+    await waitFor(() => expect(replaceDocument).toHaveBeenCalledExactlyOnceWith(deepLink));
+
+    expect(screen.getByRole("button", { name: "Verify" })).toBeDisabled();
+    fireEvent.submit(field.closest("form")!);
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
   it("replaces a private invite destination without rendering it into attributes", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => response({ success: true })));
     const { container } = render(<TwoFactorVerifyPanel callbackUrl={privateInvite} enrolledMethod="TOTP" />);
@@ -208,6 +226,32 @@ describe("passkey on the sign-in challenge (#4617)", () => {
     expect(screen.getByRole("button", { name: "Use your passkey" })).toBeVisible();
     expect(screen.queryByLabelText("Two-factor code")).toBeNull();
     expect(screen.queryByRole("button", { name: "Verify" })).toBeNull();
+  });
+});
+
+describe("an officer's sign-in challenge (ALP-810)", () => {
+  it("offers the passkey and a recovery code, never the emailed code", () => {
+    render(
+      <TwoFactorVerifyPanel
+        callbackUrl={deepLink}
+        enrolledMethod="EMAIL"
+        hasPasskey
+        emailAccepted={false}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Use your passkey" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: /Email/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Send email code/ })).toBeNull();
+    expect(screen.getByRole("button", { name: /Recovery/ })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByLabelText("Recovery code")).toBeVisible();
+  });
+
+  it("keeps the app code for an officer on the authenticator app", () => {
+    render(
+      <TwoFactorVerifyPanel callbackUrl={deepLink} enrolledMethod="TOTP" emailAccepted={false} />,
+    );
+    expect(screen.getByRole("button", { name: /App/ })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByLabelText("Two-factor code")).toBeVisible();
   });
 });
 

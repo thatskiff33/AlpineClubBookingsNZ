@@ -15,11 +15,17 @@ import {
  * gets 401. A signed-in caller whose `lastAuthenticatedAt` is missing or
  * older than five minutes gets the typed 403 the confirm dialog recognises.
  * Callers keep using the session from their own authorisation guard.
- * The session reader is loaded only when the switch is on, so a route that
+ * The session reader is loaded only when the check runs, so a route that
  * calls this check does not pull the sign-in stack while the check is off.
+ *
+ * `whileReleaseOff` is for the lost-factor reset only: that route is open
+ * under the club-wide two-factor module before the switch is on
+ * (`factorResetAvailable`), and it keeps its fresh proof there.
  */
-export async function requireRecentAuth() {
-  if (!OFFICER_SIGN_IN_ENFORCED) {
+export async function requireRecentAuth(
+  options: { whileReleaseOff?: boolean } = {},
+) {
+  if (!OFFICER_SIGN_IN_ENFORCED && options.whileReleaseOff !== true) {
     return { ok: true as const };
   }
 

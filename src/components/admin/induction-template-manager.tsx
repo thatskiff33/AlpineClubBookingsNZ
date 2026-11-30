@@ -363,7 +363,7 @@ export function InductionTemplateManager() {
       {viewOnlyBanner}
     <Card>
       <CardHeader>
-        <CardTitle>Induction checklist templates</CardTitle>
+        <CardTitle headingLevel={2}>Induction checklist templates</CardTitle>
         <CardDescription>
           The active template is used for new inductions. Templates already used
           for an induction are locked — duplicate them to make a new version.

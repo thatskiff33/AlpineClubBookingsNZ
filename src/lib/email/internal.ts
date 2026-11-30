@@ -40,7 +40,7 @@ import {
   type DeliveryClearance,
   type DeliveryGrounds,
 } from "@/lib/environment-delivery-policy";
-import { mailServiceForDeliveryMode } from "./provider-message-id";
+import { mailServiceForDelivery } from "./provider-message-id";
 
 /**
  * What a provider hands back once it has accepted a message.
@@ -114,7 +114,7 @@ export async function getEmailTransporter(clearance: DeliveryClearance) {
   return {
     transporter: cachedTransporter,
     modeLabel: config.modeLabel,
-    mailService: mailServiceForDeliveryMode(config.mode),
+    mailService: mailServiceForDelivery(config.mode, config.relayService ?? null),
   };
 }
 

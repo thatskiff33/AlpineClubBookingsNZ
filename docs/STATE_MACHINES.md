@@ -698,8 +698,9 @@ refunds keep the applied rows) or settled without cash (the fully-credit-covered
 $0 SUCCEEDED payment, whose cancel takes the paid path and may tier the restore
 to 0). The daily credit-reconciliation cron alerts
 (alert-only, no auto-heal — a post-fix hit is a new regression) on any CANCELLED
-booking still holding orphaned applied credit, and
-`scripts/backfill-orphaned-applied-credits.ts` heals pre-fix orphans.
+booking still holding orphaned applied credit, Stuck States lists each one
+(`INV-PAY-166`), and `scripts/backfill-orphaned-applied-credits.ts` heals
+pre-fix orphans.
 
 ### BookingEvent Scope
 
@@ -2681,6 +2682,16 @@ OPEN -> COMPLETED   (#3032: and the confirmed amount now MOVES, down whichever o
                      holds one amount. `INV-PAY-100`.) A Xero modification
                      credit note for the same amount is queued on the same anchor
                      after the commit, through `queueXeroBookingEditSettlement`.)
+OPEN -> COMPLETED   (#5005 child D, `INV-PAY-165`: a cancelled imported
+                     booking's own hand-back only, "Give as account credit",
+                     finance:edit. Claimed on status OPEN and the amount shown,
+                     under lock(1), the booking row, the member's credit ledger
+                     and the Payment row; then the refund allocation, the
+                     CANCELLATION_REFUND credit and its CREDITED event, the
+                     task's `settledAsCreditId`, the journal debt withdrawn and,
+                     with Xero on, the account-credit note's outbox row, all in
+                     the claim's transaction. A task claimed either way cannot
+                     be claimed the other.)
 OPEN -> DISMISSED   (#3030: for an `EDIT_FINANCIAL_REVIEW` task this means
                      REVIEWED, AND THIS SYSTEM MOVED NO MONEY for that occurrence
                      - a real decision, which is why it is not the same thing as
@@ -2712,8 +2723,7 @@ DISMISSED -> OPEN   (#3498, owner decision D2: an officer with finance:edit puts
                      who dismissed the row, when, and what they said - the claim
                      clears all three off the row, so that entry is the only
                      place they survive. Everything the OPEN status governs
-                     re-arms with it: the pending-review fence, and the
-                     member-facing banner. See `INV-PAY-099`. Since #4343 an
+                     re-arms with it. See `INV-PAY-099`. Since #4343 an
                      `EDIT_FINANCIAL_REVIEW` is refused on this arm, before the
                      claim, and nothing is written: officer edit reviews are
                      retired. Remaining OPEN rows of that kind are settled or
@@ -3077,24 +3087,18 @@ There are FOUR creators, and only the first, second and fourth ever make an OPEN
   the state and #3032 the settlement and the fence; #3031, #3032 and #3166 added
   the raise callers, and #4317 removed every one of them.
 
-**#3032: while a review is OPEN, a MONEY-AFFECTING edit to that booking is
-refused** (legacy: only a review raised before #4317 can be OPEN).
-`assertNoPendingEditFinancialReview` (`src/lib/edit-financial-review.ts`)
-is called by the batch, date and guest-removal edit services, the guest-add route
-and the acceptance re-price under their locks, on
-the post-lock re-read and before any write, and answers `409` with the code
-`EDIT_FINANCIAL_REVIEW_PENDING`. It is deliberately narrow. An identity-only edit,
-a credit election and the price-preserving admin date shift are not fenced,
-because none of them reads the booking's stored money. Nor is a CONSENT-AUTHORITY
-removal (`CONSENT_DECLINE` / `CONSENT_EXPIRY`): owner decision D-14 says a member
-who never consented must always be able to come off a booking, so that removal
-proceeds rather than being held behind a pricing question nobody has answered.
-No removal parks its money since #4317, so the exemption's only effect is that
-the fence does not refuse it. The removal already credited the guest, so
+**An OPEN review no longer refuses an edit** (#4344 wave C2). #3032's
+pending-review fence refused a money-affecting edit while a review on the
+booking was OPEN, with a `409` coded `EDIT_FINANCIAL_REVIEW_PENDING`; a
+consent-authority removal (owner decision D-14) was exempt. Wave C2 removed the
+fence and its pending-review banner, list label, pay-link note and email note.
+That rests on no review being OPEN: #4343's clean-up settles them, and the
+owner confirms its census reads zero before this release serves. A consent removal that came
+off while a review was open already credited the guest, so
 `bookings:edit-review-cleanup` dismisses the review that guest was on instead of
 settling it, and its own completion is refused under the same lock if a removal
-lands mid-run. An officer settling it by hand is warned, not refused (owner,
-24 Oct 2026).
+lands mid-run. An officer cannot close one by hand: the task route refuses an
+edit review (wave C1).
 
 The transition is a status-fenced conditional update, so a double click can
 never double-apply the allocation, and the row is never processed by any cron —
@@ -3143,6 +3147,20 @@ bridge, a category with no current entrance schedule reads its deprecated
 granular/flat mapping amount; a current schedule always wins.
 
 ## Membership Subscription Charge Lifecycle
+
+A birthday adjustment starts `PENDING`. A top-up follows its linked invoice's
+payment status, or becomes `VOIDED` if that invoice is voided or deleted. A
+credit waits while its season has no invoice, or Xero holds that invoice
+voided, deleted or not yet approved. It is only ever settled against the
+season charge it was measured from: if that charge is voided and the season
+billed on another, or the season ends without one, the operation fails for
+Finance and the adjustment stays `PENDING`. It reserves its season invoice, and
+the share of the credit that invoice still owes, before sending a note to Xero.
+A retry uses that same invoice and share even if its balance has changed. It
+becomes `CREDITED_ON_INVOICE` after allocation, in the transaction that posts a
+member credit lot for any remainder, or `CREDITED_TO_ACCOUNT` (the invoice was
+paid) in the transaction that posts its member credit lot and queues the note.
+Neither outcome is eligible to grant another credit.
 
 ```text
 annual preview (read-only) -> explicit unchanged-token confirmation -> QUEUED
@@ -4470,12 +4488,23 @@ A `QUEUED` row a crash strands is settled by the retry job (#5298,
 `INV-INT-043`). `EmailLog.handoverState` records how far the send got: the
 sender writes `PENDING` with the row, and moves it to `STARTED` with one guarded
 `updateMany` (id, `QUEUED`, `PENDING`, attempts 1) before it calls the mail server; a lost
-or failed claim sends nothing (`handover_lost`). Each other write the sender
-makes to its row is guarded on the row still being its own (`PENDING` before
-the claim, the claim's `STARTED` after it), so a sender that stalls past the
-threshold cannot undo the sweep. The retry job's own claim also writes
-`STARTED`, and its FAILED write after a failed replay is guarded on that claim. Null means the previous release wrote the row. Before it
-selects, each run takes up to 50 rows `QUEUED` for more than 30 minutes (or
+or failed claim sends nothing (`handover_lost`). A null `handoverState` means the
+previous release wrote the row. The mail server offers no idempotency key or delivery
+confirmation, so a row that may have reached it is never re-sent automatically. Each
+other write the sender makes to its row is guarded on the row still being its own
+(`PENDING` before the claim, the claim's `STARTED` after it), so a sender that stalls
+past the threshold cannot undo the sweep.
+
+The retry job is guarded the same way (#5569). Its claim also writes `STARTED`; every
+write after the claim (a replay's SENT or FAILED) is guarded on the row as the claim
+left it, and every write before the claim (a blocked address, "No emails", a booking
+email with no booking) on the row as the job read it. A late SENT that matches nothing
+is only logged, as the email went out. It stores no mail-server id on the row, so a
+bounce report about that copy matches no row; the address is still blocked, and the id
+is in the log. A slow re-send that overlaps an officer's Try again can still reach the
+member twice, and the queue warns the officer of that before Try again.
+
+Before it selects, each run takes up to 50 rows `QUEUED` for more than 30 minutes (or
 `replayInFlightWindowMs()` if longer) and less than 7 days, each with a write
 guarded on the row as read:
 
@@ -4504,8 +4533,12 @@ review queue marks an `UNCONFIRMED` row "May already have been delivered"; its
 
 Bounce and complaint reports (#5469, owner decisions of 27 and 28 Nov 2026,
 `INV-INT-044`). Each mail service's report becomes one neutral event
-(`email/delivery-feedback.ts`; SES's adapter is `email/ses-feedback.ts`), and
-one rule acts on it. It records the address's suppression as before: a
+(`email/delivery-feedback.ts`; SES's adapter is `email/ses-feedback.ts`, and
+SMTP2GO's, Mailgun's, Postmark's, SendGrid's and Resend's are in
+`email/mail-feedback/` behind one authenticated webhook, #5520 and
+`INV-INT-047`), and one rule acts on it. A relay service's deferral, a delay
+it is still retrying, is not a bounce and changes nothing; nor is the service
+declining to send to an address already on its own suppression list. It records the address's suppression as before: a
 complaint or a permanent bounce suppresses at once, a temporary bounce from
 the second on, decided by the event's kind (the provider's labels are kept
 for display only). A bounce, permanent or temporary, moves to `BOUNCED` only
@@ -4539,9 +4572,14 @@ again toward suppression, and finds the alert's claim kept (`INV-INT-039`).
 Which row a report names: the one whose `providerMessageId` matches the id
 the service gave the message. Both send paths store that id from the
 server's reply to a successful send (`email/provider-message-id.ts`, one entry
-per recognised service; only SES, recognised from `USE_AWS_SES`, whose reply is
+per recognised service; SES, recognised from `USE_AWS_SES`, whose reply is
 `250 Ok <id>`), only in SES's documented shape (hex groups joined by hyphens,
-at most 128 characters, lower-cased); any other reply stores nothing. When no
+at most 128 characters, lower-cased); any other reply stores nothing. A relay
+service `EMAIL_RELAY_SERVICE` declares (#5520) is read the same way: SMTP2GO's
+`250 OK id=<id>` and SendGrid's `250 Ok: queued as <id>`, kept in their letter
+case; Mailgun and Resend name no id, so their emails are found by Message-ID;
+and each Postmark send carries an id the app makes, as Postmark metadata,
+which the row stores and Postmark's reports return. When no
 row has the report's id, the row whose `messageId` the report carries is
 matched instead, whatever id it stored (a Message-ID names one message): the
 Message-ID header the mail library generated, which SES replaces on the way out and
@@ -5597,14 +5635,18 @@ awaiting send, 15 minutes on -> once-ever-alert-sweep gives it back -> no claim
 no claim -> the caller's next run claims and sends
 raised-once alert -> stored owed row -> sweep re-sends while no claim holds it
   -> settled once kept; dropped with an error after 7 days
+owed row refused by the database -> spool file (one per key) -> sweep renames
+  it to a claim, writes the owed row, deletes the claim -> as a stored owed row
+  above; refused for 7 days -> dropped with an error
 ```
 
 The give-back and the first email row race on the `AlertCooldown` row's lock:
 whichever commits first wins, and the loser changes nothing, so the sweep never
 makes a second send (`INV-INT-042`). A claim taken before #5255 has no mark and
-is never swept. Known limits, not owner-accepted: an alert raised while every
-database write fails (#5297). An email row a crash leaves `QUEUED` is settled
-by the stranded-email sweep (#5298, `INV-INT-043`).
+is never swept. An owed row raised while every database write fails is kept on
+disk and written by the sweep's first step, before it sends (#5297,
+`INV-INT-046`). An email row a crash leaves `QUEUED` is settled by the
+stranded-email sweep (#5298, `INV-INT-043`).
 
 ### Shared Xero inbound run authority (#4432)
 
@@ -6232,11 +6274,14 @@ To verify: `saved-card-charge-claim.test.ts`, `cron-confirm-pending.test.ts`
 ## Two-Factor Login Lifecycle
 
 ```text
-password accepted -> JWT session issued with twoFactorVerified=false
-module off -> session treated verified for normal routing
+password, emailed link or Google accepted -> JWT session issued with twoFactorVerified=false
+no challenge owed (signInChallengeOwed: module off, no officer challenge) -> session treated verified for normal routing
 module on + unenrolled -> protected layout redirects to /login/enroll
 module on + enrolled -> protected layout redirects to /login/verify
+required officer with an app or passkey (officerSignInChallenge, module on or off) -> /login/verify (ALP-810)
+  app code, passkey or recovery code -> verified; emailed code -> 403, not counted, session stays unverified
 valid TOTP/email/recovery code -> server mints `<KIND>.<secret>` (the whole token is hashed, short TTL)
+TOTP code -> its time step claimed once (stored step null or lower, and no lock in force -> set; else refused as a wrong code)
 session update carrying that token -> jwt callback consumes it -> twoFactorVerified=true
 client-forged session update without a valid token -> ignored, session stays unverified
 invalid attempts -> per-member counter increments -> 15 minute lockout after 5 failures
@@ -6245,10 +6290,18 @@ verification accepted -> replace document at server-resolved destination
 rejected or failed request -> retain challenge and correction flow, no navigation
 ```
 
+Failed attempts recorded at the same moment are each counted: the counter is a
+database-side increment, and it is reset only beside a lock, which never moves
+backwards. No authenticator, emailed or recovery code is accepted while the
+member is locked out, even when the lock was written after the request checked
+for one; a passkey (a signature, not a guessable code) is refused by the
+lockout check its sign-in starts with (#5610).
+
 To verify: Auth.js JWT callback claim handling, challenge-token single-use
 consumption, protected route-group layout redirects, API guard rejection,
-email-code expiry, TOTP skew window, recovery code single-use consumption, and
-lockout reset after successful verification. The two successful panel exits share
+email-code expiry, TOTP skew window, TOTP single use (`INV-AUTH-014`:
+`two-factor-totp-single-use.test.ts` and its `.realdb.test.ts` race), recovery
+code single-use consumption, and lockout reset after successful verification. The two successful panel exits share
 one local document-replacement function (`window.location.replace`); destination
 selection stays server-side, including safe deep links and nonce-bound private
 family-invite returns. Neither exit renders that destination in a DOM attribute.
@@ -6308,7 +6361,9 @@ challenge claims, and one of two counter updates).
 
 Who must hold an authenticator app or a passkey (`INV-AUTH-012`). The
 requirement is recomputed on every session refresh. Nothing here runs until
-#4620 sets `OFFICER_SIGN_IN_ENFORCED`.
+#4620 sets `OFFICER_SIGN_IN_ENFORCED`, except the reset: it also runs while
+the club-wide module is on (`factorResetAvailable`), for any member, and
+stamps no grace until the switch is on.
 
 ```text
 not required -> required: becomes Full Admin, gains a role that requires it, or the club turns the policy on
@@ -6325,6 +6380,8 @@ reset -> in grace: a member reset before the rule reached them, on first exposur
 reset -> enrolled: enrolment from a session issued after the reset; an older session gets 409
   enrolling also needs a recent proof (INV-AUTH-008): a sign-in from the last 5 minutes, or a password confirmation
 required -> not required: the role or policy goes, or the member can no longer sign in
+enrolled, any sign-in -> challenge owed until an app code, a passkey or a recovery code passes (ALP-810)
+challenge owed, a factor held -> no new factor enrolled until it passes; nothing held -> enrolment open (ALP-810)
 ```
 
 To verify: `officer-two-factor-required.test.ts` (who is required, grace on the
@@ -6332,7 +6389,9 @@ club calendar at 0, 14 and 60 days, no grace after a reset, first grace for a
 member reset before promotion),
 `officer-two-factor-gate-callers.test.ts` (the allowlist and every gate
 caller), `officer-factor-reset-route.test.ts` (each refusal of the reset
-route), and `webauthn.test.ts` (the last passkey is kept, under the member lock).
+route), `webauthn.test.ts` (the last passkey is kept, under the member lock),
+and `officer-lockout-walk.test.ts` (who is challenged at sign-in, module on and
+off, how each factor state finishes, and that each still gets in).
 
 ## Password Sign-In Throttle (#4609)
 
@@ -6581,8 +6640,9 @@ date-only comparison in NZ time, and dismissal invalidation keyed on
 ## Paid-booking import batch lifecycle (#5005 child A)
 
 The [import engine](design/booking-import.md) records each booking separately,
-so a stopped batch resumes without creating a second booking. It has no route
-or screen yet.
+so a stopped batch resumes without creating a second booking. Admin → Bookings
+→ Import Paid Bookings drives it (child C): confirm and reverse each run in
+bounded slices the screen repeats.
 
 | Entity | From | To | Guard and effect |
 | --- | --- | --- | --- |
@@ -6591,10 +6651,13 @@ or screen yet.
 | Row | PENDING | IMPORTED | Under global, lodge and member-night locks, repeat all checks; status-guarded claim; booking, cash settlement (or free confirmation), ledger, journal and events commit together. |
 | Row | PENDING | REFUSED | A failed under-lock check rolls back the booking; a PENDING-guarded write records the reason. |
 | Batch | OPEN | COMPLETED | No PENDING rows remain; guarded update records completion once. |
+| Batch | COMPLETED | REVERSED | Child B: the first reversal run claims it with a status-guarded update and records who and when. An OPEN batch cannot be reversed. |
+| Row | IMPORTED | REVERSED | Child B: only while untouched (`INV-PAY-164`). Claimed under the manual reversal's locks, in the transaction that takes the payment back (a free stay: under global and lodge locks). The booking is then cancelled with no email. |
 
-IMPORTED and REFUSED rows are terminal for this engine. Repeated confirms find
-the same batch and skip decided rows. A new file may retry a refused reference;
-the partial unique index excludes only IMPORTED rows. REVERSED values and actor
-columns reserve the schema for child B; no reversal transition is implemented
-here. Confirm refuses an already REVERSED batch. Children C, D and E add access,
-refund-as-credit and part-paid support respectively.
+IMPORTED rows stay IMPORTED when kept by a reversal; REFUSED and REVERSED rows
+are terminal. Repeated confirms find the same batch and skip decided rows. A
+new file may retry a refused or reversed reference; the partial unique index
+covers only IMPORTED rows. Confirm refuses a REVERSED batch. A REVERSED row
+whose booking is not yet cancelled is finished by the next reversal run.
+Children C, D and E add access, refund-as-credit and part-paid support
+respectively.

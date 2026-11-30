@@ -14,7 +14,6 @@ import { ibSettlementFigureParagraph } from "@/lib/ib-settlement-figure-note";
 import { duplicateCaptureKeptAction, duplicateCaptureKeptParagraph } from "@/lib/duplicate-capture-kept-note";
 import { supersededCaptureRefusedAction, supersededCaptureRefusedParagraph } from "@/lib/superseded-capture-refused-note";
 import {
-  adminSplitSettlementCancelledLeadParagraph,
   adminSplitSettlementUnpaidLeadParagraph,
   checkoutDayChoreNote,
   duplicateCaptureRefundOutcomeParagraph,
@@ -34,12 +33,12 @@ import {
 import { bookingPaymentDueNote } from "@/lib/email-payment-due-note";
 import { FALLBACK_LODGE_CAPACITY } from "@/lib/lodge-capacity";
 import { BOOKING_URL_TEMPLATE_NAMES } from "@/lib/booking-email-template-contract";
-import { bookingModificationTypeLabel } from "@/lib/booking-money-lines";
-import { bookingBumpReason } from "@/lib/booking-bump-reason";
 import {
-  organiserJoinerAppealRefundSentence,
-  refundRequestApprovedRefundSentence,
-} from "@/lib/booking-modified-email-copy";
+  requiredTokenLinkValue,
+  sampleTokenLinkData,
+} from "@/lib/email-token-links";
+import { refundRequestApprovedRefundSentence } from "@/lib/booking-modified-email-copy";
+import { TEMPLATE_SAMPLE_VALUE_OVERRIDES } from "@/lib/email-message-template-sample-overrides";
 
 type EmailTemplateAudience = "member" | "admin" | "system";
 export type NotificationDeliveryModeValue = "always" | "content_only" | "disabled";
@@ -145,6 +144,9 @@ export const EXTRA_TEMPLATE_TOKENS: Partial<Record<EmailAuditTemplateName, strin
   "booking-review-rejected": ["adminNotes"],
   "split-guest-portion-cancelled": ["bookingReference"],
   "membership-payment-recorded": ["amount"],
+  // #5501: the raw page title behind the composed {{pageTitleLine}}, so an
+  // override saved when the default wrote `Page: {{pageTitle}}` keeps saving.
+  "admin-issue-report": ["pageTitle"],
   // Split-booking parent (#738): a pre-composed sentence describing the
   // provisional non-member portion; empty for a non-split confirmation.
   // #2267: the legacy per-piece promo and door-code tokens left the default
@@ -267,9 +269,6 @@ export const EXTRA_TEMPLATE_TOKENS: Partial<Record<EmailAuditTemplateName, strin
   "age-up-parent-email-handoff": ["targetAgeTier", "targetAgeTierMinAge"],
   "booking-request-verification": ["verifyUrl"],
   "booking-request-approved": ["payUrl"],
-  // #1967/#1994: the send passes a pre-built {{payUrl}} alongside the raw
-  // {{token}}, so allow admins to reference it in an override (mirrors
-  // booking-request-approved).
   "split-guest-payment-link": ["payUrl"],
   "booking-request-quote": ["respondUrl"],
 };
@@ -359,30 +358,21 @@ const REQUIRED_TEMPLATE_TOKENS: Partial<Record<EmailAuditTemplateName, string[]>
   "group-organiser-extra-invoice": [
     "joinerName", "changeSummary", "additionalAmount", "xeroInvoiceNumber",
   ],
-  "password-reset": ["token"],
-  "officer-factor-reset": ["firstName"],
-  "admin-password-reset": ["token"],
-  "member-setup-invite": ["token"],
-  // #2034: the tokenised /login/magic?token=<token> link is the essential body
-  // content — the required "token" blocks an override that drops the sign-in
-  // link. Sensitive-log redaction is driven separately by
+  // INV-AUTH-015: a template that carries a single-use link (sign-in, reset,
+  // verification, invitation, pay…) also requires that link's whole value, read
+  // from TOKEN_LINK_TEMPLATES in src/lib/email-token-links.ts, so it is not
+  // repeated here. Sensitive-log redaction is driven separately by
   // SENSITIVE_EMAIL_LOG_TEMPLATES in src/lib/email/internal.ts.
-  "magic-link-login": ["token"],
-  "email-verification": ["token"],
-  "email-change-verification": ["newEmail", "token"],
+  "officer-factor-reset": ["firstName"],
+  "email-change-verification": ["newEmail"],
   "email-change-notification": ["newEmail"],
-  "nomination-request": ["applicantName", "token"],
-  "partner-invite": ["inviterName", "token"],
+  "nomination-request": ["applicantName"],
+  "partner-invite": ["inviterName"],
   "partner-invite-claimed": ["firstName", "groupName"],
   "partner-link-request": ["requesterName"],
   "partner-link-confirmed": ["partnerName"],
   "partner-link-removed": ["partnerName"],
-  "membership-application-approved": ["token"],
-  "membership-cancellation-confirmation": [
-    "participantName",
-    "requesterName",
-    "token",
-  ],
+  "membership-cancellation-confirmation": ["participantName", "requesterName"],
   "membership-cancellation-submitted": ["participantSummary", "reviewUrl"],
   "membership-cancellation-approved": ["participantName"],
   "membership-cancellation-rejected": ["participantName"],
@@ -417,7 +407,6 @@ const REQUIRED_TEMPLATE_TOKENS: Partial<Record<EmailAuditTemplateName, string[]>
     "reason",
     "reviewUrl",
   ],
-  "age-up-invitation": ["token"],
   "age-up-parent-email-handoff": ["memberName"],
   "website-contact": ["name", "email", "message"],
   "admin-email-failure": [
@@ -426,14 +415,6 @@ const REQUIRED_TEMPLATE_TOKENS: Partial<Record<EmailAuditTemplateName, string[]>
     "attemptCount",
   ],
   "bulk-communication": ["adminEnteredBody"],
-  "booking-request-verification": ["token"],
-  "booking-request-approved": ["token"],
-  // #1967/#1994: the tokenised /pay/<token> bearer link is the essential body
-  // content — the required "token" blocks an override that drops the pay link.
-  // Sensitive-log redaction is driven separately by SENSITIVE_EMAIL_LOG_TEMPLATES
-  // in src/lib/email/internal.ts, which already contains this template.
-  "split-guest-payment-link": ["token"],
-  "booking-request-quote": ["token"],
   "admin-booking-request-pending": ["requesterName", "reviewUrl"],
   "admin-booking-request-hold-expired": ["requesterName", "reviewUrl"],
   // #2012: terminal notice — requesterName identifies the requester and
@@ -546,7 +527,6 @@ const REQUIRED_TEMPLATE_TOKENS: Partial<Record<EmailAuditTemplateName, string[]>
   // (#2362), so neither its old raw id nor bookingUrl can be required.
   "booking-review-approved": [],
   "induction-sign-off-request": ["inductionUrl"],
-  "school-attendee-confirmation": ["token"],
   // #2550: the whole point of the message is the ask and the count it is about,
   // and the one sentence whose urgency escalates as check-in approaches. An
   // override that drops any of the three leaves a member with a nudge that does
@@ -555,7 +535,6 @@ const REQUIRED_TEMPLATE_TOKENS: Partial<Record<EmailAuditTemplateName, string[]>
     "unnamedGuestCount",
     "namingUrgencyNote",
   ],
-  "group-booking-join-verification": ["token"],
   // #2260: who it is for and which season it covers are the load-bearing
   // content of a manual-payment receipt. The amount is deliberately NOT
   // required — it is omitted whenever the club has no recorded fee amount for
@@ -751,6 +730,13 @@ const TEMPLATE_TRIGGER_METADATA: Partial<
       "A payment made against a charge that a later booking change had already replaced was captured and automatically refunded in full; the member is told what came back and what is still owing",
     frequency:
       "Once per refunded supersede capture - rare, and only when the member confirmed the old charge before it was cancelled",
+  },
+  // #5005 child D: an officer gave a cancelled imported booking's refund as
+  // account credit instead of paying it back by bank transfer (owner decision O1).
+  "imported-refund-credited": {
+    triggerSummary:
+      "An officer gave a cancelled imported booking's refund as account credit, instead of paying it back by bank transfer; the member is told the amount credited",
+    frequency: "Once per refund given as credit",
   },
   "admin-superseded-payment-refund": {
     triggerSummary:
@@ -1636,7 +1622,6 @@ export function sampleValue(token: string): string {
     return "1 Jul 2026";
   }
   if (token === "s") return "s";
-  if (token === "token") return "sample-token";
   if (token === "recipientName") return "Sam Parent";
   if (token === "joinerName") return "Sam Joiner";
   if (token === "lodgeName") return "Example Mountain Club Lodge";
@@ -1646,58 +1631,6 @@ export function sampleValue(token: string): string {
   if (token === "targetAgeTierMinAge") return "18";
   return token.replace(/[|]/g, " ");
 }
-
-// #2320 review (LOW-4): per-template overrides of the global sampleValue()
-// fallthrough, for the few tokens whose sample must differ by template because
-// their SENDERS compose different text for the same token name. The editor
-// preview is the admin's only picture of what a member reads, so a preview
-// that contradicts its own template (the UNPAID lead paragraph under a
-// cancelled heading) or shows a label the sender never writes ("Notes:" where
-// the send composes "Note from admin:") teaches an admin to distrust it.
-const TEMPLATE_SAMPLE_VALUE_OVERRIDES: Partial<
-  Record<EmailAuditTemplateName, Record<string, string>>
-> = {
-  // The terminal cancellation alert previews the CANCELLED lead paragraph —
-  // the recurring unpaid alert keeps the global sample (the unpaid paragraph).
-  "admin-split-settlement-cancelled": {
-    settlementActionNote: adminSplitSettlementCancelledLeadParagraph(false),
-  },
-  // These two senders compose their own labels around the shared
-  // {{adminNotesLine}} token (src/lib/email/booking.ts), so the preview mirrors
-  // each real send instead of the refund-appeal templates' "Notes:" label.
-  "booking-review-approved": {
-    adminNotesLine: "Note from admin: Reviewed by the committee.\n\n",
-  },
-  "booking-review-rejected": {
-    adminNotesLine: "Reason from admin: No adult guest is listed.\n\n",
-  },
-  // #2269 second review. {{guestLastName}} is now an allowed token again (the
-  // sender still supplies the pre-#2307 pair so an old saved override keeps
-  // naming its guests), and an allowed token gets a preview sample. Left to
-  // sampleValue that sample would be a plausible surname — so an admin who
-  // NEWLY typed {{guestLastName}} would see a name in Preview and get an empty
-  // string on every real send, because sendCheckinReminderEmail supplies it
-  // DELIBERATELY EMPTY (a bare list of surnames cannot be shown truthfully; see
-  // src/lib/email/booking.ts). The preview shows what the send does.
-  "checkin-reminder": {
-    guestLastName: "",
-  },
-  // #3956: the organiser's sentence, not the joiner's card arm the global
-  // {{refundSentence}} sample previews.
-  "group-organiser-joiner-refund": {
-    refundSentence: organiserJoinerAppealRefundSentence("$123.45", "Sam Joiner"),
-  },
-  // #4911 / #5403: each sender's own reason wording, not the bare token name.
-  "admin-stripe-dispute": { reason: "fraudulent" },
-  "admin-booking-bumped": { reason: bookingBumpReason(false) },
-  "group-organiser-extra-invoice": {
-    joinerName: "Sam Joiner",
-    // The sender's own wording of a change (`bookingModificationTypeLabel`).
-    changeSummary: bookingModificationTypeLabel("DATE_CHANGE"),
-    additionalAmount: "$65.00",
-    xeroInvoiceNumber: "INV-0042",
-  },
-};
 
 export const EMAIL_TEMPLATE_DEFINITIONS: EmailTemplateDefinition[] = (
   Object.entries(EMAIL_AUDIT_DEFAULTS) as Array<
@@ -1715,6 +1648,8 @@ export const EMAIL_TEMPLATE_DEFINITIONS: EmailTemplateDefinition[] = (
     // An accepted alternative to a required token is by definition allowed.
     ...Object.values(REQUIRED_TOKEN_ALTERNATIVES[key] ?? {}).flat(),
   ]);
+  const requiredLink = requiredTokenLinkValue(key);
+  const linkSamples = sampleTokenLinkData(key);
   const metadata = TEMPLATE_TRIGGER_METADATA[key] ?? {
     triggerSummary: "Audited application email",
     frequency: "Per trigger",
@@ -1727,14 +1662,19 @@ export const EMAIL_TEMPLATE_DEFINITIONS: EmailTemplateDefinition[] = (
     defaultSubject: defaults.defaultSubject,
     defaultBody: defaults.defaultBody,
     allowedTokens,
-    requiredTokens: REQUIRED_TEMPLATE_TOKENS[key] ?? [],
+    requiredTokens: [
+      ...(REQUIRED_TEMPLATE_TOKENS[key] ?? []),
+      ...(requiredLink ? [requiredLink] : []),
+    ],
     requiredSubjectTokens: REQUIRED_SUBJECT_TEMPLATE_TOKENS[key] ?? [],
     forbiddenSubjectPhrases: FORBIDDEN_SUBJECT_PHRASES[key] ?? [],
     requiredTokenAlternatives: REQUIRED_TOKEN_ALTERNATIVES[key] ?? {},
     sampleData: Object.fromEntries(
       allowedTokens.map((token) => [
         token,
-        TEMPLATE_SAMPLE_VALUE_OVERRIDES[key]?.[token] ?? sampleValue(token),
+        TEMPLATE_SAMPLE_VALUE_OVERRIDES[key]?.[token] ??
+          linkSamples[token] ??
+          sampleValue(token),
       ]),
     ),
     triggerSummary: metadata.triggerSummary,
@@ -1847,6 +1787,10 @@ const APPROVED_EMAIL_TEMPLATE_TOKENS = [
   // OPTIONAL_TEMPLATE_TOKENS because it IS in the shipped default body.
   "checkoutChoreNote",
   "childName",
+  // INV-AUTH-015: the partner-invite and school-attendee single-use links, as
+  // whole values built on the configured origin.
+  "claimUrl",
+  "confirmUrl",
   "confirmationUrl",
   "choreDescription",
   "choreLink",
@@ -1982,6 +1926,8 @@ const APPROVED_EMAIL_TEMPLATE_TOKENS = [
   "outcomeHeading",
   "outcomeSentence",
   "pageTitle",
+  // #5501: pre-composed "Page title: …" line; empty when the browser sent none.
+  "pageTitleLine",
   "pageUrl",
   "paidAmount",
   "parentName",
@@ -2147,7 +2093,6 @@ const APPROVED_EMAIL_TEMPLATE_TOKENS = [
   "targetAgeTierLabel",
   "targetAgeTierMinAge",
   "timestamp",
-  "token",
   "total",
   "totalAlerts",
   // #2263: the two halves of an UNPAID confirmation. `totalDue` replaces
@@ -2225,70 +2170,6 @@ const APPROVED_EMAIL_TEMPLATE_TOKENS = [
 export const APPROVED_EMAIL_TEMPLATE_TOKEN_SET = new Set<string>(
   APPROVED_EMAIL_TEMPLATE_TOKENS,
 );
-
-// Tokens whose rendered values must never appear in an email subject line.
-// Subjects are persisted in EmailLog for every template (including the
-// sensitive ones whose HTML bodies are deliberately not retained) and travel
-// in clear mail headers, so secret values are restricted to message bodies.
-const SENSITIVE_EMAIL_SUBJECT_TOKENS = [
-  "choreLink",
-  // #2268: the composed chore-roster line carries the 48-hour bearer link
-  // itself, so it is subject-forbidden exactly like the bare {{choreLink}}
-  // value (the {{doorCodeNote}}/{{doorCode}} treatment).
-  "choreLinkNote",
-  "claimUrl",
-  "confirmUrl",
-  "confirmationUrl",
-  // #2307: the member-guest consent deep link. Not a bearer credential — both
-  // consent surfaces require the reader to be signed in — but it is a per-guest
-  // URL identifying who was asked about which booking, and EmailLog persists
-  // subjects for every template while mail headers travel in the clear. Same
-  // class as respondUrl, and restricted the same way.
-  "consentUrl",
-  "doorCode",
-  // #2267: carries the door code itself, so it is subject-forbidden exactly
-  // like the bare value.
-  "doorCodeNote",
-  // Fork #35 (review A): the composed add-to-calendar block carries the signed
-  // .ics bearer URL itself, so it is subject-forbidden exactly like
-  // {{choreLinkNote}} above — EmailLog persists subjects and mail headers
-  // travel in the clear. #43: the icon-row twin the renderer swaps in is
-  // forbidden on the same grounds (it is not an approved token at all; this
-  // is belt-and-braces).
-  "ical",
-  "icalHtml",
-  "loginUrl",
-  "payUrl",
-  "pin",
-  "resetUrl",
-  "respondUrl",
-  "token",
-  "verifyUrl",
-] as const;
-
-export const SENSITIVE_EMAIL_SUBJECT_TOKEN_SET = new Set<string>(
-  SENSITIVE_EMAIL_SUBJECT_TOKENS,
-);
-
-const TEMPLATE_SENSITIVE_EMAIL_SUBJECT_TOKENS: Partial<
-  Record<EmailAuditTemplateName, readonly string[]>
-> = {
-  // Most reviewUrl values are authenticated admin/profile navigation. This
-  // one is the nomination's public bearer link, so scope the restriction to
-  // its template instead of disabling harmless review URLs globally.
-  "nomination-request": ["reviewUrl"],
-};
-
-export function getSensitiveEmailSubjectTokens(
-  templateName?: string,
-): ReadonlySet<string> {
-  return new Set([
-    ...SENSITIVE_EMAIL_SUBJECT_TOKEN_SET,
-    ...(TEMPLATE_SENSITIVE_EMAIL_SUBJECT_TOKENS[
-      templateName as EmailAuditTemplateName
-    ] ?? []),
-  ]);
-}
 
 export function getEmailTemplateDefinition(templateName: string) {
   return EMAIL_TEMPLATE_DEFINITIONS.find(

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 
 import { applyRateLimit, rateLimiters } from "@/lib/rate-limit";
+import { signInChallengeOwed } from "@/lib/officer-two-factor-claims";
 import { requireEnrolmentProof } from "@/lib/require-recent-auth";
 import {
   passwordChangeRequiredResponse,
@@ -41,7 +42,7 @@ export function passkeyJsonError(status: number, error: string) {
  */
 export async function registrationAllowed(guard: Extract<PasskeyGuard, { ok: true }>) {
   if (guard.member.forcePasswordChange) return passwordChangeRequiredResponse();
-  const required = guard.session.user.twoFactorRequired === true;
+  const required = signInChallengeOwed(guard.session.user);
   const verified = guard.session.user.twoFactorVerified === true;
   if (required && !verified) {
     return passkeyJsonError(403, "Finish signing in before adding a passkey.");
@@ -54,7 +55,7 @@ export function authenticationAllowed(guard: Extract<PasskeyGuard, { ok: true }>
   if (guard.member.forcePasswordChange) return passwordChangeRequiredResponse();
   const locked = twoFactorLockoutResponse(guard.member);
   if (locked) return locked;
-  if (!guard.session.user.twoFactorRequired || guard.session.user.twoFactorVerified) {
+  if (!signInChallengeOwed(guard.session.user) || guard.session.user.twoFactorVerified) {
     return passkeyJsonError(400, "Two-factor authentication is not required");
   }
   return null;

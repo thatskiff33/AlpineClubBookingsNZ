@@ -17,6 +17,7 @@ import { join, relative, sep } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
+import { stripComments } from "@/lib/__tests__/support/strip-comments";
 import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
 
 const FACTOR_WRITERS = [
@@ -56,8 +57,10 @@ function firstCallIndex(source: string, names: readonly string[]): number {
 function scanFactorChangeProof(files: Map<string, string>) {
   const callers: string[] = [];
   const unproved: string[] = [];
-  for (const [file, source] of files) {
+  for (const [file, text] of files) {
     if (DEFINING_MODULES.has(file)) continue;
+    // A call named only in a comment is not a call.
+    const source = stripComments(text);
     const writerAt = firstCallIndex(source, FACTOR_WRITERS);
     if (writerAt === -1) continue;
     callers.push(file);
@@ -92,13 +95,13 @@ describe("factor change proof census (#5585 review)", { timeout: CENSUS_TIMEOUT_
   });
 
   it("pins the passkey guard's registrationAllowed to call requireEnrolmentProof", () => {
-    const source = readFileSync(join(process.cwd(), GUARD), "utf8");
+    const source = stripComments(readFileSync(join(process.cwd(), GUARD), "utf8"));
     const body = source.slice(source.indexOf("export async function registrationAllowed"));
     const end = body.indexOf("\n}\n");
     expect(body.slice(0, end)).toMatch(/\brequireEnrolmentProof\s*\(/);
   });
 
-  it("flags a caller with no proof call, or one made after the writer", () => {
+  it("flags a caller with no proof call, one made after the writer, or one only in a comment", () => {
     const result = scanFactorChangeProof(
       new Map([
         ["src/app/api/probe/none/route.ts", "await replaceRecoveryCodes({});"],
@@ -110,15 +113,21 @@ describe("factor change proof census (#5585 review)", { timeout: CENSUS_TIMEOUT_
           "src/app/api/probe/ok/route.ts",
           "await registrationAllowed(guard);\nawait deletePasskey({});",
         ],
+        [
+          "src/app/api/probe/commented/route.ts",
+          "// await requireEnrolmentProof(session, member);\nawait enrollTwoFactor({});",
+        ],
         ["src/lib/two-factor.ts", "export async function enrollTwoFactor() {}\nenrollTwoFactor();"],
       ]),
     );
     expect(result.callers).toEqual([
+      "src/app/api/probe/commented/route.ts",
       "src/app/api/probe/late/route.ts",
       "src/app/api/probe/none/route.ts",
       "src/app/api/probe/ok/route.ts",
     ]);
     expect(result.unproved).toEqual([
+      "src/app/api/probe/commented/route.ts",
       "src/app/api/probe/late/route.ts",
       "src/app/api/probe/none/route.ts",
     ]);

@@ -7,32 +7,56 @@
  * (`delivery-feedback.ts`) finds the email by it.
  *
  * One entry per mail service the app recognises. Adding a service is one entry
- * here (how its reply names the message) plus, for its reports, an adapter and
- * a route that build a `DeliveryFeedbackEvent`; the rule itself does not change.
+ * here (how its reply names the message, or how the app tags the message so its
+ * reports name it) plus, for its reports, an adapter and a webhook that build a
+ * `DeliveryFeedbackEvent` (`mail-feedback/`); the rule itself does not change.
  * A server the app does not recognise yields no id, and the send is unaffected.
  *
- * WHICH SERVICE: read from the delivery mode the club already configures
- * (`USE_AWS_SES` selects `aws-ses`, `resolveEmailDeliveryConfig`), never guessed
- * from the reply alone, so another server's reply that happens to look like
- * SES's is not stored as an id. An SMTP relay (`USE_SMTP_RELAY`) and a capture
- * mailbox are not recognised services, even when the relay forwards to SES.
+ * WHICH SERVICE: read from the delivery the club already configures, never
+ * guessed from the reply or the host name: `USE_AWS_SES` selects `aws-ses`, and
+ * an SMTP relay is a recognised service only when `EMAIL_RELAY_SERVICE` names it
+ * (#5520, `resolveEmailDeliveryConfig`). So another server's reply that happens
+ * to look like a known one is not stored as an id. A relay with no service
+ * named, or one forwarding to SES, and a capture mailbox are not recognised.
  */
+import { randomUUID } from "node:crypto";
 import type { EmailDeliveryMode } from "@/lib/email-delivery";
 
-/** A mail service whose reply to a send names the message. Today only SES. */
-export type MailService = "aws-ses";
+/**
+ * #5520: the mail services an SMTP relay can be declared to be, with
+ * `EMAIL_RELAY_SERVICE`. Each has a bounce and complaint webhook
+ * (`/api/webhooks/mail-feedback/<service>`).
+ */
+export const RELAY_MAIL_SERVICES = ["smtp2go", "mailgun", "postmark", "sendgrid", "resend"] as const;
+
+export type RelayMailService = (typeof RELAY_MAIL_SERVICES)[number];
+
+/** A mail service whose reports the app reads: SES, or a declared relay service. */
+export type MailService = "aws-ses" | RelayMailService;
+
+/** Narrow a configured or requested name to a relay service. */
+export function isRelayMailService(value: unknown): value is RelayMailService {
+  return typeof value === "string" && RELAY_MAIL_SERVICES.some((service) => service === value);
+}
 
 /** How each service is named wherever officers or operators read it, the delivery mode's label included (#5469: one label). */
 export const MAIL_SERVICE_LABEL: Readonly<Record<MailService, string>> = {
   "aws-ses": "AWS SES",
+  smtp2go: "SMTP2GO",
+  mailgun: "Mailgun",
+  postmark: "Postmark",
+  sendgrid: "SendGrid",
+  resend: "Resend",
 };
 
 /** Every delivery mode, so a new one fails to compile here until it is classified. */
-const MAIL_SERVICE_FOR_DELIVERY_MODE: Readonly<Record<EmailDeliveryMode | "invalid", MailService | null>> = {
-  "aws-ses": "aws-ses",
-  "smtp-relay": null,
-  "local-capture": null,
-  invalid: null,
+const MAIL_SERVICE_FOR_DELIVERY_MODE: Readonly<
+  Record<EmailDeliveryMode | "invalid", (relayService: RelayMailService | null) => MailService | null>
+> = {
+  "aws-ses": () => "aws-ses",
+  "smtp-relay": (relayService) => relayService,
+  "local-capture": () => null,
+  invalid: () => null,
 };
 
 /**
@@ -47,16 +71,68 @@ const MAIL_SERVICE_FOR_DELIVERY_MODE: Readonly<Record<EmailDeliveryMode | "inval
  */
 const SES_ACCEPTED_REPLY = /^250 Ok ([0-9a-f]+(?:-[0-9a-f]+)+)$/i;
 
+/**
+ * #5520: SMTP2GO answers `250 OK id=1TTTHD-0001Su-V0` (SMTP2GO, "Testing SMTP
+ * with Telnet"); its webhooks name the email in `email_id`. The id is
+ * letter-case sensitive, so it is stored as given.
+ */
+const SMTP2GO_ACCEPTED_REPLY = /^250 OK id=([A-Za-z0-9]+(?:-[A-Za-z0-9]+)+)$/i;
+
+/**
+ * #5520: SendGrid answers `250 Ok: queued as Yo60h6C5ScGPeP5fUWU3K` (Twilio
+ * SendGrid, "Getting started with the SMTP API"); its events carry the id as
+ * the first part of `sg_message_id`. Stored as given (letter-case sensitive).
+ */
+const SENDGRID_ACCEPTED_REPLY = /^250 Ok: queued as ([A-Za-z0-9_-]+)$/i;
+
 /** Longest id stored; SES's are about 60 characters. */
 export const MAX_PROVIDER_MESSAGE_ID_LENGTH = 128;
 
+/**
+ * How each service's reply names the message. Mailgun (`250 Great success`),
+ * Postmark and Resend document no id in their reply, so none is read: Mailgun
+ * and Resend reports carry the Message-ID header the app sent, and Postmark's
+ * carry the tag below.
+ */
 const READ_ID_FROM_REPLY: Readonly<Record<MailService, (reply: string) => string | null>> = {
   "aws-ses": (reply) => SES_ACCEPTED_REPLY.exec(reply)?.[1]?.toLowerCase() ?? null,
+  smtp2go: (reply) => SMTP2GO_ACCEPTED_REPLY.exec(reply)?.[1] ?? null,
+  sendgrid: (reply) => SENDGRID_ACCEPTED_REPLY.exec(reply)?.[1] ?? null,
+  mailgun: () => null,
+  postmark: () => null,
+  resend: () => null,
 };
 
-/** The recognised mail service behind a delivery mode, or null. */
-export function mailServiceForDeliveryMode(mode: EmailDeliveryMode | "invalid"): MailService | null {
-  return MAIL_SERVICE_FOR_DELIVERY_MODE[mode];
+/**
+ * #5520: Postmark replaces the Message-ID header on SMTP sends and returns its
+ * own id only from its web API, but passes any `X-PM-Metadata-<name>` header
+ * back as `Metadata.<name>` in every webhook report (Postmark, "Send email with
+ * SMTP", metadata support; names up to 20 characters, values up to 80). So the
+ * app tags each Postmark send with an id of its own and stores that as the
+ * row's server id; the Postmark adapter reads it back.
+ */
+export const POSTMARK_EMAIL_ID_METADATA = "club-email-id";
+
+/**
+ * The header that carries the app's own id for a service whose reply names no
+ * message but whose reports return the header's value; null where the reply,
+ * or the Message-ID header, already does.
+ */
+const TAG_HEADER: Readonly<Record<MailService, string | null>> = {
+  "aws-ses": null,
+  smtp2go: null,
+  mailgun: null,
+  postmark: `X-PM-Metadata-${POSTMARK_EMAIL_ID_METADATA}`,
+  sendgrid: null,
+  resend: null,
+};
+
+/** The recognised mail service behind a configured delivery, or null. */
+export function mailServiceForDelivery(
+  mode: EmailDeliveryMode | "invalid",
+  relayService: RelayMailService | null,
+): MailService | null {
+  return MAIL_SERVICE_FOR_DELIVERY_MODE[mode](relayService);
 }
 
 /**
@@ -75,17 +151,28 @@ function providerMessageIdFromSendResult(
   return id && id.length <= MAX_PROVIDER_MESSAGE_ID_LENGTH ? id : null;
 }
 
+/** The two ids a `SENT` row stores for an accepted message. */
+export type SentEmailIds = { messageId: string | null; providerMessageId: string | null };
+
 /**
- * The two ids a `SENT` row stores for an accepted message, written by both
- * send paths (`sendEmail` and the retry job) from one definition: the
- * Message-ID header the mail library generated, and the mail server's own id.
+ * What one send adds for the mail service, and the ids its `SENT` row then
+ * stores, written by both send paths (`sendEmail` and the retry job) from one
+ * definition: the Message-ID header the mail library generated, and the id the
+ * service's reports name the message by (read from its reply, or the tag the
+ * app added). Call once per send: a tag is fresh each time.
  */
-export function sentEmailIdsFromResult(
-  mailService: MailService | null,
-  result: { messageId?: unknown; response?: unknown },
-): { messageId: string | null; providerMessageId: string | null } {
+export function tagOutgoingEmail(mailService: MailService | null): {
+  /** Spread into the mail library's message options; empty for most services. */
+  mailOptions: { headers?: Record<string, string> };
+  sentIds: (result: { messageId?: unknown; response?: unknown }) => SentEmailIds;
+} {
+  const header = mailService ? TAG_HEADER[mailService] : null;
+  const tag = header ? randomUUID() : null;
   return {
-    messageId: typeof result.messageId === "string" && result.messageId ? result.messageId : null,
-    providerMessageId: providerMessageIdFromSendResult(mailService, result),
+    mailOptions: header && tag ? { headers: { [header]: tag } } : {},
+    sentIds: (result) => ({
+      messageId: typeof result.messageId === "string" && result.messageId ? result.messageId : null,
+      providerMessageId: tag ?? providerMessageIdFromSendResult(mailService, result),
+    }),
   };
 }

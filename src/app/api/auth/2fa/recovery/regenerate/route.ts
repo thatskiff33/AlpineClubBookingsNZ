@@ -3,6 +3,7 @@ import { applyRateLimit, rateLimiters } from "@/lib/rate-limit";
 import { getAuditRequestContext } from "@/lib/audit";
 import { requireEnrolmentProof } from "@/lib/require-recent-auth";
 import { replaceRecoveryCodes } from "@/lib/two-factor";
+import { signInChallengeOwed } from "@/lib/officer-two-factor-claims";
 import {
   enrolmentSessionIssuedAt,
   factorResetEnrolmentResponse,
@@ -22,7 +23,7 @@ export async function POST(request: NextRequest) {
   }
 
   if (
-    guard.session.user.twoFactorRequired &&
+    signInChallengeOwed(guard.session.user) &&
     !guard.session.user.twoFactorVerified
   ) {
     return NextResponse.json(

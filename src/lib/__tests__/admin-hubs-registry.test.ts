@@ -671,6 +671,8 @@ describe("the hub prefix census", () => {
       "/admin/booking-desk/booking-approvals",
       "/admin/booking-desk/booking-change-requests",
       "/admin/booking-desk/book",
+      "/admin/booking-desk/booking-import",
+      "/admin/booking-desk/booking-import/[id]",
       "/admin/booking-desk/bed-allocation",
       "/admin/booking-desk/waitlist",
     ]);
@@ -810,6 +812,8 @@ describe("the entries' shape", () => {
       "book",
       "booking-approvals",
       "booking-change-requests",
+      "booking-import",
+      "booking-import-batch",
       "booking-messages",
       "booking-policies",
       "booking-policies-adult-member-hosting",
@@ -1044,7 +1048,7 @@ describe("which pages are menu and palette destinations", () => {
     expect(
       ADMIN_PAGES.filter((page) => page.kind === "test").map((page) => page.id),
     ).toEqual(["testing-route-error"]);
-    expect(ADMIN_PAGES.filter((page) => !isAdminMenuDestination(page))).toHaveLength(17);
+    expect(ADMIN_PAGES.filter((page) => !isAdminMenuDestination(page))).toHaveLength(18);
   });
 });
 
@@ -1192,6 +1196,13 @@ const STUCK_STATE_ROW_ANCHORS = [
   "payment-group-settlement-stale",
   "booking-unnamed-placeholder-guests",
 ];
+/** The money check rows (#4910), whose ids `stuck-state-money-signals.ts` writes out. */
+const STUCK_STATE_MONEY_ROW_ANCHORS = [
+  "payment-booking-money-census-drift",
+  "payment-booking-money-census-known",
+  "payment-negative-credit-balances",
+  "payment-orphaned-applied-credit",
+];
 
 describe("tabs and anchors", () => {
   it("links a tab, the default one without a query, and a section", () => {
@@ -1230,7 +1241,7 @@ describe("tabs and anchors", () => {
       ["membership-cancellations", ["requests", "settings"], []],
       ["family-groups", ["groups", "suggestions"], []],
       ["health", [], ["integration-readiness"]],
-      ["stuck-states", [], ["bank-refund-voids", ...STUCK_STATE_ROW_ANCHORS]],
+      ["stuck-states", [], ["bank-refund-voids", ...STUCK_STATE_ROW_ANCHORS, ...STUCK_STATE_MONEY_ROW_ANCHORS]],
     ]);
   });
 
@@ -1330,8 +1341,9 @@ describe("tabs and anchors", () => {
    * its element the id through the registry-typed constant pinned below.
    *
    * #4959: each Stuck States signal's table row is the item's own element. The
-   * page renders `<TableRow id={item.id}`, and the dashboard module writes each
-   * signal's id out as a literal, so the anchor is the id the card links to.
+   * page renders `<TableRow id={item.id}`, and the dashboard module (or, for the
+   * money check rows of #4910, its money signals module) writes each signal's id
+   * out as a literal, so the anchor is the id the card links to.
    */
   const COMPONENT_ANCHORS: Record<
     string,
@@ -1346,6 +1358,12 @@ describe("tabs and anchors", () => {
       STUCK_STATE_ROW_ANCHORS.map((anchor) => [
         anchor,
         { renders: "<TableRow id={item.id}", file: "src/lib/stuck-state-dashboard.ts", id: `id: "${anchor}"` },
+      ]),
+    ),
+    ...Object.fromEntries(
+      STUCK_STATE_MONEY_ROW_ANCHORS.map((anchor) => [
+        anchor,
+        { renders: "<TableRow id={item.id}", file: "src/lib/stuck-state-money-signals.ts", id: `id: "${anchor}"` },
       ]),
     ),
   };
@@ -1373,7 +1391,11 @@ describe("tabs and anchors", () => {
     // The panel writes `id={BANK_REFUND_VOIDS_ANCHOR}`; its stuck-state row links
     // with adminAnchorHref. One spelling, typed against the registry.
     expect(BANK_REFUND_VOIDS_ANCHOR).toBe("bank-refund-voids");
-    expect(getAdminPage("stuck-states").anchors).toEqual([BANK_REFUND_VOIDS_ANCHOR, ...STUCK_STATE_ROW_ANCHORS]);
+    expect(getAdminPage("stuck-states").anchors).toEqual([
+      BANK_REFUND_VOIDS_ANCHOR,
+      ...STUCK_STATE_ROW_ANCHORS,
+      ...STUCK_STATE_MONEY_ROW_ANCHORS,
+    ]);
     expect(adminAnchorHref("stuck-states", BANK_REFUND_VOIDS_ANCHOR)).toBe(
       "/admin/stuck-states#bank-refund-voids",
     );
@@ -1811,6 +1833,7 @@ describe("buildAdminUrlRules", () => {
       ["/admin/book", "/admin/booking-desk/book"],
       ["/admin/booking-approvals", "/admin/booking-desk/booking-approvals"],
       ["/admin/booking-change-requests", "/admin/booking-desk/booking-change-requests"],
+      ["/admin/booking-import", "/admin/booking-desk/booking-import"],
       ["/admin/booking-messages", "/admin/messages/booking-messages"],
       ["/admin/booking-policies", "/admin/rules/booking-policies"],
       ["/admin/booking-policies/adult-member-hosting", "/admin/rules/booking-policies/adult-member-hosting"],
@@ -1890,6 +1913,7 @@ describe("buildAdminUrlRules", () => {
       ["/admin/xero/setup", "/admin/finance/xero/setup"],
       ["/admin/xero/unallocated-payments", "/admin/finance/xero/unallocated-payments"],
     ] as const;
+    const bookingImportBatch = ["/admin/booking-import/[id]", "/admin/booking-desk/booking-import/[id]"] as const;
     const inductionPrint = ["/admin/induction/[id]/print", "/admin/membership/induction/[id]/print"] as const;
     const rosterPrint = ["/admin/roster/[date]/print", "/admin/lodge-ops/roster/[date]/print"] as const;
     const lodgePages = (["", "/central-lodge", "/display", "/roster", "/setup"] as const).map(
@@ -1907,12 +1931,13 @@ describe("buildAdminUrlRules", () => {
         .map((page) => [page.oldPath, page.hubPath])
         .sort((a, b) => a[0].localeCompare(b[0])),
     ).toEqual(
-      [...staticMoves, inductionPrint, ...lodgePages, memberDetail, memberMerge, noticeDetail, rosterPrint, xeroRecord].sort((a, b) =>
+      [...staticMoves, bookingImportBatch, inductionPrint, ...lodgePages, memberDetail, memberMerge, noticeDetail, rosterPrint, xeroRecord].sort((a, b) =>
         a[0].localeCompare(b[0]),
       ),
     );
     const moves = [
       ...staticMoves,
+      ["/admin/booking-import/:id", "/admin/booking-desk/booking-import/:id"],
       ["/admin/induction/:id/print", "/admin/membership/induction/:id/print"],
       ["/admin/lodges/:id", "/admin/lodge-ops/lodges/:id"],
       ["/admin/lodges/:id/central-lodge", "/admin/lodge-ops/lodges/:id/central-lodge"],
@@ -2169,9 +2194,12 @@ describe("the registry is inert", () => {
     "src/components/admin/membership-cancellation-blocker-notice.tsx":
       "S1: the settings link is the queue's Settings tab",
     "src/lib/setup-readiness.ts":
-      "S1: the cancellation step links the Settings tab; C5: Xero setup and its label; #4972: the mappings step opens Xero Setup at its mapping step; " +
+      "S1: the cancellation step links the Settings tab; C5: Xero setup; " +
       "C6: the booking policies, age tier and seasons steps; C7: the System Health steps; " +
       "C9: the members step",
+    "src/lib/setup-readiness-xero-mapping.ts":
+      "#5235: the mappings step, moved out of setup-readiness.ts; C5: Xero Setup's label; " +
+      "#4972: the step opens Xero Setup at its mapping step",
     "src/lib/__tests__/admin-feature-search-index.test.ts":
       "S2: the palette census and its fail-closed property over every grid and seeded role",
     "src/lib/__tests__/contextual-help.test.ts":
@@ -2223,6 +2251,10 @@ describe("the registry is inert", () => {
     "src/app/(admin)/admin/booking-desk/book/page.tsx": "C5: the Xero setup link is adminHref",
     "src/app/(admin)/admin/booking-desk/book/__tests__/heading-outline.test.tsx":
       "#5216: the h1 the outline test expects is the page's registry label",
+    "src/app/(admin)/admin/booking-desk/booking-import/[id]/page.tsx":
+      "#5005: its back link is adminLink",
+    "src/components/admin/booking-import/booking-import-batches-card.tsx":
+      "#5005: each batch links to its page with adminHref",
     "src/app/(admin)/admin/dashboard/page.tsx":
       "C5: the payments and refunds links, and the payments permission check, are adminHref; " +
       "C6: the seasons and promo-code links; C10: the Bookings, Booking Requests and Bed Allocation links; " +
@@ -2268,6 +2300,7 @@ describe("the registry is inert", () => {
     "src/lib/email-templates/admin-ops.ts":
       "C5: the digest's finance links use adminHref; C10: and its Bookings links",
     "src/lib/email-templates/admin-xero-reports.ts": "C5: the report buttons use adminHref",
+    "src/lib/email/admin-alerts-booking-money-census.ts": "#4910: the Stuck States review link is adminHref",
     "src/lib/email/admin-alerts-finance.ts": "C5: payment review links use adminHref",
     "src/lib/email/admin-alerts-internet-banking-started-stay.ts":
       "C5: the payments review link is adminHref",
@@ -2280,6 +2313,8 @@ describe("the registry is inert", () => {
       "C5, C7: stuck-state links use adminHref; C7: the voided bank refund notes row is adminAnchorHref; " +
       "C9: the unreachable-members rows use adminHref; " +
       "C10: the Bookings, Waitlist, Bed Allocation and Booking Requests links; C11 (#4808): the Hut Leaders link",
+    "src/lib/stuck-state-money-signals.ts":
+      "#4910: the money check rows are adminAnchorHref, and their Background Jobs and member links adminHref",
     "src/lib/xero-record-activity.ts":
       "C5: the payments back link is adminLink; C9: the member back links and C10: the Bookings links are adminHref; " +
       "#4968: the cancellations back link reads the registry label",
@@ -2351,7 +2386,7 @@ describe("the registry is inert", () => {
       "C9: and the Members setup pages'; C11 (#4808): and Rooms & Beds'",
     "src/app/(admin)/admin/system/audit-log/page.tsx": "C7: its own address is adminHref",
     "src/app/(admin)/admin/system/background-jobs/page.tsx": "C7: its back link is adminLink",
-    "src/app/(admin)/admin/system/email-deliverability/page.tsx": "C7: its back link is adminLink",
+    "src/app/(admin)/admin/system/email-deliverability/email-deliverability-client.tsx": "C7: its back link is adminLink",
     "src/app/(admin)/admin/system/backups/backups-client.tsx": "C7: the backup setup link is adminHref",
     "src/app/(admin)/admin/system/backups/setup/backup-wizard-steps.tsx":
       "C7: the Database Backups link is adminHref",
@@ -2376,6 +2411,7 @@ describe("the registry is inert", () => {
     "src/lib/__tests__/stuck-state-dashboard.test.ts":
       "C7: the voided bank refund notes row links the registry anchor",
     "src/lib/setup-readiness-data-keys.ts": "C7: the data-key check links System Health with adminHref",
+    "src/lib/setup-readiness-email.ts": "C7: the Email Delivery check links System Health with adminHref",
     "src/lib/setup-readiness-database-role.ts":
       "#4904: the database-role check links System Health with adminHref",
     "src/app/(admin)/admin/messages/notification-rules/page.tsx": "C8: its back link is adminLink",
@@ -2418,6 +2454,8 @@ describe("the registry is inert", () => {
       "C9: the relative link is adminHref",
     "src/app/(admin)/admin/membership/members/[id]/_components/member-lifecycle-card.tsx":
       "C9: the cancellation queue link is adminHref",
+    "src/app/(admin)/admin/membership/members/[id]/_components/member-page-unavailable.tsx":
+      "#5216: the page's h1 while loading, not found or failed is the registry label",
     "src/app/(admin)/admin/membership/members/[id]/_components/member-parent-links-card.tsx":
       "C9: the parent link is adminHref",
     "src/app/(admin)/admin/membership/members/[id]/_components/member-partner-link-card.tsx":
@@ -2519,6 +2557,8 @@ describe("the registry is inert", () => {
       "#4968: waits for the Book on Behalf heading by its registry label",
     "e2e/book-on-behalf-nonmember.spec.ts":
       "#4968: waits for the Book on Behalf heading by its registry label",
+    "e2e/booking-import.spec.ts":
+      "#5005: opens Import Paid Bookings at its registry path",
     "e2e/dual-hat-booking.spec.ts":
       "#4968: waits for the Book on Behalf heading by its registry label",
     "e2e/config-transfer.spec.ts":
@@ -2566,7 +2606,7 @@ describe("the registry is inert", () => {
     "src/lib/csp.ts":
       "C11 part 1 (#4808): the preview and builder CSP allowlists hold each page's old path and hub path",
     "src/components/ui/__tests__/card-title-classification-census.test.ts":
-      "#5216: each forbidden pre-move Finance, Bookings or Fees & booking rules folder is a moved page's old path",
+      "#5216: each forbidden pre-move Finance, Bookings, Fees & booking rules or Members folder is a moved page's old path",
   };
   const SOURCE = /\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs)$/;
   const IMPORT = /(?:\bfrom\s*|\bimport\s*\(\s*|\brequire\s*\(\s*|^\s*import\s+)["'][^"']*admin-hubs(?:\/[^"']*)?["']/m;

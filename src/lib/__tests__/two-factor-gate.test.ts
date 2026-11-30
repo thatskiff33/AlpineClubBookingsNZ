@@ -50,6 +50,30 @@ describe("two-factor route gate", () => {
     ).toBe(false);
   });
 
+  // ALP-810 (INV-AUTH-012): an officer's challenge blocks as the module's does.
+  it("blocks an officer's unpassed sign-in challenge with the module off", () => {
+    const officer = { twoFactorRequired: false, officerSignInChallenge: true };
+    expect(
+      isTwoFactorSessionBlocked({
+        sessionUser: { ...officer, twoFactorVerified: false },
+        member: { twoFactorEnabled: true },
+      }),
+    ).toBe(true);
+    expect(
+      isTwoFactorSessionBlocked({
+        sessionUser: { ...officer, twoFactorVerified: true },
+        member: { twoFactorEnabled: true },
+      }),
+    ).toBe(false);
+    expect(
+      buildTwoFactorGatePath({
+        sessionUser: { ...officer, twoFactorVerified: false, hasPasskey: true },
+        member: { twoFactorEnabled: false },
+        callbackPath: "/admin",
+      }),
+    ).toBe("/login/verify?callbackUrl=%2Fadmin");
+  });
+
   it("lets forced-password-change sessions reach the password change path", () => {
     expect(
       isTwoFactorSessionBlocked({

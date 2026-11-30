@@ -64,7 +64,7 @@ vi.mock("@/lib/two-factor", async (importOriginal) => ({
   replaceRecoveryCodes: mocks.replaceRecoveryCodes,
   verifyTwoFactorEmailCode: vi.fn().mockResolvedValue(true),
   recordTwoFactorFailure: vi.fn().mockResolvedValue(null),
-  verifyTotpCode: vi.fn().mockReturnValue(true),
+  verifyTotpEnrolmentCode: vi.fn().mockReturnValue({ secret: "BASE32SECRETBASE32", step: 59_428_800 }),
   generateTotpEnrollment: vi.fn().mockReturnValue({
     secret: "BASE32SECRET",
     otpauthUrl: "otpauth://totp/test",
@@ -148,17 +148,20 @@ function request(path: string, method = "POST", body?: unknown) {
 }
 
 const PASSKEY_HOLDER: Factors = { app: true, passkey: true };
-// Authenticator setup is open while the module challenge is owed by someone
-// with no app (here, a passkey holder); enrolment also after it is passed,
-// which is how an open session could plant an app of its own choosing.
-const SETUP_HOLDER: [Factors, Gates] = [{ passkey: true }, { moduleRequired: true }];
+// A required officer not yet on the app may set one up (here, one holding a
+// passkey); enrolment is open once the module challenge is passed, which is
+// how an open session could plant an app of its own choosing.
+const SETUP_HOLDER: [Factors, Gates] = [{ passkey: true }, { officerRequired: true }];
 const ENROL_HOLDER: [Factors, Gates] = [
   { passkey: true },
   { moduleRequired: true, moduleVerified: true },
 ];
-// Emailed-code enrolment is open only while the module is owed and no app is
-// stored; it needs the inbox but asks for the same proof as every other add.
-const EMAIL_HOLDER: [Factors, Gates] = [{ passkey: true }, { moduleRequired: true }];
+// Emailed-code enrolment is open while the module is on and no app is stored;
+// it needs the inbox but asks for the same proof as every other add.
+const EMAIL_HOLDER: [Factors, Gates] = [
+  { passkey: true },
+  { moduleRequired: true, moduleVerified: true },
+];
 
 const ADD_FACTOR_ROUTES: Array<
   [string, Factors, Gates, () => Promise<Response>]

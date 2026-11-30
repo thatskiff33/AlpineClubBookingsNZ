@@ -3,7 +3,7 @@ import { PrismaClient, type AccessRole } from "@prisma/client";
 import bcrypt from "bcryptjs";
 import { createPrismaPgAdapter } from "../src/lib/prisma-adapter";
 import { ensureMemberAccessRoles } from "../src/lib/member-access-role-writes";
-import { submitLoginForm, totpCode } from "./helpers/auth";
+import { acceptableTotpCode, submitLoginForm } from "./helpers/auth";
 import { DEMO_PASSWORD } from "./helpers/personas";
 
 // #4060: drive the product's two successful exits directly. loginPersona's
@@ -108,7 +108,7 @@ for (const account of accounts) {
       const setupKey = page.getByLabel("Or type this setup key", { exact: true });
       await expect(setupKey).not.toHaveText(/Preparing setup key/);
       const secret = (await setupKey.innerText()).trim();
-      await page.locator("#totp-code").fill(totpCode(secret));
+      await page.locator("#totp-code").fill(await acceptableTotpCode(secret));
       await page.getByRole("button", { name: "Enroll", exact: true }).click();
       await expect(page.getByRole("heading", { name: "Save your recovery codes", exact: true })).toBeVisible();
       await expect(page.locator("div.font-mono > div")).toHaveCount(10);
@@ -137,7 +137,7 @@ for (const account of accounts) {
         await submitLoginForm(freshPage, account.email);
         await expect(freshPage).toHaveURL(/\/login\/verify/);
         await expect(freshPage.getByText("Verify your sign-in", { exact: true })).toBeVisible();
-        await freshPage.locator("#two-factor-code").fill(totpCode(secret));
+        await freshPage.locator("#two-factor-code").fill(await acceptableTotpCode(secret));
         if (account.destination === "/lodge/kiosk") {
           const [accessResponse, weekResponse] = await Promise.all([
             freshPage.waitForResponse((response) => new URL(response.url()).pathname === "/api/lodge/access", { timeout: 15_000 }),

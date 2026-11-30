@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   switchOn: { value: true },
+  moduleOn: { value: false },
+  loadModules: vi.fn(),
   findFirst: vi.fn(),
   clearMemberSecondFactors: vi.fn(),
   sendOfficerFactorResetEmail: vi.fn(),
@@ -12,6 +14,9 @@ vi.mock("../../src/lib/officer-sign-in-switch", () => ({
   get OFFICER_SIGN_IN_ENFORCED() {
     return mocks.switchOn.value;
   },
+}));
+vi.mock("../../src/lib/module-settings", () => ({
+  loadEffectiveModuleFlagsStrict: mocks.loadModules,
 }));
 vi.mock("../../src/lib/prisma", () => ({
   prisma: { member: { findFirst: mocks.findFirst }, $disconnect: vi.fn() },
@@ -35,6 +40,10 @@ function io() {
 describe("auth:reset-factors (#4618)", () => {
   beforeEach(() => {
     mocks.switchOn.value = true;
+    mocks.moduleOn.value = false;
+    mocks.loadModules
+      .mockReset()
+      .mockImplementation(async () => ({ twoFactor: mocks.moduleOn.value }));
     mocks.findFirst.mockReset();
     mocks.clearMemberSecondFactors.mockReset().mockResolvedValue({
       ok: true,
@@ -63,11 +72,35 @@ describe("auth:reset-factors (#4618)", () => {
     expect(JSON.stringify(unknown)).not.toContain("secret-value");
   });
 
-  it("writes nothing while the release switch is off", async () => {
+  it("writes nothing while the module and the release switch are both off", async () => {
     mocks.switchOn.value = false;
     const run = io();
     expect(await runResetFactorsCommand(["--member", "officer@example.com"], run.io)).toBe(1);
+    expect(run.err.join("\n")).toContain("Nothing was written");
     expect(mocks.findFirst).not.toHaveBeenCalled();
+    expect(mocks.clearMemberSecondFactors).not.toHaveBeenCalled();
+  });
+
+  // Owner decision, 30 Nov 2026 (#4620): the same rule as the in-app reset.
+  it("resets under the club-wide module while the release switch is off", async () => {
+    mocks.switchOn.value = false;
+    mocks.moduleOn.value = true;
+    mocks.findFirst.mockResolvedValueOnce({ id: "member-1" }).mockResolvedValueOnce(null);
+    const run = io();
+    expect(await runResetFactorsCommand(["--member", "officer@example.com"], run.io)).toBe(0);
+    expect(mocks.clearMemberSecondFactors).toHaveBeenCalledWith({
+      memberId: "member-1",
+      actor: { kind: "system", actor: "officer-factor-reset" },
+    });
+    expect(mocks.sendOfficerFactorResetEmail).toHaveBeenCalledWith("officer@example.com", "Ola");
+  });
+
+  it("does not read an unreadable module setting as off", async () => {
+    mocks.switchOn.value = false;
+    mocks.loadModules.mockRejectedValueOnce(new Error("database unreachable"));
+    await expect(
+      runResetFactorsCommand(["--member", "officer@example.com"], io().io),
+    ).rejects.toThrow("database unreachable");
     expect(mocks.clearMemberSecondFactors).not.toHaveBeenCalled();
   });
 

@@ -153,6 +153,11 @@ vi.mock("@/lib/read-only-snapshot", () => ({
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
+    // #5190 PR 3: the webhook's age-up top-up sync; no test here holds a top-up.
+    memberSubscriptionAgeUpAdjustment: {
+      findMany: vi.fn(async () => []),
+      count: vi.fn(async () => 0),
+    },
     xeroInboundEvent: {
       findMany: mocks.inboundFindMany,
       findUnique: mocks.inboundFindUnique,
@@ -7732,6 +7737,8 @@ describe("processStoredXeroInboundEvents", () => {
         xeroObjectType: "CREDIT_NOTE",
         role: "ACCOUNT_CREDIT_NOTE",
       }])
+      // #4347: the stamp's check of the note's account-credit rows (none recorded: the reading is current).
+      .mockResolvedValueOnce([])
       .mockResolvedValueOnce([{
         localId: "pay_credit_source_1",
         xeroObjectId: "cn_credit_delete_alloc",
@@ -7739,6 +7746,8 @@ describe("processStoredXeroInboundEvents", () => {
       }])
       .mockResolvedValueOnce([])
       // #4288: the recount's own read of the note's refund-note rows (none: an account-credit note).
+      .mockResolvedValueOnce([])
+      // #4347: and of its account-credit rows (none here, so the reading counts).
       .mockResolvedValueOnce([])
       // Provider allocations are now empty, but this still-active completion
       // link proves the note previously targeted inv_booking_1.

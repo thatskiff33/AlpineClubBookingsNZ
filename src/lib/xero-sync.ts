@@ -6,7 +6,7 @@ import { asRecord, readString } from "./xero-json";
 import {
   canonicalRefundNoteFromField,
   isPerDeltaRefundNoteLink,
-  isRefundCreditNoteLinkCancelledInXero, isRefundNoteLinkOf, keepStoredRefundNoteVoid, REFUND_NOTE_LINK_ROLES,
+  isAccountCreditNoteLinkOf, isRefundCreditNoteLinkCancelledInXero, isRefundNoteLinkOf, keepStoredRefundNoteVoid, REFUND_NOTE_LINK_ROLES,
   perDeltaRefundNoteIds,
   neverCanonicalRefundNoteIds,
   readCanonicalRefundNoteField,
@@ -45,9 +45,9 @@ export interface XeroSyncOperationInput {
    * operation (#2929), or absent where the enqueuer has none to record: every
    * one but the on-behalf booking create and #5288's edit (`ASKED_BY_EDIT`).
    *
-   * Written once here and NEVER updated afterwards, for the same reason
-   * `queueType` is: the handlers that rewrite `requestPayload` wholesale would
-   * otherwise destroy it on the first provider round-trip. Typed rather than a
+   * Written once here and not updated afterwards (bar #5552's `ASKED_BY_EDIT`
+   * on a PENDING or FAILED create), like `queueType`: the handlers that rewrite
+   * `requestPayload` wholesale would otherwise destroy it. Typed rather than a
    * bare string so an enqueuer cannot invent a third value, and read back only
    * through `readXeroInvoiceEmailInstruction`.
    */
@@ -678,6 +678,10 @@ async function normalizePaymentRefundLinkWithClient(
   if (link.localModel !== "Payment") {
     return link;
   }
+
+  // #4347 (`INV-ADDPAY-041`): an account-credit note is judged by the same rule,
+  // locking only its own row. No pointer, no sibling, and no Payment row here.
+  if (isAccountCreditNoteLinkOf(link)) return keepStoredRefundNoteVoid(client, link);
 
   if (REFUND_NOTE_LINK_ROLES.some((role) => isRefundNoteLinkOf(link, role))) {
     // #4195, #4223: own row first. An explicit void already locked the Payment row (#4200).

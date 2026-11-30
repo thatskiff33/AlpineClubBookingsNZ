@@ -5,6 +5,7 @@ import {
   isWithinRecentAuthWindow,
   passwordSignInOwesStrongerFactor,
   RECENT_AUTH_WINDOW_MS,
+  recentAuthRefusalBody,
   recentAuthSignInCounts,
   recentAuthSignInProofFromChallengeKind,
   type RecentAuthSignInProof,
@@ -59,6 +60,33 @@ describe("recent authentication window (#4616)", () => {
     mockAuth.mockResolvedValue({ user: { id: "member-1" } });
     expect((await requireRecentAuth()).ok).toBe(true);
     expect(mockAuth).not.toHaveBeenCalled();
+  });
+
+  // The lost-factor reset is open under the club-wide module before the
+  // switch is on, and it keeps its fresh proof there (owner decision,
+  // 30 Nov 2026, #4620).
+  it("still checks the caller who asks for it while officer sign-in is off", async () => {
+    expect(OFFICER_SIGN_IN_ENFORCED).toBe(false);
+    const signedInAt = Date.now();
+    mockAuth.mockResolvedValue({
+      user: { id: "member-1", lastAuthenticatedAt: signedInAt },
+    });
+    expect((await requireRecentAuth({ whileReleaseOff: true })).ok).toBe(true);
+
+    vi.setSystemTime(signedInAt + RECENT_AUTH_WINDOW_MS + 1000);
+    const stale = await requireRecentAuth({ whileReleaseOff: true });
+    expect(stale.ok).toBe(false);
+    if (!stale.ok) {
+      expect(stale.response.status).toBe(403);
+      await expect(stale.response.json()).resolves.toEqual(recentAuthRefusalBody());
+    }
+
+    mockAuth.mockResolvedValue({ user: { id: "member-1" } });
+    expect((await requireRecentAuth({ whileReleaseOff: true })).ok).toBe(false);
+    mockAuth.mockResolvedValue(null);
+    const anonymous = await requireRecentAuth({ whileReleaseOff: true });
+    expect(anonymous.ok).toBe(false);
+    if (!anonymous.ok) expect(anonymous.response.status).toBe(401);
   });
 
   it("counts a password only when no authenticator is owed, and an authenticator app always", () => {

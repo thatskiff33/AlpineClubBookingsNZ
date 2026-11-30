@@ -3,7 +3,9 @@
  *
  * The grace stamp is one set-if-null `UPDATE … NOW()`: two concurrent
  * refreshes store one stamp and both read it back. A reset of a required
- * officer closes their grace with the reset's own NOW(); a member reset before
+ * officer closes their grace with the reset's own NOW(), once officer sign-in
+ * is on (`officerRuleLive`, passed here; production reads the release
+ * switch); a member reset before
  * the rule reached them is still stamped on first exposure. A reset racing an enrolment from a session issued before it
  * leaves no factor: either the enrolment commits first and the reset clears
  * it, or the reset commits first and the enrolment is refused under the same
@@ -133,11 +135,33 @@ let twoFactor: typeof import("@/lib/two-factor");
       await reset.clearMemberSecondFactors({
         memberId: MEMBER,
         actor: { kind: "admin", memberId: ADMIN },
+        officerRuleLive: true,
       });
       const stamped = await officer.stampOfficerGraceStart(MEMBER);
       expect(stamped.factorsResetAt).toBeInstanceOf(Date);
       expect(stamped.graceStartedAt?.getTime()).toBe(stamped.factorsResetAt?.getTime());
       expect(officerGrace.officerGraceClosedByReset(stamped)).toBe(true);
+    });
+
+    it("stamps no grace for a Full Admin reset under the module while officer sign-in is off", async () => {
+      // Owner decision, 30 Nov 2026 (#4620): the reset is open under the
+      // club-wide module first. The rule has reached nobody yet, so this
+      // Full Admin still gets their first grace period at switch-on.
+      await prisma.memberAccessRole.create({ data: { memberId: MEMBER, role: "ADMIN" } });
+      await reset.clearMemberSecondFactors({
+        memberId: MEMBER,
+        actor: { kind: "admin", memberId: ADMIN },
+        officerRuleLive: false,
+      });
+      const cleared = await prisma.member.findUnique({
+        where: { id: MEMBER },
+        select: { twoFactorGraceStartedAt: true, factorsResetAt: true },
+      });
+      expect(cleared?.twoFactorGraceStartedAt).toBeNull();
+      expect(cleared?.factorsResetAt).toBeInstanceOf(Date);
+
+      const stamped = await officer.stampOfficerGraceStart(MEMBER);
+      expect(officerGrace.officerGraceClosedByReset(stamped)).toBe(false);
     });
 
     it("keeps an earlier grace stamp when a required officer is reset", async () => {
@@ -146,6 +170,7 @@ let twoFactor: typeof import("@/lib/two-factor");
       await reset.clearMemberSecondFactors({
         memberId: MEMBER,
         actor: { kind: "admin", memberId: ADMIN },
+        officerRuleLive: true,
       });
       const after = await officer.stampOfficerGraceStart(MEMBER);
       expect(after.graceStartedAt?.getTime()).toBe(first.graceStartedAt?.getTime());
