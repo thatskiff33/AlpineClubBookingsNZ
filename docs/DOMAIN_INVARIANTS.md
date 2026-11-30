@@ -390,6 +390,8 @@ Prefix `INV-PAY`.
 | `INV-PAY-161` | An imported paid booking is settled manually in its creating transaction |
 | `INV-PAY-162` | An opening-credit file posts once, from one approval; reversal needs it unspent |
 | `INV-PAY-163` | An unlinked Internet Banking increase is asked, billed on the primary invoice |
+| `INV-PAY-164` | A batch reversal takes back only imported bookings nobody touched |
+| `INV-PAY-165` | An imported booking's refund may be given as credit, by an officer |
 | `INV-PAY-166` | Overpayment-backed credit is allocated at spend, handed back at restore |
 | `INV-PAY-167` | A refused overpayment spend or return stops for finance, flagged |
 | `INV-PAY-031` | Organiser-pays settlement applies only if payment matches the settleable children |
