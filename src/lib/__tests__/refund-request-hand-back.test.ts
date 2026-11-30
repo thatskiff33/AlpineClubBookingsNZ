@@ -208,6 +208,7 @@ describe("the queue payload marks an appeal's hand-back for the card", () => {
         parentBookingId: null,
         status: "CANCELLED",
         payment: null,
+        importRow: null,
       },
     };
     const appealPayload = toOpenManualRefundTaskPayload(row, null);

@@ -227,6 +227,14 @@ const EXPECTED_ROUTE_AREAS: Record<string, AdminPermissionArea> = {
   "/api/admin/bookings/[id]/work-party": "bookings",
   "/api/admin/bookings/[id]/review": "bookings",
   "/api/admin/bookings/eligible-family": "bookings",
+  // #5005 (child C): the paid-booking import records money the club already
+  // holds, so it is finance; each handler also requires the same level of
+  // bookings access (O4), so the area here is one of its two gates.
+  "/api/admin/bookings/import/batches": "finance",
+  "/api/admin/bookings/import/batches/[id]": "finance",
+  "/api/admin/bookings/import/batches/[id]/reverse": "finance",
+  "/api/admin/bookings/import/confirm": "finance",
+  "/api/admin/bookings/import/preview": "finance",
   "/api/admin/bookings/non-member-contact": "bookings",
   "/api/admin/bookings/search": "bookings",
   "/api/admin/chores": "lodge",
@@ -352,6 +360,7 @@ const EXPECTED_ROUTE_AREAS: Record<string, AdminPermissionArea> = {
   // secrets. Finance, like every other Integrations-hub endpoint — reading
   // the status is finance-area, and every WRITE additionally requires Full
   // Admin, which this matrix does not model and each route enforces itself.
+  "/api/admin/integrations/mail-feedback/credentials": "finance",
   "/api/admin/integrations/mirotalk": "finance",
   "/api/admin/integrations/mirotalk/credentials": "finance",
   "/api/admin/integrations/stripe/status": "finance",
@@ -481,6 +490,7 @@ const EXPECTED_ROUTE_AREAS: Record<string, AdminPermissionArea> = {
   // lesser act than taking it.
   "/api/admin/payments/manual-refund-tasks/[id]/reopen": "finance",
   "/api/admin/payments/manual-refund-tasks/[id]/reduce-by-lost-dispute": "finance",
+  "/api/admin/payments/manual-refund-tasks/[id]/account-credit": "finance",
   "/api/admin/pending-counts": "overview",
   "/api/admin/privacy-hosting": "content",
   "/api/admin/privacy-retention": "support",
@@ -674,6 +684,9 @@ const EXPECTED_PAGE_AREAS: Record<string, AdminPermissionArea> = {
   "/admin/book": "bookings",
   "/admin/booking-approvals": "bookings",
   "/admin/booking-change-requests": "bookings",
+  // #5005: opening the import page is a bookings read; its API also needs finance.
+  "/admin/booking-import": "bookings",
+  "/admin/booking-import/[id]": "bookings",
   "/admin/booking-messages": "support",
   "/admin/booking-policies": "bookings",
   "/admin/booking-policies/adult-member-hosting": "bookings",

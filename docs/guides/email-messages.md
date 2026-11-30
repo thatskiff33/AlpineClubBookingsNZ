@@ -213,6 +213,12 @@ wait rather than the moment the refund is made. The booking's **No emails** swit
 the admin alert beside it (**Superseded payment auto-refunded**) is not silenced
 by that switch.
 
+**Your Refund Is Now Account Credit** (`imported-refund-credited`, #5005) tells a
+member that an officer gave their cancelled imported booking's refund as account
+credit instead of a bank transfer, with `{{amount}}` the amount credited. It is
+sent once per refund task, straight after the officer confirms, and the
+booking's **No emails** switch withholds it.
+
 `{{amountDue}}` on the **Booking Request Approved** and **Split Guest Payment
 Link** messages is what the pay link asks the member to pay: the booking's price
 plus any change fee recorded on it, less account credit already applied - the
@@ -397,6 +403,15 @@ you want both reworded; editing only one leaves the other on its built-in text.
 > and the leftover row is reported at the top of this page as a stale override
 > needing cleanup. Re-apply your wording to whichever of the two you want to
 > change.
+
+> **Upgrade note (#5501).** The officers' **Admin Issue Report** alert now
+> shows the page address on its Page line (`{{pageUrl}}`) and the page title,
+> which the member's browser sends, on a line of its own
+> (`{{pageTitleLine}}`, empty when there is no title). `{{pageTitle}}` is now
+> the title alone: it no longer falls back to the address, so a saved copy
+> with `Page: {{pageTitle}}` prints a bare `Page:` for a report with no title,
+> and the editor warns about that line. Swap it for `Page: {{pageUrl}}` and
+> `{{pageTitleLine}}`, or restore the default.
 
 > **Upgrade note (#5403).** The officers' **Admin Booking Bumped** alert is sent
 > again. The pending-booking job sends it, once per booking, when it releases a

@@ -169,6 +169,7 @@ export const CREDENTIAL_RECIPIENTS = {
   "anthropic-diagnostics": "anthropic",
   servernz: "servernz",
   mirotalk: "mirotalk",
+  "mail-feedback": "email",
   // The club's own mailbox, on its own mail service (#5517): read for bounces,
   // and sent nothing but the read flag on a bounce report it has handled.
   "bounce-mailbox": "email",

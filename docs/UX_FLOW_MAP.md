@@ -305,6 +305,16 @@ Journey: Review the relevant fee section; stage changes using its permission con
 
 [Guide](guides/fees.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
 
+### Import Paid Bookings — booking-import
+
+Screen: `/admin/booking-import`.
+
+Shows: Import batches and their totals; each batch's page has Reverse batch.
+
+Journey: Upload, map columns, check the preview's totals, then Import.
+
+[Guide](guides/moving-in.md#7-future-bookings-import-prepaid-stays)
+
 ### Promo Codes — promo-codes
 
 Screen: `/admin/promo-codes`.
@@ -681,7 +691,7 @@ Screen: `/admin/payments`.
 
 Shows: Payment records, statuses and links to related bookings.
 
-Journey: Filter payments, open a record, and inspect its booking and provider status. On **Money to settle**, a refund handed to the treasurer because its card payment is disputed offers **Reduce by lost dispute** when the dispute was lost for part of it: the confirmation states what the refund was, what it is reduced by and what is still owed, and the task stays open for the rest (#4516). The same holds for a booking change's refund held by a dispute; lost money is counted once across a payment's refunds, oldest first, and a row with lost money set against it offers no **Mark paid back** (`INV-PAY-157`).
+Journey: Filter payments, open a record, and inspect its booking and provider status. On **Money to settle**, a refund handed to the treasurer because its card payment is disputed offers **Reduce by lost dispute** when the dispute was lost for part of it: the confirmation states what the refund was, what it is reduced by and what is still owed, and the task stays open for the rest (#4516). The same holds for a booking change's refund held by a dispute; lost money is counted once across a payment's refunds, oldest first, and a row with lost money set against it offers no **Mark paid back** (`INV-PAY-157`). A cancelled imported booking's refund also offers **Give as account credit** (#5005, `INV-PAY-165`).
 
 [Guide](guides/payments.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
 
@@ -939,7 +949,7 @@ Journey: Export configuration or inspect an import before applying it.
 
 Screen: `/admin/email-deliverability`.
 
-Shows: Email delivery results, retry controls, bounce mailbox.
+Shows: Email delivery results, retry controls, relay bounce-report secrets and the bounce mailbox.
 
 Journey: Filter outcomes and inspect failures before retrying mail. A failed booking confirmation, pre-arrival reminder or guest payment link links to its booking for a fresh copy. Try again warns of possible duplicates.
 

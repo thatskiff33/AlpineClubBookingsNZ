@@ -972,12 +972,17 @@ Use these ownership boundaries when adding new code:
 
 ### Paid-booking import engine
 
-`src/lib/booking-import/` separates pure CSV parsing, read-only planning and
-one-booking-per-transaction confirmation. It composes the existing booking
-rules and manual settlement body rather than calling the ordinary booking
-create service. Child A of #5005 is intentionally unreachable from routes and
-screens. Its [engine contract](design/booking-import.md) describes the preview,
-reconciliation totals, batch identity and later children.
+`src/lib/booking-import/` separates pure CSV parsing (`columns.ts` holds the
+columns and the mapping the screen proposes, with no Prisma import), read-only
+planning, one-booking-per-transaction confirmation, and batch reversal
+(`reverse.ts`). It composes the existing booking rules, manual settlement and
+reversal, and cancel rather than calling the ordinary booking create service.
+`request.ts` and `batches.ts` serve the routes under
+`/api/admin/bookings/import/` (filed under finance, each also checking
+bookings at the same level, O4), and the Bookings hub's **Import Paid
+Bookings** page and its batch page are the screen. Its
+[engine contract](design/booking-import.md) describes the preview,
+reconciliation totals, batch identity, reversal and the remaining children.
 
 ### Bed-allocation preference resolution
 
@@ -3604,15 +3609,20 @@ on Addy availability.
 
 ### Email
 
-AWS SES SMTP sends transactional email. SES SNS feedback is ingested for bounce
-and complaint suppression: the SES adapter (`email/ses-feedback.ts`) turns a
-notification into one service-neutral `DeliveryFeedbackEvent`, and one rule
+AWS SES SMTP, or an SMTP relay, sends transactional email. SES SNS feedback is
+ingested for bounce and complaint suppression: the SES adapter
+(`email/ses-feedback.ts`) turns a notification into one service-neutral
+`DeliveryFeedbackEvent`. A relay service `EMAIL_RELAY_SERVICE` declares
+(SMTP2GO, Mailgun, Postmark, SendGrid, Resend; #5520) reports through
+`/api/webhooks/mail-feedback/<service>`, authenticated with its secret from the
+credential store, and its adapter in `email/mail-feedback/` builds the same
+event (`INV-INT-047`). One rule
 (`email/delivery-feedback.ts`) suppresses the address, marks a bounced email,
 and alerts officers of a complaint (`INV-INT-044`). To add another mail
 service: an entry in `email/provider-message-id.ts` saying how its reply to a
 send names the message, and, for its bounce and complaint reports, an adapter
-that builds the event and a route that receives them; the rule does not
-change. Email templates should avoid embedding secrets and
+that builds the event (a relay service's in `MAIL_FEEDBACK_ADAPTERS`, which the
+shared webhook serves); the rule does not change. Email templates should avoid embedding secrets and
 should use effective recipient logic for dependents where required. Editable
 templates and admin/system delivery policies are registered in the email
 message registry and surfaced in Admin Setup and Admin Notifications.

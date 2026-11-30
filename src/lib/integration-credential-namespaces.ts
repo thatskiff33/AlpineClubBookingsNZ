@@ -9,6 +9,7 @@ export const INTEGRATION_CREDENTIAL_NAMESPACES = [
   "anthropic-diagnostics",
   "servernz",
   "mirotalk",
+  "mail-feedback",
   "bounce-mailbox",
 ] as const;
 

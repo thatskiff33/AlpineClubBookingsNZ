@@ -52,6 +52,15 @@ export function composeOptionalEmailLine(
 }
 
 /**
+ * #5501 — the issue-report alert's "Page title: …" line, or nothing when the
+ * member's browser sent no title. The sender and the editor preview both call
+ * it, so the preview shows the line a real alert carries.
+ */
+export function issueReportPageTitleLine(pageTitle: string | null | undefined): string {
+  return composeOptionalEmailLine("Page title", pageTitle, { trailing: "\n" });
+}
+
+/**
  * #2268 — one line of a chore list for a flat email body: `Name: description`,
  * or just `Name` when the chore carries no description, so the line can never
  * trail off after a colon. Each line brings its own newline.
