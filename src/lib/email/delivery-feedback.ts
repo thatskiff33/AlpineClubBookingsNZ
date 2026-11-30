@@ -81,9 +81,10 @@ type DeliveryFeedbackReport = {
    * The email an adapter has already matched the report to itself, or null.
    * The mailbox adapter sets it (#5517): it matches on the recipient as well,
    * so the rule must mark that row and not re-choose by the ids alone, and it
-   * writes the suppression only when its own mark moved that row.
+   * writes the suppression only when its own mark moved that row. Adapters
+   * that match by ids alone (SES, the relay services, #5520) leave it unset.
    */
-  emailLogId: string | null;
+  emailLogId?: string | null;
   /** The service's own id for this report, which makes one complaint one alert. */
   reportId: string | null;
   /** The service's own labels, recorded on the suppression for operators to read; never decides anything. */
@@ -224,7 +225,7 @@ export async function applyDeliveryFeedback(event: DeliveryFeedbackEvent) {
   }
 
   const suppressionEvents = recipients.map((email) => suppressionEvent(event, email));
-  const matchedEmailLogId = event.kind === "complaint" ? null : event.emailLogId;
+  const matchedEmailLogId = event.kind === "complaint" ? null : (event.emailLogId ?? null);
   let suppressionResult: Awaited<ReturnType<typeof recordEmailFeedbackSuppression>>;
   let emailLogsMarked = 0;
   if (event.kind !== "complaint" && matchedEmailLogId) {
