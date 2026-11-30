@@ -10,9 +10,9 @@ import "@testing-library/jest-dom/vitest";
 import { fireEvent, render, screen, waitFor, within } from "@/lib/__tests__/support/club-time-render";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const session = vi.hoisted(() => ({ finance: "edit" as "edit" | "view" }));
+const session = vi.hoisted(() => ({ finance: "edit" as "edit" | "view", bookings: "view" as "view" | "none" }));
 vi.mock("next-auth/react", () => ({
-  useSession: () => ({ data: { user: { id: "admin-1", adminPermissionMatrix: { finance: session.finance } } } }),
+  useSession: () => ({ data: { user: { id: "admin-1", adminPermissionMatrix: { finance: session.finance, bookings: session.bookings } } } }),
 }));
 
 import XeroUnallocatedPaymentsPage from "@/app/(admin)/admin/finance/xero/unallocated-payments/page";
@@ -30,6 +30,7 @@ const json = (status: number, body: unknown) => ({ ok: status < 400, status, jso
 
 beforeEach(() => {
   session.finance = "edit";
+  session.bookings = "view";
   fetchMock.mockReset();
   fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
     if (url === "/api/admin/xero/organisation") return json(200, { shortCode: "!abc" });
@@ -90,6 +91,18 @@ describe("XeroUnallocatedPaymentsPage", () => {
     expect(leftBehind).not.toHaveTextContent(/0\.00/);
     // The document is still listed below, though Xero shows it used up.
     expect(screen.getAllByRole("row")).toHaveLength(3);
+  });
+
+  it("links to the booking only for an admin who may open bookings", async () => {
+    session.bookings = "none";
+    const flagged = { ...QUEUE, rows: [{ ...QUEUE.rows[0]!, problems: [{ kind: "RETURN_FAILED", bookingId: "booking-9", cents: 4_000, message: "Xero refused to return this credit: no.", operationId: "operation-1" }] }] };
+    fetchMock.mockImplementation(async (url: string) => (url === "/api/admin/xero/organisation" ? json(200, { shortCode: null }) : json(200, flagged)));
+    render(<XeroUnallocatedPaymentsPage />);
+
+    const [failed] = within(await screen.findByRole("region", { name: "Needs attention" })).getAllByRole("listitem");
+    expect(within(failed!).getByText("Xero refused to return this credit: no.")).toBeInTheDocument();
+    expect(within(failed!).queryByRole("link", { name: "Open booking" })).not.toBeInTheDocument();
+    expect(within(failed!).getByRole("link", { name: "Retry in Xero operations" })).toBeInTheDocument();
   });
 
   it("shows no attention section when nothing is wrong", async () => {

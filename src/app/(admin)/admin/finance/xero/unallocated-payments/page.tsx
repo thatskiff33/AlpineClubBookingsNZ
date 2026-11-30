@@ -12,7 +12,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useActionFailure } from "@/hooks/use-action-failure";
-import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
+import { useAdminAreaEditAccess, useCanOpenAdminPath } from "@/hooks/use-admin-area-edit-access";
 import { useXeroOrgShortCode } from "@/hooks/use-xero-org-short-code";
 import { adminHref } from "@/lib/admin-hubs";
 import { apiErrorMessageFromBody, readApiObjectOrEmpty } from "@/lib/api-error-message";
@@ -40,6 +40,8 @@ export default function XeroUnallocatedPaymentsPage() {
   const format = useClubFormat();
   const clubTime = useClubTime();
   const canEdit = useAdminAreaEditAccess("finance");
+  // The booking page is gated on bookings, not finance: link to it only for an admin who may open it.
+  const canOpenBookings = useCanOpenAdminPath(adminHref("bookings")) === true;
   const { shortCode } = useXeroOrgShortCode(true);
   const [queue, setQueue] = useState<Queue | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -136,9 +138,11 @@ export default function XeroUnallocatedPaymentsPage() {
                       {row.documentDate ? ` of ${formatStayDateOrNull(row.documentDate, format)}` : ""}
                       {row.member ? `, ${row.member.name}` : ""}
                     </span>
-                    <Link href={`${adminHref("bookings")}/${problem.bookingId}`} className="underline">
-                      Open booking
-                    </Link>
+                    {canOpenBookings ? (
+                      <Link href={`${adminHref("bookings")}/${problem.bookingId}`} className="underline">
+                        Open booking
+                      </Link>
+                    ) : null}
                     {problem.operationId ? (
                       <Link href={`${adminHref("xero")}?section=operations`} className="underline">
                         Retry in Xero operations
