@@ -99,6 +99,7 @@ import {
   WorkPartyCorrectionFiguresChangedError,
   type WorkPartyCorrectionFigures,
 } from "@/lib/work-party-booking-correction";
+import type { EditQuotedFigures } from "@/lib/edit-quoted-figures";
 import { WORK_PARTY_SETTLEMENT_NOT_OFFERED_MESSAGE } from "@/lib/work-party-settlement-options";
 
 const PAID_BY_CARD = { status: "SUCCEEDED", amountCents: 20_000, creditAppliedCents: 0, source: "STRIPE" };
@@ -430,9 +431,26 @@ describe("the correction binds every figure itself, in place of the edit's check
     for (const call of h.modifyCalls) expect(call.input).not.toHaveProperty("quotedFigures");
   });
 
-  it("M2: refuses a save shown another fee", async () => {
+  // `INV-SSOT`: the edit's check is replaced, not weakened, so each figure the edit binds
+  // (`editQuotedFiguresSchema`) is answered by the figures of the correction that bind it.
+  // A figure added to the edit's schema fails to compile here until it is answered too.
+  const BOUND_BY = {
+    newFinalPriceCents: ["newFinalPriceCents"],
+    priceDiffCents: ["priceDiffCents"],
+    changeFeeCents: ["changeFeeCents"], // M2
+    netChargeCents: ["priceDiffCents", "changeFeeCents"], // their sum
+    unpaidAskOffsetCents: ["unpaidAskOffsetCents"],
+    // What settles rather than what was offered: the method picks the arm.
+    refundOfferCents: ["settlementMethod", "refundAmountCents"],
+    creditOfferCents: ["settlementMethod", "accountCreditAmountCents"],
+    appliedCreditGiveBackCents: ["appliedCreditGivenBackCents"],
+  } as const satisfies Record<keyof EditQuotedFigures, ReadonlyArray<keyof WorkPartyCorrectionFigures>>;
+
+  it.each([...new Set(Object.values(BOUND_BY).flat())])("refuses a save shown another %s", async (key) => {
+    const shown: WorkPartyCorrectionFigures =
+      key === "settlementMethod" ? { ...saved, settlementMethod: "card" } : { ...saved, [key]: saved[key] + 100 };
     await expect(
-      addBookingToWorkParty({ ...common, dryRun: false, expectedFigures: { ...saved, changeFeeCents: 100 } }),
+      addBookingToWorkParty({ ...common, dryRun: false, expectedFigures: shown }),
     ).rejects.toBeInstanceOf(WorkPartyCorrectionFiguresChangedError);
   });
 
