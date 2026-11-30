@@ -555,6 +555,13 @@ import "./membership-family-rebill.realdb.test";
 // tier birthday. Skipped unless RUN_CONCURRENCY_RACE_TESTS=1; it owns and cleans
 // its own `race-5190-` fixtures.
 import "./subscription-liability-opt-in.realdb.test";
+// #5451 and #5458 reuse it to prove the admin lists judge a member with no
+// season assignment by the club's stored role-default type, as billing does,
+// and that the billing exceptions refresh queued behind the season key for
+// longer than Prisma's default budget completes once the holder commits.
+// Skipped unless RUN_CONCURRENCY_RACE_TESTS=1; it owns and cleans its own
+// `race-5451-` fixtures.
+import "./subscription-billing-role-default-and-refresh.realdb.test";
 // #4131 reuses it to prove the booking's own payment captured after its booking
 // was cancelled is refunded from its own charge through the real webhook
 // processor: never a fee the cancel kept on another charge, and only what a part
