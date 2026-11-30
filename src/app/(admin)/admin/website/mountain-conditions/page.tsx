@@ -27,7 +27,7 @@ export default function MountainConditionsAdminPage() {
 
       <Card>
         <CardHeader>
-          <CardTitle>Whakapapa cache</CardTitle>
+          <CardTitle headingLevel={2}>Whakapapa cache</CardTitle>
           <CardDescription>
             Save changes to freeze automatic upstream updates for 12 hours, or
             use Update from upstream to refresh immediately.

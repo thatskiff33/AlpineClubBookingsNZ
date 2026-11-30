@@ -48,7 +48,7 @@ change these pages.
 ### Set the club identity
 
 1. Open the **Club Identity** card (`/admin/appearance/identity`).
-2. Under **Club identity**, the fields open read-only. Click **Edit**, then
+2. Under **Club names and details**, the fields open read-only. Click **Edit**, then
    change the **Club name**, **Short name**, **Hut-leader label**,
    **Facebook URL**, **Legal name** and **Postal address**. These override the
    file configuration — leave a field blank to fall back to the configured
@@ -64,7 +64,7 @@ change these pages.
    your role can view but not change club identity, a note at the top of the
    section says so and **Edit** is greyed out.
 
-   ![The Club Identity page: the Club identity section read-only (Club name, Short name, Hut-leader label, Facebook URL) with an Edit button, then the Lodge details form (Lodge name, Address, Travel note, Door code) and the Club Contact form](../images/admin/admin-appearance-identity.png)
+   ![The Club Identity page: the Club names and details section read-only (Club name, Short name, Hut-leader label, Facebook URL) with an Edit button, then the Lodge details form (Lodge name, Address, Travel note, Door code) and the Club Contact form](../images/admin/admin-appearance-identity.png)
 
 3. Under **Lodge details**, edit the **Lodge name**, **Address**, **Travel
    note**, and **Door code**, then click **Save lodge details**. The lodge name
@@ -87,7 +87,7 @@ change these pages.
 
 ## Settings reference
 
-**Club identity**
+**Club names and details**
 
 | Setting | What it controls | Default | Notes / constraints |
 | --- | --- | --- | --- |
