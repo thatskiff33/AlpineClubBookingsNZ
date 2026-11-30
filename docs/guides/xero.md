@@ -293,7 +293,15 @@ one button that reaches Xero at all only asks it a question.
    The **Xero Mappings** shortcuts in Finance Setup and the setup checklist open
    its **Account mapping** step (`?step=mapping`); if an earlier step is still
    unfinished, the wizard opens that step first.
-2. **Import Members from Xero** maps each contact group to an age tier and can send
+2. **Age-up Credits** is the account (and, if you like, the item) for the
+   credit note a member gets when they move mid-season to a cheaper or free age
+   group under the *Their age today* subscription rule (see
+   [Subscriptions](subscriptions.md)). It is optional: until you set it, these
+   credits post to the **Subscription Income** account, the one their season
+   invoice was coded to, and the setup checklist says so. Membership
+   cancellation credits keep their own **Membership Cancellation Credits**
+   mapping.
+3. **Import Members from Xero** maps each contact group to an age tier and can send
    invite emails; **Repair Canonical Links** and **Scan for Duplicates & Family
    Groups** clean up the link ledger.
 
@@ -606,7 +614,7 @@ keeps the pause on until it is checked too. How it works:
 | Membership Status Refresh | Refresh current-season paid status from Xero | Also a daily cron; linked members only |
 | Xero Operations | Filter and page outbound work; retry / reset / mark non-replayable / resolve it | Dataset Reset keeps the section and Inbound state; write actions need finance edit and are idempotent |
 | Inbound Events | Filter and page stored webhooks; replay an event | Dataset Reset keeps the section and Operations state; Replay needs finance edit |
-| Xero Setup → Mappings | Account/item code mappings and hut/joining fee item codes | Finance edit; joining-fee amounts live in [Fees](fees.md) |
+| Xero Setup → Mappings | Account/item code mappings and hut/joining fee item codes | Finance edit; joining-fee amounts live in [Fees](fees.md); Age-up Credits falls back to Subscription Income while unset |
 | GST / tax treatment | Schedule a change to GST registration, rate or Xero tax code from a future date | Full Admin only; checked against Xero; bookings already made keep their treatment |
 | Tax categories | Map Sales tax on expenses, Exempt and Zero rated to Xero tax rates; shows Sales tax on income | Full Admin only; shown once Xero is connected; checked against Xero |
 | Member grouping | Grouping mode + rules, dry-run, bulk re-sync | Finance edit; never auto-re-groups; runbook-driven cutover |

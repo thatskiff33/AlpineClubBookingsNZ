@@ -9,7 +9,7 @@ import { completeAdminCreditDeductionCorrection } from "@/lib/xero-admin-credit-
 import { createAdminGrantCreditNote } from "@/lib/xero-admin-grant-credit-note";
 import type { XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
 
-type AdminCreditQueuePayload = AdminGrantCreditNotePayload | AdminCreditDeductionPayload;
+export type AdminCreditQueuePayload = AdminGrantCreditNotePayload | AdminCreditDeductionPayload;
 
 export function isAdminCreditQueuePayload(payload: { queueType?: unknown } | null | undefined): payload is AdminCreditQueuePayload {
   return payload?.queueType === XERO_OUTBOX_ADMIN_GRANT_CREDIT_NOTE_TYPE || payload?.queueType === XERO_OUTBOX_ADMIN_CREDIT_DEDUCTION_CORRECTION_TYPE;
