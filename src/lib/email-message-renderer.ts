@@ -27,6 +27,7 @@ import {
 } from "@/lib/email-message-registry";
 import { getSensitiveEmailSubjectTokens } from "@/lib/email-sensitive-subject-tokens";
 import { findBracketAnnotations } from "@/lib/email-message-token-contract";
+import { findUnsafeTemplateLinks } from "@/lib/email-template-link-scan";
 import { randomUUID } from "crypto";
 import { prisma } from "@/lib/prisma";
 import { emailPalette, renderEmailHtml } from "@/lib/email-theme";
@@ -259,39 +260,6 @@ function findRawHtmlFields({
     rawHtmlPattern.test(subject) ? "subject" : null,
     rawHtmlPattern.test(bodyText) ? "bodyText" : null,
   ].filter((field): field is "subject" | "bodyText" => field !== null);
-}
-
-function normalizeLinkCandidate(value: string): string {
-  return value.replace(/[.;]+$/g, "");
-}
-
-function findUnsafeTemplateLinks(values: string[]): string[] {
-  const unsafe = new Set<string>();
-  const linkPattern =
-    /(?:[a-z][a-z0-9+.-]*:\/\/[^\s<>"']+|mailto:[^\s<>"']+|javascript:[^\s<>"']+|data:[^\s<>"']+|vbscript:[^\s<>"']+|www\.[^\s<>"']+)/gi;
-
-  for (const value of values) {
-    const sampleRendered = value.replace(/\{\{[^{}]+\}\}/g, "sample");
-    for (const match of sampleRendered.matchAll(linkPattern)) {
-      const link = normalizeLinkCandidate(match[0]);
-      const lower = link.toLowerCase();
-      if (lower.startsWith("http://") || lower.startsWith("https://")) {
-        try {
-          new URL(link);
-          continue;
-        } catch {
-          unsafe.add(link);
-          continue;
-        }
-      }
-      if (lower.startsWith("mailto:")) {
-        if (!/[\r\n]/.test(link)) continue;
-      }
-      unsafe.add(link);
-    }
-  }
-
-  return Array.from(unsafe);
 }
 
 export function validateEmailTemplateContent({
