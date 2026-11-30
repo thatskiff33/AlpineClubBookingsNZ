@@ -106,13 +106,13 @@ Pinned by `image-derivatives.test.ts`, `admin-image-manager-derivatives.test.ts`
   that a title exists, so a route with no `ROUTES` row can change its wording
   unnoticed. A new such route adds a row.
 - The screens a member reaches from an email link, and login, dashboard,
-  bookings, notices and `/join/apply`, and the Finance, Bookings and
-  Membership screens, have exactly one level-1 heading in every render state.
+  bookings, notices and `/join/apply`, and each admin screen with an outline
+  test, have exactly one level-1 heading in every render state.
 - Every `CardTitle` declares a heading level or `"none"`; there is no default
   level (#2796 D1). `card-title-classification-census.test.ts` forbids
   unclassified titles under the member-facing roots, the public website, the
-  Finance, Bookings and Membership areas and the shared cards it lists
-  (#5216), and ratchets the rest down (#4951).
+  swept admin areas and the shared cards it lists (#5216), and ratchets the
+  rest down (#4951).
 - An H1 an admin writes in a notice body or in the lodge instructions renders
   as an H2 wherever it is shown; the stored HTML and the editor keep the H1.
 - Limit: an H1 in the stored header or body HTML of `/join/apply` adds a second
