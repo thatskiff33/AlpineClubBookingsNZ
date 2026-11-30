@@ -163,30 +163,33 @@ as a red flag and check the release notes before deploying.
 Only for an installation with `CADDY_LEGACY_ROUTES=on`. With the route off
 (the default), there is nothing to do.
 
-What changes: Caddy now removes the app's cookies, including the session
-cookie, from each `/finance-legacy*` request before forwarding it to the
-dashboard, and empties any `Set-Cookie` the dashboard sends for an app cookie
-name, so the dashboard's responses cannot set or clear them. The dashboard's
-own cookies pass through unchanged. Officers sign in to the app as before, and
-the app still checks each request first.
+What changes: Caddy now removes every cookie the app's own code sets, and
+every Auth.js cookie including the session cookie, from each
+`/finance-legacy*` request before forwarding it to the dashboard. The
+dashboard's responses cannot set or clear those cookies: Caddy empties a
+`Set-Cookie` for one of their names or with no cookie name, and removes any
+`Clear-Site-Data` header. The dashboard's own cookies pass through unchanged,
+and so do cookies that third-party scripts the club turns on set on the app's
+address. Officers sign in to the app as before, and the app still checks each
+request first.
 
 What that means for the dashboard's data: the app's export
 (`/api/finance/legacy-dashboard/bookings`) is unchanged and still needs a
 signed-in finance viewer as well as `LEGACY_DASHBOARD_EXPORT_TOKEN`. A
-dashboard that fetched it from its own server, using the officer's cookie the
-route used to forward, stops getting data. One that fetches it from the
-officer's browser is unaffected.
+dashboard behind this route no longer has the officer's cookie, and fetching
+the export from the browser would need the token in the page, which
+`CONFIGURATION.md` says not to do. So in practice the export is not available
+to a dashboard behind this route.
 
 Check the dashboard once the release is serving: sign in as a finance viewer,
 open `https://<DOMAIN>/finance-legacy/`, and confirm the dashboard loads and
 shows current data.
 
-If it loads but its data stops updating, the dashboard was fetching the export
-from its own server. Keep the route off (`CADDY_LEGACY_ROUTES=off`) until the
-dashboard no longer needs that. A separate hostname for the dashboard is the
-stronger setup, but on its own it does not restore the export: the export
-still needs a signed-in finance viewer, and the app does not let a page on
-another hostname read it.
+If it loads but its data stops updating, the dashboard depends on the export.
+Keep the route off (`CADDY_LEGACY_ROUTES=off`). A separate hostname for the
+dashboard is the stronger setup, but on its own it does not restore the
+export: the export still needs a signed-in finance viewer, and the app does not
+let a page on another hostname read it.
 
 Read `DEPLOYMENT.md` → "Hostnames and DNS records" for what turning the route
 on accepts.

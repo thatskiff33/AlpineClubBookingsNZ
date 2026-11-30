@@ -1297,24 +1297,41 @@ dashboard at `CADDY_FINANCE_LEGACY_UPSTREAM`
 
 Hardening applied in #5611:
 
-- The dashboard no longer receives the app's cookies. Caddy removes every
-  Auth.js cookie (the session token with or without the `__Secure-` prefix, its
-  chunks, and the CSRF, callback, PKCE, state, nonce and challenge cookies) and
-  every other cookie the app sets from the forwarded `Cookie` header, and leaves
-  the dashboard's own cookies alone. The `forward_auth` check still receives
-  them.
-- The dashboard cannot set or clear the app's cookies: Caddy empties any
-  `Set-Cookie` it sends for an app cookie name, and browsers ignore an empty
-  one.
-- `legacy-route-cookies-static.test.ts` runs the rules over a table of headers
-  and fails when a cookie name the app or the installed Auth.js defines is
-  missing from them.
+- The dashboard's server no longer receives the app's cookies. Caddy removes
+  every Auth.js cookie (the session token with or without the `__Secure-`
+  prefix, its chunks, and the CSRF, callback, PKCE, state, nonce and challenge
+  cookies) and every cookie the app's own code sets from the forwarded
+  `Cookie` header, and leaves the dashboard's own cookies alone. Cookies that
+  third-party scripts the club turns on (such as analytics or the card form)
+  set on the app's address are not on the list and pass through. The
+  `forward_auth` check still receives the cookies.
+- The dashboard's responses cannot set or clear those cookies: Caddy empties a
+  `Set-Cookie` for one of their names (spaces before the `=` included) or with
+  no cookie name at all, and browsers ignore an empty one. It also removes any
+  `Clear-Site-Data` header from the dashboard's responses.
 - The export for the dashboard (`/api/finance/legacy-dashboard/bookings`) is
   unchanged: it still needs a signed-in finance viewer as well as
-  `LEGACY_DASHBOARD_EXPORT_TOKEN`. A dashboard that fetched it from its own
-  server with the officer's forwarded cookie stops getting data; one that
-  fetches it from the officer's browser is unaffected. The owner chose this
-  over relaxing the export (decision on #5611).
+  `LEGACY_DASHBOARD_EXPORT_TOKEN`. A dashboard behind this route no longer has
+  the officer's cookie, and fetching the export from the browser would need the
+  token in the page, which `CONFIGURATION.md` says not to do, so in practice
+  the export is not available to a dashboard behind this route. The owner chose
+  this over relaxing the export (decision on #5611).
+
+What the checks prove:
+
+- `legacy-route-cookies-static.test.ts` runs the rules over tables of
+  `Cookie` and `Set-Cookie` values. It fails when a cookie name the installed
+  Auth.js sets or a `*_COOKIE` constant in `src/` is missing from the list,
+  when the list names a cookie the app no longer defines, and when a cookie
+  write in `src/` (a cookie `.set(`, a `Set-Cookie` header write or a
+  `document.cookie` assignment) does not resolve to a `*_COOKIE` constant.
+- CI's image security job runs `scripts/ci/legacy-route-caddy-proof.mjs` on
+  every pull request and push: the pinned Caddy image serves the committed
+  snippet, unchanged except for the app's address, between two stubs. It fails
+  if an app cookie reaches the dashboard, if the check does not receive the
+  request's cookies unchanged, if a dashboard `Set-Cookie` for an app cookie
+  name or with no name, or `Clear-Site-Data`, reaches the browser, or if the
+  dashboard's own `Set-Cookie` values do not.
 
 What turning the route on still accepts:
 
@@ -1325,6 +1342,8 @@ What turning the route on still accepts:
 - A page the dashboard serves can still make requests to the app in the
   officer's browser, as that officer, because the page shares the app's
   address and the browser attaches the app's cookies to those requests.
+- Script on the dashboard's pages runs on the app's address, so it can still
+  read and write cookies there that are not marked HttpOnly.
 - The edge's `X-Frame-Options "DENY"` still covers the route and its 502s (see
   the edge-header review below).
 - A separate hostname for the dashboard is the stronger setup.
