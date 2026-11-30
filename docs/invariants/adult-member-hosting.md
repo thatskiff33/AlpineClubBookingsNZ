@@ -368,7 +368,7 @@ cannot depend on another and there are no dependents to refuse or fan out to. It
 not a licence to skip the booking being changed. Under `SAME_BOOKING` alone, a
 confirmation or a change to an attending member's active/age/consent/subscription
 qualification can still open or resolve that booking's incident, so own-booking and
-member-qualification seams always queue under `ENFORCED`; they take the owner lock
+member-qualification seams always queue at an active mode; they take the owner lock
 only when cross-booking scope is enabled. The CONSEQUENCE then decides what happens.
 Under `ENFORCED`, the full behaviour below.
 Under `ADMIN_REVIEW_REQUIRED` nothing is ever refused and no incident is ever
@@ -912,12 +912,13 @@ compliant indefinitely.
   the snapshot stands), never in any payload; (3) a readable snapshot with
   nothing uncovered; (4) an unverified covered night resting on
   `SAME_GROUP_TRIP`, making the whole snapshot `STALE`, never a night uncovered.
-  Verified means: an `ENFORCED` lodge (`hostingModeQueuesCoverageReevaluation`),
-  the scope on, a card `hostingPolicyReconciliationCandidateWhere` matches, below
+  Verified means: `hostingModeIsActive` (review-only: a
+  `queuedAtEveryActiveMode` stamp), the scope on, a card
+  `hostingPolicyReconciliationCandidateWhere` matches, below
   `GROUP_TRIP_COVERAGE_DEPENDENT_LIMIT`, and a `groupTripCoverFreshness` stamp
   naming its trip's current `coverageInvalidationRevision` (truncated trip or
-  member fan-outs and merges move it); a failed read is unverified. The policy revision is NOT a signal: a material change reaches
-  signal 1.
+  member fan-outs and merges move it); a failed read is unverified. The policy
+  revision is NOT a signal: a material change reaches signal 1.
 
   **A partially readable snapshot is `UNREADABLE`**: no malformed night row is
   skipped; evidence and `uncovered` must name the same uncovered nights;
@@ -940,7 +941,7 @@ compliant indefinitely.
   drops the member ids in `qualifyingHostsByNight` (`INV-PRIV-016`).
 
   Enforced by `kiosk-group-trip-privacy.test.ts`, `group-trip-tiers.test.ts`,
-  `kiosk-group-trip-card.test.tsx` and `kiosk-group-trip-freshness.realdb.test.ts`.
+  `kiosk-group-trip-card.test.tsx`, `kiosk-group-trip-freshness.realdb.test.ts`.
   History: #3040, #5239.
 
 ### INV-HOST-046

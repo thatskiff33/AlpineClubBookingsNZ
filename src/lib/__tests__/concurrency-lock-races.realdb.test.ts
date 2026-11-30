@@ -918,6 +918,9 @@ import "./unpaid-edit-change-fee-owed.realdb.test";
 // is asked for and billed once, on the primary invoice the edit raises.
 // Skipped unless RUN_CONCURRENCY_RACE_TESTS=1; it owns its `race-5288-` fixtures.
 import "./ib-unlinked-fee-ask.realdb.test";
+// #5529 reuses it to prove the guest-add door asks for that increase the same
+// way. Skipped unless RUN_CONCURRENCY_RACE_TESTS=1; it owns its `race-5529-` fixtures.
+import "./ib-unlinked-guest-add-ask.realdb.test";
 // #4924 reuses it to prove a save carrying figures its preview showed before the
 // club day crossed a change-fee band is refused with the fresh figures and writes
 // nothing. Skipped unless RUN_CONCURRENCY_RACE_TESTS=1; it owns and cleans its

@@ -23,7 +23,7 @@ export function MemberPromoCodesCard({ promoCodes, className }: { promoCodes: Me
   return (
     <Card className={className}>
       <CardHeader>
-        <CardTitle className="text-base font-medium">Promo Codes</CardTitle>
+        <CardTitle headingLevel={3} className="text-base font-medium">Promo Codes</CardTitle>
       </CardHeader>
       <CardContent>
         {promoCodes.length === 0 ? (

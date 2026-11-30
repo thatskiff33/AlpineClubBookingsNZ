@@ -98,6 +98,7 @@ export function MemberFamilyTreeCard({
       <CardHeader className="flex flex-col gap-2 space-y-0 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <CardTitle
+            headingLevel={3}
             id={headingId}
             className="flex flex-wrap items-center gap-2 text-base font-medium"
           >
