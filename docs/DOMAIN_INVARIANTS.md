@@ -396,7 +396,7 @@ Prefix `INV-PAY`.
 | `INV-PAY-164` | A batch reversal takes back only imported bookings nobody touched |
 | `INV-PAY-165` | An imported booking's refund may be given as credit, by an officer |
 | `INV-PAY-166` | The booking money censuses run nightly, read-only; each disagreement alerts once |
-| `INV-PAY-168` | A linked Internet Banking increase's invoice follows; its number is emailed |
+| `INV-PAY-167` | A linked Internet Banking increase's invoice follows; its number is emailed |
 | `INV-PAY-031` | Organiser-pays settlement applies only if payment matches the settleable children |
 | `INV-PAY-032` | Group children confirmed before payment have a reaper releasing beds and notifying |
 | `INV-PAY-033` | Reverted group children end terminally: a second reap window cancels once |

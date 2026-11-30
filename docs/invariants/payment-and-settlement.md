@@ -4650,7 +4650,7 @@ and what the primary invoice bills), **`INV-PAY-136`** (the edit's claim),
   allocates (`unallocatedAppliedCents`), never one edit's increase. Nothing
   due: no ask, no invoice. The "Booking Modified" email names it as the
   amount now due (`internetBankingAskNote`), with the payment reference;
-  a linked booking's edit keeps "additional" (`INV-PAY-168`). Nothing is minted.
+  a linked booking's edit keeps "additional" (`INV-PAY-167`). Nothing is minted.
 - **The bill.** After commit, the edit queues the primary invoice unemailed
   (`XERO_INVOICE_EMAIL_ASKED_BY_EDIT`: Xero's email precedes the allocation,
   showing the gross; an earlier `PENDING`/`FAILED` create takes it, #5552), then the
@@ -4704,7 +4704,7 @@ and what the primary invoice bills), **`INV-PAY-136`** (the edit's claim),
   `stuck-state-money-signals.test.ts`, `stuck-state-dashboard.test.ts` and
   `cron-booking-money-census.realdb.test.ts`.
 
-## INV-PAY-168
+## INV-PAY-167
 
 **Related:** **`INV-PAY-163`** (the unlinked increase), **`INV-PAY-148`** (the
 organiser's extra invoice), **`INV-LOCKOUT-073`** (the notify choice).
