@@ -3,7 +3,13 @@ import { bookingOwner, type BookingOwnerSource } from "@/lib/booking-owner";
 import { previewPaidReductionCreditGiveBackCents } from "@/lib/booking-modify-credit-give-back";
 import type { BookingModificationSettlementOptions } from "@/lib/booking-modify-settlement-options";
 import type { CalendarDate } from "@/lib/club-time";
-import { editQuotedFigures, type EditQuotedFigures, type EditQuotedPriceFigures } from "@/lib/edit-quoted-figures";
+import {
+  assertEditQuotedFigures,
+  EditPriceChangedError,
+  editQuotedFigures,
+  type EditQuotedFigures,
+  type EditQuotedPriceFigures,
+} from "@/lib/edit-quoted-figures";
 
 type GiveBackRead = Parameters<typeof previewPaidReductionCreditGiveBackCents>[0];
 
@@ -14,7 +20,8 @@ type GiveBackRead = Parameters<typeof previewPaidReductionCreditGiveBackCents>[0
  * its settlement options, with the applied-credit give-back the preview has
  * always quoted (#3809) for what is left after the ask. A writer calls it on
  * its post-lock re-read, after the options and before any settlement, so the
- * comparison never sees a figure it has itself written.
+ * comparison never sees a figure it has itself written: with `quoted`, the
+ * member's preview figures, it refuses here (`assertEditQuotedFigures`).
  */
 export async function readEditQuotedFigures(
   db: GiveBackRead["db"],
@@ -24,6 +31,7 @@ export async function readEditQuotedFigures(
     reduction,
     settlementOptions,
     todayAtClub,
+    quoted,
   }: {
     booking: GiveBackRead["booking"] & BookingOwnerSource;
     price: EditQuotedPriceFigures;
@@ -31,6 +39,8 @@ export async function readEditQuotedFigures(
     settlementOptions: BookingModificationSettlementOptions | null;
     /** The day the settlement options were tiered on, resolved before any transaction (`INV-LOCK-004`). */
     todayAtClub: CalendarDate;
+    /** The figures the member's preview showed; absent for the preview itself and officer callers. */
+    quoted?: EditQuotedFigures;
   },
 ): Promise<EditQuotedFigures> {
   const appliedCreditGiveBackCents = await previewPaidReductionCreditGiveBackCents({
@@ -41,5 +51,28 @@ export async function readEditQuotedFigures(
     todayAtClub,
     db,
   });
-  return editQuotedFigures(price, { reduction, settlementOptions, appliedCreditGiveBackCents });
+  const figures = editQuotedFigures(price, { reduction, settlementOptions, appliedCreditGiveBackCents });
+  assertEditQuotedFigures(quoted, figures);
+  return figures;
+}
+
+/**
+ * #5516 (`INV-MOD-064`): an edit's settlement (`applyPaymentAdjustments`), held to the
+ * bound figures' give-back. The give-back is settled on the member
+ * credit-ledger key's own re-read (`giveBackPaidReductionCredit`), which a
+ * Xero applied-credit repair writes under alone, so the door's `lock(1)` read
+ * can be stale. Refused inside the writer's transaction, so the give-back's
+ * writes roll back, and before anything leaves it. `bound` is absent with no
+ * quote; an untiered give-back (a finished-stay correction) is not the tiered
+ * figure a quote binds, so it is not compared.
+ */
+export function settledAsQuoted<T extends { appliedCreditGivenBackCents: number }>(
+  bound: EditQuotedFigures | undefined,
+  settled: T,
+  untiered = false,
+): T {
+  if (bound && !untiered && settled.appliedCreditGivenBackCents !== bound.appliedCreditGiveBackCents) {
+    throw new EditPriceChangedError({ ...bound, appliedCreditGiveBackCents: settled.appliedCreditGivenBackCents });
+  }
+  return settled;
 }

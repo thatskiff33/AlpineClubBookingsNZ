@@ -65,7 +65,6 @@ import {
 import { ORGANISER_CHILD_CHARGE_REFUSAL, paidByOrganiserCard, paidByOrganiserInternetBanking } from "@/lib/group-organiser-paid";
 import { refuseOrganiserBankChildPriceChangeInGroupCancel } from "@/lib/group-cancel-in-progress";
 import { xeroBilledIncrease } from "@/lib/primary-invoice-bills-increase";
-import { EditPriceChangedError, type EditQuotedFigures } from "@/lib/edit-quoted-figures";
 
 export type PaymentAdjustmentResult = {
   refundAmountCents: number;
@@ -194,7 +193,6 @@ export async function applyPaymentAdjustments(
     reductionUntiered = false,
     changeFeeRecordedByCaller = false,
     primaryInvoiceRaisedMessage,
-    boundFigures,
   }: {
     booking: LoadedBookingForModify;
     priceDiffCents: number;
@@ -225,8 +223,6 @@ export async function applyPaymentAdjustments(
     /** #3954 x #3750: the caller records the fee on the amount owed (`recordFinishedStayFeeOwed`). */
     changeFeeRecordedByCaller?: boolean;
     primaryInvoiceRaisedMessage?: string; // #3980: the claim's refusal, in the caller's words
-    /** #5516 (`INV-MOD-064`): the figures the door bound the member's quote to under `lock(1)`; absent with no quote. */
-    boundFigures?: EditQuotedFigures;
   },
 ): Promise<PaymentAdjustmentResult> {
   // #3949 review round 5: the one place a price change is refused mid group cancel (every door settles through here).
@@ -288,15 +284,6 @@ export async function applyPaymentAdjustments(
           untiered: reductionUntiered,
         })
       : null;
-  // #5516 (`INV-MOD-064`): the give-back is settled on the member credit-ledger
-  // key's re-read, which a Xero applied-credit repair writes under alone, so the
-  // door's `lock(1)` read can be stale. Refused here, inside the transaction, so
-  // the give-back's writes roll back. An untiered give-back is not the tiered
-  // figure the quote binds, so it is not compared.
-  const givenBackCents = creditGiveBack?.givenBackCents ?? 0;
-  if (boundFigures && !reductionUntiered && givenBackCents !== boundFigures.appliedCreditGiveBackCents) {
-    throw new EditPriceChangedError({ ...boundFigures, appliedCreditGiveBackCents: givenBackCents });
-  }
   const xeroRefundAmountCents =
     !organiserBilling && hasIssuedXeroInvoice && netAmountCents < 0
       ? hasSettledPayment

@@ -1,5 +1,5 @@
 import { assertEditQuotedFigures, unchangedPriceQuotedFigures, type EditQuotedFigures } from "@/lib/edit-quoted-figures";
-import { readEditQuotedFigures } from "@/lib/edit-quoted-figures-read";
+import { readEditQuotedFigures, settledAsQuoted } from "@/lib/edit-quoted-figures-read";
 import { queueOrganiserExtraForChange } from "@/lib/organiser-extra-invoice-queue";
 import { paidByOrganiserInternetBanking } from "@/lib/group-organiser-paid";
 import { postStoredBookingConfirmationLedgerLines } from "@/lib/booking-ledger-confirmation-sync";
@@ -746,18 +746,14 @@ export async function modifyBookingDates({
       db: tx, // locked transaction; see `CancellationPolicyDb`
       todayAtClub,
     });
-    // `INV-MOD-062`, `-064`: price and split, before any settlement; read only when a quote is bound.
-    const boundFigures = input.quotedFigures
-      ? await readEditQuotedFigures(tx, { booking, price: { newFinalPriceCents, priceDiffCents, changeFeeCents, netChargeCents }, reduction, settlementOptions, todayAtClub })
-      : undefined;
-    if (boundFigures) assertEditQuotedFigures(input.quotedFigures, boundFigures);
+    const boundFigures = input.quotedFigures && await readEditQuotedFigures(tx, { booking, price: { newFinalPriceCents, priceDiffCents, changeFeeCents, netChargeCents }, reduction, settlementOptions, todayAtClub, quoted: input.quotedFigures }); // `INV-MOD-062`, `-064`: price and split, before any settlement; read only with a quote
     if (settlementOptions?.requiresSettlementMethod && !settlementMethod) {
       throw new ApiError(
         "Choose a refund or account credit before saving",
         400,
       );
     }
-    const payments = await applyPaymentAdjustments(tx, {
+    const payments = settledAsQuoted(boundFigures, await applyPaymentAdjustments(tx, {
       booking,
       priceDiffCents,
       changeFeeCents,
@@ -766,8 +762,7 @@ export async function modifyBookingDates({
       settlementMethod,
       todayAtClub,
       format,
-      boundFigures,
-    });
+    }));
     const {
       refundAmountCents,
       accountCreditAmountCents,

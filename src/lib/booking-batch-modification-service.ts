@@ -1,5 +1,5 @@
-import { assertEditQuotedFigures, type EditQuotedFigures } from "@/lib/edit-quoted-figures";
-import { readEditQuotedFigures } from "@/lib/edit-quoted-figures-read";
+import type { EditQuotedFigures } from "@/lib/edit-quoted-figures";
+import { readEditQuotedFigures, settledAsQuoted } from "@/lib/edit-quoted-figures-read";
 import { queueOrganiserExtraForChange } from "@/lib/organiser-extra-invoice-queue";
 import { paidByOrganiserInternetBanking } from "@/lib/group-organiser-paid";
 import { isUnpaidConfirmedWholeLodge } from "@/lib/booking-payment-flow";
@@ -1398,8 +1398,7 @@ export async function modifyBookingBatch({
     // member was shown, price and split. Compared on the post-lock re-read, after every figure
     // is final and before anything leaves the transaction: the promo writes above roll back
     // with the refusal, and nothing durable or external has run yet.
-    const quotedFigures = await readEditQuotedFigures(tx, { booking, price: { newFinalPriceCents, priceDiffCents, changeFeeCents, netChargeCents }, reduction, settlementOptions, todayAtClub: moneyTierDay });
-    assertEditQuotedFigures(input.quotedFigures, quotedFigures);
+    const quotedFigures = await readEditQuotedFigures(tx, { booking, price: { newFinalPriceCents, priceDiffCents, changeFeeCents, netChargeCents }, reduction, settlementOptions, todayAtClub: moneyTierDay, quoted: input.quotedFigures });
     if (settlementOptions?.requiresSettlementMethod && !input.settlementMethod) {
       throw new BookingModificationSettlementMethodRequiredError();
     }
@@ -1478,7 +1477,8 @@ export async function modifyBookingBatch({
       rosterDatesAlreadyLocked: true,
     });
 
-    const payments = await applyPaymentAdjustments(tx, {
+    // #5516 (`INV-MOD-064`): the give-back's own locked re-read is held to the bound figure too.
+    const payments = settledAsQuoted(input.quotedFigures && quotedFigures, await applyPaymentAdjustments(tx, {
       booking,
       priceDiffCents,
       changeFeeCents,
@@ -1495,9 +1495,7 @@ export async function modifyBookingBatch({
       changeFeeRecordedByCaller: feeAddedToAmountOwed,
       // #3980: an officer approves a correction again rather than retrying it.
       ...(finishedStayCorrection ? { primaryInvoiceRaisedMessage: FINISHED_STAY_INVOICE_RAISED_MESSAGE } : {}),
-      // #5516 (`INV-MOD-064`): the give-back's own locked re-read is held to the bound figure too.
-      ...(input.quotedFigures ? { boundFigures: quotedFigures } : {}),
-    });
+    }), finishedStayReductionInFull);
     if (feeAddedToAmountOwed) {
       // Owner decision (7 Oct 2026, "Add fee to amount owed"): recorded where
       // the pay steps read it, claimed against the invoice link this edit read
