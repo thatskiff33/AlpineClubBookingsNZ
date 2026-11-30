@@ -220,7 +220,37 @@ async function computeTier(
   return computeAgeTier(dateOnlyInstantOf(dateOfBirth), seasonStart);
 }
 
-async function verifyNominator(email: string): Promise<VerifiedNominator> {
+/**
+ * Whether one email can be used as a nominator, and, when it cannot, why, in
+ * words only an OFFICER may see (#5612).
+ *
+ * `officerMessage` can carry the member's full name and the reasons they cannot
+ * nominate yet. It reaches a response only through
+ * {@link verifyNominatorForOfficer}, whose one caller is the admin replace route
+ * behind `requireAdmin` with membership edit. The public application form goes
+ * through {@link verifyNominatorsForApplicant}, which drops it and answers every
+ * refusal with {@link applicantNominatorRefusal}.
+ */
+type NominatorAssessment =
+  | { usable: true; nominator: VerifiedNominator }
+  | { usable: false; officerMessage: string };
+
+/**
+ * The ONE sentence an applicant is shown for a nominator email that cannot be
+ * used (#5612, owner decision 30 Nov 2026: hide the name and the reason).
+ *
+ * It names only the email the applicant typed, and it is the same whether no
+ * such member exists, the member is not active or paid up, or the member is not
+ * yet eligible to nominate. An anonymous applicant is never told another
+ * member's name or standing. What is left, that an applicant learns whether an
+ * email can be used at all, is the accepted risk recorded in
+ * `docs/SECURITY-ATTACK-SURFACE.md`.
+ */
+function applicantNominatorRefusal(email: string) {
+  return `${email} cannot be used as a nominator. Check the address, or choose another current ${CLUB_NAME} member.`;
+}
+
+async function assessNominator(email: string): Promise<NominatorAssessment> {
   const seasonYear = await clubCurrentSeasonYear(await readClubTimeZoneOutsideRequest());
   const normalizedEmail = cleanString(email).toLowerCase();
 
@@ -253,10 +283,10 @@ async function verifyNominator(email: string): Promise<VerifiedNominator> {
   // the query above, so a missing candidate is always a genuinely ineligible
   // email — reject it before any paid-up reasoning.
   if (!nominator) {
-    throw new MembershipApplicationError(
-      `${normalizedEmail} is not an active, paid-up ${CLUB_NAME} member`,
-      422
-    );
+    return {
+      usable: false,
+      officerMessage: `${normalizedEmail} is not an active, paid-up ${CLUB_NAME} member`,
+    };
   }
 
   // Paid-up determination aligns the nominator check with the booking side
@@ -281,10 +311,10 @@ async function verifyNominator(email: string): Promise<VerifiedNominator> {
     nominator.subscriptions.length > 0;
 
   if (!paidUp) {
-    throw new MembershipApplicationError(
-      `${normalizedEmail} is not an active, paid-up ${CLUB_NAME} member`,
-      422
-    );
+    return {
+      usable: false,
+      officerMessage: `${normalizedEmail} is not an active, paid-up ${CLUB_NAME} member`,
+    };
   }
 
   // Nomination eligibility gate: a member can only nominate once their own
@@ -298,18 +328,71 @@ async function verifyNominator(email: string): Promise<VerifiedNominator> {
 
   if (!eligibility.eligible) {
     const reasonText = eligibility.reasons.join("; and ");
-    throw new MembershipApplicationError(
-      `${nominator.firstName} ${nominator.lastName} is not yet eligible to nominate a new member because ${reasonText}.`,
-      422
-    );
+    return {
+      usable: false,
+      officerMessage: `${nominator.firstName} ${nominator.lastName} is not yet eligible to nominate a new member because ${reasonText}.`,
+    };
   }
 
   return {
-    id: nominator.id,
-    email: nominator.email,
-    firstName: nominator.firstName,
-    lastName: nominator.lastName,
+    usable: true,
+    nominator: {
+      id: nominator.id,
+      email: nominator.email,
+      firstName: nominator.firstName,
+      lastName: nominator.lastName,
+    },
   };
+}
+
+/**
+ * The officer's check: a refusal keeps the member's name and the reason, which
+ * the officer choosing a replacement nominator needs. Only call this behind an
+ * officer access check.
+ */
+async function verifyNominatorForOfficer(email: string): Promise<VerifiedNominator> {
+  const assessment = await assessNominator(email);
+  if (!assessment.usable) {
+    throw new MembershipApplicationError(assessment.officerMessage, 422);
+  }
+  return assessment.nominator;
+}
+
+/**
+ * The public form's check of both nominator emails (#5612).
+ *
+ * Both are assessed in full before anything is reported, and every email that
+ * cannot be used is reported, in slot order, each under its own field with the
+ * same sentence. Rejecting on the first check to fail would let WHICH email is
+ * reported depend on which check finished first, and that differs by the
+ * nominator's standing. The response therefore depends only on which of the two
+ * emails can be used.
+ */
+async function verifyNominatorsForApplicant(
+  nominator1Email: string,
+  nominator2Email: string,
+): Promise<[VerifiedNominator, VerifiedNominator]> {
+  const [first, second] = await Promise.all([
+    assessNominator(nominator1Email),
+    assessNominator(nominator2Email),
+  ]);
+
+  if (!first.usable || !second.usable) {
+    const details: Record<string, string[]> = {};
+    if (!first.usable) {
+      details[getSlotEmailField("nominator1")] = [applicantNominatorRefusal(nominator1Email)];
+    }
+    if (!second.usable) {
+      details[getSlotEmailField("nominator2")] = [applicantNominatorRefusal(nominator2Email)];
+    }
+    throw new MembershipApplicationError(
+      Object.values(details).flat().join(" "),
+      422,
+      details,
+    );
+  }
+
+  return [first.nominator, second.nominator];
 }
 
 async function ensureApplicationCanBeCreated(
@@ -470,10 +553,10 @@ export async function createMemberApplication(input: CreateMemberApplicationInpu
 
   await ensureApplicationCanBeCreated(applicantEmail);
 
-  const [nominator1, nominator2] = await Promise.all([
-    verifyNominator(nominator1Email),
-    verifyNominator(nominator2Email),
-  ]);
+  const [nominator1, nominator2] = await verifyNominatorsForApplicant(
+    nominator1Email,
+    nominator2Email,
+  );
 
   const issuedAt = new Date();
   const token1 = issueActionToken();
@@ -1040,7 +1123,9 @@ export async function replaceMemberApplicationNominator({
     throw new MembershipApplicationError("Replacement nominator not found", 404);
   }
 
-  const verifiedReplacement = await verifyNominator(replacement.email);
+  // Officer path: the admin replace route checks membership edit access first,
+  // so the refusal here may name the member and the reason (#5612).
+  const verifiedReplacement = await verifyNominatorForOfficer(replacement.email);
   if (verifiedReplacement.id !== replacementMemberId) {
     throw new MembershipApplicationError(
       "Replacement nominator must be the selected active member",

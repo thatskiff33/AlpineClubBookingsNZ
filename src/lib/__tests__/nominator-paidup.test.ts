@@ -1,9 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-// E14 (#1944), Part 1: verifyNominator honours membership-type NOT_REQUIRED.
-// These tests drive createMemberApplication (the only public caller of the
-// private verifyNominator) and assert the paid-up decision aligns with the
-// booking side while the identity gates and error copy stay unchanged.
+// E14 (#1944), Part 1: the nominator check honours membership-type NOT_REQUIRED.
+// These tests drive createMemberApplication (the public caller of the private
+// nominator assessment) and assert the paid-up decision aligns with the booking
+// side while the identity gates stay unchanged. Since #5612 the applicant is
+// shown one sentence for every refusal; its wording is pinned in
+// nominator-refusal-wording.test.ts.
 
 const { prismaMock, emailMock, xeroMock, xeroOutboxMock, subscriptionBillingMock, policyMock, eligibilityMock } =
   vi.hoisted(() => ({
@@ -132,7 +134,7 @@ function mockTransaction() {
   return tx;
 }
 
-describe("verifyNominator paid-up semantics (#1944)", () => {
+describe("nominator paid-up semantics (#1944)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     prismaMock.member.findMany.mockResolvedValue([]);
@@ -182,7 +184,7 @@ describe("verifyNominator paid-up semantics (#1944)", () => {
     expect(tx.memberApplication.create).toHaveBeenCalledTimes(1);
   });
 
-  it("rejects a REQUIRED-type nominator with no PAID subscription, error copy unchanged", async () => {
+  it("rejects a REQUIRED-type nominator with no PAID subscription", async () => {
     vi.mocked(prisma.member.findFirst)
       .mockResolvedValueOnce(null)
       .mockResolvedValueOnce({
@@ -197,8 +199,11 @@ describe("verifyNominator paid-up semantics (#1944)", () => {
 
     await expect(createMemberApplication({ ...baseInput })).rejects.toMatchObject({
       message: expect.stringMatching(
-        /^nominator1@test\.com is not an active, paid-up .+ member$/,
+        /^nominator1@test\.com cannot be used as a nominator\. /,
       ),
+      details: expect.objectContaining({
+        nominator1Email: [expect.stringMatching(/^nominator1@test\.com cannot be used as a nominator\. /)],
+      }),
       status: 422,
     });
   });
@@ -214,8 +219,11 @@ describe("verifyNominator paid-up semantics (#1944)", () => {
 
     await expect(createMemberApplication({ ...baseInput })).rejects.toMatchObject({
       message: expect.stringMatching(
-        /^nominator1@test\.com is not an active, paid-up .+ member$/,
+        /^nominator1@test\.com cannot be used as a nominator\. /,
       ),
+      details: expect.objectContaining({
+        nominator1Email: [expect.stringMatching(/^nominator1@test\.com cannot be used as a nominator\. /)],
+      }),
       status: 422,
     });
     expect(resolveMembershipTypePolicyForMember).not.toHaveBeenCalled();
