@@ -24,6 +24,13 @@
  *     catch the preview and the save drifting apart for an ordinary move.
  *  6. The date-only writer (`modifyBookingDates`, the `/modify-dates` door)
  *     binds the same way, through the real route as well as the service.
+ *  7. #5516: how a reduction settles is bound too. Shortening the stay moves
+ *     no check-in, so it charges no fee and its price figures do not move
+ *     from one club day to the next; but its refund and credit fall from the
+ *     full-refund tier to the 50% (card) and 80% (credit) tier. Before #5516
+ *     that save went through and credited less than the preview showed; now
+ *     both writers refuse it with the fresh split and write nothing, and the
+ *     real preview's split on the save's own day is exactly what is credited.
  *
  * Every refusal also shows that no Stripe client was ever asked for.
  *
@@ -75,9 +82,31 @@ const PREVIEWED: EditQuotedFigures = {
   priceDiffCents: 0,
   changeFeeCents: 0,
   netChargeCents: 0,
+  unpaidAskOffsetCents: 0,
+  cardRefundAmountCents: 0,
+  accountCreditAmountCents: 0,
 };
 /** What the save computes on `SAVE_DAY`: the move now costs the 50% tier's fee. */
 const FRESH: EditQuotedFigures = { ...PREVIEWED, changeFeeCents: FEE_CENTS, netChargeCents: FEE_CENTS };
+
+/** #5516: one night off the end. The check-in stays, so no change fee on either day. */
+const SHORTENED = { checkIn: "2026-07-10", checkOut: "2026-07-11" };
+/** What the preview showed on `PREVIEW_DAY`: the night back in full, by either route. */
+const PREVIEWED_REDUCTION: EditQuotedFigures = {
+  newFinalPriceCents: NIGHT_CENTS,
+  priceDiffCents: -NIGHT_CENTS,
+  changeFeeCents: 0,
+  netChargeCents: -NIGHT_CENTS,
+  unpaidAskOffsetCents: 0,
+  cardRefundAmountCents: NIGHT_CENTS,
+  accountCreditAmountCents: NIGHT_CENTS,
+};
+/** What the save computes on `SAVE_DAY`: the same price, settled at the 50% / 80% tier. */
+const FRESH_REDUCTION: EditQuotedFigures = {
+  ...PREVIEWED_REDUCTION,
+  cardRefundAmountCents: NIGHT_CENTS / 2,
+  accountCreditAmountCents: (NIGHT_CENTS * 4) / 5,
+};
 
 let prisma: PrismaClient;
 let batchService: typeof import("@/lib/booking-batch-modification-service");
@@ -195,27 +224,27 @@ async function seed(): Promise<void> {
   });
 }
 
-/** The officer's date move through the real batch door, on a given club day. */
-async function save(todayAtClub: string, figures?: EditQuotedFigures) {
+/** The officer's date move (or another edit) through the real batch door, on a given club day. */
+async function save(todayAtClub: string, figures?: EditQuotedFigures, edit: object = MOVED) {
   return batchService.modifyBookingBatch({
     bookingId: BOOKING_ID,
     actor: { id: OFFICER_ID, role: Role.ADMIN },
-    input: { ...MOVED, ...(figures ? { quotedFigures: figures } : {}) } as never,
+    input: { ...edit, ...(figures ? { quotedFigures: figures } : {}) } as never,
     ipAddress: "127.0.0.1",
     todayAtClub: todayAtClub as never,
     format: CLUB_FORMAT_TEST,
   });
 }
 
-/** The officer's preview of the move through the real `modify-quote` route, on the frozen club day. */
-async function previewThroughRoute(): Promise<EditQuotedFigures> {
+/** The officer's preview of the move (or another edit) through the real `modify-quote` route, on the frozen club day. */
+async function previewThroughRoute(edit: object = MOVED): Promise<EditQuotedFigures> {
   const { NextRequest } = await import("next/server");
   raceSession.current = { user: { id: OFFICER_ID, role: "ADMIN", accessRoles: ["ADMIN"], canLogin: true } };
   try {
     const response = await quoteRoute.POST(
       new NextRequest(`http://localhost/api/bookings/${BOOKING_ID}/modify-quote`, {
         method: "POST",
-        body: JSON.stringify(MOVED),
+        body: JSON.stringify(edit),
         headers: { "content-type": "application/json" },
       }),
       { params: Promise.resolve({ id: BOOKING_ID }) },
@@ -484,6 +513,78 @@ async function theEdit() {
     await expect(response.json()).resolves.toMatchObject({ code: "EDIT_FIGURES_REQUIRED" });
     expect(await everythingASaveTouches()).toEqual(before);
     expect(stripeClient).not.toHaveBeenCalled();
+  });
+
+  describe("#5516: the split of a reduction is bound too", () => {
+    const SHORTENED_FOR_CREDIT = { ...SHORTENED, settlementMethod: "credit" };
+
+    async function creditedCents(): Promise<number> {
+      const rows = await prisma.memberCredit.findMany({ where: { memberId: OWNER_ID }, select: { amountCents: true } });
+      return rows.reduce((sum, row) => sum + row.amountCents, 0);
+    }
+
+    it("on the preview's club day, the previewed split is the save's own and is what it credits", async () => {
+      await save(PREVIEW_DAY, PREVIEWED_REDUCTION, SHORTENED_FOR_CREDIT);
+
+      expect(await creditedCents()).toBe(PREVIEWED_REDUCTION.accountCreditAmountCents);
+    });
+
+    it("a day into a lower refund tier, the same price is refused for its smaller split and nothing is written", async () => {
+      // The price figures alone did not move: this is the save #5516 found going through.
+      const priceOnly = ({ newFinalPriceCents, priceDiffCents, changeFeeCents, netChargeCents }: EditQuotedFigures) => ({
+        newFinalPriceCents,
+        priceDiffCents,
+        changeFeeCents,
+        netChargeCents,
+      });
+      expect(priceOnly(FRESH_REDUCTION)).toEqual(priceOnly(PREVIEWED_REDUCTION));
+      const before = await everythingASaveTouches();
+
+      const refusal = await save(SAVE_DAY, PREVIEWED_REDUCTION, SHORTENED_FOR_CREDIT).then(
+        () => null,
+        (error: unknown) => error,
+      );
+
+      expect(refusal).toBeInstanceOf(quotedFigures.EditPriceChangedError);
+      expect((refusal as InstanceType<typeof quotedFigures.EditPriceChangedError>).figures).toEqual(FRESH_REDUCTION);
+      expect(await everythingASaveTouches()).toEqual(before);
+      expect(stripeClient).not.toHaveBeenCalled();
+    });
+
+    it("the real preview's split, sent back on the same club day, is exactly what the save credits", async () => {
+      const previewed = await previewThroughRoute(SHORTENED);
+      expect(previewed).toEqual(FRESH_REDUCTION);
+
+      await save(SAVE_DAY, previewed, SHORTENED_FOR_CREDIT);
+
+      expect(await creditedCents()).toBe(FRESH_REDUCTION.accountCreditAmountCents);
+    });
+
+    it("the date-only writer refuses the earlier tier's split without writing anything", async () => {
+      const before = await everythingASaveTouches();
+      const { modifyBookingDates } = await import("@/lib/booking-date-modification-service");
+      await expect(modifyBookingDates({
+        bookingId: BOOKING_ID,
+        actor: { id: OFFICER_ID, role: Role.ADMIN },
+        input: { ...SHORTENED, settlementMethod: "credit", quotedFigures: PREVIEWED_REDUCTION },
+        ipAddress: "127.0.0.1",
+      })).rejects.toMatchObject({ code: "EDIT_PRICE_CHANGED", figures: FRESH_REDUCTION });
+      expect(await everythingASaveTouches()).toEqual(before);
+      expect(stripeClient).not.toHaveBeenCalled();
+    });
+
+    it("PUT /modify-dates saves the real preview's split on the same club day", async () => {
+      const previewed = await previewThroughRoute(SHORTENED);
+
+      const response = await putAsOfficer(modifyDatesRoute.PUT, "modify-dates", {
+        ...SHORTENED,
+        settlementMethod: "credit",
+        quotedFigures: previewed,
+      });
+
+      expect(response.status, await response.clone().text()).toBe(200);
+      expect(await creditedCents()).toBe(FRESH_REDUCTION.accountCreditAmountCents);
+    });
   });
 
   it("the service, called with no preview as an officer's approval does, still prices afresh", async () => {
