@@ -35,6 +35,9 @@ const prismaMock = {
     updateMany: vi.fn(),
   },
   payment: { findUnique: vi.fn() },
+  // #5204: a conversion's document and the member whose contact it must be.
+  xeroCashCredit: { findUnique: vi.fn() },
+  member: { findUnique: vi.fn() },
   cancellationPolicy: {
     findMany: vi.fn().mockResolvedValue([]),
   },
@@ -93,6 +96,12 @@ vi.mock("@/lib/admin-credit-deduction-reserve", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/admin-credit-deduction-reserve")),
   reserveNotedCreditDeduction: (tx: unknown, request: unknown) => mockReserveNotedCreditDeduction(tx, request),
 }));
+// #5204: a conversion's approval reads its document from Xero; never live here.
+const mockReadXeroCashCreditDocument = vi.fn();
+vi.mock("@/lib/xero-cash-credits", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/xero-cash-credits")),
+  readXeroCashCreditDocument: (...args: unknown[]) => mockReadXeroCashCreditDocument(...args),
+}));
 vi.mock("@/lib/xero-applied-credit-allocation-repair", () => ({
   repairLegacyAppliedCreditNoteAllocationsForBooking:
     mockRepairLegacyAppliedCreditNoteAllocationsForBooking,
@@ -126,6 +135,7 @@ type PendingAdjustmentRequest = {
   status: string;
   requestedById: string;
   grantAccount: "MEMBER_OWN_MONEY" | "GOODWILL" | null;
+  xeroCashCreditId: string | null;
   reviewedById?: string;
   reviewedAt?: Date;
 };
@@ -142,6 +152,7 @@ function pendingRequest(
     status: "PENDING",
     requestedById: "admin-requester",
     grantAccount: "GOODWILL",
+    xeroCashCreditId: null,
     ...overrides,
   };
 }
@@ -1714,9 +1725,11 @@ describe("admin grant credit note (#4431)", () => {
 
   it("a second approve adds nothing", async () => {
     const { prisma } = await import("@/lib/prisma");
+    // Each approval reads the request before its transaction too (#5204: is it a conversion?).
     vi.mocked(prisma.adminCreditAdjustmentRequest.findUnique)
       .mockResolvedValueOnce(pendingRequest({ grantAccount: "GOODWILL" }) as any)
-      .mockResolvedValueOnce(pendingRequest({ grantAccount: "GOODWILL", status: "APPROVED" }) as any);
+      .mockResolvedValueOnce(pendingRequest({ grantAccount: "GOODWILL" }) as any)
+      .mockResolvedValue(pendingRequest({ grantAccount: "GOODWILL", status: "APPROVED" }) as any);
     vi.mocked(prisma.adminCreditAdjustmentRequest.updateMany).mockResolvedValue({ count: 1 } as any);
     vi.mocked(prisma.memberCredit.create).mockResolvedValue({ id: "credit-1" } as any);
     vi.mocked(prisma.auditLog.create).mockResolvedValue({} as any);
@@ -2006,5 +2019,112 @@ describe("schema contracts", () => {
     expect(policySchema.safeParse({
       rules: [{ daysBeforeStay: 14, refundPercentage: 90, fixedFeeCents: 500, creditFixedFeeCents: 250 }],
     }).success).toBe(true);
+  });
+});
+
+// #5204 (ALP-674 plan step 9): a Xero overpayment or prepayment becomes member
+// credit through the two-person adjustment, capped by Xero's balance read fresh
+// at approval, and raises no credit note.
+describe("converting a Xero overpayment into credit", () => {
+  const CASH_ROW = { id: "cash-row", kind: "OVERPAYMENT", xeroDocumentId: "overpayment-1", xeroContactId: "contact-1", currencyCode: CLUB_FORMAT_TEST.currencyCode, remainingCents: 5_000 };
+  const conversion = (overrides: Record<string, unknown> = {}) =>
+    pendingRequest({ amountCents: 2_500, description: "Overpaid subscription", grantAccount: null, xeroCashCreditId: "cash-row", ...overrides });
+  /** A lot already converted from the document, holding `freeCents` free. */
+  function alreadyConverted(freeCents: number) {
+    prismaMock.memberCredit.findMany.mockImplementation(async (args: any) => {
+      if (args?.distinct) return [{ memberId: "member-1" }];
+      if (args?.where?.memberId?.in) {
+        return [{ id: "lot-1", memberId: "member-1", amountCents: freeCents, type: "ADMIN_ADJUSTMENT", xeroCreditNoteId: null, openingCreditBatchId: null, xeroCashCreditId: "cash-row" }];
+      }
+      return [];
+    });
+  }
+  const xeroReads = (remainingCents: number | null, contact = "contact-1") =>
+    mockReadXeroCashCreditDocument.mockResolvedValue(
+      remainingCents === null ? null : { ...CASH_ROW, xeroContactId: contact, kind: "OVERPAYMENT", totalCents: 5_000, documentDate: null, remainingCents },
+    );
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    prismaMock.memberCredit.findMany.mockResolvedValue([]);
+    prismaMock.memberCredit.groupBy.mockResolvedValue([]);
+    prismaMock.memberCredit.aggregate.mockResolvedValue(aggregateResult(0));
+    prismaMock.memberCredit.create.mockImplementation(async ({ data }: any) => ({ id: "credit-1", ...data }));
+    prismaMock.adminCreditAdjustmentRequest.findUnique.mockResolvedValue(conversion());
+    prismaMock.adminCreditAdjustmentRequest.updateMany.mockResolvedValue({ count: 1 });
+    prismaMock.xeroCashCredit.findUnique.mockResolvedValue(CASH_ROW);
+    prismaMock.member.findUnique.mockResolvedValue({ xeroContactId: "contact-1" });
+    xeroReads(4_000);
+  });
+
+  it("approves it as credit backed by the overpayment, raising no credit note, under the document's lock", async () => {
+    const { reviewAdminAdjustmentRequest } = await import("@/lib/member-credit");
+    const result = await reviewAdminAdjustmentRequest("member-1", "req-1", "APPROVE", "admin-approver");
+
+    expect(result.credit).toMatchObject({ amountCents: 2_500, xeroCashCreditId: "cash-row", approvedById: "admin-approver" });
+    expect(mockStartXeroSyncOperation).not.toHaveBeenCalled();
+    expect(mockReadXeroCashCreditDocument).toHaveBeenCalledWith("OVERPAYMENT", "overpayment-1", undefined);
+    const lockKeys = prismaMock.$executeRaw.mock.calls.map((call: unknown[]) => call.slice(1));
+    expect(lockKeys).toContainEqual(["xero-cash-credit-document", "cash-row"]);
+    const audit = prismaMock.auditLog.create.mock.calls[0]![0] as { data: { details: string } };
+    expect(audit.data.details).toContain("Converted from Xero overpayment overpayment-1; no credit note raised.");
+  });
+
+  it("caps it at Xero's balance now, less credit already converted from it that Xero still holds", async () => {
+    alreadyConverted(2_000);
+    const { reviewAdminAdjustmentRequest } = await import("@/lib/member-credit");
+    // 4,000 in Xero, 2,000 of it already the member's credit: 2,000 left, not 2,500.
+    await expect(reviewAdminAdjustmentRequest("member-1", "req-1", "APPROVE", "admin-approver")).rejects.toThrow(/Only \$20\.00 of this overpayment is left to convert/);
+    expect(prismaMock.adminCreditAdjustmentRequest.updateMany).not.toHaveBeenCalled();
+    expect(prismaMock.memberCredit.create).not.toHaveBeenCalled();
+
+    alreadyConverted(1_500);
+    await expect(reviewAdminAdjustmentRequest("member-1", "req-1", "APPROVE", "admin-approver")).resolves.toMatchObject({ decision: "APPROVE" });
+  });
+
+  it("refuses when Xero shows the document used up, or now on another contact", async () => {
+    const { reviewAdminAdjustmentRequest } = await import("@/lib/member-credit");
+    xeroReads(null);
+    await expect(reviewAdminAdjustmentRequest("member-1", "req-1", "APPROVE", "admin-approver")).rejects.toThrow(/fully used or removed/);
+    xeroReads(4_000, "contact-2");
+    await expect(reviewAdminAdjustmentRequest("member-1", "req-1", "APPROVE", "admin-approver")).rejects.toThrow(/not linked to this member/);
+    expect(prismaMock.memberCredit.create).not.toHaveBeenCalled();
+  });
+
+  it("changes nothing when Xero cannot be read, and needs no Xero read to reject", async () => {
+    const { reviewAdminAdjustmentRequest } = await import("@/lib/member-credit");
+    mockReadXeroCashCreditDocument.mockRejectedValue(new Error("Xero is down"));
+    await expect(reviewAdminAdjustmentRequest("member-1", "req-1", "APPROVE", "admin-approver")).rejects.toThrow(/Xero could not be read/);
+    expect(prismaMock.$transaction).not.toHaveBeenCalled();
+
+    await reviewAdminAdjustmentRequest("member-1", "req-1", "REJECT", "admin-approver");
+    expect(mockReadXeroCashCreditDocument).toHaveBeenCalledTimes(1);
+  });
+
+  it("still needs a different admin to approve it", async () => {
+    const { reviewAdminAdjustmentRequest } = await import("@/lib/member-credit");
+    await expect(reviewAdminAdjustmentRequest("member-1", "req-1", "APPROVE", "admin-requester")).rejects.toThrow("A different admin must approve this adjustment");
+    expect(prismaMock.memberCredit.create).not.toHaveBeenCalled();
+  });
+
+  it("records the request with its document and no grant account, after checking the last refresh", async () => {
+    prismaMock.adminCreditAdjustmentRequest.findUnique.mockResolvedValueOnce(null);
+    prismaMock.adminCreditAdjustmentRequest.create.mockImplementation(async ({ data }: any) => ({ id: "req-2", status: "PENDING", ...data }));
+    const { createAdminAdjustmentRequest } = await import("@/lib/member-credit");
+    await createAdminAdjustmentRequest("member-1", 2_500, "Overpaid subscription", "admin-1", "5b1f3c1e-8d2a-4c11-9f0e-2a3b4c5d6e7f", { xeroCashCreditId: "cash-row" });
+    expect(prismaMock.adminCreditAdjustmentRequest.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ amountCents: 2_500, grantAccount: null, xeroCashCreditId: "cash-row" }),
+    }));
+
+    // A contact no member is linked to cannot be converted.
+    prismaMock.adminCreditAdjustmentRequest.findUnique.mockResolvedValueOnce(null);
+    prismaMock.member.findUnique.mockResolvedValue({ xeroContactId: null });
+    await expect(createAdminAdjustmentRequest("member-1", 2_500, "Overpaid", "admin-1", "6c2f3c1e-8d2a-4c11-9f0e-2a3b4c5d6e7f", { xeroCashCreditId: "cash-row" }))
+      .rejects.toThrow(/not linked to this member/);
+    // Nor can more than the last refresh shows.
+    prismaMock.adminCreditAdjustmentRequest.findUnique.mockResolvedValueOnce(null);
+    prismaMock.member.findUnique.mockResolvedValue({ xeroContactId: "contact-1" });
+    await expect(createAdminAdjustmentRequest("member-1", 5_001, "Overpaid", "admin-1", "7d2f3c1e-8d2a-4c11-9f0e-2a3b4c5d6e7f", { xeroCashCreditId: "cash-row" }))
+      .rejects.toThrow(/Only \$50\.00/);
   });
 });

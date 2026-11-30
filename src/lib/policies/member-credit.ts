@@ -20,6 +20,8 @@ export interface AdminAdjustmentRequestComparison {
   description: string;
   requestedById: string;
   grantAccount: AdminCreditGrantAccount | null;
+  /** #5204: the Xero overpayment or prepayment a conversion request turns into credit. */
+  xeroCashCreditId: string | null;
 }
 
 /**
@@ -120,7 +122,8 @@ export function assertMatchingIdempotentAdjustmentRequest(
     request.amountCents !== expected.amountCents ||
     request.description !== expected.description ||
     request.requestedById !== expected.requestedById ||
-    request.grantAccount !== expected.grantAccount
+    request.grantAccount !== expected.grantAccount ||
+    request.xeroCashCreditId !== expected.xeroCashCreditId
   ) {
     throw new MemberCreditValidationError(ADMIN_ADJUSTMENT_IDEMPOTENCY_CONFLICT);
   }

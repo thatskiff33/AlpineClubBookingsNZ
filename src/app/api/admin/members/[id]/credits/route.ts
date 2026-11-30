@@ -86,13 +86,17 @@ export async function POST(
     }
 
     const grantAccount = parsed.data.grantAccount ?? null;
+    // #5204: a conversion names its Xero overpayment or prepayment instead of an account.
+    const source = parsed.data.xeroCashCreditId
+      ? { xeroCashCreditId: parsed.data.xeroCashCreditId }
+      : grantAccount && isAdminCreditGrantAccount(grantAccount) ? grantAccount : null;
     const result = await createAdminAdjustmentRequest(
       id,
       parsed.data.amountCents,
       parsed.data.description,
       session.user.id,
       parsed.data.idempotencyKey,
-      grantAccount && isAdminCreditGrantAccount(grantAccount) ? grantAccount : null,
+      source,
       getClientIp(request)
     );
 

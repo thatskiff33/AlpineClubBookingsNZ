@@ -180,6 +180,20 @@ export function xeroCashCreditDocumentFrom(
 }
 
 /**
+ * One document read now from Xero by its id, as the snapshot would store it,
+ * or null when Xero no longer holds it open (used up, voided or removed). Throws
+ * on any provider failure. The conversion reads its cap from here (#5204).
+ */
+export async function readXeroCashCreditDocument(
+  kind: XeroCashCreditKind,
+  xeroDocumentId: string,
+  reader: XeroCashCreditReader = liveReader,
+): Promise<XeroCashCreditDocument | null> {
+  const raw = await reader.readOne(kind, xeroDocumentId);
+  return raw ? xeroCashCreditDocumentFrom(kind, raw) : null;
+}
+
+/**
  * Every open document of both kinds, or a throw; nothing is returned from a
  * partial read. Reads the stored snapshot (never writes it) to find the
  * documents a multi-page list must confirm by id.
