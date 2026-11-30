@@ -668,13 +668,13 @@ describe("a season charge this app cannot adjust is settled in Xero (the shared-
   });
 
   it("when a category charge covers a member who moved into owing", async () => {
-    const inCategory = turnsTen({ seasonalMembershipAssignments: [{ subscriptionCategory: { isActive: true } }] });
+    const inCategory = turnsTen({ seasonalMembershipAssignments: [{ createdAt: day("2026-03-01"), subscriptionCategory: { isActive: true } }] });
     expect(await warned([inCategory])).toContain("their subscription is a category charge shared with their family");
   });
 
   it("says nothing about a category member whose move does not change whether they owe", async () => {
     // A category fee is flat: Youth to Adult costs the same.
-    const inCategory = turnsEighteen({ seasonalMembershipAssignments: [{ subscriptionCategory: { isActive: true } }] });
+    const inCategory = turnsEighteen({ seasonalMembershipAssignments: [{ createdAt: day("2026-03-01"), subscriptionCategory: { isActive: true } }] });
     const { plan, warnings } = planner();
 
     expect(await plan([inCategory], [entryFor("ella", 6_000)])).toEqual([]);
@@ -682,7 +682,7 @@ describe("a season charge this app cannot adjust is settled in Xero (the shared-
   });
 
   it("still bills a member on a retired category by their own type", async () => {
-    const retired = turnsEighteen({ seasonalMembershipAssignments: [{ subscriptionCategory: { isActive: false } }] });
+    const retired = turnsEighteen({ seasonalMembershipAssignments: [{ createdAt: day("2026-03-01"), subscriptionCategory: { isActive: false } }] });
 
     expect(await planner().plan([retired], [entryFor("ella", 6_000)])).toHaveLength(1);
   });
