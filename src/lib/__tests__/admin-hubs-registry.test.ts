@@ -671,6 +671,8 @@ describe("the hub prefix census", () => {
       "/admin/booking-desk/booking-approvals",
       "/admin/booking-desk/booking-change-requests",
       "/admin/booking-desk/book",
+      "/admin/booking-desk/booking-import",
+      "/admin/booking-desk/booking-import/[id]",
       "/admin/booking-desk/bed-allocation",
       "/admin/booking-desk/waitlist",
     ]);
@@ -810,6 +812,8 @@ describe("the entries' shape", () => {
       "book",
       "booking-approvals",
       "booking-change-requests",
+      "booking-import",
+      "booking-import-batch",
       "booking-messages",
       "booking-policies",
       "booking-policies-adult-member-hosting",
@@ -1044,7 +1048,7 @@ describe("which pages are menu and palette destinations", () => {
     expect(
       ADMIN_PAGES.filter((page) => page.kind === "test").map((page) => page.id),
     ).toEqual(["testing-route-error"]);
-    expect(ADMIN_PAGES.filter((page) => !isAdminMenuDestination(page))).toHaveLength(17);
+    expect(ADMIN_PAGES.filter((page) => !isAdminMenuDestination(page))).toHaveLength(18);
   });
 });
 
@@ -1829,6 +1833,7 @@ describe("buildAdminUrlRules", () => {
       ["/admin/book", "/admin/booking-desk/book"],
       ["/admin/booking-approvals", "/admin/booking-desk/booking-approvals"],
       ["/admin/booking-change-requests", "/admin/booking-desk/booking-change-requests"],
+      ["/admin/booking-import", "/admin/booking-desk/booking-import"],
       ["/admin/booking-messages", "/admin/messages/booking-messages"],
       ["/admin/booking-policies", "/admin/rules/booking-policies"],
       ["/admin/booking-policies/adult-member-hosting", "/admin/rules/booking-policies/adult-member-hosting"],
@@ -1908,6 +1913,7 @@ describe("buildAdminUrlRules", () => {
       ["/admin/xero/setup", "/admin/finance/xero/setup"],
       ["/admin/xero/unallocated-payments", "/admin/finance/xero/unallocated-payments"],
     ] as const;
+    const bookingImportBatch = ["/admin/booking-import/[id]", "/admin/booking-desk/booking-import/[id]"] as const;
     const inductionPrint = ["/admin/induction/[id]/print", "/admin/membership/induction/[id]/print"] as const;
     const rosterPrint = ["/admin/roster/[date]/print", "/admin/lodge-ops/roster/[date]/print"] as const;
     const lodgePages = (["", "/central-lodge", "/display", "/roster", "/setup"] as const).map(
@@ -1925,12 +1931,13 @@ describe("buildAdminUrlRules", () => {
         .map((page) => [page.oldPath, page.hubPath])
         .sort((a, b) => a[0].localeCompare(b[0])),
     ).toEqual(
-      [...staticMoves, inductionPrint, ...lodgePages, memberDetail, memberMerge, noticeDetail, rosterPrint, xeroRecord].sort((a, b) =>
+      [...staticMoves, bookingImportBatch, inductionPrint, ...lodgePages, memberDetail, memberMerge, noticeDetail, rosterPrint, xeroRecord].sort((a, b) =>
         a[0].localeCompare(b[0]),
       ),
     );
     const moves = [
       ...staticMoves,
+      ["/admin/booking-import/:id", "/admin/booking-desk/booking-import/:id"],
       ["/admin/induction/:id/print", "/admin/membership/induction/:id/print"],
       ["/admin/lodges/:id", "/admin/lodge-ops/lodges/:id"],
       ["/admin/lodges/:id/central-lodge", "/admin/lodge-ops/lodges/:id/central-lodge"],
@@ -2244,6 +2251,10 @@ describe("the registry is inert", () => {
     "src/app/(admin)/admin/booking-desk/book/page.tsx": "C5: the Xero setup link is adminHref",
     "src/app/(admin)/admin/booking-desk/book/__tests__/heading-outline.test.tsx":
       "#5216: the h1 the outline test expects is the page's registry label",
+    "src/app/(admin)/admin/booking-desk/booking-import/[id]/page.tsx":
+      "#5005: its back link is adminLink",
+    "src/components/admin/booking-import/booking-import-batches-card.tsx":
+      "#5005: each batch links to its page with adminHref",
     "src/app/(admin)/admin/dashboard/page.tsx":
       "C5: the payments and refunds links, and the payments permission check, are adminHref; " +
       "C6: the seasons and promo-code links; C10: the Bookings, Booking Requests and Bed Allocation links; " +
@@ -2545,6 +2556,8 @@ describe("the registry is inert", () => {
       "#4968: waits for the Book on Behalf heading by its registry label",
     "e2e/book-on-behalf-nonmember.spec.ts":
       "#4968: waits for the Book on Behalf heading by its registry label",
+    "e2e/booking-import.spec.ts":
+      "#5005: opens Import Paid Bookings at its registry path",
     "e2e/dual-hat-booking.spec.ts":
       "#4968: waits for the Book on Behalf heading by its registry label",
     "e2e/config-transfer.spec.ts":

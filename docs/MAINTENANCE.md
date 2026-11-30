@@ -2556,7 +2556,7 @@ production; a whole history is read in one transaction, 500 bookings a page.
 ### The nightly run of both censuses (#4910)
 
 The `booking-money-census` cron job runs this census and `booking-money:census`
-every night at 05:30 club time ([`INV-PAY-164`](invariants/payment-and-settlement.md#inv-pay-164)).
+every night at 05:30 club time ([`INV-PAY-166`](invariants/payment-and-settlement.md#inv-pay-166)).
 It is the same code, read-only, with no acknowledgement file, so every finding
 is reported. It records a bounded summary on its `CronJobRun` row (verdict,
 counts per class, up to 20 booking ids per class, the reconciliation totals)

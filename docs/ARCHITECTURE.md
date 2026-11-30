@@ -972,12 +972,17 @@ Use these ownership boundaries when adding new code:
 
 ### Paid-booking import engine
 
-`src/lib/booking-import/` separates pure CSV parsing, read-only planning and
-one-booking-per-transaction confirmation. It composes the existing booking
-rules and manual settlement body rather than calling the ordinary booking
-create service. Child A of #5005 is intentionally unreachable from routes and
-screens. Its [engine contract](design/booking-import.md) describes the preview,
-reconciliation totals, batch identity and later children.
+`src/lib/booking-import/` separates pure CSV parsing (`columns.ts` holds the
+columns and the mapping the screen proposes, with no Prisma import), read-only
+planning, one-booking-per-transaction confirmation, and batch reversal
+(`reverse.ts`). It composes the existing booking rules, manual settlement and
+reversal, and cancel rather than calling the ordinary booking create service.
+`request.ts` and `batches.ts` serve the routes under
+`/api/admin/bookings/import/` (filed under finance, each also checking
+bookings at the same level, O4), and the Bookings hub's **Import Paid
+Bookings** page and its batch page are the screen. Its
+[engine contract](design/booking-import.md) describes the preview,
+reconciliation totals, batch identity, reversal and the remaining children.
 
 ### Bed-allocation preference resolution
 
@@ -1179,7 +1184,7 @@ passes `viewerCanViewFinance`. Each row set is read with the count's own
 there are (`INV-PAY-156`). The payment counts, their row reads and the shared
 row shape live in `src/lib/stuck-state-payment-signals.ts`.
 The nightly booking money check and the two credit faults (#4910,
-`INV-PAY-164`) live in `src/lib/stuck-state-money-signals.ts`: what the
+`INV-PAY-166`) live in `src/lib/stuck-state-money-signals.ts`: what the
 `booking-money-census` job's latest good `CronJobRun` summary found (drift
 critical, known classes info), a warning when that job failed or went stale
 (the cron-health classifier's answer, from its rows alone), members with a
@@ -3746,7 +3751,7 @@ flowchart TD
 | `member-guest-consent-expiry` | Daily at 04:30 NZT when the member-guests module is enabled | Expire lapsed member-guest consent requests, release the bed, and settle the reduction as account credit to the booking owner; rows the shared removal path refuses are counted separately for the admin exception list |
 | `pending-deadline-alerts` | Daily | Alert admins about pending bookings approaching deadline |
 | `credit-reconciliation` | Daily | Check the app's own account-credit records (no Xero comparison): report negative balances and cancelled bookings still holding applied credit to Sentry, and re-queue refunded card payments' missing Xero credit notes |
-| `booking-money-census` | Daily 05:30 club time | Run the booking-ledger and booking-money reconciliation censuses read-only, record a bounded summary for Stuck States, and email admins once per new disagreement, never for a known class (#4910, `INV-PAY-164`); takes no lock, repairs nothing |
+| `booking-money-census` | Daily 05:30 club time | Run the booking-ledger and booking-money reconciliation censuses read-only, record a bounded summary for Stuck States, and email admins once per new disagreement, never for a known class (#4910, `INV-PAY-166`); takes no lock, repairs nothing |
 | `hut-leader-auto-assign` | Daily | Suggest hut leaders |
 | `age-up` | Daily | Process age-tier/member transitions |
 | `email-inheritance-reconcile` | Daily 06:45 NZT | Converge every family email-inheritance pointer onto the one-hop rule (#2716); runs just after `age-up` because ageing a member in or out of ADULT changes who may be a source |

@@ -30,6 +30,19 @@ whole. The rule is `INV-LOCK-001`..`INV-LOCK-003` in
 [`docs/invariants/operations.md`](invariants/operations.md); where this guide and
 an id disagree, the id wins.
 
+`creditAgeUpAdjustmentToAccount` takes only `lockMemberCreditLedger(memberId)`.
+After locking it claims a pending adjustment with `updateMany`; only the
+winner writes the credit lot and outbox row. It changes no booking or
+settlement money and calls no provider inside the transaction. Its other
+route, `reserveAgeUpCreditInvoice`, is one guarded `updateMany` with no lock,
+run before the note is sent to Xero, that freezes the invoice and its share of
+the credit; each claim requires that the other has not happened, so one
+adjustment takes one route. After the note is allocated,
+`settleAgeUpCreditOnInvoice` takes the same member credit-ledger lock, claims
+the reserved adjustment with `updateMany`, and only the winner writes the
+remainder's credit lot, if any. Billing confirm still takes only the season
+key (`INV-LOCK-001`–`003`).
+
 **The two-tier protocol (#1881).**
 [Two tiers, and where the rule lives](#two-tiers-and-where-the-rule-lives) ·
 [Tier 1, per-lodge](#tier-1--per-lodge-capacity-claims) ·
@@ -409,6 +422,27 @@ Journal tax context and dietary settings resolve before the transaction
 (`INV-LOCK-004`); no provider call runs inside it. The hosting drain and audit
 run after commit. See the [engine contract](design/booking-import.md) for the
 read-only preview, digest and resumable batch.
+
+Reversal (child B) also works one booking at a time. A paid stay's row is
+claimed inside `reverseManualBookingPayment`'s transaction (lock(1), the lodge
+key, then the Payment row) through its `beforeReverse` hook, which re-reads
+"untouched" under those locks; the batch adds no key of its own there. A free
+stay claims its row under lock(1) then the lodge key at the registered site
+`reverseOneRow#1`. The cancel that follows is `cancelBooking`'s own claim,
+asked with `refuseRefund`: its paid-path claim throws, rolling back, before any
+write if the policy would give anything back. A lost row claim moves nothing.
+
+Giving a cancelled imported booking's refund as account credit (child D,
+`giveImportedRefundAsCredit`, `INV-PAY-165`) takes a hand-back completion's
+locks in its order: `lock(1)`, the booking row (`lockBookingRowForOwnerRead`),
+the owner's `lockMemberCreditLedger`, then the Payment row. Mark paid back
+(`resolveManualRefundTask`) takes `lock(1)` first for the same task, so the two
+buttons serialise and the second finds the task closed. The claim is an
+`updateMany` on status OPEN and the amount shown; the allocation, credit,
+journal withdrawal and the Xero note's outbox row follow it in the same
+transaction, on `LOCK1_HOLDER_TRANSACTION_BUDGET`. The registered site is
+`giveImportedRefundAsCredit#1`; it adds no key. The member email and the Xero
+worker's nudge run after commit.
 
 ### A writer that does BOTH takes BOTH — global first
 

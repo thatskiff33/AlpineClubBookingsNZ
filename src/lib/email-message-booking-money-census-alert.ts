@@ -1,6 +1,6 @@
 /**
  * The email registry's entries for the nightly booking money check's alert
- * (`admin-booking-money-census`, #4910, `INV-PAY-164`): its editor default and
+ * (`admin-booking-money-census`, #4910, `INV-PAY-166`): its editor default and
  * when it goes. Kept out of `email-message-registry.ts` and
  * `email-message-audit-defaults.ts`, both past their size ceilings; they
  * spread these in through `email-message-external-alerts.ts`.

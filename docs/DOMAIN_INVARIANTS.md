@@ -140,6 +140,9 @@ File: [`invariants/money.md`](invariants/money.md). Prefix `INV-MONEY`.
 | `INV-MONEY-048` | Card refund debts post at their doors; slices reserve before Stripe |
 | `INV-MONEY-049` | Bank and cash hand-backs post debt and payment; censuses check them |
 | `INV-MONEY-050` | Caps C1–C4 refuse by code; cash trims, reservations stop before Stripe |
+| `INV-MONEY-051` | A birthday that starts liability bills the remaining whole months |
+| `INV-MONEY-052` | A dearer age tier raises one top-up for the difference |
+| `INV-MONEY-053` | A cheaper age tier credits the invoice or the member, never both |
 
 ## Booking Dates And Capacity
 
@@ -390,7 +393,9 @@ Prefix `INV-PAY`.
 | `INV-PAY-161` | An imported paid booking is settled manually in its creating transaction |
 | `INV-PAY-162` | An opening-credit file posts once, from one approval; reversal needs it unspent |
 | `INV-PAY-163` | An unlinked Internet Banking increase is asked, billed on the primary invoice |
-| `INV-PAY-164` | The booking money censuses run nightly, read-only; each disagreement alerts once |
+| `INV-PAY-164` | A batch reversal takes back only imported bookings nobody touched |
+| `INV-PAY-165` | An imported booking's refund may be given as credit, by an officer |
+| `INV-PAY-166` | The booking money censuses run nightly, read-only; each disagreement alerts once |
 | `INV-PAY-031` | Organiser-pays settlement applies only if payment matches the settleable children |
 | `INV-PAY-032` | Group children confirmed before payment have a reaper releasing beds and notifying |
 | `INV-PAY-033` | Reverted group children end terminally: a second reap window cancels once |

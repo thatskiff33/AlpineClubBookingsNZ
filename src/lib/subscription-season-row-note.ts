@@ -5,11 +5,12 @@ import type {
   SubscriptionStatus,
 } from "@prisma/client";
 
+import type { CalendarDate } from "@/lib/club-time";
 import type { AgeTierSettingData } from "@/lib/policies/age-tier";
 import {
   ADMIN_LIST_LIABILITY_SIDE,
   liabilityRuleFor,
-  resolveMemberSubscriptionLiability,
+  resolveMemberSeasonLiability,
   type SubscriptionLiabilitySettings,
 } from "@/lib/policies/subscription";
 import {
@@ -114,19 +115,22 @@ export function hasNotRequiredRowBillingNote(input: {
   };
   seasonRow: SeasonRowState | null | undefined;
   seasonYear: number;
+  /** The club's today: the day "Age today" reads the member's age on. */
+  today: CalendarDate;
   ageTierSettings: AgeTierSettingData[];
   liabilitySettings: SubscriptionLiabilitySettings;
 }): boolean {
   if (!isInSubscriptionBillingPopulation(input.member)) return false;
   if (!isUntouchedNotRequiredRow(input.seasonRow)) return false;
-  return resolveMemberSubscriptionLiability({
+  return resolveMemberSeasonLiability({
     subscriptionBehavior: input.subscriptionBehavior,
     member: input.member,
     seasonRowStatus: input.seasonRow?.status,
     seasonYear: input.seasonYear,
+    asOf: input.today,
     rule: liabilityRuleFor(ADMIN_LIST_LIABILITY_SIDE, input.liabilitySettings),
     ageTierSettings: input.ageTierSettings,
-  }).owes;
+  }).owesForSeason;
 }
 
 /** {@link hasNotRequiredRowBillingNote} as the note text, or null. */
