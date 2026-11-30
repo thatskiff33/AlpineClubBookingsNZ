@@ -1,7 +1,8 @@
 /**
  * #5204 (`INV-PAY-164`, `INV-PAY-165`): the hand-back contract and the refusal
- * wording, without a database. The Xero round trips, crash checkpoints and the
- * race are proved against PostgreSQL and the Xero fake in
+ * wording, without a database. The spend and the return worker run step by step
+ * against the Xero fake in `xero-cash-credit-workers.test.ts`; the ledger lock
+ * and the race are proved against PostgreSQL in
  * `xero-cash-credit-allocation.realdb.test.ts` and
  * `xero-cash-credit-spend-race.realdb.test.ts`.
  */
