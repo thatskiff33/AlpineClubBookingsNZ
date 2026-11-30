@@ -9,7 +9,7 @@ import {
   assertEditQuotedFigures,
   EditFiguresRequiredError,
   EditPriceChangedError,
-  editSettlementQuotedFigures,
+  editQuotedFigures,
   requireEditQuotedFigures,
 } from "@/lib/edit-quoted-figures";
 
@@ -57,11 +57,13 @@ describe("booking edit approval (#4924)", () => {
   });
 
   it("reads the split off the edit's one ask read and its options (#5516)", () => {
+    const { unpaidAskOffsetCents, cardRefundAmountCents, accountCreditAmountCents, ...price } = figures;
     expect(
-      editSettlementQuotedFigures({ offsetCents: 2000 }, { cardRefundAmountCents: 5000, accountCreditAmountCents: 8000 }),
-    ).toEqual({ unpaidAskOffsetCents: 2000, cardRefundAmountCents: 5000, accountCreditAmountCents: 8000 });
+      editQuotedFigures(price, { offsetCents: unpaidAskOffsetCents }, { cardRefundAmountCents, accountCreditAmountCents }),
+    ).toEqual(figures);
     // No options: nothing captured to return, or an increase.
-    expect(editSettlementQuotedFigures({ offsetCents: 0 }, null)).toEqual({
+    expect(editQuotedFigures(price, { offsetCents: 0 }, null)).toEqual({
+      ...price,
       unpaidAskOffsetCents: 0,
       cardRefundAmountCents: 0,
       accountCreditAmountCents: 0,

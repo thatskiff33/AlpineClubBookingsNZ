@@ -8,11 +8,7 @@ import { requireActiveSessionUser } from "@/lib/session-guards";
 import { prisma } from "@/lib/prisma";
 import { checkCapacityForGuestRanges } from "@/lib/capacity";
 import { buildShiftPreviewResponse } from "@/lib/booking-shift-preview";
-import {
-  editSettlementQuotedFigures,
-  unchangedPriceQuotedFigures,
-  type EditQuotedFigures,
-} from "@/lib/edit-quoted-figures";
+import { editQuotedFigures, unchangedPriceQuotedFigures } from "@/lib/edit-quoted-figures";
 import { getDefaultLodgeId, lodgeNullTolerantScope } from "@/lib/lodges";
 import { getLodgeCapacity } from "@/lib/lodge-capacity";
 import {
@@ -2308,15 +2304,8 @@ export async function POST(
   return connectionJson(request, {
     // #4924 (`INV-MOD-062`): the figures the panel sends back on Save, where the
     // save refuses 409 `EDIT_PRICE_CHANGED` if its own differ. The same values
-    // as the fields below; `netChargeCents` is before the unpaid-ask offset,
-    // and (#5516) the offset and the options' refund and credit are bound too.
-    quotedFigures: {
-      newFinalPriceCents,
-      priceDiffCents,
-      changeFeeCents,
-      netChargeCents,
-      ...editSettlementQuotedFigures(reduction, settlementOptions),
-    } satisfies EditQuotedFigures,
+    // as the fields below, and (#5516, `INV-MOD-064`) the reduction's split.
+    quotedFigures: editQuotedFigures({ newFinalPriceCents, priceDiffCents, changeFeeCents, netChargeCents }, reduction, settlementOptions),
     newTotalPriceCents,
     newDiscountCents,
     newPromoAdjustmentCents,

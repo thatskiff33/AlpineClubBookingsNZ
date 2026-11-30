@@ -138,26 +138,23 @@ export function editQuotedFiguresRefusal(
 
 /** The figures of an edit that moves no money: a date shift, or no change at all. */
 export function unchangedPriceQuotedFigures(finalPriceCents: number): EditQuotedFigures {
-  return {
-    newFinalPriceCents: finalPriceCents,
-    priceDiffCents: 0,
-    changeFeeCents: 0,
-    netChargeCents: 0,
-    ...editSettlementQuotedFigures({ offsetCents: 0 }, null),
-  };
+  const price = { newFinalPriceCents: finalPriceCents, priceDiffCents: 0, changeFeeCents: 0, netChargeCents: 0 };
+  return editQuotedFigures(price, { offsetCents: 0 }, null);
 }
 
 /**
- * #5516: the settlement half of the figures, read off the edit's one unpaid-ask
- * read and its settlement options. The preview and every save call this, so the
- * two can only differ where what they read differs. Null options (an increase,
- * or nothing captured to return) return nothing either way.
+ * #5516: an edit's figures, the settlement half read off the edit's one
+ * unpaid-ask read and its settlement options. The preview and every save build
+ * them here, so the two can only differ where what they read differs. Null
+ * options (an increase, or nothing captured to return) return nothing either way.
  */
-export function editSettlementQuotedFigures(
+export function editQuotedFigures(
+  price: z.infer<typeof editQuotedPriceFiguresSchema>,
   reduction: { offsetCents: number },
   settlementOptions: { cardRefundAmountCents: number; accountCreditAmountCents: number } | null,
-): Pick<EditQuotedFigures, "unpaidAskOffsetCents" | "cardRefundAmountCents" | "accountCreditAmountCents"> {
+): EditQuotedFigures {
   return {
+    ...price,
     unpaidAskOffsetCents: reduction.offsetCents,
     cardRefundAmountCents: settlementOptions?.cardRefundAmountCents ?? 0,
     accountCreditAmountCents: settlementOptions?.accountCreditAmountCents ?? 0,

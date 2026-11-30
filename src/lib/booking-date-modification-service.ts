@@ -1,9 +1,4 @@
-import {
-  assertEditQuotedFigures,
-  editSettlementQuotedFigures,
-  unchangedPriceQuotedFigures,
-  type EditQuotedFigures,
-} from "@/lib/edit-quoted-figures";
+import { assertEditQuotedFigures, editQuotedFigures, unchangedPriceQuotedFigures, type EditQuotedFigures } from "@/lib/edit-quoted-figures";
 import { queueOrganiserExtraForChange } from "@/lib/organiser-extra-invoice-queue";
 import { paidByOrganiserInternetBanking } from "@/lib/group-organiser-paid";
 import { postStoredBookingConfirmationLedgerLines } from "@/lib/booking-ledger-confirmation-sync";
@@ -767,15 +762,7 @@ export async function modifyBookingDates({
       db: tx, // locked transaction; see `CancellationPolicyDb`
       todayAtClub,
     });
-    // `INV-MOD-062`: before any settlement is written; the promo reprice above
-    // rolls back with a refusal. #5516: the split of a reduction is bound too.
-    assertEditQuotedFigures(input.quotedFigures, {
-      newFinalPriceCents,
-      priceDiffCents,
-      changeFeeCents,
-      netChargeCents,
-      ...editSettlementQuotedFigures(reduction, settlementOptions),
-    });
+    assertEditQuotedFigures(input.quotedFigures, editQuotedFigures({ newFinalPriceCents, priceDiffCents, changeFeeCents, netChargeCents }, reduction, settlementOptions)); // `INV-MOD-062`, `-064`: price and split, before any settlement
     if (settlementOptions?.requiresSettlementMethod && !settlementMethod) {
       throw new ApiError(
         "Choose a refund or account credit before saving",

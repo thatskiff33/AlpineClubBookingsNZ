@@ -164,7 +164,7 @@ second ask for the same money. Not recorded means not raised.
   unpaid-ask offset and what is left of the reduction as a refund and as
   account credit (the settlement options' two arms), all 0 on an increase or
   a no-money edit. The preview and both writers read them through one helper,
-  `editSettlementQuotedFigures`, off the edit's one unpaid-ask read and its
+  `editQuotedFigures`, off the edit's one unpaid-ask read and its
   settlement options, and compare them before any settlement is written. So
   a refund tier crossed at an unchanged price, or an unpaid ask raised or paid
   since the preview, refuses with 409 `EDIT_PRICE_CHANGED` and writes nothing,
