@@ -5286,9 +5286,14 @@ when it is cancelled, so the engine may still run for it, for example on a
 retry of an allocation that failed before the cancel. The cents its slices
 still hold and the cents the cancel handed back are answered for already, by
 the allocation that stays and by the return's clearing note, so the engine
-plans only what is left (`leftToPlanAfterCapturedRestore`) and stamps the
-applied rows. A plan that would draw what is left from an overpayment again
-is refused before any write (`assertNoCashSpendAfterRestore`).
+plans only what is left (`leftToPlanAfterCapturedRestore`), and only from lots
+no overpayment backs, and stamps the applied rows: the returned overpayment is
+free credit again and is never spent on the cancelled invoice. A cancel that
+landed before the engine's first plan found no slice to hand back, so that
+first plan hands back what the cancel restored in the same transaction that
+writes its slices (`handBackRestoreAheadOfFirstPlan`), never more than the
+restored credit row still has free; the spend then leaves those cents to the
+return, which keeps only the fee allocated.
 
 **Readers of the applied rows.** A booking's `BOOKING_APPLIED` rows count
 backed cents too, and no credit-note allocation ever holds them. The two

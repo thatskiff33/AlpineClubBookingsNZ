@@ -30,7 +30,7 @@ import { buildXeroIdempotencyKey, startXeroSyncOperation } from "@/lib/xero-sync
 import { XERO_OUTBOX_APPLIED_CREDIT_CASH_RETURN_TYPE } from "@/lib/xero-cash-credit-return-payload";
 import { XERO_RERUNNABLE_OPERATION_STATUSES } from "@/lib/xero-active-operation-statuses";
 import { XeroAppliedCreditOperationBusyError } from "@/lib/xero-applied-credit-operation-serialization";
-import { fillLotsInOrder, type AppliedCreditLot, type AppliedCreditPlan, type PlannedCashSlice } from "@/lib/xero-applied-credit-plan";
+import { fillLotsInOrder, usableLots, type AppliedCreditLot, type AppliedCreditPlan, type PlannedCashSlice, type UnbackedLotsOnly } from "@/lib/xero-applied-credit-plan";
 
 /**
  * The Xero idempotency key of one allocation of a slice: its id, the cents
@@ -239,8 +239,9 @@ export async function assertCashReturnsLeaveEnough(
   lots: readonly AppliedCreditLot[],
   appliedCents: number,
   format: ClubFormat,
+  options: UnbackedLotsOnly = {},
 ): Promise<void> {
-  if (fillLotsInOrder(lots, appliedCents).outstanding <= 0) return;
+  if (fillLotsInOrder(usableLots(lots, options), appliedCents).outstanding <= 0) return;
   const inFlight = await memberCashReturnsInFlight(tx, memberId);
   if (inFlight.returningCents === 0) return;
   const failed = inFlight.operations.find((operation) => operation.status === "FAILED" || operation.status === "PARTIAL");
@@ -264,9 +265,9 @@ export async function assertCashReturnsLeaveEnough(
  * handed back are answered for already, by the allocation that stays and by
  * the return's clearing note: they are not planned again
  * (`loadCashCoveredAppliedCents`). What is left was never an overpayment's, so
- * it is planned from `lots` without the backed ones: the returned overpayment
- * is free credit again, and a plan given it would spend it on the cancelled
- * invoice, or move the cents a slice or a note allocation already holds.
+ * it is planned only from lots no overpayment backs (`unbackedOnly`): the
+ * returned overpayment is free credit again, and a plan given it would spend
+ * it on the cancelled invoice, or move the cents a slice already holds.
  *
  * `answeredFor` is the booking's slices: they stamp the applied rows when no
  * note covers any of them. It is null, and the cents and lots unchanged, for a
@@ -276,19 +277,18 @@ export async function leftToPlanAfterCapturedRestore(
   tx: Prisma.TransactionClient,
   bookingId: string,
   appliedCents: number,
-  lots: AppliedCreditLot[],
-): Promise<{ appliedCents: number; lots: AppliedCreditLot[]; answeredFor: PlannedCashSlice[] | null; hasSlices: boolean }> {
+): Promise<{ appliedCents: number; unbackedOnly: boolean; answeredFor: PlannedCashSlice[] | null; hasSlices: boolean }> {
   const slices = await tx.memberCreditCashAllocation.findMany({
     where: { appliedToBookingId: bookingId },
     select: { memberCreditId: true, xeroCashCreditId: true, heldCents: true },
     orderBy: [{ createdAt: "asc" }, { id: "asc" }],
   });
-  if (slices.length === 0) return { appliedCents, lots, answeredFor: null, hasSlices: false };
+  if (slices.length === 0) return { appliedCents, unbackedOnly: false, answeredFor: null, hasSlices: false };
   const restore = await tx.memberCredit.findUnique({ where: { restoredFromBookingId: bookingId }, select: { id: true } });
-  if (!restore) return { appliedCents, lots, answeredFor: null, hasSlices: true };
+  if (!restore) return { appliedCents, unbackedOnly: false, answeredFor: null, hasSlices: true };
   return {
     appliedCents: Math.max(0, appliedCents - (await loadCashCoveredAppliedCents(tx, bookingId))),
-    lots: lots.filter((lot) => lot.xeroCashCreditId === null),
+    unbackedOnly: true,
     answeredFor: slices.map((slice) => ({ memberCreditId: slice.memberCreditId, xeroCashCreditId: slice.xeroCashCreditId, amountCents: slice.heldCents })),
     hasSlices: true,
   };
@@ -311,16 +311,17 @@ export async function leftToPlanAfterCapturedRestore(
 export async function handBackRestoreAheadOfFirstPlan(
   tx: Prisma.TransactionClient,
   bookingId: string,
-  left: { hasSlices: boolean; lots: readonly AppliedCreditLot[] },
+  hasSlices: boolean,
+  lots: readonly AppliedCreditLot[],
   planned: AppliedCreditPlan,
 ): Promise<number> {
-  if (left.hasSlices || planned.cashSlices.length === 0) return 0;
+  if (hasSlices || planned.cashSlices.length === 0) return 0;
   const restore = await tx.memberCredit.findUnique({ where: { restoredFromBookingId: bookingId }, select: { id: true } });
   if (!restore) return 0;
   const plannedFromRestore = [...planned.noteAllocations, ...planned.cashSlices, ...planned.mintSlices]
     .filter((slice) => slice.memberCreditId === restore.id)
     .reduce((sum, slice) => sum + slice.amountCents, 0);
-  const freeCents = (left.lots.find((lot) => lot.memberCreditId === restore.id)?.remainingCents ?? 0) - plannedFromRestore;
+  const freeCents = (lots.find((lot) => lot.memberCreditId === restore.id)?.remainingCents ?? 0) - plannedFromRestore;
   return markCashSlicesReturning(tx, { bookingId, cents: freeCents, creditRowId: restore.id, cause: "restore", callerClearsInvoice: false });
 }
 

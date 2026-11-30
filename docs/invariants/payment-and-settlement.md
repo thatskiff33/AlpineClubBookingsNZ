@@ -4679,8 +4679,7 @@ and what the primary invoice bills), **`INV-PAY-136`** (the edit's claim),
   (`MemberCredit.xeroCashCreditId`) and booking. `heldCents` covers the
   invoice. `returningCents` is neither cover nor free credit until Xero
   confirms the removal. `generation` rises on each confirmed change and keys
-  every allocation request (`cashSliceIdempotencyKey`): the same amount after
-  a return is a new request.
+  every allocation request (`cashSliceIdempotencyKey`).
 - **The spend**, in the applied-credit allocation or a card booking's
   invoice operation: read the document, allocate, record it.
 - **The hand-back.** `restoreCreditFromBooking` and the give-back call
@@ -4689,11 +4688,11 @@ and what the primary invoice bills), **`INV-PAY-136`** (the edit's claim),
   to its restoration row (`MemberCreditCashReturn`) and counted once
   (`cashCentsDrawnByLot`); one `APPLIED_CREDIT_CASH_RETURN` operation is
   queued, keyed by that row. Cents the club keeps stay allocated. A zero
-  restore returns nothing; a repeat cancel adds nothing.
+  restore returns nothing; a repeat cancel adds nothing. A captured cancel
+  before the first plan is handed back by that plan.
 - **The return** deletes the allocation in Xero, reads back, clears the
   returning cents, then re-allocates kept cents under the raised generation.
-  Clearing first keeps an unrecorded allocation worth exactly held plus
-  returning, so every step resumes after a crash.
+  Every step resumes after a crash.
 - **Nothing overtakes it.** While a return on the payment is unfinished, no
   modification credit note on the booking is built, and no allocation plans a draw only
   returning cents could fund. A return waits for a running allocation,

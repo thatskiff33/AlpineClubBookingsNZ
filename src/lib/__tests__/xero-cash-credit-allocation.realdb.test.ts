@@ -466,7 +466,9 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     await engine.allocateAppliedCreditForBooking(BOOKING_ID);
     await cancelWithRefund(4_000);
     const before = await slice();
+    // The removal was confirmed and recorded, and the kept 20.00 allocated, before the run died.
     fake.deleteCashAllocation(overpaymentId, before.xeroAllocationId!);
+    await db.memberCreditCashAllocation.update({ where: { id: before.id }, data: { returningCents: 0, generation: 2, xeroAllocationId: null } });
     const remade = fake.allocateCashCredit(slices.cashSliceIdempotencyKey(before.id, 2_000, 2), overpaymentId, invoiceId, 2_000);
 
     await worker.returnCashCreditForBooking(await returnPayload());
@@ -475,7 +477,7 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     expect((await slice()).xeroAllocationId).toBe(remade.allocationID);
   });
 
-  it("uses up the kept allocation's key when a hand-back lands beside the return, so that amount is later a new request", async () => {
+  it("records the kept allocation when a hand-back lands beside the return, so that hand-back's return removes it by id and the amount is later a new request", async () => {
     await seed({ bookingStatus: "CONFIRMED" });
     await engine.allocateAppliedCreditForBooking(BOOKING_ID);
     await cancelWithRefund(4_000);
@@ -484,14 +486,14 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     install(async () => {
       if (landed) return;
       landed = true;
-      await db.memberCreditCashAllocation.update({ where: { id: (await slice()).id }, data: { heldCents: 0, returningCents: 6_000 } });
+      await db.memberCreditCashAllocation.update({ where: { id: (await slice()).id }, data: { heldCents: 0, returningCents: 2_000 } });
     });
 
-    await expect(worker.returnCashCreditForBooking(await returnPayload())).rejects.toBeInstanceOf(serialization.XeroAppliedCreditOperationBusyError);
+    await worker.returnCashCreditForBooking(await returnPayload());
     // The kept allocation is in Xero and recorded, so the next run removes it by its id.
     const kept = liveCashAllocations();
     expect(kept.map((allocation) => allocation.amountCents)).toEqual([2_000]);
-    expect(await slice()).toMatchObject({ heldCents: 0, returningCents: 6_000, generation: 2, xeroAllocationId: kept[0]!.allocationID });
+    expect(await slice()).toMatchObject({ heldCents: 0, returningCents: 2_000, generation: 2, xeroAllocationId: kept[0]!.allocationID });
 
     await worker.returnCashCreditForBooking(await returnPayload());
     expect(liveCashAllocations()).toEqual([]);
@@ -600,22 +602,44 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     expect(await slice()).toMatchObject({ heldCents: 2_000, returningCents: 0, generation: 2 });
   });
 
-  it("refuses a plan that would draw on an overpayment again after the cancel handed it back, and leaves every other booking's plan alone", async () => {
+  it("after a captured cancel, plans what is left only from credit no overpayment backs, and leaves every other booking's plan alone", async () => {
     await seed({ bookingStatus: "CONFIRMED", captured: true });
     const left = () => db.$transaction((tx) => slices.leftToPlanAfterCapturedRestore(tx, BOOKING_ID, APPLIED_CENTS));
-    const again = [{ memberCreditId: LOT_ID, xeroCashCreditId: CASH_ROW_ID, amountCents: 1_000 }];
-    // No slice, then a slice no restore names: the engine plans the whole applied amount, as before.
-    await expect(left()).resolves.toEqual({ appliedCents: APPLIED_CENTS, answeredFor: null });
+    // No slice, then a slice no restore names: the engine plans the whole applied amount from every lot, as before.
+    await expect(left()).resolves.toEqual({ appliedCents: APPLIED_CENTS, unbackedOnly: false, answeredFor: null, hasSlices: false });
     await planSlice();
-    await expect(left()).resolves.toEqual({ appliedCents: APPLIED_CENTS, answeredFor: null });
-    expect(() => slices.assertNoCashSpendAfterRestore(BOOKING_ID, null, again)).not.toThrow();
+    await expect(left()).resolves.toEqual({ appliedCents: APPLIED_CENTS, unbackedOnly: false, answeredFor: null, hasSlices: true });
 
     await cancelWithRefund(4_000, false);
 
+    // The overpayment lot is set aside: what it returned is free again, and must not be spent on this invoice.
     const afterCancel = await left();
-    expect(afterCancel).toEqual({ appliedCents: 0, answeredFor: [{ memberCreditId: LOT_ID, xeroCashCreditId: CASH_ROW_ID, amountCents: 2_000 }] });
-    expect(() => slices.assertNoCashSpendAfterRestore(BOOKING_ID, afterCancel.answeredFor, [])).not.toThrow();
-    expect(() => slices.assertNoCashSpendAfterRestore(BOOKING_ID, afterCancel.answeredFor, again)).toThrow("would be drawn from an overpayment again");
+    expect(afterCancel).toEqual({ appliedCents: 0, unbackedOnly: true, answeredFor: [{ memberCreditId: LOT_ID, xeroCashCreditId: CASH_ROW_ID, amountCents: 2_000 }], hasSlices: true });
+  });
+
+  it("hands back what a captured cancel restored before the first plan, so the overpayment is never left on the cancelled invoice", async () => {
+    await seed({ bookingStatus: "CONFIRMED", captured: true });
+    // The member cancelled before the allocation ever planned: no slice existed for the restore to hand back.
+    await cancelWithRefund(4_000, false);
+    expect(await returnOperations()).toEqual([]);
+
+    await engine.allocateAppliedCreditForBooking(BOOKING_ID);
+
+    // The plan's slice hands the restored 40.00 back in the same transaction, and the spend leaves it to the return.
+    expect(await slice()).toMatchObject({ heldCents: 2_000, returningCents: 4_000, xeroAllocationId: null });
+    expect(liveCashAllocations()).toEqual([]);
+    expect((await returnPayload()).clearReturnedCents).toBe(true);
+    expect(await appliedRow()).toMatchObject({ xeroCashCreditId: CASH_ROW_ID, xeroCreditNoteId: null });
+
+    await worker.returnCashCreditForBooking(await returnPayload());
+
+    // Only the fee the club keeps stays allocated; the restored credit is backed by the overpayment again.
+    expect(liveCashAllocations().map((allocation) => allocation.amountCents)).toEqual([2_000]);
+    expect(overpayment().remainingCents).toBe(LOT_CENTS - 2_000);
+    expect(await slice()).toMatchObject({ heldCents: 2_000, returningCents: 0, generation: 2 });
+    const free = (await lots.loadFreeCreditLots(db as never, [MEMBER_ID])).get(MEMBER_ID)!.lots;
+    expect(free.reduce((sum, lot) => sum + lot.remainingCents, 0)).toBe(await balance());
+    expect(xero().creditNotes).toEqual([]);
   });
 
   it("allocates the same amount again after a full return as a new request, never a replay of the removed one", async () => {

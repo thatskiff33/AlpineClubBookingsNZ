@@ -474,16 +474,17 @@ export async function allocateAppliedCreditForBooking(
         coveredCents: 0,
       };
     }
+    const lots = await gatherAppliedCreditLots(creditOwnerMemberId, bookingId, tx);
     // #5204: after a captured cancel's restore, nothing its overpayment slices answer for is planned again.
-    const left = await leftToPlanAfterCapturedRestore(tx, bookingId, lockedApplied, await gatherAppliedCreditLots(creditOwnerMemberId, bookingId, tx));
+    const left = await leftToPlanAfterCapturedRestore(tx, bookingId, lockedApplied);
     // #5204: overpayment cents on their way back cannot fund this draw yet.
-    await assertCashReturnsLeaveEnough(tx, creditOwnerMemberId, left.lots, left.appliedCents, format);
-    const planned = planAppliedCreditAllocation(left.lots, left.appliedCents, format);
+    await assertCashReturnsLeaveEnough(tx, creditOwnerMemberId, lots, left.appliedCents, format, left);
+    const planned = planAppliedCreditAllocation(lots, left.appliedCents, format, left);
     // #4013: a retry must keep what an earlier attempt committed; refuse before any write.
     const committed = await tx.memberCreditNoteAllocation.findMany({ where: { appliedToBookingId: bookingId }, select: { memberCreditId: true, xeroCreditNoteId: true, amountCents: true } });
     assertPlanKeepsCommittedSlices(bookingId, [...committed, ...(left.answeredFor ? [] : await committedCashSlices(tx, bookingId))], planned, format);
     await recordPlannedCashSlices(tx, bookingId, planned.cashSlices);
-    await handBackRestoreAheadOfFirstPlan(tx, bookingId, left, planned); // #5204: the cancel that came before this first plan
+    await handBackRestoreAheadOfFirstPlan(tx, bookingId, left.hasSlices, lots, planned); // #5204: a cancel before this first plan
     for (const na of planned.noteAllocations) {
       await tx.memberCreditNoteAllocation.upsert({
         where: {

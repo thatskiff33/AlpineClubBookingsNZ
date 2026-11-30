@@ -123,11 +123,12 @@ export function planAppliedCreditAllocation(
   lots: AppliedCreditLot[],
   appliedCents: number,
   format: ClubFormat,
+  options: UnbackedLotsOnly = {},
 ): AppliedCreditPlan {
   const noteAllocations: PlannedNoteAllocation[] = [];
   const cashSlices: PlannedCashSlice[] = [];
   const mintSlices: PlannedMintSlice[] = [];
-  const { slices, outstanding } = fillLotsInOrder(lots, appliedCents);
+  const { slices, outstanding } = fillLotsInOrder(usableLots(lots, options), appliedCents);
 
   for (const { lot, amountCents: slice } of slices) {
     if (lot.xeroCashCreditId) {
@@ -163,6 +164,17 @@ export function planAppliedCreditAllocation(
     mintTotalCents,
     coveredCents: appliedCents - outstanding,
   };
+}
+
+/**
+ * #5204: after a captured cancel's restore, what is left to plan was never an
+ * overpayment's, so lots an overpayment backs are left out
+ * (`leftToPlanAfterCapturedRestore`). Order is kept.
+ */
+export type UnbackedLotsOnly = { unbackedOnly?: boolean };
+
+export function usableLots<T extends Pick<AppliedCreditLot, "xeroCashCreditId">>(lots: readonly T[], options: UnbackedLotsOnly): readonly T[] {
+  return options.unbackedOnly ? lots.filter((lot) => lot.xeroCashCreditId === null) : lots;
 }
 
 /**

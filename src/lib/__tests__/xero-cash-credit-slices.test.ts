@@ -8,15 +8,19 @@
 import { describe, expect, it, vi } from "vitest";
 import { CreditType, type Prisma } from "@prisma/client";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
-import type { AppliedCreditLot } from "@/lib/xero-applied-credit-plan";
+import type { AppliedCreditLot, AppliedCreditPlan } from "@/lib/xero-applied-credit-plan";
 
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
+vi.mock("@/lib/xero-sync", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/xero-sync")),
+  startXeroSyncOperation: vi.fn(async () => ({ id: "op_return" })),
+}));
 
 const {
   assertCashReturnsLeaveEnough,
-  assertNoCashSpendAfterRestore,
   cashCentsDrawnByLot,
   committedCashSlices,
+  handBackRestoreAheadOfFirstPlan,
   handBackRestoredCashCredit,
   leftToPlanAfterCapturedRestore,
   markCashSlicesReturning,
@@ -24,6 +28,7 @@ const {
   recordPlannedCashSlices,
 } = await import("@/lib/xero-cash-credit-slices");
 const { XeroAppliedCreditOperationBusyError } = await import("@/lib/xero-applied-credit-operation-serialization");
+const { planAppliedCreditAllocation } = await import("@/lib/xero-applied-credit-plan");
 
 type Row = { id: string; memberCreditId: string; xeroCashCreditId: string; appliedToBookingId: string; heldCents: number; returningCents: number; generation: number; xeroAllocationId: string | null };
 
@@ -188,31 +193,90 @@ describe("planning after a cancel restored credit on a captured booking (#5204)"
   }) as unknown as Prisma.TransactionClient;
 
   it("leaves a booking with no slice, or that no restore names, exactly as it was", async () => {
-    await expect(leftToPlanAfterCapturedRestore(tx([], { id: "restore_1" }), "b1", 7_500)).resolves.toEqual({ appliedCents: 7_500, answeredFor: null });
-    await expect(leftToPlanAfterCapturedRestore(tx([row()], null), "b1", 7_500)).resolves.toEqual({ appliedCents: 7_500, answeredFor: null });
+    await expect(leftToPlanAfterCapturedRestore(tx([], { id: "restore_1" }), "b1", 7_500)).resolves.toEqual({ appliedCents: 7_500, unbackedOnly: false, answeredFor: null, hasSlices: false });
+    await expect(leftToPlanAfterCapturedRestore(tx([row()], null), "b1", 7_500)).resolves.toEqual({ appliedCents: 7_500, unbackedOnly: false, answeredFor: null, hasSlices: true });
   });
 
-  it("does not plan again the cents the slices still hold or the restore handed back", async () => {
+  it("does not plan again the cents the slices still hold or the restore handed back, and plans the rest only from unbacked lots", async () => {
     // 75.00 applied: 20.00 kept as the fee, 40.00 handed back, so 15.00 of note credit is left to plan.
     const db = tx([row({ heldCents: 2_000 })], { id: "restore_1" }, 4_000);
 
-    await expect(leftToPlanAfterCapturedRestore(db, "b1", 7_500)).resolves.toEqual({
+    const left = await leftToPlanAfterCapturedRestore(db, "b1", 7_500);
+    expect(left).toEqual({
       appliedCents: 1_500,
+      unbackedOnly: true,
       answeredFor: [{ memberCreditId: "lot_1", xeroCashCreditId: "doc_1", amountCents: 2_000 }],
+      hasSlices: true,
     });
     // Never below zero, whatever the rows say.
     await expect(leftToPlanAfterCapturedRestore(db, "b1", 5_000)).resolves.toMatchObject({ appliedCents: 0 });
+
+    // The overpayment's lot is free again after the return, oldest first, and is never offered back to this invoice.
+    const noteLot: AppliedCreditLot = { ...lot(1_500), memberCreditId: "note_lot", xeroCashCreditId: null, xeroCreditNoteId: "note_1" };
+    const planned = planAppliedCreditAllocation([lot(8_000), noteLot], left.appliedCents, CLUB_FORMAT_TEST, left);
+    expect(planned).toMatchObject({ cashSlices: [], noteAllocations: [{ memberCreditId: "note_lot", amountCents: 1_500 }] });
+    // Before the fix the planner took the 15.00 from the overpayment again (and the engine refused it for ever).
+    expect(planAppliedCreditAllocation([lot(8_000), noteLot], 1_500, CLUB_FORMAT_TEST).cashSlices).toHaveLength(1);
   });
 
-  it("refuses a plan that would draw what is left from an overpayment again", () => {
-    const planned = [{ memberCreditId: "lot_1", xeroCashCreditId: "doc_1", amountCents: 1_500 }];
+  it("waits for a return only when the unbacked lots cannot cover what is left", async () => {
+    const returning = { memberCreditCashAllocation: { findMany: vi.fn(async () => [{ appliedToBookingId: "b2", returningCents: 4_000 }]) }, booking: { findMany: vi.fn(async () => []) }, xeroSyncOperation: { findMany: vi.fn(async () => []) } };
+    // The overpayment lot would cover 15.00, but it is not offered: the draw waits for the return.
+    await expect(assertCashReturnsLeaveEnough(returning as never, "member_1", [lot(8_000)], 1_500, CLUB_FORMAT_TEST, { unbackedOnly: true })).rejects.toBeInstanceOf(XeroAppliedCreditOperationBusyError);
+    await expect(assertCashReturnsLeaveEnough(returning as never, "member_1", [lot(8_000)], 1_500, CLUB_FORMAT_TEST)).resolves.toBeUndefined();
+  });
+});
 
-    expect(() => assertNoCashSpendAfterRestore("b1", [], planned)).toThrow(
-      "Booking b1's cancel handed its overpayment-backed credit back, and what is left to allocate would be drawn from an overpayment again. Nothing was sent to Xero; the booking's credit rows need checking before this is retried.",
-    );
-    // No restore, or nothing planned from an overpayment: nothing to refuse.
-    expect(() => assertNoCashSpendAfterRestore("b1", null, planned)).not.toThrow();
-    expect(() => assertNoCashSpendAfterRestore("b1", [], [])).not.toThrow();
+describe("the hand-back a cancel before the first plan could not make (#5204)", () => {
+  const restoreLot: AppliedCreditLot = { ...lot(4_000), memberCreditId: "restore_1", xeroCashCreditId: null, creditType: CreditType.CANCELLATION_REFUND };
+  const plan = (overrides: Partial<AppliedCreditPlan> = {}): AppliedCreditPlan => ({
+    noteAllocations: [], cashSlices: [{ memberCreditId: "lot_1", xeroCashCreditId: "doc_1", amountCents: 6_000 }], mintSlices: [], mintTotalCents: 0, coveredCents: 6_000, ...overrides,
+  });
+  /** The rows the hand-back reads, its slice held at 60.00, and the return operation it queues. */
+  const ledger = (restore: { id: string } | null) => {
+    const slices = [row({ heldCents: 6_000, xeroAllocationId: null })];
+    const db = {
+      memberCredit: { findUnique: vi.fn(async () => restore) },
+      memberCreditCashAllocation: {
+        findMany: vi.fn(async () => slices.filter((slice) => slice.heldCents > 0).map((slice) => ({ ...slice }))),
+        updateMany: vi.fn(async ({ data }: { data: Pick<Row, "heldCents" | "returningCents"> }) => {
+          Object.assign(slices[0]!, data);
+          return { count: 1 };
+        }),
+      },
+      memberCreditCashReturn: { create: vi.fn() },
+      booking: { findUnique: vi.fn(async () => ({ status: "CANCELLED", payment: { id: "pay_1" } })) },
+    };
+    return { db, tx: db as unknown as Prisma.TransactionClient, slices };
+  };
+
+  it("hands back what the restore still has free, as a restore the return clears, once the first plan wrote its slice", async () => {
+    const { db, tx, slices } = ledger({ id: "restore_1" });
+
+    await expect(handBackRestoreAheadOfFirstPlan(tx, "b1", false, [lot(10_000), restoreLot], plan())).resolves.toBe(4_000);
+
+    expect(slices[0]).toMatchObject({ heldCents: 2_000, returningCents: 4_000 });
+    expect(db.memberCreditCashReturn.create).toHaveBeenCalledWith({ data: expect.objectContaining({ restorationCreditId: "restore_1", amountCents: 4_000 }) });
+  });
+
+  it("never hands back cents this plan itself draws from the restore, so the row is not drawn twice", async () => {
+    const { tx, slices } = ledger({ id: "restore_1" });
+    const drawsRestore = plan({ mintSlices: [{ memberCreditId: "restore_1", creditType: CreditType.CANCELLATION_REFUND, openingCredit: false, amountCents: 1_500 }] });
+
+    await expect(handBackRestoreAheadOfFirstPlan(tx, "b1", false, [lot(10_000), restoreLot], drawsRestore)).resolves.toBe(2_500);
+    expect(slices[0]).toMatchObject({ heldCents: 3_500, returningCents: 2_500 });
+  });
+
+  it("does nothing where the cancel's own restore already handed back, nothing was planned from an overpayment, or no restore names the booking", async () => {
+    const restored = ledger({ id: "restore_1" });
+    await expect(handBackRestoreAheadOfFirstPlan(restored.tx, "b1", true, [restoreLot], plan())).resolves.toBe(0);
+    await expect(handBackRestoreAheadOfFirstPlan(restored.tx, "b1", false, [restoreLot], plan({ cashSlices: [] }))).resolves.toBe(0);
+    // A restore whose credit another booking has used since has nothing free to hand back.
+    await expect(handBackRestoreAheadOfFirstPlan(restored.tx, "b1", false, [], plan())).resolves.toBe(0);
+    expect(restored.db.memberCredit.findUnique).toHaveBeenCalledTimes(1);
+    const none = ledger(null);
+    await expect(handBackRestoreAheadOfFirstPlan(none.tx, "b1", false, [restoreLot], plan())).resolves.toBe(0);
+    expect(restored.slices[0]!.returningCents + none.slices[0]!.returningCents).toBe(0);
   });
 });
 
