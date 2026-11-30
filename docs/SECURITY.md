@@ -641,7 +641,9 @@ keyed hash of a token whose prefix is the kind (`TOTP`, `EMAIL`, or
 is a security floor, not a club setting (`INV-AUTH-008`).
 
 **Failed attempts.** A wrong authenticator code counts toward the existing
-two-factor lockout (five failures, then fifteen minutes). A wrong password
+two-factor lockout (five failures, then fifteen minutes). Failed attempts
+recorded at the same moment are each counted, because the count is kept by
+the database rather than read and written back (#5610). A wrong password
 counts toward the per-account password throttle, the same budget as sign-in.
 A proof the person is not allowed to use still counts, so the dialog is not a
 free guessing oracle.
@@ -659,6 +661,75 @@ free guessing oracle.
   in the session or the audit row.
 - **During a blue/green cutover the old slot has no stamp and no check.** The
   migration only adds the challenge table. Draining code never reads it.
+
+## Single-use authenticator codes (#5610)
+
+Audience: Operator, Developer.
+
+**Why.** An authenticator-app code is accepted for its 30-second step and one
+step either side, so allowing for a phone clock that is slightly out. Emailed
+codes and recovery codes were already single-use; an authenticator code could
+be accepted again within that time. Now it is accepted once, as RFC 6238
+section 5.2 recommends (`INV-AUTH-014`).
+
+**What a member sees.** Nothing, normally. A member who signs in, or confirms
+it is them, twice inside the same half-minute is told the code did not match
+the second time, and enters the next code their app shows. The refusal is the
+same answer as a wrong code and counts toward the same two-factor lockout (five
+failures, then fifteen minutes). At sign-in, the failure that locks the account,
+a code or a passkey, is now answered with the lockout message straight away, as
+confirming it is you already was; the two enrolment pages still answer that
+failure as a wrong code, and show the lockout on the next try.
+
+**Refused while locked out.** A correct authenticator code, emailed code or
+recovery code is refused while a lock is in force, by the claim itself, so a
+lock another request wrote after this request's own check is honoured too. A
+passkey is not given that condition: its assertion is a signature, not a code
+that can be guessed, and it is still refused by the lockout check every passkey
+sign-in starts with.
+
+**What is stored.** `Member.totpLastAcceptedStep`, the time step of the last
+code accepted: a whole number, not a secret, and never logged with a code. A
+correct code is accepted by one guarded update that records its step only while
+the stored step is lower and the member is not locked out; a code for that
+step or an earlier one is refused, and so is a correct code while the account
+is locked out, even when the lock was written after the request checked for
+one. Enrolment saves the step of the code that enrolled the app, so that code
+cannot then be used to sign in; enrolling the same app again never moves its
+step backwards. Clearing the app (an officer reset, an account
+erasure, retention anonymisation, or a switch to emailed codes) clears the
+step with it.
+
+**Stated limits.**
+
+- **Single use is complete once the previous release has drained.** During a
+  blue/green switch the old colour neither reads nor records the step, so a
+  code it accepts is not recorded, and it can accept a code the new colour has
+  already used. The migration only adds the column.
+- **A code one step ahead uses up the current step too.** If a phone runs
+  slightly fast and its next code is accepted, every code up to that step is
+  then refused, so the member's next attempt may wait for one more code.
+- **A data-key re-wrap at the same instant refuses one attempt.** The claim is
+  guarded on the stored secret it read, as recovery codes are on their hash, so
+  a secret re-written under a new key between the read and the claim refuses
+  that code, and the refusal counts as a failed attempt. No step was recorded,
+  so the same code works if the member tries it again.
+- **Only a code used in the same instant reaches the update.** A wrong code,
+  and a code whose step was already used, are both refused while the code is
+  matched, before anything is written. Only a code another request used
+  between this request's read and its update is refused by the update itself,
+  one database step later. The difference in time says only that the code's
+  step is already spent, which makes the code useless.
+- **An emailed or recovery code sees a lock as committed when its claim
+  runs.** Those claims read the member's lock inside their own update, so a
+  lock committed before then is honoured; a lock still being written at that
+  same instant is not waited for. The authenticator claim updates the member
+  row itself, so it does wait, and re-checks.
+- **The failed-attempt counter is reset only beside a lock.** When failures
+  reach the ceiling at the same moment as a successful sign-in, the success
+  wins and no lock is set; failures counted after it count afresh. Failures
+  recorded while a lock is in force still count, and reaching the ceiling
+  again moves the lock to fifteen minutes from that failure, never earlier.
 
 ## Officer two-factor (#4618)
 

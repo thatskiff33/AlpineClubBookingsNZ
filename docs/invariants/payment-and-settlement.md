@@ -208,6 +208,10 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
   queue refuses to approve a manual-provenance payment. The policy math uses
   the bank-transfer/credit tier (owner decision, 28 Jul), so preview and
   execution agree.
+- One exception, for an imported booking only (#5005 child D, owner decision
+  O1, 11 Nov 2026): credit may be created only by an officer completing that
+  task as credit, in the transaction that completes it (`INV-PAY-165`). Every
+  other cash booking's task is paid back by hand, as before.
 
 ## INV-PAY-045
 
@@ -2231,8 +2235,8 @@ total at apply).
   `INV-PAY-067`; occurrence lifecycle `INV-PAY-060` and `INV-PAY-068`;
   settlement routing `INV-PAY-061` and `INV-PAY-069`; the charging direction
   `INV-PAY-062`, `INV-PAY-070`, `INV-PAY-063`, `INV-PAY-071`, `INV-PAY-064` and
-  `INV-PAY-072`; the refund legs and the anchor `INV-PAY-065`; the fence and
-  the constraints `INV-PAY-066`; reopening, `INV-PAY-099`.
+  `INV-PAY-072`; the refund legs and the anchor `INV-PAY-065`; the retired
+  fence and constraints `INV-PAY-066`; reopening, `INV-PAY-099`.
 - **Late cash on a cancelled ORGANISATION-owned booking raises a hand-back task,
   never account credit** (#3369): an organisation has no ledger, so the money
   sits on the payments board and an admin is told.
@@ -2379,8 +2383,8 @@ _Legacy: settles tasks raised before #4317._
   reopening is an officer's own audited act and only from DISMISSED
   ([INV-PAY-099]). A
   replay cannot see a terminal row: the raise runs inside the caller's
-  transaction, and a new edit reaches the raise only after
-  `assertNoPendingEditFinancialReview` has confirmed nothing on the booking is
+  transaction, and a new edit reached the raise only after the pending-review
+  fence (retired by #4344 wave C2) had confirmed nothing on the booking was
   OPEN. Pinned by `edit-financial-review.test.ts` and
   `edit-financial-review-races.realdb.test.ts`.
 - **A stored night price is not proof of a sold price, which is why a human
@@ -2642,8 +2646,7 @@ _Legacy: settles tasks raised before #4317._
   `booking-payment.manual-refund-task.reopen` with a REQUIRED note, carrying who
   dismissed the row, when, and what they said — the claim clears all three from
   the row, so that entry is the only place they survive. Reopening re-arms
-  everything the OPEN status governs, including the pending-review fence
-  ([INV-PAY-066]) and the member-facing banner. An `EDIT_FINANCIAL_REVIEW` is
+  everything the OPEN status governs. An `EDIT_FINANCIAL_REVIEW` is
   the exception (#4343): refused before the claim, whether an officer or the
   machine dismissed it, and the finance queue does not offer it. Still-OPEN
   rows of that kind are closed by `bookings:edit-review-cleanup`. Home:
@@ -2923,7 +2926,7 @@ _Legacy: settles tasks raised before #4317._
     one in flight; then note once under the approval row
     (`:note-after-receipt`). Cash evidence counts it once noted.
   - A superseded intent's row closes whole, only while its charge holds exactly
-    that. Group organiser rows are refused (`INV-PAY-153`).
+    that. Group organiser rows: `INV-PAY-153`.
   - **Refused** (#4492, `paidAnotherWayRefusal`, list and close; 409, no writes,
     stays listed): a failed-later sibling; a plan-less superseded row until its
     sizing refund is card-paid; a dead failed-later row a superseded send
@@ -3106,13 +3109,11 @@ _Legacy: settles tasks raised before #4317._
 
 ## INV-PAY-066
 
-- **Live gating, for reviews raised before #4317 only.** **While a review is
-  OPEN, a money-affecting edit to that booking is refused** (#3032,
-  `assertNoPendingEditFinancialReview`), because pricing one
-  would mean starting from the amount under review. **All FOUR money-affecting
-  doors are fenced**: the batch edit, the date edit, the single-guest removal,
-  and `POST /api/bookings/[id]/guests`, which reprices inline in the route. Each is called inside the transaction, after the locks and the post-lock re-read, below authorisation and before any write, and each surfaces the 409 with its `code` above its handler's generic `ApiError` branch. Identity-only edits, credit elections, the price-preserving admin date
-  shift and consent-authority removals (owner decision D-14) are not fenced.
+- **No edit is gated on an open review** (#4344 wave C2). #3032's
+  pending-review fence refused a money-affecting edit while a review on the
+  booking was OPEN, at all four money-affecting doors. Wave C2 removed the fence
+  and its 409. That rests on no review being OPEN: #4343's clean-up settles
+  them, and the owner confirms its census reads zero before the release serves.
 - **Three database constraints, because prose is not enforcement** (migration
   `20260903010000`). An `EDIT_FINANCIAL_REVIEW` row must carry its
   `occurrenceKey` (`ManualRefundTask_edit_review_occurrence_key_present`) —
@@ -4185,8 +4186,8 @@ the `organiser-extra-*` suites and `xero-booking-repair-organiser-billing.test.t
   account. A bank-transfer refund credit note for the whole close records what
   was paid. A close with no cover queues only the bank note.
 - The invoice is coded like the note it undoes (`hutFeeRefunds`, GST
-  inclusive), paid in full into the Stripe bank account, never emailed, never
-  allocated, and never stored on `Payment.xeroInvoiceId`. It is dated the club
+  inclusive), paid in full into the Stripe bank account, never emailed, allocated or
+  stored on `Payment.xeroInvoiceId`. It is dated the club
   day of the close. A lock on or after that day dates the invoice and its
   payment the next open day and keeps the close day in the reference. A voided
   or deleted one is not raised again.
@@ -4198,7 +4199,7 @@ the `organiser-extra-*` suites and `xero-booking-repair-organiser-billing.test.t
 - A later close's cover counts earlier closes' unlinked bank notes and
   live unlinked reversals as posted, so worker order never changes it.
 - The close does not store `paidAnotherWayCardNoteCover`. A capacity-race
-  shortfall still does.
+  shortfall still does. Reopened joiner refunds count whole (#5267).
 - Both rows go in the close's transaction, after the record and the money
   line, under the locks already held. Either enqueue refusing throws, so
   neither commits. No new advisory lock. Xero is called after commit.
@@ -4272,26 +4273,26 @@ Proven by `cancellation-credit-event.realdb.test.ts` and `member-credit.test.ts`
   - Per-joiner: a live refund under the row's key is recorded by the
     executor's record step; nobody is paid again. A live unkeyed refund of the
     same amount: 409. Else the bank payment: the child's mirror, a COMPLETED
-    hand-back (`:no-xero-note`), its `BANK_REFUND` line, `REFUNDED` (not on an
-    appeal), no `PaymentRefund`; refused while the group cancels.
-  - Whole-group: the plan's one unkeyed refund: flip the settlement, mirrors
-    with card notes. Already refunded: only finish mirrors. No refund: flip,
-    and mirrors without card notes under `legacyGroupRefundPaidByBank`'s
-    note, so plan refund lines are `BANK_REFUND`. Mirrors short of the plan,
-    or any other live refund: 409.
-  - A bank payment emails officers to credit the group's invoice in Xero by
-    hand (`INV-PAY-137`). Every outcome is audited (`payment`).
+    hand-back, its `BANK_REFUND` line, `REFUNDED` (not on an appeal), no
+    `PaymentRefund`; refused while the group cancels.
+  - Whole-group: the plan's one unkeyed refund: flip, mirrors with card
+    notes. Already refunded: finish mirrors. No refund: flip, mirrors
+    without card notes under `legacyGroupRefundPaidByBank`'s note (plan
+    lines `BANK_REFUND`), and a lineless record per joiner
+    (`:child:<booking>`). Short mirrors, or another live refund: 409.
+  - **Xero** (#5267, 20 Nov): each record takes `INV-PAY-122`'s bank note on
+    its joiner's invoice, in-transaction; notes total the bank refund; no
+    email. All outcomes audited.
 - **Try the card again** (`tryOrganiserChildCardRefundAgain`) re-arms only a
-  per-joiner row, marked `rearmedAt` so its recovery is audited, and sends
-  nothing. It refuses (409) an unreadable intent, a
+  per-joiner row, marked `rearmedAt` (audited recovery), sending nothing. It refuses (409) an unreadable intent, a
   live refund under its key, an unkeyed one of its amount, or a moved amount;
   after a refused key it waits out Stripe's window (`organiserChildRearmAt`).
 - **One row, one winner**: `lockDeadCardRefundRow` (`accept`) and
   `deadRowClaimWhere`. No new lock key.
 - Limit: a refund Stripe makes after the read can sit beside a bank payment;
   these rows are not on the paid-back-twice list.
-- Proven by `card-refund-group-settle.test.ts`,
-  `card-refund-group-settle.realdb.test.ts` and `dead-card-refunds-panel.test.tsx`.
+- Proven by `card-refund-group-settle.test.ts`, its `.realdb` suite and
+  `dead-card-refunds-panel.test.tsx`.
 
 ## INV-PAY-154
 
@@ -4529,11 +4530,68 @@ settlement body), **`INV-PAY-040`** (the manual capacity refusal),
   refund task of `INV-PAY-044`, and the invoice choke point refuses it on its
   manual provenance.
 - Limit: part-paid rows are refused ("part-paid bookings cannot be imported
-  yet") until #5008; reversing a batch and the refund-as-credit choice are
-  #5005 children B and D.
+  yet") until #5008. Reversing a batch is `INV-PAY-164`; giving a cancelled
+  imported booking's refund as account credit is `INV-PAY-165`.
 - Proven by `booking-import-parse.test.ts`, `booking-import-plan.test.ts`,
   `booking-import-plan-decisions.test.ts`, `booking-import-write.test.ts`,
   `zero-price-payment-call-sites.test.ts` and `booking-import.realdb.test.ts`.
+
+## INV-PAY-164
+
+**Related: `INV-PAY-045`** (manual reversal), **`INV-PAY-161`** (the import).
+
+- **A batch reversal takes back only the imported bookings nobody has
+  touched** (#5005). Untouched: still `PAID`, the stay not started, no
+  `BookingModification` and the imported price, no refund, no refund task of
+  any status, no card transaction or intent, no Xero invoice or operation, and
+  the payment as imported. `importedBookingTouches` is the one reader, for the
+  preview and the writer. A touched booking is kept and named.
+- **Two existing writers, no copy.** A paid stay goes through
+  `reverseManualBookingPayment`, whose `beforeReverse` hook re-checks under its
+  locks and claims the import row `REVERSED` with a status-guarded update, so
+  row and money move together. A free stay claims its row under lock(1) and the
+  lodge key. `cancelBooking` then cancels with no email. Before it runs, the
+  booking is re-checked as step 1 left it (stage `reversed`); its `refuseRefund`
+  option refuses under its own locks if there is money to give back.
+- **Resumable, safe twice, never stalled.** The batch is claimed `REVERSED`
+  once. A `REVERSED` row whose booking is not cancelled is finished next run. A
+  bounded call returns a cursor (`nextAfterLineNumber`) past the rows it tried,
+  so kept rows never block the rest. A reversed batch's file cannot be
+  confirmed again; a reversed row frees its Booking Ref.
+- **Both censuses stay clean**; nothing goes to Xero, Stripe or any inbox.
+- Proven by `booking-import.realdb.test.ts` and `booking-import-routes.test.ts`.
+
+## INV-PAY-165
+
+**Related: `INV-PAY-044`** (the by-hand task, amended here),
+**`INV-PAY-161`** (the import), **`INV-PAY-099`** (no reopen once completed),
+**`INV-LOCK-002`** (the order).
+
+- **A cancelled imported booking's refund may be given as account credit**
+  (#5005 child D, owner decision O1, 11 Nov 2026). Cancelling still raises the
+  by-hand task of `INV-PAY-044`; on Money to settle the officer then picks
+  "Mark paid back" or "Give as account credit", at the same amount.
+- **Only that task.** The cancellation's own hand-back, on the payment the
+  import recorded, of a member-owned booking whose import row is `IMPORTED`
+  (`importedRefundCreditRefusal`, the one rule the writer and the queue's
+  offer ask). Every other cash booking keeps `INV-PAY-044` unamended.
+- **One transaction, the completion's locks**: `lock(1)`, the booking row,
+  the member's credit ledger, the Payment row. The task is claimed `OPEN` ->
+  `COMPLETED` on its status and the amount shown, so it is settled one way
+  only; a lost claim writes nothing. Then the refund is allocated against the
+  payment, the credit written by `createCancellationCredit` (its ledger line and
+  `CREDITED` event), the task's `settledAsCreditId` set, and the journal's
+  refund debt withdrawn exactly: no bank refund is owed, and the credit waits
+  for ledger M5 as every cancelled bank-transfer booking's does.
+- **The Xero account-credit note** every account credit carries is queued in
+  the same transaction when the Xero module is on, and not otherwise. After
+  commit the member is emailed (`imported-refund-credited`).
+- **Both censuses stay clean.** The hand-back census reads a task with
+  `settledAsCreditId` as paid by credit, so it expects no bank payment (R14).
+- Proven by `booking-import.realdb.test.ts`,
+  `member-money-hand-back-census.test.ts`,
+  `admin-manual-refund-task-account-credit-route.test.ts` and
+  `manual-refund-task-queue-imported-credit.test.tsx`.
 
 ## INV-PAY-162
 
@@ -4579,31 +4637,33 @@ and what the primary invoice bills), **`INV-PAY-136`** (the edit's claim),
 - **An unlinked Internet Banking increase is asked for and billed on the
   primary invoice** (#5288; owner, 20 and 28 Nov 2026): a paid Internet
   Banking booking that credit paid in full, no primary invoice linked.
+- **Doors.** Every edit door reads `xeroBilledIncrease`, guest add
+  included (#5529).
 - **Who.** `mayBillIncreaseOnNewPrimaryInvoice`
   (`primary-invoice-bills-increase.ts`): an increase, no card ask, settled
   status, captured payment status, Internet Banking source, no invoice link,
   no bank cash recorded, not settled outside the app, not an organiser's
-  place. Bank cash stays `unasked`, for the treasurer: the invoice would bill
-  that transfer again.
+  place. Bank cash stays `unasked`, for the treasurer: the invoice would
+  re-bill it.
 - **The ask.** `primaryInvoiceDueCents`: what that invoice will show as due,
   price plus every recorded fee less the applied credit the allocation engine
   allocates (`unallocatedAppliedCents`), never one edit's increase. Nothing
-  due: no ask, no invoice. The "Booking Modified" email says "The amount now
-  due on this booking is $X by Internet Banking. This replaces any earlier
-  amount we asked for." (`internetBankingAskSentence`), with the payment
-  reference; a linked booking's edit keeps "additional". Nothing is minted.
-- **The bill.** After commit, the edit queues the primary invoice, unemailed
-  (`XERO_INVOICE_EMAIL_ASKED_BY_EDIT`: Xero's email precedes the allocation
-  and would show the gross), then the applied-credit allocation, only behind
-  an invoice operation. Never a supplementary invoice without a link. With
-  Xero off nothing is queued, F20's $0 invoice included; the email still goes
-  (`INV-INT-040`).
+  due: no ask, no invoice. The "Booking Modified" email names it as the
+  amount now due (`internetBankingAskSentence`), with the payment reference;
+  a linked booking's edit keeps "additional". Nothing is minted.
+- **The bill.** After commit, the edit queues the primary invoice unemailed
+  (`XERO_INVOICE_EMAIL_ASKED_BY_EDIT`: Xero's email precedes the allocation,
+  showing the gross; an earlier `PENDING`/`FAILED` create takes it, #5552), then the
+  applied-credit allocation, only behind an invoice operation. Never a
+  supplementary invoice without a link. Xero off: nothing queued, F20's $0
+  invoice too; the email goes (`INV-INT-040`).
 - **Once.** The edit's claim on the unlinked row (`INV-PAY-136`) puts its fee
   on that invoice or, where its create read the booking first, on the one gap
   invoice the create raises. A later, linked edit gets its own supplementary
   invoice.
-- **Locks.** None new: the credit read runs after the edit's locks, the
-  enqueues after commit.
+- **Locks.** None new: the credit read follows the edit's locks; enqueues
+  follow commit.
 - Pinned by `ib-unlinked-fee-ask.realdb.test.ts`,
+  `ib-unlinked-guest-add-ask.realdb.test.ts`,
   `booking-primary-invoice-claim.test.ts`,
   `xero-booking-edit-settlement.test.ts` and `booking-ledger-census.test.ts`.

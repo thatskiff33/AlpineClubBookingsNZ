@@ -352,19 +352,21 @@ legitimately depend on being offered an out-of-service lodge.
   10 Aug 2026, #2717): an account filter, a fallback for while unset, a setup
   prompt saying so. Never a hard failure on upgrade, never a silent default.
 - **Filter on the account's CLASS, not its type** — Xero types four kinds of
-  account as expenses; class is the field meaning "an expense account".
+  account as expenses; class means "an expense account".
   `normalizeXeroAccountClass` is the ONE reading of it, shared with the finance
-  reports. A definition may narrow to types within its class.
-- **Structural: that a filter exists, and that the picker obeys it.**
-  `accountClass` is REQUIRED on every definition in
+  reports. A definition may narrow to types within a class or accept several
+  (`hutFeeRefunds`, #5235).
+- **Structural: a filter exists and the picker obeys it.**
+  `accepts` is REQUIRED on every definition in
   `src/lib/xero-account-mapping-keys.ts`, the one registry the picker, API
   allowlist, resolver and seed derive from; `accountsForMappingKey` is a
   picker's only filter.
-- **NOT structural: the stored code.** Judging it needs
-  the org's chart, so config transfer and the API are TRUSTED for the value.
-  `mappingWriteViolation` refuses only what the registry sees: unknown key,
-  account code on an item-only key, item code on a key reading none, blank code.
-  The setup screen flags a stored code outside the filter.
+- **A code set or changed is checked against a fresh chart** (owner,
+  22/28 Nov 2026, #5235): save and config transfer refuse one outside
+  `accepts` or unlisted (`changedCodeRefusals`), fetching a stale chart (503
+  if unreachable). Unchecked only while disconnected. `mappingWriteViolation` refuses what the registry
+  sees: unknown key, account code on an item-only key, item code on a key
+  reading none, blank code.
 - **The fallback is ONE hop, and verbatim**: while unset,
   `getResolvedAccountMappingWithFallback` returns the fallback key's resolution
   unchanged, so an upgrading club posts where it did. A fallback key declares
@@ -372,7 +374,7 @@ legitimately depend on being offered an out-of-service lodge.
 - **"Configured" means the club CHOSE a code** — `isCodeExplicitlyConfigured`,
   asked of the code being shown, never a server flag that stales mid-edit.
 - **The prompt is in TWO places**, the mapping row and the `xero-mappings` setup
-  step: the mappings section is collapsed by default.
+  step: the mappings section starts collapsed.
 - **`goodwillWriteOffs` is the first instance**: whole EXPENSE class, falling
   back to `hutFeeRefunds`, reclassifying nothing. Only a noteless legacy
   `ADMIN_ADJUSTMENT` mint, or a Goodwill grant while unset, routes to it.
@@ -847,11 +849,18 @@ worker reads the stored row. A redacted key reaches it as `"[REDACTED]"`.
   row instead.
 - **Rows stored before a fix still parse.** A blanked key is ignored, and the
   row's Retry on Xero Operations re-runs it.
+- **A completion payload is stored the same way (#5420).**
+  `completeXeroSyncOperation` redacts `responsePayload` too, so the invoice
+  email outcome the retry fence and booking page read back is stored under
+  `invoiceSend...` keys, defined in
+  `xero-booking-invoice-outcome.ts`. An older row, its email keys blanked,
+  reads as no email fault only where its payment leg ran.
 
 Pinned by `xero-operation-outbox.test.ts`: every queue type's stored payload
 must reach its handler with the same arguments as the payload it was queued
 with. The retry is pinned by `xero-operation-retry.test.ts` and, against a real
-database, `xero-subscription-invoice-retry.realdb.test.ts`.
+database, `xero-subscription-invoice-retry.realdb.test.ts`. The completion
+payload is pinned by `xero-booking-invoice-outcome-contract.test.ts`.
 
 ## Alpine Central Server API version (triyder/AlpineClubBookingsNZ#49)
 
@@ -1039,8 +1048,8 @@ decision, 18 Nov 2026).
   `INV-LOCK-002`); the `AlertCooldown` row lock serialises, registered in the
   writer index (`INV-LOCK-003`). The confirm holds no provider call.
 - **Known limits, not owner-accepted:** an alert raised while every database
-  write fails is only logged (#5297); an email row a crash leaves `QUEUED` is
-  settled by `INV-INT-043`; if one recipient's row write fails while another's
+  write fails is kept on disk by `INV-INT-046`; an email row a crash leaves
+  `QUEUED` is settled by `INV-INT-043`; if one recipient's row write fails while another's
   commits, the claim is kept and that recipient gets nothing, with no `FAILED`
   row to retry.
 
@@ -1059,7 +1068,7 @@ resent automatically (#5298).
 
 - **Claim.** The sender must win `PENDING` at attempt 1 to `STARTED` before sending;
   `handover_lost` sends nothing. Sender and replay writes check row ownership. Retry
-  claims write `STARTED`. SES offers no idempotency key or delivery confirmation here.
+  claims write `STARTED`.
 - **Sweep.** Each 30-minute retry run checks up to 50 rows past
   `strandedQueuedAfterMs()`, ignoring rows older than seven days. Guarding each write
   against the row as read, it releases unclaimed first attempts for owner-retried alerts
@@ -1074,7 +1083,8 @@ resent automatically (#5298).
 - **No new lock** (`INV-LOCK-001`); in the writer index (`INV-LOCK-003`).
 - **Known limits.** Only a log line records a lost copy the sender hands to the job if
   that write fails or the sweep claimed the row first (the sender stalled past the
-  threshold). Release depends on the owner retrying: a past-cutoff marker beyond its
+  threshold). Late replay SENTs store no mail-server id; their bounces match no row.
+  Release depends on the owner retrying: a past-cutoff marker beyond its
   hard ceiling clears unsent. `owedOfficerAlertOutcome` alerts (bump, waitlist, hold-ended
   cancellation, saved-card-unusable) may arrive twice after a crash under their
   at-least-once contract. Classifying them as owner-retried would lose alerts when every
@@ -1123,3 +1133,41 @@ suppression and, for a bounce, the one email it is about (owner decisions,
 Pinned by `ses-feedback-named-message.test.ts`,
 `ses-feedback-adapter.test.ts`, `provider-message-id.test.ts`,
 `cron-email-retry.test.ts` and `phase6a-notifications.test.ts`.
+
+## Owed alerts kept on disk during a database outage (#5297)
+
+### INV-INT-046
+
+An owed admin alert the database refuses is kept on local disk and sent once
+the database answers, never twice (owner decision, 20 Nov 2026).
+
+- **Spool.** `markAlertOwedOrSpool` (`admin-alert-spool.ts`) writes the owed
+  row; if that throws, it writes the same fields to
+  `ADMIN_ALERT_SPOOL_DIR`, one file per key (`sha256` of it): a temporary
+  file, synced, renamed over. A repeat overwrites. Raised-once alerts
+  (`INV-INT-042`) and the Internet Banking hold's owed marker use it. Disk
+  refused too: logged only, as before; only then is it unstored for
+  `throwIfUnstored` (`INV-INT-044`).
+- **No second channel.** The spool never sends: a direct send would have no
+  claim or `EmailLog` row. The error log line (Sentry when configured) is the
+  signal as it fires.
+- **Ingest.** The once-ever alert sweep renames each file to a claim (one it
+  cannot rename is skipped), writes it through create-only `markAlertOwed`
+  stamped when spooled, then deletes the claim or renames it aside, never
+  re-read. A crash's claim is handed back after an hour. Sends go only through
+  the once-ever claim: an alert sent meanwhile is settled unsent, a lost-reply
+  claim given back after 15 minutes, a `QUEUED` email row `INV-INT-043`'s.
+  The 7-day give-up runs from the spool time, file included.
+- **Privacy.** A file holds exactly the owed row's fields: ids, cents and
+  error text. Mode 0600 in a 0700 directory, outside anything web-served, not
+  backed up, deleted once ingested, at most 500 files; an unreadable one is
+  logged and deleted.
+- **Storage.** The `admin_alert_spool` volume on every app container
+  outlives restarts and swaps.
+- **No lock.** Create-only rows; no advisory key (`INV-LOCK-001`), in the
+  writer index (`INV-LOCK-003`).
+- **Known limit:** a full disk then leaves the log as the only record.
+
+Pinned by `admin-alert-spool.test.ts`, `admin-alert-once-sweep.test.ts`,
+`admin-alert-once-replayable.test.ts`, `internet-banking-payment-cron.test.ts`
+and `admin-alert-db-outage.realdb.test.ts` (PostgreSQL).

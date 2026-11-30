@@ -768,12 +768,13 @@ fails when any `CardTitle` under `src/app/(public)`, `src/app/(authenticated)`,
 the Finance area (`src/app/(admin)/admin/finance`, `src/app/(finance)`,
 `src/components/finance`), the Bookings area (`src/app/(admin)/admin/booking-desk`,
 `src/app/(admin)/admin/rules`, `src/components/admin/booking-policies`,
-`src/components/admin/booking-requests`), those hubs' page folders from before
-the admin hubs move (#4468), or in the shared cards it lists omits
-`headingLevel`, and holds the count of unclassified titles
-everywhere else at exactly `UNCLASSIFIED_BASELINE` (253 when #4951 landed, 231
-after the member sweep, 198 after the Finance sweep, 164 after the Bookings
-sweep, #5216). It fails both ways: a new unclassified title
+`src/components/admin/booking-requests`), the Membership area
+(`src/app/(admin)/admin/membership`, `src/components/admin/family-groups`),
+those hubs' page folders from before the admin hubs move (#4468), or in the
+shared cards it lists omits `headingLevel`, and holds the count of unclassified
+titles everywhere else at exactly `UNCLASSIFIED_BASELINE` (253 when #4951
+landed, 231 after the member sweep, 198 after the Finance sweep, 164 after the
+Bookings sweep, 128 after the Membership sweep, #5216). It fails both ways: a new unclassified title
 must be classified rather than raise the number, and a sweep that classifies
 titles lowers the constant in the same change and adds what it swept to the
 census's forbidden roots or shared-file list, so it cannot regress. The member
@@ -783,8 +784,10 @@ the edit-booking panel, the guest-consent card, the officer's cards on
 page. The Finance sweep covered the Finance hub, the `/finance` workspace and
 the refund and Xero activity cards they draw. The Bookings sweep covered the
 Bookings and Fees & booking rules hubs, the booking-policy sections and
-booking-request queues they draw, and the member-guest policy card. The remaining admin and lodge
-screens are swept by area. When the baseline
+booking-request queues they draw, and the member-guest policy card. The
+Membership sweep covered the Members hub's screens, the member page's cards,
+and the committee, family-group, induction and subscription-lockout cards they
+draw. The remaining admin and lodge screens are swept by area. When the baseline
 reaches zero, `headingLevel` becomes required by the type and the census
 retires.
 
@@ -969,12 +972,17 @@ Use these ownership boundaries when adding new code:
 
 ### Paid-booking import engine
 
-`src/lib/booking-import/` separates pure CSV parsing, read-only planning and
-one-booking-per-transaction confirmation. It composes the existing booking
-rules and manual settlement body rather than calling the ordinary booking
-create service. Child A of #5005 is intentionally unreachable from routes and
-screens. Its [engine contract](design/booking-import.md) describes the preview,
-reconciliation totals, batch identity and later children.
+`src/lib/booking-import/` separates pure CSV parsing (`columns.ts` holds the
+columns and the mapping the screen proposes, with no Prisma import), read-only
+planning, one-booking-per-transaction confirmation, and batch reversal
+(`reverse.ts`). It composes the existing booking rules, manual settlement and
+reversal, and cancel rather than calling the ordinary booking create service.
+`request.ts` and `batches.ts` serve the routes under
+`/api/admin/bookings/import/` (filed under finance, each also checking
+bookings at the same level, O4), and the Bookings hub's **Import Paid
+Bookings** page and its batch page are the screen. Its
+[engine contract](design/booking-import.md) describes the preview,
+reconciliation totals, batch identity, reversal and the remaining children.
 
 ### Bed-allocation preference resolution
 
@@ -1211,7 +1219,7 @@ staleness threshold as an intervention state rather than as progress, and asks
 `getXeroOperationRetryMeta` whether a retry is even possible rather than
 re-deriving it — so the booking page and the Xero operations screen cannot
 describe one row differently. A deliberately withheld invoice email (#2258,
-#2929, #3035) is not a fault and raises nothing; only `invoiceEmailError` does,
+#2929, #3035) is not a fault and raises nothing; only `invoiceSendError` does,
 and the payload now records WHICH of its three causes it was. When it fires, the
 vaguer paid-with-no-invoice row is suppressed rather than stacked beneath it.
 

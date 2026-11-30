@@ -63,7 +63,7 @@ vi.mock("@/lib/two-factor-api", () => ({
 vi.mock("@/lib/two-factor", () => ({
   consumeRecoveryCode: vi.fn().mockResolvedValue(true),
   recordTwoFactorFailure: vi.fn().mockResolvedValue(null),
-  verifyStoredTotpCode: vi.fn().mockResolvedValue(true),
+  claimStoredTotpCode: vi.fn().mockResolvedValue(true),
   verifyTwoFactorEmailCode: vi.fn().mockResolvedValue(true),
 }));
 

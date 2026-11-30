@@ -10,6 +10,8 @@
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { PaymentSource } from "@prisma/client";
+import { resolveXeroTaxRendering } from "@/lib/xero-tax-anchors";
+import { BASELINE_XERO_TAX_RENDERING } from "@/lib/xero-tax-rendering";
 
 const mocks = vi.hoisted(() => ({
   paymentFindUnique: vi.fn(),
@@ -574,6 +576,41 @@ describe("the account-credit note (createUnappliedXeroCreditNote)", () => {
     expect(builtCreditNote().lineItems?.[0]?.description).toBe(
       "Account Credit - Booking cmbookin - booking change cmmodifi",
     );
+  });
+
+  // #4347 (`INV-ADDPAY-041`): the payment's account-credit link records Xero's whole answer to the
+  // create - status, amounts and UpdatedDateUTC - so the funnel orders it against inbound readings,
+  // and an equal-stamped write never nulls figures an inbound reading already stored.
+  const answer = (extra: Record<string, unknown>) =>
+    mocks.retryXeroWriteWithContactRepair.mockImplementation(async (options: { buildRequestPayload: (id: string) => unknown }) => {
+      options.buildRequestPayload("contact_1");
+      return { body: { creditNotes: [{ creditNoteID: "cn_1", creditNoteNumber: "CN-0001", ...extra }] } };
+    });
+  const accountLink = () => (completion().extraLinks as Array<Record<string, unknown>>)[0];
+
+  it("MUTATION (#4347): stamps the payment's account-credit link with Xero's answer, amounts included", async () => {
+    mocks.paymentFindUnique.mockResolvedValue(paymentRow(PaymentSource.INTERNET_BANKING));
+    answer({ status: "AUTHORISED", total: 50, appliedAmount: 0, remainingCredit: 50, updatedDateUTC: new Date("2026-06-30T11:00:00.000Z") });
+
+    await createUnappliedXeroCreditNote(PAYMENT_ID, 5000, CLUB_FORMAT_TEST);
+
+    expect(accountLink()).toMatchObject({
+      role: "ACCOUNT_CREDIT_NOTE",
+      mergeMetadata: true,
+      metadata: { status: "AUTHORISED", total: 50, appliedAmount: 0, remainingCredit: 50, providerUpdatedAt: "2026-06-30T11:00:00.000Z" },
+    });
+  });
+
+  it("#4347: writes no metadata when Xero's answer has no UpdatedDateUTC, or for a booking change's note", async () => {
+    mocks.paymentFindUnique.mockResolvedValue(paymentRow(PaymentSource.INTERNET_BANKING));
+    answer({ status: "AUTHORISED", total: 50 });
+    await createUnappliedXeroCreditNote(PAYMENT_ID, 5000, CLUB_FORMAT_TEST);
+    expect(accountLink()).not.toHaveProperty("metadata");
+
+    answer({ status: "AUTHORISED", total: 50, updatedDateUTC: new Date("2026-06-30T11:00:00.000Z") });
+    await createUnappliedXeroCreditNote(PAYMENT_ID, 5000, CLUB_FORMAT_TEST, { bookingModificationId: "cmmodification01" });
+    expect(accountLink()).toMatchObject({ role: "MODIFICATION_ACCOUNT_CREDIT_NOTE" });
+    expect(accountLink()).not.toHaveProperty("metadata");
   });
 });
 
@@ -1292,5 +1329,69 @@ describe("itemised modification notes (#3530)", () => {
     expect(mocks.bookingModificationFindUnique).not.toHaveBeenCalled();
     const enqueued = mocks.startXeroSyncOperation.mock.calls[0][0];
     expect(enqueued.requestPayload).not.toHaveProperty("priceLines");
+  });
+});
+
+/**
+ * #5235: Hut Fee Refunds may be mapped to a revenue account or an expense
+ * account. Each builder posts its refund line to the account the club mapped,
+ * whichever kind it is, under the booking's own tax treatment: the club's
+ * sales tax on income, tax-inclusive. No builder reads the account's class.
+ */
+describe("#5235: the refund line posts to the mapped Hut Fee Refunds account, revenue or expense", () => {
+  type TaxedCreditNote = CreditNoteShape & {
+    lineAmountTypes?: string;
+    lineItems?: Array<{ taxType?: string }>;
+  };
+
+  function mapHutFeeRefundsTo(code: string) {
+    mocks.getResolvedAccountMapping.mockImplementation(async (key: string) =>
+      key === "hutFeeRefunds"
+        ? { code, itemCode: null, codeExplicitlyConfigured: true }
+        : { code: "090", itemCode: null, codeExplicitlyConfigured: true },
+    );
+  }
+
+  const builders: Array<[string, number, () => Promise<unknown>]> = [
+    ["the cash refund note", 50, () => createXeroCreditNote(PAYMENT_ID, 5000, { refundMethod: "card" })],
+    ["the account-credit note", 50, () => createUnappliedXeroCreditNote(PAYMENT_ID, 5000, CLUB_FORMAT_TEST)],
+    [
+      "the modification credit note",
+      25,
+      () =>
+        createXeroCreditNoteForModification({
+          format: CLUB_FORMAT_TEST,
+          bookingId: BOOKING_ID,
+          refundAmountCents: 2500,
+          bookingModificationId: "cmmodification01",
+        }),
+    ],
+  ];
+
+  describe.each([
+    ["a revenue account", "200"],
+    ["an expense account", "429"],
+  ])("mapped to %s (%s)", (_kind, code) => {
+    it.each(builders)("%s", async (_name, dollars, build) => {
+      mocks.paymentFindUnique.mockResolvedValue(paymentRow(PaymentSource.STRIPE));
+      mapHutFeeRefundsTo(code);
+      vi.mocked(resolveXeroTaxRendering).mockResolvedValueOnce({
+        ...BASELINE_XERO_TAX_RENDERING,
+        taxType: "CLUB_OUTPUT",
+      });
+
+      await build();
+
+      const note = builtCreditNote() as TaxedCreditNote;
+      expect(note.lineAmountTypes).toBe("Inclusive");
+      expect(note.lineItems).toHaveLength(1);
+      expect(note.lineItems?.[0]).toMatchObject({
+        accountCode: code,
+        taxType: "CLUB_OUTPUT",
+        quantity: 1,
+        unitAmount: dollars,
+      });
+      expect(note.lineItems?.[0]).not.toHaveProperty("itemCode");
+    });
   });
 });

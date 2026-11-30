@@ -3,7 +3,7 @@ import { z } from "zod";
 
 import { parseJsonRequestBody } from "@/lib/api-json";
 import { recordTwoFactorFailure } from "@/lib/two-factor";
-import { markTwoFactorSessionVerified } from "@/lib/two-factor-api";
+import { markTwoFactorSessionVerified, twoFactorLockoutResponse } from "@/lib/two-factor-api";
 import { verifyPasskeyAssertion } from "@/lib/webauthn";
 
 import { authenticationAllowed, guardPasskeyRequest, passkeyJsonError } from "../../guard";
@@ -34,7 +34,12 @@ export async function POST(request: NextRequest) {
     memberId: guard.member.id,
   });
   if (!result.ok) {
-    await recordTwoFactorFailure(guard.member.id);
+    // The failure that locks the member (or one counted while a lock written
+    // since the guard read is in force) is answered as a locked member is, as
+    // the code verify route does (#5610).
+    const lockedUntil = await recordTwoFactorFailure(guard.member.id);
+    const lockedOut = twoFactorLockoutResponse({ ...guard.member, twoFactorLockedUntil: lockedUntil });
+    if (lockedOut) return lockedOut;
     return passkeyJsonError(result.status, result.error);
   }
   await markTwoFactorSessionVerified("PASSKEY");
