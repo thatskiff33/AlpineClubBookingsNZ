@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Disposable, loopback-only PostgreSQL proof for #4324, #3403, #4930, #4069, #5239, #5298, #5297, #5391, #4910 and #5419 in Sekreton.
+# Disposable, loopback-only PostgreSQL proof for #4324, #3403, #4930, #4069, #5239, #5298, #5297, #5391, #4910, #5419 and #5517 in Sekreton.
 set -euo pipefail
 
 # The cluster start lives in one sourced helper (INV-SSOT); it sets pg_dir,
@@ -59,6 +59,9 @@ files=(
   src/lib/__tests__/xero-stuck-queued-request.realdb.test.ts
   # #5008: the deposit settle through the manual arm of the settlement body.
   src/lib/__tests__/deposit-settle.realdb.test.ts
+  # #5517: a bounce read from the club's mailbox, through the real job, rule,
+  # settings and credential store, with the IMAP connection faked.
+  src/lib/email/__tests__/bounce-mailbox.realdb.test.ts
 )
 # An explicit report plus the existing validator rejects green describe.skip.
 pnpm exec vitest run --maxWorkers=1 --reporter=json --outputFile="$race_dir/report.json" "${files[@]}"

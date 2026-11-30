@@ -63,7 +63,8 @@ Guarded row claims and leases:
 [Xero token refresh (#3454)](#the-xero-token-refresh-uses-a-row-lease-3454-3806) ·
 [data-key re-encrypt (#4456)](#the-data-key-re-encrypt-joins-the-row-claims-and-takes-no-advisory-key-4456) ·
 [password cost upgrade (#5261)](#stored-password-cost-upgrade-5261) ·
-[once-ever alert sweep (#5255)](#once-ever-alert-sweep-against-the-alerts-email-row-5255).
+[once-ever alert sweep (#5255)](#once-ever-alert-sweep-against-the-alerts-email-row-5255) ·
+[bounce mailbox (#5517)](#the-bounce-mailbox-settings-and-read-position-compare-and-sets-no-advisory-key-5517).
 
 [AI app connections and settings (ALP-653)](#ai-app-connection-writers-alp-653).
 
@@ -964,6 +965,47 @@ report says to run again. `data-encryption-key-ring.realdb.test.ts` proves it:
 with the lease held, and with it expired but its refresh still in flight, the
 re-encrypt loses and the refresh saves; queued behind a held `XeroConnection` row
 lock in each order, the refresh's save wins and no refresh token is lost.
+
+### The bounce mailbox settings and read position: compare-and-sets, no advisory key (#5517)
+
+Three writers share the `BounceMailboxSettings` singleton (`INV-INT-048`),
+none under an advisory key (`INV-LOCK-001`; no key or order, `INV-LOCK-002`;
+no new row-lock statement, `INV-LOCK-003`):
+
+- **The admin save** (`saveBounceMailboxSettings`) reads the row, then writes
+  it with one `updateMany` claimed on the host and user name it read, in the
+  same transaction as the password (`withCredentialTransaction`). A save that
+  read the old server and lost to one that moved it matches nothing and
+  throws `BounceMailboxChangedError` (409), so the old server never returns
+  beside the new password. A racing first save fails on the primary key the
+  same way. Proven in one order against real PostgreSQL, behind a held row
+  lock, by `bounce-mailbox.realdb.test.ts`.
+- **Turning reading off** deletes the row and then the password in one
+  transaction, the order a save writes them in, so the two cannot deadlock;
+  a save racing it matches no row and is refused.
+- **The job** writes its outcome with one `updateMany` guarded on the host,
+  user name and folder it read, so a run that read a mailbox an admin has
+  since replaced records nothing. The read position and the count of mail
+  that was not a bounce report move in that same statement, claimed also on
+  the position the run started from: of two overlapping runs that read the
+  same messages, the second's claim matches nothing, so it records only that
+  it checked and nothing is counted twice. It reads the settings and the
+  password in one `RepeatableRead` snapshot.
+- **A mailbox bounce** is one short transaction in `applyDeliveryFeedback`
+  (`INV-INT-044`): the status-guarded update of the one `EmailLog` row to
+  `BOUNCED` is the claim, and the address's `EmailSuppression` row is written
+  only when that update moved the row. Two runs reading one report queue on
+  the email's row; the second re-checks the status, moves nothing and writes
+  no suppression, so the unique address is not written twice. Row order is
+  always the email, then the suppression; no provider call is inside. An SES
+  report, which names no row in advance, keeps its own order (the
+  suppression, then the guarded mark) outside a transaction. **Stated
+  limit:** two different emails to one address bouncing at the same instant,
+  or an SES report and a mailbox report writing an address's first
+  suppression together, can still meet on the unique address; the loser's
+  transaction rolls back whole and its report is read again on the next run.
+  The overlap is proven against real PostgreSQL, behind a held row lock and
+  unforced, by `bounce-mailbox.realdb.test.ts`.
 
 ## The lock families
 

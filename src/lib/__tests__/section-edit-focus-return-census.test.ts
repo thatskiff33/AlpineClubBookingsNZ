@@ -44,6 +44,7 @@ const SECTION_EDIT_ADOPTERS = [
   "src/app/(admin)/admin/system/ai-connections/ai-connections-client.tsx",
   "src/app/(admin)/admin/system/backups/backups-client.tsx",
   "src/app/(admin)/admin/system/backups/local-backup-card.tsx",
+  "src/app/(admin)/admin/system/email-deliverability/_components/bounce-mailbox-section.tsx",
   "src/app/(admin)/admin/video-meetings/setup/video-meetings-setup.tsx",
   "src/components/admin/allocation-preferences-section.tsx",
   "src/components/admin/analytics-integration-card.tsx",

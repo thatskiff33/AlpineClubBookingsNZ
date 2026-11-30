@@ -4531,8 +4531,10 @@ write after the claim (a replay's SENT or FAILED) is guarded on the row as the c
 left it, and every write before the claim (a blocked address, "No emails", a booking
 email with no booking) on the row as the job read it. A late SENT that matches nothing
 is only logged, as the email went out. It stores no mail-server id on the row, so a
-bounce report about that copy matches no row; the address is still blocked, and the id
-is in the log. A slow re-send that overlaps an officer's Try again can still reach the
+bounce report about that copy matches no row, and the id is in the log. A report from
+SES still blocks the address. One read from the club's bounce mailbox (#5517,
+`INV-INT-048`) blocks an address only through the row it matches, so it changes
+nothing. A slow re-send that overlaps an officer's Try again can still reach the
 member twice, and the queue warns the officer of that before Try again.
 
 Before it selects, each run takes up to 50 rows `QUEUED` for more than 30 minutes (or
@@ -4652,6 +4654,38 @@ is documented to be).
 - A crash between the suppression write and the alert's store, when SNS's
   redeliveries end before the webhook's processing lease expires, loses the
   alert; the block itself stands.
+
+Bounces read from the club's bounce mailbox (#5517, `INV-INT-048`). A club on
+any other mail server names, on Admin → System → Email deliverability, the
+mailbox its server sends "delivery failed" messages to. The `bounce-mailbox`
+job reads it every 30 minutes, and the mailbox adapter
+(`email/mailbox-bounce-feedback.ts`) turns each standard delivery status
+notification into the same neutral bounce event, for one row only: a `QUEUED`,
+`SENT` or `FAILED` row created within 30 days whose `messageId` the report
+returns and whose `to` is the report's failed recipient. That row moves to
+`BOUNCED` by the rule above, and its address's suppression is recorded by the
+same threshold (`5.x.x` permanent, `4.x.x` temporary). A delay warning, a
+report returning no Message-ID, one naming an id the app never issued or
+another address, and any other mail change nothing. A report read again finds
+its row already `BOUNCED` and changes nothing. The job lists only mail that
+arrived within the same 30 days. **Stated limits:** a bounce that is not a
+standard report (plain text only) is not read, nor is one whose
+human-readable part runs past the first 256 KiB the job reads. For a
+mailbox bounce the rule marks the row and writes the suppression in one
+transaction, the suppression only when its own mark moved the row: a run that
+dies part-way leaves neither and the next read does both, and of two runs
+reading one report at once only the one whose mark landed counts it.
+
+In the mailbox itself the job changes one thing (owner decisions, 29 Nov
+2026): each bounce report it has handled, whether or not it named an email the
+app sent, is marked as read (`\Seen`), after its database work and before the
+read position moves past it. Every fetch is a peek, so no other message is
+flagged. Mail that is not a bounce report is counted, and only the count is
+stored (`BounceMailboxSettings.nonBounceMessagesSeen`), written with the read
+position so a message is counted once; it starts again when the mailbox or the
+folder's UIDVALIDITY changes. A server that refuses the flag does not fail the
+run: the bounce still counts and the run logs how many reports it could not
+mark.
 
 ```text
 email queued -> send attempted -> sent

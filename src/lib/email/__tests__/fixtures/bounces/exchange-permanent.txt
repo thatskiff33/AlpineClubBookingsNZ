@@ -1,0 +1,75 @@
+Received: from SY4PR01MB0000.ausprd01.prod.outlook.com
+ by SY4PR01MB0000.ausprd01.prod.outlook.com; Fri, 27 Nov 2026 20:31:07 +0000
+MIME-Version: 1.0
+From: <postmaster@club.example.org>
+To: <bookings@club.example.org>
+Date: Fri, 27 Nov 2026 20:31:07 +0000
+Content-Type: multipart/report; report-type="delivery-status";
+	boundary="2a5b1c7e-0000-4b2a-9e5e-exchange000001"
+X-MS-Exchange-Message-Is-Ndr:
+Content-Language: en-NZ
+Message-ID:
+	<a3c3f7e0-ndr-0001@SY4PR01MB0000.ausprd01.prod.outlook.com>
+In-Reply-To: <3b9f7c2e-exchange-sample@club.example.org>
+References: <3b9f7c2e-exchange-sample@club.example.org>
+Subject: Undeliverable: Waitlist place offered
+Auto-Submitted: auto-replied
+
+--2a5b1c7e-0000-4b2a-9e5e-exchange000001
+Content-Type: multipart/alternative; differences=Content-Type;
+	boundary="ab76ed1e-0000-4e5b-a5f1-exchange000002"
+
+--ab76ed1e-0000-4e5b-a5f1-exchange000002
+Content-Type: text/plain; charset="us-ascii"
+Content-Transfer-Encoding: quoted-printable
+
+Your message to someone@example.net couldn't be delivered.
+someone wasn't found at example.net.
+
+--ab76ed1e-0000-4e5b-a5f1-exchange000002
+Content-Type: text/html; charset="us-ascii"
+Content-Transfer-Encoding: quoted-printable
+
+<html><body><p>Your message to someone@example.net couldn't be deliver=
+ed.</p></body></html>
+
+--ab76ed1e-0000-4e5b-a5f1-exchange000002--
+
+--2a5b1c7e-0000-4b2a-9e5e-exchange000001
+Content-Type: message/delivery-status
+
+Reporting-MTA: dns;SY4PR01MB0000.ausprd01.prod.outlook.com
+Received-From-MTA: dns;app.club.example.org
+Arrival-Date: Fri, 27 Nov 2026 20:31:06 +0000
+
+Original-Recipient: rfc822;someone@example.net
+Final-Recipient: rfc822;someone@example.net
+Action: failed
+Status: 5.1.10
+Diagnostic-Code: smtp;550 5.1.10 RESOLVER.ADR.RecipientNotFound; Recipient
+ someone@example.net not found by SMTP address lookup
+X-Display-Name: someone@example.net
+
+
+--2a5b1c7e-0000-4b2a-9e5e-exchange000001
+Content-Type: message/rfc822
+
+Received: from app.club.example.org (192.0.2.10) by
+ SY4PR01MB0000.ausprd01.prod.outlook.com with Microsoft SMTP Server id
+ 15.20.0000.000; Fri, 27 Nov 2026 20:31:06 +0000
+Content-Type: multipart/alternative;
+	boundary="--_NmP-0000-Part_1"
+From: Example Alpine Club <bookings@club.example.org>
+To: someone@example.net
+Subject: Waitlist place offered
+Message-ID: <3b9f7c2e-exchange-sample@club.example.org>
+Date: Fri, 27 Nov 2026 20:31:05 +0000
+MIME-Version: 1.0
+
+----_NmP-0000-Part_1
+Content-Type: text/plain; charset=utf-8
+
+A place has come up.
+----_NmP-0000-Part_1--
+
+--2a5b1c7e-0000-4b2a-9e5e-exchange000001--
