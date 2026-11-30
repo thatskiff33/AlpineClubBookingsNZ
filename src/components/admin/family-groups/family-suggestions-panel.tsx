@@ -240,19 +240,19 @@ export function FamilySuggestionsPanel() {
           <Card>
             <CardHeader className="pb-2">
               <CardDescription>Total Members</CardDescription>
-              <CardTitle className="text-2xl">{data.totalMembers}</CardTitle>
+              <CardTitle headingLevel="none" className="text-2xl">{data.totalMembers}</CardTitle>
             </CardHeader>
           </Card>
           <Card>
             <CardHeader className="pb-2">
               <CardDescription>Ungrouped Members</CardDescription>
-              <CardTitle className="text-2xl">{data.ungroupedCount}</CardTitle>
+              <CardTitle headingLevel="none" className="text-2xl">{data.ungroupedCount}</CardTitle>
             </CardHeader>
           </Card>
           <Card>
             <CardHeader className="pb-2">
               <CardDescription>Suggestions</CardDescription>
-              <CardTitle className="text-2xl">{activeSuggestions.length}</CardTitle>
+              <CardTitle headingLevel="none" className="text-2xl">{activeSuggestions.length}</CardTitle>
             </CardHeader>
           </Card>
         </div>

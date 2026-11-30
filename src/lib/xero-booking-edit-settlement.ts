@@ -134,7 +134,7 @@ export interface ClassifyXeroBookingEditSettlementInput {
    * raising that invoice now - it bills the price plus every recorded fee -
    * with the applied credit allocated against it. Every door that settles
    * through `applyPaymentAdjustments` passes it: dates, batch, guest removal,
-   * guest acceptance.
+   * guest acceptance; the guest-add route reads the same rule itself (#5529).
    */
   primaryInvoiceBillsIncrease?: boolean;
   requiresAdditionalStripePayment?: boolean;
