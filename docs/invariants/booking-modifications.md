@@ -157,6 +157,30 @@ second ask for the same money. Not recorded means not raised.
   `edit-quoted-figures.realdb.test.ts`, which crosses a fee band between
   preview and save at both doors on PostgreSQL and proves nothing was written.
 
+## INV-MOD-064
+
+- **A reduction settles only the split its preview showed** (owner decision,
+  27 Nov 2026, #5516). `quotedFigures` (`INV-MOD-062`) also carry the
+  unpaid-ask offset and what is left of the reduction as a refund and as
+  account credit (the settlement options' two arms), all 0 on an increase or
+  a no-money edit. The preview and both writers read them through one helper,
+  `editSettlementQuotedFigures`, off the edit's one unpaid-ask read and its
+  settlement options, and compare them before any settlement is written. So
+  a refund tier crossed at an unchanged price, or an unpaid ask raised or paid
+  since the preview, refuses with 409 `EDIT_PRICE_CHANGED` and writes nothing,
+  as a moved price does.
+- Price-only figures, from a page served before this rule, read as none, so
+  that save gets the `EDIT_FIGURES_REQUIRED` reload refusal.
+- A work-party correction (`INV-MOD-063`) hands the edit no figures. It binds
+  what actually settles (the method, the refund or credit, and what is left of
+  an unpaid ask) after the edit, in the same transaction, so a refusal rolls
+  the settlement back.
+- Enforced by `booking-modify-quoted-figures.test.ts`, the
+  `modify-quoted-figures` route suite, `work-party-booking-correction-guards.test.ts`,
+  the panel's `edit-booking-panel-price-changed` suite, and
+  `edit-quoted-figures.realdb.test.ts`, which crosses a refund tier at an
+  unchanged price between preview and save at both writers on PostgreSQL.
+
 ## INV-MOD-004
 
 Per-guest stay ranges must sit inside the parent booking's checkIn/checkOut
