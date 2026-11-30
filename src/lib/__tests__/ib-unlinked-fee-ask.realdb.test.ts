@@ -702,7 +702,7 @@ async function expectFeeAskedOnNewPrimaryInvoice(): Promise<void> {
 
     // The outbox raises it in Xero, and the member is sent its number.
     const [queued] = await supplementaryInvoiceOps();
-    const { sent, invoice } = await raiseQueuedSupplementaryInvoice(queued!.localId);
+    const { sent, invoice } = await raiseQueuedSupplementaryInvoice(queued!.localId!);
     expect(sent).toEqual([{ operation: "createInvoices", cents: FEE_CENTS }]);
     const emails = await changeInvoiceEmails();
     expect(emails).toHaveLength(1);
