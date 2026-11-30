@@ -7,8 +7,8 @@ import { useSession } from "next-auth/react"
 import { useSearchParams } from "next/navigation"
 import { useAdminListUrlSync } from "@/hooks/use-admin-list-url-sync"
 import {
-  adminCreditGrantAccountLabel,
-  GRANT_ACCOUNT_MISSING_MESSAGE,
+  adjustmentAwaitsAccount,
+  adjustmentSourceLabel,
 } from "@/lib/admin-credit-grant-account"
 import { Badge } from "@/components/ui/badge"
 import { toast } from "sonner"
@@ -140,6 +140,8 @@ interface CreditApprovalRequestData {
   amountCents: number
   description: string
   grantAccount: "MEMBER_OWN_MONEY" | "GOODWILL" | null
+  /** #5204: set when the request converts a Xero overpayment or prepayment. */
+  xeroCashCredit?: { kind: "OVERPAYMENT" | "PREPAYMENT" } | null
   status: "PENDING" | "APPROVED" | "REJECTED"
   createdAt: string
   reviewedAt: string | null
@@ -790,7 +792,7 @@ export default function RefundRequestsPage() {
               {creditApprovals.map((request) => {
                 const isOwnRequest = session?.user?.id === request.requestedBy.id
                 const isReviewing = reviewingCreditId === request.id
-                const accountMissing = request.amountCents > 0 && !request.grantAccount
+                const accountMissing = adjustmentAwaitsAccount(request)
                 const creditLedgerHref = buildHrefWithReturnTo(
                   `${adminHref("member-detail", { id: request.member.id })}#account-credit`,
                   currentRefundRequestsPath
@@ -868,9 +870,7 @@ export default function RefundRequestsPage() {
                         {request.amountCents > 0 && (
                           <p className="text-sm mt-2">
                             <span className="text-muted-foreground">Xero account: </span>
-                            {request.grantAccount
-                              ? adminCreditGrantAccountLabel(request.grantAccount)
-                              : GRANT_ACCOUNT_MISSING_MESSAGE}
+                            {adjustmentSourceLabel(request)}
                           </p>
                         )}
                       </div>

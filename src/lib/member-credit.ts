@@ -91,6 +91,8 @@ const adminAdjustmentRequestListSelect = {
   amountCents: true,
   description: true,
   grantAccount: true,
+  // #5204: a conversion shows the kind of Xero document it turns into credit.
+  xeroCashCredit: { select: { kind: true } },
   status: true,
   requestedById: true,
   reviewedById: true,
@@ -772,6 +774,8 @@ export async function getPendingAdminAdjustmentRequests(memberId: string) {
       requestedBy: {
         select: { id: true, firstName: true, lastName: true },
       },
+      // #5204: a conversion's approver sees which kind of Xero document it turns into credit.
+      xeroCashCredit: { select: { kind: true } },
     },
     orderBy: { createdAt: "desc" },
   });

@@ -53,3 +53,31 @@ export function adminCreditGrantMappingKey(
 ): "hutFeeRefunds" | "goodwillWriteOffs" {
   return account === "MEMBER_OWN_MONEY" ? "hutFeeRefunds" : "goodwillWriteOffs";
 }
+
+/**
+ * #5204: a conversion of a Xero overpayment or prepayment names its document
+ * instead of an account; its money is already in Xero, so no note is raised.
+ */
+export const XERO_CASH_CREDIT_SOURCE_LABEL: Record<"OVERPAYMENT" | "PREPAYMENT", string> = {
+  OVERPAYMENT: "From a Xero overpayment (no credit note)",
+  PREPAYMENT: "From a Xero prepayment (no credit note)",
+};
+
+/** A request as the approval screens read where its money comes from. */
+export interface AdjustmentSourceFields {
+  amountCents: number;
+  grantAccount: AdminCreditGrantAccount | null;
+  xeroCashCredit?: { kind: "OVERPAYMENT" | "PREPAYMENT" } | null;
+}
+
+/** A positive request stored with neither an account nor a document: it cannot be approved. */
+export function adjustmentAwaitsAccount(request: AdjustmentSourceFields): boolean {
+  return request.amountCents > 0 && !request.grantAccount && !request.xeroCashCredit;
+}
+
+/** What the approval screens show as a request's account: the account, the document, or why it cannot be approved. */
+export function adjustmentSourceLabel(request: AdjustmentSourceFields): string | null {
+  if (request.amountCents <= 0) return null;
+  if (request.xeroCashCredit) return XERO_CASH_CREDIT_SOURCE_LABEL[request.xeroCashCredit.kind];
+  return request.grantAccount ? adminCreditGrantAccountLabel(request.grantAccount) : GRANT_ACCOUNT_MISSING_MESSAGE;
+}

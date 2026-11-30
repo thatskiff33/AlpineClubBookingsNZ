@@ -139,6 +139,7 @@ export const CREDIT_APPROVALS_CONNECTION_SHAPE = connectionShapeFor<{ requests: 
     amountCents: true,
     description: true,
     grantAccount: true,
+    xeroCashCredit: { kind: true },
     status: true,
     requestedById: true,
     reviewedById: true,
@@ -180,6 +181,7 @@ export const MEMBER_CREDITS_CONNECTION_SHAPE = connectionShapeFor<{
     amountCents: number;
     description: string;
     grantAccount: string | null;
+    xeroCashCredit: { kind: string } | null;
     status: string;
     requestedById: string;
     createdAt: Date;
@@ -205,6 +207,7 @@ export const MEMBER_CREDITS_CONNECTION_SHAPE = connectionShapeFor<{
     amountCents: true,
     description: true,
     grantAccount: true,
+    xeroCashCredit: { kind: true },
     status: true,
     requestedById: true,
     createdAt: true,

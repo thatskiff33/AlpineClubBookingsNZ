@@ -393,6 +393,8 @@ export interface PendingCreditAdjustmentItem {
   description: string;
   createdAt: string;
   grantAccount: "MEMBER_OWN_MONEY" | "GOODWILL" | null;
+  /** #5204: set when the request converts a Xero overpayment or prepayment. */
+  xeroCashCredit?: { kind: "OVERPAYMENT" | "PREPAYMENT" } | null;
   requestedBy: AdminActor;
 }
 
