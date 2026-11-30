@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { useSession } from "next-auth/react";
 
 import { fetchWithRecentAuth } from "@/components/confirm-its-you";
 import { FocusedActionError } from "@/components/focused-action-error";
@@ -20,14 +21,13 @@ export function OfficerFactorResetSlot({
   member,
   isSelf,
   actorIsFullAdmin,
-  twoFactorModuleOn,
 }: {
   member: Parameters<typeof isKioskSessionMember>[0] & { id: string };
   isSelf: boolean;
   actorIsFullAdmin: boolean;
-  /** The viewer's `twoFactorRequired` session claim: the club-wide module. */
-  twoFactorModuleOn: boolean;
 }) {
+  // The viewer's `twoFactorRequired` session claim is the club-wide module.
+  const twoFactorModuleOn = useSession().data?.user?.twoFactorRequired === true;
   if (!factorResetAvailable(twoFactorModuleOn) || !actorIsFullAdmin || isSelf) return null;
   if (isKioskSessionMember(member)) return null;
   return <OfficerFactorResetButton memberId={member.id} />;

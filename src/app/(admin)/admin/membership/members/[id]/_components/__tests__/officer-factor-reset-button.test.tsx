@@ -6,7 +6,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const refresh = vi.hoisted(() => vi.fn());
 const release = vi.hoisted(() => ({ on: false }));
+const viewer = vi.hoisted(() => ({ moduleOn: false }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh }) }));
+// The slot reads the club-wide module from the viewer's session claim.
+vi.mock("next-auth/react", () => ({
+  useSession: () => ({ data: { user: { twoFactorRequired: viewer.moduleOn } } }),
+}));
 vi.mock("@/lib/officer-sign-in-switch", () => ({
   get OFFICER_SIGN_IN_ENFORCED() {
     return release.on;
@@ -26,7 +31,6 @@ function slot(overrides: Partial<Parameters<typeof OfficerFactorResetSlot>[0]> =
       member={MEMBER}
       isSelf={false}
       actorIsFullAdmin
-      twoFactorModuleOn={false}
       {...overrides}
     />,
   );
@@ -36,6 +40,7 @@ function slot(overrides: Partial<Parameters<typeof OfficerFactorResetSlot>[0]> =
 describe("where the factor reset button is offered (ALP-810)", () => {
   beforeEach(() => {
     release.on = false;
+    viewer.moduleOn = false;
   });
 
   it("is absent with the club-wide module off and officer sign-in off", () => {
@@ -44,7 +49,8 @@ describe("where the factor reset button is offered (ALP-810)", () => {
   });
 
   it("is offered under the club-wide module while officer sign-in is off", () => {
-    slot({ twoFactorModuleOn: true });
+    viewer.moduleOn = true;
+    slot();
     expect(screen.getByRole("button", { name: "Reset two-factor" })).toBeInTheDocument();
   });
 
@@ -55,8 +61,9 @@ describe("where the factor reset button is offered (ALP-810)", () => {
   });
 
   it("is never offered to a non-Full-Admin or on your own account", () => {
-    slot({ twoFactorModuleOn: true, actorIsFullAdmin: false });
-    slot({ twoFactorModuleOn: true, isSelf: true });
+    viewer.moduleOn = true;
+    slot({ actorIsFullAdmin: false });
+    slot({ isSelf: true });
     expect(screen.queryByRole("button", { name: "Reset two-factor" })).toBeNull();
   });
 });
