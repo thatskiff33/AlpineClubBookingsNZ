@@ -78,6 +78,7 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     await db.bookingLedgerLine.deleteMany({ where: { bookingId: BOOKING_ID } });
     await db.memberCredit.deleteMany({ where: { memberId: MEMBER_ID } });
     await db.bookingEvent.deleteMany({ where: { bookingId: BOOKING_ID } });
+    await db.paymentTransaction.deleteMany({ where: { paymentId: PAYMENT_ID } });
     await db.payment.deleteMany({ where: { id: PAYMENT_ID } });
     await db.booking.deleteMany({ where: { id: BOOKING_ID } });
     await db.xeroCashCredit.deleteMany({ where: { id: { startsWith: P } } });
@@ -105,7 +106,7 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
   }
 
   /** A booking whose invoice Xero holds, and a 100.00 credit lot backed by the member's overpayment. */
-  async function seed(options: { documentContactId?: string; bookingStatus?: "PAYMENT_PENDING" | "CONFIRMED" } = {}) {
+  async function seed(options: { documentContactId?: string; bookingStatus?: "PAYMENT_PENDING" | "CONFIRMED"; captured?: boolean } = {}) {
     contactId = fake.createContact(`${P}-contact`, MEMBER_ID).contactID;
     invoiceId = fake.createInvoice(`${P}-invoice`, contactId, PRICE_CENTS).invoiceID;
     const documentContact = options.documentContactId ?? contactId;
@@ -117,6 +118,11 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     await db.payment.create({
       data: { id: PAYMENT_ID, bookingId: BOOKING_ID, amountCents: PRICE_CENTS - APPLIED_CENTS, creditAppliedCents: APPLIED_CENTS, source: "INTERNET_BANKING", status: "PENDING", xeroInvoiceId: invoiceId },
     });
+    if (options.captured) {
+      // A card booking: its money was taken, so a cancel leaves the invoice standing as paid.
+      await db.payment.update({ where: { id: PAYMENT_ID }, data: { source: "STRIPE", status: "SUCCEEDED" } });
+      await db.paymentTransaction.create({ data: { paymentId: PAYMENT_ID, kind: "PRIMARY", source: "STRIPE", status: "SUCCEEDED", amountCents: PRICE_CENTS - APPLIED_CENTS } });
+    }
     await db.xeroCashCredit.create({
       data: { id: CASH_ROW_ID, kind: "OVERPAYMENT", xeroDocumentId: overpaymentId, xeroContactId: documentContact, currencyCode: "NZD", totalCents: LOT_CENTS, remainingCents: LOT_CENTS, syncedAt: new Date("2026-07-01T00:00:00.000Z") },
     });
@@ -518,6 +524,68 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     await db.xeroSyncOperation.update({ where: { id: invoiceOperation.id }, data: { status: "SUCCEEDED" } });
     await worker.returnCashCreditForBooking(await returnPayload());
     expect(liveCashAllocations().map((allocation) => allocation.amountCents)).toEqual([2_000]);
+  });
+
+  const planSlice = () =>
+    db.$transaction((tx) => slices.recordPlannedCashSlices(tx, BOOKING_ID, [{ memberCreditId: LOT_ID, xeroCashCreditId: CASH_ROW_ID, amountCents: APPLIED_CENTS }]));
+  const appliedRow = () => db.memberCredit.findFirstOrThrow({ where: { appliedToBookingId: BOOKING_ID, type: "BOOKING_APPLIED" } });
+
+  it("never spends the overpayment again on a captured booking's cancelled invoice once the cancel has returned it", async () => {
+    // The allocation planned its slice and stopped before Xero held it; then the member cancelled.
+    await seed({ bookingStatus: "CONFIRMED", captured: true });
+    await planSlice();
+    await cancelWithRefund(APPLIED_CENTS);
+    expect((await returnPayload()).clearReturnedCents).toBe(true);
+    await worker.returnCashCreditForBooking(await returnPayload());
+    expect(await slice()).toMatchObject({ heldCents: 0, returningCents: 0, generation: 2 });
+
+    // The retried allocation finds every applied cent answered for by the return and its clearing note.
+    await engine.allocateAppliedCreditForBooking(BOOKING_ID);
+
+    expect(liveCashAllocations()).toEqual([]);
+    expect(overpayment().remainingCents).toBe(LOT_CENTS);
+    expect(await slice()).toMatchObject({ heldCents: 0, returningCents: 0, xeroAllocationId: null });
+    expect(await appliedRow()).toMatchObject({ xeroCashCreditId: CASH_ROW_ID, xeroCreditNoteId: null });
+    const free = (await lots.loadFreeCreditLots(db as never, [MEMBER_ID])).get(MEMBER_ID)!.lots;
+    expect(free.reduce((sum, lot) => sum + lot.remainingCents, 0)).toBe(await balance());
+    expect(xero().creditNotes).toEqual([]);
+  });
+
+  it("after a captured cancel with a fee kept, plans nothing new: the return keeps the fee allocated, once", async () => {
+    await seed({ bookingStatus: "CONFIRMED", captured: true });
+    await planSlice();
+    await cancelWithRefund(4_000);
+
+    // The allocation runs before the return: it neither fails nor allocates cents on their way back.
+    await engine.allocateAppliedCreditForBooking(BOOKING_ID);
+    expect(liveCashAllocations()).toEqual([]);
+    expect(await slice()).toMatchObject({ heldCents: 2_000, returningCents: 4_000, generation: 1 });
+    expect(await appliedRow()).toMatchObject({ xeroCashCreditId: CASH_ROW_ID });
+
+    await worker.returnCashCreditForBooking(await returnPayload());
+    await engine.allocateAppliedCreditForBooking(BOOKING_ID);
+
+    expect(liveCashAllocations().map((allocation) => allocation.amountCents)).toEqual([2_000]);
+    expect(overpayment().remainingCents).toBe(LOT_CENTS - 2_000);
+    expect(await slice()).toMatchObject({ heldCents: 2_000, returningCents: 0, generation: 2 });
+  });
+
+  it("refuses a plan that would draw on an overpayment again after the cancel handed it back, and leaves every other booking's plan alone", async () => {
+    await seed({ bookingStatus: "CONFIRMED", captured: true });
+    const left = () => db.$transaction((tx) => slices.leftToPlanAfterCapturedRestore(tx, BOOKING_ID, APPLIED_CENTS));
+    const again = [{ memberCreditId: LOT_ID, xeroCashCreditId: CASH_ROW_ID, amountCents: 1_000 }];
+    // No slice, then a slice no restore names: the engine plans the whole applied amount, as before.
+    await expect(left()).resolves.toEqual({ appliedCents: APPLIED_CENTS, answeredFor: null });
+    await planSlice();
+    await expect(left()).resolves.toEqual({ appliedCents: APPLIED_CENTS, answeredFor: null });
+    expect(() => slices.assertNoCashSpendAfterRestore(BOOKING_ID, null, again)).not.toThrow();
+
+    await cancelWithRefund(4_000);
+
+    const afterCancel = await left();
+    expect(afterCancel).toEqual({ appliedCents: 0, answeredFor: [{ memberCreditId: LOT_ID, xeroCashCreditId: CASH_ROW_ID, amountCents: 2_000 }] });
+    expect(() => slices.assertNoCashSpendAfterRestore(BOOKING_ID, afterCancel.answeredFor, [])).not.toThrow();
+    expect(() => slices.assertNoCashSpendAfterRestore(BOOKING_ID, afterCancel.answeredFor, again)).toThrow("would be drawn from an overpayment again");
   });
 
   it("allocates the same amount again after a full return as a new request, never a replay of the removed one", async () => {

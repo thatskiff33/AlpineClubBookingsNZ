@@ -24,6 +24,7 @@
  */
 import type { Prisma } from "@prisma/client";
 import type { ClubFormat } from "@/lib/club-format";
+import { loadCashCoveredAppliedCents } from "@/lib/invoice-clearing-amount";
 import { formatCents } from "@/lib/utils";
 import { buildXeroIdempotencyKey, startXeroSyncOperation } from "@/lib/xero-sync";
 import { XERO_OUTBOX_APPLIED_CREDIT_CASH_RETURN_TYPE } from "@/lib/xero-cash-credit-return-payload";
@@ -243,6 +244,57 @@ export async function assertCashReturnsLeaveEnough(
   throw new XeroAppliedCreditOperationBusyError(
     `This allocation waits for ${formatCents(inFlight.returningCents, format)} of overpayment-backed credit still on its way back in Xero`,
     inFlight.operations[0]?.status ?? "PENDING",
+  );
+}
+
+/**
+ * What is left for the engine to plan on a booking whose credit a cancel
+ * restored while its payment stood captured (#5204). A cancel with nothing
+ * captured is settled by its clearing note and never asks. The owner's 18 Nov
+ * 2026 decision returns the overpayment on a cancel, so the cents the
+ * booking's slices still hold (what the club keeps) and the cents the restore
+ * handed back are answered for already, by the allocation that stays and by
+ * the return's clearing note: they are not planned again
+ * (`loadCashCoveredAppliedCents`). Without this the retried allocation would
+ * find the returned overpayment free and spend it on the cancelled invoice.
+ *
+ * `answeredFor` is the booking's slices: they stamp the applied rows when no
+ * note covers any of them. It is null, and the cents unchanged, for a booking
+ * with no slice or that no restore names.
+ */
+export async function leftToPlanAfterCapturedRestore(
+  tx: Prisma.TransactionClient,
+  bookingId: string,
+  appliedCents: number,
+): Promise<{ appliedCents: number; answeredFor: PlannedCashSlice[] | null }> {
+  const slices = await tx.memberCreditCashAllocation.findMany({
+    where: { appliedToBookingId: bookingId },
+    select: { memberCreditId: true, xeroCashCreditId: true, heldCents: true },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+  });
+  if (slices.length === 0) return { appliedCents, answeredFor: null };
+  const restore = await tx.memberCredit.findUnique({ where: { restoredFromBookingId: bookingId }, select: { id: true } });
+  if (!restore) return { appliedCents, answeredFor: null };
+  return {
+    appliedCents: Math.max(0, appliedCents - (await loadCashCoveredAppliedCents(tx, bookingId))),
+    answeredFor: slices.map((slice) => ({ memberCreditId: slice.memberCreditId, xeroCashCreditId: slice.xeroCashCreditId, amountCents: slice.heldCents })),
+  };
+}
+
+/**
+ * The other half of {@link leftToPlanAfterCapturedRestore}: what is left after
+ * the answered-for cents is note credit. A plan that would draw it from an
+ * overpayment is refused before any write, as that would allocate an
+ * overpayment to the cancelled invoice a second time.
+ */
+export function assertNoCashSpendAfterRestore(
+  bookingId: string,
+  answeredFor: readonly PlannedCashSlice[] | null,
+  planned: readonly PlannedCashSlice[],
+): void {
+  if (!answeredFor || planned.length === 0) return;
+  throw new Error(
+    `Booking ${bookingId}'s cancel handed its overpayment-backed credit back, and what is left to allocate would be drawn from an overpayment again. Nothing was sent to Xero; the booking's credit rows need checking before this is retried.`,
   );
 }
 
