@@ -298,7 +298,7 @@ home for that explanation and is not repeated here.
   environment-configuration block, and provider failure. None of them may move
   booking, payment, charge or invoice business state as though a provider call had
   failed — in particular a safety suppression never populates the
-  `invoiceEmailError` that marks a Xero sync operation `PARTIAL`, and never writes
+  `invoiceSendError` that marks a Xero sync operation `PARTIAL`, and never writes
   a withheld-booking-email audit row.
 - **How much has been held back is countable**, because that count is the only
   signal separating a live club wrongly declared a copy from a legitimate copy

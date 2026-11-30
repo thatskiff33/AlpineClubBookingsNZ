@@ -77,7 +77,7 @@ describe("resolveXeroInvoiceEmailPolicy", () => {
     expect(policy).toMatchObject({
       kind: "withhold",
       // A suppression, not an error: nothing failed, and populating
-      // invoiceEmailError would make every staging invoice run report PARTIAL.
+      // invoiceSendError would make every staging invoice run report PARTIAL.
       suppressedForNonProduction: true,
       error: null,
     });

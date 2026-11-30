@@ -56,7 +56,7 @@ export function MemberParentLinksCard({
   return (
     <Card className={className}>
       <CardHeader className="flex flex-col gap-3 space-y-0 sm:flex-row sm:items-center sm:justify-between">
-        <CardTitle className="text-base font-medium">Parent Links</CardTitle>
+        <CardTitle headingLevel={3} className="text-base font-medium">Parent Links</CardTitle>
         {memberIsArchived ? (
           <Badge variant="secondary" className="border-border bg-muted text-foreground">
             Archived

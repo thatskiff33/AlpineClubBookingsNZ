@@ -151,6 +151,29 @@ beforeEach(() => {
   } as never);
 });
 
+describe("Stripe Fees takes any expense account (#5567, owner decision 29 Nov 2026)", () => {
+  it.each([
+    ["an account typed EXPENSE", "404"],
+    ["an overhead account", "429"],
+  ])("saves %s", async (_kind, code) => {
+    const { status, payload } = await save({ stripeFees: { code } });
+    expect(status).toBe(200);
+    expect(storedCode("stripeFees")).toBe(code);
+    expect(payload.stripeFees.code).toBe(code);
+  });
+
+  it("still refuses an account of another class, and saves nothing", async () => {
+    const { status, error, key } = await save({ stripeFees: { code: "606" } });
+    expect(status).toBe(400);
+    expect(key).toBe("stripeFees");
+    expect(error).toBe(
+      "Stripe Fees needs an expense account, and the code chosen for it is an asset account in the connected Xero organisation. No account mapping was saved.",
+    );
+    expect(h.upsert).not.toHaveBeenCalled();
+    expect(storedCode("stripeFees")).toBeUndefined();
+  });
+});
+
 describe("Hut Fee Refunds takes a revenue or an expense account (#5235)", () => {
   it.each([
     ["an expense account", "404"],

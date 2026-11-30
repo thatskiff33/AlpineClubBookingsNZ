@@ -2296,15 +2296,20 @@ const MANUAL_REVERSAL_REFUSAL =
  * fenced payment write has already 409'd by then. It can never close an
  * operation the reversal itself depends on: the reversal enqueues no recovery
  * work of its own and runs strictly after the settle whose operations it closes.
+ *
+ * #5005 (child B): `beforeReverse` runs under these locks after every refusal and before any write; it may throw
+ * (rolling back) or write in this transaction. An import's batch reversal re-checks "untouched" and claims its row.
  */
 export async function reverseManualBookingPayment({
   bookingId,
   actingAdminMemberId,
   note,
+  beforeReverse,
 }: {
   bookingId: string;
   actingAdminMemberId: string;
   note: string | null;
+  beforeReverse?: (tx: Prisma.TransactionClient, booking: { id: string; paymentId: string }) => Promise<void>;
 }): Promise<ManualBookingReversalResult> {
   const journal = await resolveBookingMoneyPostingContext();
   const reversal = await prisma.$transaction(async (tx) => {
@@ -2386,6 +2391,7 @@ export async function reverseManualBookingPayment({
 
     // Guard 2 again, for anything acquired SINCE the settle.
     await assertNoXeroInvoiceEvidence(tx, payment);
+    if (beforeReverse) await beforeReverse(tx, { id: booking.id, paymentId: payment.id });
 
     // The matching settle's audit row: what it cleared, settled and adopted is
     // what this reversal puts back or keeps.
@@ -2486,10 +2492,7 @@ export async function reverseManualBookingPayment({
       },
     });
     if (reversedPayment.count === 0) {
-      throw new ManualBookingPaymentError(
-        "This payment changed while you were reversing it — refresh and try again.",
-        409
-      );
+      throw new ManualBookingPaymentError("This payment changed while you were reversing it — refresh and try again.", 409);
     }
 
     const revertedBooking = await tx.booking.updateMany({
@@ -2497,10 +2500,7 @@ export async function reverseManualBookingPayment({
       data: { status: restoredStatus },
     });
     if (revertedBooking.count === 0) {
-      throw new ManualBookingPaymentError(
-        "This booking changed while you were reversing the payment — refresh and try again.",
-        409
-      );
+      throw new ManualBookingPaymentError("This booking changed while you were reversing the payment — refresh and try again.", 409);
     }
 
     // History is preserved rather than deleted, and the row can never read

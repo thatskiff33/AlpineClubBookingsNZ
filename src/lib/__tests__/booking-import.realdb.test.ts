@@ -60,6 +60,8 @@ const CAPACITY = 4;
 /** The frozen test day (`TESTING.md`): stays after it are in the future. */
 const TODAY = new Date("2026-07-01T00:00:00.000Z");
 const FORMAT = { locale: CLUB_FORMAT_TEST.locale };
+/** What a reversal says on a row whose booking failed mid-run (reverse.ts), so the run carried on. */
+const ROW_FAILED = "It could not be reversed just now; reverse the batch again to retry it";
 
 const PEOPLE = {
   owner: { id: OWNER, email: "owner@race-5005.invalid", first: "Ann", last: "Owner" },
@@ -93,6 +95,7 @@ let prisma: PrismaClient;
 let parse: typeof import("@/lib/booking-import/parse");
 let planner: typeof import("@/lib/booking-import/plan");
 let writer: typeof import("@/lib/booking-import/write");
+let reverser: typeof import("@/lib/booking-import/reverse");
 let census: typeof import("@/lib/booking-ledger-projection-census-store");
 let editService: typeof import("@/lib/booking-batch-modification-service");
 const stripeCall = vi.fn(async () => { throw new Error("An import must never call Stripe"); });
@@ -213,6 +216,7 @@ async function existingBooking(ref: string, guests: Line[]) {
     parse = await import("@/lib/booking-import/parse");
     planner = await import("@/lib/booking-import/plan");
     writer = await import("@/lib/booking-import/write");
+    reverser = await import("@/lib/booking-import/reverse");
     census = await import("@/lib/booking-ledger-projection-census-store");
     editService = await import("@/lib/booking-batch-modification-service");
     const xeroQueue = await import("@/lib/xero-booking-edit-settlement");
@@ -759,4 +763,381 @@ async function existingBooking(ref: string, guests: Line[]) {
     expect(await prisma.bookingImportRow.findFirstOrThrow({ where: { lodgeId: LODGE, bookingRef: "M1" }, select: { status: true, bookingId: true } })).toEqual({ status: "IMPORTED", bookingId });
     await expectCensusClean(bookingId);
   }, 120_000);
+
+  it("confirms in bounded slices with one digest, the batch staying open until the last slice (#5005 child C)", async () => {
+    const { bookings, plan: preview } = await plan([
+      line({ ref: "S1", member: PEOPLE.owner, amount: "10" }),
+      line({ ref: "S2", owner: PEOPLE.friend, member: PEOPLE.friend, amount: "20" }),
+      line({ ref: "S3", owner: PEOPLE.other, member: PEOPLE.other, amount: "30" }),
+    ]);
+    const slice = (maxBookings: number) =>
+      writer.confirmBookingImport({ lodgeId: LODGE, bookings, digest: preview.digest, officerMemberId: OFFICER, today: TODAY, format: FORMAT, maxBookings });
+    const first = await slice(1);
+    expect(first).toMatchObject({ outcome: "completed", remaining: 2 });
+    if (first.outcome !== "completed") return;
+    expect(await prisma.bookingImportBatch.findUniqueOrThrow({ where: { id: first.batchId }, select: { status: true } })).toEqual({ status: "OPEN" });
+    expect(await reverser.reverseBookingImport({ batchId: first.batchId, officerMemberId: OFFICER, today: TODAY, format: CLUB_FORMAT_TEST, ipAddress: "127.0.0.1" })).toEqual({ outcome: "not_completed" });
+    expect(await slice(1)).toMatchObject({ outcome: "completed", remaining: 1 });
+    expect(await slice(5)).toMatchObject({ outcome: "completed", remaining: 0 });
+    expect(await prisma.bookingImportBatch.findUniqueOrThrow({ where: { id: first.batchId }, select: { status: true } })).toEqual({ status: "COMPLETED" });
+    expect(await prisma.booking.count({ where: { lodgeId: LODGE, status: "PAID" } })).toBe(3);
+  }, 120_000);
+
+  describe("reversing a batch (#5005 child B)", () => {
+    const reverse = (batchId: string, maxBookings?: number, afterLineNumber?: number) =>
+      reverser.reverseBookingImport({
+        batchId, officerMemberId: OFFICER, today: TODAY, format: CLUB_FORMAT_TEST, ipAddress: "127.0.0.1",
+        ...(maxBookings ? { maxBookings } : {}),
+        ...(afterLineNumber === undefined ? {} : { afterLineNumber }),
+      });
+    const batchOf = (result: Awaited<ReturnType<typeof importFile>>["result"]) => {
+      if (result.outcome !== "completed") throw new Error(`confirm was ${result.outcome}`);
+      return result.batchId;
+    };
+    const rowStatus = async (ref: string) =>
+      (await prisma.bookingImportRow.findFirstOrThrow({ where: { lodgeId: LODGE, bookingRef: ref }, orderBy: { createdAt: "asc" }, select: { status: true } })).status;
+
+    it("reverses the untouched bookings, keeps a touched one and names why, and both records still agree", async () => {
+      const { result } = await importFile([
+        line({ ref: "V1", member: PEOPLE.owner, amount: "120" }),
+        line({ ref: "V1", nonMember: { first: "Vic", age: "Adult" } }),
+        line({ ref: "V2", owner: PEOPLE.friend, member: PEOPLE.friend, amount: "0", checkIn: "2026-09-01", checkOut: "2026-09-02" }),
+        line({ ref: "V3", owner: PEOPLE.other, member: PEOPLE.other, amount: "80", checkIn: "2026-09-05", checkOut: "2026-09-06" }),
+      ]);
+      const batchId = batchOf(result);
+      const [paidId, freeId, touchedId] = ["V1", "V2", "V3"].map((ref) => importedId(result, ref));
+      // V3 is touched: cancelled by its member, which raises the by-hand refund task.
+      const { cancelBooking } = await import("@/lib/booking-cancel");
+      expect((await cancelBooking(touchedId!, OTHER, "USER", "127.0.0.1", CLUB_FORMAT_TEST)).status).toBe(200);
+
+      const preview = await reverser.planBookingImportReversal(prisma, { batchId, today: TODAY });
+      expect(preview!.rows.map((row) => [row.bookingRef, row.state])).toEqual([["V1", "UNTOUCHED"], ["V2", "UNTOUCHED"], ["V3", "TOUCHED"]]);
+      expect(preview!.rows[2]!.reasons).toEqual(["It has been cancelled", "It has a refund task"]);
+      expect(preview!.totals.UNTOUCHED).toEqual({ bookings: 2, guests: 3, guestNights: 5, amountCents: 12_000 });
+      expect(await prisma.booking.count({ where: { lodgeId: LODGE, status: "CANCELLED" } })).toBe(1);
+
+      const reversal = await reverse(batchId);
+      expect(reversal).toMatchObject({ outcome: "reversed", remaining: 0, rows: [
+        { bookingRef: "V1", outcome: "REVERSED" },
+        { bookingRef: "V2", outcome: "REVERSED" },
+        { bookingRef: "V3", outcome: "KEPT", reasons: ["It has been cancelled", "It has a refund task"] },
+      ] });
+      expect(await prisma.bookingImportBatch.findUniqueOrThrow({ where: { id: batchId }, select: { status: true, reversedByMemberId: true } })).toEqual({ status: "REVERSED", reversedByMemberId: OFFICER });
+      expect([await rowStatus("V1"), await rowStatus("V2"), await rowStatus("V3")]).toEqual(["REVERSED", "REVERSED", "IMPORTED"]);
+      for (const id of [paidId!, freeId!]) {
+        const booking = await prisma.booking.findUniqueOrThrow({ where: { id }, include: { payment: true } });
+        expect(booking.status).toBe("CANCELLED");
+        expect(await prisma.manualRefundTask.count({ where: { bookingId: id } })).toBe(0);
+        expect(await prisma.memberCredit.count({ where: { sourceBookingId: id } })).toBe(0);
+        await expectCensusClean(id);
+      }
+      // The paid booking's cash lines net to zero; its beds are released.
+      const cash = await prisma.bookingLedgerLine.findMany({ where: { bookingId: paidId!, side: "SETTLEMENT" }, select: { amountCents: true } });
+      expect(cash.reduce((sum, row) => sum + row.amountCents, 0)).toBe(0);
+      expect(await heldBeds("2026-08-10", "2026-08-12")).toEqual([0, 0]);
+      expect(await heldBeds("2026-09-01", "2026-09-02")).toEqual([0]);
+      // No email, no Xero operation, no Stripe call.
+      expect(await prisma.emailLog.findMany({ where: { OR: [{ bookingId: { in: [paidId!, freeId!] } }, { to: { in: [PEOPLE.owner.email, PEOPLE.friend.email] } }] }, select: { templateName: true } })).toEqual([]);
+      expect(await prisma.xeroSyncOperation.count({ where: { localId: { in: [paidId!, freeId!] } } })).toBe(0);
+      expect(stripeCall).not.toHaveBeenCalled();
+      // The touched booking is untouched by the reversal.
+      expect(await prisma.manualRefundTask.findFirstOrThrow({ where: { bookingId: touchedId! }, select: { status: true } })).toEqual({ status: "OPEN" });
+
+      // Twice is safe, and the file can no longer be confirmed.
+      expect(await reverse(batchId)).toMatchObject({ outcome: "reversed", rows: [{ bookingRef: "V3", outcome: "KEPT" }] });
+      const { bookings, plan: again } = await plan([
+        line({ ref: "V1", member: PEOPLE.owner, amount: "120" }),
+        line({ ref: "V1", nonMember: { first: "Vic", age: "Adult" } }),
+        line({ ref: "V2", owner: PEOPLE.friend, member: PEOPLE.friend, amount: "0", checkIn: "2026-09-01", checkOut: "2026-09-02" }),
+        line({ ref: "V3", owner: PEOPLE.other, member: PEOPLE.other, amount: "80", checkIn: "2026-09-05", checkOut: "2026-09-06" }),
+      ]);
+      expect(await writer.confirmBookingImport({ lodgeId: LODGE, bookings, digest: again.digest, officerMemberId: OFFICER, today: TODAY, format: FORMAT })).toEqual({ outcome: "reversed", batchId });
+
+      // A reversed Booking Ref is free again for a corrected file.
+      const corrected = await importFile([line({ ref: "V1", member: PEOPLE.owner, amount: "125" })]);
+      expect(corrected.preview.rows[0]).toMatchObject({ outcome: "IMPORT" });
+      importedId(corrected.result, "V1");
+    }, 240_000);
+
+    it("keeps an edited booking, and a booking whose stay has started", async () => {
+      const { result } = await importFile([
+        line({ ref: "W1", member: PEOPLE.owner, amount: "100" }),
+        line({ ref: "W2", owner: PEOPLE.friend, member: PEOPLE.friend, amount: "100", checkIn: "2026-07-01", checkOut: "2026-07-03" }),
+      ]);
+      const batchId = batchOf(result);
+      const editedId = importedId(result, "W1");
+      const { clubTime } = await import("@/lib/club-time/server");
+      await editService.modifyBookingBatch({
+        bookingId: editedId,
+        actor: { id: OFFICER, role: "ADMIN" },
+        input: { addGuests: [{ firstName: "Late", lastName: "Friend", ageTier: "ADULT", isMember: false }] } as never,
+        ipAddress: "127.0.0.1",
+        todayAtClub: (await clubTime()).today(),
+        format: CLUB_FORMAT_TEST,
+        waiveChangeFee: true,
+      });
+      while (pendingXeroWork.length > 0) await Promise.allSettled(pendingXeroWork.splice(0));
+      const reversal = await reverse(batchId);
+      expect(reversal).toMatchObject({ outcome: "reversed", rows: [
+        { bookingRef: "W1", outcome: "KEPT", reasons: ["It has been edited since the import"] },
+        { bookingRef: "W2", outcome: "KEPT", reasons: ["The stay has started"] },
+      ] });
+      expect(await prisma.booking.count({ where: { lodgeId: LODGE, status: "PAID" } })).toBe(2);
+      await expectCensusClean(editedId);
+    }, 120_000);
+
+    it("finishes a reversal that stopped between taking the payment back and the cancel", async () => {
+      const { result } = await importFile([
+        line({ ref: "R1", member: PEOPLE.owner, amount: "60" }),
+        line({ ref: "R2", owner: PEOPLE.friend, member: PEOPLE.friend, amount: "40", checkIn: "2026-09-01", checkOut: "2026-09-02" }),
+      ]);
+      const batchId = batchOf(result);
+      const firstId = importedId(result, "R1");
+      const cancel = await import("@/lib/booking-cancel");
+      const spy = vi.spyOn(cancel, "cancelBooking").mockRejectedValueOnce(new Error("the process stopped"));
+      try {
+        // R1's cancel fails, which is reported on its row and does not stop R2 (INV-PAY-164).
+        expect(await reverse(batchId)).toMatchObject({ outcome: "reversed", rows: [
+          { bookingRef: "R1", outcome: "CANCEL_PENDING", reasons: expect.arrayContaining([ROW_FAILED]) },
+          { bookingRef: "R2", outcome: "REVERSED" },
+        ] });
+      } finally {
+        spy.mockRestore();
+      }
+      // Step 1 committed: the row is reversed and the booking unpaid, holding no beds.
+      expect(await rowStatus("R1")).toBe("REVERSED");
+      expect(await prisma.booking.findUniqueOrThrow({ where: { id: firstId }, select: { status: true } })).toEqual({ status: "PAYMENT_PENDING" });
+      expect(await heldBeds("2026-08-10", "2026-08-12")).toEqual([0, 0]);
+
+      // The next run finishes R1's cancel.
+      expect(await reverse(batchId)).toMatchObject({ rows: [{ bookingRef: "R1", outcome: "REVERSED" }], remaining: 0 });
+      expect(await prisma.booking.count({ where: { lodgeId: LODGE, status: { not: "CANCELLED" } } })).toBe(0);
+      for (const id of await lodgeBookingIds()) await expectCensusClean(id);
+    }, 120_000);
+
+    it("walks past kept bookings with its cursor, so a later untouched booking is reached", async () => {
+      const { result } = await importFile([
+        line({ ref: "K1", member: PEOPLE.owner, amount: "10" }),
+        line({ ref: "K2", owner: PEOPLE.friend, member: PEOPLE.friend, amount: "10" }),
+        line({ ref: "K3", owner: PEOPLE.other, member: PEOPLE.other, amount: "10" }),
+      ]);
+      const batchId = batchOf(result);
+      const { cancelBooking } = await import("@/lib/booking-cancel");
+      for (const [ref, member] of [["K1", OWNER], ["K2", FRIEND]] as const) {
+        expect((await cancelBooking(importedId(result, ref), member, "USER", "127.0.0.1", CLUB_FORMAT_TEST)).status).toBe(200);
+      }
+      // Without the cursor a one-booking slice would try K1 for ever.
+      const one = await reverse(batchId, 1);
+      expect(one).toMatchObject({ rows: [{ bookingRef: "K1", outcome: "KEPT" }], remaining: 2, nextAfterLineNumber: 2 });
+      const two = await reverse(batchId, 1, 2);
+      expect(two).toMatchObject({ rows: [{ bookingRef: "K2", outcome: "KEPT" }], remaining: 1, nextAfterLineNumber: 3 });
+      expect(await reverse(batchId, 1, 3)).toMatchObject({ rows: [{ bookingRef: "K3", outcome: "REVERSED" }], remaining: 0 });
+      expect(await prisma.booking.findUniqueOrThrow({ where: { id: importedId(result, "K3") }, select: { status: true } })).toEqual({ status: "CANCELLED" });
+    }, 120_000);
+
+    it("does not cancel a reversed booking that was edited before its cancel ran, and the cancel itself refuses a refund", async () => {
+      const { result } = await importFile([line({ ref: "Q1", member: PEOPLE.owner, amount: "60" })]);
+      const batchId = batchOf(result);
+      const bookingId = importedId(result, "Q1");
+      // refuseRefund: the PAID imported booking would raise a by-hand refund, so the cancel refuses and writes nothing.
+      const { cancelBooking } = await import("@/lib/booking-cancel");
+      const { CANCEL_REFUND_REFUSED_MESSAGE } = await import("@/lib/booking-cancel-refund-refusal");
+      expect(await cancelBooking(bookingId, OFFICER, "ADMIN", "127.0.0.1", CLUB_FORMAT_TEST, "card", { notifyMember: false, refuseRefund: true }))
+        .toEqual({ status: 409, error: CANCEL_REFUND_REFUSED_MESSAGE });
+      expect(await prisma.booking.findUniqueOrThrow({ where: { id: bookingId }, select: { status: true } })).toEqual({ status: "PAID" });
+      expect(await prisma.manualRefundTask.count({ where: { bookingId } })).toBe(0);
+
+      const cancel = await import("@/lib/booking-cancel");
+      const spy = vi.spyOn(cancel, "cancelBooking").mockRejectedValueOnce(new Error("the process stopped"));
+      try {
+        expect(await reverse(batchId)).toMatchObject({ rows: [{ bookingRef: "Q1", outcome: "CANCEL_PENDING", reasons: expect.arrayContaining([ROW_FAILED]) }] });
+      } finally {
+        spy.mockRestore();
+      }
+      // Between the two steps an officer edits the now-unpaid booking.
+      const { clubTime } = await import("@/lib/club-time/server");
+      await editService.modifyBookingBatch({
+        bookingId,
+        actor: { id: OFFICER, role: "ADMIN" },
+        input: { addGuests: [{ firstName: "Late", lastName: "Friend", ageTier: "ADULT", isMember: false }] } as never,
+        ipAddress: "127.0.0.1",
+        todayAtClub: (await clubTime()).today(),
+        format: CLUB_FORMAT_TEST,
+        waiveChangeFee: true,
+      });
+      while (pendingXeroWork.length > 0) await Promise.allSettled(pendingXeroWork.splice(0));
+      const resumed = await reverse(batchId);
+      expect(resumed).toMatchObject({ rows: [{ bookingRef: "Q1", outcome: "CANCEL_PENDING", reasons: expect.arrayContaining(["It has been edited since the import"]) }] });
+      expect(await prisma.booking.findUniqueOrThrow({ where: { id: bookingId }, select: { status: true } })).toEqual({ status: "PAYMENT_PENDING" });
+      const preview = await reverser.planBookingImportReversal(prisma, { batchId, today: TODAY });
+      expect(preview!.rows[0]).toMatchObject({ state: "REVERSED", cancelPending: true });
+    }, 120_000);
+
+    it("refuses a batch still being imported", async () => {
+      const { result } = await importFile([line({ ref: "O1", member: PEOPLE.owner, amount: "60" })]);
+      const batchId = batchOf(result);
+      await prisma.bookingImportBatch.update({ where: { id: batchId }, data: { status: "OPEN" } });
+      expect(await reverse(batchId)).toEqual({ outcome: "not_completed" });
+      expect(await reverse("no-such-batch")).toEqual({ outcome: "not_found" });
+      expect(await rowStatus("O1")).toBe("IMPORTED");
+    }, 120_000);
+
+    it.each([true, false])("races a member cancelling the same booking (reversal first: %s)", async (reversalFirst) => {
+      const { result } = await importFile([line({ ref: "Z1", member: PEOPLE.owner, amount: "200" })]);
+      const batchId = batchOf(result);
+      const bookingId = importedId(result, "Z1");
+      const { cancelBooking } = await import("@/lib/booking-cancel");
+      const memberCancel = () => cancelBooking(bookingId, OWNER, "USER", "127.0.0.1", CLUB_FORMAT_TEST);
+      const capacity = await import("@/lib/capacity");
+      const acquire = capacity.acquireLodgeCapacityLock;
+      const spy = vi.spyOn(capacity, "acquireLodgeCapacityLock").mockImplementation(async (tx, id) => {
+        await acquire(tx, id);
+        if (id === LODGE) await pauseIn("reverse-cancel-capacity", tx);
+      });
+      try {
+        const { held, arrived } = await arrivingWhilePaused(prisma, "reverse-cancel-capacity", reversalFirst ? () => reverse(batchId) : memberCancel, reversalFirst ? memberCancel : () => reverse(batchId));
+        expect(held.status, JSON.stringify(held)).toBe("fulfilled");
+        expect(arrived.status, JSON.stringify(arrived)).toBe("fulfilled");
+      } finally {
+        spy.mockRestore();
+      }
+      expect(await prisma.booking.findUniqueOrThrow({ where: { id: bookingId }, select: { status: true } })).toEqual({ status: "CANCELLED" });
+      const tasks = await prisma.manualRefundTask.count({ where: { bookingId } });
+      if (reversalFirst) {
+        // The payment was taken back first, so the member's cancel found nothing to refund.
+        expect(await rowStatus("Z1")).toBe("REVERSED");
+        expect(tasks).toBe(0);
+      } else {
+        // The member's cancel won: the refund task stands and the booking is kept.
+        expect(await rowStatus("Z1")).toBe("IMPORTED");
+        expect(tasks).toBe(1);
+      }
+      expect(await heldBeds("2026-08-10", "2026-08-12")).toEqual([0, 0]);
+      await expectCensusClean(bookingId);
+    }, 120_000);
+  });
+
+  describe("giving a cancelled import's refund as account credit (#5005 child D)", () => {
+    const CREDIT_TEMPLATE = "imported-refund-credited";
+
+    /** An imported booking the owner has cancelled: its by-hand refund task, OPEN at the policy's 50%. */
+    async function cancelledImport(ref: string) {
+      const bookingId = importedId((await importFile([line({ ref, member: PEOPLE.owner, amount: "200" })])).result, ref);
+      const { cancelBooking } = await import("@/lib/booking-cancel");
+      expect((await cancelBooking(bookingId, OWNER, "USER", "127.0.0.1", CLUB_FORMAT_TEST)).status).toBe(200);
+      const task = await prisma.manualRefundTask.findFirstOrThrow({ where: { bookingId }, select: { id: true, status: true, amountCents: true } });
+      expect(task).toMatchObject({ status: "OPEN", amountCents: 10_000 });
+      const payment = await prisma.payment.findUniqueOrThrow({ where: { bookingId }, select: { id: true } });
+      return { bookingId, taskId: task.id, paymentId: payment.id };
+    }
+
+    async function giveAsCredit(taskId: string, expectedAmountCents = 10_000) {
+      const { giveImportedRefundAsCredit } = await import("@/lib/booking-import/refund-credit");
+      return giveImportedRefundAsCredit({ taskId, actingMemberId: OFFICER, expectedAmountCents, note: "Member asked for credit" }, CLUB_FORMAT_TEST);
+    }
+
+    async function markPaidBack(taskId: string) {
+      const { resolveManualRefundTask } = await import("@/lib/manual-refund-task-resolution");
+      return resolveManualRefundTask(
+        { taskId, resolution: "completed", note: "Paid back by bank transfer", actingMemberId: OFFICER, confirmedAmountCents: 10_000, direction: null, recordedNightPrices: null },
+        CLUB_FORMAT_TEST,
+      );
+    }
+
+    /** The hand-back census over the journal (`classifyHandBacks`): its findings, what is open, and the task's debt. */
+    async function handBackJournal(bookingId: string) {
+      const { classifyHandBacks, readBookingHandBackJournal } = await import("@/lib/member-money");
+      const facts = (await readBookingHandBackJournal(prisma, [bookingId])).get(bookingId)!;
+      const [task] = facts.tasks;
+      return { findings: classifyHandBacks(bookingId, facts), openRefundPayableCents: facts.openRefundPayableCents,
+        debt: facts.debts.get(task!.id), paidByBank: facts.payments.has(task!.id) };
+    }
+
+    async function accountCreditNotes(paymentId: string) {
+      const operations = await prisma.xeroSyncOperation.findMany({ where: { localModel: "Payment", localId: paymentId }, select: { queueType: true, requestPayload: true } });
+      return operations.filter((operation) => operation.queueType === "ACCOUNT_CREDIT_NOTE");
+    }
+
+    async function withXeroModule<T>(enabled: boolean, run: () => Promise<T>): Promise<T> {
+      const before = await prisma.clubModuleSettings.findUnique({ where: { id: "default" }, select: { xeroIntegration: true } });
+      await prisma.clubModuleSettings.upsert({ where: { id: "default" }, create: { id: "default", xeroIntegration: enabled }, update: { xeroIntegration: enabled }, select: { xeroIntegration: true } });
+      try {
+        return await run();
+      } finally {
+        if (before) await prisma.clubModuleSettings.update({ where: { id: "default" }, data: { xeroIntegration: before.xeroIntegration }, select: { xeroIntegration: true } });
+        else await prisma.clubModuleSettings.delete({ where: { id: "default" }, select: { id: true } });
+      }
+    }
+
+    it.each([true, false])("credits the member, allocates the refund, withdraws the journal debt and queues one Xero note only with Xero on (Xero: %s)", async (xero) => {
+      const { bookingId, taskId, paymentId } = await cancelledImport(xero ? "C1" : "C2");
+      const result = await withXeroModule(xero, () => giveAsCredit(taskId));
+
+      const task = await prisma.manualRefundTask.findUniqueOrThrow({ where: { id: taskId }, select: { status: true, settledAsCreditId: true, completedByMemberId: true, settlementDirection: true } });
+      expect(task).toEqual({ status: "COMPLETED", settledAsCreditId: result.memberCreditId, completedByMemberId: OFFICER, settlementDirection: "REFUND_TO_MEMBER" });
+      const credit = await prisma.memberCredit.findUniqueOrThrow({ where: { id: result.memberCreditId }, select: { memberId: true, amountCents: true, type: true, sourceBookingId: true } });
+      expect(credit).toEqual({ memberId: OWNER, amountCents: 10_000, type: "CANCELLATION_REFUND", sourceBookingId: bookingId });
+      // The allocation against the payment, and the booking ledger's credit line beside no bank refund line.
+      expect(await prisma.payment.findUniqueOrThrow({ where: { id: paymentId }, select: { refundedAmountCents: true } })).toEqual({ refundedAmountCents: 10_000 });
+      const lines = await prisma.bookingLedgerLine.findMany({ where: { bookingId }, select: { kind: true, postingKey: true } });
+      expect(lines.filter((ledgerLine) => ledgerLine.postingKey === `credit:${result.memberCreditId}`)).toHaveLength(1);
+      expect(lines.filter((ledgerLine) => ledgerLine.kind === "BANK_REFUND")).toEqual([]);
+      expect(await prisma.bookingEvent.count({ where: { bookingId, type: "CREDITED", amountCents: 10_000 } })).toBe(1);
+      // The journal's refund debt is withdrawn, not paid by bank: both censuses clean, no debt left open.
+      await expectCensusClean(bookingId);
+      expect(await handBackJournal(bookingId)).toMatchObject({ findings: [], openRefundPayableCents: 0, debt: 0, paidByBank: false });
+      const notes = await accountCreditNotes(paymentId);
+      expect(notes).toHaveLength(xero ? 1 : 0);
+      if (xero) expect(notes[0]!.requestPayload).toMatchObject({ refundAmountCents: 10_000, memberCreditId: result.memberCreditId });
+      expect(result.xeroOperationId === null).toBe(!xero);
+      expect(await prisma.emailLog.count({ where: { bookingId, templateName: CREDIT_TEMPLATE } })).toBe(1);
+      expect(stripeCall).not.toHaveBeenCalled();
+    }, 120_000);
+
+    it("settles a task one way only: credit twice, credit then Mark paid back, and a reopen are all refused", async () => {
+      const { bookingId, taskId } = await cancelledImport("C3");
+      await giveAsCredit(taskId);
+      await expect(giveAsCredit(taskId)).rejects.toThrow("already been closed");
+      await expect(markPaidBack(taskId)).rejects.toThrow("already been closed");
+      // A completed task is never put back on the queue (`INV-PAY-099`), so its credit can be spent safely.
+      const { reopenManualRefundTask } = await import("@/lib/manual-refund-task-reopen");
+      await expect(reopenManualRefundTask({ taskId, actingMemberId: OFFICER, note: "Undo" })).rejects.toThrow();
+      expect(await prisma.memberCredit.count({ where: { sourceBookingId: bookingId, type: "CANCELLATION_REFUND" } })).toBe(1);
+      expect(await prisma.emailLog.count({ where: { bookingId, templateName: CREDIT_TEMPLATE } })).toBe(1);
+      await expectCensusClean(bookingId);
+    }, 120_000);
+
+    it("refuses a stale amount, writing nothing", async () => {
+      const { bookingId, taskId } = await cancelledImport("C4");
+      await expect(giveAsCredit(taskId, 9_999)).rejects.toThrow("changed while you were giving it as credit");
+      expect(await prisma.manualRefundTask.findUniqueOrThrow({ where: { id: taskId }, select: { status: true } })).toEqual({ status: "OPEN" });
+      expect(await prisma.memberCredit.count({ where: { sourceBookingId: bookingId } })).toBe(0);
+    }, 120_000);
+
+    it("lets exactly one of two officers settle the task when one clicks each button", async () => {
+      const { bookingId, taskId } = await cancelledImport("C5");
+      const outcomes = await Promise.allSettled([giveAsCredit(taskId), markPaidBack(taskId)]);
+      expect(outcomes.filter((outcome) => outcome.status === "fulfilled")).toHaveLength(1);
+      const task = await prisma.manualRefundTask.findUniqueOrThrow({ where: { id: taskId }, select: { status: true, settledAsCreditId: true } });
+      expect(task.status).toBe("COMPLETED");
+      const credits = await prisma.memberCredit.count({ where: { sourceBookingId: bookingId, type: "CANCELLATION_REFUND" } });
+      const bankLines = await prisma.bookingLedgerLine.count({ where: { bookingId, kind: "BANK_REFUND" } });
+      // Credit won, or the bank transfer did: never both.
+      expect(outcomes[0]!.status === "fulfilled" ? [credits, bankLines, task.settledAsCreditId !== null] : [credits, bankLines, task.settledAsCreditId !== null])
+        .toEqual(outcomes[0]!.status === "fulfilled" ? [1, 0, true] : [0, 1, false]);
+      await expectCensusClean(bookingId);
+      expect(await handBackJournal(bookingId)).toMatchObject({ findings: [], openRefundPayableCents: 0, paidByBank: outcomes[1]!.status === "fulfilled" });
+    }, 120_000);
+
+    it("refuses a cash booking with no import row, which is paid back by hand as before", async () => {
+      const { bookingId, taskId } = await cancelledImport("C6");
+      // The booking as an ordinary cash booking: no import row names it.
+      await prisma.bookingImportRow.updateMany({ where: { bookingId }, data: { bookingId: null } });
+      await expect(giveAsCredit(taskId)).rejects.toThrow("Only a cancelled imported booking's refund can be given as account credit");
+      expect(await prisma.memberCredit.count({ where: { sourceBookingId: bookingId } })).toBe(0);
+      await markPaidBack(taskId);
+      await expectCensusClean(bookingId);
+      expect(await handBackJournal(bookingId)).toMatchObject({ findings: [], openRefundPayableCents: 0, paidByBank: true });
+    }, 120_000);
+  });
 });

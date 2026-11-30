@@ -6,13 +6,18 @@
   The decision is the projection's: the reference is handed to the card only
   while the settlement is bound to its invoice.
 */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { FeatureFlags } from "@/config/schema";
+import { storedXeroInvoiceSendOutcome, type XeroInvoiceSendOutcome } from "@/lib/xero-booking-invoice-outcome";
+import { sanitizeForJson } from "@/lib/xero-sync";
 import { resolveBookingDetailLinkedParty } from "../_lib/booking-detail-linked-party";
 import type { BookingDetailRecord } from "../_lib/load-booking-detail";
 import type { BookingDetailViewer } from "../_lib/booking-detail-viewer";
 import type { BookingDetailEditAccess } from "../_lib/booking-detail-edit-access";
+
+// `xero-sync` is imported for `sanitizeForJson` alone, the real one; nothing here touches the database.
+vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 
 function organiserSettlement(
   settlement: Record<string, unknown> | null,
@@ -77,17 +82,43 @@ describe("the organiser's pending Internet Banking settlement (#3642)", () => {
 // #3642 (review nit): the card says "Invoice emailed" only once it was.
 describe("where the organiser's outstanding invoice has got to (#3642)", () => {
   const bound = { status: "PENDING", source: "INTERNET_BANKING", amountCents: 60000, paidAt: null };
+  /** The create row's payload as the group settlement writer composes it and the row STORES it (#5420). */
+  const storedCreate = (send: Partial<XeroInvoiceSendOutcome>) =>
+    sanitizeForJson({
+      invoice: { invoices: [{ invoiceID: "inv-1" }] },
+      deferredInvoiceSend: null,
+      ...storedXeroInvoiceSendOutcome({ accepted: false, response: null, error: null, withheldByNoEmails: false, withheldForEnvironment: false, ...send }),
+    });
 
   it.each([
     ["being prepared: no invoice yet, its create still queued", { xeroInvoiceId: null }, { status: "PENDING", responsePayload: null }, "preparing"],
     ["failed: no invoice, and its create failed", { xeroInvoiceId: null }, { status: "FAILED", responsePayload: null }, "failed"],
-    ["emailed: raised and the email went out", { xeroInvoiceId: "inv-1" }, { status: "SUCCEEDED", responsePayload: { invoiceEmail: { sent: true } } }, "emailed"],
-    ["raised: the organiser's No emails switch withheld it", { xeroInvoiceId: "inv-1" }, { status: "SUCCEEDED", responsePayload: { invoiceEmail: null, invoiceEmailWithheldByNoEmails: true } }, "raised"],
-    ["raised: the email failed", { xeroInvoiceId: "inv-1" }, { status: "PARTIAL", responsePayload: { invoiceEmailError: "boom" } }, "raised"],
+    ["emailed: raised and Xero accepted the email", { xeroInvoiceId: "inv-1" }, { status: "SUCCEEDED", responsePayload: storedCreate({ accepted: true, response: { sent: true } }) }, "emailed"],
+    ["raised: the organiser's No emails switch withheld it", { xeroInvoiceId: "inv-1" }, { status: "SUCCEEDED", responsePayload: storedCreate({ withheldByNoEmails: true }) }, "raised"],
+    ["raised: a copy environment withheld it", { xeroInvoiceId: "inv-1" }, { status: "SUCCEEDED", responsePayload: storedCreate({ withheldForEnvironment: true }) }, "raised"],
+    ["raised: the email failed", { xeroInvoiceId: "inv-1" }, { status: "PARTIAL", responsePayload: storedCreate({ error: new Error("boom") }) }, "raised"],
+    ["raised: Xero accepted the email but its record is still owed, so the row is not finished", { xeroInvoiceId: "inv-1" }, { status: "PARTIAL", responsePayload: storedCreate({ accepted: true, error: "deferred" }) }, "raised"],
   ])("reads %s", (_label, fields, create, expected) => {
     expect(organiserSettlement({ ...bound, ...fields }, create)).toMatchObject({
       invoiceDisplay: expected,
     });
+  });
+
+  /*
+    #5420. A row stored before the fix kept its email leg under `invoiceEmail...`
+    keys, every value of which is stored as "[REDACTED]". The page read those:
+    "an email response is present, nothing withheld it", for every finished
+    invoice, so a withheld one displayed as emailed. Such a row is read from the
+    acceptance it has stored intact since #4919, and from nothing older.
+  */
+  it.each([
+    ["emailed: Xero accepted the email", { invoiceEmail: { sent: true }, invoiceSendAccepted: true, invoiceEmailError: null, invoiceEmailWithheldByNoEmails: false, invoiceEmailWithheldForEnvironment: false }, "emailed"],
+    ["raised, never emailed: the No emails switch withheld it", { invoiceEmail: null, invoiceSendAccepted: false, invoiceEmailError: null, invoiceEmailWithheldByNoEmails: true, invoiceEmailWithheldForEnvironment: false }, "raised"],
+    ["raised, never emailed: a copy environment withheld it", { invoiceEmail: null, invoiceSendAccepted: false, invoiceEmailError: null, invoiceEmailWithheldByNoEmails: false, invoiceEmailWithheldForEnvironment: true }, "raised"],
+    ["raised: finished before #4919, which recorded no acceptance to go on", { invoiceEmail: { sent: true }, invoiceEmailError: null, invoiceEmailWithheldByNoEmails: false, invoiceEmailWithheldForEnvironment: false }, "raised"],
+  ])("MUTATION: a finished invoice stored before #5420 reads %s", (_label, written, expected) => {
+    const create = { status: "SUCCEEDED", responsePayload: sanitizeForJson({ invoice: { invoices: [{ invoiceID: "inv-1" }] }, ...written }) };
+    expect(organiserSettlement({ ...bound, xeroInvoiceId: "inv-1" }, create)).toMatchObject({ invoiceDisplay: expected });
   });
 
   it("says nothing about an invoice when none is outstanding", () => {

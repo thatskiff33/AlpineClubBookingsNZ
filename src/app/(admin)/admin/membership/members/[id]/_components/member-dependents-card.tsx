@@ -71,7 +71,7 @@ export function MemberDependentsCard({
   return (
     <Card className={className}>
       <CardHeader className="flex flex-col gap-3 space-y-0 sm:flex-row sm:items-center sm:justify-between">
-        <CardTitle className="text-base font-medium">Dependents</CardTitle>
+        <CardTitle headingLevel={3} className="text-base font-medium">Dependents</CardTitle>
         <div className="flex flex-col items-start gap-1 sm:items-end">
           <ViewOnlyActionButton
             canEdit={canEdit}
