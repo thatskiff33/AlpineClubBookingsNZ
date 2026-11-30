@@ -746,7 +746,11 @@ export async function modifyBookingDates({
       db: tx, // locked transaction; see `CancellationPolicyDb`
       todayAtClub,
     });
-    assertEditQuotedFigures(input.quotedFigures, await readEditQuotedFigures(tx, { booking, price: { newFinalPriceCents, priceDiffCents, changeFeeCents, netChargeCents }, reduction, settlementOptions, todayAtClub })); // `INV-MOD-062`, `-064`: price and split, before any settlement
+    // `INV-MOD-062`, `-064`: price and split, before any settlement; read only when a quote is bound.
+    const boundFigures = input.quotedFigures
+      ? await readEditQuotedFigures(tx, { booking, price: { newFinalPriceCents, priceDiffCents, changeFeeCents, netChargeCents }, reduction, settlementOptions, todayAtClub })
+      : undefined;
+    if (boundFigures) assertEditQuotedFigures(input.quotedFigures, boundFigures);
     if (settlementOptions?.requiresSettlementMethod && !settlementMethod) {
       throw new ApiError(
         "Choose a refund or account credit before saving",
@@ -762,6 +766,7 @@ export async function modifyBookingDates({
       settlementMethod,
       todayAtClub,
       format,
+      boundFigures,
     });
     const {
       refundAmountCents,

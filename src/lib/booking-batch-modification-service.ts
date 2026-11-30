@@ -1495,6 +1495,8 @@ export async function modifyBookingBatch({
       changeFeeRecordedByCaller: feeAddedToAmountOwed,
       // #3980: an officer approves a correction again rather than retrying it.
       ...(finishedStayCorrection ? { primaryInvoiceRaisedMessage: FINISHED_STAY_INVOICE_RAISED_MESSAGE } : {}),
+      // #5516 (`INV-MOD-064`): the give-back's own locked re-read is held to the bound figure too.
+      ...(input.quotedFigures ? { boundFigures: quotedFigures } : {}),
     });
     if (feeAddedToAmountOwed) {
       // Owner decision (7 Oct 2026, "Add fee to amount owed"): recorded where
