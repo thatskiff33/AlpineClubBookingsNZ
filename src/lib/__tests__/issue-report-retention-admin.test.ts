@@ -316,4 +316,29 @@ describe("issue report retention and admin triage", () => {
       })
     );
   });
+
+  // #5500: the same rule as the report itself. PostgreSQL cannot store NUL, so
+  // a decision's free text is refused as a 400 before the row is even read,
+  // rather than failing on the write as a 500.
+  it.each([
+    ["resolution note", { action: "resolve", note: "Fixed\u0000 in the booking form." }],
+    ["screenshot deletion reason", { action: "deleteScreenshot", reason: "Sensitive\u0000 data visible" }],
+  ])("refuses a NUL character in the %s with a 400 that says so", async (_field, decision) => {
+    adminSession();
+
+    const response = await patchIssueReport(
+      new NextRequest("http://localhost/api/admin/issue-reports/issue-1", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(decision),
+      }),
+      { params: Promise.resolve({ id: "issue-1" }) }
+    );
+
+    expect(response.status).toBe(400);
+    expect(JSON.stringify(await response.json())).toContain("Text cannot contain the NUL character");
+    expect(mocks.issueReportFindUnique).not.toHaveBeenCalled();
+    expect(mocks.issueReportUpdate).not.toHaveBeenCalled();
+    expect(mocks.logAudit).not.toHaveBeenCalled();
+  });
 });

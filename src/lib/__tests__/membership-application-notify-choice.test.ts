@@ -11,6 +11,8 @@ import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 const { prismaMock, emailMock, xeroMock, xeroOutboxMock, subscriptionBillingMock } = vi.hoisted(() => ({
   prismaMock: {
     member: {
+      // #5190 PR 3: approval stamps Joined Date on members who have none.
+      updateMany: vi.fn().mockResolvedValue({ count: 0 }),
       findFirst: vi.fn(),
       findMany: vi.fn().mockResolvedValue([]),
     },
@@ -158,6 +160,8 @@ function setupApproveFixture() {
   const tx = {
     $executeRaw: vi.fn().mockResolvedValue(undefined),
     member: {
+      // #5190 PR 3: approval stamps Joined Date on members who have none.
+      updateMany: vi.fn().mockResolvedValue({ count: 0 }),
       findFirst: vi.fn().mockResolvedValue(null),
       create: vi.fn().mockResolvedValue({
         id: "member-1",
