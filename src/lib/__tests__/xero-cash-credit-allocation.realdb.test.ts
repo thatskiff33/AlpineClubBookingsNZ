@@ -622,6 +622,8 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     // The member cancelled before the allocation ever planned: no slice existed for the restore to hand back.
     await cancelWithRefund(4_000, false);
     expect(await returnOperations()).toEqual([]);
+    // The frozen clock dates every row alike; a real cancel's restored credit is newer than the overpayment lot, so it is used last.
+    await db.memberCredit.update({ where: { restoredFromBookingId: BOOKING_ID }, data: { createdAt: new Date("2026-07-02T00:00:00.000Z") } });
 
     await engine.allocateAppliedCreditForBooking(BOOKING_ID);
 
