@@ -59,7 +59,7 @@ export function MemberDeletionCard({
     <Card className={cn("border-danger-6", className)}>
       <CardHeader className="flex flex-col gap-3 space-y-0 sm:flex-row sm:items-start sm:justify-between">
         <div>
-          <CardTitle className="text-base font-medium">Member Deletion</CardTitle>
+          <CardTitle headingLevel={3} className="text-base font-medium">Member Deletion</CardTitle>
           <p className="mt-1 text-sm text-muted-foreground">
             Hard deletion is only available for records added in error with no meaningful history.
           </p>

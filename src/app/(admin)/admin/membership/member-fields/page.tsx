@@ -161,6 +161,11 @@ export default function AdminMemberFieldsPage() {
         {viewOnlyBanner}
         <div className="space-y-6">
           <BackLink {...adminLink("membership-setup")} />
+          {/* The loaded page's h1, out of sight until its header renders, so
+              the loading state has its one level-1 heading (`INV-PUB-006`).
+              Both are literals: `admin-page-headings.test.ts` reads each from
+              disk and holds it to the registry's name for this page. */}
+          <h1 className="sr-only">Member fields</h1>
           <div className="flex min-h-[320px] items-center justify-center">
             <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
           </div>
@@ -287,7 +292,7 @@ export default function AdminMemberFieldsPage() {
                     />
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <CardTitle className="text-base">
+                        <CardTitle headingLevel="none" className="text-base">
                           <label htmlFor={checkboxId}>{field.label}</label>
                         </CardTitle>
                         <Badge variant={enabled ? "success" : "secondary"}>

@@ -420,7 +420,7 @@ export default function CommitteePage() {
       <Card>
         <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <CardTitle className="text-lg">Committee Settings</CardTitle>
+            <CardTitle headingLevel={2} className="text-lg">Committee Settings</CardTitle>
             <p className="mt-1 text-sm text-muted-foreground">
               Master roles are reusable positions for member-linked committee
               assignments. Role email aliases route contact-form messages;
@@ -509,7 +509,7 @@ export default function CommitteePage() {
 
       <Card>
         <CardHeader>
-          <CardTitle className="text-lg">Member-Linked Assignments</CardTitle>
+          <CardTitle headingLevel={2} className="text-lg">Member-Linked Assignments</CardTitle>
           <p className="mt-1 text-sm text-muted-foreground">
             Assign members from their member detail page. Published assignments
             now power the public committee and contact-form recipient lists;
@@ -619,9 +619,9 @@ export default function CommitteePage() {
               className="rounded-md border border-border bg-card p-4 text-card-foreground"
             >
               <div className="mb-4 flex items-center justify-between">
-                <h2 className="font-medium text-foreground">
+                <h3 className="font-medium text-foreground">
                   Edit Assignment
-                </h2>
+                </h3>
                 <Button
                   type="button"
                   variant="ghost"

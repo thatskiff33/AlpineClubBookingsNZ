@@ -521,7 +521,7 @@ function FamilyGroupsTab() {
 
       <Card>
         <CardHeader>
-          <CardTitle className="text-lg flex items-center gap-2">
+          <CardTitle headingLevel={3} className="text-lg flex items-center gap-2">
             <Badge className="bg-warning-3 text-warning-11 border-warning-6">
               {requests.length}
             </Badge>
@@ -558,7 +558,7 @@ function FamilyGroupsTab() {
 
       <Card>
         <CardHeader>
-          <CardTitle className="text-lg flex items-center gap-2">
+          <CardTitle headingLevel={3} className="text-lg flex items-center gap-2">
             <Badge className="bg-warning-3 text-warning-11 border-warning-6">
               {partnerInvites.length}
             </Badge>
@@ -667,7 +667,7 @@ function FamilyGroupsTab() {
         ) : (
           <Card>
             <CardHeader>
-              <CardTitle className="text-lg">New Family Group</CardTitle>
+              <CardTitle headingLevel={3} className="text-lg">New Family Group</CardTitle>
             </CardHeader>
             <CardContent>
               <form onSubmit={handleSubmit} className="space-y-4">
