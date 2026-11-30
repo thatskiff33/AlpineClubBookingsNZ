@@ -1,0 +1,588 @@
+// #5268 (`INV-PAY-166`): the developer's repair of a dead card refund, as unit
+// tests with Prisma, the row's locks, Stripe and the Xero dry run mocked. The
+// decisions (`planOwedShrink`, `planNothingOwedClose`) are pure and run on the
+// real owed-figure helpers; the run (`repairDeadCardRefund`) is checked for its
+// order (Stripe and Xero read before the transaction), its refusals, its one
+// claim and its audit row. The real-PostgreSQL races and the close that follows
+// procedure A are `card-refund-dead-row-repair.realdb.test.ts`.
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const calls: string[] = [];
+
+const mocks = vi.hoisted(() => ({
+  findMember: vi.fn(),
+  findOperation: vi.fn(),
+  preReadCardCharges: vi.fn(),
+  reportPayment: vi.fn(),
+  reportCharges: vi.fn(),
+  recordedRefunds: vi.fn(),
+  givenUpRows: vi.fn(),
+  lock: vi.fn(),
+  lockedCharges: vi.fn(),
+  claim: vi.fn(),
+  createAuditLog: vi.fn(),
+  listRefundsOnCardCharge: vi.fn(),
+  runBookingXeroRepair: vi.fn(),
+}));
+
+vi.mock("server-only", () => ({}));
+vi.mock("@/lib/logger", () => ({ default: { error: vi.fn(), warn: vi.fn(), info: vi.fn() } }));
+vi.mock("@/lib/audit", () => ({
+  createAuditLog: (...args: unknown[]) => {
+    calls.push("audit");
+    return mocks.createAuditLog(...args);
+  },
+}));
+vi.mock("@/lib/card-refund-dead-row-lock", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/card-refund-dead-row-lock")),
+  lockDeadCardRefundRow: (...args: unknown[]) => {
+    calls.push("lock");
+    return mocks.lock(...args);
+  },
+}));
+vi.mock("@/lib/card-refund-stripe-refunds", () => ({
+  listRefundsOnCardCharge: (intent: string) => {
+    calls.push(`stripe:${intent}`);
+    return mocks.listRefundsOnCardCharge(intent);
+  },
+}));
+vi.mock("@/lib/xero-booking-repair", () => ({
+  runBookingXeroRepair: (...args: unknown[]) => {
+    calls.push("xero-dry-run");
+    return mocks.runBookingXeroRepair(...args);
+  },
+}));
+vi.mock("@/lib/club-format-settings", () => ({ getClubFormat: async () => ({ timeZone: "Pacific/Auckland" }) }));
+vi.mock("@/lib/prisma", () => {
+  const tx = {
+    paymentTransaction: { findMany: (...args: unknown[]) => mocks.lockedCharges(...args) },
+    paymentRecoveryOperation: {
+      updateMany: (...args: unknown[]) => {
+        calls.push("claim");
+        return mocks.claim(...args);
+      },
+    },
+  };
+  return {
+    prisma: {
+      $transaction: (fn: (client: typeof tx) => Promise<unknown>) => {
+        calls.push("transaction");
+        return fn(tx);
+      },
+      member: { findUnique: (...args: unknown[]) => mocks.findMember(...args) },
+      payment: { findUnique: (...args: unknown[]) => mocks.reportPayment(...args) },
+      paymentRefund: { findMany: (...args: unknown[]) => mocks.recordedRefunds(...args) },
+      paymentRecoveryOperation: {
+        findUnique: (...args: unknown[]) => mocks.findOperation(...args),
+        findMany: (...args: unknown[]) => mocks.givenUpRows(...args),
+      },
+      paymentTransaction: {
+        // The unlocked read of the card charges whose refunds Stripe is asked for, and procedure C's read of every charge.
+        findMany: (args: { where: { source?: unknown } }) => (args.where.source ? mocks.preReadCardCharges(args) : mocks.reportCharges(args)),
+      },
+    },
+  };
+});
+
+import { DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, DEAD_CARD_REFUND_CLOSED, DeadCardRefundActionError, type DeadCardRefundOperation, type DeadCardRefundPayment } from "@/lib/card-refund-dead-row";
+import {
+  givenUpCardRefundsOfBooking,
+  planNothingOwedClose,
+  planOwedShrink,
+  repairChargeFacts,
+  repairDeadCardRefund,
+  stripeAppRefundDifferences,
+  type RepairFacts,
+} from "@/lib/card-refund-dead-row-repair";
+import { DEAD_CARD_REFUND_REPAIR_CLOSED_MARKER } from "@/lib/card-refund-repair-copy";
+import { MAX_PAYMENT_RECOVERY_ATTEMPTS } from "@/lib/payment-recovery-constants";
+import {
+  buildGroupSettlementRefundRecoveryIdempotencyKey,
+  buildOrganiserChildModificationRefundKey,
+  buildSupersededPaymentRefundRecoveryIdempotencyKey,
+} from "@/lib/payment-recovery-keys";
+
+// The issue's state, as the real-database suite seeds it: a $130.00 booking
+// whose superseded $65.00 ask was captured anyway; another door sent $20.00 of
+// it back to the card before its refund was raised, and Stripe gave up on that
+// $65.00 refund. Its charge holds $45.00, so Paid another way cannot close it.
+const RAISED = new Date("2026-06-20T00:00:00.000Z");
+const EARLIER = new Date("2026-06-19T00:00:00.000Z");
+const PRIMARY_CENTS = 13_000;
+const SUPERSEDED_CENTS = 6_500;
+const OTHER_DOOR_CENTS = 2_000;
+const NOTE = "Checked in the Stripe dashboard with the treasurer";
+const ACTOR = "member-dev";
+
+function deadRow(overrides: Partial<DeadCardRefundOperation> = {}): DeadCardRefundOperation {
+  return {
+    id: "op-1",
+    type: "REFUND_SUPERSEDED_PAYMENT",
+    status: "FAILED",
+    attempts: MAX_PAYMENT_RECOVERY_ATTEMPTS,
+    idempotencyKey: buildSupersededPaymentRefundRecoveryIdempotencyKey("txn-sup", "pi_sup"),
+    bookingId: "b-1",
+    paymentId: "p-1",
+    paymentIntentId: "pi_sup",
+    paymentTransactionId: "txn-sup",
+    allocationPlan: null,
+    amountCents: SUPERSEDED_CENTS,
+    createdAt: RAISED,
+    lastError: "Your card does not support this type of refund.",
+    stripeKeyPrefix: null,
+    ...overrides,
+  } as DeadCardRefundOperation;
+}
+
+type Refund = { stripeRefundId: string; paymentTransactionId: string | null; amountCents: number; status: string; createdAt: Date; stripeCreatedAt: Date | null };
+const otherDoor = (cents = OTHER_DOOR_CENTS, overrides: Partial<Refund> = {}): Refund => ({
+  stripeRefundId: "re_other_door",
+  paymentTransactionId: "txn-sup",
+  amountCents: cents,
+  status: "succeeded",
+  createdAt: EARLIER,
+  stripeCreatedAt: EARLIER,
+  ...overrides,
+});
+
+function paymentOf(operation: DeadCardRefundOperation, refunds: Refund[] = [otherDoor()], overrides: Record<string, unknown> = {}): DeadCardRefundPayment {
+  const refundedAmountCents = refunds.reduce((total, refund) => total + refund.amountCents, 0);
+  return {
+    id: "p-1",
+    xeroInvoiceId: "inv-1",
+    bookingId: "b-1",
+    source: "STRIPE",
+    _count: { transactions: 2 },
+    status: refundedAmountCents > 0 ? "PARTIALLY_REFUNDED" : "SUCCEEDED",
+    amountCents: PRIMARY_CENTS + SUPERSEDED_CENTS,
+    refundedAmountCents,
+    additionalAmountCents: 0,
+    additionalPaymentStatus: null,
+    transactions: [{ kind: "ADDITIONAL", status: "SUCCEEDED", amountCents: SUPERSEDED_CENTS }],
+    recoveryOperations: [
+      {
+        id: operation.id,
+        type: operation.type,
+        status: operation.status,
+        idempotencyKey: operation.idempotencyKey,
+        amountCents: operation.amountCents,
+        allocationPlan: operation.allocationPlan,
+        paymentTransactionId: operation.paymentTransactionId,
+        createdAt: operation.createdAt,
+        succeededAt: null,
+        lastError: operation.lastError,
+        paymentIntentId: operation.paymentIntentId,
+      },
+    ],
+    refunds,
+    booking: { deletedAt: null, status: "PAID", organiserSettled: false, parentBookingId: null, creditsApplied: [], creditsFromCancellation: [], manualRefundTasks: [] },
+    ...overrides,
+  } as unknown as DeadCardRefundPayment;
+}
+
+type Charge = { id: string; paymentId: string; source: string; stripePaymentIntentId: string | null; status: string; amountCents: number; refundedAmountCents: number };
+function chargesOf(supersededRefundedCents = OTHER_DOOR_CENTS, overrides: Partial<Charge> = {}): Charge[] {
+  return [
+    { id: "txn-primary", paymentId: "p-1", source: "STRIPE", stripePaymentIntentId: "pi_primary", status: "SUCCEEDED", amountCents: PRIMARY_CENTS, refundedAmountCents: 0 },
+    { id: "txn-sup", paymentId: "p-1", source: "STRIPE", stripePaymentIntentId: "pi_sup", status: "SUCCEEDED", amountCents: SUPERSEDED_CENTS, refundedAmountCents: supersededRefundedCents, ...overrides },
+  ];
+}
+
+/** Stripe's list for each charge: what the app records on it, unless told otherwise. */
+const stripeAgrees = (refunds: Refund[]) =>
+  new Map([
+    ["pi_primary", []],
+    ["pi_sup", refunds.map((refund) => ({ id: refund.stripeRefundId, amount: refund.amountCents, status: refund.status }))],
+  ]);
+
+function facts(operation = deadRow(), refunds: Refund[] = [otherDoor()], charges = chargesOf(refunds.reduce((total, refund) => total + refund.amountCents, 0))): RepairFacts {
+  const payment = paymentOf(operation, refunds);
+  return { operation, payment, charges: repairChargeFacts(payment, charges as never, stripeAgrees(refunds)) };
+}
+
+const reasonsOf = (decision: ReturnType<typeof planOwedShrink>) => (decision.kind === "refuse" ? decision.reasons.join(" ") : "");
+
+describe("Stripe and the app compared on one charge", () => {
+  it("names a refund only Stripe holds, one whose amount differs, and one only the app counts; nothing where they agree", () => {
+    const app = [
+      { stripeRefundId: "re_both", amountCents: 1_000 },
+      { stripeRefundId: "re_amount", amountCents: 500 },
+      { stripeRefundId: "re_app_only", amountCents: 300 },
+    ];
+    const stripe = [
+      { stripeRefundId: "re_both", amountCents: 1_000 },
+      { stripeRefundId: "re_amount", amountCents: 700 },
+      { stripeRefundId: "re_stripe_only", amountCents: 200 },
+    ];
+    const differences = stripeAppRefundDifferences(app, stripe);
+    expect(differences).toHaveLength(3);
+    // Stripe's list first, in its order, then what only the app counts.
+    expect(differences[0]).toContain("re_amount");
+    expect(differences[1]).toContain("re_stripe_only");
+    expect(differences[1]).toContain("has not recorded it");
+    expect(differences[2]).toContain("re_app_only");
+    expect(stripeAppRefundDifferences(app.slice(0, 1), stripe.slice(0, 1))).toEqual([]);
+  });
+
+  it("reports each charge: a card charge Stripe could not read, a refund Stripe failed, and card refunds on a charge that is not a card charge", () => {
+    const operation = deadRow();
+    const payment = paymentOf(operation, [otherDoor(), otherDoor(500, { stripeRefundId: "re_on_bank", paymentTransactionId: "txn-bank" })]);
+    const charges = [
+      ...chargesOf(),
+      { id: "txn-bank", paymentId: "p-1", source: "INTERNET_BANKING", stripePaymentIntentId: null, status: "SUCCEEDED", amountCents: 1_000, refundedAmountCents: 500 },
+      { id: "txn-cash", paymentId: "p-1", source: "INTERNET_BANKING", stripePaymentIntentId: null, status: "SUCCEEDED", amountCents: 1_000, refundedAmountCents: 0 },
+    ];
+    const stripe = new Map([
+      ["pi_primary", null],
+      ["pi_sup", [{ id: "re_other_door", amount: OTHER_DOOR_CENTS, status: "succeeded" }, { id: "re_failed", amount: 999, status: "failed" }]],
+    ]);
+    const [primary, superseded, bank, cash] = repairChargeFacts(payment, charges as never, stripe);
+    expect(primary.stripeRefunds).toBeNull();
+    expect(primary.differences).toEqual(["Stripe's refunds on this charge could not be read."]);
+    // A refund Stripe failed is not one that went back: it is left out on Stripe's side.
+    expect(superseded.stripeRefunds).toEqual([{ stripeRefundId: "re_other_door", amountCents: OTHER_DOOR_CENTS }]);
+    expect(superseded).toMatchObject({ captured: true, heldCents: SUPERSEDED_CENTS - OTHER_DOOR_CENTS, differences: [] });
+    expect(bank.stripeRefunds).toBeNull();
+    expect(bank.differences).toEqual(["Card refunds are recorded on this charge and it is not a card charge."]);
+    expect(cash.differences).toEqual([]);
+  });
+});
+
+describe("procedure A, decided: lower a superseded refund to what its charge holds", () => {
+  it("lowers the $65.00 refund by the $20.00 another door already sent back, so it owes the $45.00 its charge holds", () => {
+    const decision = planOwedShrink(facts());
+    expect(decision.kind).toBe("write");
+    if (decision.kind !== "write") return;
+    expect(decision.change).toEqual({ kind: "owed-lowered", fromAmountCents: SUPERSEDED_CENTS, toAmountCents: 4_500, gapCents: OTHER_DOOR_CENTS, explainedByStripeRefundIds: ["re_other_door"] });
+    expect(decision.says).toContain("No money moves and Xero is not written.");
+    expect(decision.next).toContain("Paid another way");
+    expect(decision.next).toContain("still owed");
+  });
+
+  it("where the charge holds nothing, lowers the refund to nothing and points at procedure B", () => {
+    const decision = planOwedShrink(facts(deadRow(), [otherDoor(SUPERSEDED_CENTS)]));
+    expect(decision.kind).toBe("write");
+    if (decision.kind !== "write") return;
+    expect(decision.change).toMatchObject({ toAmountCents: 0, gapCents: SUPERSEDED_CENTS });
+    expect(decision.next).toContain("Nothing is left to pay back on this charge");
+    expect(decision.next).toContain("procedure B");
+  });
+
+  it("has nothing to do where the charge already holds what the refund owes, or the refund has nothing of its own to send", () => {
+    const fills = planOwedShrink(facts(deadRow({ amountCents: 4_500 })));
+    expect(fills).toMatchObject({ kind: "nothing", next: expect.stringContaining("Paid another way") });
+    const empty = planOwedShrink(facts(deadRow({ amountCents: 0 }), [otherDoor(SUPERSEDED_CENTS)]));
+    expect(empty).toMatchObject({ kind: "nothing", reason: expect.stringContaining("nothing of its own left to send") });
+  });
+
+  it.each([
+    ["another kind of refund", () => facts(deadRow({ type: "REFUND_BOOKING_MODIFICATION" })), "only for a superseded payment's refund"],
+    ["a stored plan", () => facts(deadRow({ allocationPlan: [{ paymentTransactionId: "txn-sup", amountCents: SUPERSEDED_CENTS }] })), "stored plan"],
+    ["a charge on no payment of its own", () => facts(deadRow({ paymentTransactionId: "txn-elsewhere" })), "not on its own payment"],
+    ["a charge of another intent", () => facts(deadRow({ paymentIntentId: "pi_elsewhere" })), "not on its own payment"],
+  ])("refuses %s", (_label, build, says) => {
+    expect(reasonsOf(planOwedShrink(build()))).toContain(says);
+  });
+
+  it("refuses where the charge holds more than the refund owes: the charge is not what stops Paid another way", () => {
+    expect(reasonsOf(planOwedShrink(facts(deadRow({ amountCents: 4_000 }))))).toContain("the charge is not what stops Paid another way");
+  });
+
+  it("refuses a gap Stripe and the app do not both explain", () => {
+    const operation = deadRow();
+    const refunds = [otherDoor()];
+    const payment = paymentOf(operation, refunds);
+    const charges = repairChargeFacts(payment, chargesOf() as never, new Map([["pi_primary", []], ["pi_sup", []]]));
+    expect(reasonsOf(planOwedShrink({ operation, payment, charges }))).toContain("do not agree on the refunds on this refund's charge");
+  });
+
+  it("refuses where part of the charge went back another way than the card", () => {
+    // The charge reads $25.00 refunded; the card refunds recorded on it add up to $20.00.
+    expect(reasonsOf(planOwedShrink(facts(deadRow(), [otherDoor()], chargesOf(2_500))))).toContain("went back another way than the card");
+  });
+
+  it("refuses a refund that asks for more than its charge took", () => {
+    const decision = planOwedShrink(facts(deadRow({ amountCents: SUPERSEDED_CENTS + 1_000 }), [otherDoor()], chargesOf(OTHER_DOOR_CENTS)));
+    expect(reasonsOf(decision)).toMatch(/more than the|would not leave it owing/);
+  });
+
+  it("refuses where another refund on the charge failed later and is still to go back", () => {
+    const operation = deadRow();
+    const payment = paymentOf(operation);
+    const failedLater = {
+      id: "op-failed-later",
+      type: "REFUND_BOOKING_MODIFICATION",
+      status: "FAILED",
+      idempotencyKey: "card_refund_failed_later_re_x",
+      amountCents: 1_000,
+      allocationPlan: null,
+      paymentTransactionId: "txn-sup",
+      createdAt: RAISED,
+      succeededAt: null,
+      lastError: null,
+      paymentIntentId: "pi_sup",
+    };
+    const withSibling = { ...payment, recoveryOperations: [...payment.recoveryOperations, failedLater] } as unknown as DeadCardRefundPayment;
+    const decision = planOwedShrink({ operation, payment: withSibling, charges: repairChargeFacts(withSibling, chargesOf() as never, stripeAgrees([otherDoor()])) });
+    expect(decision.kind).toBe("refuse");
+  });
+});
+
+describe("procedure B, decided: close a row owing nothing with no Stripe refund matched", () => {
+  const nothingOwed = () => facts(deadRow({ amountCents: 0 }), [otherDoor(SUPERSEDED_CENTS)]);
+
+  it("closes it where Stripe, the app and the Xero dry run all agree", () => {
+    const decision = planNothingOwedClose(nothingOwed(), []);
+    expect(decision).toMatchObject({ kind: "write", change: { kind: "closed" } });
+    if (decision.kind === "write") expect(decision.says).toContain("No money moves and Xero is not written.");
+  });
+
+  it("refuses while money is owed, and sends a superseded refund to procedure A", () => {
+    expect(reasonsOf(planNothingOwedClose(facts(), []))).toContain("run procedure A first");
+    const other = planNothingOwedClose(facts(deadRow({ type: "REFUND_BOOKING_MODIFICATION", allocationPlan: [{ paymentTransactionId: "txn-sup", amountCents: 1_000 }] })), []);
+    expect(reasonsOf(other)).not.toContain("procedure A");
+  });
+
+  it("refuses a row a Stripe refund is matched to: Nothing left owed closes it", () => {
+    // A refund made after the row was raised pays it in full.
+    const later = otherDoor(SUPERSEDED_CENTS, { stripeRefundId: "re_later", createdAt: new Date("2026-06-25T00:00:00.000Z"), stripeCreatedAt: new Date("2026-06-25T00:00:00.000Z") });
+    expect(reasonsOf(planNothingOwedClose(facts(deadRow(), [later]), []))).toContain("Nothing left owed");
+  });
+
+  it("refuses a row with its own amount unsent whose payment reads as holding nothing while a charge still holds money", () => {
+    const operation = deadRow();
+    // The payment's refunded total drifted up to the whole payment; the superseded charge still holds $45.00.
+    const payment = paymentOf(operation, [otherDoor()], { refundedAmountCents: PRIMARY_CENTS + SUPERSEDED_CENTS, status: "REFUNDED" });
+    const charges = repairChargeFacts(payment, chargesOf() as never, stripeAgrees([otherDoor()]));
+    const reasons = reasonsOf(planNothingOwedClose({ operation, payment, charges }, []));
+    expect(reasons).toMatch(/holds nothing|holding nothing|still owed/);
+  });
+
+  it("refuses where Stripe, the app and the Xero dry run disagree, naming each", () => {
+    const operation = deadRow({ amountCents: 0 });
+    const refunds = [otherDoor(SUPERSEDED_CENTS), otherDoor(100, { stripeRefundId: "re_unplaced", paymentTransactionId: null })];
+    const payment = paymentOf(operation, refunds);
+    const charges = repairChargeFacts(payment, chargesOf(SUPERSEDED_CENTS - 1) as never, new Map([["pi_primary", [{ id: "re_unknown", amount: 50, status: "succeeded" }]], ["pi_sup", [{ id: "re_other_door", amount: SUPERSEDED_CENTS, status: "succeeded" }]]]));
+    const reasons = reasonsOf(planNothingOwedClose({ operation, payment, charges }, ["INVOICE_MISMATCH (error): the invoice is short"]));
+    expect(reasons).toContain("re_unplaced");
+    expect(reasons).toContain("re_unknown");
+    expect(reasons).toContain("less than the");
+    expect(reasons).toContain("Xero dry run: INVOICE_MISMATCH");
+  });
+});
+
+describe("the run: arguments, order, claim and audit", () => {
+  let lockedFacts: { operation: DeadCardRefundOperation; payment: DeadCardRefundPayment; charges: Charge[] };
+
+  function seed(operation = deadRow(), refunds: Refund[] = [otherDoor()], charges = chargesOf(refunds.reduce((total, refund) => total + refund.amountCents, 0))) {
+    lockedFacts = { operation, payment: paymentOf(operation, refunds), charges };
+    mocks.findOperation.mockResolvedValue(operation);
+    mocks.preReadCardCharges.mockResolvedValue(charges.filter((charge) => charge.stripePaymentIntentId).map((charge) => ({ stripePaymentIntentId: charge.stripePaymentIntentId })));
+    mocks.reportPayment.mockResolvedValue(lockedFacts.payment);
+    mocks.reportCharges.mockResolvedValue(charges);
+    mocks.lock.mockImplementation(async () => ({ operation: lockedFacts.operation, payment: lockedFacts.payment, booking: { id: "b-1", lodgeId: "l-1", memberId: "member-owner" } }));
+    mocks.lockedCharges.mockResolvedValue(charges);
+    const listed = stripeAgrees(refunds);
+    mocks.listRefundsOnCardCharge.mockImplementation(async (intent: string) => (listed.get(intent) ?? []).map((refund) => ({ ...refund })));
+  }
+
+  const run = (procedure: "A" | "B" | "C", apply = false, extra: Record<string, unknown> = {}) =>
+    repairDeadCardRefund({ operationId: "op-1", procedure, apply, note: apply ? NOTE : null, actorMemberId: apply ? ACTOR : null, ...extra });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    calls.length = 0;
+    mocks.findMember.mockResolvedValue({ id: ACTOR });
+    mocks.claim.mockResolvedValue({ count: 1 });
+    mocks.createAuditLog.mockResolvedValue(undefined);
+    mocks.recordedRefunds.mockResolvedValue([]);
+    mocks.runBookingXeroRepair.mockResolvedValue({ passes: [] });
+    seed();
+  });
+
+  it.each([
+    [{ procedure: "C", apply: true, note: NOTE, actorMemberId: ACTOR }, "Procedure C only reports"],
+    [{ procedure: "A", apply: true, note: "  ", actorMemberId: ACTOR }, "--note is required"],
+    [{ procedure: "A", apply: true, note: NOTE, actorMemberId: " " }, "--actor <member id> is required"],
+  ] as const)("refuses to start without what an apply needs: %o", async (input, says) => {
+    await expect(repairDeadCardRefund({ operationId: "op-1", ...input })).rejects.toThrow(says);
+    expect(calls).toEqual([]);
+  });
+
+  it("refuses an --actor that is no member, before anything is read or locked", async () => {
+    mocks.findMember.mockResolvedValue(null);
+    await expect(run("A", true)).rejects.toThrow("No member has id member-dev");
+    expect(mocks.findOperation).not.toHaveBeenCalled();
+    expect(calls).toEqual([]);
+  });
+
+  it("reports a card refund that is not there", async () => {
+    mocks.findOperation.mockResolvedValue(null);
+    expect(await run("A")).toMatchObject({ outcome: "refused", messages: ["Card refund not found."], row: null });
+  });
+
+  it("procedure A dry run: reads Stripe on every card charge before the transaction, decides under the lock, and writes nothing", async () => {
+    const report = await run("A");
+    expect(report).toMatchObject({ outcome: "would-write", mode: "dry-run", change: { kind: "owed-lowered", toAmountCents: 4_500 } });
+    expect(calls).toEqual(["stripe:pi_primary", "stripe:pi_sup", "transaction", "lock"]);
+    expect(mocks.runBookingXeroRepair).not.toHaveBeenCalled();
+    expect(report.row).toMatchObject({ kind: "charge-backed", givenUp: true, hasStoredPlan: false });
+    expect(report.payment).toEqual({ amountCents: PRIMARY_CENTS + SUPERSEDED_CENTS, refundedAmountCents: OTHER_DOOR_CENTS, holdsCents: PRIMARY_CENTS + SUPERSEDED_CENTS - OTHER_DOOR_CENTS });
+  });
+
+  it("procedure A apply: claims the dead row on the amount it read, then writes one critical payment audit row naming the actor and the note", async () => {
+    const report = await run("A", true);
+    expect(report).toMatchObject({ outcome: "written", mode: "apply" });
+    expect(calls).toEqual(["stripe:pi_primary", "stripe:pi_sup", "transaction", "lock", "claim", "audit"]);
+    const [claim] = mocks.claim.mock.calls[0] as [{ where: Record<string, unknown>; data: Record<string, unknown> }];
+    expect(claim.where).toMatchObject({ id: "op-1", amountCents: SUPERSEDED_CENTS });
+    expect(claim.data).toEqual({ amountCents: 4_500 });
+    const [audit] = mocks.createAuditLog.mock.calls[0] as [Record<string, unknown>];
+    expect(audit).toMatchObject({
+      action: "booking-payment.card-refund.developer-repair-owed-lowered",
+      memberId: ACTOR,
+      actorMemberId: ACTOR,
+      subjectMemberId: "member-owner",
+      category: "payment",
+      severity: "critical",
+      details: NOTE,
+      entityId: "op-1",
+    });
+    expect(audit.metadata).toMatchObject({ procedure: "A", change: { fromAmountCents: SUPERSEDED_CENTS, toAmountCents: 4_500 } });
+  });
+
+  it("procedure B apply: reads the Xero dry run before the transaction, closes on the dead row's claim with the repair's marker, and audits", async () => {
+    seed(deadRow({ amountCents: 0 }), [otherDoor(SUPERSEDED_CENTS)]);
+    mocks.runBookingXeroRepair.mockResolvedValue({
+      passes: [{ bookings: [{ findings: [{ code: "NOTE_ONLY", severity: "info", summary: "nothing to fix" }] }] }],
+    });
+    const report = await run("B", true);
+    expect(report).toMatchObject({ outcome: "written", change: { kind: "closed" } });
+    expect(calls).toEqual(["stripe:pi_primary", "stripe:pi_sup", "xero-dry-run", "transaction", "lock", "claim", "audit"]);
+    const [claim] = mocks.claim.mock.calls[0] as [{ where: Record<string, unknown>; data: Record<string, unknown> }];
+    expect(claim.where).not.toHaveProperty("amountCents");
+    expect(claim.data).toMatchObject({ status: "SUCCEEDED", lastError: DEAD_CARD_REFUND_REPAIR_CLOSED_MARKER, nextRetryAt: null });
+    expect(mocks.createAuditLog.mock.calls[0][0]).toMatchObject({ action: "booking-payment.card-refund.developer-repair-closed", actorMemberId: ACTOR, details: NOTE });
+  });
+
+  it("procedure B keeps the row open on a Xero finding that is more than information, or a Xero dry run that could not be read", async () => {
+    seed(deadRow({ amountCents: 0 }), [otherDoor(SUPERSEDED_CENTS)]);
+    mocks.runBookingXeroRepair.mockResolvedValue({ passes: [{ bookings: [{ findings: [{ code: "INVOICE_SHORT", severity: "error", summary: "the invoice is short" }] }] }] });
+    const finding = await run("B", true);
+    expect(finding.outcome).toBe("refused");
+    expect(finding.messages.join(" ")).toContain("INVOICE_SHORT (error): the invoice is short");
+    mocks.runBookingXeroRepair.mockRejectedValue(new Error("Xero is not connected"));
+    const unread = await run("B");
+    expect(unread.messages.join(" ")).toContain("The Xero dry run could not be read (Xero is not connected).");
+    expect(mocks.claim).not.toHaveBeenCalled();
+  });
+
+  it("a Stripe read that fails is a difference, never agreement: procedure A refuses", async () => {
+    mocks.listRefundsOnCardCharge.mockRejectedValue(new Error("Stripe is down"));
+    const report = await run("A", true);
+    expect(report.outcome).toBe("refused");
+    expect(report.messages.join(" ")).toContain("could not be read");
+    expect(mocks.claim).not.toHaveBeenCalled();
+  });
+
+  it("uses the Stripe and Xero readers handed in, in place of the real ones", async () => {
+    seed(deadRow({ amountCents: 0 }), [otherDoor(SUPERSEDED_CENTS)]);
+    const listStripeRefunds = vi.fn(async (intent: string) => (intent === "pi_sup" ? [{ id: "re_other_door", amount: SUPERSEDED_CENTS, status: "succeeded" }] : []));
+    const readXeroFindings = vi.fn(async () => []);
+    expect((await run("B", false, { dependencies: { listStripeRefunds, readXeroFindings } })).outcome).toBe("would-write");
+    expect(listStripeRefunds).toHaveBeenCalledTimes(2);
+    expect(readXeroFindings).toHaveBeenCalledWith("b-1");
+    expect(mocks.listRefundsOnCardCharge).not.toHaveBeenCalled();
+    expect(mocks.runBookingXeroRepair).not.toHaveBeenCalled();
+  });
+
+  it("has nothing to do where the charge already holds what the refund owes", async () => {
+    seed(deadRow({ amountCents: 4_500 }));
+    expect(await run("A", true)).toMatchObject({ outcome: "nothing-to-do", next: expect.stringContaining("Paid another way") });
+    expect(mocks.claim).not.toHaveBeenCalled();
+  });
+
+  it("MUTATION: a claim that matches nothing writes no audit row and says the row changed", async () => {
+    mocks.claim.mockResolvedValue({ count: 0 });
+    expect(await run("A", true)).toMatchObject({ outcome: "refused", messages: [DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING] });
+    expect(mocks.createAuditLog).not.toHaveBeenCalled();
+  });
+
+  it("a row already closed has nothing to write; a refusal from the lock is reported; any other error is thrown", async () => {
+    mocks.lock.mockRejectedValueOnce(new DeadCardRefundActionError(DEAD_CARD_REFUND_CLOSED, 409));
+    expect(await run("B", true)).toMatchObject({ outcome: "nothing-to-do", messages: [DEAD_CARD_REFUND_CLOSED] });
+    mocks.lock.mockRejectedValueOnce(new DeadCardRefundActionError("Not this one.", 409));
+    expect(await run("A")).toMatchObject({ outcome: "refused", messages: ["Not this one."] });
+    mocks.lock.mockRejectedValueOnce(new Error("connection lost"));
+    await expect(run("A")).rejects.toThrow("connection lost");
+  });
+
+  describe("procedure C: a report that never locks or writes", () => {
+    it("on a given-up charge-backed row, says what A and B would do", async () => {
+      const report = await run("C");
+      expect(report).toMatchObject({ outcome: "report-only", change: null, next: null });
+      expect(report.messages.join(" ")).toContain("Procedure A would: Lower this refund");
+      expect(report.messages.join(" ")).toContain("Procedure B (before its Xero dry run) would refuse");
+      expect(calls).not.toContain("transaction");
+      expect(mocks.claim).not.toHaveBeenCalled();
+      expect(mocks.createAuditLog).not.toHaveBeenCalled();
+    });
+
+    it("says what A has nothing to do, a closed row, and a row whose payment belongs to another booking", async () => {
+      seed(deadRow({ amountCents: 4_500, status: "SUCCEEDED" }));
+      mocks.reportPayment.mockResolvedValue({ ...lockedFacts.payment, bookingId: "b-other" });
+      const text = (await run("C")).messages.join(" ");
+      expect(text).toContain("This card refund is closed.");
+      expect(text).toContain("its payment belongs to booking b-other");
+    });
+
+    it("on a row still being retried, says it is not waiting for anyone; and on a row whose payment is gone, says so", async () => {
+      seed(deadRow({ status: "PENDING", attempts: 1 }));
+      expect((await run("C")).messages.join(" ")).toContain("has not been given up on");
+      mocks.reportPayment.mockResolvedValue(null);
+      const missing = await run("C");
+      expect(missing.messages).toContain("This card refund's payment was not found.");
+      expect(missing.payment).toBeNull();
+      expect(missing.charges).toEqual([]);
+    });
+
+    it("on a refund out of the organiser's card, names #4361 stage 3 and lists what Stripe holds there, recorded or not", async () => {
+      seed(deadRow({ type: "REFUND_BOOKING_MODIFICATION", idempotencyKey: buildOrganiserChildModificationRefundKey("mod-1"), paymentIntentId: "pi_organiser", paymentTransactionId: null }));
+      mocks.listRefundsOnCardCharge.mockImplementation(async (intent: string) =>
+        intent === "pi_organiser" ? [{ id: "re_known", amount: 1_000, status: "succeeded" }, { id: "re_dashboard", amount: 2_000, status: null }] : [],
+      );
+      mocks.recordedRefunds.mockResolvedValue([{ stripeRefundId: "re_known" }]);
+      const report = await run("C");
+      const text = report.messages.join(" ");
+      expect(report.row?.kind).toBe("organiser-child");
+      expect(text).toContain("#4361 stage 3");
+      expect(text).toContain("re_known 10.00 succeeded;");
+      expect(text).toContain("re_dashboard 20.00 unknown (not recorded in the app)");
+    });
+
+    it("on an old whole-group refund, names #5631; where Stripe cannot be read on its card, says so", async () => {
+      seed(deadRow({ type: "REFUND_BOOKING_MODIFICATION", idempotencyKey: buildGroupSettlementRefundRecoveryIdempotencyKey("settle-1"), paymentIntentId: "pi_group", paymentTransactionId: null }));
+      mocks.listRefundsOnCardCharge.mockImplementation(async (intent: string) => {
+        if (intent === "pi_group") throw new Error("Stripe is down");
+        return [];
+      });
+      const report = await run("C");
+      expect(report.row?.kind).toBe("legacy-group");
+      expect(report.messages.join(" ")).toContain("#5631");
+      expect(report.messages.join(" ")).toContain("Stripe's refunds on pi_group could not be read.");
+    });
+
+    it("on a row that is not a card refund Stuck States lists, says so, with no Stripe refunds there", async () => {
+      seed(deadRow({ type: "CANCEL_PAYMENT_INTENT", idempotencyKey: "pi_cancel_x", paymentIntentId: "pi_cancel", paymentTransactionId: null }));
+      const text = (await run("C")).messages.join(" ");
+      expect(text).toContain("Not a card refund Stuck States lists.");
+      expect(text).toContain("Stripe refunds on pi_cancel: none.");
+    });
+  });
+
+  it("lists a booking's given-up card refunds, oldest first, with the id each procedure takes", async () => {
+    mocks.givenUpRows.mockResolvedValue([{ id: "op-1", type: "REFUND_SUPERSEDED_PAYMENT", amountCents: SUPERSEDED_CENTS, createdAt: RAISED }]);
+    expect(await givenUpCardRefundsOfBooking("b-1")).toEqual([{ operationId: "op-1", type: "REFUND_SUPERSEDED_PAYMENT", amountCents: SUPERSEDED_CENTS, raisedAt: RAISED }]);
+    expect(mocks.givenUpRows.mock.calls[0][0]).toMatchObject({ where: { bookingId: "b-1" }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] });
+  });
+});
