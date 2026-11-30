@@ -312,7 +312,7 @@ function summarizeQueuedPayload(
     }
 
     case "APPLIED_CREDIT_CASH_RETURN":
-      // #5204 (`INV-PAY-170`): a cancelled or given-back booking's overpayment cents going back to their document.
+      // #5204 (`INV-PAY-168`): a cancelled or given-back booking's overpayment cents going back to their document.
       facts.add("Booking", shortId(req.bookingId));
       return {
         title: "Queued: return overpayment credit from Xero invoice",

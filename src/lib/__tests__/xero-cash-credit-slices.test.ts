@@ -1,5 +1,5 @@
 /**
- * #5204 (`INV-PAY-169`): the ledger side of overpayment-backed credit, with the
+ * #5204 (`INV-PAY-167`): the ledger side of overpayment-backed credit, with the
  * rows held in memory: what each credit row has given to slices, the slices a
  * plan writes, and what a draw must wait for while cents are on their way back.
  * The hand-back itself is in `xero-cash-credit-allocation.test.ts`; the same
@@ -74,7 +74,7 @@ describe("what each credit row has given to cash slices (#5204)", () => {
   });
 });
 
-describe("the hand-back's guards (INV-PAY-169)", () => {
+describe("the hand-back's guards (INV-PAY-167)", () => {
   const tx = (overrides: Record<string, unknown>) => ({
     memberCreditCashAllocation: {
       findMany: vi.fn(async () => [row(), row({ id: "slice_2" })]),

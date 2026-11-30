@@ -1,5 +1,5 @@
 /**
- * #5204 (`INV-PAY-169`, `INV-PAY-170`): the spend and the return worker of
+ * #5204 (`INV-PAY-167`, `INV-PAY-168`): the spend and the return worker of
  * overpayment-backed credit, step by step, against the stateful Xero fake
  * (`src/test/providers/xero-fake.ts`) behind the real client seam. The slice
  * rows are held in memory, so this runs in the ordinary unit suite. No live
@@ -196,7 +196,7 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-describe("spending overpayment-backed credit on a booking invoice (INV-PAY-169)", () => {
+describe("spending overpayment-backed credit on a booking invoice (INV-PAY-167)", () => {
   it("allocates each waiting slice from its own document, under the slice's key, and records Xero's allocation id", async () => {
     const prepaymentId = fake.createCashCredit("prepayment", "PREPAYMENT", contactId, 3_000, "2026-06-02").cashCreditID;
     state.slices = [slice(), slice({ id: "slice_2", heldCents: 2_000, generation: 4, xeroCashCredit: { kind: "PREPAYMENT", xeroDocumentId: prepaymentId } })];
@@ -416,7 +416,7 @@ describe("spending overpayment-backed credit on a booking invoice (INV-PAY-169)"
   });
 });
 
-describe("returning overpayment-backed credit to its document (INV-PAY-169, INV-PAY-170)", () => {
+describe("returning overpayment-backed credit to its document (INV-PAY-167, INV-PAY-168)", () => {
   /** The whole 60.00 slice handed back by the restoration, its allocation recorded. */
   const handedBackInFull = () => {
     const allocationId = allocated("spend", 6_000);
