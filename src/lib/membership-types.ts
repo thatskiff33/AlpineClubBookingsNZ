@@ -510,18 +510,13 @@ export type RoleDefaultSubscriptionBehaviors = Readonly<
 
 /** Overlays the club's stored built-in rows on the seed values. */
 export function roleDefaultSubscriptionBehaviors(
-  storedRows: ReadonlyArray<{
-    key: string;
-    subscriptionBehavior: MembershipTypeSubscriptionBehavior;
-  }>,
+  storedRows: ReadonlyArray<{ key: string; subscriptionBehavior: MembershipTypeSubscriptionBehavior }>,
 ): RoleDefaultSubscriptionBehaviors {
   const behaviors = Object.fromEntries(
     BUILT_IN_MEMBERSHIP_TYPES.map((type) => [type.key, type.subscriptionBehavior]),
   ) as Record<BuiltInMembershipTypeKey, MembershipTypeSubscriptionBehavior>;
   for (const row of storedRows) {
-    if (isBuiltInMembershipTypeKey(row.key)) {
-      behaviors[row.key] = row.subscriptionBehavior;
-    }
+    if (isBuiltInMembershipTypeKey(row.key)) behaviors[row.key] = row.subscriptionBehavior;
   }
   return behaviors;
 }

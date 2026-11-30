@@ -9,27 +9,27 @@ transaction rolled back whole; a shared catch would also cover the enqueue that
 runs after charges commit.
 
 file: src/app/api/admin/members/export/route.ts
-lines: 531
+lines: 535
 reason: loads the stored role-default types beside the liability settings and
   passes them to the SQL filter and the per-row status.
 
 function: src/app/api/admin/members/export/route.ts#GET
-lines: 469
+lines: 473
 reason: loads the stored role-default types beside the liability settings and
   passes them to the SQL filter and the per-row status.
 
 file: src/app/api/admin/subscriptions/route.ts
-lines: 364
+lines: 371
 reason: loads the stored role-default types beside the liability settings for
   the SQL filter and the per-row flag and note.
 
 file: src/lib/admin-members-service.ts
-lines: 1669
+lines: 1671
 reason: the members list loads the stored role-default types beside the
   liability settings and passes them to the SQL filter and the per-row status.
 
 function: src/lib/admin-members-service.ts#listAdminMembers
-lines: 932
+lines: 934
 reason: the members list loads the stored role-default types beside the
   liability settings and passes them to the SQL filter and the per-row status.
 
