@@ -1,4 +1,4 @@
-// #5268 (`INV-PAY-167`): the developer's repair of a dead card refund, as unit
+// #5268 (`INV-PAY-169`): the developer's repair of a dead card refund, as unit
 // tests with Prisma, the row's locks, Stripe and the Xero dry run mocked. The
 // decisions (`planOwedShrink`, `planNothingOwedClose`) are pure and run on the
 // real owed-figure helpers; the run (`repairDeadCardRefund`) is checked for its

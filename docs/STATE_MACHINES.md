@@ -6001,7 +6001,7 @@ DEAD -> SUCCEEDED     (#5268 developer repair, procedure B
                        the app's, and the booking's Xero dry run finds nothing
                        to fix; the same status-guarded claim; lastError is the
                        developer-repair marker; no money, journal, Stripe or
-                       Xero change; audited under `payment`; INV-PAY-167)
+                       Xero change; audited under `payment`; INV-PAY-169)
 DEAD -> DEAD          (#5268 developer repair, procedure A: a plan-less
                        superseded refund's amountCents lowered to what its
                        charge holds, where the rest already went back to the
@@ -6009,7 +6009,7 @@ DEAD -> DEAD          (#5268 developer repair, procedure A: a plan-less
                        the amount read; status, attempts and plan unchanged, so
                        "Paid another way" then closes it; no money, journal,
                        Stripe or Xero change; audited under `payment`;
-                       INV-PAY-167)
+                       INV-PAY-169)
 ```
 
 The three settlements of a dead row - "Paid another way", "Nothing left

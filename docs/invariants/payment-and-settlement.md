@@ -4117,7 +4117,7 @@ the `organiser-extra-*` suites and `xero-booking-repair-organiser-billing.test.t
 - **Nothing left owed.** A dead row owing nothing, nothing of its own unsent, is
   listed while refunds attributed to it exist, and closes to `SUCCEEDED` naming
   them; it moves no money and makes no Stripe or Xero call. A $0 off the
-  payment's cap alone is `INV-PAY-167`'s. Re-checked under the locks against what
+  payment's cap alone is `INV-PAY-169`'s. Re-checked under the locks against what
   the treasurer saw.
 - **Try the card again** re-arms it (`rearmedPaymentRecoveryOperationData`); the
   runner's preflight reads Stripe first. Outside Stripe's key window, unless a
@@ -4128,7 +4128,7 @@ the `organiser-extra-*` suites and `xero-booking-repair-organiser-billing.test.t
   any failed-later row on the payment, open or paid (#4492); a counted,
   unstamped, unmarked refund Stripe lists from this booking's same door
   (unreadable refuses); or a moved owed figure or plan. Where that close is
-  refused, #4492 says so; only the charge-fill rule needs `INV-PAY-167`.
+  refused, #4492 says so; only the charge-fill rule needs `INV-PAY-169`.
 - **One row, one winner.** All, with `INV-PAY-153`, share `lockDeadCardRefundRow`
   (`lock(1)`, row, Payment row) and its claim: dead, on the plan read. A closed
   row is never re-armed, nor a re-armed one closed until given up again. Each is
@@ -4294,7 +4294,7 @@ Proven by `cancellation-credit-event.realdb.test.ts` and `member-credit.test.ts`
 - Proven by `card-refund-group-settle.test.ts`, its `.realdb` suite and
   `dead-card-refunds-panel.test.tsx`.
 
-## INV-PAY-167
+## INV-PAY-169
 
 **Related: `INV-PAY-149`**, **`INV-PAY-153`**, **`INV-PAY-122`**,
 **`INV-PAY-145`**.

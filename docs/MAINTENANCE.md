@@ -2920,7 +2920,7 @@ card again** or **Nothing left owed**. A few rows none of those can settle.
 Each one says which procedure below applies, and that guide lists every such
 state and how a refund gets there.
 
-**The tool never moves money and never writes to Xero** (`INV-PAY-167`). It
+**The tool never moves money and never writes to Xero** (`INV-PAY-169`). It
 asks Stripe for nothing but a list of refunds, posts nothing to the booking
 ledger and changes no refunded total. It only corrects the refund's record so
 that a button can settle it, or closes a refund on proof that nothing is owed.
