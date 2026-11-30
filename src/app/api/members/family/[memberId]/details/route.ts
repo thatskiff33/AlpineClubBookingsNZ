@@ -190,7 +190,16 @@ export async function PUT(
     select: DELEGATED_MEMBER_SELECT,
   });
 
-  if (!target || !target.active) {
+  // #5459: shared family membership first. A member outside the requester's
+  // family groups answers exactly as an unknown or inactive id, so the refusal
+  // never says whether that member has their own login.
+  const sharedFamilyGroupIds = target
+    ? getSharedFamilyGroupIds(
+        requester.familyGroupMemberships,
+        target.familyGroupMemberships,
+      )
+    : [];
+  if (!target || !target.active || sharedFamilyGroupIds.length === 0) {
     return NextResponse.json(
       { error: "Family member not found" },
       { status: 404 },
@@ -202,19 +211,6 @@ export async function PUT(
       {
         error:
           "Members with their own login must sign in and confirm their own details",
-      },
-      { status: 403 },
-    );
-  }
-
-  const sharedFamilyGroupIds = getSharedFamilyGroupIds(
-    requester.familyGroupMemberships,
-    target.familyGroupMemberships,
-  );
-  if (sharedFamilyGroupIds.length === 0) {
-    return NextResponse.json(
-      {
-        error: "You can only confirm details for members in your family group",
       },
       { status: 403 },
     );

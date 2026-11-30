@@ -95,10 +95,8 @@ import {
   liveChargeWhere,
   membershipChargeNeedsNoInvoice,
 } from "@/lib/subscription-charge-already-paid";
-import {
-  readXeroInvoiceEmailInstruction,
-  type XeroInvoiceEmailInstruction,
-} from "@/lib/xero-invoice-email-instruction";
+import { readXeroInvoiceEmailInstruction, type XeroInvoiceEmailInstruction } from "@/lib/xero-invoice-email-instruction";
+import { markBookingInvoiceCreatesAskedByEdit } from "@/lib/xero-booking-invoice-asked-by-edit";
 import {
   getQueuedOutboxExpectedOperation,
   readQueuedOutboxRequestFor,
@@ -587,6 +585,7 @@ export async function enqueueXeroBookingInvoiceOperation(
     },
   });
 
+  await markBookingInvoiceCreatesAskedByEdit(bookingId, booking.payment.id, existingQueuedOperation, options.invoiceEmailDelivery);
   if (existingQueuedOperation) {
     return {
       queueOperationId: existingQueuedOperation.id,

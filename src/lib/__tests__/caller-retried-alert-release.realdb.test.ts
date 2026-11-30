@@ -4,7 +4,7 @@
  * the email retry cron's guarded claim and that release never both win a row.
  *
  * The cron's claim is issued here with the cron's own guard
- * (`emailRetryClaimWhere`, `cron-email-retry.ts`) rather than by running the
+ * (`emailRetryClaimWhere`, `email/retry-selection.ts`) rather than by running the
  * cron, because the whole cron refuses to send on a harness that is not the
  * club's live site, and that refusal is the point of it. The
  * release is the real `releaseUnreceivedAlertCopies`. Row locks are real, and
@@ -27,7 +27,7 @@ const TEMPLATE = "admin-unrecognised-stripe-payment";
 
 let prisma: (typeof import("@/lib/prisma"))["prisma"];
 let releaseUnreceivedAlertCopies: (typeof import("@/lib/email/caller-retried-alert"))["releaseUnreceivedAlertCopies"];
-let emailRetryClaimWhere: (typeof import("@/lib/cron-email-retry"))["emailRetryClaimWhere"];
+let emailRetryClaimWhere: (typeof import("@/lib/email/retry-selection"))["emailRetryClaimWhere"];
 
 (RUN ? describe : describe.skip)("releasing a caller-retried alert nobody received - real PostgreSQL (#4669)", { timeout: 120_000 }, () => {
   const deleteFixtures = () => prisma.emailLog.deleteMany({ where: { subject: SUBJECT } });
@@ -85,7 +85,7 @@ let emailRetryClaimWhere: (typeof import("@/lib/cron-email-retry"))["emailRetryC
     process.env.DATABASE_URL = RACE_DB_URL;
     ({ prisma } = await import("@/lib/prisma"));
     ({ releaseUnreceivedAlertCopies } = await import("@/lib/email/caller-retried-alert"));
-    ({ emailRetryClaimWhere } = await import("@/lib/cron-email-retry"));
+    ({ emailRetryClaimWhere } = await import("@/lib/email/retry-selection"));
     await deleteFixtures();
   }, 60_000);
 
