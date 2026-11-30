@@ -410,7 +410,7 @@ export type PrimaryInvoiceEditTiming =
  * resolver's own filter, so within the matched set the flag is unambiguous.
  *
  * A REAL mint's payload never carries it: it writes `invoice`, `payment`,
- * `paymentSkipped` and `invoiceEmailSkipped`, none of which is a bare `skipped`.
+ * `paymentSkipped` and `invoiceSendSkipped`, none of which is a bare `skipped`.
  */
 function isReAssertedInvoiceCompletion(operation: XeroOperationRecord) {
   return readJsonRecord(operation.responsePayload)?.skipped === true;

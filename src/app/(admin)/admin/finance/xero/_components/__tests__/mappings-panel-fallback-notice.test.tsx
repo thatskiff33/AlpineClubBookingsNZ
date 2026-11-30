@@ -206,10 +206,11 @@ describe("the goodwill fallback notice (#2717)", () => {
     mountPanel(mappingRows({}));
     await screen.findByText("Goodwill & Write-Offs");
     fireEvent.click(screen.getByRole("button", { name: /edit mappings/i }));
-    // Twice: the goodwill picker, and Hut Fee Refunds, which accepts expense
-    // accounts too (#5235). Stripe Fees wants type EXPENSE, so not there.
+    // Three times: the goodwill picker, Hut Fee Refunds, which accepts expense
+    // accounts too (#5235), and Stripe Fees, which takes the whole expense
+    // class as goodwill does (#5567).
     await waitFor(() => {
-      expect(screen.getAllByText("429 - General Expenses")).toHaveLength(2);
+      expect(screen.getAllByText("429 - General Expenses")).toHaveLength(3);
     });
   });
 });

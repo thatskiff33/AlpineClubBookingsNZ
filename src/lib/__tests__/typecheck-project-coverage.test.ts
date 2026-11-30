@@ -214,6 +214,13 @@ const DECLARED_JAVASCRIPT_MODULES = [
     load: () => import("../../../scripts/ci/playwright-results-file.mjs"),
   },
   {
+    // #5611: the legacy route's runtime proof; its tables and checks are run
+    // locally by legacy-route-cookies-static.test.ts.
+    module: "scripts/ci/legacy-route-caddy-proof.mjs",
+    declaration: "scripts/ci/legacy-route-caddy-proof.d.mts",
+    load: () => import("../../../scripts/ci/legacy-route-caddy-proof.mjs"),
+  },
+  {
     module: "scripts/ci/summarise-playwright-flaky.mjs",
     declaration: "scripts/ci/summarise-playwright-flaky.d.mts",
     load: () => import("../../../scripts/ci/summarise-playwright-flaky.mjs"),

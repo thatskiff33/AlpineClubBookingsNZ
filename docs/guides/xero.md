@@ -299,7 +299,15 @@ one button that reaches Xero at all only asks it a question.
 
 Each account mapping offers only the kind of Xero account it can use: a bank
 mapping lists bank accounts, an income mapping lists revenue accounts, and so
-on. **Hut Fee Refunds**, the account refund credit notes are coded to, takes
+on.
+
+**Stripe Fees**, which is optional, lists every expense account whatever type
+Xero gives it: expense, overhead, direct costs or depreciation (#5567). A club
+that books card fees to an overhead account, such as Bank Fees, can choose it.
+Save still refuses an account that is not an expense account at all, such as a
+bank or liability account.
+
+**Hut Fee Refunds**, the account refund credit notes are coded to, takes
 either kind your club prefers (#5235), and its list is headed **Revenue
 accounts** and **Expense accounts**:
 

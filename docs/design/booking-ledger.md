@@ -359,9 +359,9 @@ The planner is `booking-ledger-cancellation-posting.ts`, the writer calls
 **The review closure's re-price and the admin price rebase are one event.**
 `rebaseBookingPriceFromStrands` has exactly one caller, the closure of an
 `EDIT_FINANCIAL_REVIEW`, so the two rows below post once. Its before is the
-ledger's own live lines — an open review fences every edit door
-(`INV-PAY-066`), and the one door it does not fence, the admin date shift,
-posts its own lines in step — and the sum
+ledger's own live lines — an open review fenced every edit door until #4344
+wave C2 (`INV-PAY-066`), and the one door it did not fence, the admin date
+shift, posts its own lines in step — and the sum
 check (the lines must equal the re-base's own movement of the final price)
 proves the ledger was in step rather than assuming it. The completion takes
 `lock(1)` as its first lock for this (`docs/CONCURRENCY_AND_LOCKING.md`).
@@ -921,7 +921,7 @@ No row is "unknown". Codes:
 | 070, 063, 071, 072 | L | the Xero leg bills the anchor's slice; a shortfall is a slice whose lines post after the invoice was sent |
 | 064 | L | recovery replays close debt only when an ask row exists — unchanged in shape, `owed(b)` replaces the stored figure |
 | 065 | L | a card refund caps at Σ `CARD_CAPTURE` − Σ `CARD_REFUND` for the anchor, derived |
-| 066 | U | the four doors an open review fences; DB constraints unchanged |
+| 066 | U | the edit fence an open review held (retired by #4344 wave C2); DB constraints unchanged |
 | 002–008 | U | credit election and $0 settlement; 007's "$0 settle" posts no settlement line and `owed(b) = 0` |
 | 013, 014, 015 | U | Stripe and IB paths stay distinct; the line records the method, the anchor the provider |
 | 016, 017 | U | holds and hold-expiry release (§5.2: no line) |

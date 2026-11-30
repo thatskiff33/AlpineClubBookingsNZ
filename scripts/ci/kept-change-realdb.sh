@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Disposable, loopback-only PostgreSQL proof for #4324, #3403, #4930, #4069, #5239, #5298, #5391 and #5204 in Sekreton.
+# Disposable, loopback-only PostgreSQL proof for #4324, #3403, #4930, #4069, #5239, #5298, #5297, #5391 and #5204 in Sekreton.
 set -euo pipefail
 
 # The cluster start lives in one sourced helper (INV-SSOT); it sets pg_dir,
@@ -31,6 +31,8 @@ files=(
   src/lib/__tests__/unpaid-edit-change-fee-owed.realdb.test.ts
   # #5288: an unlinked Internet Banking booking's edit increase is asked for.
   src/lib/__tests__/ib-unlinked-fee-ask.realdb.test.ts
+  # #5529: the guest-add door asks for it the same way.
+  src/lib/__tests__/ib-unlinked-guest-add-ask.realdb.test.ts
   src/lib/__tests__/price-preserving-edit-preview-save.realdb.test.ts
   src/lib/__tests__/edit-quoted-figures.realdb.test.ts
   # #4930: exercise reconciliation, cancellation and group settlement after
@@ -40,6 +42,9 @@ files=(
   src/lib/__tests__/booking-ledger-group-settlement.realdb.test.ts
   # #5255: the once-ever alert sweep's give-back against the alert's email row.
   src/lib/__tests__/admin-alert-once-sweep.realdb.test.ts
+  # #5297: an alert raised while the database refuses every call, spooled to
+  # disk and sent once by the sweep when it answers.
+  src/lib/__tests__/admin-alert-db-outage.realdb.test.ts
   # #5391: two account mapping saves, and a save beside the import's key holder.
   src/lib/__tests__/xero-account-mapping-save-race.realdb.test.ts
   # #5298: an email a crash left QUEUED, recovered once or flagged, and the
