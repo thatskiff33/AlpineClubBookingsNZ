@@ -22,7 +22,7 @@ reason: the inbound allocation reconcile counts overpayment-covered cents in
   separate reader would let the two figures be taken at different moments.
 
 file: src/lib/xero-operation-retry.ts
-lines: 2069
+lines: 2070
 reason: the overpayment return is retried through the same applied-credit
   requeue path as the allocation and the deallocation, one branch beside each.
 
