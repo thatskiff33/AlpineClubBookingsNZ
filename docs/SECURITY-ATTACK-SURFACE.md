@@ -732,7 +732,9 @@ incident can rely on the following:
   administrator, with no field that could hold a secret
   (`src/lib/two-factor-audit.ts`). There is no compare-and-set here.
   `two-factor-secret-census.test.ts` pins every writer of those fields and of
-  the recovery-code table, so a new one cannot land unaudited unseen. The member
+  the recovery-code table, so a new one cannot land unaudited unseen. It also
+  pins the sign-in claim of `Member.totpLastAcceptedStep` and holds every
+  writer of the secret to setting that step (#5610, `INV-AUTH-014`). The member
   sees the generic event on their own timeline; it declares no member-facing
   text.
 

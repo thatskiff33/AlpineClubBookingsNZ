@@ -7,6 +7,7 @@ const harness = vi.hoisted(() => ({
   readFileSync: vi.fn(),
   mkdirSync: vi.fn(),
   writeFileSync: vi.fn(),
+  renameSync: vi.fn(),
 }));
 
 vi.mock("node:fs", () => ({ default: {
@@ -14,6 +15,7 @@ vi.mock("node:fs", () => ({ default: {
   readFileSync: harness.readFileSync,
   mkdirSync: harness.mkdirSync,
   writeFileSync: harness.writeFileSync,
+  renameSync: harness.renameSync,
 } }));
 
 // Execute the helper's actual branching and form interactions. Only Playwright's
@@ -30,7 +32,15 @@ vi.mock("@playwright/test", () => {
     not: { toHaveText: async () => {} },
   });
   return { expect: Object.assign(assertion, {
-    poll: (probe: () => Promise<string>, options: { message: string }) => ({
+    poll: (probe: () => unknown, options: { message: string }) => ({
+      // #5610: the authenticator helper waits for the clock this way.
+      toBeGreaterThanOrEqual: async (target: number) => {
+        for (let attempt = 0; attempt < 4; attempt++) {
+          if ((await probe() as number) >= target) return;
+          await harness.pollPending?.();
+        }
+        throw new Error(options.message);
+      },
       not: { toBe: async (pending: string) => {
         // Bounded deterministic retries: the test controls when navigation and
         // DOM rendering proceed, instead of relying on elapsed time or sleeps.
@@ -44,7 +54,8 @@ vi.mock("@playwright/test", () => {
   }) };
 });
 
-import { loginPersona, signIn, submitLoginForm } from "../../../e2e/helpers/auth";
+import { acceptableTotpCode, loginPersona, signIn, submitLoginForm } from "../../../e2e/helpers/auth";
+import * as OTPAuth from "otpauth";
 
 const EMAIL = "scoped@demo.alpineclub.test";
 const SECRET = "JBSWY3DPEHPK3PXP";
@@ -165,7 +176,10 @@ describe("settled E2E persona sign-in (#4020)", () => {
     expect(browser.clicks).toEqual(path.endsWith("enroll")
       ? ["Sign in", "Enroll", "Continue"] : ["Sign in", "Verify"]);
     expect(browser.page.url()).toBe("http://local.test/admin/payments");
-    if (path.endsWith("enroll")) expect(harness.writeFileSync).toHaveBeenCalledOnce();
+    if (path.endsWith("enroll")) {
+      const personaWrites = harness.writeFileSync.mock.calls.filter(([file]) => String(file).endsWith(".two-factor.json"));
+      expect(personaWrites).toHaveLength(1);
+    }
   });
 
   it("re-enters the verified destination through the server gate before accepting a scoped layout", async () => {
@@ -262,5 +276,57 @@ describe("settled E2E persona sign-in (#4020)", () => {
     const browser = mockPage("/change-password");
     await submitLoginForm(browser.page, EMAIL);
     expect(browser.page.url()).toBe("http://local.test/change-password");
+  });
+});
+
+// #5610: the app accepts each authenticator code once, so the suite's codes
+// come from one helper that never repeats a step for a secret.
+describe("acceptableTotpCode returns a code the app will accept (#5610)", () => {
+  const PERIOD_MS = 30_000;
+  const stepNow = () => Math.floor(Date.now() / PERIOD_MS);
+  const codeAt = (step: number) =>
+    OTPAuth.HOTP.generate({ secret: OTPAuth.Secret.fromBase32(SECRET), counter: step });
+  /** The step the helper last recorded, read from the record it wrote. */
+  const recorded = () => JSON.parse(String(harness.writeFileSync.mock.calls.at(-1)?.[1])).step as number;
+  const lastUsed = (step: number | null) => {
+    harness.existsSync.mockReturnValue(step !== null);
+    harness.readFileSync.mockReturnValue(JSON.stringify({ step }));
+  };
+
+  it("uses the current step for a secret with none recorded, and records it before returning", async () => {
+    lastUsed(null);
+    await expect(acceptableTotpCode(SECRET)).resolves.toBe(codeAt(stepNow()));
+    expect(recorded()).toBe(stepNow());
+    expect(harness.renameSync).toHaveBeenCalledOnce();
+  });
+
+  it("uses the current step when the last one used is behind it", async () => {
+    lastUsed(stepNow() - 3);
+    await expect(acceptableTotpCode(SECRET)).resolves.toBe(codeAt(stepNow()));
+  });
+
+  it("MUTATION: uses the next step, once, when the current step is already used", async () => {
+    lastUsed(stepNow());
+    await expect(acceptableTotpCode(SECRET)).resolves.toBe(codeAt(stepNow() + 1));
+    expect(recorded()).toBe(stepNow() + 1);
+  });
+
+  it("MUTATION: waits for the clock to reach a used next step, then uses the step after", async () => {
+    const start = Date.now();
+    lastUsed(stepNow() + 1);
+    harness.pollPending = async () => { vi.setSystemTime(Date.now() + PERIOD_MS); };
+    try {
+      const code = await acceptableTotpCode(SECRET);
+      expect(stepNow()).toBe(Math.floor(start / PERIOD_MS) + 1);
+      expect(code).toBe(codeAt(stepNow() + 1));
+      expect(recorded()).toBe(stepNow() + 1);
+    } finally {
+      vi.setSystemTime(start);
+    }
+  });
+
+  it("refuses a record further ahead than the app's window", async () => {
+    lastUsed(stepNow() + 2);
+    await expect(acceptableTotpCode(SECRET)).rejects.toThrow("ahead of the clock");
   });
 });

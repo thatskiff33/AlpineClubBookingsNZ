@@ -63,7 +63,10 @@ club's policy you may be required to set it up on first sign-in.
   (or type the setup key shown under it) and enter the 6-digit code to enrol.
   You are shown **recovery codes** — save them somewhere safe; they are your
   way back in if you lose the app. Use **Regenerate codes** to issue a fresh
-  set (the old ones stop working).
+  set (the old ones stop working). Each code from the app works once: the code
+  you enrol with, or sign in or confirm it's you with, is not accepted again,
+  so for the next time wait for the app to show a new code (a new one appears
+  every 30 seconds).
 - **Email code:** where the club uses email-based 2FA, a code is emailed to you
   at sign-in.
 
@@ -154,6 +157,7 @@ The **Privacy & Data** section gives you two rights:
 | Your new password is rejected as found in a data breach | That exact password is on a public list of leaked passwords, so attackers are likely to try it | Choose a different password you have not used on another site |
 | Your email change did not take effect | You have not clicked the verification link on the **new** address | Check the new inbox (and spam) and click the link |
 | You lost your authenticator app | 2FA cannot generate a code | Use a saved **recovery code** to sign in, then regenerate codes; if you have none, contact the club office |
+| A correct authenticator code is refused | Each code works once, and you already used this one (for example, signing in twice within half a minute) | Wait for your app to show the next code and enter that one |
 | You do not see "Email me a sign-in link" or "Continue with Google" | Your club has not enabled that method | Sign in with your password; ask the club if you expected it |
 | "Trouble signing in? Reference: XXXXXXXX" on the login page | A server-side session failure bounced you back | Quote that reference code to an admin so they can find the recorded cause |
 | You are asked to sign in again although you were using the site | For security, every sign-in lasts a fixed time set by your club (7 days unless it chose otherwise), however much you use the site | Sign in again; your bookings and settings are unchanged |
