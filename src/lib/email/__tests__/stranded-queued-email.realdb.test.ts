@@ -23,10 +23,13 @@
  *    previous release's retry job claimed. A takeover alert is released like
  *    a caller-retried one (#5496 re-review), and a sender or a replay that
  *    stalls inside its hand-over past the threshold is flagged, and its late
- *    SENT or FAILED write leaves the flag.
+ *    SENT or FAILED write leaves the flag (the replay's SENT since #5569).
+ *    When an officer's Try again starts a new attempt on that row, the old
+ *    replay's late SENT leaves the new attempt's outcome and alert alone.
  *
  * Only the delivery policy and the mail transport are replaced (a harness is
- * never the club's live site, and no provider is contacted). Ordinary Vitest
+ * never the club's live site, and no provider is contacted); officer alerts
+ * pass through a spy that only records them. Ordinary Vitest
  * runs skip the file; Sekreton's `kept-change-realdb` check runs it against a
  * disposable loopback PostgreSQL. It cleans its own `race-5298` rows. Officer
  * alerts may reach admins other suites left behind, so sends are counted by
@@ -58,6 +61,14 @@ const transport = vi.hoisted(() => ({
   resumeStalled: null as null | ((outcome: "throws" | "returns") => void),
 }));
 
+// A pass-through spy, so a case can see which officer alerts were raised
+// whether or not the shared database holds any admins to receive them.
+const alerts = vi.hoisted(() => ({ raised: vi.fn() }));
+vi.mock("@/lib/email/delivery-failed-alert", async (importOriginal) => {
+  const actual = (await importOriginal()) as typeof import("@/lib/email/delivery-failed-alert");
+  alerts.raised.mockImplementation(actual.alertOfficersOfUndeliveredEmail);
+  return { ...actual, alertOfficersOfUndeliveredEmail: alerts.raised };
+});
 vi.mock("@/lib/environment-delivery-policy", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/environment-delivery-policy")),
   resolveDeliveryPolicy: vi.fn(async () => ({ kind: "allow", grounds: "production", clearance: {} })),
@@ -92,14 +103,20 @@ const CALLER_RETRIED_TEMPLATE = "admin-bank-transfer-settlement-figure";
 const TAKEOVER_TEMPLATE = "admin-superseded-payment-refund";
 const THIRTY_ONE_MINUTES = 31 * 60_000;
 const FIRST_CREATED = new Date(Date.UTC(2000, 0, 1));
+const OFFICER_ID = `${P}-officer`;
+const REQUEUE_ACTION = "email.failure.requeued";
 
 let prisma: (typeof import("@/lib/prisma"))["prisma"];
 let sendEmail: (typeof import("@/lib/email/core"))["sendEmail"];
 let handover: typeof import("@/lib/email/handover");
 let retryFailedEmails: (typeof import("@/lib/cron-email-retry"))["retryFailedEmails"];
+let review: typeof import("@/lib/email-failure-review");
 
 (RUN ? describe : describe.skip)("an email a crash left QUEUED - real PostgreSQL (#5298)", { timeout: 120_000 }, () => {
-  const deleteFixtures = () => prisma.emailLog.deleteMany({ where: { subject: SUBJECT } });
+  const deleteFixtures = async () => {
+    await prisma.auditLog.deleteMany({ where: { action: REQUEUE_ACTION, actorMemberId: OFFICER_ID } });
+    await prisma.emailLog.deleteMany({ where: { subject: SUBJECT } });
+  };
   const read = (id: string) => prisma.emailLog.findUniqueOrThrow({ where: { id } });
   const sendsTo = (to: string) =>
     transport.sendMail.mock.calls.filter(([message]) => (message as { to: string }).to === to).length;
@@ -161,11 +178,13 @@ let retryFailedEmails: (typeof import("@/lib/cron-email-retry"))["retryFailedEma
     ({ sendEmail } = await import("@/lib/email/core"));
     handover = await import("@/lib/email/handover");
     ({ retryFailedEmails } = await import("@/lib/cron-email-retry"));
+    review = await import("@/lib/email-failure-review");
     await deleteFixtures();
   }, 60_000);
 
   beforeEach(async () => {
     await deleteFixtures();
+    alerts.raised.mockClear();
     transport.sendMail.mockReset();
     transport.sendMail.mockResolvedValue({ messageId: `${P}-message` });
     transport.crashNext = false;
@@ -317,11 +336,13 @@ let retryFailedEmails: (typeof import("@/lib/cron-email-retry"))["retryFailedEma
     expect(sendsTo(to)).toBe(1);
   });
 
-  // The same for the retry job's own replay (`recordReplayFailure`): a replay
-  // that stalls past the threshold is flagged by the next run's sweep, and its
-  // late failure must not set its attempts back below the ceiling.
-  it("keeps the flag on a replay that stalled past the threshold and then failed", async () => {
-    const to = `stalled-replay@${P}.test`;
+  // The same for the retry job's own replay: a replay that stalls past the
+  // threshold is flagged by the next run's sweep. Its late failure
+  // (`recordReplayFailure`) must not set its attempts back below the ceiling,
+  // and its late SENT write (`recordReplaySent`, #5569) must not mark a flagged
+  // row sent while an officer's Try again may be sending it again.
+  it.each(["throws", "returns"] as const)("keeps the flag on a replay that stalled past the threshold, whose send then %s", async (outcome) => {
+    const to = `stalled-replay-${outcome}@${P}.test`;
     const row = await recorded(to, { status: "FAILED" });
     const stalled = stallNextSendMail();
     const firstRun = retryFailedEmails();
@@ -333,13 +354,72 @@ let retryFailedEmails: (typeof import("@/lib/cron-email-retry"))["retryFailedEma
     const flagged = await read(row.id);
     expect(flagged).toEqual(expect.objectContaining({ status: "FAILED", attempts: 3, handoverState: "UNCONFIRMED" }));
 
-    stalled.finish!("throws");
-    await firstRun;
+    stalled.finish!(outcome);
+    // A late copy the mail server accepted still counts as sent (rows other
+    // suites left may add to either count); its write matched nothing, so the
+    // row is as the sweep left it.
+    const late = await firstRun;
+    expect(outcome === "returns" ? late.succeeded : late.failed).toBeGreaterThanOrEqual(1);
     expect(await read(row.id)).toEqual(flagged);
 
     moveClock(THIRTY_ONE_MINUTES);
     await retryFailedEmails();
     expect(sendsTo(to)).toBe(1);
+  });
+
+  // #5569, the changelog's case: an officer presses Try again on the flagged
+  // row, and the next run claims it and sends again while the old replay is
+  // still stalled. The old replay's late SENT must change nothing, and the new
+  // attempt's FAILED write and its officer alert must land. The row starts at
+  // attempts 2, so both claims write attempts 3 and only the claim's stamp
+  // tells them apart. The late SENT arriving while the new attempt is still
+  // sending is the order a guard without the stamp would get wrong.
+  it.each([
+    ["while the new attempt is still sending", "in-flight"],
+    ["after the new attempt failed", "after"],
+  ] as const)("leaves an officer's Try again to its own outcome when an old replay's SENT arrives late, %s", async (_label, order) => {
+    const to = `try-again-${order}@${P}.test`;
+    const row = await recorded(to, { status: "FAILED", attempts: 2 });
+    const oldReplay = stallNextSendMail();
+    const firstRun = retryFailedEmails();
+    await vi.waitFor(() => expect(oldReplay.finish).toBeDefined(), { timeout: 30_000 });
+
+    moveClock(THIRTY_ONE_MINUTES);
+    await retryFailedEmails();
+    expect(await read(row.id)).toEqual(expect.objectContaining({ status: "FAILED", attempts: 3, handoverState: "UNCONFIRMED" }));
+
+    await review.requeueExhaustedEmailFailure(row.id, { requestedByMemberId: OFFICER_ID });
+    const newAttempt = stallNextSendMail();
+    const secondRun = retryFailedEmails();
+    await vi.waitFor(() => expect(newAttempt.finish).toBeDefined(), { timeout: 30_000 });
+    const claimedAgain = await read(row.id);
+    expect(claimedAgain).toEqual(expect.objectContaining({ status: "QUEUED", handoverState: "STARTED", attempts: 3 }));
+
+    let settled: Awaited<ReturnType<typeof read>>;
+    if (order === "in-flight") {
+      oldReplay.finish!("returns");
+      await firstRun;
+      expect(await read(row.id)).toEqual(claimedAgain);
+      newAttempt.finish!("throws");
+      await secondRun;
+      settled = await read(row.id);
+    } else {
+      newAttempt.finish!("throws");
+      await secondRun;
+      settled = await read(row.id);
+      oldReplay.finish!("returns");
+      await firstRun;
+      expect(await read(row.id)).toEqual(settled);
+    }
+
+    // The new attempt's own FAILED write and its officer alert both landed.
+    expect(settled).toEqual(expect.objectContaining({ status: "FAILED", attempts: 3, errorMessage: "race-5298 smtp timeout", messageId: null }));
+    const retryAlerts = alerts.raised.mock.calls.filter(([alert]) => alert.recipient === to && alert.stranded === undefined);
+    expect(retryAlerts).toEqual([[expect.objectContaining({ attemptCount: 3 })]]);
+
+    moveClock(THIRTY_ONE_MINUTES);
+    await retryFailedEmails();
+    expect(sendsTo(to)).toBe(2);
   });
 
   it("settles a row once when two sweeps race for it", async () => {

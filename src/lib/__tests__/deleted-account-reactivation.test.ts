@@ -902,6 +902,8 @@ describe("#3454 the erasure's two-factor clear is recorded in its own transactio
       totpSecret: TOTP_CIPHERTEXT,
     });
     expect(anonymisation.totpSecret).toBeNull();
+    // #5610: the accepted step goes with the secret.
+    expect(anonymisation.totpLastAcceptedStep).toBeNull();
 
     const calls = clearedCalls();
     expect(calls).toHaveLength(1);

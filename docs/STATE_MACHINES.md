@@ -4471,12 +4471,23 @@ A `QUEUED` row a crash strands is settled by the retry job (#5298,
 `INV-INT-043`). `EmailLog.handoverState` records how far the send got: the
 sender writes `PENDING` with the row, and moves it to `STARTED` with one guarded
 `updateMany` (id, `QUEUED`, `PENDING`, attempts 1) before it calls the mail server; a lost
-or failed claim sends nothing (`handover_lost`). Each other write the sender
-makes to its row is guarded on the row still being its own (`PENDING` before
-the claim, the claim's `STARTED` after it), so a sender that stalls past the
-threshold cannot undo the sweep. The retry job's own claim also writes
-`STARTED`, and its FAILED write after a failed replay is guarded on that claim. Null means the previous release wrote the row. Before it
-selects, each run takes up to 50 rows `QUEUED` for more than 30 minutes (or
+or failed claim sends nothing (`handover_lost`). A null `handoverState` means the
+previous release wrote the row. The mail server offers no idempotency key or delivery
+confirmation, so a row that may have reached it is never re-sent automatically. Each
+other write the sender makes to its row is guarded on the row still being its own
+(`PENDING` before the claim, the claim's `STARTED` after it), so a sender that stalls
+past the threshold cannot undo the sweep.
+
+The retry job is guarded the same way (#5569). Its claim also writes `STARTED`; every
+write after the claim (a replay's SENT or FAILED) is guarded on the row as the claim
+left it, and every write before the claim (a blocked address, "No emails", a booking
+email with no booking) on the row as the job read it. A late SENT that matches nothing
+is only logged, as the email went out. It stores no mail-server id on the row, so a
+bounce report about that copy matches no row; the address is still blocked, and the id
+is in the log. A slow re-send that overlaps an officer's Try again can still reach the
+member twice, and the queue warns the officer of that before Try again.
+
+Before it selects, each run takes up to 50 rows `QUEUED` for more than 30 minutes (or
 `replayInFlightWindowMs()` if longer) and less than 7 days, each with a write
 guarded on the row as read:
 
@@ -6238,6 +6249,7 @@ module off -> session treated verified for normal routing
 module on + unenrolled -> protected layout redirects to /login/enroll
 module on + enrolled -> protected layout redirects to /login/verify
 valid TOTP/email/recovery code -> server mints `<KIND>.<secret>` (the whole token is hashed, short TTL)
+TOTP code -> its time step claimed once (stored step null or lower, and no lock in force -> set; else refused as a wrong code)
 session update carrying that token -> jwt callback consumes it -> twoFactorVerified=true
 client-forged session update without a valid token -> ignored, session stays unverified
 invalid attempts -> per-member counter increments -> 15 minute lockout after 5 failures
@@ -6246,10 +6258,18 @@ verification accepted -> replace document at server-resolved destination
 rejected or failed request -> retain challenge and correction flow, no navigation
 ```
 
+Failed attempts recorded at the same moment are each counted: the counter is a
+database-side increment, and it is reset only beside a lock, which never moves
+backwards. No authenticator, emailed or recovery code is accepted while the
+member is locked out, even when the lock was written after the request checked
+for one; a passkey (a signature, not a guessable code) is refused by the
+lockout check its sign-in starts with (#5610).
+
 To verify: Auth.js JWT callback claim handling, challenge-token single-use
 consumption, protected route-group layout redirects, API guard rejection,
-email-code expiry, TOTP skew window, recovery code single-use consumption, and
-lockout reset after successful verification. The two successful panel exits share
+email-code expiry, TOTP skew window, TOTP single use (`INV-AUTH-014`:
+`two-factor-totp-single-use.test.ts` and its `.realdb.test.ts` race), recovery
+code single-use consumption, and lockout reset after successful verification. The two successful panel exits share
 one local document-replacement function (`window.location.replace`); destination
 selection stays server-side, including safe deep links and nonce-bound private
 family-invite returns. Neither exit renders that destination in a DOM attribute.
