@@ -69,7 +69,7 @@ async function loadOverrides() {
   }).emailTemplateOverride;
 
   if (!delegate) return [];
-  // INV-AUTH-014: a body in the old single-use link form is shown, checked and
+  // INV-AUTH-015: a body in the old single-use link form is shown, checked and
   // sent as its link value; the #2269 strip comparison reads it as stored.
   return (await delegate.findMany()).map((override) => ({
     ...upgradeTemplateOverride(override),
@@ -410,7 +410,7 @@ export async function GET(request: NextRequest) {
         : [];
 
     const reasons = [
-      // INV-AUTH-014: the send path sets this row aside, from the same rule.
+      // INV-AUTH-015: the send path sets this row aside, from the same rule.
       savedOverrideTokenLinkProblems(override).length > 0 ? "token_link_override_set_aside" : null,
       validation.missingRequiredTokens.length > 0
         ? "missing_required_token"

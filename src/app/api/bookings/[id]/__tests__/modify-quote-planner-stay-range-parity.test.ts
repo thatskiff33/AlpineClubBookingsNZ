@@ -88,10 +88,6 @@ vi.mock("@/lib/admin-permissions", () => ({
 // effects" requirement is asserted, not assumed (see the zero-write suite).
 vi.mock("@/lib/prisma", () => ({
   prisma: {
-    // #3032: the preview half of the pending-review fence reads this. Empty by
-    // default - no financial review is open - so this suite asserts exactly what
-    // it asserted before.
-    manualRefundTask: { findFirst: vi.fn().mockResolvedValue(null) },
     booking: {
       findUnique: h.bookingFindUnique,
       findMany: h.bookingFindMany,
@@ -542,6 +538,7 @@ async function runPlanner(
     // #2560: the mode the route resolves for this fixture (Xero module off).
     subscriptionLockoutMode: "NO_BLOCK",
     format: CLUB_FORMAT_TEST,
+    yearEndMonth: 3,
   });
   return {
     envelope: [

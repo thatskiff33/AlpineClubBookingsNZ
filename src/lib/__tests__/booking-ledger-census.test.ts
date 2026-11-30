@@ -614,9 +614,11 @@ describe("every ask-minting door routes through the sizing rule (INV-PAY-047)", 
   /*
     The guest-add door carries TWO arms over one variable, and they must stay
     different figures. The Stripe ask folds in the superseded balance because
-    minting retires it; the Xero arm sizes a SUPPLEMENTARY INVOICE for this edit
-    alone, which supersedes nothing - fold a Stripe balance into that and the
-    club invoices the same money twice.
+    minting retires it; the Xero arm reads what Xero bills from
+    `xeroBilledIncrease` - this edit alone on a SUPPLEMENTARY INVOICE, which
+    supersedes nothing, or (#5529, `INV-PAY-163`) what an unlinked primary
+    invoice will show as due. Fold a Stripe balance into either and the club
+    invoices the same money twice.
   */
   it("keeps the guest-add door's Stripe and Xero arms separately sized", () => {
     const source = read("src/app/api/bookings/[id]/guests/route.ts");
@@ -630,13 +632,14 @@ describe("every ask-minting door routes through the sizing rule (INV-PAY-047)", 
     );
     expect(
       source,
-      "INV-MONEY / INV-INT: the guest-add door's XERO arm bills THIS edit's delta. " +
-        "Folding a superseded Stripe balance into a supplementary invoice invoices " +
-        "the same money twice.",
+      "INV-MONEY / INV-INT: the guest-add door's XERO arm asks what Xero bills " +
+        "(xeroBilledIncrease, #5529). Folding a superseded Stripe balance into an " +
+        "invoice invoices the same money twice.",
     ).toMatch(
       // #4299: less the part billed to the organiser, which is still this edit's delta.
-      /\} else if \(hasIssuedXeroInvoice && priceDiffCents > 0\) \{\s*additionalAmountCents = priceDiffCents(?: - billedToOrganiserCents)?;/,
+      /\} else if \(xeroAdditionalAmountCents > 0\) \{\s*additionalAmountCents = xeroAdditionalAmountCents - billedToOrganiserCents;/,
     );
+    expect(source).toMatch(/= await xeroBilledIncrease\(tx, booking, \{ netAmountCents: priceDiffCents,/);
   });
 
   it("keeps the sizing rule itself in one module (INV-SSOT-001)", () => {

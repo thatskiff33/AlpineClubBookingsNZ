@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-// INV-AUTH-014: an email carrying a single-use link sends that link on the
+// INV-AUTH-015: an email carrying a single-use link sends that link on the
 // configured origin (NEXTAUTH_URL), whatever the saved Public URL says and
 // whatever a saved template's wording does. The settings module runs for real
 // here; only the database reads behind it are stubbed.

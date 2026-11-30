@@ -46,6 +46,7 @@ import {
 } from "@/lib/booking-review";
 import {
   fenceBookingFindMany,
+  fenceHostingCoverageQueue,
   fenceMemberFindMany,
   recordingBookingDouble,
 } from "@/lib/__tests__/support/hosting-participant-fence-double";
@@ -208,6 +209,7 @@ function makeFamilyDb(rows: BookingRow[], policies: unknown[]) {
         update,
       },
       adultMemberHostingPolicy: { findMany: vi.fn().mockResolvedValue(policies) },
+      hostingCoverageReevaluation: fenceHostingCoverageQueue(),
       lodge: { findFirst: vi.fn() },
       member: { findMany: fenceMemberFindMany() },
     } as any,
@@ -1034,6 +1036,8 @@ describe("pre-persist evaluation for the create path (#2364)", () => {
     lodgeId: "lodge-1",
     checkIn: new Date("2026-07-04T00:00:00.000Z"),
     checkOut: new Date("2026-07-06T00:00:00.000Z"),
+    // The stay's membership season, which the caller resolves (#5259).
+    seasonYear: 2026,
     guests: [{ firstName: "Non", lastName: "Member" }],
   };
 

@@ -13,8 +13,8 @@ per-account limits on password-reset and sign-in-link requests, anything that
 keys a limit on an account rather than an internet address, any code that
 writes `passwordHash`, the session token's `jwt` callback and
 `sessionIssuedAt`, `lastAuthenticatedAt` and `requireRecentAuth`, a
-passkey used as a second sign-in step, or how an email builds or places a
-single-use link.
+passkey used as a second sign-in step, how an authenticator-app code is
+accepted, or how an email builds or places a single-use link.
 
 Index: [`docs/DOMAIN_INVARIANTS.md`](../DOMAIN_INVARIANTS.md) — every `INV-*` ID
 with a one-line description of what it covers. ID scheme and allocation rules:
@@ -324,6 +324,37 @@ This file holds only the rules.
 
 ## INV-AUTH-014
 
+- **An authenticator-app code is accepted once** (#5610, RFC 6238 section
+  5.2). A code is good for its 30-second step and one step either side, so
+  `Member.totpLastAcceptedStep` records the step of the last code accepted.
+  A code for that step or an earlier one is refused.
+- **The claim is one guarded update.** `claimStoredTotpCode` in
+  [`two-factor.ts`](../../src/lib/two-factor.ts) matches the code to its
+  step, skipping steps already used, then runs one `updateMany` that matches
+  only while the stored step is null or lower, the secret is the one read and
+  no lock is in force, and sets the step. One row updated accepts; anything
+  else refuses. Of two requests with the same code, exactly one is accepted.
+  No advisory lock and no transaction (`INV-LOCK-001`).
+- **No guessable code is accepted while locked out.** The authenticator,
+  emailed-code and recovery-code claims carry `memberNotLockedOutAt`; a
+  passkey assertion, a signature, does not.
+- **Every check of a stored code claims.** Sign-in and the identity re-check
+  (`INV-AUTH-008`) both call it, so a code used at one is refused at the
+  other. The matcher is unexported; the census allows `otpauth` only in
+  `two-factor.ts`.
+- **A refused reuse looks like a wrong code**: the same message, status and
+  count toward the two-factor lockout. Failed attempts recorded at the same
+  moment are each counted: `recordTwoFactorFailure` increments in the
+  database; the counter resets only beside a lock.
+- **The step belongs to the secret.** Enrolment saves the enrolling code's
+  step with the new secret, so that code cannot sign in afterwards; the same
+  secret enrolled again keeps the greater step. Every
+  write that clears or replaces the secret sets the step too; only the
+  data-key re-wrap of the same secret leaves it.
+  `two-factor-secret-census.test.ts` enforces this.
+
+## INV-AUTH-015
+
 - **Every single-use or bearer link an email carries is built by
   `buildTokenLink` (or `buildBookingCalendarLink`) in
   [`email-token-links.ts`](../../src/lib/email-token-links.ts), on
@@ -347,4 +378,4 @@ This file holds only the rules.
   link value is a sensitive subject token.**
   `token-email-sender-census.test.ts` enforces this entry. The threat and the
   limits are in
-  [`SECURITY.md`](../SECURITY.md#single-use-links-in-email-inv-auth-014).
+  [`SECURITY.md`](../SECURITY.md#single-use-links-in-email-inv-auth-015).

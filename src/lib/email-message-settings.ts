@@ -268,7 +268,7 @@ export async function loadEmailMessageSettings(): Promise<EmailMessageSettings> 
 /**
  * How the settings pass treats addresses. `rewriteOrigin: false` leaves every
  * address on the configured origin (`NEXTAUTH_URL`), which is what an email
- * carrying a single-use link needs (`INV-AUTH-014`): its links are built there
+ * carrying a single-use link needs (`INV-AUTH-015`): its links are built there
  * and must arrive there, whatever the saved Public URL says.
  */
 export interface EmailMessageSettingsPass {

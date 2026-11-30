@@ -775,6 +775,7 @@ export async function runXeroMemberGroupingBulkResyncChunk(
     try {
       const syncResult = await syncManagedXeroContactGroupForMember(entry.memberId, {
         createdByMemberId: options.createdByMemberId,
+        context,
       });
       result.processed += 1;
       result.added += syncResult.addedGroupIds.length;

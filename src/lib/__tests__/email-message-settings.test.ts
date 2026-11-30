@@ -78,7 +78,7 @@ describe("email message settings", () => {
   });
 });
 
-// INV-AUTH-014: the saved Public URL moves ordinary links, never the ones an
+// INV-AUTH-015: the saved Public URL moves ordinary links, never the ones an
 // email carrying a single-use link holds.
 describe("the settings pass and the configured origin", () => {
   afterEach(() => {

@@ -117,7 +117,7 @@ describe("email template editor required-token surfacing (#2267)", () => {
   });
 });
 
-// INV-AUTH-014: an email carrying a single-use link requires the whole link
+// INV-AUTH-015: an email carrying a single-use link requires the whole link
 // value, never the raw token, and a saved copy the send path sets aside says so.
 describe("email template editor for a single-use link email", () => {
   it("asks for the whole link value in the password-reset body", async () => {

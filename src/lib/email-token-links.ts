@@ -1,5 +1,5 @@
 /**
- * Links that carry a single-use or bearer token (`INV-AUTH-014`).
+ * Links that carry a single-use or bearer token (`INV-AUTH-015`).
  *
  * Every such link an email carries is built here, on the configured origin
  * (`getAppBaseUrl()`, from `NEXTAUTH_URL`), and reaches a template only as one
@@ -176,7 +176,7 @@ function escapeRegExp(value: string): string {
 }
 
 /**
- * A saved body written before `INV-AUTH-014` built the link itself, as the old
+ * A saved body written before `INV-AUTH-015` built the link itself, as the old
  * default did: `{{BASE_URL}}/reset-password?token={{token}}`. Only that exact
  * form becomes the link value; every other word the officer wrote is kept. Any
  * other use of `{{token}}` is left for validation to refuse.

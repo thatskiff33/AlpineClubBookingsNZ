@@ -360,7 +360,7 @@ const REQUIRED_TEMPLATE_TOKENS: Partial<Record<EmailAuditTemplateName, string[]>
   "group-organiser-extra-invoice": [
     "joinerName", "changeSummary", "additionalAmount", "xeroInvoiceNumber",
   ],
-  // INV-AUTH-014: a template that carries a single-use link (sign-in, reset,
+  // INV-AUTH-015: a template that carries a single-use link (sign-in, reset,
   // verification, invitation, pay…) also requires that link's whole value, read
   // from TOKEN_LINK_TEMPLATES in src/lib/email-token-links.ts, so it is not
   // repeated here. Sensitive-log redaction is driven separately by
@@ -1834,7 +1834,7 @@ const APPROVED_EMAIL_TEMPLATE_TOKENS = [
   // OPTIONAL_TEMPLATE_TOKENS because it IS in the shipped default body.
   "checkoutChoreNote",
   "childName",
-  // INV-AUTH-014: the partner-invite and school-attendee single-use links, as
+  // INV-AUTH-015: the partner-invite and school-attendee single-use links, as
   // whole values built on the configured origin.
   "claimUrl",
   "confirmUrl",

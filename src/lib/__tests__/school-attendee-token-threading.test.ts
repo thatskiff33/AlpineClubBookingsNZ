@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 // #1797: school-attendee-confirmation is a registered (admin-editable)
 // template. Its default body carries the whole confirm link as {{confirmUrl}}
-// (INV-AUTH-014), so the sender MUST thread it into sendEmail's templateData —
+// (INV-AUTH-015), so the sender MUST thread it into sendEmail's templateData —
 // otherwise an admin override would render the confirm link blank — and must
 // not hand the raw token to the template. The render-path test drives
 // sampleData, not the real sender, so this guards the actual behaviour.

@@ -8,7 +8,7 @@ import logger from "@/lib/logger";
  */
 export type EmailFeedbackSuppressionEvent = {
   email: string;
-  /** The id the mail service gave the message (stored in `lastSesMessageId`). */
+  /** The id the mail service gave the message (stored in `lastProviderMessageId`). */
   providerMessageId?: string | null;
   /** The provider's labels, for display only. */
   bounceType?: string | null;
@@ -51,12 +51,12 @@ function shouldSuppressFeedbackEvent(
  * cannot be told apart from a new one, so it is counted.
  */
 function isSameFeedbackEvent(
-  existing: { lastSesMessageId: string | null; lastEventType: string | null },
+  existing: { lastProviderMessageId: string | null; lastEventType: string | null },
   event: EmailFeedbackSuppressionEvent
 ) {
   return (
     Boolean(event.providerMessageId) &&
-    existing.lastSesMessageId === event.providerMessageId &&
+    existing.lastProviderMessageId === event.providerMessageId &&
     existing.lastEventType === event.eventType
   );
 }
@@ -123,7 +123,7 @@ export async function recordEmailFeedbackSuppression(events: EmailFeedbackSuppre
       lastBounceType: event.bounceType ?? null,
       lastBounceSubType: event.bounceSubType ?? null,
       lastComplaintFeedbackType: event.complaintFeedbackType ?? null,
-      lastSesMessageId: event.providerMessageId ?? null,
+      lastProviderMessageId: event.providerMessageId ?? null,
       clearedAt: suppressNow ? null : existing?.clearedAt ?? null,
       clearedById: suppressNow ? null : existing?.clearedById ?? null,
       clearReason: suppressNow ? null : existing?.clearReason ?? null,
@@ -199,7 +199,7 @@ export async function getEmailDeliverabilityTelemetry() {
       lastBounceType: suppression.lastBounceType,
       lastBounceSubType: suppression.lastBounceSubType,
       lastComplaintFeedbackType: suppression.lastComplaintFeedbackType,
-      lastSesMessageId: suppression.lastSesMessageId,
+      lastProviderMessageId: suppression.lastProviderMessageId,
     })),
   };
 }

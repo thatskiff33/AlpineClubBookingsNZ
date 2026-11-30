@@ -801,7 +801,7 @@ function MembershipCancellationRequests() {
 
       <Card>
         <CardHeader>
-          <CardTitle>Archive Review Queue</CardTitle>
+          <CardTitle headingLevel={3}>Archive Review Queue</CardTitle>
           <CardDescription>
             {archiveData
               ? `${archiveData.pendingCount} archive request${
@@ -953,7 +953,7 @@ function MembershipCancellationRequests() {
 
       <Card>
         <CardHeader>
-          <CardTitle>Cancellation Review Queue</CardTitle>
+          <CardTitle headingLevel={3}>Cancellation Review Queue</CardTitle>
           <CardDescription>
             {data ? `${data.total} request${data.total === 1 ? "" : "s"}` : "Loading requests"}
           </CardDescription>
@@ -984,9 +984,9 @@ function MembershipCancellationRequests() {
                   <div className="flex flex-col gap-2 lg:flex-row lg:items-start lg:justify-between">
                     <div className="space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <h3 className="text-base font-semibold text-foreground">
+                        <h4 className="text-base font-semibold text-foreground">
                           Request {request.id.slice(-8)}
-                        </h3>
+                        </h4>
                         {statusBadge(request.status)}
                       </div>
                       <p className="text-sm text-muted-foreground">

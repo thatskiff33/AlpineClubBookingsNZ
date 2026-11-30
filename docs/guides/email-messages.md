@@ -41,7 +41,7 @@ permission area; a view-only support role can read but not save.
    apply to the emails that carry a single-use link (sign-in, password reset,
    verification, invitations, pay and confirmation links, chores, and the
    booking confirmation with its calendar file): every address in those stays
-   on the site's own address, `NEXTAUTH_URL` (`INV-AUTH-014`). (Lodge name, travel note,
+   on the site's own address, `NEXTAUTH_URL` (`INV-AUTH-015`). (Lodge name, travel note,
    and door code are no longer set here — a single-lodge club edits them on
    **Club Identity** under [Site Appearance & Content](appearance.md); a
    multi-lodge club sets them per lodge under **Setup → Lodges** (see
@@ -768,7 +768,7 @@ Per-template editor:
 | No conditional syntax | Tokens are substituted, nothing more. A value that does not apply renders as nothing — use the pre-composed `…Note` / `…Line` chips for anything optional, and never write `[only when …]` guidance into a body |
 | Required tokens | The highlighted chip(s) must stay in the body — removing an essential bearer token (e.g. a `/pay/<token>` or sign-in link), the lodge access details, or the promo explanation on a payment confirmation is refused. A sentence under the chips names the required tokens, and any older token that satisfies the same requirement instead (`{{promoSummary}}` **or** `{{promoAdjustment}}`/`{{discount}}`; `{{doorCodeNote}}` **or** your own label around `{{doorCode}}`) |
 | Subject safety | Sensitive token values (e.g. raw tokens) are never allowed in a subject line |
-| Single-use links | In an email that carries a sign-in, reset, verification, invitation, pay or confirmation link, that link is one whole value (`{{resetUrl}}`, `{{loginUrl}}`, `{{payUrl}}`…) and must stand on its own. A saved copy in the old form `{{BASE_URL}}/reset-password?token={{token}}` opens and sends as `{{resetUrl}}`, the rest of your wording kept. A saved copy whose link has text against it, is missing, or uses `{{token}}` is **not sent**: members get the built-in wording until you fix it, and the editor says so (`INV-AUTH-014`) |
+| Single-use links | In an email that carries a sign-in, reset, verification, invitation, pay or confirmation link, that link is one whole value (`{{resetUrl}}`, `{{loginUrl}}`, `{{payUrl}}`…) and must stand on its own. A saved copy in the old form `{{BASE_URL}}/reset-password?token={{token}}` opens and sends as `{{resetUrl}}`, the rest of your wording kept. A saved copy whose link has text against it, is missing, or uses `{{token}}` is **not sent**: members get the built-in wording until you fix it, and the editor says so (`INV-AUTH-015`) |
 | Override vs default | Saving stores an override; **Restore Default** deletes it and reverts to the built-in text |
 | Stale overrides | A count is shown if any stored overrides reference templates that no longer exist (a data-cleanup task) |
 | Retired tokens | A warning names any saved override still using a token its template no longer offers. A token that is not supplied renders as **nothing**, so the line it sits on can go out empty — open the named template, swap the old token for the chips now shown, and save (or reset it to the current default) |

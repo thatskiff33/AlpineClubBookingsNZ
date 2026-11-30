@@ -538,7 +538,7 @@ describe("admin email message APIs", () => {
     expect(body.retiredTokenOverrides).toEqual([]);
   });
 
-  // INV-AUTH-014: a body saved in the old single-use link form is shown as its
+  // INV-AUTH-015: a body saved in the old single-use link form is shown as its
   // link value, and a row whose link is not on its own is reported set aside.
   it("shows an old-form single-use link as its link value, and flags a link with text against it", async () => {
     mocks.emailTemplateOverrideFindMany.mockResolvedValue([

@@ -504,7 +504,7 @@ export function validateEmailTemplateContent({
     });
   }
 
-  // INV-AUTH-014: text touching a single-use link could join it to another address.
+  // INV-AUTH-015: text touching a single-use link could join it to another address.
   const tokenLinksNotAlone = findGluedTokenLinks(bodyText, templateName);
   if (tokenLinksNotAlone.length > 0) {
     issues.push({
@@ -846,13 +846,13 @@ function buildEmailTemplateData(
   };
 }
 
-/** A token-link email keeps every address on the configured origin (`INV-AUTH-014`). */
+/** A token-link email keeps every address on the configured origin (`INV-AUTH-015`). */
 function settingsPassFor(templateName: string): EmailMessageSettingsPass {
   return { rewriteOrigin: !isTokenLinkTemplate(templateName) };
 }
 
 /**
- * Why a saved override for a token-link email is set aside (`INV-AUTH-014`),
+ * Why a saved override for a token-link email is set aside (`INV-AUTH-015`),
  * read the same way by the send path and the editor: upgraded from the old
  * link form, then checked on its rich body's text when it has one.
  */

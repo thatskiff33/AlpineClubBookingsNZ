@@ -659,3 +659,118 @@ Stated limits:
   already did. The outline is valid but flatter than the page's layout.
 - These are DOM-level checks of roles and levels. A real screen-reader
   walkthrough stays a human manual-QA task.
+
+## #5216 Bookings card titles as headings (2026-11-29)
+
+Static fix, the third of the seven card-title sweeps. Every card title on the
+admin Bookings and Fees & booking rules screens now says whether it is a
+heading. Nothing looks different.
+
+- **Swept.** 34 card titles. Bed Allocation's four cards; Book on Behalf's
+  Select Dates, Add Guests and Booking Summary cards; each request card on all
+  four Booking Requests tabs; the Booking Policies hub's link cards and every
+  card on its six policy pages, including their "Could not load" and "uses the
+  club-wide rules" cards; Age Groups' two cards; the joining, annual membership
+  and family billing panels on Fees; each code's card and the add/edit form on
+  Promo Codes; and the Member guests card on Bookings Setup. All are level 2
+  under the page's h1. The promo redemptions report's stat labels are not
+  headings: each is a small label over its figure.
+- **Skipped levels.** The Booking Summary's "Guests", and each row's name in
+  the Booking Periods and Minimum Stay lists, move from h4 to h3, so none skips
+  a level under its level-2 card. The app styles h3 and h4 alike.
+- **Promo Codes while loading** had no h1. It now has a visually hidden "Promo
+  Codes" h1 until the list arrives.
+- **Census.** `UNCLASSIFIED_BASELINE` falls from 198 to 164. An unclassified
+  title is now refused under `src/app/(admin)/admin/booking-desk/`,
+  `src/app/(admin)/admin/rules/`, `src/components/admin/booking-policies/`,
+  `src/components/admin/booking-requests/`, the Bookings and Fees & booking
+  rules pages' folders from before the admin hubs move (each checked against
+  the hub registry), and in `member-guest-settings-card.tsx`.
+
+Pinned by a `heading-outline.test.tsx` beside each screen: Bed Allocation
+(loading, loaded for an editor and a view-only officer, no rooms, error), Book
+on Behalf (each step), Booking Requests (each tab with a request for both
+kinds of officer, and empty), the Booking Policies hub and its six pages
+(loading, loaded for both kinds of officer, failed, a lodge with no
+cancellation override), Age Groups, Fees, Promo Codes (including the add form
+and the redemptions report) and Bookings Setup.
+
+Stated limits:
+
+- The Bookings Setup hub's link cards are drawn by the shared `AdminHubPage`,
+  which eight hub pages use. It is left to a later sweep, so those cards are
+  not headings yet.
+- Book on Behalf's tests wrap the real calendar and guest form with a shortcut
+  button rather than driving the calendar grid; the Booking Policies tests
+  swap the lodge-scope picker for a native select. Neither stand-in draws a
+  heading.
+- These are DOM-level checks of roles and levels. A real screen-reader
+  walkthrough stays a human manual-QA task.
+
+## #5216 Membership card titles as headings (2026-11-30)
+
+Static fix, the fourth of the seven card-title sweeps. Every card title on the
+admin Membership screens now says whether it is a heading. Nothing looks
+different.
+
+- **Swept.** 36 card titles. Committee's three cards; Deletion Requests' two
+  queues; each application's card on Applications; Induction's two cards and
+  Induction Settings' two; Subscription Lockout's four; all level 2 under the
+  page's h1. On Family Groups and Cancellation Requests the tab already draws a
+  level 2, so the two queue cards on each, the new-group form and the group
+  editor are level 3. The member page's twelve titles, across eleven cards,
+  are level 3 under their group. Four titles are not headings: the three counts on the Family Groups
+  suggestions tab are figures, and each Member fields card's title is the
+  label of its checkbox.
+- **Skipped and misplaced levels.** The member page's eight groups were h3
+  straight under the h1; each is now an h2, and the Subject access report moves
+  from level 2 to level 3 beside the other cards. Sub-headings inside a level-3
+  card move from h3 to h4: the committee assignment form and each assignment,
+  Seasonal Membership's three booking counts, the family-group editor's two
+  sections, and each cancellation request. Committee's role and assignment
+  forms move from h2 to h3, so they sit under their card rather than beside
+  it. The app styles these levels alike.
+- **Missing h1.** Member fields while loading, and the member page while
+  loading, when the member is not found and when the read fails, had no h1.
+  Each now has a visually hidden one: "Member fields", and the page's registry
+  name, "Member".
+- **Census.** `UNCLASSIFIED_BASELINE` falls from 164 to 128. An unclassified
+  title is now refused under `src/app/(admin)/admin/membership/`,
+  `src/components/admin/family-groups/`, the Members hub pages' folders from
+  before the admin hubs move (checked both ways against the hub registry: each
+  is a moved page's old folder, and every moved page's old folder is listed),
+  and in the seven shared committee, family-group, induction and subscription
+  cards the census lists.
+
+Pinned by a `heading-outline.test.tsx` beside each screen, each covering
+loading, loaded for an editor and a view-only officer, and a failed read:
+Committee (and each form open), Induction and Induction Settings (and an empty
+register; the register draws the same for both officers, so it has one loaded
+case), Subscription Lockout (and an officer with Membership access only,
+one with none, and the rule preview open), Deletion Requests and Applications
+(and empty), Member fields (and while editing), Family Groups (both tabs,
+empty, the new-group form, and the editor loading, open and failed),
+Cancellation Requests (both tabs, and empty queues) and the member page (not
+found, groups collapsed, every group open for a Full Admin and for a view-only
+officer, a single-lodge club, every card's read failed, a seasonal membership
+change previewed, the committee form open).
+
+Stated limits:
+
+- Dialogs are not outline-tested, as in the earlier sweeps: a modal dialog
+  hides the page behind it and carries its own title. That includes the member
+  page's Family Group Editor dialog, where the editor's level-3 title sits
+  under the dialog's level-2 title.
+- The members list, Merge, Membership Setup, Membership Types, Subscription
+  Categories and the induction print sheet hold no card title of their own and
+  gain no outline test here. Membership Setup's link cards are drawn by the
+  shared `AdminHubPage`, left to a later sweep as the Bookings entry records.
+- Three of those untested screens still have no h1 in some states, as before
+  this sweep: Membership Types and Subscription Categories while they load,
+  and the induction print sheet while it loads and when its read fails.
+  `INV-PUB-006` records them as limits.
+- A collapsed group on the member page puts its one-line preview inside its
+  h2, so a screen reader hears the preview as part of the heading's name. That
+  is how the group header was built before this sweep; only its level changed.
+- These are DOM-level checks of roles and levels. A real screen-reader
+  walkthrough stays a human manual-QA task.

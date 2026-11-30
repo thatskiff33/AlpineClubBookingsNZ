@@ -108,6 +108,7 @@
     "db:audit-access-role-cleanup": "tsx scripts/audit-access-role-membership-cleanup.ts",
     "db:school-classification-census": "tsx --conditions=react-server scripts/school-member-classification-census.ts",
     "induction:baseline": "tsx --conditions=react-server scripts/induction-baseline.ts",
+    "hosting:review-only-group-trip-recheck": "tsx --conditions=react-server scripts/hosting-review-only-group-trip-recheck.ts",
     "xero:booking-repair": "tsx --conditions=react-server scripts/xero-booking-repair.ts",
     "xero:refund-note-link-repair": "tsx --conditions=react-server scripts/xero-refund-note-link-repair.ts",
     "xero:bank-refund-void-count": "tsx --conditions=react-server scripts/bank-refund-void-count.ts",
@@ -144,7 +145,7 @@
     "@radix-ui/react-select": "^2.4.1",
     "@radix-ui/react-slot": "^1.5.0",
     "@radix-ui/react-tabs": "^1.2.1",
-    "@sentry/nextjs": "11.12.0",
+    "@sentry/nextjs": "11.16.0",
     "@simplewebauthn/browser": "14.0.0",
     "@simplewebauthn/server": "14.1.0",
     "@stripe/react-stripe-js": "^6.12.0",
@@ -192,7 +193,7 @@
     "@stryker-mutator/vitest-runner": "10.1.1",
     "@tailwindcss/postcss": "^4",
     "@testing-library/dom": "^10.4.2",
-    "@testing-library/jest-dom": "^7.0.1",
+    "@testing-library/jest-dom": "^8.0.0",
     "@testing-library/react": "^16.3.3",
     "@testing-library/user-event": "^14.6.10",
     "@types/busboy": "^1.5.5",
@@ -203,7 +204,7 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "@types/sanitize-html": "^2.16.2",
-    "@vitest/coverage-v8": "^5.1.0",
+    "@vitest/coverage-v8": "^5.1.1",
     "bcryptjs": "^3.0.3",
     "dotenv": "^18.0.10",
     "eslint": "^10.15.0",
@@ -217,6 +218,6 @@
     "tsx": "^4.23.15",
     "typescript": "^6",
     "vite": "^8.3.8",
-    "vitest": "^5.1.0"
+    "vitest": "^5.1.1"
   }
 }

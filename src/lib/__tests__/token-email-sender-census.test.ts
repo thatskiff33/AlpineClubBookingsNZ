@@ -1,5 +1,5 @@
 /**
- * Every email carrying a single-use link builds it in one place (`INV-AUTH-014`).
+ * Every email carrying a single-use link builds it in one place (`INV-AUTH-015`).
  *
  * `src/lib/email-token-links.ts` joins each token to its route on the
  * configured origin and names the emails that carry one. This census reads
