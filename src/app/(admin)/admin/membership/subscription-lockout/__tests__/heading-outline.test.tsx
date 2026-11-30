@@ -8,7 +8,7 @@ import {
   emptyAdminPermissionMatrix,
   type AdminPermissionMatrix,
 } from "@/lib/admin-permissions";
-import { expectSoundOutline } from "@/lib/__tests__/support/heading-outline";
+import { expectSoundOutline, headingNamesAt } from "@/lib/__tests__/support/heading-outline";
 
 /**
  * Subscription Lockout's heading outline in every state it renders (#5216,
@@ -116,10 +116,6 @@ async function renderPage(overrides: Partial<AdminPermissionMatrix>) {
   render(await AdminSubscriptionLockoutPage());
 }
 
-function levelTwoNames() {
-  return screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent);
-}
-
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
@@ -146,7 +142,7 @@ describe("/admin/membership/subscription-lockout heading outline (#5216)", () =>
     await renderPage(areas);
     await screen.findByRole("heading", { name: RULE });
     await screen.findByRole("heading", { name: "Age tiers" });
-    expect(levelTwoNames()).toEqual([
+    expect(headingNamesAt(2)).toEqual([
       "Booking lockout",
       "Financial year",
       "Paid-subscription detection",
@@ -161,7 +157,7 @@ describe("/admin/membership/subscription-lockout heading outline (#5216)", () =>
     await renderPage({ membership: "edit" });
     await screen.findByRole("heading", { name: RULE });
     await screen.findByRole("heading", { name: "Financial year" });
-    expect(levelTwoNames()).toEqual(["Booking lockout", "Financial year", RULE]);
+    expect(headingNamesAt(2)).toEqual(["Booking lockout", "Financial year", RULE]);
     expectSoundOutline(H1);
   });
 

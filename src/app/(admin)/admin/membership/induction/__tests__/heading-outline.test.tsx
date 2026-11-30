@@ -6,7 +6,7 @@ import type { ReactElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ClubIdentityProvider } from "@/components/club-identity-provider";
 import { clubIdentity } from "@/config/club-identity";
-import { expectSoundOutline } from "@/lib/__tests__/support/heading-outline";
+import { expectSoundOutline, headingNamesAt } from "@/lib/__tests__/support/heading-outline";
 
 /**
  * The heading outline of Induction and Induction Settings in every state they
@@ -112,7 +112,7 @@ function renderPage(page: ReactElement) {
 }
 
 function expectLevelTwo(names: string[]) {
-  expect(screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent)).toEqual(names);
+  expect(headingNamesAt(2)).toEqual(names);
 }
 
 afterEach(() => {
@@ -132,11 +132,9 @@ describe("/admin/membership/induction heading outline (#5216)", () => {
     expectSoundOutline(H1);
   });
 
-  it.each([
-    ["an officer who can edit", true],
-    ["a view-only officer", false],
-  ])("with an induction in the register, for %s", async (_who, canEdit) => {
-    access.canEdit = canEdit;
+  // One loaded case: the register has no view-only variant, so it draws the
+  // same for an officer who can edit and one who cannot.
+  it("with an induction in the register", async () => {
     serve(() => Response.json({}));
     renderPage(<AdminInductionPage />);
     await screen.findByText("Ada Lovelace");

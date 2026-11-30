@@ -4,7 +4,7 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, render, screen } from "@/lib/__tests__/support/club-time-render";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { expectSoundOutline } from "@/lib/__tests__/support/heading-outline";
+import { expectSoundOutline, headingNamesAt } from "@/lib/__tests__/support/heading-outline";
 
 /**
  * Deletion Requests' heading outline in every state it renders (#5216,
@@ -107,7 +107,7 @@ afterEach(() => {
 const H1 = "Deletion Requests";
 
 function expectQueuesAtLevelTwo() {
-  expect(screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent)).toEqual([
+  expect(headingNamesAt(2)).toEqual([
     "Member self-service requests",
     "Admin-initiated deletion requests",
   ]);
@@ -137,6 +137,7 @@ describe("/admin/membership/deletion-requests heading outline (#5216)", () => {
   it("with both queues empty", async () => {
     serve(() => Response.json({}), false);
     render(await DeletionRequestsPage());
+    await screen.findByText(/^No \w* ?deletion requests\.$/);
     await screen.findByText(/admin-initiated deletion requests\.$/);
     expectQueuesAtLevelTwo();
     expectSoundOutline(H1);

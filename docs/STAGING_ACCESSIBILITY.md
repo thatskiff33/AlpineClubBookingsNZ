@@ -737,21 +737,23 @@ different.
 - **Census.** `UNCLASSIFIED_BASELINE` falls from 164 to 128. An unclassified
   title is now refused under `src/app/(admin)/admin/membership/`,
   `src/components/admin/family-groups/`, the Members hub pages' folders from
-  before the admin hubs move (each checked against the hub registry), and in
-  the seven shared committee, family-group, induction and subscription cards
-  the census lists.
+  before the admin hubs move (checked both ways against the hub registry: each
+  is a moved page's old folder, and every moved page's old folder is listed),
+  and in the seven shared committee, family-group, induction and subscription
+  cards the census lists.
 
 Pinned by a `heading-outline.test.tsx` beside each screen, each covering
 loading, loaded for an editor and a view-only officer, and a failed read:
 Committee (and each form open), Induction and Induction Settings (and an empty
-register), Subscription Lockout (and an officer with Membership access only,
+register; the register draws the same for both officers, so it has one loaded
+case), Subscription Lockout (and an officer with Membership access only,
 one with none, and the rule preview open), Deletion Requests and Applications
 (and empty), Member fields (and while editing), Family Groups (both tabs,
 empty, the new-group form, and the editor loading, open and failed),
 Cancellation Requests (both tabs, and empty queues) and the member page (not
 found, groups collapsed, every group open for a Full Admin and for a view-only
-officer, a single-lodge club, every card's read failed, the committee form
-open).
+officer, a single-lodge club, every card's read failed, a seasonal membership
+change previewed, the committee form open).
 
 Stated limits:
 
@@ -763,6 +765,10 @@ Stated limits:
   Categories and the induction print sheet hold no card title of their own and
   gain no outline test here. Membership Setup's link cards are drawn by the
   shared `AdminHubPage`, left to a later sweep as the Bookings entry records.
+- Three of those untested screens still have no h1 in some states, as before
+  this sweep: Membership Types and Subscription Categories while they load,
+  and the induction print sheet while it loads and when its read fails.
+  `INV-PUB-006` records them as limits.
 - A collapsed group on the member page puts its one-line preview inside its
   h2, so a screen reader hears the preview as part of the heading's name. That
   is how the group header was built before this sweep; only its level changed.

@@ -2421,6 +2421,8 @@ describe("the registry is inert", () => {
       "C9: the relative link is adminHref",
     "src/app/(admin)/admin/membership/members/[id]/_components/member-lifecycle-card.tsx":
       "C9: the cancellation queue link is adminHref",
+    "src/app/(admin)/admin/membership/members/[id]/_components/member-page-unavailable.tsx":
+      "#5216: the page's h1 while loading, not found or failed is the registry label",
     "src/app/(admin)/admin/membership/members/[id]/_components/member-parent-links-card.tsx":
       "C9: the parent link is adminHref",
     "src/app/(admin)/admin/membership/members/[id]/_components/member-partner-link-card.tsx":
@@ -2428,8 +2430,7 @@ describe("the registry is inert", () => {
     "src/app/(admin)/admin/membership/members/[id]/_components/pending-credit-corrections.tsx":
       "C9 (#5241): the Xero operations link is adminHref",
     "src/app/(admin)/admin/membership/members/[id]/merge/page.tsx": "C9: its links are adminHref and adminLink",
-    "src/app/(admin)/admin/membership/members/[id]/page.tsx":
-      "C9: its links are adminHref; #5216: its h1 while loading or not found is the registry label",
+    "src/app/(admin)/admin/membership/members/[id]/page.tsx": "C9: its links are adminHref",
     "src/app/(admin)/admin/membership/members/_components/member-table.tsx": "C9: the member links are adminHref",
     "src/app/(admin)/admin/membership/members/_hooks/use-members-query-state.ts":
       "C9: router.replace of the members list uses adminHref",

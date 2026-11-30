@@ -26,6 +26,13 @@ export function headingOutline(): OutlineEntry[] {
   }));
 }
 
+/** The names of the headings at one level, in document order. */
+export function headingNamesAt(level: number): string[] {
+  return headingOutline()
+    .filter((entry) => entry.level === level)
+    .map((entry) => entry.name);
+}
+
 /** The screen has exactly one level-1 heading, and it carries this name. */
 export function expectOneLevelOneHeading(name: string | RegExp) {
   const headings = screen.getAllByRole("heading", { level: 1 });

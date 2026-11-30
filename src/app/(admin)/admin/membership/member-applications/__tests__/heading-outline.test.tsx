@@ -3,7 +3,7 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup, render, screen } from "@/lib/__tests__/support/club-time-render";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { expectSoundOutline } from "@/lib/__tests__/support/heading-outline";
+import { expectSoundOutline, headingNamesAt } from "@/lib/__tests__/support/heading-outline";
 
 /**
  * Applications' heading outline in every state it renders (#5216,
@@ -131,16 +131,12 @@ afterEach(() => {
 
 const H1 = "Applications";
 
-function levelTwoNames() {
-  return screen.queryAllByRole("heading", { level: 2 }).map((heading) => heading.textContent);
-}
-
 describe("/admin/membership/member-applications heading outline (#5216)", () => {
   it("while the applications load", () => {
     serve(() => new Promise<Response>(() => {}));
     render(<MemberApplicationsPage />);
     expect(screen.getByText("Loading applications...")).toBeInTheDocument();
-    expect(levelTwoNames()).toEqual([]);
+    expect(headingNamesAt(2)).toEqual([]);
     expectSoundOutline(H1);
   });
 
@@ -153,7 +149,7 @@ describe("/admin/membership/member-applications heading outline (#5216)", () => 
     render(<MemberApplicationsPage />);
     await screen.findByRole("button", { name: "Refresh nomination workflow" });
     await screen.findByRole("button", { name: "Approve" });
-    expect(levelTwoNames()).toEqual(["Ada Lovelace", "Grace Hopper", "Mary Shelley"]);
+    expect(headingNamesAt(2)).toEqual(["Ada Lovelace", "Grace Hopper", "Mary Shelley"]);
     expectSoundOutline(H1);
   });
 
@@ -161,7 +157,7 @@ describe("/admin/membership/member-applications heading outline (#5216)", () => 
     serve(() => Response.json({ applications: [], pendingCount: 0 }));
     render(<MemberApplicationsPage />);
     await screen.findByText("No applications match this filter.");
-    expect(levelTwoNames()).toEqual([]);
+    expect(headingNamesAt(2)).toEqual([]);
     expectSoundOutline(H1);
   });
 
@@ -169,7 +165,7 @@ describe("/admin/membership/member-applications heading outline (#5216)", () => 
     serve(() => Response.json({ error: "Applications are unavailable" }, { status: 500 }));
     render(<MemberApplicationsPage />);
     await screen.findByText("Applications are unavailable");
-    expect(levelTwoNames()).toEqual([]);
+    expect(headingNamesAt(2)).toEqual([]);
     expectSoundOutline(H1);
   });
 });

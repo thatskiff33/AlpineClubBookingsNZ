@@ -4,7 +4,7 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, render, screen } from "@/lib/__tests__/support/club-time-render";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { expectSoundOutline } from "@/lib/__tests__/support/heading-outline";
+import { expectSoundOutline, headingNamesAt } from "@/lib/__tests__/support/heading-outline";
 
 /**
  * Cancellation Requests' heading outline in every state it renders (#5216,
@@ -171,17 +171,13 @@ afterEach(() => {
 
 const H1 = "Cancellation Requests";
 
-function names(level: number) {
-  return screen.queryAllByRole("heading", { level }).map((heading) => heading.textContent);
-}
-
 describe("/admin/membership/membership-cancellations heading outline, Requests tab (#5216)", () => {
   const QUEUES = ["Archive Review Queue", "Cancellation Review Queue"];
 
   function expectRequestsTab(levelFour: string[] = []) {
-    expect(names(2)).toEqual(["Requests"]);
-    expect(names(3)).toEqual(QUEUES);
-    expect(names(4)).toEqual(levelFour);
+    expect(headingNamesAt(2)).toEqual(["Requests"]);
+    expect(headingNamesAt(3)).toEqual(QUEUES);
+    expect(headingNamesAt(4)).toEqual(levelFour);
     expectSoundOutline(H1);
   }
 
@@ -228,8 +224,8 @@ describe("/admin/membership/membership-cancellations heading outline, Settings t
 
   /** The tab's own level 2 is the only heading under the h1. */
   function expectSettingsTab() {
-    expect(names(2)).toEqual(["Settings"]);
-    expect(names(3)).toEqual([]);
+    expect(headingNamesAt(2)).toEqual(["Settings"]);
+    expect(headingNamesAt(3)).toEqual([]);
     expectSoundOutline(H1);
   }
 

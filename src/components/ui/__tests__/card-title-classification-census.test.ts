@@ -179,11 +179,13 @@ const FINANCE_SHARED_FILES = [
 const BOOKINGS_SHARED_FILES = ["src/components/admin/member-guest-settings-card.tsx"];
 
 /**
- * Shared components the Membership sweep (#5216 PR 4) classified that live
+ * Shared components the Membership sweep (#5216 PR 4) covers that live
  * outside its roots: the cards Committee, Family Groups, Induction, Induction
- * Settings and Subscription Lockout draw under their h1. The family-group
- * editor is also the body of the member page's "Family Group Editor" dialog,
- * where its level-3 title sits under the dialog's own level-2 title.
+ * Settings and Subscription Lockout draw under their h1. The liability-rule
+ * section was classified before the sweep and is listed so it stays so. The
+ * family-group editor is also the body of the member page's "Family Group
+ * Editor" dialog, where its level-3 title sits under the dialog's own level-2
+ * title.
  */
 const MEMBERSHIP_SHARED_FILES = [
   "src/components/admin/committee-photo-display-control.tsx",
@@ -269,9 +271,11 @@ describe("every CardTitle declares a heading level or \"none\" (#4951)", () => {
     }
   });
 
-  it("forbids only legacy roots a swept hub really moved", () => {
+  it("forbids exactly the legacy roots the swept hubs' pages moved from", () => {
     // A legacy root holds no file, so it cannot prove itself by matching one;
     // it must instead be the old home of a page the hub registry says moved.
+    // And every page a swept hub moved has its old home forbidden, so a page
+    // the registry gains cannot leave its old folder open.
     const sweptHubs: readonly AdminHubInput[] = [FINANCE_HUB, BOOKINGS_HUB, RULES_HUB, MEMBERS_HUB];
     const movedFrom = sweptHubs
       .flatMap((hub) => hub.pages)
@@ -279,6 +283,9 @@ describe("every CardTitle declares a heading level or \"none\" (#4951)", () => {
       .map((page) => `src/app/(admin)${page.oldPath}/`);
     for (const root of LEGACY_SWEPT_ROOTS) {
       expect(movedFrom.some((path) => path.startsWith(root)), root).toBe(true);
+    }
+    for (const path of movedFrom) {
+      expect(LEGACY_SWEPT_ROOTS.some((root) => path.startsWith(root)), path).toBe(true);
     }
   });
 });

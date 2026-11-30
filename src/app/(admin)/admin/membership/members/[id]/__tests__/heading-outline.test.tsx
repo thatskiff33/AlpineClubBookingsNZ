@@ -7,7 +7,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@/lib/__tests_
 import { Suspense } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { memberSectionStorageKeys } from "@/lib/admin-member-detail-helpers";
-import { expectSoundOutline } from "@/lib/__tests__/support/heading-outline";
+import { expectSoundOutline, headingNamesAt } from "@/lib/__tests__/support/heading-outline";
 
 /**
  * The member page's heading outline in every state it renders (#5216,
@@ -158,6 +158,48 @@ function adminMember() {
 
 type Answer = () => Response | Promise<Response>;
 
+const FULL_TYPE = {
+  id: "type-full",
+  key: "FULL",
+  name: "Full",
+  description: null,
+  isActive: true,
+  isBuiltIn: true,
+  bookingBehavior: "MEMBER_RATE",
+  subscriptionBehavior: "REQUIRED",
+  sortOrder: 0,
+};
+
+const NO_BOOKINGS = { count: 0, truncatedCount: 0, list: [] };
+
+/** What previewing a move onto {@link FULL_TYPE} answers: nothing affected. */
+const SEASONAL_PREVIEW = {
+  seasonYear: 2026,
+  applyFrom: null,
+  previousAssignment: null,
+  newMembershipType: FULL_TYPE,
+  resultingBookingBehavior: "MEMBER_RATE",
+  resultingSubscriptionBehavior: "REQUIRED",
+  behaviorChanged: false,
+  bookingBehaviorChanged: false,
+  subscriptionBehaviorChanged: false,
+  newSubscriptionCategory: null,
+  subscriptionCategoryChanged: false,
+  affectedCounts: { futureConfirmedBookings: 0, draftBookings: 0, waitlistRecords: 0 },
+  futureConfirmedBookings: NO_BOOKINGS,
+  draftBookings: NO_BOOKINGS,
+  waitlistRecords: NO_BOOKINGS,
+  currentSeasonSubscription: {
+    seasonYear: 2026,
+    status: "NOT_INVOICED",
+    hasInvoice: false,
+    xeroInvoiceNumber: null,
+    paidAt: null,
+  },
+  subscriptionHistory: { totalRecords: 0, recent: [] },
+  previewToken: "token-1",
+};
+
 const TWO_LODGES = [
   { id: "lodge-1", name: "Top Hut", active: true },
   { id: "lodge-2", name: "Low Hut", active: true },
@@ -165,9 +207,17 @@ const TWO_LODGES = [
 
 /**
  * The member's own read answers through `member`; every read a card makes for
- * itself answers through `cards`, with `lodges` the club's lodge list.
+ * itself answers through `cards`, with `lodges` the club's lodge list and
+ * `membershipTypes` the types the Seasonal Membership card offers.
  */
-function serve(member: Answer, { cards = ok, lodges = TWO_LODGES }: { cards?: Answer; lodges?: unknown[] } = {}) {
+function serve(
+  member: Answer,
+  {
+    cards = ok,
+    lodges = TWO_LODGES,
+    membershipTypes = [],
+  }: { cards?: Answer; lodges?: unknown[]; membershipTypes?: unknown[] } = {},
+) {
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL) => {
@@ -194,7 +244,8 @@ function serve(member: Answer, { cards = ok, lodges = TWO_LODGES }: { cards?: An
           hasDerivedRelationships: false,
         });
       }
-      if (url.startsWith("/api/admin/membership-types")) return Response.json({ membershipTypes: [] });
+      if (url.endsWith("/seasonal-membership/preview")) return Response.json({ preview: SEASONAL_PREVIEW });
+      if (url.startsWith("/api/admin/membership-types")) return Response.json({ membershipTypes });
       if (url.startsWith("/api/admin/committee/roles")) return Response.json({ roles: [CHAIR] });
       if (url === "/api/admin/xero/status") return Response.json({ connected: false, features: {} });
       if (url.startsWith("/api/admin/access-roles")) return Response.json({ roles: [] });
@@ -212,11 +263,16 @@ beforeEach(() => {
   window.HTMLElement.prototype.scrollIntoView = vi.fn();
 });
 
-afterEach(async () => {
-  // Let a card's read still in flight settle before the tree goes away.
+/** Let every read already in flight answer, and the page draw the answer. */
+async function settle() {
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
+}
+
+afterEach(async () => {
+  // Let a card's read still in flight settle before the tree goes away.
+  await settle();
   cleanup();
   vi.unstubAllGlobals();
   officer.membership = "edit";
@@ -255,13 +311,9 @@ const MEMBERSHIP_CARDS = ["Seasonal Membership", "Subscription History"];
 const FINANCE_CARDS = ["Account Credit", "Promo Codes"];
 const FULL_ADMIN_CARDS = ["Merge a duplicate profile", "Subject access report"];
 
-function names(level: number) {
-  return screen.queryAllByRole("heading", { level }).map((heading) => heading.textContent ?? "");
-}
-
 /** Each group is a level 2; a collapsed group's heading also carries its one-line preview. */
 function expectGroupsAtLevelTwo() {
-  const groups = names(2);
+  const groups = headingNamesAt(2);
   expect(groups).toHaveLength(GROUPS.length);
   GROUPS.forEach((title, index) => expect(groups[index].startsWith(title)).toBe(true));
 }
@@ -271,7 +323,7 @@ describe("/admin/membership/members/[id] heading outline (#5216)", () => {
     serve(pending);
     await renderPage();
     expect(screen.getByText("Loading member details...")).toBeInTheDocument();
-    expect(names(2)).toEqual([]);
+    expect(headingNamesAt(2)).toEqual([]);
     expectSoundOutline(PAGE_NAME);
   });
 
@@ -282,7 +334,7 @@ describe("/admin/membership/members/[id] heading outline (#5216)", () => {
     serve(() => Response.json({ error: "Unavailable" }, { status }));
     await renderPage();
     expect(await screen.findByText(message)).toBeInTheDocument();
-    expect(names(2)).toEqual([]);
+    expect(headingNamesAt(2)).toEqual([]);
     expectSoundOutline(PAGE_NAME);
   });
 
@@ -291,7 +343,7 @@ describe("/admin/membership/members/[id] heading outline (#5216)", () => {
     await renderPage();
     await screen.findByRole("heading", { level: 1, name: MEMBER_NAME });
     expectGroupsAtLevelTwo();
-    expect(names(3)).toEqual([]);
+    expect(headingNamesAt(3)).toEqual([]);
     expectSoundOutline(MEMBER_NAME);
   });
 
@@ -301,7 +353,7 @@ describe("/admin/membership/members/[id] heading outline (#5216)", () => {
     await screen.findByRole("heading", { name: "Lodge Access" });
     await screen.findByRole("heading", { level: 4, name: CHAIR.name });
     expectGroupsAtLevelTwo();
-    expect(names(3)).toEqual([
+    expect(headingNamesAt(3)).toEqual([
       "Photo",
       "Lodge Access",
       ...FAMILY_CARDS,
@@ -312,7 +364,7 @@ describe("/admin/membership/members/[id] heading outline (#5216)", () => {
       "Member Deletion",
       ...FULL_ADMIN_CARDS,
     ]);
-    expect(names(4)).toEqual([CHAIR.name]);
+    expect(headingNamesAt(4)).toEqual([CHAIR.name]);
     expectSoundOutline(MEMBER_NAME);
   });
 
@@ -323,7 +375,7 @@ describe("/admin/membership/members/[id] heading outline (#5216)", () => {
     await renderPage({ open: true });
     await screen.findByRole("heading", { name: "Lodge Access" });
     expectGroupsAtLevelTwo();
-    expect(names(3)).toEqual([
+    expect(headingNamesAt(3)).toEqual([
       "Photo",
       "Lodge Access",
       ...FAMILY_CARDS,
@@ -340,8 +392,12 @@ describe("/admin/membership/members/[id] heading outline (#5216)", () => {
     serve(ok, { lodges: TWO_LODGES.slice(0, 1) });
     await renderPage({ open: true });
     await screen.findByRole("heading", { level: 4, name: CHAIR.name });
-    await waitFor(() => expect(screen.queryByRole("heading", { name: "Lodge Access" })).not.toBeInTheDocument());
+    // The card draws nothing while the lodge list loads too, so let the list
+    // settle on its one lodge before reading the outline.
+    await waitFor(() => expect(fetch).toHaveBeenCalledWith("/api/admin/lodges"));
+    await settle();
     expectGroupsAtLevelTwo();
+    expect(headingNamesAt(3)).not.toContain("Lodge Access");
     expectSoundOutline(MEMBER_NAME);
   });
 
@@ -352,7 +408,20 @@ describe("/admin/membership/members/[id] heading outline (#5216)", () => {
     await screen.findByText("Failed to load credits");
     expectGroupsAtLevelTwo();
     // The lodge list failed too, and the card says so under its own heading.
-    expect(names(3)).toContain("Lodge Access");
+    expect(headingNamesAt(3)).toContain("Lodge Access");
+    expectSoundOutline(MEMBER_NAME);
+  });
+
+  it("with a seasonal membership change previewed", async () => {
+    serve(ok, { membershipTypes: [FULL_TYPE] });
+    await renderPage({ open: true });
+    // The member has no assignment this season, so the one active type is
+    // already the target and the change can be previewed as it stands.
+    const preview = await screen.findByRole("button", { name: "Preview" });
+    await waitFor(() => expect(preview).not.toBeDisabled());
+    fireEvent.click(preview);
+    await screen.findByRole("heading", { level: 4, name: "Future confirmed" });
+    expect(headingNamesAt(4)).toEqual(["Future confirmed", "Draft bookings", "Waitlist records", CHAIR.name]);
     expectSoundOutline(MEMBER_NAME);
   });
 
@@ -362,7 +431,7 @@ describe("/admin/membership/members/[id] heading outline (#5216)", () => {
     const add = await screen.findByRole("button", { name: "Add Assignment" });
     await waitFor(() => expect(add).not.toBeDisabled());
     fireEvent.click(add);
-    expect(names(4)).toEqual(["Add Assignment", CHAIR.name]);
+    expect(headingNamesAt(4)).toEqual(["Add Assignment", CHAIR.name]);
     expectSoundOutline(MEMBER_NAME);
   });
 });

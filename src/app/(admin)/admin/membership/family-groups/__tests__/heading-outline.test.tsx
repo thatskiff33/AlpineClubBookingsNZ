@@ -3,7 +3,7 @@
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen } from "@/lib/__tests__/support/club-time-render";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { expectSoundOutline } from "@/lib/__tests__/support/heading-outline";
+import { expectSoundOutline, headingNamesAt } from "@/lib/__tests__/support/heading-outline";
 
 /**
  * Family Groups' heading outline in every state it renders (#5216,
@@ -162,10 +162,6 @@ afterEach(async () => {
 
 const H1 = "Family Groups";
 
-function names(level: number) {
-  return screen.queryAllByRole("heading", { level }).map((heading) => heading.textContent);
-}
-
 describe("/admin/membership/family-groups heading outline, Groups tab (#5216)", () => {
   const QUEUES = (count: number) => [
     `${count}Pending Family Group Changes`,
@@ -173,9 +169,9 @@ describe("/admin/membership/family-groups heading outline, Groups tab (#5216)", 
   ];
 
   function expectGroupsTab(levelThree: string[], levelFour: string[] = []) {
-    expect(names(2)).toEqual(["Groups"]);
-    expect(names(3)).toEqual(levelThree);
-    expect(names(4)).toEqual(levelFour);
+    expect(headingNamesAt(2)).toEqual(["Groups"]);
+    expect(headingNamesAt(3)).toEqual(levelThree);
+    expect(headingNamesAt(4)).toEqual(levelFour);
     expectSoundOutline(H1);
   }
 
@@ -260,8 +256,8 @@ describe("/admin/membership/family-groups heading outline, Suggestions tab (#521
 
   /** The tab's own level 2 is the only heading under the h1: no count is one. */
   function expectSuggestionsTab() {
-    expect(names(2)).toEqual(["Family Group Suggestions"]);
-    expect(names(3)).toEqual([]);
+    expect(headingNamesAt(2)).toEqual(["Family Group Suggestions"]);
+    expect(headingNamesAt(3)).toEqual([]);
     expectSoundOutline(H1);
   }
 
