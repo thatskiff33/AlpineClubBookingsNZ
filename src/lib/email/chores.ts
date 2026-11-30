@@ -12,6 +12,7 @@ import {
   CLUB_NAME,
 } from "@/config/club-identity";
 import { EMAIL_DEFAULT_LODGE_NAME } from "@/lib/email-message-settings";
+import type { TokenLink } from "@/lib/email-token-links";
 import { sendEmail } from "./core";
 import type { BookingScopedEmailContext } from "@/lib/booking-email-contract";
 import { renderEmailHtml } from "@/lib/email-theme";
@@ -31,7 +32,7 @@ export async function sendChoreRosterEmail(
   guestName: string,
   date: string,
   chores: Array<{ name: string; description: string | null }>,
-  choreLink?: string,
+  choreLink?: TokenLink,
   // Booking's lodge (multi-lodge phase 8): see sendBookingConfirmedEmail.
   lodgeId?: string | null,
 ) {

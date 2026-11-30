@@ -48,7 +48,7 @@ describe("cron check-in subject renders the DB lodge name", () => {
       lodgeTravelNote: "note",
       doorCode: null,
     } satisfies EmailMessageSettings;
-    expect(applyEmailMessageSettingsToSubject(subject, settings)).toBe(
+    expect(applyEmailMessageSettingsToSubject(subject, settings, { rewriteOrigin: true })).toBe(
       "Check-in Reminder - Renamed DB Lodge",
     );
   });
@@ -75,8 +75,8 @@ describe("removed email-identity env vars have no effect (C7 #1986)", () => {
 
     const envBody =
       "Sneaky Env From-Name env-support@example.com env-contact@example.com";
-    expect(applyEmailMessageSettingsToSubject(envBody, settings)).toBe(envBody);
-    expect(applyEmailMessageSettingsToHtml(envBody, settings)).toBe(envBody);
+    expect(applyEmailMessageSettingsToSubject(envBody, settings, { rewriteOrigin: true })).toBe(envBody);
+    expect(applyEmailMessageSettingsToHtml(envBody, settings, { rewriteOrigin: true })).toBe(envBody);
   });
 
   it("still rewrites the config-derived support/contact defaults to the live DB values", () => {
@@ -91,7 +91,7 @@ describe("removed email-identity env vars have no effect (C7 #1986)", () => {
     });
 
     const body = `${clubConfig.supportEmail} / ${clubConfig.contactEmail}`;
-    expect(applyEmailMessageSettingsToSubject(body, settings)).toBe(
+    expect(applyEmailMessageSettingsToSubject(body, settings, { rewriteOrigin: true })).toBe(
       "db-support@example.org / db-contact@example.org",
     );
   });
