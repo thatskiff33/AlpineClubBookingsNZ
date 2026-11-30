@@ -823,9 +823,7 @@ export async function repairAccountCreditAllocationBusinessState(
       // any genuinely unallocated (net-negative) rows. This preserves original
       // negative applications and positive clamp offsets instead of rewriting
       // history when a Xero user manually increases/decreases an allocation.
-      // #5204: cents an overpayment or prepayment covers are applied credit no
-      // note slice holds, and a row stamped with that document is not
-      // unallocated; left out, they would read as credit Xero had released.
+      // #5204: overpayment-covered cents are applied credit no note slice holds, never credit Xero released.
       const [precise, unstamped, currentLedger, cashCoveredCents] = await Promise.all([
         tx.memberCreditNoteAllocation.aggregate({
           where: { appliedToBookingId: payment.bookingId },

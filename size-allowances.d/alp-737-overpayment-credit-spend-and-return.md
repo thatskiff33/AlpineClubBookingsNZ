@@ -9,25 +9,33 @@ same thing for credit notes; moving it away would separate two halves of one
 decision.
 
 file: src/lib/member-credit.ts
-lines: 1223
+lines: 1225
 reason: the restore and the give-back hand overpayment cents back in the same
   transaction as the credit row they write (`INV-PAY-019`), so the call sits
-  beside that write.
+  beside that write, and the restore passes on whether its caller clears the
+  invoice itself.
 
-file: src/lib/xero-applied-credit-deallocation.ts
-lines: 1030
-reason: the deallocation's wait for other running applied-credit work names
-  the overpayment return in the list it already keeps.
+file: src/lib/xero-inbound/credit-note-repairs.ts
+lines: 956
+reason: the inbound allocation reconcile counts overpayment-covered cents in
+  the same read that already counts note slices and unstamped rows; a
+  separate reader would let the two figures be taken at different moments.
 
 file: src/lib/xero-operation-retry.ts
 lines: 2069
 reason: the overpayment return is retried through the same applied-credit
   requeue path as the allocation and the deallocation, one branch beside each.
 
-function: src/lib/xero-applied-credit-deallocation.ts#deallocateExcessAppliedCreditForBooking
-lines: 394
-reason: the list of queue types the deallocation waits for gains the
-  overpayment return, in place.
+function: src/lib/xero-inbound/credit-note-repairs.ts#repairAccountCreditAllocationBusinessState
+lines: 390
+reason: the overpayment-covered cents join the parallel read of the ledger
+  figures this function already compares with Xero's allocation.
+
+function: src/lib/xero-inbound/invoice-paid-effects.ts#syncInternetBankingPaymentsForPaidInvoice
+lines: 1612
+reason: the paid invoice's cash evidence must leave out the overpayment the
+  app itself allocated, read once before both the classification and the
+  quantification that already sit here.
 
 function: src/lib/xero-modification-credit-notes.ts#createXeroCreditNoteForModification
 lines: 441

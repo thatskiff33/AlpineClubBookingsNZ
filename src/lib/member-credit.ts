@@ -611,10 +611,8 @@ export async function applyCreditToBooking(
  * the tiered restore amount so the applied-credit slice is penalised by the same
  * cancellation tier as the card slice. When omitted, the FULL applied total is
  * restored — the payment-reconciliation `capacity_failed` system void relies on
- * this default (a system void must never penalise the member).
- *
- * `cashReturn` (#5204): only a caller that raises its own clearing note after
- * this call says so; otherwise the overpayment return clears what it reopens.
+ * this default (a system void must never penalise the member). `cashReturn`
+ * (#5204): set only by a caller that raises its own clearing note afterwards.
  *
  * Idempotency (#1636): the restore row carries `restoredFromBookingId = bookingId`,
  * a nullable-unique key that only this function sets, so at most ONE restore row
