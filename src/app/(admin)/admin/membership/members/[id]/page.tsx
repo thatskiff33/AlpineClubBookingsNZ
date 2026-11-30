@@ -920,7 +920,12 @@ export default function MemberDetailPage({
             inheritEmail={inheritEmail}
             canEdit={canEditMembership}
           />
-          <OfficerFactorResetSlot member={member} isSelf={isSelf} actorIsFullAdmin={actorIsFullAdmin} />
+          <OfficerFactorResetSlot
+            member={member}
+            isSelf={isSelf}
+            actorIsFullAdmin={actorIsFullAdmin}
+            twoFactorModuleOn={session?.user?.twoFactorRequired === true}
+          />
           <MemberLodgeAccessCard memberId={id} ancestorRendersViewOnlyBanner />
         </MemberGroupCard>
 

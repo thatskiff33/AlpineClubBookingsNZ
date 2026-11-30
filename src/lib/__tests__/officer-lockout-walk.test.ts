@@ -38,6 +38,15 @@ const routeMocks = vi.hoisted(() => ({
   markTwoFactorSessionVerified: vi.fn(),
 }));
 
+// Off, as it is on main. Only the lost-factor case below turns it on, to ask
+// `factorResetAvailable` about both releases.
+const releaseSwitch = vi.hoisted(() => ({ on: false }));
+vi.mock("@/lib/officer-sign-in-switch", () => ({
+  get OFFICER_SIGN_IN_ENFORCED() {
+    return releaseSwitch.on;
+  },
+}));
+
 vi.mock("@/lib/rate-limit", () => ({
   applyRateLimit: vi.fn().mockReturnValue(null),
   rateLimiters: { twoFactorVerify: {} },
@@ -62,6 +71,7 @@ import { POST as verifyCode } from "@/app/api/auth/2fa/verify/route";
 import { authenticationAllowed } from "@/app/api/auth/2fa/webauthn/guard";
 
 import { requireClubTimeZone } from "@/lib/club-time";
+import { factorResetAvailable } from "@/lib/factor-reset-availability";
 import {
   buildOfficerTwoFactorClaims,
   enrolmentWaitsForSignInChallenge,
@@ -427,6 +437,7 @@ describe("officer sign-in challenge walk (ALP-810)", () => {
 
   beforeEach(() => {
     routeMocks.markTwoFactorSessionVerified.mockClear();
+    releaseSwitch.on = false;
   });
 
   // [factor state, module on] -> how a required officer may finish, or null
@@ -555,6 +566,84 @@ describe("officer sign-in challenge walk (ALP-810)", () => {
         }
       }
     }
+  });
+
+  // Owner decision, 30 Nov 2026 (#4620). The rule above holds a member who
+  // has lost their only factor at the challenge: they cannot finish it and
+  // may not add another. Wherever that can happen the Full Admin reset is
+  // open (the operator command asks the same rule), module on with officer
+  // sign-in still off included. After it they hold nothing, so nothing holds
+  // enrolment back and they set a factor up again.
+  it("gives anyone who can be held at a challenge an admin reset, and enrolment after it", () => {
+    let heldUnderModuleAlone = 0;
+    for (const who of [OFFICER, MEMBER]) {
+      for (const state of FACTORS) {
+        for (const moduleOn of [false, true]) {
+          for (const release of [false, true]) {
+            releaseSwitch.on = release;
+            const label = `${who.label}, ${state.name}, module ${moduleOn}, release ${release}`;
+            const before = signedIn({ state, who, moduleOn, release });
+            const held = enrolmentWaitsForSignInChallenge({
+              ...before.sessionUser,
+              twoFactorEnabled: state.twoFactorEnabled,
+              hasPasskey: state.hasPasskey,
+            });
+            if (held) expect(factorResetAvailable(moduleOn), label).toBe(true);
+            if (held && moduleOn && !release) heldUnderModuleAlone += 1;
+            // Never open where nobody is made to hold a factor.
+            expect(factorResetAvailable(moduleOn), label).toBe(moduleOn || release);
+
+            const cleared: FactorState = {
+              name: "after the reset",
+              twoFactorEnabled: false,
+              twoFactorMethod: null,
+              hasPasskey: false,
+              graceStartedAt: state.graceStartedAt,
+              factorsResetAt: NOW,
+            };
+            const after = signedIn({ state: cleared, who, moduleOn, release });
+            expect(
+              enrolmentWaitsForSignInChallenge({
+                ...after.sessionUser,
+                twoFactorEnabled: false,
+                hasPasskey: false,
+              }),
+              label,
+            ).toBe(false);
+            // Whoever must hold a factor may set one up again. Anyone else
+            // is not asked to, exactly as before the reset.
+            if (moduleOn || after.claims.officerTwoFactorRequired) {
+              expect(
+                authenticatorEnrolmentBlock({
+                  twoFactorRequired: moduleOn,
+                  twoFactorVerified: after.sessionUser.twoFactorVerified,
+                  officerTwoFactorRequired: after.claims.officerTwoFactorRequired,
+                  twoFactorSatisfiesOfficer: after.claims.twoFactorSatisfiesOfficer,
+                  twoFactorEnabled: false,
+                  twoFactorMethod: null,
+                }),
+                label,
+              ).toBeNull();
+            }
+            if (moduleOn) {
+              expect(
+                factorGateRedirect({
+                  sessionUser: after.sessionUser,
+                  member: { twoFactorEnabled: false, forcePasswordChange: false },
+                  pathname: "/admin",
+                  callbackPath: "/admin",
+                  now: NOW,
+                }),
+                label,
+              ).toMatch(/^\/login\/enroll\?/);
+            }
+          }
+        }
+      }
+    }
+    // Not vacuous: the module alone does hold people, a passkey-only member
+    // among them, and those are the cases the decision opened the reset for.
+    expect(heldUnderModuleAlone).toBeGreaterThan(0);
   });
 
   it("is inert while officer sign-in is switched off: the module alone decides", () => {

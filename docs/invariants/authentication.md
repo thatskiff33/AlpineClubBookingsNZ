@@ -245,7 +245,8 @@ This file holds only the rules.
   reaches a listed operation calls `requireRecentAuth` after its authorisation
   guard and before it reads the body. An authorisation failure is never the
   step-up refusal. `OFFICER_SIGN_IN_ENFORCED` defaults to false, and only
-  #4620 sets it true. While it is false the check does not read the session.
+  #4620 sets it true. While it is false the check does not read the session,
+  except for the factor reset (`INV-AUTH-012`), which asks whenever it is open.
   While it is true a missing stamp fails closed. Refreshing a Xero token
   (`saveXeroTokens`) is not a listed operation. Typed confirmations stay.
 
@@ -284,18 +285,18 @@ This file holds only the rules.
   club civil date (`INV-DATE`). After it, only the enrolment pages, the
   profile security card, and sign-out stay open, and a forced password
   change, which enrolment waits for. While the release constant is off, nobody
-  is required and nothing is stamped. #4620 is the edit that turns the constant
-  on.
+  is required and nothing is stamped, by a reset included. #4620 turns the
+  constant on.
 - **A required officer's app or passkey is owed at every sign-in,** module on
   or off (`signInChallengeOwed`). Only that factor or a recovery code completes
   it; no new factor is enrolled while it is owed. The password does not write the recent-proof stamp (`INV-AUTH-008`).
 - **A required officer cannot remove their last satisfying factor.**
   `assertLastFactorRemovable` refuses that delete. A member the rule does not
   require can still remove a passkey.
-- **A lost factor has a way back.** Any other Full Admin may reset it after
-  their own step-up, never themselves. The officer is emailed and their
-  sessions end. The operator command is the way back when that Full Admin is
-  the only one.
+- **A lost factor has a way back** while the club-wide module or the release
+  constant is on (`factorResetAvailable`). Another Full Admin resets it after
+  their own step-up, never themselves; the member is emailed and their
+  sessions end. The operator command serves a sole Full Admin.
 
 ## INV-AUTH-013
 

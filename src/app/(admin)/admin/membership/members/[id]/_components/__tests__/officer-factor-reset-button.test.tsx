@@ -5,9 +5,61 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const refresh = vi.hoisted(() => vi.fn());
+const release = vi.hoisted(() => ({ on: false }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh }) }));
+vi.mock("@/lib/officer-sign-in-switch", () => ({
+  get OFFICER_SIGN_IN_ENFORCED() {
+    return release.on;
+  },
+}));
 
-import { OfficerFactorResetButton } from "../officer-factor-reset-button";
+import {
+  OfficerFactorResetButton,
+  OfficerFactorResetSlot,
+} from "../officer-factor-reset-button";
+
+const MEMBER = { id: "member-2", role: "USER", accessRoles: [], canLogin: true };
+
+function slot(overrides: Partial<Parameters<typeof OfficerFactorResetSlot>[0]> = {}) {
+  return render(
+    <OfficerFactorResetSlot
+      member={MEMBER}
+      isSelf={false}
+      actorIsFullAdmin
+      twoFactorModuleOn={false}
+      {...overrides}
+    />,
+  );
+}
+
+// Owner decision, 30 Nov 2026 (#4620): the button follows the route's rule.
+describe("where the factor reset button is offered (ALP-810)", () => {
+  beforeEach(() => {
+    release.on = false;
+  });
+
+  it("is absent with the club-wide module off and officer sign-in off", () => {
+    slot();
+    expect(screen.queryByRole("button", { name: "Reset two-factor" })).toBeNull();
+  });
+
+  it("is offered under the club-wide module while officer sign-in is off", () => {
+    slot({ twoFactorModuleOn: true });
+    expect(screen.getByRole("button", { name: "Reset two-factor" })).toBeInTheDocument();
+  });
+
+  it("is offered once officer sign-in is on, module on or off", () => {
+    release.on = true;
+    slot();
+    expect(screen.getByRole("button", { name: "Reset two-factor" })).toBeInTheDocument();
+  });
+
+  it("is never offered to a non-Full-Admin or on your own account", () => {
+    slot({ twoFactorModuleOn: true, actorIsFullAdmin: false });
+    slot({ twoFactorModuleOn: true, isSelf: true });
+    expect(screen.queryByRole("button", { name: "Reset two-factor" })).toBeNull();
+  });
+});
 
 function stubReset(status: number, body: unknown) {
   vi.stubGlobal(

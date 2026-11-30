@@ -6301,7 +6301,9 @@ challenge claims, and one of two counter updates).
 
 Who must hold an authenticator app or a passkey (`INV-AUTH-012`). The
 requirement is recomputed on every session refresh. Nothing here runs until
-#4620 sets `OFFICER_SIGN_IN_ENFORCED`.
+#4620 sets `OFFICER_SIGN_IN_ENFORCED`, except the reset: it also runs while
+the club-wide module is on (`factorResetAvailable`), for any member, and
+stamps no grace until the switch is on.
 
 ```text
 not required -> required: becomes Full Admin, gains a role that requires it, or the club turns the policy on
