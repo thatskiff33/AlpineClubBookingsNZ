@@ -345,7 +345,7 @@ export function AdminNotificationSettings({
           return (
           <Card key={admin.id} className="border-border shadow-sm">
             <CardHeader className="pb-4">
-              <CardTitle className="text-base">{admin.name}</CardTitle>
+              <CardTitle headingLevel={2} className="text-base">{admin.name}</CardTitle>
               <CardDescription>
                 <span>{admin.email}</span>
                 {admin.roleLabels && admin.roleLabels.length > 0 ? (

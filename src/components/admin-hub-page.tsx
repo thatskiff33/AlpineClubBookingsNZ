@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import Link from "next/link";
 import type { LucideIcon } from "lucide-react";
 import { BackLink } from "@/components/admin/back-link";
@@ -116,6 +116,7 @@ export function AdminHubPage({
 
       <AdminHubSectionCards
         sections={sections}
+        headingLevel={2}
         features={features}
         permissionMatrix={permissionMatrix}
         extraCards={extraCards}
@@ -130,14 +131,20 @@ export function AdminHubPage({
  * the admin layout's own rule, OR admissions included). `AdminHubPage` renders them
  * under its heading; a page that is not a hub renders them as one of its
  * sections (System Health's integration readiness, S1 #4796).
+ *
+ * `headingLevel` is each card title's level in the page's outline, and the
+ * caller's to give (#5216): 2 directly under a hub's h1, one deeper under a
+ * section heading.
  */
 export function AdminHubSectionCards({
   sections,
   features,
   permissionMatrix,
   extraCards,
+  headingLevel,
 }: {
   sections: AdminHubSection[];
+  headingLevel: NonNullable<ComponentProps<typeof CardTitle>["headingLevel"]>;
   features: FeatureFlags;
   permissionMatrix?: AdminPermissionMatrix;
   extraCards?: ReactNode;
@@ -157,7 +164,7 @@ export function AdminHubSectionCards({
               <CardHeader>
                 <div className="flex items-center gap-2">
                   <Icon className="h-5 w-5 shrink-0 text-foreground" />
-                  <CardTitle>{title}</CardTitle>
+                  <CardTitle headingLevel={headingLevel}>{title}</CardTitle>
                 </div>
                 <CardDescription>{description}</CardDescription>
               </CardHeader>

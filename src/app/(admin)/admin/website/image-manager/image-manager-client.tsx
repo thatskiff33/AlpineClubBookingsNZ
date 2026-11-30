@@ -376,7 +376,7 @@ export function ImageManagerClient() {
         {/* ── Left: Directory panel ── */}
         <Card className="overflow-hidden">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2 pt-4 px-4">
-            <CardTitle className="text-sm font-semibold text-muted-foreground">
+            <CardTitle headingLevel={2} className="text-sm font-semibold text-muted-foreground">
               Directories
             </CardTitle>
             {canEdit ? (
