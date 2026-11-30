@@ -949,7 +949,7 @@ Journey: Export configuration or inspect an import before applying it.
 
 Screen: `/admin/email-deliverability`.
 
-Shows: Email delivery results and eligible retry controls.
+Shows: Email delivery results, retry controls and relay bounce-report secrets.
 
 Journey: Filter outcomes and inspect failures before retrying mail. A failed booking confirmation, pre-arrival reminder or guest payment link links to its booking for a fresh copy. Try again warns of possible duplicates.
 

@@ -466,6 +466,43 @@ describe("POST /api/admin/integrations/credentials", () => {
     expect(mocks.setIntegrationCredential).not.toHaveBeenCalled();
   });
 
+  it("MUTATION: refuses a relay-service webhook secret its service could never match, writing nothing (#5520)", async () => {
+    asFullAdmin();
+    const res = await POST(
+      makeRequest({ provider: "mail-feedback", key: "smtp2go_webhook_password", value: "too-short-s3cr3t" }),
+    );
+    expect(res.status).toBe(400);
+    const json = await res.json();
+    expect(json.error).toMatch(/32 to 256/);
+    expect(JSON.stringify(json)).not.toContain("s3cr3t");
+    expect(mocks.setIntegrationCredential).not.toHaveBeenCalled();
+  });
+
+  it("stores a usable relay-service webhook secret (#5520)", async () => {
+    asFullAdmin();
+    const res = await POST(
+      makeRequest({ provider: "mail-feedback", key: "postmark_webhook_password", value: "k".repeat(40) }),
+    );
+    expect(res.status).toBe(200);
+    expect(mocks.setIntegrationCredential).toHaveBeenCalledWith(
+      expect.objectContaining({ provider: "mail-feedback", key: "postmark_webhook_password" }),
+    );
+  });
+
+  it("returns the stored row's version, which a later removal names (#5520)", async () => {
+    asFullAdmin();
+    mocks.setIntegrationCredential.mockResolvedValue({
+      provider: "mail-feedback",
+      key: "postmark_webhook_password",
+      updatedAt: new Date("2026-07-01T00:00:00.000Z"),
+      version: "v".repeat(64),
+    });
+    const res = await POST(
+      makeRequest({ provider: "mail-feedback", key: "postmark_webhook_password", value: "k".repeat(40) }),
+    );
+    await expect(res.json()).resolves.toMatchObject({ ok: true, version: "v".repeat(64) });
+  });
+
   it("accepts a valid postgres:// restore-validation DSN (#2095 MAJOR-2)", async () => {
     asFullAdmin();
     mocks.setIntegrationCredential.mockResolvedValue({

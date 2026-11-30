@@ -35,7 +35,6 @@ import {
   JOINING_FEE_INVOICING_XERO_OFF_MESSAGE,
   SUBSCRIPTION_INVOICING_XERO_OFF_MESSAGE,
 } from "@/lib/xero-invoicing-off";
-import { resolveMembershipTypePolicyForMember } from "@/lib/membership-type-policy";
 import logger from "@/lib/logger";
 import {
   checkParentLinkDepthAndCycle,
@@ -51,11 +50,14 @@ import {
   NO_INHERITABLE_EMAIL_SOURCE_MESSAGE,
   resolveInheritedEmailSourceId,
 } from "@/lib/member-parent-links";
-import { checkNominatorEligibility } from "@/lib/nominator-eligibility";
+import {
+  verifyNominatorForOfficer,
+  verifyNominatorsForApplicant,
+  type VerifiedNominator,
+} from "@/lib/nominator-verification";
 import { prisma } from "@/lib/prisma";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import { queueApprovedMembershipSubscriptionCharges } from "@/lib/membership-subscription-billing";
-import { MEMBER_LEVEL_ROLE_VALUES } from "@/lib/member-roles";
 import { stampJoinedDateOnApproval } from "@/lib/member-joined-date";
 import { findOrCreateXeroContact } from "@/lib/xero-contacts";
 import { isXeroConnected } from "@/lib/xero-token-store";
@@ -131,14 +133,10 @@ export interface CreateMemberApplicationInput {
   nominator2Email: string;
 }
 
-interface VerifiedNominator {
-  id: string;
-  email: string;
-  firstName: string;
-  lastName: string;
-}
-
-type MembershipApplicationLookupClient = Pick<typeof prisma, "member" | "memberApplication">;
+type MembershipApplicationLookupClient = Pick<
+  typeof prisma,
+  "member" | "memberApplication"
+>;
 
 type MembershipApplicationLockClient = Pick<typeof prisma, "$executeRaw">;
 
@@ -216,98 +214,6 @@ async function computeTier(
   // calendar day, and the encoder is the one spelling `computeAge`'s
   // stored-calendar-day precondition accepts on every host (#3082).
   return computeAgeTier(dateOnlyInstantOf(dateOfBirth), seasonStart);
-}
-
-async function verifyNominator(email: string): Promise<VerifiedNominator> {
-  const seasonYear = await clubCurrentSeasonYear(await readClubTimeZoneOutsideRequest());
-  const normalizedEmail = cleanString(email).toLowerCase();
-
-  const nominator = await prisma.member.findFirst({
-    where: {
-      email: normalizedEmail,
-      active: true,
-      canLogin: true,
-      role: { in: [...MEMBER_LEVEL_ROLE_VALUES, "ADMIN"] },
-    },
-    select: {
-      id: true,
-      email: true,
-      firstName: true,
-      lastName: true,
-      joinedDate: true,
-      createdAt: true,
-      subscriptions: {
-        where: {
-          seasonYear,
-          status: "PAID",
-        },
-        select: { id: true },
-        take: 1,
-      },
-    },
-  });
-
-  // The identity gates (active / canLogin / member-level role) are enforced by
-  // the query above, so a missing candidate is always a genuinely ineligible
-  // email — reject it before any paid-up reasoning.
-  if (!nominator) {
-    throw new MembershipApplicationError(
-      `${normalizedEmail} is not an active, paid-up ${CLUB_NAME} member`,
-      422
-    );
-  }
-
-  // Paid-up determination aligns the nominator check with the booking side
-  // (E14 #1944): a membership type whose subscriptionBehavior is NOT_REQUIRED
-  // (Life, honorary) is paid-up-equivalent with no PAID subscription row, the
-  // same precedent booking-member-guest-subscriptions.ts already honours via
-  // resolveMembershipTypePoliciesForMembers. Every other type still requires a
-  // current-season PAID subscription exactly as before.
-  //
-  // DELIBERATELY NARROW: the booking side ALSO exempts un-subscribed junior age
-  // tiers (requiresPaidSubscriptionForAgeTier). That exemption is NOT applied to
-  // nominators — nominating is an adult-member act, and widening nomination
-  // eligibility to un-subscribed junior tiers is an owner policy decision that
-  // is out of scope for #1944. Only the membership-type NOT_REQUIRED rule is
-  // extended here.
-  const membershipTypePolicy = await resolveMembershipTypePolicyForMember(prisma, {
-    memberId: nominator.id,
-    seasonYear,
-  });
-  const paidUp =
-    membershipTypePolicy?.subscriptionBehavior === "NOT_REQUIRED" ||
-    nominator.subscriptions.length > 0;
-
-  if (!paidUp) {
-    throw new MembershipApplicationError(
-      `${normalizedEmail} is not an active, paid-up ${CLUB_NAME} member`,
-      422
-    );
-  }
-
-  // Nomination eligibility gate: a member can only nominate once their own
-  // induction is signed off and they meet the minimum tenure / nights stayed
-  // (admin-configurable). Existing members who predate the gate are grandfathered.
-  const eligibility = await checkNominatorEligibility({
-    id: nominator.id,
-    joinedDate: nominator.joinedDate,
-    createdAt: nominator.createdAt,
-  });
-
-  if (!eligibility.eligible) {
-    const reasonText = eligibility.reasons.join("; and ");
-    throw new MembershipApplicationError(
-      `${nominator.firstName} ${nominator.lastName} is not yet eligible to nominate a new member because ${reasonText}.`,
-      422
-    );
-  }
-
-  return {
-    id: nominator.id,
-    email: nominator.email,
-    firstName: nominator.firstName,
-    lastName: nominator.lastName,
-  };
 }
 
 async function ensureApplicationCanBeCreated(
@@ -468,10 +374,10 @@ export async function createMemberApplication(input: CreateMemberApplicationInpu
 
   await ensureApplicationCanBeCreated(applicantEmail);
 
-  const [nominator1, nominator2] = await Promise.all([
-    verifyNominator(nominator1Email),
-    verifyNominator(nominator2Email),
-  ]);
+  const [nominator1, nominator2] = await verifyNominatorsForApplicant(
+    nominator1Email,
+    nominator2Email,
+  );
 
   const issuedAt = new Date();
   const token1 = issueActionToken();
@@ -1038,7 +944,9 @@ export async function replaceMemberApplicationNominator({
     throw new MembershipApplicationError("Replacement nominator not found", 404);
   }
 
-  const verifiedReplacement = await verifyNominator(replacement.email);
+  // Officer path: the admin replace route checks membership edit access first,
+  // so the refusal here may name the member and the reason (#5612).
+  const verifiedReplacement = await verifyNominatorForOfficer(replacement.email);
   if (verifiedReplacement.id !== replacementMemberId) {
     throw new MembershipApplicationError(
       "Replacement nominator must be the selected active member",
