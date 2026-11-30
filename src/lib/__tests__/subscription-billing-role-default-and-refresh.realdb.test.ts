@@ -78,6 +78,7 @@ let membershipTypes: typeof import("@/lib/membership-types");
 let listLiability: typeof import("@/lib/subscriptions-list-liability");
 let rowNote: typeof import("@/lib/subscription-season-row-note");
 let defaults: typeof import("@/lib/member-subscription-defaults");
+let clubTime: typeof import("@/lib/club-time");
 
 let priorLockoutSettings: MembershipLockoutSettings | null = null;
 /** Stored built-in rows this suite edits, as it found them (null: it created the row). */
@@ -147,6 +148,8 @@ const priorBuiltIns = new Map<string, MembershipTypeSubscriptionBehavior | null>
     ) {
       const rule = {
         seasonYear: SEASON_YEAR,
+        // The club's today, the day "Age today" reads ages on (#5547).
+        today: clubTime.calendarDateOfDateOnlyInstant(DECISION_DATE),
         ageTierSettings: [...AGE_TIER_SETTINGS],
         liabilitySettings: NOT_CHOSEN,
         roleDefaults,
@@ -208,6 +211,7 @@ const priorBuiltIns = new Map<string, MembershipTypeSubscriptionBehavior | null>
       listLiability = await import("@/lib/subscriptions-list-liability");
       rowNote = await import("@/lib/subscription-season-row-note");
       defaults = await import("@/lib/member-subscription-defaults");
+      clubTime = await import("@/lib/club-time");
       priorLockoutSettings = await prisma.membershipLockoutSettings.findUnique({ where: { id: "default" } });
       await prisma.membershipLockoutSettings.upsert({
         where: { id: "default" },
@@ -266,6 +270,7 @@ const priorBuiltIns = new Map<string, MembershipTypeSubscriptionBehavior | null>
           member,
           seasonRow: { status: "NOT_REQUIRED", xeroInvoiceId: null, manuallyMarkedPaidAt: null, chargeCoverage: [] },
           seasonYear: SEASON_YEAR,
+          today: clubTime.calendarDateOfDateOnlyInstant(DECISION_DATE),
           ageTierSettings: [...AGE_TIER_SETTINGS],
           liabilitySettings: NOT_CHOSEN,
         });
@@ -292,6 +297,7 @@ const priorBuiltIns = new Map<string, MembershipTypeSubscriptionBehavior | null>
             seasonYear: SEASON_YEAR,
             settings: CHOSEN_ALWAYS,
             listSettings: NOT_CHOSEN,
+            today: clubTime.calendarDateOfDateOnlyInstant(DECISION_DATE),
           })
         ).filter((row) => row.memberId.startsWith(PREFIX));
 

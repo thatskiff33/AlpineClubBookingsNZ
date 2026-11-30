@@ -7,14 +7,12 @@ import {
   defaultMembershipTypeKeyForRole,
   type RoleDefaultSubscriptionBehaviors,
 } from "@/lib/membership-types";
-import {
-  getSeasonStartCalendarDate,
-  type AgeTierSettingData,
-} from "@/lib/policies/age-tier";
+import type { AgeTierSettingData } from "@/lib/policies/age-tier";
 import {
   ADMIN_LIST_LIABILITY_SIDE,
-  getSeasonEndCalendarDate,
+  liabilityReferenceDate,
   liabilityRuleFor,
+  seasonChargeLiabilityRule,
   type LiabilityAgeTierSource,
   type SubscriptionLiabilitySettings,
 } from "@/lib/policies/subscription";
@@ -25,7 +23,7 @@ import {
 
 /**
  * The SQL form of "this member owes no subscription this season" (#5190): the
- * shared liability rule (`resolveMemberSubscriptionLiability`) on the side the
+ * shared liability rule (`resolveMemberSeasonLiability`) on the side the
  * admin lists show (`ADMIN_LIST_LIABILITY_SIDE`, billing until the club chooses
  * a rule — owner decision Q2, 22 Nov 2026) as a Prisma `OR` list, for the admin members list, its CSV export and the
  * subscriptions list, which filter in the database and then display the rule's
@@ -40,6 +38,8 @@ import {
  */
 export function subscriptionNotRequiredMemberConditions(input: {
   seasonYear: number;
+  /** The club's today: the day "Age today" reads the age on (#5190 PR 3). */
+  today: CalendarDate;
   ageTierSettings: AgeTierSettingData[];
   liabilitySettings: SubscriptionLiabilitySettings;
   /** The club's stored role-default types (`loadRoleDefaultSubscriptionBehaviors`). */
@@ -78,11 +78,16 @@ export function subscriptionNotRequiredMemberConditions(input: {
       ],
     };
   };
-  const exemptTier = exemptAgeTierWhere(
-    rule.ageSource,
-    seasonYear,
-    input.ageTierSettings,
-  );
+  const exemptOn = (source: LiabilityAgeTierSource) =>
+    exemptAgeTierWhere(source, seasonYear, input.today, input.ageTierSettings);
+  // `resolveMemberSeasonLiability`: under "Age today" a member is exempt for
+  // the season only when the tier today AND the season-start tier, which the
+  // season charge is billed at, are both exempt.
+  const seasonChargeSource = seasonChargeLiabilityRule(rule).ageSource;
+  const exemptTier =
+    seasonChargeSource === rule.ageSource
+      ? exemptOn(rule.ageSource)
+      : { AND: [exemptOn(rule.ageSource), exemptOn(seasonChargeSource)] };
   return [
     // #2149: the effective type is NOT_REQUIRED.
     effectiveBehavior("NOT_REQUIRED"),
@@ -115,6 +120,7 @@ export function subscriptionNotRequiredMemberConditions(input: {
 function exemptAgeTierWhere(
   source: LiabilityAgeTierSource,
   seasonYear: number,
+  today: CalendarDate,
   ageTierSettings: AgeTierSettingData[],
 ): Prisma.MemberWhereInput {
   const exemptSettings = ageTierSettings.filter(
@@ -124,10 +130,7 @@ function exemptAgeTierWhere(
     ageTier: { in: [...exemptSettings.map((setting) => setting.tier), "NOT_APPLICABLE"] },
   };
   if (source === "STORED_TIER") return storedTierExempt;
-  const reference: CalendarDate =
-    source === "SEASON_START"
-      ? getSeasonStartCalendarDate(seasonYear)
-      : getSeasonEndCalendarDate(seasonYear);
+  const reference = liabilityReferenceDate(source, seasonYear, today);
   return {
     OR: [
       { AND: [{ dateOfBirth: null }, storedTierExempt] },

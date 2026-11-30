@@ -254,6 +254,9 @@ describe("membership subscription confirmation", () => {
         context: { closedChargeId: "charge-closed", reversedMemberNames: ["Kid Member"] },
       }],
     });
+    // #5190 PR 3: a batch with no age-ups writes the row exactly as before.
+    expect(JSON.parse(entry.details)).not.toHaveProperty("ageUpTopUpCents");
+    expect(JSON.parse(entry.details)).not.toHaveProperty("ageUpCreditCents");
   });
 
   it("membership approval withholds a partly-reversed closed family: no charge, the warning OPEN for Finance, and counted (#4110 review F2)", async () => {

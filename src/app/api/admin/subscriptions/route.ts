@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import { requireAdmin } from "@/lib/session-guards";
 import { prisma } from "@/lib/prisma";
+import { clubToday } from "@/lib/club-time";
 import { clubTimeZone } from "@/lib/club-time/server";
 import { clubCurrentSeasonYear } from "@/lib/financial-year-server";
 import logger from "@/lib/logger";
@@ -145,8 +146,8 @@ export async function GET(request: NextRequest) {
   }
 
   const { status, ageTier, xeroContactGroup, sortBy, sortDir, page, pageSize } = parsed.data;
-  const seasonYear =
-    parsed.data.seasonYear ?? (await clubCurrentSeasonYear(await clubTimeZone()));
+  const zone = await clubTimeZone();
+  const seasonYear = parsed.data.seasonYear ?? (await clubCurrentSeasonYear(zone));
 
   try {
     const [ageTierSettings, lockoutSettings, roleDefaults] = await Promise.all([
@@ -155,7 +156,13 @@ export async function GET(request: NextRequest) {
       // #5451: an unassigned member's stored role-default type, as billing reads it.
       loadRoleDefaultSubscriptionBehaviors(prisma),
     ]);
-    const liabilityRule = { seasonYear, ageTierSettings, liabilitySettings: lockoutSettings, roleDefaults };
+    const liabilityRule = {
+      seasonYear,
+      today: clubToday(zone),
+      ageTierSettings,
+      liabilitySettings: lockoutSettings,
+      roleDefaults,
+    };
     const memberWhere: Prisma.MemberWhereInput = { archivedAt: null };
 
     if (ageTier !== "all") {
