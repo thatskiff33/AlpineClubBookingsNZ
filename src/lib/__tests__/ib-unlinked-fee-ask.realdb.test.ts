@@ -320,6 +320,41 @@ async function modifiedEmailHtml(): Promise<string> {
   }
 }
 
+/** #5528: the member's "Invoice for your booking change" emails for this booking. */
+async function changeInvoiceEmails(): Promise<Array<{ id: string; html: string }>> {
+  const rows = await prisma.emailLog.findMany({
+    where: { bookingId: BOOKING_ID, templateName: "booking-change-invoice" },
+    select: { id: true, htmlBody: true, bookingRetryHtmlBody: true },
+  });
+  return rows.map((row) => ({ id: row.id, html: row.bookingRetryHtmlBody ?? row.htmlBody ?? "" }));
+}
+
+/**
+ * #5528: the outbox worker running this change's queued supplementary invoice
+ * against a fake Xero: what Xero was sent, and the invoice link it stored.
+ */
+async function raiseQueuedSupplementaryInvoice(modificationId: string) {
+  const sent: SentDocument[] = [];
+  const restoreXero = await fakeXero("race-5288-", sent, new Map());
+  try {
+    const [row] = await prisma.xeroSyncOperation.findMany({
+      where: { localModel: "BookingModification", localId: modificationId, queueType: "SUPPLEMENTARY_INVOICE", status: "PENDING" },
+      select: { id: true },
+    });
+    // The oldest row, so the scan takes it first, alone.
+    const oldest = new Date(Date.UTC(2020, 0, 1));
+    await prisma.$executeRaw`UPDATE "XeroSyncOperation" SET "createdAt" = ${oldest}, "updatedAt" = ${oldest} WHERE "id" = ${row!.id}`;
+    await outbox.processQueuedXeroOutboxOperations({ limit: 1 });
+    const invoice = await prisma.xeroObjectLink.findFirstOrThrow({
+      where: { localModel: "BookingModification", localId: modificationId, role: "SUPPLEMENTARY_INVOICE" },
+      select: { xeroObjectId: true, xeroObjectNumber: true },
+    });
+    return { sent, invoice: { xeroObjectId: invoice.xeroObjectId, xeroObjectNumber: invoice.xeroObjectNumber ?? "" } };
+  } finally {
+    restoreXero();
+  }
+}
+
 /** `INV-PAY-047`'s typed census and its SQL twin, for this booking. */
 async function censusVerdicts() {
   const census = await import("@/lib/booking-ledger-census");
@@ -639,11 +674,47 @@ async function expectFeeAskedOnNewPrimaryInvoice(): Promise<void> {
     const html = await modifiedEmailHtml();
     expect(html).toMatch(IB_ASK);
     expect(html).not.toContain("This replaces any earlier amount");
-    expect(html).toContain("Xero invoice INV-5288 will be used for payment.");
     expect(await primaryInvoiceOps()).toEqual([]);
     const supplementary = await supplementaryInvoiceOps();
     expect(supplementary).toHaveLength(1);
     expect(supplementary[0].requestPayload).toMatchObject({ priceDiffCents: 0, changeFeeCents: FEE_CENTS });
+  }, 60_000);
+
+  it("#5528: the linked booking's email says the change's invoice will follow, then sends its number once Xero raises it", async () => {
+    await linkInvoice();
+
+    await moveByDates();
+    await drainXeroWork();
+
+    // At commit the supplementary invoice does not exist, so the email names no
+    // invoice: the primary's number pointed the member at a paid invoice.
+    const html = await modifiedEmailHtml();
+    expect(html).toMatch(IB_ASK);
+    expect(html).toContain("A separate invoice for this change will follow.");
+    expect(html).toContain(`Payment reference: ${REFERENCE}.`);
+    expect(html).not.toContain("INV-5288");
+    expect(await changeInvoiceEmails()).toEqual([]);
+
+    // The outbox raises it in Xero, and the member is sent its number.
+    const [queued] = await supplementaryInvoiceOps();
+    const { sent, invoice } = await raiseQueuedSupplementaryInvoice(queued!.localId);
+    expect(sent).toEqual([{ operation: "createInvoices", cents: FEE_CENTS }]);
+    const emails = await changeInvoiceEmails();
+    expect(emails).toHaveLength(1);
+    expect(emails[0]!.id).toBe(`email:booking-change-invoice:${invoice.xeroObjectId}`);
+    expect(emails[0]!.html).toContain(invoice.xeroObjectNumber);
+    expect(emails[0]!.html).toContain(REFERENCE);
+    expect(emails[0]!.html).toContain("$50.00");
+    expect(emails[0]!.html).not.toContain("INV-5288");
+  }, 60_000);
+
+  it("#5528: an unlinked booking's edit raises no supplementary invoice, so no invoice-number email (INV-PAY-163 unchanged)", async () => {
+    await moveByDates();
+    await drainXeroWork();
+
+    expect(await modifiedEmailHtml()).toContain("A Xero invoice and payment reference will be used for payment.");
+    expect(await supplementaryInvoiceOps()).toEqual([]);
+    expect(await changeInvoiceEmails()).toEqual([]);
   }, 60_000);
 
   it("two edits before the primary link ask for $50, then a replacement balance of $100", async () => {
