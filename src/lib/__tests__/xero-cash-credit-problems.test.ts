@@ -72,6 +72,18 @@ describe("cashCreditProblemsForBooking (#5204)", () => {
     expect(cashCreditProblemsForBooking([slice({ returningCents: 4_000, xeroAllocationId: "allocation-1" })], [operation({ status })])).toEqual([]);
   });
 
+  it("blames the same failed operation whatever order the caller loaded them in", () => {
+    const returning = [slice({ returningCents: 4_000, xeroAllocationId: "allocation-1" })];
+    const first = operation({ id: "operation-1", lastErrorMessage: "The first return failed." });
+    const second = operation({ id: "operation-2", lastErrorMessage: "The second return failed." });
+
+    const queueOrder = cashCreditProblemsForBooking(returning, [first, second]);
+    const repairOrder = cashCreditProblemsForBooking(returning, [second, first]);
+
+    expect(queueOrder).toEqual(repairOrder);
+    expect(queueOrder[0]).toMatchObject({ kind: "RETURN_FAILED", message: "The first return failed.", operation: { id: "operation-1" } });
+  });
+
   it("flags cents on their way back that no return is left to run", () => {
     const returning = slice({ returningCents: 4_000, xeroAllocationId: "allocation-1", xeroCashCredit: { kind: "PREPAYMENT", remainingCents: 0, syncedAt: BEFORE } });
     const settledElsewhere = [

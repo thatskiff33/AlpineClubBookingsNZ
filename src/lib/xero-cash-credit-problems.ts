@@ -107,10 +107,13 @@ export function cashCreditProblemsForBooking(
   paymentOperations: CashCreditOperationRecord[],
 ): XeroCashCreditProblem[] {
   if (slices.length === 0) return [];
-  const live = paymentOperations.filter(
-    (operation) =>
-      (XERO_RERUNNABLE_OPERATION_STATUSES as readonly string[]).includes(operation.status) && !isResolvedInXero(operation),
-  );
+  // The two callers load operations in different orders; by id, both blame the same failed one.
+  const live = paymentOperations
+    .filter(
+      (operation) =>
+        (XERO_RERUNNABLE_OPERATION_STATUSES as readonly string[]).includes(operation.status) && !isResolvedInXero(operation),
+    )
+    .sort((a, b) => a.id.localeCompare(b.id));
   const returns = live.filter((operation) => operation.queueType === XERO_OUTBOX_APPLIED_CREDIT_CASH_RETURN_TYPE);
   const failedReturn = returns.find(isFailed) ?? null;
   const spends = live.filter(
