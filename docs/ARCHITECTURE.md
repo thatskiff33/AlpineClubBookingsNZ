@@ -3608,7 +3608,7 @@ ingested for bounce and complaint suppression: the SES adapter
 (SMTP2GO, Mailgun, Postmark, SendGrid, Resend; #5520) reports through
 `/api/webhooks/mail-feedback/<service>`, authenticated with its secret from the
 credential store, and its adapter in `email/mail-feedback/` builds the same
-event (`INV-INT-046`). One rule
+event (`INV-INT-047`). One rule
 (`email/delivery-feedback.ts`) suppresses the address, marks a bounced email,
 and alerts officers of a complaint (`INV-INT-044`). To add another mail
 service: an entry in `email/provider-message-id.ts` saying how its reply to a

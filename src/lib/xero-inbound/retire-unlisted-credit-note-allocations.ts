@@ -28,11 +28,11 @@ import { asRecord, readString } from "@/lib/xero-json";
 import {
   type XeroCreditNoteSnapshotSource,
   isIncludedRefundCreditNoteStatus,
-  judgeRefundNoteWrite,
   readRefundNoteSnapshotAt,
   REFUND_NOTE_SNAPSHOT_AT_KEY,
   xeroCreditNoteSnapshotMetadata,
 } from "@/lib/xero-refund-note-status";
+import { readingIsCurrent } from "@/lib/xero-account-credit-note-reading";
 import { type BankTransferFloorAlert, sendBankTransferFloorAlert } from "./credit-note-bank-transfer-floor";
 import { decideLinkedRefundedTotalCents } from "./linked-refunded-total";
 import { bankTransferPaymentIdsOfInvoices, bankTransferPaymentsOfNoteAllocations } from "./bank-transfer-payment-of-invoice";
@@ -59,7 +59,7 @@ export async function readStoredCreditNoteSnapshots(creditNoteId: string): Promi
 }
 
 function readingMayRetireAllocations(readingMetadata: unknown, storedSnapshots: readonly unknown[]): boolean {
-  return storedSnapshots.every((metadata) => judgeRefundNoteWrite(readingMetadata, metadata) === "apply");
+  return readingIsCurrent(readingMetadata, storedSnapshots);
 }
 
 /**

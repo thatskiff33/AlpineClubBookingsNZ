@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { expect, type Page } from "@playwright/test";
@@ -7,13 +8,78 @@ import { DEMO_PASSWORD, type Persona } from "./personas";
 
 // Matches the app's TOTP parameters (src/lib/two-factor.ts): SHA1, 6 digits,
 // 30-second period.
-export function totpCode(secretBase32: string): string {
-  return new OTPAuth.TOTP({
+const TOTP_PERIOD_MS = 30_000;
+const totpStepAt = (ms: number) => Math.floor(ms / TOTP_PERIOD_MS);
+
+function codeForStep(secretBase32: string, step: number): string {
+  return OTPAuth.HOTP.generate({
     algorithm: "SHA1",
     digits: 6,
-    period: 30,
+    counter: step,
     secret: OTPAuth.Secret.fromBase32(secretBase32),
-  }).generate();
+  });
+}
+
+/**
+ * The last time step this suite used for a secret, kept per secret under
+ * `e2e/.auth/totp-steps/` (a hash of the secret names the file). Per secret
+ * rather than in `<persona>.two-factor.json`: the navigation spec's accounts
+ * have no persona file, and a reseeded database enrols a new secret, so an old
+ * record can never refuse a new authenticator. Only one sign-in runs at a
+ * time (`workers: 1`, `fullyParallel: false`, and each CI shard has its own
+ * runner and `.auth`), and the write is atomic (temporary file, then rename),
+ * so a retry's fresh worker reads either the old record or the new one.
+ */
+function totpStepFile(secretBase32: string): string {
+  const name = createHash("sha256").update(secretBase32).digest("hex").slice(0, 16);
+  return path.join(AUTH_DIR, "totp-steps", `${name}.json`);
+}
+
+function readLastTotpStep(secretBase32: string): number | null {
+  const file = totpStepFile(secretBase32);
+  if (!fs.existsSync(file)) return null;
+  const { step } = JSON.parse(fs.readFileSync(file, "utf8")) as { step?: unknown };
+  return Number.isSafeInteger(step) ? (step as number) : null;
+}
+
+function recordTotpStep(secretBase32: string, step: number): void {
+  const file = totpStepFile(secretBase32);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const temporary = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(temporary, JSON.stringify({ step }));
+  fs.renameSync(temporary, file);
+}
+
+/**
+ * A code the app will accept for this secret now, recorded as used (#5610).
+ *
+ * The app accepts each authenticator code once: a code for a step at or before
+ * the last one accepted is refused, and its window accepts the current step
+ * and one either side. So: the current step when it is past the last one used;
+ * otherwise the next step, once; and when the next step is already used, wait
+ * (a bounded poll on the clock, at most one period) until the clock reaches it
+ * and use the step after. The step is recorded before the code is returned, so
+ * a retry after a submit that was accepted never reuses it.
+ *
+ * Every authenticator code this suite submits comes from here.
+ */
+export async function acceptableTotpCode(secretBase32: string): Promise<string> {
+  const last = readLastTotpStep(secretBase32);
+  if (last !== null && last > totpStepAt(Date.now()) + 1) {
+    throw new Error(`The recorded authenticator step ${last} is ahead of the clock; delete e2e/.auth/totp-steps`);
+  }
+  if (last !== null && last === totpStepAt(Date.now()) + 1) {
+    await expect
+      .poll(() => totpStepAt(Date.now()), {
+        message: "waiting for the clock to reach the authenticator step already used",
+        timeout: TOTP_PERIOD_MS + 5_000,
+        intervals: [250],
+      })
+      .toBeGreaterThanOrEqual(last);
+  }
+  const step = Math.max(totpStepAt(Date.now()), last === null ? -Infinity : last + 1);
+  recordTotpStep(secretBase32, step);
+  return codeForStep(secretBase32, step);
 }
 
 // A six-digit code guaranteed invalid for this secret right now: the server
@@ -135,7 +201,7 @@ export async function enrollTotp(page: Page, email: string): Promise<StoredTwoFa
   await expect(setupKey).not.toHaveText(/Preparing setup key/);
   const secret = (await setupKey.innerText()).trim();
 
-  await page.locator("#totp-code").fill(totpCode(secret));
+  await page.locator("#totp-code").fill(await acceptableTotpCode(secret));
   await page.getByRole("button", { name: "Enroll" }).click();
 
   await expect(
@@ -157,7 +223,7 @@ export async function enrollTotp(page: Page, email: string): Promise<StoredTwoFa
 // Answers the /login/verify challenge with a TOTP code for the stored secret.
 async function verifyTotp(page: Page, secret: string): Promise<void> {
   await expect(page.getByText("Verify your sign-in")).toBeVisible();
-  await page.locator("#two-factor-code").fill(totpCode(secret));
+  await page.locator("#two-factor-code").fill(await acceptableTotpCode(secret));
   await page.getByRole("button", { name: "Verify" }).click();
   await page.waitForURL((url) => !url.pathname.startsWith("/login"));
 }
