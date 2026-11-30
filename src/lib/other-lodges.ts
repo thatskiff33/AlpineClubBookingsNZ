@@ -3,6 +3,7 @@ import { z } from "zod";
 import { formatDateOnly, parseDateOnly } from "@/lib/date-only";
 import { dateOnlyStringSchema } from "@/lib/date-only-schema";
 import { isHttpUrl } from "@/lib/http-url";
+import { hasNoNul, POSTGRES_TEXT_NUL_MESSAGE } from "@/lib/postgres-text-schema";
 import type { ServerVersionStatus } from "@/lib/servernz-api-version";
 import { storedDateOnly } from "@/lib/stored-calendar-day";
 
@@ -305,19 +306,14 @@ export function normalizeOtherLodgeText(value: string | null | undefined) {
 const blankToNull = (value: unknown) =>
   typeof value === "string" && value.trim() === "" ? null : value;
 
-/**
- * PostgreSQL text cannot hold U+0000 and raises 22021 on the write — AFTER zod
- * accepted the value. In the download merge that throw lands mid-loop, leaves
- * the cursor unmoved, and stalls every later pull on the same row; on an admin
- * route it is a 500 for a 400. So every text schema here refuses it up front,
- * which on the pull drops that one row (counted) and on the routes is a 400.
- */
-const NO_NUL_MESSAGE = "Text cannot contain the NUL character";
-const hasNoNul = (value: string) => !value.includes("\u0000");
+// Every text schema here refuses NUL (`postgres-text-schema.ts`). In the
+// download merge a stored NUL would throw mid-loop, leave the cursor unmoved
+// and stall every later pull on the same row; refused here it drops that one
+// row (counted), and on the admin routes it is a 400.
 
 /** A trimmed string of at most `max` characters, with no NUL. */
 function boundedText(max: number) {
-  return z.string().trim().max(max).refine(hasNoNul, NO_NUL_MESSAGE);
+  return z.string().trim().max(max).refine(hasNoNul, POSTGRES_TEXT_NUL_MESSAGE);
 }
 
 /** The lodge name: required, unique in the registry, bounded like every text. */
@@ -518,7 +514,7 @@ export const centralLodgeIdSchema = z
   .min(1)
   .max(OWNED_CENTRAL_LODGE_ID_MAX)
   .refine((value) => value.trim() === value, "A central lodge id has no surrounding spaces")
-  .refine(hasNoNul, NO_NUL_MESSAGE);
+  .refine(hasNoNul, POSTGRES_TEXT_NUL_MESSAGE);
 
 export const ownedCentralLodgesSchema = z
   .array(

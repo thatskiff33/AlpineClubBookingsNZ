@@ -58,6 +58,7 @@ import {
 import { prisma } from "@/lib/prisma";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import { queueApprovedMembershipSubscriptionCharges } from "@/lib/membership-subscription-billing";
+import { stampJoinedDateOnApproval } from "@/lib/member-joined-date";
 import { findOrCreateXeroContact } from "@/lib/xero-contacts";
 import { isXeroConnected } from "@/lib/xero-token-store";
 import {
@@ -1852,6 +1853,7 @@ export async function approveMemberApplication(
       });
     }
 
+    await stampJoinedDateOnApproval(tx, { createdMemberIds, mappedMemberIds, skipBillingIds, joinedOn: joiningFeeAsOf });
     const updatedApplication = await tx.memberApplication.update({
       where: { id: lockedApplication.id },
       data: {

@@ -6,6 +6,7 @@ import type {
 } from "@prisma/client";
 import { describe, expect, it } from "vitest";
 
+import { requireCalendarDate } from "@/lib/club-time";
 import { matchesWhere } from "@/lib/__tests__/support/prisma-where";
 import {
   effectiveSubscriptionBehavior,
@@ -29,6 +30,7 @@ import {
 // This holds the SQL form to the rule over the same members, for every setting.
 
 const SEASON = 2026;
+const today = requireCalendarDate("2026-07-01");
 
 // INFANT and CHILD are age-exempt; YOUTH and ADULT owe a subscription. The bands
 // cover every age, as the age-tier settings screen requires.
@@ -41,6 +43,8 @@ const AGE_TIER_SETTINGS: AgeTierSettingData[] = [
 
 const SETTINGS: SubscriptionLiabilitySettings[] = [
   { requiredTypeAgeRule: "NOT_CHOSEN", liabilityAgeSource: "NOT_CHOSEN" },
+  { requiredTypeAgeRule: "ALWAYS_OWES", liabilityAgeSource: "CURRENT_AGE" },
+  { requiredTypeAgeRule: "AGE_TIER_EXEMPTS", liabilityAgeSource: "CURRENT_AGE" },
   { requiredTypeAgeRule: "ALWAYS_OWES", liabilityAgeSource: "SEASON_START" },
   { requiredTypeAgeRule: "ALWAYS_OWES", liabilityAgeSource: "SEASON_END" },
   { requiredTypeAgeRule: "AGE_TIER_EXEMPTS", liabilityAgeSource: "SEASON_START" },
@@ -104,13 +108,15 @@ function ruleSaysNotRequired(
   member: FakeMember,
   liabilitySettings: SubscriptionLiabilitySettings,
   seasonRowStatus: SubscriptionStatus | null,
+  ageTierSettings: AgeTierSettingData[] = AGE_TIER_SETTINGS,
 ) {
   return isSubscriptionNotRequiredForMembershipType({
     subscriptionBehavior: effectiveSubscriptionBehavior(member.assignment, member.role),
     member,
     seasonRowStatus,
     seasonYear: SEASON,
-    ageTierSettings: AGE_TIER_SETTINGS,
+    today,
+    ageTierSettings,
     liabilitySettings,
   });
 }
@@ -122,6 +128,7 @@ describe("subscriptionNotRequiredMemberConditions matches the shared liability r
       const where = {
         OR: subscriptionNotRequiredMemberConditions({
           seasonYear: SEASON,
+          today,
           ageTierSettings: AGE_TIER_SETTINGS,
           liabilitySettings,
         }),
@@ -144,6 +151,7 @@ describe("subscriptionNotRequiredMemberConditions matches the shared liability r
       const where = {
         OR: subscriptionNotRequiredMemberConditions({
           seasonYear: SEASON,
+          today,
           ageTierSettings: AGE_TIER_SETTINGS,
           liabilitySettings,
           includeSeasonRowExemption: false,
@@ -173,6 +181,7 @@ describe("subscriptionNotRequiredMemberConditions matches the shared liability r
       const sql = matchesWhere(asRow(organisation), {
         OR: subscriptionNotRequiredMemberConditions({
           seasonYear: SEASON,
+          today,
           ageTierSettings: AGE_TIER_SETTINGS,
           liabilitySettings,
         }),
@@ -197,6 +206,7 @@ describe("subscriptionNotRequiredMemberConditions matches the shared liability r
         NOT: {
           OR: subscriptionNotRequiredMemberConditions({
             seasonYear: SEASON,
+            today,
             ageTierSettings: AGE_TIER_SETTINGS,
             liabilitySettings,
           }),
@@ -209,6 +219,64 @@ describe("subscriptionNotRequiredMemberConditions matches the shared liability r
       }
     },
   );
+});
+
+// #5190 PR 3 review: under "Age today" the season charge is billed at the
+// season-start tier, so a member who has aged into a FREE tier since the season
+// started still has their season invoice. The lists must not call them "Not
+// required" while booking access holds them to it (`INV-LOCKOUT-020`).
+describe("a member who aged into a free tier this season is not listed as not required", () => {
+  // YOUTH owes and ADULT is free here, so turning 18 is ageing OUT of owing.
+  const FREE_ADULT_TIERS: AgeTierSettingData[] = AGE_TIER_SETTINGS.map((setting) =>
+    setting.tier === "ADULT" ? { ...setting, subscriptionRequiredForBooking: false } : setting,
+  );
+  const AGE_TODAY = SETTINGS.filter((settings) => settings.liabilityAgeSource === "CURRENT_AGE");
+  // 17 when the season started (1 April 2026), 18 by today (1 July 2026).
+  const agedOut: FakeMember = {
+    role: "USER",
+    ageTier: "ADULT",
+    dateOfBirth: new Date("2008-05-15T00:00:00.000Z"),
+    assignment: "BASED_ON_AGE_TIER",
+    rowStatus: null,
+  };
+  // 18 before the season started: free all season.
+  const freeAllSeason: FakeMember = { ...agedOut, dateOfBirth: new Date("2008-03-31T00:00:00.000Z") };
+  const conditions = (liabilitySettings: SubscriptionLiabilitySettings) => ({
+    OR: subscriptionNotRequiredMemberConditions({
+      seasonYear: SEASON,
+      today,
+      ageTierSettings: FREE_ADULT_TIERS,
+      liabilitySettings,
+    }),
+  });
+
+  it.each(AGE_TODAY)("agrees member for member under %o", (liabilitySettings) => {
+    const where = conditions(liabilitySettings);
+    const negated = { NOT: where };
+    for (const base of members()) {
+      for (const dateOfBirth of [base.dateOfBirth, agedOut.dateOfBirth, freeAllSeason.dateOfBirth]) {
+        const member = { ...base, dateOfBirth };
+        const expected = ruleSaysNotRequired(member, liabilitySettings, member.rowStatus, FREE_ADULT_TIERS);
+        expect(matchesWhere(asRow(member), where), JSON.stringify(member)).toBe(expected);
+        expect(matchesWhere(asRow(member), negated), JSON.stringify(member)).toBe(!expected);
+      }
+    }
+  });
+
+  it("keeps them out of the not-required filter, and lets a member free all season in", () => {
+    const ageTierExempts = { requiredTypeAgeRule: "AGE_TIER_EXEMPTS", liabilityAgeSource: "CURRENT_AGE" } as const;
+    for (const rowStatus of [null, "UNPAID", "PAID"] as const) {
+      const member = { ...agedOut, rowStatus };
+      expect(ruleSaysNotRequired(member, ageTierExempts, rowStatus, FREE_ADULT_TIERS), String(rowStatus)).toBe(false);
+      expect(matchesWhere(asRow(member), conditions(ageTierExempts)), String(rowStatus)).toBe(false);
+    }
+    expect(ruleSaysNotRequired(freeAllSeason, ageTierExempts, null, FREE_ADULT_TIERS)).toBe(true);
+    expect(matchesWhere(asRow(freeAllSeason), conditions(ageTierExempts))).toBe(true);
+    // Every other rule reads one age, so nothing changes for it.
+    const seasonEnd = { requiredTypeAgeRule: "AGE_TIER_EXEMPTS", liabilityAgeSource: "SEASON_END" } as const;
+    expect(ruleSaysNotRequired(agedOut, seasonEnd, null, FREE_ADULT_TIERS)).toBe(true);
+    expect(matchesWhere(asRow(agedOut), conditions(seasonEnd))).toBe(true);
+  });
 });
 
 // #5190 review (owner decision 22 Nov 2026): a saved "Not required" row the
@@ -266,6 +334,7 @@ describe("memberListSubscriptionFilterConditions matches the displayed status", 
       subscriptionBehavior: effectiveSubscriptionBehavior(member.assignment, member.role),
       member: { ...member, archivedAt: null },
       seasonYear: SEASON,
+      today,
       ageTierSettings: AGE_TIER_SETTINGS,
       liabilitySettings,
     };
@@ -284,6 +353,7 @@ describe("memberListSubscriptionFilterConditions matches the displayed status", 
   it.each(SETTINGS)("places every member under the filter its row shows, under %o", (liabilitySettings) => {
     const notRequiredConditions = subscriptionNotRequiredMemberConditions({
       seasonYear: SEASON,
+      today,
       ageTierSettings: AGE_TIER_SETTINGS,
       liabilitySettings,
     });
@@ -318,6 +388,7 @@ describe("memberListSubscriptionFilterConditions matches the displayed status", 
     expect(displayed(member, liabilitySettings)).toBe("NOT_INVOICED");
     const notRequiredConditions = subscriptionNotRequiredMemberConditions({
       seasonYear: SEASON,
+      today,
       ageTierSettings: AGE_TIER_SETTINGS,
       liabilitySettings,
     });

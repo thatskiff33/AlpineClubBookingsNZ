@@ -17,13 +17,17 @@ import { sendAdminIssueReportAlert } from "@/lib/email";
 import { getIssueReportSensitiveDataExpiresAt } from "@/lib/issue-report-retention";
 import logger from "@/lib/logger";
 import { adminHref } from "@/lib/admin-hubs";
+import { hasNoNul, POSTGRES_TEXT_NUL_MESSAGE } from "@/lib/postgres-text-schema";
 
 const MAX_SCREENSHOT_BYTES = 900_000;
 
+// The two free-text fields refuse NUL, which PostgreSQL cannot store (#5500).
+// The page address needs no such rule: `issueReportPageUrlToStore` parses it
+// as a URL, which percent-encodes a NUL as `%00`.
 const issueReportSchema = z.object({
   pageUrl: z.string().trim().min(1).max(ISSUE_REPORT_PAGE_URL_MAX_LENGTH),
-  pageTitle: z.string().trim().max(300).optional(),
-  description: z.string().trim().min(10).max(2000),
+  pageTitle: z.string().trim().max(300).refine(hasNoNul, POSTGRES_TEXT_NUL_MESSAGE).optional(),
+  description: z.string().trim().min(10).max(2000).refine(hasNoNul, POSTGRES_TEXT_NUL_MESSAGE),
   screenshotDataUrl: z.string().max(2_000_000).optional(),
 });
 
@@ -86,8 +90,16 @@ export async function POST(request: NextRequest) {
 
   const parsed = issueReportSchema.safeParse(body);
   if (!parsed.success) {
+    // A NUL is named in the message the widget shows, rather than left behind
+    // the generic "Invalid input".
+    const refusedNul = parsed.error.issues.some(
+      (issue) => issue.message === POSTGRES_TEXT_NUL_MESSAGE
+    );
     return NextResponse.json(
-      { error: "Invalid input", details: parsed.error.flatten() },
+      {
+        error: refusedNul ? POSTGRES_TEXT_NUL_MESSAGE : "Invalid input",
+        details: parsed.error.flatten(),
+      },
       { status: 400 }
     );
   }

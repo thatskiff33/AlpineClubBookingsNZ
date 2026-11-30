@@ -153,6 +153,11 @@ vi.mock("@/lib/read-only-snapshot", () => ({
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
+    // #5190 PR 3: the webhook's age-up top-up sync; no test here holds a top-up.
+    memberSubscriptionAgeUpAdjustment: {
+      findMany: vi.fn(async () => []),
+      count: vi.fn(async () => 0),
+    },
     xeroInboundEvent: {
       findMany: mocks.inboundFindMany,
       findUnique: mocks.inboundFindUnique,
