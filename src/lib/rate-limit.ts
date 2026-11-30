@@ -378,6 +378,13 @@ export const rateLimiters = {
   resetPassword: { id: "reset-password", limit: 10, windowSeconds: 60 * 60, authSensitive: true } as RateLimitConfig,
   /** General API: 100 per minute */
   api: { id: "api", limit: 100, windowSeconds: 60 } as RateLimitConfig,
+  /**
+   * Relay mail services' bounce and complaint webhooks (#5520): 300 requests per
+   * minute per IP address, checked before the signature. A mailing to a
+   * stale list sends a burst of reports, and every service retries a refused
+   * one, so the limit bounds cost without losing a report.
+   */
+  mailFeedbackWebhook: { id: "mail-feedback-webhook", limit: 300, windowSeconds: 60 } as RateLimitConfig,
   /** Booking creation: 20 per hour */
   bookingCreate: { id: "booking-create", limit: 20, windowSeconds: 60 * 60 } as RateLimitConfig,
   /** Booking quote / availability / promo validate: 60 per minute */

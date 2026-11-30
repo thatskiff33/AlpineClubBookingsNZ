@@ -52,6 +52,7 @@ import {
   SERVERNZ_WRITABLE_CREDENTIAL_KEYS,
 } from "@/lib/servernz-config";
 import { registerAfterKeySave } from "@/lib/servernz-push-registration";
+import { MAIL_FEEDBACK_PROVIDER, MAIL_FEEDBACK_WRITABLE_CREDENTIAL_KEYS, mailFeedbackCredentialError } from "@/lib/email/mail-feedback/credentials";
 import { prisma } from "@/lib/prisma";
 import logger from "@/lib/logger";
 import { requireRecentAuth } from "@/lib/require-recent-auth";
@@ -103,6 +104,8 @@ const WRITABLE_CREDENTIALS: Partial<Record<IntegrationCredentialNamespace, reado
   // the encrypted store. Reachable whether or not the module is enabled so the
   // key can be entered during setup.
   [SERVERNZ_PROVIDER]: [...SERVERNZ_WRITABLE_CREDENTIAL_KEYS],
+  // Relay mail services' bounce-webhook secrets (#5520), shape-checked below.
+  [MAIL_FEEDBACK_PROVIDER]: [...MAIL_FEEDBACK_WRITABLE_CREDENTIAL_KEYS],
 };
 
 // GET /api/admin/integrations/credentials?provider=xero — METADATA-ONLY status.
@@ -261,6 +264,10 @@ export async function POST(request: Request) {
     );
   }
 
+  // #5520: a webhook secret its service could never match is refused, unechoed.
+  const mailFeedbackError = provider === MAIL_FEEDBACK_PROVIDER ? mailFeedbackCredentialError(key, value) : null;
+  if (mailFeedbackError) return NextResponse.json({ error: mailFeedbackError }, { status: 400 });
+
   // ONE request context for everything this Save does — the credential write
   // and the verify-reset deletions that follow it are the same administrator's
   // action, on the same request, and must read that way in the audit log. The
@@ -337,12 +344,14 @@ export async function POST(request: Request) {
       ? await registerAfterKeySave(guard.memberId)
       : undefined;
 
-  // Response confirms metadata only — the value is never returned.
+  // Metadata only, never the value. `version` is the row's concurrency token
+  // (a hash, `credentialVersionOf`), which a later removal names.
   return NextResponse.json({
     ok: true,
     provider: result.provider,
     key: result.key,
     setAt: result.updatedAt.toISOString(),
+    version: result.version,
     ...(pushRegistration ? { pushRegistration } : {}),
   });
 }

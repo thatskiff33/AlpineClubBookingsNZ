@@ -2365,7 +2365,7 @@ describe("the registry is inert", () => {
       "C9: and the Members setup pages'; C11 (#4808): and Rooms & Beds'",
     "src/app/(admin)/admin/system/audit-log/page.tsx": "C7: its own address is adminHref",
     "src/app/(admin)/admin/system/background-jobs/page.tsx": "C7: its back link is adminLink",
-    "src/app/(admin)/admin/system/email-deliverability/page.tsx": "C7: its back link is adminLink",
+    "src/app/(admin)/admin/system/email-deliverability/email-deliverability-client.tsx": "C7: its back link is adminLink",
     "src/app/(admin)/admin/system/backups/backups-client.tsx": "C7: the backup setup link is adminHref",
     "src/app/(admin)/admin/system/backups/setup/backup-wizard-steps.tsx":
       "C7: the Database Backups link is adminHref",
@@ -2390,6 +2390,7 @@ describe("the registry is inert", () => {
     "src/lib/__tests__/stuck-state-dashboard.test.ts":
       "C7: the voided bank refund notes row links the registry anchor",
     "src/lib/setup-readiness-data-keys.ts": "C7: the data-key check links System Health with adminHref",
+    "src/lib/setup-readiness-email.ts": "C7: the Email Delivery check links System Health with adminHref",
     "src/lib/setup-readiness-database-role.ts":
       "#4904: the database-role check links System Health with adminHref",
     "src/app/(admin)/admin/messages/notification-rules/page.tsx": "C8: its back link is adminLink",

@@ -1,7 +1,8 @@
 /**
  * The provider-neutral `ProcessedWebhookEvent` claim lease (`INV-INT-039`; F16,
  * #1887), shared by every webhook route that dedups on a provider message id
- * and runs its handler inside the request: Stripe and SES/SNS.
+ * and runs its handler inside the request: Stripe, SES/SNS and the relay mail
+ * services' bounce and complaint webhooks (#5520).
  *
  * The claim row is a LEASE, not a bare "seen" marker. A redelivery hitting an
  * existing claim is a duplicate only when the claim is COMPLETED; a PROCESSING
@@ -22,12 +23,13 @@
 import { prisma } from "@/lib/prisma";
 import { isPrismaUniqueConstraintError } from "@/lib/prisma-errors";
 import { WEBHOOK_PROCESSING_LEASE_MINUTES } from "@/lib/webhook-processing-lease";
+import type { RelayMailService } from "@/lib/email/provider-message-id";
 
 const PROCESSING = "PROCESSING";
 const COMPLETED = "COMPLETED";
 
 /** The providers whose route handler runs under this lease. */
-type WebhookLeaseSource = "stripe" | "ses-sns";
+type WebhookLeaseSource = "stripe" | "ses-sns" | `mail-feedback-${RelayMailService}`;
 
 /**
  * The result of a claim attempt. When `outcome === "claimed"`, `leaseToken` is
