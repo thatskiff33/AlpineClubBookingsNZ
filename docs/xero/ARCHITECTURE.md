@@ -5129,6 +5129,19 @@ Historical B1 billing is an explicit reviewed repair action, described in
 [Maintenance](../MAINTENANCE.md); its findings join the place's ordinary repair
 findings rather than replacing them.
 
+## A member's supplementary invoice number (#5528)
+
+An Internet Banking edit that raises a booking with a linked primary invoice is
+billed on a supplementary invoice the outbox raises after commit. The "Booking
+Modified" email therefore names no invoice number: it says a separate invoice
+will follow, with the booking's payment reference (`INV-PAY-164`). Once
+`createXeroSupplementaryInvoice` has the invoice from Xero, it queues
+`booking-change-invoice` to the booking's owner with the invoice number, amount
+and reference, durably and keyed on the Xero invoice id, before the row
+completes. It is not sent for an organiser's place (that is
+`group-organiser-extra-invoice` above), an invoice that records a card payment,
+or a change asked of a card. Xero does not email this invoice.
+
 ## Unallocated overpayments and prepayments (#5204)
 
 A member who pays more than they owe, or before any invoice exists, leaves the

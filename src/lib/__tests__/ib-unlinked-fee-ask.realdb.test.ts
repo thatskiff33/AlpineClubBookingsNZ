@@ -20,6 +20,11 @@
  * stood in for as `primary-invoice-edit-race.realdb.test.ts` does: the create's
  * own snapshot read and line builder, then the real link save and gap check.
  *
+ * #5528 (owner decision 27 Nov 2026, "invoice to follow"): once the primary
+ * invoice is linked, an increase is billed on a supplementary invoice, so the
+ * email says that invoice will follow and names none; the outbox's create of
+ * it, against a fake Xero, sends the member its number.
+ *
  * Ordinary Vitest runs skip the whole file. It reuses the guarded, disposable
  * loopback PostgreSQL `concurrency-lock-races.realdb.test.ts` provisions
  * (#1881), which imports this file so CI reaches it; it cleans its own

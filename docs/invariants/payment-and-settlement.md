@@ -4588,8 +4588,8 @@ and what the primary invoice bills), **`INV-PAY-136`** (the edit's claim),
   price plus every recorded fee less the applied credit the allocation engine
   allocates (`unallocatedAppliedCents`), never one edit's increase. Nothing
   due: no ask, no invoice. The "Booking Modified" email names it as the
-  amount now due (`internetBankingAskSentence`), with the payment reference;
-  a linked booking's edit keeps "additional". Nothing is minted.
+  amount now due (`internetBankingAskNote`), with the payment reference;
+  a linked booking's edit keeps "additional" (`INV-PAY-164`). Nothing is minted.
 - **The bill.** After commit, the edit queues the primary invoice unemailed
   (`XERO_INVOICE_EMAIL_ASKED_BY_EDIT`: Xero's email precedes the allocation,
   showing the gross; an earlier `PENDING`/`FAILED` create takes it, #5552), then the
@@ -4606,3 +4606,38 @@ and what the primary invoice bills), **`INV-PAY-136`** (the edit's claim),
   `ib-unlinked-guest-add-ask.realdb.test.ts`,
   `booking-primary-invoice-claim.test.ts`,
   `xero-booking-edit-settlement.test.ts` and `booking-ledger-census.test.ts`.
+
+## INV-PAY-164
+
+**Related:** **`INV-PAY-163`** (the unlinked increase), **`INV-PAY-148`** (the
+organiser's extra invoice), **`INV-LOCKOUT-073`** (the notify choice).
+
+- **A linked Internet Banking increase's invoice is said to follow, and its
+  number is sent** (#5528; owner, 27 Nov 2026, "invoice to follow"). An edit
+  that raises what an Internet Banking booking with a linked primary invoice
+  costs is billed on a supplementary invoice, which the outbox raises after
+  commit.
+- **The edit's email.** The "Booking Modified" email asks for the addition and
+  says a separate invoice for this change will follow
+  (`internetBankingAskNote`, one wording for the HTML and the editable body).
+  It names no invoice number: the primary's, which it used to quote, is
+  usually already paid. The bank reference stays the booking's.
+  `{{xeroInvoiceNumber}}` is supplied empty, so a saved override still renders.
+- **The number.** Once Xero has created the invoice,
+  `createXeroSupplementaryInvoice` queues `booking-change-invoice` to the
+  booking's owner: invoice number, amount, the booking's reference. Durable,
+  keyed on the Xero invoice id, so a replay Xero answers with the same invoice
+  queues nothing more; queued before the row completes, so a failure fails the
+  row and its retry sends it.
+- **Who.** An invoice the caller raised unpaid, on an Internet Banking
+  booking, not an organiser's place (`INV-PAY-148` notifies the organiser),
+  and for a change never asked of a card (`changeCaptureArms`). A gap invoice
+  the #4494 overlap downgraded to unpaid is not one.
+- **Always sent**, as the member's payment instruction: outside the officer's
+  per-edit notify choice, like the primary invoice's email
+  (`INV-LOCKOUT-073`); the per-booking "No emails" switch still withholds it.
+- **Unchanged:** the unlinked increase (`INV-PAY-163`) still names the amount
+  now due on the primary invoice the edit raises.
+- Pinned by `ib-unlinked-fee-ask.realdb.test.ts`,
+  `booking-change-invoice-email.test.ts`, `xero-supplementary-invoices.test.ts`
+  and `booking-modified-email-money.test.ts`.
