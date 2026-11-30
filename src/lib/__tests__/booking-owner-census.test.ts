@@ -681,6 +681,7 @@ const OWNERSHIP_COMPARISON_SITES: readonly string[] = [
   "src/lib/booking-email-authority.ts::bookingOwner(booking).memberId === recipientMemberId#0",
   "src/lib/booking-guest-removal-service.ts::(bookingOwner(booking).memberId === actorMemberId || actorRole === \"ADMIN\");#0",
   "src/lib/booking-guest-removal-service.ts::bookingOwner(booking).memberId === actorMemberId ? \"BOOKER\" : \"OTHER_PARTY_MEMBER\",#0",
+  "src/lib/booking-import/refund-credit-rule.ts::if (bookingOwner(task.booking).memberId === null) return IMPORTED_REFUND_CREDIT_ORGANISATION;#0",
   "src/lib/booking-linked-date-move-service.ts::if (args.actor.id !== bookingOwner(before).memberId) {#0",
   "src/lib/booking-member-night-conflicts.ts::const isOwnBooking = bookingOwner(guest.booking).memberId === actorMemberId;#0",
   "src/lib/booking-modify-validation.ts::if (bookingOwner(booking).memberId !== actorId && role !== \"ADMIN\") {#0",
@@ -981,6 +982,12 @@ const UNROOTED_ORGANISATION_SELECTIONS: readonly string[] = [
   // as `include` to `bookingChangeRequest.findUnique`, and `organisation` sits
   // under its `booking` relation, which declares it.
   "src/lib/booking-change-request-admin-decision.ts::organisation: { select: { name: true, email: true } },#0",
+  // #5005 child D: `TASK_SELECT`, what giving an imported booking's refund as
+  // account credit re-reads under its locks. Verified by hand: written
+  // `satisfies Prisma.ManualRefundTaskSelect` and passed as `select` to
+  // `manualRefundTask.findUniqueOrThrow`, and `organisation` sits under its
+  // `booking` relation, which declares it.
+  "src/lib/booking-import/refund-credit.ts::organisation: { select: { name: true, email: true } },#0",
   // #4925: `EDIT_DOOR_BOOKING_INCLUDE`, the one include every edit door
   // re-reads its booking with. Verified by hand: written
   // `satisfies Prisma.BookingInclude` and read back through

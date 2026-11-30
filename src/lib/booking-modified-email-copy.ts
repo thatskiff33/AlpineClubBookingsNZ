@@ -89,7 +89,7 @@ export function organiserBilledSentence(amount: string, when: "saved" | "quote" 
  * amount now due, and says it replaces any earlier ask: two edits before that
  * invoice links would otherwise ask $50, then $100, when $100 is due.
  *
- * #5528 (`INV-PAY-164`, owner decision 27 Nov 2026, "invoice to follow"):
+ * #5528 (`INV-PAY-166`, owner decision 27 Nov 2026, "invoice to follow"):
  * every other Internet Banking increase is billed on a supplementary invoice of
  * its own, which does not exist yet when this email goes (the outbox raises it
  * after commit). The email says a separate invoice will follow and names no

@@ -8,7 +8,7 @@ import { formatCents as formatMoneyCents } from "@/lib/utils";
 import { sendEmail } from "./core";
 
 /**
- * #5528 (`INV-PAY-164`, owner decision 27 Nov 2026, "invoice to follow"): the
+ * #5528 (`INV-PAY-166`, owner decision 27 Nov 2026, "invoice to follow"): the
  * number of the supplementary invoice an Internet Banking booking's change is
  * billed on, to the booking's owner, once Xero has created it. The "Booking
  * Modified" email said a separate invoice would follow (`internetBankingAskNote`).

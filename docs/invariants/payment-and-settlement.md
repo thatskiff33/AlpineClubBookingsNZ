@@ -208,6 +208,10 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
   queue refuses to approve a manual-provenance payment. The policy math uses
   the bank-transfer/credit tier (owner decision, 28 Jul), so preview and
   execution agree.
+- One exception, for an imported booking only (#5005 child D, owner decision
+  O1, 11 Nov 2026): credit may be created only by an officer completing that
+  task as credit, in the transaction that completes it (`INV-PAY-165`). Every
+  other cash booking's task is paid back by hand, as before.
 
 ## INV-PAY-045
 
@@ -4526,11 +4530,68 @@ settlement body), **`INV-PAY-040`** (the manual capacity refusal),
   refund task of `INV-PAY-044`, and the invoice choke point refuses it on its
   manual provenance.
 - Limit: part-paid rows are refused ("part-paid bookings cannot be imported
-  yet") until #5008; reversing a batch and the refund-as-credit choice are
-  #5005 children B and D.
+  yet") until #5008. Reversing a batch is `INV-PAY-164`; giving a cancelled
+  imported booking's refund as account credit is `INV-PAY-165`.
 - Proven by `booking-import-parse.test.ts`, `booking-import-plan.test.ts`,
   `booking-import-plan-decisions.test.ts`, `booking-import-write.test.ts`,
   `zero-price-payment-call-sites.test.ts` and `booking-import.realdb.test.ts`.
+
+## INV-PAY-164
+
+**Related: `INV-PAY-045`** (manual reversal), **`INV-PAY-161`** (the import).
+
+- **A batch reversal takes back only the imported bookings nobody has
+  touched** (#5005). Untouched: still `PAID`, the stay not started, no
+  `BookingModification` and the imported price, no refund, no refund task of
+  any status, no card transaction or intent, no Xero invoice or operation, and
+  the payment as imported. `importedBookingTouches` is the one reader, for the
+  preview and the writer. A touched booking is kept and named.
+- **Two existing writers, no copy.** A paid stay goes through
+  `reverseManualBookingPayment`, whose `beforeReverse` hook re-checks under its
+  locks and claims the import row `REVERSED` with a status-guarded update, so
+  row and money move together. A free stay claims its row under lock(1) and the
+  lodge key. `cancelBooking` then cancels with no email. Before it runs, the
+  booking is re-checked as step 1 left it (stage `reversed`); its `refuseRefund`
+  option refuses under its own locks if there is money to give back.
+- **Resumable, safe twice, never stalled.** The batch is claimed `REVERSED`
+  once. A `REVERSED` row whose booking is not cancelled is finished next run. A
+  bounded call returns a cursor (`nextAfterLineNumber`) past the rows it tried,
+  so kept rows never block the rest. A reversed batch's file cannot be
+  confirmed again; a reversed row frees its Booking Ref.
+- **Both censuses stay clean**; nothing goes to Xero, Stripe or any inbox.
+- Proven by `booking-import.realdb.test.ts` and `booking-import-routes.test.ts`.
+
+## INV-PAY-165
+
+**Related: `INV-PAY-044`** (the by-hand task, amended here),
+**`INV-PAY-161`** (the import), **`INV-PAY-099`** (no reopen once completed),
+**`INV-LOCK-002`** (the order).
+
+- **A cancelled imported booking's refund may be given as account credit**
+  (#5005 child D, owner decision O1, 11 Nov 2026). Cancelling still raises the
+  by-hand task of `INV-PAY-044`; on Money to settle the officer then picks
+  "Mark paid back" or "Give as account credit", at the same amount.
+- **Only that task.** The cancellation's own hand-back, on the payment the
+  import recorded, of a member-owned booking whose import row is `IMPORTED`
+  (`importedRefundCreditRefusal`, the one rule the writer and the queue's
+  offer ask). Every other cash booking keeps `INV-PAY-044` unamended.
+- **One transaction, the completion's locks**: `lock(1)`, the booking row,
+  the member's credit ledger, the Payment row. The task is claimed `OPEN` ->
+  `COMPLETED` on its status and the amount shown, so it is settled one way
+  only; a lost claim writes nothing. Then the refund is allocated against the
+  payment, the credit written by `createCancellationCredit` (its ledger line and
+  `CREDITED` event), the task's `settledAsCreditId` set, and the journal's
+  refund debt withdrawn exactly: no bank refund is owed, and the credit waits
+  for ledger M5 as every cancelled bank-transfer booking's does.
+- **The Xero account-credit note** every account credit carries is queued in
+  the same transaction when the Xero module is on, and not otherwise. After
+  commit the member is emailed (`imported-refund-credited`).
+- **Both censuses stay clean.** The hand-back census reads a task with
+  `settledAsCreditId` as paid by credit, so it expects no bank payment (R14).
+- Proven by `booking-import.realdb.test.ts`,
+  `member-money-hand-back-census.test.ts`,
+  `admin-manual-refund-task-account-credit-route.test.ts` and
+  `manual-refund-task-queue-imported-credit.test.tsx`.
 
 ## INV-PAY-162
 
@@ -4589,7 +4650,7 @@ and what the primary invoice bills), **`INV-PAY-136`** (the edit's claim),
   allocates (`unallocatedAppliedCents`), never one edit's increase. Nothing
   due: no ask, no invoice. The "Booking Modified" email names it as the
   amount now due (`internetBankingAskNote`), with the payment reference;
-  a linked booking's edit keeps "additional" (`INV-PAY-164`). Nothing is minted.
+  a linked booking's edit keeps "additional" (`INV-PAY-166`). Nothing is minted.
 - **The bill.** After commit, the edit queues the primary invoice unemailed
   (`XERO_INVOICE_EMAIL_ASKED_BY_EDIT`: Xero's email precedes the allocation,
   showing the gross; an earlier `PENDING`/`FAILED` create takes it, #5552), then the
@@ -4607,7 +4668,7 @@ and what the primary invoice bills), **`INV-PAY-136`** (the edit's claim),
   `booking-primary-invoice-claim.test.ts`,
   `xero-booking-edit-settlement.test.ts` and `booking-ledger-census.test.ts`.
 
-## INV-PAY-164
+## INV-PAY-166
 
 **Related:** **`INV-PAY-163`** (the unlinked increase), **`INV-PAY-148`** (the
 organiser's extra invoice), **`INV-LOCKOUT-073`** (the notify choice).

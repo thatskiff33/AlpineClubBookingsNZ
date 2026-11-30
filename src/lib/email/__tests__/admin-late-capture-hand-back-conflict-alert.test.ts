@@ -35,10 +35,8 @@ vi.mock("@/lib/email/admin-alerts-shared", () => ({
 
 import { sendAdminLateCaptureHandBackConflictAlert } from "@/lib/email/admin-alerts-finance";
 import { EMAIL_AUDIT_DEFAULTS } from "@/lib/email-message-audit-defaults";
-import {
-  getEmailTemplateDefinition,
-  getSensitiveEmailSubjectTokens,
-} from "@/lib/email-message-registry";
+import { getEmailTemplateDefinition } from "@/lib/email-message-registry";
+import { getSensitiveEmailSubjectTokens } from "@/lib/email-sensitive-subject-tokens";
 import { lateCaptureHandBackConflictSubjectLabel } from "@/lib/email-message-notes";
 import {
   neutraliseSensitiveSubjectContent,

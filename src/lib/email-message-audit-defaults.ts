@@ -66,7 +66,7 @@ const EMAIL_AUDIT_DEFAULTS_BASE = {
     "defaultSubject": "Booking Modified - {{CLUB_LODGE_NAME}}",
     "defaultBody": "Booking Modified\n\nHi {{firstName}}, your booking has been updated.\n\n{{modificationTypeLabel}}\n\n{{changeSummary}}\n{{paymentNote}}\n\n{{calendarUpdateNote}}\n\nYou can view your updated booking details from your account.\n\nView Booking: {{BASE_URL}}/bookings"
   },
-  // #5528 (`INV-PAY-164`): the supplementary invoice an Internet Banking change is billed on.
+  // #5528 (`INV-PAY-166`): the supplementary invoice an Internet Banking change is billed on.
   "booking-change-invoice": {
     "defaultSubject": "Invoice for your booking change - {{CLUB_LODGE_NAME}}",
     "defaultBody": "Invoice for Your Booking Change\n\nHi {{firstName}}, the invoice for the recent change to your booking is ready. Please pay it by internet banking.\n\nCheck-in: {{checkIn}}\nCheck-out: {{checkOut}}\nAmount to pay: {{additionalAmount}}\nInvoice number: {{xeroInvoiceNumber}}\nPayment reference: {{paymentReference}}\n\nPlease quote the payment reference above when you pay, so the club can match your payment to your booking.\n\nIf you need the club's bank details or think this invoice is wrong, contact the club at {{SUPPORT_EMAIL}}.\n\nView Booking: {{BASE_URL}}/bookings"
@@ -106,6 +106,10 @@ const EMAIL_AUDIT_DEFAULTS_BASE = {
   "superseded-payment-refunded": {
     "defaultSubject": "Payment Refunded - {{CLUB_LODGE_NAME}}",
     "defaultBody": "We've Refunded a Payment\n\nHi {{firstName}},\n\nWe have refunded {{refundedAmount}} to your card. That payment was made against an earlier charge for your booking ({{checkIn}} \u2013 {{checkOut}}) that a later change to the booking had already replaced, so it should not have been taken.\n\nYou are not out of pocket: the money is on its way back to the card you used, and your booking is unaffected.\n\n{{owingSentence}}\n\nView Booking: {{BASE_URL}}/bookings\n\nIf anything about this looks wrong, please contact the club at {{SUPPORT_EMAIL}}."
+  },
+  "imported-refund-credited": {
+    "defaultSubject": "Your Refund Is Now Account Credit - {{CLUB_LODGE_NAME}}",
+    "defaultBody": "Your Refund Is Now Account Credit\n\nHi {{firstName}},\n\nThe refund for your cancelled booking ({{checkIn}} \u2013 {{checkOut}}), {{amount}}, has been added to your account as credit.\n\nIt is not being paid back to your bank account. The credit is used towards your next booking when you pay for it.\n\nView Booking: {{BASE_URL}}/bookings\n\nIf you expected the money back in your bank account instead, please contact the club at {{SUPPORT_EMAIL}}."
   },
   "waitlist-confirmation": {
     "defaultSubject": "Waitlist Confirmation - {{CLUB_LODGE_NAME}}",
