@@ -389,6 +389,54 @@ describe("issue reports API", () => {
     });
   });
 
+  // #5500: PostgreSQL cannot store NUL in a text column, so it is refused here
+  // as a 400 rather than reaching the insert and failing as a 500.
+  it.each([
+    ["page title", { pageTitle: "Book\u0000 | TAC Bookings" }],
+    ["description", { description: "The review step\u0000 shows the wrong guest ages." }],
+  ])("refuses a NUL character in the %s with a 400 that says so", async (_field, override) => {
+    const req = new NextRequest("http://localhost:3000/api/issue-reports", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        pageUrl: "http://localhost:3000/book",
+        pageTitle: "Book | TAC Bookings",
+        description: "The review step shows the wrong guest ages after editing the guest list.",
+        ...override,
+      }),
+    });
+
+    const res = await POST(req);
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ error: "Text cannot contain the NUL character" });
+    expect(mockedIssueReportCreate).not.toHaveBeenCalled();
+    expect(mockedSendAdminIssueReportAlert).not.toHaveBeenCalled();
+  });
+
+  // The NUL rule refuses that one character and nothing else: line breaks,
+  // emoji and macrons are ordinary report text and are stored as written.
+  it("stores a description with line breaks, an emoji and macrons unchanged", async () => {
+    const description =
+      "Whānau booking for Ōhakune:\n\n1. Tāne's age shows as 0\r\n2. The total is wrong 😕\tafter editing.";
+    const req = new NextRequest("http://localhost:3000/api/issue-reports", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        pageUrl: "http://localhost:3000/book",
+        pageTitle: "Tāpui | Whānau 🏔️",
+        description,
+      }),
+    });
+
+    const res = await POST(req);
+    expect(res.status).toBe(201);
+    expect(mockedIssueReportCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ description, pageTitle: "Tāpui | Whānau 🏔️" }),
+      }),
+    );
+  });
+
   it("rejects invalid screenshot payloads", async () => {
     const req = new NextRequest("http://localhost:3000/api/issue-reports", {
       method: "POST",
