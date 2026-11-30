@@ -344,7 +344,7 @@ export function MemberCommitteeAssignmentsCard({
     <Card ref={cardRef} className={className}>
       <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <CardTitle className="flex items-center gap-2">
+          <CardTitle headingLevel={3} className="flex items-center gap-2">
             <UsersRound className="h-5 w-5" />
             Committee Assignments
           </CardTitle>
@@ -394,9 +394,9 @@ export function MemberCommitteeAssignmentsCard({
             className="rounded-md border border-border p-4"
           >
             <div className="mb-4 flex items-center justify-between">
-              <h3 className="font-medium text-foreground">
+              <h4 className="font-medium text-foreground">
                 {editingAssignmentId ? "Edit Assignment" : "Add Assignment"}
-              </h3>
+              </h4>
               <Button type="button" variant="ghost" size="icon" onClick={closeForm}>
                 <X className="h-4 w-4" />
               </Button>
@@ -574,9 +574,9 @@ export function MemberCommitteeAssignmentsCard({
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                   <div>
                     <div className="flex flex-wrap items-center gap-2">
-                      <h3 className="font-medium text-foreground">
+                      <h4 className="font-medium text-foreground">
                         {assignment.committeeRole.name}
-                      </h3>
+                      </h4>
                       <VisibilityBadge visible={assignment.published} />
                       {assignment.isActive ? (
                         <Badge className="border-success-6 bg-success-3 text-success-11">

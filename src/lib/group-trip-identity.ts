@@ -209,6 +209,20 @@ export function groupTripMembershipWhere(
 }
 
 /**
+ * Bookings in SOME Group Trip, whichever: the organiser's booking or a joined
+ * one. The same two relations as `groupTripMembershipWhere`, for a caller that
+ * sweeps every trip rather than resolving one (#5572's after-deploy re-queue).
+ */
+export function inAnyGroupTripWhere(): Prisma.BookingWhereInput {
+  return {
+    OR: [
+      { groupBookingAsOrganiser: { isNot: null } },
+      { groupBookingJoin: { isNot: null } },
+    ],
+  };
+}
+
+/**
  * The booking being evaluated, as the two builders below need it.
  *
  * The shared envelope's own input type under this module's name, so a Group Trip
