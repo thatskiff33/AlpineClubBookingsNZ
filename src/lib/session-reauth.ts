@@ -12,12 +12,12 @@ import {
 import { claimPasswordAttempt, clearPasswordAttempts } from "@/lib/login-throttle";
 import { LOGIN_THROTTLED_CODE } from "@/lib/login-throttle-policy";
 import {
+  claimStoredTotpCode,
   clearTwoFactorLockout,
   getActiveTwoFactorLockout,
   hashTwoFactorCode,
   recordTwoFactorFailure,
   twoFactorCodeHashCandidates,
-  verifyStoredTotpCode,
 } from "@/lib/two-factor";
 
 /** Same short life as the sign-in session challenge: long enough to consume, not to reuse. */
@@ -225,7 +225,9 @@ export async function proveSessionReauth(input: {
   }
 
   if (input.factor === "TOTP") {
-    const valid = await verifyStoredTotpCode(member.id, input.code ?? "");
+    // Claims the code's step (#5610): a code already accepted, here or at
+    // sign-in, is refused and counted exactly as a wrong one.
+    const valid = await claimStoredTotpCode(member.id, input.code ?? "");
     if (!valid) {
       const lockedUntil = await recordTwoFactorFailure(member.id);
       if (lockedUntil) return lockoutResult(lockedUntil);
