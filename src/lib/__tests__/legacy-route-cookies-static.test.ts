@@ -2,6 +2,18 @@ import { readdirSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
+import {
+  BLOCKED_SET_COOKIES,
+  COMPOSE_PATH,
+  COOKIE_CASES,
+  OWN_SET_COOKIES,
+  PORTS,
+  SNIPPET_PATH,
+  caddyImageFromCompose,
+  cookieCaseProblems,
+  proofConfig,
+  responseProblems,
+} from "../../../scripts/ci/legacy-route-caddy-proof.mjs";
 import { stripComments } from "./support/strip-comments";
 
 /**
@@ -506,6 +518,57 @@ describe("every app cookie is on the list, and only those (#5611)", () => {
     },
     CENSUS_TIMEOUT_MS,
   );
+});
+
+describe("the CI runtime proof's tables and checks (#5611)", () => {
+  it("expects, for every request, what the rules themselves produce", () => {
+    for (const testCase of COOKIE_CASES) {
+      expect(forwardedCookie(testCase.cookie ?? ""), testCase.label).toBe(testCase.dashboard);
+    }
+    for (const value of BLOCKED_SET_COOKIES) expect(returnedSetCookie(value), value).toBe("");
+    for (const value of OWN_SET_COOKIES) expect(returnedSetCookie(value), value).toBe(value);
+  });
+
+  it("reads the pinned image from docker-compose.yml and refuses an unpinned one", () => {
+    const compose = readRepoFile(COMPOSE_PATH);
+    const image = caddyImageFromCompose(compose);
+    expect(image).toMatch(/^caddy:[\w.-]+@sha256:[0-9a-f]{64}$/);
+    expect(compose.split(/\r?\n/)).toContain(`    image: ${image}`);
+    const unpinned = "services:\n  caddy:\n    image: caddy:2-alpine\n  migrate:\n    image: x@sha256:" + "a".repeat(64);
+    expect(() => caddyImageFromCompose(unpinned)).toThrow(/not pinned/);
+    expect(() => caddyImageFromCompose("services:\n  app:\n    image: y\n")).toThrow(/no top-level `caddy:`/);
+  });
+
+  it("changes nothing in the snippet but the app's address", () => {
+    const original = readRepoFile(SNIPPET_PATH);
+    const { snippet, caddyfile } = proofConfig(original);
+    const changed = original.split("\n").filter((line, index) => line !== snippet.split("\n")[index]);
+    expect(changed.map((line) => line.trim())).toEqual(["forward_auth app:3000 {"]);
+    expect(snippet).toContain(`forward_auth 127.0.0.1:${PORTS.auth} {`);
+    expect(caddyfile).toContain("import /proof/legacy-routes-on.caddy");
+    expect(() => proofConfig(original.replace("forward_auth app:3000", "forward_auth app:3001"))).toThrow(/exactly one/);
+  });
+
+  it("fails a request that leaks, loses the check's cookies or never reaches the dashboard", () => {
+    const [onlySession] = COOKIE_CASES;
+    const clean = { status: 200, authCookie: onlySession.cookie, dashboardCookie: "" };
+    expect(cookieCaseProblems(onlySession, clean)).toEqual([]);
+    expect(cookieCaseProblems(onlySession, { ...clean, dashboardCookie: null })).toEqual([]);
+    expect(cookieCaseProblems(onlySession, { ...clean, dashboardCookie: onlySession.cookie })).toHaveLength(1);
+    expect(cookieCaseProblems(onlySession, { ...clean, authCookie: null })).toHaveLength(1);
+    expect(cookieCaseProblems(onlySession, { ...clean, dashboardCookie: undefined })).toHaveLength(1);
+    expect(cookieCaseProblems(onlySession, { ...clean, status: 302 })).toHaveLength(1);
+  });
+
+  it("fails a response that sets an app cookie, keeps Clear-Site-Data or loses the dashboard's own cookies", () => {
+    const clean = { setCookies: ["", "", ...OWN_SET_COOKIES, ""], headers: {} };
+    expect(responseProblems(clean)).toEqual([]);
+    for (const value of BLOCKED_SET_COOKIES) {
+      expect(responseProblems({ ...clean, setCookies: [...clean.setCookies, value] }), value).toHaveLength(1);
+    }
+    expect(responseProblems({ ...clean, headers: { "clear-site-data": '"cookies"' } })).toHaveLength(1);
+    expect(responseProblems({ ...clean, setCookies: OWN_SET_COOKIES.slice(1) })).toHaveLength(1);
+  });
 });
 
 describe("legacy-routes-off.caddy (#5611)", () => {
