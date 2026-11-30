@@ -51,6 +51,48 @@ export function readAppliedCreditLedgerQueueType(operation: {
 }
 
 /**
+ * The Xero operation each applied-credit ledger type records, and what an
+ * officer's retry of it says (#1620; #5204 adds the overpayment return, retried
+ * once finance has resolved Xero's refusal).
+ */
+const APPLIED_CREDIT_LEDGER_RETRY = {
+  [XERO_OUTBOX_APPLIED_CREDIT_ALLOCATION_TYPE]: {
+    operationType: "ALLOCATE",
+    message: "Queued applied-credit allocation retry.",
+  },
+  [XERO_OUTBOX_APPLIED_CREDIT_DEALLOCATION_TYPE]: {
+    operationType: "UPDATE",
+    message: "Queued applied-credit deallocation retry.",
+  },
+  [XERO_OUTBOX_APPLIED_CREDIT_CASH_RETURN_TYPE]: {
+    operationType: "DELETE",
+    message: "Queued overpayment return retry.",
+  },
+} as const satisfies Record<AppliedCreditLedgerQueueType, { operationType: string; message: string }>;
+
+/** The ledger type an officer's retry requeues through the outbox, or null when the row is not one. */
+export function appliedCreditRequeueType(operation: {
+  entityType: string;
+  localModel: string | null;
+  operationType: string;
+  queueType?: string | null;
+  requestPayload: unknown;
+}): AppliedCreditLedgerQueueType | null {
+  if (operation.entityType !== "ALLOCATION" || operation.localModel !== "Payment") return null;
+  const queueType = readAppliedCreditLedgerQueueType({
+    queueType: operation.queueType ?? null,
+    requestPayload: operation.requestPayload,
+  });
+  return queueType && APPLIED_CREDIT_LEDGER_RETRY[queueType].operationType === operation.operationType
+    ? queueType
+    : null;
+}
+
+export function appliedCreditRetryMessage(queueType: AppliedCreditLedgerQueueType): string {
+  return APPLIED_CREDIT_LEDGER_RETRY[queueType].message;
+}
+
+/**
  * A claimed applied-credit worker found another claimed operation for the same
  * Payment. The outbox treats this as transient contention and returns this
  * operation to PENDING instead of creating a durable FAILED dead-end.

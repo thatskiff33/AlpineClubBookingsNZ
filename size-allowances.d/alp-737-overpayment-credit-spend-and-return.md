@@ -21,11 +21,6 @@ reason: the inbound allocation reconcile counts overpayment-covered cents in
   the same read that already counts note slices and unstamped rows; a
   separate reader would let the two figures be taken at different moments.
 
-file: src/lib/xero-operation-retry.ts
-lines: 2070
-reason: the overpayment return is retried through the same applied-credit
-  requeue path as the allocation and the deallocation, one branch beside each.
-
 function: src/lib/xero-inbound/credit-note-repairs.ts#repairAccountCreditAllocationBusinessState
 lines: 396
 reason: the overpayment-covered cents join the parallel read of the ledger
@@ -46,8 +41,3 @@ function: src/lib/xero-operation-retry.ts#getXeroOperationRetryMeta
 lines: 348
 reason: the retry support answer for the overpayment return sits beside the
   deallocation's, which reads the same stored payload.
-
-function: src/lib/xero-operation-retry.ts#retryXeroSyncOperation
-lines: 755
-reason: the applied-credit requeue message names the overpayment return as its
-  third case.
