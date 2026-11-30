@@ -17,6 +17,7 @@ import { holdsXeroOperationClaim } from "@/lib/xero-operation-claim";
 import { XeroAppliedCreditOperationBusyError } from "@/lib/xero-applied-credit-operation-serialization";
 import type { XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
 import type { OrganiserExtraAdjustmentPayload } from "@/lib/organiser-extra-adjustment-payload";
+import { NO_APP_CASH_ALLOCATIONS } from "@/lib/xero-inbound/invoice-cash-evidence";
 
 const WAIVER_LINE = "Unpaid organiser extra released; no cancellation percentage applies";
 const REFUND_LINE = "Refund paid back to the group organiser by bank transfer";
@@ -71,9 +72,10 @@ export async function executeOrganiserExtraAdjustment(
   if (!invoice?.invoiceID) throw new Error("Organiser extra invoice was not found");
   let dueCents = providerAmountToCents(invoice.amountDue);
   const { classifyXeroInvoiceCashEvidence, quantifyXeroInvoiceCashCents } = await import("@/lib/xero-inbound/invoice-paid-effects");
-  const cash = quantifyXeroInvoiceCashCents(invoice);
+  // #5204: member credit is never spent on an organiser's extra invoice, so nothing listed on it is the app's own.
+  const cash = quantifyXeroInvoiceCashCents(invoice, NO_APP_CASH_ALLOCATIONS);
   let cashCents = cash.knownCents;
-  if (dueCents === null || !cash.complete || classifyXeroInvoiceCashEvidence(invoice) === "indeterminate") {
+  if (dueCents === null || !cash.complete || classifyXeroInvoiceCashEvidence(invoice, NO_APP_CASH_ALLOCATIONS) === "indeterminate") {
     throw new Error("Organiser extra invoice amounts are unreadable");
   }
   if (payload.modificationId) await syncOrganiserExtraInvoiceCash(invoice);
@@ -195,9 +197,9 @@ export async function executeOrganiserExtraAdjustment(
     // Note creation/read can take long enough for a bank-feed payment to land.
     // Size the allocation from a fresh invoice, not the pre-create snapshot.
     const latestInvoice = await readInvoice("refresh organiser extra");
-    const latestCash = latestInvoice && quantifyXeroInvoiceCashCents(latestInvoice);
+    const latestCash = latestInvoice && quantifyXeroInvoiceCashCents(latestInvoice, NO_APP_CASH_ALLOCATIONS);
     dueCents = latestInvoice ? providerAmountToCents(latestInvoice.amountDue) : null;
-    if (!latestInvoice?.invoiceID || dueCents === null || !latestCash?.complete || classifyXeroInvoiceCashEvidence(latestInvoice) === "indeterminate") {
+    if (!latestInvoice?.invoiceID || dueCents === null || !latestCash?.complete || classifyXeroInvoiceCashEvidence(latestInvoice, NO_APP_CASH_ALLOCATIONS) === "indeterminate") {
       throw new Error("Organiser extra invoice amounts are unreadable");
     }
     cashCents = latestCash.knownCents;

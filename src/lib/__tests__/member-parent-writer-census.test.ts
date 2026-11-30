@@ -3,6 +3,8 @@ import path from "node:path";
 
 import { describe, expect, it } from "vitest";
 
+import { AST_CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
+
 import {
   scanMemberParentWriterSources,
   scanMemberPartnerWriterSources,
@@ -363,7 +365,7 @@ describe("member parent writer closed-world census", () => {
     expect(classified.map(classifiedKey)).toEqual(
       REVIEWED_PARENT_WRITER_MANIFEST.map(classifiedKey),
     );
-  }, 30_000);
+  }, AST_CENSUS_TIMEOUT_MS);
 
   it("recognises scalar, nested-connect, computed merge, and non-runtime forms", () => {
     const measured = scanMemberParentWriterSources(
@@ -653,7 +655,7 @@ describe("member partner writer closed-world census", () => {
     expect(classified.map(classifiedPartnerKey)).toEqual(
       REVIEWED_PARTNER_WRITER_MANIFEST.map(classifiedPartnerKey),
     );
-  }, 30_000);
+  }, AST_CENSUS_TIMEOUT_MS);
 
   it("recognises direct, aliased, nested, interpolated SQL, and removal forms", () => {
     const measured = scanMemberPartnerWriterSources(

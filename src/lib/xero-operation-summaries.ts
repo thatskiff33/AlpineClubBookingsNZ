@@ -311,6 +311,14 @@ function summarizeQueuedPayload(
       };
     }
 
+    case "APPLIED_CREDIT_CASH_RETURN":
+      // #5204 (`INV-PAY-168`): a cancelled or given-back booking's overpayment cents going back to their document.
+      facts.add("Booking", shortId(req.bookingId));
+      return {
+        title: "Queued: return overpayment credit from Xero invoice",
+        facts: facts.build(),
+      };
+
     case "ORGANISER_EXTRA_ADJUSTMENT":
       // #4299 (`INV-PAY-148`): an organiser's extra invoice waived, or a
       // bank-transfer refund to the organiser recorded as a note.

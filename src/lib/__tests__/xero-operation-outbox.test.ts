@@ -55,6 +55,7 @@ const mocks = vi.hoisted(() => ({
   createXeroCreditNoteForModification: vi.fn(),
   allocateAppliedCreditForBooking: vi.fn(),
   deallocateExcessAppliedCreditForBooking: vi.fn(),
+  returnCashCreditForBooking: vi.fn(),
   createXeroEntranceFeeInvoice: vi.fn(),
   createXeroInvoiceForBooking: vi.fn(),
   createXeroInvoiceForGroupSettlement: vi.fn(),
@@ -285,6 +286,9 @@ vi.mock("@/lib/xero-applied-credit-allocation", () => ({
 }));
 vi.mock("@/lib/xero-applied-credit-deallocation", () => ({
   deallocateExcessAppliedCreditForBooking: mocks.deallocateExcessAppliedCreditForBooking,
+}));
+vi.mock("@/lib/xero-cash-credit-allocation", () => ({
+  returnCashCreditForBooking: mocks.returnCashCreditForBooking,
 }));
 vi.mock("@/lib/xero-modification-credit-notes", () => ({
   createXeroCreditNoteForModification: mocks.createXeroCreditNoteForModification,
@@ -2691,9 +2695,10 @@ describe("processQueuedXeroOutboxOperations", () => {
       // #5228: never a row whose request names no queue type.
       NOT: NAMES_NO_QUEUE_TYPE,
     });
-    // #4299, #4369, #4431, #5241, #5245 and #5190: the pinned types, the organiser extra, the reversal, the admin grant note, the deduction correction, a school's contact details, and an age-up credit.
-    expect(args.where.queueType.in).toHaveLength(24);
+    // #4299, #4369, #4431, #5241, #5245, #5190 and #5204: the pinned types, the organiser extra, the reversal, the admin grant note, the deduction correction, a school's contact details, an age-up credit, and the overpayment return.
+    expect(args.where.queueType.in).toHaveLength(25);
     expect(args.where.queueType.in).toContain("AGE_UP_CREDIT");
+    expect(args.where.queueType.in).toContain("APPLIED_CREDIT_CASH_RETURN");
     expect(args.where.queueType.in).toContain("ORGANISER_EXTRA_ADJUSTMENT");
     expect(args.where.queueType.in).toContain("CARD_REFUND_REVERSAL_INVOICE");
     expect(args.where.queueType.in).toContain("ADMIN_GRANT_CREDIT_NOTE");
@@ -3954,6 +3959,22 @@ describe("processQueuedXeroOutboxOperations dispatch domain (#1272)", () => {
       },
       handler: mocks.deallocateExcessAppliedCreditForBooking,
     },
+    // #5204: the hand-back of a booking's overpayment cents.
+    APPLIED_CREDIT_CASH_RETURN: {
+      op: {
+        id: "op_applied_credit_cash_return_1",
+        localId: "payment_1",
+        localModel: "Payment",
+        createdByMemberId: "admin_1",
+        requestPayload: {
+          queueType: "APPLIED_CREDIT_CASH_RETURN",
+          bookingId: "booking_1",
+          restorationCreditId: "credit_restored_1",
+          clearReturnedCents: true,
+        },
+      },
+      handler: mocks.returnCashCreditForBooking,
+    },
     MEMBERSHIP_CANCELLATION_CREDIT_NOTE: {
       op: {
         id: "op_membership_cancel_credit_1",
@@ -4150,6 +4171,7 @@ describe("processQueuedXeroOutboxOperations dispatch domain (#1272)", () => {
     mocks.allocateCreditNoteToInvoice.mockResolvedValue(undefined);
     mocks.allocateAppliedCreditForBooking.mockResolvedValue(undefined);
     mocks.deallocateExcessAppliedCreditForBooking.mockResolvedValue(undefined);
+    mocks.returnCashCreditForBooking.mockResolvedValue(undefined);
     mocks.createXeroMembershipCancellationCreditNote.mockResolvedValue("cn");
     mocks.syncXeroMembershipCancellationContact.mockResolvedValue({
       memberId: "member_1",

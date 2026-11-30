@@ -396,6 +396,8 @@ Prefix `INV-PAY`.
 | `INV-PAY-164` | A batch reversal takes back only imported bookings nobody touched |
 | `INV-PAY-165` | An imported booking's refund may be given as credit, by an officer |
 | `INV-PAY-166` | The booking money censuses run nightly, read-only; each disagreement alerts once |
+| `INV-PAY-167` | Overpayment-backed credit is allocated at spend, handed back at restore |
+| `INV-PAY-168` | A refused overpayment spend or return stops for finance, flagged |
 | `INV-PAY-169` | A dead card refund no button settles gets a written developer repair |
 | `INV-PAY-031` | Organiser-pays settlement applies only if payment matches the settleable children |
 | `INV-PAY-032` | Group children confirmed before payment have a reaper releasing beds and notifying |

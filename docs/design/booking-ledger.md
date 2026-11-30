@@ -929,6 +929,7 @@ No row is "unknown". Codes:
 | 019 | L | applied credit is conserved: its restore posts one `CREDIT_ISSUED` line for exactly what the tier restored, keyed by the restore row (unique per booking), and the `MemberCredit` row stays the credit authority |
 | 020, 021, 022, 059 | L | the statement reconciliation is `owed(b)`; "pay the smaller" is a derivation over `CREDIT_APPLIED` and the charge slice |
 | 023, 024 | U | how applied credit reaches Xero and Stripe (allocation, effective intent amount) |
+| 164, 165 | U | how overpayment-backed credit reaches Xero (#5204): allocated at spend, removed at restore, a refusal stopping for finance; no line of its own, and the restore still posts 019's one `CREDIT_ISSUED` line |
 | 025, 026 | U | cash evidence before crediting; a `BANK_RECEIPT` posts only on that evidence |
 | 027, 028, 029, 030 | U | idempotency and provider retry; posting is inside the same idempotent claims |
 | 031–037 | L | group settlement and organiser cancel (#3854): each paid child posts its share anchored `GROUP_SETTLEMENT`, and a frozen plan's refund under the same anchor; 037's "no child mirror applies twice" is C once the mirror is gone |

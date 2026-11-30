@@ -4,6 +4,7 @@ import {
   XERO_OUTBOX_APPLIED_CREDIT_ALLOCATION_TYPE,
   XERO_OUTBOX_APPLIED_CREDIT_DEALLOCATION_TYPE,
 } from "./xero-operation-outbox-payload";
+import { XERO_OUTBOX_APPLIED_CREDIT_CASH_RETURN_TYPE } from "@/lib/xero-cash-credit-return-payload";
 import { asRecord, readString } from "./xero-json";
 import {
   GROUP_SETTLEMENT_INVOICE_EMAIL_DEFERRED_CODE,
@@ -11,8 +12,8 @@ import {
 } from "./xero-operation-error-codes";
 
 /**
- * #3635 (orchestrator decision 1, `INV-INT-025`): an applied-credit allocation
- * or deallocation cannot be marked resolved in Xero. Fixing Xero by hand does
+ * #3635 (orchestrator decision 1, `INV-INT-025`): an applied-credit allocation,
+ * deallocation or (#5204) overpayment return cannot be marked resolved in Xero. Fixing Xero by hand does
  * not bring the local credit-slice ledger back in line, and an unconverged
  * deallocation deliberately fences the booking's cancel, the hold-expiry cron
  * and credit writes (below) - a resolved one would fence them for good. These
@@ -26,20 +27,69 @@ export function isAppliedCreditLedgerOperation(operation: {
   return readAppliedCreditLedgerQueueType(operation) !== null;
 }
 
-/** Which of the two applied-credit ledger types a row is, or null (#3635 N9). */
+/**
+ * The queue types that change one booking invoice's applied-credit allocations
+ * (#3635 N9; #5204 adds the cash return). One list (`INV-SSOT`): the reader
+ * below, and each worker's wait for another one running on the same payment.
+ */
+export const XERO_APPLIED_CREDIT_LEDGER_QUEUE_TYPES = [
+  XERO_OUTBOX_APPLIED_CREDIT_ALLOCATION_TYPE,
+  XERO_OUTBOX_APPLIED_CREDIT_DEALLOCATION_TYPE,
+  XERO_OUTBOX_APPLIED_CREDIT_CASH_RETURN_TYPE,
+] as const;
+
+type AppliedCreditLedgerQueueType = (typeof XERO_APPLIED_CREDIT_LEDGER_QUEUE_TYPES)[number];
+
+/** Which of the applied-credit ledger types a row is, or null. */
 export function readAppliedCreditLedgerQueueType(operation: {
   queueType: string | null;
   requestPayload: unknown;
-}):
-  | typeof XERO_OUTBOX_APPLIED_CREDIT_ALLOCATION_TYPE
-  | typeof XERO_OUTBOX_APPLIED_CREDIT_DEALLOCATION_TYPE
-  | null {
+}): AppliedCreditLedgerQueueType | null {
   const queueType =
     operation.queueType ?? readString(asRecord(operation.requestPayload)?.queueType);
-  return queueType === XERO_OUTBOX_APPLIED_CREDIT_ALLOCATION_TYPE ||
-    queueType === XERO_OUTBOX_APPLIED_CREDIT_DEALLOCATION_TYPE
+  return XERO_APPLIED_CREDIT_LEDGER_QUEUE_TYPES.find((type) => type === queueType) ?? null;
+}
+
+/**
+ * The Xero operation each applied-credit ledger type records, and what an
+ * officer's retry of it says (#1620; #5204 adds the overpayment return, retried
+ * once finance has resolved Xero's refusal).
+ */
+const APPLIED_CREDIT_LEDGER_RETRY = {
+  [XERO_OUTBOX_APPLIED_CREDIT_ALLOCATION_TYPE]: {
+    operationType: "ALLOCATE",
+    message: "Queued applied-credit allocation retry.",
+  },
+  [XERO_OUTBOX_APPLIED_CREDIT_DEALLOCATION_TYPE]: {
+    operationType: "UPDATE",
+    message: "Queued applied-credit deallocation retry.",
+  },
+  [XERO_OUTBOX_APPLIED_CREDIT_CASH_RETURN_TYPE]: {
+    operationType: "DELETE",
+    message: "Queued overpayment return retry.",
+  },
+} as const satisfies Record<AppliedCreditLedgerQueueType, { operationType: string; message: string }>;
+
+/** The ledger type an officer's retry requeues through the outbox, or null when the row is not one. */
+export function appliedCreditRequeueType(operation: {
+  entityType: string;
+  localModel: string | null;
+  operationType: string;
+  queueType?: string | null;
+  requestPayload: unknown;
+}): AppliedCreditLedgerQueueType | null {
+  if (operation.entityType !== "ALLOCATION" || operation.localModel !== "Payment") return null;
+  const queueType = readAppliedCreditLedgerQueueType({
+    queueType: operation.queueType ?? null,
+    requestPayload: operation.requestPayload,
+  });
+  return queueType && APPLIED_CREDIT_LEDGER_RETRY[queueType].operationType === operation.operationType
     ? queueType
     : null;
+}
+
+export function appliedCreditRetryMessage(queueType: AppliedCreditLedgerQueueType): string {
+  return APPLIED_CREDIT_LEDGER_RETRY[queueType].message;
 }
 
 /**
@@ -171,6 +221,29 @@ export async function findUnconvergedAppliedCreditDeallocation(
       },
     },
     select: { id: true, status: true },
+  });
+}
+
+/**
+ * #5204 (`INV-PAY-167`): the oldest overpayment return on this payment that has
+ * not succeeded. PENDING or RUNNING converges by itself; FAILED or PARTIAL
+ * (Xero refused, e.g. a locked period) waits for finance and an operator's
+ * retry. Every clearing note on the payment's booking waits while one exists:
+ * the return removes cents from the invoice that the note is sized to close.
+ */
+export async function findUnfinishedCashCreditReturn(
+  paymentId: string,
+  db: Pick<Prisma.TransactionClient, "xeroSyncOperation">,
+): Promise<{ id: string; status: string; lastErrorMessage: string | null } | null> {
+  return db.xeroSyncOperation.findFirst({
+    where: {
+      localModel: "Payment",
+      localId: paymentId,
+      queueType: XERO_OUTBOX_APPLIED_CREDIT_CASH_RETURN_TYPE,
+      status: { in: [...XERO_RERUNNABLE_OPERATION_STATUSES] },
+    },
+    select: { id: true, status: true, lastErrorMessage: true },
+    orderBy: { createdAt: "asc" },
   });
 }
 

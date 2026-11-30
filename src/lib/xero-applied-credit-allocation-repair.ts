@@ -2,6 +2,7 @@ import { CreditType, Prisma } from "@prisma/client";
 import { APPLIED_CREDIT_ALLOCATION_ROLE } from "./xero-applied-credit-link-roles";
 import type { ClubFormat } from "@/lib/club-format";
 import { formatCents } from "@/lib/utils";
+import { loadCashCoveredAppliedCents } from "@/lib/invoice-clearing-amount";
 import { buildSyntheticAllocationLinkId } from "@/lib/xero-inbound/amounts";
 import { writtenDownCentsByCreditNote } from "@/lib/xero-credit-note-write-down";
 import { findFundingLotsForNote } from "@/lib/xero-applied-credit-slice-lookup";
@@ -196,7 +197,9 @@ async function assertSliceFitsFundingLot(params: {
  * signed historical ledger. A positive clamp offset permits the still-provider-
  * allocated total to sit between the new net target and the historical negative
  * total until the durable deallocation converges. Any other mismatch fails
- * closed. With a provider target (only the inbound Xero path), one unambiguous
+ * closed. Cents an overpayment or prepayment covers (#5204) are in the ledger
+ * rows but never in a note slice, so the slices answer for the rest. With a
+ * provider target (only the inbound Xero path), one unambiguous
  * slice is reconciled to that observed amount while old links are deactivated,
  * preserving both ledger history and allocation-link history.
  */
@@ -383,16 +386,20 @@ export async function repairLegacyAppliedCreditNoteAllocationsForBooking(
     return created;
   }
 
+  // #5204: the applied rows count overpayment-backed cents too. Those are
+  // allocated from their own document, so the note slices owe only the rest.
+  const cashCoveredCents = await loadCashCoveredAppliedCents(db, bookingId);
+  const desiredNoteCents = Math.max(0, desiredAppliedCents - cashCoveredCents);
   const existingTotal = slices.reduce((sum, slice) => sum + slice.amountCents, 0);
   if (slices.length > 0) {
-    const upperBound = Math.max(historicalNegativeCents, desiredAppliedCents);
+    const upperBound = Math.max(historicalNegativeCents, desiredNoteCents);
     if (
-      existingTotal < desiredAppliedCents ||
+      existingTotal < desiredNoteCents ||
       existingTotal > upperBound ||
-      (positiveOffsetCents === 0 && existingTotal !== desiredAppliedCents)
+      (positiveOffsetCents === 0 && existingTotal !== desiredNoteCents)
     ) {
       throw new Error(
-        `Existing applied-credit slices for booking ${bookingId} total ${formatCents(existingTotal, format)} but ledger permits ${formatCents(desiredAppliedCents, format)}..${formatCents(upperBound, format)}`,
+        `Existing applied-credit slices for booking ${bookingId} total ${formatCents(existingTotal, format)} but ledger permits ${formatCents(desiredNoteCents, format)}..${formatCents(upperBound, format)}`,
       );
     }
     for (const slice of slices) {
@@ -410,7 +417,15 @@ export async function repairLegacyAppliedCreditNoteAllocationsForBooking(
   // A fully deallocated booking retains its historical negative rows, positive
   // clamp offset, and inactive link/checkpoint history. Net zero is definitive:
   // recreating a working slice here would resurrect provider-released credit.
-  if (desiredAppliedCents === 0) return 0;
+  if (desiredNoteCents === 0) return 0;
+  // A booking with overpayment slices is on the precise ledger: a note share
+  // with no slice is not legacy data to rebuild from the rows' stamps, which
+  // carry the backed cents as well.
+  if (cashCoveredCents > 0) {
+    throw new Error(
+      `Applied credit for booking ${bookingId} has ${formatCents(desiredNoteCents, format)} beyond its overpayment cover and no credit-note slice for it`,
+    );
+  }
   // One note, and one member that owns it: both are read here, so the
   // reconstruction below works from values rather than from counts (#2800).
   const [soleNote, ...extraNotes] = negativeByNote.entries();
