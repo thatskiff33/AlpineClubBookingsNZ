@@ -1147,6 +1147,15 @@ Accepted residual risk:
 - Membership application duplicate-account responses still reveal duplicate
   applicant/pending-application state. That is useful applicant feedback today,
   but should be revisited if public enumeration risk outweighs support value.
+- Membership application nominator responses still reveal whether an email can
+  be used as a nominator (#5612, owner decision 30 Nov 2026). Every email that
+  cannot be used gets the same sentence, naming only the email the applicant
+  typed, whether there is no such member, the member is not active or paid up,
+  or they are not yet eligible to nominate; the member's name and the reason
+  are never returned. Both emails are checked before either is reported, so what
+  is reported depends only on which of them can be used. Submits are limited by
+  `rateLimiters.membershipApplication` to 3 an hour per IP address. An officer
+  replacing a nominator in admin is still told the member's name and the reason.
 - Public health/readiness remain unauthenticated for load balancers and
   deployment checks; responses continue to expose only redacted status, version,
   uptime, and DB/config check state.
