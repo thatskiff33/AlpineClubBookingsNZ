@@ -139,7 +139,7 @@ async function cancelledPaidBooking() {
   return { id, row, key: `booking_cancel_refund_${id}_${row.id}_8000` };
 }
 
-(RUN ? describe : describe.skip)("M4c card refunds on synthetic PostgreSQL bookings", () => {
+(RUN ? describe : describe.skip)("M4c card refunds on synthetic PostgreSQL bookings", { timeout: 60_000 }, () => {
   beforeAll(async () => {
     const url = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
     assertSafeRaceDbUrl(url, "M4c refunds");

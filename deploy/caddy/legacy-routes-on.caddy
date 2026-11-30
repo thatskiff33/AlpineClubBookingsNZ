@@ -12,9 +12,78 @@
 # That setting has no usable default: unset, docker-compose.yml hands Caddy a
 # placeholder it rejects, and the deploy refuses `on` without a real value at
 # step 3. Its companion, `legacy-hosts-on.caddy`, adds the old hostnames.
+#
+# What turning this on accepts (#5611). The dashboard's pages are served on the
+# app's own address, and the app's content security policy does not cover them,
+# so only a dashboard the club runs and trusts belongs here. A page the
+# dashboard serves can still make requests to the app in the officer's browser,
+# as that officer, and script on its pages can read and write any cookie on
+# this address that is not marked HttpOnly. A separate hostname for the
+# dashboard is the stronger setup. What this file limits is what passes
+# between the app's cookies and the dashboard's server:
+#
+#  * The dashboard's server does not receive them. The two `header_up Cookie`
+#    lines remove each app cookie from the forwarded `Cookie` header and leave
+#    every other cookie (the dashboard's own) as it was. The first deletes each
+#    app cookie with the separator in front of it; the second deletes the
+#    separator left at the start when the first cookie was an app cookie. If
+#    every cookie was an app cookie, the dashboard receives an empty `Cookie`
+#    header.
+#  * The dashboard's responses cannot set or clear them. The first
+#    `header_down Set-Cookie` empties a `Set-Cookie` for an app cookie name,
+#    with or without spaces before its `=`; the second empties one with no
+#    cookie name at all (no `=` before the first `;`, or nothing before the
+#    `=`), which a browser would otherwise store as a nameless cookie and later
+#    send looking like a named one. A browser ignores an empty `Set-Cookie`
+#    (RFC 6265 section 5.2, step 2). `header_down -Clear-Site-Data` removes
+#    the header a response could otherwise use to clear every cookie on this
+#    address.
+#
+# So the dashboard's server no longer receives any cookie the app's own code
+# sets, or any Auth.js cookie. Cookies that third-party scripts a club turns on
+# set on this address (analytics, the card form) are not on the list and pass
+# through. The app's data export at /api/finance/legacy-dashboard/bookings
+# needs a signed-in finance viewer as well as LEGACY_DASHBOARD_EXPORT_TOKEN. A
+# dashboard behind this route no longer has the officer's cookie, and fetching
+# the export from the browser would need the token in the page, which
+# CONFIGURATION.md says not to do, so in practice the export is not available
+# to a dashboard behind this route. `forward_auth` still receives the cookies,
+# because it is how the app recognises the officer: `header_up` changes only
+# the request this `reverse_proxy` sends, and Caddy runs `forward_auth` before
+# `reverse_proxy` in a `handle` block.
+#
+# The app cookie names, in one alternation repeated in two rules (the first
+# `header_up Cookie` and the first `header_down Set-Cookie`; keep them
+# identical):
+#   (__Secure-|__Host-)authjs.* and next-auth.*  every Auth.js cookie: the
+#       session token and its .0, .1 chunks, the CSRF token, callback URL,
+#       PKCE, state, nonce and passkey challenge; next-auth.* is the older
+#       version's session cookie, which a browser may still hold.
+#   the rest  every `*_COOKIE` name constant the app defines, by exact name.
+# The rules are Go RE2, written only in syntax that RE2 and JavaScript read the
+# same way, so the test can run them: no `\s`, no `{`, no lookaround, and `$`
+# only as the end of the value.
+#
+# Two checks guard this. src/lib/__tests__/legacy-route-cookies-static.test.ts
+# runs the rules over tables of `Cookie` and `Set-Cookie` values, and fails if
+# a cookie name the installed Auth.js sets or a `*_COOKIE` constant in src/ is
+# missing from the list, if the list names a cookie the app no longer defines,
+# or if a cookie write in src/ does not name a `*_COOKIE` constant. CI's image
+# security job runs scripts/ci/legacy-route-caddy-proof.mjs on every pull
+# request: the pinned Caddy image serves this file, unchanged except for the
+# app's address, between two stubs, and the job fails if an app cookie reaches
+# the dashboard, the check loses the cookie, a dashboard `Set-Cookie` for an
+# app cookie or `Clear-Site-Data` reaches the browser, or the dashboard's own
+# `Set-Cookie` values do not.
 handle /finance-legacy* {
 	forward_auth app:3000 {
 		uri /api/finance/legacy-dashboard/auth
 	}
-	reverse_proxy {$CADDY_FINANCE_LEGACY_UPSTREAM}
+	reverse_proxy {$CADDY_FINANCE_LEGACY_UPSTREAM} {
+		header_up Cookie "(?:^|;)[ \t]*(?:(?:__Secure-|__Host-)?(?:authjs|next-auth)\.[^=;]*|tac_lodge_display_token|tac_lodge_display_pairing|tac_hut_leader_pin_session|acb\.google_link_intent|acb\.google_verify_intent|xero_oauth_state|xero_oauth_return|admin-menu-role|family-invite-return|signed-in-hint|route-error-probe)[ \t]*=[^;]*" ""
+		header_up Cookie "^[ \t]*;[ \t]*" ""
+		header_down Set-Cookie "^[ \t]*(?:(?:__Secure-|__Host-)?(?:authjs|next-auth)\.[^=;]*|tac_lodge_display_token|tac_lodge_display_pairing|tac_hut_leader_pin_session|acb\.google_link_intent|acb\.google_verify_intent|xero_oauth_state|xero_oauth_return|admin-menu-role|family-invite-return|signed-in-hint|route-error-probe)[ \t]*=.*" ""
+		header_down Set-Cookie "^[ \t]*(?:=|[^=;]*(?:;|$)).*" ""
+		header_down -Clear-Site-Data
+	}
 }

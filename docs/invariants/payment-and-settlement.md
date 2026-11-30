@@ -4628,18 +4628,18 @@ and what the primary invoice bills), **`INV-PAY-136`** (the edit's claim),
   due on this booking is $X by Internet Banking. This replaces any earlier
   amount we asked for." (`internetBankingAskSentence`), with the payment
   reference; a linked booking's edit keeps "additional". Nothing is minted.
-- **The bill.** After commit, the edit queues the primary invoice, unemailed
-  (`XERO_INVOICE_EMAIL_ASKED_BY_EDIT`: Xero's email precedes the allocation
-  and would show the gross), then the applied-credit allocation, only behind
-  an invoice operation. Never a supplementary invoice without a link. With
-  Xero off nothing is queued, F20's $0 invoice included; the email still goes
-  (`INV-INT-040`).
+- **The bill.** After commit, the edit queues the primary invoice unemailed
+  (`XERO_INVOICE_EMAIL_ASKED_BY_EDIT`: Xero's email precedes the allocation,
+  showing the gross; an earlier `PENDING`/`FAILED` create takes it, #5552), then the
+  applied-credit allocation, only behind an invoice operation. Never a
+  supplementary invoice without a link. Xero off: nothing queued, F20's $0
+  invoice too; the email goes (`INV-INT-040`).
 - **Once.** The edit's claim on the unlinked row (`INV-PAY-136`) puts its fee
   on that invoice or, where its create read the booking first, on the one gap
   invoice the create raises. A later, linked edit gets its own supplementary
   invoice.
-- **Locks.** None new: the credit read runs after the edit's locks, the
-  enqueues after commit.
+- **Locks.** None new: the credit read follows the edit's locks; enqueues
+  follow commit.
 - Pinned by `ib-unlinked-fee-ask.realdb.test.ts`,
   `booking-primary-invoice-claim.test.ts`,
   `xero-booking-edit-settlement.test.ts` and `booking-ledger-census.test.ts`.

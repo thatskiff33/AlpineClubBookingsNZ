@@ -13,10 +13,10 @@ const mocks = vi.hoisted(() => ({
   enrollTwoFactor: vi.fn().mockResolvedValue(["ABCD-EFGH-IJKL"]),
   recordTwoFactorFailure: vi.fn().mockResolvedValue(null),
   verifyTwoFactorEmailCode: vi.fn().mockResolvedValue(true),
-  verifyStoredTotpCode: vi.fn().mockResolvedValue(true),
+  claimStoredTotpCode: vi.fn().mockResolvedValue(true),
   consumeRecoveryCode: vi.fn().mockResolvedValue(true),
   replaceRecoveryCodes: vi.fn().mockResolvedValue(["WXYZ-WXYZ-WXYZ"]),
-  verifyTotpCode: vi.fn().mockReturnValue(true),
+  verifyTotpEnrolmentCode: vi.fn().mockReturnValue({ secret: "BASE32SECRETBASE32", step: 59_428_800 }),
   generateTotpEnrollment: vi.fn().mockReturnValue({
     secret: "BASE32SECRET",
     otpauthUrl: "otpauth://totp/test",
@@ -25,6 +25,7 @@ const mocks = vi.hoisted(() => ({
   }),
   createPasskeyRegistrationOptions: vi.fn(),
   verifyPasskeyRegistration: vi.fn(),
+  verifyPasskeyAssertion: vi.fn(),
 }));
 
 vi.mock("@/lib/two-factor-api", () => ({
@@ -75,16 +76,17 @@ vi.mock("@/lib/two-factor", () => ({
   enrollTwoFactor: mocks.enrollTwoFactor,
   recordTwoFactorFailure: mocks.recordTwoFactorFailure,
   verifyTwoFactorEmailCode: mocks.verifyTwoFactorEmailCode,
-  verifyStoredTotpCode: mocks.verifyStoredTotpCode,
+  claimStoredTotpCode: mocks.claimStoredTotpCode,
   consumeRecoveryCode: mocks.consumeRecoveryCode,
   replaceRecoveryCodes: mocks.replaceRecoveryCodes,
-  verifyTotpCode: mocks.verifyTotpCode,
+  verifyTotpEnrolmentCode: mocks.verifyTotpEnrolmentCode,
   generateTotpEnrollment: mocks.generateTotpEnrollment,
 }));
 
 vi.mock("@/lib/webauthn", () => ({
   createPasskeyRegistrationOptions: mocks.createPasskeyRegistrationOptions,
   verifyPasskeyRegistration: mocks.verifyPasskeyRegistration,
+  verifyPasskeyAssertion: mocks.verifyPasskeyAssertion,
 }));
 
 vi.mock("@/lib/audit", () => ({
@@ -99,6 +101,7 @@ import { GET as setupTotp } from "@/app/api/auth/2fa/totp/setup/route";
 import { POST as regenerateRecoveryCodes } from "@/app/api/auth/2fa/recovery/regenerate/route";
 import { POST as passkeyRegisterOptions } from "@/app/api/auth/2fa/webauthn/register/options/route";
 import { POST as passkeyRegisterVerify } from "@/app/api/auth/2fa/webauthn/register/verify/route";
+import { POST as passkeyAuthenticateVerify } from "@/app/api/auth/2fa/webauthn/authenticate/verify/route";
 
 function sessionGuard(overrides?: {
   required?: boolean;
@@ -211,6 +214,102 @@ describe("two-factor auth routes", () => {
 
     expect(response.status).toBe(200);
     expect(mocks.markTwoFactorSessionVerified).toHaveBeenCalledWith("TOTP");
+    // #5610: the matched step travels into the enrolment write with the secret.
+    expect(mocks.verifyTotpEnrolmentCode).toHaveBeenCalledWith("BASE32SECRETBASE32", "123456");
+    expect(mocks.enrollTwoFactor).toHaveBeenCalledWith(
+      expect.objectContaining({
+        method: "TOTP",
+        authenticator: { secret: "BASE32SECRETBASE32", step: 59_428_800 },
+      }),
+    );
+  });
+
+  it("refuses an authenticator enrolment whose code matches no step, counting it, and enrols nothing", async () => {
+    mocks.verifyTotpEnrolmentCode.mockReturnValueOnce(null);
+    const response = await enrollTotp(
+      request("/api/auth/2fa/enroll/totp", { secret: "BASE32SECRETBASE32", code: "000000" }),
+    );
+
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toEqual({ error: "Invalid code" });
+    expect(mocks.recordTwoFactorFailure).toHaveBeenCalledWith("member-1");
+    expect(mocks.enrollTwoFactor).not.toHaveBeenCalled();
+    expect(mocks.markTwoFactorSessionVerified).not.toHaveBeenCalled();
+  });
+
+  // #5610: the claim answers false both for a wrong code and for one already
+  // accepted (two-factor.test.ts proves which), and the route has one answer
+  // for a refused claim: the wrong-code answer, counted.
+  it("answers a refused authenticator claim, a used code included, as a wrong code, counting it", async () => {
+    mocks.requireTwoFactorApiSession.mockResolvedValue(
+      sessionGuard({ enrolled: true, method: "TOTP" }),
+    );
+    mocks.claimStoredTotpCode.mockResolvedValueOnce(false);
+
+    const response = await verifyCode(
+      request("/api/auth/2fa/verify", { method: "TOTP", code: "123456" }),
+    );
+
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toEqual({ error: "Invalid code" });
+    expect(mocks.claimStoredTotpCode).toHaveBeenCalledWith("member-1", "123456");
+    expect(mocks.recordTwoFactorFailure).toHaveBeenCalledWith("member-1");
+    expect(mocks.markTwoFactorSessionVerified).not.toHaveBeenCalled();
+  });
+
+  // #5610: a refused code that leaves a lock in force (set by this failure, or
+  // written by another request since the route's check) is answered as the
+  // check answers a locked member.
+  it("answers a refused code with the lockout response when a lock is in force once it is counted", async () => {
+    const lockedUntil = new Date(Date.now() + 15 * 60 * 1000);
+    mocks.requireTwoFactorApiSession.mockResolvedValue(
+      sessionGuard({ enrolled: true, method: "TOTP" }),
+    );
+    mocks.claimStoredTotpCode.mockResolvedValueOnce(false);
+    mocks.recordTwoFactorFailure.mockResolvedValueOnce(lockedUntil);
+
+    const response = await verifyCode(
+      request("/api/auth/2fa/verify", { method: "TOTP", code: "123456" }),
+    );
+
+    expect(response.status).toBe(429);
+    await expect(response.json()).resolves.toEqual({
+      error: "Too many invalid two-factor attempts",
+      lockedUntil: lockedUntil.toISOString(),
+    });
+    expect(mocks.markTwoFactorSessionVerified).not.toHaveBeenCalled();
+  });
+
+  // #5610: a failed passkey that locks the member is answered with the
+  // lockout response at once, as the code verify route answers it.
+  it("MUTATION: answers the failed passkey that locks the member with the lockout response", async () => {
+    const lockedUntil = new Date(Date.now() + 15 * 60 * 1000);
+    mocks.verifyPasskeyAssertion.mockResolvedValueOnce({ ok: false, status: 400, error: "That passkey didn't work. Try again." });
+    mocks.recordTwoFactorFailure.mockResolvedValueOnce(lockedUntil);
+
+    const response = await passkeyAuthenticateVerify(
+      request("/api/auth/2fa/webauthn/authenticate/verify", { response: {} }),
+    );
+
+    expect(response.status).toBe(429);
+    await expect(response.json()).resolves.toEqual({
+      error: "Too many invalid two-factor attempts",
+      lockedUntil: lockedUntil.toISOString(),
+    });
+    expect(mocks.recordTwoFactorFailure).toHaveBeenCalledWith("member-1");
+    expect(mocks.markTwoFactorSessionVerified).not.toHaveBeenCalled();
+  });
+
+  it("answers a failed passkey below the lockout with the passkey error, counted", async () => {
+    mocks.verifyPasskeyAssertion.mockResolvedValueOnce({ ok: false, status: 400, error: "That passkey didn't work. Try again." });
+
+    const response = await passkeyAuthenticateVerify(
+      request("/api/auth/2fa/webauthn/authenticate/verify", { response: {} }),
+    );
+
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toEqual({ error: "That passkey didn't work. Try again." });
+    expect(mocks.recordTwoFactorFailure).toHaveBeenCalledWith("member-1");
   });
 
   it("verifies recovery codes for enrolled accounts", async () => {
@@ -243,7 +342,7 @@ describe("two-factor auth routes", () => {
     );
 
     expect(response.status).toBe(200);
-    expect(mocks.verifyStoredTotpCode).toHaveBeenCalledWith("member-1", "123456");
+    expect(mocks.claimStoredTotpCode).toHaveBeenCalledWith("member-1", "123456");
     expect(mocks.markTwoFactorSessionVerified).toHaveBeenCalledWith("TOTP");
   });
 
@@ -272,7 +371,7 @@ describe("two-factor auth routes", () => {
     );
 
     expect(response.status).toBe(409);
-    expect(mocks.verifyStoredTotpCode).not.toHaveBeenCalled();
+    expect(mocks.claimStoredTotpCode).not.toHaveBeenCalled();
     expect(mocks.markTwoFactorSessionVerified).not.toHaveBeenCalled();
   });
 
@@ -286,7 +385,7 @@ describe("two-factor auth routes", () => {
     );
 
     expect(response.status).toBe(400);
-    expect(mocks.verifyStoredTotpCode).not.toHaveBeenCalled();
+    expect(mocks.claimStoredTotpCode).not.toHaveBeenCalled();
     expect(mocks.recordTwoFactorFailure).toHaveBeenCalledWith("member-1");
     expect(mocks.markTwoFactorSessionVerified).not.toHaveBeenCalled();
   });

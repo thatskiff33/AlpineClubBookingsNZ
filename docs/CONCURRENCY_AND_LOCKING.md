@@ -126,6 +126,7 @@ the legacy `hashtext(<memberId>)` contact-link key's in
 **Operations.**
 [Migration lock timeout (#3377)](#the-migration-lock-timeout-3377) ·
 [reauthentication challenge (#4616)](#reauthentication-challenge-4616) ·
+[authenticator code step claim and failure count (#5610)](#authenticator-code-step-claim-and-the-failure-count-5610) ·
 [rules of thumb](#rules-of-thumb-when-working-here).
 
 ## AI app connection writers (ALP-653)
@@ -476,9 +477,10 @@ money mutation. It reads the booking and recipient only to decide whether a
 retained authenticated detail URL may still be disclosed to the current
 direct/inherited mailbox, re-finalizes the local delivery copy, then keeps the
 existing `EmailLog` `FAILED -> QUEUED` guarded `updateMany` claim before SMTP.
-Both that claim and a fail-closed retirement match the selected row's status,
+That claim, a fail-closed retirement, and every other write before the claim
+(#5569) match the selected row's status,
 attempt count, legacy body, and rollback-isolated booking body, so only one
-concurrent runner can move the snapshot; losing either guard sends nothing.
+concurrent runner can move the snapshot; losing any of these guards sends nothing.
 The additive `EmailLog` authority columns introduce no advisory-lock key or
 transaction participant; provider delivery remains outside a database
 transaction. Since #5433 the job first sweeps the owed notices
@@ -2973,8 +2975,11 @@ mispricing a booking.
   SENT and FAILED writes) is guarded the same way: on the claim's own guard
   before the claim, on `STARTED` at the claim's `lastAttemptAt` after it, so a
   sender that stalls past the threshold cannot write over a row the sweep has
-  settled. A failed replay's FAILED write is guarded on the row as the retry
-  job claimed it, for the same reason. The sweep settles a row whose
+  settled. The retry job is guarded the same way (#5569): every write after
+  its claim (a replay's SENT or FAILED) on the row as it claimed it, and every
+  write before it (a blocked address, "No emails", a booking email with no
+  booking) on the row as it read it. A late SENT that matches nothing is only
+  logged, since the email went out. The sweep settles a row whose
   `lastAttemptAt` is strictly older than `strandedQueuedAfterMs()`, the
   greater of 30 minutes and `replayInFlightWindowMs()` (up to about 110
   minutes with the largest transport timeouts), with one `updateMany` guarded
@@ -9896,3 +9901,49 @@ counter. Counterparts reconciled: the two-factor session challenge (a
 delete-and-count claim, also no advisory lock) and the per-account password
 throttle (#4609). `session-reauth.realdb.test.ts` proves one of two concurrent
 consumes succeeds.
+
+## Authenticator code step claim and the failure count (#5610)
+
+Accepting an authenticator code is one `updateMany` on the member row
+(`claimStoredTotpCode` in `src/lib/two-factor.ts`, `INV-AUTH-014`) whose
+`where` requires that member, the stored secret it read,
+`totpLastAcceptedStep` null or lower than the code's step, and no
+`twoFactorLockedUntil` in force at the instant the code was matched, and which
+sets the step. A lock written by another request after the route's own
+lockout check (an earlier read) is therefore seen by the claim: a correct code
+queued behind that write is refused and the lock stays. The emailed-code and
+recovery-code claims (`verifyTwoFactorEmailCode`, `consumeRecoveryCode`) carry
+the same condition, `memberNotLockedOutAt` in `two-factor-lockout.ts`, as a
+relation filter on the member inside their own `updateMany` on their own
+tables. That reads the lock as committed when the claim runs: it takes no row
+lock on the member, so a lock write still in flight at that instant is not
+waited for. Passkey verification carries no lock condition (an assertion is a
+signature, not a guessable code); its route's lockout check refuses it. Two requests with one code: PostgreSQL updates the row for one; the
+other waits on the row, re-checks the guard against the committed step,
+matches nothing and is refused, having written nothing and minted no
+challenge. No advisory lock, no transaction and no `FOR UPDATE`, so the lock
+inventory is unchanged (`INV-LOCK-001`, `INV-LOCK-003`); a single row claim,
+not the global → lodge → member tiers (`INV-LOCK-002`).
+
+A refused claim then records a two-factor failure through
+`recordTwoFactorFailure` (`src/lib/two-factor-lockout.ts`), which is also a set
+of single-row statements with no lock: a database-side `increment` that returns the new count, so failed
+attempts recorded at the same moment are each counted; at the ceiling, one
+`updateMany` guarded on the count still being at the ceiling and on no later
+lock being stored sets the lock and resets the counter. Of several failures
+over the ceiling the first such write wins and the rest report its lock; a
+later stored lock is kept and the counter reset beside it, by a write guarded
+on that lock ending no earlier than this call's, so the counter is never reset
+with no lock; a successful proof (`clearTwoFactorLockout`) landing between the
+count and the lock leaves no lock, and failures counted after it count afresh
+(the failure that takes the count back to the ceiling locks). Counterparts reconciled:
+the enrolment write and every clear of the secret set the step in the member
+update each already makes (enrolment, officer reset, erasure, retention
+anonymisation), and a claim that read the secret before that update is refused
+by its secret guard; the data-key re-wrap's guarded
+`updateMany` on `totpSecret` leaves the step, and a claim that reads the old
+ciphertext loses to it and is refused. `two-factor-totp-single-use.realdb.test.ts`
+queues two claims of one code on the row and proves exactly one is accepted,
+queues failures on the row and proves each is counted and the ceiling locks
+once, and queues a correct claim behind a write of the lock and proves it is
+refused.
