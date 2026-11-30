@@ -129,6 +129,8 @@ function makeTx(input: {
         input.members.filter((candidate) => args.where.id.in.includes(candidate.id)),
       ),
     },
+    // #5451: the stored role-default types the list status falls back to.
+    membershipType: { findMany: vi.fn(async () => []) },
     // CHILD is age-exempt; YOUTH and ADULT owe a subscription.
     ageTierSetting: {
       findMany: vi.fn(async () => [
@@ -335,6 +337,39 @@ describe("findStaleNotRequiredRows: the one selection the preview lists and the 
         }),
       );
     }
+  });
+
+  // #5451: the preview states how the members list reads each stale row, so it
+  // reads an unassigned member's type as the list does: the role's default type
+  // as the club saved it. This club saved the reverse of the seeded values.
+  it("states an unassigned member's list status by the club's saved role-default type (#5451)", async () => {
+    const rows = [row("user"), row("admin")];
+    const unassigned = { seasonalMembershipAssignments: [] };
+    const members = [
+      // Full, a USER's default type, saved as not requiring a subscription; the
+      // (mocked) type resolver answers from that same saved row.
+      member("user", "NOT_REQUIRED", "ADULT", { role: "USER", ...unassigned }),
+      // Admin saved as requiring one.
+      member("admin", "REQUIRED", "ADULT", { role: "ADMIN", firstName: "Ada", lastName: "Admin", ...unassigned }),
+    ];
+    const { tx } = makeTx({ settings: NOT_CHOSEN, rows, members });
+    tx.membershipType.findMany.mockResolvedValue([
+      { key: "FULL", subscriptionBehavior: "NOT_REQUIRED" },
+      { key: "ADMIN", subscriptionBehavior: "REQUIRED" },
+    ] as never);
+
+    const stale = await findStaleNotRequiredRows(tx as never, {
+      seasonYear: SEASON,
+      settings: CHOSEN as never,
+      listSettings: NOT_CHOSEN,
+      today: TODAY,
+    });
+    // The unassigned USER owes nothing, so their saved row is not stale. The
+    // unassigned admin owes, and the list already says so with the note; the
+    // seeded Admin value would state "NOT_REQUIRED" with no note.
+    expect(stale.map(({ memberId, listStatus, listNote }) => ({ memberId, listStatus, listNote }))).toEqual([
+      { memberId: "admin", listStatus: "NOT_INVOICED", listNote: NOT_REQUIRED_ROW_BILLING_NOTE },
+    ]);
   });
 
   it("is exactly what saving that rule resets: the preview and the clear-up cannot disagree", async () => {

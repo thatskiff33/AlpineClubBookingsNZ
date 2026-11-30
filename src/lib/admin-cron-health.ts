@@ -664,6 +664,19 @@ export function getAdminCronJobDefinitions(
     ),
     defineCronJob(
       {
+        // #5517: records SKIPPED until a Full Admin names a bounce mailbox on
+        // Admin → System → Email deliverability.
+        jobName: "bounce-mailbox",
+        label: "Bounce mailbox",
+        schedule: "10,40 * * * *",
+        timezone: "Server local timezone",
+        expectedLocalTime: "Every 30 minutes, at :10 and :40, on the app server timezone",
+        staleAfterMinutes: THIRTY_MINUTE_STALE_AFTER_MINUTES,
+      },
+      globalDisabledReason
+    ),
+    defineCronJob(
+      {
         jobName: "complete-bookings",
         label: "Complete bookings",
         schedule: "0 1 * * *",

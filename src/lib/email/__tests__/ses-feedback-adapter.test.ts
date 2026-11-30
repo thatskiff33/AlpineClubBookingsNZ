@@ -35,6 +35,7 @@ describe("the SES adapter's neutral event (#5469)", () => {
       recipients: ["Member@Example.test"],
       providerMessageId: "0100018c-ses-assigned-000000",
       sentMessageIds: [" <sent-1@club.example.test>", "<sent-1@club.example.test>"],
+      emailLogId: null,
       reportId: "fb-1",
       providerDetail: { bounceType: "Permanent", bounceSubType: "General", complaintFeedbackType: null },
     });
@@ -64,6 +65,7 @@ describe("the SES adapter's neutral event (#5469)", () => {
       recipients: ["member@example.test"],
       providerMessageId: "0100-c-000000",
       sentMessageIds: [],
+      emailLogId: null,
       reportId: "fb-c",
       providerDetail: { bounceType: null, bounceSubType: null, complaintFeedbackType: "abuse" },
     });

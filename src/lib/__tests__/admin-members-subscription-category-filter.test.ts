@@ -7,6 +7,8 @@ import { NextRequest } from "next/server";
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
+    // #5451: the stored role-default types the lists fall back to; none here.
+    membershipType: { findMany: async () => [] },
     member: { findMany: vi.fn(), count: vi.fn() },
     clubTimeSettings: { findUnique: vi.fn() },
     clubIdentitySettings: { findUnique: vi.fn() },

@@ -1,0 +1,56 @@
+Return-path: <>
+Received: from Debian-exim by mail.club.example.org with local (Exim 4.98)
+	id 1vQx2a-000Abc-1Z
+	for bookings@club.example.org; Sat, 28 Nov 2026 09:20:01 +1300
+X-Failed-Recipients: Member@Example.com
+Auto-Submitted: auto-replied
+From: Mail Delivery System <Mailer-Daemon@mail.club.example.org>
+To: bookings@club.example.org
+References: <7d1e33aa-exim-sample@club.example.org>
+Content-Type: multipart/report; report-type=delivery-status; boundary=1764274801-eximdsn-1804289383
+MIME-Version: 1.0
+Subject: Mail delivery failed: returning message to sender
+Message-Id: <E1vQx2a-000Abc-1Z@mail.club.example.org>
+Date: Sat, 28 Nov 2026 09:20:01 +1300
+
+--1764274801-eximdsn-1804289383
+Content-type: text/plain; charset=us-ascii
+
+This message was created automatically by mail delivery software.
+
+A message that you sent could not be delivered to one or more of its
+recipients. This is a permanent error. The following address(es) failed:
+
+  Member@Example.com
+    host mx.example.com [192.0.2.25]
+    SMTP error from remote mail server after RCPT TO:<Member@Example.com>:
+    550 5.1.1 No such user
+
+--1764274801-eximdsn-1804289383
+Content-type: message/delivery-status
+
+Reporting-MTA: dns; mail.club.example.org
+
+Action: failed
+Final-Recipient: rfc822;Member@Example.com
+Status: 5.0.0
+Remote-MTA: dns; mx.example.com
+Diagnostic-Code: smtp; 550 5.1.1 No such user
+
+--1764274801-eximdsn-1804289383
+Content-type: text/rfc822-headers
+
+Return-path: <bookings@club.example.org>
+Received: from [192.0.2.10] (helo=app)
+	by mail.club.example.org with esmtpsa (Exim 4.98)
+	id 1vQx29-000Ab1-0K
+	for Member@Example.com; Sat, 28 Nov 2026 09:20:00 +1300
+From: Example Alpine Club <bookings@club.example.org>
+To: Member@Example.com
+Subject: Your payment receipt
+Message-ID:
+ <7d1e33aa-exim-sample@club.example.org>
+Date: Fri, 27 Nov 2026 20:20:00 +0000
+MIME-Version: 1.0
+
+--1764274801-eximdsn-1804289383--

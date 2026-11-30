@@ -15,6 +15,8 @@ import { NextRequest } from "next/server";
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
+    // #5451: the stored role-default types the lists fall back to; none here.
+    membershipType: { findMany: async () => [] },
     seasonalMembershipAssignment: { findUnique: vi.fn().mockResolvedValue(null) },
     accessRoleDefinition: {
       // Empty definitions: resolution falls back to legacy bundles.
@@ -467,6 +469,8 @@ describe("Admin: Create dependent member", () => {
     };
     vi.mocked(prisma.$transaction).mockImplementation(async (cb: any) => {
       const tx = {
+        // #5451: the new member's stored role-default type; none here.
+        membershipType: { findMany: async () => [] },
         member: { create: vi.fn().mockResolvedValue(txMember) },
         familyGroupMember: { createMany: vi.fn() },
       };
@@ -543,6 +547,8 @@ describe("Admin: Create dependent member", () => {
     });
     vi.mocked(prisma.$transaction).mockImplementation(async (cb: any) => {
       const tx = {
+        // #5451: the new member's stored role-default type; none here.
+        membershipType: { findMany: async () => [] },
         member: { create: txMemberCreate },
         familyGroupMember: { createMany: vi.fn() },
       };
@@ -618,6 +624,8 @@ describe("Admin: Create dependent member", () => {
     const txMemberCreate = vi.fn();
     vi.mocked(prisma.$transaction).mockImplementation(async (cb: any) => {
       const tx = {
+        // #5451: the new member's stored role-default type; none here.
+        membershipType: { findMany: async () => [] },
         member: { create: txMemberCreate },
         familyGroupMember: { createMany: vi.fn() },
       };
@@ -709,6 +717,8 @@ describe("Admin: Create dependent member", () => {
     });
     vi.mocked(prisma.$transaction).mockImplementation(async (cb: any) =>
       cb({
+        // #5451: the new member's stored role-default type; none here.
+        membershipType: { findMany: async () => [] },
         member: { create: txMemberCreate },
         familyGroupMember: { createMany: vi.fn() },
       }),
@@ -745,6 +755,8 @@ describe("Admin: Create dependent member", () => {
     const txMemberCreate = vi.fn();
     vi.mocked(prisma.$transaction).mockImplementation(async (cb: any) =>
       cb({
+        // #5451: the new member's stored role-default type; none here.
+        membershipType: { findMany: async () => [] },
         member: { create: txMemberCreate },
         familyGroupMember: { createMany: vi.fn() },
       }),
@@ -851,6 +863,8 @@ describe("Admin: Create dependent member", () => {
     });
     vi.mocked(prisma.$transaction).mockImplementation(async (cb: any) =>
       cb({
+        // #5451: the new member's stored role-default type; none here.
+        membershipType: { findMany: async () => [] },
         member: { create: txMemberCreate },
         familyGroupMember: { createMany: vi.fn() },
       }),
@@ -1013,6 +1027,8 @@ describe("Admin: Create dependent member", () => {
     };
     vi.mocked(prisma.$transaction).mockImplementation(async (cb: any) =>
       cb({
+        // #5451: the new member's stored role-default type; none here.
+        membershipType: { findMany: async () => [] },
         member: { create: vi.fn().mockResolvedValue(txMember) },
         familyGroupMember: { createMany: vi.fn() },
       }),
