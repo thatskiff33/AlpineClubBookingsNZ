@@ -573,7 +573,7 @@ export function bookingModifiedTemplate(params: {
 }
 
 /**
- * #5528 (`INV-PAY-167`, owner decision 27 Nov 2026, "invoice to follow"): the
+ * #5528 (`INV-PAY-166`, owner decision 27 Nov 2026, "invoice to follow"): the
  * number of the supplementary invoice an Internet Banking booking's change is
  * billed on, sent once Xero has created it. The "Booking Modified" email said
  * a separate invoice would follow; this is that invoice. The bank reference is

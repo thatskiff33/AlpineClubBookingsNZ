@@ -5134,7 +5134,7 @@ findings rather than replacing them.
 An Internet Banking edit that raises a booking with a linked primary invoice is
 billed on a supplementary invoice the outbox raises after commit. The "Booking
 Modified" email therefore names no invoice number: it says a separate invoice
-will follow, with the booking's payment reference (`INV-PAY-167`). Once
+will follow, with the booking's payment reference (`INV-PAY-166`). Once
 `createXeroSupplementaryInvoice` has the invoice from Xero, it queues
 `booking-change-invoice` to the booking's owner with the invoice number, amount
 and reference, durably and keyed on the Xero invoice id, before the row

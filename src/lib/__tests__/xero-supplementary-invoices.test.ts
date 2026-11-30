@@ -1283,7 +1283,7 @@ describe("organiser-paid bank group supplementary invoice (#4299)", () => {
   });
 });
 
-describe("an Internet Banking change's invoice number goes to the member (#5528, INV-PAY-167)", () => {
+describe("an Internet Banking change's invoice number goes to the member (#5528, INV-PAY-166)", () => {
   const CHECK_IN = new Date("2026-07-20T00:00:00.000Z");
   const CHECK_OUT = new Date("2026-07-22T00:00:00.000Z");
   const bankBooking = (payment: Record<string, unknown> = {}) => ({
