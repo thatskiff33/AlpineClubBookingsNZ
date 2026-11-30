@@ -4304,7 +4304,7 @@ Proven by `cancellation-credit-event.realdb.test.ts` and `member-credit.test.ts`
   to Xero** (#5268). `repairDeadCardRefund` (`card-refund-dead-row-repair.ts`;
   `pnpm run card-refund:dead-row-repair`) only repairs the record so an
   existing button settles it, or closes a row on proof nothing is owed. Every
-  sentence sending a person to a developer names its procedure
+  sentence sending someone to a developer names its procedure
   (`card-refund-repair-copy.ts`).
 - **A, owed lowered.** A superseded payment's refund with no stored plan,
   whose charge holds less than it owes, is lowered to what the charge holds.
@@ -4318,13 +4318,13 @@ Proven by `cancellation-credit-event.realdb.test.ts` and `member-credit.test.ts`
   from hand-backs counted first, Stripe and the app differ on any charge of
   the payment, or the booking's Xero dry run has a finding above information.
 - **C reports**, never writes: organiser-card rows (an unmatched refund is
-  #4361 stage 3's), a legacy whole-group plan or a stored plan (the owner's),
-  a row on another booking (unreachable:
+  #4361 stage 3's), a legacy whole-group plan (#5631's), a stored plan (the
+  owner's), a row on another booking (unreachable:
   `card-refund-other-booking-census.test.ts`).
-- **Dry run unless `--apply`**, which needs a note. Stripe and Xero are read
-  outside the transaction; the write takes `lockDeadCardRefundRow` and
-  `deadRowClaimWhere` (A also on the amount read), audited (`payment`). No
-  new lock key. A second apply writes nothing.
+- **Dry run unless `--apply`**, which needs a note and a member as actor,
+  both audited (`payment`). Stripe and Xero are read outside the transaction;
+  the write takes `lockDeadCardRefundRow` and `deadRowClaimWhere` (A also on
+  the amount read). No new lock key. Re-applying writes nothing.
 - Proven by `card-refund-dead-row-repair.realdb.test.ts`,
   `card-refund-repair-copy.test.ts` and
   `card-refund-developer-census.test.ts`. Procedures:

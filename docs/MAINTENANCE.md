@@ -2907,13 +2907,16 @@ locks and their own Stripe check.
 pnpm run card-refund:dead-row-repair --booking <booking id>
 pnpm run card-refund:dead-row-repair --operation <id>
 pnpm run card-refund:dead-row-repair --operation <id> --procedure A
-pnpm run card-refund:dead-row-repair --operation <id> --procedure A --apply --note "<why>"
+pnpm run card-refund:dead-row-repair --operation <id> --procedure A --apply --actor <member id> --note "<why>"
 pnpm run card-refund:dead-row-repair --operation <id> --procedure B
-pnpm run card-refund:dead-row-repair --operation <id> --procedure B --apply --note "<why>"
+pnpm run card-refund:dead-row-repair --operation <id> --procedure B --apply --actor <member id> --note "<why>"
 ```
 
-Every run is a dry run unless `--apply` is given, and `--apply` needs a
-`--note` saying who asked and why; the note is kept on the audit entry. It
+Every run is a dry run unless `--apply` is given. `--apply` needs `--actor`,
+the member id of the person applying it, and a `--note` saying who asked and
+why. Both are kept on the audit entry: the actor as who did it, the note as
+its detail. A member id that matches nobody stops the run before anything is
+read. It
 needs the deployment's database, Stripe key and (for B) Xero connection, so run
 it where the other repair tools run and only as the owner directs. Exit status
 1 means refused; the report ends with the same facts as JSON, between
@@ -2931,7 +2934,7 @@ Always in this order:
 3. **Dry-run the procedure the row names.** It takes the same locks as the
    real run and says exactly what it would write, or why it refuses. A refusal
    is an answer, not an obstacle: do not edit the database to get past one.
-4. **Apply it**, with a note.
+4. **Apply it**, with your member id as `--actor` and a note.
 5. **Run the dry run once more.** It reports nothing to do, and a second
    `--apply` writes nothing.
 
@@ -3033,8 +3036,10 @@ never writes:
   organiser's card and which of those refunds the app has recorded; the
   treasurer compares them with the group's rows.
 - **An old whole-group refund whose plan no longer matches its cancelled
-  bookings.** How one bank payment is split across those bookings is the
-  club's decision. Take the report to the owner; nothing here writes it.
+  bookings.** #5631 will divide it across those bookings automatically, in
+  proportion to each booking's current value (owner decision, 30 Nov 2026).
+  Until that ships nothing closes the row and nothing here writes it; keep
+  the report for that issue.
 - **A group refund that names a card payment other than the organiser's**, or
   a replaced payment's refund that keeps a stored plan. Take the report to the
   owner.

@@ -143,10 +143,12 @@ describe("the guide: the census table in docs/guides/stuck-states.md", () => {
     }
   });
 
-  it("the state no writer makes says it cannot happen, and the one owned by #4361 stage 3 says so", () => {
+  it("the state no writer makes says it cannot happen, and the two that wait for other work name it: #4361 stage 3 and #5631", () => {
     const cellsOf = (name: string) => (rows.find((line) => line.includes(CENSUS[name].quoted)) ?? "").split("|").slice(1, -1).map((cell) => cell.trim());
     expect(cellsOf("DEAD_CARD_REFUND_OTHER_BOOKING_REFUSAL")[2]).toBe("No");
     expect(cellsOf("GROUP_CARD_REFUND_UNKEYED_SAME_AMOUNT").join(" ")).toContain("#4361 stage 3");
+    // Owner decision, 30 Nov 2026 (#5268): the out-of-date whole-group split is #5631's, divided automatically.
+    expect(cellsOf("GROUP_CARD_REFUND_LEGACY_PLAN_MISMATCH")[3]).toContain("#5631");
   });
 
   it("MUTATION: never says to ask a developer without linking the written repair, and never 'reconcile it'", () => {
@@ -177,7 +179,7 @@ describe("the procedures: docs/MAINTENANCE.md", () => {
     const command = copy.DEAD_CARD_REFUND_REPAIR_COMMAND;
     for (const procedure of ["A", "B"]) {
       expect(section).toContain(`${command} --operation <id> --procedure ${procedure}\n`);
-      expect(section).toContain(`${command} --operation <id> --procedure ${procedure} --apply --note "<why>"`);
+      expect(section).toContain(`${command} --operation <id> --procedure ${procedure} --apply --actor <member id> --note "<why>"`);
     }
     expect(section).toContain(`${command} --booking <booking id>`);
     expect(section).not.toMatch(/--procedure C --apply/);

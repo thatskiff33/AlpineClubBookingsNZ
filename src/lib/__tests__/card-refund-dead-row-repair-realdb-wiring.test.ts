@@ -29,8 +29,13 @@ describe("#5268: the dead card refund repair proof stays wired into CI", () => {
       "procedure B refuses while Stripe and the app disagree, the Xero dry run has a finding, or a Stripe refund is matched to the row",
       "a row a Stripe refund is matched to is the button's, not the repair's: A has nothing to lower and B refuses",
       "procedure B refuses a row that reads as nothing owed only because money owed back by hand is counted first",
+      "procedure B refuses a row with its own amount unsent whose payment reads as holding nothing while a charge still holds money",
       "procedure C only reports: it never writes, whatever the row, and takes no --apply",
       "procedure B reads the booking's real Xero dry run where none is handed in, and a finding there keeps the row open",
+      "RACE: Paid another way closes the row while procedure B is reading Stripe: B writes nothing, and the member is paid once",
+      "RACE: procedure B closes a row owing nothing while a Paid another way from a stale screen is submitted: no bank payment is recorded, before or after",
+      "MUTATION: the row moved off dead under the Payment row while procedure B waited: its claim matches nothing, and nothing is written",
+      "MUTATION: the row moved off dead, or its amount moved, under the Payment row while procedure A waited: nothing is lowered",
     ]) {
       expect(suite).toContain(`it("${proof}"`);
     }

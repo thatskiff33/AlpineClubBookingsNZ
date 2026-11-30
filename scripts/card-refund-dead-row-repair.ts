@@ -24,9 +24,9 @@ function printUsage() {
   ${DEAD_CARD_REFUND_REPAIR_COMMAND} --booking <booking id>
   ${DEAD_CARD_REFUND_REPAIR_COMMAND} --operation <id>
   ${DEAD_CARD_REFUND_REPAIR_COMMAND} --operation <id> --procedure A
-  ${DEAD_CARD_REFUND_REPAIR_COMMAND} --operation <id> --procedure A --apply --note "<why>"
+  ${DEAD_CARD_REFUND_REPAIR_COMMAND} --operation <id> --procedure A --apply --actor <member id> --note "<why>"
   ${DEAD_CARD_REFUND_REPAIR_COMMAND} --operation <id> --procedure B
-  ${DEAD_CARD_REFUND_REPAIR_COMMAND} --operation <id> --procedure B --apply --note "<why>"
+  ${DEAD_CARD_REFUND_REPAIR_COMMAND} --operation <id> --procedure B --apply --actor <member id> --note "<why>"
 
 Follow "${DEAD_CARD_REFUND_REPAIR_SECTION}" in docs/MAINTENANCE.md.
 
@@ -40,6 +40,8 @@ Follow "${DEAD_CARD_REFUND_REPAIR_SECTION}" in docs/MAINTENANCE.md.
                      no Stripe refund matched to it. C only reports, and is the
                      default.
   --apply            Write. Without it nothing is written (a dry run).
+  --actor <id>       Required with --apply: the member recorded as having
+                     applied it. Kept on the audit row as who did it.
   --note "<why>"     Required with --apply; kept on the audit row.
 
 It reads Stripe, and for B the booking's Xero dry run. It never sends money,
@@ -51,12 +53,13 @@ interface Args {
   operationId: string | null;
   procedure: DeadCardRefundRepairProcedure;
   apply: boolean;
+  actorMemberId: string | null;
   note: string | null;
   help: boolean;
 }
 
 function parseArgs(argv: string[]): Args {
-  const args: Args = { bookingId: null, operationId: null, procedure: "C", apply: false, note: null, help: false };
+  const args: Args = { bookingId: null, operationId: null, procedure: "C", apply: false, actorMemberId: null, note: null, help: false };
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
     if (arg === "--help" || arg === "-h") {
@@ -75,6 +78,11 @@ function parseArgs(argv: string[]): Args {
       const procedure = (argv[index + 1] ?? "").toUpperCase() as DeadCardRefundRepairProcedure;
       if (!PROCEDURES.includes(procedure)) throw new Error("--procedure takes A, B or C.");
       args.procedure = procedure;
+      index += 1;
+    } else if (arg === "--actor") {
+      const value = argv[index + 1];
+      if (!value || value.startsWith("--")) throw new Error("--actor needs a member id.");
+      args.actorMemberId = value;
       index += 1;
     } else if (arg === "--note") {
       args.note = argv[index + 1] ?? null;
@@ -137,6 +145,7 @@ async function main() {
     operationId: args.operationId,
     procedure: args.procedure,
     apply: args.apply,
+    actorMemberId: args.actorMemberId,
     note: args.note,
   });
   printReport(report);

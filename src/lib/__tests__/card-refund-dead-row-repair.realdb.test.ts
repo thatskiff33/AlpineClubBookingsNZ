@@ -14,6 +14,10 @@
  *   dry run has a finding.
  * - Procedure C, and every dry run and refusal, writes nothing.
  * - A second apply writes nothing.
+ * - Against "Paid another way" on the same row, whichever lands first is the
+ *   row's one close; and a row that moved while a procedure waited for the
+ *   Payment row is not claimed.
+ * - Every write names the member who applied it and why.
  * No procedure asks Stripe for a refund, posts to the ledger or queues Xero.
  *
  * Ordinary Vitest runs skip the whole file. It reuses the guarded, disposable
@@ -57,6 +61,7 @@ const LEDGER_MIGRATION = "20260509090000_enrich_payment_refund_ledger";
 const CUTOFF_MIGRATION = "20261115010000_card_refund_failed_later_cutoff";
 const LOWERED = "booking-payment.card-refund.developer-repair-owed-lowered";
 const CLOSED = "booking-payment.card-refund.developer-repair-closed";
+const LOCK_POLL_TIMEOUT_MS = 5_000;
 
 let prisma: (typeof import("@/lib/prisma"))["prisma"];
 let repairDeadCardRefund: (typeof import("@/lib/card-refund-dead-row-repair"))["repairDeadCardRefund"];
@@ -65,6 +70,12 @@ let copy: typeof import("@/lib/card-refund-repair-copy");
 let recordStripeRefundsAgainstTransaction: (typeof import("@/lib/payment-transactions"))["recordStripeRefundsAgainstTransaction"];
 let listDeadCardRefunds: (typeof import("@/lib/card-refund-paid-another-way"))["listDeadCardRefunds"];
 let closeCardRefundPaidAnotherWay: (typeof import("@/lib/card-refund-paid-another-way"))["closeCardRefundPaidAnotherWay"];
+let PAID_ANOTHER_WAY_MARKER: string;
+let DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING: string;
+let realElapsedMs: (typeof import("@/lib/__tests__/helpers/clock"))["realElapsedMs"];
+/** Its own connection, so it can hold a lock open while the repair waits on it; and one to watch the wait. */
+let lockHolderClient: import("@prisma/client").PrismaClient;
+let observerClient: import("@prisma/client").PrismaClient;
 let keys: typeof import("@/lib/payment-recovery-keys");
 let MAX_PAYMENT_RECOVERY_ATTEMPTS: number;
 let harnessRole: { restore: () => void } | undefined;
@@ -174,10 +185,23 @@ let raisedSeconds = 0;
     const seedGap = (cents = OTHER_DOOR_CENTS) => recordOnCharge(stripeRefund(OTHER_DOOR_REFUND, cents, "succeeded", raisedSeconds - 60));
 
     const rowNow = (id = operationId) => prisma.paymentRecoveryOperation.findUniqueOrThrow({ where: { id } });
+    /**
+     * The repair's audit rows, by action name. Under the frozen test clock every
+     * row carries one `createdAt`, so the time they were written is no order at
+     * all: the order here is the action's name, and each step is asserted as it
+     * is taken.
+     */
     const repairAudits = () =>
-      prisma.auditLog.findMany({ where: { entityId: operationId, action: { in: [LOWERED, CLOSED] } }, orderBy: { createdAt: "asc" }, select: { action: true, details: true, category: true, severity: true } });
+      prisma.auditLog.findMany({
+        where: { entityId: operationId, action: { in: [LOWERED, CLOSED] } },
+        orderBy: [{ action: "asc" }, { id: "asc" }],
+        select: { action: true, details: true, category: true, severity: true, memberId: true, actorMemberId: true },
+      });
+    const repairAuditActions = async () => (await repairAudits()).map((row) => row.action);
+    /** What every repair audit row carries: who applied it, why, and that it is a critical payment entry. */
+    const audited = (action: string) => ({ action, details: NOTE, category: "payment", severity: "critical", memberId: MEMBER_ID, actorMemberId: MEMBER_ID });
     const repair = (procedure: "A" | "B" | "C", apply = false, xero: string[] = []) =>
-      repairDeadCardRefund({ operationId, procedure, apply, note: apply ? NOTE : null, dependencies: { readXeroFindings: async () => xero } });
+      repairDeadCardRefund({ operationId, procedure, apply, note: apply ? NOTE : null, actorMemberId: apply ? MEMBER_ID : null, dependencies: { readXeroFindings: async () => xero } });
     const bankClose = (cents: number) =>
       closeCardRefundPaidAnotherWay({ operationId, amountCents: cents, expectedOwedCents: cents, paidBack: "full", note: "Bank transfer", actingMemberId: MEMBER_ID });
 
@@ -189,6 +213,61 @@ let raisedSeconds = 0;
       expect(await prisma.xeroSyncOperation.count({ where: { localId: { in: [BOOKING_ID, PAYMENT_ID] } } })).toBe(0);
       expect((await prisma.payment.findUniqueOrThrow({ where: { id: PAYMENT_ID } })).refundedAmountCents).toBe(refundedCents);
       expect((await prisma.paymentTransaction.findUniqueOrThrow({ where: { id: SUPERSEDED_TXN } })).refundedAmountCents).toBe(refundedCents);
+    }
+
+    async function waitForBlockedBy(blockerPid: number) {
+      const startedAt = process.hrtime.bigint();
+      while (realElapsedMs(startedAt) < LOCK_POLL_TIMEOUT_MS) {
+        const rows = await observerClient.$queryRaw<Array<{ count: number }>>`
+          SELECT COUNT(*)::int AS "count" FROM pg_stat_activity
+          WHERE datname = current_database() AND ${blockerPid}::int = ANY(pg_blocking_pids(pid))
+        `;
+        if ((rows[0]?.count ?? 0) >= 1) return;
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      throw new Error(`Timed out waiting for the repair to queue behind pid ${blockerPid}.`);
+    }
+
+    /**
+     * A writer WITHOUT `lock(1)` - the shape of every Stripe refund recorder and
+     * the failed-later writer - that takes the Payment row, changes the dead row
+     * and holds until released. The repair started meanwhile has already re-read
+     * the row under `lock(1)` and waits for the Payment row, so only its claim
+     * can see the change. Resolves once the change is made (uncommitted).
+     */
+    async function movedUnderThePaymentRow(data: Parameters<typeof prisma.paymentRecoveryOperation.update>[0]["data"]) {
+      let release!: () => void;
+      const released = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let ready!: (pid: number) => void;
+      const started = new Promise<number>((resolve) => {
+        ready = resolve;
+      });
+      const done = lockHolderClient.$transaction(
+        async (tx) => {
+          const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`;
+          await tx.$executeRaw`SELECT 1 FROM "Payment" WHERE "id" = ${PAYMENT_ID} FOR NO KEY UPDATE`;
+          await tx.paymentRecoveryOperation.update({ where: { id: operationId }, data });
+          ready(pid);
+          await released;
+        },
+        { timeout: 20_000 },
+      );
+      return { pid: await started, release, done };
+    }
+
+    /** One procedure applied while the row moves under the Payment row: what the procedure answered once the mover committed. */
+    async function repairedWhileMoved(procedure: "A" | "B", data: Parameters<typeof movedUnderThePaymentRow>[0]) {
+      const holder = await movedUnderThePaymentRow(data);
+      // Settled into a value at once, so nothing is reported unhandled while the wait is watched.
+      const repairing = repair(procedure, true).then((report) => ({ report }), (error: unknown) => ({ error }));
+      await waitForBlockedBy(holder.pid);
+      holder.release();
+      await holder.done;
+      const settled = await repairing;
+      if ("error" in settled) throw settled.error;
+      return settled.report;
     }
 
     /** Refused or reported: the row exactly as it was, and no repair audit row. */
@@ -206,7 +285,19 @@ let raisedSeconds = 0;
       ({ repairDeadCardRefund, givenUpCardRefundsOfBooking } = await import("@/lib/card-refund-dead-row-repair"));
       copy = await import("@/lib/card-refund-repair-copy");
       ({ recordStripeRefundsAgainstTransaction } = await import("@/lib/payment-transactions"));
-      ({ listDeadCardRefunds, closeCardRefundPaidAnotherWay } = await import("@/lib/card-refund-paid-another-way"));
+      ({ listDeadCardRefunds, closeCardRefundPaidAnotherWay, PAID_ANOTHER_WAY_MARKER } = await import("@/lib/card-refund-paid-another-way"));
+      ({ DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING } = await import("@/lib/card-refund-dead-row"));
+      ({ realElapsedMs } = await import("@/lib/__tests__/helpers/clock"));
+      const [{ PrismaClient: SeparatePrismaClient }, { createPrismaPgAdapter }] = await Promise.all([import("@prisma/client"), import("@/lib/prisma-adapter")]);
+      const separate = (applicationName: string) => {
+        const url = new URL(RACE_DB_URL);
+        url.searchParams.set("connection_limit", "1");
+        url.searchParams.set("application_name", applicationName);
+        return new SeparatePrismaClient({ adapter: createPrismaPgAdapter(url.toString()) });
+      };
+      lockHolderClient = separate("race-5268-holder");
+      observerClient = separate("race-5268-observer");
+      await Promise.all([lockHolderClient.$connect(), observerClient.$connect()]);
       keys = await import("@/lib/payment-recovery-keys");
       ({ MAX_PAYMENT_RECOVERY_ATTEMPTS } = await import("@/lib/payment-recovery-constants"));
 
@@ -245,6 +336,7 @@ let raisedSeconds = 0;
     afterAll(async () => {
       try {
         resetStripeRaceHooks();
+        await Promise.all([lockHolderClient, observerClient].map((client) => (client ? client.$disconnect().catch(() => {}) : Promise.resolve())));
         if (typeof prisma !== "undefined") await deleteFixtures();
       } finally {
         harnessRole?.restore();
@@ -280,7 +372,8 @@ let raisedSeconds = 0;
       expect(applied.next).toContain("the member is still owed that much");
       // Only the amount moved: the row is still given up on, on the same plan and error.
       expect(await rowNow()).toEqual({ ...before, amountCents: HELD_CENTS, updatedAt: expect.any(Date) });
-      expect(await repairAudits()).toEqual([{ action: LOWERED, details: NOTE, category: "payment", severity: "critical" }]);
+      // The audit row names who applied it and why.
+      expect(await repairAudits()).toEqual([audited(LOWERED)]);
       await expectNoMoneyMoved(OTHER_DOOR_CENTS);
 
       // A second apply finds nothing to write.
@@ -450,6 +543,8 @@ let raisedSeconds = 0;
       const lowered = await repair("A", true);
       expect(lowered).toMatchObject({ outcome: "written", change: { kind: "owed-lowered", fromAmountCents: SUPERSEDED_CENTS, toAmountCents: 0, gapCents: SUPERSEDED_CENTS } });
       expect(lowered.next).toContain(copy.deadCardRefundRepairPointer("B"));
+      // Asserted step by step: A has written its one row before B writes anything.
+      expect(await repairAudits()).toEqual([audited(LOWERED)]);
       // Nothing is owed and no Stripe refund is matched to it: Stuck States no longer lists it, and no button closes it.
       expect((await listDeadCardRefunds()).find((row) => row.operationId === operationId)).toBeUndefined();
       const open = await rowNow();
@@ -461,7 +556,8 @@ let raisedSeconds = 0;
       expect(await repair("B", true)).toMatchObject({ outcome: "written", change: { kind: "closed" } });
       expect(await rowNow()).toMatchObject({ status: "SUCCEEDED", lastError: copy.DEAD_CARD_REFUND_REPAIR_CLOSED_MARKER, nextRetryAt: null, amountCents: 0 });
       expect((await rowNow()).succeededAt).not.toBeNull();
-      expect((await repairAudits()).map((row) => row.action)).toEqual([LOWERED, CLOSED]);
+      // One row each, whichever the database returns first: both share the frozen clock's timestamp.
+      expect(await repairAudits()).toEqual([audited(CLOSED), audited(LOWERED)]);
 
       expect(await repair("B", true)).toMatchObject({ outcome: "nothing-to-do" });
       expect(await repair("A", true)).toMatchObject({ outcome: "nothing-to-do" });
@@ -508,6 +604,7 @@ let raisedSeconds = 0;
         procedure: "B",
         apply: true,
         note: NOTE,
+        actorMemberId: MEMBER_ID,
         dependencies: { readXeroFindings: async () => Promise.reject(new Error("Xero is not connected")) },
       });
       expect(unread.outcome).toBe("refused");
@@ -594,9 +691,13 @@ let raisedSeconds = 0;
       expect(report.messages.join(" ")).toContain("Procedure A would: Lower this refund from 65.00 to 45.00");
       expect(report.messages.join(" ")).toContain("Procedure B (before its Xero dry run) would refuse");
       await expectUnwritten(before);
-      await expect(repairDeadCardRefund({ operationId, procedure: "C", apply: true, note: NOTE })).rejects.toThrow(/only reports/);
+      await expect(repairDeadCardRefund({ operationId, procedure: "C", apply: true, note: NOTE, actorMemberId: MEMBER_ID })).rejects.toThrow(/only reports/);
       // An apply with no reason given is not run.
-      await expect(repairDeadCardRefund({ operationId, procedure: "A", apply: true, note: "  " })).rejects.toThrow(/--note is required/);
+      await expect(repairDeadCardRefund({ operationId, procedure: "A", apply: true, note: "  ", actorMemberId: MEMBER_ID })).rejects.toThrow(/--note is required/);
+      // Nor one that does not say who is applying it, or names somebody who is not a member.
+      await expect(repairDeadCardRefund({ operationId, procedure: "A", apply: true, note: NOTE })).rejects.toThrow(/--actor <member id> is required/);
+      await expect(repairDeadCardRefund({ operationId, procedure: "A", apply: true, note: NOTE, actorMemberId: "  " })).rejects.toThrow(/--actor <member id> is required/);
+      await expect(repairDeadCardRefund({ operationId, procedure: "A", apply: true, note: NOTE, actorMemberId: "race-5268-nobody" })).rejects.toThrow(/No member has id race-5268-nobody/);
       await expectUnwritten(before);
 
       // A row that is not given up on is reported and not written by A or B.
@@ -615,14 +716,95 @@ let raisedSeconds = 0;
       expect(await repair("A", true)).toMatchObject({ outcome: "written" });
       const before = await rowNow();
       // The fixture's payment names a Xero invoice the app holds no link for: the dry run's own finding, not a handed-in one.
-      const real = await repairDeadCardRefund({ operationId, procedure: "B", apply: true, note: NOTE });
+      const real = await repairDeadCardRefund({ operationId, procedure: "B", apply: true, note: NOTE, actorMemberId: MEMBER_ID });
       expect(real).toMatchObject({ mode: "apply", outcome: "refused", change: null });
       expect(real.messages.join(" ")).not.toContain("could not be read");
       expect(real.messages.join(" ")).toContain("Xero dry run: XERO_LINK_MISMATCH (warning)");
       expect(await rowNow()).toEqual(before);
-      expect((await repairAudits()).map((row) => row.action)).toEqual([LOWERED]);
+      expect(await repairAuditActions()).toEqual([LOWERED]);
       // The dry run itself wrote nothing to the Xero queue.
       await expectNoMoneyMoved(SUPERSEDED_CENTS);
+    });
+
+    it("RACE: Paid another way closes the row while procedure B is reading Stripe: B writes nothing, and the member is paid once", async () => {
+      await seedGap();
+      expect(await repair("A", true)).toMatchObject({ outcome: "written", change: { toAmountCents: HELD_CENTS } });
+      // The treasurer's close lands after B has read the row as dead and before B takes its locks: inside B's own Stripe read.
+      let bankClosed: Awaited<ReturnType<typeof bankClose>> | undefined;
+      stripeRaceHooks.listRefunds = async (intentId) => {
+        bankClosed ??= await bankClose(HELD_CENTS);
+        return intentId === SUPERSEDED_INTENT ? onStripe : [];
+      };
+
+      const late = await repair("B", true);
+      expect(bankClosed).toMatchObject({ amountCents: HELD_CENTS, owedCents: HELD_CENTS });
+      // B re-read the row under lock(1): closed, so nothing to write. The close is the treasurer's, not the repair's.
+      expect(late).toMatchObject({ mode: "apply", outcome: "nothing-to-do", change: null });
+      expect(await rowNow()).toMatchObject({ status: "SUCCEEDED", amountCents: HELD_CENTS, lastError: PAID_ANOTHER_WAY_MARKER });
+      expect(await repairAuditActions()).toEqual([LOWERED]);
+      // One bank payment, for what the charge held; card refunds plus it are exactly what the charge took.
+      const records = await prisma.manualRefundTask.findMany({ where: { bookingId: BOOKING_ID } });
+      expect(records.map((record) => record.amountCents)).toEqual([HELD_CENTS]);
+      expect((await prisma.bookingLedgerLine.findMany({ where: { bookingId: BOOKING_ID, kind: "BANK_REFUND" } })).map((line) => line.amountCents)).toEqual([-HELD_CENTS]);
+      const cardCents = (await prisma.paymentRefund.findMany({ where: { paymentTransactionId: SUPERSEDED_TXN } })).reduce((sum, refund) => sum + refund.amountCents, 0);
+      expect(cardCents + HELD_CENTS).toBe(SUPERSEDED_CENTS);
+      expect((await prisma.paymentTransaction.findUniqueOrThrow({ where: { id: SUPERSEDED_TXN } })).refundedAmountCents).toBe(SUPERSEDED_CENTS);
+      expect(asked).toEqual([]);
+      // Neither can take the row again.
+      await expect(bankClose(HELD_CENTS)).rejects.toMatchObject({ status: 409 });
+      expect(await repair("B", true)).toMatchObject({ outcome: "nothing-to-do" });
+      expect(await prisma.manualRefundTask.count({ where: { bookingId: BOOKING_ID } })).toBe(1);
+    });
+
+    it("RACE: procedure B closes a row owing nothing while a Paid another way from a stale screen is submitted: no bank payment is recorded, before or after", async () => {
+      await seedGap(SUPERSEDED_CENTS);
+      expect(await repair("A", true)).toMatchObject({ outcome: "written", change: { toAmountCents: 0 } });
+      // A screen loaded before the repair still offers the close for the row's first amount; it is sent while B reads Stripe.
+      const staleCloses: unknown[] = [];
+      stripeRaceHooks.listRefunds = async (intentId) => {
+        if (staleCloses.length === 0) staleCloses.push(await bankClose(SUPERSEDED_CENTS).catch((error: unknown) => error));
+        return intentId === SUPERSEDED_INTENT ? onStripe : [];
+      };
+
+      expect(await repair("B", true)).toMatchObject({ outcome: "written", change: { kind: "closed" } });
+      expect(staleCloses).toEqual([expect.objectContaining({ status: 409 })]);
+      expect(await rowNow()).toMatchObject({ status: "SUCCEEDED", amountCents: 0, lastError: copy.DEAD_CARD_REFUND_REPAIR_CLOSED_MARKER });
+      expect(await repairAudits()).toEqual([audited(CLOSED), audited(LOWERED)]);
+      // The same close after B: the row is closed, and it records nothing.
+      await expect(bankClose(SUPERSEDED_CENTS)).rejects.toMatchObject({ status: 409 });
+      // The member has the charge back once, by card: no bank record, ledger line or Xero row from either.
+      await expectNoMoneyMoved(SUPERSEDED_CENTS);
+    });
+
+    it("MUTATION: the row moved off dead under the Payment row while procedure B waited: its claim matches nothing, and nothing is written", async () => {
+      await seedGap(SUPERSEDED_CENTS);
+      expect(await repair("A", true)).toMatchObject({ outcome: "written", change: { toAmountCents: 0 } });
+      // Moved off "dead" while still open and still owing nothing, so every check B reads passes: only the claim's guard can refuse it.
+      // (A row closed outright, or one moved by a writer holding lock(1), is refused at the re-read - the two RACE cases above.)
+      const report = await repairedWhileMoved("B", { status: "PROCESSING", processingStartedAt: new Date() });
+      expect(report).toMatchObject({ mode: "apply", outcome: "refused", change: null, messages: [DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING] });
+      // The row is as the other writer left it: not closed, and no repair audit row beyond A's.
+      expect(await rowNow()).toMatchObject({ status: "PROCESSING", succeededAt: null, lastError: "Your card does not support this type of refund." });
+      expect(await repairAuditActions()).toEqual([LOWERED]);
+      await expectNoMoneyMoved(SUPERSEDED_CENTS);
+    });
+
+    it("MUTATION: the row moved off dead, or its amount moved, under the Payment row while procedure A waited: nothing is lowered", async () => {
+      await seedGap();
+      const dead = await rowNow();
+      // Off "dead", still asking its first amount: A's reads all pass on the row it re-read, and only its claim can refuse.
+      const moved = await repairedWhileMoved("A", { status: "PROCESSING", processingStartedAt: new Date() });
+      expect(moved).toMatchObject({ mode: "apply", outcome: "refused", change: null, messages: [DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING] });
+      expect(await rowNow()).toMatchObject({ status: "PROCESSING", amountCents: SUPERSEDED_CENTS });
+      expect(await repairAudits()).toEqual([]);
+
+      // Dead again, and this time another writer changes what it asks: A does not write over an amount it did not read.
+      await prisma.paymentRecoveryOperation.update({ where: { id: operationId }, data: { status: dead.status, processingStartedAt: null } });
+      const resized = await repairedWhileMoved("A", { amountCents: SUPERSEDED_CENTS - 500 });
+      expect(resized).toMatchObject({ mode: "apply", outcome: "refused", change: null });
+      expect(await rowNow()).toMatchObject({ status: "FAILED", amountCents: SUPERSEDED_CENTS - 500 });
+      expect(await repairAudits()).toEqual([]);
+      await expectNoMoneyMoved(OTHER_DOOR_CENTS);
     });
   },
 );

@@ -4,6 +4,7 @@ import { PaymentRecoveryOperationStatus, PaymentSource, type Prisma } from "@pri
 
 import { createAuditLog } from "@/lib/audit";
 import { bookingOwner } from "@/lib/booking-owner";
+import { getPaymentNetOfRefundsCents, getRemainingRefundableCents } from "@/lib/booking-payment-state";
 import {
   DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING,
   DEAD_CARD_REFUND_CLOSED,
@@ -67,7 +68,8 @@ import { runBookingXeroRepair } from "@/lib/xero-booking-repair";
  * first, outside every transaction. Then one transaction takes the dead row's
  * own locks (`lockDeadCardRefundRow`: `lock(1)`, then the Payment row), re-reads
  * the row, its payment and its charges, decides on what it read there, and
- * writes on the dead row's one claim (`deadRowClaimWhere`) with an audit row.
+ * writes on the dead row's one claim (`deadRowClaimWhere`) with an audit row
+ * naming the member who applied it (`--actor`) and why (`--note`).
  * A dry run takes the same locks and decides the same way; it only skips the
  * write. No new advisory key. A second apply finds nothing to write.
  */
@@ -137,6 +139,8 @@ export interface DeadCardRefundRepairInput {
   apply?: boolean;
   /** Why the developer ran it; required to apply, and kept on the audit row. */
   note?: string | null;
+  /** The member recorded as having applied it; required to apply, a real member, and the audit row's actor. */
+  actorMemberId?: string | null;
   dependencies?: {
     /** Stripe's refunds on one card charge; throws where Stripe cannot be read in full. */
     listStripeRefunds?: (paymentIntentId: string) => Promise<RepairStripeRefund[]>;
@@ -379,7 +383,8 @@ export function planNothingOwedClose({ operation, payment, charges }: RepairFact
   if (matched.length > 0) {
     return refuse(`Stripe refund ${matched.map((refund) => refund.stripeRefundId).join(", ")} is matched to this card refund: close it with Nothing left owed on its row in Stuck States. That needs no developer.`);
   }
-  const holdsCents = payment.amountCents - payment.refundedAmountCents;
+  // The figure the owed cap itself reads (`openCardRefundOwedCents`): a $0 with this above nothing is not the cap's doing.
+  const holdsCents = getRemainingRefundableCents(payment);
   if (owed.ownCents > 0 && holdsCents > 0) {
     return refuse(
       `This refund still has ${money(owed.ownCents)} of its own unsent and its payment still holds ${money(holdsCents)}. Nothing reads as owed only because money owed back by hand on the booking is counted first. Settle that first, then look at this row again.`,
@@ -456,7 +461,8 @@ function reportFacts(operation: DeadCardRefundOperation, payment: DeadCardRefund
     owed: owed && payment
       ? { ownUnsentCents: owed.ownCents, owedCents: owed.owedCents, matchedStripeRefundIds: (cardRefundsAttributedByOperation(payment).get(operation.id) ?? []).map((refund) => refund.stripeRefundId) }
       : null,
-    payment: payment ? { amountCents: payment.amountCents, refundedAmountCents: payment.refundedAmountCents, holdsCents: payment.amountCents - payment.refundedAmountCents } : null,
+    // Reported as the row reads, with no status gate or floor (`getPaymentNetOfRefundsCents`), so drift shows.
+    payment: payment ? { amountCents: payment.amountCents, refundedAmountCents: payment.refundedAmountCents, holdsCents: getPaymentNetOfRefundsCents(payment) } : null,
     charges,
   };
 }
@@ -472,7 +478,7 @@ function describeForReport(facts: RepairFacts, report: ReturnType<typeof reportF
   if (row.kind === "organiser-child") {
     lines.push("A refund out of the group organiser's card payment. Its own row's buttons settle it. A refund on the organiser's card that cannot be told apart from this one is matched by hand until issue #4361 stage 3 ships: compare the Stripe refunds below with the group's rows.");
   } else if (row.kind === "legacy-group") {
-    lines.push("An old whole-group refund. If its plan no longer matches its cancelled bookings, how one bank payment is split across them is the club's decision: take this report to the club's owner.");
+    lines.push("An old whole-group refund. If its plan no longer matches its cancelled bookings, issue #5631 will divide it across them in proportion to each booking's current value. Until that ships nothing closes this row: keep this report for that issue.");
   } else if (row.kind === "not-a-card-refund") {
     lines.push("Not a card refund Stuck States lists.");
   } else if (row.givenUp) {
@@ -525,6 +531,12 @@ export async function repairDeadCardRefund(input: DeadCardRefundRepairInput): Pr
   const note = input.note?.trim() ?? "";
   if (procedure === "C" && apply) throw new Error("Procedure C only reports. It never writes, so it takes no --apply.");
   if (apply && note === "") throw new Error("Say why this repair is being applied: --note is required with --apply.");
+  const actorMemberId = input.actorMemberId?.trim() ?? "";
+  if (apply && actorMemberId === "") throw new Error("Say who is applying this repair: --actor <member id> is required with --apply.");
+  // The audit row's actor is a real member, checked before anything is read or locked (as the other repair tools do).
+  if (apply && !(await prisma.member.findUnique({ where: { id: actorMemberId }, select: { id: true } }))) {
+    throw new Error(`No member has id ${actorMemberId}: --actor must name a real member, so the repair was not started.`);
+  }
   const base = { operationId, procedure, mode: apply ? ("apply" as const) : ("dry-run" as const) };
   const refused = (messages: string[], facts: RepairReportFacts = EMPTY_FACTS): DeadCardRefundRepairReport => ({ ...base, outcome: "refused", messages, next: null, change: null, ...facts });
 
@@ -571,6 +583,8 @@ export async function repairDeadCardRefund(input: DeadCardRefundRepairInput): Pr
       await createAuditLog(
         {
           action: change.kind === "owed-lowered" ? "booking-payment.card-refund.developer-repair-owed-lowered" : "booking-payment.card-refund.developer-repair-closed",
+          memberId: actorMemberId,
+          actorMemberId,
           subjectMemberId: bookingOwner(booking).memberId,
           targetId: operation.bookingId,
           entityType: "PaymentRecoveryOperation",

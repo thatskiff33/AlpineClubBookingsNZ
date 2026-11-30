@@ -75,8 +75,10 @@ export const GROUP_CARD_REFUND_NOT_THIS_INTENT_REFUSAL = `This refund does not m
 /**
  * #4851 review: an old whole-group bank close whose plan's bookings no longer
  * take the whole plan total. Officers would be told to credit less in Xero
- * than the bank paid, so nothing is written. How one bank payment is split
- * across those bookings is the club's decision, so the tool only reports it.
+ * than the bank paid, so nothing is written. Dividing it across those
+ * bookings is #5631's (owner decision, 30 Nov 2026: automatically, in
+ * proportion to each booking's current value); until it ships, procedure C
+ * reports the row and writes nothing.
  */
 export const GROUP_CARD_REFUND_LEGACY_PLAN_MISMATCH = `This old whole-group refund's plan no longer matches its cancelled bookings, so a bank payment cannot be recorded from here. Nothing was written. ${askDeveloper("C")}`;
 
