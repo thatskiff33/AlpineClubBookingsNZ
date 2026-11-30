@@ -3609,15 +3609,20 @@ on Addy availability.
 
 ### Email
 
-AWS SES SMTP sends transactional email. SES SNS feedback is ingested for bounce
-and complaint suppression: the SES adapter (`email/ses-feedback.ts`) turns a
-notification into one service-neutral `DeliveryFeedbackEvent`, and one rule
+AWS SES SMTP, or an SMTP relay, sends transactional email. SES SNS feedback is
+ingested for bounce and complaint suppression: the SES adapter
+(`email/ses-feedback.ts`) turns a notification into one service-neutral
+`DeliveryFeedbackEvent`. A relay service `EMAIL_RELAY_SERVICE` declares
+(SMTP2GO, Mailgun, Postmark, SendGrid, Resend; #5520) reports through
+`/api/webhooks/mail-feedback/<service>`, authenticated with its secret from the
+credential store, and its adapter in `email/mail-feedback/` builds the same
+event (`INV-INT-047`). One rule
 (`email/delivery-feedback.ts`) suppresses the address, marks a bounced email,
 and alerts officers of a complaint (`INV-INT-044`). To add another mail
 service: an entry in `email/provider-message-id.ts` saying how its reply to a
 send names the message, and, for its bounce and complaint reports, an adapter
-that builds the event and a route that receives them; the rule does not
-change. Email templates should avoid embedding secrets and
+that builds the event (a relay service's in `MAIL_FEEDBACK_ADAPTERS`, which the
+shared webhook serves); the rule does not change. Email templates should avoid embedding secrets and
 should use effective recipient logic for dependents where required. Editable
 templates and admin/system delivery policies are registered in the email
 message registry and surfaced in Admin Setup and Admin Notifications.
