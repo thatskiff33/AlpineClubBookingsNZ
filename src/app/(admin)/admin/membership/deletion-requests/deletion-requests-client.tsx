@@ -636,7 +636,7 @@ export default function DeletionRequestsClient({
         <CardHeader>
           <div className="flex items-center justify-between">
             <div>
-              <CardTitle>Member self-service requests</CardTitle>
+              <CardTitle headingLevel={2}>Member self-service requests</CardTitle>
               <CardDescription>
                 {data ? `${data.total} total` : "Loading..."}
               </CardDescription>
@@ -1246,7 +1246,7 @@ function AdminInitiatedDeletionSection({
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Admin-initiated deletion requests</CardTitle>
+        <CardTitle headingLevel={2}>Admin-initiated deletion requests</CardTitle>
         <CardDescription>
           Permanent hard-delete requests raised by an admin from a member
           record. A different admin must approve or reject each request.

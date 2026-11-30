@@ -121,6 +121,7 @@ the legacy `hashtext(<memberId>)` contact-link key's in
 [voided bank transfer (#4162)](#voided-bank-transfer-refund-note-follow-up-4162) ·
 [resolve by hand (#4421)](#resolve-by-hand-records-the-refund-note-lock1-then-the-payment-row-4421) ·
 [racing a void (#4195)](#refund-note-link-writes-racing-a-void-4195-4223) ·
+[account-credit notes (#4347)](#refund-note-link-writes-racing-a-void-4195-4223) ·
 [metadata merge (#4445)](#the-link-funnels-metadata-merge-one-statement-no-lock-4445).
 
 **Operations.**
@@ -2960,6 +2961,21 @@ mispricing a booking.
   match the same unsent claim, and only one deletes it. Proved on PostgreSQL by
   `admin-alert-once-sweep.realdb.test.ts` (each order, behind a held row).
 
+#### Owed admin alert spool (#5297)
+
+- **Owed-alert spool ingest** — `src/lib/admin-alert-spool.ts`
+  (`markAlertOwedOrSpool`, `ingestSpooledAlerts`, #5297, `INV-INT-046`),
+  called first by `sweepOnceEverAlerts`. Each file is first renamed to a
+  `.ingesting-` claim, so of two sweeps only one reads it and a file that
+  cannot be renamed is never written; the owed row is written with
+  `markAlertOwed`'s plain `create`, a duplicate key ignored, and only then is
+  the claim deleted (or renamed aside, never read again). A claim a crash left
+  is handed back after an hour. The file itself is replaced by an atomic
+  rename, one per key. Nothing here sends:
+  the send is the once-ever claim's, registered above. No transaction, no
+  advisory key, tier or order (INV-LOCK-001, INV-LOCK-002); this entry is the
+  site's registration (INV-LOCK-003).
+
 #### Stranded QUEUED email sweep against the sender's hand-over (#5298)
 
 - **Email hand-over claim** — `src/lib/email/handover.ts`
@@ -5765,29 +5781,14 @@ have been visible already.
 #### Reopening a dismissed edit review takes lock(1) (#3498)
 
 **#3498 ADDS THE ONE TRANSITION ON THIS TABLE THAT DOES TAKE
-`pg_advisory_xact_lock(1)`, AND THE REASON IS THE DIRECTION IT MOVES THE FENCE.**
-An officer may put a DISMISSED money task back on the queue
-(`reopenManualRefundTask`, owner decision D2), except an `EDIT_FINANCIAL_REVIEW`:
-since #4343 that kind is refused before the claim, so a retired review cannot
-re-arm the fence. Every other kind still can. Every paragraph above argues that a
-closure needs no advisory key; the reopen is not its mirror image and inherits
-none of that argument.
-
-A closure moves `OPEN -> terminal`, which only RELAXES
-`assertNoPendingEditFinancialReview`: an edit that read the fence and proceeded
-was entitled to proceed. The reopen moves `DISMISSED -> OPEN`, which TIGHTENS the
-same fence **retroactively**, against money-affecting edits already in flight.
-Without a key that interleaves, and the interleaving pays a member twice:
-
-1. a member's date change takes `lock(1)`, reads the fence — the task is
-   `DISMISSED`, so it proceeds — and runs a long edit that issues account credit
-   against its own `BookingModification` M2;
-2. mid-window an officer reopens the task, holding nothing;
-3. both commit. The task is now `OPEN` on a booking whose edit has already
-   settled, its `reviewContext` still points at the earlier modification M1, and
-   the `MemberCredit.sourceBookingModificationId` anchor for M1 is free — so
-   completing it credits the member a second time, and the `@unique` anchor that
-   would have refused a replay never sees one.
+`pg_advisory_xact_lock(1)`.** An officer may put a DISMISSED money task back on
+the queue (`reopenManualRefundTask`, owner decision D2), except an
+`EDIT_FINANCIAL_REVIEW`, which #4343 refuses before the claim. Every paragraph
+above argues that a closure needs no advisory key; the reopen is not its mirror
+image. `DISMISSED -> OPEN` puts a settled money question back in the global
+cohort, so it serialises with cancel, capture and refund. Its first reason, that
+a reopened edit review re-armed the pending-review fence against edits in
+flight, went with the fence (#4344 wave C2).
 
 So the reopen takes `pg_advisory_xact_lock(1)` as its first statement, before it
 reads the row. **#5197:** the same core (`reopenInTransaction#1`) serves a late
@@ -6243,28 +6244,12 @@ and issue exactly one credit.
 
 #### One read inside the booking-edit lock envelope
 
-**And one new READ inside the booking-edit lock envelope.**
-`assertNoPendingEditFinancialReview` is called by `modifyBookingBatch`,
-`modifyBookingDates` and `removeBookingGuestInTransaction` after both locks and
-after the post-lock re-read, on the caller's `tx`. It takes no key of its own and
-adds no tier: it is a `findFirst` on the caller's transaction client, placed under
-the locks precisely so it cannot be answered by a task a concurrent completion
-was about to close. `adminShiftBookingDates` is the one edit path deliberately
-NOT fenced — it is price-preserving (`priceDiffCents: 0`, no refund, no credit),
-so it needs no money baseline. The predicate the three fenced services pass is
-each one's OWN repricing test, not a second expression beside it: the batch
-service passes `!pricePreservingModification`, the same value that chooses between
-the identity echo and the pricing engine twenty lines later. An earlier revision
-asked a similar-looking pair that differed by the other-lodge term, and a request
-carrying a name edit AND an other-lodge election — one the route's schema
-accepts — skipped the fence and then repriced.
-
-The preview takes the same fence, on the same predicate expressed in its own
-names (`src/app/api/bookings/[id]/modify-quote/route.ts`). It reads on the module
-client because a preview opens no transaction and writes nothing: a race with a
-completing review costs a stale quote, which the save then refuses under its
-locks. Without it the member would be shown a refund priced from a baseline the
-club has already said it cannot read, and the save would 409 on submit.
+**Retired by #4344 wave C2.** The pending-review fence (#3032) was a `findFirst`
+on the caller's `tx` inside the booking-edit lock envelope, taking no key of its
+own, in the batch, date, guest-removal and guest-add doors, the acceptance
+re-price and the `modify-quote` preview. Once #4343's clean-up left no OPEN
+`EDIT_FINANCIAL_REVIEW` task, wave C2 removed it. No edit door reads review tasks
+under its locks, and no lock, key or order changed with it.
 
 #### Booking soft-delete cancels its PaymentIntents after the commit, never under `lock(1)`
 
@@ -9185,6 +9170,49 @@ after it: per-refund, pointer-named canonical and card (the void waits on
 A's Payment row before it takes the link). Each run asserts which statement is the waiter. A stale reading's
 allocations and refund payments are skipped only where the row, in either
 refund-note role, is VOIDED/DELETED when they are written.
+
+**A payment's account-credit note (#4347).** Its `ACCOUNT_CREDIT_NOTE` link
+write joins `keepStoredRefundNoteVoid` through its own branch in the link
+normaliser (`isAccountCreditNoteLinkOf`), which returns before any refund-note
+branch: it reserves and locks only that one link row, re-reads it and applies
+`judgeRefundNoteWrite`. It never reads or locks the Payment row, retires no
+sibling and moves no pointer; a kept write leaves `active` as the row holds it.
+No advisory key and no new statement (`INV-LOCK-001`, `INV-LOCK-003`: the row
+lock is already the guard's inventory entry for `xero-refund-note-status.ts`).
+
+Transaction boundaries, traced on `main` after #5231 and #5302 (#4279):
+
+- the inbound reconcile writes each link in its own `upsertXeroObjectLink`
+  transaction, which commits before the recount starts. The recount's locked
+  decision then takes the Payment row and plain-reads both roles' rows of the
+  note; the allocation repair and the outside-spend mirror (#4270), later, each
+  take the member's credit key (`lockMemberCreditLedger`) and plain-read the
+  note's account-credit rows under it (the mirror through its
+  `readingIsCurrent` dependency, which the nightly mirror sweep passes too,
+  read outside any transaction). No
+  transaction holds the account-credit row while it waits on Payment or the
+  member key, so the order is link, commit, then Payment or member
+  (`INV-LOCK-002`);
+- an outbox completion writes the link after its operation row's guarded claim
+  (`completeWithClient`); the account-credit completion carries no
+  `canonicalRefundNote`, so it takes no Payment row;
+- the Payment-first writers - #4200's explicit void of a refund credit note and
+  #4279's adopting completion - lock the Payment row, then a
+  `REFUND_CREDIT_NOTE` row. Neither writes, reserves or locks an
+  `ACCOUNT_CREDIT_NOTE` row, including in `extraLinks` and a refused claim's
+  `recordLinks`, so their rows are disjoint from this one and there is no cycle;
+- the #4712 link repair turns `active` off with a guarded `updateMany` and no
+  other lock, then runs a recount with no note being synced, which reads no
+  current-note row.
+
+`xero-account-credit-note-stale-live-status.realdb.test.ts` proves the $200 /
+$100 Internet Banking example both ways round (void then older AUTHORISED, and
+the reverse), with the waiter on the held row asserted through
+`pg_blocking_pids`, plus a card control. A further case holds the Payment row
+in a Payment-first transaction: the older reconcile's account-credit link write
+commits without waiting, its recount is the statement queued on the Payment
+row, and the held transaction then writes an explicit refund-note void and
+commits beside it. `advisory-lock-guard.test.ts` pins the three orders.
 
 **An allocation Xero no longer lists (#4447).** After the credit-note link
 writes, and before the recount, a live reading records this note's allocation
