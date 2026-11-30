@@ -27,7 +27,9 @@ See [Confirm it's you](../SECURITY.md#confirm-its-you-4616).
 on, a Full Admin can reset another person's second factor: open their account
 under **Members**, choose **Reset two-factor**, and confirm it's you. It
 clears their authenticator app, emailed codes and passkeys, emails them and
-ends their sessions; the next time they sign in they set one up again. This
+ends their sessions. The next time they sign in, they must set one up again
+if two-factor sign-in is on for the club or they are an officer who must hold
+one; anyone else signs in with their password and can add one later. This
 is the way back for a member who holds only a passkey and loses it: they
 cannot finish signing in, and nobody can add a second factor before finishing
 sign-in. A Full Admin cannot reset their own. A club with one Full Admin runs
@@ -40,8 +42,10 @@ passkey for Full Admins and for officers whose role can edit Finance or
 Support & System, and can set a grace period of 0 to 60 days (14 by default).
 Anyone else who can open the page sees that card but cannot change it. The
 same Full Admin sees who has not set one up yet. An officer who loses their
-app or passkey is reset the same way as any member, above, and gets no new
-grace period.
+app or passkey is reset the same way as any member, above. A reset made
+while officer sign-in is switched on gives them no new grace period; a reset
+made before it is switched on records nothing, so they still get their first
+grace period once officer sign-in applies to them.
 Once an officer has an app or a passkey, they are asked for it every time they
 sign in, even if two-factor sign-in is off for the rest of the club. An emailed
 code does not count for them; a recovery code still gets them in.
