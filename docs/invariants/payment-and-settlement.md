@@ -4634,7 +4634,7 @@ and what the primary invoice bills), **`INV-PAY-136`** (the edit's claim),
   kept cents under the next generation, then clears the returning cents by a
   guarded update. Every step resumes after a crash.
 - **Nothing overtakes it.** While a return on the payment is unfinished, no
-  credit note on the booking is built, and no allocation plans a draw only
+  modification credit note on the booking is built, and no allocation plans a draw only
   returning cents could fund. A return waits for a running allocation,
   deallocation, return or card invoice operation on its payment.
 - A captured booking's return, and a give-back after a cancel, queue the note
@@ -4658,7 +4658,8 @@ and what the primary invoice bills), **`INV-PAY-136`** (the edit's claim),
   (`xero-cash-credit-refusal.ts`). A spend whose document is on another
   contact than the invoice (`CASH_CREDIT_CONTACT_MISMATCH`) or no longer holds
   the cents (`CASH_CREDIT_EXHAUSTED`): both are found by reading the document
-  first, so nothing is pushed. A return Xero refuses for a locked or closed
+  first, so nothing is pushed. A spend Xero itself refuses
+  (`CASH_CREDIT_SPEND_REFUSED`). A return Xero refuses for a locked or closed
   period (`CASH_CREDIT_RETURN_PERIOD_LOCKED`) or for any other stated reason
   (`CASH_CREDIT_RETURN_REFUSED`).
 - **The words.** A locked or closed period reads exactly: "Xero could not

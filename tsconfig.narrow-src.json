@@ -1,0 +1,31 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "incremental": false,
+    "plugins": []
+  },
+  "include": [],
+  "files": [
+    "src/lib/booking-ledger-back-post-group.ts",
+    "src/lib/booking-ledger-back-post.ts",
+    "src/lib/booking-ledger-census.ts",
+    "src/lib/booking-ledger-projection-census-classes.ts",
+    "src/lib/booking-ledger-projection-census-group.ts",
+    "src/lib/booking-ledger-projection-census-journal.ts",
+    "src/lib/booking-ledger-projection-census-review-adjustments.ts",
+    "src/lib/booking-ledger-projection-census-row.ts",
+    "src/lib/booking-ledger-projection-census-store.ts",
+    "src/lib/booking-ledger-projection-census.ts",
+    "src/lib/internet-banking-hold-payment-evidence.ts",
+    "src/lib/organiser-extra-adjustment.ts",
+    "src/lib/organiser-extra-receipt.ts",
+    "src/lib/xero-applied-credit-allocation.ts",
+    "src/lib/xero-cash-credit-problems.ts",
+    "src/lib/xero-cash-credit-slices.ts",
+    "src/lib/xero-inbound/deleted-payment-links.ts",
+    "src/lib/xero-inbound/invoice-app-cash-allocations.ts",
+    "src/lib/xero-inbound/invoice-cash-evidence.ts",
+    "src/lib/xero-inbound/invoice-paid-effects.ts",
+    "src/types/next-auth.d.ts"
+  ]
+}

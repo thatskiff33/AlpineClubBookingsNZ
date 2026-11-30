@@ -5164,11 +5164,13 @@ slices beside its credit-note allocations, and the same
 `APPLIED_CREDIT_ALLOCATION` operation (a card booking's `BOOKING_INVOICE`
 operation) calls `spendCashSlicesForBooking`. It reads the document first. A
 document on a different contact from the invoice fails
-`CASH_CREDIT_CONTACT_MISMATCH`, and one that no longer holds the cents fails
-`CASH_CREDIT_EXHAUSTED`; both send nothing. Otherwise it allocates under an
-idempotency key built from the slice, its cents and its generation, and stamps
-the allocation's id with a guarded update. A run that died between the two
-adopts the allocation Xero already lists.
+`CASH_CREDIT_CONTACT_MISMATCH`, and one that no longer holds the cents, or
+that Xero no longer returns, fails `CASH_CREDIT_EXHAUSTED`; both send nothing.
+Otherwise it allocates under an idempotency key built from the slice, its
+cents and its generation, and stamps the allocation's id with a guarded
+update. An allocation Xero itself refuses with a 400 fails
+`CASH_CREDIT_SPEND_REFUSED`, with Xero's reason. A run that died between the
+two adopts the allocation Xero already lists.
 
 **The return.** A restore of applied credit (cancel, hold expiry, a later
 give-back) moves the cents from held to returning in the same transaction that
@@ -5178,8 +5180,9 @@ operation for it (`INV-PAY-019`). The worker, `returnCashCreditForBooking`,
 takes each slice in turn: read the document, delete the allocation, read back
 to confirm, allocate again whatever the club keeps under the next generation's
 key, then clear the returning cents and raise the generation under the
-member's credit-ledger key. A crash at any step resumes without a second
-allocation. Because the generation rises, spending the same cents again later
+member's credit-ledger key. A document Xero no longer returns confirms
+nothing: the return fails and the slice keeps its returning cents. A crash at
+any step resumes without a second allocation. Because the generation rises, spending the same cents again later
 is a new request to Xero, never a replay of the removed one. Removing an
 allocation reopens the invoice by that much. A cancel or hold expiry with
 nothing captured sizes its own clearing note to include it; a cancel of a
@@ -5209,8 +5212,36 @@ period as `CASH_CREDIT_RETURN_PERIOD_LOCKED`, with the owner's exact words
 ("Xero could not return this credit because the accounting period is locked or
 closed. Finance needs to resolve this in Xero, then retry. The invoice has not
 been cleared."), anything else as `CASH_CREDIT_RETURN_REFUSED` with Xero's own
-reason. The repair check never retries one of these four codes by itself; an
+reason. The repair check never retries one of these five codes by itself; an
 officer retries from Xero operations once the cause is fixed.
+
+**Spent credit is not a payment.** Xero lists the app's allocation on the
+invoice exactly as it lists member money an operator applied from an
+overpayment in bank reconciliation, and the readers of an invoice's cash count
+the latter as a payment (`invoice-cash-evidence.ts`). They take the app's own
+cents off first, per Xero document (`invoice-app-cash-allocations.ts`: every
+cent the booking's slices hold or are still returning). So a hold expiry and
+a cancel do not find a payment in the credit the member spent
+(`INV-PAY-107`), and a paid invoice's receipt is its transfer alone
+(`INV-PAY-125`). What an operator applied beyond those cents, or from any
+other document, still counts.
+
+**After a captured booking's cancel.** A card booking's invoice stands as paid
+when it is cancelled, so the engine may still run for it, for example on a
+retry of an allocation that failed before the cancel. The cents its slices
+still hold and the cents the cancel handed back are answered for already, by
+the allocation that stays and by the return's clearing note, so the engine
+plans only what is left (`leftToPlanAfterCapturedRestore`) and stamps the
+applied rows. A plan that would draw what is left from an overpayment again
+is refused before any write (`assertNoCashSpendAfterRestore`).
+
+**Readers of the applied rows.** A booking's `BOOKING_APPLIED` rows count
+backed cents too, and no credit-note allocation ever holds them. The two
+readers that size note allocations from those rows take the backed cents off
+through `loadCashCoveredAppliedCents` (`invoice-clearing-amount.ts`): the
+unpaid cancel's note-slice check
+(`repairLegacyAppliedCreditNoteAllocationsForBooking`) and the inbound
+credit-note allocation reconcile (`credit-note-repairs.ts`).
 
 **One judgement, two readers.** `cashCreditProblemsForBooking`
 (`xero-cash-credit-problems.ts`) decides what finance has to look at, from the

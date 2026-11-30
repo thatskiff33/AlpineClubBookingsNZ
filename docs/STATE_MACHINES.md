@@ -5558,7 +5558,7 @@ The return is an outbox operation (`ALLOCATION` / `DELETE`, queue type
 | PENDING | RUNNING | the outbox claims it |
 | RUNNING | PENDING | another applied-credit operation, or a card booking's invoice operation, is RUNNING on the payment; Xero still lists a removed allocation; the slice changed mid-run |
 | RUNNING | SUCCEEDED | every slice the restore took cents from is cleared |
-| RUNNING | FAILED | Xero refused (`CASH_CREDIT_RETURN_PERIOD_LOCKED`, `CASH_CREDIT_RETURN_REFUSED`); no automatic retry (`INV-PAY-165`) |
+| RUNNING | FAILED | Xero refused (`CASH_CREDIT_RETURN_PERIOD_LOCKED`, `CASH_CREDIT_RETURN_REFUSED`); no automatic retry (`INV-PAY-165`). Or Xero no longer returns the document, so nothing can be confirmed returned |
 | FAILED | PENDING | an officer retries it from Xero operations |
 
 While a return on a payment is PENDING or RUNNING, a modification credit note
