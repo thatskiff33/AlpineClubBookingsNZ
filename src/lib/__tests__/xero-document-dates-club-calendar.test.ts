@@ -184,6 +184,8 @@ vi.mock("@/lib/xero-mappings", async (importOriginal) => {
   return {
     ...actual,
     getResolvedAccountMapping: mocks.getResolvedAccountMapping,
+    // #5190 PR 3: the subscription credit line resolves through the fallback-aware reader.
+    getResolvedAccountMappingWithFallback: async (key: string) => ({ ...(await mocks.getResolvedAccountMapping(key)), sourceKey: key, usingFallback: false }),
     getAccountMapping: mocks.getAccountMapping,
     getEntranceFeeContext: mocks.getEntranceFeeContext,
     getHutFeeItemCodeMap: mocks.getHutFeeItemCodeMap,
