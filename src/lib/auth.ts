@@ -38,8 +38,10 @@ import {
 } from "./session-idle-expiry";
 import { isSecondFactorEnrolled } from "./second-factor-enrolment";
 import {
+  reauthChallengeUsedFactor,
   recentAuthSignInCounts,
   recentAuthSignInProofFromChallengeKind,
+  stampProofTimes,
 } from "./recent-auth";
 import { consumeSessionReauthChallenge } from "./session-reauth";
 import { applySessionTokenToUser, refreshSessionToken } from "./session-refresh";
@@ -124,6 +126,8 @@ declare module "next-auth" {
        * check closed.
        */
       lastAuthenticatedAt?: number;
+      /** Epoch ms of the last app or passkey proof; adding a factor reads it (INV-AUTH-008). */
+      lastFactorProvedAt?: number;
       twoFactorRequired: boolean;
       twoFactorVerified: boolean;
       twoFactorEnrolled: boolean;
@@ -622,15 +626,13 @@ export const authConfig = {
             twoFactorChallengeProofKind(challengeToken),
           );
           if (proof !== null && recentAuthSignInCounts(proof, false)) {
-            token.lastAuthenticatedAt = Date.now();
+            stampProofTimes(token, true); // only an app or a passkey counts here
           }
         }
       }
 
-      // #4616 / #4994 (INV-AUTH-008): the time and the proof kind are never
-      // read off the client payload. A password that owes no authenticator,
-      // an authenticator-app consume, or a reauthentication challenge writes
-      // the stamp. Anything else leaves it as it was.
+      // INV-AUTH-008: times and proof kinds never come off the client payload.
+      // A step-up writes the stamp; `lastFactorProvedAt` only for an app or passkey.
       if (
         trigger === "update" &&
         typeof token.id === "string" &&
@@ -642,12 +644,9 @@ export const authConfig = {
         "reauthChallengeToken" in session.user &&
         typeof session.user.reauthChallengeToken === "string"
       ) {
-        const reauthConsumed = await consumeSessionReauthChallenge(
-          token.id,
-          session.user.reauthChallengeToken,
-        );
-        if (reauthConsumed) {
-          token.lastAuthenticatedAt = Date.now();
+        const reauthToken = session.user.reauthChallengeToken;
+        if (await consumeSessionReauthChallenge(token.id, reauthToken)) {
+          stampProofTimes(token, reauthChallengeUsedFactor(reauthToken));
         }
       }
 

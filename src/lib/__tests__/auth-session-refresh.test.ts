@@ -1140,6 +1140,8 @@ describe("auth session refresh", () => {
     mockLoadEffectiveModuleFlags.mockResolvedValue({ twoFactor: true });
     const signedIn = await signIn("credentials");
     expect(signedIn).toEqual(expect.objectContaining({ lastAuthenticatedAt: Date.now() }));
+    // A password is never a proof with a factor, so it cannot add one (#4620 decision).
+    expect(signedIn).not.toHaveProperty("lastFactorProvedAt");
   });
 
   it("does not stamp an emailed-link sign-in", async () => {
@@ -1181,6 +1183,7 @@ describe("auth session refresh", () => {
     expect(stamped).toEqual(
       expect.objectContaining({
         lastAuthenticatedAt: Date.now(),
+        lastFactorProvedAt: Date.now(),
         twoFactorVerified: true,
       }),
     );
@@ -1208,6 +1211,7 @@ describe("auth session refresh", () => {
         twoFactorVerified: true,
       }),
     );
+    expect(enrolled).not.toHaveProperty("lastFactorProvedAt");
   });
 
   it("does not stamp a recovery-code sign-in, and does not read a proof kind off the session", async () => {
@@ -1350,4 +1354,34 @@ describe("auth session refresh", () => {
       expect.objectContaining({ lastAuthenticatedAt: Date.now() }),
     );
   });
+
+  it.each([
+    ["an authenticator app", "TOTP", true],
+    ["a passkey", "PASSKEY", true],
+    ["the password", "PASSWORD", false],
+    ["an unprefixed token", null, false],
+  ] as const)(
+    "a step-up with %s writes the factor-proof time only when it used a factor",
+    async (_name, factor, writesFactorTime) => {
+      signedInMember();
+      mockConsumeSessionReauthChallenge.mockResolvedValue(true);
+      const secret = "cd".repeat(32);
+      const stepped = await authConfig.callbacks.jwt?.({
+        token: { id: "member-1", sessionIssuedAt: Date.now(), lastFactorProvedAt: 1_000 },
+        trigger: "update",
+        session: {
+          user: {
+            reauthChallengeToken: factor ? `${factor}.${secret}` : secret,
+            lastFactorProvedAt: 9_999_999_999_999,
+          },
+        },
+      } as never);
+      expect(stepped).toEqual(
+        expect.objectContaining({
+          lastAuthenticatedAt: Date.now(),
+          lastFactorProvedAt: writesFactorTime ? Date.now() : 1_000,
+        }),
+      );
+    },
+  );
 });

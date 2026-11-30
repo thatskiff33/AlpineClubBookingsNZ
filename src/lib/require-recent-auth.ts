@@ -49,23 +49,26 @@ export async function requireRecentAuth(
 }
 
 /**
- * Whether a session may add a second factor (#4620 review, INV-AUTH-008).
+ * Whether a session may add a second factor (#4620 owner decision, 1 Dec
+ * 2026, INV-AUTH-008).
  *
- * A recent step-up stamp always passes. A member who holds no step-up factor
- * (no authenticator app, no passkey) may instead use a sign-in from the last
- * five minutes, so a passwordless account and an officer whose factors were
- * reset can still enrol. A member who already holds a factor must prove it
- * first: an open session alone never adds one.
+ * A recent proof with an existing app or passkey always passes. A member who
+ * already holds one must give that proof: a password sign-in or an open
+ * session never adds a factor. A member who holds no step-up factor may
+ * instead use a step-up stamp or a sign-in from the last five minutes, so a
+ * passwordless account and an officer whose factors were reset can enrol.
  */
 export function enrolmentProofSatisfied(input: {
+  lastFactorProvedAt: unknown;
   lastAuthenticatedAt: unknown;
   sessionIssuedAt: unknown;
   holdsStepUpFactor: boolean;
   nowMs: number;
 }): boolean {
-  if (isWithinRecentAuthWindow(input.lastAuthenticatedAt, input.nowMs)) return true;
+  if (isWithinRecentAuthWindow(input.lastFactorProvedAt, input.nowMs)) return true;
+  if (input.holdsStepUpFactor) return false;
   return (
-    !input.holdsStepUpFactor &&
+    isWithinRecentAuthWindow(input.lastAuthenticatedAt, input.nowMs) ||
     isWithinRecentAuthWindow(input.sessionIssuedAt, input.nowMs)
   );
 }
@@ -75,13 +78,15 @@ export function enrolmentProofSatisfied(input: {
  * guard and before the body. Off, like `requireRecentAuth`, while officer
  * sign-in is off. The refusal is the same typed 403, so the confirm dialog
  * opens and the request is sent once more. The factor lookup is loaded only
- * when the stamp is stale, and only when the switch is on.
+ * when no recent factor proof is on the session, and only when the switch is
+ * on.
  */
 export async function requireEnrolmentProof(
   session: {
     user?: {
       id?: string | null;
       lastAuthenticatedAt?: number | null;
+      lastFactorProvedAt?: number | null;
       sessionIssuedAt?: number | null;
     } | null;
   } | null,
@@ -103,8 +108,8 @@ export async function requireEnrolmentProof(
   }
 
   const nowMs = Date.now();
-  const { lastAuthenticatedAt, sessionIssuedAt } = session.user;
-  if (isWithinRecentAuthWindow(lastAuthenticatedAt, nowMs)) {
+  const { lastAuthenticatedAt, lastFactorProvedAt, sessionIssuedAt } = session.user;
+  if (isWithinRecentAuthWindow(lastFactorProvedAt, nowMs)) {
     return { ok: true };
   }
 
@@ -114,7 +119,13 @@ export async function requireEnrolmentProof(
   const holdsStepUpFactor =
     memberHasAuthenticatorApp(member) || (await memberHasPasskey(member.id));
   if (
-    enrolmentProofSatisfied({ lastAuthenticatedAt, sessionIssuedAt, holdsStepUpFactor, nowMs })
+    enrolmentProofSatisfied({
+      lastFactorProvedAt,
+      lastAuthenticatedAt,
+      sessionIssuedAt,
+      holdsStepUpFactor,
+      nowMs,
+    })
   ) {
     return { ok: true };
   }

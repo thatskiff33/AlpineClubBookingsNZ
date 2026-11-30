@@ -109,10 +109,15 @@ export async function reauthFactorsFor(member: {
  *
  * Only the keyed hash is stored. The raw token is consumed by the jwt
  * callback inside the same server-side session update, so a client POST to
- * `/api/auth/session` cannot set `lastAuthenticatedAt`.
+ * `/api/auth/session` cannot set `lastAuthenticatedAt`. The factor used is a
+ * prefix inside the hashed token (read by `sessionReauthChallengeFactor`), so
+ * swapping it fails the hash.
  */
-export async function createSessionReauthChallenge(memberId: string) {
-  const token = randomBytes(32).toString("hex");
+export async function createSessionReauthChallenge(
+  memberId: string,
+  factor: ReauthFactor,
+) {
+  const token = `${factor}.${randomBytes(32).toString("hex")}`;
   const expiresAt = new Date(Date.now() + SESSION_REAUTH_CHALLENGE_TTL_MS);
 
   await prisma.$transaction([
@@ -261,6 +266,6 @@ export async function proveSessionReauth(input: {
 
   return {
     ok: true,
-    challengeToken: await createSessionReauthChallenge(member.id),
+    challengeToken: await createSessionReauthChallenge(member.id, input.factor),
   };
 }

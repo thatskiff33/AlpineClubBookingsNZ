@@ -27,6 +27,42 @@ export function isReauthFactor(value: unknown): value is ReauthFactor {
   );
 }
 
+/**
+ * The factor prefixed into a step-up token by `createSessionReauthChallenge`,
+ * or null when it has none. A token minted before the prefix (two-minute
+ * life) is null, so it never counts as a proof with a factor.
+ */
+export function sessionReauthChallengeFactor(token: string): ReauthFactor | null {
+  const separator = token.indexOf(".");
+  if (separator <= 0) return null;
+  const prefix = token.slice(0, separator);
+  return isReauthFactor(prefix) ? prefix : null;
+}
+
+/**
+ * Whether a step-up token was minted for an app or passkey proof, so it also
+ * writes the factor-proof time that adding a factor reads (#4620 owner
+ * decision, INV-AUTH-008). The password is offered only to a member with no
+ * factor, so it never satisfies a factor holder.
+ */
+export function reauthChallengeUsedFactor(token: string): boolean {
+  const factor = sessionReauthChallengeFactor(token);
+  return factor === "TOTP" || factor === "PASSKEY";
+}
+
+/**
+ * Write the proof times after a server-checked proof: the step-up stamp
+ * always, `lastFactorProvedAt` only when an existing app or passkey was used.
+ */
+export function stampProofTimes(
+  token: Record<string, unknown>,
+  usedFactor: boolean,
+): void {
+  const provedAt = Date.now();
+  token.lastAuthenticatedAt = provedAt;
+  if (usedFactor) token.lastFactorProvedAt = provedAt;
+}
+
 export function recentAuthRefusalBody() {
   return {
     code: REAUTH_REQUIRED_CODE,

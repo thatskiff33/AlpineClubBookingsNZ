@@ -188,19 +188,19 @@ This file holds only the rules.
 - **The five minutes is a security floor, not a club setting.**
 - **A password proof writes the stamp only when no authenticator factor is
   still owed.** An email factor is not owed. An authenticator-app or passkey
-  sign-in writes it. Enrolment never does: the code that sets up an app is
-  challenge kind `TOTP_ENROLMENT`. An emailed link, Google, a recovery code
-  and an emailed code do not; none clears an existing stamp.
-  The `jwt` callback in [`auth.ts`](../../src/lib/auth.ts) decides from
-  server-side facts only, including the kind prefixed into the hashed
-  two-factor challenge. A reauthentication challenge writes it. A
-  `session.update()` payload carrying the time or a proof kind is ignored.
-  Each challenge is server-minted, stored as a keyed hash and bound to one
-  member; the reauthentication challenge is consumed by one status-guarded
-  claim.
-- **Changing a factor needs a recent stamp** (`requireEnrolmentProof`):
-  adding an app, passkey or emailed code, removing a passkey, replacing
-  recovery codes. With no app or passkey, a sign-in from the last five
+  sign-in writes it. Enrolment (challenge kind `TOTP_ENROLMENT`) never does.
+  An emailed link, Google, a recovery code and an emailed code do not; none
+  clears an existing stamp. The `jwt` callback in
+  [`auth.ts`](../../src/lib/auth.ts) decides from server-side facts only,
+  including the kind prefixed into the hashed challenge. A reauthentication
+  challenge writes it. A `session.update()` payload carrying the time or a
+  proof kind is ignored. Each challenge is server-minted, stored as a keyed
+  hash and bound to one member; the reauthentication challenge is consumed by
+  one status-guarded claim.
+- **Changing a factor needs a recent proof with an existing factor**
+  (`requireEnrolmentProof`): adding an app, passkey or emailed code, removing
+  a passkey, replacing recovery codes. Only an app or passkey proof writes
+  `lastFactorProvedAt`. Holding neither, a stamp or sign-in from the last five
   minutes also passes. A session held for enrolment may still open the
   confirm route.
 - **The confirm dialog accepts an authenticator-app code, a passkey once one

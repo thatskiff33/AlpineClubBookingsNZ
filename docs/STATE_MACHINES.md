@@ -6332,13 +6332,16 @@ step-up proof accepted -> server mints SessionReauthChallenge (keyed hash, two m
   password only when they have neither
   emailed code or recovery code -> refused, and the failure counts
 session update carrying that challenge -> jwt callback claims the row (consumedAt was null) -> lastAuthenticatedAt = now
+  and, when the proof was an app or a passkey (prefix in the hashed token), lastFactorProvedAt = now
+authenticator-app or passkey sign-in challenge -> lastAuthenticatedAt and lastFactorProvedAt = now
 replay, expiry, another member, or a forged token -> claim matches nothing, stamp unchanged
 five wrong authenticator proofs -> the existing two-factor lockout
 wrong password proofs -> the existing per-account password throttle
 requireRecentAuth -> pass while the stamp is at most 5 minutes old; otherwise 403 REAUTH_REQUIRED
 add an app, passkey or emailed-code factor, remove a passkey, or regenerate recovery codes -> requireEnrolmentProof
-  stamp at most 5 minutes old -> pass
-  no app and no passkey held, signed in at most 5 minutes ago -> pass
+  lastFactorProvedAt at most 5 minutes old -> pass
+  app or passkey held, only a password stamp or a fresh sign-in -> 403 REAUTH_REQUIRED (#4620 decision)
+  no app and no passkey held, stamp or sign-in at most 5 minutes old -> pass
   otherwise -> 403 REAUTH_REQUIRED; the enrolment pages may still reach /api/auth/reauth
   signed in with a recovery code, app or passkey still stored -> no stamp, so 403; the way back is the factor reset
 the dialog replays the refused request once, body unchanged; a second refusal is not replayed

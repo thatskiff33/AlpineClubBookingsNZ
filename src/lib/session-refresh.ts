@@ -276,6 +276,12 @@ export function applySessionTokenToUser(user: Session["user"], token: JWT): void
   ) {
     user.lastAuthenticatedAt = token.lastAuthenticatedAt;
   }
+  if (
+    typeof token.lastFactorProvedAt === "number" &&
+    Number.isFinite(token.lastFactorProvedAt)
+  ) {
+    user.lastFactorProvedAt = token.lastFactorProvedAt;
+  }
   user.twoFactorRequired = Boolean(token.twoFactorRequired);
   user.officerTwoFactorRequired = token.officerTwoFactorRequired === true;
   user.twoFactorSatisfiesOfficer = token.twoFactorSatisfiesOfficer === true;

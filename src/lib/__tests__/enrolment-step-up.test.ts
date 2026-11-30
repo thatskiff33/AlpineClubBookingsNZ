@@ -92,7 +92,11 @@ const FRESH = NOW - 60_000;
 const STALE = NOW - RECENT_AUTH_WINDOW_MS - 1000;
 
 type Factors = { app?: boolean; passkey?: boolean };
-type Clock = { stampedAt?: number; signedInAt?: number };
+/**
+ * `stampedAt` is the step-up time (a password sign-in can write it),
+ * `factorAt` the time an existing app or passkey was last proved.
+ */
+type Clock = { stampedAt?: number; factorAt?: number; signedInAt?: number };
 /** What the session says about the club-wide module and the officer rule. */
 type Gates = {
   moduleRequired?: boolean;
@@ -125,6 +129,7 @@ function session(clock: Clock, gates: Gates = {}) {
       officerTwoFactorRequired: gates.officerRequired === true,
       twoFactorSatisfiesOfficer: false,
       lastAuthenticatedAt: clock.stampedAt,
+      lastFactorProvedAt: clock.factorAt,
       sessionIssuedAt: clock.signedInAt ?? STALE,
     },
   };
@@ -240,7 +245,11 @@ afterEach(() => {
 
 describe("enrolmentProofSatisfied", () => {
   const cases: Array<[string, Clock, boolean, boolean]> = [
-    ["a fresh stamp, factor held", { stampedAt: FRESH }, true, true],
+    ["a fresh factor proof, factor held", { factorAt: FRESH }, true, true],
+    ["a fresh factor proof, no factor", { factorAt: FRESH }, false, true],
+    ["a stale factor proof, factor held, fresh stamp", { factorAt: STALE, stampedAt: FRESH }, true, false],
+    // The #4620 decision: a password sign-in stamps, but is not a factor.
+    ["a fresh password stamp, factor held, fresh sign-in", { stampedAt: FRESH, signedInAt: FRESH }, true, false],
     ["a fresh stamp, no factor", { stampedAt: FRESH }, false, true],
     ["a stale stamp, factor held, fresh sign-in", { stampedAt: STALE, signedInAt: FRESH }, true, false],
     ["no stamp, factor held, fresh sign-in", { signedInAt: FRESH }, true, false],
@@ -254,6 +263,7 @@ describe("enrolmentProofSatisfied", () => {
   it.each(cases)("%s", (_name, clock, holdsStepUpFactor, expected) => {
     expect(
       enrolmentProofSatisfied({
+        lastFactorProvedAt: clock.factorAt,
         lastAuthenticatedAt: clock.stampedAt,
         sessionIssuedAt: clock.signedInAt,
         holdsStepUpFactor,
@@ -263,7 +273,11 @@ describe("enrolmentProofSatisfied", () => {
   });
 
   it("holds the sign-in exactly to the five-minute window", () => {
-    const input = { lastAuthenticatedAt: undefined, holdsStepUpFactor: false };
+    const input = {
+      lastFactorProvedAt: undefined,
+      lastAuthenticatedAt: undefined,
+      holdsStepUpFactor: false,
+    };
     const edge = NOW - RECENT_AUTH_WINDOW_MS;
     expect(enrolmentProofSatisfied({ ...input, sessionIssuedAt: edge, nowMs: NOW })).toBe(true);
     expect(enrolmentProofSatisfied({ ...input, sessionIssuedAt: edge - 1, nowMs: NOW })).toBe(false);
@@ -284,8 +298,8 @@ describe("requireEnrolmentProof", () => {
     if (!result.ok) expect(result.response.status).toBe(401);
   });
 
-  it("does not look up passkeys when the stamp is fresh", async () => {
-    const result = await requireEnrolmentProof(session({ stampedAt: FRESH }), member({}));
+  it("does not look up factors when a factor was proved lately", async () => {
+    const result = await requireEnrolmentProof(session({ factorAt: FRESH }), member({ app: true }));
     expect(result.ok).toBe(true);
     expect(mocks.memberHasStoredPasskey).not.toHaveBeenCalled();
   });
@@ -321,6 +335,24 @@ describe("adding a factor with officer sign-in on", () => {
     },
   );
 
+  // The #4620 owner decision (1 Dec 2026): a member who holds a factor, is not
+  // a required officer, and signed in with a password a minute ago has a
+  // fresh step-up stamp but has not proved the factor. Each add is refused
+  // until a step-up with the app or passkey.
+  it.each(ADD_FACTOR_ROUTES)(
+    "refuses %s on a fresh password sign-in alone, and allows it after a factor step-up",
+    async (_name, factors, gates, call) => {
+      signedIn(factors, { stampedAt: FRESH, signedInAt: FRESH }, gates);
+      const refused = await call();
+      expect(refused.status).toBe(403);
+      await expect(refused.json()).resolves.toEqual(recentAuthRefusalBody());
+      nothingWritten();
+
+      signedIn(factors, { stampedAt: FRESH, factorAt: FRESH, signedInAt: FRESH }, gates);
+      expect((await call()).status).toBe(200);
+    },
+  );
+
   it("refuses a passkey to a stale session whose only factor is a passkey", async () => {
     signedIn({ passkey: true }, { signedInAt: STALE });
     const response = await passkeyRegisterOptions(request("/api/auth/2fa/webauthn/register/options"));
@@ -336,8 +368,8 @@ describe("adding a factor with officer sign-in on", () => {
     await expect(response.json()).resolves.toEqual(recentAuthRefusalBody());
   });
 
-  it("lets a member who just confirmed add a passkey", async () => {
-    signedIn({ app: true }, { stampedAt: FRESH });
+  it("lets a member who just confirmed with their app add a passkey", async () => {
+    signedIn({ app: true }, { factorAt: FRESH });
     const response = await passkeyRegisterOptions(request("/api/auth/2fa/webauthn/register/options"));
     expect(response.status).toBe(200);
     expect(mocks.createPasskeyRegistrationOptions).toHaveBeenCalled();
@@ -372,7 +404,7 @@ describe("adding a factor with officer sign-in on", () => {
   });
 
   it("lets a member who just confirmed replace their recovery codes", async () => {
-    signedIn({ app: true }, { stampedAt: FRESH });
+    signedIn({ app: true }, { factorAt: FRESH });
     const response = await regenerateRecoveryCodes(request("/api/auth/2fa/recovery/regenerate"));
     expect(response.status).toBe(200);
     expect(mocks.replaceRecoveryCodes).toHaveBeenCalled();

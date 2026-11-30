@@ -388,6 +388,7 @@ describe("officer enrolment after a factor reset (#4620 review)", () => {
         const stamped = recentAuthSignInCounts(proof, owes);
         expect(
           enrolmentProofSatisfied({
+            lastFactorProvedAt: undefined,
             lastAuthenticatedAt: stamped ? NOW.getTime() : undefined,
             sessionIssuedAt: NOW.getTime(),
             holdsStepUpFactor: false,
@@ -399,6 +400,7 @@ describe("officer enrolment after a factor reset (#4620 review)", () => {
       it("is refused once stale, may reach step-up, and may enrol after it", () => {
         expect(
           enrolmentProofSatisfied({
+            lastFactorProvedAt: undefined,
             lastAuthenticatedAt: undefined,
             sessionIssuedAt: STALE,
             holdsStepUpFactor: false,
@@ -419,6 +421,7 @@ describe("officer enrolment after a factor reset (#4620 review)", () => {
         // With no factor the step-up proof is the password; it writes the stamp.
         expect(
           enrolmentProofSatisfied({
+            lastFactorProvedAt: undefined,
             lastAuthenticatedAt: NOW.getTime(),
             sessionIssuedAt: STALE,
             holdsStepUpFactor: false,
