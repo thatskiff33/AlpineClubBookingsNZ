@@ -7,7 +7,7 @@
  *    the billing preview and the lists' SQL filter and per-row flag then give
  *    the same answer, which the seed value would not. The lists' billing note
  *    on a saved "Not required" row (#5190, PR #5322) speaks for that same
- *    answer.
+ *    answer, and so does the clear-up's list of rows it would reset.
  * 2. #5458: THE BILLING EXCEPTIONS REFRESH waits on the season key with the
  *    waiter budget. Queued behind a holder of the key for longer than Prisma's
  *    default 5 s (a long confirm), it completes once the holder commits and
@@ -45,6 +45,8 @@ const SEASON_YEAR = 2031;
 const DECISION_DATE = new Date("2031-07-01T00:00:00.000Z");
 const YEAR_END_MONTH = 3;
 const NOT_CHOSEN = { requiredTypeAgeRule: "NOT_CHOSEN", liabilityAgeSource: "NOT_CHOSEN" } as const;
+/** A rule the club could choose, for the clear-up's read-only preview; never saved here. */
+const CHOSEN_ALWAYS = { requiredTypeAgeRule: "ALWAYS_OWES", liabilityAgeSource: "SEASON_START" } as const;
 
 // Under NOT_CHOSEN the billing side never tier-exempts, so these only need to
 // be well formed.
@@ -75,6 +77,7 @@ let where: typeof import("@/lib/subscription-liability-where");
 let membershipTypes: typeof import("@/lib/membership-types");
 let listLiability: typeof import("@/lib/subscriptions-list-liability");
 let rowNote: typeof import("@/lib/subscription-season-row-note");
+let defaults: typeof import("@/lib/member-subscription-defaults");
 
 let priorLockoutSettings: MembershipLockoutSettings | null = null;
 /** Stored built-in rows this suite edits, as it found them (null: it created the row). */
@@ -204,6 +207,7 @@ const priorBuiltIns = new Map<string, MembershipTypeSubscriptionBehavior | null>
       membershipTypes = await import("@/lib/membership-types");
       listLiability = await import("@/lib/subscriptions-list-liability");
       rowNote = await import("@/lib/subscription-season-row-note");
+      defaults = await import("@/lib/member-subscription-defaults");
       priorLockoutSettings = await prisma.membershipLockoutSettings.findUnique({ where: { id: "default" } });
       await prisma.membershipLockoutSettings.upsert({
         where: { id: "default" },
@@ -266,6 +270,37 @@ const priorBuiltIns = new Map<string, MembershipTypeSubscriptionBehavior | null>
           liabilitySettings: NOT_CHOSEN,
         });
         expect(note).toBe(rowNote.NOT_REQUIRED_ROW_BILLING_NOTE);
+      });
+
+      it("the clear-up would reset an unassigned member's saved \"Not required\" row only where the saved type makes them owe", async () => {
+        await setStoredBuiltIn("FULL", "NOT_REQUIRED");
+        await setStoredBuiltIn("SCHOOL", "REQUIRED");
+        const user = await createMember(`${PREFIX}user`, "USER");
+        const school = await createMember(`${PREFIX}school`, "SCHOOL");
+        await prisma.memberSubscription.createMany({
+          data: [user, school].map((member) => ({
+            memberId: member.id,
+            seasonYear: SEASON_YEAR,
+            status: "NOT_REQUIRED" as const,
+          })),
+        });
+
+        // Read-only: the selection the clear-up writes from, under a rule the
+        // club could choose. Another suite's rows in this season are not ours.
+        const stale = (
+          await defaults.findStaleNotRequiredRows(prisma, {
+            seasonYear: SEASON_YEAR,
+            settings: CHOSEN_ALWAYS,
+            listSettings: NOT_CHOSEN,
+          })
+        ).filter((row) => row.memberId.startsWith(PREFIX));
+
+        // The seed values would reset the USER's row and leave the School
+        // contact's; the saved types say the reverse, and the list status the
+        // preview states for the School contact is the members list's.
+        expect(stale.map(({ memberId, listStatus, listNote }) => ({ memberId, listStatus, listNote }))).toEqual([
+          { memberId: school.id, listStatus: "NOT_INVOICED", listNote: rowNote.NOT_REQUIRED_ROW_BILLING_NOTE },
+        ]);
       });
     });
 
