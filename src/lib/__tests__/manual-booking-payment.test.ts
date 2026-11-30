@@ -41,6 +41,7 @@ const mocks = vi.hoisted(() => ({
   paymentTransactionFindMany: vi.fn(),
   paymentTransactionUpdateMany: vi.fn(),
   paymentTransactionCreate: vi.fn(),
+  paymentTransactionCount: vi.fn(),
   paymentRecoveryOperationFindMany: vi.fn(),
   paymentRecoveryOperationFindFirst: vi.fn(),
   paymentRecoveryOperationUpdateMany: vi.fn(),
@@ -174,7 +175,11 @@ import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
 import {
   markBookingPaymentManuallySettled,
   reverseManualBookingPayment,
+  settleBookingByDeposit,
 } from "@/lib/payment-reconciliation";
+import { DEPOSIT_BALANCE_ASK_REASON } from "@/lib/credit-release-ask-keys";
+import { DEPOSIT_SETTLE_REVERSAL_REFUSAL } from "@/lib/deposit-balance";
+import { DEPOSIT_SETTLE_RECEIPT_REASON } from "@/lib/deposit-settle";
 import { sendAdminPaymentFailureAlert } from "@/lib/email";
 import { isAdditionalAmountUncollected } from "@/lib/unpaid-finished-stays";
 import { MAX_PAYMENT_RECOVERY_ATTEMPTS, PAYMENT_RECOVERY_EXHAUSTED_WHERE } from "@/lib/payment-recovery-constants";
@@ -217,6 +222,7 @@ const tx = {
     updateMany: (...args: unknown[]) =>
       mocks.paymentTransactionUpdateMany(...args),
     create: (...args: unknown[]) => mocks.paymentTransactionCreate(...args),
+    count: (...args: unknown[]) => mocks.paymentTransactionCount(...args),
   },
   paymentRecoveryOperation: {
     findMany: (...args: unknown[]) =>
@@ -316,6 +322,8 @@ beforeEach(() => {
   mocks.bookingUpdateMany.mockResolvedValue({ count: 1 });
   mocks.paymentTransactionUpdateMany.mockResolvedValue({ count: 0 });
   mocks.paymentTransactionCreate.mockResolvedValue({ id: "txn-manual" });
+  // #5008: no deposit balance request unless a test says otherwise.
+  mocks.paymentTransactionCount.mockResolvedValue(0);
   mocks.paymentTransactionFindMany.mockResolvedValue([]);
   mocks.paymentRecoveryOperationFindMany.mockResolvedValue([]);
   mocks.paymentRecoveryOperationUpdateMany.mockResolvedValue({ count: 0 });
@@ -3077,5 +3085,181 @@ describe("#2397 — an outstanding extra, and the admin's answer about it", () =
         })
       );
     });
+  });
+});
+
+/**
+ * #5008 child A (`INV-ADDPAY-053`): the deposit settle runs the manual arm of the one
+ * settlement body on this fake store. PostgreSQL proves the same in
+ * `deposit-settle.realdb.test.ts`; this suite pins the entry point's own lines.
+ * Worth 12000 (finalPriceCents), credit 2000, so 10000 owing; a 4000 deposit leaves 6000.
+ */
+describe("#5008 — settleBookingByDeposit", () => {
+  function settleDeposit(overrides: Record<string, unknown> = {}) {
+    return settleBookingByDeposit({
+      bookingId: "booking-1",
+      depositCents: 4000,
+      balanceDueOn: "2026-07-20",
+      expectedWorthCents: 12000,
+      actingAdminMemberId: ADMIN_ID,
+      note: "deposit by bank transfer",
+      ...overrides,
+    });
+  }
+
+  function createCallOfKind(kind: PaymentTransactionKind) {
+    return mocks.paymentTransactionCreate.mock.calls.find(
+      (call) => (call[0] as { data?: { kind?: string } }).data?.kind === kind,
+    )?.[0] as { data: Record<string, unknown> } | undefined;
+  }
+
+  function nothingWritten() {
+    expect(mocks.paymentUpdateMany).not.toHaveBeenCalled();
+    expect(mocks.paymentTransactionCreate).not.toHaveBeenCalled();
+    expect(mocks.bookingUpdateMany).not.toHaveBeenCalled();
+    expect(mocks.createAuditLog).not.toHaveBeenCalled();
+    expect(mocks.recordBookingEvent).not.toHaveBeenCalled();
+  }
+
+  it("records the deposit as the officer's receipt and raises the rest as one balance request with its due date", async () => {
+    mocks.paymentTransactionCreate.mockImplementation(async (args: { data: { kind: string } }) => ({
+      id: args.data.kind === PaymentTransactionKind.ADDITIONAL ? "txn-balance" : "txn-deposit",
+    }));
+
+    const result = await settleDeposit();
+
+    expect(result).toMatchObject({
+      bookingId: "booking-1",
+      paymentId: "payment-1",
+      depositCents: 4000,
+      creditAppliedCents: 2000,
+      balanceCents: 6000,
+      balanceDueOn: "2026-07-20",
+      staleCreditElectionCents: null,
+    });
+    expect(createCallOfKind(PaymentTransactionKind.PRIMARY)?.data).toMatchObject({
+      amountCents: 4000,
+      status: PaymentStatus.SUCCEEDED,
+      reason: DEPOSIT_SETTLE_RECEIPT_REASON,
+    });
+    expect(createCallOfKind(PaymentTransactionKind.ADDITIONAL)?.data).toEqual({
+      paymentId: "payment-1",
+      kind: PaymentTransactionKind.ADDITIONAL,
+      source: PaymentSource.INTERNET_BANKING,
+      stripePaymentIntentId: null,
+      amountCents: 6000,
+      status: PaymentStatus.PENDING,
+      reason: DEPOSIT_BALANCE_ASK_REASON,
+      balanceDueOn: new Date("2026-07-20T00:00:00.000Z"),
+    });
+    // The fenced write mirrors the balance request and refuses an extra recorded since the read.
+    const fenced = mocks.paymentUpdateMany.mock.calls[0]?.[0] as { where: Record<string, unknown>; data: Record<string, unknown> };
+    expect(fenced.data).toMatchObject({
+      amountCents: 4000,
+      creditAppliedCents: 2000,
+      additionalAmountCents: 6000,
+      additionalPaymentStatus: "PENDING",
+      additionalPaymentIntentId: null,
+    });
+    expect(fenced.where.AND).toEqual(
+      expect.arrayContaining([{ OR: [{ additionalAmountCents: { lte: 0 } }, { additionalPaymentStatus: "SUCCEEDED" }] }]),
+    );
+    // Its own audit row, never the manual mark-paid one the reversal reads.
+    expect(mocks.createAuditLog).toHaveBeenCalledTimes(1);
+    expect(mocks.createAuditLog.mock.calls[0]?.[0]).toMatchObject({
+      action: "booking-payment.deposit.settle",
+      actorMemberId: ADMIN_ID,
+      entityId: "payment-1",
+      details: "deposit by bank transfer",
+      metadata: { depositCents: 4000, creditAppliedCents: 2000, balanceCents: 6000, balanceDueOn: "2026-07-20" },
+    });
+    expect(mocks.recordBookingEvent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        bookingId: "booking-1",
+        type: "MEMBER_PAID",
+        actorMemberId: ADMIN_ID,
+        amountCents: 4000,
+        reason: DEPOSIT_SETTLE_RECEIPT_REASON,
+        snapshot: expect.objectContaining({ kind: DEPOSIT_SETTLE_RECEIPT_REASON, depositCents: 4000, balanceCents: 6000, balanceDueOn: "2026-07-20" }),
+      }),
+    );
+  });
+
+  it("cancels the intents it queued after the commit, and a failed cancel does not undo the settle", async () => {
+    mocks.paymentTransactionFindMany.mockImplementation(async (args: { where?: { stripePaymentIntentId?: unknown } }) =>
+      args.where?.stripePaymentIntentId ? [{ stripePaymentIntentId: "pi_live" }] : [],
+    );
+    mocks.cancelPaymentIntentIfCancellable.mockRejectedValue(new Error("stripe down"));
+
+    const result = await settleDeposit();
+
+    expect(mocks.cancelPaymentIntentIfCancellable).toHaveBeenCalledWith("pi_live");
+    expect(result.balanceCents).toBe(6000);
+  });
+
+  it("refuses a due date that is not a calendar date before opening a transaction", async () => {
+    await expect(settleDeposit({ balanceDueOn: "2026-02-30" })).rejects.toMatchObject({
+      status: 400,
+      message: "The balance's due date is not a calendar date.",
+    });
+    expect(mocks.transaction).not.toHaveBeenCalled();
+  });
+
+  it("refuses when the worth the officer was shown has changed, and writes nothing", async () => {
+    await expect(settleDeposit({ expectedWorthCents: 11999 })).rejects.toMatchObject({
+      status: 409,
+      message: expect.stringMatching(/amount owing changed/),
+    });
+    nothingWritten();
+  });
+
+  it.each([
+    ["the whole amount owing", { depositCents: 10000 }, /A deposit must be more than nothing/],
+    ["nothing", { depositCents: 0 }, /A deposit must be more than nothing/],
+    ["a due date in the past", { balanceDueOn: "2026-06-30" }, /due date is in the past/],
+    ["a due date after check-in", { balanceDueOn: "2026-08-02" }, /due date is after check-in/],
+  ])("refuses %s, and writes nothing", async (_label, overrides, message) => {
+    await expect(settleDeposit(overrides)).rejects.toMatchObject({ status: 409, message: expect.stringMatching(message) });
+    nothingWritten();
+  });
+
+  it("refuses a booking that already has a payment request open, and writes nothing", async () => {
+    mocks.paymentTransactionCount.mockResolvedValue(1);
+
+    await expect(settleDeposit()).rejects.toMatchObject({
+      status: 409,
+      message: expect.stringMatching(/already has a payment request open/),
+    });
+    nothingWritten();
+  });
+
+  it("is not reversed by Record manual payment's reversal", async () => {
+    mocks.bookingFindUnique.mockImplementation(async (args: { select?: unknown }) =>
+      args.select
+        ? { lodgeId: "lodge-1" }
+        : {
+            ...bookingRow({ status: BookingStatus.PAID }),
+            payment: {
+              id: "payment-1",
+              amountCents: 4000,
+              refundedAmountCents: 0,
+              xeroInvoiceId: null,
+              xeroRefundCreditNoteId: null,
+              internetBankingHoldSlots: false,
+              internetBankingHoldUntil: null,
+              manuallyMarkedPaidAt: new Date("2026-07-01T00:00:00Z"),
+              manuallyMarkedPaidPreviousStatus: BookingStatus.PAYMENT_PENDING,
+            },
+          },
+    );
+    mocks.paymentTransactionCount.mockImplementation(async (args: { where: { reason?: string } }) =>
+      args.where.reason === DEPOSIT_SETTLE_RECEIPT_REASON ? 1 : 0,
+    );
+
+    await expect(
+      reverseManualBookingPayment({ bookingId: "booking-1", actingAdminMemberId: ADMIN_ID, note: null }),
+    ).rejects.toMatchObject({ status: 409, message: DEPOSIT_SETTLE_REVERSAL_REFUSAL });
+    expect(mocks.paymentUpdateMany).not.toHaveBeenCalled();
+    expect(mocks.bookingUpdateMany).not.toHaveBeenCalled();
   });
 });
