@@ -1154,8 +1154,11 @@ Accepted residual risk:
   or they are not yet eligible to nominate; the member's name and the reason
   are never returned. Both emails are checked before either is reported, so what
   is reported depends only on which of them can be used. Submits are limited by
-  `rateLimiters.membershipApplication` to 3 an hour per IP address. An officer
-  replacing a nominator in admin is still told the member's name and the reason.
+  `rateLimiters.membershipApplication` to 3 an hour per IP address. The wording
+  is the same in every case, but the time a refusal takes is not made equal: a
+  member who cannot nominate takes more database reads than an address with no
+  member. An officer replacing a nominator in admin is still told the member's
+  name and the reason.
 - Public health/readiness remain unauthenticated for load balancers and
   deployment checks; responses continue to expose only redacted status, version,
   uptime, and DB/config check state.
