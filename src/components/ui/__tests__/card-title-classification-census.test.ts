@@ -91,6 +91,7 @@ const LEGACY_SWEPT_ROOTS = [
   "src/app/(admin)/admin/book/",
   "src/app/(admin)/admin/bed-allocation/",
   "src/app/(admin)/admin/waitlist/",
+  "src/app/(admin)/admin/booking-import/",
   // Fees & booking rules hub (#5216 PR 3).
   "src/app/(admin)/admin/fees/",
   "src/app/(admin)/admin/fee-configuration/",

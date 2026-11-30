@@ -204,6 +204,8 @@ function makeTx(overrides: {
     tx: {
       $executeRaw: vi.fn().mockResolvedValue(undefined),
       member: {
+        // #5190 PR 3: approval stamps Joined Date on members who have none.
+        updateMany: vi.fn().mockResolvedValue({ count: 0 }),
         findMany: findManyFor(overrides.targets),
         findFirst: vi.fn().mockResolvedValue(overrides.loginHolder ?? null),
         // Routed by id, not a single blanket row: the #1026 gate re-reads the
@@ -848,6 +850,12 @@ describe("collision + billing policy at approval", () => {
     expect(billingMock.queueApprovedMembershipSubscriptionCharges).toHaveBeenCalledWith({
       memberIds: [],
       approvedByMemberId: "admin-1",
+    });
+    // #5190 PR 3: a target that already holds season coverage joined before,
+    // so the approval stamps no Joined Date on it.
+    expect(tx.member.updateMany).toHaveBeenCalledWith({
+      where: { id: { in: [] }, joinedDate: null },
+      data: { joinedDate: expect.any(Date) },
     });
   });
 });

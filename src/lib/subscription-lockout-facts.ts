@@ -5,15 +5,22 @@ import type {
 } from "@prisma/client";
 
 import { getAgeTierSettings, type AgeTierSettingData } from "@/lib/age-tier";
+import { clubToday, type CalendarDate } from "@/lib/club-time";
+import {
+  readClubTimeZoneOutsideRequest,
+  readClubTimeZoneThrough,
+  type ClubTimeSettingsDelegate,
+} from "@/lib/club-time-zone-runtime";
 import {
   MEMBERSHIP_LOCKOUT_SETTINGS_ID,
   loadMembershipLockoutSettingsStrict,
   normalizeMembershipLockoutSettings,
 } from "@/lib/membership-lockout-settings";
+import { getSeasonStartCalendarDate } from "@/lib/policies/age-tier";
 import {
   NOT_CHOSEN_LIABILITY_SETTINGS,
   liabilityRuleFor,
-  resolveMemberSubscriptionLiability,
+  resolveMemberSeasonLiability,
   type SubscriptionLiabilitySettings,
 } from "@/lib/policies/subscription";
 
@@ -53,6 +60,16 @@ import {
  * invoice, so its member could never reach PAID; the claim, not the row status
  * (which the Xero sync may rewrite), is what proves they are covered.
  *
+ * Under "Age today" (`CURRENT_AGE`, #5190 PR 3, owner decisions 20 and 27 Nov
+ * 2026) the age is read on the club's today, and a mid-season age-up has a
+ * grace (`INV-LOCKOUT-020`):
+ *  - a member who did not owe at season start but owes now is settled until
+ *    their part-season invoice is issued (their season row `UNPAID` or
+ *    `OVERDUE`); from then the normal pay-before-booking rule applies;
+ *  - an issued, unpaid age-up top-up (`MemberSubscriptionAgeUpAdjustment`)
+ *    makes a member unpaid until it is paid, whatever their season row says;
+ *  - an age-up credit never blocks anyone.
+ *
  * It deliberately does NOT consult the club's lockout mode. Whether the club
  * hard-blocks, reprices or ignores an unpaid member is the caller's decision;
  * this module only reports the fact. Keeping the fact and the policy apart is
@@ -69,12 +86,14 @@ export interface SubscriptionSettlementDb {
         memberId: true;
         status: true;
         chargeCoverage: typeof ACTIVE_NO_INVOICE_COVERAGE;
+        ageUpAdjustments: typeof ISSUED_UNPAID_AGE_UP_TOP_UP;
       };
     }): Promise<
       Array<{
         memberId: string;
         status: SubscriptionStatus;
         chargeCoverage: Array<{ id: string }>;
+        ageUpAdjustments: Array<{ id: string }>;
       }>
     >;
   };
@@ -96,6 +115,94 @@ export interface SubscriptionSettlementDb {
       select: { requiredTypeAgeRule: true; liabilityAgeSource: true };
     }): Promise<{ requiredTypeAgeRule: string; liabilityAgeSource: string } | null>;
   };
+  /**
+   * The club's timezone, read on the CALLER'S client when the club reads "Age
+   * today" and the caller did not pass `today` (`INV-LOCK-004`). Optional for
+   * the same reason as above.
+   */
+  clubTimeSettings?: ClubTimeSettingsDelegate;
+}
+
+/**
+ * The statuses of an invoice that is issued and still owes money. One list for
+ * the booking gate, the age-up top-up's status and the liability impact
+ * preview (`INV-SSOT`).
+ */
+const ISSUED_UNPAID_STATUSES: SubscriptionStatus[] = ["UNPAID", "OVERDUE"];
+
+/** Whether a status is {@link ISSUED_UNPAID_STATUSES}. */
+export function isIssuedUnpaidStatus(status: SubscriptionStatus | null | undefined): boolean {
+  return status != null && ISSUED_UNPAID_STATUSES.includes(status);
+}
+
+/**
+ * An issued, unpaid age-up top-up (#5190 PR 3): `xeroInvoiceStatus` is set by
+ * the mint and the membership sync from the top-up's own Xero invoice, and
+ * stays null until it is issued. A voided top-up is `VOIDED` and never blocks.
+ */
+
+export const ISSUED_UNPAID_AGE_UP_TOP_UP = {
+  where: {
+    kind: "TOP_UP",
+    status: "PENDING",
+    xeroInvoiceStatus: { in: ISSUED_UNPAID_STATUSES },
+  },
+  take: 1,
+  select: { id: true },
+} as const;
+
+/**
+ * The WHERE for "this member's season row is paid": PAID, with no issued,
+ * unpaid age-up top-up (owner decision, 27 Nov 2026). The single-member
+ * hard-block gates look their owner's row up with it, so they cannot disagree
+ * with `subscriptionPaid` in {@link resolveMemberSubscriptionSettlement}.
+ */
+export function paidSeasonRowWhere(memberId: string, seasonYear: number) {
+  return {
+    memberId,
+    seasonYear,
+    status: "PAID",
+    ageUpAdjustments: { none: ISSUED_UNPAID_AGE_UP_TOP_UP.where },
+  } as const;
+}
+
+/** Whether a season row read with {@link ISSUED_UNPAID_AGE_UP_TOP_UP} has one. */
+export function hasIssuedUnpaidAgeUpTopUp(
+  row: { ageUpAdjustments?: ReadonlyArray<unknown> } | null | undefined,
+): boolean {
+  return (row?.ageUpAdjustments?.length ?? 0) > 0;
+}
+
+/**
+ * A season row's status as its member is told it. A PAID row with an issued,
+ * unpaid age-up top-up reads UNPAID: the top-up is part of what they owe and
+ * holds their booking back, so "Paid" beside a refused booking would be false.
+ * The row is read with {@link ISSUED_UNPAID_AGE_UP_TOP_UP}.
+ */
+export function seasonRowStatusOwed(row: {
+  status: SubscriptionStatus;
+  ageUpAdjustments?: ReadonlyArray<unknown>;
+}): SubscriptionStatus {
+  return row.status === "PAID" && hasIssuedUnpaidAgeUpTopUp(row) ? "UNPAID" : row.status;
+}
+
+/**
+ * The day a settlement reads ages on (#5190 PR 3). The caller's `today` when it
+ * has one; otherwise, for a club on "Age today", the club's today through the
+ * caller's client. Any other source ignores the day, so the season's first day
+ * is passed and nothing is read.
+ */
+export async function resolveSettlementToday(
+  db: Pick<SubscriptionSettlementDb, "clubTimeSettings">,
+  liabilitySettings: SubscriptionLiabilitySettings,
+  seasonYear: number,
+  today?: CalendarDate,
+): Promise<CalendarDate> {
+  if (today) return today;
+  if (liabilityRuleFor("access", liabilitySettings).ageSource !== "CURRENT_AGE") {
+    return getSeasonStartCalendarDate(seasonYear);
+  }
+  return clubToday(await readClubTimeZoneThrough(db));
 }
 
 /**
@@ -137,32 +244,42 @@ export async function readSubscriptionLiabilitySettings(
 }
 
 /**
- * Whether one member owes a subscription on the access side of the liability
- * rule, reading the club's settings and age tiers itself (#5190). For the Xero
- * sync (`checkMembershipStatus`), which judges one member outside any booking
- * transaction: while the club has not chosen its rule that is the pre-#5190 sync
- * rule exactly — a `BASED_ON_AGE_TIER` member whose season row is already
- * `NOT_REQUIRED` stays not required (#2041 dominance, so a mid-season tier
- * promotion cannot re-mint an invoice), and otherwise the stored tier decides.
- * Once chosen, the club's pair decides and the row exempts nobody. The
- * settings read is strict: a failed read rejects rather than falling back to
- * NOT_CHOSEN, because the sync persists its answer as the season row.
+ * Whether one member has a subscription for the season on the access side of
+ * the liability rule, reading the club's settings and age tiers itself (#5190).
+ * For the Xero sync (`checkMembershipStatus`), which judges one member outside
+ * any booking transaction and writes `NOT_REQUIRED` over the season row when
+ * the answer is no. While the club has not chosen its rule that is the
+ * pre-#5190 sync rule exactly — a `BASED_ON_AGE_TIER` member whose season row is
+ * already `NOT_REQUIRED` stays not required (#2041 dominance, so a mid-season
+ * tier promotion cannot re-mint an invoice), and otherwise the stored tier
+ * decides. Once chosen, the club's pair decides and the row exempts nobody.
+ *
+ * Under "Age today" it is the season answer (`resolveMemberSeasonLiability`,
+ * the one {@link resolveMemberSubscriptionSettlement} reads): a member who has
+ * aged into a free tier still has the season invoice they were sent, so the
+ * sync keeps following it and never clears an unpaid, or a paid, row
+ * (`INV-LOCKOUT-020`).
+ *
+ * The settings read is strict: a failed read rejects rather than falling back
+ * to NOT_CHOSEN, because the sync persists its answer as the season row.
  */
 export async function owesSubscriptionForAccess(
   input: Omit<
-    Parameters<typeof resolveMemberSubscriptionLiability>[0],
-    "rule" | "ageTierSettings"
+    Parameters<typeof resolveMemberSeasonLiability>[0],
+    "rule" | "ageTierSettings" | "asOf"
   >,
 ): Promise<boolean> {
-  const [lockoutSettings, ageTierSettings] = await Promise.all([
+  const [lockoutSettings, ageTierSettings, zone] = await Promise.all([
     loadMembershipLockoutSettingsStrict(),
     getAgeTierSettings(),
+    readClubTimeZoneOutsideRequest(),
   ]);
-  return resolveMemberSubscriptionLiability({
+  return resolveMemberSeasonLiability({
     ...input,
+    asOf: clubToday(zone),
     rule: liabilityRuleFor("access", lockoutSettings),
     ageTierSettings,
-  }).owes;
+  }).owesForSeason;
 }
 
 /**
@@ -231,7 +348,7 @@ export function subscriptionIsUnpaid(
  * Both loaders below and `findUnpaidMemberGuests` call this and nothing else, so
  * the owner gate, the member-guest gate and the pricing reprice cannot drift
  * apart no matter how differently they read their rows. Liability itself is
- * `resolveMemberSubscriptionLiability`, the rule billing shares (#5190); keep
+ * `resolveMemberSeasonLiability`, the rule billing shares (#5190); keep
  * every branch there or here — a caller that "just adds one more condition" at
  * its own call site is the exact failure this function exists to prevent.
  */
@@ -242,6 +359,8 @@ export function resolveMemberSubscriptionSettlement(input: {
   subscriptionStatus: SubscriptionStatus | null | undefined;
   /** An active coverage claim on a `NO_INVOICE` charge settles them (#5190). */
   coveredByNoInvoiceCharge: boolean;
+  /** An issued, unpaid age-up top-up makes them unpaid (#5190 PR 3). */
+  issuedUnpaidAgeUpTopUp: boolean;
   /**
    * The LIVE Member row's tier and date of birth, or `null` when no Member row
    * resolved. Null means "owes one": an id we cannot resolve must never
@@ -249,22 +368,38 @@ export function resolveMemberSubscriptionSettlement(input: {
    */
   member: { dateOfBirth: Date | null; ageTier: AgeTier } | null | undefined;
   seasonYear: number;
+  /** The club's today: the day "Age today" reads the age on. */
+  today: CalendarDate;
   ageTierSettings: AgeTierSettingData[];
   liabilitySettings: SubscriptionLiabilitySettings;
 }): MemberSubscriptionSettlement {
-  const { owes } = resolveMemberSubscriptionLiability({
+  const { owes, owedAtSeasonStart } = resolveMemberSeasonLiability({
     subscriptionBehavior: input.subscriptionBehavior,
     member: input.member,
     seasonRowStatus: input.subscriptionStatus,
     seasonYear: input.seasonYear,
+    asOf: input.today,
     rule: liabilityRuleFor("access", input.liabilitySettings),
     ageTierSettings: input.ageTierSettings,
   });
+  const seasonInvoiceUnpaid = isIssuedUnpaidStatus(input.subscriptionStatus);
+  // The two answers differ only under "Age today".
+  // Its grace (owner decision, 20 Nov 2026): a member who ages INTO owing
+  // mid-season owes nothing to book until their part-season invoice is
+  // issued, which leaves their season row UNPAID or OVERDUE.
+  const agedIntoOwing = owes && !owedAtSeasonStart;
+  // Ageing into a free tier clears the months from the birthday only (owner
+  // decision, 29 Nov 2026): while their season invoice still owes for the
+  // months before it, the usual rule holds until it is paid.
+  const agedOutOwingBefore = !owes && owedAtSeasonStart && seasonInvoiceUnpaid;
   // A no-invoice fee settles the member without a payment: nothing is left for
   // them to pay, so no paid subscription is required of them (#5190).
   return {
-    subscriptionRequired: owes && !input.coveredByNoInvoiceCharge,
-    subscriptionPaid: input.subscriptionStatus === "PAID",
+    subscriptionRequired:
+      !input.coveredByNoInvoiceCharge &&
+      ((owes && (!agedIntoOwing || seasonInvoiceUnpaid)) || agedOutOwingBefore),
+    // An issued top-up is part of what they owe (owner decision, 27 Nov 2026).
+    subscriptionPaid: input.subscriptionStatus === "PAID" && !input.issuedUnpaidAgeUpTopUp,
   };
 }
 
@@ -304,6 +439,11 @@ export async function loadMemberSubscriptionSettlements(
      * otherwise read once through `db` (see `readSubscriptionLiabilitySettings`).
      */
     liabilitySettings?: SubscriptionLiabilitySettings;
+    /**
+     * The club's today when the caller already holds it; otherwise read through
+     * `db`, and only for a club on "Age today" (`resolveSettlementToday`).
+     */
+    today?: CalendarDate;
   },
 ): Promise<Map<string, MemberSubscriptionSettlement>> {
   const memberIds = [
@@ -328,6 +468,7 @@ export async function loadMemberSubscriptionSettlements(
         memberId: true,
         status: true,
         chargeCoverage: ACTIVE_NO_INVOICE_COVERAGE,
+        ageUpAdjustments: ISSUED_UNPAID_AGE_UP_TOP_UP,
       },
     }),
     db.member.findMany({
@@ -335,6 +476,7 @@ export async function loadMemberSubscriptionSettlements(
       select: { id: true, ageTier: true, dateOfBirth: true },
     }),
   ]);
+  const today = await resolveSettlementToday(db, liabilitySettings, params.seasonYear, params.today);
 
   const subscriptionByMember = new Map(
     subscriptions.map((subscription) => [subscription.memberId, subscription]),
@@ -351,8 +493,12 @@ export async function loadMemberSubscriptionSettlements(
         coveredByNoInvoiceCharge: hasActiveNoInvoiceCoverage(
           subscriptionByMember.get(memberId),
         ),
+        issuedUnpaidAgeUpTopUp: hasIssuedUnpaidAgeUpTopUp(
+          subscriptionByMember.get(memberId),
+        ),
         member: memberById.get(memberId) ?? null,
         seasonYear: params.seasonYear,
+        today,
         ageTierSettings,
         liabilitySettings,
       }),

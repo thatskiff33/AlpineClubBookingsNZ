@@ -153,7 +153,10 @@ export function adminIssueReportTemplate(data: {
     ${infoTable([
       { label: "Member", value: escapeHtml(data.memberName) },
       { label: "Email", value: escapeHtml(data.memberEmail) },
-      { label: "Page", value: escapeHtml(data.pageTitle || data.pageUrl) },
+      // The page address the app stored (#5501), not the title the member's
+      // browser sent: the title is free text, so it has a row of its own.
+      { label: "Page", value: escapeHtml(data.pageUrl) },
+      ...(data.pageTitle ? [{ label: "Page title", value: escapeHtml(data.pageTitle) }] : []),
       { label: "Screenshot", value: data.hasScreenshot ? "Available in admin" : "Not included" },
     ])}
     ${alertBox(escapeHtml(data.description), "info")}
