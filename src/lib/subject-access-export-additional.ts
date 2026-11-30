@@ -23,7 +23,7 @@ export async function readAdditionalSubjectRecords(memberId: string) {
     SchoolMemberClassification, MemberMoneyObligation, MemberInductionAssignedSigner, MemberInductionSignOff,
     McpGrant,
     FoodOrder, FoodOrderItem, XeroCashCredit,
-    AdminCreditDeductionCorrection, AdminCreditDeductionCorrectionLine,
+    AdminCreditDeductionCorrection, AdminCreditDeductionCorrectionLine, MemberSubscriptionAgeUpAdjustment,
   ] = await Promise.all([
     prisma.membershipSubscriptionChargeCoverage.findMany({ where: own, select: { chargeId: true, releasedAt: true, createdAt: true } }),
     prisma.membershipBillingException.findMany({ where: own, select: { seasonYear: true, code: true, firstSeenAt: true, resolvedAt: true } }),
@@ -119,6 +119,15 @@ export async function readAdditionalSubjectRecords(memberId: string) {
       where: { correction: own },
       select: { correctionId: true, sourceMemberCreditId: true, amountCents: true, mode: true, completedAt: true },
     }),
+    // #5190 PR 3: their mid-season age-up top-ups and credits, through their
+    // own season rows (the row's `memberId` is a snapshot a merge keeps).
+    prisma.memberSubscriptionAgeUpAdjustment.findMany({
+      where: { memberSubscription: own },
+      select: {
+        seasonYear: true, ageUpDate: true, kind: true, status: true, fromAgeTier: true, toAgeTier: true,
+        coveredMonths: true, amountCents: true, description: true, createdAt: true,
+      },
+    }),
   ]);
   return {
     MembershipSubscriptionChargeCoverage, MembershipBillingException, SeasonalMembershipAssignment,
@@ -129,6 +138,6 @@ export async function readAdditionalSubjectRecords(memberId: string) {
     SchoolMemberClassification, MemberMoneyObligation, MemberInductionAssignedSigner, MemberInductionSignOff,
     McpGrant,
     FoodOrder, FoodOrderItem, XeroCashCredit,
-    AdminCreditDeductionCorrection, AdminCreditDeductionCorrectionLine,
+    AdminCreditDeductionCorrection, AdminCreditDeductionCorrectionLine, MemberSubscriptionAgeUpAdjustment,
   } satisfies Record<AdditionalRecordModel, unknown>;
 }
