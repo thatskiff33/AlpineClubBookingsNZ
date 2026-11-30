@@ -6,7 +6,6 @@ import { useSession } from "next-auth/react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { FocusedActionError } from "@/components/focused-action-error";
-import { BackLink } from "@/components/admin/back-link";
 import { AdminViewOnlySectionBanner } from "@/components/admin/view-only-action";
 import { FamilyGroupEditorDialog } from "@/components/admin/family-group-editor-dialog";
 import {
@@ -695,25 +694,21 @@ export default function MemberDetailPage({
     />
   );
 
-  if (loading) {
+  // Every state returns the banner and the Xero recovery alert first in the
+  // same wrapper, so the alert stays mounted, and keeps focus, as the page
+  // moves between loading, unavailable and the loaded member.
+  if (loading || pageError || !member) {
     return (
-      <MemberPageUnavailable banner={viewOnlyBanner} alert={xeroRecoveryAlert}>
-        <div className="py-12 text-center">
-          <p className="text-sm text-muted-foreground">Loading member details...</p>
-        </div>
-      </MemberPageUnavailable>
-    );
-  }
-  if (pageError || !member) {
-    return (
-      <MemberPageUnavailable banner={viewOnlyBanner} alert={xeroRecoveryAlert}>
-        <div className="space-y-4">
-          <BackLink href={backHref} label={backLabel} />
-          <div className="p-3 bg-danger-3 border border-danger-6 text-danger-11 rounded-md text-sm">
-            {pageError || "Member not found"}
-          </div>
-        </div>
-      </MemberPageUnavailable>
+      <div>
+        {viewOnlyBanner}
+        {xeroRecoveryAlert}
+        <MemberPageUnavailable
+          loading={loading}
+          error={pageError}
+          backHref={backHref}
+          backLabel={backLabel}
+        />
+      </div>
     );
   }
 
