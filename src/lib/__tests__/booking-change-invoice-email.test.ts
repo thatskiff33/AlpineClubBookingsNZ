@@ -84,10 +84,7 @@ describe("the booking change invoice email (#5528)", () => {
     expect(call.html).not.toContain("<b>,");
   });
 
-  it("names the invoice by its id when Xero returns no number, and quotes the number when the payment has no reference", async () => {
-    await send({ invoiceNumber: null });
-    expect(lastCall().templateData.xeroInvoiceNumber).toBe("xero-supplementary-id");
-
+  it("quotes the invoice number when the payment has no reference", async () => {
     await send({ paymentReference: null });
     expect(lastCall().templateData.paymentReference).toBe("INV-0099");
   });

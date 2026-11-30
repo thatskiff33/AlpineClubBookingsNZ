@@ -1287,7 +1287,7 @@ describe("an Internet Banking change's invoice number goes to the member (#5528,
   const CHECK_IN = new Date("2026-07-20T00:00:00.000Z");
   const CHECK_OUT = new Date("2026-07-22T00:00:00.000Z");
   const bankBooking = (payment: Record<string, unknown> = {}) => ({
-    id: "bk1", memberId: "mem1", organisationId: null, lodgeId: "lodge-1", checkIn: CHECK_IN, checkOut: CHECK_OUT,
+    id: "bk1", status: "CONFIRMED", memberId: "mem1", organisationId: null, lodgeId: "lodge-1", checkIn: CHECK_IN, checkOut: CHECK_OUT,
     member: { id: "mem1", firstName: "Eve", lastName: "Member", email: "eve@example.test" }, organisation: null,
     payment: { source: "INTERNET_BANKING", xeroInvoiceId: "inv_orig", xeroInvoiceNumber: "INV-PRIMARY", reference: "BOOKING-BK1", ...payment },
   });
@@ -1349,6 +1349,29 @@ describe("an Internet Banking change's invoice number goes to the member (#5528,
     mocks.bookingFindUnique.mockResolvedValue(bankBooking({ source: "STRIPE" }));
     expect(await create()).toBe("supplementary");
     expect(mocks.sendChangeInvoiceEmail).not.toHaveBeenCalled();
+  });
+
+  it("names the invoice by its Xero id when Xero returns no number", async () => {
+    mocks.retryXeroWriteWithContactRepair.mockResolvedValue({ body: { invoices: [{ invoiceID: "supplementary" }] } });
+    expect(await create()).toBe("supplementary");
+    expect(mocks.sendChangeInvoiceEmail).toHaveBeenCalledWith(expect.objectContaining({ invoiceNumber: "supplementary" }), CLUB_FORMAT_TEST);
+  });
+
+  it("MUTATION: an unstamped card ask taken since the change counts as the change's, so no bank notice", async () => {
+    // Card asks from before captures were stamped with their change name none.
+    mocks.paymentTransactionCount.mockImplementation(async ({ where }: { where: { OR: Array<Record<string, unknown>> } }) =>
+      where.OR.some((arm) => "bookingModificationId" in arm && arm.bookingModificationId === null
+        && (arm.createdAt as { gte?: Date } | undefined)?.gte?.toISOString() === "2026-07-01T00:00:00.000Z") ? 1 : 0);
+    expect(await create()).toBe("supplementary");
+    expect(mocks.sendChangeInvoiceEmail).not.toHaveBeenCalled();
+    expect(mocks.completeXeroSyncOperation).toHaveBeenCalled();
+  });
+
+  it("MUTATION: a booking cancelled while its invoice was queued is not asked to pay it", async () => {
+    mocks.bookingFindUnique.mockResolvedValue({ ...bankBooking(), status: "CANCELLED" });
+    expect(await create()).toBe("supplementary");
+    expect(mocks.sendChangeInvoiceEmail).not.toHaveBeenCalled();
+    expect(mocks.completeXeroSyncOperation).toHaveBeenCalled();
   });
 
   it("an owner with no address on file is logged, and the invoice still completes", async () => {

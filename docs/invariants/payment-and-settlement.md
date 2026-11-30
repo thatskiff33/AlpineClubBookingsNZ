@@ -4675,25 +4675,26 @@ organiser's extra invoice), **`INV-LOCKOUT-073`** (the notify choice).
 
 - **A linked Internet Banking increase's invoice is said to follow, and its
   number is sent** (#5528; owner, 27 Nov 2026, "invoice to follow"). An edit
-  that raises what an Internet Banking booking with a linked primary invoice
-  costs is billed on a supplementary invoice, which the outbox raises after
-  commit.
+  raising an Internet Banking booking's price with a linked primary invoice
+  is billed on a supplementary invoice the outbox raises after commit.
 - **The edit's email.** The "Booking Modified" email asks for the addition and
   says a separate invoice for this change will follow
   (`internetBankingAskNote`, one wording for the HTML and the editable body).
-  It names no invoice number: the primary's, which it used to quote, is
-  usually already paid. The bank reference stays the booking's.
+  It names no invoice number (the primary's is usually already paid). The bank
+  reference stays the booking's.
   `{{xeroInvoiceNumber}}` is supplied empty, so a saved override still renders.
 - **The number.** Once Xero has created the invoice,
   `createXeroSupplementaryInvoice` queues `booking-change-invoice` to the
-  booking's owner: invoice number, amount, the booking's reference. Durable,
-  keyed on the Xero invoice id, so a replay Xero answers with the same invoice
-  queues nothing more; queued before the row completes, so a failure fails the
-  row and its retry sends it.
+  booking's owner: invoice number (else its id), amount, the booking's
+  reference. Durable, keyed on the Xero invoice id, so a replay queues nothing
+  more; queued before the row completes, so a failure fails the row and its
+  retry sends it.
 - **Who.** An invoice the caller raised unpaid, on an Internet Banking
   booking, not an organiser's place (`INV-PAY-148` notifies the organiser),
-  and for a change never asked of a card (`changeCaptureArms`). A gap invoice
-  the #4494 overlap downgraded to unpaid is not one.
+  and for a change never asked of a card (`changeCaptureArms`; an unstamped
+  card ask taken since the change counts as its). A gap invoice the #4494
+  overlap downgraded to unpaid is not one, nor one on a booking cancelled
+  while it was queued: the cancellation settles it.
 - **Always sent**, as the member's payment instruction: outside the officer's
   per-edit notify choice, like the primary invoice's email
   (`INV-LOCKOUT-073`); the per-booking "No emails" switch still withholds it.
