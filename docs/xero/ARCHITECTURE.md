@@ -5267,8 +5267,13 @@ period as `CASH_CREDIT_RETURN_PERIOD_LOCKED`, with the owner's exact words
 ("Xero could not return this credit because the accounting period is locked or
 closed. Finance needs to resolve this in Xero, then retry. The invoice has not
 been cleared."), anything else as `CASH_CREDIT_RETURN_REFUSED` with Xero's own
-reason. The repair check never retries one of these five codes by itself; an
-officer retries from Xero operations once the cause is fixed.
+reason. A return refused when it allocates again the cents the club keeps
+says the credit itself is back, and leaves those cents held with no
+allocation, so the finance queue and the repair check still flag them. The
+repair check never retries one of these five codes by itself; an officer
+retries from Xero operations once the cause is fixed. A return cannot be
+marked non-replayable or resolved by hand: every clearing note on the booking
+waits for it, so a retry is the only way out.
 
 **Spent credit is not a payment.** Xero lists the app's allocation on the
 invoice exactly as it lists member money an operator applied from an
