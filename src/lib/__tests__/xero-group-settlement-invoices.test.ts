@@ -557,7 +557,7 @@ describe("createXeroInvoiceForGroupSettlement cancellation fence", () => {
           responsePayload: expect.objectContaining({
             invoiceSendAccepted: true,
             deferredInvoiceSend: null,
-            invoiceEmailError: null,
+            invoiceSendError: null,
           }),
         })
       );
@@ -632,7 +632,7 @@ describe("createXeroInvoiceForGroupSettlement cancellation fence", () => {
       const completion = mocks.completeSync.mock.calls.at(-1)?.[1];
       expect(completion.status).toBe("PARTIAL");
       expect(completion.responsePayload).toMatchObject({ invoiceSendAccepted: false, deferredInvoiceSend: null });
-      expect(completion.responsePayload.invoiceEmailError).toBeInstanceOf(Error);
+      expect(completion.responsePayload.invoiceSendError).toBeInstanceOf(Error);
     });
 
     it("records an accepted email as sent even when the fence's commit then fails", async () => {
@@ -652,7 +652,7 @@ describe("createXeroInvoiceForGroupSettlement cancellation fence", () => {
         expect.anything(),
         expect.objectContaining({
           status: "SUCCEEDED",
-          responsePayload: expect.objectContaining({ invoiceSendAccepted: true, invoiceEmailError: null }),
+          responsePayload: expect.objectContaining({ invoiceSendAccepted: true, invoiceSendError: null }),
         })
       );
     });
@@ -824,7 +824,7 @@ describe("createXeroInvoiceForGroupSettlement cancellation fence", () => {
         expect(mocks.txEnvironmentSafetyFindUnique).toHaveBeenCalled();
         expect(mocks.accountingApi.emailInvoice).not.toHaveBeenCalled();
         expect(mocks.completeSync.mock.calls.at(-1)?.[1].responsePayload).toMatchObject({
-          invoiceEmailWithheldForEnvironment: true,
+          invoiceSendWithheldForEnvironment: true,
           invoiceSendAccepted: false,
         });
       });
@@ -882,14 +882,14 @@ describe("createXeroInvoiceForGroupSettlement cancellation fence", () => {
       // that reported PARTIAL on every invoice would train an operator to ignore
       // PARTIAL.
       expect(completion.status).toBe("SUCCEEDED");
-      expect(completion.responsePayload.invoiceEmailError).toBeNull();
+      expect(completion.responsePayload.invoiceSendError).toBeNull();
       expect(
-        completion.responsePayload.invoiceEmailWithheldForEnvironment
+        completion.responsePayload.invoiceSendWithheldForEnvironment
       ).toBe(true);
       // NOT the organiser's own "No emails" decision, and no withheld-email
       // audit row claiming an administrator made one.
       expect(
-        completion.responsePayload.invoiceEmailWithheldByNoEmails
+        completion.responsePayload.invoiceSendWithheldByBookingSwitch
       ).toBe(false);
       expect(mocks.emailLogCreate).not.toHaveBeenCalled();
     });
@@ -906,9 +906,9 @@ describe("createXeroInvoiceForGroupSettlement cancellation fence", () => {
       expect(mocks.accountingApi.emailInvoice).not.toHaveBeenCalled();
       const completion = mocks.completeSync.mock.calls.at(-1)?.[1];
       expect(completion.status).toBe("PARTIAL");
-      expect(completion.responsePayload.invoiceEmailError).toBeTruthy();
+      expect(completion.responsePayload.invoiceSendError).toBeTruthy();
       expect(
-        completion.responsePayload.invoiceEmailWithheldForEnvironment
+        completion.responsePayload.invoiceSendWithheldForEnvironment
       ).toBe(false);
       expect(mocks.emailLogCreate).not.toHaveBeenCalled();
     });
@@ -959,14 +959,14 @@ describe("createXeroInvoiceForGroupSettlement cancellation fence", () => {
       // and a copy withholding is not a failure.
       const completion = mocks.completeSync.mock.calls.at(-1)?.[1];
       expect(completion.status).toBe("SUCCEEDED");
-      expect(completion.responsePayload.invoiceEmailError).toBeNull();
+      expect(completion.responsePayload.invoiceSendError).toBeNull();
       expect(
-        completion.responsePayload.invoiceEmailWithheldForEnvironment
+        completion.responsePayload.invoiceSendWithheldForEnvironment
       ).toBe(true);
       // Recorded from what the GATE did, never from the outer policy, so two
       // withhold reasons never both claim one event (#3035 review).
       expect(
-        completion.responsePayload.invoiceEmailWithheldByNoEmails
+        completion.responsePayload.invoiceSendWithheldByBookingSwitch
       ).toBe(false);
       expect(mocks.emailLogCreate).not.toHaveBeenCalled();
     });
@@ -1015,8 +1015,8 @@ describe("createXeroInvoiceForGroupSettlement cancellation fence", () => {
     the advisory-locked transaction, and written into the payload
     unconditionally — while the transaction checks the organiser's own "No emails"
     switch FIRST. So on a copy whose organiser has that switch on, the payload
-    asserted `invoiceEmailWithheldByNoEmails: true` AND
-    `invoiceEmailWithheldForEnvironment: true`, only one of which happened.
+    asserted `invoiceSendWithheldByBookingSwitch: true` AND
+    `invoiceSendWithheldForEnvironment: true`, only one of which happened.
 
     Every existing case in the describe above sets `noEmails: false`, which is why
     this went unnoticed: the two conditions were never true together. The
@@ -1057,9 +1057,9 @@ describe("createXeroInvoiceForGroupSettlement cancellation fence", () => {
     expect(mocks.accountingApi.emailInvoice).not.toHaveBeenCalled();
     const completion = mocks.completeSync.mock.calls.at(-1)?.[1];
     // The club's own decision is what happened, and it is the only thing claimed.
-    expect(completion.responsePayload.invoiceEmailWithheldByNoEmails).toBe(true);
+    expect(completion.responsePayload.invoiceSendWithheldByBookingSwitch).toBe(true);
     expect(
-      completion.responsePayload.invoiceEmailWithheldForEnvironment
+      completion.responsePayload.invoiceSendWithheldForEnvironment
     ).toBe(false);
     // And the withheld-email audit row still attributes it to the organiser's
     // booking, because an administrator really did set that switch.

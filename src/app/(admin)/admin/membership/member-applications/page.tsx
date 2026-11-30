@@ -677,7 +677,7 @@ export default function MemberApplicationsPage() {
               <CardHeader className="space-y-4">
                 <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
                   <div>
-                    <CardTitle className="text-2xl">
+                    <CardTitle headingLevel={2} className="text-2xl">
                       {application.applicantFirstName} {application.applicantLastName}
                     </CardTitle>
                     <p className="mt-1 text-sm text-muted-foreground">
