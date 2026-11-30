@@ -1379,6 +1379,33 @@ hostname or IPv4 address, then a port; give an IPv6-only dashboard a hostname),
 and refuses either switch set to anything but `on` or `off`. A club that never ran
 such a dashboard leaves both settings unset.
 
+What turning the route on accepts (#5611):
+
+- The dashboard's pages are served on the app's own address, and the app's
+  content security policy does not cover them. A page the dashboard serves can
+  therefore still make requests to the app in the officer's browser, as that
+  officer, and script on its pages can read and write any cookie on this
+  address that is not marked HttpOnly. Only a dashboard the club runs and
+  trusts belongs there.
+- The dashboard's server no longer receives the app's cookies: Caddy removes
+  every cookie the app's own code sets, and every Auth.js cookie including the
+  session cookie, from each request before forwarding it. The dashboard's
+  responses cannot set or clear those cookies either: Caddy empties a
+  `Set-Cookie` for one of their names or with no cookie name, and removes any
+  `Clear-Site-Data` header. The dashboard's own cookies pass through
+  unchanged, and so do cookies that third-party scripts the club turns on (such
+  as analytics or the card form) set on the app's address.
+- The app's export for the dashboard (`/api/finance/legacy-dashboard/bookings`)
+  needs a signed-in finance viewer as well as `LEGACY_DASHBOARD_EXPORT_TOKEN`.
+  A dashboard behind this route no longer has the officer's cookie, and
+  fetching the export from the browser would need the token in the page, which
+  `CONFIGURATION.md` says not to do. So in practice the export is not
+  available to a dashboard behind this route. An installation whose dashboard
+  depends on it should keep the route off.
+- A separate hostname for the dashboard is the stronger setup. On its own it
+  does not restore the export either: the export still needs a signed-in
+  finance viewer, and the app does not let a page on another hostname read it.
+
 **Upgrading from 0.13.2 or earlier:** those releases served the
 `/finance-legacy*` route (to a fixed private address) and the `bookings.` and
 `dashboard.` hosts unconditionally. An installation that relied on them must

@@ -1887,6 +1887,15 @@ jobs:
           # Two commits: a pull request's merge commit and its base parent,
           # which `change-scope.mjs` diffs to decide what the change can move.
           fetch-depth: 2
+      # #5611: the opt-in legacy finance route's cookie rules, run in the
+      # pinned Caddy image (tag and digest read from docker-compose.yml)
+      # between two local stubs. Fails if an app cookie reaches the dashboard
+      # or a dashboard response can set or clear one; the script header says
+      # how it works. A STEP in this required job, so no new status check, and
+      # BEFORE the scope step with no `if:`, so it runs on every pull request
+      # and push (it pulls a small image and takes seconds).
+      - name: Prove the legacy route keeps the app's cookies from the dashboard
+        run: node scripts/ci/legacy-route-caddy-proof.mjs
       # #4425 (owner decision, 26 Oct 2026): a STEP, never a job-level `if:` -
       # this required check still reports a real result. On a pull request the
       # image is built and scanned only when the change can bring a new package
