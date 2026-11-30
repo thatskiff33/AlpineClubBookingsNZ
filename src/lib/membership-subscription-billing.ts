@@ -32,11 +32,7 @@ import {
   resolveMemberSubscriptionLiability,
 } from "@/lib/policies/subscription";
 import { SUBSCRIPTION_BILLING_POPULATION_WHERE } from "@/lib/subscription-billing-population";
-import {
-  SUBSCRIPTION_BILLING_CONFIRM_TIMEOUT_MS,
-  SUBSCRIPTION_BILLING_SEASON_WAITER_TIMEOUT_MS,
-  lockSubscriptionBillingSeason,
-} from "@/lib/subscription-billing-season-lock";
+import { SUBSCRIPTION_BILLING_CONFIRM_TIMEOUT_MS, SUBSCRIPTION_BILLING_SEASON_WAITER_TIMEOUT_MS, lockSubscriptionBillingSeason } from "@/lib/subscription-billing-season-lock";
 import { prisma } from "@/lib/prisma";
 import { defaultMembershipTypeKeyForRole, storedRoleDefaultMembershipTypeWhere } from "@/lib/membership-types";
 import { getResolvedAccountMapping } from "@/lib/xero-mappings";
@@ -2185,14 +2181,9 @@ async function resolveSupersededExceptions(
 // race the exception ledger. Does not create or re-message OPEN exceptions
 // (refresh must not persist new rows); the live preview already renders
 // still-open exceptions in the current message format.
-//
-// #5458: it WAITS on the season key, so its budget is the waiter's, which
-// outlasts a confirm's whole hold; with Prisma's default 5 s a refresh during
-// a confirm failed with P2028. A refresh that still loses the wait (P2028 or
-// P2034) wrote nothing, and its route answers 503. The preview stays inside
-// the key: its fingerprints decide which OPEN rows resolve, so a preview read
-// before a concurrent confirm committed would resolve exceptions that confirm
-// had just recorded.
+// #5458: it waits on the key with the waiter budget; the preview stays inside it
+// because its fingerprints decide which OPEN rows resolve (a preview read before
+// a concurrent confirm committed would resolve what that confirm recorded).
 export async function reconcileSubscriptionBillingExceptions(input: {
   seasonYear: number;
   decisionDate: Date;

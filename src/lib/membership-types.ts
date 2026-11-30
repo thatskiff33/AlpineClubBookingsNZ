@@ -495,17 +495,13 @@ export function defaultMembershipTypeNameForRole(
 }
 
 /**
- * The subscription behaviour each built-in type has in THIS club (#5451): the
- * stored row's `subscriptionBehavior`, which a club can edit
- * (`PATCH /api/admin/membership-types/[id]`), keyed by built-in key. It is what
- * a member with no season assignment falls back to, through their role's
- * default key. Billing reads the same stored rows
- * (`storedRoleDefaultMembershipTypeWhere`), so a list built on this agrees with
- * what billing does. Built-in types cannot be deleted, so a missing row means
- * an unseeded database (or a raw-SQL delete); only then does the seed value
- * stand in, as `resolveMembershipTypePoliciesForMembers` does for booking. That
- * is the one case the lists and billing part: billing raises
- * `MISSING_MEMBERSHIP_ASSIGNMENT` for the member rather than deciding.
+ * Each built-in type's subscription behaviour in THIS club (#5451): the stored,
+ * club-editable row, keyed by built-in key, which a member with no season
+ * assignment falls back to through their role. Billing reads the same rows
+ * (`storedRoleDefaultMembershipTypeWhere`), so the lists agree with it. Only a
+ * missing row (an unseeded database: built-ins cannot be deleted) takes the
+ * seed value, as `resolveMembershipTypePoliciesForMembers` does for booking;
+ * billing raises `MISSING_MEMBERSHIP_ASSIGNMENT` there instead.
  */
 export type RoleDefaultSubscriptionBehaviors = Readonly<
   Record<BuiltInMembershipTypeKey, MembershipTypeSubscriptionBehavior>
@@ -529,11 +525,7 @@ export function roleDefaultSubscriptionBehaviors(
   return behaviors;
 }
 
-/**
- * Reads the club's stored built-in rows through the caller's client, with the
- * same unfiltered lookup billing uses (an archived row still counts,
- * `INV-MONEY-016`).
- */
+/** The stored rows, by billing's unfiltered lookup (archived still counts, `INV-MONEY-016`). */
 export async function loadRoleDefaultSubscriptionBehaviors(
   db: Pick<Prisma.TransactionClient, "membershipType">,
 ): Promise<RoleDefaultSubscriptionBehaviors> {

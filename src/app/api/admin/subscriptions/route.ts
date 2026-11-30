@@ -152,16 +152,10 @@ export async function GET(request: NextRequest) {
     const [ageTierSettings, lockoutSettings, roleDefaults] = await Promise.all([
       getAgeTierSettings(),
       loadMembershipLockoutSettings(),
-      // #5451: a member with no assignment falls back to the club's stored
-      // role-default type, the row billing reads.
+      // #5451: an unassigned member's stored role-default type, as billing reads it.
       loadRoleDefaultSubscriptionBehaviors(prisma),
     ]);
-    const liabilityRule = {
-      seasonYear,
-      ageTierSettings,
-      liabilitySettings: lockoutSettings,
-      roleDefaults,
-    };
+    const liabilityRule = { seasonYear, ageTierSettings, liabilitySettings: lockoutSettings, roleDefaults };
     const memberWhere: Prisma.MemberWhereInput = { archivedAt: null };
 
     if (ageTier !== "all") {

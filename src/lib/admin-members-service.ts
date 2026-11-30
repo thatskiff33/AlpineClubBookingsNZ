@@ -1057,10 +1057,9 @@ export async function listAdminMembers(
     const currentMembershipType = currentSeasonAssignment?.membershipType ?? null;
     // #2149: role carries no subscription exemption. Membership type is the sole
     // authority via the shared derivation: the assigned season type wins, else
-    // the club's stored role-default type, as billing reads it (#5451; a bare
-    // ADMIN/LODGE account resolves to its NOT_REQUIRED built-in type unless the
-    // club changed it, while a fee-paying admin with a REQUIRED assignment
-    // correctly owes a subscription). The current-season row (already
+    // the club's stored role-default type as billing reads it (#5451: a bare
+    // ADMIN/LODGE account is NOT_REQUIRED unless the club changed that type; a
+    // fee-paying admin with a REQUIRED assignment owes). The current-season row (already
     // selected as m.subscriptions[0]) still lets a NOT_REQUIRED row dominate a
     // BASED_ON_AGE_TIER type after a mid-season tier promotion (#2041).
     const liabilityFacts = {
