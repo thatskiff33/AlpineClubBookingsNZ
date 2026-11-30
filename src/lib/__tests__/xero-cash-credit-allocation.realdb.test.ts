@@ -617,6 +617,45 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     expect(afterCancel).toEqual({ appliedCents: 0, unbackedOnly: true, answeredFor: [{ memberCreditId: LOT_ID, xeroCashCreditId: CASH_ROW_ID, amountCents: 2_000 }], hasSlices: true });
   });
 
+  it("after a captured cancel of a mixed booking with a fee kept, plans the 15.00 left from the credit note, never from the returned overpayment", async () => {
+    await seed({ bookingStatus: "CONFIRMED", captured: true });
+    // The member also holds 15.00 of credit-note credit, newer than the overpayment lot, so a plan
+    // over every lot would reach the overpayment first.
+    const noteId = fake.createCreditNote(`${P}-note`, contactId, 1_500).creditNoteID;
+    const NOTE_LOT_ID = `${P}-note-lot`;
+    await db.memberCredit.create({
+      data: { id: NOTE_LOT_ID, memberId: MEMBER_ID, amountCents: 1_500, type: "ADMIN_ADJUSTMENT", description: "Credit note credit", xeroCreditNoteId: noteId, createdAt: new Date("2026-07-02T00:00:00.000Z") },
+    });
+    // The first plan drew 60.00 from the overpayment and stopped before Xero held it; the member then applied 15.00 more.
+    await planSlice();
+    await db.memberCredit.create({
+      data: { memberId: MEMBER_ID, amountCents: -1_500, type: "BOOKING_APPLIED", description: "Applied to booking", appliedToBookingId: BOOKING_ID },
+    });
+    // A captured cancel restores 40.00 and keeps 20.00 of the overpayment's cents as the fee.
+    await cancelWithRefund(4_000, false);
+    await db.memberCredit.update({ where: { restoredFromBookingId: BOOKING_ID }, data: { createdAt: new Date("2026-07-03T00:00:00.000Z") } });
+    expect(await slice()).toMatchObject({ heldCents: 2_000, returningCents: 4_000 });
+
+    // The engine plans the 15.00 left from the credit note only: the overpayment's free cents are what the cancel returned.
+    await engine.allocateAppliedCreditForBooking(BOOKING_ID);
+    expect(await db.memberCreditCashAllocation.findMany({ where: { appliedToBookingId: BOOKING_ID }, select: { memberCreditId: true, heldCents: true, returningCents: true } })).toEqual([
+      { memberCreditId: LOT_ID, heldCents: 2_000, returningCents: 4_000 },
+    ]);
+    expect(await db.memberCreditNoteAllocation.findMany({ where: { appliedToBookingId: BOOKING_ID }, select: { memberCreditId: true, xeroCreditNoteId: true, amountCents: true } })).toEqual([
+      { memberCreditId: NOTE_LOT_ID, xeroCreditNoteId: noteId, amountCents: 1_500 },
+    ]);
+    expect(liveCashAllocations()).toEqual([]);
+
+    await worker.returnCashCreditForBooking(await returnPayload());
+    await engine.allocateAppliedCreditForBooking(BOOKING_ID);
+
+    // The fee stays allocated from the overpayment, the 15.00 from its own note, and nothing is minted.
+    expect(liveCashAllocations().map((allocation) => allocation.amountCents)).toEqual([2_000]);
+    expect(overpayment().remainingCents).toBe(LOT_CENTS - 2_000);
+    expect(xero().allocations.filter((allocation) => allocation.invoiceID === invoiceId).map((allocation) => [allocation.creditNoteID, allocation.amountCents])).toEqual([[noteId, 1_500]]);
+    expect(xero().creditNotes.map((note) => note.creditNoteID)).toEqual([noteId]);
+  });
+
   it("hands back what a captured cancel restored before the first plan, so the overpayment is never left on the cancelled invoice", async () => {
     await seed({ bookingStatus: "CONFIRMED", captured: true });
     // The member cancelled before the allocation ever planned: no slice existed for the restore to hand back.
