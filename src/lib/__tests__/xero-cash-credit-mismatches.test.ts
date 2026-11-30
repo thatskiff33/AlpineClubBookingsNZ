@@ -1,0 +1,51 @@
+import { describe, expect, it, vi } from "vitest";
+import type { XeroCashCreditBacking } from "@/lib/xero-cash-credit-backing";
+import { xeroCashCreditMismatches, type XeroCashCreditMismatchDocument } from "@/lib/xero-cash-credit-mismatches";
+
+vi.mock("@/lib/prisma", () => ({ prisma: {} }));
+
+// #5204 (owner decision 3, 17 Nov 2026): the finance queue's flags for an
+// overpayment the app and Xero disagree about, in both directions.
+const REFRESHED = new Date("2026-07-01T00:00:00.000Z");
+const document = (remainingCents: number, overrides: Partial<XeroCashCreditMismatchDocument> = {}): XeroCashCreditMismatchDocument => ({
+  kind: "OVERPAYMENT", xeroContactId: "contact-1", remainingCents, syncedAt: REFRESHED, ...overrides,
+});
+const backing = (overrides: Partial<XeroCashCreditBacking> = {}): XeroCashCreditBacking => ({
+  freeCentsByMember: new Map([["m1", 3_000]]), unallocatedHeldCents: 0, deductedCents: 0, lastSliceChangeAt: null, ...overrides,
+});
+const contacts = new Map([["m1", "contact-1"], ["m2", "contact-2"]]);
+const kinds = (doc: XeroCashCreditMismatchDocument, b: XeroCashCreditBacking) =>
+  xeroCashCreditMismatches(doc, b, contacts).map((m) => [m.kind, m.cents]);
+
+describe("xeroCashCreditMismatches", () => {
+  it("flags nothing while Xero holds exactly the app's credit, or more that was never converted", () => {
+    expect(kinds(document(3_000), backing())).toEqual([]);
+    expect(kinds(document(9_000), backing())).toEqual([]);
+  });
+
+  it("flags a deduction while Xero still holds the deducted money, and clears once Xero no longer does", () => {
+    expect(kinds(document(5_000), backing({ deductedCents: 2_000 }))).toEqual([["APP_HOLDS_LESS", 2_000]]);
+    // Part of the document was never converted: only the deducted cents are out of step.
+    expect(kinds(document(9_000), backing({ deductedCents: 2_000 }))).toEqual([["APP_HOLDS_LESS", 2_000]]);
+    // Refunded in Xero, or converted again: resolved.
+    expect(kinds(document(3_000), backing({ deductedCents: 2_000 }))).toEqual([]);
+  });
+
+  it("flags Xero holding less than the app, including a document Xero shows used up", () => {
+    expect(kinds(document(1_000), backing())).toEqual([["XERO_HOLDS_LESS", 2_000]]);
+    const [zero] = xeroCashCreditMismatches(document(0), backing({ unallocatedHeldCents: 500 }), contacts);
+    expect(zero).toMatchObject({ kind: "XERO_HOLDS_LESS", cents: 3_500 });
+    expect(zero!.message).toMatch(/nothing left on this overpayment/);
+  });
+
+  it("waits for a refresh taken after a booking's allocation last changed before judging balances", () => {
+    const stale = document(0, { syncedAt: new Date("2026-06-30T00:00:00.000Z") });
+    expect(kinds(stale, backing({ lastSliceChangeAt: REFRESHED, deductedCents: 1_000 }))).toEqual([]);
+    expect(kinds(document(0), backing({ lastSliceChangeAt: new Date("2026-06-30T00:00:00.000Z") }))).toEqual([["XERO_HOLDS_LESS", 3_000]]);
+  });
+
+  it("flags backed credit a merge moved to a member on another Xero contact", () => {
+    const moved = backing({ freeCentsByMember: new Map([["m1", 1_000], ["m2", 2_000], ["m3", 400]]) });
+    expect(kinds(document(3_400), moved)).toEqual([["CREDIT_ON_OTHER_CONTACT", 2_400]]);
+  });
+});

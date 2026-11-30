@@ -10,10 +10,17 @@ const h = vi.hoisted(() => ({
   findMany: vi.fn(),
   call: vi.fn(),
   client: vi.fn(),
+  // #5204: what the app's credit says each document backs; proved in `xero-cash-credit-backing.test.ts`.
+  backing: vi.fn(async (_db: unknown, ids: readonly string[]) =>
+    new Map(ids.map((id) => [id, { freeCentsByMember: new Map<string, number>(), unallocatedHeldCents: 0, deductedCents: 0, lastSliceChangeAt: null }]))),
 }));
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/prisma", () => ({ prisma: { xeroCashCredit: { findMany: h.findMany } } }));
 vi.mock("@/lib/xero-api-client", () => ({ callXeroApi: h.call, getAuthenticatedXeroClient: h.client }));
+vi.mock("@/lib/xero-cash-credit-backing", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/xero-cash-credit-backing")),
+  loadXeroCashCreditBacking: h.backing,
+}));
 
 import {
   applyXeroCashCreditSnapshot,
@@ -283,11 +290,18 @@ describe("listXeroCashCreditQueue with a stubbed database (#5204)", () => {
     documentDate, totalCents: 20_000, remainingCents: 12_345, syncedAt: READ_AT,
   });
 
-  function queueDb(rows: unknown[], cursor: unknown, members: unknown[], unsettled: { slices?: unknown[]; bookings?: unknown[]; operations?: unknown[] } = {}) {
+  function queueDb(
+    rows: unknown[],
+    cursor: unknown,
+    members: unknown[],
+    unsettled: { slices?: unknown[]; bookings?: unknown[]; operations?: unknown[] } = {},
+    backed: { ids?: string[]; documents?: unknown[]; holders?: unknown[] } = {},
+  ) {
     return {
-      xeroCashCredit: { findMany: vi.fn(async () => rows) },
+      memberCredit: { findMany: vi.fn(async () => (backed.ids ?? []).map((xeroCashCreditId) => ({ xeroCashCreditId }))) },
+      xeroCashCredit: { findMany: vi.fn(async (args: { select?: unknown }) => (args.select ? backed.documents ?? [] : rows)) },
       xeroSyncCursor: { findUnique: vi.fn(async () => cursor) },
-      member: { findMany: vi.fn(async () => members) },
+      member: { findMany: vi.fn(async (args: { where: { id?: unknown } }) => (args.where.id ? backed.holders ?? [] : members)) },
       memberCreditCashAllocation: { findMany: vi.fn(async () => unsettled.slices ?? []) },
       booking: { findMany: vi.fn(async () => unsettled.bookings ?? []) },
       xeroSyncOperation: { findMany: vi.fn(async () => unsettled.operations ?? []) },
@@ -343,6 +357,30 @@ describe("listXeroCashCreditQueue with a stubbed database (#5204)", () => {
     );
     expect(queue.rows).toHaveLength(1);
     expect(queue.rows[0]!.problems).toEqual([{ kind: "RETURN_FAILED", bookingId: "booking-1", cents: 5_000, message: lockedPeriod, operationId: "operation-1" }]);
+  });
+
+  it("keeps a used-up document listed while app credit still names it, with the mismatch and nothing left to convert", async () => {
+    h.backing.mockResolvedValueOnce(new Map([
+      ["row-op-1", { freeCentsByMember: new Map([["m1", 3_000]]), unallocatedHeldCents: 0, deductedCents: 0, lastSliceChangeAt: null }],
+      ["row-op-2", { freeCentsByMember: new Map([["m1", 2_000]]), unallocatedHeldCents: 0, deductedCents: 1_000, lastSliceChangeAt: null }],
+    ]));
+    const used = { ...row("op-1", "contact-1", null), remainingCents: 0 };
+    const deducted = { ...row("op-2", "contact-1", null), remainingCents: 5_000 };
+    const stub = queueDb([used, deducted], { lastSuccessfulSyncAt: READ_AT }, [], {}, {
+      ids: ["row-op-1", "row-op-2"],
+      documents: [used, deducted],
+      holders: [{ id: "m1", xeroContactId: "contact-1" }],
+    });
+
+    const queue = await listXeroCashCreditQueue(stub as never);
+
+    expect(stub.xeroCashCredit.findMany).toHaveBeenLastCalledWith(
+      expect.objectContaining({ where: { OR: [{ remainingCents: { gt: 0 } }, { id: { in: ["row-op-1", "row-op-2"] } }] } }),
+    );
+    expect(queue.rows.map((r) => [r.xeroDocumentId, r.mismatches.map((m) => [m.kind, m.cents]), r.convertibleCents])).toEqual([
+      ["op-1", [["XERO_HOLDS_LESS", 3_000]], 0],
+      ["op-2", [["APP_HOLDS_LESS", 1_000]], 3_000],
+    ]);
   });
 
   it("before any refresh shows an empty queue without looking up members", async () => {
