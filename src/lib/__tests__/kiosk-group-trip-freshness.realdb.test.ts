@@ -681,5 +681,110 @@ describe("kiosk Group Trip freshness race DB safety guard (#5239)", () => {
         ),
       ).toEqual({ groupBookingId: IDS.group, revision: 1 });
     });
+
+    it("re-queues a review-only lodge's Group Trip bookings once, and never an enforced one (#5572)", async () => {
+      const { requeueReviewOnlyGroupTripCoverage } = await import(
+        "@/lib/adult-member-hosting-policy-reconciliation"
+      );
+      const nights = ["2099-05-01", "2099-05-02"];
+      const allRows = () =>
+        observer.hostingCoverageReevaluation.count({
+          where: { sourceBookingId: { in: BOOKING_IDS } },
+        });
+      /** Rows a drain would still pick up and run from the start. */
+      const waiting = () =>
+        observer.hostingCoverageReevaluation.findMany({
+          where: {
+            sourceBookingId: { in: BOOKING_IDS },
+            processedAt: null,
+            attempts: 0,
+            claimToken: null,
+          },
+          select: { sourceBookingId: true, memberId: true, lodgeId: true, nights: true, cause: true },
+          orderBy: { sourceBookingId: "asc" },
+        });
+      const seed = (
+        sourceBookingId: string,
+        memberId: string,
+        state: { processedAt?: Date; attempts?: number },
+      ) =>
+        primary.hostingCoverageReevaluation.create({
+          data: {
+            sourceBookingId,
+            memberId,
+            lodgeId: IDS.lodge,
+            nights,
+            cause: "SYSTEM_CHANGE",
+            ...state,
+          },
+        });
+      const run = (dryRun = false) =>
+        requeueReviewOnlyGroupTripCoverage(primary, {
+          dryRun,
+          todayDateOnly: "2099-04-01",
+        });
+      const both = [
+        { sourceBookingId: IDS.joinerBooking, memberId: IDS.joinerMember, lodgeId: IDS.lodge, nights, cause: "SYSTEM_CHANGE" },
+        { sourceBookingId: IDS.organiserBooking, memberId: IDS.organiserMember, lodgeId: IDS.lodge, nights, cause: "SYSTEM_CHANGE" },
+      ];
+
+      expect(await run(), "the seeded lodge is ENFORCED: nothing to repair").toEqual({
+        queued: 0,
+        alreadyPending: 0,
+      });
+      expect(await allRows()).toBe(0);
+
+      await primary.adultMemberHostingPolicy.update({
+        where: { id: IDS.policy },
+        data: { mode: "ADMIN_REVIEW_REQUIRED", version: { increment: 1 } },
+      });
+      // What the queue of a club that has been running looks like: processed
+      // rows are never deleted, and a row that failed five times is retired.
+      // Neither will ever run again, so neither may stand in for the re-check.
+      await seed(IDS.joinerBooking, IDS.joinerMember, {
+        processedAt: new Date("2026-06-30T00:00:00.000Z"),
+        attempts: 1,
+      });
+      await seed(IDS.organiserBooking, IDS.organiserMember, { attempts: 5 });
+
+      expect(await run(true), "a dry run counts both and writes nothing").toEqual({
+        queued: 2,
+        alreadyPending: 0,
+      });
+      expect(await allRows()).toBe(2);
+
+      expect(
+        await run(),
+        "a processed row and a retired row do not count as queued",
+      ).toEqual({ queued: 2, alreadyPending: 0 });
+      expect(await waiting()).toEqual(both);
+
+      expect(
+        await run(),
+        "a re-run while the re-checks are waiting adds none",
+      ).toEqual({ queued: 0, alreadyPending: 2 });
+      expect(await allRows()).toBe(4);
+
+      // A row a worker holds may already have re-read its facts, and a row with
+      // fewer nights re-checks less than the booking: both are queued again.
+      await primary.hostingCoverageReevaluation.updateMany({
+        where: { sourceBookingId: IDS.joinerBooking, processedAt: null },
+        data: {
+          attempts: 1,
+          claimToken: "claim-held",
+          claimExpiresAt: new Date("2099-01-01T00:00:00.000Z"),
+        },
+      });
+      await primary.hostingCoverageReevaluation.updateMany({
+        where: { sourceBookingId: IDS.organiserBooking, attempts: 0 },
+        data: { nights: [nights[0]] },
+      });
+      expect(await run()).toEqual({ queued: 2, alreadyPending: 0 });
+      expect(await run(), "and that run is idempotent too").toEqual({
+        queued: 0,
+        alreadyPending: 2,
+      });
+      expect(await allRows()).toBe(6);
+    });
   },
 );

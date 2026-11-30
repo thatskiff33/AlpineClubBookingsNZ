@@ -2231,8 +2231,8 @@ total at apply).
   `INV-PAY-067`; occurrence lifecycle `INV-PAY-060` and `INV-PAY-068`;
   settlement routing `INV-PAY-061` and `INV-PAY-069`; the charging direction
   `INV-PAY-062`, `INV-PAY-070`, `INV-PAY-063`, `INV-PAY-071`, `INV-PAY-064` and
-  `INV-PAY-072`; the refund legs and the anchor `INV-PAY-065`; the fence and
-  the constraints `INV-PAY-066`; reopening, `INV-PAY-099`.
+  `INV-PAY-072`; the refund legs and the anchor `INV-PAY-065`; the retired
+  fence and constraints `INV-PAY-066`; reopening, `INV-PAY-099`.
 - **Late cash on a cancelled ORGANISATION-owned booking raises a hand-back task,
   never account credit** (#3369): an organisation has no ledger, so the money
   sits on the payments board and an admin is told.
@@ -2379,8 +2379,8 @@ _Legacy: settles tasks raised before #4317._
   reopening is an officer's own audited act and only from DISMISSED
   ([INV-PAY-099]). A
   replay cannot see a terminal row: the raise runs inside the caller's
-  transaction, and a new edit reaches the raise only after
-  `assertNoPendingEditFinancialReview` has confirmed nothing on the booking is
+  transaction, and a new edit reached the raise only after the pending-review
+  fence (retired by #4344 wave C2) had confirmed nothing on the booking was
   OPEN. Pinned by `edit-financial-review.test.ts` and
   `edit-financial-review-races.realdb.test.ts`.
 - **A stored night price is not proof of a sold price, which is why a human
@@ -2642,8 +2642,7 @@ _Legacy: settles tasks raised before #4317._
   `booking-payment.manual-refund-task.reopen` with a REQUIRED note, carrying who
   dismissed the row, when, and what they said — the claim clears all three from
   the row, so that entry is the only place they survive. Reopening re-arms
-  everything the OPEN status governs, including the pending-review fence
-  ([INV-PAY-066]) and the member-facing banner. An `EDIT_FINANCIAL_REVIEW` is
+  everything the OPEN status governs. An `EDIT_FINANCIAL_REVIEW` is
   the exception (#4343): refused before the claim, whether an officer or the
   machine dismissed it, and the finance queue does not offer it. Still-OPEN
   rows of that kind are closed by `bookings:edit-review-cleanup`. Home:
@@ -3106,13 +3105,11 @@ _Legacy: settles tasks raised before #4317._
 
 ## INV-PAY-066
 
-- **Live gating, for reviews raised before #4317 only.** **While a review is
-  OPEN, a money-affecting edit to that booking is refused** (#3032,
-  `assertNoPendingEditFinancialReview`), because pricing one
-  would mean starting from the amount under review. **All FOUR money-affecting
-  doors are fenced**: the batch edit, the date edit, the single-guest removal,
-  and `POST /api/bookings/[id]/guests`, which reprices inline in the route. Each is called inside the transaction, after the locks and the post-lock re-read, below authorisation and before any write, and each surfaces the 409 with its `code` above its handler's generic `ApiError` branch. Identity-only edits, credit elections, the price-preserving admin date
-  shift and consent-authority removals (owner decision D-14) are not fenced.
+- **No edit is gated on an open review** (#4344 wave C2). #3032's
+  pending-review fence refused a money-affecting edit while a review on the
+  booking was OPEN, at all four money-affecting doors. Wave C2 removed the fence
+  and its 409. That rests on no review being OPEN: #4343's clean-up settles
+  them, and the owner confirms its census reads zero before the release serves.
 - **Three database constraints, because prose is not enforcement** (migration
   `20260903010000`). An `EDIT_FINANCIAL_REVIEW` row must carry its
   `occurrenceKey` (`ManualRefundTask_edit_review_occurrence_key_present`) —
@@ -4579,19 +4576,20 @@ and what the primary invoice bills), **`INV-PAY-136`** (the edit's claim),
 - **An unlinked Internet Banking increase is asked for and billed on the
   primary invoice** (#5288; owner, 20 and 28 Nov 2026): a paid Internet
   Banking booking that credit paid in full, no primary invoice linked.
+- **Doors.** Every edit door reads `xeroBilledIncrease`, guest add
+  included (#5529).
 - **Who.** `mayBillIncreaseOnNewPrimaryInvoice`
   (`primary-invoice-bills-increase.ts`): an increase, no card ask, settled
   status, captured payment status, Internet Banking source, no invoice link,
   no bank cash recorded, not settled outside the app, not an organiser's
-  place. Bank cash stays `unasked`, for the treasurer: the invoice would bill
-  that transfer again.
+  place. Bank cash stays `unasked`, for the treasurer: the invoice would
+  re-bill it.
 - **The ask.** `primaryInvoiceDueCents`: what that invoice will show as due,
   price plus every recorded fee less the applied credit the allocation engine
   allocates (`unallocatedAppliedCents`), never one edit's increase. Nothing
-  due: no ask, no invoice. The "Booking Modified" email says "The amount now
-  due on this booking is $X by Internet Banking. This replaces any earlier
-  amount we asked for." (`internetBankingAskSentence`), with the payment
-  reference; a linked booking's edit keeps "additional". Nothing is minted.
+  due: no ask, no invoice. The "Booking Modified" email names it as the
+  amount now due (`internetBankingAskSentence`), with the payment reference;
+  a linked booking's edit keeps "additional". Nothing is minted.
 - **The bill.** After commit, the edit queues the primary invoice unemailed
   (`XERO_INVOICE_EMAIL_ASKED_BY_EDIT`: Xero's email precedes the allocation,
   showing the gross; an earlier `PENDING`/`FAILED` create takes it, #5552), then the
@@ -4605,5 +4603,6 @@ and what the primary invoice bills), **`INV-PAY-136`** (the edit's claim),
 - **Locks.** None new: the credit read follows the edit's locks; enqueues
   follow commit.
 - Pinned by `ib-unlinked-fee-ask.realdb.test.ts`,
+  `ib-unlinked-guest-add-ask.realdb.test.ts`,
   `booking-primary-invoice-claim.test.ts`,
   `xero-booking-edit-settlement.test.ts` and `booking-ledger-census.test.ts`.

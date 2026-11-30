@@ -23,6 +23,8 @@
 import { bookingWorthCents } from "@/lib/booking-payment-state";
 import { PaymentSource, PaymentStatus } from "@prisma/client";
 
+import { readXeroInvoiceOperationOutcome } from "@/lib/xero-booking-invoice-outcome";
+
 /** The Xero object-link role for a combined settlement invoice. */
 export const GROUP_SETTLEMENT_INVOICE_ROLE = "GROUP_SETTLEMENT_INVOICE";
 
@@ -66,15 +68,13 @@ export function groupSettlementInvoiceDisplay(
   if (!settlement.xeroInvoiceId) {
     return latestCreate?.status === "FAILED" ? "failed" : "preparing";
   }
-  const payload =
-    latestCreate?.responsePayload && typeof latestCreate.responsePayload === "object"
-      ? (latestCreate.responsePayload as Record<string, unknown>)
-      : null;
+  // #5420: "emailed" only where the stored row says Xero accepted the email. The
+  // keys this read before are stored as "[REDACTED]", so every finished invoice,
+  // one deliberately withheld included, displayed as emailed. A row finished
+  // before #4919 never recorded the acceptance and reads "raised".
   const emailed =
     latestCreate?.status === "SUCCEEDED" &&
-    payload?.invoiceEmail != null &&
-    payload.invoiceEmailWithheldByNoEmails !== true &&
-    payload.invoiceEmailWithheldForEnvironment !== true;
+    readXeroInvoiceOperationOutcome(latestCreate.responsePayload)?.invoiceEmailAccepted === true;
   return emailed ? "emailed" : "raised";
 }
 

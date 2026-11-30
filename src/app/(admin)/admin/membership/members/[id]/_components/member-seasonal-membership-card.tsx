@@ -161,7 +161,7 @@ function BookingSummaryBlock({
   return (
     <div className="rounded-md border border-border p-3">
       <div className="flex items-center justify-between gap-3">
-        <h3 className="text-sm font-medium text-foreground">{title}</h3>
+        <h4 className="text-sm font-medium text-foreground">{title}</h4>
         <Badge variant="secondary">{summary.count}</Badge>
       </div>
       {summary.count === 0 ? (
@@ -404,7 +404,7 @@ export function MemberSeasonalMembershipCard({
   return (
     <Card className={className}>
       <CardHeader>
-        <CardTitle className="text-base font-medium">
+        <CardTitle headingLevel={3} className="text-base font-medium">
           Seasonal Membership
         </CardTitle>
       </CardHeader>
