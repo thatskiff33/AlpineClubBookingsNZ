@@ -57,6 +57,8 @@ text the browser supplies, so it never stands in for the address.
 A page title or description containing a NUL character (a control character
 PostgreSQL cannot store) is refused when the member submits, with the message
 "Text cannot contain the NUL character", rather than failing as a server error.
+The same rule covers what an officer types when deciding a report: the
+resolution note and the reason for deleting a screenshot early.
 
 ### Screenshots taken by an officer
 

@@ -413,6 +413,30 @@ describe("issue reports API", () => {
     expect(mockedSendAdminIssueReportAlert).not.toHaveBeenCalled();
   });
 
+  // The NUL rule refuses that one character and nothing else: line breaks,
+  // emoji and macrons are ordinary report text and are stored as written.
+  it("stores a description with line breaks, an emoji and macrons unchanged", async () => {
+    const description =
+      "Whānau booking for Ōhakune:\n\n1. Tāne's age shows as 0\r\n2. The total is wrong 😕\tafter editing.";
+    const req = new NextRequest("http://localhost:3000/api/issue-reports", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        pageUrl: "http://localhost:3000/book",
+        pageTitle: "Tāpui | Whānau 🏔️",
+        description,
+      }),
+    });
+
+    const res = await POST(req);
+    expect(res.status).toBe(201);
+    expect(mockedIssueReportCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ description, pageTitle: "Tāpui | Whānau 🏔️" }),
+      }),
+    );
+  });
+
   it("rejects invalid screenshot payloads", async () => {
     const req = new NextRequest("http://localhost:3000/api/issue-reports", {
       method: "POST",
