@@ -99,7 +99,7 @@ export function captureChangeId(row: { bookingModificationId: string | null; rea
  * null): older member asks from before the stamp. A fixed set - every mint
  * since stamps its row - so it is read before any lock is taken.
  */
-function unattributedCapturesWhere(bookingId: string): Prisma.PaymentTransactionWhereInput {
+export function unattributedCapturesWhere(bookingId: string): Prisma.PaymentTransactionWhereInput {
   return {
     payment: { bookingId },
     kind: "ADDITIONAL",
@@ -304,7 +304,7 @@ export async function keptInvoiceBillsChangeCapture(
     where: {
       kind: "ADDITIONAL",
       stripePaymentIntentId: { not: null },
-      OR: [{ bookingModificationId }, { reason: buildEditFinancialReviewChargeReason(bookingModificationId) }],
+      OR: changeCaptureArms(bookingModificationId),
     },
     orderBy: [...LEDGER_ROWS_OLDEST_FIRST],
     select: { stripePaymentIntentId: true },

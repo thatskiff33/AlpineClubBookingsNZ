@@ -11,7 +11,8 @@ import { sendEmail } from "./core";
  * #5528 (`INV-PAY-166`, owner decision 27 Nov 2026, "invoice to follow"): the
  * number of the supplementary invoice an Internet Banking booking's change is
  * billed on, to the booking's owner, once Xero has created it. The "Booking
- * Modified" email said a separate invoice would follow (`internetBankingAskNote`).
+ * Modified" email said a separate invoice would follow (`internetBankingAskNote`);
+ * `sendSupplementaryInvoiceNotices` decides which invoices are told.
  *
  * Called by `createXeroSupplementaryInvoice` after the create returns. Durably
  * queued for the retry worker, keyed on the Xero invoice id, so a replayed
@@ -29,7 +30,8 @@ export async function sendBookingChangeInvoiceEmail(params: {
   checkIn: Date;
   checkOut: Date;
   invoiceId: string;
-  invoiceNumber?: string | null;
+  /** What the invoice is called: its number, or its Xero id where it has none (`sendSupplementaryInvoiceNotices`). */
+  invoiceNumber: string;
   /** The invoice's total: what it bills, unpaid. */
   amountCents: number;
   /** The booking's bank reference; the invoice number stands in for a payment that has none. */
@@ -43,8 +45,8 @@ export async function sendBookingChangeInvoiceEmail(params: {
     checkIn: params.checkIn,
     checkOut: params.checkOut,
     amountCents: params.amountCents,
-    xeroInvoiceNumber: params.invoiceNumber || params.invoiceId,
-    paymentReference: params.paymentReference || params.invoiceNumber || params.invoiceId,
+    xeroInvoiceNumber: params.invoiceNumber,
+    paymentReference: params.paymentReference || params.invoiceNumber,
   };
   return sendEmail({
     to: params.email,

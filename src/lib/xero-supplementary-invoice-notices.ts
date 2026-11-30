@@ -7,15 +7,18 @@
  *
  * - A group organiser's extra invoice (#4299, `INV-PAY-148`): the organiser,
  *   for what is still owed after any waiver reserved while it was queued.
- * - An Internet Banking member's change (#5528, `INV-PAY-166`, owner decision
+ * - An Internet Banking booking's member (#5528, `INV-PAY-166`, owner decision
  *   27 Nov 2026, "invoice to follow"): the "Booking Modified" email said a
- *   separate invoice would follow, and its number exists only now.
+ *   separate invoice would follow, and its number exists only now. Every
+ *   invoice raised unpaid for the member to pay by bank is told this way - a
+ *   second ask's (#3193) and a primary invoice's gap (#3980) too - as no
+ *   other email carries its number.
  */
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { bookingOwner } from "@/lib/booking-owner";
 import type { ClubFormat } from "@/lib/club-format";
-import { changeCaptureArms } from "@/lib/additional-capture-receipt-link";
+import { changeCaptureArms, unattributedCapturesWhere } from "@/lib/additional-capture-receipt-link";
 import { sendBookingChangeInvoiceEmail } from "@/lib/email/booking-change-invoice";
 import { sendGroupOrganiserExtraInvoiceEmail } from "@/lib/email/groups";
 import logger from "@/lib/logger";
@@ -30,7 +33,8 @@ export async function sendSupplementaryInvoiceNotices(input: {
   booking: InvoicedBooking;
   organiserBilling: OrganiserBilling | null;
   bookingModificationId: string;
-  modificationType: string | null | undefined;
+  /** The change's row, where it has one. */
+  bookingModification: { createdAt: Date; modificationType: string } | null;
   invoice: { invoiceID: string; invoiceNumber?: string | null };
   netAmountCents: number;
   /**
@@ -40,6 +44,8 @@ export async function sendSupplementaryInvoiceNotices(input: {
   requestedRecordPayment: boolean;
 }, format: ClubFormat): Promise<void> {
   const { booking, organiserBilling, bookingModificationId, invoice, netAmountCents } = input;
+  // Xero numbers every invoice it creates; its id stands in for a missing one.
+  const invoiceNumber = invoice.invoiceNumber || invoice.invoiceID;
   if (organiserBilling) {
     // F4: a cancel or reduction may already have reserved a waiver of this
     // invoice while it was queued. The organiser is told only what is still
@@ -53,10 +59,10 @@ export async function sendSupplementaryInvoiceNotices(input: {
         billing: organiserBilling,
         bookingModificationId,
         invoiceId: invoice.invoiceID,
-        invoiceNumber: invoice.invoiceNumber,
+        invoiceNumber,
         amountCents: dueCents,
         placeName: `${place.firstName} ${place.lastName}`.trim(),
-        modificationType: input.modificationType ?? "BATCH_MODIFY",
+        modificationType: input.bookingModification?.modificationType ?? "BATCH_MODIFY",
       }, format);
     }
     return;
@@ -65,7 +71,13 @@ export async function sendSupplementaryInvoiceNotices(input: {
   // card, whose invoice an officer's retry also raises unpaid where the
   // capture's own receipt records the payment.
   if (input.requestedRecordPayment || booking.payment?.source !== "INTERNET_BANKING") return;
-  if (await changeWasAskedOfCard(bookingModificationId)) return;
+  if (await changeWasAskedOfCard(booking.id, bookingModificationId, input.bookingModification?.createdAt ?? null)) return;
+  // A booking cancelled while the invoice was queued is settled by its
+  // cancellation, whose own email says what is owed or refunded.
+  if (booking.status === "CANCELLED") {
+    logger.info({ bookingId: booking.id, invoiceId: invoice.invoiceID }, "Not sending a cancelled booking's change invoice number");
+    return;
+  }
   const owner = bookingOwner(booking);
   if (!owner.member.email) {
     logger.warn({ bookingId: booking.id, invoiceId: invoice.invoiceID }, "No address to send an Internet Banking change's invoice number to");
@@ -79,7 +91,7 @@ export async function sendSupplementaryInvoiceNotices(input: {
     checkIn: booking.checkIn,
     checkOut: booking.checkOut,
     invoiceId: invoice.invoiceID,
-    invoiceNumber: invoice.invoiceNumber,
+    invoiceNumber,
     amountCents: netAmountCents,
     paymentReference: booking.payment.reference,
     lodgeId: booking.lodgeId,
@@ -89,11 +101,21 @@ export async function sendSupplementaryInvoiceNotices(input: {
 /**
  * Whether a booking change was put to a card - an Internet Banking booking
  * paid with credit is asked by card (#3502) - so its invoice is no Internet
- * Banking ask of the member's, however it was raised.
+ * Banking ask of the member's, however it was raised. A card ask from before
+ * captures were stamped with their change (`unattributedCapturesWhere`) names
+ * none, so one taken since this change was made counts as this change's: the
+ * doubt is settled toward not asking for money a card may have paid.
  */
-async function changeWasAskedOfCard(bookingModificationId: string): Promise<boolean> {
+async function changeWasAskedOfCard(bookingId: string, bookingModificationId: string, changedAt: Date | null): Promise<boolean> {
   const asks = await prisma.paymentTransaction.count({
-    where: { kind: "ADDITIONAL", source: "STRIPE", OR: changeCaptureArms(bookingModificationId) },
+    where: {
+      kind: "ADDITIONAL",
+      source: "STRIPE",
+      OR: [
+        ...changeCaptureArms(bookingModificationId),
+        { ...unattributedCapturesWhere(bookingId), ...(changedAt ? { createdAt: { gte: changedAt } } : {}) },
+      ],
+    },
   });
   return asks > 0;
 }

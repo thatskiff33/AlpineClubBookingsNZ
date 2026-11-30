@@ -339,7 +339,8 @@ export async function sendGroupOrganiserExtraInvoiceEmail(params: {
   };
   bookingModificationId: string;
   invoiceId: string;
-  invoiceNumber?: string | null;
+  /** What the invoice is called: its number, or its Xero id where it has none (`sendSupplementaryInvoiceNotices`). */
+  invoiceNumber: string;
   /** What the organiser still owes on the invoice, after any waiver already reserved. */
   amountCents: number;
   placeName: string;
@@ -353,7 +354,7 @@ export async function sendGroupOrganiserExtraInvoiceEmail(params: {
     joinerName: params.placeName,
     changeSummary: bookingModificationTypeLabel(params.modificationType),
     amountCents: params.amountCents,
-    xeroInvoiceNumber: params.invoiceNumber || params.invoiceId,
+    xeroInvoiceNumber: params.invoiceNumber,
   };
   return sendEmail({
     to: params.billing.organiser.email,

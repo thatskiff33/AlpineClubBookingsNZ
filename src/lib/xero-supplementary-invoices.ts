@@ -547,9 +547,8 @@ export async function createXeroSupplementaryInvoice(params: {
     }
 
     // Who is told this invoice's number: the organiser (#4299) or an Internet Banking member (#5528).
-    await sendSupplementaryInvoiceNotices({ booking, organiserBilling, bookingModificationId, netAmountCents,
-      invoice: { invoiceID: createdInvoiceId, invoiceNumber: created.invoiceNumber },
-      modificationType: bookingModification?.modificationType, requestedRecordPayment }, params.format);
+    await sendSupplementaryInvoiceNotices({ booking, organiserBilling, bookingModificationId, bookingModification, netAmountCents,
+      invoice: { invoiceID: createdInvoiceId, invoiceNumber: created.invoiceNumber }, requestedRecordPayment }, params.format);
     await completeXeroSyncOperation(operationClaim!, {
       status: paymentError ? "PARTIAL" : "SUCCEEDED",
       responsePayload: {

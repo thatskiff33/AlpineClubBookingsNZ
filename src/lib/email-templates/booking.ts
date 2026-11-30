@@ -38,6 +38,7 @@ import {
   formatCents,
   heading,
   infoTable,
+  invoiceQueryContactSentence,
   layout,
   multilineBlock,
   muted,
@@ -600,7 +601,7 @@ export function bookingChangeInvoiceTemplate(data: {
       { label: "Payment reference", value: escapeHtml(data.paymentReference) },
     ])}
     ${paragraph("Please quote the payment reference above when you pay, so the club can match your payment to your booking.")}
-    ${supportContactSentence("If you need the club's bank details or think this invoice is wrong, contact the club at ")}
+    ${invoiceQueryContactSentence()}
     ${button("View Booking", BASE_URL + "/bookings")}
   `);
 }
