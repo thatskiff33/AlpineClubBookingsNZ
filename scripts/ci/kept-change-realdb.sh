@@ -57,6 +57,8 @@ files=(
   src/lib/__tests__/kiosk-group-trip-freshness.realdb.test.ts
   # #5419: an officer's Retry of a released joining fee invoice row sends the queued amount.
   src/lib/__tests__/xero-stuck-queued-request.realdb.test.ts
+  # #5008: the deposit settle through the manual arm of the settlement body.
+  src/lib/__tests__/deposit-settle.realdb.test.ts
   # #5517: a bounce read from the club's mailbox, through the real job, rule,
   # settings and credential store, with the IMAP connection faked.
   src/lib/email/__tests__/bounce-mailbox.realdb.test.ts

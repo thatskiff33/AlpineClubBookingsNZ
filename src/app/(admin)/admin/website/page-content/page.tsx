@@ -24,7 +24,7 @@ export default function PageContentAdminPage() {
 
       <Card>
         <CardHeader>
-          <CardTitle>Editable Pages</CardTitle>
+          <CardTitle headingLevel={2}>Editable Pages</CardTitle>
           <CardDescription>
             Add pages, edit content, and set the menu order shown on the public
             website header.
@@ -36,7 +36,7 @@ export default function PageContentAdminPage() {
       </Card>
       <Card>
         <CardHeader>
-          <CardTitle>Public fee and policy blocks</CardTitle>
+          <CardTitle headingLevel={2}>Public fee and policy blocks</CardTitle>
           <CardDescription>Explicitly enable the authoritative data families that Page Content tokens may publish.</CardDescription>
         </CardHeader>
         <CardContent><PublicContentSettingsPanel /></CardContent>

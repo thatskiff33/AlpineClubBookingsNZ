@@ -23,7 +23,10 @@ vi.mock("sonner", () => ({
   toast: { success: vi.fn(), error: vi.fn() },
 }));
 
-import { ClubIdentityPanel } from "@/components/admin/club-identity-panel";
+import {
+  CLUB_IDENTITY_TITLE,
+  ClubIdentityPanel,
+} from "@/components/admin/club-identity-panel";
 import { ADMIN_FORBIDDEN_SAVE_REASON } from "@/components/admin/view-only-action";
 
 const SETTINGS = {
@@ -312,7 +315,7 @@ describe("ClubIdentityPanel — staged Edit → Save/Cancel (#3976)", () => {
 
     await waitFor(() =>
       expect(document.activeElement).toBe(
-        screen.getByRole("region", { name: "Club identity" }),
+        screen.getByRole("region", { name: CLUB_IDENTITY_TITLE }),
       ),
     );
   });

@@ -2606,7 +2606,7 @@ describe("the registry is inert", () => {
     "src/lib/csp.ts":
       "C11 part 1 (#4808): the preview and builder CSP allowlists hold each page's old path and hub path",
     "src/components/ui/__tests__/card-title-classification-census.test.ts":
-      "#5216: each forbidden pre-move Finance, Bookings, Fees & booking rules or Members folder is a moved page's old path",
+      "#5216: each forbidden pre-move Finance, Bookings, Fees & booking rules, Members, Website, Messages or System folder is a moved page's old path",
   };
   const SOURCE = /\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs)$/;
   const IMPORT = /(?:\bfrom\s*|\bimport\s*\(\s*|\brequire\s*\(\s*|^\s*import\s+)["'][^"']*admin-hubs(?:\/[^"']*)?["']/m;
