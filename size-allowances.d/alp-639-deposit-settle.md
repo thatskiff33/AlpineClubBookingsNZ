@@ -21,7 +21,7 @@ reason: the deposit shares every manual refusal and the amount law, then hands
   amount check it replaces for a deposit.
 
 function: src/lib/payment-reconciliation.ts#reverseManualBookingPayment
-lines: 439
+lines: 436
 reason: the refusal of a deposit-settled booking sits with the reversal's
   other refusals, before anything is written.
 
