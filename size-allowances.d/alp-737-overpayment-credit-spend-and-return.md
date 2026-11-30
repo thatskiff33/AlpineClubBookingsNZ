@@ -16,7 +16,7 @@ reason: the restore and the give-back hand overpayment cents back in the same
   invoice itself.
 
 file: src/lib/xero-inbound/credit-note-repairs.ts
-lines: 956
+lines: 965
 reason: the inbound allocation reconcile counts overpayment-covered cents in
   the same read that already counts note slices and unstamped rows; a
   separate reader would let the two figures be taken at different moments.
@@ -27,7 +27,7 @@ reason: the overpayment return is retried through the same applied-credit
   requeue path as the allocation and the deallocation, one branch beside each.
 
 function: src/lib/xero-inbound/credit-note-repairs.ts#repairAccountCreditAllocationBusinessState
-lines: 390
+lines: 396
 reason: the overpayment-covered cents join the parallel read of the ledger
   figures this function already compares with Xero's allocation.
 
