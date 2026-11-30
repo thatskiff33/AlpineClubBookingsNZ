@@ -15,7 +15,7 @@ import {
   emailRetryClaimWhere,
 } from "@/lib/email/retry-selection";
 import { retireReplayableEmailRow, type RetiredEmailBodies } from "@/lib/email/retire-replayable";
-import { sentEmailIdsFromResult } from "@/lib/email/provider-message-id";
+import { tagOutgoingEmail, type SentEmailIds } from "@/lib/email/provider-message-id";
 import { replayStillWanted } from "@/lib/email/retry-still-wanted";
 import {
   describeDeliveryDecision,
@@ -119,7 +119,7 @@ type ReplayClaim = { id: string } & ReturnType<typeof replayClaimState>;
  * went out (F33, #1885). A write that misses is only logged (#5569): the email
  * went out, and the row belongs to whatever settled it.
  */
-async function recordReplaySent(claim: ReplayClaim, sentIds: Partial<ReturnType<typeof sentEmailIdsFromResult>> = {}): Promise<void> {
+async function recordReplaySent(claim: ReplayClaim, sentIds: Partial<SentEmailIds> = {}): Promise<void> {
   try {
     const { count } = await prisma.emailLog.updateMany({
       where: claim,
@@ -627,6 +627,7 @@ export async function retryFailedEmails(): Promise<{
     }
 
     let result: SentMessageInfo;
+    const serviceTag = tagOutgoingEmail(mailService); // #5520: how its reports name it
     try {
       const attachments = await retryCalendarRemovalAttachments(emailLog);
       const deliveryHtml = calendarRemovalRetryHtml(retryHtml, emailLog.templateName, attachments.length > 0);
@@ -637,6 +638,7 @@ export async function retryFailedEmails(): Promise<{
         html: deliveryHtml,
         text: htmlToPlainText(deliveryHtml),
         attachments,
+        ...serviceTag.mailOptions,
       });
     } catch (err) {
       await recordReplayFailure({ emailLog, claim: replayClaim, err });
@@ -646,7 +648,7 @@ export async function retryFailedEmails(): Promise<{
 
     // The provider accepted the message. At-most-once beats a duplicate
     // money-adjacent email: see `recordReplaySent`.
-    await recordReplaySent(replayClaim, sentEmailIdsFromResult(mailService, result));
+    await recordReplaySent(replayClaim, serviceTag.sentIds(result));
     succeeded++;
   }
 

@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   switchOn: { value: true },
+  moduleOn: { value: false },
   requireAdmin: vi.fn(),
   isFullAdmin: vi.fn(),
   requireRecentAuth: vi.fn(),
@@ -15,6 +16,9 @@ vi.mock("@/lib/officer-sign-in-switch", () => ({
   get OFFICER_SIGN_IN_ENFORCED() {
     return mocks.switchOn.value;
   },
+}));
+vi.mock("@/lib/module-settings", () => ({
+  loadEffectiveModuleFlags: async () => ({ twoFactor: mocks.moduleOn.value }),
 }));
 vi.mock("@/lib/session-guards", () => ({ requireAdmin: mocks.requireAdmin }));
 vi.mock("@/lib/access-roles", () => ({ isFullAdmin: mocks.isFullAdmin }));
@@ -44,6 +48,7 @@ function call(memberId = TARGET_ID) {
 describe("POST /api/admin/security/two-factor-reset/[memberId] (#4618)", () => {
   beforeEach(() => {
     mocks.switchOn.value = true;
+    mocks.moduleOn.value = false;
     mocks.requireAdmin.mockReset().mockResolvedValue({
       ok: true,
       session: { user: { id: ADMIN_ID } },
@@ -61,11 +66,60 @@ describe("POST /api/admin/security/two-factor-reset/[memberId] (#4618)", () => {
     mocks.loggerError.mockReset();
   });
 
-  it("is not found while the release switch is off, and touches nothing", async () => {
+  it("is not found while the module and the release switch are both off, and touches nothing", async () => {
     mocks.switchOn.value = false;
     expect((await call()).status).toBe(404);
     expect(mocks.requireAdmin).not.toHaveBeenCalled();
     expect(mocks.clearMemberSecondFactors).not.toHaveBeenCalled();
+  });
+
+  // Owner decision, 30 Nov 2026 (#4620): the module alone opens the way back.
+  describe("with the club-wide module on and the release switch off", () => {
+    beforeEach(() => {
+      mocks.switchOn.value = false;
+      mocks.moduleOn.value = true;
+    });
+
+    it("lets a Full Admin reset a member, audited as that admin, and emails them", async () => {
+      expect((await call()).status).toBe(200);
+      expect(mocks.clearMemberSecondFactors).toHaveBeenCalledWith(
+        expect.objectContaining({
+          memberId: TARGET_ID,
+          actor: { kind: "admin", memberId: ADMIN_ID },
+        }),
+      );
+      expect(mocks.sendOfficerFactorResetEmail).toHaveBeenCalledWith(
+        "officer@example.com",
+        "Ola",
+      );
+    });
+
+    it("keeps every guard: Support & System edit, Full Admin, fresh proof, not yourself", async () => {
+      mocks.requireAdmin.mockResolvedValueOnce({
+        ok: false,
+        response: NextResponse.json({ error: "Forbidden" }, { status: 403 }),
+      });
+      expect((await call()).status).toBe(403);
+
+      mocks.isFullAdmin.mockReturnValueOnce(false);
+      expect((await call()).status).toBe(403);
+
+      mocks.requireRecentAuth.mockResolvedValueOnce({
+        ok: false,
+        response: NextResponse.json({ code: "REAUTH_REQUIRED" }, { status: 403 }),
+      });
+      const stale = await call();
+      expect(stale.status).toBe(403);
+      await expect(stale.json()).resolves.toEqual({ code: "REAUTH_REQUIRED" });
+
+      expect((await call(ADMIN_ID)).status).toBe(400);
+      expect(mocks.clearMemberSecondFactors).not.toHaveBeenCalled();
+    });
+  });
+
+  it("asks for the fresh proof even while the release switch is off", async () => {
+    await call();
+    expect(mocks.requireRecentAuth).toHaveBeenCalledWith({ whileReleaseOff: true });
   });
 
   it("asks requireAdmin for Support & System edit and returns its refusal", async () => {

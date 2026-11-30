@@ -10,8 +10,10 @@ use.
 
 Do not open a public issue for a suspected vulnerability.
 
-Use GitHub private vulnerability reporting or a GitHub security advisory when
-available. If private reporting is unavailable, contact the repository
+Report it privately through GitHub's private vulnerability reporting form for
+this repository:
+<https://github.com/thatskiff33/AlpineClubBookingsNZ/security/advisories/new>.
+If private reporting is unavailable, contact the repository
 maintainers through a private channel first and avoid including secrets,
 personal data, or exploit details in public comments.
 

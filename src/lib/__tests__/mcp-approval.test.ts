@@ -176,6 +176,20 @@ describe("mcpApprovingSignIn", () => {
     expect(mcpApprovingSignIn(user({ twoFactorRequired: true, twoFactorVerified: false }))?.twoFactorVerified).toBe(false);
   });
 
+  // ALP-810: an officer's sign-in challenge counts as the module's does, so a
+  // connection approved after it keeps passing the same rule as the browser.
+  it("counts a passed officer sign-in challenge with the module off", () => {
+    const user = (extra: object) => ({ ...(memberUser as object), ...extra }) as never;
+    expect(
+      mcpApprovingSignIn(user({ twoFactorRequired: false, officerSignInChallenge: true, twoFactorVerified: true }))
+        ?.twoFactorVerified,
+    ).toBe(true);
+    expect(
+      mcpApprovingSignIn(user({ twoFactorRequired: false, officerSignInChallenge: true, twoFactorVerified: false }))
+        ?.twoFactorVerified,
+    ).toBe(false);
+  });
+
   it("is absent for a session that does not say when it signed in", () => {
     expect(mcpApprovingSignIn({ ...(memberUser as object), sessionIssuedAt: undefined } as never)).toBeNull();
   });

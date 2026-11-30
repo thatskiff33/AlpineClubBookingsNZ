@@ -27,6 +27,7 @@ import { createHmac, timingSafeEqual } from "crypto";
 import type { BookingStatus } from "@prisma/client";
 import { getAppBaseUrl, sanitizeEmailHref } from "@/lib/app-url";
 import { escapeHtml } from "@/lib/email-templates/escape";
+import { buildBookingCalendarLink } from "@/lib/email-token-links";
 import { emailPalette } from "@/lib/email-theme";
 import {
   addDaysDateOnly,
@@ -308,7 +309,7 @@ export function bookingIcsDownloadUrl(stay: BookingCalendarStay): string {
   const token = bookingCalendarToken(stay.bookingId, expiresAtSeconds);
   // /api/booking-calendar, NOT /api/calendar — that prefix is module-gated
   // behind the eventsCalendar flag, and this link belongs to bookings.
-  return `${getAppBaseUrl()}/api/booking-calendar/${stay.bookingId}?token=${token}&exp=${expiresAtSeconds}`;
+  return buildBookingCalendarLink({ bookingId: stay.bookingId, token, expiresAtSeconds });
 }
 
 export function bookingCalendarLinks(input: {

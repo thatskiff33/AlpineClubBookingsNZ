@@ -698,8 +698,9 @@ refunds keep the applied rows) or settled without cash (the fully-credit-covered
 $0 SUCCEEDED payment, whose cancel takes the paid path and may tier the restore
 to 0). The daily credit-reconciliation cron alerts
 (alert-only, no auto-heal — a post-fix hit is a new regression) on any CANCELLED
-booking still holding orphaned applied credit, and
-`scripts/backfill-orphaned-applied-credits.ts` heals pre-fix orphans.
+booking still holding orphaned applied credit, Stuck States lists each one
+(`INV-PAY-166`), and `scripts/backfill-orphaned-applied-credits.ts` heals
+pre-fix orphans.
 
 ### BookingEvent Scope
 
@@ -4532,8 +4533,12 @@ review queue marks an `UNCONFIRMED` row "May already have been delivered"; its
 
 Bounce and complaint reports (#5469, owner decisions of 27 and 28 Nov 2026,
 `INV-INT-044`). Each mail service's report becomes one neutral event
-(`email/delivery-feedback.ts`; SES's adapter is `email/ses-feedback.ts`), and
-one rule acts on it. It records the address's suppression as before: a
+(`email/delivery-feedback.ts`; SES's adapter is `email/ses-feedback.ts`, and
+SMTP2GO's, Mailgun's, Postmark's, SendGrid's and Resend's are in
+`email/mail-feedback/` behind one authenticated webhook, #5520 and
+`INV-INT-047`), and one rule acts on it. A relay service's deferral, a delay
+it is still retrying, is not a bounce and changes nothing; nor is the service
+declining to send to an address already on its own suppression list. It records the address's suppression as before: a
 complaint or a permanent bounce suppresses at once, a temporary bounce from
 the second on, decided by the event's kind (the provider's labels are kept
 for display only). A bounce, permanent or temporary, moves to `BOUNCED` only
@@ -4567,9 +4572,14 @@ again toward suppression, and finds the alert's claim kept (`INV-INT-039`).
 Which row a report names: the one whose `providerMessageId` matches the id
 the service gave the message. Both send paths store that id from the
 server's reply to a successful send (`email/provider-message-id.ts`, one entry
-per recognised service; only SES, recognised from `USE_AWS_SES`, whose reply is
+per recognised service; SES, recognised from `USE_AWS_SES`, whose reply is
 `250 Ok <id>`), only in SES's documented shape (hex groups joined by hyphens,
-at most 128 characters, lower-cased); any other reply stores nothing. When no
+at most 128 characters, lower-cased); any other reply stores nothing. A relay
+service `EMAIL_RELAY_SERVICE` declares (#5520) is read the same way: SMTP2GO's
+`250 OK id=<id>` and SendGrid's `250 Ok: queued as <id>`, kept in their letter
+case; Mailgun and Resend name no id, so their emails are found by Message-ID;
+and each Postmark send carries an id the app makes, as Postmark metadata,
+which the row stores and Postmark's reports return. When no
 row has the report's id, the row whose `messageId` the report carries is
 matched instead, whatever id it stored (a Message-ID names one message): the
 Message-ID header the mail library generated, which SES replaces on the way out and
@@ -6264,10 +6274,12 @@ To verify: `saved-card-charge-claim.test.ts`, `cron-confirm-pending.test.ts`
 ## Two-Factor Login Lifecycle
 
 ```text
-password accepted -> JWT session issued with twoFactorVerified=false
-module off -> session treated verified for normal routing
+password, emailed link or Google accepted -> JWT session issued with twoFactorVerified=false
+no challenge owed (signInChallengeOwed: module off, no officer challenge) -> session treated verified for normal routing
 module on + unenrolled -> protected layout redirects to /login/enroll
 module on + enrolled -> protected layout redirects to /login/verify
+required officer with an app or passkey (officerSignInChallenge, module on or off) -> /login/verify (ALP-810)
+  app code, passkey or recovery code -> verified; emailed code -> 403, not counted, session stays unverified
 valid TOTP/email/recovery code -> server mints `<KIND>.<secret>` (the whole token is hashed, short TTL)
 TOTP code -> its time step claimed once (stored step null or lower, and no lock in force -> set; else refused as a wrong code)
 session update carrying that token -> jwt callback consumes it -> twoFactorVerified=true
@@ -6340,7 +6352,9 @@ challenge claims, and one of two counter updates).
 
 Who must hold an authenticator app or a passkey (`INV-AUTH-012`). The
 requirement is recomputed on every session refresh. Nothing here runs until
-#4620 sets `OFFICER_SIGN_IN_ENFORCED`.
+#4620 sets `OFFICER_SIGN_IN_ENFORCED`, except the reset: it also runs while
+the club-wide module is on (`factorResetAvailable`), for any member, and
+stamps no grace until the switch is on.
 
 ```text
 not required -> required: becomes Full Admin, gains a role that requires it, or the club turns the policy on
@@ -6356,6 +6370,8 @@ reset -> gated: the next sign-in of a required officer; no new grace period
 reset -> in grace: a member reset before the rule reached them, on first exposure
 reset -> enrolled: enrolment from a session issued after the reset; an older session gets 409
 required -> not required: the role or policy goes, or the member can no longer sign in
+enrolled, any sign-in -> challenge owed until an app code, a passkey or a recovery code passes (ALP-810)
+challenge owed, a factor held -> no new factor enrolled until it passes; nothing held -> enrolment open (ALP-810)
 ```
 
 To verify: `officer-two-factor-required.test.ts` (who is required, grace on the
@@ -6363,7 +6379,9 @@ club calendar at 0, 14 and 60 days, no grace after a reset, first grace for a
 member reset before promotion),
 `officer-two-factor-gate-callers.test.ts` (the allowlist and every gate
 caller), `officer-factor-reset-route.test.ts` (each refusal of the reset
-route), and `webauthn.test.ts` (the last passkey is kept, under the member lock).
+route), `webauthn.test.ts` (the last passkey is kept, under the member lock),
+and `officer-lockout-walk.test.ts` (who is challenged at sign-in, module on and
+off, how each factor state finishes, and that each still gets in).
 
 ## Password Sign-In Throttle (#4609)
 

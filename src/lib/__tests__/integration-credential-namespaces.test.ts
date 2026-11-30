@@ -21,11 +21,12 @@ const unregistered: IntegrationCredentialNamespace = "unregistered-provider";
 void unregistered;
 
 describe("integration credential namespaces", () => {
-  it("includes the nine namespaces in use, including system-managed stores", () => {
-    expect(INTEGRATION_CREDENTIAL_NAMESPACES).toHaveLength(9);
-    expect(new Set(INTEGRATION_CREDENTIAL_NAMESPACES).size).toBe(9);
+  it("includes the ten namespaces in use, including system-managed stores", () => {
+    expect(INTEGRATION_CREDENTIAL_NAMESPACES).toHaveLength(10);
+    expect(new Set(INTEGRATION_CREDENTIAL_NAMESPACES).size).toBe(10);
     expect(isIntegrationCredentialNamespace("mirotalk")).toBe(true);
     expect(isIntegrationCredentialNamespace("xero-oauth")).toBe(true);
+    expect(isIntegrationCredentialNamespace("mail-feedback")).toBe(true);
   });
 
   it("narrows request input and refuses unknown or prototype property names", () => {

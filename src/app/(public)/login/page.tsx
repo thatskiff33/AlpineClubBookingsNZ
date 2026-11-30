@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
 import { auth } from "@/lib/auth";
+import { signInChallengeOwed } from "@/lib/officer-two-factor-claims";
 import {
   getExplicitCallbackUrl,
   isValidAuthBounceRef,
@@ -79,7 +80,7 @@ export default async function LoginPage({
     // re-resolved at /login/verify and /login/enroll from the fully-authed
     // session, so every entry into the detour resolves the default the SAME way
     // and a flow-materialised default is never re-read as explicit (D-D4).
-    if (session.user.twoFactorRequired && !session.user.twoFactorVerified) {
+    if (signInChallengeOwed(session.user) && !session.user.twoFactorVerified) {
       const query = new URLSearchParams();
       if (explicitCallbackUrl) {
         query.set("callbackUrl", explicitCallbackUrl);
