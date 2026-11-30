@@ -43,15 +43,6 @@ function readFields(request: WebhookRequestParts): Record<string, unknown> | nul
   return parseJsonObject(request.rawBody);
 }
 
-/**
- * WHAT ONE REPORT IS, FOR THE LEASE. SMTP2GO documents `id` only as "the
- * unique id for the webhook", which may name the club's webhook rather than
- * this report, so it identifies nothing here: were it the same on every
- * report, the first bounce would make every later one a duplicate. A report
- * is the email, the recipient, the event and the time it happened, all of
- * which a redelivery repeats. Hashed, so no address is kept in a lease row.
- * A report missing the email id or the time falls back to the body's digest.
- */
 /** The address the report is about; none when the report does not single one out. */
 function reportRecipient(fields: Record<string, unknown>): string | null {
   const rcpt = text(fields.rcpt);
@@ -61,6 +52,16 @@ function reportRecipient(fields: Record<string, unknown>): string | null {
   return only && others.length === 0 ? only : null;
 }
 
+/**
+ * WHAT ONE REPORT IS, FOR THE LEASE. SMTP2GO documents `id` only as "the
+ * unique id for the webhook", which may name the club's webhook rather than
+ * this report, so it identifies nothing here: were it the same on every
+ * report, the first bounce would make every later one a duplicate. A report
+ * is the email, the recipient, the event and the time it happened, all of
+ * which a redelivery repeats. Hashed, so no address is kept in a lease row.
+ * A report missing the email id, the event or the time falls back to the
+ * body's digest.
+ */
 function reportKey(fields: Record<string, unknown>, rawBody: string): string {
   const emailId = text(fields.email_id);
   const time = text(fields.time);

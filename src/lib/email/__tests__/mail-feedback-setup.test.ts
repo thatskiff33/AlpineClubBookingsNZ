@@ -16,6 +16,7 @@ vi.mock("@/lib/integration-credentials", () => ({
   readIntegrationCredentialRow: mocks.readIntegrationCredentialRow,
 }));
 
+import { getConnectedMailFeedbackServices } from "@/lib/email/mail-feedback/credentials";
 import { getMailFeedbackSetup } from "@/lib/email/mail-feedback/setup";
 
 const SET_AT = new Date("2026-06-30T00:00:00.000Z");
@@ -113,5 +114,24 @@ describe("getMailFeedbackSetup (#5520)", () => {
     const setup = await getMailFeedbackSetup({ ...RELAY, EMAIL_RELAY_SERVICE: "postmark" });
 
     expect(setup).toMatchObject({ kind: "relay", secretState: "not_set", unusedSecrets: [] });
+  });
+});
+
+describe("getConnectedMailFeedbackServices (#5520)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    storeHolds([]);
+  });
+
+  it("MUTATION: a stored secret that no longer decrypts does not count as connected", async () => {
+    storeHolds(["postmark_webhook_password", "mailgun_signing_key"], ["mailgun_signing_key"]);
+
+    await expect(getConnectedMailFeedbackServices()).resolves.toEqual(["postmark"]);
+  });
+
+  it("counts nothing as connected when the only stored secret no longer decrypts", async () => {
+    storeHolds(["postmark_webhook_password"], ["postmark_webhook_password"]);
+
+    await expect(getConnectedMailFeedbackServices()).resolves.toEqual([]);
   });
 });

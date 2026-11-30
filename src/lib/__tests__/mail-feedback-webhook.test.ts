@@ -224,6 +224,19 @@ describe("the relay services' bounce and complaint webhook (#5520)", () => {
       expect(undeclared).toEqual(connected);
       expect(mocks.getIntegrationCredentialValue).not.toHaveBeenCalled();
     });
+
+    it("MUTATION: answers an invalid content-length alike for the connected service and one that is not declared", async () => {
+      const answer = async (response: Response) => ({ status: response.status, body: await response.text() });
+      const invalid = { "content-length": "not-a-length" };
+
+      const connected = await answer(await post("postmark", HARD_BOUNCE, BASIC, invalid));
+      const undeclared = await answer(await post("mailgun", HARD_BOUNCE, BASIC, invalid));
+
+      expect(connected).toEqual({ status: 400, body: JSON.stringify({ error: "Invalid content-length header" }) });
+      expect(undeclared).toEqual(connected);
+      expect(mocks.getIntegrationCredentialValue).not.toHaveBeenCalled();
+      expectNothingChanged();
+    });
   });
 
   it("MUTATION: the same report delivered twice changes nothing the second time", async () => {
