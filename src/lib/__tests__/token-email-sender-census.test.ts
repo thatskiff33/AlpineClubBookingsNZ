@@ -15,11 +15,16 @@
  * - no template may use the raw `{{token}}`, every token-link email keeps its
  *   rendered HTML out of the logs, and its link never reaches a subject.
  *
+ *
  * What it does not see, stated so nobody takes it for more than it is: a path
- * held in a variable and joined later, or a `templateName` passed through a
+ * held in a variable and joined later; a path joined without a leading slash
+ * (`new URL("reset-password?token=" + t, base)`, `[base, "pay", t].join("/")`),
+ * since the path rule is lexical; or a `templateName` passed through a
  * helper other than `sendEmail` (the chores and calendar links are built in
  * the files that call `buildTokenLink` directly, and the path rule covers
- * them).
+ * them); or a link built here but sent under an email missing from the
+ * token-link list, since sender modules send many emails and the census
+ * reads files, not data flow (a branded link type would close it, #5635).
  */
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";

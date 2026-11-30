@@ -3,6 +3,7 @@ import {
   emailBodyHtmlToValidationText,
   renderEmailBodyHtml,
   renderHtmlTemplateString,
+  sanitiseEmailBodyHtml,
 } from "@/lib/email-body-html";
 import {
   applyEmailMessageSettingsToHtml,
@@ -854,7 +855,9 @@ function settingsPassFor(templateName: string): EmailMessageSettingsPass {
 /**
  * Why a saved override for a token-link email is set aside (`INV-AUTH-015`),
  * read the same way by the send path and the editor: upgraded from the old
- * link form, then checked on its rich body's text when it has one.
+ * link form, then checked on its rich body's text when it has one. The rich
+ * body is sanitised first, as the renderer does, so stored HTML that never
+ * went through the editor is judged by what will actually be sent.
  */
 export function savedOverrideTokenLinkProblems(
   override: Pick<EmailTemplateOverrideRecord, "templateName" | "subject" | "bodyText" | "bodyHtml">,
@@ -867,7 +870,7 @@ export function savedOverrideTokenLinkProblems(
     validateEmailTemplateContent({
       templateName: upgraded.templateName,
       subject: upgraded.subject ?? "",
-      bodyText: richBody ? emailBodyHtmlToValidationText(richBody) : (upgraded.bodyText ?? ""),
+      bodyText: richBody ? emailBodyHtmlToValidationText(sanitiseEmailBodyHtml(richBody)) : (upgraded.bodyText ?? ""),
     }),
   );
 }

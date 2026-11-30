@@ -5,9 +5,10 @@ set-aside rule live in a new file, `src/lib/email-token-links.ts`. What lands in
 these already-oversized files is only where each one meets that rule.
 
 file: src/lib/email-message-renderer.ts
-lines: 1034
+lines: 1037
 reason: the editor's validator gains the stand-alone link check, and the send
-  path gains the settings pass and the set-aside of an unsafe saved template.
+  path gains the settings pass and the set-aside of an unsafe saved template,
+  which reads the rich body after the same sanitising pass the renderer uses.
   Both have to sit beside `validateEmailTemplateContent` and
   `prepareEmailMessage`, which they extend; a separate module would import the
   renderer and be imported by it.
