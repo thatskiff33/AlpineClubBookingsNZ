@@ -222,23 +222,32 @@ interface CreditLotRow {
  * THE FREE CREDIT OF EACH LOT, in the order given (the loader's
  * {@link CREDIT_LOT_USE_ORDER}): the lot's amount, less the slices already drawn
  * from it, less its note's net write-down (#4219), which is taken once per note,
- * oldest lot first, never from each lot stamped with the note. A lot with nothing
- * free is dropped. The one loader, `loadFreeCreditLots`, works it out here for the
- * allocation engine and for the early warning's replay of its draw (#4220, `INV-SSOT`).
+ * oldest lot first, never from each lot stamped with the note. A backed lot's
+ * document is written down the same way by an officer's deduction of that
+ * credit (#5204, `deductedByCashCredit`). A lot with nothing free is dropped.
+ * The one loader, `loadFreeCreditLots`, works it out here for the allocation
+ * engine and for the early warning's replay of its draw (#4220, `INV-SSOT`).
  */
 export function freeCreditLots(
   lots: readonly CreditLotRow[],
   allocatedByLotId: ReadonlyMap<string, number>,
   writtenDownByNote: ReadonlyMap<string, number>,
+  deductedByCashCredit: ReadonlyMap<string, number> = new Map(),
 ): AppliedCreditLot[] {
   const writtenDown = new Map(writtenDownByNote);
+  const deducted = new Map(deductedByCashCredit);
+  // A write-down is taken once, oldest lot first, never from each lot stamped with the note or document.
+  const takeDown = (pool: Map<string, number>, key: string | null, available: number) => {
+    if (!key) return 0;
+    const cents = Math.min(Math.max(available, 0), pool.get(key) ?? 0);
+    if (cents > 0) pool.set(key, (pool.get(key) ?? 0) - cents);
+    return cents;
+  };
   const free: AppliedCreditLot[] = [];
   for (const lot of lots) {
     const unallocated = lot.amountCents - (allocatedByLotId.get(lot.id) ?? 0);
-    // A note's write-down is taken once, oldest lot first, never from each lot stamped with the note.
-    const downCents = lot.xeroCreditNoteId ? Math.min(Math.max(unallocated, 0), writtenDown.get(lot.xeroCreditNoteId) ?? 0) : 0;
-    if (lot.xeroCreditNoteId && downCents > 0) writtenDown.set(lot.xeroCreditNoteId, (writtenDown.get(lot.xeroCreditNoteId) ?? 0) - downCents);
-    const remainingCents = unallocated - downCents;
+    const noteDownCents = takeDown(writtenDown, lot.xeroCreditNoteId, unallocated);
+    const remainingCents = unallocated - noteDownCents - takeDown(deducted, lot.xeroCashCreditId, unallocated - noteDownCents);
     if (remainingCents <= 0) {
       continue;
     }

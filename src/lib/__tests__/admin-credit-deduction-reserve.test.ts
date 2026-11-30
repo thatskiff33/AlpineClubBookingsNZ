@@ -135,10 +135,17 @@ describe("reserveNotedCreditDeduction", () => {
     await expect(reserveNotedCreditDeduction(state.db, request)).rejects.toThrow(/balance/);
     expect(state.lines).toHaveLength(0);
   });
-  it("refuses cash backing rather than disguising it as a noteless deduction", async () => {
+  // #5204, owner decision 3 (17 Nov 2026): allowed, sent nowhere, and flagged in the finance queue.
+  it("deducts overpayment-backed credit as a row stamped with its document, queueing nothing in Xero", async () => {
     const state = store([credit("cash", 1000, { xeroCashCreditId: "cash-document" })]);
-    await expect(reserveNotedCreditDeduction(state.db, request)).rejects.toThrow(/overpayment|prepayment/);
-    expect(state.credits).toHaveLength(1);
+    const result = await reserveNotedCreditDeduction(state.db, request);
+    expect(result.correctionId).toBeNull();
+    expect(state.credits[1]).toMatchObject({ amountCents: -600, xeroCashCreditId: "cash-document", xeroCreditNoteId: null, approvalRequestId: "request" });
+    expect(queue).not.toHaveBeenCalled();
+    // The lot's free credit is what is left, so a second deduction cannot take the same cents.
+    await expect(reserveNotedCreditDeduction(state.db, { ...request, id: "request-2", amountCents: -500 })).rejects.toThrow(/balance/);
+    await reserveNotedCreditDeduction(state.db, { ...request, id: "request-3", amountCents: -400 });
+    expect(state.credits.at(-1)).toMatchObject({ amountCents: -400, xeroCashCreditId: "cash-document" });
   });
   // #5204: overpayment-backed credit can now be spent on a booking and handed back by a cancel.
   const backed = credit("cash", 1000, { xeroCashCreditId: "cash-document" });
@@ -150,18 +157,22 @@ describe("reserveNotedCreditDeduction", () => {
     expect(result.correctionId).toBeNull();
     expect(state.credits[3]).toMatchObject({ amountCents: -600, xeroCreditNoteId: null });
   });
-  it.each([
-    ["on their way back", { memberCreditId: "cash", heldCents: 0, returningCents: 1000 }],
-    ["back on its overpayment", { memberCreditId: "cash", heldCents: 0, returningCents: 0 }],
-  ])("refuses overpayment cents a cancelled booking handed back, %s", async (_state, slice) => {
-    // The spend's applied row carries the overpayment's stamp and the restore's row carries none,
-    // so the rows naming the overpayment sum to nothing while the whole balance is backed by it.
-    const state = store(
-      [backed, credit("applied", -1000, { type: CreditType.BOOKING_APPLIED, xeroCashCreditId: "cash-document" }), credit("restored", 1000, { type: CreditType.CANCELLATION_REFUND })],
-      [], [], { slices: [slice], returns: [{ restorationCreditId: "restored", amountCents: 1000 }] },
-    );
-    await expect(reserveNotedCreditDeduction(state.db, request)).rejects.toThrow(/overpayment|prepayment/);
+  // The spend's applied row carries the overpayment's stamp and the restore's row carries none,
+  // so the rows naming the overpayment sum to nothing while the whole balance is backed by it.
+  const handedBack = (slice: { memberCreditId: string; heldCents: number; returningCents: number }) => store(
+    [backed, credit("applied", -1000, { type: CreditType.BOOKING_APPLIED, xeroCashCreditId: "cash-document" }), credit("restored", 1000, { type: CreditType.CANCELLATION_REFUND })],
+    [], [], { slices: [slice], returns: [{ restorationCreditId: "restored", amountCents: 1000 }] },
+  );
+  it("refuses overpayment cents a cancelled booking is still handing back", async () => {
+    const state = handedBack({ memberCreditId: "cash", heldCents: 0, returningCents: 1000 });
+    await expect(reserveNotedCreditDeduction(state.db, request)).rejects.toThrow(/still being returned/);
     expect(state.credits).toHaveLength(3);
+  });
+  it("deducts overpayment cents once they are back on their document, never as unbacked credit", async () => {
+    const state = handedBack({ memberCreditId: "cash", heldCents: 0, returningCents: 0 });
+    await reserveNotedCreditDeduction(state.db, request);
+    expect(state.credits[3]).toMatchObject({ amountCents: -600, xeroCashCreditId: "cash-document" });
+    expect(state.credits).toHaveLength(4);
   });
 });
 

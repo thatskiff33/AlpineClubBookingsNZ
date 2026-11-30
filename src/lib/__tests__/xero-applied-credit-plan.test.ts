@@ -38,6 +38,20 @@ describe("freeCreditLots (#4220)", () => {
     expect(free.map((l) => [l.memberCreditId, l.openingCredit])).toEqual([["o", true], ["c", false]]);
   });
 
+  it("takes an officer's deduction of backed credit once per document, oldest lot first, after its slices (#5204)", () => {
+    const backed = (id: string, amountCents: number, xeroCashCreditId: string): CreditLotRow => ({ ...lot(id, amountCents), type: "ADMIN_ADJUSTMENT", xeroCashCreditId });
+    const deducted = new Map([["P", 3_500]]);
+    const free = freeCreditLots(
+      [backed("a", 2_000, "P"), backed("b", 4_000, "P"), backed("c", 1_000, "Q"), lot("d", 500)],
+      new Map([["a", 500]]),
+      new Map(),
+      deducted,
+    );
+    // a: 2,000 - 500 held = 1,500, all deducted; b: the other 2,000 of P's deduction. Q and the unbacked lot are untouched.
+    expect(free.map((l) => [l.memberCreditId, l.remainingCents])).toEqual([["b", 2_000], ["c", 1_000], ["d", 500]]);
+    expect(deducted.get("P")).toBe(3_500);
+  });
+
   it("does not change the write-down map it is given", () => {
     const writtenDown = new Map([["N", 6_000]]);
     freeCreditLots([lot("a", 5_000, "N")], new Map(), writtenDown);
