@@ -5231,8 +5231,9 @@ after a deduction; Xero holding less than the app, refunded, voided or applied
 by hand in Xero, a zero balance included, and such a document stays listed;
 and backed credit held by a member whose Xero contact is not the document's,
 after a member merge, which Xero will not allocate. The two balance checks
-wait for a refresh taken after the document's slices last changed. Nothing is
-corrected automatically; each clears when Xero and the app agree again.
+wait for a refresh taken after the document's slices last changed; a refresh
+stamps a document it still finds at zero too, so a zero balance is never left
+stale behind a later spend. Nothing is corrected automatically; each clears when Xero and the app agree again.
 
 **No expiry, no pay-out.** Member credit has no expiry and the app has no path
 that pays credit out to a member, so backed credit leaves only by a spend, an

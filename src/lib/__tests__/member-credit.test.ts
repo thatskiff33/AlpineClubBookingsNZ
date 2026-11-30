@@ -2111,10 +2111,11 @@ describe("converting a Xero overpayment into credit", () => {
     expect(mockReadXeroCashCreditDocument).toHaveBeenCalledTimes(1);
   });
 
-  it("still needs a different admin to approve it", async () => {
+  it("still needs a different admin to approve it, without reading Xero for one who cannot", async () => {
     const { reviewAdminAdjustmentRequest } = await import("@/lib/member-credit");
     await expect(reviewAdminAdjustmentRequest("member-1", "req-1", "APPROVE", "admin-requester")).rejects.toThrow("A different admin must approve this adjustment");
     expect(prismaMock.memberCredit.create).not.toHaveBeenCalled();
+    expect(mockReadXeroCashCreditDocument).not.toHaveBeenCalled();
   });
 
   it("records the request with its document and no grant account, after checking the last refresh", async () => {

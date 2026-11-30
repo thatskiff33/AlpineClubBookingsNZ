@@ -302,7 +302,7 @@ function ConvertToCredit({
 
   const start = () => {
     setAmount(formatCentsPlain(row.convertibleCents));
-    setReason(`Xero ${word}${row.documentDate ? ` of ${row.documentDate}` : ""} converted to credit`);
+    setReason(`Xero ${word}${row.documentDate ? ` of ${formatStayDateOrNull(row.documentDate, format)}` : ""} converted to credit`);
     setIdempotencyKey(crypto.randomUUID());
     setError(null);
     setOpen(true);

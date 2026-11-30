@@ -127,16 +127,22 @@ export const CONVERSION_READ_FAILED_MESSAGE =
 
 /**
  * Before the approval's transaction: the request's document, read now from
- * Xero. Null for a request that converts nothing. A provider failure refuses
- * the approval, changing nothing.
+ * Xero. Null for a request that converts nothing, or one this admin cannot
+ * approve for this member as it stands (the transaction then refuses it with
+ * its own message, and Xero is not called). A provider failure refuses the
+ * approval, changing nothing.
  */
 export async function readConversionBeforeApproval(
-  requestId: string,
+  approval: { requestId: string; memberId: string; adminId: string },
   deps: { db?: typeof prisma; reader?: XeroCashCreditReader; now?: () => Date } = {},
 ): Promise<ConversionReading | null> {
   const db = deps.db ?? prisma;
-  const request = await db.adminCreditAdjustmentRequest.findUnique({ where: { id: requestId }, select: { xeroCashCreditId: true } });
+  const request = await db.adminCreditAdjustmentRequest.findUnique({
+    where: { id: approval.requestId },
+    select: { xeroCashCreditId: true, memberId: true, status: true, requestedById: true },
+  });
   if (!request?.xeroCashCreditId) return null;
+  if (request.memberId !== approval.memberId || request.status !== "PENDING" || request.requestedById === approval.adminId) return null;
   const row = await documentRow(db, request.xeroCashCreditId);
   const readStartedAt = (deps.now ?? (() => new Date()))();
   let document: XeroCashCreditDocument | null;

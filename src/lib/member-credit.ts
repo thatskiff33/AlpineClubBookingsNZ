@@ -1050,7 +1050,7 @@ export async function reviewAdminAdjustmentRequest(
 ) {
   // Before the transaction and its ledger lock (#3565).
   const format = await clubFormatValues();
-  const conversion = decision === "APPROVE" ? await readConversionBeforeApproval(requestId) : null;
+  const conversion = decision === "APPROVE" ? await readConversionBeforeApproval({ requestId, memberId, adminId }) : null;
 
   const result = await prisma.$transaction(async (tx) => {
     await lockMemberCreditLedger(memberId, tx);

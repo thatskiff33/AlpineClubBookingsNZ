@@ -254,6 +254,10 @@ describe("applyXeroCashCreditSnapshot with a stubbed database (#5204)", () => {
       where: { xeroDocumentId: { notIn: ["op-1", "pp-1"] }, remainingCents: { gt: 0 }, syncedAt: { lt: READ_AT } },
       data: { remainingCents: 0, syncedAt: READ_AT },
     });
+    expect(tx.xeroCashCredit.updateMany).toHaveBeenNthCalledWith(4, {
+      where: { xeroDocumentId: { notIn: ["op-1", "pp-1"] }, remainingCents: 0, syncedAt: { lt: READ_AT } },
+      data: { syncedAt: READ_AT },
+    });
     expect(result).toEqual({ open: 2, written: 3, zeroed: 2, current: true });
   });
 

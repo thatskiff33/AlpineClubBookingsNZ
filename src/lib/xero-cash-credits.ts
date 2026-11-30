@@ -289,6 +289,12 @@ export async function applyXeroCashCreditSnapshot(
       where: { xeroDocumentId: { notIn: documents.map((document) => document.xeroDocumentId) }, remainingCents: { gt: 0 }, syncedAt: { lt: readStartedAt } },
       data: { remainingCents: 0, syncedAt: readStartedAt },
     });
+    // #5204: a row already at zero is stamped as read at zero by this refresh too, so the
+    // queue's mismatch flags can tell a zero read after a booking's last spend from a stale one.
+    await tx.xeroCashCredit.updateMany({
+      where: { xeroDocumentId: { notIn: documents.map((document) => document.xeroDocumentId) }, remainingCents: 0, syncedAt: { lt: readStartedAt } },
+      data: { syncedAt: readStartedAt },
+    });
     return { open: documents.length, written, zeroed: zeroed.count, current: true };
   }, { timeout: 30_000 });
 }
