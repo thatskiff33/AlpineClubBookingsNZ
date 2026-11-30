@@ -726,7 +726,7 @@ async function theEdit() {
   });
 
   describe("#5516: and so is an unpaid ask paid between the preview and the save", () => {
-    const SHORTENED_FOR_CREDIT_AFTER_ASK = { ...SHORTENED, settlementMethod: "credit" };
+    const SHORTENED_FOR_CREDIT_AFTER_ASK = { ...SHORTENED, settlementMethod: "credit" as const };
     const ASK_TXN_ID = "race-4924-ask";
     const ASK_INTENT = "pi_race_4924_ask";
     const INCREASE_MOD_ID = "race-4924-increase";
