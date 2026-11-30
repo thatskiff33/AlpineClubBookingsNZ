@@ -31,6 +31,9 @@ const mockPrisma = vi.hoisted(() => ({
   member: {
     findUnique: vi.fn(),
     update: vi.fn().mockResolvedValue({ id: "member-1" }),
+    // #5610: the failure count is a database-side increment, then a guarded lock.
+    updateManyAndReturn: vi.fn().mockResolvedValue([{ twoFactorFailedAttempts: 1 }]),
+    updateMany: vi.fn().mockResolvedValue({ count: 1 }),
   },
   webAuthnCredential: {
     findFirst: vi.fn().mockResolvedValue(null),
@@ -155,11 +158,11 @@ describe("session reauthentication (#4616)", () => {
   });
 
   it("counts a wrong authenticator code toward the two-factor lockout", async () => {
-    mockPrisma.member.findUnique
-      .mockResolvedValueOnce({ totpSecret: null })
-      .mockResolvedValueOnce({
-        twoFactorFailedAttempts: TWO_FACTOR_MAX_FAILED_ATTEMPTS - 1,
-      });
+    mockPrisma.member.findUnique.mockResolvedValueOnce({ totpSecret: null });
+    // The database-side increment returns the count this failure reached (#5610).
+    mockPrisma.member.updateManyAndReturn.mockResolvedValueOnce([
+      { twoFactorFailedAttempts: TWO_FACTOR_MAX_FAILED_ATTEMPTS },
+    ]);
 
     const result = await proveSessionReauth({
       member: appMember(),
@@ -169,8 +172,8 @@ describe("session reauthentication (#4616)", () => {
 
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.status).toBe(429);
-    expect(mockPrisma.member.update).toHaveBeenCalledWith({
-      where: { id: "member-1" },
+    expect(mockPrisma.member.updateMany).toHaveBeenCalledWith({
+      where: expect.objectContaining({ id: "member-1" }),
       data: {
         twoFactorFailedAttempts: 0,
         twoFactorLockedUntil: expect.any(Date),
@@ -188,6 +191,8 @@ describe("session reauthentication (#4616)", () => {
     expect(mockClaim).toHaveBeenCalledWith("member@example.com");
     expect(mockClear).not.toHaveBeenCalled();
     expect(mockPrisma.member.update).not.toHaveBeenCalled();
+    // Not counted toward the two-factor lockout either (#5610: an increment).
+    expect(mockPrisma.member.updateManyAndReturn).not.toHaveBeenCalled();
     expect(mockUpgrade).not.toHaveBeenCalled();
 
     mockCompare.mockResolvedValue(true);
@@ -223,7 +228,6 @@ describe("session reauthentication (#4616)", () => {
   });
 
   it("does not accept a password from someone who has an authenticator app", async () => {
-    mockPrisma.member.findUnique.mockResolvedValue({ twoFactorFailedAttempts: 0 });
     const result = await proveSessionReauth({
       member: appMember(),
       factor: "PASSWORD",
@@ -231,6 +235,9 @@ describe("session reauthentication (#4616)", () => {
     });
     expect(result.ok).toBe(false);
     expect(mockCompare).not.toHaveBeenCalled();
-    expect(mockPrisma.member.update).toHaveBeenCalled();
+    // Counted toward the two-factor lockout, by the database-side increment.
+    expect(mockPrisma.member.updateManyAndReturn).toHaveBeenCalledWith(
+      expect.objectContaining({ data: { twoFactorFailedAttempts: { increment: 1 } } }),
+    );
   });
 });
