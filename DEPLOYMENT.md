@@ -1379,6 +1379,28 @@ hostname or IPv4 address, then a port; give an IPv6-only dashboard a hostname),
 and refuses either switch set to anything but `on` or `off`. A club that never ran
 such a dashboard leaves both settings unset.
 
+What turning the route on accepts (#5611):
+
+- The dashboard's pages are served on the app's own address, and the app's
+  content security policy does not cover them. A page the dashboard serves can
+  therefore still make requests to the app in the officer's browser, as that
+  officer. Only a dashboard the club runs and trusts belongs there.
+- The dashboard no longer receives the app's cookies, including the session
+  cookie: Caddy removes them from each request before forwarding it. Its
+  responses cannot set or clear them either: Caddy empties any `Set-Cookie` the
+  dashboard sends for an app cookie name. The dashboard's own cookies pass
+  through unchanged.
+- The app's export for the dashboard (`/api/finance/legacy-dashboard/bookings`)
+  needs a signed-in finance viewer as well as `LEGACY_DASHBOARD_EXPORT_TOKEN`.
+  A dashboard that fetched it from its own server, using the officer's cookie
+  that the route used to forward, stops getting data. One that fetches it from
+  the officer's browser is unaffected. An affected installation should keep
+  the route off.
+- A separate hostname for the dashboard is the stronger setup. On its own it
+  does not restore the export for such a dashboard: the export still needs a
+  signed-in finance viewer, and the app does not let a page on another
+  hostname read it.
+
 **Upgrading from 0.13.2 or earlier:** those releases served the
 `/finance-legacy*` route (to a fixed private address) and the `bookings.` and
 `dashboard.` hosts unconditionally. An installation that relied on them must

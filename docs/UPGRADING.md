@@ -158,6 +158,39 @@ as a red flag and check the release notes before deploying.
 
 ## Unreleased
 
+### The legacy dashboard route no longer forwards the app's cookies (#5611)
+
+Only for an installation with `CADDY_LEGACY_ROUTES=on`. With the route off
+(the default), there is nothing to do.
+
+What changes: Caddy now removes the app's cookies, including the session
+cookie, from each `/finance-legacy*` request before forwarding it to the
+dashboard, and empties any `Set-Cookie` the dashboard sends for an app cookie
+name, so the dashboard's responses cannot set or clear them. The dashboard's
+own cookies pass through unchanged. Officers sign in to the app as before, and
+the app still checks each request first.
+
+What that means for the dashboard's data: the app's export
+(`/api/finance/legacy-dashboard/bookings`) is unchanged and still needs a
+signed-in finance viewer as well as `LEGACY_DASHBOARD_EXPORT_TOKEN`. A
+dashboard that fetched it from its own server, using the officer's cookie the
+route used to forward, stops getting data. One that fetches it from the
+officer's browser is unaffected.
+
+Check the dashboard once the release is serving: sign in as a finance viewer,
+open `https://<DOMAIN>/finance-legacy/`, and confirm the dashboard loads and
+shows current data.
+
+If it loads but its data stops updating, the dashboard was fetching the export
+from its own server. Keep the route off (`CADDY_LEGACY_ROUTES=off`) until the
+dashboard no longer needs that. A separate hostname for the dashboard is the
+stronger setup, but on its own it does not restore the export: the export
+still needs a signed-in finance viewer, and the app does not let a page on
+another hostname read it.
+
+Read `DEPLOYMENT.md` → "Hostnames and DNS records" for what turning the route
+on accepts.
+
 ---
 
 ## v0.14.0 → v0.15.0

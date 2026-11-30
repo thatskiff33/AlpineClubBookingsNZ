@@ -1286,6 +1286,49 @@ Residual risks to keep visible:
 - The legacy dashboard export remains a bearer-token bridge for compatibility;
   keep it disabled when the legacy dashboard is not actively used.
 
+### The opt-in `/finance-legacy*` route - 2026-11-30 (#5611)
+
+The route exists only when an installation sets `CADDY_LEGACY_ROUTES=on` (off
+by default since #4981). Caddy asks the app whether the request comes from an
+active finance viewer past two-factor (`forward_auth` to
+`/api/finance/legacy-dashboard/auth`), then forwards it to the club's own
+dashboard at `CADDY_FINANCE_LEGACY_UPSTREAM`
+(`deploy/caddy/legacy-routes-on.caddy`).
+
+Hardening applied in #5611:
+
+- The dashboard no longer receives the app's cookies. Caddy removes every
+  Auth.js cookie (the session token with or without the `__Secure-` prefix, its
+  chunks, and the CSRF, callback, PKCE, state, nonce and challenge cookies) and
+  every other cookie the app sets from the forwarded `Cookie` header, and leaves
+  the dashboard's own cookies alone. The `forward_auth` check still receives
+  them.
+- The dashboard cannot set or clear the app's cookies: Caddy empties any
+  `Set-Cookie` it sends for an app cookie name, and browsers ignore an empty
+  one.
+- `legacy-route-cookies-static.test.ts` runs the rules over a table of headers
+  and fails when a cookie name the app or the installed Auth.js defines is
+  missing from them.
+- The export for the dashboard (`/api/finance/legacy-dashboard/bookings`) is
+  unchanged: it still needs a signed-in finance viewer as well as
+  `LEGACY_DASHBOARD_EXPORT_TOKEN`. A dashboard that fetched it from its own
+  server with the officer's forwarded cookie stops getting data; one that
+  fetches it from the officer's browser is unaffected. The owner chose this
+  over relaxing the export (decision on #5611).
+
+What turning the route on still accepts:
+
+- The dashboard's pages are served on the app's own address. The app's
+  content security policy does not cover them: only the edge's fallback
+  `default-src 'self'` applies, and only when the dashboard sends no policy of
+  its own. Only a dashboard the club runs and trusts belongs behind the route.
+- A page the dashboard serves can still make requests to the app in the
+  officer's browser, as that officer, because the page shares the app's
+  address and the browser attaches the app's cookies to those requests.
+- The edge's `X-Frame-Options "DENY"` still covers the route and its 502s (see
+  the edge-header review below).
+- A separate hostname for the dashboard is the stronger setup.
+
 ## CI, Dependency, Docker, And Deployment Hardening Review - 2026-05-29
 
 Reviewed the current #619 supply-chain and deployment boundary: GitHub Actions
