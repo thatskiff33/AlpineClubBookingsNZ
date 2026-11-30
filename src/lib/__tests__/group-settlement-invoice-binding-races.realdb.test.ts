@@ -39,6 +39,7 @@ import type { PrismaClient } from "@prisma/client";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { FROZEN_TEST_CLOCK_BASE_ISO, realElapsedMs } from "@/lib/__tests__/helpers/clock";
+import { storedXeroInvoiceSendOutcome } from "@/lib/xero-booking-invoice-outcome";
 
 const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
 const RACE_DB_URL = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
@@ -437,7 +438,7 @@ let savedModuleSettings: { xeroIntegration: boolean; internetBankingPayments: bo
       return completeXeroSyncOperation(
         { id: operationId, startedAt: stalledClaimAt },
         {
-          status: "PARTIAL", responsePayload: { invoice: { invoiceID: BOUND_INVOICE }, invoiceEmailError: new Error("Xero 500: the email failed") },
+          status: "PARTIAL", responsePayload: { invoice: { invoiceID: BOUND_INVOICE }, ...storedXeroInvoiceSendOutcome({ accepted: false, response: null, error: new Error("Xero 500: the email failed"), withheldByNoEmails: false, withheldForEnvironment: false }) },
           xeroObjectType: "INVOICE", xeroObjectId: BOUND_INVOICE, xeroObjectNumber: "INV-BOUND",
         },
       );

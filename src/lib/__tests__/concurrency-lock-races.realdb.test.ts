@@ -497,6 +497,12 @@ import "./xero-refund-note-void-lock-order.realdb.test";
 // Skipped unless RUN_CONCURRENCY_RACE_TESTS=1; it owns and cleans its own
 // `race-4288-` fixtures.
 import "./xero-refund-note-stale-live-status.realdb.test";
+// #4347 applies that rule to a payment's account-credit note: an older live
+// reading never revives one a later reading recorded VOIDED nor counts its
+// refund again, the allocation repair posts nothing from it, and the link write
+// commits before the recount takes the Payment row. It owns and cleans its own
+// `race-4347-` fixtures.
+import "./xero-account-credit-note-stale-live-status.realdb.test";
 // #4215 reuses it to prove the inbound repair of a bank-transfer payment's
 // canonical refund note keeps the cash a refund request paid back through the
 // real completion - queued, raised or voided, and with the canonical note
@@ -919,6 +925,9 @@ import "./unpaid-edit-change-fee-owed.realdb.test";
 // is asked for and billed once, on the primary invoice the edit raises.
 // Skipped unless RUN_CONCURRENCY_RACE_TESTS=1; it owns its `race-5288-` fixtures.
 import "./ib-unlinked-fee-ask.realdb.test";
+// #5529 reuses it to prove the guest-add door asks for that increase the same
+// way. Skipped unless RUN_CONCURRENCY_RACE_TESTS=1; it owns its `race-5529-` fixtures.
+import "./ib-unlinked-guest-add-ask.realdb.test";
 // #4924 reuses it to prove a save carrying figures its preview showed before the
 // club day crossed a change-fee band is refused with the fresh figures and writes
 // nothing. Skipped unless RUN_CONCURRENCY_RACE_TESTS=1; it owns and cleans its

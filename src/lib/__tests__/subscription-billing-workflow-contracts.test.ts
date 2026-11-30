@@ -217,7 +217,7 @@ describe("subscription invoice delivery behavior", () => {
       status: "SUCCEEDED",
       responsePayload: expect.objectContaining({
         emailError: null,
-        invoiceEmailWithheldForEnvironment: true,
+        invoiceSendWithheldForEnvironment: true,
       }),
     }));
   });
@@ -237,7 +237,7 @@ describe("subscription invoice delivery behavior", () => {
       status: "PARTIAL",
       responsePayload: expect.objectContaining({
         emailError: expect.any(String),
-        invoiceEmailWithheldForEnvironment: false,
+        invoiceSendWithheldForEnvironment: false,
       }),
     }));
   });

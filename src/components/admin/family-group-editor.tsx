@@ -389,7 +389,7 @@ export function FamilyGroupEditor({
       <CardHeader>
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div>
-            <CardTitle className="text-lg">Edit Family Group</CardTitle>
+            <CardTitle headingLevel={3} className="text-lg">Edit Family Group</CardTitle>
             <p className="mt-1 text-sm text-muted-foreground">
               Rename the group, manage linked members, review pending requests, or swap a shared-email login holder.
             </p>
@@ -550,7 +550,7 @@ export function FamilyGroupEditor({
 
         <section className="space-y-3 rounded-lg border border-border p-4">
           <div>
-            <h3 className="text-sm font-semibold text-foreground">Pending family changes</h3>
+            <h4 className="text-sm font-semibold text-foreground">Pending family changes</h4>
             <p className="mt-1 text-sm text-muted-foreground">
               Review requests that target this family group.
             </p>

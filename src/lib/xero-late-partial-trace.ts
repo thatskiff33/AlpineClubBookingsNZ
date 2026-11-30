@@ -31,6 +31,7 @@ import logger from "@/lib/logger";
 import { redactSensitiveText } from "@/lib/redact-sensitive-json";
 import { isStrayInvoiceAfterCloseOutcome, STRAY_INVOICE_AFTER_CLOSE_OPERATION_REASON } from "@/lib/subscription-charge-already-paid";
 import type { XeroRerunnableOperationStatus } from "@/lib/xero-active-operation-statuses";
+import type { StoredXeroInvoiceSendKey } from "@/lib/xero-booking-invoice-outcome";
 import { asRecord } from "@/lib/xero-json";
 import { traceLateXeroObject } from "@/lib/xero-late-note-trace";
 import type { XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
@@ -60,9 +61,10 @@ const PARTIAL_FAULT_KEYS = [
   ["paymentError", "payment"],
   ["refundPaymentError", "refund payment"],
   ["allocationError", "allocation"],
-  ["invoiceEmailError", "invoice email"],
+  // #5420: the invoice email's fault is written under keys that do not say "email", typed to their one builder.
+  ["invoiceSendError" satisfies StoredXeroInvoiceSendKey, "invoice email"],
   ["emailError", "email"],
-  ["invoiceEmailFailureCause", "invoice email cause"],
+  ["invoiceSendFailureCause" satisfies StoredXeroInvoiceSendKey, "invoice email cause"],
 ] as const;
 
 /** The longest fault summary kept; a provider error body can be long. */

@@ -250,8 +250,10 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
       expect(await links(paymentId, "PRIMARY_INVOICE")).toEqual([expect.objectContaining({ xeroObjectId: invoiceId })]);
       expect(await links(paymentId, "INVOICE_PAYMENT")).toEqual([expect.objectContaining({ metadata: expect.objectContaining({ invoiceId, amountCents: PRICE }) })]);
       await nothingMoreIsSent(invoiceRow, oneInvoice);
-      // Deliberately not asserted: the row's status after the Retry. It closes PARTIAL, naming an invoice email that
-      // was never due on a card payment; that is #5420, and it is not pinned here as correct.
+      // #5420: the repaired row is finished. It used to close PARTIAL, naming an invoice email that was never due on a
+      // card payment, because the row stored that leg under keys the stored-payload redactor blanks.
+      expect(await prisma.xeroSyncOperation.findUniqueOrThrow({ where: { id: invoiceRow }, select: { status: true, lastErrorMessage: true } }))
+        .toEqual({ status: "SUCCEEDED", lastErrorMessage: null });
     });
 
     it("a group settlement invoice refused by the breaker after its handler saved the invoice goes back PENDING with its queued request, and the next pass sends it once", async () => {
