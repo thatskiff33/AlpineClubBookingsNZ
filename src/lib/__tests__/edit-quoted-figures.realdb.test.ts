@@ -33,6 +33,14 @@
  *     real preview's split on the save's own day is exactly what is credited.
  *     A booking paid with account credit is refused the same way when the
  *     applied credit it gets back falls with the tier.
+ *  8. #5516 review: the give-back is settled on its own re-read under the
+ *     member's credit-ledger key, which a Xero applied-credit repair writes
+ *     under alone. Applied credit that moves after the door's figures read is
+ *     refused there, by both writers, and nothing is written.
+ *  9. #5516 review: an unpaid card ask paid between the preview and the save
+ *     moves the reduction from netting the ask off to refunding or crediting
+ *     it; both writers refuse the preview's figures and write nothing, and the
+ *     real preview, read while the ask is still unpaid, is accepted.
  *
  * Every refusal also shows that no Stripe client was ever asked for.
  *
@@ -644,6 +652,189 @@ async function theEdit() {
       expect(fresh).toEqual({ ...PREVIEWED_GIVE_BACK, appliedCreditGiveBackCents: fresh.appliedCreditGiveBackCents });
       expect(fresh.appliedCreditGiveBackCents).toBeLessThan(NIGHT_CENTS);
       expect(await previewThroughRoute(SHORTENED)).toEqual(fresh);
+      expect(await everythingASaveTouches()).toEqual(before);
+      expect(stripeClient).not.toHaveBeenCalled();
+    });
+
+    /** What is still applied once the repair lands: less than the night the preview gave back. */
+    const APPLIED_AFTER_REPAIR = 2_000;
+
+    /**
+     * A Xero applied-credit repair landing after the door's figures read and
+     * before the give-back's own read under the member's key. Written on the
+     * edit's own transaction, at the give-back's door, so it lands in exactly
+     * that window; the refusal rolls it back with everything else.
+     */
+    async function repairLandsBeforeTheGiveBack() {
+      const memberCredit = await import("@/lib/member-credit");
+      const giveBack = memberCredit.giveBackAppliedCredit;
+      return vi.spyOn(memberCredit, "giveBackAppliedCredit").mockImplementationOnce(async (input, tx) => {
+        await tx.memberCredit.create({
+          data: {
+            memberId: OWNER_ID,
+            amountCents: PRICE_CENTS - APPLIED_AFTER_REPAIR,
+            type: "BOOKING_APPLIED",
+            appliedToBookingId: BOOKING_ID,
+            description: "Xero applied-credit repair",
+          },
+        });
+        return giveBack(input, tx);
+      });
+    }
+
+    it("applied credit a repair moves after the figures are read is refused at the give-back's own read, and nothing is written", async () => {
+      const before = await everythingASaveTouches();
+      const repair = await repairLandsBeforeTheGiveBack();
+      try {
+        const refusal = await save(PREVIEW_DAY, PREVIEWED_GIVE_BACK, SHORTENED).then(
+          () => null,
+          (error: unknown) => error,
+        );
+
+        expect(repair).toHaveBeenCalledTimes(1);
+        expect(refusal).toBeInstanceOf(quotedFigures.EditPriceChangedError);
+        expect((refusal as InstanceType<typeof quotedFigures.EditPriceChangedError>).figures).toEqual({
+          ...PREVIEWED_GIVE_BACK,
+          appliedCreditGiveBackCents: APPLIED_AFTER_REPAIR,
+        });
+      } finally {
+        repair.mockRestore();
+      }
+      expect(await everythingASaveTouches()).toEqual(before);
+      expect(stripeClient).not.toHaveBeenCalled();
+    });
+
+    it("the date-only writer refuses the same way at the give-back's own read", async () => {
+      const previewed = await previewThroughRoute(SHORTENED);
+      const before = await everythingASaveTouches();
+      const repair = await repairLandsBeforeTheGiveBack();
+      const { modifyBookingDates } = await import("@/lib/booking-date-modification-service");
+      try {
+        await expect(modifyBookingDates({
+          bookingId: BOOKING_ID,
+          actor: { id: OFFICER_ID, role: Role.ADMIN },
+          input: { ...SHORTENED, quotedFigures: previewed },
+          ipAddress: "127.0.0.1",
+        })).rejects.toMatchObject({ code: "EDIT_PRICE_CHANGED" });
+        expect(repair).toHaveBeenCalledTimes(1);
+      } finally {
+        repair.mockRestore();
+      }
+      expect(await everythingASaveTouches()).toEqual(before);
+      expect(stripeClient).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("#5516: and so is an unpaid ask paid between the preview and the save", () => {
+    const SHORTENED_FOR_CREDIT_AFTER_ASK = { ...SHORTENED, settlementMethod: "credit" };
+    const ASK_TXN_ID = "race-4924-ask";
+    const ASK_INTENT = "pi_race_4924_ask";
+    const INCREASE_MOD_ID = "race-4924-increase";
+    /** Shortening by a night while the night's own increase is still unpaid: the reduction only nets the ask off. */
+    const PREVIEWED_AGAINST_ASK: EditQuotedFigures = {
+      ...PREVIEWED_REDUCTION,
+      unpaidAskOffsetCents: NIGHT_CENTS,
+      refundOfferCents: 0,
+      creditOfferCents: 0,
+    };
+    /** Once the ask is paid, the same reduction is returned at the save day's 50% / 80% tier instead. */
+    const FRESH_AFTER_PAYMENT: EditQuotedFigures = { ...FRESH_REDUCTION, unpaidAskOffsetCents: 0 };
+
+    /**
+     * Card-paid for the first night; the second night's increase is an unpaid
+     * card ask, as the minter wrote it, and the mirror derived from those rows.
+     */
+    beforeEach(async () => {
+      await prisma.paymentTransaction.deleteMany({ where: { payment: { bookingId: BOOKING_ID } } });
+      await prisma.payment.deleteMany({ where: { bookingId: BOOKING_ID } });
+      await prisma.payment.create({
+        data: {
+          id: PAYMENT_ID,
+          bookingId: BOOKING_ID,
+          amountCents: NIGHT_CENTS,
+          source: "STRIPE",
+          status: "SUCCEEDED",
+          stripeCustomerId: "cus_race_4924",
+          stripePaymentIntentId: "pi_race_4924_primary",
+          transactions: {
+            create: {
+              id: PRIMARY_ID,
+              kind: "PRIMARY",
+              source: "STRIPE",
+              status: "SUCCEEDED",
+              amountCents: NIGHT_CENTS,
+              stripePaymentIntentId: "pi_race_4924_primary",
+            },
+          },
+        },
+      });
+      await prisma.bookingModification.create({
+        data: {
+          id: INCREASE_MOD_ID,
+          bookingId: BOOKING_ID,
+          memberId: OWNER_ID,
+          modificationType: "GUEST_ADD",
+          previousData: {},
+          newData: {},
+          priceDiffCents: NIGHT_CENTS,
+        },
+      });
+      await prisma.paymentTransaction.create({
+        data: {
+          id: ASK_TXN_ID,
+          paymentId: PAYMENT_ID,
+          kind: "ADDITIONAL",
+          source: "STRIPE",
+          status: "PENDING",
+          amountCents: NIGHT_CENTS,
+          stripePaymentIntentId: ASK_INTENT,
+          reason: "guest_add_price_increase",
+          hadIssuedXeroInvoice: false,
+        },
+      });
+      const { reconcilePaymentAggregates } = await import("@/lib/payment-transactions");
+      await reconcilePaymentAggregates({ paymentId: PAYMENT_ID });
+    });
+
+    /** The member pays the ask: its row captured and the mirror re-derived, as the capture writes them. */
+    async function askIsPaid() {
+      await prisma.paymentTransaction.update({ where: { id: ASK_TXN_ID }, data: { status: "SUCCEEDED" } });
+      const { reconcilePaymentAggregates } = await import("@/lib/payment-transactions");
+      await reconcilePaymentAggregates({ paymentId: PAYMENT_ID });
+    }
+
+    it("the real preview, read while the ask is unpaid, nets the reduction against it", async () => {
+      expect(await previewThroughRoute(SHORTENED)).toEqual(PREVIEWED_AGAINST_ASK);
+    });
+
+    it("the ask paid before the save: the preview's figures are refused with the fresh split, and nothing is written", async () => {
+      const previewed = await previewThroughRoute(SHORTENED);
+      await askIsPaid();
+      const before = await everythingASaveTouches();
+
+      const refusal = await save(SAVE_DAY, previewed, SHORTENED_FOR_CREDIT_AFTER_ASK).then(
+        () => null,
+        (error: unknown) => error,
+      );
+
+      expect(refusal).toBeInstanceOf(quotedFigures.EditPriceChangedError);
+      expect((refusal as InstanceType<typeof quotedFigures.EditPriceChangedError>).figures).toEqual(FRESH_AFTER_PAYMENT);
+      expect(await everythingASaveTouches()).toEqual(before);
+      expect(stripeClient).not.toHaveBeenCalled();
+    });
+
+    it("the date-only writer refuses the same way, and nothing is written", async () => {
+      const previewed = await previewThroughRoute(SHORTENED);
+      await askIsPaid();
+      const before = await everythingASaveTouches();
+      const { modifyBookingDates } = await import("@/lib/booking-date-modification-service");
+
+      await expect(modifyBookingDates({
+        bookingId: BOOKING_ID,
+        actor: { id: OFFICER_ID, role: Role.ADMIN },
+        input: { ...SHORTENED_FOR_CREDIT_AFTER_ASK, quotedFigures: previewed },
+        ipAddress: "127.0.0.1",
+      })).rejects.toMatchObject({ code: "EDIT_PRICE_CHANGED", figures: FRESH_AFTER_PAYMENT });
       expect(await everythingASaveTouches()).toEqual(before);
       expect(stripeClient).not.toHaveBeenCalled();
     });
