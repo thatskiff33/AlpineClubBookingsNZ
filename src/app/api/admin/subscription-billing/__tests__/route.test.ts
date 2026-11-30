@@ -33,7 +33,7 @@ vi.mock("@/lib/membership-subscription-billing", () => ({
   SubscriptionBillingError: mocks.SubscriptionBillingError,
 }));
 vi.mock("@/lib/logger", () => ({
-  default: { error: vi.fn() },
+  default: { error: vi.fn(), warn: vi.fn() },
 }));
 vi.mock("@/lib/xero-subscription-invoices", () => ({ enqueueMembershipSubscriptionChargeOperation: mocks.enqueue }));
 vi.mock("@/lib/audit", () => ({ createAuditLog: mocks.audit }));
@@ -316,6 +316,26 @@ describe("admin subscription billing route", () => {
     expect(mocks.audit).not.toHaveBeenCalledWith(
       expect.objectContaining({ action: "membership-subscription-billing.reconcile" }),
     );
+  });
+
+  // #5458: the refresh waits on the season key behind a confirm. Losing that
+  // wait rolled its transaction back, so the officer is told to retry, and the
+  // route records and reloads nothing.
+  it.each(["P2028", "P2034"])("REFRESH_PREVIEW answers 503 with a retry message when the reconcile loses the wait (%s)", async (code) => {
+    mocks.reconcile.mockRejectedValue(Object.assign(new Error("Transaction API error"), { code }));
+    const response = await POST(request({ action: "REFRESH_PREVIEW", seasonYear: 2026, decisionDate: "2026-07-13" }));
+    expect(response.status).toBe(503);
+    const body = await response.json();
+    expect(body.error).toMatch(/Nothing was changed; try the refresh again/);
+    expect(mocks.audit).not.toHaveBeenCalled();
+    expect(mocks.buildPreview).not.toHaveBeenCalled();
+    expect(mocks.revalidatePath).not.toHaveBeenCalled();
+  });
+
+  it("REFRESH_PREVIEW still answers 500 for a reconcile failure that is not contention", async () => {
+    mocks.reconcile.mockRejectedValue(new Error("boom"));
+    const response = await POST(request({ action: "REFRESH_PREVIEW", seasonYear: 2026, decisionDate: "2026-07-13" }));
+    expect(response.status).toBe(500);
   });
 
   it("REFRESH_PREVIEW rejects a malformed decision date", async () => {

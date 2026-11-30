@@ -1,4 +1,4 @@
-import { isPrismaUniqueConstraintError } from "@/lib/prisma-errors";
+import { isPrismaUniqueConstraintError, isTransactionContention } from "@/lib/prisma-errors";
 import { revalidateAdminPage } from "@/lib/admin-page-revalidation";
 import { NextRequest, NextResponse } from "next/server";
 import { parseJsonRequestBody } from "@/lib/api-json";
@@ -42,6 +42,10 @@ import {
 
 // Charges whose invoice the Xero outbox still has to raise or email.
 const CHARGE_STATUSES_AWAITING_XERO = ["QUEUED", "PROCESSING", "INVOICE_CREATED"] as const;
+
+/** A refresh that lost the wait on the season key (#5458); it changed nothing. */
+const SUBSCRIPTION_BILLING_REFRESH_BUSY_MESSAGE =
+  "Billing is busy with another run for this season. Nothing was changed; try the refresh again in a minute.";
 
 function invalidate() {
   revalidateAdminPage("subscriptions");
@@ -281,7 +285,17 @@ export async function POST(request: Request) {
       // override this reads the organisation's accounting year from Xero, and a
       // provider call under the season's advisory lock is forbidden (#3116).
       const yearEndMonth = await clubFinancialYearEndMonth();
-      const reconciled = await reconcileSubscriptionBillingExceptions({ seasonYear, decisionDate, yearEndMonth });
+      let reconciled: Awaited<ReturnType<typeof reconcileSubscriptionBillingExceptions>>;
+      try {
+        reconciled = await reconcileSubscriptionBillingExceptions({ seasonYear, decisionDate, yearEndMonth });
+      } catch (error) {
+        // #5458: it waits on the season key behind a confirm for up to the
+        // waiter budget. Losing that wait (P2028, or P2034) rolled the whole
+        // reconcile back, so it is a "try again", not a 500.
+        if (!isTransactionContention(error)) throw error;
+        logger.warn({ err: error, seasonYear }, "Subscription billing refresh lost the wait on the season key");
+        return NextResponse.json({ error: SUBSCRIPTION_BILLING_REFRESH_BUSY_MESSAGE }, { status: 503 });
+      }
       if (reconciled.resolvedCount > 0) {
         await createAuditLog({
           action: "membership-subscription-billing.reconcile",
