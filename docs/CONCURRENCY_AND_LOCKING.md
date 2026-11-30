@@ -643,6 +643,7 @@ overwritten. Proven against real PostgreSQL by
 ### A Xero retry claims the original row it writes (#2262 H3, #3462, #4256, #4259)
 
 A retry that writes the original operation row - the booking invoice replay,
+the joining fee invoice replay (#5419),
 the PARTIAL invoice payment repair, the PARTIAL and FAILED refund-note
 repairs, and the PARTIAL modification credit-note repair (#4259) - first claims it with a status-guarded `updateMany`
 (`runWithClaimedOriginal`, `xero-operation-retry.ts`): FAILED/PARTIAL
@@ -2942,7 +2943,8 @@ mispricing a booking.
   by a re-read. The officer factor reset (`clearMemberSecondFactors`, from the
   Full Admin route and `pnpm run auth:reset-factors`) takes it, clears every
   factor and stamps `factorsResetAt` and `sessionsRevokedAt` (and, for a
-  required officer, a missing grace stamp, in the same `UPDATE`). Each enrolment
+  required officer once officer sign-in is on, a missing grace stamp, in the
+  same `UPDATE`). Each enrolment
   writer (`enrollTwoFactor`, `replaceRecoveryCodes`,
   `verifyPasskeyRegistration`) takes it through `assertEnrolmentNotSuperseded`
   and refuses a session issued before the reset. `deletePasskey` takes it

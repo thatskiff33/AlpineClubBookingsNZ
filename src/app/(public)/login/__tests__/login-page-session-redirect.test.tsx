@@ -207,6 +207,43 @@ describe("LoginPage authenticated self-heal", () => {
     );
   });
 
+  // ALP-810 (INV-AUTH-012): with the module off, a required officer who has
+  // an app or a passkey still owes it, so /login hands them to verify.
+  it("sends an officer whose sign-in challenge is owed to /login/verify, module off", async () => {
+    mockAuth.mockResolvedValue(
+      sessionUser({
+        twoFactorRequired: false,
+        officerTwoFactorRequired: true,
+        twoFactorSatisfiesOfficer: true,
+        officerSignInChallenge: true,
+        twoFactorEnrolled: true,
+        twoFactorMethod: "TOTP",
+      }),
+    );
+
+    await expect(runLoginPage({ callbackUrl: "/bookings" })).rejects.toThrow(
+      "redirect:/login/verify?callbackUrl=%2Fbookings",
+    );
+  });
+
+  it("lets the same officer through once the challenge is passed, module off", async () => {
+    mockAuth.mockResolvedValue(
+      sessionUser({
+        twoFactorRequired: false,
+        twoFactorVerified: true,
+        officerTwoFactorRequired: true,
+        twoFactorSatisfiesOfficer: true,
+        officerSignInChallenge: true,
+        twoFactorEnrolled: true,
+        twoFactorMethod: "TOTP",
+      }),
+    );
+
+    await expect(runLoginPage({ callbackUrl: "/bookings" })).rejects.toThrow(
+      "redirect:/bookings",
+    );
+  });
+
   it("sends an unverified unenrolled session to /login/enroll with the callbackUrl", async () => {
     mockAuth.mockResolvedValue(
       sessionUser({ twoFactorRequired: true, twoFactorEnrolled: false })

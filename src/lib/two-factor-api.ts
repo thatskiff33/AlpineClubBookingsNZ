@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { auth, updateSession } from "@/lib/auth";
 import { FactorResetBlocksEnrolmentError } from "@/lib/officer-factor-reset";
+import { signInChallengeOwed } from "@/lib/officer-two-factor-claims";
 import { prisma } from "@/lib/prisma";
 import { isSecondFactorEnrolled } from "@/lib/second-factor-enrolment";
 import { memberHasStoredPasskey } from "@/lib/webauthn";
@@ -149,8 +150,11 @@ export async function getTwoFactorStatusPayload(
 ) {
   const hasPasskey = await memberHasStoredPasskey(member.id);
   return {
-    required: session.user.twoFactorRequired,
+    required: signInChallengeOwed(session.user),
     verified: session.user.twoFactorVerified,
+    // False while an officer's challenge is owed: only an app, a passkey or
+    // a recovery code completes it (ALP-810).
+    emailAccepted: session.user.officerSignInChallenge !== true,
     enrolled: isSecondFactorEnrolled({
       twoFactorEnabled: member.twoFactorEnabled,
       hasPasskey,

@@ -744,7 +744,8 @@ Finance or Support & System, must hold an authenticator app or a passkey. A
 role editor's **Two-factor** choice can add a role (**Required**) or drop it
 (**Not required**); Full Admin stays required whatever a role says. Nothing
 changes until #4620 sets `OFFICER_SIGN_IN_ENFORCED`. Until then the card, the
-report, the reset button and both routes are absent or answer 404.
+report and the policy route are absent or answer 404. The lost-factor reset
+below does not wait for it where the club-wide module is on.
 
 **Grace.** The first refresh that finds an officer required without an app or
 passkey stamps `twoFactorGraceStartedAt` once, with the database clock. Grace
@@ -756,25 +757,57 @@ the "confirm your details" wizard until they have enrolled, because it would
 cover the passkey card and could not be saved. A required officer cannot
 delete their last passkey; the check runs under their member row lock.
 
-**Lost factor.** Another Full Admin opens the member and resets it after
-confirming it is them (step-up, `INV-AUTH-010`). They cannot reset
+**Lost factor.** The reset is open whenever the club-wide two-factor module
+is on or officer sign-in is switched on (`factorResetAvailable`, owner
+decision 30 Nov 2026, #4620); with both off the button is absent, the route
+answers 404 and the command writes nothing. The module alone makes every
+member enrol, and a member cannot add a factor while a sign-in still owes
+one, so a member who holds only a passkey and loses it is restored this way.
+Another Full Admin opens the member and resets it after
+confirming it is them (step-up, `INV-AUTH-010`, asked for here even while
+officer sign-in is off). They cannot reset
 themselves. One transaction clears the authenticator, recovery and emailed
 codes and every passkey, ends the member's sessions and stamps
 `factorsResetAt`; the audit row names the admin. The member is emailed after
 commit. Resetting a required officer never starts a new grace period (the
 reset writes a missing grace stamp with its own time); a member reset before
-the rule reached them still gets their first grace period. An enrolment from a
+the rule reached them still gets their first grace period, and that is
+everyone reset while officer sign-in is off. An enrolment from a
 session older than the reset is refused with 409. A club whose only Full
 Admin lost their factor runs, on the server,
-`pnpm run auth:reset-factors -- --member <email>`; its audit row names the
-`officer-factor-reset` system actor.
+`pnpm run auth:reset-factors -- --member <email>`, under the same rule; its
+audit row names the `officer-factor-reset` system actor.
+
+**Sign-in (ALP-810).** A required officer who has an app or a passkey is
+asked for it at every sign-in (password, emailed link or Google), whether or
+not the club-wide module is on. The session carries `officerSignInChallenge`,
+and every check of "is a second step owed" reads `signInChallengeOwed`, the
+module or that claim. The challenge takes an app code, a passkey or a
+recovery code; an emailed code is refused with 403 and not counted as a
+wrong attempt, and the verify page does not offer it. A recovery code
+finishes the challenge but never counts as a fresh proof (`INV-AUTH-008`).
+While it is open, no emailed code is sent to that session
+(`officerSignInChallengePending`).
+An officer with only an emailed code is not challenged while the module is
+off: they see the grace reminder, then the enrolment gate. Once the switch is
+on, an officer's open session is sent to verify on its next request, and an
+AI app connection they approved earlier is refused until they approve it
+again after passing the challenge (`INV-MCP-005`).
+
+**Adding a factor waits for the sign-in challenge (ALP-810).** For every
+member, officer or not: while a sign-in challenge is owed and not passed, a
+member who already holds a factor (a passkey included) is refused with 403 by
+the routes that send or enrol an emailed code or set up or enrol an
+authenticator app. The rule is `enrolmentWaitsForSignInChallenge`, asked
+through `signInChallengeEnrolmentBlock`. A member with nothing enrolled still
+enrols, which is how they get a factor. Passkey registration already waited
+for the challenge.
 
 **Stated limits.** The report lists who is required and not yet enrolled; it
 is a Full Admin view only. An emailed code still signs a member in where the
-club-wide module allows it; it just does not meet this rule. While the
-club-wide module is off, an enrolled officer's app or passkey is not yet asked
-for at sign-in, only at "Confirm it's you", which falls short of
-`INV-AUTH-012`. The release constant stays off while this is open (#4620).
+club-wide module allows it; it just does not meet this rule. A required
+officer with an emailed code and a passkey, at a club with the module on, can
+no longer finish sign-in with the emailed code.
 
 ## AI app connections (ALP-653)
 
@@ -870,7 +903,8 @@ rules are `INV-MCP-001` … `INV-MCP-009`
   ending, an approval never collected). `McpGrant.endedReason` and
   `lastUsedAt` are the record.
 - **The fresh-proof prompt is not shown yet.** `requireRecentAuth` does not read
-  the session while `OFFICER_SIGN_IN_ENFORCED` is false (#4620), so the policy
+  the session while `OFFICER_SIGN_IN_ENFORCED` is false (#4620; the lost-factor
+  reset is the one caller that asks regardless), so the policy
   save goes through without a confirmation today. Connections still cannot
   reach fresh-proof routes, because those are permanent exclusions.
 - **Loopback is assumed.** Actions go to `127.0.0.1:$PORT`; a server not
