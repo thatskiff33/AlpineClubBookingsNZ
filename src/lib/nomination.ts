@@ -365,8 +365,8 @@ async function verifyNominatorForOfficer(email: string): Promise<VerifiedNominat
  * cannot be used is reported, in slot order, each under its own field with the
  * same sentence. Rejecting on the first check to fail would let WHICH email is
  * reported depend on which check finished first, and that differs by the
- * nominator's standing. The response therefore depends only on which of the two
- * emails can be used.
+ * nominator's standing. What is reported therefore depends only on which of the
+ * two emails can be used.
  */
 async function verifyNominatorsForApplicant(
   nominator1Email: string,
