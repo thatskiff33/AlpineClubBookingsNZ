@@ -81,9 +81,25 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     await db.xeroCashCredit.deleteMany({ where: { id: { startsWith: P } } });
   }
 
-  function install() {
+  /** `afterAllocation` runs once Xero has made an allocation, before the app hears of it: where a concurrent writer lands. */
+  function install(afterAllocation?: () => Promise<void>) {
     const session = xeroTransport(fake);
-    override.setXeroClientForTests({ tenantId: session.tenantId, xero: session.xero as XeroClient });
+    const accountingApi = session.xero.accountingApi;
+    const xero = !afterAllocation
+      ? session.xero
+      : {
+          accountingApi: new Proxy(accountingApi, {
+            get(target, property, receiver) {
+              if (property !== "createOverpaymentAllocations") return Reflect.get(target, property, receiver);
+              return async (...args: Parameters<typeof accountingApi.createOverpaymentAllocations>) => {
+                const made = await target.createOverpaymentAllocations(...args);
+                await afterAllocation();
+                return made;
+              };
+            },
+          }),
+        };
+    override.setXeroClientForTests({ tenantId: session.tenantId, xero: xero as XeroClient });
   }
 
   /** A booking whose invoice Xero holds, and a 100.00 credit lot backed by the member's overpayment. */
@@ -367,6 +383,67 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
 
     expect(liveCashAllocations().map((allocation) => allocation.allocationID)).toEqual([remade.allocationID]);
     expect((await slice()).xeroAllocationId).toBe(remade.allocationID);
+  });
+
+  it("uses up the kept allocation's key when a hand-back lands beside the return, so that amount is later a new request", async () => {
+    await seed({ bookingStatus: "CONFIRMED" });
+    await engine.allocateAppliedCreditForBooking(BOOKING_ID);
+    await cancelWithRefund(4_000);
+    // While the return re-allocates the 20.00 the club keeps, a give-back hands those cents back too.
+    let landed = false;
+    install(async () => {
+      if (landed) return;
+      landed = true;
+      await db.memberCreditCashAllocation.update({ where: { id: (await slice()).id }, data: { heldCents: 0, returningCents: 6_000 } });
+    });
+
+    await expect(worker.returnCashCreditForBooking(await returnPayload())).rejects.toBeInstanceOf(serialization.XeroAppliedCreditOperationBusyError);
+    // The kept allocation is in Xero and recorded, so the next run removes it by its id.
+    const kept = liveCashAllocations();
+    expect(kept.map((allocation) => allocation.amountCents)).toEqual([2_000]);
+    expect(await slice()).toMatchObject({ heldCents: 0, returningCents: 6_000, generation: 2, xeroAllocationId: kept[0]!.allocationID });
+
+    await worker.returnCashCreditForBooking(await returnPayload());
+    expect(liveCashAllocations()).toEqual([]);
+    expect(await slice()).toMatchObject({ heldCents: 0, returningCents: 0, generation: 3, xeroAllocationId: null });
+
+    // 20.00 again on the same slice: a replay of the removed allocation's key would record an allocation Xero no longer holds.
+    await db.$transaction((tx) => slices.recordPlannedCashSlices(tx, BOOKING_ID, [{ memberCreditId: LOT_ID, xeroCashCreditId: CASH_ROW_ID, amountCents: 2_000 }]));
+    await worker.spendCashSlicesForBooking({ bookingId: BOOKING_ID, paymentId: PAYMENT_ID, invoiceId });
+    const again = liveCashAllocations();
+    expect(again.map((allocation) => allocation.amountCents)).toEqual([2_000]);
+    expect(again[0]!.allocationID).not.toBe(kept[0]!.allocationID);
+    expect((await slice()).xeroAllocationId).toBe(again[0]!.allocationID);
+  });
+
+  it("fails closed when Xero no longer returns the document: nothing is confirmed returned, and a spend says it was removed", async () => {
+    await seed();
+    await engine.allocateAppliedCreditForBooking(BOOKING_ID);
+    await cancelWithRefund(4_000);
+    await db.xeroCashCredit.update({ where: { id: CASH_ROW_ID }, data: { xeroDocumentId: `${P}-removed-in-xero` } });
+
+    await expect(worker.returnCashCreditForBooking(await returnPayload())).rejects.toThrow("the return of this credit cannot be confirmed");
+    expect(await slice()).toMatchObject({ heldCents: 2_000, returningCents: 4_000, generation: 1 });
+
+    await db.memberCreditCashAllocation.update({ where: { id: (await slice()).id }, data: { heldCents: APPLIED_CENTS, returningCents: 0, xeroAllocationId: null } });
+    const failure = await worker.spendCashSlicesForBooking({ bookingId: BOOKING_ID, paymentId: PAYMENT_ID, invoiceId }).catch((error: unknown) => error);
+    expect((failure as { code: string }).code).toBe(refusal.XERO_CASH_CREDIT_REFUSAL_CODES.exhausted);
+    expect((failure as Error).message).toContain("it was removed in Xero");
+    expect(xero().creditNotes).toEqual([]);
+  });
+
+  it("records a spend Xero itself refuses as a named refusal with its reason, and mints no note", async () => {
+    await seed();
+    fake.lockPeriod();
+
+    const failure = await engine.allocateAppliedCreditForBooking(BOOKING_ID).catch((error: unknown) => error);
+
+    expect(refusal.isXeroCashCreditRefusalError(failure)).toBe(true);
+    expect((failure as { code: string }).code).toBe(refusal.XERO_CASH_CREDIT_REFUSAL_CODES.spendRefused);
+    expect((failure as Error).message).toContain("Xero refused to apply this credit to the invoice: The allocation date cannot be before the period lock date.");
+    expect(liveCashAllocations()).toEqual([]);
+    expect(xero().creditNotes).toEqual([]);
+    expect((await slice()).xeroAllocationId).toBeNull();
   });
 
   it("makes a return wait for a card booking's running invoice operation, which allocates the slices itself", async () => {

@@ -23,6 +23,7 @@ const { cashSliceIdempotencyKey, markCashSlicesReturning } = await import("@/lib
 const {
   CASH_CREDIT_RETURN_PERIOD_LOCKED_MESSAGE,
   cashCreditReturnRefusal,
+  cashCreditSpendRefusal,
   XERO_CASH_CREDIT_REFUSAL_CODES,
 } = await import("@/lib/xero-cash-credit-refusal");
 const { namedXeroErrorCode } = await import("@/lib/xero-sync-error-text");
@@ -155,5 +156,23 @@ describe("a return Xero refuses (INV-PAY-165)", () => {
     const refusal = cashCreditReturnRefusal(xero400("Allocation amount is greater than amount outstanding on the invoice"));
     expect(refusal.message).toBe("Xero refused to return this credit: Allocation amount is greater than amount outstanding on the invoice");
     expect(namedXeroErrorCode(refusal)).toBe(XERO_CASH_CREDIT_REFUSAL_CODES.returnRefused);
+  });
+
+  it("says so when the credit came back but Xero refused to apply again the part the club keeps", () => {
+    const refusal = cashCreditReturnRefusal(xero400("Document not of valid status for allocation."), "keep");
+    expect(refusal.message).toBe(
+      "Xero returned this credit but refused to apply again the part the club keeps: Document not of valid status for allocation. Finance needs to resolve this in Xero, then retry. The invoice has not been cleared.",
+    );
+    expect(namedXeroErrorCode(refusal)).toBe(XERO_CASH_CREDIT_REFUSAL_CODES.returnRefused);
+    // A locked period keeps the owner's words whichever request met it.
+    expect(cashCreditReturnRefusal(xero400("The allocation date cannot be before the period lock date"), "keep").message).toBe(CASH_CREDIT_RETURN_PERIOD_LOCKED_MESSAGE);
+  });
+
+  it("names a spend Xero itself refuses, with its reason, so finance acts before any retry", () => {
+    const refusal = cashCreditSpendRefusal(xero400("Allocation amount is greater than amount outstanding on the invoice"));
+    expect(refusal.message).toBe(
+      "Xero refused to apply this credit to the invoice: Allocation amount is greater than amount outstanding on the invoice. Finance needs to resolve this in Xero, then retry; nothing was applied and no credit note was raised.",
+    );
+    expect(namedXeroErrorCode(refusal)).toBe(XERO_CASH_CREDIT_REFUSAL_CODES.spendRefused);
   });
 });

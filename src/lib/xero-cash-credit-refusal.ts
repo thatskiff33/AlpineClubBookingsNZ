@@ -79,6 +79,8 @@ export function xeroRefusalReason(error: unknown): string {
   return getXeroErrorBodyMessage(error) ?? (text || "Xero refused the change without a reason");
 }
 
+const withoutFullStop = (reason: string) => reason.replace(/\.\s*$/, "");
+
 /**
  * The refusal a failed return records: the owner's words for a locked period,
  * Xero's own otherwise. `step` is which request Xero refused: removing the
@@ -94,7 +96,7 @@ export function cashCreditReturnRefusal(error: unknown, step: "remove" | "keep" 
     XERO_CASH_CREDIT_REFUSAL_CODES.returnRefused,
     step === "remove"
       ? `Xero refused to return this credit: ${reason}`
-      : `Xero returned this credit but refused to apply again the part the club keeps: ${reason}. Finance needs to resolve this in Xero, then retry. The invoice has not been cleared.`,
+      : `Xero returned this credit but refused to apply again the part the club keeps: ${withoutFullStop(reason)}. Finance needs to resolve this in Xero, then retry. The invoice has not been cleared.`,
   );
 }
 
@@ -102,6 +104,6 @@ export function cashCreditReturnRefusal(error: unknown, step: "remove" | "keep" 
 export function cashCreditSpendRefusal(error: unknown): XeroCashCreditRefusalError {
   return new XeroCashCreditRefusalError(
     XERO_CASH_CREDIT_REFUSAL_CODES.spendRefused,
-    `Xero refused to apply this credit to the invoice: ${xeroRefusalReason(error)}. Finance needs to resolve this in Xero, then retry; nothing was applied and no credit note was raised.`,
+    `Xero refused to apply this credit to the invoice: ${withoutFullStop(xeroRefusalReason(error))}. Finance needs to resolve this in Xero, then retry; nothing was applied and no credit note was raised.`,
   );
 }
