@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { cashReturnNoteScope, honouredNoteScope, isCashReturnNoteScope } from "@/lib/xero-review-task-key";
 
-// #5204 (`INV-PAY-168`): the enqueue and the builder of a modification credit
+// #5204 (`INV-PAY-170`): the enqueue and the builder of a modification credit
 // note read one rule for which scope they honour, so their keys cannot part.
 describe("which scope a modification credit note honours", () => {
   it("honours any scope on an edit's anchor", () => {

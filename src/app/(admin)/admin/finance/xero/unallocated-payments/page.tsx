@@ -33,7 +33,7 @@ const KIND_LABEL: Record<QueueRow["kind"], string> = { OVERPAYMENT: "Overpayment
  * Finance sees each document and who it belongs to, and finance edit can
  * refresh the list from Xero. Above the list sits anything that went wrong
  * spending a document's credit on a booking's invoice or returning it
- * (`INV-PAY-168`): the failed operation's own message, the booking, and where
+ * (`INV-PAY-170`): the failed operation's own message, the booking, and where
  * to retry. It is outside the table so a narrow screen never clips the message.
  */
 export default function XeroUnallocatedPaymentsPage() {

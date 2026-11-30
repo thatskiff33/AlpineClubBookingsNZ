@@ -41,7 +41,7 @@ export function isUnpaidAskBilledOffsetNoteScope(scope: string | null | undefine
 }
 
 /**
- * #5204 (`INV-PAY-168`): the scope of the note that clears the cents an
+ * #5204 (`INV-PAY-170`): the scope of the note that clears the cents an
  * overpayment return reopened on an invoice no other note answers - a captured
  * booking's, or a cancelled one whose own clearing note came first. One per
  * restoration row, so a rerun finds its own note by key and an equal amount

@@ -1,5 +1,5 @@
 /**
- * #5204 (`INV-PAY-167`): what the applied-credit engine stamps a booking's
+ * #5204 (`INV-PAY-169`): what the applied-credit engine stamps a booking's
  * applied rows with once Xero holds every allocation. A booking a credit note
  * covered is stamped with the note; one only an overpayment or prepayment
  * covered is stamped with that document, never with a note id; and the stamp
