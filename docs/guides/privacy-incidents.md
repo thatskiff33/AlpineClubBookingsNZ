@@ -139,7 +139,7 @@ preparation: isolate access and record the resulting outage.
    holding the old key. Assess enrolments as compromised where appropriate;
    rewrapping the same secret does not replace it.
 4. **Replace every affected provider credential.** After server/database
-   compromise, review all nine store namespaces below, including unused but
+   compromise, review all ten store namespaces below, including unused but
    still valid keys. Revoke compromised credentials at their issuer, save fresh
    values on the trusted deployment, then verify each connection before
    resuming it. Follow [provider credential re-entry](../../DEPLOYMENT.md#provider-credentials-db-only-upgrade--auth-secret-rotation-2079)
@@ -157,6 +157,7 @@ preparation: isolate access and record the resulting outage.
 | `anthropic-diagnostics` | Replace the separate Diagnostics key through its [setup procedure](../ai-diagnostics/deployment.md#setup-order); also rotate its database password in step 1. Diagnostics requires its own key and verified read-only role before it can resume. |
 | `mirotalk` | Replace the host username/password and signing key on the meeting server and in the app together, following [video-meeting setup](calendar.md#video-meetings-mirotalk). Mismatched keys reject joins; old signed join links fail with the new signing key. This does not promise to disconnect an ongoing meeting. |
 | `servernz` | Revoke the old API key with the central-server operator, save its replacement, then check push registration and sync following [central-server setup](integrations.md#connect-to-the-alpine-central-server). Replacing the key clears the push secret; cached old push credentials stop being accepted within 45 seconds. |
+| `mail-feedback` | Issue a new webhook secret at the relay mail service (SMTP2GO, Mailgun, Postmark, SendGrid or Resend) and save it under [Email Deliverability](email-deliverability.md#connect-bounce-reports-from-your-mail-service); for SMTP2GO and Postmark, generate a new password there and put it in the webhook address the service holds. Remove any secret stored for a service the club no longer uses. Bounce and complaint reports are refused while the two sides differ; the service retries for a day or two. |
 
 Finally replace exposed email-service credentials (`AWS_SES_ACCESS_KEY_ID` /
 `AWS_SES_SECRET_ACCESS_KEY`, or `EMAIL_SERVER_USER` / `EMAIL_SERVER_PASSWORD`)

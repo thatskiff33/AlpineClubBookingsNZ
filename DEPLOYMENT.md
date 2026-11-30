@@ -2180,6 +2180,19 @@ Configure webhook endpoints for the deployed domain:
 - Stripe: `/api/webhooks/stripe`
 - Xero: `/api/webhooks/xero`
 - SES SNS: `/api/webhooks/ses-sns`
+- A relay mail service's bounce and complaint reports (#5520):
+  `/api/webhooks/mail-feedback/<service>`, where `<service>` is `smtp2go`,
+  `mailgun`, `postmark`, `sendgrid` or `resend`
+
+The relay mail service's endpoint answers only for the one service
+`EMAIL_RELAY_SERVICE` declares (read with `USE_SMTP_RELAY=true`), and only once
+a Full Admin has stored that service's webhook secret on **Admin → Monitoring &
+Support → Email Deliverability**, which also shows the exact address to give
+the service. The secret is stored encrypted, never as an env var. Every other
+service's address, and the declared one's until its secret is stored, refuses
+every report with the same `401`. The endpoint must be reachable from the mail
+service over public HTTPS and needs no other deployment configuration. Details:
+[`CONFIGURATION.md`](CONFIGURATION.md#bounce-and-complaint-reports-from-a-relay-service).
 
 The SES SNS topic is env-configured (`SES_SNS_TOPIC_ARN`). The **Stripe**
 webhook signing secret is captured in-app (Admin > Integrations > Stripe) and

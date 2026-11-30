@@ -40,7 +40,8 @@ import {
   type AdminModuleKey,
   type AdminModuleSettingsSnapshot,
 } from "./admin-modules";
-import { resolveEmailDeliveryConfigFromEnv } from "@/lib/email-delivery";
+import type { RelayMailService } from "@/lib/email/provider-message-id";
+import { buildEmailDeliveryCheck } from "@/lib/setup-readiness-email";
 import { XERO_REQUIRED_REPORT_OAUTH_SCOPES, detectLegacyProviderEnv } from "@/lib/xero-config";
 import { authSecretWeaknessReason } from "@/lib/integration-crypto";
 import { BROWSER_SENTRY_OFF_DETAIL, getBrowserSentryDsn } from "@/lib/observability/browser-sentry-config";
@@ -108,6 +109,11 @@ export interface SetupDatabaseSnapshot extends XeroMappingSetupSnapshot {
   stripePublishableKeySet?: boolean;
   stripeWebhookSecretSet?: boolean;
   stripeNeedsReentry?: boolean;
+  /**
+   * #5520: the relay mail services whose bounce-webhook secret is stored and
+   * readable. Absent when it could not be read.
+   */
+  mailFeedbackConnectedServices?: readonly RelayMailService[];
   // Per-membership-type rate gaps (#1930, E4): "TypeName — SeasonName" entries
   // for every MEMBER_RATE type × active/future season whose rate coverage is
   // incomplete (see computeMembershipTypeRateGaps). Any entry means a booking
@@ -1711,53 +1717,6 @@ function buildStripeCheck(
   );
 }
 
-function buildEmailCheck(
-  env: Env,
-  progress: SetupProgressState,
-): SetupStepCheck {
-  const emailDelivery = resolveEmailDeliveryConfigFromEnv(env);
-  const issues = [...emailDelivery.issues];
-  const details = [
-    `Selected delivery mode: ${emailDelivery.modeLabel}`,
-    ...emailDelivery.warnings.map((warning) => `Warning: ${warning}`),
-  ];
-
-  if (!hasEnv(env, "EMAIL_FROM")) {
-    issues.push("EMAIL_FROM is missing");
-  }
-
-  if (emailDelivery.mode === "aws-ses" && !hasEnv(env, "SES_SNS_TOPIC_ARN")) {
-    issues.push("SES_SNS_TOPIC_ARN is missing for deployed SES feedback");
-  }
-
-  if (issues.length === 0) {
-    details.push("Secrets are set; values are not displayed.");
-  }
-
-  return applyProgress(
-    {
-      id: "email-ses",
-      title: "Email Delivery",
-      description:
-        "Email sending via AWS SES or SMTP relay, plus optional SES SNS feedback.",
-      status: issues.length === 0 ? "complete" : "blocked",
-      required: true,
-      message:
-        issues.length === 0
-          ? `Email delivery is configured (${emailDelivery.modeLabel}).`
-          : `Email delivery setup needs attention (${emailDelivery.modeLabel}).`,
-      details: issues.length === 0 ? details : [...details, ...issues],
-      href: adminHref("health"),
-      action: {
-        type: "provider-test",
-        provider: "smtp",
-        label: "Test Email",
-      },
-    },
-    progress,
-  );
-}
-
 function buildSentryCheck(
   env: Env,
   progress: SetupProgressState,
@@ -2035,7 +1994,7 @@ export function buildSetupReadiness(
     ],
     integrations: [
       buildStripeCheck(env, input.database, progress),
-      buildEmailCheck(env, progress),
+      applyProgress(buildEmailDeliveryCheck(env, input.database?.mailFeedbackConnectedServices), progress),
       buildSentryCheck(env, progress),
       buildAddressAutocompleteCheck(env, input.database, progress),
       buildOperationalXeroCheck(
