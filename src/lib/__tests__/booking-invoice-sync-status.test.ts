@@ -454,7 +454,8 @@ describe("the invoice reached Xero but something after it did not", () => {
       classifyBookingInvoiceSyncFault(operation({ status, xeroObjectId: "inv_10", responsePayload: storedPayload(payment) }), evidenceOf(null));
 
     expect(cardRow("PARTIAL", { payment: null, paymentError: { message: "Xero 503" } })?.kind).toBe("PAYMENT_NOT_RECORDED");
-    expect(cardRow("SUCCEEDED", { payment: { paymentID: "pay-1", amount: 120 }, paymentError: null })).toBeNull();
+    // Asserted on a PARTIAL row, because a SUCCEEDED one is never read: it is no fault whatever it stores.
+    expect(cardRow("PARTIAL", { payment: { paymentID: "pay-1", amount: 120 }, paymentError: null })?.kind).toBe("PARTLY_COMPLETED");
     // Rows stored before the fix: the same card invoice, and one the repair left PARTIAL. That one no longer says
     // the member was not sent the invoice: it is a step to check, which Retry on the Xero Operations page closes
     // (the engine would run it, so it gives no refusal to print here).

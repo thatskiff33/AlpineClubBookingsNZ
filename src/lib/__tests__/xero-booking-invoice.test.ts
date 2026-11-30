@@ -2406,6 +2406,8 @@ describe("createXeroInvoiceForBooking", () => {
           byCreationChoice: stored?.invoiceEmailWithheldByCreationChoice,
           forEnvironment: stored?.invoiceEmailWithheldForEnvironment,
           failed: stored?.invoiceEmailFailed,
+          // #5420: true only where Xero accepted the send.
+          accepted: stored?.invoiceEmailAccepted,
           // #3001: three faults share one key, and they need three remedies.
           cause: stored?.invoiceEmailFailureCause,
         };
@@ -2471,6 +2473,7 @@ describe("createXeroInvoiceForBooking", () => {
         byCreationChoice: true,
         forEnvironment: false,
         failed: false,
+        accepted: false,
         cause: null,
       });
       expect(environmentSafety).toEqual({
@@ -2480,6 +2483,7 @@ describe("createXeroInvoiceForBooking", () => {
         byCreationChoice: false,
         forEnvironment: true,
         failed: false,
+        accepted: false,
         cause: null,
       });
       expect(providerFailure).toEqual({
@@ -2489,6 +2493,7 @@ describe("createXeroInvoiceForBooking", () => {
         byCreationChoice: false,
         forEnvironment: false,
         failed: true,
+        accepted: false,
         cause: "PROVIDER",
       });
       expect(ordinarySend).toEqual({
@@ -2498,6 +2503,7 @@ describe("createXeroInvoiceForBooking", () => {
         byCreationChoice: false,
         forEnvironment: false,
         failed: false,
+        accepted: true,
         cause: null,
       });
 

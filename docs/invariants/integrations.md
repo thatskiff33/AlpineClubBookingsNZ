@@ -852,7 +852,7 @@ worker reads the stored row. A redacted key reaches it as `"[REDACTED]"`.
 - **A completion payload is stored the same way (#5420).**
   `completeXeroSyncOperation` redacts `responsePayload` too, so the invoice
   email outcome the retry fence and booking page read back is stored under
-  `invoiceSend...` keys, spelled only in
+  `invoiceSend...` keys, defined in
   `xero-booking-invoice-outcome.ts`. An older row, its email keys blanked,
   reads as no email fault only where its payment leg ran.
 

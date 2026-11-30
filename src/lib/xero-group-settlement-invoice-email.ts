@@ -515,7 +515,7 @@ async function recordGroupInvoiceEmailOutcome(params: {
     status: outcome.error || outcome.deferredError ? "PARTIAL" : "SUCCEEDED",
     responsePayload: {
       invoice: response.body,
-      // #4919, #5420: no "email" in any stored key, or the row reads [REDACTED].
+      // #4919, #5420: no "email" in any key read back, or the row reads [REDACTED].
       deferredInvoiceSend: outcome.deferredError
         ? GROUP_SETTLEMENT_INVOICE_EMAIL_DEFERRED_CAUSE
         : null,

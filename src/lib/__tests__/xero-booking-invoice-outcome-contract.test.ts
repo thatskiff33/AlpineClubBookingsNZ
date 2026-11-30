@@ -12,6 +12,8 @@ import {
 } from "@/lib/xero-booking-invoice-outcome";
 import { sanitizeForJson } from "@/lib/xero-sync";
 
+import { stripComments } from "./support/strip-comments";
+
 // `xero-sync` is imported for `sanitizeForJson` alone, the real one; nothing here touches the database.
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 
@@ -73,15 +75,18 @@ const NO_EMAIL_OUTCOME = {
 } satisfies Partial<XeroInvoiceOperationOutcome>;
 
 describe("the invoice-create completion payload contract", () => {
-  const bookingWriter = readFileSync(BOOKING_WRITER, "utf8");
-  const groupWriter = readFileSync(GROUP_WRITER, "utf8");
-  const subscriptionWriter = readFileSync(SUBSCRIPTION_WRITER, "utf8");
+  // Comments stripped (`INV-SSOT-004`): a commented-out call must not satisfy
+  // a check, nor a key named in a block comment trip one.
+  const sourceOf = (file: string) => stripComments(readFileSync(file, "utf8"));
+  const bookingWriter = sourceOf(BOOKING_WRITER);
+  const groupWriter = sourceOf(GROUP_WRITER);
+  const subscriptionWriter = sourceOf(SUBSCRIPTION_WRITER);
 
   it.each(PAYMENT_KEYS)(
     "`%s` is still written by createXeroInvoiceForBooking",
     (key) => {
-      // Matched as an object key at the start of a line, so a mention inside a
-      // comment or a differently-named local cannot satisfy it.
+      // Matched as an object key at the start of a line, so a differently-named
+      // local cannot satisfy it.
       expect(bookingWriter).toMatch(new RegExp(`^\\s*${key}(?::|,\\s*$)`, "m"));
     },
   );

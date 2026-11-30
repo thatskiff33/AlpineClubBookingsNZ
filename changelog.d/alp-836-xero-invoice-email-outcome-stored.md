@@ -17,6 +17,8 @@
   A group organiser's booking page now says "Invoice emailed" only when Xero
   accepted the email. It used to say so for every finished group invoice,
   including one the club had held back; those now read "Invoice raised".
+  So does a group invoice finished before 12 November 2026 (#4919), which did
+  not record whether Xero accepted the email, even where it was sent.
   While an upgrade is switching over, or after rolling back to an earlier
   release, a group invoice finished by this release can read "Invoice raised"
   on the earlier one although it was emailed.

@@ -85,10 +85,11 @@
  * {@link storedXeroInvoiceSendOutcome} is the only place that spells them for a
  * writer, {@link readXeroInvoiceOperationOutcome} the only place that reads a
  * stored row. The late-PARTIAL trace names two of them, off a payload not yet
- * stored, and takes the spelling from {@link StoredXeroInvoiceSendKey}. The
- * fields a caller reads keep their names; only the stored spelling changed. `xero-booking-invoice-outcome-contract.test.ts` sends the builder's
- * output through the real `sanitizeForJson` and reads it back, so a key renamed
- * into a redacted spelling fails there.
+ * stored, each checked against {@link StoredXeroInvoiceSendKey} by the
+ * compiler. The fields a caller reads keep their names; only the stored
+ * spelling changed. `xero-booking-invoice-outcome-contract.test.ts` sends the
+ * builder's output through the real `sanitizeForJson` and reads it back, so a
+ * key renamed into a redacted spelling fails there.
  *
  * One old key is still written, on purpose, and only beside a fault: see
  * {@link faultMarkerForReleasesBefore5420}.
