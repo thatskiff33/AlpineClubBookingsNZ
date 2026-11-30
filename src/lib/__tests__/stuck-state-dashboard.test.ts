@@ -1529,7 +1529,7 @@ describe("getStuckStateDashboard money check items (#4910)", () => {
   it("says the check did not run when its latest run failed or went stale, beside its last good findings", async () => {
     const deps = moneyDeps({
       readLatestBookingMoneyCensusRun: vi.fn().mockResolvedValue({
-        problem: "Latest run failed: census read failed",
+        problem: "Its latest run failed.",
         checkedAt: CHECKED_AT,
         summary: censusSummary,
       }),
@@ -1544,7 +1544,7 @@ describe("getStuckStateDashboard money check items (#4910)", () => {
       count: 1,
       href: adminHref("background-jobs"),
     });
-    expect(notRun?.summary).toContain("Latest run failed: census read failed");
+    expect(notRun?.summary).toContain("Its latest run failed.");
     expect(notRun?.summary).toContain("last good run on 2026-06-30");
     expect(deps.readLatestBookingMoneyCensusRun).toHaveBeenCalledWith(NOW);
     // The last good run's findings stay on the page.
@@ -1553,7 +1553,7 @@ describe("getStuckStateDashboard money check items (#4910)", () => {
 
   it("says so when the check has a problem and no good run to report from", async () => {
     const deps = moneyDeps({
-      readLatestBookingMoneyCensusRun: vi.fn().mockResolvedValue({ problem: "Latest run failed.", checkedAt: null, summary: null }),
+      readLatestBookingMoneyCensusRun: vi.fn().mockResolvedValue({ problem: "Its latest run failed.", checkedAt: null, summary: null }),
     });
     const dashboard = await getStuckStateDashboard({ deps, now: NOW });
 

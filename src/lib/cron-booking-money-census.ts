@@ -10,7 +10,8 @@
  * READ-ONLY. Each census reads inside its own read-only snapshot, and this job
  * repairs nothing: it takes no advisory lock (`INV-LOCK-001`), and the only
  * rows a run leaves are its `CronJobRun` row (written by the scheduler), the
- * once-ever alert claims in `AlertCooldown`, and the alert's own email rows.
+ * once-ever alert claims in `AlertCooldown`, and the alert's own email rows
+ * (its alert-step claim, also in `AlertCooldown`, is given back).
  *
  * NO ACKNOWLEDGEMENTS. The operator command takes the owner's acknowledgement
  * file; the server has none, so every finding is reported, the known history
@@ -31,13 +32,21 @@
  * summary carries a warning (Background Jobs shows it) and a later night tries
  * again. Limits: if the email is kept and a stamp then fails twice, the next
  * night either finds the same digest kept and stamps without sending, or, when
- * another finding arrived meanwhile, names the unstamped ones again. Two
- * instances running the same night send one email when they find the same new
- * findings (one digest key); if a finding lands between their reads, each sends
- * its own and the findings both saw are named twice.
+ * another finding arrived meanwhile, names the unstamped ones again.
+ *
+ * ONE INSTANCE AT A TIME. Two app instances run the job on the same night, and
+ * a finding can land between their reads; left alone, each would email its own
+ * digest and name twice what both saw. So the alert step (read the held keys,
+ * send, stamp) runs under a claim, `booking-money-census:alert-step`. An
+ * instance that finds it held skips the step: what the holder saw is the
+ * holder's to send, and anything only this instance saw is alerted the next
+ * night it still stands. The claim is given back when the step ends; one a
+ * dead holder left lapses after `ALERT_STEP_HOLD_MS`, well before the next
+ * night.
  */
 import { createHash } from "node:crypto";
 
+import { claimAlertCooldown, releaseAlertCooldown } from "@/lib/alert-cooldown";
 import {
   findHeldOnceEverAlertKeys,
   readOnceEverClaimState,
@@ -62,11 +71,17 @@ import { getClubFormat } from "@/lib/club-format-settings";
 import type { ClubTimeZone } from "@/lib/club-time";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import { sendAdminBookingMoneyCensusAlert } from "@/lib/email/admin-alerts-booking-money-census";
+import logger from "@/lib/logger";
 import { bookingJournalInactiveReason } from "@/lib/member-money";
 import { reportCronError } from "@/lib/observability-bridge";
 import { prisma } from "@/lib/prisma";
 
 const ALERT_LABEL = "booking money check alert";
+/** The claim one instance holds while it runs the alert step. */
+const ALERT_STEP_KEY = `${BOOKING_MONEY_CENSUS_JOB_NAME}:alert-step`;
+/** How long a holder that died keeps the alert step: under a day, so it never blocks the next night. */
+const ALERT_STEP_HOLD_MS = 60 * 60_000;
+const NOTHING_ALERTED: BookingMoneyCensusSummary["alert"] = { newFindings: 0, sent: false, failed: false };
 /** How many once-ever keys one held-key read asks for; exported for the test that crosses a chunk edge. */
 export const HELD_KEY_READ_SIZE = 1000;
 
@@ -83,6 +98,10 @@ export type BookingMoneyCensusDependencies = {
   sendOnceEver: typeof sendAdminAlertOnceEver;
   sendAlert: typeof sendAdminBookingMoneyCensusAlert;
   stampSent: typeof stampOnceEverAlertSent;
+  /** Take the alert step for this instance at `now`; false while another instance holds it. */
+  claimAlertStep: (now: Date) => Promise<boolean>;
+  /** Give back the alert step taken at `now`, and no later holder's. */
+  releaseAlertStep: (now: Date) => Promise<void>;
   now: () => Date;
 };
 
@@ -97,6 +116,8 @@ const defaultDependencies: BookingMoneyCensusDependencies = {
   sendOnceEver: sendAdminAlertOnceEver,
   sendAlert: sendAdminBookingMoneyCensusAlert,
   stampSent: stampOnceEverAlertSent,
+  claimAlertStep: (now) => claimAlertCooldown({ key: ALERT_STEP_KEY, windowMs: ALERT_STEP_HOLD_MS, now }),
+  releaseAlertStep: (now) => releaseAlertCooldown({ key: ALERT_STEP_KEY, claimedAt: now }),
   now: () => new Date(),
 };
 
@@ -115,17 +136,39 @@ async function findingsNotAlertedBefore(
 }
 
 /**
- * Send one alert for the drift findings not alerted before, then stamp each so later
- * nights stay quiet. Returns what it did, `failed` when new findings reached
- * nobody; throws only if the alert store cannot be read.
+ * The alert step, one instance at a time: nothing to do without drift, and
+ * nothing while another instance holds the step. Throws only if the alert
+ * store cannot be reached.
  */
 async function alertNewFindings(
   findings: readonly BookingMoneyCensusFinding[],
   deps: BookingMoneyCensusDependencies,
 ): Promise<BookingMoneyCensusSummary["alert"]> {
+  if (findings.length === 0) return NOTHING_ALERTED;
   const now = deps.now();
+  if (!(await deps.claimAlertStep(now))) return NOTHING_ALERTED;
+  try {
+    return await alertFindingsNotAlertedBefore(findings, deps, now);
+  } finally {
+    // Left held, the claim only lapses by itself: the alert's outcome stands either way.
+    await deps
+      .releaseAlertStep(now)
+      .catch((err) => logger.warn({ job: BOOKING_MONEY_CENSUS_JOB_NAME, err }, "Failed to give back the booking money check's alert step"));
+  }
+}
+
+/**
+ * Send one alert for the drift findings not alerted before, then stamp each so later
+ * nights stay quiet. Returns what it did, `failed` when new findings reached
+ * nobody; throws only if the alert store cannot be read.
+ */
+async function alertFindingsNotAlertedBefore(
+  findings: readonly BookingMoneyCensusFinding[],
+  deps: BookingMoneyCensusDependencies,
+  now: Date,
+): Promise<BookingMoneyCensusSummary["alert"]> {
   const fresh = await findingsNotAlertedBefore(findings, deps, now);
-  if (fresh.length === 0) return { newFindings: 0, sent: false, failed: false };
+  if (fresh.length === 0) return NOTHING_ALERTED;
 
   const freshKeys = fresh.map(bookingMoneyCensusAlertKey).sort();
   const digest = createHash("sha256").update(freshKeys.join("\n")).digest("hex").slice(0, 32);
@@ -140,7 +183,8 @@ async function alertNewFindings(
   // Not kept by this run, so ask where the digest's claim stands.
   // - `kept`: an earlier night sent this very digest and its stamps failed.
   //   Stamp now; the email is not sent twice.
-  // - `awaiting-send`: another instance is sending it now, and stamps it.
+  // - `awaiting-send`: a holder whose alert step lapsed is still sending it, and
+  //   stamps it; or it died sending, and the once-ever sweep gives the claim back.
   // - `none` or `deferred`: the send failed, or no admin can receive it. The
   //   once-ever helper never throws, so this is the only place that can say so.
   const claim = sent ? "kept" : await deps.readClaimState(digestKey, now);

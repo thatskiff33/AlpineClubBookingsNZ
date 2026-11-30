@@ -65,10 +65,12 @@ describe("classifyBookingMoneyCensusRuns (#4910)", () => {
     expect(state.checkedAt).toEqual(new Date(NOW.getTime() - 6 * HOUR_MS + 4_000));
   });
 
-  it("names the failure when the latest run failed, and keeps the last good run's findings", () => {
+  it("says the latest run failed without copying its error text, and keeps the last good run's findings", () => {
     const state = classifyBookingMoneyCensusRuns([failure(6), run(30)], ZONE, NOW);
 
-    expect(state.problem).toBe("Latest run failed: census read failed");
+    // The error text is diagnostics: Background Jobs shows it, this page does not.
+    expect(state.problem).toBe("Its latest run failed.");
+    expect(state.problem).not.toContain("census read failed");
     expect(state.summary).toEqual(summary);
     expect(state.checkedAt).toEqual(new Date(NOW.getTime() - 30 * HOUR_MS + 4_000));
   });
@@ -87,7 +89,7 @@ describe("classifyBookingMoneyCensusRuns (#4910)", () => {
 
   it("reports a failure with no good run behind it", () => {
     expect(classifyBookingMoneyCensusRuns([failure(6)], ZONE, NOW)).toEqual({
-      problem: "Latest run failed: census read failed",
+      problem: "Its latest run failed.",
       checkedAt: null,
       summary: null,
     });
@@ -128,7 +130,7 @@ describe("the money check's own reads (#4910)", () => {
 
     expect(mocks.getExpectedJobCronRuns).toHaveBeenCalledWith(BOOKING_MONEY_CENSUS_JOB_NAME);
     expect(state).toEqual(classifyBookingMoneyCensusRuns([failure(6), run(30)], ZONE, NOW));
-    expect(state.problem).toBe("Latest run failed: census read failed");
+    expect(state.problem).toBe("Its latest run failed.");
   });
 
   it("lists only balances below zero, the furthest below first and then by member", async () => {

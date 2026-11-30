@@ -87,6 +87,9 @@ function buildDeps(overrides: Partial<MockedDependencies> = {}): MockedDependenc
     }),
     sendAlert: vi.fn(async () => DELIVERED),
     stampSent: vi.fn(async () => undefined),
+    // No other instance holds the alert step.
+    claimAlertStep: vi.fn(async () => true),
+    releaseAlertStep: vi.fn(async () => undefined),
     now: vi.fn(() => NOW),
     ...overrides,
   };
@@ -117,6 +120,7 @@ describe("#4910 runBookingMoneyCensus: the nightly booking money check", () => {
       classes: [],
       alert: { newFindings: 0, sent: false, failed: false },
     });
+    expect(deps.claimAlertStep).not.toHaveBeenCalled();
     expect(deps.sendOnceEver).not.toHaveBeenCalled();
     expect(deps.sendAlert).not.toHaveBeenCalled();
     expect(deps.stampSent).not.toHaveBeenCalled();
@@ -251,6 +255,84 @@ describe("#4910 runBookingMoneyCensus: the nightly booking money check", () => {
     expect(summary.warning).toBeUndefined();
   });
 
+  it("holds the alert step from before it reads the held keys until it has stamped, and gives it back under its own stamp", async () => {
+    const deps = buildDeps({ censusLedger: vi.fn(async () => driftReport()) });
+
+    await runBookingMoneyCensus(deps);
+
+    expect(deps.claimAlertStep).toHaveBeenCalledExactlyOnceWith(NOW);
+    expect(deps.releaseAlertStep).toHaveBeenCalledExactlyOnceWith(NOW);
+    expect(deps.claimAlertStep.mock.invocationCallOrder[0]).toBeLessThan(deps.findHeldKeys.mock.invocationCallOrder[0]);
+    expect(deps.releaseAlertStep.mock.invocationCallOrder[0]).toBeGreaterThan(deps.stampSent.mock.invocationCallOrder.at(-1) ?? Infinity);
+  });
+
+  it("skips the alert step while another instance holds it, and does not give back a step it never took", async () => {
+    const deps = buildDeps({ censusLedger: vi.fn(async () => driftReport()), claimAlertStep: vi.fn(async () => false) });
+
+    const summary = await runBookingMoneyCensus(deps);
+
+    expect(deps.findHeldKeys).not.toHaveBeenCalled();
+    expect(deps.sendOnceEver).not.toHaveBeenCalled();
+    expect(deps.stampSent).not.toHaveBeenCalled();
+    expect(deps.releaseAlertStep).not.toHaveBeenCalled();
+    // The findings are still recorded for Stuck States; the holder's run does the alerting.
+    expect(summary).toMatchObject({ findings: 4, drift: 3, alert: { newFindings: 0, sent: false, failed: false } });
+    expect(summary.warning).toBeUndefined();
+  });
+
+  it("names a finding once when two instances overlap and one saw a finding the other did not", async () => {
+    const reportNaming = (bookingIds: string[]) => {
+      const report = cleanReport();
+      report.coverage.NO_LINES.push(...bookingIds);
+      report.verdict = "GATE_CLOSED";
+      return report;
+    };
+    // One alert store and one alert step, shared by both instances as the database shares them.
+    const held = new Set<string>();
+    let stepHeld = false;
+    const instance = (bookingIds: string[]) =>
+      buildDeps({
+        censusLedger: vi.fn(async () => reportNaming(bookingIds)),
+        findHeldKeys: vi.fn(async (keys: readonly string[]) => new Set(keys.filter((key) => held.has(key)))),
+        stampSent: vi.fn(async (key: string) => void held.add(key)),
+        claimAlertStep: vi.fn(async () => (stepHeld ? false : (stepHeld = true))),
+        releaseAlertStep: vi.fn(async () => void (stepHeld = false)),
+      });
+    const named = (...all: MockedDependencies[]) =>
+      all.flatMap((deps) => deps.sendAlert.mock.calls.flatMap(([data]) => data.classes.flatMap((entry) => entry.bookingIds)));
+    // A finding landed between their reads: the second instance saw `bk-b`, the first did not.
+    const first = instance(["bk-a"]);
+    const second = instance(["bk-a", "bk-b"]);
+
+    await Promise.all([runBookingMoneyCensus(first), runBookingMoneyCensus(second)]);
+
+    expect(named(first, second)).toEqual(["bk-a"]);
+
+    // The next night alerts what only the second instance saw, and not the first finding again.
+    const nextNight = instance(["bk-a", "bk-b"]);
+    await runBookingMoneyCensus(nextNight);
+    expect(named(nextNight)).toEqual(["bk-b"]);
+  });
+
+  it("keeps the alert's outcome when giving the alert step back fails, and gives it back when the step throws", async () => {
+    const deps = buildDeps({
+      censusLedger: vi.fn(async () => driftReport()),
+      releaseAlertStep: vi.fn(async () => Promise.reject(new Error("alert store down"))),
+    });
+
+    const summary = await runBookingMoneyCensus(deps);
+
+    expect(summary.alert).toEqual({ newFindings: 3, sent: true, failed: false });
+    expect(summary.warning).toBeUndefined();
+
+    const throwing = buildDeps({
+      censusLedger: vi.fn(async () => driftReport()),
+      findHeldKeys: vi.fn(async () => Promise.reject(new Error("alert store down"))),
+    });
+    await runBookingMoneyCensus(throwing);
+    expect(throwing.releaseAlertStep).toHaveBeenCalledExactlyOnceWith(NOW);
+  });
+
   it("stamps without sending again when an earlier night's email for the same findings was kept", async () => {
     const deps = buildDeps({
       censusLedger: vi.fn(async () => driftReport()),
@@ -278,6 +360,7 @@ describe("#4910 runBookingMoneyCensus: the nightly booking money check", () => {
 
     const summary = await runBookingMoneyCensus(deps);
 
+    expect(deps.claimAlertStep).not.toHaveBeenCalled();
     expect(deps.findHeldKeys).not.toHaveBeenCalled();
     expect(deps.sendOnceEver).not.toHaveBeenCalled();
     expect(deps.sendAlert).not.toHaveBeenCalled();

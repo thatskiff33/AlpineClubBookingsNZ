@@ -124,7 +124,9 @@ export function classifyBookingMoneyCensusRuns(
     job.status === "warning" ||
     job.status === "missing" ||
     (job.status === "skipped" && lastGood !== undefined);
-  let problem = reliable ? null : job.summary;
+  // A failed run's error text is diagnostics, not for this page's summary:
+  // Background Jobs holds it, and the item links there.
+  let problem = reliable ? null : job.status === "failed" ? "Its latest run failed." : job.summary;
   if (!problem && lastGood && !summary) problem = "Its latest summary could not be read.";
   return { problem, checkedAt: lastGood ? new Date(runTime(lastGood)) : null, summary };
 }
