@@ -570,7 +570,7 @@ export function MountainConditionsPanel() {
 
       <Card className="mb-4">
         <CardHeader>
-          <CardTitle>Section visibility</CardTitle>
+          <CardTitle headingLevel={3}>Section visibility</CardTitle>
           <CardDescription>
             Choose which articles appear on the public Whakapapa Conditions
             widget. Unticked sections are hidden from visitors.
@@ -623,7 +623,7 @@ export function MountainConditionsPanel() {
         <CardHeader>
           <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
             <div>
-              <CardTitle>Raw JSON</CardTitle>
+              <CardTitle headingLevel={3}>Raw JSON</CardTitle>
               <CardDescription>
                 Edit the stored Whakapapa JSON payload directly, then save it to
                 pause automatic refreshes for 12 hours.
@@ -677,7 +677,7 @@ export function MountainConditionsPanel() {
 
       <Card className="mt-4">
         <CardHeader>
-          <CardTitle>Source &amp; selectors</CardTitle>
+          <CardTitle headingLevel={3}>Source &amp; selectors</CardTitle>
           <CardDescription>
             The report URL the site scrapes, plus optional selector overrides
             for when the upstream page structure changes. Leave a selector blank

@@ -297,7 +297,7 @@ export function NoticeEditor({ mode, notice }: NoticeEditorProps) {
 
         <Card>
           <CardHeader>
-            <CardTitle>
+            <CardTitle headingLevel={1}>
               {mode === "create" ? "New notice" : "Edit notice"}
             </CardTitle>
           </CardHeader>

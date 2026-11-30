@@ -65,7 +65,16 @@ export function AdminHealthDashboard({ readiness }: { readiness?: ReactNode } = 
     );
   }
 
-  if (!data) return readiness ? <div className="p-6">{readiness}</div> : null;
+  // A read that answered with no payload: the heading still names the page,
+  // so the readiness section's cards are not left under no h1 (#5216).
+  if (!data) {
+    return readiness ? (
+      <div className="p-6">
+        <h1 className="text-2xl font-bold text-foreground mb-6">System Health</h1>
+        {readiness}
+      </div>
+    ) : null;
+  }
 
   const { health, webhookStats, recentWebhooks, systemInfo } = data;
   const checkEntries = Object.entries(health.checks) as [string, HealthCheck][];

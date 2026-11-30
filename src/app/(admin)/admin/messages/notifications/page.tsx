@@ -67,7 +67,7 @@ export default function NotificationsHubPage() {
               <CardHeader>
                 <div className="flex items-center gap-2">
                   <Icon className="h-5 w-5 shrink-0 text-foreground" />
-                  <CardTitle>{title}</CardTitle>
+                  <CardTitle headingLevel={2}>{title}</CardTitle>
                 </div>
                 <CardDescription>{description}</CardDescription>
               </CardHeader>
