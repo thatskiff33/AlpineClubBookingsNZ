@@ -398,6 +398,15 @@ you want both reworded; editing only one leaves the other on its built-in text.
 > needing cleanup. Re-apply your wording to whichever of the two you want to
 > change.
 
+> **Upgrade note (#5501).** The officers' **Admin Issue Report** alert now
+> shows the page address on its Page line (`{{pageUrl}}`) and the page title,
+> which the member's browser sends, on a line of its own
+> (`{{pageTitleLine}}`, empty when there is no title). `{{pageTitle}}` is now
+> the title alone: it no longer falls back to the address, so a saved copy
+> with `Page: {{pageTitle}}` prints a bare `Page:` for a report with no title,
+> and the editor warns about that line. Swap it for `Page: {{pageUrl}}` and
+> `{{pageTitleLine}}`, or restore the default.
+
 > **Upgrade note (#5403).** The officers' **Admin Booking Bumped** alert is sent
 > again. The pending-booking job sends it, once per booking, when it releases a
 > pending booking at its hold deadline because there is no longer room for its

@@ -20,6 +20,7 @@ import {
   type FoodOrderUnitValue,
 } from "@/lib/food-order-rules";
 import { renderEmailHtml } from "@/lib/email-theme";
+import { composeOptionalEmailLine } from "@/lib/email-message-notes";
 import { describeServerVersionPause } from "@/lib/servernz-api-version";
 import logger from "@/lib/logger";
 import { shouldSendAdminSystemEmail } from "@/lib/notification-delivery-policies";
@@ -152,9 +153,14 @@ export async function sendAdminIssueReportAlert(data: {
       hasScreenshot: data.hasScreenshot,
     })),
     templateName: "admin-issue-report",
+    // #5501: {{pageUrl}} is the stored page address and {{pageTitle}} the
+    // title alone, empty when the browser sent none (it no longer falls back
+    // to the address). The default body writes the title as the composed
+    // {{pageTitleLine}}, which is the whole line or nothing.
     templateData: {
       ...data,
-      pageTitle: data.pageTitle ?? data.pageUrl,
+      pageTitle: data.pageTitle ?? "",
+      pageTitleLine: composeOptionalEmailLine("Page title", data.pageTitle, { trailing: "\n" }),
     },
     preferenceKey: "adminIssueReport",
   });

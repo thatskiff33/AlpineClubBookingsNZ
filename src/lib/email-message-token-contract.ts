@@ -124,6 +124,9 @@ export const OPTIONAL_TEMPLATE_TOKENS: Record<string, readonly string[]> = {
   // and EMPTY on every day the versions match - which is the ordinary day.
   "admin-daily-digest": ["serverVersionNote"],
   "admin-refund-request": ["requestedAmountNote"],
+  // #5501: the page title line, composed whole by the sender and EMPTY when
+  // the member's browser sent no title.
+  "admin-issue-report": ["pageTitleLine"],
   "admin-booking-change-request": ["reasonNote"],
   "admin-xero-repeated-failure": [
     "localRecordNote",
@@ -242,6 +245,10 @@ export const EMPTYABLE_OVERRIDE_TOKENS: Record<string, readonly string[]> = {
   // where `bookingListLodgeLabel` hides the lodge (a one-lodge club).
   "admin-capacity-warning": ["lodgeName"],
   "admin-booking-bumped": ["lodgeName"],
+  // #5501: sendAdminIssueReportAlert supplies `pageTitle ?? ""`, the title
+  // alone, so an override saved when the default wrote `Page: {{pageTitle}}`
+  // renders a bare "Page:" for a report with no title.
+  "admin-issue-report": ["pageTitle"],
 };
 
 export function extractTokens(value: string): string[] {

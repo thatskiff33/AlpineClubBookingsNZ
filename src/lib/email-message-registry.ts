@@ -145,6 +145,9 @@ export const EXTRA_TEMPLATE_TOKENS: Partial<Record<EmailAuditTemplateName, strin
   "booking-review-rejected": ["adminNotes"],
   "split-guest-portion-cancelled": ["bookingReference"],
   "membership-payment-recorded": ["amount"],
+  // #5501: the raw page title behind the composed {{pageTitleLine}}, so an
+  // override saved when the default wrote `Page: {{pageTitle}}` keeps saving.
+  "admin-issue-report": ["pageTitle"],
   // Split-booking parent (#738): a pre-composed sentence describing the
   // provisional non-member portion; empty for a non-split confirmation.
   // #2267: the legacy per-piece promo and door-code tokens left the default
@@ -1421,6 +1424,7 @@ export function sampleValue(token: string): string {
     return "This booking needs review: no adult guest is listed.\n\n";
   }
   if (token === "requestedAmountNote") return "Requested: $123.45\n";
+  if (token === "pageTitleLine") return "Page title: Book a Stay\n";
   if (token === "amountRecordedNote") return "Amount recorded: $123.45\n";
   if (token === "bookingReferenceNote") {
     return "Your booking reference: BK-1234\n";
@@ -1982,6 +1986,8 @@ const APPROVED_EMAIL_TEMPLATE_TOKENS = [
   "outcomeHeading",
   "outcomeSentence",
   "pageTitle",
+  // #5501: pre-composed "Page title: …" line; empty when the browser sent none.
+  "pageTitleLine",
   "pageUrl",
   "paidAmount",
   "parentName",
