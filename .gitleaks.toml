@@ -250,6 +250,14 @@ regexes = ['''^organiser_child_refund_cancel_settle1_child-1$''']
 description = "The made-up Mailgun signing key `key-0123456789abcdef` that commit aa5760b8e in PR #5602's history (#5520) wrote into `mail-feedback-verify.test.ts` as a sample the credential shape check must accept. It is the word `key-` and the sixteen hex digits in order, typed by hand: Mailgun issued it to nobody and it signs nothing outside that test. `generic-api-key` fired on the `mailgun_signing_key` name beside it. The test now builds its sample at run time, so the tree no longer carries it; the literal is forgiven only because history keeps it, and this file's header rules out fingerprints. Only this exact literal is forgiven."
 regexes = ['''^key-0123456789abcdef$''']
 
+[[allowlists]]
+description = "The made-up idempotency key of a credit-conversion request in the #5204 route test (`src/lib/__tests__/admin-member-credit-routes.test.ts`), commit e3366c3fb in ALP-738's history. It is a hand-typed UUID-shaped value for a request body that a mocked route receives; it never reaches a database or a provider and authorises nothing. `generic-api-key` fired on the `idempotencyKey` identifier, not the value. Only this exact literal is forgiven."
+regexes = ['''^3e6f1a2b-4c5d-4e6f-8a9b-0c1d2e3f4a5b$''']
+
+[[allowlists]]
+description = "The made-up idempotency key of a fixture pending conversion request in the #5204 AI app (MCP) contract test (`src/lib/__tests__/mcp-finance-money-actions.test.ts`), commit 5ff5608ac in ALP-738's history. It is a hand-typed UUID-shaped value on a mocked row that never reaches a database or a provider, and it authorises nothing. `generic-api-key` fired on the `idempotencyKey` identifier, not the value. Only this exact literal is forgiven."
+regexes = ['''^5c2d3e4f-6a7b-4c8d-9e0f-1a2b3c4d5e6f$''']
+
 # ---------------------------------------------------------------------------
 # Repository-owned rules
 # ---------------------------------------------------------------------------
