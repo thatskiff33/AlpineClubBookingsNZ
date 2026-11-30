@@ -356,6 +356,8 @@ describe("Caddyfile legacy finance routes are opt-in (#4981)", () => {
       "header_up Cookie <rule>",
       "header_up Cookie <rule>",
       "header_down Set-Cookie <rule>",
+      "header_down Set-Cookie <rule>",
+      "header_down -Clear-Site-Data",
       "}",
       "}",
     ]);

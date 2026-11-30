@@ -10,30 +10,36 @@ import { stripComments } from "./support/strip-comments";
  *
  * With `CADDY_LEGACY_ROUTES=on`, `deploy/caddy/legacy-routes-on.caddy` checks
  * each request with the app (`forward_auth`) and then forwards it to the
- * dashboard (`reverse_proxy`). The dashboard does not need the app's cookies:
- * its data export uses its own token. So the `reverse_proxy` removes every app
- * cookie from the forwarded `Cookie` header (two `header_up Cookie` rules) and
- * empties any `Set-Cookie` the dashboard sends for an app cookie name (one
- * `header_down Set-Cookie` rule).
+ * dashboard (`reverse_proxy`). The `reverse_proxy` removes every app cookie
+ * from the forwarded `Cookie` header (two `header_up Cookie` rules), empties a
+ * dashboard `Set-Cookie` for an app cookie name or with no cookie name (two
+ * `header_down Set-Cookie` rules), and drops `Clear-Site-Data`. The owner chose
+ * this over changing the export, which still needs a signed-in finance viewer
+ * as well as its token (decision on #5611).
  *
- * WHY JAVASCRIPT CAN STAND IN FOR CADDY HERE. There is no Caddy in the CI stack
- * (see `edge-frame-options-static.test.ts`), and Caddy's rules are Go RE2, not
+ * WHY JAVASCRIPT CAN STAND IN FOR CADDY HERE. Caddy's rules are Go RE2, not
  * JavaScript regular expressions. The rules are therefore written in, and this
- * file enforces, a subset both engines read identically: literals, `.`, `^`
- * at the start, `(?:…)`, `|`, `*`, character classes and negated classes, and
- * only the escapes `\.` and `\t`. No `\s` (RE2 and JavaScript disagree on which
- * characters it covers), no `{` (a counted repeat, and also a Caddy placeholder,
- * which would stop Caddy compiling the rule at start-up), no lookaround (RE2 has
- * none) and no flags. Caddy applies each rule with Go's `ReplaceAllString`
+ * file enforces, a subset both engines read identically: literals, `.`, `^` at
+ * the start, `$` only as the end of the value inside `(?:;|$)`, `(?:…)`, `|`,
+ * `*`, character classes and negated classes, and only the escapes `\.` and
+ * `\t`. No `\s` (RE2 and JavaScript disagree on which characters it covers), no
+ * `{` (a counted repeat, and also a Caddy placeholder, which would stop Caddy
+ * compiling the rule at start-up), no lookaround (RE2 has none) and no flags.
+ * Without flags, `^` and `$` match only at the start and end of the whole value
+ * in both engines. Caddy applies each rule with Go's `ReplaceAllString`
  * (`modules/caddyhttp/headers/headers.go`, Caddy v2.11.7, the pinned image), and
  * JavaScript's `replace` with the `g` flag finds the same leftmost-first,
- * non-overlapping matches for a pattern that never matches the empty string,
- * which this file also checks. Within that subset, running the rules here is
- * running them as Caddy does.
+ * non-overlapping matches, provided a rule cannot make an empty match in the
+ * middle of a value, where the two engines step on differently. Every rule here
+ * either never matches the empty string or is anchored at `^` and ends in `.*`,
+ * so its only empty match is on an empty value; this file checks that too.
+ * Within that subset, running the rules here is running them as Caddy does.
+ * CI also runs them in the pinned Caddy itself
+ * (`scripts/ci/legacy-route-caddy-proof.mjs`, in the image security job).
  *
  * Caddy applies the replacements for one header field in the order written
- * (`applyHeaderOp` appends to one list per field name), which is why the two
- * `header_up Cookie` lines must spell the field identically.
+ * (`applyHeaderOp` appends to one list per field name), which is why the
+ * lines for one field must spell it identically.
  */
 
 const ON_SNIPPET = "deploy/caddy/legacy-routes-on.caddy";
@@ -64,8 +70,7 @@ function endOfBlock(source: string, start: number) {
 /**
  * The body of the first block whose opening line starts with `opener`.
  * Caddy placeholders (`{$CADDY_FINANCE_LEGACY_UPSTREAM}`) use braces but never
- * whitespace, so they are blanked first and only real block braces count. The
- * rules themselves contain no braces (checked below).
+ * whitespace, so they are blanked first and only real block braces count.
  */
 function blockBody(source: string, opener: string) {
   const blanked = source.replace(/\{[^{}\s]*\}/g, "PLACEHOLDER");
@@ -92,6 +97,8 @@ const QUOTED = String.raw`"((?:[^"\\]|\\.)*)"`;
 const RULE_LINE = new RegExp(
   String.raw`^\s*(header_up|header_down)\s+(\S+)\s+${QUOTED}\s+${QUOTED}\s*$`,
 );
+/** `header_down -Field`: Caddy's delete form, one argument with a `-` prefix. */
+const DELETE_LINE = /^\s*(header_up|header_down)\s+-(\S+)\s*$/;
 
 function unquote(token: string) {
   return token.replace(/\\"/g, '"');
@@ -112,6 +119,13 @@ function rulesIn(body: string): Rule[] {
   });
 }
 
+function deletesIn(body: string) {
+  return body.split("\n").flatMap((line) => {
+    const match = DELETE_LINE.exec(line);
+    return match ? [`${match[1]} ${match[2]}`] : [];
+  });
+}
+
 const onSource = configLines(ON_SNIPPET).join("\n");
 const handleBody = blockBody(onSource, "handle /finance-legacy\\*");
 const forwardAuthBody = blockBody(handleBody, "forward_auth");
@@ -120,6 +134,7 @@ const proxyBody = blockBody(handleBody, "reverse_proxy");
 // inside a rule from the brace check below. Where the rules sit is checked
 // against the blanked block separately.
 const rules = rulesIn(onSource);
+const deletes = deletesIn(onSource);
 const cookieRules = rules.filter((rule) => rule.directive === "header_up" && rule.field === "Cookie");
 const setCookieRules = rules.filter(
   (rule) => rule.directive === "header_down" && rule.field === "Set-Cookie",
@@ -138,6 +153,11 @@ const forwardedCookie = (header: string) => apply(cookieRules, header);
 /** What the browser receives for one `Set-Cookie` value from the dashboard. */
 const returnedSetCookie = (value: string) => apply(setCookieRules, value);
 
+/** The name alternation the first Cookie rule and the first Set-Cookie rule share. */
+const STRIP_SHAPE = /^\(\?:\^\|;\)\[ \\t\]\*\(\?:(.+)\)\[ \\t\]\*=\[\^;\]\*$/;
+const RESET_SHAPE = /^\^\[ \\t\]\*\(\?:(.+)\)\[ \\t\]\*=\.\*$/;
+const nameAlternation = STRIP_SHAPE.exec(cookieRules[0]?.pattern ?? "")?.[1] ?? "";
+
 describe("legacy-routes-on.caddy: the rules and where they sit (#5611)", () => {
   it("keeps forward_auth checking the officer with the app's cookies intact", () => {
     expect(forwardAuthBody).toMatch(/^\s*uri \/api\/finance\/legacy-dashboard\/auth\s*$/m);
@@ -148,28 +168,30 @@ describe("legacy-routes-on.caddy: the rules and where they sit (#5611)", () => {
     expect(handleBody.replace(proxyBody, "")).not.toMatch(/header_(?:up|down)|request_header/);
   });
 
-  it("has exactly the two Cookie rules, in order, and the one Set-Cookie rule", () => {
+  it("has the two Cookie rules, the two Set-Cookie rules and the Clear-Site-Data delete, in order", () => {
     expect(rules.map((rule) => `${rule.directive} ${rule.field}`)).toEqual([
       "header_up Cookie",
       "header_up Cookie",
       "header_down Set-Cookie",
+      "header_down Set-Cookie",
     ]);
+    expect(deletes).toEqual(["header_down Clear-Site-Data"]);
     expect(rules.every((rule) => rule.replacement === "")).toBe(true);
-    // Every header rule line was parsed (an unparsed one would escape the
-    // table), and every one of them sits inside the reverse_proxy block.
+    // Every header line was parsed (an unparsed one would escape the tables),
+    // and every one of them sits inside the reverse_proxy block.
     const headerLines = (text: string) =>
       text.split("\n").filter((line) => /header_(?:up|down)/.test(line));
-    expect(headerLines(onSource)).toHaveLength(rules.length);
-    expect(headerLines(proxyBody)).toHaveLength(rules.length);
+    expect(headerLines(onSource)).toHaveLength(rules.length + deletes.length);
+    expect(headerLines(proxyBody)).toHaveLength(rules.length + deletes.length);
   });
 
-  it("repeats one name alternation, identically, in the three rules", () => {
-    const strip = /^\(\?:\^\|;\)\[ \\t\]\*\(\?:(.+)\)=\[\^;\]\*$/.exec(cookieRules[0].pattern);
-    const reset = /^\^\[ \\t\]\*\(\?:(.+)\)=\.\*$/.exec(setCookieRules[0].pattern);
-    expect(strip, cookieRules[0].pattern).not.toBeNull();
-    expect(reset, setCookieRules[0].pattern).not.toBeNull();
-    expect(reset![1]).toBe(strip![1]);
+  it("repeats one name alternation, identically, in the two name rules", () => {
+    const reset = RESET_SHAPE.exec(setCookieRules[0]?.pattern ?? "");
+    expect(nameAlternation, cookieRules[0]?.pattern).not.toBe("");
+    expect(reset, setCookieRules[0]?.pattern).not.toBeNull();
+    expect(reset![1]).toBe(nameAlternation);
     expect(cookieRules[1].pattern).toBe(String.raw`^[ \t]*;[ \t]*`);
+    expect(setCookieRules[1].pattern).toBe(String.raw`^[ \t]*(?:=|[^=;]*(?:;|$)).*`);
   });
 
   it("uses only syntax Go RE2 and JavaScript read the same way", () => {
@@ -180,9 +202,16 @@ describe("legacy-routes-on.caddy: the rules and where they sit (#5611)", () => {
       expect(rule.pattern.replace(/\(\?:/g, ""), "no lookaround, named groups or flags").not.toMatch(
         /\(\?/,
       );
-      expect(rule.pattern, "no end anchor").not.toMatch(/\$/);
-      // Go and JavaScript step past an empty match differently; these never make one.
-      expect(new RegExp(rule.pattern).test(""), rule.pattern).toBe(false);
+      expect(rule.pattern.replace(/\|\$\)/g, ""), "`$` only as the end of the value in `(?:;|$)`").not.toMatch(
+        /\$/,
+      );
+      // Go and JavaScript step past an empty match differently, so a rule may
+      // match the empty string only if its one empty match is the whole value.
+      if (new RegExp(rule.pattern).test("")) {
+        expect(rule.pattern, "a rule that can match nothing must start at ^ and take the rest").toMatch(
+          /^\^.*\.\*$/,
+        );
+      }
     }
   });
 });
@@ -218,6 +247,8 @@ describe("what the dashboard receives in the Cookie header (#5611)", () => {
       "",
     ],
     ["the older version's session cookie", "next-auth.session-token=old; b=1", "b=1"],
+    ["an app cookie with a space before its =", "a=1; xero_oauth_state =s; b=2", "a=1; b=2"],
+    ["an app cookie with a tab before its =", "xero_oauth_state\t=s; b=2", "b=2"],
   ])("removes %s", (_label, header, expected) => {
     expect(forwardedCookie(header)).toBe(expected);
   });
@@ -235,16 +266,25 @@ describe("what the dashboard receives in the Cookie header (#5611)", () => {
 
 describe("what the browser receives in the dashboard's Set-Cookie (#5611)", () => {
   it.each([
-    "__Secure-authjs.session-token=eyJhbGciOi; Path=/; HttpOnly; Secure; SameSite=Lax",
-    "authjs.session-token=; Max-Age=0; Path=/",
-    " __Host-authjs.csrf-token=c; Path=/; Secure",
-    "signed-in-hint=1; Path=/",
-  ])("empties %s, which a browser ignores", (value) => {
+    ["the secure session cookie", "__Secure-authjs.session-token=eyJhbGciOi; Path=/; HttpOnly; Secure; SameSite=Lax"],
+    ["a clearing session cookie", "authjs.session-token=; Max-Age=0; Path=/"],
+    ["a CSRF cookie after a leading space", " __Host-authjs.csrf-token=c; Path=/; Secure"],
+    ["an exact-name app cookie", "signed-in-hint=1; Path=/"],
+    ["an app cookie with a space before its =", "xero_oauth_state =v; Path=/"],
+    ["an app cookie with a tab before its =", "xero_oauth_state\t=v; Path=/"],
+    ["a cookie with no = before its attributes", "xero_oauth_state; Path=/"],
+    ["a bare name", "xero_oauth_state"],
+    ["a nameless cookie whose value looks like a pair", "=xero_oauth_state=v; Path=/"],
+    ["a nameless cookie", "=v"],
+    ["a nameless cookie after a space", " =v; Path=/"],
+  ])("empties %s, which a browser ignores", (_label, value) => {
     expect(returnedSetCookie(value)).toBe("");
   });
 
   it.each([
     "_streamlit_xsrf=2|8f2a|b3c1|1764460800; Path=/; SameSite=Lax",
+    "dash=1; Path=/",
+    "dash=; Max-Age=0",
     "x-authjs.session-token=1; Path=/",
     "theme=authjs.session-token; Path=/",
   ])("passes %s through", (value) => {
@@ -271,16 +311,129 @@ function installedAuthJsCookieNames() {
 
 const SOURCE_EXTENSIONS = /\.(?:ts|tsx|mts|cts|js|jsx|mjs)$/;
 
-/** Non-test source under `src/`, comments removed. */
-function appSources() {
+type Source = { file: string; source: string };
+
+/** Non-test source under `src/`, comments removed, with `src/`-relative POSIX paths. */
+function appSources(): Source[] {
   const root = path.resolve(process.cwd(), "src");
   return readdirSync(root, { recursive: true, encoding: "utf8" })
     .filter((file) => SOURCE_EXTENSIONS.test(file))
     .filter((file) => !/(?:^|[\\/])__tests__[\\/]|\.test\.|\.spec\./.test(file))
-    .map((file) => ({ file, source: stripComments(readFileSync(path.join(root, file), "utf8")) }));
+    .map((file) => ({
+      file: `src/${file.split(path.sep).join("/")}`,
+      source: stripComments(readFileSync(path.join(root, file), "utf8")),
+    }));
 }
 
-describe("every app cookie is on the list (#5611)", () => {
+/** Every `const X_COOKIE = "name"` string constant: the app's cookie names. */
+function cookieConstants(sources: readonly Source[]) {
+  return sources.flatMap(({ file, source }) =>
+    [...source.matchAll(/\bconst\s+([A-Z][A-Z0-9_]*_COOKIE)\s*=\s*["'`]([^"'`$]+)["'`]/g)].map(
+      (match) => ({ file, constant: match[1], name: match[2] }),
+    ),
+  );
+}
+
+/** The text between the `(` at `open` and its matching `)`. */
+function callArguments(source: string, open: number) {
+  let depth = 0;
+  for (let i = open; i < source.length; i += 1) {
+    if (source[i] === "(") depth += 1;
+    else if (source[i] === ")" && --depth === 0) return source.slice(open + 1, i);
+  }
+  return source.slice(open + 1);
+}
+
+/**
+ * Functions that build a whole `Set-Cookie` value from a `*_COOKIE` constant.
+ * Each entry is checked: the function is defined in `file` and writes
+ * `${constant}=` there.
+ */
+const SET_COOKIE_SERIALISERS = [
+  { call: "serialiseSignedInHintCookie(", file: "src/lib/signed-in-hint.ts", constant: "SIGNED_IN_HINT_COOKIE" },
+  {
+    call: "serialiseFamilyInviteReturnCookie(",
+    file: "src/lib/family-invite-return-address.ts",
+    constant: "FAMILY_INVITE_RETURN_COOKIE",
+  },
+] as const;
+
+/**
+ * Cookie writes whose name is not visible at the call itself. Each says where
+ * the name comes from, and `evidence` must appear in `evidenceFile`.
+ */
+const INDIRECT_COOKIE_WRITES = [
+  {
+    file: "src/lib/lodge-pin-session.ts",
+    argument: "...lodgePinSessionCookieAttributes()",
+    sites: 2,
+    constant: "HUT_LEADER_PIN_SESSION_COOKIE",
+    // The setter and the Lock control spread the same attributes, whose name is the constant.
+    evidenceFile: "src/lib/lodge-pin-session.ts",
+    evidence: "name: HUT_LEADER_PIN_SESSION_COOKIE",
+  },
+  {
+    file: "src/proxy.ts",
+    argument: "plan.setCookie",
+    sites: 1,
+    constant: "FAMILY_INVITE_RETURN_COOKIE",
+    // The family-invite return-address plan's value is always the serialiser's.
+    evidenceFile: "src/lib/family-invite-return-address.ts",
+    evidence: "setCookie: serialiseFamilyInviteReturnCookie(",
+  },
+] as const;
+
+/** `Set-Cookie` string literals that are not a write, each with its reason. */
+const SET_COOKIE_LITERALS_NOT_WRITTEN = [
+  // pino's redact list: hides the header in log lines; writes nothing.
+  { file: "src/lib/logger.ts", sites: 1 },
+] as const;
+
+type CookieWrite = { file: string; kind: string; argument: string };
+
+/**
+ * Every cookie write under `src/`, found by what the code does:
+ *  - `.set(` on a cookie object: `x.cookies.set(`, a `cookies` writer
+ *    parameter, `cookies().set(`, the browser's `cookieStore.set(`, and
+ *    `.set(` on any name bound to `cookies()` in the same file;
+ *  - a `Set-Cookie` header write: `.append("Set-Cookie", …)`,
+ *    `.set("Set-Cookie", …)` or a `"Set-Cookie":` object key;
+ *  - a `document.cookie =` assignment.
+ * Any other `Set-Cookie` string literal must be listed as not a write.
+ */
+function cookieWrites(sources: readonly Source[]) {
+  const writes: CookieWrite[] = [];
+  const unclassifiedLiterals: string[] = [];
+  for (const { file, source } of sources) {
+    const bound = [...source.matchAll(/\b(?:const|let|var)\s+(\w+)\s*=\s*(?:await\s+)?cookies\(\)/g)].map(
+      (match) => match[1],
+    );
+    const receivers = ["\\bcookies", "cookies\\(\\)\\)?", "\\bcookieStore", ...bound.map((name) => `\\b${name}`)];
+    for (const match of source.matchAll(new RegExp(`(?:${receivers.join("|")})\\.set\\(`, "g"))) {
+      const open = match.index + match[0].length - 1;
+      writes.push({ file, kind: "cookie .set(", argument: callArguments(source, open) });
+    }
+    for (const match of source.matchAll(/["'`]set-cookie["'`]/gi)) {
+      const before = source.slice(Math.max(0, match.index - 40), match.index);
+      const after = source.slice(match.index + match[0].length);
+      const call = /\.(?:append|set)\(\s*$/.exec(before);
+      if (call) {
+        const open = match.index - (before.length - call.index) + call[0].indexOf("(");
+        writes.push({ file, kind: "Set-Cookie header", argument: callArguments(source, open) });
+      } else if (/^\s*:/.test(after)) {
+        writes.push({ file, kind: "Set-Cookie header", argument: after.slice(0, 200) });
+      } else {
+        unclassifiedLiterals.push(file);
+      }
+    }
+    for (const match of source.matchAll(/document\.cookie\s*=(?!=)/g)) {
+      writes.push({ file, kind: "document.cookie =", argument: source.slice(match.index, match.index + 200) });
+    }
+  }
+  return { writes, unclassifiedLiterals };
+}
+
+describe("every app cookie is on the list, and only those (#5611)", () => {
   it("covers every cookie the installed Auth.js sets, with each prefix and chunk", () => {
     const names = installedAuthJsCookieNames();
     expect(names).toContain("authjs.session-token");
@@ -295,33 +448,61 @@ describe("every app cookie is on the list (#5611)", () => {
   });
 
   it(
-    "covers every cookie name constant the app defines, and the app names its cookies only through them",
+    "covers every cookie name constant the app defines, names no other, and every cookie write names one",
     () => {
       const sources = appSources();
-      const constants = sources.flatMap(({ file, source }) =>
-        [...source.matchAll(/\bconst\s+([A-Z][A-Z0-9_]*_COOKIE)\s*=\s*["'`]([^"'`$]+)["'`]/g)].map(
-          (match) => ({ file, constant: match[1], name: match[2] }),
-        ),
-      );
-      expect(constants.map(({ name }) => name)).toContain("signed-in-hint");
-      expect(constants.map(({ name }) => name)).toContain("tac_hut_leader_pin_session");
+      const constants = cookieConstants(sources);
+      const names = constants.map(({ name }) => name);
+      expect(names).toContain("signed-in-hint");
+      expect(names).toContain("tac_hut_leader_pin_session");
 
       for (const { file, constant, name } of constants) {
-        expect(forwardedCookie(`keep=1; ${name}=v`), `${constant} in src/${file}`).toBe("keep=1");
-        expect(returnedSetCookie(`${name}=v; Path=/`), `${constant} in src/${file}`).toBe("");
+        expect(forwardedCookie(`keep=1; ${name}=v`), `${constant} in ${file}`).toBe("keep=1");
+        expect(returnedSetCookie(`${name}=v; Path=/`), `${constant} in ${file}`).toBe("");
       }
 
-      // A cookie written under a literal name would escape the census above,
-      // which reads names from `*_COOKIE` constants. Writes found by what they
-      // do: the Next cookie APIs called with a string or an object naming one.
-      const literalWrites = sources.flatMap(({ file, source }) =>
-        [
-          ...source.matchAll(
-            /(?:\.cookies|cookieStore|cookies\(\)\))\.set\(\s*(?:["'`]|\{\s*name:\s*["'`])/g,
-          ),
-        ].map(() => `src/${file}`),
+      // The reverse direction: every exact name on the Caddy list is a cookie
+      // the app still defines, so a retired cookie does not linger there.
+      const exactNames = nameAlternation
+        .split("|")
+        .filter((alternative) => !/[()[\]*?]/.test(alternative))
+        .map((alternative) => alternative.replace(/\\\./g, "."));
+      expect(exactNames.length).toBeGreaterThan(5);
+      expect(exactNames.filter((name) => !names.includes(name))).toEqual([]);
+
+      // Every cookie write must name a `*_COOKIE` constant, call a serialiser
+      // built on one, or be an indirect write listed above with its evidence.
+      const known = new Set(constants.map(({ constant }) => constant));
+      const { writes, unclassifiedLiterals } = cookieWrites(sources);
+      expect(writes.length, "the scan found the app's cookie writes").toBeGreaterThan(10);
+      const indirectUses = new Map<string, number>();
+      const unresolved = writes.filter(({ file, argument }) => {
+        const direct = argument.match(/\b[A-Z][A-Z0-9_]*_COOKIE\b/g) ?? [];
+        if (direct.some((constant) => known.has(constant))) return false;
+        if (SET_COOKIE_SERIALISERS.some(({ call }) => argument.includes(call))) return false;
+        const indirect = INDIRECT_COOKIE_WRITES.find(
+          (entry) => entry.file === file && argument.includes(entry.argument),
+        );
+        if (!indirect) return true;
+        indirectUses.set(indirect.argument, (indirectUses.get(indirect.argument) ?? 0) + 1);
+        return false;
+      });
+      expect(unresolved.map(({ file, kind, argument }) => `${file}: ${kind} ${argument.slice(0, 80)}`)).toEqual([]);
+
+      for (const entry of INDIRECT_COOKIE_WRITES) {
+        expect(indirectUses.get(entry.argument) ?? 0, `${entry.file} ${entry.argument}`).toBe(entry.sites);
+        expect(known.has(entry.constant), entry.constant).toBe(true);
+        expect(stripComments(readRepoFile(entry.evidenceFile)), entry.evidence).toContain(entry.evidence);
+      }
+      for (const { call, file, constant } of SET_COOKIE_SERIALISERS) {
+        const source = stripComments(readRepoFile(file));
+        expect(source, call).toMatch(new RegExp(`function ${call.replace("(", "")}\\(`));
+        expect(source, constant).toContain(`\${${constant}}=`);
+        expect(known.has(constant), constant).toBe(true);
+      }
+      expect(unclassifiedLiterals.sort()).toEqual(
+        SET_COOKIE_LITERALS_NOT_WRITTEN.flatMap(({ file, sites }) => Array<string>(sites).fill(file)).sort(),
       );
-      expect(literalWrites).toEqual([]);
     },
     CENSUS_TIMEOUT_MS,
   );
