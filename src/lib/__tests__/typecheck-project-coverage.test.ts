@@ -8,6 +8,7 @@ import {
   isProductionFile,
   isRatchetExcludedTestFile,
 } from "../../../scripts/lib/file-size-budget";
+import { AST_CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
 
 /**
  * `pnpm run typecheck` runs three projects: `tsconfig.json` (the app),
@@ -498,7 +499,7 @@ describe("typecheck project coverage", () => {
       importedTestPaths,
       "production app roots import these test-path modules, but the file-size ratchet excludes them from production debt",
     ).toEqual([]);
-  }, 30_000);
+  }, AST_CENSUS_TIMEOUT_MS);
 
   it("names every JavaScript Vitest test, and keeps each out of every project", () => {
     const javaScriptTests = vitestTests
@@ -547,7 +548,7 @@ describe("typecheck project coverage", () => {
         `${declaration} must declare exactly the exports of ${module}`,
       ).toEqual(runtime);
     }
-  }, 30_000);
+  }, AST_CENSUS_TIMEOUT_MS);
 
   it("refuses a Vitest-collected extension that TypeScript cannot load", () => {
     const unsupported = vitestTests.filter(
