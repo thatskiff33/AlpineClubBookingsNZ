@@ -1,7 +1,7 @@
 # File-size allowance for #5419
 
 file: src/lib/xero-operation-retry.ts
-lines: 2090
+lines: 2091
 reason: the joining fee Retry has to claim its row through
   `runWithClaimedOriginal`, which is private to this module so every inline
   retry claims and abandons the original the same way (#3462). The new branch
