@@ -235,6 +235,40 @@ describe("goodwillWriteOffs — the owner's 10 Aug 2026 decision, pinned", () =>
   });
 });
 
+describe("stripeFees: the whole expense class (#5567, owner decision 29 Nov 2026)", () => {
+  // One account of each expense type Xero has. Bank Fees, where a club books
+  // card fees, is typed OVERHEADS on the standard New Zealand chart.
+  const chart = [
+    { code: "200", name: "Sales", type: "REVENUE", class: "REVENUE" },
+    { code: "310", name: "Cost of Goods Sold", type: "DIRECTCOSTS", class: "EXPENSE" },
+    { code: "404", name: "Bank Fees", type: "OVERHEADS", class: "EXPENSE" },
+    { code: "416", name: "Depreciation", type: "DEPRECIATN", class: "EXPENSE" },
+    { code: "493", name: "Merchant Fees", type: "EXPENSE", class: "EXPENSE" },
+    { code: "606", name: "Business Bank Account", type: "BANK", class: "ASSET" },
+    { code: "800", name: "Accounts Payable", type: "CURRLIAB", class: "LIABILITY" },
+  ];
+
+  it("offers every expense account whatever its type, and no account of another class", () => {
+    // The bug this pins: narrowed to type EXPENSE, the picker hid Bank Fees.
+    expect(accountsForMappingKey("stripeFees", chart).map((a) => a.code)).toEqual([
+      "310",
+      "404",
+      "416",
+      "493",
+    ]);
+  });
+
+  it("lets the save keep an overhead account, and refuses a bank or liability one by name", () => {
+    for (const code of ["310", "404", "416", "493"]) {
+      expect(mappingCodeClassViolation("stripeFees", code, chart), code).toBeNull();
+    }
+    expect(mappingCodeClassViolation("stripeFees", "606", chart)).toBe(
+      "Stripe Fees needs an expense account, and the code chosen for it is an asset account in the connected Xero organisation.",
+    );
+    expect(mappingCodeClassViolation("stripeFees", "800", chart)).toContain("is a liability account");
+  });
+});
+
 describe("hutFeeRefunds: revenue or expense, the club's choice (#5235)", () => {
   it("accepts revenue-type accounts and the whole expense class, and keeps its default", () => {
     expect(MAPPING_ACCOUNT_FILTERS.hutFeeRefunds).toEqual([
