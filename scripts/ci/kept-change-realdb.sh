@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Disposable, loopback-only PostgreSQL proof for #4324, #3403, #4930, #4069, #5239, #5298, #5297, #5391, #4910 and #5204 in Sekreton.
+# Disposable, loopback-only PostgreSQL proof for #4324, #3403, #4930, #4069, #5239, #5298, #5297, #5391, #4910, #5419 and #5204 in Sekreton.
 set -euo pipefail
 
 # The cluster start lives in one sourced helper (INV-SSOT); it sets pg_dir,
@@ -58,6 +58,8 @@ files=(
   # #5204: overpayment-backed credit spent, returned and raced over the Xero fake.
   src/lib/__tests__/xero-cash-credit-allocation.realdb.test.ts
   src/lib/__tests__/xero-cash-credit-spend-race.realdb.test.ts
+  # #5419: an officer's Retry of a released joining fee invoice row sends the queued amount.
+  src/lib/__tests__/xero-stuck-queued-request.realdb.test.ts
 )
 # An explicit report plus the existing validator rejects green describe.skip.
 pnpm exec vitest run --maxWorkers=1 --reporter=json --outputFile="$race_dir/report.json" "${files[@]}"
