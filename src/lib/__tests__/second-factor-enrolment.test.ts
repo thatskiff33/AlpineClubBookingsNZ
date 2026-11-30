@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 
+import { enrolmentWaitsForSignInChallenge } from "@/lib/officer-two-factor-claims";
 import {
   isSecondFactorEnrolled,
+  officerSignInChallengePending,
   satisfiesOfficerSecondFactor,
 } from "@/lib/second-factor-enrolment";
 import { buildTwoFactorGatePath } from "@/lib/two-factor-gate";
@@ -60,5 +62,48 @@ describe("second-factor enrolment (#4617)", () => {
         callbackPath: "/dashboard",
       }),
     ).toBe("/login/verify?callbackUrl=%2Fdashboard");
+  });
+});
+
+describe("an open sign-in challenge (ALP-810)", () => {
+  it("is pending for an officer only until the challenge is verified", () => {
+    expect(
+      officerSignInChallengePending({ officerSignInChallenge: true, twoFactorVerified: false }),
+    ).toBe(true);
+    expect(
+      officerSignInChallengePending({ officerSignInChallenge: true, twoFactorVerified: true }),
+    ).toBe(false);
+    expect(
+      officerSignInChallengePending({ officerSignInChallenge: false, twoFactorVerified: false }),
+    ).toBe(false);
+  });
+
+  it("holds enrolment back only while a challenge is owed, unpassed, and a factor is held", () => {
+    const moduleOn = { twoFactorRequired: true, twoFactorVerified: false };
+    // A factor already held: a passkey, or an app or emailed code.
+    expect(enrolmentWaitsForSignInChallenge({ ...moduleOn, hasPasskey: true })).toBe(true);
+    expect(enrolmentWaitsForSignInChallenge({ ...moduleOn, twoFactorEnabled: true })).toBe(true);
+    // No factor yet: enrolment is how the member gets one.
+    expect(
+      enrolmentWaitsForSignInChallenge({ ...moduleOn, twoFactorEnabled: false, hasPasskey: false }),
+    ).toBe(false);
+    // Challenge passed, or none owed.
+    expect(
+      enrolmentWaitsForSignInChallenge({ ...moduleOn, twoFactorVerified: true, hasPasskey: true }),
+    ).toBe(false);
+    expect(
+      enrolmentWaitsForSignInChallenge({ twoFactorRequired: false, hasPasskey: true }),
+    ).toBe(false);
+    // A required officer's claim already proves an app or passkey, module off.
+    expect(
+      enrolmentWaitsForSignInChallenge({ twoFactorRequired: false, officerSignInChallenge: true }),
+    ).toBe(true);
+    expect(
+      enrolmentWaitsForSignInChallenge({
+        twoFactorRequired: false,
+        officerSignInChallenge: true,
+        twoFactorVerified: true,
+      }),
+    ).toBe(false);
   });
 });

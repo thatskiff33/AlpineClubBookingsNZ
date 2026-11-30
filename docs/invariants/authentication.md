@@ -218,6 +218,8 @@ This file holds only the rules.
   `satisfiesOfficerSecondFactor` is true for a stored passkey, or for the flag
   on with method `TOTP`. Email never qualifies. Who must enrol, and the refusal
   to remove their last such factor, are `INV-AUTH-012`.
+- **A member holding a factor adds none while their sign-in challenge is
+  open** (`signInChallengeEnrolmentBlock`).
 - **The relying party comes from `NEXTAUTH_URL`.** The id is its hostname and
   the expected origin is its origin. A missing or unparseable URL throws. No
   host is hardcoded (`INV-CONFIG-001`).
@@ -244,7 +246,8 @@ This file holds only the rules.
   reaches a listed operation calls `requireRecentAuth` after its authorisation
   guard and before it reads the body. An authorisation failure is never the
   step-up refusal. `OFFICER_SIGN_IN_ENFORCED` defaults to false, and only
-  #4620 sets it true. While it is false the check does not read the session.
+  #4620 sets it true. While it is false the check does not read the session,
+  except for the factor reset (`INV-AUTH-012`), which asks whenever it is open.
   While it is true a missing stamp fails closed. Refreshing a Xero token
   (`saveXeroTokens`) is not a listed operation. Typed confirmations stay.
 
@@ -283,17 +286,18 @@ This file holds only the rules.
   club civil date (`INV-DATE`). After it, only the enrolment pages, the
   profile security card, and sign-out stay open, and a forced password
   change, which enrolment waits for. While the release constant is off, nobody
-  is required and nothing is stamped. #4620 is the edit that turns the constant
-  on.
-- **A required officer's app or passkey is owed at a password sign-in.** That
-  password does not write the recent-proof stamp (`INV-AUTH-008`).
+  is required and nothing is stamped, by a reset included. #4620 turns the
+  constant on.
+- **A required officer's app or passkey is owed at every sign-in,** module on
+  or off (`signInChallengeOwed`). Only that factor or a recovery code completes
+  it; no new factor is enrolled while it is owed. The password does not write the recent-proof stamp (`INV-AUTH-008`).
 - **A required officer cannot remove their last satisfying factor.**
   `assertLastFactorRemovable` refuses that delete. A member the rule does not
   require can still remove a passkey.
-- **A lost factor has a way back.** Any other Full Admin may reset it after
-  their own step-up, never themselves. The officer is emailed and their
-  sessions end. The operator command is the way back when that Full Admin is
-  the only one.
+- **A lost factor has a way back** while the club-wide module or the release
+  constant is on (`factorResetAvailable`). Another Full Admin resets it after
+  their own step-up, never themselves; the member is emailed and their
+  sessions end. The operator command serves a sole Full Admin.
 
 ## INV-AUTH-013
 
