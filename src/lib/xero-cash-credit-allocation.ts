@@ -232,11 +232,13 @@ async function findUnrecordedAllocation(
 // Spend
 // ---------------------------------------------------------------------------
 
+/** A booking's slices that wait to be allocated in Xero; one with cents on their way back is the return worker's. */
+const waitingCashSlices = (bookingId: string) =>
+  ({ appliedToBookingId: bookingId, heldCents: { gt: 0 }, returningCents: 0, xeroAllocationId: null }) as const;
+
 /** Whether any of the booking's slices still waits to be allocated in Xero. */
 export async function hasUnallocatedCashSlices(bookingId: string): Promise<boolean> {
-  return (await prisma.memberCreditCashAllocation.count({
-    where: { appliedToBookingId: bookingId, heldCents: { gt: 0 }, returningCents: 0, xeroAllocationId: null },
-  })) > 0;
+  return (await prisma.memberCreditCashAllocation.count({ where: waitingCashSlices(bookingId) })) > 0;
 }
 
 /**
@@ -252,7 +254,7 @@ export async function spendCashSlicesForBooking(params: {
 }): Promise<number> {
   const { bookingId, paymentId, invoiceId } = params;
   const slices = await prisma.memberCreditCashAllocation.findMany({
-    where: { appliedToBookingId: bookingId, heldCents: { gt: 0 }, returningCents: 0, xeroAllocationId: null },
+    where: waitingCashSlices(bookingId),
     select: SLICE_SELECT,
     orderBy: [{ createdAt: "asc" }, { id: "asc" }],
   });
