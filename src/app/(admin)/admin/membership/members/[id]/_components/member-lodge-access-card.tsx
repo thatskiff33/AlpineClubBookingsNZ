@@ -237,7 +237,7 @@ export function MemberLodgeAccessCard({
     return (
       <Card>
         <CardHeader>
-          <CardTitle className="text-base font-medium">Lodge Access</CardTitle>
+          <CardTitle headingLevel={3} className="text-base font-medium">Lodge Access</CardTitle>
         </CardHeader>
         <CardContent>
           <LodgeOptionsUnavailableNotice
@@ -260,7 +260,7 @@ export function MemberLodgeAccessCard({
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="text-base font-medium">Lodge Access</CardTitle>
+        <CardTitle headingLevel={3} className="text-base font-medium">Lodge Access</CardTitle>
         <CardDescription>
           Booking access is open by default: with no lodges ticked this member
           can book every lodge. Ticking lodges restricts their bookings to

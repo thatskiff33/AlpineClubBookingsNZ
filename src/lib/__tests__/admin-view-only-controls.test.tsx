@@ -2698,7 +2698,7 @@ describe("DeletionRequestsClient view-only gating (#1997, membership)", () => {
 
     await waitFor(() =>
       expect(
-        screen.getByRole("heading", { name: /Deletion Requests/i }),
+        screen.getByRole("heading", { level: 1, name: /Deletion Requests/i }),
       ).toBeInTheDocument(),
     );
     expect(
