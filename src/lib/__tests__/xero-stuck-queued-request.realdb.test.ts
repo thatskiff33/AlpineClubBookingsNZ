@@ -11,7 +11,7 @@
  *   real handler saves its execution request, then the row is put back on
  *   PENDING exactly as that give-back wrote it.
  * - REAL: the refund-note enqueue (and, #5368, the booking invoice's and the
- *   group settlement invoice's), the outbox worker, the report and release
+ *   group settlement invoice's; #5419, the joining fee invoice's), the outbox worker, the report and release
  *   (`xero-stuck-queued-request.ts`) and its command line, and the officer's
  *   Retry - queued by `enqueueXeroSyncOperationRetry` and drained by
  *   `processQueuedXeroOperationRetries`, as the Retry button and the cron run
@@ -19,7 +19,8 @@
  *
  * Ordinary Vitest runs skip the whole file. It reuses the guarded, disposable
  * loopback PostgreSQL `concurrency-lock-races.realdb.test.ts` provisions, which
- * imports this file so CI reaches it; it owns and cleans its own `race-5228s-`
+ * imports this file so CI reaches it (Sekreton's `kept-change-realdb` check runs it
+ * too, #5419); it owns and cleans its own `race-5228s-`
  * fixtures.
  */
 import type { PrismaClient } from "@prisma/client";
@@ -191,10 +192,9 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
       expect(sent).toHaveLength(1);
     });
 
-    // #5368: release, then an officer's Retry, for an invoice row of two more queue types. The Retry's route differs by
-    // type and each is pinned as it is: a booking invoice is created by the retry itself; a group settlement invoice
-    // goes back to the outbox with a request it can claim, and the next pass creates it.
-    // The joining fee row is left out pending #5419: its Retry does not use the amount the row was queued with.
+    // #5368: release, then an officer's Retry, for an invoice row of more queue types. The Retry's route differs by
+    // type and each is pinned as it is: a booking invoice and (#5419) a joining fee invoice are created by the retry
+    // itself; a group settlement invoice goes back to the outbox with a request it can claim, and the next pass creates it.
 
     /**
      * Strand `operationId` at its invoice create as a pre-#5228 give-back did, release it, and have an officer Retry
@@ -234,6 +234,37 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     it("a stuck booking invoice row is released, and an officer's Retry sends the invoice once", async () => {
       const { invoiceRow } = await paidCardBooking(prisma, names, `${PREFIX}b${++sequence}`, PRICE);
       await releasedThenRetriedOnce(invoiceRow, { queueType: "BOOKING_INVOICE", cents: PRICE, sentBy: "the retry" });
+    });
+
+    // #5419: the joining fee row's Retry sends the amount the row was queued with, never the club's current setting.
+    // Here the member's type has no joining fee configured: the $75.00 is the officer's entered amount. Before the fix
+    // the Retry re-read the configured fee, found none, sent nothing, reported success and left the row FAILED.
+    it("a stuck joining fee invoice row is released, and an officer's Retry sends the invoice once", async () => {
+      const { enqueueXeroEntranceFeeInvoiceOperation } = await import("@/lib/xero-operation-outbox");
+      const feeRow = (await enqueueXeroEntranceFeeInvoiceOperation(names.memberId, { amountCents: 7_500 })).queueOperationId!;
+      expect(feeRow).toEqual(expect.any(String));
+      await releasedThenRetriedOnce(feeRow, { queueType: "ENTRANCE_FEE_INVOICE", cents: 7_500, sentBy: "the retry" });
+    });
+
+    it("with a different joining fee configured for the member's type, an officer's Retry still sends the amount and narration the row was queued with", async () => {
+      const { resolveMemberJoiningFeeClassification } = await import("@/lib/joining-fee");
+      const { enqueueXeroEntranceFeeInvoiceOperation } = await import("@/lib/xero-operation-outbox");
+      const { membershipTypeId } = await resolveMemberJoiningFeeClassification(names.memberId);
+      expect(membershipTypeId, "the member resolves to a membership type").toEqual(expect.any(String));
+      const narration = "Joining fee as agreed by the committee";
+      const feeRow = (await enqueueXeroEntranceFeeInvoiceOperation(names.memberId, { amountCents: 7_500, description: narration })).queueOperationId!;
+      // Configured after the row was queued, as a fee change between the failure and the Retry would be.
+      const configured = await prisma.joiningFee.create({
+        data: { membershipTypeId: membershipTypeId!, ageTier: null, amountCents: 12_000, effectiveFrom: new Date("2026-01-01T00:00:00.000Z") },
+      });
+      try {
+        await releasedThenRetriedOnce(feeRow, { queueType: "ENTRANCE_FEE_INVOICE", cents: 7_500, sentBy: "the retry" });
+        const sentRequest = (await readRow(feeRow)).requestPayload as { invoices: Array<{ lineItems: Array<{ description?: string }> }> };
+        expect(sentRequest.invoices[0]!.lineItems[0]!.description).toBe(narration);
+        expect(await prisma.xeroSyncOperation.count({ where: { localId: names.memberId, entityType: "INVOICE", operationType: "CREATE" } })).toBe(1);
+      } finally {
+        await prisma.joiningFee.delete({ where: { id: configured.id } });
+      }
     });
 
     it("a stuck group settlement invoice row is released, an officer's Retry queues it again with a request the outbox can claim, and the next pass sends the invoice once", async () => {

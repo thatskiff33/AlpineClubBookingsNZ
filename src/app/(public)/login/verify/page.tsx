@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { auth } from "@/lib/auth";
+import { signInChallengeOwed } from "@/lib/officer-two-factor-claims";
 import { buildLoginPath, getExplicitCallbackUrl } from "@/lib/auth-redirect";
 import { readFamilyInviteReturnCookieValue } from "@/lib/family-invite-return-address-cookie";
 import {
@@ -74,7 +75,7 @@ export default async function TwoFactorVerifyPage({
     },
   });
 
-  if (!session.user.twoFactorRequired || session.user.twoFactorVerified) {
+  if (!signInChallengeOwed(session.user) || session.user.twoFactorVerified) {
     redirect(landing);
   }
 
@@ -106,6 +107,8 @@ export default async function TwoFactorVerifyPage({
       callbackUrl={landing}
       enrolledMethod={session.user.twoFactorMethod}
       hasPasskey={session.user.hasPasskey === true}
+      // An officer's challenge takes only an app, a passkey or a recovery code.
+      emailAccepted={session.user.officerSignInChallenge !== true}
       recoveryCodesRetired={await memberHoldsRetiredRecoveryCodes(session.user.id)}
     />
   );

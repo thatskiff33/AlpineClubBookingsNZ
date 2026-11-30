@@ -44,6 +44,8 @@ type SessionUser = {
   /** When this sign-in began, as the session carries it (INV-AUTH-007). */
   sessionIssuedAt?: number;
   twoFactorRequired?: boolean;
+  /** Read through `signInChallengeOwed` (ALP-810). */
+  officerSignInChallenge?: boolean;
   twoFactorVerified?: boolean;
   twoFactorEnrolled?: boolean;
   twoFactorMethod?: "TOTP" | "EMAIL" | null;

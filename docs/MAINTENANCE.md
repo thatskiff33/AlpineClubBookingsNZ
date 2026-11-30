@@ -3409,7 +3409,12 @@ pnpm run xero:stuck-queued-report --release   # fails exactly the rows it has ju
    officer checks Xero for the document, then uses Retry (or resolves it by
    hand if it is there). A refund note's Retry bills only what the payment
    still shows uncovered, so cover added since the row was queued is not billed
-   twice.
+   twice. A joining fee invoice's Retry sends the amount and narration the row
+   was queued with, whatever fee is configured now (#5419). If the row no
+   longer records them, or the invoice is not sent (an exempt member, or a
+   conflicting invoice already in Xero), the Retry fails with the reason and
+   never reports success: raise the invoice by hand if it is missing, then
+   mark the operation resolved.
 
 ### Audit bank-transfer receipts settled at a stale figure (#3979)
 
