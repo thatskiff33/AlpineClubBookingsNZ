@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // E14 (#1944), Part 1: the nominator check honours membership-type NOT_REQUIRED.
-// These tests drive createMemberApplication (the public caller of the private
-// nominator assessment) and assert the paid-up decision aligns with the booking
+// These tests drive createMemberApplication (the public caller of the nominator
+// check in nominator-verification.ts) and assert the paid-up decision aligns with the booking
 // side while the identity gates stay unchanged. Since #5612 the applicant is
 // shown one sentence for every refusal; its wording is pinned in
 // nominator-refusal-wording.test.ts.
