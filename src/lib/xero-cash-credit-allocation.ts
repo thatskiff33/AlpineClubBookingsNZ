@@ -11,18 +11,22 @@
  * invoice under {@link cashSliceIdempotencyKey} and records the allocation id.
  * It refuses, pushing nothing, when the document's contact is not the
  * invoice's (Xero refuses that since 8 Oct 2026) or the document no longer
- * holds the cents (spent or voided in Xero first). A refusal fails the
- * operation for finance with a named code; no credit note is ever minted in
- * its place (owner decision, 17 Nov 2026).
+ * holds the cents (spent, voided or removed in Xero first); a request Xero
+ * itself refuses is recorded the same way. A refusal fails the operation for
+ * finance with a named code; no credit note is ever minted in its place
+ * (owner decision, 17 Nov 2026).
  *
  * RETURN ({@link returnCashCreditForBooking}), the `APPLIED_CREDIT_CASH_RETURN`
  * operation a cancel, hold expiry or give-back queued with its restoration
  * (owner decision, 18 Nov 2026: the allocation is REMOVED in Xero, so the
  * overpayment balance comes back and the member's credit stays backed by it).
  * Per slice, each step resumable after a crash:
- *   1. re-read the document;
- *   2. delete the allocation if Xero still lists it (DELETE takes no
- *      idempotency key, so the read before it is what makes it safe to repeat);
+ *   1. re-read the document (one Xero no longer returns fails the return:
+ *      nothing can be confirmed against it);
+ *   2. delete the slice's allocation: the recorded one by its id, listed or
+ *      not, since a read can trail the write that made it; an unrecorded one
+ *      only if the read lists it (DELETE takes no idempotency key, and Xero
+ *      answering "not found" for one already gone is not a refusal);
  *   3. read again to confirm it is gone (a stale read waits, PENDING);
  *   4. if cents stay held (a kept cancellation fee), allocate them again under
  *      the NEXT generation's key, so the same amount is a new request;
@@ -49,20 +53,17 @@ import { cashSliceIdempotencyKey } from "./xero-cash-credit-slices";
 import { cashReturnNoteScope } from "./xero-review-task-key";
 import {
   cashCreditReturnRefusal,
+  cashCreditSpendRefusal,
   isXeroValidationRefusal,
   XERO_CASH_CREDIT_REFUSAL_CODES,
   XeroCashCreditRefusalError,
 } from "./xero-cash-credit-refusal";
 import {
+  XERO_APPLIED_CREDIT_LEDGER_QUEUE_TYPES,
   XeroAppliedCreditDeallocationEventualConsistencyError,
   XeroAppliedCreditOperationBusyError,
 } from "./xero-applied-credit-operation-serialization";
-import {
-  XERO_OUTBOX_APPLIED_CREDIT_ALLOCATION_TYPE,
-  XERO_OUTBOX_APPLIED_CREDIT_DEALLOCATION_TYPE,
-  XERO_OUTBOX_BOOKING_INVOICE_TYPE,
-} from "./xero-operation-outbox-payload";
-import { XERO_OUTBOX_APPLIED_CREDIT_CASH_RETURN_TYPE } from "@/lib/xero-cash-credit-return-payload";
+import { XERO_OUTBOX_BOOKING_INVOICE_TYPE } from "./xero-operation-outbox-payload";
 import type { XeroOperationClaim } from "./xero-operation-outcome-guard";
 import logger from "./logger";
 
@@ -136,7 +137,12 @@ async function createCashAllocation(document: SliceDocument, invoiceId: string, 
   return allocationId;
 }
 
-async function deleteCashAllocation(document: SliceDocument, allocationId: string): Promise<void> {
+/**
+ * Xero's DELETE of one allocation. Returns Xero's 400 rather than throwing it:
+ * the same answer covers a refusal (a locked period) and an allocation that
+ * is already gone, and only the read back tells them apart.
+ */
+async function deleteCashAllocation(document: SliceDocument, allocationId: string): Promise<unknown> {
   const { xero, tenantId } = await getAuthenticatedXeroClient();
   const options = { resourceType: "ALLOCATION", workflow: WORKFLOW, context: `remove ${document.kind} ${document.xeroDocumentId} allocation ${allocationId}` };
   try {
@@ -146,10 +152,23 @@ async function deleteCashAllocation(document: SliceDocument, allocationId: strin
       await callXeroApi(() => xero.accountingApi.deletePrepaymentAllocations(tenantId, document.xeroDocumentId, allocationId), { ...options, operation: "deletePrepaymentAllocations" });
     }
   } catch (error) {
-    // Gone already: the read back below is what confirms it.
-    if (getXeroErrorStatusCode(error) === 404) return;
-    throw isXeroValidationRefusal(error) ? cashCreditReturnRefusal(error) : error;
+    // Gone already: the read back is what confirms it.
+    if (getXeroErrorStatusCode(error) === 404) return null;
+    if (isXeroValidationRefusal(error)) return error;
+    throw error;
   }
+  return null;
+}
+
+/** The document, for a return: without it nothing about the slice's allocation can be confirmed. */
+async function readCashDocumentForReturn(document: SliceDocument): Promise<CashDocumentRead> {
+  const read = await readCashDocument(document);
+  if (!read) {
+    throw new Error(
+      `Xero no longer returns ${document.kind.toLowerCase()} ${document.xeroDocumentId}, so the return of this credit cannot be confirmed. Finance needs to check it in Xero, then retry. The invoice has not been cleared.`,
+    );
+  }
+  return read;
 }
 
 /**
@@ -167,7 +186,7 @@ async function assertNoOtherAppliedCreditWorkRunning(
       ...(ownOperationId ? { id: { not: ownOperationId } } : {}),
       localModel: "Payment",
       localId: paymentId,
-      queueType: { in: [XERO_OUTBOX_APPLIED_CREDIT_ALLOCATION_TYPE, XERO_OUTBOX_APPLIED_CREDIT_DEALLOCATION_TYPE, XERO_OUTBOX_APPLIED_CREDIT_CASH_RETURN_TYPE, ...alsoWaitFor] },
+      queueType: { in: [...XERO_APPLIED_CREDIT_LEDGER_QUEUE_TYPES, ...alsoWaitFor] },
       status: "RUNNING",
     },
     select: { id: true },
@@ -248,7 +267,13 @@ export async function spendCashSlicesForBooking(params: {
     let allocationId = read ? await findLiveAllocation(read, slice, invoiceId, slice.heldCents) : null;
     if (!allocationId) {
       const kind = document.kind.toLowerCase();
-      if (!read || !invoiceContactId || read.contactId !== invoiceContactId) {
+      if (!read) {
+        throw new XeroCashCreditRefusalError(
+          XERO_CASH_CREDIT_REFUSAL_CODES.exhausted,
+          `Xero no longer returns the ${kind} ${document.xeroDocumentId} this booking's credit is backed by (it was removed in Xero). Finance needs to resolve this in Xero; nothing was sent and no credit note was raised.`,
+        );
+      }
+      if (!invoiceContactId || read.contactId !== invoiceContactId) {
         throw new XeroCashCreditRefusalError(
           XERO_CASH_CREDIT_REFUSAL_CODES.contactMismatch,
           `The ${kind} ${document.xeroDocumentId} is not on the same Xero contact as invoice ${invoiceId}, so Xero would refuse to apply it. Finance needs to check the member's Xero contact; nothing was sent and no credit note was raised.`,
@@ -260,7 +285,11 @@ export async function spendCashSlicesForBooking(params: {
           `The ${kind} ${document.xeroDocumentId} no longer holds the ${formatCents(slice.heldCents, await getClubFormat())} this booking needs from it (it was used or voided in Xero). Finance needs to resolve this in Xero; nothing was sent and no credit note was raised.`,
         );
       }
-      allocationId = await createCashAllocation(document, invoiceId, slice.heldCents, cashSliceIdempotencyKey(slice.id, slice.heldCents, slice.generation));
+      try {
+        allocationId = await createCashAllocation(document, invoiceId, slice.heldCents, cashSliceIdempotencyKey(slice.id, slice.heldCents, slice.generation));
+      } catch (error) {
+        throw isXeroValidationRefusal(error) ? cashCreditSpendRefusal(error) : error;
+      }
     }
     // Recorded against the generation it was made for; a return that ran in
     // between raised it and finds this allocation by its id next time.
@@ -335,13 +364,14 @@ async function returnOneSlice(sliceId: string, invoiceId: string, memberId: stri
   const document = slice.xeroCashCredit;
 
   // 1-2. Remove what Xero still holds for the slice.
-  const before = await readCashDocument(document);
-  const live = before ? await findLiveAllocation(before, slice, invoiceId, slice.heldCents + slice.returningCents) : null;
+  let settled = await readCashDocumentForReturn(document);
+  const live = slice.xeroAllocationId ?? (await findLiveAllocation(settled, slice, invoiceId, slice.heldCents + slice.returningCents));
   if (live) {
-    await deleteCashAllocation(document, live);
+    const refused = await deleteCashAllocation(document, live);
     // 3. Confirm by reading back; Xero's reads can trail its writes.
-    const after = await readCashDocument(document);
-    if (after?.allocations.some((allocation) => allocation.allocationId === live)) {
+    settled = await readCashDocumentForReturn(document);
+    if (settled.allocations.some((allocation) => allocation.allocationId === live)) {
+      if (refused) throw cashCreditReturnRefusal(refused);
       throw new XeroAppliedCreditDeallocationEventualConsistencyError(
         `Xero still lists allocation ${live} on ${document.kind.toLowerCase()} ${document.xeroDocumentId} after removing it; reading again shortly`,
       );
@@ -354,17 +384,18 @@ async function returnOneSlice(sliceId: string, invoiceId: string, memberId: stri
   if (slice.heldCents > 0) {
     // A run that died after this step left the recreated allocation in Xero
     // unrecorded; adopt it rather than trust a key Xero may have forgotten.
-    const current = await readCashDocument(document);
-    recreated = current ? await findLiveAllocation(current, { id: slice.id, xeroAllocationId: null }, invoiceId, slice.heldCents) : null;
+    recreated = await findLiveAllocation(settled, { id: slice.id, xeroAllocationId: null }, invoiceId, slice.heldCents);
     try {
       recreated ??= await createCashAllocation(document, invoiceId, slice.heldCents, cashSliceIdempotencyKey(slice.id, slice.heldCents, nextGeneration));
     } catch (error) {
-      throw isXeroValidationRefusal(error) ? cashCreditReturnRefusal(error) : error;
+      throw isXeroValidationRefusal(error) ? cashCreditReturnRefusal(error, "keep") : error;
     }
   }
 
   // 5. Record it, guarded on what was read. A hand-back that landed meanwhile
-  // leaves the slice for the next run, which finds `recreated` by its id.
+  // leaves the slice for the next run, which removes `recreated` by its id. The
+  // generation rises with it: its key is used, so the next allocation of the
+  // same amount must be a new request, never a replay of one about to be removed.
   const recorded = await prisma.$transaction(async (tx) => {
     await lockMemberCreditLedger(memberId, tx);
     const done = await tx.memberCreditCashAllocation.updateMany({
@@ -374,7 +405,7 @@ async function returnOneSlice(sliceId: string, invoiceId: string, memberId: stri
     if (done.count === 1) return true;
     await tx.memberCreditCashAllocation.updateMany({
       where: { id: slice.id, generation: slice.generation },
-      data: { xeroAllocationId: recreated },
+      data: { xeroAllocationId: recreated, ...(recreated ? { generation: nextGeneration } : {}) },
     });
     return false;
   });

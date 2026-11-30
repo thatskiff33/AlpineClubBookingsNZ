@@ -27,22 +27,27 @@ export function isAppliedCreditLedgerOperation(operation: {
   return readAppliedCreditLedgerQueueType(operation) !== null;
 }
 
-/** Which of the applied-credit ledger types a row is, or null (#3635 N9; #5204 adds the cash return). */
+/**
+ * The queue types that change one booking invoice's applied-credit allocations
+ * (#3635 N9; #5204 adds the cash return). One list (`INV-SSOT`): the reader
+ * below, and each worker's wait for another one running on the same payment.
+ */
+export const XERO_APPLIED_CREDIT_LEDGER_QUEUE_TYPES = [
+  XERO_OUTBOX_APPLIED_CREDIT_ALLOCATION_TYPE,
+  XERO_OUTBOX_APPLIED_CREDIT_DEALLOCATION_TYPE,
+  XERO_OUTBOX_APPLIED_CREDIT_CASH_RETURN_TYPE,
+] as const;
+
+type AppliedCreditLedgerQueueType = (typeof XERO_APPLIED_CREDIT_LEDGER_QUEUE_TYPES)[number];
+
+/** Which of the applied-credit ledger types a row is, or null. */
 export function readAppliedCreditLedgerQueueType(operation: {
   queueType: string | null;
   requestPayload: unknown;
-}):
-  | typeof XERO_OUTBOX_APPLIED_CREDIT_ALLOCATION_TYPE
-  | typeof XERO_OUTBOX_APPLIED_CREDIT_DEALLOCATION_TYPE
-  | typeof XERO_OUTBOX_APPLIED_CREDIT_CASH_RETURN_TYPE
-  | null {
+}): AppliedCreditLedgerQueueType | null {
   const queueType =
     operation.queueType ?? readString(asRecord(operation.requestPayload)?.queueType);
-  return queueType === XERO_OUTBOX_APPLIED_CREDIT_ALLOCATION_TYPE ||
-    queueType === XERO_OUTBOX_APPLIED_CREDIT_DEALLOCATION_TYPE ||
-    queueType === XERO_OUTBOX_APPLIED_CREDIT_CASH_RETURN_TYPE
-    ? queueType
-    : null;
+  return XERO_APPLIED_CREDIT_LEDGER_QUEUE_TYPES.find((type) => type === queueType) ?? null;
 }
 
 /**

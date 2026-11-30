@@ -16,6 +16,8 @@ export const XERO_CASH_CREDIT_REFUSAL_CODES = {
   contactMismatch: "CASH_CREDIT_CONTACT_MISMATCH",
   /** The document no longer holds the cents (spent or voided in Xero first). */
   exhausted: "CASH_CREDIT_EXHAUSTED",
+  /** A spend Xero itself refused when asked to allocate, for its stated reason. */
+  spendRefused: "CASH_CREDIT_SPEND_REFUSED",
   /** A return Xero refused because the period is locked or closed. */
   returnPeriodLocked: "CASH_CREDIT_RETURN_PERIOD_LOCKED",
   /** A return Xero refused for any other stated reason. */
@@ -32,8 +34,9 @@ export function isXeroCashCreditRefusalCode(code: string | null): code is XeroCa
 
 /**
  * A spend or return that must stop for finance rather than retry by itself.
- * Nothing was pushed to Xero by the attempt that raised it, and no credit
- * note is ever minted in its place (owner decision, 17 Nov 2026).
+ * The request that raised it changed nothing in Xero (a return refused at its
+ * re-allocation has already removed the old allocation, and says so), and no
+ * credit note is ever minted in its place (owner decision, 17 Nov 2026).
  */
 export class XeroCashCreditRefusalError extends Error {
   override readonly name = "XeroCashCreditRefusalError";
@@ -76,9 +79,29 @@ export function xeroRefusalReason(error: unknown): string {
   return getXeroErrorBodyMessage(error) ?? (text || "Xero refused the change without a reason");
 }
 
-/** The refusal a failed return records: the owner's words for a locked period, Xero's own otherwise. */
-export function cashCreditReturnRefusal(error: unknown): XeroCashCreditRefusalError {
-  return isLockedPeriodRefusal(error)
-    ? new XeroCashCreditRefusalError(XERO_CASH_CREDIT_REFUSAL_CODES.returnPeriodLocked, CASH_CREDIT_RETURN_PERIOD_LOCKED_MESSAGE)
-    : new XeroCashCreditRefusalError(XERO_CASH_CREDIT_REFUSAL_CODES.returnRefused, `Xero refused to return this credit: ${xeroRefusalReason(error)}`);
+/**
+ * The refusal a failed return records: the owner's words for a locked period,
+ * Xero's own otherwise. `step` is which request Xero refused: removing the
+ * allocation, or (`keep`) allocating again the cents the club keeps, by when
+ * the credit itself is already back on its document.
+ */
+export function cashCreditReturnRefusal(error: unknown, step: "remove" | "keep" = "remove"): XeroCashCreditRefusalError {
+  if (isLockedPeriodRefusal(error)) {
+    return new XeroCashCreditRefusalError(XERO_CASH_CREDIT_REFUSAL_CODES.returnPeriodLocked, CASH_CREDIT_RETURN_PERIOD_LOCKED_MESSAGE);
+  }
+  const reason = xeroRefusalReason(error);
+  return new XeroCashCreditRefusalError(
+    XERO_CASH_CREDIT_REFUSAL_CODES.returnRefused,
+    step === "remove"
+      ? `Xero refused to return this credit: ${reason}`
+      : `Xero returned this credit but refused to apply again the part the club keeps: ${reason}. Finance needs to resolve this in Xero, then retry. The invoice has not been cleared.`,
+  );
+}
+
+/** The refusal a spend records when Xero itself says no to the allocation: its own reason, and nothing was applied. */
+export function cashCreditSpendRefusal(error: unknown): XeroCashCreditRefusalError {
+  return new XeroCashCreditRefusalError(
+    XERO_CASH_CREDIT_REFUSAL_CODES.spendRefused,
+    `Xero refused to apply this credit to the invoice: ${xeroRefusalReason(error)}. Finance needs to resolve this in Xero, then retry; nothing was applied and no credit note was raised.`,
+  );
 }
