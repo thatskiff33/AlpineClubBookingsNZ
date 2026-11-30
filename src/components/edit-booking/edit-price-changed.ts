@@ -27,22 +27,21 @@ function describeNetCharge(cents: number, format: ClubFormat): string {
 }
 
 /**
- * #5516: what moved in how a reduction settles, when the price did not: what is
- * set against an unpaid ask, and the refund or credit left after it.
+ * #5516 (`INV-MOD-064`): what moved in how a reduction settles, when the price
+ * did not: what is set against an unpaid ask, the refund and the account credit
+ * offered for what is left (both named, as the member may have chosen either),
+ * and the applied credit given back.
  */
 function describeSettlementChange(previewed: EditQuotedFigures, fresh: EditQuotedFigures, format: ClubFormat): string | null {
-  const moved = (label: string, before: number, after: number) =>
-    `${label} of ${formatCents(before, format)} is now ${formatCents(after, format)}`;
-  if (previewed.unpaidAskOffsetCents !== fresh.unpaidAskOffsetCents) {
-    return moved("the amount taken off what you still owe", previewed.unpaidAskOffsetCents, fresh.unpaidAskOffsetCents);
-  }
-  if (previewed.cardRefundAmountCents !== fresh.cardRefundAmountCents) {
-    return moved("the refund", previewed.cardRefundAmountCents, fresh.cardRefundAmountCents);
-  }
-  if (previewed.accountCreditAmountCents !== fresh.accountCreditAmountCents) {
-    return moved("the account credit", previewed.accountCreditAmountCents, fresh.accountCreditAmountCents);
-  }
-  return null;
+  const moved = (label: string, key: keyof EditQuotedFigures) =>
+    previewed[key] === fresh[key] ? null : `${label} of ${formatCents(previewed[key], format)} is now ${formatCents(fresh[key], format)}`;
+  const changes = [
+    moved("the amount set against what you still owe", "unpaidAskOffsetCents"),
+    moved("the refund", "refundOfferCents"),
+    moved("the account credit", "creditOfferCents"),
+    moved("the credit returned to your balance", "appliedCreditGiveBackCents"),
+  ].filter((change): change is string => change !== null);
+  return changes.length > 0 ? changes.join(", and ") : null;
 }
 
 /**
@@ -68,7 +67,7 @@ export function editPriceChangedMessage(
     change = `the new total of ${formatCents(previewed.newFinalPriceCents, format)} is now ${formatCents(fresh.newFinalPriceCents, format)}`;
   } else if (previewed) {
     const settlement = describeSettlementChange(previewed, fresh, format);
-    if (settlement) return `What you get back changed since you previewed it: ${settlement}. ${tail}`;
+    if (settlement) return `What comes back changed since you previewed it: ${settlement}. ${tail}`;
   }
   return change ? `${lead}: ${change}. ${tail}` : `${lead}. ${tail}`;
 }

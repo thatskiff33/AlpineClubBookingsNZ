@@ -31,6 +31,8 @@
  *     that save went through and credited less than the preview showed; now
  *     both writers refuse it with the fresh split and write nothing, and the
  *     real preview's split on the save's own day is exactly what is credited.
+ *     A booking paid with account credit is refused the same way when the
+ *     applied credit it gets back falls with the tier.
  *
  * Every refusal also shows that no Stripe client was ever asked for.
  *
@@ -83,8 +85,9 @@ const PREVIEWED: EditQuotedFigures = {
   changeFeeCents: 0,
   netChargeCents: 0,
   unpaidAskOffsetCents: 0,
-  cardRefundAmountCents: 0,
-  accountCreditAmountCents: 0,
+  refundOfferCents: 0,
+  creditOfferCents: 0,
+  appliedCreditGiveBackCents: 0,
 };
 /** What the save computes on `SAVE_DAY`: the move now costs the 50% tier's fee. */
 const FRESH: EditQuotedFigures = { ...PREVIEWED, changeFeeCents: FEE_CENTS, netChargeCents: FEE_CENTS };
@@ -98,14 +101,15 @@ const PREVIEWED_REDUCTION: EditQuotedFigures = {
   changeFeeCents: 0,
   netChargeCents: -NIGHT_CENTS,
   unpaidAskOffsetCents: 0,
-  cardRefundAmountCents: NIGHT_CENTS,
-  accountCreditAmountCents: NIGHT_CENTS,
+  refundOfferCents: NIGHT_CENTS,
+  creditOfferCents: NIGHT_CENTS,
+  appliedCreditGiveBackCents: 0,
 };
 /** What the save computes on `SAVE_DAY`: the same price, settled at the 50% / 80% tier. */
 const FRESH_REDUCTION: EditQuotedFigures = {
   ...PREVIEWED_REDUCTION,
-  cardRefundAmountCents: NIGHT_CENTS / 2,
-  accountCreditAmountCents: (NIGHT_CENTS * 4) / 5,
+  refundOfferCents: NIGHT_CENTS / 2,
+  creditOfferCents: (NIGHT_CENTS * 4) / 5,
 };
 
 let prisma: PrismaClient;
@@ -526,7 +530,7 @@ async function theEdit() {
     it("on the preview's club day, the previewed split is the save's own and is what it credits", async () => {
       await save(PREVIEW_DAY, PREVIEWED_REDUCTION, SHORTENED_FOR_CREDIT);
 
-      expect(await creditedCents()).toBe(PREVIEWED_REDUCTION.accountCreditAmountCents);
+      expect(await creditedCents()).toBe(PREVIEWED_REDUCTION.creditOfferCents);
     });
 
     it("a day into a lower refund tier, the same price is refused for its smaller split and nothing is written", async () => {
@@ -557,7 +561,7 @@ async function theEdit() {
 
       await save(SAVE_DAY, previewed, SHORTENED_FOR_CREDIT);
 
-      expect(await creditedCents()).toBe(FRESH_REDUCTION.accountCreditAmountCents);
+      expect(await creditedCents()).toBe(FRESH_REDUCTION.creditOfferCents);
     });
 
     it("the date-only writer refuses the earlier tier's split without writing anything", async () => {
@@ -583,7 +587,65 @@ async function theEdit() {
       });
 
       expect(response.status, await response.clone().text()).toBe(200);
-      expect(await creditedCents()).toBe(FRESH_REDUCTION.accountCreditAmountCents);
+      expect(await creditedCents()).toBe(FRESH_REDUCTION.creditOfferCents);
+    });
+  });
+
+  describe("#5516: and so is the applied credit a credit-paid booking gets back", () => {
+    /** Paid wholly with account credit: no cash to return, so the give-back is the whole split. */
+    const PREVIEWED_GIVE_BACK: EditQuotedFigures = {
+      ...PREVIEWED_REDUCTION,
+      refundOfferCents: 0,
+      creditOfferCents: 0,
+      appliedCreditGiveBackCents: NIGHT_CENTS,
+    };
+
+    beforeEach(async () => {
+      await prisma.paymentTransaction.deleteMany({ where: { payment: { bookingId: BOOKING_ID } } });
+      await prisma.payment.deleteMany({ where: { bookingId: BOOKING_ID } });
+      await prisma.payment.create({
+        data: {
+          id: PAYMENT_ID,
+          bookingId: BOOKING_ID,
+          amountCents: 0,
+          creditAppliedCents: PRICE_CENTS,
+          source: "STRIPE",
+          status: "SUCCEEDED",
+        },
+      });
+      await prisma.memberCredit.create({
+        data: {
+          memberId: OWNER_ID,
+          amountCents: -PRICE_CENTS,
+          type: "BOOKING_APPLIED",
+          appliedToBookingId: BOOKING_ID,
+          description: "Applied at booking",
+        },
+      });
+    });
+
+    it("on the preview's club day, the previewed give-back is the save's own", async () => {
+      await save(PREVIEW_DAY, PREVIEWED_GIVE_BACK, SHORTENED);
+
+      expect((await theEdit()).changeFeeCents).toBe(0);
+    });
+
+    it("a day into a lower refund tier, a smaller give-back at the same price is refused and nothing is written", async () => {
+      const before = await everythingASaveTouches();
+
+      const refusal = await save(SAVE_DAY, PREVIEWED_GIVE_BACK, SHORTENED).then(
+        () => null,
+        (error: unknown) => error,
+      );
+
+      expect(refusal).toBeInstanceOf(quotedFigures.EditPriceChangedError);
+      const fresh = (refusal as InstanceType<typeof quotedFigures.EditPriceChangedError>).figures;
+      // Only the give-back moved, and it is what the real preview now quotes.
+      expect(fresh).toEqual({ ...PREVIEWED_GIVE_BACK, appliedCreditGiveBackCents: fresh.appliedCreditGiveBackCents });
+      expect(fresh.appliedCreditGiveBackCents).toBeLessThan(NIGHT_CENTS);
+      expect(await previewThroughRoute(SHORTENED)).toEqual(fresh);
+      expect(await everythingASaveTouches()).toEqual(before);
+      expect(stripeClient).not.toHaveBeenCalled();
     });
   });
 

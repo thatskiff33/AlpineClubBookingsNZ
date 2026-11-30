@@ -277,6 +277,8 @@ export interface WorkPartyCorrectionFigures {
   refundedExcessCreditCents: number;
   /** Still to pay after the change (an unpaid ask's remainder), or 0. */
   additionalAmountCents: number;
+  /** What the reduction set against an unpaid ask before anything came back (#5516), or 0. */
+  unpaidAskOffsetCents: number;
   /** A Remove's increase invoiced to the group organiser, not this member (#4299), or 0. */
   billedToOrganiserCents: number;
   /**
@@ -339,14 +341,15 @@ export type WorkPartyCorrectionMode =
  * where the officer was shown credit, or the reverse.
  *
  * This replaces the edit's own check (`editQuotedFiguresSchema`, `INV-MOD-062`)
- * rather than weakening it, so the correction hands the edit no `quotedFigures`
- * (maintainers' comment D on #5149). The price, difference and fee are here as
- * they are there, and the net is their sum. Where the edit binds the unpaid-ask
- * offset and its options' two arms (#5516), this binds what actually settles:
- * the method, the refund or credit it returns, and what is left of an unpaid
- * ask. The edit's check runs before settlement; this one after it, inside the
- * one transaction, so a refusal rolls the settlement back exactly as the dry
- * run is rolled back.
+ * rather than weakening it, so the correction hands the edit no `quotedFigures`.
+ * The price, difference and fee are here as they are there, and the net is
+ * their sum; the unpaid-ask offset is here too.
+ * Where the edit binds its options' two arms and the quoted give-back (#5516),
+ * this binds what actually settles: the method and the refund, credit and
+ * give-back it returns. The edit's check runs before settlement; this one after
+ * it, inside the one transaction, so a refusal rolls the settlement back
+ * exactly as the dry run is rolled back. That is the second of the two routes
+ * maintainers' comment D on #5149 allows.
  */
 const FIGURE_KEYS = [
   "newFinalPriceCents",
@@ -356,6 +359,7 @@ const FIGURE_KEYS = [
   "appliedCreditGivenBackCents",
   "refundedExcessCreditCents",
   "additionalAmountCents",
+  "unpaidAskOffsetCents",
   "billedToOrganiserCents",
   "refundAmountCents",
   "settlementMethod",
@@ -563,6 +567,7 @@ async function correctWorkParty(
         appliedCreditGivenBackCents: modified.appliedCreditGivenBackCents,
         refundedExcessCreditCents: modified.refundedExcessCreditCents,
         additionalAmountCents: modified.additionalAmountCents,
+        unpaidAskOffsetCents: modified.unpaidAskOffsetCents,
         billedToOrganiserCents: modified.billedToOrganiserCents,
         refundAmountCents: modified.refundAmountCents,
         settlementMethod,

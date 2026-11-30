@@ -1,4 +1,5 @@
-import { assertEditQuotedFigures, editQuotedFigures, type EditQuotedFigures } from "@/lib/edit-quoted-figures";
+import { assertEditQuotedFigures, type EditQuotedFigures } from "@/lib/edit-quoted-figures";
+import { readEditQuotedFigures } from "@/lib/edit-quoted-figures-read";
 import { queueOrganiserExtraForChange } from "@/lib/organiser-extra-invoice-queue";
 import { paidByOrganiserInternetBanking } from "@/lib/group-organiser-paid";
 import { isUnpaidConfirmedWholeLodge } from "@/lib/booking-payment-flow";
@@ -1422,12 +1423,11 @@ export async function modifyBookingBatch({
       db: tx,
       todayAtClub: moneyTierDay,
     });
-    // #4924 (`INV-MOD-062`): the save settles only the figures the member was
-    // shown. Compared on the post-lock re-read, after every figure is final and
-    // before anything leaves the transaction: the promo writes above roll back
+    // #4924, #5516 (`INV-MOD-062`, `INV-MOD-064`): the save settles only the figures the
+    // member was shown, price and split. Compared on the post-lock re-read, after every figure
+    // is final and before anything leaves the transaction: the promo writes above roll back
     // with the refusal, and nothing durable or external has run yet.
-    // `netChargeCents` is the pre-offset figure the preview reports; #5516: the split too.
-    const quotedFigures = editQuotedFigures({ newFinalPriceCents, priceDiffCents, changeFeeCents, netChargeCents }, reduction, settlementOptions);
+    const quotedFigures = await readEditQuotedFigures(tx, { booking, price: { newFinalPriceCents, priceDiffCents, changeFeeCents, netChargeCents }, reduction, settlementOptions, todayAtClub: moneyTierDay });
     assertEditQuotedFigures(input.quotedFigures, quotedFigures);
     if (settlementOptions?.requiresSettlementMethod && !input.settlementMethod) {
       throw new BookingModificationSettlementMethodRequiredError();

@@ -51,8 +51,9 @@ const previewed = {
   changeFeeCents: 0,
   netChargeCents: -12_000,
   unpaidAskOffsetCents: 0,
-  cardRefundAmountCents: 12_000,
-  accountCreditAmountCents: 12_000,
+  refundOfferCents: 12_000,
+  creditOfferCents: 12_000,
+  appliedCreditGiveBackCents: 0,
 };
 const fresh = { ...previewed, changeFeeCents: 3_000, netChargeCents: -9_000 };
 
@@ -147,7 +148,7 @@ describe("PUT /api/bookings/[id]/modify quoted figures (#4924)", () => {
 
   it("refuses a split that is not integer cents before any save runs (#5516)", async () => {
     const res = await PUT(
-      req({ checkOut: "2026-08-03", quotedFigures: { ...previewed, cardRefundAmountCents: 0.5 } }),
+      req({ checkOut: "2026-08-03", quotedFigures: { ...previewed, refundOfferCents: 0.5 } }),
       { params },
     );
 

@@ -39,8 +39,9 @@ const PREVIEWED = {
   changeFeeCents: 0,
   netChargeCents: -5000,
   unpaidAskOffsetCents: 0,
-  cardRefundAmountCents: 5000,
-  accountCreditAmountCents: 5000,
+  refundOfferCents: 5000,
+  creditOfferCents: 5000,
+  appliedCreditGiveBackCents: 0,
 };
 const FRESH = { ...PREVIEWED, changeFeeCents: 2500, netChargeCents: -2500 };
 
@@ -188,9 +189,9 @@ describe("EditBookingPanel — the save binds the previewed figures (#4924)", ()
     await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
   });
 
-  it("on EDIT_PRICE_CHANGED for the split alone (#5516), names the refund the member approved and what it is now", async () => {
+  it("on EDIT_PRICE_CHANGED for the split alone (#5516), names the refund and credit the member was offered and what they are now", async () => {
     // Same price and net; the refund tier stepped down between preview and save.
-    const FRESH_SPLIT = { ...PREVIEWED, cardRefundAmountCents: 2500, accountCreditAmountCents: 4000 };
+    const FRESH_SPLIT = { ...PREVIEWED, refundOfferCents: 2500, creditOfferCents: 4000 };
     modifyResponses = [
       () => {
         currentQuote = quote(FRESH_SPLIT);
@@ -210,7 +211,7 @@ describe("EditBookingPanel — the save binds the previewed figures (#4924)", ()
 
     expect(
       await screen.findByText(
-        "What you get back changed since you previewed it: the refund of $50.00 is now $25.00. Review the new figures and save again.",
+        "What comes back changed since you previewed it: the refund of $50.00 is now $25.00, and the account credit of $50.00 is now $40.00. Review the new figures and save again.",
       ),
     ).toBeInTheDocument();
     expect(onDone).not.toHaveBeenCalled();

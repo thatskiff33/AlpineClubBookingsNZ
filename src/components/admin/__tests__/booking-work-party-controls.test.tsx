@@ -32,6 +32,7 @@ const figures = (change: Record<string, unknown> = {}) => ({
   appliedCreditGivenBackCents: 0,
   refundedExcessCreditCents: 0,
   additionalAmountCents: 0,
+  unpaidAskOffsetCents: 0,
   billedToOrganiserCents: 0,
   refundAmountCents: 0,
   settlementMethod: "credit",
@@ -335,6 +336,7 @@ describe("Remove from work party (fork triyder/AlpineClubBookingsNZ#130)", () =>
     changeFeeCents: 0,
     accountCreditAmountCents: 0,
     additionalAmountCents: 5_000,
+    unpaidAskOffsetCents: 0,
     billedToOrganiserCents: 0,
     settlementMethod: null,
   });

@@ -33,7 +33,6 @@ const h = vi.hoisted(() => ({
   modified: null as Record<string, unknown> | null,
   modifyCalls: [] as Array<Record<string, unknown>>,
   takenTransactions: 0,
-  /** When set, the doubled edit refuses a save quoted with other figures, as `assertEditQuotedFigures` does. */
 }));
 
 const tx = {
@@ -263,6 +262,7 @@ describe("own or family booking: never, whatever the money does (owner decision 
     appliedCreditGivenBackCents: 0,
     refundedExcessCreditCents: 0,
     additionalAmountCents: 0,
+    unpaidAskOffsetCents: 0,
     billedToOrganiserCents: 0,
     refundAmountCents: 0,
     settlementMethod: "credit",
@@ -417,6 +417,7 @@ describe("the correction binds every figure itself, in place of the edit's check
     appliedCreditGivenBackCents: 0,
     refundedExcessCreditCents: 0,
     additionalAmountCents: 0,
+    unpaidAskOffsetCents: 0,
     billedToOrganiserCents: 0,
     refundAmountCents: 0,
     settlementMethod: "credit",
@@ -455,6 +456,14 @@ describe("the correction binds every figure itself, in place of the edit's check
     expect(h.modifyCalls).toHaveLength(1);
   });
 
+  it("#5516: refuses a save whose edit now sets part of the reduction against an unpaid ask", async () => {
+    // The officer saw nothing owed; an ask raised since now takes 3,000 of the reduction first.
+    h.modified!.unpaidAskOffsetCents = 3_000;
+    await expect(
+      addBookingToWorkParty({ ...common, dryRun: false, expectedFigures: saved }),
+    ).rejects.toBeInstanceOf(WorkPartyCorrectionFiguresChangedError);
+  });
+
   it("#5516: refuses a save whose split moved, though the price did not", async () => {
     // Same price, difference and fee; the reduction now comes back as less credit.
     h.modified!.accountCreditAmountCents = 4_000;
@@ -477,6 +486,7 @@ describe("the settlement method is a checked figure", () => {
       appliedCreditGivenBackCents: 0,
       refundedExcessCreditCents: 0,
       additionalAmountCents: 0,
+      unpaidAskOffsetCents: 0,
       billedToOrganiserCents: 0,
       refundAmountCents: 0,
       settlementMethod: "credit",

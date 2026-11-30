@@ -8,7 +8,8 @@ import { requireActiveSessionUser } from "@/lib/session-guards";
 import { prisma } from "@/lib/prisma";
 import { checkCapacityForGuestRanges } from "@/lib/capacity";
 import { buildShiftPreviewResponse } from "@/lib/booking-shift-preview";
-import { editQuotedFigures, unchangedPriceQuotedFigures } from "@/lib/edit-quoted-figures";
+import { unchangedPriceQuotedFigures } from "@/lib/edit-quoted-figures";
+import { readEditQuotedFigures } from "@/lib/edit-quoted-figures-read";
 import { getDefaultLodgeId, lodgeNullTolerantScope } from "@/lib/lodges";
 import { getLodgeCapacity } from "@/lib/lodge-capacity";
 import {
@@ -138,7 +139,7 @@ import {
   usesActiveBookingEditLifecycle,
 } from "@/lib/booking-edit-policy";
 import { clubTime } from "@/lib/club-time/server";
-import { readReductionAgainstUnpaidAsk, reductionLeftAfterAskCents } from "@/lib/additional-ask-reduction";
+import { readReductionAgainstUnpaidAsk } from "@/lib/additional-ask-reduction";
 import { organiserBankChildPriceChangeRefusal } from "@/lib/group-cancel-in-progress";
 import { organiserCombinedInvoiceRefusal } from "@/lib/organiser-billing"; // #4299 N-a: what the save refuses
 import { paidByOrganiserInternetBanking } from "@/lib/group-organiser-paid";
@@ -174,7 +175,6 @@ import { BOOKING_CHANGE_QUOTE_CONNECTION_SHAPE } from "@/lib/connection-shapes-b
 import { connectionJson, memberOnlySessionUser } from "@/lib/mcp-connection-request";
 import { findBookingMemberNightConflicts, getBookingMemberNightConflictResponse } from "@/lib/booking-member-night-conflicts";
 import { getMemberCreditBalance } from "@/lib/member-credit";
-import { previewPaidReductionCreditGiveBackCents } from "@/lib/booking-modify-credit-give-back";
 import logger from "@/lib/logger";
 import { bookingFinalPriceCents } from "@/lib/booking-final-price";
 import { classifyModificationRequest } from "@/lib/booking-edit-price-class";
@@ -2290,22 +2290,13 @@ export async function POST(
     db: prisma, // advisory, unlocked; payment and open edit refunds read apart (#3827 stated limit: commit re-reads both under lock(1))
     todayAtClub,
   });
-  // #3809: what saving would give back of the booking's applied credit - all of
-  // a credit-paid booking's tiered reduction, or what the card basis leaves.
-  const appliedCreditGiveBackCents = await previewPaidReductionCreditGiveBackCents({
-    booking,
-    ownerMemberId: bookingOwner(booking).memberId,
-    reductionCents: reductionLeftAfterAskCents(reduction),
-    cardBasisCents: settlementOptions?.basisAmountCents ?? 0,
-    todayAtClub,
-    db: prisma,
-  });
+  // #4924 (`INV-MOD-062`): the figures the panel sends back on Save, where the
+  // save refuses 409 `EDIT_PRICE_CHANGED` if its own differ; (#5516) with the
+  // split, and (#3809) what saving would give back of the applied credit.
+  const quotedFigures = await readEditQuotedFigures(prisma, { booking, price: { newFinalPriceCents, priceDiffCents, changeFeeCents, netChargeCents }, reduction, settlementOptions, todayAtClub });
 
   return connectionJson(request, {
-    // #4924 (`INV-MOD-062`): the figures the panel sends back on Save, where the
-    // save refuses 409 `EDIT_PRICE_CHANGED` if its own differ. The same values
-    // as the fields below, and (#5516, `INV-MOD-064`) the reduction's split.
-    quotedFigures: editQuotedFigures({ newFinalPriceCents, priceDiffCents, changeFeeCents, netChargeCents }, reduction, settlementOptions),
+    quotedFigures,
     newTotalPriceCents,
     newDiscountCents,
     newPromoAdjustmentCents,
@@ -2318,7 +2309,7 @@ export async function POST(
     // ask, and what is left of that ask afterwards (0: nothing left to pay).
     unpaidAskOffsetCents: reduction.offsetCents,
     askLeftCents: reduction.askLeftCents,
-    appliedCreditGiveBackCents,
+    appliedCreditGiveBackCents: quotedFigures.appliedCreditGiveBackCents,
     // #2266: create-flow parity (api/bookings/quote/route.ts) — the member's
     // live balance so the edit panel can offer credit against the new price.
     availableCreditCents,

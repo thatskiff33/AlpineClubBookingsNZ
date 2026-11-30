@@ -19,8 +19,9 @@ const figures = {
   changeFeeCents: 0,
   netChargeCents: -12000,
   unpaidAskOffsetCents: 2000,
-  cardRefundAmountCents: 5000,
-  accountCreditAmountCents: 8000,
+  refundOfferCents: 5000,
+  creditOfferCents: 8000,
+  appliedCreditGiveBackCents: 1500,
 };
 // What a page served before #5516 sends: the price alone.
 const priceOnly = { newFinalPriceCents: 10000, priceDiffCents: -12000, changeFeeCents: 0, netChargeCents: -12000 };
@@ -56,18 +57,16 @@ describe("booking edit approval (#4924)", () => {
     );
   });
 
-  it("reads the split off the edit's one ask read and its options (#5516)", () => {
-    const { unpaidAskOffsetCents, cardRefundAmountCents, accountCreditAmountCents, ...price } = figures;
+  it("reads the split off the edit's one ask read, its options and its give-back (#5516)", () => {
+    const { unpaidAskOffsetCents, refundOfferCents, creditOfferCents, appliedCreditGiveBackCents, ...price } = figures;
+    const settlementOptions = { cardRefundAmountCents: refundOfferCents, accountCreditAmountCents: creditOfferCents };
     expect(
-      editQuotedFigures(price, { offsetCents: unpaidAskOffsetCents }, { cardRefundAmountCents, accountCreditAmountCents }),
+      editQuotedFigures(price, { reduction: { offsetCents: unpaidAskOffsetCents }, settlementOptions, appliedCreditGiveBackCents }),
     ).toEqual(figures);
     // No options: nothing captured to return, or an increase.
-    expect(editQuotedFigures(price, { offsetCents: 0 }, null)).toEqual({
-      ...price,
-      unpaidAskOffsetCents: 0,
-      cardRefundAmountCents: 0,
-      accountCreditAmountCents: 0,
-    });
+    expect(
+      editQuotedFigures(price, { reduction: { offsetCents: 0 }, settlementOptions: null, appliedCreditGiveBackCents: 0 }),
+    ).toEqual({ ...price, unpaidAskOffsetCents: 0, refundOfferCents: 0, creditOfferCents: 0, appliedCreditGiveBackCents: 0 });
   });
 
   it("derives every preview field without redefining it", () => {

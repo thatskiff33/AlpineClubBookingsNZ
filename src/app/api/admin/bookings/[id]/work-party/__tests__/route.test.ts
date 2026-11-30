@@ -81,6 +81,7 @@ const figures = {
   appliedCreditGivenBackCents: 0,
   refundedExcessCreditCents: 0,
   additionalAmountCents: 0,
+  unpaidAskOffsetCents: 0,
   billedToOrganiserCents: 0,
   refundAmountCents: 0,
   settlementMethod: "credit" as const,
@@ -242,6 +243,7 @@ describe("POST action remove (fork triyder/AlpineClubBookingsNZ#130)", () => {
     changeFeeCents: 0,
     accountCreditAmountCents: 0,
     additionalAmountCents: 5_000,
+    unpaidAskOffsetCents: 0,
     billedToOrganiserCents: 0,
     settlementMethod: null,
   };

@@ -421,6 +421,7 @@ describe("every cent that comes back is counted once (Remove's guard, the absorb
     appliedCreditGivenBackCents: 0,
     refundedExcessCreditCents: 0,
     additionalAmountCents: 0,
+    unpaidAskOffsetCents: 0,
     billedToOrganiserCents: 0,
     refundAmountCents: 0,
     settlementMethod: "credit",

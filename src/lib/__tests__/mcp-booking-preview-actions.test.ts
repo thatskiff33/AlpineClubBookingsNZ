@@ -479,7 +479,7 @@ describe("quote_booking_change", () => {
     // The website's save step works through these with the member.
     expect(browser).toMatchObject({
       settlementOptions: SETTLEMENT,
-      quotedFigures: { newFinalPriceCents: 25_000, priceDiffCents: 5_000, changeFeeCents: 0, netChargeCents: 5_000 },
+      quotedFigures: { newFinalPriceCents: 25_000, priceDiffCents: 5_000, changeFeeCents: 0, netChargeCents: 5_000, unpaidAskOffsetCents: 0, refundOfferCents: 0, creditOfferCents: 0, appliedCreditGiveBackCents: 0 },
     });
     for (const withheld of ["settlementOptions", "quotedFigures", "exceptionReview", "billedToOrganiser", "promoChangeNotApplied"]) {
       expect(allKeys(connection).has(withheld), withheld).toBe(false);

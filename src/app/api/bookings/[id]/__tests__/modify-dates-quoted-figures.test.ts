@@ -49,8 +49,9 @@ const previewed = {
   changeFeeCents: 0,
   netChargeCents: -12_000,
   unpaidAskOffsetCents: 0,
-  cardRefundAmountCents: 12_000,
-  accountCreditAmountCents: 12_000,
+  refundOfferCents: 12_000,
+  creditOfferCents: 12_000,
+  appliedCreditGiveBackCents: 0,
 };
 const fresh = { ...previewed, changeFeeCents: 3_000, netChargeCents: -9_000 };
 

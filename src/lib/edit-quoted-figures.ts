@@ -25,17 +25,21 @@ const editQuotedPriceFiguresSchema = z.object({
 });
 
 /**
- * #5516 (owner decision, 27 Nov 2026): and how a reduction settles, so the
- * member gets the split they were shown. `unpaidAskOffsetCents` is what the
- * reduction first sets against an unpaid ask (`readReductionAgainstUnpaidAsk`);
- * `cardRefundAmountCents` and `accountCreditAmountCents` are what is left
- * coming back as a refund or as account credit, whichever the member chooses
- * (the settlement options' two arms). All 0 on an increase or a no-money edit.
+ * #5516 (owner decision, 27 Nov 2026, `INV-MOD-064`): and how a reduction
+ * settles, so the member gets the split they were shown. `unpaidAskOffsetCents`
+ * is what the reduction first sets against an unpaid ask
+ * (`readReductionAgainstUnpaidAsk`); `refundOfferCents` and `creditOfferCents`
+ * are what is left coming back from money paid, as a refund or as account
+ * credit, whichever the member chooses (the settlement options' two arms, not
+ * the amount a save settled); `appliedCreditGiveBackCents` is what goes back to
+ * the balance of credit the booking was paid with (#3809). All 0 on an
+ * increase or a no-money edit.
  */
 export const editQuotedFiguresSchema = editQuotedPriceFiguresSchema.extend({
   unpaidAskOffsetCents: z.number().int(),
-  cardRefundAmountCents: z.number().int(),
-  accountCreditAmountCents: z.number().int(),
+  refundOfferCents: z.number().int(),
+  creditOfferCents: z.number().int(),
+  appliedCreditGiveBackCents: z.number().int(),
 });
 
 export type EditQuotedFigures = z.infer<typeof editQuotedFiguresSchema>;
@@ -139,25 +143,33 @@ export function editQuotedFiguresRefusal(
 /** The figures of an edit that moves no money: a date shift, or no change at all. */
 export function unchangedPriceQuotedFigures(finalPriceCents: number): EditQuotedFigures {
   const price = { newFinalPriceCents: finalPriceCents, priceDiffCents: 0, changeFeeCents: 0, netChargeCents: 0 };
-  return editQuotedFigures(price, { offsetCents: 0 }, null);
+  return editQuotedFigures(price, { reduction: { offsetCents: 0 }, settlementOptions: null, appliedCreditGiveBackCents: 0 });
 }
 
+/** The price half of an edit's figures. */
+export type EditQuotedPriceFigures = z.infer<typeof editQuotedPriceFiguresSchema>;
+
 /**
- * #5516: an edit's figures, the settlement half read off the edit's one
- * unpaid-ask read and its settlement options. The preview and every save build
- * them here, so the two can only differ where what they read differs. Null
- * options (an increase, or nothing captured to return) return nothing either way.
+ * #5516: an edit's figures from its price and its settlement reads: the edit's
+ * one unpaid-ask read, its settlement options (null on an increase, or with
+ * nothing captured to return) and the applied-credit give-back. Every caller
+ * reads those through `readEditQuotedFigures`, so the preview and the save
+ * can only differ where what they read differs.
  */
 export function editQuotedFigures(
-  price: z.infer<typeof editQuotedPriceFiguresSchema>,
-  reduction: { offsetCents: number },
-  settlementOptions: { cardRefundAmountCents: number; accountCreditAmountCents: number } | null,
+  price: EditQuotedPriceFigures,
+  settlement: {
+    reduction: { offsetCents: number };
+    settlementOptions: { cardRefundAmountCents: number; accountCreditAmountCents: number } | null;
+    appliedCreditGiveBackCents: number;
+  },
 ): EditQuotedFigures {
   return {
     ...price,
-    unpaidAskOffsetCents: reduction.offsetCents,
-    cardRefundAmountCents: settlementOptions?.cardRefundAmountCents ?? 0,
-    accountCreditAmountCents: settlementOptions?.accountCreditAmountCents ?? 0,
+    unpaidAskOffsetCents: settlement.reduction.offsetCents,
+    refundOfferCents: settlement.settlementOptions?.cardRefundAmountCents ?? 0,
+    creditOfferCents: settlement.settlementOptions?.accountCreditAmountCents ?? 0,
+    appliedCreditGiveBackCents: settlement.appliedCreditGiveBackCents,
   };
 }
 

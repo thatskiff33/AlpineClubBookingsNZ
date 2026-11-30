@@ -40,6 +40,7 @@ export const workPartyCorrectionBodySchema = z.discriminatedUnion("mode", [
       appliedCreditGivenBackCents: centsField,
       refundedExcessCreditCents: centsField,
       additionalAmountCents: centsField,
+      unpaidAskOffsetCents: centsField.default(0), // absent from a dialog served before #5516: refused if the save sets any against an ask
       billedToOrganiserCents: centsField.default(0), // absent from a dialog served before fork triyder/AlpineClubBookingsNZ#130: it is 0 on an Add
       refundAmountCents: centsField,
       settlementMethod: z.enum(["card", "credit"]).nullable(),
