@@ -987,6 +987,7 @@ File: [`invariants/integrations.md`](invariants/integrations.md). Prefix
 | `INV-INT-043` | A stranded QUEUED email is re-sent once or flagged, never twice |
 | `INV-INT-044` | A bounce or complaint changes only the email and address named |
 | `INV-INT-045` | A deduction of noted credit corrects its Xero note once |
+| `INV-INT-046` | An owed alert the database refuses is spooled, then sent once |
 
 ## Operations
 
