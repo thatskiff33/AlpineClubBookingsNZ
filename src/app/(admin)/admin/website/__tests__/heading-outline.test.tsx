@@ -96,11 +96,16 @@ describe("/admin/website/appearance/identity heading outline (#5216)", () => {
     render(<ClubIdentityAdminPage />);
     if (state !== "loading") await settle();
     expect(headingNamesAt(2)).toEqual([
-      "Club identity",
+      "Club names and details",
       "Lodge details",
       "Club Contact",
       "Where members' data is held",
     ]);
+    // Only the h1 may carry the page's name: the E2E smoke spec finds the page
+    // by it, and Playwright matches names case-insensitively as substrings.
+    expect(
+      screen.getAllByRole("heading").filter((h) => /club identity/i.test(h.textContent ?? "")),
+    ).toHaveLength(1);
     expectSoundOutline("Club Identity");
   });
 });

@@ -5,6 +5,7 @@ import { cleanup, render, screen } from "@/lib/__tests__/support/club-time-rende
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { expectSoundOutline, headingNamesAt } from "@/lib/__tests__/support/heading-outline";
+import { getAdminPage } from "@/lib/admin-hubs";
 
 /**
  * The Support & system hub's heading outlines in every state each screen
@@ -286,6 +287,7 @@ describe("/admin/system/health heading outline (#5216)", () => {
     expect(headingNamesAt(2)).toEqual(["Integration readiness"]);
     // Each integration's card is a level under the section that holds it.
     expect(headingNamesAt(3).length).toBeGreaterThan(0);
-    expectSoundOutline("System Health");
+    // The h1 is the registry's label for the page, so a rename moves both.
+    expectSoundOutline(getAdminPage("health").label);
   });
 });
