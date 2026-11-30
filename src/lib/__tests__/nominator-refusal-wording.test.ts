@@ -264,7 +264,7 @@ describe("public application form: nominator refusals (#5612)", () => {
     }
   });
 
-  it("an application with two usable nominators still goes through", async () => {
+  it("MUTATION: two usable nominators go through, and the success body carries no member details", async () => {
     const tx = {
       $executeRaw: vi.fn().mockResolvedValue(undefined),
       member: { findFirst: vi.fn().mockResolvedValue(null) },
