@@ -25,7 +25,12 @@ const {
   CASH_CREDIT_RETURN_PERIOD_LOCKED_MESSAGE,
   cashCreditReturnRefusal,
   cashCreditSpendRefusal,
+  isLockedPeriodRefusal,
+  isXeroCashCreditRefusalCode,
+  isXeroCashCreditRefusalError,
+  isXeroValidationRefusal,
   XERO_CASH_CREDIT_REFUSAL_CODES,
+  xeroRefusalReason,
 } = await import("@/lib/xero-cash-credit-refusal");
 const { namedXeroErrorCode } = await import("@/lib/xero-sync-error-text");
 
@@ -175,5 +180,42 @@ describe("a return Xero refuses (INV-PAY-165)", () => {
       "Xero refused to apply this credit to the invoice: Allocation amount is greater than amount outstanding on the invoice. Finance needs to resolve this in Xero, then retry; nothing was applied and no credit note was raised.",
     );
     expect(namedXeroErrorCode(refusal)).toBe(XERO_CASH_CREDIT_REFUSAL_CODES.spendRefused);
+  });
+
+  it("reads Xero's reason from wherever its reply carries one, and never shows the raw reply", () => {
+    // The first validation message that says something; blank and malformed entries are passed over.
+    const body = { Elements: [{}, { ValidationErrors: [{ Message: "  " }, { Message: 7 }, { Message: "The invoice is voided" }, { Message: "A later message" }] }] };
+    expect(xeroRefusalReason(JSON.stringify({ response: { statusCode: 400 }, body }))).toBe("The invoice is voided");
+    // No validation message: the reply's own message.
+    const plain = JSON.stringify({ response: { statusCode: 400, body: { Message: "The organisation is in demo mode" } }, body: { Message: "The organisation is in demo mode" } });
+    expect(xeroRefusalReason(plain)).toBe("The organisation is in demo mode");
+    expect(xeroRefusalReason(new Error(plain))).toBe("The organisation is in demo mode");
+    // Not Xero's JSON at all: the error's own text, or a stated absence of one.
+    expect(xeroRefusalReason(new Error("socket hang up"))).toBe("socket hang up");
+    expect(xeroRefusalReason("Bad Request")).toBe("Bad Request");
+    expect(xeroRefusalReason({ unexpected: true })).toBe("Xero refused the change without a reason");
+    expect(cashCreditReturnRefusal(undefined).message).toBe("Xero refused to return this credit: Xero refused the change without a reason");
+  });
+
+  it("tells Xero's refusal from a failure, and a locked period from any other refusal", () => {
+    expect(isXeroValidationRefusal(xero400("The invoice is voided"))).toBe(true);
+    expect(isXeroValidationRefusal(JSON.stringify({ response: { statusCode: 503 } }))).toBe(false);
+    expect(isXeroValidationRefusal(new Error("socket hang up"))).toBe(false);
+    expect(isLockedPeriodRefusal(xero400("The period is closed"))).toBe(true);
+    expect(isLockedPeriodRefusal(xero400("Allocation amount is greater than the remaining credit"))).toBe(false);
+    // A mention of "period" alone is not a lock: finance must see the real reason.
+    expect(cashCreditReturnRefusal(xero400("The reporting period for this contact is monthly")).message).toBe(
+      "Xero refused to return this credit: The reporting period for this contact is monthly",
+    );
+  });
+
+  it("recognises its own refusals, by error and by the code an operation stored", () => {
+    const refusal = cashCreditSpendRefusal(xero400("The invoice is voided"));
+    expect(isXeroCashCreditRefusalError(refusal)).toBe(true);
+    expect(isXeroCashCreditRefusalError(new Error(refusal.message))).toBe(false);
+    for (const code of Object.values(XERO_CASH_CREDIT_REFUSAL_CODES)) expect(isXeroCashCreditRefusalCode(code)).toBe(true);
+    expect(isXeroCashCreditRefusalCode(null)).toBe(false);
+    // An ordinary 400 an operation stored is retried by an operator, not held for finance.
+    expect(isXeroCashCreditRefusalCode("400")).toBe(false);
   });
 });
