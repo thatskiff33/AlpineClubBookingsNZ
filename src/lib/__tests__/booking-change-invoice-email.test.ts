@@ -9,7 +9,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const sendEmail = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/email/core", () => ({ sendEmail }));
 
-import { sendBookingChangeInvoiceEmail } from "@/lib/email/booking";
+import { sendBookingChangeInvoiceEmail } from "@/lib/email/booking-change-invoice";
 import { getEmailTemplateDefinition } from "@/lib/email-message-registry";
 import { ALWAYS_BOOKING_SCOPED_TEMPLATE_NAMES } from "@/lib/booking-email-suppression";
 import { BOOKING_URL_TEMPLATE_NAMES } from "@/lib/booking-email-template-contract";

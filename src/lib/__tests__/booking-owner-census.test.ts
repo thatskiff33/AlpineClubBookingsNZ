@@ -1054,4 +1054,6 @@ const UNROOTED_ORGANISATION_SELECTIONS: readonly string[] = [
   "src/lib/waitlist-offer-window-restart.ts::organisation: { select: { name: true, email: true } },#0",
   "src/lib/xero-booking-repair-types.ts::organisation: { select: { name: true, email: true } },#0",
   "src/lib/xero-inbound/settlement-conflicts.ts::include: { booking: { include: { member: true, organisation: { select: { name: true, email: true } } } } };#0",
+  // #5528: a type position (`Prisma.BookingGetPayload`), compile-checked against Booking.
+  "src/lib/xero-supplementary-invoice-notices.ts::include: { payment: true; member: true; organisation: { select: { name: true; email: true } } };#0",
 ];

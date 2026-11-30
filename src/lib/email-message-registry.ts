@@ -1,6 +1,7 @@
 import { stripePaymentAlertSampleValue } from "@/lib/email-message-stripe-payment-samples";
 import { bookingChangeSampleValue } from "@/lib/email-message-booking-change-samples";
 import { EXTERNAL_ALERT_REQUIRED_TOKENS, EXTERNAL_ALERT_TOKENS, EXTERNAL_ALERT_TRIGGERS, externalAlertSampleValue } from "@/lib/email-message-external-alerts";
+import { INVOICE_NOTICE_REQUIRED_TOKENS, INVOICE_NOTICE_SAMPLES, INVOICE_NOTICE_TRIGGERS } from "@/lib/email-message-invoice-notices";
 import {
   EMAIL_AUDIT_DEFAULTS,
   type EmailAuditTemplateName,
@@ -34,7 +35,6 @@ import {
 import { bookingPaymentDueNote } from "@/lib/email-payment-due-note";
 import { FALLBACK_LODGE_CAPACITY } from "@/lib/lodge-capacity";
 import { BOOKING_URL_TEMPLATE_NAMES } from "@/lib/booking-email-template-contract";
-import { bookingModificationTypeLabel } from "@/lib/booking-money-lines";
 import { bookingBumpReason } from "@/lib/booking-bump-reason";
 import {
   organiserJoinerAppealRefundSentence,
@@ -356,11 +356,7 @@ const REQUIRED_TEMPLATE_TOKENS: Partial<Record<EmailAuditTemplateName, string[]>
   "refund-request-approved": ["refundSentence"],
   // #3956: the sentence that says whose card the money goes to, and for whom.
   "group-organiser-joiner-refund": ["refundSentence"],
-  "group-organiser-extra-invoice": [
-    "joinerName", "changeSummary", "additionalAmount", "xeroInvoiceNumber",
-  ],
-  // #5528: the invoice number IS the message; the amount and reference are how it is paid.
-  "booking-change-invoice": ["additionalAmount", "xeroInvoiceNumber", "paymentReference"],
+  ...INVOICE_NOTICE_REQUIRED_TOKENS,
   "password-reset": ["token"],
   "officer-factor-reset": ["firstName"],
   "admin-password-reset": ["token"],
@@ -1128,17 +1124,7 @@ const TEMPLATE_TRIGGER_METADATA: Partial<
     frequency:
       "Once per approved appeal, beside the joiner's approval email; withheld when the admin chose not to notify, or the organiser is the joiner",
   },
-  "booking-change-invoice": {
-    triggerSummary:
-      "A change raised what an Internet Banking booking costs and Xero has created the supplementary invoice billing it; the member is sent its number (#5528)",
-    frequency:
-      "Once per supplementary invoice, after the Booking Modified email said it would follow; not withheld by the officer's notify choice, as it is the member's payment instruction",
-  },
-  "group-organiser-extra-invoice": {
-    triggerSummary:
-      "A change increased the cost of a place in an organiser-paid Internet Banking group, and an extra invoice was raised to the organiser (#4299)",
-    frequency: "Once per extra invoice, to the organiser; scoped to the organiser's booking",
-  },
+  ...INVOICE_NOTICE_TRIGGERS,
   "group-join-settled": {
     triggerSummary:
       "Organiser settled a joiner's spot as part of a combined group payment",
@@ -1698,18 +1684,7 @@ const TEMPLATE_SAMPLE_VALUE_OVERRIDES: Partial<
   // #4911 / #5403: each sender's own reason wording, not the bare token name.
   "admin-stripe-dispute": { reason: "fraudulent" },
   "admin-booking-bumped": { reason: bookingBumpReason(false) },
-  "booking-change-invoice": {
-    additionalAmount: "$50.00",
-    xeroInvoiceNumber: "INV-0042",
-    paymentReference: "BOOKING-AB12CD34",
-  },
-  "group-organiser-extra-invoice": {
-    joinerName: "Sam Joiner",
-    // The sender's own wording of a change (`bookingModificationTypeLabel`).
-    changeSummary: bookingModificationTypeLabel("DATE_CHANGE"),
-    additionalAmount: "$65.00",
-    xeroInvoiceNumber: "INV-0042",
-  },
+  ...INVOICE_NOTICE_SAMPLES,
 };
 
 export const EMAIL_TEMPLATE_DEFINITIONS: EmailTemplateDefinition[] = (

@@ -20,7 +20,6 @@ import logger from "@/lib/logger";
 import {
   bookingBumpedTemplate, bookingCancelledTemplate, bookingConfirmedTemplate,
   bookingGuestsCancelledTemplate, bookingModifiedTemplate, bookingPendingTemplate,
-  bookingChangeInvoiceTemplate,
   setupIntentFailedTemplate,
   savedCardChargeFailedTemplate,
   splitGuestPortionCancelledTemplate,
@@ -1471,9 +1470,7 @@ export async function sendBookingModifiedEmail(params: {
    */
   unpaidAskCancelled: boolean;
   additionalPaymentMethod?: "STRIPE" | "INTERNET_BANKING"; asksAmountNowDue?: boolean; // #5288: the amount now due, not an addition (`additionalAskEmailTerms`)
-  // #5528: the bank reference only. No invoice number is taken: an addition's
-  // supplementary invoice does not exist yet (`internetBankingAskNote`).
-  paymentReference?: string | null;
+  paymentReference?: string | null; // #5528: no invoice number is taken (`internetBankingAskNote`)
   // #2390: the plain-English sentence about who a capped promotion still covers
   // after this edit. Flows into the shared change rows, so the HTML email, the
   // admin-editable body, the edit preview and the booking's own history all
@@ -1534,11 +1531,8 @@ export async function sendBookingModifiedEmail(params: {
         ? `Account credit of ${formatMoneyCents(accountCreditAmountCents, format)} has been added for future bookings.`
         : params.additionalAmountCents > 0
           ? params.additionalPaymentMethod === "INTERNET_BANKING"
-            ? internetBankingAskNote({
-                amount: formatMoneyCents(params.additionalAmountCents, format),
-                asksAmountNowDue: params.asksAmountNowDue === true,
-                paymentReference: params.paymentReference,
-              })
+            ? internetBankingAskNote({ amount: formatMoneyCents(params.additionalAmountCents, format),
+                asksAmountNowDue: params.asksAmountNowDue === true, paymentReference: params.paymentReference })
             : `An additional payment of ${formatMoneyCents(params.additionalAmountCents, format)} is required.`
           : (params.billedToOrganiserCents ?? 0) > 0
             ? organiserBilledSentence(formatMoneyCents(params.billedToOrganiserCents!, format))
@@ -1589,72 +1583,11 @@ export async function sendBookingModifiedEmail(params: {
       additionalAmount: formatMoneyCents(params.additionalAmountCents, format),
       additionalPaymentMethod: params.additionalPaymentMethod ?? "",
       paymentReference: params.paymentReference ?? "",
-      // #5528: always empty, kept so an override saved with it still renders.
-      // The only number it held was the primary invoice's, which an addition
-      // is not billed on (`internetBankingAskNote`).
+      // #5528: empty, kept so a saved override renders; it held only the primary's number.
       xeroInvoiceNumber: "",
       paymentNote,
       calendarUpdateNote: calendarNote,
     },
-    lodgeId: params.lodgeId,
-  });
-}
-
-/**
- * #5528 (`INV-PAY-164`, owner decision 27 Nov 2026, "invoice to follow"): the
- * number of the supplementary invoice an Internet Banking booking's change is
- * billed on, to the booking's owner, once Xero has created it. The "Booking
- * Modified" email said a separate invoice would follow (`internetBankingAskNote`).
- *
- * Called by `createXeroSupplementaryInvoice` after the create returns. Durably
- * queued for the retry worker, keyed on the Xero invoice id, so a replayed
- * create (Xero answers its idempotency key with the same invoice) queues
- * nothing more. The member's payment instruction, so outside an officer's
- * per-edit notify choice, as the primary invoice's email is (`INV-LOCKOUT-073`);
- * the per-booking "No emails" switch still withholds it.
- */
-export async function sendBookingChangeInvoiceEmail(params: {
-  bookingId: string;
-  /** The booking owner, or null for an `Organisation` (#3369); see `sendBookingModifiedEmail`. */
-  recipientMemberId: string | null;
-  email: string;
-  firstName: string;
-  checkIn: Date;
-  checkOut: Date;
-  invoiceId: string;
-  invoiceNumber?: string | null;
-  /** The invoice's total: what it bills, unpaid. */
-  amountCents: number;
-  /** The booking's bank reference; the invoice number stands in for a payment that has none. */
-  paymentReference: string | null;
-  lodgeId?: string | null;
-},
-  format: ClubFormat,
-) {
-  const data = {
-    firstName: params.firstName,
-    checkIn: params.checkIn,
-    checkOut: params.checkOut,
-    amountCents: params.amountCents,
-    xeroInvoiceNumber: params.invoiceNumber || params.invoiceId,
-    paymentReference: params.paymentReference || params.invoiceNumber || params.invoiceId,
-  };
-  return sendEmail({
-    to: params.email,
-    subject: `Invoice for your booking change - ${EMAIL_DEFAULT_LODGE_NAME}`,
-    html: await renderEmailHtml(() => bookingChangeInvoiceTemplate(data, format)),
-    bookingContext: bookingOwnerEmailContext(params.bookingId, params.recipientMemberId),
-    templateName: "booking-change-invoice",
-    templateData: {
-      firstName: data.firstName,
-      checkIn: emailCalendarDay(data.checkIn),
-      checkOut: emailCalendarDay(data.checkOut),
-      additionalAmount: formatMoneyCents(data.amountCents, format),
-      xeroInvoiceNumber: data.xeroInvoiceNumber,
-      paymentReference: data.paymentReference,
-    },
-    idempotencyKey: params.invoiceId,
-    deferDelivery: true,
     lodgeId: params.lodgeId,
   });
 }

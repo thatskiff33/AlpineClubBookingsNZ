@@ -84,7 +84,7 @@ vi.mock("@/lib/prisma", () => ({
 }));
 
 vi.mock("@/lib/email/groups", () => ({ sendGroupOrganiserExtraInvoiceEmail: mocks.sendOrganiserEmail }));
-vi.mock("@/lib/email/booking", () => ({ sendBookingChangeInvoiceEmail: mocks.sendChangeInvoiceEmail }));
+vi.mock("@/lib/email/booking-change-invoice", () => ({ sendBookingChangeInvoiceEmail: mocks.sendChangeInvoiceEmail }));
 
 vi.mock("@/lib/logger", () => ({
   default: {

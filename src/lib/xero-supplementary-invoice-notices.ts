@@ -1,0 +1,99 @@
+/**
+ * Who is told a supplementary invoice's number once Xero has raised it
+ * (`createXeroSupplementaryInvoice`, before its row completes, so a failure to
+ * queue a notice fails the row and its replay sends it; both notices are
+ * durable and keyed so a replay Xero answers with the same invoice sends
+ * nothing twice).
+ *
+ * - A group organiser's extra invoice (#4299, `INV-PAY-148`): the organiser,
+ *   for what is still owed after any waiver reserved while it was queued.
+ * - An Internet Banking member's change (#5528, `INV-PAY-164`, owner decision
+ *   27 Nov 2026, "invoice to follow"): the "Booking Modified" email said a
+ *   separate invoice would follow, and its number exists only now.
+ */
+import type { Prisma } from "@prisma/client";
+import { prisma } from "@/lib/prisma";
+import { bookingOwner } from "@/lib/booking-owner";
+import type { ClubFormat } from "@/lib/club-format";
+import { changeCaptureArms } from "@/lib/additional-capture-receipt-link";
+import { sendBookingChangeInvoiceEmail } from "@/lib/email/booking-change-invoice";
+import { sendGroupOrganiserExtraInvoiceEmail } from "@/lib/email/groups";
+import logger from "@/lib/logger";
+import type { OrganiserBilling } from "@/lib/organiser-billing";
+import { readOrganiserExtraState } from "@/lib/organiser-extra-state";
+
+type InvoicedBooking = Prisma.BookingGetPayload<{
+  include: { payment: true; member: true; organisation: { select: { name: true; email: true } } };
+}>;
+
+export async function sendSupplementaryInvoiceNotices(input: {
+  booking: InvoicedBooking;
+  organiserBilling: OrganiserBilling | null;
+  bookingModificationId: string;
+  modificationType: string | null | undefined;
+  invoice: { invoiceID: string; invoiceNumber?: string | null };
+  netAmountCents: number;
+  /**
+   * The CALLER's instruction, not the #4494 downgrade, which raises a gap
+   * invoice unpaid because cash already covers it.
+   */
+  requestedRecordPayment: boolean;
+}, format: ClubFormat): Promise<void> {
+  const { booking, organiserBilling, bookingModificationId, invoice, netAmountCents } = input;
+  if (organiserBilling) {
+    // F4: a cancel or reduction may already have reserved a waiver of this
+    // invoice while it was queued. The organiser is told only what is still
+    // owed after it, and nothing at all when the waiver covers the invoice.
+    const extras = await readOrganiserExtraState(prisma, booking.id);
+    const waivedCents = extras.invoices.find((row) => row.modificationId === bookingModificationId)?.waivedCents ?? 0;
+    const dueCents = netAmountCents - waivedCents;
+    if (dueCents > 0) {
+      const place = bookingOwner(booking).member;
+      await sendGroupOrganiserExtraInvoiceEmail({
+        billing: organiserBilling,
+        bookingModificationId,
+        invoiceId: invoice.invoiceID,
+        invoiceNumber: invoice.invoiceNumber,
+        amountCents: dueCents,
+        placeName: `${place.firstName} ${place.lastName}`.trim(),
+        modificationType: input.modificationType ?? "BATCH_MODIFY",
+      }, format);
+    }
+    return;
+  }
+  // #5528: an Internet Banking change billed unpaid. Never a change asked of a
+  // card, whose invoice an officer's retry also raises unpaid where the
+  // capture's own receipt records the payment.
+  if (input.requestedRecordPayment || booking.payment?.source !== "INTERNET_BANKING") return;
+  if (await changeWasAskedOfCard(bookingModificationId)) return;
+  const owner = bookingOwner(booking);
+  if (!owner.member.email) {
+    logger.warn({ bookingId: booking.id, invoiceId: invoice.invoiceID }, "No address to send an Internet Banking change's invoice number to");
+    return;
+  }
+  await sendBookingChangeInvoiceEmail({
+    bookingId: booking.id,
+    recipientMemberId: owner.memberId,
+    email: owner.member.email,
+    firstName: owner.member.firstName,
+    checkIn: booking.checkIn,
+    checkOut: booking.checkOut,
+    invoiceId: invoice.invoiceID,
+    invoiceNumber: invoice.invoiceNumber,
+    amountCents: netAmountCents,
+    paymentReference: booking.payment.reference,
+    lodgeId: booking.lodgeId,
+  }, format);
+}
+
+/**
+ * Whether a booking change was put to a card - an Internet Banking booking
+ * paid with credit is asked by card (#3502) - so its invoice is no Internet
+ * Banking ask of the member's, however it was raised.
+ */
+async function changeWasAskedOfCard(bookingModificationId: string): Promise<boolean> {
+  const asks = await prisma.paymentTransaction.count({
+    where: { kind: "ADDITIONAL", source: "STRIPE", OR: changeCaptureArms(bookingModificationId) },
+  });
+  return asks > 0;
+}
