@@ -4621,8 +4621,8 @@ and what the primary invoice bills), **`INV-PAY-136`** (the edit's claim),
   confirms the removal. `generation` rises on each confirmed change and keys
   every allocation request (`cashSliceIdempotencyKey`): the same amount after
   a return is a new request.
-- **The spend** is a step of the applied-credit allocation, or of a card
-  booking's invoice operation: read the document, allocate, record it.
+- **The spend**, in the applied-credit allocation or a card booking's
+  invoice operation: read the document, allocate, record it.
 - **The hand-back.** `restoreCreditFromBooking` and the give-back call
   `markCashSlicesReturning` in the restoring transaction. Held cents move to
   returning, oldest slice first, up to the cents restored; each is attributed
@@ -4631,16 +4631,16 @@ and what the primary invoice bills), **`INV-PAY-136`** (the edit's claim),
   queued, keyed by that row. Cents the club keeps stay allocated. A zero
   restore returns nothing; a repeat cancel adds nothing.
 - **The return** deletes the allocation in Xero, reads back, re-allocates
-  kept cents under the next generation, then clears the returning cents by a
-  guarded update. Every step resumes after a crash.
+  kept cents under the next generation, then clears the returning cents.
+  Every step resumes after a crash.
 - **Nothing overtakes it.** While a return on the payment is unfinished, no
   modification credit note on the booking is built, and no allocation plans a draw only
   returning cents could fund. A return waits for a running allocation,
   deallocation, return or card invoice operation on its payment.
-- A captured booking's return, and a give-back after a cancel, queue the note
-  clearing the returned cents (`cashReturnNoteScope`).
-- **Locks.** No new key: slice writes under `lockMemberCreditLedger`, Xero
-  calls outside transactions.
+- A return queues a note clearing its cents unless the restore's caller
+  raises one (`callerClearsInvoice`).
+- **Locks.** No new key. Slices are written under `lockMemberCreditLedger`,
+  except the spend's guarded stamp; Xero calls run outside transactions.
 - Pinned by `xero-cash-credit-allocation.test.ts`, `member-credit.test.ts`,
   `xero-cash-credit-allocation.realdb.test.ts` and
   `xero-cash-credit-spend-race.realdb.test.ts`.

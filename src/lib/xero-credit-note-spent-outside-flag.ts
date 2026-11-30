@@ -65,6 +65,7 @@
  */
 import { notesWithOpenDeductionCorrection } from "@/lib/admin-credit-deduction-note-guard";
 import { CreditType, type Prisma } from "@prisma/client";
+import { loadCashCoveredAppliedCents } from "@/lib/invoice-clearing-amount";
 import { getMemberCreditBalance } from "@/lib/member-credit";
 import { bookingsAppliedCreditSettledByCancel, unallocatedAppliedCreditCentsByBooking, UNSTAMPED_APPLIED_CREDIT } from "@/lib/xero-applied-credit-ledger-state";
 import { loadFreeCreditLots } from "@/lib/xero-applied-credit-lots";
@@ -126,7 +127,10 @@ async function membersOfBookings(db: Prisma.TransactionClient, bookingIds: strin
   return [...new Set([...applied, ...slicedLots].map((row) => row.memberId))];
 }
 
-/** Per member, the applied credit of each booking that no slice covers yet. */
+/**
+ * Per member, the applied credit of each booking that no slice covers yet:
+ * neither a note slice nor (#5204) an overpayment slice, which never draws on a note.
+ */
 async function unslicedAppliedByMember(db: Prisma.TransactionClient, memberIds: string[]): Promise<Map<string, Map<string, number>>> {
   const rows = await db.memberCredit.findMany({
     where: { memberId: { in: memberIds }, type: CreditType.BOOKING_APPLIED, ...UNSTAMPED_APPLIED_CREDIT, appliedToBookingId: { not: null } },
@@ -141,7 +145,8 @@ async function unslicedAppliedByMember(db: Prisma.TransactionClient, memberIds: 
   const slicedCents = new Map(sliced.map((row) => [row.appliedToBookingId, row._sum.amountCents ?? 0]));
   const byMember = new Map<string, Map<string, number>>();
   for (const bookingId of waiting) {
-    const cents = (unallocated.get(bookingId) ?? 0) - (slicedCents.get(bookingId) ?? 0);
+    const cashCents = await loadCashCoveredAppliedCents(db, bookingId);
+    const cents = (unallocated.get(bookingId) ?? 0) - (slicedCents.get(bookingId) ?? 0) - cashCents;
     const memberId = ownerOf.get(bookingId);
     if (cents <= 0 || !memberId) continue;
     byMember.set(memberId, (byMember.get(memberId) ?? new Map()).set(bookingId, cents));
