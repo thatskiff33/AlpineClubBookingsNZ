@@ -1195,7 +1195,7 @@ const SCOPED_ADVISORY_LOCK_INVENTORY: Record<string, number> = {
   // partner-share lodge 409, not a wait, so it adds no lodge-after-member edge.
   "src/lib/lodge-capacity-lock.ts": 2,
   "src/lib/member-credit.ts": 1,
-  // #5204 (`INV-PAY-171`): `lockXeroCashCreditDocument` takes
+  // #5204 (`INV-PAY-169`): `lockXeroCashCreditDocument` takes
   // `pg_advisory_xact_lock(hashtext('xero-cash-credit-document'), hashtext(<XeroCashCredit.id>))`
   // - a NEW keyspace in its own namespace, keyed on one Xero overpayment or
   // prepayment. It caps converting the document into member credit at Xero's

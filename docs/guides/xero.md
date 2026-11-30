@@ -426,8 +426,35 @@ before it changes anything, so a failed read leaves the list as it was and says
 so. A document that is fully used or voided in Xero drops off the list at the
 next refresh.
 
-For now the list is for looking only: allocate the money in Xero as before.
-Turning one into member credit is coming in a later release.
+**Convert to credit.** A finance editor can turn a document into the linked
+member's account credit, so the member can spend it on bookings in the app:
+
+1. Click **Convert to credit** on its row. The amount starts at what is left
+   to convert; change it if only part should become credit, and give a reason.
+2. Click **Send for approval**. A different finance officer approves it under
+   **Manual Credit Approvals** or on the member's **Account Credit** card,
+   where it shows as "From a Xero overpayment (no credit note)".
+3. On approval the app reads the document from Xero again and refuses more
+   than Xero still holds, less any credit already converted from it. No credit
+   note is raised: the money is already in Xero. When the member spends the
+   credit, the app applies the overpayment to the booking's invoice.
+
+A row whose contact is not linked to a member says **Link the contact to a
+member to convert** instead; link the member's Xero contact first. A document
+in another currency cannot be converted.
+
+**Out of step with the app.** Above the table the page lists each document
+whose credit in the app no longer matches Xero:
+
+- credit from it was **deducted in the app** while Xero still holds the money:
+  refund it or use it in Xero, or convert it again;
+- Xero holds **less than the app's credit** from it (refunded, voided or applied
+  by hand in Xero, or nothing left at all): check it in Xero before the member
+  spends that credit;
+- the credit now belongs to a member on **another Xero contact**, for example
+  after merging two members: Xero will not apply it to that member's invoices.
+
+Each entry clears by itself once Xero and the app agree again at a refresh.
 
 **Needs attention.** Once credit backed by one of these documents exists, the
 app applies it to a booking's invoice in Xero when the member spends it, and

@@ -141,6 +141,17 @@ payment not yet made (being retried, or stopped and listed on [Stuck States](stu
    ([how](#deducting-credit-that-has-a-xero-note)). A deduction is refused while
    the credit's own Xero note is still being raised: approve it once the note
    exists.
+3. A conversion of a Xero overpayment or prepayment shows "From a Xero
+   overpayment (no credit note)" in place of an account
+   ([how conversions work](xero.md#unallocated-payments)). Approving it reads
+   the document from Xero and refuses more than Xero still holds.
+4. Credit converted from an overpayment is deducted last, after the member's
+   other credit. Nothing changes in Xero: the money stays on the overpayment,
+   and **Xero Unallocated Payments** lists it as out of step with the app until
+   finance refunds or uses it there. Credit still being returned to an
+   overpayment after a cancellation cannot be deducted until the return
+   finishes, and one deduction cannot take both credit-note credit and
+   overpayment credit: deduct them separately.
 
 ### Deducting credit that has a Xero note
 

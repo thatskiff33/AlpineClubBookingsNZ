@@ -13,7 +13,7 @@
  * transaction, then re-checks under the DOCUMENT'S advisory key
  * ({@link lockXeroCashCreditDocument}), so two approvals of conversions of one
  * document, even for two members after a merge, cannot both fit under one
- * balance (`INV-PAY-171`).
+ * balance (`INV-PAY-169`).
  *
  * WHO. The document's contact must be the member's linked Xero contact, now,
  * and the document must be in the club's currency. A queue item with no linked

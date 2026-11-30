@@ -4779,3 +4779,37 @@ and what the primary invoice bills), **`INV-PAY-136`** (the edit's claim),
   `xero-cash-credit-allocation.test.ts`, `xero-booking-repair.test.ts`,
   `xero-cash-credits-read.test.ts` and
   `xero-cash-credit-allocation.realdb.test.ts`.
+
+## INV-PAY-169
+
+**Related:** **`INV-PAY-167`** (spending backed credit), **`INV-PAY-168`**
+(what finance sees), **`INV-INT-045`** (an officer's deduction).
+
+- **A Xero overpayment or prepayment becomes member credit only through the
+  two-person adjustment, capped by Xero's balance, with no credit note**
+  (#5204; owner, 17 Nov 2026).
+- **The request** names the document (`xeroCashCreditId`) and no grant
+  account. Finance edit makes it; the document's contact must be the member's
+  linked Xero contact and its currency the club's. A queue item with no linked
+  member cannot be converted.
+- **Approval** needs a different admin. It reads the document from Xero before
+  its transaction; a failed read changes nothing. Under the member's credit key
+  and then the document's key (`lockXeroCashCreditDocument`), it refuses more
+  than Xero's balance less the credit already converted from the document that
+  Xero still holds (`backedCentsXeroHolds`). An allocation recorded after the
+  read counts as still in that balance. It writes one backed lot and queues no
+  Xero operation.
+- **A deduction may take backed credit** (owner decision 3): last, after
+  unbacked and credit-note credit, as a negative row stamped with the document;
+  nothing goes to Xero. Cents still returning are not deductible, and one
+  request never both corrects a credit note and takes backed credit.
+- **Out of step is shown, never fixed**
+  (`xero-cash-credit-mismatches.ts`): the app holding less than Xero after a
+  deduction; Xero holding less than the app, a zero balance included; backed
+  credit held by a member on another Xero contact after a merge.
+- **No expiry, no pay-out.** Member credit never expires and the app has no
+  path that pays credit out, so backed credit leaves only by a spend, a
+  deduction or a merge.
+- Pinned by `member-credit.test.ts`, `admin-member-credit-routes.test.ts`,
+  `admin-credit-deduction-plan.test.ts`, `xero-cash-credit-mismatches.test.ts`
+  and `xero-cash-credit-conversion-race.realdb.test.ts`.

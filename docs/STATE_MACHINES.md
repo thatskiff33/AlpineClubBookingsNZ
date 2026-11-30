@@ -3422,6 +3422,8 @@ refund requested -> approved/rejected -> Stripe refund or Xero credit/member cre
 approved, not by card -> OPEN officer refund task -> COMPLETED records the refund (#3827, D-3813-7)
 admin credit requested -> approved/rejected -> MemberCredit created/applied
 admin deduction of noted credit approved -> reserved -> Xero correction COMPLETED (or CANCELLED and restored)
+Xero overpayment conversion requested -> approved (Xero balance re-read, capped; backed lot, no note) / rejected (#5204)
+admin deduction of overpayment-backed credit approved -> applied at once, nothing sent to Xero, queue flags the overpayment (#5204)
 MemberCredit available -> applied to booking -> ledger remains linked
 ```
 

@@ -1,5 +1,5 @@
 /**
- * #5204 (`INV-PAY-171`, `INV-LOCK-001`): two officers approve two conversions
+ * #5204 (`INV-PAY-169`, `INV-LOCK-001`): two officers approve two conversions
  * of one Xero overpayment at the same moment, against real PostgreSQL and the
  * stateful Xero fake. Each approval reads the overpayment's balance from Xero
  * before its transaction; under the document's advisory key the second sees
