@@ -279,6 +279,27 @@ describe("a member who ages into owing: the part-season charge (INV-MONEY-051)",
     });
     expect(await planner({ decisionDate: "2027-02-01" }).built.partSeasonCharge(lateRollForward, FULL))
       .toMatchObject({ decisionDate: day("2026-06-15") });
+
+    // Given a membership type in August with no season row yet: the assignment alone dates it.
+    const assignedOnly = turnsTen({
+      seasonalMembershipAssignments: [{ createdAt: new Date("2026-08-10T01:00:00.000Z"), subscriptionCategory: null }],
+      subscriptions: [],
+    });
+    expect(await planner({ decisionDate: "2027-02-01" }).built.partSeasonCharge(assignedOnly, FULL))
+      .toMatchObject({ decisionDate: day("2026-08-10") });
+  });
+
+  it("keeps a Joined Date on the season's first day over a later season record", async () => {
+    const { built, warnings } = planner({ decisionDate: "2027-02-01" });
+    const joinedOnTheFirstDay = turnsTen({
+      joinedDate: day("2026-04-01"),
+      seasonalMembershipAssignments: [],
+      subscriptions: [{ createdAt: new Date("2026-09-02T22:30:00.000Z") }],
+    });
+
+    expect(await built.partSeasonCharge(joinedOnTheFirstDay, FULL))
+      .toEqual({ feeTier: "YOUTH", decisionDate: day("2026-06-15") });
+    expect(warnings).toEqual([]);
   });
 
   it("warns to check an old Joined Date only when nothing places the member in the season", async () => {
