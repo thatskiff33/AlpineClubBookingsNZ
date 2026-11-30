@@ -10,14 +10,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   startXeroSyncOperation: vi.fn(async (input: unknown) => ({ id: "op_return", input })),
-  appliedCreditSettledByCancel: vi.fn(async () => true),
 }));
 vi.mock("@/lib/xero-sync", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/xero-sync")),
   startXeroSyncOperation: mocks.startXeroSyncOperation,
-}));
-vi.mock("@/lib/xero-applied-credit-ledger-state", () => ({
-  appliedCreditSettledByCancel: mocks.appliedCreditSettledByCancel,
 }));
 
 const { cashSliceIdempotencyKey, markCashSlicesReturning } = await import("@/lib/xero-cash-credit-slices");
@@ -57,7 +53,6 @@ function ledger(slices: Slice[], booking: { status: string; payment: { id: strin
 
 beforeEach(() => {
   mocks.startXeroSyncOperation.mockClear();
-  mocks.appliedCreditSettledByCancel.mockReset().mockResolvedValue(true);
 });
 
 describe("the hand-back of overpayment cents (INV-PAY-019, INV-PAY-164)", () => {
@@ -67,7 +62,7 @@ describe("the hand-back of overpayment cents (INV-PAY-019, INV-PAY-164)", () => 
       { id: "s2", heldCents: 5_000, returningCents: 0, generation: 2 },
     ]);
 
-    await expect(markCashSlicesReturning(tx, { bookingId: "b1", cents: 4_000, creditRowId: "restore_1", cause: "restore" })).resolves.toBe(4_000);
+    await expect(markCashSlicesReturning(tx, { bookingId: "b1", cents: 4_000, creditRowId: "restore_1", cause: "restore", callerClearsInvoice: true })).resolves.toBe(4_000);
 
     expect(slices).toEqual([
       { id: "s1", heldCents: 0, returningCents: 3_000, generation: 1 },
@@ -109,17 +104,16 @@ describe("the hand-back of overpayment cents (INV-PAY-019, INV-PAY-164)", () => 
   });
 
   it("asks the return to clear the invoice itself only where nothing else will", async () => {
-    const clears = async (cause: "restore" | "give-back", status: string) => {
+    const clears = async (cause: "restore" | "give-back", status: string, callerClearsInvoice?: boolean) => {
       mocks.startXeroSyncOperation.mockClear();
       const { tx } = ledger([{ id: "s1", heldCents: 1_000, returningCents: 0, generation: 1 }], { status, payment: { id: "pay_1" } });
-      await markCashSlicesReturning(tx, { bookingId: "b1", cents: 1_000, creditRowId: "r", cause });
+      await markCashSlicesReturning(tx, { bookingId: "b1", cents: 1_000, creditRowId: "r", cause, ...(callerClearsInvoice === undefined ? {} : { callerClearsInvoice }) });
       return (mocks.startXeroSyncOperation.mock.calls[0]![0] as { requestPayload: { clearReturnedCents: boolean } }).requestPayload.clearReturnedCents;
     };
-    // An unpaid cancel sizes its own clearing note after the hand-back.
-    mocks.appliedCreditSettledByCancel.mockResolvedValue(true);
-    expect(await clears("restore", "CANCELLED")).toBe(false);
-    // A captured booking's invoice stands as paid: nothing else clears the reopened cents.
-    mocks.appliedCreditSettledByCancel.mockResolvedValue(false);
+    // The never-captured cancel and the hold expiry size their own clearing note after the hand-back, and say so.
+    expect(await clears("restore", "CANCELLED", true)).toBe(false);
+    // Any other restore raises none (a capacity cancel, a captured or part-paid cancel, the orphan heal).
+    expect(await clears("restore", "CANCELLED", false)).toBe(true);
     expect(await clears("restore", "CANCELLED")).toBe(true);
     // A give-back reopens a live invoice on purpose, but a cancelled one's clearing note is already sized.
     expect(await clears("give-back", "CONFIRMED")).toBe(false);

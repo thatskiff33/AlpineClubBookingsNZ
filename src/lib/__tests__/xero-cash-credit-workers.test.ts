@@ -41,10 +41,10 @@ const mocks = vi.hoisted(() => {
     (Object.keys(where) as Array<keyof SliceWhere>).every((key) => slice[key] === where[key]);
   const prisma = {
     memberCreditCashAllocation: {
-      findMany: vi.fn(async ({ where }: { where: { appliedToBookingId?: string; xeroAllocationId?: { in: string[] }; id?: { not: string } } }) => {
+      findMany: vi.fn(async ({ where }: { where: { appliedToBookingId?: string; xeroAllocationId?: { in: string[] } } }) => {
         const recordedIds = where.xeroAllocationId?.in;
         if (recordedIds) {
-          return state.slices.filter((slice) => slice.id !== where.id?.not && slice.xeroAllocationId !== null && recordedIds.includes(slice.xeroAllocationId));
+          return state.slices.filter((slice) => slice.xeroAllocationId !== null && recordedIds.includes(slice.xeroAllocationId));
         }
         return state.slices.filter(waiting(where.appliedToBookingId!)).map((slice) => ({ ...slice }));
       }),
@@ -401,6 +401,18 @@ describe("spending overpayment-backed credit on a booking invoice (INV-PAY-164)"
     await expect(lost).rejects.toBeInstanceOf(XeroAppliedCreditOperationBusyError);
     await expect(lost).rejects.toThrow("Overpayment slice slice_1 changed while it was being allocated; the allocation reads it again");
     expect(row()).toMatchObject({ generation: 2, xeroAllocationId: null });
+  });
+
+  it("never overwrites an allocation another run recorded on the slice meanwhile, at the same generation", async () => {
+    state.slices = [slice()];
+    hooks.createOverpaymentAllocations = async (send) => {
+      const made = await send();
+      row().xeroAllocationId = "recorded-by-the-other-run";
+      return made;
+    };
+
+    await expect(spend()).rejects.toThrow("Overpayment slice slice_1 changed while it was being allocated; the allocation reads it again");
+    expect(row()).toMatchObject({ generation: 1, xeroAllocationId: "recorded-by-the-other-run" });
   });
 });
 

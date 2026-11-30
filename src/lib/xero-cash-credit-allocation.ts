@@ -206,13 +206,14 @@ const SLICE_SELECT = {
 } as const;
 
 /**
- * An allocation of this slice that Xero holds but the slice has not recorded
- * (a crash came between Xero's answer and the record): one to the same
- * invoice for exactly `cents` that no other slice has recorded.
+ * An allocation of a slice that Xero holds but the slice has not recorded (a
+ * crash came between Xero's answer and the record): one to the same invoice
+ * for exactly `cents` that no slice has recorded. Every caller asks for a slice
+ * whose own allocation is unrecorded or was just removed, so a recorded id is
+ * always another slice's.
  */
 async function findUnrecordedAllocation(
   read: CashDocumentRead,
-  sliceId: string,
   invoiceId: string,
   cents: number,
 ): Promise<string | null> {
@@ -220,7 +221,7 @@ async function findUnrecordedAllocation(
   if (candidates.length === 0) return null;
   const recorded = new Set(
     (await prisma.memberCreditCashAllocation.findMany({
-      where: { xeroAllocationId: { in: candidates.map((candidate) => candidate.allocationId) }, id: { not: sliceId } },
+      where: { xeroAllocationId: { in: candidates.map((candidate) => candidate.allocationId) } },
       select: { xeroAllocationId: true },
     })).map((row) => row.xeroAllocationId),
   );
@@ -261,7 +262,7 @@ export async function spendCashSlicesForBooking(params: {
   for (const slice of slices) {
     const document = slice.xeroCashCredit;
     const read = await readCashDocument(document);
-    let allocationId = read ? await findUnrecordedAllocation(read, slice.id, invoiceId, slice.heldCents) : null;
+    let allocationId = read ? await findUnrecordedAllocation(read, invoiceId, slice.heldCents) : null;
     if (!allocationId) {
       const kind = document.kind.toLowerCase();
       if (!read) {
@@ -362,7 +363,7 @@ async function returnOneSlice(sliceId: string, invoiceId: string, memberId: stri
 
   // 1-2. Remove what Xero still holds for the slice.
   let settled = await readCashDocumentForReturn(document);
-  const live = slice.xeroAllocationId ?? (await findUnrecordedAllocation(settled, slice.id, invoiceId, slice.heldCents + slice.returningCents));
+  const live = slice.xeroAllocationId ?? (await findUnrecordedAllocation(settled, invoiceId, slice.heldCents + slice.returningCents));
   if (live) {
     const refused = await deleteCashAllocation(document, live);
     // 3. Confirm by reading back; Xero's reads can trail its writes.
@@ -381,7 +382,7 @@ async function returnOneSlice(sliceId: string, invoiceId: string, memberId: stri
   if (slice.heldCents > 0) {
     // A run that died after this step left the recreated allocation in Xero
     // unrecorded; adopt it rather than trust a key Xero may have forgotten.
-    recreated = await findUnrecordedAllocation(settled, slice.id, invoiceId, slice.heldCents);
+    recreated = await findUnrecordedAllocation(settled, invoiceId, slice.heldCents);
     try {
       recreated ??= await createCashAllocation(document, invoiceId, slice.heldCents, cashSliceIdempotencyKey(slice.id, slice.heldCents, nextGeneration));
     } catch (error) {
