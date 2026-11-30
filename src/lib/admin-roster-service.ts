@@ -26,6 +26,7 @@ import logger from "@/lib/logger"
 import { logAudit } from "@/lib/audit"
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import { isTransactionContention } from "@/lib/prisma-errors";
+import { buildTokenLink } from "@/lib/email-token-links";
 
 type JsonRouteResult = {
   body: unknown
@@ -722,7 +723,6 @@ export async function updateAdminRosterForDate(params: {
       }
 
       // Generate per-guest chore tokens and send emails
-      const baseUrl = process.env.NEXTAUTH_URL || "http://localhost:3000"
       const emailPromises: Promise<{
         guestId: string
         name: string
@@ -754,7 +754,7 @@ export async function updateAdminRosterForDate(params: {
               where: { bookingGuestId: guestId, date },
             })
             const token = await createGuestChoreToken(guestId, date)
-            const choreLink = `${baseUrl}/chores/${token}`
+            const choreLink = buildTokenLink("chores", token)
             await sendChoreRosterEmail(
               {
                 bookingId: guest.bookingId,

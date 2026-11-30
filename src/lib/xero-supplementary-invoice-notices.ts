@@ -7,7 +7,7 @@
  *
  * - A group organiser's extra invoice (#4299, `INV-PAY-148`): the organiser,
  *   for what is still owed after any waiver reserved while it was queued.
- * - An Internet Banking booking's member (#5528, `INV-PAY-166`, owner decision
+ * - An Internet Banking booking's member (#5528, `INV-PAY-167`, owner decision
  *   27 Nov 2026, "invoice to follow"): the "Booking Modified" email said a
  *   separate invoice would follow, and its number exists only now. Every
  *   invoice raised unpaid for the member to pay by bank is told this way - a
