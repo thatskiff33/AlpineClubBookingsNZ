@@ -470,7 +470,7 @@ const EMAIL_AUDIT_DEFAULTS_BASE = {
   },
   "admin-issue-report": {
     "defaultSubject": "Issue Report: {{memberName}}",
-    "defaultBody": "Issue Report Submitted\n\n{{memberName}} has reported an issue from the bookings site.\n\nMember: {{memberName}}\nEmail: {{memberEmail}}\nPage: {{pageTitle}}\nScreenshot: Available in admin OR Not included\n\n{{description}}\n\nReview Issue Report: {{issueReportUrl}}\n\nOpen Reported Page: {{pageUrl}}"
+    "defaultBody": "Issue Report Submitted\n\n{{memberName}} has reported an issue from the bookings site.\n\nMember: {{memberName}}\nEmail: {{memberEmail}}\nPage: {{pageUrl}}\n{{pageTitleLine}}Screenshot: Available in admin OR Not included\n\n{{description}}\n\nReview Issue Report: {{issueReportUrl}}\n\nOpen Reported Page: {{pageUrl}}"
   },
   "bulk-communication": {
     "defaultSubject": "{{adminEnteredSubject}}",

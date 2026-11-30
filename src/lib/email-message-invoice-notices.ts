@@ -29,7 +29,7 @@ export const INVOICE_NOTICE_TRIGGERS = {
   },
 };
 
-/** Preview samples a sender can produce, for the registry's `TEMPLATE_SAMPLE_VALUE_OVERRIDES`. */
+/** Preview samples a sender can produce, for `TEMPLATE_SAMPLE_VALUE_OVERRIDES` (`email-message-template-sample-overrides.ts`). */
 export const INVOICE_NOTICE_SAMPLES = {
   "group-organiser-extra-invoice": {
     joinerName: "Sam Joiner",
