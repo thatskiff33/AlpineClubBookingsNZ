@@ -226,6 +226,7 @@ import {
   formatCents,
   heading,
   infoTable,
+  invoiceQueryContactSentence,
   layout,
   multilineBlock,
   muted,
@@ -473,6 +474,11 @@ const PRIMITIVE_CASES: EmailRenderCase[] = [
     id: "supportContactSentence:minimal",
     fn: "supportContactSentence",
     render: () => supportContactSentence("If you have any questions, contact the club at "),
+  },
+  {
+    id: "invoiceQueryContactSentence:minimal",
+    fn: "invoiceQueryContactSentence",
+    render: () => invoiceQueryContactSentence(),
   },
   {
     id: "button:same-origin",
