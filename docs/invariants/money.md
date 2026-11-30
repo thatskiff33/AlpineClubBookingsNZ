@@ -858,16 +858,15 @@ check the others.
   and `SCHOOL`/`NON_MEMBER` to their NOT_REQUIRED built-ins; `USER` falls back to
   `FULL` (REQUIRED). A real fee-paying human who holds the admin permission is
   assigned a normal REQUIRED/BASED_ON_AGE_TIER type and owes a subscription like
-  anyone else — showing their real Paid/Unpaid status on every surface. Those
-  two built-in operational types are DB-seeded by a real idempotent migration
+  anyone else. Those two built-in operational types are DB-seeded by a real idempotent migration
   because the annual-billing preview resolves fallback types from the database.
   `Member.lifeMemberDate` is **informational only** and is never read by any
   subscription derivation — the Life exemption is the `LIFE` membership type
   (subscriptionBehavior `NOT_REQUIRED`).
 
 - **Archived stored role-default types govern unassigned members (#3685).**
-  Booking and billing resolve the stored row by role-default key regardless of
-  active status. Billing uses its `subscriptionBehavior` and effective fee. A
+  Booking, billing and the admin lists and export (#5451) resolve the stored row
+  by role-default key regardless of active status. Billing uses its `subscriptionBehavior` and effective fee. A
   legacy family holder's `PER_MEMBER` basis can lift suppression. Explicit
   season assignments take precedence. Missing rows, or missing fees when
   billing is required, produce exceptions; booking's synthetic fallback cannot bill.
