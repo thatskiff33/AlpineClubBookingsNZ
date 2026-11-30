@@ -1,6 +1,6 @@
 import "dotenv/config";
 
-import { repairDeadCardRefund, type DeadCardRefundRepairReport } from "../src/lib/card-refund-dead-row-repair";
+import { givenUpCardRefundsOfBooking, repairDeadCardRefund, type DeadCardRefundRepairReport } from "../src/lib/card-refund-dead-row-repair";
 import {
   DEAD_CARD_REFUND_REPAIR_COMMAND,
   DEAD_CARD_REFUND_REPAIR_SECTION,
@@ -21,6 +21,7 @@ const PROCEDURES: readonly DeadCardRefundRepairProcedure[] = ["A", "B", "C"];
 
 function printUsage() {
   console.log(`Usage:
+  ${DEAD_CARD_REFUND_REPAIR_COMMAND} --booking <booking id>
   ${DEAD_CARD_REFUND_REPAIR_COMMAND} --operation <id>
   ${DEAD_CARD_REFUND_REPAIR_COMMAND} --operation <id> --procedure A
   ${DEAD_CARD_REFUND_REPAIR_COMMAND} --operation <id> --procedure A --apply --note "<why>"
@@ -29,7 +30,10 @@ function printUsage() {
 
 Follow "${DEAD_CARD_REFUND_REPAIR_SECTION}" in docs/MAINTENANCE.md.
 
-  --operation <id>   The card refund's id, as Stuck States links it.
+  --booking <id>     List the booking's given-up card refunds with their ids,
+                     and do nothing else. The booking's id is the end of its
+                     page's address.
+  --operation <id>   The card refund's id, from that list.
   --procedure <A|B|C>
                      A lowers a superseded payment's refund to what its charge
                      still holds. B closes a refund that owes nothing and has
@@ -43,6 +47,7 @@ never asks Stripe for a refund and never writes to Xero.`);
 }
 
 interface Args {
+  bookingId: string | null;
   operationId: string | null;
   procedure: DeadCardRefundRepairProcedure;
   apply: boolean;
@@ -51,7 +56,7 @@ interface Args {
 }
 
 function parseArgs(argv: string[]): Args {
-  const args: Args = { operationId: null, procedure: "C", apply: false, note: null, help: false };
+  const args: Args = { bookingId: null, operationId: null, procedure: "C", apply: false, note: null, help: false };
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
     if (arg === "--help" || arg === "-h") {
@@ -60,6 +65,9 @@ function parseArgs(argv: string[]): Args {
       args.apply = true;
     } else if (arg === "--dry-run") {
       args.apply = false;
+    } else if (arg === "--booking") {
+      args.bookingId = argv[index + 1] ?? null;
+      index += 1;
     } else if (arg === "--operation") {
       args.operationId = argv[index + 1] ?? null;
       index += 1;
@@ -115,7 +123,16 @@ async function main() {
     printUsage();
     return;
   }
-  if (!args.operationId) throw new Error("--operation <id> is required.");
+  if (args.bookingId) {
+    if (args.operationId || args.apply) throw new Error("--booking only lists a booking's given-up card refunds. Run a procedure with --operation <id>.");
+    const refunds = await givenUpCardRefundsOfBooking(args.bookingId);
+    console.log(refunds.length === 0 ? `Booking ${args.bookingId} has no card refund Stripe gave up on.` : `Card refunds Stripe gave up on, booking ${args.bookingId}:`);
+    for (const refund of refunds) {
+      console.log(`  ${refund.operationId}  ${refund.type}  ${formatCentsPlain(refund.amountCents)}  raised ${refund.raisedAt.toISOString()}`);
+    }
+    return;
+  }
+  if (!args.operationId) throw new Error("--operation <id> is required (find it with --booking <booking id>).");
   const report = await repairDeadCardRefund({
     operationId: args.operationId,
     procedure: args.procedure,

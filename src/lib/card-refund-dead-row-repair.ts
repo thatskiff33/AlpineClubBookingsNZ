@@ -17,6 +17,7 @@ import {
   supersededCloseFillsItsCharge,
   type DeadCardRefundOperation,
   type DeadCardRefundPayment,
+  deadCardRefundOperationWhere,
 } from "@/lib/card-refund-dead-row";
 import { deadRowClaimWhere, lockDeadCardRefundRow, type DeadCardRefundRowRefusals } from "@/lib/card-refund-dead-row-lock";
 import {
@@ -491,6 +492,20 @@ async function reportOnly(operation: DeadCardRefundOperation, stripe: StripeRead
       : `Stripe's refunds on ${operation.paymentIntentId} could not be read.`);
   }
   return { ...base, outcome: "report-only", messages, next: null, change: null, ...facts };
+}
+
+/**
+ * The given-up card refunds of one booking, oldest first: how a developer finds
+ * the id a procedure takes. Stuck States names the booking, never the refund's
+ * id. Read only.
+ */
+export async function givenUpCardRefundsOfBooking(bookingId: string): Promise<{ operationId: string; type: string; amountCents: number; raisedAt: Date }[]> {
+  const rows = await prisma.paymentRecoveryOperation.findMany({
+    where: { ...deadCardRefundOperationWhere, bookingId },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    select: { id: true, type: true, amountCents: true, createdAt: true },
+  });
+  return rows.map((row) => ({ operationId: row.id, type: row.type, amountCents: row.amountCents, raisedAt: row.createdAt }));
 }
 
 /** Run one procedure on one dead card refund. See the module comment. */

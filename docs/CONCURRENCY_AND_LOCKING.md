@@ -8053,6 +8053,17 @@ claim (`accept` `either-group` and `organiser-child`). The order is unchanged
 and no advisory key is added. Stripe is read before the transaction. Registered
 as `lockDeadCardRefundRow#1`.
 
+#5268 (`INV-PAY-164`): the developer repair `repairDeadCardRefund`
+(`src/lib/card-refund-dead-row-repair.ts`, run by
+`pnpm run card-refund:dead-row-repair`) is one more caller of this helper and
+this claim, for procedures A and B, dry run included. It reads Stripe and the
+booking's Xero dry run before the transaction, re-reads the row, the payment
+and its charges under the keys, and decides on that read. Procedure A's claim
+also names the amount it read, so a second apply matches nothing. It makes no
+provider write, posts nothing to the journal and touches no refunded total.
+Procedure C reads without a lock and writes nothing. No advisory key, order or
+registered site is added (`INV-LOCK-001` to `INV-LOCK-003`).
+
 The re-arm sends nothing itself. The runner claims the row as any other, and
 its preflight (`INV-PAY-145`, below) reads Stripe outside every transaction
 before a slice is sent - but it adopts a refund only by its slice key

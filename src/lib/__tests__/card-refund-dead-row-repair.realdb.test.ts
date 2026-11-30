@@ -60,6 +60,7 @@ const CLOSED = "booking-payment.card-refund.developer-repair-closed";
 
 let prisma: (typeof import("@/lib/prisma"))["prisma"];
 let repairDeadCardRefund: (typeof import("@/lib/card-refund-dead-row-repair"))["repairDeadCardRefund"];
+let givenUpCardRefundsOfBooking: (typeof import("@/lib/card-refund-dead-row-repair"))["givenUpCardRefundsOfBooking"];
 let copy: typeof import("@/lib/card-refund-repair-copy");
 let recordStripeRefundsAgainstTransaction: (typeof import("@/lib/payment-transactions"))["recordStripeRefundsAgainstTransaction"];
 let listDeadCardRefunds: (typeof import("@/lib/card-refund-paid-another-way"))["listDeadCardRefunds"];
@@ -202,7 +203,7 @@ let raisedSeconds = 0;
       ({ prisma } = await import("@/lib/prisma"));
       const { declareEnvironmentRoleForSuite } = await import("./helpers/environment-role");
       harnessRole = declareEnvironmentRoleForSuite("non-production");
-      ({ repairDeadCardRefund } = await import("@/lib/card-refund-dead-row-repair"));
+      ({ repairDeadCardRefund, givenUpCardRefundsOfBooking } = await import("@/lib/card-refund-dead-row-repair"));
       copy = await import("@/lib/card-refund-repair-copy");
       ({ recordStripeRefundsAgainstTransaction } = await import("@/lib/payment-transactions"));
       ({ listDeadCardRefunds, closeCardRefundPaidAnotherWay } = await import("@/lib/card-refund-paid-another-way"));
@@ -255,6 +256,10 @@ let raisedSeconds = 0;
       // The state: the close is refused, and its refusal names procedure A.
       const stuck = (await listDeadCardRefunds()).find((row) => row.operationId === operationId);
       expect(stuck).toMatchObject({ owedCents: SUPERSEDED_CENTS, paidAnotherWayRefusal: null });
+      // The screen names the booking; the developer finds the refund's id from it.
+      expect(await givenUpCardRefundsOfBooking(stuck?.bookingId ?? "")).toEqual([
+        expect.objectContaining({ operationId, type: "REFUND_SUPERSEDED_PAYMENT", amountCents: SUPERSEDED_CENTS }),
+      ]);
       await expect(bankClose(SUPERSEDED_CENTS)).rejects.toMatchObject({ status: 409, message: copy.SUPERSEDED_CHARGE_GAP_CLOSE_REFUSAL });
       const before = await rowNow();
 

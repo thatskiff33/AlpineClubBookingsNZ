@@ -2879,13 +2879,169 @@ refund. Its owed figure keeps the existing attribution rule.
 Check the booking, the recorded refunds and Stripe before moving more money.
 If money remains owed, settle it with **Paid another way** in
 [Stuck States](guides/stuck-states.md), rather than another Stripe dashboard
-refund. If nothing remains owed, ask a developer to reconcile the held row. A
+refund. If nothing remains owed, a developer closes the held row with
+[procedure B of the written repair](#procedure-b-nothing-is-owed-and-no-stripe-refund-is-matched). A
 row held under #4858 whose named refund has since failed stays on that list
 without **Paid another way** until the failed refund has gone back to the card.
 The row says why (#4492).
 A preflight read or recording failure uses normal backoff and sends nothing;
 an intent with more than 100 refunds requires investigation because the single
 page cannot establish complete evidence. No production repair runs automatically.
+
+### Repair a card refund Stuck States cannot settle (#5268)
+
+[Stuck States](guides/stuck-states.md#card-refunds-that-ask-for-a-developer)
+settles a card refund Stripe gave up on with **Paid another way**, **Try the
+card again** or **Nothing left owed**. A few rows none of those can settle.
+Each one says which procedure below applies, and that guide lists every such
+state and how a refund gets there.
+
+**The tool never moves money and never writes to Xero** (`INV-PAY-164`). It
+asks Stripe for nothing but a list of refunds, posts nothing to the booking
+ledger and changes no refunded total. It only corrects the refund's record so
+that a button can settle it, or closes a refund on proof that nothing is owed.
+Paying the member and telling Xero stay with the buttons, under their own
+locks and their own Stripe check.
+
+```bash
+pnpm run card-refund:dead-row-repair --booking <booking id>
+pnpm run card-refund:dead-row-repair --operation <id>
+pnpm run card-refund:dead-row-repair --operation <id> --procedure A
+pnpm run card-refund:dead-row-repair --operation <id> --procedure A --apply --note "<why>"
+pnpm run card-refund:dead-row-repair --operation <id> --procedure B
+pnpm run card-refund:dead-row-repair --operation <id> --procedure B --apply --note "<why>"
+```
+
+Every run is a dry run unless `--apply` is given, and `--apply` needs a
+`--note` saying who asked and why; the note is kept on the audit entry. It
+needs the deployment's database, Stripe key and (for B) Xero connection, so run
+it where the other repair tools run and only as the owner directs. Exit status
+1 means refused; the report ends with the same facts as JSON, between
+`---BEGIN CARD REFUND REPAIR JSON---` and `---END CARD REFUND REPAIR JSON---`.
+
+Always in this order:
+
+1. **Find the refund.** Stuck States names the booking, not the refund. The
+   booking's id is the end of its page's address; `--booking <booking id>`
+   lists that booking's given-up card refunds with their ids.
+2. **Read the report** (procedure C, the default): what the row is, what it
+   still has to send, what each charge of its payment took and holds, the
+   refunds the app and Stripe each count on it, and what A and B would do.
+   Check it against the booking's page and the Stripe dashboard.
+3. **Dry-run the procedure the row names.** It takes the same locks as the
+   real run and says exactly what it would write, or why it refuses. A refusal
+   is an answer, not an obstacle: do not edit the database to get past one.
+4. **Apply it**, with a note.
+5. **Run the dry run once more.** It reports nothing to do, and a second
+   `--apply` writes nothing.
+
+#### Procedure A: a replaced payment's refund whose charge holds less than it owes
+
+**When.** **Paid another way** answers "This superseded payment's refund no
+longer matches what its charge still holds" (or "what its payment still
+holds"), and the row's note under **Try the card again** names procedure A. A
+superseded payment is a card payment a newer one replaced, which took the
+member's money anyway; its refund sends that whole charge back. The row is
+stuck because some of that charge has already gone back as other refunds, so
+the charge holds less than the row still asks for, and the close only accepts
+a row that owes exactly what its charge holds.
+
+**What it writes.** The row's amount, lowered by exactly the gap, and a
+critical audit entry under **Payment**
+(`booking-payment.card-refund.developer-repair-owed-lowered`). Nothing else:
+the row stays on the list, still given up on, now owing what its charge holds.
+
+**What it refuses, writing nothing:**
+
+- a row that is not a replaced payment's refund, or one that keeps a stored
+  plan of what it sends (its Stripe keys are built from that plan's amounts);
+- a charge that is not on the row's own payment;
+- a row whose charge holds enough, so the payment as a whole is what is short;
+- a refund on the payment that Stripe failed later and that has not gone back
+  to the card: the row's own note says to wait for it (#4492);
+- any difference between the refunds Stripe counts on the charge and the ones
+  the app counts, in either direction or in amount;
+- a charge whose refunded total differs from its recorded card refunds, which
+  means part went back by bank transfer or credit rather than the card;
+- a row asking for more than its charge took;
+- a result that would not leave the row owing exactly what the charge holds,
+  or that would move any other refund's owed figure.
+
+Where it says to take the report to the club's owner, do that: the money is
+not explained, and guessing would pay someone twice or not at all.
+
+**Afterwards.** The tool says what is next. Where the charge still holds
+money, the treasurer pays the member that amount if they have not been paid,
+then closes the row with **Paid another way**, which records the payment and
+its Xero entries as any close does. Where the charge holds nothing, close the
+row with procedure B.
+
+**Then check the money that had already gone back.** Lowering the row counts
+the earlier refunds on that charge as part of this refund. If one of them was
+sent for something else the member was owed, such as a price decrease after an
+edit made before #4879, the member is still owed that much from the booking's
+other card payment. Compare what the booking's payment still holds with the
+booking's price, and refund any difference from the booking in the ordinary
+way. The tool cannot tell which it was; a person can.
+
+#### Procedure B: nothing is owed and no Stripe refund is matched
+
+**When.** The refund is not under **Card refunds Stripe gave up on**. Its row
+under **Exhausted recovery operations** says "Nothing is left owed on it, so no
+button closes it". The same state is behind "No Stripe refund on this payment
+is matched to this card refund" from **Nothing left owed**, and behind a held
+refund's note after a **Paid another way** close that paid back everything
+(#4210). The payment has nothing more to give back, because refunds of other
+amounts returned the money, so no single Stripe refund can be named as the one
+that covered this row.
+
+**What it writes.** The row goes to `SUCCEEDED` with the note "Closed by a
+developer's repair: nothing left owed on this payment and Stripe agrees with
+the app (#5268)", and a critical audit entry under **Payment**
+(`booking-payment.card-refund.developer-repair-closed`). It leaves the
+**Exhausted recovery operations** count, and the health check's payment
+recovery result clears once no other row is given up on. No money figure
+changes: an open row that owes nothing and a closed one read the same.
+
+**What it refuses, writing nothing:**
+
+- anything still owed on the row: settle it with its buttons;
+- a Stripe refund matched to the row: **Nothing left owed** closes that one,
+  with no developer;
+- a row that reads $0 only because money owed back by hand on the booking is
+  counted first, while its payment still holds money;
+- any card charge of the payment on which Stripe and the app count different
+  refunds, a charge whose refunded total is behind its recorded refunds, or a
+  card refund recorded against no charge;
+- Stripe not answering in full;
+- any finding above information from the booking's Xero dry run (the same read
+  as `pnpm run xero:booking-repair --booking <bookingId> --dry-run`), or that dry run
+  failing. Fix what it found with [the Xero repair](#reconcile-booking-and-xero-records),
+  then run B again.
+
+#### Procedure C: report only
+
+**When.** Any row, first. It is also the only procedure for a row the tool
+never writes:
+
+- **A refund out of the group organiser's card** that the group buttons
+  refuse because Stripe holds a refund on that card they cannot tell apart from
+  this one. Matching a Stripe dashboard refund to a refund here belongs to
+  #4361 stage 3. Until that ships, the report lists what Stripe holds on the
+  organiser's card and which of those refunds the app has recorded; the
+  treasurer compares them with the group's rows.
+- **An old whole-group refund whose plan no longer matches its cancelled
+  bookings.** How one bank payment is split across those bookings is the
+  club's decision. Take the report to the owner; nothing here writes it.
+- **A group refund that names a card payment other than the organiser's**, or
+  a replaced payment's refund that keeps a stored plan. Take the report to the
+  owner.
+- **A refund recorded against a different booking from its payment.** No code
+  path makes one (`card-refund-other-booking-census.test.ts` fails if one is
+  added), so the buttons say it should not happen. If one is ever seen it is a
+  defect: report it with this output, and change nothing.
+
+Procedure C takes no lock and has no `--apply`.
 
 ### Audit refunded totals left short by the old refund arithmetic (#3640)
 
