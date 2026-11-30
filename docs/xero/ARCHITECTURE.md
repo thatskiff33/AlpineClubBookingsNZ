@@ -5217,7 +5217,10 @@ Xero's balance now, less the credit already converted from the document that
 Xero still holds. That figure is `backedCentsXeroHolds`
 (`xero-cash-credit-backing.ts`): the free credit of every lot the document
 backs, plus cents a booking holds that Xero has not yet allocated; an
-allocation recorded after the read began counts as still in the balance. The
+allocation recorded after the read began counts as still in the balance.
+Nothing is converted while credit from the document is on its way back after a
+cancel: the return deletes the allocation in Xero before it records that, so
+for a moment Xero's balance includes cents the app counts nowhere. The
 document's contact must still be the member's linked contact. Approval writes
 one positive lot stamped with the document and queues nothing for Xero.
 
@@ -5303,7 +5306,10 @@ cleared while Xero still shows the credit allocated to it.
 17 Nov 2026). An officer's deduction (`INV-INT-045`) takes the member's
 unbacked credit first, then credit-note credit, and only then what the backed
 lots still hold free, as a negative `ADMIN_ADJUSTMENT` row stamped with the
-document (`xero-cash-credit-deductions.ts`). Nothing is sent to Xero: the
+document (`xero-cash-credit-deductions.ts`). The loader places it on the
+document's oldest lot with free credit, treating a booking's held cents as
+drawn even on the engine's retry of that booking, so a retry re-plans the
+slice it committed rather than diverging from it. Nothing is sent to Xero: the
 money stays on the document there, the free-credit loader takes the row off
 the document's lots, oldest first, so it cannot be spent, and the finance
 queue shows the document as out of step until finance resolves it. Cents

@@ -8,6 +8,8 @@
  * one place a screen or a request reads them.
  */
 
+import type { XeroCashCreditKind } from "@prisma/client";
+
 export const ADMIN_CREDIT_GRANT_ACCOUNTS = ["MEMBER_OWN_MONEY", "GOODWILL"] as const;
 
 export type AdminCreditGrantAccount = (typeof ADMIN_CREDIT_GRANT_ACCOUNTS)[number];
@@ -58,21 +60,25 @@ export function adminCreditGrantMappingKey(
  * #5204: a conversion of a Xero overpayment or prepayment names its document
  * instead of an account; its money is already in Xero, so no note is raised.
  */
-export const XERO_CASH_CREDIT_SOURCE_LABEL: Record<"OVERPAYMENT" | "PREPAYMENT", string> = {
+export const XERO_CASH_CREDIT_SOURCE_LABEL: Record<XeroCashCreditKind, string> = {
   OVERPAYMENT: "From a Xero overpayment (no credit note)",
   PREPAYMENT: "From a Xero prepayment (no credit note)",
 };
 
-/** A request as the approval screens read where its money comes from. */
+/** A request as the server (the document's id) or a screen (its kind) reads where its money comes from. */
 export interface AdjustmentSourceFields {
   amountCents: number;
   grantAccount: AdminCreditGrantAccount | null;
-  xeroCashCredit?: { kind: "OVERPAYMENT" | "PREPAYMENT" } | null;
+  xeroCashCreditId?: string | null;
+  xeroCashCredit?: { kind: XeroCashCreditKind } | null;
 }
 
-/** A positive request stored with neither an account nor a document: it cannot be approved. */
+/**
+ * A positive request stored with neither an account nor a document: it cannot
+ * be approved. The approval refuses it and the screens withhold Approve on it.
+ */
 export function adjustmentAwaitsAccount(request: AdjustmentSourceFields): boolean {
-  return request.amountCents > 0 && !request.grantAccount && !request.xeroCashCredit;
+  return request.amountCents > 0 && !request.grantAccount && !request.xeroCashCreditId && !request.xeroCashCredit;
 }
 
 /** What the approval screens show as a request's account: the account, the document, or why it cannot be approved. */

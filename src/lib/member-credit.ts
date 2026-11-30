@@ -20,7 +20,7 @@ import logger from "@/lib/logger";
 import { formatCents } from "@/lib/utils";
 import { clubFormatValues } from "@/lib/club-format-server";
 import type { ClubFormat } from "@/lib/club-format";
-import { adminCreditGrantAuditClause, GRANT_ACCOUNT_MISSING_MESSAGE } from "@/lib/admin-credit-grant-account";
+import { adjustmentAwaitsAccount, adminCreditGrantAuditClause, GRANT_ACCOUNT_MISSING_MESSAGE } from "@/lib/admin-credit-grant-account";
 import { enqueueAdminGrantCreditNote } from "@/lib/admin-grant-credit-note";
 import { assertConversionApprovable, assertConversionRequestable, conversionAuditClause, readConversionBeforeApproval } from "@/lib/xero-cash-credit-conversion";
 import { buildXeroIdempotencyKey, startXeroSyncOperation } from "@/lib/xero-sync";
@@ -1072,7 +1072,7 @@ export async function reviewAdminAdjustmentRequest(
       throw new MemberCreditValidationError("A different admin must approve this adjustment");
     }
 
-    if (decision === "APPROVE" && request.amountCents > 0 && !request.grantAccount && !request.xeroCashCreditId) {
+    if (decision === "APPROVE" && adjustmentAwaitsAccount(request)) {
       throw new MemberCreditValidationError(GRANT_ACCOUNT_MISSING_MESSAGE);
     }
 

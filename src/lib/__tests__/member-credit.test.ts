@@ -2082,6 +2082,16 @@ describe("converting a Xero overpayment into credit", () => {
     await expect(reviewAdminAdjustmentRequest("member-1", "req-1", "APPROVE", "admin-approver")).resolves.toMatchObject({ decision: "APPROVE" });
   });
 
+  it("waits while credit from the document is on its way back after a cancel", async () => {
+    // The return removes the allocation in Xero before it records that, so Xero's balance cannot be trusted yet.
+    prismaMock.memberCreditCashAllocation.findMany.mockResolvedValueOnce([
+      { xeroCashCreditId: "cash-row", heldCents: 0, returningCents: 1_000, xeroAllocationId: "allocation-1", updatedAt: new Date("2026-06-30T00:00:00.000Z") },
+    ] as never);
+    const { reviewAdminAdjustmentRequest } = await import("@/lib/member-credit");
+    await expect(reviewAdminAdjustmentRequest("member-1", "req-1", "APPROVE", "admin-approver")).rejects.toThrow(/still being returned/);
+    expect(prismaMock.memberCredit.create).not.toHaveBeenCalled();
+  });
+
   it("refuses when Xero shows the document used up, or now on another contact", async () => {
     const { reviewAdminAdjustmentRequest } = await import("@/lib/member-credit");
     xeroReads(null);

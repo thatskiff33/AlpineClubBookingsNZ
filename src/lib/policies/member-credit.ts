@@ -47,13 +47,15 @@ export function assertGrantAccountMatchesAmount(
  */
 export type AdminAdjustmentSource = AdminCreditGrantAccount | { xeroCashCreditId: string } | null;
 
+export const CONVERSION_NEEDS_POSITIVE_AMOUNT_MESSAGE = "A conversion adds credit: enter a positive amount.";
+
 /** The account or document a request stores, refusing a source its amount cannot have. */
 export function resolveAdjustmentSource(
   amountCents: number,
   source: AdminAdjustmentSource,
 ): { grantAccount: AdminCreditGrantAccount | null; xeroCashCreditId: string | null } {
   if (source !== null && typeof source === "object") {
-    if (amountCents <= 0) throw new MemberCreditValidationError("A conversion adds credit: enter a positive amount.");
+    if (amountCents <= 0) throw new MemberCreditValidationError(CONVERSION_NEEDS_POSITIVE_AMOUNT_MESSAGE);
     return { grantAccount: null, xeroCashCreditId: source.xeroCashCreditId };
   }
   assertGrantAccountMatchesAmount(amountCents, source);

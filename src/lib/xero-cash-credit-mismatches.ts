@@ -20,8 +20,9 @@
  * changed could show either side short only because one of them moved since;
  * the two balance checks wait for a refresh taken after it.
  */
-import type { Prisma } from "@prisma/client";
+import type { Prisma, XeroCashCreditKind } from "@prisma/client";
 import { backedCentsXeroHolds, type XeroCashCreditBacking } from "@/lib/xero-cash-credit-backing";
+import { XERO_CASH_CREDIT_KIND_WORD as KIND_WORD } from "@/lib/xero-cash-credit-problems";
 
 export const XERO_CASH_CREDIT_MISMATCH_KINDS = ["APP_HOLDS_LESS", "XERO_HOLDS_LESS", "CREDIT_ON_OTHER_CONTACT"] as const;
 
@@ -36,13 +37,11 @@ export interface XeroCashCreditMismatch {
 
 /** A snapshot row as the judgement reads it. */
 export interface XeroCashCreditMismatchDocument {
-  kind: "OVERPAYMENT" | "PREPAYMENT";
+  kind: XeroCashCreditKind;
   xeroContactId: string;
   remainingCents: number;
   syncedAt: Date;
 }
-
-const KIND_WORD = { OVERPAYMENT: "overpayment", PREPAYMENT: "prepayment" } as const;
 
 /**
  * The mismatches on one document, given what the app says it backs and the

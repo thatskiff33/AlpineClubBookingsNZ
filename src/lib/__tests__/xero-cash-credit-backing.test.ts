@@ -5,6 +5,7 @@ import { matchesWhere } from "./support/prisma-where";
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 
 import { backedCentsXeroHolds, loadXeroCashCreditBacking } from "@/lib/xero-cash-credit-backing";
+import { loadFreeCreditLots } from "@/lib/xero-applied-credit-lots";
 
 // #5204: what each Xero overpayment still backs in the app, the one figure the
 // conversion's cap and the finance queue's mismatch flags both read.
@@ -69,8 +70,25 @@ describe("loadXeroCashCreditBacking", () => {
     expect(backing.unallocatedHeldCents).toBe(1_700);
   });
 
+  it("adds up the cents on their way back to the document", async () => {
+    const returning = [...slices, { ...slice("lot-1", 0, "allocation-2", new Date("2026-06-30T00:00:00.000Z")), returningCents: 400 }];
+    expect((await loadXeroCashCreditBacking(stub(credits, returning), ["P"])).get("P")!.returningCents).toBe(400);
+  });
+
   it("gives an empty backing to a document no credit names", async () => {
     const backing = (await loadXeroCashCreditBacking(stub(credits, slices), ["Q"])).get("Q")!;
     expect(backedCentsXeroHolds(backing)).toBe(0);
+  });
+});
+
+describe("loadFreeCreditLots for a retry, with a backed deduction (#5204)", () => {
+  it("keeps the deduction off the lot the retried booking holds, so its re-plan matches its committed slice", async () => {
+    const credits = [lot("l1", "m1", 5_000, "P"), lot("l2", "m1", 5_000, "P"), lot("deduction", "m1", -3_000, "P")];
+    // Booking B committed 5,000 on l1 and its spend has not been confirmed.
+    const slices = [{ ...slice("l1", 5_000, null, READ_AT), appliedToBookingId: "booking-b" }];
+    const free = async (options: { exceptBookingId?: string } = {}) =>
+      (await loadFreeCreditLots(stub(credits, slices), ["m1"], options)).get("m1")!.lots.map((l) => [l.memberCreditId, l.remainingCents]);
+    expect(await free()).toEqual([["l2", 2_000]]);
+    expect(await free({ exceptBookingId: "booking-b" })).toEqual([["l1", 5_000], ["l2", 2_000]]);
   });
 });

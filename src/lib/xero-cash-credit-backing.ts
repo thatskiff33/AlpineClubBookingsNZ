@@ -11,8 +11,11 @@
  * - cents a booking holds that Xero has not allocated yet (no allocation id).
  *
  * Cents allocated in Xero have left the document there. Cents on their way
- * back are still allocated in Xero until the return confirms the removal, and
- * only then are they the lot's free credit again.
+ * back are neither: the return removes the whole allocation in Xero before it
+ * records the removal, so for a moment Xero holds a returning slice's held and
+ * returning cents while the app counts neither. A reader that must not
+ * over-count waits until no slice on the document is returning
+ * (`returningCents`).
  */
 import type { Prisma } from "@prisma/client";
 import { loadFreeCreditLots } from "@/lib/xero-applied-credit-lots";
@@ -27,6 +30,8 @@ export interface XeroCashCreditBacking {
   deductedCents: number;
   /** When a slice on the document last changed, or null with none. */
   lastSliceChangeAt: Date | null;
+  /** Cents on their way back to the document after a cancel, not yet recorded as returned. */
+  returningCents: number;
 }
 
 /** The cents of a document's credit that Xero should still hold on it. */
@@ -41,6 +46,7 @@ const emptyBacking = (): XeroCashCreditBacking => ({
   unallocatedHeldCents: 0,
   deductedCents: 0,
   lastSliceChangeAt: null,
+  returningCents: 0,
 });
 
 /**
@@ -61,15 +67,19 @@ export async function loadXeroCashCreditBacking(
   const byDocument = new Map(xeroCashCreditIds.map((id) => [id, emptyBacking()] as const));
   if (xeroCashCreditIds.length === 0) return byDocument;
   const ids = [...xeroCashCreditIds];
-  const [owners, slices, deductions] = await Promise.all([
-    db.memberCredit.findMany({
-      where: { xeroCashCreditId: { in: ids }, amountCents: { gt: 0 } },
-      select: { memberId: true },
-      distinct: ["memberId"],
-    }),
+  const owners = await db.memberCredit.findMany({
+    where: { xeroCashCreditId: { in: ids }, amountCents: { gt: 0 } },
+    select: { memberId: true },
+    distinct: ["memberId"],
+  });
+  // Lots before slices: a holder the caller's keys do not cover may plan a spend
+  // in between, and its cents are then counted twice (free, then held), never
+  // missed. Twice only ever lowers the room to convert.
+  const lots = await loadFreeCreditLots(db, owners.map((owner) => owner.memberId));
+  const [slices, deductions] = await Promise.all([
     db.memberCreditCashAllocation.findMany({
       where: { xeroCashCreditId: { in: ids } },
-      select: { xeroCashCreditId: true, heldCents: true, xeroAllocationId: true, updatedAt: true },
+      select: { xeroCashCreditId: true, heldCents: true, returningCents: true, xeroAllocationId: true, updatedAt: true },
     }),
     db.memberCredit.groupBy({
       by: ["xeroCashCreditId"],
@@ -77,7 +87,6 @@ export async function loadXeroCashCreditBacking(
       _sum: { amountCents: true },
     }),
   ]);
-  const lots = await loadFreeCreditLots(db, owners.map((owner) => owner.memberId));
   for (const [memberId, { lots: free }] of lots) {
     for (const lot of free) {
       const backing = lot.xeroCashCreditId ? byDocument.get(lot.xeroCashCreditId) : undefined;
@@ -90,6 +99,7 @@ export async function loadXeroCashCreditBacking(
     if (!backing) continue;
     const allocatedTooLate = options.allocatedSince !== undefined && slice.updatedAt >= options.allocatedSince;
     if (slice.xeroAllocationId === null || allocatedTooLate) backing.unallocatedHeldCents += slice.heldCents;
+    backing.returningCents += slice.returningCents;
     if (!backing.lastSliceChangeAt || slice.updatedAt > backing.lastSliceChangeAt) backing.lastSliceChangeAt = slice.updatedAt;
   }
   for (const row of deductions) {

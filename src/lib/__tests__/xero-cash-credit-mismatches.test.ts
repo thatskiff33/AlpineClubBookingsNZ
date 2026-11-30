@@ -11,7 +11,7 @@ const document = (remainingCents: number, overrides: Partial<XeroCashCreditMisma
   kind: "OVERPAYMENT", xeroContactId: "contact-1", remainingCents, syncedAt: REFRESHED, ...overrides,
 });
 const backing = (overrides: Partial<XeroCashCreditBacking> = {}): XeroCashCreditBacking => ({
-  freeCentsByMember: new Map([["m1", 3_000]]), unallocatedHeldCents: 0, deductedCents: 0, lastSliceChangeAt: null, ...overrides,
+  freeCentsByMember: new Map([["m1", 3_000]]), unallocatedHeldCents: 0, deductedCents: 0, lastSliceChangeAt: null, returningCents: 0, ...overrides,
 });
 const contacts = new Map([["m1", "contact-1"], ["m2", "contact-2"]]);
 const kinds = (doc: XeroCashCreditMismatchDocument, b: XeroCashCreditBacking) =>

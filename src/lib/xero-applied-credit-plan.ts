@@ -225,6 +225,12 @@ interface CreditLotRow {
  * oldest lot first, never from each lot stamped with the note. A backed lot's
  * document is written down the same way by an officer's deduction of that
  * credit (#5204, `deductedByCashCredit`). A lot with nothing free is dropped.
+ *
+ * `setAsideByLotId` is what `allocatedByLotId` leaves out for the engine's
+ * retry of one booking: that booking's own held overpayment cents. A deduction
+ * is placed as if they were still drawn, so it lands on the same lot on a retry
+ * as everywhere else, and never on cents the retried booking already holds; a
+ * plan that moved it would diverge from the booking's committed slice.
  * The one loader, `loadFreeCreditLots`, works it out here for the allocation
  * engine and for the early warning's replay of its draw (#4220, `INV-SSOT`).
  */
@@ -233,6 +239,7 @@ export function freeCreditLots(
   allocatedByLotId: ReadonlyMap<string, number>,
   writtenDownByNote: ReadonlyMap<string, number>,
   deductedByCashCredit: ReadonlyMap<string, number> = new Map(),
+  setAsideByLotId: ReadonlyMap<string, number> = new Map(),
 ): AppliedCreditLot[] {
   const writtenDown = new Map(writtenDownByNote);
   const deducted = new Map(deductedByCashCredit);
@@ -247,7 +254,8 @@ export function freeCreditLots(
   for (const lot of lots) {
     const unallocated = lot.amountCents - (allocatedByLotId.get(lot.id) ?? 0);
     const noteDownCents = takeDown(writtenDown, lot.xeroCreditNoteId, unallocated);
-    const remainingCents = unallocated - noteDownCents - takeDown(deducted, lot.xeroCashCreditId, unallocated - noteDownCents);
+    const cashDownCents = takeDown(deducted, lot.xeroCashCreditId, unallocated - noteDownCents - (setAsideByLotId.get(lot.id) ?? 0));
+    const remainingCents = unallocated - noteDownCents - cashDownCents;
     if (remainingCents <= 0) {
       continue;
     }

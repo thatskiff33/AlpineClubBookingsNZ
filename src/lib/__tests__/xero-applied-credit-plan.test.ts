@@ -52,6 +52,18 @@ describe("freeCreditLots (#4220)", () => {
     expect(deducted.get("P")).toBe(3_500);
   });
 
+  it("places a backed deduction on the same lot when one booking's held cents are set aside for its retry (#5204)", () => {
+    const backed = (id: string, xeroCashCreditId: string): CreditLotRow => ({ ...lot(id, 5_000), type: "ADMIN_ADJUSTMENT", xeroCashCreditId });
+    const lots = [backed("l1", "P"), backed("l2", "P")];
+    const deducted = new Map([["P", 3_000]]);
+    // Normally: l1's 5,000 are held by booking B, so the deduction lands on l2.
+    const normal = freeCreditLots(lots, new Map([["l1", 5_000]]), new Map(), deducted);
+    expect(normal.map((l) => [l.memberCreditId, l.remainingCents])).toEqual([["l2", 2_000]]);
+    // B's retry sets its own slice aside: l1 is free to re-plan whole, and the deduction stays on l2.
+    const retry = freeCreditLots(lots, new Map(), new Map(), deducted, new Map([["l1", 5_000]]));
+    expect(retry.map((l) => [l.memberCreditId, l.remainingCents])).toEqual([["l1", 5_000], ["l2", 2_000]]);
+  });
+
   it("does not change the write-down map it is given", () => {
     const writtenDown = new Map([["N", 6_000]]);
     freeCreditLots([lot("a", 5_000, "N")], new Map(), writtenDown);

@@ -4797,7 +4797,8 @@ and what the primary invoice bills), **`INV-PAY-136`** (the edit's claim),
   and then the document's key (`lockXeroCashCreditDocument`), it refuses more
   than Xero's balance less the credit already converted from the document that
   Xero still holds (`backedCentsXeroHolds`). An allocation recorded after the
-  read counts as still in that balance. It writes one backed lot and queues no
+  read counts as still in that balance, and nothing is converted while credit
+  from the document is still returning. It writes one backed lot and queues no
   Xero operation.
 - **A deduction may take backed credit** (owner decision 3): last, after
   unbacked and credit-note credit, as a negative row stamped with the document;

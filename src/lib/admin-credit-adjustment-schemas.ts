@@ -8,6 +8,7 @@
 import { z } from "zod";
 
 import { ADMIN_CREDIT_GRANT_ACCOUNTS } from "@/lib/admin-credit-grant-account";
+import { CONVERSION_NEEDS_POSITIVE_AMOUNT_MESSAGE } from "@/lib/policies/member-credit";
 
 export const adminCreditAdjustmentRequestSchema = z
   .object({
@@ -24,7 +25,7 @@ export const adminCreditAdjustmentRequestSchema = z
   .superRefine((value, ctx) => {
     if (value.xeroCashCreditId !== undefined) {
       if (value.amountCents <= 0) {
-        ctx.addIssue({ code: "custom", path: ["amountCents"], message: "A conversion adds credit: enter a positive amount." });
+        ctx.addIssue({ code: "custom", path: ["amountCents"], message: CONVERSION_NEEDS_POSITIVE_AMOUNT_MESSAGE });
       }
       if (value.grantAccount) {
         ctx.addIssue({ code: "custom", path: ["grantAccount"], message: "A conversion does not choose a Xero account." });

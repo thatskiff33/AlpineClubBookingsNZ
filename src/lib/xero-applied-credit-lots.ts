@@ -29,7 +29,7 @@ export interface MemberFreeCreditLots {
  * `exceptBookingId` sets that booking's own slices aside (its overpayment cents
  * on their way back stay counted): the engine's retry re-plans the booking's
  * whole applied amount, so counting its own committed slices would read its
- * lots as consumed (see `gatherAppliedCreditLots`). Seven reads at most, whatever the
+ * lots as consumed (see `gatherAppliedCreditLots`). Eight reads at most, whatever the
  * number of members. A member with no lot maps to empty lists.
  */
 export async function loadFreeCreditLots(
@@ -68,12 +68,19 @@ export async function loadFreeCreditLots(
     [...memberIds],
     [...new Set(positiveLots.flatMap((l) => (l.xeroCreditNoteId ? [l.xeroCreditNoteId] : [])))],
   );
-  const backedMemberIds = [...new Set(positiveLots.flatMap((l) => (l.xeroCashCreditId ? [l.memberId] : [])))];
-  const deducted = await deductedCentsByMemberAndCashCredit(db, backedMemberIds);
+  const backedLots = positiveLots.filter((l) => l.xeroCashCreditId);
+  const deducted = await deductedCentsByMemberAndCashCredit(db, [...new Set(backedLots.map((l) => l.memberId))]);
+  // #5204: the retried booking's own held overpayment cents, so a deduction is placed as everywhere else.
+  const setAside = options.exceptBookingId === undefined || backedLots.length === 0 ? [] : await db.memberCreditCashAllocation.groupBy({
+    by: ["memberCreditId"],
+    where: { memberCreditId: { in: backedLots.map((l) => l.id) }, appliedToBookingId: options.exceptBookingId },
+    _sum: { heldCents: true },
+  });
+  const setAsideById = new Map(setAside.map((row) => [row.memberCreditId, row._sum.heldCents ?? 0]));
   for (const memberId of memberIds) {
     const writtenDownByNote = writtenDown.get(memberId) ?? new Map<string, number>();
     const own = positiveLots.filter((lot) => lot.memberId === memberId);
-    byMember.set(memberId, { lots: freeCreditLots(own, allocatedById, writtenDownByNote, deducted.get(memberId)), writtenDownByNote });
+    byMember.set(memberId, { lots: freeCreditLots(own, allocatedById, writtenDownByNote, deducted.get(memberId), setAsideById), writtenDownByNote });
   }
   return byMember;
 }

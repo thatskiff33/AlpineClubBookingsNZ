@@ -13,7 +13,9 @@
  * transaction, then re-checks under the DOCUMENT'S advisory key
  * ({@link lockXeroCashCreditDocument}), so two approvals of conversions of one
  * document, even for two members after a merge, cannot both fit under one
- * balance (`INV-PAY-169`).
+ * balance (`INV-PAY-169`). While credit from the document is on its way back
+ * after a cancel, nothing is converted: the return removes the allocation in
+ * Xero before it records that, so neither side can be read as settled.
  *
  * WHO. The document's contact must be the member's linked Xero contact, now,
  * and the document must be in the club's currency. A queue item with no linked
@@ -25,6 +27,7 @@ import { MemberCreditValidationError } from "@/lib/policies/member-credit";
 import { prisma } from "@/lib/prisma";
 import { formatCents } from "@/lib/utils";
 import { backedCentsXeroHolds, loadXeroCashCreditBacking } from "@/lib/xero-cash-credit-backing";
+import { XERO_CASH_CREDIT_KIND_WORD as KIND_WORD } from "@/lib/xero-cash-credit-problems";
 import { readXeroCashCreditDocument, type XeroCashCreditDocument, type XeroCashCreditReader } from "@/lib/xero-cash-credits";
 
 const DOCUMENT_LOCK_NAMESPACE = "xero-cash-credit-document";
@@ -42,8 +45,6 @@ export async function lockXeroCashCreditDocument(tx: Prisma.TransactionClient, x
     )
   `;
 }
-
-const KIND_WORD: Record<XeroCashCreditKind, string> = { OVERPAYMENT: "overpayment", PREPAYMENT: "prepayment" };
 
 /** A document reading as the cap uses it: the balance, and the contact and currency it belongs to. */
 type DocumentReading = Pick<XeroCashCreditDocument, "xeroContactId" | "currencyCode" | "remainingCents">;
@@ -72,6 +73,12 @@ async function assertConversionFits(
     );
   }
   const backing = (await loadXeroCashCreditBacking(tx, [input.xeroCashCreditId], { allocatedSince: input.allocatedSince })).get(input.xeroCashCreditId);
+  if (backing && backing.returningCents > 0) {
+    // Mid-return, Xero's balance and the app's records disagree by the slice's cents in either direction.
+    throw new MemberCreditValidationError(
+      `Credit from this ${word} is still being returned to it after a cancellation. Convert it once the return has finished.`,
+    );
+  }
   const roomCents = Math.max(0, input.reading.remainingCents - (backing ? backedCentsXeroHolds(backing) : 0));
   if (input.amountCents > roomCents) {
     throw new MemberCreditValidationError(
@@ -100,7 +107,6 @@ export async function assertConversionRequestable(
   input: { memberId: string; xeroCashCreditId: string; amountCents: number },
   format: ClubFormat,
 ): Promise<void> {
-  if (input.amountCents <= 0) throw new MemberCreditValidationError("A conversion adds credit: enter a positive amount.");
   const row = await documentRow(tx, input.xeroCashCreditId);
   await assertConversionFits(tx, { ...input, kind: row.kind, reading: row }, format);
 }
