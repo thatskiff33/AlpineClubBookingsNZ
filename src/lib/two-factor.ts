@@ -389,28 +389,16 @@ export async function verifyTwoFactorEmailCode(memberId: string, code: string) {
 }
 
 /**
- * Prefixed into the hashed session challenge before the secret.
- * `TOTP_ENROLMENT` is the code that sets up a new authenticator app: it
- * finishes the sign-in challenge but never starts the recent-proof clock
- * (INV-AUTH-008), so whoever adds a factor cannot use it as step-up.
+ * Prefixed into the hashed session challenge before the secret. `TOTP_ENROLMENT`
+ * is the code that sets up a new app: it finishes sign-in but never starts the
+ * recent-proof clock (INV-AUTH-008), so a factor just added is not step-up.
  */
-export type TwoFactorChallengeProof =
-  | "TOTP"
-  | "TOTP_ENROLMENT"
-  | "EMAIL"
-  | "RECOVERY"
-  | "PASSKEY";
+const TWO_FACTOR_CHALLENGE_PROOFS = ["TOTP", "TOTP_ENROLMENT", "EMAIL", "RECOVERY", "PASSKEY"] as const;
 
-function isTwoFactorChallengeProof(
-  value: unknown,
-): value is TwoFactorChallengeProof {
-  return (
-    value === "TOTP" ||
-    value === "TOTP_ENROLMENT" ||
-    value === "EMAIL" ||
-    value === "RECOVERY" ||
-    value === "PASSKEY"
-  );
+export type TwoFactorChallengeProof = (typeof TWO_FACTOR_CHALLENGE_PROOFS)[number];
+
+function isTwoFactorChallengeProof(value: unknown): value is TwoFactorChallengeProof {
+  return (TWO_FACTOR_CHALLENGE_PROOFS as readonly unknown[]).includes(value);
 }
 
 /**
@@ -433,8 +421,7 @@ export function twoFactorChallengeProofKind(
 // by the jwt callback, so a client-forged POST to /api/auth/session can never
 // flip twoFactorVerified.
 //
-// The proof kind is a prefix of that token (`TOTP.`, `TOTP_ENROLMENT.`, `EMAIL.`,
-// `RECOVERY.`, `PASSKEY.`)
+// The proof kind (`TWO_FACTOR_CHALLENGE_PROOFS`) is a prefix of that token
 // and is inside the hashed secret, so swapping the prefix fails the hash.
 //
 // Not refused while a ring is missing (#4456 review): short-lived, like the email
