@@ -4,8 +4,11 @@
  * line. Read from the template's text with each `{{token}}` as sample text.
  */
 
+// Full stops and semicolons that end a link are the sentence's, not the link's.
+// The trim starts only at the start of a run of them, so a long run inside a
+// link is read once instead of once from every character (#5598).
 function normalizeLinkCandidate(value: string): string {
-  return value.replace(/[.;]+$/g, "");
+  return value.replace(/(?<![.;])[.;]+$/, "");
 }
 
 // What a template link candidate runs on to: anything up to a space, a quote or

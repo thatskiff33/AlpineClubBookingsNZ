@@ -40,20 +40,14 @@ describe("template link findings", () => {
 });
 
 describe("template link checks on a long body", () => {
-  // Every body here is one 20,000-character run with no link in it. A scan
-  // that restarts from each letter takes time in the square of the length
-  // (about 160 ms per body when it did); one pass takes well under a
-  // millisecond. The bound, a microsecond per character, is generous on
-  // purpose: it separates linear from quadratic, not fast from slow.
+  // Each body is one 20,000-character run. A scan that restarts from every
+  // character of a run takes time in the square of its length (about 160 ms
+  // per body when it did); one pass takes well under a millisecond. The
+  // bound, a microsecond per character, is generous on purpose: it separates
+  // linear from quadratic, not fast from slow.
   const length = 20_000;
-  const bodies = [
-    "a".repeat(length),
-    "A".repeat(length),
-    "a1".repeat(length / 2),
-    "a.b-c+".repeat(length / 5).slice(0, length),
-  ];
 
-  it("reads each in time linear in its length", () => {
+  function expectLinearRead(bodies: string[], expectedLinks: (body: string) => string[]) {
     const startedAt = process.hrtime.bigint();
     for (const bodyText of bodies) {
       const validation = validateEmailTemplateContent({
@@ -61,10 +55,30 @@ describe("template link checks on a long body", () => {
         subject: bodyText,
         bodyText: `${bodyText} {{resetUrl}}`,
       });
-      expect(validation.unsafeLinks).toEqual([]);
+      expect(validation.unsafeLinks).toEqual(expectedLinks(bodyText));
       expect(validation.tokenLinksNotAlone).toEqual([]);
     }
     const totalLength = bodies.length * length * 2;
     expect(realElapsedMs(startedAt)).toBeLessThan(totalLength / 1_000);
+  }
+
+  it("reads a run with no link in time linear in its length", () => {
+    const bodies = [
+      "a".repeat(length),
+      "A".repeat(length),
+      "a1".repeat(length / 2),
+      "a.b-c+".repeat(length / 5).slice(0, length),
+    ];
+    expectLinearRead(bodies, () => []);
+  });
+
+  // The full stops and semicolons a link ends with are trimmed from it; a run
+  // of them inside the link is not, and is read once too.
+  it("reads a link holding a run of full stops in time linear in its length", () => {
+    const bodies = [
+      `www.${".".repeat(length - 5)}x`,
+      `ftp://${";.".repeat(length / 2 - 4)}xx`,
+    ];
+    expectLinearRead(bodies, (body) => [body]);
   });
 });
