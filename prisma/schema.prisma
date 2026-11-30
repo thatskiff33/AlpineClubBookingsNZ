@@ -4871,8 +4871,10 @@ model XeroSyncOperation {
   // REQUEUE, BACKFILL, inbound, and any other row enqueued with no queueType.
   queueType              String?
   // The creation-time Xero-invoice-email delivery instruction (#2929, MAD epic
-  // #2725), captured once at enqueue and, like `queueType` above, NEVER updated
-  // afterward. "SEND" or "WITHHELD_AT_CREATION"; parsed only through
+  // #2725), captured once at enqueue and, like `queueType` above, not updated
+  // afterward, bar one write while no handler runs it: a booking edit marks a
+  // PENDING or FAILED create "ASKED_BY_EDIT" (#5552). "SEND",
+  // "WITHHELD_AT_CREATION" or "ASKED_BY_EDIT"; parsed only through
   // `readXeroInvoiceEmailInstruction` in src/lib/xero-invoice-email-instruction.ts,
   // which reads anything else -- including this NULL -- as "no instruction was
   // recorded", the honest state of every row enqueued by a path with no
