@@ -116,7 +116,10 @@ const onSource = configLines(ON_SNIPPET).join("\n");
 const handleBody = blockBody(onSource, "handle /finance-legacy\\*");
 const forwardAuthBody = blockBody(handleBody, "forward_auth");
 const proxyBody = blockBody(handleBody, "reverse_proxy");
-const rules = rulesIn(proxyBody);
+// Read from the raw text, not the blanked block: blanking would hide a `{…}`
+// inside a rule from the brace check below. Where the rules sit is checked
+// against the blanked block separately.
+const rules = rulesIn(onSource);
 const cookieRules = rules.filter((rule) => rule.directive === "header_up" && rule.field === "Cookie");
 const setCookieRules = rules.filter(
   (rule) => rule.directive === "header_down" && rule.field === "Set-Cookie",
@@ -152,10 +155,12 @@ describe("legacy-routes-on.caddy: the rules and where they sit (#5611)", () => {
       "header_down Set-Cookie",
     ]);
     expect(rules.every((rule) => rule.replacement === "")).toBe(true);
-    // Every rule line was parsed: an unparsed header_up/down would escape the table.
-    expect(proxyBody.split("\n").filter((line) => /header_(?:up|down)/.test(line))).toHaveLength(
-      rules.length,
-    );
+    // Every header rule line was parsed (an unparsed one would escape the
+    // table), and every one of them sits inside the reverse_proxy block.
+    const headerLines = (text: string) =>
+      text.split("\n").filter((line) => /header_(?:up|down)/.test(line));
+    expect(headerLines(onSource)).toHaveLength(rules.length);
+    expect(headerLines(proxyBody)).toHaveLength(rules.length);
   });
 
   it("repeats one name alternation, identically, in the three rules", () => {
