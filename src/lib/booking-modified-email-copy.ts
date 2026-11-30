@@ -79,6 +79,17 @@ export function organiserBilledSentence(amount: string, when: "saved" | "quote" 
 }
 
 /**
+ * #5528 (`INV-PAY-167`): what the member is told while a linked Internet Banking
+ * change's supplementary invoice is still to be raised. ONE wording for the
+ * "Booking Modified" email (`internetBankingAskNote`) and the booking page's
+ * Internet Banking card, so the two cannot drift.
+ */
+export const CHANGE_INVOICE_FOLLOWS_SENTENCE = "A separate invoice for this change will follow.";
+
+/** #5528 (`INV-PAY-167`): the booking page's label for a change's supplementary invoice once Xero has raised it. */
+export const CHANGE_INVOICE_LABEL = "Invoice for this change";
+
+/**
  * THE INTERNET BANKING ASK of a "Booking Modified" email, ONE wording for the
  * HTML email and its admin-editable body: the figure, which invoice bills it,
  * the bank reference, and that reconciliation confirms it. Plain text; the
@@ -97,17 +108,6 @@ export function organiserBilledSentence(amount: string, when: "saved" | "quote" 
  * usually already paid. `sendBookingChangeInvoiceEmail` sends the new number
  * once Xero has it. The bank reference stays the booking's.
  */
-/**
- * #5528 (`INV-PAY-167`): what the member is told while a linked Internet Banking
- * change's supplementary invoice is still to be raised. ONE wording for the
- * "Booking Modified" email (`internetBankingAskNote`) and the booking page's
- * Internet Banking card, so the two cannot drift.
- */
-export const CHANGE_INVOICE_FOLLOWS_SENTENCE = "A separate invoice for this change will follow.";
-
-/** #5528 (`INV-PAY-167`): the booking page's label for a change's supplementary invoice once Xero has raised it. */
-export const CHANGE_INVOICE_LABEL = "Invoice for this change";
-
 export function internetBankingAskNote(params: {
   amount: string;
   asksAmountNowDue: boolean;

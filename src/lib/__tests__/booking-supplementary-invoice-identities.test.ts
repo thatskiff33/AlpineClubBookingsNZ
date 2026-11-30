@@ -142,4 +142,21 @@ describe("#5528 (INV-PAY-167): the change invoices the booking page's Internet B
     data.operations = [operation("BookingModification", "mod", "raised", { status: "RUNNING" })];
     expect((await readBookingChangeInvoices("booking")).awaitingInvoice).toBe(false);
   });
+  it("names an invoice whose number only its operation carries", async () => {
+    data.operations = [operation("BookingModification", "mod", "raised", { xeroObjectNumber: "INV-0099" })];
+    data.links = [{ ...link("BookingModification", "mod", "raised"), xeroObjectNumber: null }];
+    expect(await readBookingChangeInvoices("booking")).toEqual({ invoiceNumbers: ["INV-0099"], awaitingInvoice: false });
+  });
+  it("stops awaiting a FAILED create once an officer's retry has raised the invoice on a new row", async () => {
+    // Retry/Requeue leaves the failed row FAILED, unresolved and without a Xero id, and raises the invoice on a new CREATE row.
+    const failed = operation("BookingModification", "mod", null, { status: "FAILED" });
+    const retried = { ...operation("BookingModification", "mod", "raised", { xeroObjectNumber: "INV-0042" }), requestPayload: null, responsePayload: { paymentSkipped: true } };
+    data.operations = [failed, retried];
+    data.links = [{ ...link("BookingModification", "mod", "raised"), xeroObjectNumber: "INV-0042" }];
+    expect(await readBookingChangeInvoices("booking")).toEqual({ invoiceNumbers: ["INV-0042"], awaitingInvoice: false });
+    // A retry still in flight (no Xero id yet) leaves the change awaited.
+    data.operations = [failed, { ...retried, xeroObjectId: null, status: "RUNNING" }];
+    data.links = [];
+    expect(await readBookingChangeInvoices("booking")).toEqual({ invoiceNumbers: [], awaitingInvoice: true });
+  });
 });

@@ -121,8 +121,16 @@ export async function readBookingChangeInvoices(bookingId: string): Promise<Book
     evidence.links.find((row) => row.active && row.xeroObjectId === id)?.xeroObjectNumber ||
     evidence.supplementaryOperations.find((row) => row.xeroObjectId === id && row.xeroObjectNumber)?.xeroObjectNumber ||
     id);
+  // A FAILED create an officer retried is superseded, not awaited: the retry
+  // raises the invoice on a NEW row with the same anchor and leaves the failed
+  // row as it was, so a raised row on that anchor (or key) means nothing follows.
+  const raisedOnSameAnchor = (row: XeroOperationRecord) => evidence.supplementaryOperations.some((other) =>
+    other.id !== row.id && Boolean(other.xeroObjectId) &&
+    ((other.localModel === row.localModel && other.localId === row.localId) ||
+      (row.correlationKey != null && other.correlationKey === row.correlationKey)));
   const awaitingInvoice = evidence.supplementaryOperations.some((row) =>
-    !row.xeroObjectId && AWAITING_CHANGE_INVOICE_STATUSES.includes(row.status) && !row.manuallyResolvedAt && collectionKind(row, bookingId) === "bank");
+    !row.xeroObjectId && AWAITING_CHANGE_INVOICE_STATUSES.includes(row.status) && !row.manuallyResolvedAt &&
+    !(row.status === "FAILED" && raisedOnSameAnchor(row)) && collectionKind(row, bookingId) === "bank");
   return { invoiceNumbers, awaitingInvoice };
 }
 
