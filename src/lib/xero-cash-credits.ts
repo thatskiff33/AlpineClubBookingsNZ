@@ -5,7 +5,7 @@
  * reads it back as the finance queue. It is READ-ONLY toward Xero: spending a
  * document's credit on a booking invoice and returning it are
  * `xero-cash-credit-allocation.ts`, and the queue only shows where one of those
- * needs finance (`xero-cash-credit-problems.ts`, `INV-PAY-167`).
+ * needs finance (`xero-cash-credit-problems.ts`, `INV-PAY-169`).
  *
  * THE REFRESH IS ALL OR NOTHING. Every page of both kinds is read before any
  * row is written; a failed or unreadable page throws and changes nothing. Only
@@ -315,7 +315,7 @@ export interface XeroCashCreditQueueRow {
   totalCents: number;
   remainingCents: number;
   member: { id: string; name: string } | null;
-  /** Spends and returns of this document's credit that failed or were never confirmed (`INV-PAY-167`). */
+  /** Spends and returns of this document's credit that failed or were never confirmed (`INV-PAY-169`). */
   problems: XeroCashCreditQueueProblem[];
 }
 

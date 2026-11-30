@@ -11,7 +11,7 @@ import { addAction, addFinding, buildRetryAction } from "./xero-booking-repair-f
 import { getOperationQueueTypeHint } from "./xero-booking-repair-utils";
 
 /**
- * #5204 (`INV-PAY-167`): the booking's overpayment- or prepayment-backed
+ * #5204 (`INV-PAY-169`): the booking's overpayment- or prepayment-backed
  * credit that Xero does not hold the way the app records it, by the one
  * judgement the finance queue shows too (`cashCreditProblemsForBooking`). No
  * Xero call. Retrying the failed operation is the only action, and it is

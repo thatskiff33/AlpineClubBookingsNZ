@@ -186,6 +186,12 @@ function hasWebhookSignatureBoundary(routePath: string, contents: string) {
   if (routePath.endsWith("/webhooks/ses-sns/route.ts")) {
     return /verifySnsWebhookMessage/.test(contents);
   }
+  if (routePath.endsWith("/webhooks/mail-feedback/[service]/route.ts")) {
+    // #5520: the shared handler rate limits, then runs the service's
+    // authenticity check before reading the report; pinned by
+    // `mail-feedback-webhook.test.ts`.
+    return /handleMailFeedbackWebhook\(/.test(contents);
+  }
   return false;
 }
 

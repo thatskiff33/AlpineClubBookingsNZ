@@ -288,6 +288,13 @@ jobs:
     # not a required check, so the AGENTS.md rule against a job-level `if:` or
     # `needs:` on a required check does not reach it.
     if: ${{ !cancelled() }}
+    # WHY THIS JOB MUST WRITE (#5613). Merging a census-passed sync pull
+    # request calls GitHub's merge endpoint, which needs `contents: write`:
+    # the merge writes a commit to the epic branch. `pull-requests: write` opens and comments on the sync
+    # pull request and disables a stale auto-merge. Nothing is pushed with git,
+    # and this job runs no code from the composed tree (`censuses` does, with a
+    # read-only token). Splitting the merge into its own job would leave that
+    # job with the same `contents: write`, so it would narrow nothing.
     permissions:
       contents: write
       pull-requests: write

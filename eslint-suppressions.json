@@ -149,11 +149,6 @@
       "count": 4
     }
   },
-  "src/app/(admin)/admin/system/email-deliverability/page.tsx": {
-    "design-system/no-raw-button": {
-      "count": 1
-    }
-  },
   "src/app/(admin)/admin/membership/family-groups/page.tsx": {
     "design-system/no-raw-button": {
       "count": 2

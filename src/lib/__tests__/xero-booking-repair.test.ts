@@ -2944,7 +2944,7 @@ describe("runBookingXeroRepair", () => {
     );
   });
 
-  // #5204 (`INV-PAY-017`, `INV-PAY-166`, `INV-PAY-167`): overpayment- and
+  // #5204 (`INV-PAY-017`, `INV-PAY-168`, `INV-PAY-169`): overpayment- and
   // prepayment-backed credit. Held cents are coverage, returning cents are not;
   // the arm queues no clearing note beside a return; a failed return or spend
   // is reported with its stored message and only ever retried.

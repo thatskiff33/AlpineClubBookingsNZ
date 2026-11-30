@@ -19,6 +19,7 @@ import {
 } from "../email-message-notes";
 import { CLUB_BOOKINGS_NAME } from "@/config/club-identity";
 import { sendEmail } from "./core";
+import { buildTokenLink } from "@/lib/email-token-links";
 import { renderEmailHtml } from "@/lib/email-theme";
 import { emailClubDateTime } from "@/lib/email-templates-club-time";
 
@@ -200,8 +201,7 @@ export async function sendPartnerInviteEmail(params: {
   token: string;
   expiresAt: Date;
 }) {
-  const baseUrl = process.env.NEXTAUTH_URL || "http://localhost:3000";
-  const claimUrl = `${baseUrl}/family-invite/${params.token}`;
+  const claimUrl = buildTokenLink("family-invite", params.token);
 
   await sendEmail({
     to: params.email,
@@ -218,7 +218,6 @@ export async function sendPartnerInviteEmail(params: {
     templateData: {
       inviterName: params.inviterName,
       groupName: params.groupName,
-      token: params.token,
       claimUrl,
       expiresAt: emailClubDateTime(params.expiresAt),
     },

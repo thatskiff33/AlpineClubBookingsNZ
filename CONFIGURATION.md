@@ -2782,6 +2782,7 @@ read `MemberAccessRole` rows.
 | `EMAIL_SERVER_PORT`                      | SMTP relay port (required when `USE_SMTP_RELAY=true` or `USE_LOCAL_CAPTURE=true`).                                                                            |
 | `EMAIL_SERVER_USER`                      | SMTP relay username (required when `USE_SMTP_RELAY=true` or `USE_LOCAL_CAPTURE=true`).                                                                        |
 | `EMAIL_SERVER_PASSWORD`                  | SMTP relay password (required when `USE_SMTP_RELAY=true` or `USE_LOCAL_CAPTURE=true`).                                                                        |
+| `EMAIL_RELAY_SERVICE`                    | Which mail service the SMTP relay is (#5520): `smtp2go`, `mailgun`, `postmark`, `sendgrid` or `resend`. Read only with `USE_SMTP_RELAY=true`, and never guessed from `EMAIL_SERVER_HOST`. It lets the app store the id the service gives each email and accept the service's bounce and complaint reports once they are connected; see [Bounce and Complaint Reports from a Relay Service](#bounce-and-complaint-reports-from-a-relay-service). Unset (or a relay that is none of these): no reports are read and email sends as before. An unknown value is a warning in the setup checks, never a refusal to send. |
 | `EMAIL_CAPTURE_ALLOW_PUBLIC_HOST`        | Boolean toggle (`true`/`false`, default `false`). Allows `USE_LOCAL_CAPTURE=true` when `EMAIL_SERVER_HOST` names a host on the **public internet**, which is otherwise **refused** with every send held back (#3071 review). The refusal exists because that combination was a live defect: an installation already running `USE_SMTP_RELAY` against a real relay, told to "set `USE_LOCAL_CAPTURE=true`", flipped the one flag and kept its live relay host — so a copy emailed the club's real members while the log recorded that the message reached nobody. Accepted **without** this flag: a container or service name (`mailpit`, `mailhog`), `localhost`, any loopback/RFC1918/CGNAT/link-local/unique-local address, and the reserved suffixes `.local`, `.internal`, `.home.arpa`, `.test`, `.invalid`, `.example`. Set this `true` only for a sink that genuinely forwards nothing but has a public name — **nothing verifies that, and nothing can**: a mail server on a private address can relay outward too, so the declaration is what carries it. |
 | `EMAIL_SMTP_CONNECTION_TIMEOUT_MS`       | The whole budget for setting up a mail connection, in milliseconds (#5407): the DNS lookup, the TCP connect, the server's greeting and the STARTTLS upgrade together. Default `30000` (the mail library's own is two minutes); accepted `1000` to `600000`. Applies to every provider (AWS SES is reached through its SMTP endpoint). A value outside the range, or not a whole number, is ignored with a warning in the setup readiness checks and the default is used, so a mistyped timeout never stops the club's mail. |
 | `EMAIL_SMTP_GREETING_TIMEOUT_MS`         | A cap on waiting for the server's greeting (and for the STARTTLS upgrade) inside the setup budget above, in milliseconds. Default `30000`, equal to the setup budget and to the mail library's own, so it changes nothing unless set lower; accepted `1000` to `600000`; same fallback. Each of those waits gets the smaller of this cap and what is left of the setup budget, so the cap only matters when it is lower than `EMAIL_SMTP_CONNECTION_TIMEOUT_MS`. A value you set above it has no effect, and the setup readiness checks warn about it; lowering only the connection timeout needs no greeting change. |
@@ -2823,16 +2824,85 @@ SES id, so the app can find them only by the Message-ID header it sent, which
 SES reports only among the original headers. Without it, a report about such an
 email still blocks the address as above but marks no email.
 
-An SMTP relay (`USE_SMTP_RELAY=true`) is not a recognised mail service, even one
-that forwards to SES, so its emails store no id; and the app reads bounce and
-complaint reports only from SES's SNS notifications (`notificationType`), not
-from SES event publishing. Supporting another service is an adapter for its
-reports and an entry for its reply format
+An SMTP relay (`USE_SMTP_RELAY=true`) is a recognised mail service only when
+`EMAIL_RELAY_SERVICE` names it (next section); a relay forwarding to SES is not.
+The app reads SES's reports only from its SNS notifications
+(`notificationType`), not from SES event publishing. Supporting another service
+is an adapter for its reports and an entry for its reply format
 ([Email Retry Lifecycle](docs/STATE_MACHINES.md#email-retry-lifecycle),
 `INV-INT-044`). See
 [Amazon SES SMTP issues](https://docs.aws.amazon.com/ses/latest/dg/troubleshoot-smtp.html)
 (the reply format) and
 [Amazon SNS notification contents for Amazon SES](https://docs.aws.amazon.com/ses/latest/dg/notification-contents.html).
+
+### Bounce and Complaint Reports from a Relay Service
+
+A club sending through SMTP2GO, Mailgun, Postmark, SendGrid or Resend gets the
+same bounce and complaint handling as SES (#5520): set
+`EMAIL_RELAY_SERVICE` beside the `EMAIL_SERVER_*` settings, then connect the
+service's webhook on **Admin → Monitoring & Support → Email Deliverability**,
+which shows the address to give the service and takes its secret. The secret
+is held in the encrypted credential store (namespace `mail-feedback`), entered
+by a Full Admin; it is never an environment variable. The step-by-step guide is
+[Connect bounce reports from your mail service](docs/guides/email-deliverability.md#connect-bounce-reports-from-your-mail-service).
+
+| Service | What the app is given | How reports name the email |
+| ------- | --------------------- | -------------------------- |
+| SMTP2GO | A webhook password the app generates, put in the webhook address (SMTP2GO does not sign reports) | `email_id`, the id in SMTP2GO's reply to the send (`250 OK id=…`); else the Message-ID header |
+| Mailgun | The HTTP webhook signing key (Settings → API Security) | The Message-ID header (Mailgun's reply names no id) |
+| Postmark | A webhook password the app generates, put in the webhook address (Postmark does not sign reports) | An id the app adds to each send as Postmark metadata (`X-PM-Metadata-club-email-id`), which Postmark returns in every report |
+| SendGrid | The Signed Event Webhook verification key (a public key) | The id in SendGrid's reply (`250 Ok: queued as …`), the first part of `sg_message_id`; else the Message-ID header |
+| Resend | The webhook's signing secret (`whsec_…`) | The Message-ID header (Resend's reply names no id) |
+
+The webhook answers only for the service `EMAIL_RELAY_SERVICE` declares, and
+only once that service's secret is stored. A report for another of the five, for
+the declared one before its secret is stored, or one that fails the check gets
+the same `401` with nothing changed, so the answer does not say which services
+a club has connected. A club not using the feature sees no change. A report
+delivered twice changes nothing the second time (`INV-INT-039`); each service
+retries a refused report. The webhook is rate limited to 300 requests a minute
+per IP address, and a request body over 1 MiB is refused (`413`) whichever
+service it names.
+
+A secret stored for a service that is not the declared one (left from a
+service the club used before, say) lets nothing in. The Email Deliverability
+page lists every stored secret, and a Full Admin can remove any of them there.
+
+What each report is read as (`INV-INT-047`):
+
+- **A delay the service is still retrying changes nothing** (SendGrid
+  `deferred`, Resend `email.delivery_delayed`, Postmark `Transient`, a Mailgun
+  temporary failure with a retry scheduled), so a slow mail server cannot block
+  a member's address. A temporary bounce counts toward the block only once the
+  service has given up.
+- **A service declining to send because the address is already on its own
+  suppression list changes nothing** (Mailgun's `suppress-bounce`,
+  `suppress-complaint` and `suppress-unsubscribe` reasons, SendGrid `dropped`,
+  SMTP2GO `reject`, Resend `email.suppressed` and a bounce whose sub-type is
+  `Suppressed`). It is the service's record of an earlier bounce or complaint,
+  not a new one. Limit: such an email still reads as sent here, and it keeps
+  being declined until the address is cleared from the service's own list.
+- **Mailgun:** a permanent failure blocks the address only when its `reason`
+  is `bounce`, and counts as temporary when Mailgun marks it a soft bounce.
+  A permanent failure for another reason (`old`, a message Mailgun gave up on
+  after its retry window, for one) is a temporary bounce. `espblock`, the
+  receiving service refusing the sender rather than the address, changes
+  nothing.
+- **SMTP2GO:** the report is about the address in `rcpt`, not everyone the
+  email went to. Its documentation describes the report's `id` only as "The
+  unique id for the webhook.", so a repeat is recognised by the email id,
+  recipient, event and time together.
+
+A report that changes nothing is counted in the webhook's answer (`ignored`)
+and leaves no processed-event row, with one exception. Mailgun signs only a
+timestamp and token, so the app honours each signed token once and for no more
+than a day, and keeps a row for every token it has seen, whatever the report.
+Selecting only the failure and complaint events in Mailgun keeps those rows
+few. One report failing in a SendGrid batch does not stop the others; the
+batch is answered `500` and SendGrid sends it again. Limit:
+where the app matches by Message-ID (Mailgun, Resend, older emails elsewhere),
+an email whose header the service replaced is not marked, though the address is
+still blocked.
 
 ## Address Autocomplete
 

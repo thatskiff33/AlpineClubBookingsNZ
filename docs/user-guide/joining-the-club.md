@@ -97,6 +97,7 @@ Joining fees and how they are charged are the club's decision; see
 | Symptom | Why it happens | What to do |
 | --- | --- | --- |
 | "Duplicate application" when you submit | An application already exists for your email | Contact the club office rather than submitting again |
+| "… cannot be used as a nominator" under a nominator email | That address does not belong to a current member who can nominate you yet. For privacy the form does not say why | Check the address with your nominator, or choose another current member. Your nominator can ask the club office about their own standing |
 | A nominator says their confirmation link is invalid or expired | The single-use token has been used or has lapsed | Ask the club office to re-send it, or nominate a different member |
 | Your account-setup / invite email never arrived | It may be in spam, or the setup link has expired | Check spam, then use **Forgot password** on `/login` — it works even before your first sign-in |
 | You can sign in but cannot book yet | Your profile still needs confirming, or your subscription is not yet paid | Complete the "confirm member details" prompt (its **Log out** button lets you leave and finish next time you sign in); check your [subscription status](your-account.md#account-information) on your profile |

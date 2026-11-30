@@ -14,8 +14,8 @@
  * reads. Reissuing a failed email's link is website-only (`sign-in-access`).
  *
  * Website-only parts, refused by the route on an AI app request: the email
- * settings' `publicUrl` and the templates that carry a one-time `{{token}}`
- * link (`sign-in-access`), and the booking messages that
+ * settings' `publicUrl` and the templates that carry a one-time link
+ * (`TOKEN_LINK_TEMPLATES`) (`sign-in-access`), and the booking messages that
  * `carriesPaymentInstructions` (`club-setup`).
  */
 import {
@@ -151,7 +151,7 @@ export const SUPPORT_MESSAGE_MCP_ACTIONS: readonly McpAction[] = [
     id: "update_email_template",
     title: "Change an email template",
     summary:
-      "Officer: saves the club's subject and body for an email template (`templateName` from `list_email_templates`), which every later email of that kind uses. Send at least one of `subject`, `bodyText` or a formatted `bodyHtml`; null or empty returns that part to the default. Refused, listing the problems, if a token is unknown or a required one is missing. An email carrying a one-time sign-in, reset or invitation link (a required `token`), or printing the club's bank-transfer instructions (`bankTransferNote`), is changed on the club website only. Answers the saved change.",
+      "Officer: saves the club's subject and body for an email template (`templateName` from `list_email_templates`), which every later email of that kind uses. Send at least one of `subject`, `bodyText` or a formatted `bodyHtml`; null or empty returns that part to the default. Refused, listing the problems, if a token is unknown or a required one is missing. An email carrying a one-time sign-in, reset, invitation or pay link (a required link such as `resetUrl`), or printing the club's bank-transfer instructions (`bankTransferNote`), is changed on the club website only. Answers the saved change.",
     method: "PUT",
     path: "/api/admin/email-templates",
     body: emailTemplateUpdateSchema,
