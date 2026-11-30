@@ -400,10 +400,12 @@ export function TwoFactorVerifyPanel({
       if (!response.ok) {
         throw new Error(await apiErrorMessageFromResponse(response, "Invalid code"));
       }
+      // `loading` stays true while the page unloads, as in login-form.tsx, so
+      // the accepted code cannot be submitted again: an authenticator code is
+      // accepted once, and a second submit would be counted as a failure (#5610).
       completeTwoFactorSignIn(callbackUrl);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Verification failed");
-    } finally {
       setLoading(false);
       focusReturn.release();
     }

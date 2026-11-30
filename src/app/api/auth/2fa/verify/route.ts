@@ -2,9 +2,9 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { applyRateLimit, rateLimiters } from "@/lib/rate-limit";
 import {
+  claimStoredTotpCode,
   consumeRecoveryCode,
   recordTwoFactorFailure,
-  verifyStoredTotpCode,
   verifyTwoFactorEmailCode,
 } from "@/lib/two-factor";
 import {
@@ -70,13 +70,21 @@ export async function POST(request: NextRequest) {
   if (method === "RECOVERY") {
     valid = await consumeRecoveryCode(guard.member.id, code);
   } else if (method === "TOTP" && guard.member.twoFactorMethod === "TOTP") {
-    valid = await verifyStoredTotpCode(guard.member.id, code);
+    // Claims the code's step (#5610): a code already accepted is refused below
+    // exactly as a wrong one is, counted toward the lockout.
+    valid = await claimStoredTotpCode(guard.member.id, code);
   } else if (method === "EMAIL" && guard.member.twoFactorMethod === "EMAIL") {
     valid = await verifyTwoFactorEmailCode(guard.member.id, code);
   }
 
   if (!valid) {
-    await recordTwoFactorFailure(guard.member.id);
+    // A lock in force once this failure is counted (set by it, or written by
+    // another request since the check above, which the claim then refused) is
+    // answered as the check above answers a locked member (#5610), as the
+    // identity re-check already does.
+    const lockedUntil = await recordTwoFactorFailure(guard.member.id);
+    const lockedOut = twoFactorLockoutResponse({ ...guard.member, twoFactorLockedUntil: lockedUntil });
+    if (lockedOut) return lockedOut;
     return NextResponse.json({ error: "Invalid code" }, { status: 400 });
   }
 

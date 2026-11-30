@@ -6279,6 +6279,7 @@ module off -> session treated verified for normal routing
 module on + unenrolled -> protected layout redirects to /login/enroll
 module on + enrolled -> protected layout redirects to /login/verify
 valid TOTP/email/recovery code -> server mints `<KIND>.<secret>` (the whole token is hashed, short TTL)
+TOTP code -> its time step claimed once (stored step null or lower, and no lock in force -> set; else refused as a wrong code)
 session update carrying that token -> jwt callback consumes it -> twoFactorVerified=true
 client-forged session update without a valid token -> ignored, session stays unverified
 invalid attempts -> per-member counter increments -> 15 minute lockout after 5 failures
@@ -6287,10 +6288,18 @@ verification accepted -> replace document at server-resolved destination
 rejected or failed request -> retain challenge and correction flow, no navigation
 ```
 
+Failed attempts recorded at the same moment are each counted: the counter is a
+database-side increment, and it is reset only beside a lock, which never moves
+backwards. No authenticator, emailed or recovery code is accepted while the
+member is locked out, even when the lock was written after the request checked
+for one; a passkey (a signature, not a guessable code) is refused by the
+lockout check its sign-in starts with (#5610).
+
 To verify: Auth.js JWT callback claim handling, challenge-token single-use
 consumption, protected route-group layout redirects, API guard rejection,
-email-code expiry, TOTP skew window, recovery code single-use consumption, and
-lockout reset after successful verification. The two successful panel exits share
+email-code expiry, TOTP skew window, TOTP single use (`INV-AUTH-014`:
+`two-factor-totp-single-use.test.ts` and its `.realdb.test.ts` race), recovery
+code single-use consumption, and lockout reset after successful verification. The two successful panel exits share
 one local document-replacement function (`window.location.replace`); destination
 selection stays server-side, including safe deep links and nonce-bound private
 family-invite returns. Neither exit renders that destination in a DOM attribute.

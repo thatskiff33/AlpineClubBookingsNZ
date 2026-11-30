@@ -1101,6 +1101,7 @@ headings the index keeps verbatim.
 | `INV-AUTH-011` | Address sign-in limits exempt signout/session; refusals show a network wait |
 | `INV-AUTH-012` | Officers use an app or passkey after grace |
 | `INV-AUTH-013` | Password work off the event loop; unusable placeholders; proof-time upgrade; refusal top-up |
+| `INV-AUTH-014` | An authenticator code is accepted once, by one guarded claim |
 
 ## AI App Connections
 
