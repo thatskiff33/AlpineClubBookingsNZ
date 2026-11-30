@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
- * #5517 (INV-INT-047): the bounce mailbox job against a fake mailbox. What it
+ * #5517 (INV-INT-048): the bounce mailbox job against a fake mailbox. What it
  * reads, which messages it marks as read and which it only counts, where it
  * resumes, and what it records when the mailbox cannot be reached or a message
  * cannot be handled.

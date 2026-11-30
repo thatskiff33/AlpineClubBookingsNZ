@@ -1174,7 +1174,7 @@ and `admin-alert-db-outage.realdb.test.ts` (PostgreSQL).
 
 ## Bounces read from the club's mailbox (#5517)
 
-### INV-INT-047
+### INV-INT-048
 
 A "delivery failed" message in the club's bounce mailbox changes something
 only when it names an email the app sent, to that address.

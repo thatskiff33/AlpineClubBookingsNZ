@@ -1,5 +1,5 @@
 /**
- * Real-PostgreSQL proof for #5517 (`INV-INT-047`): a bounce read from the
+ * Real-PostgreSQL proof for #5517 (`INV-INT-048`): a bounce read from the
  * club's mailbox, through the real job, adapter, feedback rule, settings and
  * credential store, with only the IMAP connection replaced by a fake mailbox.
  *

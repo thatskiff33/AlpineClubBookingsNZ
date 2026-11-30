@@ -24,7 +24,7 @@ import { requireRecentAuth } from "@/lib/require-recent-auth";
 import { requireAdmin } from "@/lib/session-guards";
 
 /**
- * The club's bounce mailbox (#5517, `INV-INT-047`), on Admin → System → Email
+ * The club's bounce mailbox (#5517, `INV-INT-048`), on Admin → System → Email
  * deliverability.
  *
  * GET    — what is set up and what the last check found; never the password.

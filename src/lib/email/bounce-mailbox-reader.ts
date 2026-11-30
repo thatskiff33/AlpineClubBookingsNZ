@@ -10,7 +10,7 @@ import { isDeliveryStatusReportHeaders } from "./delivery-status-notification";
 
 /**
  * #5517: THE ONE CONNECTION TO THE CLUB'S BOUNCE MAILBOX, over IMAP
- * (`INV-INT-047`). The job sees only `BounceMailboxSession`, so it is tested
+ * (`INV-INT-048`). The job sees only `BounceMailboxSession`, so it is tested
  * without a mail server; this module is the IMAP behind it.
  *
  * What the connection may do, and nothing more:

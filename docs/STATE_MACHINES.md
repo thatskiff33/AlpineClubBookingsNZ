@@ -4477,7 +4477,7 @@ email with no booking) on the row as the job read it. A late SENT that matches n
 is only logged, as the email went out. It stores no mail-server id on the row, so a
 bounce report about that copy matches no row, and the id is in the log. A report from
 SES still blocks the address. One read from the club's bounce mailbox (#5517,
-`INV-INT-047`) blocks an address only through the row it matches, so it changes
+`INV-INT-048`) blocks an address only through the row it matches, so it changes
 nothing. A slow re-send that overlaps an officer's Try again can still reach the
 member twice, and the queue warns the officer of that before Try again.
 
@@ -4590,7 +4590,7 @@ is documented to be).
   redeliveries end before the webhook's processing lease expires, loses the
   alert; the block itself stands.
 
-Bounces read from the club's bounce mailbox (#5517, `INV-INT-047`). A club on
+Bounces read from the club's bounce mailbox (#5517, `INV-INT-048`). A club on
 any other mail server names, on Admin → System → Email deliverability, the
 mailbox its server sends "delivery failed" messages to. The `bounce-mailbox`
 job reads it every 30 minutes, and the mailbox adapter
