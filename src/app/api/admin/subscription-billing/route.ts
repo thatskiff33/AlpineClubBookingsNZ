@@ -43,9 +43,18 @@ import {
 // Charges whose invoice the Xero outbox still has to raise or email.
 const CHARGE_STATUSES_AWAITING_XERO = ["QUEUED", "PROCESSING", "INVOICE_CREATED"] as const;
 
-/** A refresh that lost the wait on the season key (#5458); it changed nothing. */
-const SUBSCRIPTION_BILLING_REFRESH_BUSY_MESSAGE =
-  "Billing is busy with another run for this season. Nothing was changed; try the refresh again in a minute.";
+/**
+ * A refresh or confirm whose season-key transaction ran out of time or lost a
+ * write conflict (#5458): it rolled back whole. Usually another billing run
+ * held the key; it can also be the run's own length, so the wording names both.
+ */
+const SUBSCRIPTION_BILLING_CONTENDED_MESSAGE =
+  "Billing could not finish because another billing run was in progress or this one took too long. Nothing was changed; try again in a minute.";
+
+function subscriptionBillingContendedResponse(error: unknown, action: string) {
+  logger.warn({ err: error, action }, "Subscription billing transaction contended on the season key");
+  return NextResponse.json({ error: SUBSCRIPTION_BILLING_CONTENDED_MESSAGE }, { status: 503 });
+}
 
 function invalidate() {
   revalidateAdminPage("subscriptions");
@@ -293,8 +302,7 @@ export async function POST(request: Request) {
         // waiter budget. Losing that wait (P2028, or P2034) rolled the whole
         // reconcile back, so it is a "try again", not a 500.
         if (!isTransactionContention(error)) throw error;
-        logger.warn({ err: error, seasonYear }, "Subscription billing refresh lost the wait on the season key");
-        return NextResponse.json({ error: SUBSCRIPTION_BILLING_REFRESH_BUSY_MESSAGE }, { status: 503 });
+        return subscriptionBillingContendedResponse(error, "REFRESH_PREVIEW");
       }
       if (reconciled.resolvedCount > 0) {
         await createAuditLog({
@@ -330,12 +338,22 @@ export async function POST(request: Request) {
     if (preview.confirmationToken !== parsed.data.confirmationToken) {
       return NextResponse.json({ error: "Billing configuration changed after preview. Review the refreshed preview before confirming." }, { status: 409 });
     }
-    const result = await confirmSubscriptionBillingPreview({
-      preview,
-      expectedConfirmationToken: parsed.data.confirmationToken,
-      source: "ANNUAL_BATCH",
-      confirmedByMemberId: guard.session.user.id,
-    });
+    let result: Awaited<ReturnType<typeof confirmSubscriptionBillingPreview>>;
+    try {
+      result = await confirmSubscriptionBillingPreview({
+        preview,
+        expectedConfirmationToken: parsed.data.confirmationToken,
+        source: "ANNUAL_BATCH",
+        confirmedByMemberId: guard.session.user.id,
+      });
+    } catch (error) {
+      // #5458: confirm's budget counts its wait for the season key, which a
+      // refresh can now hold for a whole-club preview. Its one transaction
+      // rolled back, so no charge exists; only this call is mapped, because
+      // the enqueue below runs after the charges commit.
+      if (!isTransactionContention(error)) throw error;
+      return subscriptionBillingContendedResponse(error, "CONFIRM_ANNUAL_BATCH");
+    }
     const createdMessage = `${result.chargeIds.length} immutable charge${result.chargeIds.length === 1 ? "" : "s"} created; ${result.exceptionCount} exception${result.exceptionCount === 1 ? "" : "s"} recorded.`;
     let queued: Awaited<ReturnType<typeof enqueueMembershipSubscriptionChargeOperation>>[];
     try {

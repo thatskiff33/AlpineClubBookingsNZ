@@ -326,10 +326,18 @@ describe("admin subscription billing route", () => {
     const response = await POST(request({ action: "REFRESH_PREVIEW", seasonYear: 2026, decisionDate: "2026-07-13" }));
     expect(response.status).toBe(503);
     const body = await response.json();
-    expect(body.error).toMatch(/Nothing was changed; try the refresh again/);
+    expect(body.error).toMatch(/Nothing was changed; try again/);
     expect(mocks.audit).not.toHaveBeenCalled();
     expect(mocks.buildPreview).not.toHaveBeenCalled();
     expect(mocks.revalidatePath).not.toHaveBeenCalled();
+  });
+
+  it("CONFIRM_ANNUAL_BATCH answers 503 when the confirm transaction loses the wait, and queues nothing (#5458)", async () => {
+    mocks.confirmPreview.mockRejectedValue(Object.assign(new Error("Transaction API error"), { code: "P2028" }));
+    const response = await POST(request({ action: "CONFIRM_ANNUAL_BATCH", seasonYear: 2026, decisionDate: "2026-07-13", confirmationToken: preview.confirmationToken, confirmed: true }));
+    expect(response.status).toBe(503);
+    expect((await response.json()).error).toMatch(/Nothing was changed; try again/);
+    expect(mocks.enqueue).not.toHaveBeenCalled();
   });
 
   it("REFRESH_PREVIEW still answers 500 for a reconcile failure that is not contention", async () => {

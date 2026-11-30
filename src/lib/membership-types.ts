@@ -502,8 +502,10 @@ export function defaultMembershipTypeNameForRole(
  * default key. Billing reads the same stored rows
  * (`storedRoleDefaultMembershipTypeWhere`), so a list built on this agrees with
  * what billing does. Built-in types cannot be deleted, so a missing row means
- * an unseeded database; only then does the seed value stand in, as
- * `resolveMembershipTypePoliciesForMembers` does.
+ * an unseeded database (or a raw-SQL delete); only then does the seed value
+ * stand in, as `resolveMembershipTypePoliciesForMembers` does for booking. That
+ * is the one case the lists and billing part: billing raises
+ * `MISSING_MEMBERSHIP_ASSIGNMENT` for the member rather than deciding.
  */
 export type RoleDefaultSubscriptionBehaviors = Readonly<
   Record<BuiltInMembershipTypeKey, MembershipTypeSubscriptionBehavior>

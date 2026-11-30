@@ -9,12 +9,13 @@ import type { Prisma } from "@prisma/client";
 export const SUBSCRIPTION_BILLING_CONFIRM_TIMEOUT_MS = 60_000;
 
 /**
- * The budget for a short transaction that WAITS on the season key — the
- * liability settings save, the post-import clear-up (#5190) and the billing
- * exceptions refresh (#5458). Prisma's
- * timeout counts the wait, so it must outlast a confirm's whole hold plus the
- * waiter's own writes; with the default 5 s an opt-in during a long confirm
- * would fail with P2028.
+ * The budget for a transaction that WAITS on the season key — the liability
+ * settings save, the post-import clear-up (#5190) and the billing exceptions
+ * refresh (#5458). Prisma's timeout counts the wait, so it must outlast a
+ * confirm's whole hold plus the waiter's own work; with the default 5 s an
+ * opt-in during a long confirm would fail with P2028. The refresh's own work is
+ * a whole-club preview, so a confirm queued behind it can in turn run out of
+ * its budget; the billing route answers either one's P2028 with a 503.
  */
 export const SUBSCRIPTION_BILLING_SEASON_WAITER_TIMEOUT_MS =
   SUBSCRIPTION_BILLING_CONFIRM_TIMEOUT_MS + 30_000;

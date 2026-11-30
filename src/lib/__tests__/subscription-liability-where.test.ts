@@ -7,6 +7,7 @@ import type {
 import { describe, expect, it } from "vitest";
 
 import { matchesWhere } from "@/lib/__tests__/support/prisma-where";
+import { ROLE_VALUES } from "@/lib/member-roles";
 import {
   effectiveSubscriptionBehavior,
   isSubscriptionNotRequiredForMembershipType,
@@ -81,6 +82,14 @@ const ROLE_DEFAULTS: Array<{ club: string; roleDefaults: RoleDefaultSubscription
       { key: "FULL", subscriptionBehavior: "NOT_REQUIRED" },
     ]),
   },
+  {
+    club: "schools and non-members owe, the kiosk by age tier",
+    roleDefaults: roleDefaultSubscriptionBehaviors([
+      { key: "SCHOOL", subscriptionBehavior: "REQUIRED" },
+      { key: "NON_MEMBER", subscriptionBehavior: "REQUIRED" },
+      { key: "LODGE", subscriptionBehavior: "BASED_ON_AGE_TIER" },
+    ]),
+  },
 ];
 const SEEDED = ROLE_DEFAULTS[0]!.roleDefaults;
 const CASES = SETTINGS.flatMap((liabilitySettings) =>
@@ -88,7 +97,8 @@ const CASES = SETTINGS.flatMap((liabilitySettings) =>
 );
 
 const STORED_TIERS: AgeTier[] = ["CHILD", "YOUTH", "ADULT", "NOT_APPLICABLE"];
-const ROLES: Role[] = ["USER", "ADMIN"];
+// Every role, so each role's own default key is exercised (#5451).
+const ROLES: readonly Role[] = ROLE_VALUES;
 const ASSIGNMENTS: Array<MembershipTypeSubscriptionBehavior | null> = [
   null,
   "REQUIRED",
