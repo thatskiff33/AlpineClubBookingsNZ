@@ -21,6 +21,7 @@ import { unverifiedWriteMessage } from "@/lib/unverified-write-copy";
 import { formatCents } from "@/lib/utils";
 import { buildXeroContactUrl } from "@/lib/xero-links";
 import type { XeroCashCreditQueue, XeroCashCreditQueueRow } from "@/lib/xero-cash-credits";
+import { ConvertToCredit } from "./_components/convert-to-credit";
 
 /** What `GET /api/admin/xero/cash-credits` sends: the server's own shapes, with the instant as JSON text. */
 type QueueRow = XeroCashCreditQueueRow;
@@ -34,7 +35,10 @@ const KIND_LABEL: Record<QueueRow["kind"], string> = { OVERPAYMENT: "Overpayment
  * refresh the list from Xero. Above the list sits anything that went wrong
  * spending a document's credit on a booking's invoice or returning it
  * (`INV-PAY-168`): the failed operation's own message, the booking, and where
- * to retry. It is outside the table so a narrow screen never clips the message.
+ * to retry, and where the app's credit and Xero's balance disagree (#5204,
+ * owner decision 3). It is outside the table so a narrow screen never clips the
+ * message. Finance edit can convert a linked member's document into credit,
+ * for a second officer to approve (`ConvertToCredit`).
  */
 export default function XeroUnallocatedPaymentsPage() {
   const format = useClubFormat();
@@ -87,6 +91,7 @@ export default function XeroUnallocatedPaymentsPage() {
   }, [clearActionError, failAction]);
 
   const flagged = (queue?.rows ?? []).flatMap((row) => row.problems.map((problem) => ({ row, problem })));
+  const outOfStep = (queue?.rows ?? []).flatMap((row) => row.mismatches.map((mismatch) => ({ row, mismatch })));
 
   return (
     <div>
@@ -155,8 +160,28 @@ export default function XeroUnallocatedPaymentsPage() {
           </section>
         ) : null}
 
+        {outOfStep.length > 0 ? (
+          <section aria-labelledby="xero-unallocated-payments-mismatch" className="space-y-2">
+            <h2 id="xero-unallocated-payments-mismatch" className="text-sm font-medium">Out of step with the app</h2>
+            <ul className="space-y-2">
+              {outOfStep.map(({ row, mismatch }) => (
+                <li key={`${row.id}-${mismatch.kind}`} className="rounded-md border border-warning-6 bg-warning-3 px-3 py-2 text-sm text-warning-11">
+                  <p>{mismatch.message}</p>
+                  <p className="mt-1">
+                    <span className="font-medium">{formatCents(mismatch.cents, format)}</span>
+                    {" on the "}
+                    {KIND_LABEL[row.kind].toLowerCase()}
+                    {row.documentDate ? ` of ${formatStayDateOrNull(row.documentDate, format)}` : ""}
+                    {row.member ? `, ${row.member.name}` : ""}
+                  </p>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ) : null}
+
         {queue && queue.rows.length === 0 ? (
-          <EmptyState icon={Wallet} title="No unallocated payments" description="Xero showed no overpayment or prepayment with a balance left at the last refresh, and none needs attention." />
+          <EmptyState icon={Wallet} title="No unallocated payments" description="Xero showed no overpayment or prepayment with a balance left at the last refresh, and none needs attention or is out of step with the app." />
         ) : queue ? (
           <Card>
             <CardContent className="overflow-x-auto p-0">
@@ -168,6 +193,7 @@ export default function XeroUnallocatedPaymentsPage() {
                     <TableHead className="text-right">Balance</TableHead>
                     <TableHead>Member</TableHead>
                     <TableHead>Xero</TableHead>
+                    <TableHead>Credit</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -200,6 +226,19 @@ export default function XeroUnallocatedPaymentsPage() {
                         <a href={buildXeroContactUrl(row.xeroContactId, { shortCode })} target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">
                           Open contact in Xero
                         </a>
+                      </TableCell>
+                      <TableCell>
+                        <ConvertToCredit
+                          row={row}
+                          canEdit={canEdit}
+                          format={format}
+                          onRequested={(message) => {
+                            clearActionError();
+                            setRefreshStatus(message);
+                            void load();
+                          }}
+                          onFailed={failAction}
+                        />
                       </TableCell>
                     </TableRow>
                   ))}
