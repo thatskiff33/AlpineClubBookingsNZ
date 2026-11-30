@@ -134,6 +134,12 @@ What the site does with the mailbox, and what it does not:
 - It looks only at mail that arrived in the last 30 days, and a bounce counts
   only for an email the site sent within those 30 days, to the address the
   report names. A forged "bounce" from someone else cannot block a member.
+- One known limit (owner decision, 30 Nov 2026): a report counts only when it
+  returns the id the site recorded for the email. Rarely, when the site
+  re-sends an email that was stuck and the first attempt has already been
+  settled, it keeps no id for that copy. A bounce of that copy read from the
+  mailbox changes nothing. The address is still blocked by the next bounce of
+  an email the site did record. Amazon SES reports are not affected.
 - Warnings that a server is still trying ("delayed") change nothing. Spam
   complaints are not reported this way.
 - Changing the server or user name needs the password again. **Turn off

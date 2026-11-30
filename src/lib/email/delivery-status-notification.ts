@@ -152,7 +152,10 @@ function splitMultipart(body: string, boundary: string): BodyPart[] {
   let current: string[] | null = null;
   for (const line of body.split(/\r?\n/)) {
     const trimmed = line.trimEnd();
-    if (trimmed === `--${boundary}--`) {
+    // The closing delimiter may carry text after it on its line (RFC 2046
+    // 5.1.1: the boundary need only start the line); what follows is the
+    // epilogue, outside every part.
+    if (trimmed.startsWith(`--${boundary}--`)) {
       if (current) parts.push({ text: current.join("\r\n"), complete: true });
       return parts;
     }

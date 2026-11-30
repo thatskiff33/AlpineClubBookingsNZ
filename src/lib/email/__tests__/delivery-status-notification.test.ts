@@ -58,6 +58,14 @@ describe("parseDeliveryStatusNotification on each server's bounce", () => {
       recipient: { finalRecipient: "member@example.com", originalRecipient: null, action: "failed", status: "5.1.1" },
       messageId: "<a4c81d07-closed-at-boundary-sample@club.example.org>",
     },
+    {
+      // The closing delimiter carries text after it on its line, which RFC 2046
+      // (5.1.1) still counts as the delimiter, and an epilogue follows that looks
+      // like another recipient: it is outside the report and never read.
+      name: "close-delimiter-trailing-text.txt",
+      recipient: { finalRecipient: "member@example.com", originalRecipient: null, action: "failed", status: "5.1.1" },
+      messageId: "<6d3e9b10-epilogue-sample@club.example.org>",
+    },
   ])("reads the recipient, the outcome and the returned Message-ID from $name", ({ name, recipient, messageId }) => {
     expect(parseDeliveryStatusNotification(sample(name))).toEqual({
       recipients: [recipient],

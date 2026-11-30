@@ -12,6 +12,8 @@
  * 4. Two runs reading one temporary bounce at once, both having found its
  *    email still unmarked: one marks it and writes the suppression, the other
  *    writes nothing, and neither fails on the suppression's unique address.
+ *    A run whose email another writer marks while it waits on the row writes
+ *    no suppression at all.
  * 5. The bounce report is marked as read and no other message is. Of mail
  *    that is not a bounce report only a count is stored: it moves with the
  *    read position, so a later run adds only what is new and two runs that
@@ -269,6 +271,26 @@ let resetCache: (typeof import("@/lib/integration-credentials"))["resetIntegrati
     await release();
 
     await expectCountedOnce(named.id, await both);
+  });
+
+  it("writes no suppression when another writer marks the email while the run waits to", async () => {
+    const named = await sent(NAMED_ID);
+    await nameMailbox();
+    // The run finds the email unmarked, then queues on its row. The holder
+    // marks it (as another report of the same email would) and commits, so the
+    // run's guarded mark moves nothing. A permanent bounce is used: were its
+    // suppression written anyway, the address would be blocked at once.
+    const release = await holdRowLock(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "EmailLog" WHERE id = ${named.id} FOR UPDATE`;
+      await tx.emailLog.update({ where: { id: named.id }, data: { status: "BOUNCED" } });
+    });
+    const run = runBounceMailboxJob({ open: fakeMailbox([{ uid: 12n, raw: postfixBounce(NAMED_ID) }]) });
+    await waitForLockWaiters(1, "EmailLog");
+    await release();
+
+    await expect(run).resolves.toMatchObject({ status: "SUCCESS", bouncesApplied: 0 });
+    expect(await statusOf(named.id)).toBe("BOUNCED");
+    expect(await suppression()).toBeNull();
   });
 
   it("counts one temporary bounce once across runs started together, round after round", async () => {

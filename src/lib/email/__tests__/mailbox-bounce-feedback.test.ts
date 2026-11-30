@@ -34,7 +34,7 @@ type Suppression = {
   [key: string]: unknown;
 };
 
-const store = vi.hoisted(() => ({ rows: [] as Row[], suppressions: [] as Suppression[] }));
+const store = vi.hoisted(() => ({ rows: [] as Row[], suppressions: [] as Suppression[], txDelegates: [] as object[] }));
 
 function matches(row: Record<string, unknown>, where: Record<string, unknown>): boolean {
   return Object.entries(where).every(([key, condition]) => {
@@ -91,10 +91,18 @@ vi.mock("@/lib/prisma", () => {
       ...client,
       // One transaction, as PostgreSQL runs it: every write in it lands, or,
       // when the work throws, none does.
+      // The work is handed its own client, as Prisma's is: the same stand-in
+      // methods, reached through delegates of their own, so a test can tell from
+      // a call's `this` whether it ran inside the transaction or on the shared client.
       $transaction: vi.fn(async (work: (tx: typeof client) => Promise<unknown>) => {
         const before = structuredClone({ rows: store.rows, suppressions: store.suppressions });
+        const tx = {
+          emailLog: Object.create(client.emailLog) as typeof client.emailLog,
+          emailSuppression: Object.create(client.emailSuppression) as typeof client.emailSuppression,
+        };
+        store.txDelegates = [tx.emailLog, tx.emailSuppression];
         try {
-          return await work(client);
+          return await work(tx);
         } catch (error) {
           store.rows = before.rows;
           store.suppressions = before.suppressions;
@@ -144,6 +152,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   store.rows = [];
   store.suppressions = [];
+  store.txDelegates = [];
 });
 
 describe("applyMailboxBounce", () => {
@@ -216,6 +225,23 @@ describe("applyMailboxBounce", () => {
     const markedAt = vi.mocked(prisma.emailLog.updateMany).mock.invocationCallOrder[0];
     const suppressedAt = vi.mocked(prisma.emailSuppression.create).mock.invocationCallOrder[0];
     expect(markedAt).toBeLessThan(suppressedAt);
+  });
+
+  it("writes the mark and the suppression through the transaction's client, never the shared one", async () => {
+    store.rows = [sentRow({ id: "first", messageId: POSTFIX_ID })];
+    await applyMailboxBounce(sample("postfix-permanent.txt"), NOW);
+
+    // A write on the shared client would commit on its own even when the
+    // transaction rolls back, leaving a suppression with no mark (or the reverse).
+    const [txEmailLog, txSuppression] = store.txDelegates;
+    expect(vi.mocked(prisma.emailLog.updateMany).mock.contexts).toEqual([txEmailLog]);
+    const suppressionCalls = [
+      ...vi.mocked(prisma.emailSuppression.findUnique).mock.contexts,
+      ...vi.mocked(prisma.emailSuppression.create).mock.contexts,
+      ...vi.mocked(prisma.emailSuppression.update).mock.contexts,
+    ];
+    expect(suppressionCalls.length).toBeGreaterThanOrEqual(2);
+    for (const context of suppressionCalls) expect(context).toBe(txSuppression);
   });
 
   it("writes no suppression when another run marked the email first, so one temporary bounce is counted once", async () => {
