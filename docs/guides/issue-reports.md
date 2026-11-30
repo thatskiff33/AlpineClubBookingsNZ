@@ -46,6 +46,20 @@ what you see instead and why.
    **Reopen** a resolved one. Use **Delete** on a retained screenshot to remove
    it once it's no longer needed.
 
+### The alert officers receive
+
+Each new report emails the officers who receive **Reported issues** alerts.
+Its **Page** line is the page address the site stored, on the site's own
+address, and its button opens that page. The page title is shown on a line of
+its own, **Page title**, only when the member's browser sent one: the title is
+text the browser supplies, so it never stands in for the address.
+
+A page title or description containing a NUL character (a control character
+PostgreSQL cannot store) is refused when the member submits, with the message
+"Text cannot contain the NUL character", rather than failing as a server error.
+The same rule covers what an officer types when deciding a report: the
+resolution note and the reason for deleting a screenshot early.
+
 ### Screenshots taken by an officer
 
 Support access can be handed out on its own: an officer can be given it to work

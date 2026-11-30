@@ -36,8 +36,8 @@ import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
 import {
   APPROVED_EMAIL_TEMPLATE_TOKEN_SET,
   EMAIL_TEMPLATE_DEFINITIONS,
-  getSensitiveEmailSubjectTokens,
 } from "@/lib/email-message-registry";
+import { getSensitiveEmailSubjectTokens } from "@/lib/email-sensitive-subject-tokens";
 import { TOKEN_LINK_PATHS, TOKEN_LINK_TEMPLATES } from "@/lib/email-token-links";
 import { SENSITIVE_EMAIL_LOG_TEMPLATES } from "@/lib/email/internal";
 

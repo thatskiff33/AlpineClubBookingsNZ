@@ -2,12 +2,11 @@ import { describe, expect, it } from "vitest";
 import { duplicateCaptureKeptAction } from "@/lib/duplicate-capture-kept-note";
 import {
   EMAIL_TEMPLATE_DEFINITIONS,
-  SENSITIVE_EMAIL_SUBJECT_TOKEN_SET,
-  getSensitiveEmailSubjectTokens,
   getDefaultDeliveryMode,
   getEmailTemplateDefinition,
   isAdminSystemTemplate,
 } from "@/lib/email-message-registry";
+import { SENSITIVE_EMAIL_SUBJECT_TOKEN_SET, getSensitiveEmailSubjectTokens } from "@/lib/email-sensitive-subject-tokens";
 import {
   neutraliseSensitiveSubjectContent,
   renderTemplateString,

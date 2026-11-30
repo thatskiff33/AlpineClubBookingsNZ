@@ -23,9 +23,9 @@ import {
 import logger from "@/lib/logger";
 import {
   APPROVED_EMAIL_TEMPLATE_TOKEN_SET,
-  getSensitiveEmailSubjectTokens,
   getEmailTemplateDefinition,
 } from "@/lib/email-message-registry";
+import { getSensitiveEmailSubjectTokens } from "@/lib/email-sensitive-subject-tokens";
 import { findBracketAnnotations } from "@/lib/email-message-token-contract";
 import { randomUUID } from "crypto";
 import { prisma } from "@/lib/prisma";
