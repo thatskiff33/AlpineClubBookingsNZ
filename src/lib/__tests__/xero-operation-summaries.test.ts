@@ -239,6 +239,22 @@ describe("summarizeXeroOperation — queued outbox payloads", () => {
     expect(factValue(summary!, "Recovery phase")).toBe("PROVIDER_VERIFIED");
   });
 
+  it("summarizes a queued overpayment return (#5204)", () => {
+    const summary = summarizeXeroOperation({
+      entityType: "ALLOCATION",
+      operationType: "DELETE",
+      requestPayload: {
+        queueType: "APPLIED_CREDIT_CASH_RETURN",
+        bookingId: "booking-abcdefghijklmno",
+        restorationCreditId: "credit-abcdefghijklmno",
+        clearReturnedCents: false,
+      },
+      responsePayload: null,
+    }, CLUB_FORMAT_TEST);
+    expect(summary?.title).toBe("Queued: return overpayment credit from Xero invoice");
+    expect(factValue(summary!, "Booking")).toBeTruthy();
+  });
+
   it("summarizes a queued membership-cancellation contact", () => {
     const summary = summarizeXeroOperation({
       entityType: "CONTACT",

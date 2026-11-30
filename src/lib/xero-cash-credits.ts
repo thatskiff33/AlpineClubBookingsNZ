@@ -2,8 +2,10 @@
  * #5204: the app's view of money a contact paid the club in Xero that no invoice
  * has taken yet: receive overpayments and receive prepayments that still have a
  * balance. This module refreshes the `XeroCashCredit` snapshot from Xero and
- * reads it back as the finance queue. It is READ-ONLY toward Xero, and in this
- * release nothing turns a document into credit.
+ * reads it back as the finance queue. It is READ-ONLY toward Xero: spending a
+ * document's credit on a booking invoice and returning it are
+ * `xero-cash-credit-allocation.ts`, and the queue only shows where one of those
+ * needs finance (`xero-cash-credit-problems.ts`, `INV-PAY-168`).
  *
  * THE REFRESH IS ALL OR NOTHING. Every page of both kinds is read before any
  * row is written; a failed or unreadable page throws and changes nothing. Only
@@ -36,6 +38,7 @@ import { providerAmountToCents } from "@/lib/money-provider-amount";
 import { utcDateOnlyString } from "@/lib/club-time/intl";
 import { memberDisplayName } from "@/lib/member-serialization";
 import { callXeroApi, getAuthenticatedXeroClient } from "@/lib/xero-api-client";
+import { listXeroCashCreditProblems, type XeroCashCreditProblem } from "@/lib/xero-cash-credit-problems";
 import { getXeroErrorStatusCode } from "@/lib/xero-error-shape";
 import { xeroCalendarDateAsDateOnly } from "@/lib/xero-provider-dates";
 import { DEFAULT_XERO_SYNC_SCOPE as CURSOR_SCOPE } from "@/lib/xero-sync-cursors";
@@ -289,6 +292,18 @@ export async function refreshXeroCashCredits(
   return applyXeroCashCreditSnapshot(documents, readStartedAt, deps.db);
 }
 
+/** One thing finance has to look at on a document's credit, as the queue shows it. */
+export interface XeroCashCreditQueueProblem {
+  kind: XeroCashCreditProblem["kind"];
+  bookingId: string;
+  /** The cents the problem holds up. */
+  cents: number;
+  /** The failed operation's stored message, else the app's own words. */
+  message: string;
+  /** The failed operation to retry once the cause is fixed, where there is one. */
+  operationId: string | null;
+}
+
 export interface XeroCashCreditQueueRow {
   id: string;
   kind: XeroCashCreditKind;
@@ -300,6 +315,8 @@ export interface XeroCashCreditQueueRow {
   totalCents: number;
   remainingCents: number;
   member: { id: string; name: string } | null;
+  /** Spends and returns of this document's credit that failed or were never confirmed (`INV-PAY-168`). */
+  problems: XeroCashCreditQueueProblem[];
 }
 
 export interface XeroCashCreditQueue {
@@ -308,11 +325,28 @@ export interface XeroCashCreditQueue {
   refreshedAt: Date | null;
 }
 
-/** The open documents, oldest first, each with the member whose contact it is. */
+/** One line per booking and cause: two lots backed by one document share a booking's failure. */
+function queueProblemsOf(problems: XeroCashCreditProblem[]): XeroCashCreditQueueProblem[] {
+  const merged = new Map<string, XeroCashCreditQueueProblem>();
+  for (const { kind, bookingId, cents, message, operation } of problems) {
+    const key = `${kind}:${bookingId}:${operation?.id ?? ""}`;
+    const seen = merged.get(key);
+    merged.set(key, seen ? { ...seen, cents: seen.cents + cents } : { kind, bookingId, cents, message, operationId: operation?.id ?? null });
+  }
+  return [...merged.values()];
+}
+
+/**
+ * The open documents, oldest first, each with the member whose contact it is.
+ * A document with a problem is listed even when Xero shows it fully used: a
+ * failed return is exactly a document whose balance has not come back.
+ */
 export async function listXeroCashCreditQueue(db: typeof prisma = prisma): Promise<XeroCashCreditQueue> {
+  const problems = await listXeroCashCreditProblems(db);
+  const flaggedIds = [...new Set(problems.map((problem) => problem.xeroCashCreditId))];
   const [documents, cursor] = await Promise.all([
     db.xeroCashCredit.findMany({
-      where: { remainingCents: { gt: 0 } },
+      where: flaggedIds.length === 0 ? { remainingCents: { gt: 0 } } : { OR: [{ remainingCents: { gt: 0 } }, { id: { in: flaggedIds } }] },
       orderBy: [{ documentDate: { sort: "asc", nulls: "last" } }, { xeroDocumentId: "asc" }],
     }),
     db.xeroSyncCursor.findUnique({
@@ -340,6 +374,7 @@ export async function listXeroCashCreditQueue(db: typeof prisma = prisma): Promi
         totalCents: document.totalCents,
         remainingCents: document.remainingCents,
         member: member ? { id: member.id, name: memberDisplayName(member) } : null,
+        problems: queueProblemsOf(problems.filter((problem) => problem.xeroCashCreditId === document.id)),
       };
     }),
   };

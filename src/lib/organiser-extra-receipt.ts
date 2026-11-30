@@ -11,11 +11,13 @@ import { CAPTURED_TRANSACTION_STATUS_LIST } from "@/lib/payment-transaction-stat
 import { LEDGER_ROWS_NEWEST_FIRST, LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
 import { ORGANISER_SHARE_RECEIPT_REASON, ORGANISER_EXTRA_RECEIPT_REASON, organiserExtraPaidPriceCents, readOrganiserExtraState, type OrganiserExtraInvoice } from "@/lib/organiser-extra-state";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
+import { NO_APP_CASH_ALLOCATIONS } from "@/lib/xero-inbound/invoice-cash-evidence";
 
 export async function syncOrganiserExtraInvoiceCash(invoice: Invoice): Promise<void> {
   if (!invoice.invoiceID) return;
   const { quantifyXeroInvoiceCashCents } = await import("@/lib/xero-inbound/invoice-paid-effects");
-  const cash = quantifyXeroInvoiceCashCents(invoice);
+  // #5204: member credit is never spent on an organiser's extra invoice, so nothing listed on it is the app's own.
+  const cash = quantifyXeroInvoiceCashCents(invoice, NO_APP_CASH_ALLOCATIONS);
   const cashCents = cash.knownCents;
   if (!cash.complete || cashCents < 0) throw new Error("Organiser extra invoice has no readable cash figure");
   const links = await prisma.xeroObjectLink.findMany({ where: { xeroObjectType: "INVOICE", xeroObjectId: invoice.invoiceID, localModel: "BookingModification", role: "SUPPLEMENTARY_INVOICE", active: true }, select: { localId: true, metadata: true } });
