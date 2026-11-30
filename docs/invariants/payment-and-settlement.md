@@ -4617,22 +4617,22 @@ and what the primary invoice bills), **`INV-PAY-136`** (the edit's claim),
 - **The two booking money censuses run every night, read-only** (#4910). The
   `booking-money-census` job (05:30 club time) calls
   `censusBookingLedgerProjection` and `censusBookingMoneyReconciliation` as
-  they are: one census, one definition of every class. It reads the zone and
-  `journalInactive` outside the snapshots, takes no lock, repairs nothing.
-  It writes only its `CronJobRun` row (a bounded summary: verdict, counts
-  per class, up to 20 booking ids per class, the price check's totals),
-  once-ever claims in `AlertCooldown`, and the alert's email rows.
+  they are. It reads the zone and `journalInactive` outside the snapshots,
+  takes no lock, repairs nothing. It writes only its `CronJobRun` row (a
+  bounded summary: verdict, counts and up to 20 booking ids per class),
+  alert claims in `AlertCooldown`, and the alert's email rows.
 - **Only drift is emailed, once** (owner decision, 28 Nov 2026). A finding
   is a census class on a booking; one admin email names each new drift
-  finding, never again. Known classes are never emailed. A send that
-  reached nobody is retried; its run warns on Background Jobs.
+  finding, never again. One instance at a time runs the alert step;
+  another skips it. Known classes are never emailed. A send that reached
+  nobody is retried; its run warns on Background Jobs.
 - **No acknowledgements on the server.** Every finding is reported. Drift
   (disagreements, coverage gaps, integrity findings, any other closed-gate
   reason) is a critical Stuck States item; known-class instances are an
   info item, the census's unacknowledged count, outside the sidebar's count.
 - **A check that stopped never reads as clean.** A failed or stale latest
   run (the cron-health classifier's answer) shows "Money check did not run",
-  beside the last good run's findings.
+  beside the last good run's findings, without the error text.
 - **The credit faults are on Stuck States too.** Members with a negative
   credit balance and cancelled bookings still holding applied credit each
   have their own item, read as the credit reconciliation reads them; that
