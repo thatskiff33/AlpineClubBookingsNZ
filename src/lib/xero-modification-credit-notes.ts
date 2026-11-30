@@ -175,7 +175,7 @@ export async function createXeroCreditNoteForModification(params: {
     }
   }
 
-  // #5204 (`INV-PAY-164`): no note gets past an overpayment return that has not succeeded.
+  // #5204 (`INV-PAY-166`): no note gets past an overpayment return that has not succeeded.
   await holdNoteForUnfinishedCashReturn(booking.payment.id, syncOperation);
 
   // #3954 round 6: a reduction's billed-offset note is raised AFTER the edit's
@@ -523,7 +523,7 @@ export async function createXeroCreditNoteForModification(params: {
 }
 
 /**
- * #5204 (`INV-PAY-164`): an overpayment return on this payment removes cents
+ * #5204 (`INV-PAY-166`): an overpayment return on this payment removes cents
  * from the invoice, and every note on the booking - a clearing note above all
  * - is sized on the invoice that return leaves. While it is on its way the
  * note waits (PENDING again); once Xero has refused it, the note fails, held,
