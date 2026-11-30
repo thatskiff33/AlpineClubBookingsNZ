@@ -1025,7 +1025,7 @@ the row-locking rules it is the sibling of.
 | `INV-OPS-017` | Third-party deployment and workflow container images require digest pins |
 | `INV-OPS-018` | First Bootstrap provisions restricted roles and a separate data key |
 | `INV-OPS-019` | Production deploys only a published annotated release tag, or a recorded override |
-| `INV-OPS-021` | Newer merges replace main's queued runs; releases tag published commits |
+| `INV-OPS-021` | Newer merges cancel main's runs, bar release merges; releases tag published commits |
 | `INV-OPS-022` | The documented Docker first install, seed included, is what CI runs |
 
 ## Product Configuration
@@ -1099,6 +1099,7 @@ headings the index keeps verbatim.
 | `INV-AUTH-011` | Address sign-in limits exempt signout/session; refusals show a network wait |
 | `INV-AUTH-012` | Officers use an app or passkey after grace |
 | `INV-AUTH-013` | Password work off the event loop; unusable placeholders; proof-time upgrade; refusal top-up |
+| `INV-AUTH-014` | An authenticator code is accepted once, by one guarded claim |
 
 ## AI App Connections
 

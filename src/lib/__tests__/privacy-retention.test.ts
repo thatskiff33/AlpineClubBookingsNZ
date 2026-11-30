@@ -258,10 +258,11 @@ describe("privacy retention selection and execution", () => {
   it("records the second factor's clear under the named job, in the anonymising transaction (INV-PRIV-020)", async () => {
     const s = store();
     s.settings.anonymiseMembersEnabled = true;
-    s.data.member.push(member("enrolled", { twoFactorEnabled: true, twoFactorMethod: "TOTP", totpSecret: "ciphertext" }));
+    s.data.member.push(member("enrolled", { twoFactorEnabled: true, twoFactorMethod: "TOTP", totpSecret: "ciphertext", totpLastAcceptedStep: 59_428_800 }));
     s.data.twoFactorRecoveryCode.push({ id: "code", memberId: "enrolled" });
     expect(await runFormerMemberAnonymisationJob({ db: s.db, now: NOW })).toMatchObject({ anonymised: 1 });
-    expect(s.data.member[0]).toMatchObject({ twoFactorEnabled: false, twoFactorMethod: null, totpSecret: null });
+    // #5610: the accepted step goes with the secret.
+    expect(s.data.member[0]).toMatchObject({ twoFactorEnabled: false, twoFactorMethod: null, totpSecret: null, totpLastAcceptedStep: null });
     expect(s.data.twoFactorRecoveryCode).toEqual([]);
     const actions = vi.mocked(createAuditLog).mock.calls.map(([event]) => event.action);
     expect(actions).toEqual(["security.two_factor.cleared", "privacy.retention.member_anonymised"]);

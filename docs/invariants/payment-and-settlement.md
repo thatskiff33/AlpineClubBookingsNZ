@@ -2923,7 +2923,7 @@ _Legacy: settles tasks raised before #4317._
     one in flight; then note once under the approval row
     (`:note-after-receipt`). Cash evidence counts it once noted.
   - A superseded intent's row closes whole, only while its charge holds exactly
-    that. Group organiser rows are refused (`INV-PAY-153`).
+    that. Group organiser rows: `INV-PAY-153`.
   - **Refused** (#4492, `paidAnotherWayRefusal`, list and close; 409, no writes,
     stays listed): a failed-later sibling; a plan-less superseded row until its
     sizing refund is card-paid; a dead failed-later row a superseded send
@@ -4185,8 +4185,8 @@ the `organiser-extra-*` suites and `xero-booking-repair-organiser-billing.test.t
   account. A bank-transfer refund credit note for the whole close records what
   was paid. A close with no cover queues only the bank note.
 - The invoice is coded like the note it undoes (`hutFeeRefunds`, GST
-  inclusive), paid in full into the Stripe bank account, never emailed, never
-  allocated, and never stored on `Payment.xeroInvoiceId`. It is dated the club
+  inclusive), paid in full into the Stripe bank account, never emailed, allocated or
+  stored on `Payment.xeroInvoiceId`. It is dated the club
   day of the close. A lock on or after that day dates the invoice and its
   payment the next open day and keeps the close day in the reference. A voided
   or deleted one is not raised again.
@@ -4198,7 +4198,7 @@ the `organiser-extra-*` suites and `xero-booking-repair-organiser-billing.test.t
 - A later close's cover counts earlier closes' unlinked bank notes and
   live unlinked reversals as posted, so worker order never changes it.
 - The close does not store `paidAnotherWayCardNoteCover`. A capacity-race
-  shortfall still does.
+  shortfall still does. Reopened joiner refunds count whole (#5267).
 - Both rows go in the close's transaction, after the record and the money
   line, under the locks already held. Either enqueue refusing throws, so
   neither commits. No new advisory lock. Xero is called after commit.
@@ -4272,26 +4272,26 @@ Proven by `cancellation-credit-event.realdb.test.ts` and `member-credit.test.ts`
   - Per-joiner: a live refund under the row's key is recorded by the
     executor's record step; nobody is paid again. A live unkeyed refund of the
     same amount: 409. Else the bank payment: the child's mirror, a COMPLETED
-    hand-back (`:no-xero-note`), its `BANK_REFUND` line, `REFUNDED` (not on an
-    appeal), no `PaymentRefund`; refused while the group cancels.
-  - Whole-group: the plan's one unkeyed refund: flip the settlement, mirrors
-    with card notes. Already refunded: only finish mirrors. No refund: flip,
-    and mirrors without card notes under `legacyGroupRefundPaidByBank`'s
-    note, so plan refund lines are `BANK_REFUND`. Mirrors short of the plan,
-    or any other live refund: 409.
-  - A bank payment emails officers to credit the group's invoice in Xero by
-    hand (`INV-PAY-137`). Every outcome is audited (`payment`).
+    hand-back, its `BANK_REFUND` line, `REFUNDED` (not on an appeal), no
+    `PaymentRefund`; refused while the group cancels.
+  - Whole-group: the plan's one unkeyed refund: flip, mirrors with card
+    notes. Already refunded: finish mirrors. No refund: flip, mirrors
+    without card notes under `legacyGroupRefundPaidByBank`'s note (plan
+    lines `BANK_REFUND`), and a lineless record per joiner
+    (`:child:<booking>`). Short mirrors, or another live refund: 409.
+  - **Xero** (#5267, 20 Nov): each record takes `INV-PAY-122`'s bank note on
+    its joiner's invoice, in-transaction; notes total the bank refund; no
+    email. All outcomes audited.
 - **Try the card again** (`tryOrganiserChildCardRefundAgain`) re-arms only a
-  per-joiner row, marked `rearmedAt` so its recovery is audited, and sends
-  nothing. It refuses (409) an unreadable intent, a
+  per-joiner row, marked `rearmedAt` (audited recovery), sending nothing. It refuses (409) an unreadable intent, a
   live refund under its key, an unkeyed one of its amount, or a moved amount;
   after a refused key it waits out Stripe's window (`organiserChildRearmAt`).
 - **One row, one winner**: `lockDeadCardRefundRow` (`accept`) and
   `deadRowClaimWhere`. No new lock key.
 - Limit: a refund Stripe makes after the read can sit beside a bank payment;
   these rows are not on the paid-back-twice list.
-- Proven by `card-refund-group-settle.test.ts`,
-  `card-refund-group-settle.realdb.test.ts` and `dead-card-refunds-panel.test.tsx`.
+- Proven by `card-refund-group-settle.test.ts`, its `.realdb` suite and
+  `dead-card-refunds-panel.test.tsx`.
 
 ## INV-PAY-154
 
@@ -4593,18 +4593,18 @@ and what the primary invoice bills), **`INV-PAY-136`** (the edit's claim),
   due: no ask, no invoice. The "Booking Modified" email names it as the
   amount now due (`internetBankingAskSentence`), with the payment reference;
   a linked booking's edit keeps "additional". Nothing is minted.
-- **The bill.** After commit, the edit queues the primary invoice, unemailed
-  (`XERO_INVOICE_EMAIL_ASKED_BY_EDIT`: Xero's email precedes the allocation
-  and would show the gross), then the applied-credit allocation, only behind
-  an invoice operation. Never a supplementary invoice without a link. With
-  Xero off nothing is queued, F20's $0 invoice included; the email still goes
-  (`INV-INT-040`).
+- **The bill.** After commit, the edit queues the primary invoice unemailed
+  (`XERO_INVOICE_EMAIL_ASKED_BY_EDIT`: Xero's email precedes the allocation,
+  showing the gross; an earlier `PENDING`/`FAILED` create takes it, #5552), then the
+  applied-credit allocation, only behind an invoice operation. Never a
+  supplementary invoice without a link. Xero off: nothing queued, F20's $0
+  invoice too; the email goes (`INV-INT-040`).
 - **Once.** The edit's claim on the unlinked row (`INV-PAY-136`) puts its fee
   on that invoice or, where its create read the booking first, on the one gap
   invoice the create raises. A later, linked edit gets its own supplementary
   invoice.
-- **Locks.** None new: the credit read runs after the edit's locks, the
-  enqueues after commit.
+- **Locks.** None new: the credit read follows the edit's locks; enqueues
+  follow commit.
 - Pinned by `ib-unlinked-fee-ask.realdb.test.ts`,
   `ib-unlinked-guest-add-ask.realdb.test.ts`,
   `booking-primary-invoice-claim.test.ts`,

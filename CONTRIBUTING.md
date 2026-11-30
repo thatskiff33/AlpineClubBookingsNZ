@@ -564,12 +564,12 @@ head, and an empty failure list is not a passing run (#2641).
 
 #### Finding which merge broke main
 
-A newer merge may replace `main`'s queued runs of CI, E2E, Money coverage and
-Docs link check (`INV-OPS-021`, #5356). A run that has started always
-finishes, and the newest `main` commit gets its full set (step 3 has the one
-exception), but the commits in between can have no run. So when `main` goes
-red, the first red run may cover several merges. To find the one that broke
-it:
+A newer merge cancels `main`'s running and queued runs of CI, E2E, Money
+coverage and Docs link check, except a release merge's, which has a group of
+its own and always finishes (`INV-OPS-021`, owner decision 29 Nov 2026). The
+newest `main` commit's run finishes unless a re-run cancels it (step 3), but
+the commits in between can have no result. So when `main` goes red, the first
+red run may cover several merges. To find the one that broke it:
 
 1. List the runs that were replaced or cancelled, with their commits:
 
@@ -583,14 +583,16 @@ it:
 2. Take the cancelled runs whose commits sit between the last green `main`
    commit and the first red one (`git log --first-parent --oneline <green>..<red>`).
 3. Re-run them oldest first with `gh run rerun <run-id>`. A re-run joins the
-   same queue as new merges and replaces whatever is pending there, including
-   the newest `main` commit's run. So start each re-run only when no run of
-   that workflow is pending on `main`
-   (`gh run list --workflow ci.yml --branch main --status pending`), and if one
-   was replaced anyway, re-run it last. The first commit whose re-run goes red
-   is the merge that broke `main`. "Re-run failed jobs" on a `main` run, for
-   example after a flaky shard, has the same effect: it joins that queue and
-   replaces whatever is pending, so check for a pending run first there too.
+   same group as new merges: it cancels the run in progress there, including
+   the newest `main` commit's, and the next merge or re-run cancels it. So
+   start each re-run only when no run of that workflow is queued or in
+   progress on `main` (`gh run list --workflow ci.yml --branch main --limit 5`),
+   and if the newest commit's run was cancelled anyway, re-run it last. The
+   first commit whose re-run goes red is the merge that broke `main`. "Re-run
+   failed jobs" on a `main` run, for example after a flaky shard, has the same
+   effect: it joins that group and cancels the run in progress, so check
+   first there too. A release merge's run is in its own group, so its re-run
+   cancels nothing.
 
 The push-only gates in `verify` and `Migration drift check` already judge
 those merges together: a push to `main` is judged from the last commit whose
@@ -599,7 +601,7 @@ commit` says which commit that was. Judged together, they can fail where each
 merge alone passed: two merges that each declared a `size-allowances.d/` entry
 for the same file, an allowance a later merge made unnecessary, or an expand
 and its contract migration landing in the same window. To judge them one at a time,
-re-run the replaced run of the earlier merge, and once it has finished, re-run
+re-run the cancelled run of the earlier merge, and once it has finished, re-run
 the failed job: it then judges from that commit.
 
 To rename a gate step or its job (`verify`'s `Check doc index integrity

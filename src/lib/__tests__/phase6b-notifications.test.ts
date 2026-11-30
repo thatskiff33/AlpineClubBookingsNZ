@@ -462,8 +462,15 @@ describe("N-11: retryFailedEmails", () => {
         lastAttemptAt: expect.any(Date),
       }),
     });
-    expect(mockPrisma.emailLog.update).toHaveBeenCalledWith({
-      where: { id: "log-fail-1" },
+    // #5569: the SENT write is guarded on the row still being this run's claim.
+    expect(mockPrisma.emailLog.updateMany).toHaveBeenLastCalledWith({
+      where: {
+        id: "log-fail-1",
+        status: "QUEUED",
+        handoverState: "STARTED",
+        attempts: 2,
+        lastAttemptAt: expect.any(Date),
+      },
       data: expect.objectContaining({
         status: "SENT",
       }),
