@@ -465,6 +465,8 @@ describe("typecheck project coverage", () => {
     }
   });
 
+  // A whole TypeScript program over every production root: 29s alone under
+  // `--coverage` on a 2-CPU sandbox, and over 30s on main's coverage shards.
   it("keeps ratchet-excluded test paths out of the production source graph", () => {
     const productionRoots = tracked
       .filter(isProductionFile)
@@ -548,7 +550,7 @@ describe("typecheck project coverage", () => {
         `${declaration} must declare exactly the exports of ${module}`,
       ).toEqual(runtime);
     }
-  }, AST_CENSUS_TIMEOUT_MS);
+  }, 30_000);
 
   it("refuses a Vitest-collected extension that TypeScript cannot load", () => {
     const unsupported = vitestTests.filter(
