@@ -407,4 +407,49 @@ describe("POST /api/admin/image-library", () => {
     expect(data.contentType).toBe("image/gif");
     expect([data.width, data.height]).toEqual([1, 1]);
   });
+
+  // #5360: Inkscape and Illustrator write a plain DOCTYPE ahead of the root.
+  // The type check skips only a plain one; the cleaner removes it.
+  const SVG_BODY = '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="20"><rect width="10" height="20"/></svg>';
+  const SVG_DTD = '<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">';
+
+  function svgUpload(text: string) {
+    return POST(uploadRequest(new File([Buffer.from(text, "utf8")], "drawing.svg", { type: "image/svg+xml" })));
+  }
+
+  it("accepts an SVG with a plain DOCTYPE and stores it cleaned, without the DOCTYPE (#5360)", async () => {
+    const response = await svgUpload(
+      `<?xml version="1.0" encoding="UTF-8"?>\n<!-- Generator: an editor -->\n${SVG_DTD}\n<!-- drawing -->\n${SVG_BODY}`,
+    );
+
+    expect(response.status).toBe(201);
+    const data = mocks.mediaImageCreate.mock.calls[0][0].data;
+    const stored = Buffer.from(data.data as Uint8Array).toString("utf8");
+    expect(data.contentType).toBe("image/svg+xml");
+    expect(stored).not.toMatch(/DOCTYPE|Generator|<\?xml/);
+    expect(stored.startsWith("<svg ")).toBe(true);
+    expect([data.width, data.height]).toEqual([10, 20]);
+  });
+
+  it.each([
+    ["an internal subset declaring an entity", `<!DOCTYPE svg [<!ENTITY lol "lol">]>${SVG_BODY}`],
+    // No `<` inside, so only the internal-subset check can refuse it: a
+    // parameter-entity reference is how an external entity is pulled in.
+    ["an internal subset referencing a parameter entity", `<!DOCTYPE svg [ %remote; ]>${SVG_BODY}`],
+    ["an empty internal subset", `<!DOCTYPE svg []>${SVG_BODY}`],
+    ["an entity declaration outside any DOCTYPE", `<!ENTITY lol "lol">${SVG_BODY}`],
+    ["a DOCTYPE for another root", `<!DOCTYPE html>${SVG_BODY}`],
+    ["a DOCTYPE with no root name", `<!DOCTYPE>${SVG_BODY}`],
+    ["a second DOCTYPE", `<!DOCTYPE svg>${SVG_DTD}${SVG_BODY}`],
+    ["a DOCTYPE left open before a comment", `<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" <!-- c -->${SVG_BODY}`],
+    ["a DOCTYPE left open before the root", `<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN"\n${SVG_BODY}`],
+    ["a DOCTYPE never closed", `<!DOCTYPE svg PUBLIC "${"x".repeat(4000)}`],
+    ["a DOCTYPE running past the scanned start of the file", `<!DOCTYPE svg PUBLIC "${"x".repeat(2100)}">${SVG_BODY}`],
+  ])("refuses an SVG with %s before cleaning (#5360)", async (_case, text) => {
+    const response = await svgUpload(text);
+
+    expect(response.status).toBe(400);
+    expect((await response.json()).error).toMatch(/Unsupported or invalid image file/);
+    expect(mocks.mediaImageCreate).not.toHaveBeenCalled();
+  });
 });

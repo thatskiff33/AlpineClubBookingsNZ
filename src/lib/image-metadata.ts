@@ -62,12 +62,57 @@ function skipWhitespace(text: string, index: number): number {
   return next;
 }
 
+/** The index after any comments at `index`, or -1 for an unterminated one. */
+function skipComments(head: string, index: number): number {
+  let next = index;
+  while (head.startsWith("<!--", next)) {
+    const end = head.indexOf("-->", next + 4);
+    if (end === -1) {
+      return -1;
+    }
+    next = skipWhitespace(head, end + 3);
+  }
+  return next;
+}
+
+/**
+ * The index after a plain `<!DOCTYPE svg ...>` at `index` (#5360), `index`
+ * itself when there is no DOCTYPE, or -1 to refuse the file. Plain means an
+ * `svg` root and no internal subset: a `[` (where entity declarations live,
+ * the way to entity-expansion and external-entity attacks) is refused, as is
+ * a `<` or a DOCTYPE not closed within the scanned head. The cleaner drops
+ * the DOCTYPE either way.
+ */
+function skipPlainSvgDoctype(head: string, index: number): number {
+  if (!head.startsWith("<!DOCTYPE", index)) {
+    return index;
+  }
+  const name = skipWhitespace(head, index + 9);
+  if (name === index + 9 || !startsWithCaseInsensitive(head, "svg", name)) {
+    return -1;
+  }
+  const afterName = head[name + 3];
+  if (afterName === undefined || !/[\s>]/.test(afterName)) {
+    return -1;
+  }
+  const end = head.indexOf(">", name + 3);
+  if (end === -1) {
+    return -1;
+  }
+  const declaration = head.slice(name + 3, end);
+  if (declaration.includes("[") || declaration.includes("<")) {
+    return -1;
+  }
+  return skipWhitespace(head, end + 1);
+}
+
 /**
  * Check whether `head` is the start of an SVG document: optionally
- * preceded by a BOM, an XML prolog, and/or comments, followed by a
- * `<svg` root element. Written as a manual scanner (rather than a single
- * regex) to avoid catastrophic backtracking on adversarial input such as
- * many repeated, unterminated `<!--` sequences.
+ * preceded by a BOM, an XML prolog, comments and a plain DOCTYPE
+ * (`skipPlainSvgDoctype`), followed by a `<svg` root element. Written as a
+ * manual scanner (rather than a single regex) to avoid catastrophic
+ * backtracking on adversarial input such as many repeated, unterminated
+ * `<!--` sequences.
  */
 function isSvgPrefix(head: string): boolean {
   let index = 0;
@@ -84,16 +129,13 @@ function isSvgPrefix(head: string): boolean {
     index = skipWhitespace(head, end + 2);
   }
 
-  for (;;) {
-    if (!head.startsWith("<!--", index)) {
-      break;
-    }
-    const end = head.indexOf("-->", index + 4);
-    if (end === -1) {
-      return false;
-    }
-    index = skipWhitespace(head, end + 3);
-  }
+  // XML allows comments either side of the DOCTYPE, and one DOCTYPE at most.
+  index = skipComments(head, index);
+  if (index === -1) return false;
+  index = skipPlainSvgDoctype(head, index);
+  if (index === -1) return false;
+  index = skipComments(head, index);
+  if (index === -1) return false;
 
   if (!startsWithCaseInsensitive(head, "<svg", index)) {
     return false;
@@ -161,8 +203,8 @@ export function detectImageContentType(
   }
 
   // SVG is text, not a binary signature: look for an <svg> root element
-  // (optionally preceded by a BOM, XML prolog, and/or comments) within the
-  // first slice of the file.
+  // (optionally preceded by a BOM, XML prolog, comments and a plain DOCTYPE)
+  // within the first slice of the file.
   const head = bytes.subarray(0, 2048).toString("utf8");
   if (isSvgPrefix(head)) {
     return "image/svg+xml";
