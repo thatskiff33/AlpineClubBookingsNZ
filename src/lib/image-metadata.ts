@@ -421,18 +421,26 @@ export function measureImageStart(
   bytes: Buffer,
   contentType: AllowedMediaImageContentType,
 ): ImageStartMeasurement {
+  let stored: ImageDimensions | null;
   try {
-    const stored = extractStoredDimensions(bytes, contentType);
-    const orientation = readOrientation(bytes, contentType);
-    const reached = orientation !== "not-reached";
-    const swaps = reached && orientationSwapsSides(orientation);
-    return {
-      dimensions: stored && swaps ? { width: stored.height, height: stored.width } : stored,
-      complete: reached && (stored !== null || contentType !== "image/jpeg"),
-    };
+    stored = extractStoredDimensions(bytes, contentType);
   } catch {
     return { dimensions: null, complete: contentType !== "image/jpeg" };
   }
+  let orientation: OrientationReading;
+  try {
+    orientation = readOrientation(bytes, contentType);
+  } catch {
+    // An unreadable Orientation never hides the stored size: the member-photo
+    // route's dimension backstop reads it (either way round, the same check).
+    orientation = null;
+  }
+  const reached = orientation !== "not-reached";
+  const swaps = orientation !== "not-reached" && orientationSwapsSides(orientation);
+  return {
+    dimensions: stored && swaps ? { width: stored.height, height: stored.width } : stored,
+    complete: reached && (stored !== null || contentType !== "image/jpeg"),
+  };
 }
 
 /**
