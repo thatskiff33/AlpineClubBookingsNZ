@@ -2267,17 +2267,24 @@ describe("advisory lock guard (#182 / H1 regression class)", { timeout: CENSUS_T
     // #5289 A, C: a removal (a cancelled reading's included) finds each link's payment by the settle's rule.
     inOrder(text.slice(text.indexOf("export async function retireUnlistedCreditNoteAllocations(")), ["bankTransferPaymentsOfNoteAllocations(input.creditNoteId)", ...afterTheWrites]);
     // #4449 verify, low 2: the sync holds the writes' and removals' alerts and sends them after its recount, outside any transaction.
-    const sync = stripComments(sources.find(({ rel }) => rel === "src/lib/xero-inbound/credit-note.ts")?.text ?? "");
-    inOrder(sync, [
-      "await withHeldFloorAlerts(async (held) => {",
-      "writeCurrentCreditNoteAllocations(allocationLinks, { isModificationNote, heldFloorAlerts: held.alerts })",
+    // #5233: that tail is one function, which the sync and the operator's retirement of a note Xero cannot find both call
+    // after their status writes (`writeCreditNoteLinks`), seeding it with those writes' held alerts.
+    const tail = stripComments(sources.find(({ rel }) => rel === "src/lib/xero-inbound/credit-note-reading-recount.ts")?.text ?? "");
+    inOrder(tail, [
+      "return withHeldFloorAlerts(async (held) => {",
+      "writeCurrentCreditNoteAllocations(input.allocationLinks, { isModificationNote, heldFloorAlerts: held.alerts })",
       "const removal = await retireUnlistedCreditNoteAllocations({",
       "heldFloorAlerts: held.alerts,",
       "removal.decidedPaymentIds",
       "held.recountedPaymentIds = new Set([...directPaymentIds, ...modificationRefundAmountsByPaymentId.keys()])",
       "repairRefundedPaymentBusinessState(",
-      "return { refundedPaymentRepair, voidedMirrorAuditLinks };",
+      "}, input.statusFloorAlerts);",
     ]);
+    for (const rel of ["src/lib/xero-inbound/credit-note.ts", "src/lib/xero-refund-note-not-found.ts"]) {
+      const caller = stripComments(sources.find((source) => source.rel === rel)?.text ?? "");
+      inOrder(caller, ["writeCreditNoteLinks(", "recountAfterCreditNoteReading({", "statusFloorAlerts,"]);
+      expect(caller, `${rel} must not hold or remove allocations itself`).not.toMatch(/withHeldFloorAlerts|retireUnlistedCreditNoteAllocations\(/);
+    }
     // The held alerts are sent in a finally, so a failed sync still sends them.
     inOrder(text, ["export async function withHeldFloorAlerts<T>(", "try {", "return await run(held);", "} finally {", "sendFloorAlertsNotRecounted(held.alerts, held.recountedPaymentIds)"]);
   });
