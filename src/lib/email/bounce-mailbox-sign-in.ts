@@ -13,7 +13,7 @@ import {
   withCredentialTransaction,
 } from "@/lib/integration-credentials";
 import { prisma } from "@/lib/prisma";
-import { createOAuthState, isSameOAuthState } from "@/lib/xero-oauth-state";
+import { createOAuthState, getOAuthStateCookieOptions, isSameOAuthState } from "@/lib/xero-oauth-state";
 import { isPrismaUniqueConstraintError } from "@/lib/prisma-errors";
 import {
   bounceMailboxAuthorizationUrl,
@@ -25,6 +25,8 @@ import {
 import {
   BOUNCE_MAILBOX_OAUTH_IMAP,
   BOUNCE_MAILBOX_PROVIDER_LABEL,
+  BOUNCE_MAILBOX_SIGN_IN_PATH,
+  BOUNCE_MAILBOX_SIGN_IN_TTL_MINUTES,
   isBounceMailboxOAuthProvider,
   type BounceMailboxOAuthDraft,
   type BounceMailboxOAuthProvider,
@@ -63,10 +65,16 @@ import {
 
 /** The cookie that carries a sign-in's `state` from its start to its callback, and nowhere else. */
 export const BOUNCE_MAILBOX_SIGN_IN_STATE_COOKIE = "bounce_mailbox_oauth_state";
-export const BOUNCE_MAILBOX_SIGN_IN_COOKIE_PATH = "/api/admin/email-bounce-mailbox/sign-in";
 
-/** How long a started sign-in may take to come back. */
-export const BOUNCE_MAILBOX_SIGN_IN_TTL_MS = 10 * 60 * 1000;
+const SIGN_IN_TTL_MS = BOUNCE_MAILBOX_SIGN_IN_TTL_MINUTES * 60 * 1000;
+
+/**
+ * The state cookie's options: sent only to the sign-in's routes, and lasting
+ * exactly as long as the pending sign-in it must match. `expired` clears it.
+ */
+export function bounceMailboxSignInCookieOptions(expired = false) {
+  return getOAuthStateCookieOptions(BOUNCE_MAILBOX_SIGN_IN_PATH, undefined, expired ? 0 : SIGN_IN_TTL_MS / 1000);
+}
 
 type AdminActor = Extract<CredentialActor, { kind: "admin" }>;
 
@@ -142,7 +150,7 @@ export async function startBounceMailboxSignIn(params: {
       state,
       codeVerifier: pkce.verifier,
       memberId: actor.memberId,
-      expiresAt: new Date(params.now.getTime() + BOUNCE_MAILBOX_SIGN_IN_TTL_MS).toISOString(),
+      expiresAt: new Date(params.now.getTime() + SIGN_IN_TTL_MS).toISOString(),
     };
     // A newer start replaces an unfinished one: only the latest can finish.
     await setIntegrationCredentialInTransaction({
@@ -220,6 +228,9 @@ export async function completeBounceMailboxSignIn(params: {
   );
 
   await withCredentialTransaction([BOUNCE_MAILBOX_PROVIDER], async (tx) => {
+    // The settings row first, the order a save and a turn-off take their rows
+    // in, so a finish racing either queues behind it rather than deadlocking.
+    await tx.bounceMailboxSettings.updateMany({ where: { id: BOUNCE_MAILBOX_SETTINGS_ID }, data: { updatedByMemberId: actor.memberId } });
     // The claim: this pending sign-in, unchanged since it was read. A second
     // finish, a newer start, a password save or a turn-off removed or
     // replaced it, and then this one changes nothing.

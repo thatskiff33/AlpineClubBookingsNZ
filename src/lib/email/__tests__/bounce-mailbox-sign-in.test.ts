@@ -35,6 +35,11 @@ const tx = vi.hoisted(() => ({
       state.row = { ...state.row, ...data };
       return state.row;
     }),
+    updateMany: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
+      if (!state.row) return { count: 0 };
+      state.row = { ...state.row, ...data };
+      return { count: 1 };
+    }),
   },
 }));
 
@@ -168,6 +173,15 @@ describe("completeBounceMailboxSignIn", () => {
     ]);
     expect(mocks.deleteCredential).toHaveBeenCalledWith(expect.objectContaining({ key: "password" }));
     expect(mocks.createAuditLog).toHaveBeenCalledWith(expect.objectContaining({ action: "email.bounce_mailbox.connect" }), tx);
+  });
+
+  it("locks the settings row before claiming the sign-in, the order a save and a turn-off take", async () => {
+    state.row = { signIn: "PASSWORD", username: "old@club.example.org", folder: "INBOX" };
+    const { state: signInState } = await started();
+    await finish({ state: signInState });
+    expect(tx.bounceMailboxSettings.updateMany.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.deleteCredential.mock.invocationCallOrder[0]!,
+    );
   });
 
   it("keeps the read position when the same account signs in again", async () => {

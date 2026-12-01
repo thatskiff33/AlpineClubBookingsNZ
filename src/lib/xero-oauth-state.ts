@@ -95,10 +95,14 @@ export function isSameOAuthState(
 /**
  * The cookie that carries an OAuth `state` to its callback: httpOnly, Secure
  * on HTTPS, SameSite=Lax (the provider's redirect back is a top-level GET),
- * 10 minutes, and scoped to `path`. Shared by the Xero connection and the
- * bounce mailbox sign-in (#5518), which differ only in their path.
+ * `maxAgeSeconds` (10 minutes unless the caller says), and scoped to `path`. Shared by the Xero connection and the
+ * bounce mailbox sign-in (#5518), each with its own path and lifetime.
  */
-export function getOAuthStateCookieOptions(path: string, requestUrl?: string) {
+export function getOAuthStateCookieOptions(
+  path: string,
+  requestUrl?: string,
+  maxAgeSeconds: number = XERO_OAUTH_STATE_MAX_AGE_SECONDS,
+) {
   const nextAuthUrl = process.env.NEXTAUTH_URL;
   const isSecure =
     nextAuthUrl?.startsWith("https://") ||
@@ -110,7 +114,7 @@ export function getOAuthStateCookieOptions(path: string, requestUrl?: string) {
     httpOnly: true,
     secure: !!isSecure,
     sameSite: "lax" as const,
-    maxAge: XERO_OAUTH_STATE_MAX_AGE_SECONDS,
+    maxAge: maxAgeSeconds,
     path,
     ...(domain ? { domain } : {}),
   };

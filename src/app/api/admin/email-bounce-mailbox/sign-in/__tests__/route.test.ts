@@ -25,16 +25,13 @@ vi.mock("@/lib/audit", () => ({
   createAuditLog: mocks.createAuditLog,
   getAuditRequestContext: () => ({ id: null, ipAddress: null, userAgent: null }),
 }));
-vi.mock("@/lib/email/bounce-mailbox-sign-in", () => {
-  class BounceMailboxClientSecretRequiredError extends Error {}
-  return {
-    BOUNCE_MAILBOX_SIGN_IN_STATE_COOKIE: "bounce_mailbox_oauth_state",
-    BOUNCE_MAILBOX_SIGN_IN_COOKIE_PATH: "/api/admin/email-bounce-mailbox/sign-in",
-    BounceMailboxClientSecretRequiredError,
-    startBounceMailboxSignIn: mocks.start,
-    completeBounceMailboxSignIn: mocks.complete,
-  };
-});
+vi.mock("@/lib/prisma", () => ({ prisma: {} }));
+// The real cookie name and options, so a cookie the callback is never sent fails here.
+vi.mock("@/lib/email/bounce-mailbox-sign-in", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/email/bounce-mailbox-sign-in")>()),
+  startBounceMailboxSignIn: mocks.start,
+  completeBounceMailboxSignIn: mocks.complete,
+}));
 
 const { POST } = await import("../route");
 const { GET } = await import("../callback/route");
@@ -87,7 +84,10 @@ describe("POST /api/admin/email-bounce-mailbox/sign-in", () => {
     const cookie = res.headers.get("set-cookie") ?? "";
     expect(cookie).toContain("bounce_mailbox_oauth_state=state-1");
     expect(cookie).toContain("Path=/api/admin/email-bounce-mailbox/sign-in");
+    expect(cookie).toContain("Max-Age=600");
     expect(cookie.toLowerCase()).toContain("httponly");
+    // The callback the provider returns to is beneath the cookie's path, so the browser sends it there.
+    expect("/api/admin/email-bounce-mailbox/sign-in/callback".startsWith(/Path=([^;]+)/.exec(cookie)![1]!)).toBe(true);
   });
 
   it("refuses an admin who is not a Full Admin, and records it", async () => {
@@ -147,5 +147,11 @@ describe("GET /api/admin/email-bounce-mailbox/sign-in/callback", () => {
     const res = await GET(callback("code=c1&state=state-1"));
     expect(new URL(res.headers.get("location")!).searchParams.get("bounceMailboxError")).toBe(reason);
     expect(mocks.complete).not.toHaveBeenCalled();
+  });
+
+  it("records a refused non-Full-Admin as the other bounce mailbox writes do", async () => {
+    asAdmin(false);
+    await GET(callback("code=c1&state=state-1"));
+    expect(mocks.createAuditLog).toHaveBeenCalledWith(expect.objectContaining({ action: "email.bounce_mailbox.denied" }));
   });
 });

@@ -5,18 +5,17 @@ import { NextRequest, NextResponse } from "next/server";
 import { adminHref } from "@/lib/admin-hubs";
 import { getAppBaseUrl } from "@/lib/app-url";
 import { getAuditRequestContext } from "@/lib/audit";
+import { refuseBounceMailboxUnlessFullAdmin } from "@/lib/email/bounce-mailbox-admin-gate";
 import { BounceMailboxSignInFailure, bounceMailboxRedirectUri } from "@/lib/email/bounce-mailbox-oauth";
 import { BOUNCE_MAILBOX_SIGN_IN_QUERY, type BounceMailboxSignInError } from "@/lib/email/bounce-mailbox-oauth-shared";
 import {
-  BOUNCE_MAILBOX_SIGN_IN_COOKIE_PATH,
   BOUNCE_MAILBOX_SIGN_IN_STATE_COOKIE,
+  bounceMailboxSignInCookieOptions,
   completeBounceMailboxSignIn,
 } from "@/lib/email/bounce-mailbox-sign-in";
-import { isFullAdmin } from "@/lib/access-roles";
 import logger from "@/lib/logger";
 import { requireRecentAuth } from "@/lib/require-recent-auth";
 import { requireAdmin } from "@/lib/session-guards";
-import { getOAuthStateCookieOptions } from "@/lib/xero-oauth-state";
 
 /**
  * GET /api/admin/email-bounce-mailbox/sign-in/callback (#5518,
@@ -37,10 +36,7 @@ export async function GET(request: NextRequest) {
     for (const [name, value] of Object.entries(query)) url.searchParams.set(name, value);
     const response = NextResponse.redirect(url);
     // One use: the cookie goes whatever happened.
-    response.cookies.set(BOUNCE_MAILBOX_SIGN_IN_STATE_COOKIE, "", {
-      ...getOAuthStateCookieOptions(BOUNCE_MAILBOX_SIGN_IN_COOKIE_PATH),
-      maxAge: 0,
-    });
+    response.cookies.set(BOUNCE_MAILBOX_SIGN_IN_STATE_COOKIE, "", bounceMailboxSignInCookieOptions(true));
     return response;
   };
   const failed = (reason: BounceMailboxSignInError) => back({ [BOUNCE_MAILBOX_SIGN_IN_QUERY.error]: reason });
@@ -52,7 +48,8 @@ export async function GET(request: NextRequest) {
     forbiddenResponse: () => failed("not-allowed"),
   });
   if (!guard.ok) return guard.response;
-  if (!isFullAdmin(guard.session.user)) return failed("not-allowed");
+  // The shared gate records the refusal; a browser here gets the page, not its JSON.
+  if (await refuseBounceMailboxUnlessFullAdmin(guard.session.user, "connect")) return failed("not-allowed");
   const recent = await requireRecentAuth();
   if (!recent.ok) return failed("confirm-again");
 

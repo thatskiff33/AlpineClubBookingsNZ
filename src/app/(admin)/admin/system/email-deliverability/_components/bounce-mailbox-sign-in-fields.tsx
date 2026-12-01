@@ -69,10 +69,20 @@ function checkOutcomeText(outcome: NonNullable<BounceMailboxStatus["lastCheckOut
   return text[outcome];
 }
 
+/** Set in this tab just before it goes to the provider, so only a sign-in it started shows a result. */
+const SIGN_IN_STARTED_KEY = "bounce-mailbox-sign-in-started";
+
+/** Note that this tab is about to start a sign-in at the provider. */
+export function markSignInStarted(): void {
+  window.sessionStorage.setItem(SIGN_IN_STARTED_KEY, "1");
+}
+
 /**
  * The result the sign-in callback put in the address (#5518), read once and
- * then taken out of it, so a reload does not show it again. Only the fixed
- * codes are shown, each in this page's own words: anyone can write a link.
+ * then taken out of it, so a reload does not show it again. It is shown only
+ * when this tab started a sign-in, and only for the fixed codes, each in this
+ * page's own words: anyone can write a link, and a crafted one must not say a
+ * mailbox was connected.
  */
 export function useSignInResult(): { success: string; error: string; clear: () => void } {
   const [result, setResult] = useState({ success: "", error: "" });
@@ -81,15 +91,18 @@ export function useSignInResult(): { success: string; error: string; clear: () =
     const connected = url.searchParams.get(BOUNCE_MAILBOX_SIGN_IN_QUERY.connected);
     const error = url.searchParams.get(BOUNCE_MAILBOX_SIGN_IN_QUERY.error);
     if (connected === null && error === null) return;
+    url.searchParams.delete(BOUNCE_MAILBOX_SIGN_IN_QUERY.connected);
+    url.searchParams.delete(BOUNCE_MAILBOX_SIGN_IN_QUERY.error);
+    window.history.replaceState(window.history.state, "", url.toString());
+    const startedHere = window.sessionStorage.getItem(SIGN_IN_STARTED_KEY) !== null;
+    window.sessionStorage.removeItem(SIGN_IN_STARTED_KEY);
+    if (!startedHere) return;
     setResult({
       success: isBounceMailboxOAuthProvider(connected)
         ? `Signed in with ${BOUNCE_MAILBOX_PROVIDER_LABEL[connected]}. The mailbox is read within 30 minutes.`
         : "",
       error: isBounceMailboxSignInError(error) ? BOUNCE_MAILBOX_SIGN_IN_ERRORS[error] : "",
     });
-    url.searchParams.delete(BOUNCE_MAILBOX_SIGN_IN_QUERY.connected);
-    url.searchParams.delete(BOUNCE_MAILBOX_SIGN_IN_QUERY.error);
-    window.history.replaceState(window.history.state, "", url.toString());
   }, []);
   return { ...result, clear: () => setResult({ success: "", error: "" }) };
 }

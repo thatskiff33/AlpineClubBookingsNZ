@@ -242,7 +242,9 @@ shown.
    as the mailbox bounces come back to, usually the address the site sends
    from. You come back to this page, which says whether it worked.
 4. The card then shows the provider, the mailbox, the app and whether its
-   access is saved. Bounces are read within 30 minutes and handled exactly as
+   access is saved. The mailbox shown is the address the provider gave for the
+   account, and the one the site signs in as; if it is not the mailbox's own
+   address, ask your administrator why. Bounces are read within 30 minutes and handled exactly as
    in [Read bounces from your mailbox](#read-bounces-from-your-mailbox).
 
 The client secret and the access the provider grants are kept encrypted and

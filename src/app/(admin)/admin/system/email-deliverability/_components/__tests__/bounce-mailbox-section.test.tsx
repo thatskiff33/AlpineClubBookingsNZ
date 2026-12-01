@@ -229,6 +229,7 @@ describe("BounceMailboxSection with a Google or Microsoft sign-in", () => {
     fireEvent.click(signIn);
 
     await waitFor(() => expect(assign).toHaveBeenCalledWith("https://login.microsoftonline.com/common/oauth2/v2.0/authorize?x=1"));
+    expect(window.sessionStorage.getItem("bounce-mailbox-sign-in-started")).toBe("1");
     expect(calls.find((call) => call.method === "POST")).toEqual({
       url: "/api/admin/email-bounce-mailbox/sign-in",
       method: "POST",
@@ -250,6 +251,7 @@ describe("BounceMailboxSection with a Google or Microsoft sign-in", () => {
   it("shows the callback's result in its own words, and only for a code it knows", async () => {
     // The real location here: the result is read from the address and taken out of it.
     Object.defineProperty(window, "location", { configurable: true, value: originalLocation });
+    window.sessionStorage.setItem("bounce-mailbox-sign-in-started", "1");
     window.history.replaceState(null, "", "/admin/email-deliverability?bounceMailboxError=token-refused");
     stubApi(SIGNED_IN);
     renderSection();
@@ -260,11 +262,33 @@ describe("BounceMailboxSection with a Google or Microsoft sign-in", () => {
     ).toBeInTheDocument();
     expect(window.location.search).toBe("");
 
+    window.sessionStorage.setItem("bounce-mailbox-sign-in-started", "1");
     window.history.replaceState(null, "", "/admin/email-deliverability?bounceMailboxError=%3Cb%3Eanything%3C%2Fb%3E");
     stubApi(SIGNED_IN);
     renderSection();
     await screen.findAllByText("Google Workspace or Gmail");
     expect(screen.queryByText(/anything/)).not.toBeInTheDocument();
+  });
+
+  it("says nothing was connected for a crafted link this tab did not start", async () => {
+    Object.defineProperty(window, "location", { configurable: true, value: originalLocation });
+    window.sessionStorage.clear();
+    window.history.replaceState(null, "", "/admin/email-deliverability?bounceMailboxConnected=GOOGLE");
+    stubApi(NOT_CONFIGURED);
+    renderSection();
+    expect(await screen.findByText("No bounce mailbox is set up, so bounces are not read.")).toBeInTheDocument();
+    expect(screen.queryByText(/Signed in with/)).not.toBeInTheDocument();
+    expect(window.location.search).toBe("");
+  });
+
+  it("confirms a sign-in this tab started", async () => {
+    Object.defineProperty(window, "location", { configurable: true, value: originalLocation });
+    window.sessionStorage.setItem("bounce-mailbox-sign-in-started", "1");
+    window.history.replaceState(null, "", "/admin/email-deliverability?bounceMailboxConnected=GOOGLE");
+    stubApi(SIGNED_IN);
+    renderSection();
+    expect(await screen.findByText("Signed in with Google Workspace or Gmail. The mailbox is read within 30 minutes.")).toBeInTheDocument();
+    expect(window.sessionStorage.getItem("bounce-mailbox-sign-in-started")).toBeNull();
   });
 });
 

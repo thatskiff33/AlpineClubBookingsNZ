@@ -9,19 +9,19 @@ import { refuseBounceMailboxUnlessFullAdmin } from "@/lib/email/bounce-mailbox-a
 import { bounceMailboxRedirectUri } from "@/lib/email/bounce-mailbox-oauth";
 import {
   BOUNCE_MAILBOX_OAUTH_LIMITS,
+  BOUNCE_MAILBOX_OAUTH_PROVIDERS,
   bounceMailboxClientSecretProblem,
   validateBounceMailboxOAuthDraft,
 } from "@/lib/email/bounce-mailbox-oauth-shared";
 import { BOUNCE_MAILBOX_LIMITS } from "@/lib/email/bounce-mailbox-settings-shared";
 import {
-  BOUNCE_MAILBOX_SIGN_IN_COOKIE_PATH,
   BOUNCE_MAILBOX_SIGN_IN_STATE_COOKIE,
+  bounceMailboxSignInCookieOptions,
   BounceMailboxClientSecretRequiredError,
   startBounceMailboxSignIn,
 } from "@/lib/email/bounce-mailbox-sign-in";
 import { requireRecentAuth } from "@/lib/require-recent-auth";
 import { requireAdmin } from "@/lib/session-guards";
-import { getOAuthStateCookieOptions } from "@/lib/xero-oauth-state";
 
 /**
  * POST /api/admin/email-bounce-mailbox/sign-in (#5518, `INV-INT-048`): start
@@ -37,7 +37,7 @@ import { getOAuthStateCookieOptions } from "@/lib/xero-oauth-state";
 
 const bodySchema = z
   .object({
-    provider: z.enum(["GOOGLE", "MICROSOFT"]),
+    provider: z.enum(BOUNCE_MAILBOX_OAUTH_PROVIDERS),
     clientId: z.string().max(BOUNCE_MAILBOX_OAUTH_LIMITS.clientIdMaxLength),
     tenant: z.string().max(BOUNCE_MAILBOX_OAUTH_LIMITS.tenantMaxLength).nullable().optional(),
     folder: z.string().max(BOUNCE_MAILBOX_LIMITS.folderMaxLength).optional(),
@@ -82,7 +82,7 @@ export async function POST(request: Request) {
     response.cookies.set(
       BOUNCE_MAILBOX_SIGN_IN_STATE_COOKIE,
       started.state,
-      getOAuthStateCookieOptions(BOUNCE_MAILBOX_SIGN_IN_COOKIE_PATH),
+      bounceMailboxSignInCookieOptions(),
     );
     return response;
   } catch (error) {

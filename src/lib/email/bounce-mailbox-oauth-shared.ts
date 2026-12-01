@@ -1,3 +1,5 @@
+import type { BounceMailboxSignIn } from "@prisma/client";
+
 import { BOUNCE_MAILBOX_DEFAULTS, BOUNCE_MAILBOX_LIMITS, type BounceMailboxTlsMode } from "./bounce-mailbox-settings-shared";
 
 /**
@@ -26,11 +28,15 @@ import { BOUNCE_MAILBOX_DEFAULTS, BOUNCE_MAILBOX_LIMITS, type BounceMailboxTlsMo
  * which is the mailbox the job reads.
  */
 
-export type BounceMailboxOAuthProvider = "GOOGLE" | "MICROSOFT";
-export type BounceMailboxSignInMethod = "PASSWORD" | BounceMailboxOAuthProvider;
+/** How the job signs in: the schema's enum, so the two cannot drift. */
+export type BounceMailboxSignInMethod = BounceMailboxSignIn;
+export type BounceMailboxOAuthProvider = Exclude<BounceMailboxSignIn, "PASSWORD">;
+
+/** Every OAuth provider, for the route's validation and the checks below. */
+export const BOUNCE_MAILBOX_OAUTH_PROVIDERS = ["GOOGLE", "MICROSOFT"] as const satisfies readonly BounceMailboxOAuthProvider[];
 
 export function isBounceMailboxOAuthProvider(value: unknown): value is BounceMailboxOAuthProvider {
-  return value === "GOOGLE" || value === "MICROSOFT";
+  return BOUNCE_MAILBOX_OAUTH_PROVIDERS.some((provider) => provider === value);
 }
 
 /** How the screen names each provider, in the issue's words. */
@@ -61,8 +67,13 @@ export const BOUNCE_MAILBOX_OAUTH_SCOPES: Readonly<Record<BounceMailboxOAuthProv
  */
 export const BOUNCE_MAILBOX_MICROSOFT_DEFAULT_TENANT = "common";
 
+/** The sign-in's routes: the start, and beneath it the callback, which is also all the state cookie is sent to. */
+export const BOUNCE_MAILBOX_SIGN_IN_PATH = "/api/admin/email-bounce-mailbox/sign-in";
 /** Where the provider sends the browser back to, under the app's public address. */
-export const BOUNCE_MAILBOX_OAUTH_CALLBACK_PATH = "/api/admin/email-bounce-mailbox/sign-in/callback";
+export const BOUNCE_MAILBOX_OAUTH_CALLBACK_PATH = `${BOUNCE_MAILBOX_SIGN_IN_PATH}/callback`;
+
+/** How long a started sign-in may take to come back: the pending sign-in and its cookie both last this long. */
+export const BOUNCE_MAILBOX_SIGN_IN_TTL_MINUTES = 10;
 
 export const BOUNCE_MAILBOX_OAUTH_LIMITS = {
   clientIdMaxLength: 255,
@@ -137,7 +148,7 @@ export function bounceMailboxClientSecretProblem(secret: string): string | null 
  * address bar, which anyone can write.
  */
 export const BOUNCE_MAILBOX_SIGN_IN_ERRORS = {
-  "not-started": "That sign-in was not started from this page, or it took longer than 10 minutes. Start it again.",
+  "not-started": `That sign-in was not started from this page, or it took longer than ${BOUNCE_MAILBOX_SIGN_IN_TTL_MINUTES} minutes. Start it again.`,
   "cancelled": "The sign-in was cancelled or refused at the provider. Nothing was changed.",
   "confirm-again": "Your own sign-in to this site needs confirming again. Start the connection again.",
   "token-refused":

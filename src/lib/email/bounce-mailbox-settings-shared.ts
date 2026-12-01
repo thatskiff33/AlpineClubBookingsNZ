@@ -22,13 +22,14 @@ export const BOUNCE_MAILBOX_CLIENT_SECRET_KEY = "oauth-client-secret";
 export const BOUNCE_MAILBOX_REFRESH_TOKEN_KEY = "oauth-refresh-token";
 /** #5518: a sign-in started and not yet finished: the app, its secret, the state and PKCE verifier, who and until when. */
 export const BOUNCE_MAILBOX_PENDING_SIGN_IN_KEY = "oauth-pending-sign-in";
-/** Every key the bounce mailbox stores, so a turn-off removes them all. */
-export const BOUNCE_MAILBOX_CREDENTIAL_KEYS = [
-  BOUNCE_MAILBOX_PASSWORD_KEY,
+/** Every key a Google or Microsoft sign-in stores, finished or not, so a password mailbox keeps none of them. */
+export const BOUNCE_MAILBOX_OAUTH_CREDENTIAL_KEYS = [
   BOUNCE_MAILBOX_CLIENT_SECRET_KEY,
   BOUNCE_MAILBOX_REFRESH_TOKEN_KEY,
   BOUNCE_MAILBOX_PENDING_SIGN_IN_KEY,
 ] as const;
+/** Every key the bounce mailbox stores, so a turn-off removes them all. */
+export const BOUNCE_MAILBOX_CREDENTIAL_KEYS = [BOUNCE_MAILBOX_PASSWORD_KEY, ...BOUNCE_MAILBOX_OAUTH_CREDENTIAL_KEYS] as const;
 export const BOUNCE_MAILBOX_SETTINGS_ID = "default";
 
 export type BounceMailboxTlsMode = "IMPLICIT" | "STARTTLS";

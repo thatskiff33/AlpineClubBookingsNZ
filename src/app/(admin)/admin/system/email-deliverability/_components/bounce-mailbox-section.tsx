@@ -33,6 +33,7 @@ import {
   BounceMailboxMethodChooser,
   BounceMailboxOAuthFields,
   BounceMailboxSignedIn,
+  markSignInStarted,
   useSignInResult,
   type Draft,
   type DraftFieldsProps,
@@ -288,6 +289,7 @@ export function BounceMailboxSection() {
       if (!res.ok) throw await apiRefusalFromResponse(res, SIGN_IN_FALLBACK);
       const { authorizationUrl } = (await res.json()) as { authorizationUrl: string };
       if (new URL(authorizationUrl).protocol !== "https:") throw new Error(SIGN_IN_FALLBACK);
+      markSignInStarted();
       window.location.assign(authorizationUrl);
     } catch (err) {
       signInFailure.fail(refusalMessageOr(err, SIGN_IN_FALLBACK));

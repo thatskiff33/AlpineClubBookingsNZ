@@ -995,7 +995,9 @@ no new row-lock statement, `INV-LOCK-003`):
   The start overwrites one pending-sign-in credential (`any`: a newer start
   replaces an unfinished one) and touches no settings row. The finish makes
   its provider call first, outside any transaction, then in one transaction
-  claims the pending sign-in by deleting it on the version it read: a second
+  locks the settings row first (the order a save and a turn-off take, so the
+  three cannot deadlock) and claims the pending sign-in by deleting it on the
+  version it read: a second
   finish, a newer start, a password save or a turn-off removed or replaced
   it, so the loser matches nothing and changes nothing. Only then does it
   write the settings row, the client secret and refresh token, and remove the
