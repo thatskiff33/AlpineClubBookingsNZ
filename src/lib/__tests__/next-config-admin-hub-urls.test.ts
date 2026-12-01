@@ -23,8 +23,9 @@ import { toPosix } from "../../../scripts/audit/ts-call-site-scan";
 // the hub registry. C4 (#4801) has moved the Website pages, C5 (#4802) the
 // Finance pages, C6 (#4803) the Fees & booking rules pages, C7 (#4804) the
 // Help & system pages, C8 (#4805) the Messages & email pages, C9 (#4806) the
-// Members pages, C10 (#4807) the Bookings pages and C11 (#4808) the Lodge
-// pages, and the switch is off, so each of those hub URLs
+// Members pages, C10 (#4807) the Bookings pages, C11 (#4808) the Lodge
+// pages and C12 part 1 (#4809) Club settings' setup pages and its four setup
+// wizards, and the switch is off, so each of those hub URLs
 // redirects to its old URL and each old URL is rewritten to the moved file. The five retired pages (S1 #4796) still redirect
 // in both states. All of this is run through
 // Next's own pipeline (`unstable_getResponseFromNextConfig`, which calls the
@@ -108,9 +109,10 @@ describe("next.config.ts with the switch off", () => {
   it("redirects each moved page's hub URL, rewrites its old URL, and keeps the asset rewrites", async () => {
     const config = await loadConfig();
     const moved = movedPages();
-    // Every hub but Home and Settings has moved whole.
+    // Every hub but Home and Settings has moved whole; Settings has moved its
+    // setup pages and wizards (C12 part 1 #4809).
     expect(new Set(moved.map((page) => page.hub))).toEqual(
-      new Set(["website", "finance", "rules", "system", "messages", "bookings", "members", "lodge-ops"]),
+      new Set(["website", "finance", "rules", "system", "messages", "bookings", "members", "lodge-ops", "settings"]),
     );
     const retired = ADMIN_RETIRED_PAGES.map(({ oldPath }) => oldPath);
     expect(
@@ -132,7 +134,7 @@ describe("next.config.ts with the switch off", () => {
 
   /**
    * C4 (#4801), C5 (#4802), C6 (#4803), C7 (#4804), C8 (#4805), C9 (#4806), C10
-   * (#4807) and C11 (#4808) off-state smoke. Next's config pipeline answers a
+   * (#4807), C11 (#4808) and C12 part 1 (#4809) off-state smoke. Next's config pipeline answers a
    * `beforeFiles` rewrite as 200 and a redirect as 307. The old URL is served
    * from the moved file; the hub URL redirects to the old URL.
    */
@@ -285,10 +287,10 @@ describe("next.config.ts with the switch off", () => {
       kind: "rewrite",
       url: "/admin/membership/membership-cancellations",
     });
+    // Setup and its two sub-pages moved in C12 part 1 (#4809); the Club
+    // settings block below asserts their rewrites. Modules has not moved.
     for (const url of [
-      "/admin/setup",
-      "/admin/setup/finance",
-      "/admin/setup/foundations",
+      "/admin/modules",
       "/api/admin/family-suggestions",
       "/api/admin/membership-cancellation-settings",
     ]) {
@@ -684,6 +686,86 @@ describe("next.config.ts over the moved Lodge hub (C11 #4808)", () => {
   it.each([false, true])("leaves the hub's root and the kiosk's member and API paths alone (live=%s)", async (live) => {
     const config = await loadConfig({ live });
     for (const url of ["/admin/lodge-ops", "/lodge", "/api/lodge", "/api/admin/lodge", "/api/admin/lockers"]) {
+      await expect(resolve(config, url), url).resolves.toEqual({ kind: "none" });
+    }
+  });
+});
+
+describe("next.config.ts over Club settings' setup pages and wizards (C12 part 1 #4809)", () => {
+  it("PREMISE: these seven settings pages have moved, and the other nine have not", () => {
+    const settings = ADMIN_PAGES.filter((page) => page.hub === "settings");
+    expect(settings.filter((page) => page.moved).map((page) => page.id)).toEqual([
+      "setup",
+      "setup-finance",
+      "setup-foundations",
+      "stripe-setup",
+      "google-setup",
+      "alpine-server-setup",
+      "video-meetings-setup",
+    ]);
+    expect(settings.filter((page) => !page.moved)).toHaveLength(9);
+  });
+
+  it("off: Google sign-in setup's hub URL redirects (307) to its old URL with the verify query, and the old URL is served from the moved file", async () => {
+    const config = await loadConfig({ live: false });
+    await expect(resolve(config, "/admin/settings/google/setup?googleVerified=1")).resolves.toEqual({
+      kind: "redirect",
+      status: 307,
+      url: "/admin/google/setup?googleVerified=1",
+    });
+    await expect(resolve(config, "/admin/google/setup?googleVerified=1")).resolves.toEqual({
+      kind: "rewrite",
+      url: "/admin/settings/google/setup?googleVerified=1",
+    });
+  });
+
+  it("off: Finance Setup's hub URL redirects to its old URL, query kept, and the old URL is served from the moved file", async () => {
+    const config = await loadConfig({ live: false });
+    await expect(resolve(config, "/admin/settings/setup/finance?x=1")).resolves.toEqual({
+      kind: "redirect",
+      status: 307,
+      url: "/admin/setup/finance?x=1",
+    });
+    await expect(resolve(config, "/admin/setup/finance?x=1")).resolves.toEqual({
+      kind: "rewrite",
+      url: "/admin/settings/setup/finance?x=1",
+    });
+  });
+
+  it("off: the retired setup URLs each redirect once to the destination they already use, and nothing is served beneath the moved setup at their names", async () => {
+    const config = await loadConfig({ live: false });
+    await expect(resolve(config, "/admin/setup/booking-rules?x=1")).resolves.toEqual({
+      kind: "redirect",
+      status: 307,
+      url: "/admin/bookings-setup?x=1",
+    });
+    await expect(resolve(config, "/admin/setup/cancellation")).resolves.toEqual({
+      kind: "redirect",
+      status: 307,
+      url: "/admin/membership-cancellations?tab=settings",
+    });
+    const { status, location: actual } = await location(config, "/admin/setup/integrations");
+    expect(status).toBe(307);
+    expect(actual).toBe("https://example.org/admin/health#integration-readiness");
+    const { beforeFiles } = await config.rewrites();
+    for (const name of ["booking-rules", "cancellation", "integrations"]) {
+      expect(beforeFiles.map(({ destination }) => destination)).not.toContain(`/admin/settings/setup/${name}`);
+    }
+  });
+
+  it("on: Google sign-in setup's old URL redirects once to its hub URL, verify query kept, and the hub URL is not rewritten", async () => {
+    const config = await loadConfig({ live: true });
+    await expect(resolve(config, "/admin/google/setup?googleVerifyError=1")).resolves.toEqual({
+      kind: "redirect",
+      status: 307,
+      url: "/admin/settings/google/setup?googleVerifyError=1",
+    });
+    await expect(resolve(config, "/admin/settings/google/setup")).resolves.toEqual({ kind: "none" });
+  });
+
+  it.each([false, true])("leaves the hub's root and the setup and integrations APIs alone (live=%s)", async (live) => {
+    const config = await loadConfig({ live });
+    for (const url of ["/admin/settings", "/api/admin/setup", "/api/admin/integrations"]) {
       await expect(resolve(config, url), url).resolves.toEqual({ kind: "none" });
     }
   });
