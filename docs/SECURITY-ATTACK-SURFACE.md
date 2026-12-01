@@ -2586,7 +2586,9 @@ address — real page, typo, and bot probe alike — which is the configuration 
   single-flight promise, matching the TTL of the tagged cache the layout reads
   the same `ClubTheme` row through. Once setup is complete the cached answer is a
   bare boolean, each refresh reads `completedAt` alone (`readSetupCompletion`),
-  and the theme, club identity and contact address are never read at all. An
+  and the theme, club identity and contact address are never read, not even
+  when that read fails during an outage (#5352: the refresh keeps "complete"
+  without building a holding screen it would discard). An
   expired answer is served while one background refresh runs, so no visitor
   waits for the read (#5264: the refresh used to load the whole theme and build
   its CSS, stalling a page every 15 seconds); only a cold start waits.
@@ -2595,7 +2597,12 @@ address — real page, typo, and bot probe alike — which is the configuration 
   bound, and it is why the site opens on the second request after the 15
   seconds rather than instantly.
 - **Fails CLOSED.** A cold start whose `ClubTheme` read fails or throws answers
-  with the holding screen and a 503 — which is what 503 literally means.
+  with the holding screen and a 503 — which is what 503 literally means. That
+  answer is not the database's, so it lives one second
+  (`SETUP_STATE_UNANSWERED_TTL_MS`, #5352), not 15: after it the next request
+  is still answered closed at once and starts the single shared retry, so a slow
+  first read on a live club does not hold the site shut for 15 seconds and a
+  slow database sees one read at a time per process.
   Failing open would restore the 200-for-every-address defect under exactly the
   conditions that make it hardest to notice. **One deliberate exception
   (#5264):** once the gate has seen setup complete, a refresh whose read fails,
