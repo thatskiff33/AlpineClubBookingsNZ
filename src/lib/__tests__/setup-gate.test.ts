@@ -47,6 +47,7 @@ import {
   resetSetupGateCache,
   SETUP_STATE_READ_TIMEOUT_MS,
   SETUP_STATE_TTL_MS,
+  SETUP_STATE_UNANSWERED_TTL_MS,
 } from "@/lib/setup-gate";
 import {
   buildSetupInProgressDocument,
@@ -548,6 +549,145 @@ describe("a live club's refill is one completedAt read (#5264)", () => {
   });
 });
 
+describe("a live club's refresh during an outage is one completedAt read (#5352)", () => {
+  // Before #5352 a failed read still built the holding screen (theme, identity,
+  // contact address: 350-400 ms of CPU) every TTL, only for the refresh to
+  // discard it and keep "complete". Pinned by call count, never by wall time.
+  it("reads completedAt once per TTL and nothing else", async () => {
+    await getSetupGateState();
+    mocks.completion.mockResolvedValue({ readFailed: true });
+    mocks.themeState.mockResolvedValue({
+      isComplete: false,
+      readFailed: true,
+      css: "",
+    });
+
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      for (const expectedReads of [2, 3]) {
+        vi.setSystemTime(Date.now() + SETUP_STATE_TTL_MS + 1);
+        await expect(getSetupGateState()).resolves.toEqual({ isComplete: true });
+        await settle();
+        await expect(getSetupGateState()).resolves.toEqual({ isComplete: true });
+        expect(mocks.completion).toHaveBeenCalledTimes(expectedReads);
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+
+    expect(mocks.themeState).not.toHaveBeenCalled();
+    expect(mocks.clubIdentity).not.toHaveBeenCalled();
+    expect(mocks.emailSettings).not.toHaveBeenCalled();
+  });
+});
+
+describe("a cold start the database did not answer is retried within a second (#5352)", () => {
+  // A new process whose first read was slow, failed or threw used to keep its
+  // fallback holding screen for the full TTL, so a live club showed "Site setup
+  // in progress" for 15 seconds or more. The fallback is still closed; it just
+  // lives SETUP_STATE_UNANSWERED_TTL_MS, after which the next request is
+  // answered closed at once and starts the one shared retry.
+  async function expectClosed() {
+    const response = await getSetupInProgressResponse(request("/"));
+    expect(response?.status).toBe(503);
+  }
+
+  function pastUnansweredTtl() {
+    vi.setSystemTime(Date.now() + SETUP_STATE_UNANSWERED_TTL_MS + 1);
+  }
+
+  it("retries a thrown cold-start read, stays closed meanwhile, and opens on a real answer", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      mocks.completion.mockRejectedValueOnce(new Error("connection reset"));
+      await expectClosed();
+      expect(mocks.completion).toHaveBeenCalledTimes(1);
+
+      // Still within the short life: no retry yet, however many requests.
+      await expectClosed();
+      expect(mocks.completion).toHaveBeenCalledTimes(1);
+
+      // Past it: answered closed at once while the retry runs.
+      pastUnansweredTtl();
+      await expectClosed();
+      expect(mocks.completion).toHaveBeenCalledTimes(2);
+      await settle();
+      await expect(
+        getSetupInProgressResponse(request("/")),
+      ).resolves.toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("retries a cold start whose reads all failed", async () => {
+    mocks.completion.mockResolvedValue({ readFailed: true });
+    mocks.themeState.mockResolvedValue({
+      isComplete: false,
+      readFailed: true,
+      css: "",
+    });
+
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      await expectClosed();
+      pastUnansweredTtl();
+      await expectClosed();
+      await settle();
+      // The retry failed too: still closed, and retried again a second later.
+      await expectClosed();
+      expect(mocks.completion).toHaveBeenCalledTimes(2);
+      pastUnansweredTtl();
+      await expectClosed();
+      expect(mocks.completion).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("never opens while the retry hangs, and shares one read between the requests waiting on it", async () => {
+    mocks.completion.mockReturnValue(new Promise(() => {}));
+
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    try {
+      // The cold start waits out the read timeout, then answers closed.
+      const first = getSetupInProgressResponse(request("/"));
+      await vi.advanceTimersByTimeAsync(SETUP_STATE_READ_TIMEOUT_MS);
+      expect((await first)?.status).toBe(503);
+      expect(mocks.completion).toHaveBeenCalledTimes(1);
+
+      // The retry hangs as well. Every request during it is answered closed at
+      // once, and none of them opens a second read.
+      pastUnansweredTtl();
+      await Promise.all([expectClosed(), expectClosed(), expectClosed()]);
+      expect(mocks.completion).toHaveBeenCalledTimes(2);
+
+      await vi.advanceTimersByTimeAsync(SETUP_STATE_READ_TIMEOUT_MS);
+      await expectClosed();
+      expect(mocks.completion).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps a real answer for the full TTL", async () => {
+    // The short life is only for answers the database did not give: a positive
+    // "not complete" is not re-read every second.
+    setupIncomplete();
+
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      await expectClosed();
+      pastUnansweredTtl();
+      await expectClosed();
+      await settle();
+      expect(mocks.completion).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe("an expired answer is served while it refreshes (#5264)", () => {
   it("answers at once from the expired memo, without waiting for the read", async () => {
     setupIncomplete();
@@ -604,6 +744,11 @@ describe("an expired answer is served while it refreshes (#5264)", () => {
       await expect(getSetupGateState()).resolves.toEqual({ isComplete: true });
       // Stamped fresh, so the database is retried once per TTL, not per request.
       expect(mocks.completion).toHaveBeenCalledTimes(2);
+      // The refresh would keep "complete" anyway, so it builds no holding
+      // screen it would only throw away (#5352).
+      expect(mocks.themeState).not.toHaveBeenCalled();
+      expect(mocks.clubIdentity).not.toHaveBeenCalled();
+      expect(mocks.emailSettings).not.toHaveBeenCalled();
     });
   });
 
