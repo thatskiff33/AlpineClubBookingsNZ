@@ -133,13 +133,7 @@ export function PasswordPolicyCard() {
         credentials: "same-origin",
         signal,
       });
-      if (!response.ok) {
-        throw await loadRefusalFromResponse(
-          response,
-          LOAD_FALLBACK,
-          PASSWORD_POLICY_VIEW_FORBIDDEN_REASON,
-        );
-      }
+      if (!response.ok) throw await loadRefusalFromResponse(response, LOAD_FALLBACK, PASSWORD_POLICY_VIEW_FORBIDDEN_REASON);
       return policyFrom(response, LOAD_FALLBACK);
     },
     save: async (draft) => {

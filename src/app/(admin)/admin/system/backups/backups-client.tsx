@@ -109,12 +109,7 @@ export function BackupsClient() {
     try {
       const res = await fetch(STATUS_URL, { cache: "no-store" });
       if (!res.ok) {
-        const refusal = await loadRefusalFromResponse(
-          res,
-          "Could not load backup status.",
-          STATUS_VIEW_FORBIDDEN_REASON,
-        );
-        setStatusError(refusal.message);
+        setStatusError((await loadRefusalFromResponse(res, "Could not load backup status.", STATUS_VIEW_FORBIDDEN_REASON)).message);
         return null;
       }
       const data = (await res.json()) as BackupStatus;
@@ -423,9 +418,7 @@ function S3BackupCard({
     },
     load: async () => {
       const res = await fetch(STATUS_URL, { cache: "no-store" });
-      if (!res.ok) {
-        throw await loadRefusalFromResponse(res, STATUS_LOAD_FALLBACK, STATUS_VIEW_FORBIDDEN_REASON);
-      }
+      if (!res.ok) throw await loadRefusalFromResponse(res, STATUS_LOAD_FALLBACK, STATUS_VIEW_FORBIDDEN_REASON);
       const data = (await res.json()) as BackupStatus;
       return {
         enabled: data.enabled,

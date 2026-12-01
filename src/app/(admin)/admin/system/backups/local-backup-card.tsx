@@ -136,9 +136,7 @@ export function LocalBackupCard({
     },
     load: async () => {
       const res = await fetch(STATUS_URL, { cache: "no-store" });
-      if (!res.ok) {
-        throw await loadRefusalFromResponse(res, STATUS_LOAD_FALLBACK, STATUS_VIEW_FORBIDDEN_REASON);
-      }
+      if (!res.ok) throw await loadRefusalFromResponse(res, STATUS_LOAD_FALLBACK, STATUS_VIEW_FORBIDDEN_REASON);
       const data = (await res.json()) as BackupStatus;
       return {
         localEnabled: data.localEnabled,

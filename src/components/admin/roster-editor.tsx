@@ -73,6 +73,7 @@ type DraftAssignment = {
 
 type RosterDraft = { assignments: DraftAssignment[] }
 
+/** A bare 403's copy; a worded 403 keeps its own sentence (#5347). */
 const PERMISSION_COPY =
   "Roster not saved. Your account no longer has Lodge edit access. Ask a full admin to update it."
 /**
@@ -303,8 +304,6 @@ export function RosterEditor({
       const errorBody = isRecord(body) ? body : {}
       const details = isRecord(errorBody.details) ? errorBody.details : {}
       if (!response.ok) {
-        // A worded 403 ("Two-factor verification required") keeps its own
-        // sentence; only the bare word becomes the permission copy (#5347).
         const message = response.status === 403
           ? wordedForbiddenRefusal(errorBody)?.message ?? PERMISSION_COPY
           : response.status >= 500
