@@ -158,15 +158,19 @@ function fallbackSetupGateState(): ClosedSetupGateState {
 }
 
 /**
- * One read of the setup state. `known` is the last answered state, if any.
+ * One read of the setup state. `cached` is the memo this read will replace.
  *
  * A failed `completedAt` read with a known "complete" ends there (#5352): the
  * refresh would keep "complete" whatever else it loaded, so building the holding
  * screen (theme, identity and contact address, hundreds of milliseconds of CPU)
- * on every TTL of a database outage would be pure waste.
+ * on every TTL of a database outage would be pure waste. A failed read after an
+ * unanswered cold start ends there too, keeping the closed screen it already
+ * has: that state is retried every {@link SETUP_STATE_UNANSWERED_TTL_MS}, and a
+ * failed theme read's stylesheets are not memoised, so rebuilding the screen on
+ * each retry would block the server's only thread every second of an outage.
  */
 async function loadSetupGateState(
-  known: SetupGateState | null,
+  cached: GateAnswer | null,
 ): Promise<GateAnswer> {
   const completion = await readSetupCompletion();
 
@@ -176,13 +180,17 @@ async function loadSetupGateState(
 
   if (completion.readFailed) {
     // A database that did not answer never replaces a known "complete".
-    if (known?.isComplete) {
-      return { state: known, answered: true };
+    if (cached?.answered && cached.state.isComplete) {
+      return { state: cached.state, answered: true };
+    }
+    // Nor rebuilds the closed screen an unanswered cold start already has.
+    if (cached && !cached.answered) {
+      return { state: cached.state, answered: false };
     }
     // Right for a cold start, which has nothing better; a known "not complete"
     // stays closed either way.
     const { state, readFailed } = await loadHoldingScreen(completion);
-    if (known || !readFailed || state.isComplete) {
+    if (cached || !readFailed || state.isComplete) {
       return { state, answered: true };
     }
     return { state, answered: false };
@@ -258,9 +266,10 @@ function refreshSetupGateState(): Promise<SetupGateState> {
 }
 
 function startRefresh(): Promise<SetupGateState> {
-  const known = cachedState?.answered ? cachedState.state : null;
+  const cached = cachedState;
+  const known = cached?.answered ? cached.state : null;
 
-  return withReadTimeout(loadSetupGateState(known))
+  return withReadTimeout(loadSetupGateState(cached))
     .catch(
       (): GateAnswer =>
         known

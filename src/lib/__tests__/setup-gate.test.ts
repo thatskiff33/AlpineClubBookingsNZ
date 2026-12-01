@@ -643,7 +643,13 @@ describe("a cold start the database did not answer is retried within a second (#
       expect(mocks.completion).toHaveBeenCalledTimes(2);
       pastUnansweredTtl();
       await expectClosed();
+      await settle();
       expect(mocks.completion).toHaveBeenCalledTimes(3);
+      // Each retry is the one completedAt read: the closed screen the cold
+      // start built is kept, not rebuilt every second of the outage.
+      expect(mocks.themeState).toHaveBeenCalledTimes(1);
+      expect(mocks.clubIdentity).toHaveBeenCalledTimes(1);
+      expect(mocks.emailSettings).toHaveBeenCalledTimes(1);
     } finally {
       vi.useRealTimers();
     }
