@@ -443,6 +443,10 @@ address starts from one of the two. #5499.
   `configuredAppOrigin()` where an unset setting must give no address: a
   provider callback the setup wizard shows, or the bootstrap identity's safe
   default.
+- **One validity rule.** The boot check (`runtime-config.ts`) and the setup
+  readiness report judge the raw setting with `appOriginOf()`, the rule
+  `configuredAppOrigin()` applies, so a setting passes them exactly when links
+  get an origin from it. Their tests pin that parity.
 - **The guard.** A `no-restricted-syntax` arm on the mandatory set refuses a
   direct read: dotted, bracket, template or destructured, or the name passed to
   a call such as `readEnv("NEXTAUTH_URL")`. The modules exempt from it, each

@@ -1,10 +1,7 @@
 import { configuredAppOrigin } from "@/config/app-origin";
+import { hasHttpProtocol } from "@/lib/http-url";
 
 const DEFAULT_APP_BASE_URL = "http://localhost:3000";
-
-function isHttpUrl(value: URL): boolean {
-  return value.protocol === "http:" || value.protocol === "https:";
-}
 
 /**
  * The site's own origin, from configuration (`NEXTAUTH_URL`, read once in
@@ -57,7 +54,7 @@ export function rebaseOntoAppOrigin(input: string): string | null {
   const baseUrl = getAppBaseUrl();
   const resolved = resolveUrlCandidate(input, baseUrl);
 
-  if (!resolved || !isHttpUrl(resolved)) {
+  if (!resolved || !hasHttpProtocol(resolved)) {
     return null;
   }
 
@@ -80,7 +77,7 @@ export function sanitizeEmailHref(
   const baseUrl = options?.baseUrl || getAppBaseUrl();
   const resolved = resolveUrlCandidate(input, baseUrl);
 
-  if (!resolved || !isHttpUrl(resolved)) {
+  if (!resolved || !hasHttpProtocol(resolved)) {
     return baseUrl;
   }
 

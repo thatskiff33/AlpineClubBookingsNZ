@@ -1,3 +1,5 @@
+import { hasHttpProtocol } from "@/lib/http-url";
+
 /**
  * The site's own origin as configured in `NEXTAUTH_URL`, or `null` when that is
  * unset, blank or not an http(s) address (#5499).
@@ -12,18 +14,28 @@
  * `@/lib/app-url`, which falls back to localhost. Callers whose answer is
  * different when nothing is configured (a provider callback address the setup
  * wizard must not invent, the bootstrap identity's safe default) read this and
- * decide for themselves. It has no imports on purpose: it is read at module
- * load by the bootstrap identity layer and is safe on either side of the
- * client-server boundary (in the browser the setting is simply absent).
+ * decide for themselves. Its only import is the import-free `@/lib/http-url`:
+ * it is read at module load by the bootstrap identity layer and is safe on
+ * either side of the client-server boundary (in the browser the setting is
+ * simply absent).
  */
 export function configuredAppOrigin(): string | null {
-  const candidate = process.env.NEXTAUTH_URL?.trim();
+  return appOriginOf(process.env.NEXTAUTH_URL);
+}
+
+/**
+ * The rule `configuredAppOrigin()` applies, for a value already in hand. The
+ * boot check (`runtime-config.ts`) and the setup readiness report call it on
+ * the raw setting they read, so "the setting is valid" and "links have an
+ * origin" are one answer: neither can pass while the other refuses.
+ */
+export function appOriginOf(value: string | null | undefined): string | null {
+  const candidate = value?.trim();
   if (!candidate) return null;
 
   try {
     const parsed = new URL(candidate);
-    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
-    return parsed.origin;
+    return hasHttpProtocol(parsed) ? parsed.origin : null;
   } catch {
     return null;
   }
