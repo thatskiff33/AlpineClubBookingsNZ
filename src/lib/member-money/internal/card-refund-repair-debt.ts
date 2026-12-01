@@ -1,5 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import { cardRefundOperationUnmadeCents, isOwedCardRefundOperation, OPEN_CARD_REFUND_OPERATION_WHERE } from "../../open-card-refund-owed";
+import { formatCentsPlain } from "../../utils";
 import { lockMemberMoneyPayment, readMemberMoneyApplicationState } from "./application-read";
 import { eventPosted } from "./booking-journal-read";
 import { isBookingJournalInactive, type BookingJournalContext } from "./journal-activity";
@@ -64,7 +65,7 @@ export async function planDeadCardRefundDebtLowering(tx: Db, context: BookingJou
   const openCents = Math.max(0, refundFamilyOpenCents(state, live));
   const rowsCents = await openRowsUnmadeCents(tx, bookingId, live);
   if (openCents !== rowsCents || openCents < input.cents) {
-    return { kind: "refuse", reason: `This refund's debt in the member-money journal (${live}) has ${openCents} cents open, and the open card refunds on it have ${rowsCents} cents still to send, so the journal already disagrees with them and the nightly money check reports this booking. Run the booking ledger census (pnpm run booking-ledger:census) and settle what it reports first; the repair does not write over a difference it cannot explain.` };
+    return { kind: "refuse", reason: `This refund's debt in the member-money journal (${live}) has ${formatCentsPlain(openCents)} open, and the open card refunds on it have ${formatCentsPlain(rowsCents)} still to send, so the journal already disagrees with them and the nightly money check reports this booking. Run the booking ledger census (pnpm run booking-ledger:census) and settle what it reports first; the repair does not write over a difference it cannot explain.` };
   }
   const eventKey = memberMoneyEventKeys.cardRefundRepairLowered(input.row.id, input.explainedBy);
   if (await eventPosted(tx, eventKey)) {
