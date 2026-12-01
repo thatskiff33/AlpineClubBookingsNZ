@@ -1602,10 +1602,13 @@ describe("retired pages", () => {
         status: 307,
         url: live ? "/admin/rules/bookings-setup?x=1" : "/admin/bookings-setup?x=1",
       });
-      // Nothing is served beneath the moved setup directory at a retired name.
-      const destinations = rules.rewrites.beforeFiles.map((rule) => rule.destination);
-      for (const name of ["booking-rules", "cancellation", "integrations"]) {
-        expect(destinations).not.toContain(`/admin/settings/setup/${name}`);
+      // Nothing is served beneath the moved setup directory at a retired name:
+      // no rewrite captures a retired URL, even with the redirects taken away,
+      // and the hub-side spelling of one is answered by no rule at all.
+      for (const oldPath of retiredSetup) {
+        await expect(resolveThrough(rules, oldPath, "rewrites"), oldPath).resolves.toEqual({ kind: "none" });
+        const hubSide = oldPath.replace(/^\/admin\/setup\//, "/admin/settings/setup/");
+        await expect(resolveThrough(rules, hubSide), hubSide).resolves.toEqual({ kind: "none" });
       }
     },
   );
@@ -2717,8 +2720,6 @@ describe("the registry is inert", () => {
       "C12 part 1 (#4809): the Google sign-in setup links are adminHref",
     "src/app/(admin)/admin/lodge-ops/lodges/_components/other-lodges-panel.tsx":
       "C12 part 1 (#4809): the Alpine Central Server setup link is adminHref",
-    "src/app/api/admin/setup/finance-report-mappings/backfill/route.ts":
-      "C12 part 1 (#4809): the backfill's stored initiatedFrom label is Finance Setup's registry old path",
   };
   const SOURCE = /\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs)$/;
   const IMPORT = /(?:\bfrom\s*|\bimport\s*\(\s*|\brequire\s*\(\s*|^\s*import\s+)["'][^"']*admin-hubs(?:\/[^"']*)?["']/m;
