@@ -1,5 +1,6 @@
 import type { MemberMoneySide, Prisma } from "@prisma/client";
 import { compareOrdinal } from "@/lib/ordinal-order";
+import { assertGlobalLockHeld } from "@/lib/global-lock-held";
 import { exactPrefix } from "@/lib/prisma-exact-prefix";
 import { readMemberMoneyApplicationState } from "./application-read";
 import { memberMoneyApplicationTotals, refundFamilyKey, type ApplicationObligation, type ApplicationState } from "./application-state";
@@ -89,6 +90,51 @@ export async function refundFamilyTip(tx: Db, context: MemberMoneyPostingContext
       legs: [{ ...leg, side: "DEBIT", debtor: from, obligationKey: tip.key }, { ...leg, side: "CREDIT", debtor: owner, obligationKey: successor }] });
   }
   return refundFamily(await readMemberMoneyApplicationState(tx, booking.bookingId), rootKey).tip;
+}
+
+/** Each family member's net refund-payable (credits less debits), by obligation id: the same line sum as `refundFamilyTip`. */
+async function familyRefundPayable(tx: Db, members: readonly ApplicationObligation[]): Promise<Map<string, number>> {
+  const lines = await tx.memberMoneyLine.findMany({ where: { obligationId: { in: members.map((o) => o.id) }, account: "REFUND_PAYABLE" },
+    select: { obligationId: true, side: true, amountCents: true } });
+  return new Map(members.map((o) => [o.id, refundPayableOpenCents(lines.filter((l) => l.obligationId === o.id))]));
+}
+
+/**
+ * #5438 (owner decision, 27 Nov 2026, comment 7201132011): after a merge, everything belongs to the survivor. A family
+ * withdrawn whole (its root R05 reversed exactly, `reversal`) after D4 posted a successor leaves the root owing minus
+ * what was carried on and the tip owing it. This closes the family on the tip: Dr RP on the tip (the survivor's), Cr
+ * RP on the root, for the tip's net, under `refundSuccessorClose`, so every member of the family nets 0 and the
+ * merged-away member carries nothing. Refund-payable only: no receivable moves and nobody is paid or charged.
+ *
+ * A family with no successor, or whose tip nets 0, posts nothing; a replay finds its close posted. Anything but 0
+ * on every member afterwards throws, rolling the caller back. The caller holds `lock(1)`, the booking row and the
+ * Payment row (the withdrawal doors, `reverseRefundObligation`; the repair, `repairUnbalancedRefundFamilies`).
+ */
+export async function closeReversedFamilyOnTip(tx: Db, context: MemberMoneyPostingContext, booking: RefundBooking, rootKey: string,
+  reversal: MemberMoneyEventKey): Promise<boolean> {
+  const { members, tip } = refundFamily(await readMemberMoneyApplicationState(tx, booking.bookingId), rootKey);
+  const root = members.find((o) => o.key === rootKey);
+  if (!root || !tip || tip.key === rootKey) return false;
+  const cents = (await familyRefundPayable(tx, members)).get(tip.id)!;
+  if (cents === 0) return false;
+  const eventKey = memberMoneyEventKeys.refundSuccessorClose(reversal, tip.key);
+  // INV-LOCK-001: closing a withdrawn debt changes settlement money the cancel, capture and refund writers read under
+  // `lock(1)`; every caller already holds it, so its absence is a caller bug, refused before anything posts.
+  await assertGlobalLockHeld(tx, "Closing a withdrawn refund family on its tip (#5438)");
+  let posted = false;
+  if (!(await eventPosted(tx, eventKey))) {
+    if (cents < 0) throw new MemberMoneyPlanError([`refund family ${rootKey}'s tip ${tip.key} nets ${cents}, so it cannot close on the tip`]);
+    const leg = { type: "amount" as const, account: "REFUND_PAYABLE" as const, amountCents: cents, booking, evidence: { closesFamily: rootKey, reversal } };
+    await postMemberMoneyEvent(tx, context, { kind: "TRANSFER", eventKey, origin: "APP",
+      source: { kind: "BOOKING", id: booking.bookingId, version: eventKey }, reason: "Refund debt withdrawn after a member merge: closed on the survivor",
+      legs: [{ ...leg, side: "DEBIT", debtor: lineDebtor(tip), obligationKey: tip.key }, { ...leg, side: "CREDIT", debtor: lineDebtor(root), obligationKey: root.key }] });
+    posted = true;
+  }
+  const left = [...(await familyRefundPayable(tx, members))].filter(([, net]) => net !== 0);
+  if (left.length > 0) {
+    throw new MemberMoneyPlanError([`refund family ${rootKey} withdrawn whole still nets ${left.map(([id, net]) => `${net} on ${id}`).join(", ")}`]);
+  }
+  return posted;
 }
 
 /** What refund-payable lines leave owed: their credits less their debits. The one reading of a debt's balance from its lines. */

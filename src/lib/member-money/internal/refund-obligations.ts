@@ -9,7 +9,7 @@ import { memberMoneyApplicationKeys, memberMoneyEventKeys, type MemberMoneyEvent
 import { MemberMoneyPlanError, type MemberMoneyDebtor, type MemberMoneyEvidence, type MemberMoneyLegPlan, type MemberMoneyPostingContext } from "./plan";
 import { postMemberMoneyEvent, releaseMemberMoneyRefundReservation, reverseMemberMoneyJournal } from "./post";
 import { isStripeKeyOfSenderPrefix } from "../../payment-recovery-keys";
-import { memberMoneyChainTip, refundFamily, refundFamilyOpenCents, refundFamilyTip, refundObligationChain, stripeKeyOfReservation, type RefundBooking } from "./refund-family";
+import { closeReversedFamilyOnTip, memberMoneyChainTip, refundFamily, refundFamilyOpenCents, refundFamilyTip, refundObligationChain, stripeKeyOfReservation, type RefundBooking } from "./refund-family";
 import { lineDebtor, moveMergedDebtorResidue } from "./booking-receipts";
 
 /**
@@ -206,6 +206,10 @@ type OwnedRefundBooking = RefundBooking & { owner: MemberMoneyDebtor };
  * the R05's own receivable, when the merge snapshot missed it, and then the mirror's are carried along the committed
  * merge chain to the owner, as a reversed receipt's is (D4, #5191); a merge after this commits nets it in its own
  * snapshot instead, and with no merge nothing moves.
+ *
+ * #5438: when D4 had carried the debt on to a successor (the survivor's), the reversal leaves the root owing minus
+ * that and the successor owing it, so the family is then closed on its tip (`closeReversedFamilyOnTip`): every
+ * member nets 0, and the merged-away member carries nothing. Refund-payable only; nobody is paid or charged.
  */
 async function reverseRefundObligation(tx: Db, context: MemberMoneyPostingContext, input: {
   booking: OwnedRefundBooking; live: MemberMoneyEventKey; actorMemberId: string | null; reason: string;
@@ -219,6 +223,7 @@ async function reverseRefundObligation(tx: Db, context: MemberMoneyPostingContex
   const reversal = memberMoneyEventKeys.reversal(r05.journal!.id);
   await reverseMemberMoneyJournal(tx, context, { reversesJournalId: r05.journal!.id, origin: "OFFICER", actorMemberId: input.actorMemberId,
     source: { kind: "BOOKING", id: bookingId, version: reversal }, reason: input.reason });
+  await closeReversedFamilyOnTip(tx, context, { bookingId, lodgeId }, input.live, reversal);
   await moveMergedDebtorResidue(tx, context, { bookingId, lodgeId }, owner, reversal);
 }
 

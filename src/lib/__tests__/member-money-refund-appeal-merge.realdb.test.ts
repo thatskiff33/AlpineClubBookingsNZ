@@ -349,6 +349,17 @@ async function conservationHolds(bookingId: string) {
     async function merge(master: string, loser: string) {
       await (await previewMerge(master, loser, ADMIN))();
     }
+    const closes = (bookingId: string) => prisma.memberMoneyEvent.count({ where: { eventKey: { startsWith: "refund-successor-close|" }, sourceIdentity: bookingId } });
+    /** The close again, as the repair would call it, under the R05's own reversal. */
+    async function closeAgain(bookingId: string, r05Key: string) {
+      const { closeReversedFamilyOnTip } = await import("@/lib/member-money/internal/refund-family");
+      const r05 = await prisma.memberMoneyEvent.findUniqueOrThrow({ where: { eventKey: r05Key }, select: { journal: { select: { id: true } } } });
+      const { lodgeId } = await prisma.booking.findUniqueOrThrow({ where: { id: bookingId }, select: { lodgeId: true } });
+      return prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+        return closeReversedFamilyOnTip(tx, context, { bookingId, lodgeId }, r05Key, memberMoneyEventKeys.reversal(r05.journal!.id));
+      });
+    }
 
     /**
      * A card booking the duplicate owns, settled, with a late capture whose receipt posted on the duplicate and whose
@@ -414,6 +425,72 @@ async function conservationHolds(bookingId: string) {
       await expectEveryFamilyMemberAtZero(f.id);
       expect(await memberRefundPayable(f.id, f.loser)).toBe(0);
       expect(await memberRefundPayable(f.id, f.master)).toBe(0);
+      expect(await closes(f.id)).toBe(1);
+      await conservationHolds(f.id);
+      // A replay of the keep, and of the close itself under the same reversal, posts nothing.
+      const events = await prisma.memberMoneyEvent.count({ where: { sourceIdentity: f.id } });
+      expect(await keepNow(f)).toBe(false);
+      await closeAgain(f.id, `refund-obligation|capture-return|${f.intent}`);
+      expect(await prisma.memberMoneyEvent.count({ where: { sourceIdentity: f.id } })).toBe(events);
+      await expectEveryFamilyMemberAtZero(f.id);
+    });
+
+    it("an appeal's release_claim: the concession R05 on the duplicate, merge, successor on the survivor, withdrawal: every family member nets 0", async () => {
+      const { loser, master } = await mergePairFor("5438-release");
+      const id = `${PREFIX}b-5438-release`;
+      await createHistoryBooking(prisma, { ...names, memberId: loser }, id, { payment: { amountCents: PRICE, source: "STRIPE", intent: `pi_${id}` } });
+      await settleHistoryByCard(id, PRICE);
+      const requestId = `${id}-request`;
+      await prisma.refundRequest.create({ data: { id: requestId, bookingId: id, memberId: loser, reason: "5438", requestedAmountCents: 500,
+        status: "APPROVED", approvedAmountCents: 500, reviewedBy: ADMIN, reviewedAt: new Date() } });
+      const { postRefundObligation, reserveCardRefundSlice, withdrawRefundObligation } = await import("@/lib/member-money/doors");
+      await prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+        await postRefundObligation(tx, context, { bookingId: id, scope: "refund-request", id: requestId, amountCents: 500, origin: "OFFICER", actorMemberId: ADMIN, debtorRead: "booking-row", concession: true });
+      });
+      await merge(master, loser);
+      const capture = await prisma.paymentTransaction.findFirstOrThrow({ where: { paymentId: `${id}-payment`, stripePaymentIntentId: `pi_${id}` }, select: { id: true } });
+      const { refundSliceStripeIdempotencyKey } = await import("@/lib/payment-recovery-keys");
+      const prefix = `refund_request_refund_${requestId}`;
+      const key = refundSliceStripeIdempotencyKey(prefix, { paymentTransactionId: capture.id, amountCents: 500 });
+      expect(await prisma.$transaction((tx) => reserveCardRefundSlice(tx, context, { paymentId: `${id}-payment`, obligation: { scope: "refund-request", id: requestId },
+        attemptKey: key, senderKeyPrefix: prefix, paymentTransactionId: capture.id, amountCents: 500, planAttemptKeys: [key] }))).toEqual({ outcome: "skipped", reason: "merged-debtor" });
+      expect(await memberRefundPayable(id, master)).toBe(500);
+      expect(await prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+        const { lockBookingRowForOwnerRead } = await import("@/lib/booking-row-lock");
+        await lockBookingRowForOwnerRead(tx, id);
+        return withdrawRefundObligation(tx, context, { bookingId: id, scope: "refund-request", id: requestId, actorMemberId: ADMIN, reason: "release_claim", senderKeyPrefix: prefix });
+      })).toBe(true);
+      await expectEveryFamilyMemberAtZero(id);
+      expect(await memberRefundPayable(id, loser)).toBe(0);
+      expect(await closes(id)).toBe(1);
+      await conservationHolds(id);
+    });
+
+    it("a chain A→B→C: successors on B then C, the keep closes on C, and A and B carry nothing", async () => {
+      const f = await lateCaptureOnDuplicate("5438-chain");
+      const third = `${MERGE_MEMBERS}third-5438-chain`;
+      await createRaceMember(prisma, third);
+      await merge(f.master, f.loser);
+      await reservationStep(f);
+      await merge(third, f.master);
+      const key = await reservationStep(f);
+      expect(await memberRefundPayable(f.id, third)).toBe(LATE);
+      await refusal(f, key, "refused");
+      expect(await keepNow(f)).toBe(true);
+      await expectEveryFamilyMemberAtZero(f.id);
+      for (const member of [f.loser, f.master, third]) expect(await memberRefundPayable(f.id, member)).toBe(0);
+      expect(await closes(f.id)).toBe(1);
+      await conservationHolds(f.id);
+    });
+
+    it("with no successor posted, the keep's reversal alone nets 0 and nothing is closed", async () => {
+      const f = await lateCaptureOnDuplicate("5438-no-successor");
+      await merge(f.master, f.loser);
+      expect(await keepNow(f)).toBe(true);
+      expect([...(await refundPayableNets(f.id)).values()].map((o) => o.cents)).toEqual([0]);
+      expect(await closes(f.id)).toBe(0);
       await conservationHolds(f.id);
     });
   });
