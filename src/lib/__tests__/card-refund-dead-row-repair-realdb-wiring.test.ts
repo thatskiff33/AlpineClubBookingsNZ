@@ -42,6 +42,8 @@ describe("#5268: the dead card refund repair proof stays wired into CI", () => {
       "review finding 1: with the row's debt in the member-money journal, procedure A then Paid another way leave the nightly money check agreeing at every step",
       "review finding 1: a charge that holds nothing, with the row's debt in the journal: A takes the whole debt with the row, and B then closes it agreeing",
       "review finding 1: where the journal already disagrees with the row, procedure A refuses and writes nothing",
+      "review item 4: procedure B on its own takes the row's whole unsent debt out of the journal: a row with 65.00 of its own unsent on a payment holding nothing, closed by B, leaves the nightly money check agreeing",
+      "delta review 2: an open hand-back on the booking puts a superseded row whose charge holds enough in the payment-short state: Paid another way and procedure A both send it to C (#5656), and nothing is written",
     ]) {
       expect(suite).toContain(`it("${proof}"`);
     }

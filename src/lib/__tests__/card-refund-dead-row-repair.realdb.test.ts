@@ -656,6 +656,47 @@ let raisedSeconds = 0;
       expect(await refundPayable()).toEqual({ status: "AGREE", journal: 0, rows: 0 });
     });
 
+    it("review item 4: procedure B on its own takes the row's whole unsent debt out of the journal: a row with 65.00 of its own unsent on a payment holding nothing, closed by B, leaves the nightly money check agreeing", async () => {
+      await seedJournal();
+      // Both charges went back to the card before the refund was raised, so neither refund is matched to the row:
+      // it still has its whole 65.00 unsent, and the payment holds nothing.
+      await seedGap(SUPERSEDED_CENTS);
+      const primaryBack = { ...stripeRefund("re_race_5268_primary_back", PRIMARY_CENTS, "succeeded", raisedSeconds - 30), charge: "ch_race_5268_primary", payment_intent: PRIMARY_INTENT } as unknown as Stripe.Refund;
+      await recordStripeRefundsAgainstTransaction({ paymentId: PAYMENT_ID, paymentTransactionId: PRIMARY_TXN, refunds: [primaryBack] as never, fallbackPaymentIntentId: PRIMARY_INTENT });
+      stripeRaceHooks.listRefunds = async (intentId) => (intentId === SUPERSEDED_INTENT ? onStripe : intentId === PRIMARY_INTENT ? [primaryBack] : []);
+      expect(await refundPayable()).toEqual({ status: "AGREE", journal: SUPERSEDED_CENTS, rows: SUPERSEDED_CENTS });
+
+      const dryRun = await repair("B");
+      expect(dryRun).toMatchObject({ outcome: "would-write", change: { kind: "closed", journalCents: SUPERSEDED_CENTS }, owed: { ownUnsentCents: SUPERSEDED_CENTS, owedCents: 0 } });
+      expect(dryRun.messages.join(" ")).toContain("loses 65.00 with the row");
+      expect(await refundPayable()).toEqual({ status: "AGREE", journal: SUPERSEDED_CENTS, rows: SUPERSEDED_CENTS });
+
+      expect((await repair("B", true)).outcome).toBe("written");
+      expect(await rowNow()).toMatchObject({ status: "SUCCEEDED", lastError: copy.DEAD_CARD_REFUND_REPAIR_CLOSED_MARKER });
+      // MUTATION: B's journal cut at nothing would leave 65.00 of debt open against no row.
+      expect(await refundPayable()).toEqual({ status: "AGREE", journal: 0, rows: 0 });
+      expect(await prisma.memberMoneyEvent.findUnique({ where: { eventKey: memberMoney.memberMoneyEventKeys.cardRefundRepairLowered(operationId, ["closed"]) } })).not.toBeNull();
+      expect(asked).toEqual([]);
+    });
+
+    it("delta review 2: an open hand-back on the booking puts a superseded row whose charge holds enough in the payment-short state: Paid another way and procedure A both send it to C (#5656), and nothing is written", async () => {
+      // $150.00 owed back by hand is counted first: the payment holds $195.00, so only $45.00 reads as owed while the charge holds the row's whole $65.00.
+      await prisma.manualRefundTask.create({
+        data: { bookingId: BOOKING_ID, paymentId: PAYMENT_ID, kind: "CANCELLED_BOOKING_HAND_BACK", status: "OPEN", amountCents: PRIMARY_CENTS + OTHER_DOOR_CENTS, reason: "Owed back by hand (race proof)" },
+      });
+      const before = await rowNow();
+      await expect(bankClose(HELD_CENTS)).rejects.toMatchObject({ status: 409, message: copy.SUPERSEDED_PAYMENT_GAP_CLOSE_REFUSAL });
+      const report = await repair("A", true);
+      expect(report).toMatchObject({ outcome: "refused", owed: { ownUnsentCents: SUPERSEDED_CENTS, owedCents: HELD_CENTS } });
+      expect(report.messages.join(" ")).toContain("the charge is not what stops Paid another way");
+      expect(report.messages.join(" ")).toContain("issue #5656");
+      await expectUnwritten(before);
+      // Nothing paid: no bank record beside the hand-back, no Stripe request, no refunded cent.
+      expect(asked).toEqual([]);
+      expect(await prisma.manualRefundTask.count({ where: { bookingId: BOOKING_ID } })).toBe(1);
+      expect((await prisma.payment.findUniqueOrThrow({ where: { id: PAYMENT_ID } })).refundedAmountCents).toBe(0);
+    });
+
     it("review finding 1: where the journal already disagrees with the row, procedure A refuses and writes nothing", async () => {
       // The debt was posted at less than the row asks for, so the nightly check already reports this booking.
       await seedJournal(SUPERSEDED_CENTS - 1_000);
