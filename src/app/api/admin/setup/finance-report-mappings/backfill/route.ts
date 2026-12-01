@@ -1,5 +1,6 @@
 import { FinanceSyncRunStatus, FinanceSyncRunTrigger } from "@prisma/client";
 import { NextRequest, NextResponse } from "next/server";
+import { getAdminPage } from "@/lib/admin-hubs";
 import { createAuditLog, getAuditRequestContext } from "@/lib/audit";
 import { hasFinanceManagerAccess } from "@/lib/admin-permissions";
 import { loadFinanceAccessMember } from "@/lib/finance-auth";
@@ -62,7 +63,9 @@ export async function POST(request: NextRequest) {
     datasets: getFinanceSyncDatasets(),
     metadata: {
       source: "admin-setup",
-      initiatedFrom: "/admin/setup/finance",
+      // A stored label of where the backfill was started, not a link: the
+      // registry old path, so it reads the same in either switch state.
+      initiatedFrom: getAdminPage("setup-finance").oldPath,
       reason:
         "Backfill stored finance snapshots for dashboard historical coverage.",
     },
