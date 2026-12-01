@@ -192,7 +192,8 @@ async function loadSetupGateState(
   // throw while building the screen must not fall into the refresh's rejection
   // arm, which would keep a stale "complete": close with the config screen.
   try {
-    return { state: (await loadHoldingScreen(completion)).state, answered: true };
+    const { state } = await loadHoldingScreen(completion);
+    return { state, answered: true };
   } catch {
     return { state: fallbackSetupGateState(), answered: true };
   }
@@ -266,10 +267,12 @@ function startRefresh(): Promise<SetupGateState> {
           ? { state: known, answered: true }
           : { state: fallbackSetupGateState(), answered: false },
     )
-    .then(({ state, answered }) => {
-      const ttl = answered ? SETUP_STATE_TTL_MS : SETUP_STATE_UNANSWERED_TTL_MS;
-      cachedState = { expiresAt: Date.now() + ttl, state, answered };
-      return state;
+    .then((answer) => {
+      const ttl = answer.answered
+        ? SETUP_STATE_TTL_MS
+        : SETUP_STATE_UNANSWERED_TTL_MS;
+      cachedState = { ...answer, expiresAt: Date.now() + ttl };
+      return answer.state;
     })
     .finally(() => {
       inFlight = null;
