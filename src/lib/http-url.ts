@@ -55,11 +55,7 @@ export function isSafeHttpUrl(value: string | null | undefined): boolean {
   if (/[\s\u0000-\u001F\u007F\\]/.test(value)) return false;
   try {
     const url = new URL(value);
-    return (
-      (url.protocol === "http:" || url.protocol === "https:") &&
-      url.username === "" &&
-      url.password === ""
-    );
+    return hasHttpProtocol(url) && url.username === "" && url.password === "";
   } catch {
     return false;
   }
