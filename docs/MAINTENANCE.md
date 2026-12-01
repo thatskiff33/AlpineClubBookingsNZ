@@ -3173,12 +3173,27 @@ argument.
 **Could not read.** A read that failed is retried by the next run (above). A
 note Xero sent without a status is reported and not retried: ask a
 maintainer. A note **Xero says does not exist** will never be readable, so do
-not wait for it. First check that Xero is connected to the organisation the
-note was raised in (**Admin → Finance → Xero Sync**). If it is, the app's link
-points at nothing: **Sync from Xero now** on that booking fails, reporting
-the note was not found, and no tool in the app retires such a link yet
-(#5233, which needs an owner decision on the rule). Ask a maintainer to look
-at it, giving the payment and note ids privately.
+not wait for it. The link keeps counting the note toward the payment's
+refunded total and refund-note cover until it is retired (#5233):
+
+1. Check that Xero is connected to the club's own organisation
+   (**Admin → Finance → Xero Sync**). If it is connected to another one,
+   reconnect the right organisation and run the report again; do not retire
+   anything.
+2. Open the booking the `--list` line names and use **Sync from Xero now**.
+   It lists each refund note Xero cannot find, "Xero has no such note", with
+   a **Retire** button.
+3. Choose **Retire**. The dialog names the connected organisation; tick that
+   it is the club's and the note is not in it, then confirm.
+
+The app checks that the connection has not changed and reads the note once
+more. If Xero now has it, nothing is retired: run **Sync from Xero now**
+again. Otherwise the link is recorded as DELETED, and the refunded total,
+the refund-note cover and the payment's refund-note pointer are recounted as
+for a voided note; on a bank transfer the nightly follow-up then handles it as
+a voided note (#4162). Retiring is final: a later reading cannot bring the
+link back, and an important audit row records who confirmed which
+organisation. It needs Finance edit access.
 
 **Privacy.** The output names members' payments and refunds by id and amount.
 It goes to your terminal only. Never post it in an issue, a pull request or

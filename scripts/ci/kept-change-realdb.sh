@@ -65,6 +65,8 @@ files=(
   # #5517: a bounce read from the club's mailbox, through the real job, rule,
   # settings and credential store, with the IMAP connection faked.
   src/lib/email/__tests__/bounce-mailbox.realdb.test.ts
+  # #5233: retiring a refund-note link Xero cannot find, against its void twin.
+  src/lib/__tests__/xero-refund-note-not-found.realdb.test.ts
 )
 # An explicit report plus the existing validator rejects green describe.skip.
 pnpm exec vitest run --maxWorkers=1 --reporter=json --outputFile="$race_dir/report.json" "${files[@]}"

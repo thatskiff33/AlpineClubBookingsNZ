@@ -1540,6 +1540,23 @@ names each payment only that lookup found. That is for the recount only, so the 
 mirror retired while its note was live, or a read of the note as live, resolves
 nothing.
 
+A refund-note link whose note the connected Xero organisation does not hold
+(a note raised in another organisation before a reconnect) is never retired
+automatically (#5233, owner decision 18 Nov 2026). **Sync from Xero now** on
+the booking lists it instead of failing, and an operator with Finance edit
+access retires it from there after ticking that the named, connected
+organisation is the club's (`retireRefundNoteXeroCannotFind`,
+`src/lib/xero-refund-note-not-found.ts`). The retirement refuses unless the
+connection's tenant still matches the one confirmed and one more live read of
+the note answers not found. It then writes the link as DELETED
+(`judgeRefundNoteWrite` always applies it), which on the payment's own role
+releases the pointer as above, marks the note's other links (but not
+account-credit ones, #4347) DELETED as a void reading does, and recounts
+exactly the payments this lookup finds, as a cancelled reading does. A refund request's note
+(`REFUND_REQUEST_CREDIT_NOTE`) is not one, so its retirement recounts no
+payment, as its void does not. Like a void it is final: a later live reading
+cannot revive the link. `INV-PAY-163`.
+
 A link write that names no Xero status (a retry recording the note as its
 cover, the enqueue's existing-note branch, a repair) can race the void: it
 read the note as live, and the void commits before its write. Every

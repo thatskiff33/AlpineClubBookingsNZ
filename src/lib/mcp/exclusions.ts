@@ -60,6 +60,8 @@ export const MCP_PERMANENT_EXCLUSION_REASONS = {
   "club-setup":
     "Sets up the club's money and its links to other services: the bank account members pay into, fees, tax settings, finance-report, accounting and item-code mappings, Xero contact grouping, integration credentials, the Xero and Stripe connections, the Xero member import and webhook health check, and the analytics, MiroTalk, Google and Alpine Central Server integration settings, which an officer changes on the website.",
   "service-export": "An export another system collects with its own shared key, not something a person asks for.",
+  "xero-organisation-check":
+    "Stops counting a refund note Xero cannot find, which an officer does on the website after confirming which Xero organisation the app is connected to.",
   // Support & System (ALP-724). The officer gate offers an action by admin
   // area and level (`INV-MCP-009`); these routes admit only a Full Admin.
   "full-admin":
@@ -506,6 +508,15 @@ const PERMANENT_ROUTES: ReadonlyArray<{
   // reading bounces shows in the health action's background jobs.
   { reason: "website-flow", routes: ["GET /api/admin/email-bounce-mailbox"] },
 
+  // Retiring a refund-note link Xero cannot find needs an officer to confirm
+  // the connected Xero organisation first (owner decision, #5233).
+  {
+    reason: "xero-organisation-check",
+    routes: [
+      "GET /api/admin/xero/refund-notes/retire-not-found",
+      "POST /api/admin/xero/refund-notes/retire-not-found",
+    ],
+  },
   // Answers with a redirect into the old finance dashboard, not with data.
   { reason: "website-flow", routes: ["GET /api/finance/legacy-dashboard/auth"] },
   // The paid-booking import screen's own reads (#5005): the batches and one

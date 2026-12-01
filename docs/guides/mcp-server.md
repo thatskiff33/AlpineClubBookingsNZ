@@ -723,7 +723,8 @@ request (both reach Stripe), marking a member's subscription paid by hand or
 reversing that (it emails the member a receipt and changes their booking
 prices; owner decision,
 [#5305](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/5305#issuecomment-7200981104)),
-all three `moves-money`, and the club's Finance setup (see
+all three `moves-money`, retiring a refund note Xero cannot find (an
+officer confirms the Xero organisation first), and the club's Finance setup (see
 [What stays on the website](#what-stays-on-the-website-and-why)). Card entry
 stays in the browser.
 
@@ -1264,6 +1265,10 @@ reasons are permanent — those routes are never actions:
   item 4).
 - **Service exports** — the old finance dashboard's bookings export, which
   another system collects with its own shared key.
+- **Xero organisation check** — retiring a refund note Xero cannot find, which
+  an officer does from a booking's "Sync from Xero now" after confirming which
+  Xero organisation the app is connected to
+  ([#5233](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/5233)).
 
 Officer areas add their own permanent reasons:
 

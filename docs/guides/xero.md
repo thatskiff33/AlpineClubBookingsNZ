@@ -685,6 +685,16 @@ safe. Finance view-only users see disabled controls; Finance edit is required.
 All scopes share an officer rate limit of three requests per minute and record
 an audit entry under Xero.
 
+On a booking, a refund note that Xero says does not exist (one raised in
+another Xero organisation before a reconnect, say) no longer fails the sync: it
+is listed as **Xero has no such note** with a **Retire** button. **Retire**
+opens a dialog naming the connected organisation; tick that it is the club's
+and the note is not in it, then confirm. The app re-checks the connection and
+reads the note once more, then records the link as deleted and recounts the
+refunded total and refund-note cover as for a voided note. Retiring is final.
+Opening the dialog and retiring have their own limit of six requests a minute
+([runbook](../MAINTENANCE.md#find-refund-notes-xero-voided-that-the-app-still-counts-4336), #5233).
+
 **Sync everything from Xero now**, on **Admin → Finance → Xero Sync**, runs the
 same bounded inbound cycle and credit-note sweep as the scheduler. Existing
 cursors, batch limits and sweep throttling still apply. It shares a database

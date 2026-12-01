@@ -1,0 +1,316 @@
+/**
+ * Real-PostgreSQL proof of #5233 (owner decision 18 Nov 2026): an operator
+ * retires an active refund-note link whose note the connected Xero
+ * organisation does not hold, and the payment's refunded total, refund-note
+ * cover and pointer then match what a voided note leaves.
+ *
+ * Xero is the stateful fake (`src/test/providers/xero-transport.ts`) reached
+ * through `setXeroClientForTests`, so the real reader, `callXeroApi` and the
+ * link funnel run unchanged. Only the organisation read (not modelled by the
+ * fake) and the usage meter are stubbed. Ordinary Vitest runs skip the file;
+ * `scripts/ci/kept-change-realdb.sh` runs it on a disposable loopback database.
+ */
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import type { XeroClient } from "xero-node";
+import { XeroFake } from "@/test/providers/xero-fake";
+import { xeroTransport } from "@/test/providers/xero-transport";
+import { assertSafeRaceDbUrl } from "./support/race-db-url";
+
+vi.mock("@/lib/xero-api-usage", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/xero-api-usage")),
+  recordXeroApiUsage: async () => undefined,
+}));
+vi.mock("@/lib/xero-organisation", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/xero-organisation")),
+  getXeroConnectedOrganisation: async () => ({ name: "Test Club", financialYearEndMonth: null, shortCode: null, baseCurrency: "NZD", readFailure: null }),
+}));
+vi.mock("@/lib/admin-modules", async (importOriginal) => {
+  const real = (await importOriginal()) as typeof import("@/lib/admin-modules");
+  return { ...real, isEffectiveModuleEnabled: async (module: Parameters<typeof real.isEffectiveModuleEnabled>[0]) => module === "xeroIntegration" || real.isEffectiveModuleEnabled(module) };
+});
+
+const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
+const DB_URL = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
+
+const P = "race-5233-";
+const MEMBER_ID = `${P}member`;
+const OFFICER_ID = `${P}officer`;
+const LODGE_ID = `${P}lodge`;
+const BOOKING_ID = `${P}booking`;
+const PAYMENT_ID = `${P}payment`;
+const MISSING_ID = `${P}missing`;
+const MODIFICATION_ID = `${P}modification`;
+const PAID_CENTS = 60_000;
+const SIBLING_CENTS = 10_000;
+const MISSING_CENTS = 20_000;
+const ROLES = ["REFUND_CREDIT_NOTE", "REFUND_REQUEST_CREDIT_NOTE"] as const;
+type Role = (typeof ROLES)[number];
+
+let db: (typeof import("@/lib/prisma"))["prisma"];
+let override: typeof import("@/lib/xero-test-client-override");
+let fences: typeof import("@/lib/xero-resolved-in-xero-fences");
+let retirement: typeof import("@/lib/xero-refund-note-not-found");
+let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
+
+(RUN ? describe : describe.skip)("Retiring a refund-note link Xero cannot find - real PostgreSQL (#5233)", { timeout: 90_000 }, () => {
+  let fake: XeroFake;
+  let session: ReturnType<typeof xeroTransport>;
+  let invoiceId: string;
+  let contactId: string;
+
+  function install() {
+    session = xeroTransport(fake);
+    override.setXeroClientForTests({ tenantId: session.tenantId, xero: session.xero as unknown as XeroClient });
+  }
+
+  async function clearRun() {
+    await db.xeroObjectLink.deleteMany({ where: { localId: { in: [PAYMENT_ID, MODIFICATION_ID] } } });
+    await db.payment.deleteMany({ where: { id: PAYMENT_ID } });
+  }
+
+  /**
+   * The payment's two live notes of one role: an older sibling Xero holds and a
+   * newer note, which the payment's pointer names. `missingId` is either a note
+   * Xero never held, or one the fake holds (the void twin).
+   */
+  async function fixture(role: Role, missingId: string) {
+    const sibling = fake.createCreditNote(`${P}sibling`, contactId, SIBLING_CENTS).creditNoteID;
+    await db.payment.create({
+      data: {
+        id: PAYMENT_ID, bookingId: BOOKING_ID, amountCents: PAID_CENTS, source: "INTERNET_BANKING", status: "PARTIALLY_REFUNDED",
+        refundedAmountCents: SIBLING_CENTS + MISSING_CENTS, xeroInvoiceId: invoiceId, xeroRefundCreditNoteId: role === "REFUND_CREDIT_NOTE" ? missingId : null,
+      },
+    });
+    const link = (id: string, cents: number, createdAt: string) => db.xeroObjectLink.create({
+      data: {
+        localModel: "Payment", localId: PAYMENT_ID, xeroObjectType: "CREDIT_NOTE", xeroObjectId: id, xeroObjectNumber: `CN-${id}`, role, active: true,
+        createdAt: new Date(createdAt), metadata: { amountCents: cents, status: "AUTHORISED", total: cents / 100, appliedAmount: 0, remainingCredit: cents / 100 },
+      },
+    });
+    await link(sibling, SIBLING_CENTS, "2026-06-01T00:00:00.000Z");
+    await link(missingId, MISSING_CENTS, "2026-06-02T00:00:00.000Z");
+    return { sibling };
+  }
+
+  /** The money and records a void or a retirement leaves, with note ids named by part. */
+  async function books(role: Role, ids: { sibling: string; missing: string }) {
+    const name = (id: string | null) => (id === ids.sibling ? "sibling" : id === ids.missing ? "missing" : id);
+    const payment = await db.payment.findUniqueOrThrow({ where: { id: PAYMENT_ID }, select: { refundedAmountCents: true, status: true, xeroRefundCreditNoteId: true } });
+    const links = await db.xeroObjectLink.findMany({ where: { localId: PAYMENT_ID, role }, orderBy: { createdAt: "asc" }, select: { xeroObjectId: true, active: true, metadata: true } });
+    return {
+      refundedAmountCents: payment.refundedAmountCents,
+      status: payment.status,
+      coverageCents: await fences.sumRefundCreditNoteCoverageCents(PAYMENT_ID, await fences.readResolvedRefundCreditNoteCoverage(PAYMENT_ID)),
+      pointer: name(payment.xeroRefundCreditNoteId),
+      links: links.map((link) => {
+        const metadata = link.metadata as Record<string, unknown>;
+        return { note: name(link.xeroObjectId), active: link.active, cancelled: metadata.status !== "AUTHORISED" };
+      }),
+    };
+  }
+
+  const retire = (role: Role, confirmedTenantId = session.tenantId) => retirement.retireRefundNoteXeroCannotFind({
+    bookingId: BOOKING_ID, paymentId: PAYMENT_ID, creditNoteId: MISSING_ID, role, confirmedTenantId, actorId: OFFICER_ID,
+  });
+
+  /** The refusal the operator sees, unwrapped from the retirement's audit carrier. */
+  async function refusal(run: Promise<unknown>) {
+    const caught = await run.then(() => null, (error: unknown) => error);
+    expect(caught).toBeInstanceOf(retirement.RefundNoteRetirementError);
+    const original = (caught as InstanceType<typeof retirement.RefundNoteRetirementError>).original as { message: string; status?: number };
+    return { message: original.message, status: original.status };
+  }
+
+  beforeAll(async () => {
+    assertSafeRaceDbUrl(DB_URL, "Retiring a refund-note link Xero cannot find");
+    process.env.DATABASE_URL = DB_URL;
+    ({ prisma: db } = await import("@/lib/prisma"));
+    override = await import("@/lib/xero-test-client-override");
+    fences = await import("@/lib/xero-resolved-in-xero-fences");
+    retirement = await import("@/lib/xero-refund-note-not-found");
+    await clearRun();
+    await db.booking.deleteMany({ where: { id: BOOKING_ID } });
+    await db.lodge.deleteMany({ where: { id: LODGE_ID } });
+    await db.member.deleteMany({ where: { id: { in: [MEMBER_ID, OFFICER_ID] } } });
+    savedConnection = await db.xeroConnection.findUnique({ where: { id: "default" }, select: { tenantId: true, expiresAt: true } });
+    for (const id of [MEMBER_ID, OFFICER_ID]) {
+      await db.member.create({ data: { id, email: `${id}@example.invalid`, passwordHash: "not-a-real-password", firstName: "Missing", lastName: "Note", role: "USER", ageTier: "ADULT", canLogin: true } });
+    }
+    await db.lodge.create({ data: { id: LODGE_ID, name: "Race 5233 Lodge", slug: "race-5233" } });
+    await db.booking.create({
+      data: {
+        id: BOOKING_ID, memberId: MEMBER_ID, lodgeId: LODGE_ID, checkIn: new Date("2026-08-01T00:00:00.000Z"), checkOut: new Date("2026-08-03T00:00:00.000Z"),
+        status: "CANCELLED", totalPriceCents: PAID_CENTS, finalPriceCents: PAID_CENTS,
+      },
+    });
+  }, 120_000);
+
+  beforeEach(async () => {
+    await clearRun();
+    fake = new XeroFake(P);
+    contactId = fake.createContact(`${P}contact`, "Missing Note").contactID;
+    invoiceId = fake.createInvoice(`${P}invoice`, contactId, PAID_CENTS).invoiceID;
+    install();
+    await db.xeroConnection.upsert({
+      where: { id: "default" },
+      create: { id: "default", tenantId: session.tenantId, expiresAt: new Date("2099-01-01T00:00:00.000Z") },
+      update: { tenantId: session.tenantId },
+    });
+  });
+
+  afterEach(() => override.resetXeroClientForTests());
+
+  afterAll(async () => {
+    if (!db) return;
+    await clearRun();
+    await db.booking.deleteMany({ where: { id: BOOKING_ID } });
+    await db.lodge.deleteMany({ where: { id: LODGE_ID } });
+    await db.member.deleteMany({ where: { id: { in: [MEMBER_ID, OFFICER_ID] } } });
+    if (savedConnection) await db.xeroConnection.update({ where: { id: "default" }, data: savedConnection });
+    else await db.xeroConnection.deleteMany({ where: { id: "default" } });
+  }, 90_000);
+
+  it.each(ROLES)("MUTATION (%s): retiring leaves the books a voided note leaves", async (role) => {
+    // The void twin: Xero voids the newer note and the real inbound sync records it.
+    const voidedId = fake.createCreditNote(`${P}voided`, contactId, MISSING_CENTS).creditNoteID;
+    const twin = await fixture(role, voidedId);
+    fake.voidCreditNote(voidedId);
+    const { reconcileXeroCreditNote } = await import("@/lib/xero-inbound/credit-note");
+    await reconcileXeroCreditNote(voidedId);
+    const voided = await books(role, { sibling: twin.sibling, missing: voidedId });
+
+    // The retirement: the same books, but Xero never held the newer note.
+    await clearRun();
+    fake = new XeroFake(P);
+    contactId = fake.createContact(`${P}contact`, "Missing Note").contactID;
+    install();
+    const own = await fixture(role, MISSING_ID);
+    const before = await books(role, { sibling: own.sibling, missing: MISSING_ID });
+    // A refund request's notes are counted by its own request, not the payment's cover.
+    const covered = (cents: number) => (role === "REFUND_CREDIT_NOTE" ? cents : 0);
+    expect(before.coverageCents).toBe(covered(SIBLING_CENTS + MISSING_CENTS));
+    const result = await retire(role);
+    const retired = await books(role, { sibling: own.sibling, missing: MISSING_ID });
+
+    expect(retired).toEqual(voided);
+    expect(retired.coverageCents).toBe(covered(SIBLING_CENTS));
+    expect(retired.links).toEqual([{ note: "sibling", active: true, cancelled: false }, { note: "missing", active: false, cancelled: true }]);
+    // The pointer moves to the newest live sibling, as the void's does.
+    expect(retired.pointer).toBe(role === "REFUND_CREDIT_NOTE" ? "sibling" : null);
+    expect(result).toMatchObject({
+      number: `CN-${MISSING_ID}`, countedCents: MISSING_CENTS, organisationName: "Test Club", tenantId: session.tenantId,
+      before: { refundedAmountCents: before.refundedAmountCents, coverageCents: before.coverageCents },
+      after: { refundedAmountCents: retired.refundedAmountCents, coverageCents: retired.coverageCents },
+    });
+    const link = await db.xeroObjectLink.findFirstOrThrow({ where: { localId: PAYMENT_ID, xeroObjectId: MISSING_ID, role }, select: { metadata: true } });
+    expect(link.metadata).toMatchObject({
+      status: "DELETED", total: MISSING_CENTS / 100, retiredNotFoundInXero: { tenantId: session.tenantId, organisationName: "Test Club", actorId: OFFICER_ID },
+    });
+  });
+
+  it.each(ROLES)("MUTATION (%s): Xero answering 404 is not-found too", async (role) => {
+    await fixture(role, MISSING_ID);
+    session.failNext({ statusCode: 404, body: { Message: "The resource you're looking for cannot be found" } });
+    await retire(role);
+    expect((await books(role, { sibling: "", missing: MISSING_ID })).links.find((link) => link.note === "missing")).toMatchObject({ active: false, cancelled: true });
+  });
+
+  /**
+   * #4444's shape: the newer note is also the booking change's modification
+   * note, allocated to the payment's invoice. What a later recount triggered by
+   * the sibling then counts for the payment, after the note is voided or retired.
+   */
+  async function laterRecountWithModificationNote(noteId: string, settle: () => Promise<unknown>) {
+    const { sibling } = await fixture("REFUND_CREDIT_NOTE", noteId);
+    await db.xeroObjectLink.create({
+      data: {
+        localModel: "BookingModification", localId: MODIFICATION_ID, xeroObjectType: "CREDIT_NOTE", xeroObjectId: noteId, xeroObjectNumber: `CN-${noteId}`,
+        role: "MODIFICATION_CREDIT_NOTE", active: true, metadata: { status: "AUTHORISED", total: MISSING_CENTS / 100, appliedAmount: MISSING_CENTS / 100, remainingCredit: 0 },
+      },
+    });
+    await db.xeroObjectLink.create({
+      data: {
+        localModel: "Payment", localId: PAYMENT_ID, xeroObjectType: "ALLOCATION", xeroObjectId: `${noteId}:${invoiceId}`, role: "MODIFICATION_CREDIT_NOTE_ALLOCATION",
+        active: true, metadata: { creditNoteId: noteId, invoiceId, amountCents: MISSING_CENTS },
+      },
+    });
+    await settle();
+    const { decideLinkedRefundedTotalCents } = await import("@/lib/xero-inbound/linked-refunded-total");
+    const payment = await db.payment.findUniqueOrThrow({ where: { id: PAYMENT_ID }, select: { id: true, bookingId: true, refundedAmountCents: true, source: true, xeroInvoiceId: true } });
+    const modification = await db.xeroObjectLink.findFirstOrThrow({ where: { localId: MODIFICATION_ID }, select: { active: true, metadata: true } });
+    return {
+      linkedCents: (await decideLinkedRefundedTotalCents(db, [payment], { excludeCreditNoteId: sibling })).get(PAYMENT_ID) ?? 0,
+      modificationCounts: modification.active && (modification.metadata as Record<string, unknown>).status === "AUTHORISED",
+    };
+  }
+
+  it("MUTATION: a note that is also a modification note stops counting on a later recount, as after a void", async () => {
+    const voidedId = fake.createCreditNote(`${P}voided`, contactId, MISSING_CENTS).creditNoteID;
+    const voided = await laterRecountWithModificationNote(voidedId, async () => {
+      fake.voidCreditNote(voidedId);
+      const { reconcileXeroCreditNote } = await import("@/lib/xero-inbound/credit-note");
+      await reconcileXeroCreditNote(voidedId);
+    });
+    await clearRun();
+    fake = new XeroFake(P);
+    contactId = fake.createContact(`${P}contact`, "Missing Note").contactID;
+    install();
+    const retired = await laterRecountWithModificationNote(MISSING_ID, () => retire("REFUND_CREDIT_NOTE"));
+    expect(retired).toEqual(voided);
+    // The sibling is the note being recounted, so only the retired note could count here: it does not.
+    expect(retired).toEqual({ linkedCents: 0, modificationCounts: false });
+  });
+
+  it("refuses when the confirmed organisation is not the one connected now", async () => {
+    await fixture("REFUND_CREDIT_NOTE", MISSING_ID);
+    expect(await refusal(retire("REFUND_CREDIT_NOTE", "another-tenant"))).toEqual({ message: expect.stringContaining("connection changed"), status: 409 });
+    expect(await db.xeroObjectLink.findFirstOrThrow({ where: { xeroObjectId: MISSING_ID }, select: { active: true } })).toEqual({ active: true });
+  });
+
+  it("refuses when Xero holds the note, and leaves the link counting", async () => {
+    const { sibling } = await fixture("REFUND_CREDIT_NOTE", MISSING_ID);
+    const result = await refusal(retirement.retireRefundNoteXeroCannotFind({
+      bookingId: BOOKING_ID, paymentId: PAYMENT_ID, creditNoteId: sibling, role: "REFUND_CREDIT_NOTE", confirmedTenantId: session.tenantId, actorId: OFFICER_ID,
+    }));
+    expect(result).toEqual({ message: expect.stringContaining("Xero has this note"), status: 409 });
+    expect((await books("REFUND_CREDIT_NOTE", { sibling, missing: MISSING_ID })).coverageCents).toBe(SIBLING_CENTS + MISSING_CENTS);
+  });
+
+  it("refuses a link that is already inactive for another reason", async () => {
+    await fixture("REFUND_CREDIT_NOTE", MISSING_ID);
+    await db.xeroObjectLink.updateMany({ where: { xeroObjectId: MISSING_ID }, data: { active: false } });
+    expect(await refusal(retire("REFUND_CREDIT_NOTE"))).toEqual({ message: expect.stringContaining("already inactive"), status: 409 });
+  });
+
+  it("a later live reading of the note cannot revive the retired link", async () => {
+    await fixture("REFUND_CREDIT_NOTE", MISSING_ID);
+    await retire("REFUND_CREDIT_NOTE");
+    const { upsertXeroObjectLink } = await import("@/lib/xero-sync");
+    const { xeroCreditNoteSnapshotMetadata } = await import("@/lib/xero-refund-note-status");
+    await upsertXeroObjectLink({
+      localModel: "Payment", localId: PAYMENT_ID, xeroObjectType: "CREDIT_NOTE", xeroObjectId: MISSING_ID, role: "REFUND_CREDIT_NOTE", mergeMetadata: true,
+      metadata: xeroCreditNoteSnapshotMetadata({ status: "AUTHORISED", total: 200, appliedAmount: 0, remainingCredit: 200, updatedDateUTC: "2026-07-01T00:00:00Z" }),
+    });
+    const link = await db.xeroObjectLink.findFirstOrThrow({ where: { xeroObjectId: MISSING_ID }, select: { metadata: true } });
+    expect((link.metadata as Record<string, unknown>).status).toBe("DELETED");
+    expect((await books("REFUND_CREDIT_NOTE", { sibling: "", missing: MISSING_ID })).coverageCents).toBe(SIBLING_CENTS);
+  });
+
+  it("a retry after the retirement committed leaves the link as the first one recorded it", async () => {
+    await fixture("REFUND_CREDIT_NOTE", MISSING_ID);
+    await retire("REFUND_CREDIT_NOTE");
+    const first = await db.xeroObjectLink.findFirstOrThrow({ where: { xeroObjectId: MISSING_ID }, select: { metadata: true } });
+    await retire("REFUND_CREDIT_NOTE");
+    expect(await db.xeroObjectLink.findFirstOrThrow({ where: { xeroObjectId: MISSING_ID }, select: { metadata: true } })).toEqual(first);
+  });
+
+  it("Sync from Xero now lists the note Xero cannot find instead of failing", async () => {
+    await fixture("REFUND_CREDIT_NOTE", MISSING_ID);
+    const { syncBookingFromXeroNow } = await import("@/lib/xero-sync-now");
+    const result = await syncBookingFromXeroNow(BOOKING_ID);
+    expect(result.missingRefundNotes).toEqual([
+      { creditNoteId: MISSING_ID, number: `CN-${MISSING_ID}`, role: "REFUND_CREDIT_NOTE", paymentId: PAYMENT_ID, countedCents: MISSING_CENTS },
+    ]);
+    expect(result.message).toContain("Xero has no such note");
+  });
+});

@@ -9,17 +9,22 @@ import { callXeroApi, getAuthenticatedXeroClient } from "@/lib/xero-api-client";
 import { clubFormatValues } from "@/lib/club-format-server";
 import { reconcileXeroContact } from "@/lib/xero-inbound/contact";
 import { reconcileXeroInvoice } from "@/lib/xero-inbound/invoice";
-import { reconcileXeroCreditNote } from "@/lib/xero-inbound/credit-note";
+import { reconcileXeroCreditNote, XeroCreditNoteNotFoundError } from "@/lib/xero-inbound/credit-note";
 import { failIfRecountLeftUnsettled } from "@/lib/xero-inbound/recount-left-unsettled";
 import { runXeroInboundCronCycle } from "@/lib/xero-cron-runner";
 import type { CreditNote, Invoice } from "xero-node";
+import { REFUND_NOTE_LINK_ROLES } from "@/lib/xero-refund-note-status";
+import { getRefundContributionCentsFromCreditNoteMetadata } from "@/lib/xero-inbound/amounts";
+import type { MissingRefundNote } from "@/lib/xero-missing-refund-note";
 import { CARD_REFUND_REVERSAL_INVOICE_ROLE } from "@/lib/xero-card-refund-reversal-outbox";
+
+export const XERO_SYNC_NOW_RATE_LIMIT = { id: "xero-sync-now", limit: 3, windowSeconds: 60 };
 
 export class XeroSyncNowError extends Error {
   constructor(message: string, readonly status: number) { super(message); }
 }
 
-async function requireConnection() {
+export async function requireConnection() {
   if (!(await isEffectiveModuleEnabled("xeroIntegration")) || !(await isXeroConnected())) {
     throw new XeroSyncNowError("Xero is not connected.", 409);
   }
@@ -85,22 +90,35 @@ async function contactDocuments(contactId: string) {
   return { invoices, notes };
 }
 
-async function reconcileDocuments(invoiceIds: Set<string>, noteIds: Set<string>) {
+async function reconcileDocuments(invoiceIds: Set<string>, noteIds: Set<string>, collectMissingRefundNotes?: MissingRefundNote[]) {
+  const missingRefundNotes: MissingRefundNote[] = [];
   const format = await clubFormatValues();
   for (const id of invoiceIds) failIfRecountLeftUnsettled(await reconcileXeroInvoice(id, format));
   // Includes allocation repair and the #4270 mirror, in their existing order.
   for (const id of noteIds) {
-    const result = failIfRecountLeftUnsettled(await reconcileXeroCreditNote(id));
-    if (result.mirrorFailed) throw new XeroSyncNowError("Some records updated, but a credit-note mirror could not finish. It is safe to retry.", 502);
+    try {
+      const result = failIfRecountLeftUnsettled(await reconcileXeroCreditNote(id));
+      if (result.mirrorFailed) throw new XeroSyncNowError("Some records updated, but a credit-note mirror could not finish. It is safe to retry.", 502);
+    } catch (error) {
+      const links = collectMissingRefundNotes?.filter((link) => link.creditNoteId === id);
+      if (!(error instanceof XeroCreditNoteNotFoundError) || !links?.length) throw error;
+      missingRefundNotes.push(...links);
+    }
   }
+  return missingRefundNotes;
 }
 
-function summary(changed: number, invoices: number, creditNotes: number, contactFields = 0) {
+function summary(changed: number, invoices: number, creditNotes: number, contactFields = 0, missingRefundNotes: MissingRefundNote[] = []) {
   return {
-    changed, invoices, creditNotes, contactFields,
-    message: changed + contactFields > 0
-      ? `Updated ${changed} financial record(s) and ${contactFields} contact field(s); checked ${invoices} invoice(s) and ${creditNotes} credit note(s).`
-      : "Already in step.",
+    changed, invoices, creditNotes, contactFields, missingRefundNotes,
+    message: [
+      changed + contactFields > 0
+        ? `Updated ${changed} financial record(s) and ${contactFields} contact field(s); checked ${invoices} invoice(s) and ${creditNotes} credit note(s).`
+        : "Already in step.",
+      ...(missingRefundNotes.length > 0
+        ? [`Xero has no such note for ${missingRefundNotes.length} refund-note link(s): ${missingRefundNotes.map((note) => note.number ?? note.creditNoteId).join(", ")}. Check the connected Xero organisation before retiring one.`]
+        : []),
+    ].join(" "),
   };
 }
 
@@ -138,7 +156,7 @@ export async function syncBookingFromXeroNow(bookingId: string) {
       { localModel: "BookingModification", localId: { in: modifications.map((row) => row.id) } },
       { localModel: "ManualRefundTask", localId: { in: tasks.map((row) => row.id) } },
     ],
-  }, select: { xeroObjectId: true, xeroObjectType: true, role: true } });
+  }, select: { xeroObjectId: true, xeroObjectType: true, role: true, localModel: true, localId: true, metadata: true, xeroObjectNumber: true } });
   // A reversal invoice records money back in Stripe. It is not a bill to sync as the booking's invoice (`INV-PAY-151`).
   const invoiceIds = new Set(
     links
@@ -166,8 +184,14 @@ export async function syncBookingFromXeroNow(bookingId: string) {
     const parsed = z.object({ creditNoteId: z.string() }).safeParse(allocation.metadata);
     if (parsed.success) noteIds.add(parsed.data.creditNoteId);
   }
-  await reconcileDocuments(invoiceIds, noteIds);
-  return summary(changesBetween(before, await businessSnapshot(bookingOwner(booking).memberId, [bookingId])), invoiceIds.size, noteIds.size);
+  const refundLinks = links.flatMap((link): MissingRefundNote[] => {
+    const role = REFUND_NOTE_LINK_ROLES.find((role) => role === link.role);
+    if (!role || link.localModel !== "Payment" || link.localId !== booking.payment?.id || link.xeroObjectType !== "CREDIT_NOTE") return [];
+    return [{ creditNoteId: link.xeroObjectId, number: link.xeroObjectNumber, role,
+      paymentId: link.localId, countedCents: getRefundContributionCentsFromCreditNoteMetadata(link.metadata) }];
+  });
+  const missing = await reconcileDocuments(invoiceIds, noteIds, refundLinks);
+  return summary(changesBetween(before, await businessSnapshot(bookingOwner(booking).memberId, [bookingId])), invoiceIds.size, noteIds.size, 0, missing);
 }
 
 export async function syncClubFromXeroNow() {

@@ -392,6 +392,7 @@ Prefix `INV-PAY`.
 | `INV-PAY-160` | An edit refunds a card only where Stripe holds a record |
 | `INV-PAY-161` | An imported paid booking is settled manually in its creating transaction |
 | `INV-PAY-162` | An opening-credit file posts once, from one approval; reversal needs it unspent |
+| `INV-PAY-163` | An operator retires a refund note Xero cannot find, as a void |
 | `INV-PAY-163` | An unlinked Internet Banking increase is asked, billed on the primary invoice |
 | `INV-PAY-164` | A batch reversal takes back only imported bookings nobody touched |
 | `INV-PAY-165` | An imported booking's refund may be given as credit, by an officer |

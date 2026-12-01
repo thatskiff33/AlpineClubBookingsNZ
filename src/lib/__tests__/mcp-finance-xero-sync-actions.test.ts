@@ -172,6 +172,7 @@ vi.mock("@/lib/xero-sync-now", () => ({
   syncBookingFromXeroNow: h.syncBookingFromXeroNow,
   syncClubFromXeroNow: h.syncClubFromXeroNow,
   XeroSyncNowError: h.XeroSyncNowError,
+  XERO_SYNC_NOW_RATE_LIMIT: { id: "xero-sync-now", limit: 3, windowSeconds: 60 },
 }));
 // The real change-to-field mapping, so the test sees what the route sends.
 vi.mock("@/lib/xero-bulk-contact-sync", async (importOriginal) => ({

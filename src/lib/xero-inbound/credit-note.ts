@@ -1,3 +1,4 @@
+import { getXeroErrorStatusCode } from "@/lib/xero-error-shape";
 import { bookingOwner } from "@/lib/booking-owner";
 import { prisma } from "@/lib/prisma";
 import logger from "@/lib/logger";
@@ -25,7 +26,18 @@ import { isAccountCreditNoteLinkOf, isIncludedRefundCreditNoteStatus, isRefundNo
 /** #4291: the audit source naming a recount reached only through a voided mirror. */
 const VOIDED_MIRROR_RECOUNT_AUDIT_SOURCE = "xero-inbound-credit-note-voided-mirror-recount";
 
-export async function reconcileXeroCreditNote(creditNoteId: string) {
+export class XeroCreditNoteNotFoundError extends Error {
+  /** Xero's 404, kept so an inbound event's failure still records it as `lastErrorCode` (`xeroRefusedOperation`). */
+  readonly statusCode?: number;
+  constructor(readonly creditNoteId: string, cause?: unknown) {
+    super(`Xero credit note ${creditNoteId} was not found`, { cause });
+    this.name = "XeroCreditNoteNotFoundError";
+    if (cause !== undefined) this.statusCode = 404;
+  }
+}
+
+/** The note as Xero holds it now; an empty answer or a 404 is `XeroCreditNoteNotFoundError` (#5233). */
+async function readXeroCreditNote(creditNoteId: string) {
   const { xero, tenantId } = await getAuthenticatedXeroClient();
   const response = await callXeroApi(
     () => xero.accountingApi.getCreditNote(tenantId, creditNoteId),
@@ -35,12 +47,17 @@ export async function reconcileXeroCreditNote(creditNoteId: string) {
       workflow: "reconcileXeroCreditNote",
       context: `reconcileXeroCreditNote(${creditNoteId})`,
     }
-  );
+  ).catch((error: unknown) => {
+    if (getXeroErrorStatusCode(error) === 404) throw new XeroCreditNoteNotFoundError(creditNoteId, error);
+    throw error;
+  });
   const creditNote = response.body.creditNotes?.[0];
+  if (!creditNote?.creditNoteID) throw new XeroCreditNoteNotFoundError(creditNoteId);
+  return { xero, tenantId, creditNote: creditNote as typeof creditNote & { creditNoteID: string } };
+}
 
-  if (!creditNote?.creditNoteID) {
-    throw new Error(`Xero credit note ${creditNoteId} was not found`);
-  }
+export async function reconcileXeroCreditNote(creditNoteId: string) {
+  const { xero, tenantId, creditNote } = await readXeroCreditNote(creditNoteId);
 
   const [
     existingCreditNoteLinks,

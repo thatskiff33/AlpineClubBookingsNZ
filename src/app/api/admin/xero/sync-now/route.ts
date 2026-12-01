@@ -15,15 +15,13 @@ import { checkRateLimit, rateLimitedResponse } from "@/lib/rate-limit";
 import { createAuditLog } from "@/lib/audit";
 import { getXeroApiErrorInfo } from "@/lib/xero-api-errors";
 import {
-  syncMemberFromXeroNow, syncBookingFromXeroNow, syncClubFromXeroNow, XeroSyncNowError,
+  syncMemberFromXeroNow, syncBookingFromXeroNow, syncClubFromXeroNow, XeroSyncNowError, XERO_SYNC_NOW_RATE_LIMIT,
 } from "@/lib/xero-sync-now";
-
-const limiter = { id: "xero-sync-now", limit: 3, windowSeconds: 60 };
 
 export async function POST(request: Request) {
   const guard = await requireAdmin({ permission: { area: "finance", level: "edit" } });
   if (!guard.ok) return guard.response;
-  const limit = await checkRateLimit(limiter, guard.session.user.id);
+  const limit = await checkRateLimit(XERO_SYNC_NOW_RATE_LIMIT, guard.session.user.id);
   if (!limit.success) return rateLimitedResponse(limit);
   const jsonBody = await parseJsonRequestBody(request, {
     error: "Invalid JSON.",

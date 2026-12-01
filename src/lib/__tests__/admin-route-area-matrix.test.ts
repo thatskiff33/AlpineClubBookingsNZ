@@ -577,6 +577,7 @@ const EXPECTED_ROUTE_AREAS: Record<string, AdminPermissionArea> = {
   "/api/admin/xero/operations/retry-all": "finance",
   "/api/admin/xero/organisation": "finance",
   "/api/admin/xero/records/[localModel]/[localId]": "finance",
+  "/api/admin/xero/refund-notes/retire-not-found": "finance",
   "/api/admin/xero/search-contacts": "finance",
   "/api/admin/xero/status": "finance",
   "/api/admin/xero/sync-contacts": "finance",
