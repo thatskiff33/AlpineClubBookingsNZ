@@ -1,11 +1,12 @@
 import type { MetadataRoute } from "next";
-import { SAFE_DEFAULT_CONFIG } from "@/config/club";
+import { CLUB_PUBLIC_URL } from "@/config/club-identity";
 
 export default function sitemap(): MetadataRoute.Sitemap {
   // Bootstrap layer (C6 #1985): the sitemap runs synchronously at build/request
-  // time with no DB, so the app origin is the `NEXTAUTH_URL` bootstrap env var,
-  // falling back to `SAFE_DEFAULT_CONFIG.publicUrl` — never `config/club.json`.
-  const baseUrl = process.env.NEXTAUTH_URL || SAFE_DEFAULT_CONFIG.publicUrl;
+  // time with no DB, so the app origin is the bootstrap `CLUB_PUBLIC_URL`: the
+  // `NEXTAUTH_URL` origin, falling back to `SAFE_DEFAULT_CONFIG.publicUrl` —
+  // never `config/club.json`.
+  const baseUrl = CLUB_PUBLIC_URL;
 
   return [
     {
