@@ -6,7 +6,7 @@ import Link from "next/link";
 import { Check } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { BackLink } from "@/components/admin/back-link";
-import { adminHref, adminLink } from "@/lib/admin-hubs";
+import { adminHref, adminLink, getAdminPage } from "@/lib/admin-hubs";
 import {
   Card,
   CardContent,
@@ -469,22 +469,20 @@ export default function LodgeSetupWizardPage() {
     </AdminViewOnlySectionBanner>
   );
 
-  if (loading) {
+  // Until the lodge is read its name, in the h1, is unknown: a hidden one (#5216).
+  if (loading || loadError || !lodge) {
     return (
       <div>
         {viewOnlyBanner}
-        <div className="py-12 text-center text-muted-foreground">Loading...</div>
-      </div>
-    );
-  }
-  if (loadError || !lodge) {
-    return (
-      <div>
-        {viewOnlyBanner}
-        <div className="space-y-4">
-          <p className="text-destructive">{loadError ?? "Lodge not found"}</p>
-          <BackLink {...adminLink("lodges")} />
-        </div>
+        <h1 className="sr-only">{getAdminPage("lodge-setup").label}</h1>
+        {loading ? (
+          <div className="py-12 text-center text-muted-foreground">Loading...</div>
+        ) : (
+          <div className="space-y-4">
+            <p className="text-destructive">{loadError ?? "Lodge not found"}</p>
+            <BackLink {...adminLink("lodges")} />
+          </div>
+        )}
       </div>
     );
   }
@@ -560,7 +558,7 @@ export default function LodgeSetupWizardPage() {
       {step === "identity" && (
         <Card>
           <CardHeader>
-            <CardTitle>Lodge identity</CardTitle>
+            <CardTitle headingLevel={2}>Lodge identity</CardTitle>
             <CardDescription>
               The name appears in booking emails and member-facing pages; the
               door code and travel note are included in pre-arrival emails for
@@ -615,7 +613,7 @@ export default function LodgeSetupWizardPage() {
       {step === "capacity" && (
         <Card>
           <CardHeader>
-            <CardTitle>Capacity</CardTitle>
+            <CardTitle headingLevel={2}>Capacity</CardTitle>
             <CardDescription>
               How many guests {lodge.name} can sleep. Bookings are refused above
               it, and without it the lodge cannot take a booking at all.
@@ -645,7 +643,7 @@ export default function LodgeSetupWizardPage() {
       {step === "rooms" && (
         <Card>
           <CardHeader>
-            <CardTitle>Rooms &amp; beds</CardTitle>
+            <CardTitle headingLevel={2}>Rooms &amp; beds</CardTitle>
             <CardDescription>
               Quick-seed the lodge&apos;s layout — &quot;we have 4 rooms of 4
               beds&quot; — and fine-tune names later.{" "}
@@ -719,7 +717,7 @@ export default function LodgeSetupWizardPage() {
       {step === "lockers" && (
         <Card>
           <CardHeader>
-            <CardTitle>Lockers</CardTitle>
+            <CardTitle headingLevel={2}>Lockers</CardTitle>
             <CardDescription>
               Create the lodge&apos;s lockers in one go; allocate them to
               members later from the lockers page.
@@ -780,7 +778,7 @@ export default function LodgeSetupWizardPage() {
       {step === "seasons" && (
         <Card>
           <CardHeader>
-            <CardTitle>Seasons &amp; rates</CardTitle>
+            <CardTitle headingLevel={2}>Seasons &amp; rates</CardTitle>
             <CardDescription>
               Bookings need a season covering the stay dates to be priced.
               Copy another lodge&apos;s seasons and rates as a starting point,
@@ -848,7 +846,7 @@ export default function LodgeSetupWizardPage() {
       {step === "chores" && (
         <Card>
           <CardHeader>
-            <CardTitle>Chores</CardTitle>
+            <CardTitle headingLevel={2}>Chores</CardTitle>
             <CardDescription>
               Copy another lodge&apos;s chore list as a starting point for the
               daily roster, then adjust for this lodge.

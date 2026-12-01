@@ -1,4 +1,4 @@
-import { isHttpUrl } from "@/lib/http-url";
+import { appOriginOf } from "@/config/app-origin";
 import {
   DATA_ENCRYPTION_KEYS_ENV,
   DATA_ENCRYPTION_LEGACY_KEY_ENV,
@@ -55,7 +55,7 @@ export function getRuntimeConfigIssues(): string[] {
   const nextAuthUrl = readEnv("NEXTAUTH_URL");
   if (!nextAuthUrl) {
     issues.push("NEXTAUTH_URL is required");
-  } else if (!isHttpUrl(nextAuthUrl)) {
+  } else if (appOriginOf(nextAuthUrl) === null) {
     issues.push("NEXTAUTH_URL must be a valid http(s) URL");
   }
 

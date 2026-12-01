@@ -87,7 +87,9 @@ Five identity fields — **public URL**, **support email**, **contact email**,
 - **Genuinely synchronous, boot-critical sites use the bootstrap layer, not
   `club.json`.** The app origin (sitemap, root metadata `metadataBase`, the
   identity `publicHost` used for `clubDomainEmail`) comes from the `NEXTAUTH_URL`
-  bootstrap env var, falling back to `SAFE_DEFAULT_CONFIG.publicUrl`. The
+  bootstrap env var, falling back to `SAFE_DEFAULT_CONFIG.publicUrl`. Only its
+  origin is used, so a trailing slash or a path in the setting is ignored
+  (`INV-SSOT-012`). The
   outbound **envelope sender** (`EMAIL_FROM` in `src/lib/email-sender.ts`) is a
   bootstrap concern — it must be a provider-verified (SES) address — so it comes
   from the `EMAIL_FROM` env var, falling back to
