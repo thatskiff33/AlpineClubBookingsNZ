@@ -166,7 +166,7 @@ export async function isRefundReservationOpen(db: Pick<Db, "memberMoneyRefundRes
 }
 
 /** A refund family of one booking whose refund-payable does not balance (`REFUND_PAYABLE_UNBALANCED`, #5438). */
-export interface UnbalancedRefundFamily {
+interface UnbalancedRefundFamily {
   rootKey: string;
   /** The root R05's journal when an exact reversal withdrew it whole; null for a live family owing less than nothing. */
   reversedR05JournalId: string | null;
