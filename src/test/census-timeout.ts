@@ -13,8 +13,9 @@
 export const CENSUS_TIMEOUT_MS = 90_000;
 
 /**
- * A full TypeScript AST parse of `src`, `scripts` and `prisma` through
- * `scanAuditWriterCensus()` (`scripts/audit/audit-writer-census.ts`): the same
- * budget that census's own suite uses.
+ * A full TypeScript AST parse of `src`, `scripts` and `prisma`: through
+ * `scanAuditWriterCensus()` (`scripts/audit/audit-writer-census.ts`, the same
+ * budget that census's own suite uses), a per-file `ts.createSourceFile` walk,
+ * or one `ts.createProgram` over every production root.
  */
 export const AST_CENSUS_TIMEOUT_MS = 180_000;

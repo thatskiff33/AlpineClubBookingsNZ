@@ -42,7 +42,7 @@ import {
 import { repairLegacyAppliedCreditNoteAllocationsForBooking } from "@/lib/xero-applied-credit-allocation-repair";
 import { findUnconvergedAppliedCreditDeallocation } from "@/lib/xero-applied-credit-operation-serialization";
 import { clubFormatValues } from "@/lib/club-format-server";
-import { unpaidInvoiceClearingAmountCents } from "@/lib/invoice-clearing-amount";
+import { loadBookingClearingCoverage, unpaidInvoiceClearingAmountCents } from "@/lib/invoice-clearing-amount";
 import {
   hasRecordedInvoicePayment,
   readHoldPaymentEvidence,
@@ -206,9 +206,17 @@ function releaseOneHold(
       // hold not yet released, booking still CONFIRMED) is its exactly-once
       // guarantee — re-runs skip released holds before reaching this line.
       // #3369: no member, no ledger, so nothing to restore. Zero is the fact.
+      // Whether this release raises the invoice's clearing note below (gates
+      // explained there); read first so the restore can tell the overpayment
+      // return that the note already counts its cents (#5204).
+      const freshPaymentCaptured = paymentHasCaptureEvidence({
+        ...fresh,
+        transactions: await tx.paymentTransaction.findMany({ where: { paymentId: fresh.id }, select: { status: true } }),
+      });
+      const raisesClearingNote = Boolean(fresh.xeroInvoiceId) && !freshPaymentCaptured;
       const restoreMemberId = bookingOwner(fresh.booking).memberId;
       const creditRestoredCents = restoreMemberId
-        ? await restoreCreditFromBooking(restoreMemberId, fresh.bookingId, tx)
+        ? await restoreCreditFromBooking(restoreMemberId, fresh.bookingId, tx, undefined, { callerClearsInvoice: raisesClearingNote })
         : 0;
       // #3611: a hold that expired unpaid keeps nothing, so the stay's lines are
       // reversed and no fee posts — if the booking was ever confirmed on the
@@ -259,47 +267,28 @@ function releaseOneHold(
       // reachable candidate — but it completes the mirror and protects the
       // unprovable edge (a captured ledger row under a stale PENDING aggregate).
       // Reuse the exported capture discriminator (kept in lockstep with
-      // booking-cancel's private copy) with one ledger read under the advisory
-      // lock held above (line 33).
+      // booking-cancel's private copy), read under the advisory lock before
+      // the restore above.
       //
       // Either clause failing skips the note entirely (nothing to clear).
       let xeroClearingAmountCents = 0;
-      if (fresh.xeroInvoiceId) {
-        const paymentTransactions = await tx.paymentTransaction.findMany({
-          where: { paymentId: fresh.id },
-          select: { status: true },
+      if (raisesClearingNote && fresh.xeroInvoiceId) {
+        await repairLegacyAppliedCreditNoteAllocationsForBooking(
+          fresh.bookingId,
+          fresh.xeroInvoiceId,
+          tx,
+          format,
+        );
+        // Read Xero-allocated applied credit while both global lock(1) and
+        // the per-member credit-ledger lock remain held, matching cancel.
+        // Precise post-deallocation truth; the MemberCredit note stamp is a
+        // coarse historical marker and cannot represent a partial target.
+        // #5204: the overpayment cents still held count too, through the one loader.
+        xeroClearingAmountCents = unpaidInvoiceClearingAmountCents({
+          finalPriceCents: fresh.booking.finalPriceCents,
+          changeFeeCents: fresh.changeFeeCents,
+          ...(await loadBookingClearingCoverage(tx, fresh.bookingId)),
         });
-        const freshPaymentCaptured = paymentHasCaptureEvidence({
-          ...fresh,
-          transactions: paymentTransactions,
-        });
-        if (!freshPaymentCaptured) {
-          await repairLegacyAppliedCreditNoteAllocationsForBooking(
-            fresh.bookingId,
-            fresh.xeroInvoiceId,
-            tx,
-            format,
-          );
-          // Read Xero-allocated applied credit while both global lock(1) and
-          // the per-member credit-ledger lock remain held, matching cancel.
-          // Precise post-deallocation truth; the MemberCredit note stamp is a
-          // coarse historical marker and cannot represent a partial target.
-          const xeroAllocated = await tx.memberCreditNoteAllocation.aggregate({
-            where: {
-              appliedToBookingId: fresh.bookingId,
-            },
-            _sum: { amountCents: true },
-          });
-          const xeroAllocatedAppliedCreditCents = Math.max(
-            0,
-            xeroAllocated._sum.amountCents ?? 0,
-          );
-          xeroClearingAmountCents = unpaidInvoiceClearingAmountCents({
-            finalPriceCents: fresh.booking.finalPriceCents,
-            changeFeeCents: fresh.changeFeeCents,
-            xeroAllocatedAppliedCreditCents,
-          });
-        }
       }
 
       // Enqueue the clearing credit note INSIDE the release transaction (#1357,

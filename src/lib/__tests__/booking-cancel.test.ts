@@ -76,6 +76,9 @@ const mocks = vi.hoisted(() => {
   // #1547: the under-lock Xero-linked applied-credit aggregate in the
   // never-captured claim tx (A1).
   txMemberCreditAggregate: vi.fn(),
+  // #5204: the overpayment cents still held on the invoice, read under the
+  // same locks by the one clearing loader.
+  txCashAllocationAggregate: vi.fn(),
   findUnconvergedAppliedCreditDeallocation: vi.fn(),
   repairLegacyAppliedCreditNoteAllocationsForBooking: vi.fn(),
   // #1406: spy on the payment-link revoke so the guard test can prove a
@@ -445,6 +448,9 @@ describe("cancelBooking credit refunds", () => {
             memberCreditNoteAllocation: {
               aggregate: mocks.txMemberCreditAggregate,
             },
+            memberCreditCashAllocation: {
+              aggregate: mocks.txCashAllocationAggregate,
+            },
             manualRefundTask: {
               // #3827 (`INV-PAY-117`): no open edit refund hand-back on file
               // unless a test says otherwise.
@@ -478,6 +484,8 @@ describe("cancelBooking credit refunds", () => {
     mocks.paymentTransactionFindFirst.mockResolvedValue(null);
     // #1547: default = no Xero-linked applied-credit allocations under the lock.
     mocks.txMemberCreditAggregate.mockResolvedValue({ _sum: { amountCents: null } });
+    // #5204: default = no overpayment cents held on the invoice.
+    mocks.txCashAllocationAggregate.mockResolvedValue({ _sum: { heldCents: null } });
     mocks.findUnconvergedAppliedCreditDeallocation.mockResolvedValue(null);
     mocks.repairLegacyAppliedCreditNoteAllocationsForBooking.mockResolvedValue(0);
     // #1491: fold materialization defaults — no captured rows to attribute to.
@@ -3758,14 +3766,16 @@ describe("cancelBooking credit refunds", () => {
       );
 
       const data = expectSuccess(result);
-      // Restore ran exactly once, inside the claim tx (3 args — NO override).
+      // Restore ran exactly once, inside the claim tx, with NO override. #5204:
+      // no invoice, so no clearing note of its own for an overpayment return to lean on.
       expect(mocks.restoreCreditFromBooking).toHaveBeenCalledTimes(1);
       expect(mocks.restoreCreditFromBooking).toHaveBeenCalledWith(
         "member_1",
         "bk_nc",
-        mocks.lastTx
+        mocks.lastTx,
+        undefined,
+        { callerClearsInvoice: false },
       );
-      expect(mocks.restoreCreditFromBooking.mock.calls[0]).toHaveLength(3);
       // Booking flipped + payment flattened inside the claim.
       expect(mocks.bookingUpdateMany).toHaveBeenCalledWith({
         where: {
@@ -3975,7 +3985,8 @@ describe("cancelBooking credit refunds", () => {
       // edit of this booking ran through the give-back, so it keeps main's
       // full restore (owner decision of 4 Oct 2026: never short).
       expect(mocks.restoreCreditFromBooking).toHaveBeenCalledTimes(1);
-      expect(mocks.restoreCreditFromBooking.mock.calls[0]).toHaveLength(3);
+      // #5204: and with no clearing note, an overpayment return clears what it reopens.
+      expect(mocks.restoreCreditFromBooking.mock.calls[0]!.slice(3)).toEqual([undefined, { callerClearsInvoice: false }]);
       expect(mocks.paymentUpdate).not.toHaveBeenCalled();
       expect(
         mocks.enqueueXeroModificationCreditNoteOperation
@@ -4014,7 +4025,8 @@ describe("cancelBooking credit refunds", () => {
       // path tiers it - the override is the tier's figure - while the captured
       // payment's status is preserved and no invoice-clearing note is queued.
       expect(mocks.restoreCreditFromBooking).toHaveBeenCalledTimes(1);
-      expect(mocks.restoreCreditFromBooking.mock.calls[0]).toHaveLength(4);
+      expect(mocks.restoreCreditFromBooking.mock.calls[0]![3]).toEqual(expect.any(Number));
+      expect(mocks.restoreCreditFromBooking.mock.calls[0]![4]).toEqual({ callerClearsInvoice: false });
       expect(mocks.paymentUpdate).not.toHaveBeenCalled();
       expect(
         mocks.enqueueXeroModificationCreditNoteOperation
@@ -4110,6 +4122,103 @@ describe("cancelBooking credit refunds", () => {
       ).toBeLessThan(
         mocks.repairLegacyAppliedCreditNoteAllocationsForBooking.mock
           .invocationCallOrder[0],
+      );
+    });
+
+    it("sizes the clearing note net of the overpayment cents still held on the invoice, read after the restore (#5204)", async () => {
+      // A note allocation of 1500 and an overpayment allocation of 2000 both
+      // reduced the invoice in Xero. The cancel's restore marks the cancelled
+      // overpayment cents as returning before the read, so what the loader
+      // still sees held is coverage that stays: 8000 + 500 - 1500 - 2000.
+      const booking = neverCapturedBooking(
+        { id: "bk_cash", finalPriceCents: 8000 },
+        {
+          id: "payment_cash",
+          bookingId: "bk_cash",
+          source: "INTERNET_BANKING",
+          status: "PROCESSING",
+          changeFeeCents: 500,
+          creditAppliedCents: 3500,
+          stripePaymentIntentId: null,
+          xeroInvoiceId: "inv_cash",
+        }
+      );
+      mocks.bookingFindUnique.mockResolvedValueOnce(booking);
+      mocks.txBookingFindUnique.mockResolvedValueOnce(booking);
+      mocks.txPaymentTransactionFindFirst.mockResolvedValue(null);
+      mocks.txMemberCreditAggregate.mockResolvedValueOnce({
+        _sum: { amountCents: 1500 },
+      });
+      mocks.txCashAllocationAggregate.mockResolvedValueOnce({
+        _sum: { heldCents: 2000 },
+      });
+
+      const result = await cancelBooking(
+        "bk_cash",
+        "member_1",
+        "MEMBER",
+        "127.0.0.1",
+        CLUB_FORMAT_TEST,
+        "card"
+      );
+
+      expect(result.status).toBe(200);
+      expect(
+        mocks.enqueueXeroModificationCreditNoteOperation
+      ).toHaveBeenCalledWith(
+        { bookingId: "bk_cash", refundAmountCents: 5000, clearsUnpaidInvoice: true },
+        { createdByMemberId: "member_1" }
+      );
+      // Held cents only: cents on their way back are not coverage (`INV-PAY-017`).
+      expect(mocks.txCashAllocationAggregate).toHaveBeenCalledTimes(1);
+      expect(mocks.txCashAllocationAggregate).toHaveBeenCalledWith({
+        where: { appliedToBookingId: "bk_cash" },
+        _sum: { heldCents: true },
+      });
+      expect(
+        mocks.restoreCreditFromBooking.mock.invocationCallOrder[0],
+      ).toBeLessThan(mocks.txCashAllocationAggregate.mock.invocationCallOrder[0]);
+    });
+
+    it("clears the full invoice once every overpayment cent is on its way back (#5204)", async () => {
+      // A 100% restore leaves nothing held: the return takes the allocation off
+      // the invoice, so the note must close all of it, change fee included.
+      const booking = neverCapturedBooking(
+        { id: "bk_cash_all", finalPriceCents: 8000 },
+        {
+          id: "payment_cash_all",
+          bookingId: "bk_cash_all",
+          source: "INTERNET_BANKING",
+          status: "PROCESSING",
+          changeFeeCents: 500,
+          creditAppliedCents: 2000,
+          stripePaymentIntentId: null,
+          xeroInvoiceId: "inv_cash_all",
+        }
+      );
+      mocks.bookingFindUnique.mockResolvedValueOnce(booking);
+      mocks.txBookingFindUnique.mockResolvedValueOnce(booking);
+      mocks.txPaymentTransactionFindFirst.mockResolvedValue(null);
+      mocks.restoreCreditFromBooking.mockResolvedValue(2000);
+      mocks.txCashAllocationAggregate.mockResolvedValueOnce({
+        _sum: { heldCents: 0 },
+      });
+
+      const result = await cancelBooking(
+        "bk_cash_all",
+        "member_1",
+        "MEMBER",
+        "127.0.0.1",
+        CLUB_FORMAT_TEST,
+        "card"
+      );
+
+      expect(result.status).toBe(200);
+      expect(
+        mocks.enqueueXeroModificationCreditNoteOperation
+      ).toHaveBeenCalledWith(
+        { bookingId: "bk_cash_all", refundAmountCents: 8500, clearsUnpaidInvoice: true },
+        { createdByMemberId: "member_1" }
       );
     });
 

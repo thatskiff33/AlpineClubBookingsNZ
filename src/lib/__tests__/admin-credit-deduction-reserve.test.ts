@@ -18,8 +18,16 @@ function credit(id: string, amountCents: number, fields: Record<string, unknown>
   return { id, amountCents, memberId: "member", type: CreditType.ADMIN_ADJUSTMENT, xeroCreditNoteId: null,
     xeroCashCreditId: null, openingCreditBatchId: null, openingCreditBatch: null, outsideSpendConvergedAt: null, ...fields };
 }
-function store(initial: Row[], allocated: Row[] = [], queued: Row[] = []) {
+/** #5204: what a booking holds of an overpayment-backed lot, and the cents a restore handed back to it. */
+type CashRows = { slices?: Array<{ memberCreditId: string; heldCents: number; returningCents: number }>; returns?: Array<{ restorationCreditId: string; amountCents: number }> };
+function store(initial: Row[], allocated: Row[] = [], queued: Row[] = [], cash: CashRows = {}) {
   const credits = [...initial];
+  const cashSlices = (cash.slices ?? []).map((slice) => ({ ...slice, appliedToBookingId: "booking", memberCredit: { memberId: "member" } }));
+  const sumOf = <T extends Record<string, unknown>>(rows: T[], where: unknown, by: keyof T & string, field: keyof T & string) => {
+    const sums = new Map<unknown, number>();
+    for (const row of rows.filter((candidate) => matchesWhere(candidate, where as Record<string, unknown> | undefined))) sums.set(row[by], (sums.get(row[by]) ?? 0) + Number(row[field]));
+    return [...sums].map(([key, cents]) => ({ [by]: key, _sum: { [field]: cents } }));
+  };
   const lines: Row[] = [];
   const corrections: Row[] = [];
   const selectRows = (rows: Row[], where: unknown) => rows.filter((row) => matchesWhere(row, where as Record<string, unknown> | undefined));
@@ -45,6 +53,16 @@ function store(initial: Row[], allocated: Row[] = [], queued: Row[] = []) {
     memberCreditNoteAllocation: {
       findMany: async ({ where }: { where: unknown }) => selectRows(allocated, where),
       groupBy: async ({ by, where }: { by: string[]; where: unknown }) => group(allocated, by, where),
+    },
+    memberCreditCashAllocation: {
+      groupBy: async ({ where, _sum }: { where: unknown; _sum: Record<string, true> }) =>
+        sumOf(cashSlices, where, "memberCreditId", Object.keys(_sum)[0] as "heldCents" | "returningCents"),
+      aggregate: async ({ where }: { where: unknown }) => ({
+        _sum: { returningCents: cashSlices.filter((slice) => matchesWhere(slice, where as Record<string, unknown>)).reduce((sum, slice) => sum + slice.returningCents, 0) },
+      }),
+    },
+    memberCreditCashReturn: {
+      groupBy: async ({ where }: { where: unknown }) => sumOf(cash.returns ?? [], where, "restorationCreditId", "amountCents"),
     },
     xeroSyncOperation: { findFirst: async ({ where }: { where: unknown }) => selectRows(queued, where)[0] ?? null },
     adminCreditDeductionCorrection: { create: async ({ data }: { data: Record<string, unknown> }) => {
@@ -121,6 +139,29 @@ describe("reserveNotedCreditDeduction", () => {
     const state = store([credit("cash", 1000, { xeroCashCreditId: "cash-document" })]);
     await expect(reserveNotedCreditDeduction(state.db, request)).rejects.toThrow(/overpayment|prepayment/);
     expect(state.credits).toHaveLength(1);
+  });
+  // #5204: overpayment-backed credit can now be spent on a booking and handed back by a cancel.
+  const backed = credit("cash", 1000, { xeroCashCreditId: "cash-document" });
+  it("deducts unbacked credit while the overpayment-backed lot is held on a booking", async () => {
+    const state = store([backed, credit("applied", -1000, { type: CreditType.BOOKING_APPLIED }), credit("legacy", 600)], [], [], {
+      slices: [{ memberCreditId: "cash", heldCents: 1000, returningCents: 0 }],
+    });
+    const result = await reserveNotedCreditDeduction(state.db, request);
+    expect(result.correctionId).toBeNull();
+    expect(state.credits[3]).toMatchObject({ amountCents: -600, xeroCreditNoteId: null });
+  });
+  it.each([
+    ["on their way back", { memberCreditId: "cash", heldCents: 0, returningCents: 1000 }],
+    ["back on its overpayment", { memberCreditId: "cash", heldCents: 0, returningCents: 0 }],
+  ])("refuses overpayment cents a cancelled booking handed back, %s", async (_state, slice) => {
+    // The spend's applied row carries the overpayment's stamp and the restore's row carries none,
+    // so the rows naming the overpayment sum to nothing while the whole balance is backed by it.
+    const state = store(
+      [backed, credit("applied", -1000, { type: CreditType.BOOKING_APPLIED, xeroCashCreditId: "cash-document" }), credit("restored", 1000, { type: CreditType.CANCELLATION_REFUND })],
+      [], [], { slices: [slice], returns: [{ restorationCreditId: "restored", amountCents: 1000 }] },
+    );
+    await expect(reserveNotedCreditDeduction(state.db, request)).rejects.toThrow(/overpayment|prepayment/);
+    expect(state.credits).toHaveLength(3);
   });
 });
 

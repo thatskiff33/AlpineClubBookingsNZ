@@ -33,6 +33,8 @@ import {
   classifyXeroInvoiceCashEvidence,
   quantifyXeroInvoiceCashCents,
 } from "@/lib/xero-inbound/invoice-paid-effects";
+import { loadBookingAppCashAllocations } from "@/lib/xero-inbound/invoice-app-cash-allocations";
+import { NO_APP_CASH_ALLOCATIONS } from "@/lib/xero-inbound/invoice-cash-evidence";
 import {
   BOOKING_INVOICE_PAYMENT_ROLES,
   isRecordedBookingInvoicePayment,
@@ -44,8 +46,9 @@ export interface HoldInvoiceReading {
   /** Xero shows cash against this invoice (`classifyXeroInvoiceCashEvidence`). */
   hasCash: boolean;
   /**
-   * The cash, in cents (payments plus over/prepayments applied). A floor when
-   * Xero's amounts did not all quantify (`cashComplete` false).
+   * The cash, in cents (payments plus over/prepayments applied, less the
+   * overpayment-backed credit the app itself spent on the invoice, #5204). A
+   * floor when Xero's amounts did not all quantify (`cashComplete` false).
    */
   paidCents: number;
   cashComplete: boolean;
@@ -195,6 +198,8 @@ export async function readHoldPaymentEvidence(hold: {
   let indeterminate = false;
   let expected = 1;
   try {
+    // #5204: read before Xero is, so a return that finishes in between cannot turn the app's own allocation into cash.
+    const appAllocated = await loadBookingAppCashAllocations([hold.bookingId]);
     const supplementaryIds = await findBookingSupplementaryInvoiceIds(hold.bookingId);
     const invoiceIds = [...new Set([hold.xeroInvoiceId, ...supplementaryIds])];
     expected = invoiceIds.length;
@@ -221,9 +226,11 @@ export async function readHoldPaymentEvidence(hold: {
           );
           continue;
         }
-        const evidence = classifyXeroInvoiceCashEvidence(invoice);
+        // The app spends credit on the payment's own invoice only, never a supplementary one.
+        const ownCents = invoiceId === hold.xeroInvoiceId ? appAllocated : NO_APP_CASH_ALLOCATIONS;
+        const evidence = classifyXeroInvoiceCashEvidence(invoice, ownCents);
         if (evidence === "indeterminate") indeterminate = true;
-        const cash = evidence === "cash" ? quantifyXeroInvoiceCashCents(invoice) : null;
+        const cash = evidence === "cash" ? quantifyXeroInvoiceCashCents(invoice, ownCents) : null;
         readings.push({
           invoiceId,
           invoiceNumber:

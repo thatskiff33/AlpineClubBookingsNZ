@@ -19,6 +19,8 @@ import { createAuditLog } from "@/lib/audit";
 import { lockMemberCreditLedger } from "@/lib/member-credit";
 import { buildBookingAppliedCreditDescription, isBookingAppliedCreditDescription } from "@/lib/member-credit-booking-rows";
 import { repairLegacyAppliedCreditNoteAllocationsForBooking } from "@/lib/xero-applied-credit-allocation-repair";
+import { loadCashCoveredAppliedCents } from "@/lib/invoice-clearing-amount";
+import { UNSTAMPED_APPLIED_CREDIT } from "@/lib/xero-applied-credit-ledger-state";
 import { assertNoAppliedCreditDeallocationFence } from "@/lib/xero-applied-credit-operation-serialization";
 import { getClubFormat } from "@/lib/club-format-settings";
 import { formatCents } from "@/lib/utils";
@@ -834,7 +836,8 @@ export async function repairAccountCreditAllocationBusinessState(
       // any genuinely unallocated (net-negative) rows. This preserves original
       // negative applications and positive clamp offsets instead of rewriting
       // history when a Xero user manually increases/decreases an allocation.
-      const [precise, unstamped, currentLedger] = await Promise.all([
+      // #5204: overpayment-covered cents are applied credit no note slice holds, never credit Xero released.
+      const [precise, unstamped, currentLedger, cashCoveredCents] = await Promise.all([
         tx.memberCreditNoteAllocation.aggregate({
           where: { appliedToBookingId: payment.bookingId },
           _sum: { amountCents: true },
@@ -844,7 +847,7 @@ export async function repairAccountCreditAllocationBusinessState(
             memberId: creditLedgerMemberId,
             appliedToBookingId: payment.bookingId,
             type: CreditType.BOOKING_APPLIED,
-            xeroCreditNoteId: null,
+            ...UNSTAMPED_APPLIED_CREDIT,
           },
           _sum: { amountCents: true },
         }),
@@ -856,6 +859,7 @@ export async function repairAccountCreditAllocationBusinessState(
           },
           _sum: { amountCents: true },
         }),
+        loadCashCoveredAppliedCents(tx, payment.bookingId),
       ]);
       const preciseCents = precise._sum.amountCents ?? 0;
       const unallocatedCents = Math.max(0, -(unstamped._sum.amountCents ?? 0));
@@ -863,7 +867,7 @@ export async function repairAccountCreditAllocationBusinessState(
         0,
         -(currentLedger._sum.amountCents ?? 0),
       );
-      const providerAwareAppliedCents = preciseCents + unallocatedCents;
+      const providerAwareAppliedCents = preciseCents + unallocatedCents + cashCoveredCents;
       const ledgerDeltaCents = providerAwareAppliedCents - currentAppliedCents;
       // #3792: the restored booking's ledger takes neither direction (above).
       if (restoredFromThisBooking && ledgerDeltaCents !== 0) {

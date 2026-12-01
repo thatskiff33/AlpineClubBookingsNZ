@@ -39,6 +39,9 @@ const mocks = vi.hoisted(() => ({
   createCancellationCredit: vi.fn(),
   lockMemberCreditLedger: vi.fn(),
   restoreCreditFromBooking: vi.fn(),
+  // #5204: what the one clearing loader reads as already covered in Xero.
+  txNoteAllocationAggregate: vi.fn(),
+  txCashAllocationAggregate: vi.fn(),
   processWaitlistForDates: vi.fn(),
   isXeroConnected: vi.fn(),
   enqueueXeroAccountCreditNoteOperation: vi.fn(),
@@ -130,6 +133,11 @@ vi.mock("@/lib/member-credit", () => ({
 
 vi.mock("@/lib/xero-applied-credit-operation-serialization", () => ({
   findUnconvergedAppliedCreditDeallocation: vi.fn().mockResolvedValue(null),
+}));
+
+// #5204: no legacy note allocation to repair on the invoiced unpaid cancel.
+vi.mock("@/lib/xero-applied-credit-allocation-repair", () => ({
+  repairLegacyAppliedCreditNoteAllocationsForBooking: vi.fn().mockResolvedValue(0),
 }));
 
 vi.mock("@/lib/waitlist", () => ({
@@ -354,9 +362,10 @@ describe("cancel-after-reduction conservation matrix (#1031)", () => {
                 .mockResolvedValue({ _sum: { amountCents: null } }),
             },
             memberCreditNoteAllocation: {
-              aggregate: vi
-                .fn()
-                .mockResolvedValue({ _sum: { amountCents: null } }),
+              aggregate: mocks.txNoteAllocationAggregate,
+            },
+            memberCreditCashAllocation: {
+              aggregate: mocks.txCashAllocationAggregate,
             },
           };
           return arg(mockTx);
@@ -370,6 +379,9 @@ describe("cancel-after-reduction conservation matrix (#1031)", () => {
     mocks.promoRedemptionFindFirst.mockResolvedValue(null);
     mocks.loadCancellationPolicy.mockResolvedValue(POLICY);
     mocks.restoreCreditFromBooking.mockResolvedValue(0);
+    // #5204: default = nothing allocated to the invoice in Xero.
+    mocks.txNoteAllocationAggregate.mockResolvedValue({ _sum: { amountCents: null } });
+    mocks.txCashAllocationAggregate.mockResolvedValue({ _sum: { heldCents: null } });
     mocks.createCancellationCredit.mockResolvedValue(undefined);
     mocks.sendBookingCancelledEmail.mockResolvedValue(undefined);
     mocks.processWaitlistForDates.mockResolvedValue(undefined);
@@ -573,14 +585,79 @@ describe("cancel-after-reduction conservation matrix (#1031)", () => {
     if (!("data" in result)) {
       throw new Error("expected a success response");
     }
-    // Exactly one restore, with the tx client and NO 4th (override) arg — the
+    // Exactly one restore, with the tx client and NO override (4th arg) — the
     // never-captured path never tiers the restore.
     expect(mocks.restoreCreditFromBooking).toHaveBeenCalledTimes(1);
-    expect(mocks.restoreCreditFromBooking.mock.calls[0]).toHaveLength(3);
+    expect(mocks.restoreCreditFromBooking.mock.calls[0][3]).toBeUndefined();
     expect(mocks.restoreCreditFromBooking.mock.calls[0][0]).toBe("member_1");
     expect(mocks.restoreCreditFromBooking.mock.calls[0][1]).toBe("booking_nc");
     // The full applied amount is returned to the member (ledger delta 0).
     expect(result.data.creditRestoredCents).toBe(APPLIED_CENTS);
     expect(result.data.refundAmountCents).toBe(0);
   });
+  // #5204 (`INV-PAY-017`): an unpaid invoice closes to exactly zero whatever
+  // share of its overpayment allocation the cancel sent back. Cents still held
+  // stay on the invoice as coverage, cents on their way back come off it, and
+  // the clearing note is the rest. The member's refund and fees do not move.
+  const INVOICE_CENTS = 20000;
+  const NOTE_ALLOCATED_CENTS = 1500;
+  const OVERPAYMENT_ALLOCATED_CENTS = 6000;
+  for (const returnedCents of [OVERPAYMENT_ALLOCATED_CENTS, 2500, 0]) {
+    it(`closes the unpaid invoice exactly when the cancel returns ${returnedCents} of ${OVERPAYMENT_ALLOCATED_CENTS} overpayment cents`, async () => {
+      const stillHeldCents = OVERPAYMENT_ALLOCATED_CENTS - returnedCents;
+      mocks.daysUntilDate.mockReturnValue(30);
+      mocks.restoreCreditFromBooking.mockResolvedValue(returnedCents);
+      mocks.txNoteAllocationAggregate.mockResolvedValue({ _sum: { amountCents: NOTE_ALLOCATED_CENTS } });
+      // The restore ran first, so the loader sees only what it left held.
+      mocks.txCashAllocationAggregate.mockResolvedValue({ _sum: { heldCents: stillHeldCents } });
+      mocks.bookingFindUnique.mockResolvedValue({
+        id: "booking_cash",
+        memberId: "member_1",
+        lodgeId: "lodge_1",
+        status: "PAYMENT_PENDING",
+        finalPriceCents: INVOICE_CENTS,
+        checkIn: new Date("2026-08-10"),
+        checkOut: new Date("2026-08-12"),
+        member: {
+          id: "member_1",
+          email: "member@example.com",
+          firstName: "Alice",
+        },
+        payment: {
+          id: "payment_cash",
+          bookingId: "booking_cash",
+          amountCents: INVOICE_CENTS - NOTE_ALLOCATED_CENTS - OVERPAYMENT_ALLOCATED_CENTS,
+          refundedAmountCents: 0,
+          status: "PROCESSING",
+          source: "INTERNET_BANKING",
+          changeFeeCents: 0,
+          creditAppliedCents: NOTE_ALLOCATED_CENTS + OVERPAYMENT_ALLOCATED_CENTS,
+          stripePaymentIntentId: null,
+          xeroInvoiceId: "inv_cash",
+        },
+      });
+
+      const result = await cancelBooking(
+        "booking_cash",
+        "member_1",
+        "MEMBER",
+        "127.0.0.1",
+        CLUB_FORMAT_TEST,
+        "card"
+      );
+
+      expect(result.status).toBe(200);
+      if (!("data" in result)) {
+        throw new Error("expected a success response");
+      }
+      expect(mocks.enqueueXeroModificationCreditNoteOperation).toHaveBeenCalledTimes(1);
+      const clearingNoteCents = mocks.enqueueXeroModificationCreditNoteOperation.mock.calls[0][0].refundAmountCents;
+      expect(NOTE_ALLOCATED_CENTS + stillHeldCents + clearingNoteCents).toBe(INVOICE_CENTS);
+      // Nothing was captured: no refund, no fee, and the restore's own figure
+      // (left off the response when nothing was restored).
+      expect(result.data.refundAmountCents).toBe(0);
+      expect(result.data.creditRestoredCents ?? 0).toBe(returnedCents);
+      expect(mocks.createCancellationCredit).not.toHaveBeenCalled();
+    });
+  }
 });

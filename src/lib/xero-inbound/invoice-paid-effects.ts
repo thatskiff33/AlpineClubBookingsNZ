@@ -73,11 +73,8 @@ import { bankTransferPaymentsOfInvoiceWhere } from "@/lib/xero-inbound/bank-tran
 import { exactPrefix } from "@/lib/prisma-exact-prefix";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import { groupSettlementMismatchMessage } from "@/lib/xero-inbound/group-settlement-mismatch-message";
-import {
-  classifyXeroInvoiceCashEvidence,
-  quantifyXeroInvoiceCashCents,
-  type XeroInvoiceCashQuantification,
-} from "@/lib/xero-inbound/invoice-cash-evidence";
+import { classifyXeroInvoiceCashEvidence, NO_APP_CASH_ALLOCATIONS, quantifyXeroInvoiceCashCents, type XeroInvoiceCashQuantification } from "@/lib/xero-inbound/invoice-cash-evidence";
+import { loadInvoiceAppCashAllocations } from "@/lib/xero-inbound/invoice-app-cash-allocations";
 
 export { classifyXeroInvoiceCashEvidence, quantifyXeroInvoiceCashCents };
 
@@ -181,7 +178,9 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
   // Without positive cash evidence the loop settles NOTHING — no
   // PaymentTransaction/Payment SUCCEEDED flip, no booking PAID flip, no
   // member credit, no emails.
-  const cashEvidence = classifyXeroInvoiceCashEvidence(invoice);
+  // #5204: overpayment-backed credit the app spent on this invoice is not cash, like its clearing-note echo.
+  const appAllocated = await loadInvoiceAppCashAllocations(invoice);
+  const cashEvidence = classifyXeroInvoiceCashEvidence(invoice, appAllocated);
   const invoiceHasCashPayment = cashEvidence === "cash";
   if (!invoiceHasCashPayment) {
     // The app's own clearing-note echo (every ordinary unpaid-IB
@@ -289,7 +288,7 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
   // (already-cancelled and late-capacity-failure). The clamp is per payment —
   // cash is not apportioned across multiple matched payments, a shape no app
   // flow produces (group settlements ride their own settlement path).
-  const invoiceCash = quantifyXeroInvoiceCashCents(invoice);
+  const invoiceCash = quantifyXeroInvoiceCashCents(invoice, appAllocated);
   // #3979: the invoice's total and the credit notes Xero lists as applied to it.
   const invoiceFacts = paidInvoiceFacts(invoice);
   const receiptDate = xeroCalendarDate(invoice.fullyPaidOnDate)
@@ -1825,7 +1824,7 @@ export async function syncGroupSettlementForPaidInvoice(invoice: Invoice, format
   // (e.g. an operator writing the invoice off in Xero) carries zero cash and
   // must not flip a whole group of child bookings to PAID. The settlement
   // stays PENDING for the group-settlement reaper's normal expiry handling.
-  const cashEvidence = classifyXeroInvoiceCashEvidence(invoice);
+  const cashEvidence = classifyXeroInvoiceCashEvidence(invoice, NO_APP_CASH_ALLOCATIONS); // #5204: credit is never spent on a combined group invoice
   const settlementId = settlement?.id ?? abandonedFor!.localId;
 
   if (!settlement) {
@@ -1903,7 +1902,7 @@ export async function syncGroupSettlementForPaidInvoice(invoice: Invoice, format
 
   // #3642: what the organiser actually paid. A figure that could not be read
   // exactly is never used to settle a whole group; it goes to the operators.
-  const cash = quantifyXeroInvoiceCashCents(invoice);
+  const cash = quantifyXeroInvoiceCashCents(invoice, NO_APP_CASH_ALLOCATIONS);
   if (!cash.complete) {
     logger.error(
       { invoiceId, settlementId: settlement.id, knownCents: cash.knownCents },
