@@ -95,7 +95,6 @@ const REVIEWED_SHORT_FORMS: string[] = [
   "src/lib/xero-refund-method.ts :: params.modificationId",
   "src/lib/xero-refund-method.ts :: params.paymentId",
   // Xero invoice ids, shown when Xero gave no invoice number.
-  "src/app/(authenticated)/bookings/[id]/_components/internet-banking-payment-card.tsx :: internetBankingPayment.xeroInvoiceId",
   "src/app/(admin)/admin/finance/payments/page.tsx :: p.xeroInvoiceId",
   "src/app/(admin)/admin/finance/subscriptions/page.tsx :: sub.xeroInvoiceId",
   // A membership cancellation request's id.
