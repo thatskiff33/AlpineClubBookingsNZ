@@ -71,3 +71,25 @@ describe("a quote never meets an untiered give-back (#5516 review)", () => {
     ).toThrow(/not: quotedFigures/);
   });
 });
+
+describe("the batch entry wires the finished-stay refusal to the request's figures (PR #5634 review)", () => {
+  /** A transaction that fails the test on any read: the refusal must come first. */
+  const untouchable = new Proxy({}, {
+    get(_target, key) {
+      throw new Error(`the refusal read ${String(key)} first`);
+    },
+  });
+
+  it("refuses a finished-stay correction carrying preview figures before any read", async () => {
+    const { modifyBookingBatch } = await import("@/lib/booking-batch-modification-service");
+    await expect(modifyBookingBatch({
+      bookingId: "booking-finished",
+      actor: { id: "officer", role: "ADMIN" as never },
+      input: { quotedFigures: bound } as never,
+      ipAddress: "127.0.0.1",
+      tx: untouchable as never,
+      preTransaction: {} as never,
+      finishedStayCorrection: { changeRequestId: "request-1" } as never,
+    } as never)).rejects.toThrow(/carries no preview figures/);
+  });
+});
