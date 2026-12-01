@@ -95,8 +95,20 @@ export const CHANGE_INVOICE_FOLLOWS_SENTENCE = "A separate invoice for this chan
 export const CHANGE_INVOICE_ALREADY_PAID_SENTENCE =
   "If you have already paid this amount using the payment reference, you do not need to pay again.";
 
-/** #5528 (`INV-PAY-169`): the booking page's label for a change's supplementary invoice once Xero has raised it. */
-export const CHANGE_INVOICE_LABEL = "Invoice for this change";
+/**
+ * #5528 (`INV-PAY-169`): the booking page's label for each change's
+ * supplementary invoice once Xero has raised it. Every one the booking has had
+ * is listed, so it names "a change", not "this" one.
+ */
+export const CHANGE_INVOICE_LABEL = "Invoice for a change";
+
+/**
+ * #5528 review: beside those invoices on the booking page, whose "Amount due"
+ * is the primary invoice's alone. Whether a change invoice is paid is Xero's
+ * to say, so the member is told how they relate rather than shown a status.
+ */
+export const CHANGE_INVOICES_BILLED_SEPARATELY_SENTENCE =
+  "Invoices for changes are billed separately from the amount due above. If you have already paid one using the payment reference, you do not need to pay it again.";
 
 /**
  * THE INTERNET BANKING ASK of a "Booking Modified" email, ONE wording for the

@@ -123,16 +123,16 @@ describe("#5528 (INV-PAY-169): the change invoices the booking page's Internet B
   it("names a raised bank invoice by its linked number, falling back to its Xero id", async () => {
     data.operations = [operation("BookingModification", "mod", "raised"), operation("BookingModification", "mod", "unnumbered", { xeroObjectNumber: null })];
     data.links = [{ ...link("BookingModification", "mod", "raised"), xeroObjectNumber: "INV-0042" }];
-    expect(await readBookingChangeInvoices("booking")).toEqual({ invoiceNumbers: ["INV-0042", "unnumbered"], awaitingInvoice: false });
+    expect(await readBookingChangeInvoices("booking")).toEqual({ invoices: [{ name: "INV-0042", amountCents: 100 }, { name: "unnumbered", amountCents: 100 }], awaitingInvoice: false });
   });
   it.each(["PENDING", "RUNNING", "WAITING_PAYMENT", "FAILED"])("says a bank invoice queued %s and not yet raised is awaited", async (status) => {
     data.operations = [operation("BookingModification", "mod", null, { status })];
-    expect(await readBookingChangeInvoices("booking")).toEqual({ invoiceNumbers: [], awaitingInvoice: true });
+    expect(await readBookingChangeInvoices("booking")).toEqual({ invoices: [], awaitingInvoice: true });
   });
   it("awaits nothing for a card receipt's invoice, a create that will not run, or one already raised", async () => {
     const op = operation("BookingModification", "mod", null, { status: "PENDING" });
     data.operations = [{ ...op, requestPayload: { ...op.requestPayload, recordPayment: true } }];
-    expect(await readBookingChangeInvoices("booking")).toEqual({ invoiceNumbers: [], awaitingInvoice: false });
+    expect(await readBookingChangeInvoices("booking")).toEqual({ invoices: [], awaitingInvoice: false });
     data.operations = [operation("BookingModification", "mod", null, { status: "CANCELLED" })];
     expect((await readBookingChangeInvoices("booking")).awaitingInvoice).toBe(false);
     // FAILED, but an officer marked it resolved in Xero (INV-INT-025): made by hand, nothing follows.
@@ -142,10 +142,16 @@ describe("#5528 (INV-PAY-169): the change invoices the booking page's Internet B
     data.operations = [operation("BookingModification", "mod", "raised", { status: "RUNNING" })];
     expect((await readBookingChangeInvoices("booking")).awaitingInvoice).toBe(false);
   });
+  it("gives each raised invoice the amount its create billed (#5528 review)", async () => {
+    // priceDiffCents + changeFeeCents, the one reading of what a queued supplementary invoice bills.
+    const op = operation("BookingModification", "mod", "raised", { xeroObjectNumber: "INV-0042" });
+    data.operations = [{ ...op, requestPayload: { ...op.requestPayload, priceDiffCents: 2500, changeFeeCents: 5000 } }];
+    expect((await readBookingChangeInvoices("booking")).invoices).toEqual([{ name: "INV-0042", amountCents: 7500 }]);
+  });
   it("names an invoice whose number only its operation carries", async () => {
     data.operations = [operation("BookingModification", "mod", "raised", { xeroObjectNumber: "INV-0099" })];
     data.links = [{ ...link("BookingModification", "mod", "raised"), xeroObjectNumber: null }];
-    expect(await readBookingChangeInvoices("booking")).toEqual({ invoiceNumbers: ["INV-0099"], awaitingInvoice: false });
+    expect(await readBookingChangeInvoices("booking")).toEqual({ invoices: [{ name: "INV-0099", amountCents: 100 }], awaitingInvoice: false });
   });
   it("stops awaiting a FAILED create once an officer's retry has raised the invoice on a new row", async () => {
     // Retry/Requeue leaves the failed row FAILED, unresolved and without a Xero id, and raises the invoice on a new CREATE row.
@@ -153,16 +159,16 @@ describe("#5528 (INV-PAY-169): the change invoices the booking page's Internet B
     const retried = { ...operation("BookingModification", "mod", "raised", { xeroObjectNumber: "INV-0042" }), requestPayload: null, responsePayload: { paymentSkipped: true } };
     data.operations = [failed, retried];
     data.links = [{ ...link("BookingModification", "mod", "raised"), xeroObjectNumber: "INV-0042" }];
-    expect(await readBookingChangeInvoices("booking")).toEqual({ invoiceNumbers: ["INV-0042"], awaitingInvoice: false });
+    expect(await readBookingChangeInvoices("booking")).toEqual({ invoices: [{ name: "INV-0042", amountCents: null }], awaitingInvoice: false });
     // A retry still in flight (no Xero id yet) leaves the change awaited.
     data.operations = [failed, { ...retried, xeroObjectId: null, status: "RUNNING" }];
     data.links = [];
-    expect(await readBookingChangeInvoices("booking")).toEqual({ invoiceNumbers: [], awaitingInvoice: true });
+    expect(await readBookingChangeInvoices("booking")).toEqual({ invoices: [], awaitingInvoice: true });
   });
   it("keeps awaiting a FAILED create when the officer's retry failed too", async () => {
     // Two FAILED rows on one anchor: neither raised anything, so neither supersedes the other.
     data.operations = [operation("BookingModification", "mod", null, { status: "FAILED" }), { ...operation("BookingModification", "mod", null, { status: "FAILED" }), id: "op-mod-retry" }];
-    expect(await readBookingChangeInvoices("booking")).toEqual({ invoiceNumbers: [], awaitingInvoice: true });
+    expect(await readBookingChangeInvoices("booking")).toEqual({ invoices: [], awaitingInvoice: true });
   });
   it("on the legacy Booking anchor, a raised earlier change does not hide a later FAILED one", async () => {
     const key = (priceDiffCents: number) => buildXeroSupplementaryInvoiceKey({ localModel: "Booking", localId: "booking", priceDiffCents, changeFeeCents: 0 });

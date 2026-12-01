@@ -23,6 +23,7 @@ import { CREDIT_RELEASE_ASK_REASON } from "@/lib/credit-release-ask-keys";
 import { sendBookingChangeInvoiceEmail } from "@/lib/email/booking-change-invoice";
 import { sendGroupOrganiserExtraInvoiceEmail } from "@/lib/email/groups";
 import logger from "@/lib/logger";
+import { xeroInvoiceDisplayName } from "@/lib/xero-invoice-display";
 import type { OrganiserBilling } from "@/lib/organiser-billing";
 import { readOrganiserExtraState } from "@/lib/organiser-extra-state";
 
@@ -45,8 +46,7 @@ export async function sendSupplementaryInvoiceNotices(input: {
   requestedRecordPayment: boolean;
 }, format: ClubFormat): Promise<void> {
   const { booking, organiserBilling, bookingModificationId, invoice, netAmountCents } = input;
-  // Xero numbers every invoice it creates; its id stands in for a missing one.
-  const invoiceNumber = invoice.invoiceNumber || invoice.invoiceID;
+  const invoiceNumber = xeroInvoiceDisplayName({ number: invoice.invoiceNumber, id: invoice.invoiceID });
   if (organiserBilling) {
     // F4: a cancel or reduction may already have reserved a waiver of this
     // invoice while it was queued. The organiser is told only what is still

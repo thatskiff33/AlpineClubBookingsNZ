@@ -32,5 +32,5 @@ export async function loadBookingDetailChangeInvoices({
   // #5528 review: while the club has Xero off the outbox raises nothing, so a
   // queued change invoice is not promised (the email's own rule).
   const invoices = read.awaitingInvoice && !(await isXeroInvoicingEnabled()) ? { ...read, awaitingInvoice: false } : read;
-  return invoices.invoiceNumbers.length > 0 || invoices.awaitingInvoice ? invoices : null;
+  return invoices.invoices.length > 0 || invoices.awaitingInvoice ? invoices : null;
 }

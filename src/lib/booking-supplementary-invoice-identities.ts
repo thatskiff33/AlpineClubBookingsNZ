@@ -2,7 +2,8 @@ import "server-only";
 import { prisma } from "@/lib/prisma";
 import { editReviewChargeShareTaskWhere } from "@/lib/edit-financial-review-charge-shape";
 import { parseEditFinancialReviewContext } from "@/lib/edit-financial-review-context";
-import { readQueuedOutboxPayload, XERO_OUTBOX_SUPPLEMENTARY_INVOICE_TYPE } from "@/lib/xero-operation-outbox-payload";
+import { readQueuedOutboxPayload, supplementaryInvoiceBilledCents, XERO_OUTBOX_SUPPLEMENTARY_INVOICE_TYPE } from "@/lib/xero-operation-outbox-payload";
+import { xeroInvoiceDisplayName } from "@/lib/xero-invoice-display";
 import { resolveObjectFromCandidates } from "@/lib/xero-booking-repair-object-resolution";
 import { getOperationQueueTypeHint, isAdmissibleRepairOperation } from "@/lib/xero-booking-repair-utils";
 import { xeroObjectLinkSelect, xeroOperationSelect, type XeroOperationRecord } from "@/lib/xero-booking-repair-types";
@@ -100,9 +101,16 @@ export async function readBookingSupplementaryInvoiceIdentities(bookingId: strin
  */
 const AWAITING_CHANGE_INVOICE_STATUSES: readonly string[] = [...OUTSTANDING_SUPPLEMENTARY_INVOICE_STATUSES, "FAILED"];
 
+export type BookingChangeInvoice = {
+  /** Its number, else its Xero id (`xeroInvoiceDisplayName`). */
+  name: string;
+  /** What it bills, from the create that raised it; null where no local row says (a legacy link). */
+  amountCents: number | null;
+};
+
 export type BookingChangeInvoices = {
-  /** Each change invoice Xero has raised for the member to pay by bank: its number, else its Xero id. */
-  invoiceNumbers: string[];
+  /** Each change invoice Xero has raised for the member to pay by bank. Paid or not is Xero's to say. */
+  invoices: BookingChangeInvoice[];
   /** A change invoice billed to the member by bank is queued but not yet raised in Xero. */
   awaitingInvoice: boolean;
 };
@@ -112,15 +120,19 @@ export type BookingChangeInvoices = {
  * supplementary invoices billing an Internet Banking booking's changes, for the
  * booking page's Internet Banking card. The same bank-demand classification
  * the outstanding-payments section reads (`readBookingSupplementaryInvoiceIdentities`);
- * numbers come from the local link, so no Xero call is made.
+ * numbers and amounts come from the local link and outbox rows, so no Xero
+ * call is made and whether one is paid is not known here.
  */
 export async function readBookingChangeInvoices(bookingId: string): Promise<BookingChangeInvoices> {
   const evidence = await loadSupplementaryInvoiceEvidence(bookingId);
   const { invoiceIds } = classifySupplementaryInvoiceIdentities(bookingId, evidence);
-  const invoiceNumbers = invoiceIds.map((id) =>
-    evidence.links.find((row) => row.active && row.xeroObjectId === id)?.xeroObjectNumber ||
-    evidence.supplementaryOperations.find((row) => row.xeroObjectId === id && row.xeroObjectNumber)?.xeroObjectNumber ||
-    id);
+  const invoices = invoiceIds.map((id): BookingChangeInvoice => {
+    const raisedBy = evidence.supplementaryOperations.filter((row) => row.xeroObjectId === id);
+    const number = evidence.links.find((row) => row.active && row.xeroObjectId === id)?.xeroObjectNumber ||
+      raisedBy.find((row) => row.xeroObjectNumber)?.xeroObjectNumber;
+    const amountCents = raisedBy.map((row) => supplementaryInvoiceBilledCents(row.requestPayload)).find((cents) => cents !== null) ?? null;
+    return { name: xeroInvoiceDisplayName({ number, id }), amountCents };
+  });
   // A FAILED create an officer retried is superseded, not awaited: the retry
   // raises the invoice on a NEW row for the same change and leaves the failed
   // row as it was, so a RAISED row for that change means nothing follows (a
@@ -134,7 +146,7 @@ export async function readBookingChangeInvoices(bookingId: string): Promise<Book
   const awaitingInvoice = evidence.supplementaryOperations.some((row) =>
     !row.xeroObjectId && AWAITING_CHANGE_INVOICE_STATUSES.includes(row.status) && !row.manuallyResolvedAt &&
     !(row.status === "FAILED" && raisedForSameChange(row)) && collectionKind(row, bookingId) === "bank");
-  return { invoiceNumbers, awaitingInvoice };
+  return { invoices, awaitingInvoice };
 }
 
 function classifySupplementaryInvoiceIdentities(

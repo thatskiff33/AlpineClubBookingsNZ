@@ -10,7 +10,7 @@ vi.mock("@/lib/xero-invoicing-guard", () => import("@/lib/__tests__/helpers/xero
 import { bindClubFormat } from "@/lib/club-format-bound";
 import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
 import { setXeroInvoicingEnabled } from "@/lib/__tests__/helpers/xero-invoicing-guard-mock";
-import { CHANGE_INVOICE_FOLLOWS_SENTENCE, CHANGE_INVOICE_LABEL, internetBankingAskNote } from "@/lib/booking-modified-email-copy";
+import { CHANGE_INVOICE_FOLLOWS_SENTENCE, CHANGE_INVOICE_LABEL, CHANGE_INVOICES_BILLED_SEPARATELY_SENTENCE, internetBankingAskNote } from "@/lib/booking-modified-email-copy";
 import type { BookingChangeInvoices } from "@/lib/booking-supplementary-invoice-identities";
 import { BookingPaymentCards } from "../_components/booking-payment-cards";
 import { InternetBankingPaymentCard } from "../_components/internet-banking-payment-card";
@@ -41,7 +41,7 @@ async function render(changeInvoices: BookingChangeInvoices) {
 
 describe("the booking page's Internet Banking card names a change's own invoice (#5528, INV-PAY-169)", () => {
   it("before Xero raises it: says it will follow, in the email's wording, and names no change invoice", async () => {
-    const html = await render({ invoiceNumbers: [], awaitingInvoice: true });
+    const html = await render({ invoices: [], awaitingInvoice: true });
     expect(html).toContain(CHANGE_INVOICE_FOLLOWS_SENTENCE);
     expect(internetBankingAskNote({ amount: "$50.00", asksAmountNowDue: false, changeInvoiceFollows: true })).toContain(CHANGE_INVOICE_FOLLOWS_SENTENCE);
     expect(html).not.toContain(`${CHANGE_INVOICE_LABEL}:`);
@@ -49,17 +49,34 @@ describe("the booking page's Internet Banking card names a change's own invoice 
     expect(html).toContain("INV-0001");
   });
 
-  it("once raised: names the change's invoice and no longer says one will follow", async () => {
-    const html = await render({ invoiceNumbers: ["INV-0042"], awaitingInvoice: false });
-    expect(html).toContain(`${CHANGE_INVOICE_LABEL}:</span> <span class="font-medium">INV-0042</span>`);
+  it("once raised: names the change's invoice with its amount, billed apart from the amount due, and no longer says one will follow", async () => {
+    const html = await render({ invoices: [{ name: "INV-0042", amountCents: 5000 }], awaitingInvoice: false });
+    expect(html).toContain(`${CHANGE_INVOICE_LABEL}:</span> <span class="font-medium">INV-0042</span> ($50.00)`);
+    // "Amount due" is the primary invoice's alone, so the change invoices are said to be separate (#5528 review).
+    expect(html).toContain(CHANGE_INVOICES_BILLED_SEPARATELY_SENTENCE);
     expect(html).not.toContain(CHANGE_INVOICE_FOLLOWS_SENTENCE);
   });
 
+  it("a change invoice with no amount on record is named without one", async () => {
+    const html = await render({ invoices: [{ name: "INV-0042", amountCents: null }], awaitingInvoice: false });
+    expect(html).toContain(`${CHANGE_INVOICE_LABEL}:</span> <span class="font-medium">INV-0042</span></div>`);
+  });
+
   it("with no change invoice, the card is as before", async () => {
-    const html = await render({ invoiceNumbers: [], awaitingInvoice: false });
+    const html = await render({ invoices: [], awaitingInvoice: false });
     expect(html).toContain("INV-0001");
     expect(html).not.toContain(CHANGE_INVOICE_LABEL);
     expect(html).not.toContain(CHANGE_INVOICE_FOLLOWS_SENTENCE);
+    expect(html).not.toContain(CHANGE_INVOICES_BILLED_SEPARATELY_SENTENCE);
+  });
+
+  it("an unnumbered primary invoice is shown by its Xero id, the one rule the email uses (xeroInvoiceDisplayName)", async () => {
+    read.mockResolvedValue({ invoices: [], awaitingInvoice: false });
+    const html = renderToStaticMarkup(await InternetBankingPaymentCard({
+      booking: booking as never, viewer, access, payment: { internetBankingPayment: { ...ibPayment, xeroInvoiceNumber: null } } as never,
+      money: bindClubFormat(CLUB_FORMAT_TEST), description: "Pay by internet banking.",
+    }));
+    expect(html).toContain(`<span class="font-medium">primary-id</span>`);
   });
 });
 
@@ -75,10 +92,10 @@ describe("BookingPaymentCards renders the Internet Banking card only while the b
 });
 
 describe("loadBookingDetailChangeInvoices reads only where the card renders on a linked primary", () => {
-  beforeEach(() => { read.mockReset(); read.mockResolvedValue({ invoiceNumbers: ["INV-0042"], awaitingInvoice: false }); setXeroInvoicingEnabled(true); });
+  beforeEach(() => { read.mockReset(); read.mockResolvedValue({ invoices: [{ name: "INV-0042", amountCents: 5000 }], awaitingInvoice: false }); setXeroInvoicingEnabled(true); });
 
   it("returns the change invoices for an owed, linked Internet Banking booking", async () => {
-    await expect(loadBookingDetailChangeInvoices({ booking: booking as never, viewer, access, payment })).resolves.toEqual({ invoiceNumbers: ["INV-0042"], awaitingInvoice: false });
+    await expect(loadBookingDetailChangeInvoices({ booking: booking as never, viewer, access, payment })).resolves.toEqual({ invoices: [{ name: "INV-0042", amountCents: 5000 }], awaitingInvoice: false });
     expect(read).toHaveBeenCalledWith("booking-1");
   });
 
@@ -95,15 +112,15 @@ describe("loadBookingDetailChangeInvoices reads only where the card renders on a
   });
 
   it("with the club's Xero switched off, a queued change invoice is not promised (#5528 review)", async () => {
-    read.mockResolvedValue({ invoiceNumbers: [], awaitingInvoice: true });
+    read.mockResolvedValue({ invoices: [], awaitingInvoice: true });
     setXeroInvoicingEnabled(false);
     await expect(loadBookingDetailChangeInvoices({ booking: booking as never, viewer, access, payment })).resolves.toBeNull();
     setXeroInvoicingEnabled(true);
-    await expect(loadBookingDetailChangeInvoices({ booking: booking as never, viewer, access, payment })).resolves.toEqual({ invoiceNumbers: [], awaitingInvoice: true });
+    await expect(loadBookingDetailChangeInvoices({ booking: booking as never, viewer, access, payment })).resolves.toEqual({ invoices: [], awaitingInvoice: true });
   });
 
   it("returns null when there is no change invoice to name or await", async () => {
-    read.mockResolvedValue({ invoiceNumbers: [], awaitingInvoice: false });
+    read.mockResolvedValue({ invoices: [], awaitingInvoice: false });
     await expect(loadBookingDetailChangeInvoices({ booking: booking as never, viewer, access, payment })).resolves.toBeNull();
   });
 });
