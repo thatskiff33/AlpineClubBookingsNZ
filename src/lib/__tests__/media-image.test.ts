@@ -11,6 +11,7 @@ import {
   detectImageContentType,
   extractImageDimensions,
   measureImageStart,
+  measureWebpFile,
   mediaImageServingUrl,
   sanitiseMediaImageFilename,
   IMAGE_NOT_CLEAN_MESSAGE,
@@ -309,6 +310,39 @@ describe("extractImageDimensions — displayed size under an EXIF Orientation (#
       dimensions: { width: 4, height: 6 },
       complete: true,
     });
+  });
+
+  it("walks a WebP file's chunk headers to its Orientation, not its picture data", async () => {
+    // Noise, so the picture data is far bigger than the chunk headers.
+    const noise = Buffer.alloc(300 * 200 * 3);
+    let seed = 1;
+    for (let i = 0; i < noise.length; i += 1) {
+      seed = (Math.imul(seed, 1103515245) + 12345) >>> 0;
+      noise[i] = seed >>> 24;
+    }
+    const photo = await sharp(noise, { raw: { width: 300, height: 200, channels: 3 } })
+      .withMetadata({ orientation: 8 })
+      .webp({ lossless: true })
+      .toBuffer();
+    const bytes = stripImageMetadata(photo, "image/webp").bytes;
+    let bytesRead = 0;
+    const read = async (offset: number, length: number) => {
+      const slice = bytes.subarray(offset, offset + length);
+      bytesRead += slice.length;
+      return slice;
+    };
+
+    expect(await measureWebpFile(bytes.subarray(0, 30), read)).toEqual({ width: 200, height: 300 });
+    expect(bytesRead).toBeLessThan(1024);
+    expect(bytes.length).toBeGreaterThan(64 * 1024);
+  });
+
+  it("counts a WebP file cut short before its Orientation as upright", async () => {
+    const bytes = await orientedPhoto("webp", 6);
+    const cut = bytes.subarray(0, bytes.indexOf(Buffer.from("EXIF", "ascii")));
+    const read = async (offset: number, length: number) => cut.subarray(offset, offset + length);
+
+    expect(await measureWebpFile(cut, read)).toEqual({ width: 6, height: 4 });
   });
 
   it("treats an upright WebP's start as complete: there is no Orientation to find", async () => {

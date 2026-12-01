@@ -145,31 +145,71 @@ export function stripWebpMetadata(bytes: Buffer): Buffer | null {
 
 const VP8X_EXIF_FLAG = 0b0000_1000;
 
+/** Bytes a walk needs next: `length` of them from `offset` in the file. */
+type ByteRequest = { offset: number; length: number };
+
 /**
- * The Orientation a WebP displays with: that of its first EXIF chunk, the one
- * `stripWebpMetadata` keeps, when the VP8X flags declare one (#5360). The EXIF
- * chunk follows the picture data, so the start of the file is rarely enough:
- * `"not-reached"` when `bytes` end before it. `null` for none.
+ * The walk to the Orientation a WebP displays with: that of its first EXIF
+ * chunk, the one `stripWebpMetadata` keeps, when the VP8X flags declare one
+ * (#5360). It asks for the bytes it needs as it goes — the header, then each
+ * chunk header in turn, then the EXIF chunk — so a caller can serve them from
+ * memory or from a file; it gets `undefined` for bytes the caller cannot give.
+ * The EXIF chunk follows the picture data, so hopping the chunk headers reads
+ * a few bytes per chunk rather than the whole picture.
  */
-export function readWebpOrientation(bytes: Buffer): OrientationReading {
+function* webpOrientationWalk(): Generator<ByteRequest, OrientationReading, Buffer | undefined> {
+  const header = yield { offset: 0, length: 21 };
+  if (!header) return "not-reached";
   const declaresExif =
-    bytes.length >= 21 &&
-    bytes.toString("ascii", 12, 16) === "VP8X" &&
-    (must(bytes[20], "readWebpOrientation: length checked") & VP8X_EXIF_FLAG) !== 0;
+    header.toString("ascii", 12, 16) === "VP8X" &&
+    (must(header[20], "webpOrientationWalk: 21 bytes given") & VP8X_EXIF_FLAG) !== 0;
   if (!declaresExif) return null;
-  // The RIFF size says where the file ends, so a walk that stops at the end of
-  // `bytes` knows whether it saw every chunk.
-  const fileEnd = 8 + bytes.readUInt32LE(4);
-  let offset = 12;
-  while (offset + 8 <= Math.min(bytes.length, fileEnd)) {
-    const size = bytes.readUInt32LE(offset + 4);
-    if (bytes.toString("ascii", offset, offset + 4) === "EXIF") {
-      if (offset + 8 + size > bytes.length) return "not-reached";
-      let tiff = bytes.subarray(offset + 8, offset + 8 + size);
+  // The RIFF size says where the file ends, so the walk knows when it has
+  // seen every chunk.
+  const fileEnd = 8 + header.readUInt32LE(4);
+  for (let offset = 12; offset + 8 <= fileEnd; ) {
+    const chunk = yield { offset, length: 8 };
+    if (!chunk) return "not-reached";
+    const size = chunk.readUInt32LE(4);
+    if (chunk.toString("ascii", 0, 4) === "EXIF") {
+      let tiff = yield { offset: offset + 8, length: size };
+      if (!tiff) return "not-reached";
       if (tiff.toString("latin1", 0, 6) === EXIF_APP1_PREFIX) tiff = tiff.subarray(6);
       return readExifOrientation(tiff);
     }
     offset += 8 + size + (size % 2);
   }
-  return offset + 8 > fileEnd ? null : "not-reached";
+  return null;
+}
+
+/**
+ * A WebP's Orientation (`webpOrientationWalk`) from the bytes at hand:
+ * `"not-reached"` when they end before the walk does. `null` for none.
+ */
+export function readWebpOrientation(bytes: Buffer): OrientationReading {
+  const walk = webpOrientationWalk();
+  let step = walk.next();
+  while (!step.done) {
+    const { offset, length } = step.value;
+    step = walk.next(offset + length <= bytes.length ? bytes.subarray(offset, offset + length) : undefined);
+  }
+  return step.value;
+}
+
+/**
+ * A WebP's Orientation (`webpOrientationWalk`) read from a file through
+ * `read`, which returns fewer bytes than asked for at the end of the file.
+ * `"not-reached"` only for a file cut short.
+ */
+export async function readWebpOrientationFrom(
+  read: (offset: number, length: number) => Promise<Buffer>,
+): Promise<OrientationReading> {
+  const walk = webpOrientationWalk();
+  let step = walk.next();
+  while (!step.done) {
+    const { offset, length } = step.value;
+    const bytes = await read(offset, length);
+    step = walk.next(bytes.length === length ? bytes : undefined);
+  }
+  return step.value;
 }

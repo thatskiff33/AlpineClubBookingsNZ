@@ -8,7 +8,11 @@ import {
 import { readJpegOrientation, stripJpegMetadata } from "@/lib/image-metadata-jpeg";
 import { readPngOrientation, stripPngMetadata } from "@/lib/image-metadata-png";
 import { stripSvgMetadata } from "@/lib/image-metadata-svg";
-import { readWebpOrientation, stripWebpMetadata } from "@/lib/image-metadata-webp";
+import {
+  readWebpOrientation,
+  readWebpOrientationFrom,
+  stripWebpMetadata,
+} from "@/lib/image-metadata-webp";
 
 /**
  * Shared constants and helpers for the database-backed image library
@@ -448,11 +452,47 @@ export function measureImageStart(
     orientation = null;
   }
   const reached = orientation !== "not-reached";
-  const swaps = orientation !== "not-reached" && orientationSwapsSides(orientation);
   return {
-    dimensions: stored && swaps ? { width: stored.height, height: stored.width } : stored,
+    dimensions: orientation === "not-reached" ? stored : displayedDimensions(stored, orientation),
     complete: reached && (stored !== null || contentType !== "image/jpeg"),
   };
+}
+
+/** `stored` as drawn under `orientation`: swapped by a quarter turn (#5360). */
+function displayedDimensions(
+  stored: ImageDimensions | null,
+  orientation: number | null,
+): ImageDimensions | null {
+  return stored && orientationSwapsSides(orientation)
+    ? { width: stored.height, height: stored.width }
+    : stored;
+}
+
+/**
+ * The DISPLAYED size of a WebP file whose start `measureImageStart` could not
+ * finish: the stored size from `start`, turned by the Orientation a chunk walk
+ * through `read` finds (`readWebpOrientationFrom`), which reads each chunk's
+ * header rather than the picture data ahead of the EXIF chunk. `read` returns
+ * fewer bytes than asked for at the end of the file; a file cut short, or an
+ * Orientation that cannot be read, counts as upright.
+ */
+export async function measureWebpFile(
+  start: Buffer,
+  read: (offset: number, length: number) => Promise<Buffer>,
+): Promise<ImageDimensions | null> {
+  let stored: ImageDimensions | null;
+  try {
+    stored = extractWebpDimensions(start);
+  } catch {
+    return null;
+  }
+  let orientation: OrientationReading;
+  try {
+    orientation = await readWebpOrientationFrom(read);
+  } catch {
+    orientation = null;
+  }
+  return displayedDimensions(stored, orientation === "not-reached" ? null : orientation);
 }
 
 /**
