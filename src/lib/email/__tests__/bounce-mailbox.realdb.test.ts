@@ -105,6 +105,7 @@ let prisma: (typeof import("@/lib/prisma"))["prisma"];
 let config: typeof import("../bounce-mailbox-config");
 let runBounceMailboxJob: (typeof import("../bounce-mailbox-job"))["runBounceMailboxJob"];
 let resetCache: (typeof import("@/lib/integration-credentials"))["resetIntegrationCredentialCacheForTests"];
+let signIn: typeof import("../bounce-mailbox-sign-in");
 
 (RUN ? describe : describe.skip)("bounces read from the club's mailbox - real PostgreSQL (#5517)", { timeout: 120_000 }, () => {
   let adminId: string;
@@ -131,6 +132,7 @@ let resetCache: (typeof import("@/lib/integration-credentials"))["resetIntegrati
     config = await import("../bounce-mailbox-config");
     ({ runBounceMailboxJob } = await import("../bounce-mailbox-job"));
     ({ resetIntegrationCredentialCacheForTests: resetCache } = await import("@/lib/integration-credentials"));
+    signIn = await import("../bounce-mailbox-sign-in");
     const admin = await prisma.member.create({
       data: { email: `${P}-admin@example.com`, firstName: "Race", lastName: "Admin", passwordHash: "not-a-real-hash" },
     });
@@ -167,7 +169,7 @@ let resetCache: (typeof import("@/lib/integration-credentials"))["resetIntegrati
     await expect(runBounceMailboxJob({ open })).resolves.toMatchObject({ status: "SUCCESS", bouncesApplied: 1, emailsMarked: 1 });
 
     expect(open).toHaveBeenCalledWith(
-      expect.objectContaining({ host: "mail.club.example.org", password: "correct horse" }),
+      expect.objectContaining({ host: "mail.club.example.org", secret: { kind: "password", password: "correct horse" } }),
       expect.anything(),
     );
     expect(await statusOf(named.id)).toBe("BOUNCED");
@@ -326,7 +328,11 @@ let resetCache: (typeof import("@/lib/integration-credentials"))["resetIntegrati
     if (resolved.state !== "ready") throw new Error("expected a ready mailbox");
     expect(moved.status).toBe("fulfilled");
     expect(portChanged).toMatchObject({ status: "rejected", reason: expect.any(config.BounceMailboxChangedError) });
-    expect(resolved.connection).toMatchObject({ host: "imap.elsewhere.example.net", password: "their password", port: 993 });
+    expect(resolved.connection).toMatchObject({
+      host: "imap.elsewhere.example.net",
+      auth: { kind: "password", password: "their password" },
+      port: 993,
+    });
   });
 
   it("marks the bounce report as read, and of other mail keeps only a count that moves with the read position", async () => {
@@ -386,4 +392,68 @@ let resetCache: (typeof import("@/lib/integration-credentials"))["resetIntegrati
       nonBounceMessagesSeen: 0,
     });
   });
+
+  it("connects a Google mailbox once through the real credential store, and a password save removes it (#5518)", async () => {
+    const actor = { kind: "admin", memberId: adminId } as const;
+    await nameMailbox();
+    const idToken = `e30.${Buffer.from(JSON.stringify({ email: `${P}-bounces@club.example.org`, email_verified: true })).toString("base64url")}.sig`;
+    const provider = vi.fn(async () => new Response(JSON.stringify({ access_token: "a", refresh_token: "refresh-1", id_token: idToken })));
+    const started = await signIn.startBounceMailboxSignIn({
+      draft: { provider: "GOOGLE", clientId: "123.apps.googleusercontent.com", tenant: null, folder: "INBOX" },
+      clientSecret: "client secret",
+      redirectUri: "https://bookings.example.org/api/admin/email-bounce-mailbox/sign-in/callback",
+      actor,
+      now: NOW,
+    });
+    // Starting changes nothing the job reads: the password mailbox is still the one read.
+    expect(await config.resolveBounceMailboxConnection()).toMatchObject({ connection: { auth: { kind: "password" } } });
+
+    const finish = () =>
+      signIn.completeBounceMailboxSignIn({
+        state: started.state,
+        cookieState: started.state,
+        code: "code-1",
+        providerError: null,
+        redirectUri: "https://bookings.example.org/api/admin/email-bounce-mailbox/sign-in/callback",
+        actor,
+        now: NOW,
+        fetchImpl: provider,
+      });
+    // Two finishes of one sign-in at once (a double-clicked return): one connects, the other changes nothing.
+    const results = await Promise.allSettled([finish(), finish()]);
+    expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    resetCache();
+
+    const read = await config.resolveBounceMailboxConnection();
+    expect(read).toMatchObject({
+      state: "ready",
+      connection: {
+        host: "imap.gmail.com",
+        username: `${P}-bounces@club.example.org`,
+        auth: { kind: "oauth", provider: "GOOGLE", clientSecret: "client secret", refreshToken: "refresh-1" },
+      },
+    });
+    const keys = async () =>
+      (await prisma.integrationCredential.findMany({ where: { provider: "bounce-mailbox" }, select: { key: true } }))
+        .map(({ key }) => key)
+        .sort();
+    expect(await keys()).toEqual(["oauth-client-secret", "oauth-refresh-token"]);
+
+    // A refresh token replaced after a newer sign-in moved it is dropped.
+    if (read.state !== "ready" || read.connection.auth.kind !== "oauth") throw new Error("expected a signed-in mailbox");
+    await expect(
+      config.saveRotatedBounceMailboxRefreshToken({ refreshToken: "refresh-2", expectVersion: read.connection.auth.refreshTokenVersion }),
+    ).resolves.toBe(true);
+    await expect(
+      config.saveRotatedBounceMailboxRefreshToken({ refreshToken: "refresh-3", expectVersion: read.connection.auth.refreshTokenVersion }),
+    ).resolves.toBe(false);
+
+    await nameMailbox();
+    expect(await keys()).toEqual(["password"]);
+    expect(await prisma.bounceMailboxSettings.findUniqueOrThrow({ where: { id: "default" } })).toMatchObject({
+      signIn: "PASSWORD",
+      oauthClientId: null,
+    });
+  });
 });
+
