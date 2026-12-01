@@ -41,6 +41,10 @@
  *     moves the reduction from netting the ask off to refunding or crediting
  *     it; both writers refuse the preview's figures and write nothing, and the
  *     real preview, read while the ask is still unpaid, is accepted.
+ * 10. PR #5634 review: a card payment's dispute opened between the preview and
+ *     the save moves no amount, but hands the money to the treasurer and mints
+ *     no account credit; both writers refuse the preview's figures on its
+ *     bound `refundRoute` and write nothing.
  *
  * Every refusal also shows that no Stripe client was ever asked for.
  *
@@ -50,7 +54,7 @@
  * uniquely-namespaced `race-4924-` fixtures.
  */
 import { Role, type PrismaClient } from "@prisma/client";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { releaseBookingJournalForTeardown } from "./support/booking-financial-history-teardown";
 
 import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
@@ -840,6 +844,105 @@ async function theEdit() {
         input: { ...SHORTENED_FOR_CREDIT_AFTER_ASK, quotedFigures: previewed },
         ipAddress: "127.0.0.1",
       })).rejects.toMatchObject({ code: "EDIT_PRICE_CHANGED", figures: FRESH_AFTER_PAYMENT });
+      expect(await everythingASaveTouches()).toEqual(before);
+      expect(stripeClient).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("PR #5634 review: and so is a dispute opened between the preview and the save", () => {
+    const SHORTENED_FOR_CREDIT = { ...SHORTENED, settlementMethod: "credit" as const };
+    const INTENT = "pi_race_4924_disputed";
+    const DISPUTE_ID = "dp_race_4924";
+    /** Card-paid, no dispute: the night back at the save day's 50% / 80% tier, to the card or as credit. */
+    const PREVIEWED_ON_CARD: EditQuotedFigures = { ...FRESH_REDUCTION, refundRoute: "CARD" };
+    /** The same amounts, now held for the treasurer: no account credit, whatever the member chose. */
+    const FRESH_HELD: EditQuotedFigures = { ...PREVIEWED_ON_CARD, refundRoute: "HELD_FOR_DISPUTE" };
+
+    beforeEach(async () => {
+      await prisma.paymentTransaction.deleteMany({ where: { payment: { bookingId: BOOKING_ID } } });
+      await prisma.payment.deleteMany({ where: { bookingId: BOOKING_ID } });
+      await prisma.payment.create({
+        data: {
+          id: PAYMENT_ID,
+          bookingId: BOOKING_ID,
+          amountCents: PRICE_CENTS,
+          source: "STRIPE",
+          status: "SUCCEEDED",
+          stripeCustomerId: "cus_race_4924",
+          stripePaymentIntentId: INTENT,
+          transactions: {
+            create: {
+              id: PRIMARY_ID,
+              kind: "PRIMARY",
+              source: "STRIPE",
+              status: "SUCCEEDED",
+              amountCents: PRICE_CENTS,
+              stripePaymentIntentId: INTENT,
+            },
+          },
+        },
+      });
+    });
+
+    afterEach(async () => {
+      await prisma.stripeDispute.deleteMany({ where: { stripeDisputeId: DISPUTE_ID } });
+    });
+
+    /** The chargeback webhook records an OPEN dispute on the card payment, as `INV-PAY-154` reads it. */
+    async function disputeOpens() {
+      const opened = new Date("2026-06-30T22:00:00.000Z");
+      await prisma.stripeDispute.create({
+        data: {
+          stripeDisputeId: DISPUTE_ID,
+          stripeChargeId: "ch_race_4924",
+          stripePaymentIntentId: INTENT,
+          paymentTransactionId: PRIMARY_ID,
+          paymentId: PAYMENT_ID,
+          bookingId: BOOKING_ID,
+          amountCents: PRICE_CENTS,
+          currency: "nzd",
+          reason: "fraudulent",
+          status: "OPEN",
+          stripeStatus: "needs_response",
+          stripeCreatedAt: opened,
+          lastEventCreatedAt: opened,
+          stripeEventId: "evt_race_4924",
+        },
+      });
+    }
+
+    it("the real preview, read with no dispute, offers the card or account credit", async () => {
+      expect(await previewThroughRoute(SHORTENED)).toEqual(PREVIEWED_ON_CARD);
+    });
+
+    it("the batch writer refuses the preview's figures once the dispute holds the money, and nothing is written", async () => {
+      const previewed = await previewThroughRoute(SHORTENED);
+      await disputeOpens();
+      const before = await everythingASaveTouches();
+
+      const refusal = await save(SAVE_DAY, previewed, SHORTENED_FOR_CREDIT).then(
+        () => null,
+        (error: unknown) => error,
+      );
+
+      expect(refusal).toBeInstanceOf(quotedFigures.EditPriceChangedError);
+      expect((refusal as InstanceType<typeof quotedFigures.EditPriceChangedError>).figures).toEqual(FRESH_HELD);
+      expect(await everythingASaveTouches()).toEqual(before);
+      expect(stripeClient).not.toHaveBeenCalled();
+    });
+
+    it("the date-only writer refuses the same way, and nothing is written", async () => {
+      const previewed = await previewThroughRoute(SHORTENED);
+      await disputeOpens();
+      const before = await everythingASaveTouches();
+      const { modifyBookingDates } = await import("@/lib/booking-date-modification-service");
+
+      await expect(modifyBookingDates({
+        bookingId: BOOKING_ID,
+        actor: { id: OFFICER_ID, role: Role.ADMIN },
+        input: { ...SHORTENED_FOR_CREDIT, quotedFigures: previewed },
+        ipAddress: "127.0.0.1",
+      })).rejects.toMatchObject({ code: "EDIT_PRICE_CHANGED", figures: FRESH_HELD });
       expect(await everythingASaveTouches()).toEqual(before);
       expect(stripeClient).not.toHaveBeenCalled();
     });
