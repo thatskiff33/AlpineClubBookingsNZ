@@ -41,16 +41,19 @@ import type { PaymentSource, Prisma } from "@prisma/client";
 import { planHandBackLine } from "@/lib/booking-ledger-credit-posting";
 import { buildBookingLedgerRows, writeBookingLedgerRows } from "@/lib/booking-ledger-write";
 import logger from "@/lib/logger";
-import { isCancelCardShortfallTask } from "@/lib/manual-refund-task-settlement-rules";
-import { readRefundableCardIntentId } from "@/lib/refundable-card-intent";
+import { isCancelCardShortfallTask, isEditRefundHandBackTask } from "@/lib/manual-refund-task-settlement-rules";
+import { bookingHasCardToRefund } from "@/lib/refundable-card-intent";
 import type { RefundMethod } from "@/lib/xero-refund-method";
 
 /**
- * `noCardRefundWillPost` for a task (`INV-SSOT`): a cancellation's card refund
- * shortfall (#4097), or a card payment Stripe holds no record of (#5290), so
- * no Stripe refund can ever carry its money. The completion (of its route's
- * payment, before its allocation, as the route was chosen) and the back-post
- * both ask this.
+ * `noCardRefundWillPost` for a task (`INV-SSOT`): no Stripe refund can ever
+ * carry its money, so its completion posts its own bank refund line. That is a
+ * cancellation's card refund shortfall (#4097); an edit's hand-back on a card
+ * payment, which the edit raised only because no card refund could carry it
+ * (#5212: no Stripe record; #5151: a dispute holds it), fixed at the raise as
+ * the shortfall's part is; or a card payment with no card to refund
+ * (`bookingHasCardToRefund`, #5290). The completion (on its route's payment,
+ * before its allocation) and the back-post both ask this.
  */
 export async function handBackHasNoCardRefund(
   store: Pick<Prisma.TransactionClient, "payment">,
@@ -59,8 +62,10 @@ export async function handBackHasNoCardRefund(
 ): Promise<boolean> {
   if (isCancelCardShortfallTask(task)) return true;
   if (paymentId === null) return false;
-  const payment = await store.payment.findUnique({ where: { id: paymentId }, select: { source: true } });
-  return payment?.source === "STRIPE" && (await readRefundableCardIntentId(store, paymentId)) === null;
+  const payment = await store.payment.findUnique({ where: { id: paymentId },
+    select: { id: true, source: true, stripePaymentIntentId: true, booking: { select: { organiserSettled: true, parentBookingId: true } } } });
+  if (payment?.source !== "STRIPE") return false;
+  return isEditRefundHandBackTask(task) || !(await bookingHasCardToRefund(store, { ...payment.booking, payment }));
 }
 
 export async function postHandBackLedgerLine({

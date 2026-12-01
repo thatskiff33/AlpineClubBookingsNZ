@@ -295,6 +295,9 @@ export async function postBookingReceipts(tx: Db, context: BookingJournalContext
   let posted = 0;
   for (const { line, row, kind, selected, reversal } of receipts) {
     const eventKey = bookingReceiptEventKey(row, line);
+    // #5290 (`INV-PAY-169`): card money Stripe has no record of has no capture event to decide later whether it is
+    // collected, so whichever call posts its receipt first collects what the charge still owes.
+    const collect = selected ? decision!.collect : kind === "CARD_CAPTURE" && !row.stripePaymentIntentId;
     const at = selected && decision?.effectiveDate ? new Date(startOfClubDay(decision.effectiveDate, context.zone))
       : selected && decision?.effectiveAt ? decision.effectiveAt : line.postedAt;
     const factContext = receiptFactContext(context, at);
@@ -302,7 +305,7 @@ export async function postBookingReceipts(tx: Db, context: BookingJournalContext
     const postedNow = !await eventPosted(tx, eventKey);
     if (postedNow) {
       // Full cash always posts, even if there is no charge or the charge is already collected.
-      const postedAs: ReceiptPostedAs = !selected ? "catch-up" : decision!.collect ? "collect" : decision!.deferred ? "deferred" : "uncollected";
+      const postedAs: ReceiptPostedAs = collect ? "collect" : !selected ? "catch-up" : decision!.deferred ? "deferred" : "uncollected";
       const evidence = { transactionId: row.id, settlementLineId: line.id, postedAs,
         datedBy: selected && decision?.effectiveDate ? "source-date" : selected && decision?.effectiveAt ? "source" : "app-record" };
       const result = await postMemberMoneyEvent(tx, factContext, { kind: "RECEIPT", eventKey, origin: CAPTURE_KIND_RECEIPTS[kind].origin, source, reason: "Booking receipt",
@@ -336,7 +339,7 @@ export async function postBookingReceipts(tx: Db, context: BookingJournalContext
       await moveMergedDebtorResidue(tx, receiptFactContext(context, reversal.postedAt), booking, debtor, memberMoneyEventKeys.reversal(receipt.journal!.id));
       continue;
     }
-    if (!selected || !decision!.collect || receipt.journal!.reversedBy) continue;
+    if (!collect || receipt.journal!.reversedBy) continue;
     const collectKey = memberMoneyEventKeys.collect(eventKey);
     if (await eventPosted(tx, collectKey)) continue;
     const sourceLine = await tx.memberMoneyLine.findFirstOrThrow({ where: { journalId: receipt.journal!.id, account: "MEMBER_RECEIVABLE", side: "CREDIT" } });

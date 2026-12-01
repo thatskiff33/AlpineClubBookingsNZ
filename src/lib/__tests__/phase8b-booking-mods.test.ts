@@ -2684,6 +2684,7 @@ describe("DELETE /api/bookings/[id]/guests/[guestId]", () => {
       undefined,
       expect.anything(),
       "p1",
+      expect.anything(), // #5290: the edit's journal context
     );
   });
 

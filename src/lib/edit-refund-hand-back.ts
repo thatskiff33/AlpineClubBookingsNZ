@@ -52,7 +52,7 @@ import { paymentDisputedCaptureCents, type HoldingDispute } from "@/lib/stripe-d
  * not the card's to return (`hasSucceededPayment`, the same test that decides
  * whether a Stripe refund runs): it was not captured through Stripe, or
  * (#5212, `INV-PAY-160`) it was a card payment Stripe holds no intent for
- * (`editRefundHasCardToReturnTo`). Or (#5061 follow-up, `INV-PAY-154`) it is
+ * (`bookingHasCardToRefund`). Or (#5061 follow-up, `INV-PAY-154`) it is
  * the card's, but a Stripe dispute holds it (`refundHeldForDispute`), so the
  * treasurer settles it. The one spelling for every door.
  */

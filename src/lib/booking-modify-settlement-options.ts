@@ -31,8 +31,8 @@ import {
 } from "@/lib/edit-refund-hand-back";
 import { readSupersededCaptureHeldBack } from "@/lib/superseded-capture-hold-back";
 import type { OwnershipReader } from "@/lib/superseded-intent-ownership";
-import { paidByOrganiser, paidByOrganiserCard, paidByOrganiserInternetBanking } from "@/lib/group-organiser-paid";
-import { paymentHasRefundableCardIntent } from "@/lib/refundable-card-intent";
+import { paidByOrganiser, paidByOrganiserInternetBanking } from "@/lib/group-organiser-paid";
+import { bookingHasCardToRefund } from "@/lib/refundable-card-intent";
 import { paymentDisputedCaptureCents, type CaptureDisputeHold } from "@/lib/stripe-dispute-hold";
 import { heldForDisputeSettlementCents } from "@/lib/edit-dispute-held-settlement";
 
@@ -106,29 +106,6 @@ export async function editReductionDisputeHold(
 }
 
 /**
- * #5212 (`INV-PAY-160`): does a reduction on this booking have a card to go
- * back to? Only where it was paid through Stripe and Stripe holds a record of
- * the payment - otherwise the refund is the treasurer's to send by bank
- * transfer, as an Internet Banking payment's is, and no card refund is
- * promised or owed. The settlement and the quote's label
- * (`refundByBankTransfer`, #5303) both ask it through
- * `editReductionRefundsToCard`. A joiner the
- * organiser paid for by card is answered by the organiser's combined payment,
- * which holds the intent; the joiner's mirror never has one of its own. Read
- * under the door's locks, beside the dispute hold. An edit financial review's
- * route asks it too (#5290, `chooseEditReviewSettlementRoute`).
- */
-export async function editRefundHasCardToReturnTo(
-  db: Pick<Prisma.TransactionClient, "payment">,
-  booking: { organiserSettled: boolean; parentBookingId: string | null; payment: { id: string; source: string; stripePaymentIntentId: string | null } | null },
-): Promise<boolean> {
-  // Defensive: the only production caller, `editReductionRefundsToCard`, already
-  // gates on `hasSettledCardPayment`, which requires a Stripe payment.
-  if (booking.payment?.source !== PaymentSource.STRIPE) return false;
-  return paidByOrganiserCard(booking) || paymentHasRefundableCardIntent(db, booking.payment);
-}
-
-/**
  * What `calculateFullReductionSettlementOptions` takes from its caller, read
  * under the caller's locks: the dispute hold (#5061 follow-up, `INV-PAY-154`)
  * and whether the refund has a card to go back to (#5303, `INV-PAY-160`).
@@ -153,7 +130,7 @@ export function hasSettledCardPayment(booking: { status: string; payment: (Booki
 /**
  * #5212 (`INV-PAY-160`): does a REDUCTION on this booking go back to its card?
  * Paid by card (`hasSettledCardPayment`) with a card to return to
- * (`editRefundHasCardToReturnTo`); otherwise a refund is the bank-transfer
+ * (`bookingHasCardToRefund`); otherwise a refund is the bank-transfer
  * hand-back. The one answer `applyPaymentAdjustments` settles a reduction by,
  * read under the door's locks; the batch result carries it as
  * `reductionRefundsToCard`, which "Add to work party" names its refund by (#5149).
@@ -162,7 +139,7 @@ export async function editReductionRefundsToCard(
   db: Pick<Prisma.TransactionClient, "payment">,
   booking: Pick<LoadedBookingForModify, "status" | "payment" | "organiserSettled" | "parentBookingId">,
 ): Promise<boolean> {
-  return hasSettledCardPayment(booking) && (await editRefundHasCardToReturnTo(db, booking));
+  return hasSettledCardPayment(booking) && (await bookingHasCardToRefund(db, booking));
 }
 
 /** One cash cap for the quote and save, after unpaid asks have been netted. */

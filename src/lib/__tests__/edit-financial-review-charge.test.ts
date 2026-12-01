@@ -98,6 +98,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/lib/refundable-card-intent", () => ({
   readRefundableCardIntentId: vi.fn(async () => "pi_recorded"),
   paymentHasRefundableCardIntent: vi.fn(async () => true),
+  bookingHasCardToRefund: vi.fn(async (_store: unknown, booking: { payment: { source: string } | null }) => booking.payment?.source === "STRIPE"),
 }));
 vi.mock("@/lib/member-money/doors", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/member-money/doors")),
@@ -1124,7 +1125,7 @@ describe("a completed review that asks the member for money (#3170)", () => {
       paymentId: "payment-1",
       amountCents: 9000,
       store: tx,
-      heldBackByTransaction: new Map(),
+      heldBackByTransaction: new Map(), journal: expect.anything(),
     });
     const claim = mocks.manualRefundTaskUpdateMany.mock.calls[0][0];
     expect(claim.data.settlementDirection).toBe("REFUND_TO_MEMBER");

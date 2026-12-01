@@ -122,6 +122,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/lib/refundable-card-intent", () => ({
   readRefundableCardIntentId: vi.fn(async () => "pi_recorded"),
   paymentHasRefundableCardIntent: vi.fn(async () => true),
+  bookingHasCardToRefund: vi.fn(async (_store: unknown, booking: { payment: { source: string } | null }) => booking.payment?.source === "STRIPE"),
 }));
 vi.mock("@/lib/member-money/doors", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/member-money/doors")),
@@ -751,7 +752,7 @@ describe("resolveManualRefundTask", () => {
       paymentId: "payment-1",
       amountCents: 9000,
       store: tx,
-     heldBackByTransaction: expect.any(Map),});
+     heldBackByTransaction: expect.any(Map), journal: expect.anything(),});
     expect(mocks.recordBookingEvent).toHaveBeenCalledWith(
       expect.objectContaining({
         bookingId: "booking-1",
@@ -1224,7 +1225,7 @@ describe("#3030 - pricing an unknown amount at completion", () => {
       paymentId: "payment-1",
       amountCents: 9000,
       store: tx,
-     heldBackByTransaction: expect.any(Map),});
+     heldBackByTransaction: expect.any(Map), journal: expect.anything(),});
     expect(result.amountCents).toBe(9000);
     expect(result.amountAmended).toBe(false);
   });
@@ -2688,7 +2689,7 @@ describe("#3032 - routing a confirmed review amount through canonical settlement
       paymentId: "payment-1",
       amountCents: 9000,
       store: tx,
-     heldBackByTransaction: expect.any(Map),});
+     heldBackByTransaction: expect.any(Map), journal: expect.anything(),});
     expect(mocks.refundPaymentTransactions).not.toHaveBeenCalled();
     expect(mocks.createBookingModificationCredit).not.toHaveBeenCalled();
     expect(mocks.memberCreditFindUnique).not.toHaveBeenCalled();
@@ -2848,7 +2849,7 @@ describe("#3032 - routing a confirmed review amount through canonical settlement
       paymentId: "payment-1",
       amountCents: 6000,
       store: tx,
-     heldBackByTransaction: expect.any(Map),});
+     heldBackByTransaction: expect.any(Map), journal: expect.anything(),});
     expect(mocks.recordBookingEvent).toHaveBeenCalledWith(
       expect.objectContaining({
         type: BookingEventType.REFUNDED,
@@ -3099,7 +3100,7 @@ describe("#3032 - routing a confirmed review amount through canonical settlement
         orderBy: { createdAt: "asc" },
         select: { idempotencyKey: true, status: true, attempts: true, nextRetryAt: true, lastError: true },
       });
-      expect(mocks.applyLocalRefundAllocation).toHaveBeenCalledWith({ paymentId: "payment-1", amountCents: 2000, store: tx, preferTransactionIds: ["txn-bank"], heldBackByTransaction: expect.any(Map), seedUnevidencedCardRow: true });
+      expect(mocks.applyLocalRefundAllocation).toHaveBeenCalledWith({ paymentId: "payment-1", amountCents: 2000, store: tx, preferTransactionIds: ["txn-bank"], heldBackByTransaction: expect.any(Map), journal: expect.anything() });
       expect(vi.mocked(postHandBackLedgerLine)).toHaveBeenCalledWith(
         expect.objectContaining({ manualRefundTaskId: "task-9", amountCents: 2000, paymentSource: "STRIPE", noCardRefundWillPost: true }),
       );
@@ -3200,7 +3201,7 @@ describe("#3032 - routing a confirmed review amount through canonical settlement
       await complete();
 
       expect(mocks.paymentTransactionFindMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ paymentId: "payment-1", stripePaymentIntentId: "pi_race" }) }));
-      expect(mocks.applyLocalRefundAllocation).toHaveBeenCalledWith({ paymentId: "payment-1", amountCents: 2000, store: tx, preferTransactionIds: ["txn-race"], onlyTransactionIds: ["txn-race"], heldBackByTransaction: expect.any(Map), seedUnevidencedCardRow: true });
+      expect(mocks.applyLocalRefundAllocation).toHaveBeenCalledWith({ paymentId: "payment-1", amountCents: 2000, store: tx, preferTransactionIds: ["txn-race"], onlyTransactionIds: ["txn-race"], heldBackByTransaction: expect.any(Map), journal: expect.anything() });
     });
 
     it("MUTATION: an empty plan with no captured row for the race's intent - refused before any write, still OPEN, naming the blocker, the dismissal and the Xero note by hand", async () => {
@@ -3379,7 +3380,7 @@ describe("#3032 - routing a confirmed review amount through canonical settlement
         paymentId: "payment-1",
         amountCents: 10000,
         store: tx,
-       heldBackByTransaction: expect.any(Map),});
+       heldBackByTransaction: expect.any(Map), journal: expect.anything(),});
       expect(mocks.recordBookingEvent).toHaveBeenCalledWith(
         expect.objectContaining({
           type: BookingEventType.REFUNDED,
@@ -4784,7 +4785,7 @@ describe("#3194 - a review raised before the member paid still refunds to their 
       paymentId: "payment-9",
       amountCents: 4500,
       store: tx,
-     heldBackByTransaction: expect.any(Map),});
+     heldBackByTransaction: expect.any(Map), journal: expect.anything(),});
     expect(mocks.createBookingModificationCredit).not.toHaveBeenCalled();
     expect(mocks.refundPaymentTransactions).not.toHaveBeenCalled();
   });
@@ -4844,7 +4845,7 @@ describe("#3194 - a review raised before the member paid still refunds to their 
         paymentId: "payment-9",
         amountCents: 20000,
         store: tx,
-       heldBackByTransaction: expect.any(Map),});
+       heldBackByTransaction: expect.any(Map), journal: expect.anything(),});
     }
     expect(mocks.txPaymentFindUnique).toHaveBeenCalledWith(
       expect.objectContaining({ where: { id: "payment-9" } })
@@ -5555,7 +5556,7 @@ describe("#3639 - a #2700 hand-back asks what already happened to its capture", 
       paymentId: "payment-1",
       amountCents: 2500,
       store: tx,
-     heldBackByTransaction: expect.any(Map),});
+     heldBackByTransaction: expect.any(Map), journal: expect.anything(),});
     // #4838: the Payment row before the capture is read, and so before the claim.
     expect(mocks.lockPaymentForRefundedTotal.mock.invocationCallOrder[0]).toBeLessThan(mocks.paymentTransactionFindMany.mock.invocationCallOrder[0]!);
     expect(mocks.lockPaymentForRefundedTotal.mock.invocationCallOrder[0]).toBeLessThan(mocks.manualRefundTaskUpdateMany.mock.invocationCallOrder[0]!);
@@ -5620,7 +5621,7 @@ describe("#3639 - a #2700 hand-back asks what already happened to its capture", 
       await complete();
 
       expect(mocks.lockPaymentForRefundedTotal.mock.invocationCallOrder[0]).toBeLessThan(mocks.paymentTransactionFindMany.mock.invocationCallOrder[0]!);
-      expect(mocks.applyLocalRefundAllocation).toHaveBeenCalledWith({ paymentId: "payment-1", amountCents: 2500, store: tx, heldBackByTransaction: expect.any(Map) });
+      expect(mocks.applyLocalRefundAllocation).toHaveBeenCalledWith({ paymentId: "payment-1", amountCents: 2500, store: tx, heldBackByTransaction: expect.any(Map), journal: expect.anything() });
     });
 
     it("leaves a NULL-kind row with any other reason alone: a cancellation's own hand-back asks nothing of a capture", async () => {
@@ -5629,7 +5630,7 @@ describe("#3639 - a #2700 hand-back asks what already happened to its capture", 
       await complete();
 
       expect(mocks.paymentTransactionFindMany).not.toHaveBeenCalled();
-      expect(mocks.applyLocalRefundAllocation).toHaveBeenCalledWith({ paymentId: "payment-1", amountCents: 2500, store: tx, heldBackByTransaction: expect.any(Map) });
+      expect(mocks.applyLocalRefundAllocation).toHaveBeenCalledWith({ paymentId: "payment-1", amountCents: 2500, store: tx, heldBackByTransaction: expect.any(Map), journal: expect.anything() });
     });
   });
 

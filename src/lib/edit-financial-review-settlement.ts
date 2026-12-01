@@ -33,7 +33,7 @@ import { parseEditFinancialReviewContext } from "@/lib/edit-financial-review-con
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
 import { executeEditReviewCardRefund } from "@/lib/edit-financial-review-card-refund";
 import type { RefundAllocationSlice } from "@/lib/payment-transactions";
-import { editRefundHasCardToReturnTo } from "@/lib/booking-modify-settlement-options";
+import { bookingHasCardToRefund } from "@/lib/refundable-card-intent";
 import { planEditReviewCardRefund } from "@/lib/edit-financial-review-card-plan";
 import { dispatchEditReviewXeroSettlement, type EditReviewHandBackXeroFacts } from "@/lib/edit-financial-review-xero-leg";
 import {
@@ -424,7 +424,7 @@ export async function chooseEditReviewSettlementRoute({
     if (reviewMirror) return reviewMirror;
   }
   // #5290 (`INV-SSOT`): the edit's own test of a card to return to; a card payment Stripe has no record of is paid back by hand.
-  const hasStripeRecord = settlementPayment !== null && await editRefundHasCardToReturnTo(store, {
+  const hasStripeRecord = settlementPayment !== null && await bookingHasCardToRefund(store, {
     ...task.booking, payment: settlementPayment.source === null ? null : { id: settlementPayment.id, source: settlementPayment.source, stripePaymentIntentId: null },
   });
   if (settlementPayment !== null && editReviewRefundGoesBackOnCard({ ...settlementPayment, hasStripeRecord })) {

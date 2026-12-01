@@ -400,7 +400,7 @@ export async function resolveManualRefundTask(
             paymentId: settlementRoute.paymentId,
             amountCents: settlementRoute.refundCents,
             store: tx, preferTransactionIds: settlementRoute.cardShortfall?.preferTransactionIds, onlyTransactionIds: settlementRoute.cardShortfall?.onlyTransactionIds, // #4097, #4154
-            heldBackByTransaction: heldBack.byTransaction, ...(noCardRefundWillPost ? { seedUnevidencedCardRow: true } : {}), // #5290: its receipt posts with R14
+            heldBackByTransaction: heldBack.byTransaction, journal, // #5290: an intentless row's receipt posts before R14
           })).map((placed) => placed.transactionId);
         }
         // `account-credit` is written by the closure's re-price below, once the

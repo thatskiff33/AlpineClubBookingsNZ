@@ -1202,6 +1202,7 @@ export async function modifyBookingDates({
         undefined,
         tx,
         booking.payment?.id,
+        journal,
       );
     }
     // #3653, #4992: the card refund this edit owes (an organiser's, or the member's

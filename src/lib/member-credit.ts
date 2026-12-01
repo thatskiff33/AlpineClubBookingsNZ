@@ -14,6 +14,7 @@ import { RESTORED_CREDIT_PREFIX, bookingAppliedCreditWhere, buildBookingAppliedC
 import { createAuditLog } from "./audit";
 import { isPrismaUniqueConstraintError } from "./prisma-errors";
 import { withStoreTransaction } from "@/lib/db-transaction";
+import type { BookingJournalContext } from "@/lib/member-money/doors";
 import { applyLocalRefundAllocation, lockPaymentForRefundedTotal } from "./payment-transactions";
 import { readSupersededCaptureHeldBack } from "@/lib/superseded-capture-hold-back";
 import logger from "@/lib/logger";
@@ -236,7 +237,9 @@ export async function createBookingModificationCredit(
   bookingModificationId: string,
   xeroCreditNoteId?: string,
   tx?: Prisma.TransactionClient,
-  paymentId?: string
+  paymentId?: string,
+  /** #5290: the edit's journal context; present, a card payment with no card to refund can still hold the credit. */
+  journal?: BookingJournalContext,
 ): Promise<void> {
   // #4872: the credit, its ledger lines and the payment allocation commit together.
   // A root-client caller gets its own transaction; a caller that already holds one
@@ -301,6 +304,7 @@ export async function createBookingModificationCredit(
         amountCents,
         store: db,
         heldBackByTransaction: heldBack.byTransaction,
+        journal,
       });
     }
   });

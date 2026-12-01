@@ -54,6 +54,7 @@ let handBackKeys: typeof import("@/lib/manual-refund-task-settlement-rules");
 let confirmation: typeof import("@/lib/booking-ledger-confirmation-sync");
 let clubTime: typeof import("@/lib/club-time");
 let money: typeof import("@/lib/member-money");
+let doors: typeof import("@/lib/member-money/doors");
 let resolution: typeof import("@/lib/manual-refund-task-resolution");
 let ledgerRows: typeof import("@/lib/payment-transactions");
 let application: typeof import("@/lib/member-money/internal/application-read");
@@ -94,7 +95,7 @@ async function clean(): Promise<void> {
  * booking's charge to the member-money journal as its settle would, so an edit's
  * card refund payable (R05) posts too.
  */
-async function seed(shape: "STRIPE" | "INTERNET_BANKING" | "NO_STRIPE_RECORD" = "STRIPE", { journaled = false, intentlessCapture = false } = {}): Promise<void> {
+async function seed(shape: "STRIPE" | "INTERNET_BANKING" | "NO_STRIPE_RECORD" = "STRIPE", { journaled = false, intentlessCapture = false, unpaidAsk = false } = {}): Promise<void> {
   const source = shape === "NO_STRIPE_RECORD" ? "STRIPE" : shape;
   await prisma.booking.create({ data: {
     id: BOOKING, memberId: OWNER, lodgeId: LODGE, checkIn: N1, checkOut: END,
@@ -127,6 +128,14 @@ async function seed(shape: "STRIPE" | "INTERNET_BANKING" | "NO_STRIPE_RECORD" = 
       id: PRIMARY, paymentId: PAYMENT, kind: "PRIMARY", source: "STRIPE", amountCents: 20_000, status: "SUCCEEDED",
       createdAt: new Date("2026-06-01T00:00:00.000Z"),
     } });
+  }
+  if (unpaidAsk) {
+    // #5290 review: a $30 increase asked for by card and not yet paid: its own intent, captured nothing.
+    await prisma.paymentTransaction.create({ data: {
+      id: ADDITIONAL, paymentId: PAYMENT, kind: "ADDITIONAL", source: "STRIPE", amountCents: 3_000, status: "PENDING",
+      stripePaymentIntentId: "pi_race_5290_ask", createdAt: new Date("2026-06-02T00:00:00.000Z"),
+    } });
+    await prisma.payment.update({ where: { id: PAYMENT }, data: { additionalPaymentIntentId: "pi_race_5290_ask", additionalAmountCents: 3_000, additionalPaymentStatus: "PENDING" } });
   }
   if (journaled) {
     await prisma.$transaction(async (tx) => {
@@ -229,6 +238,22 @@ async function postR01(): Promise<void> {
     ] }));
 }
 
+/** A synthetic R04 against `postR01`'s charge: the booking cancelled, keeping `keptCents`. */
+async function cancelKeeping(keptCents: number): Promise<void> {
+  const booking = { bookingId: BOOKING, lodgeId: LODGE };
+  await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+    await tx.booking.update({ where: { id: BOOKING }, data: { status: "CANCELLED" } });
+    await money.postMemberMoneyEvent(tx, JOURNAL, { kind: "ADJUSTMENT", eventKey: money.memberMoneyEventKeys.cancellation(BOOKING, 0), origin: "APP",
+      source: { kind: "BOOKING", id: BOOKING, version: "cancel" }, reason: "Synthetic R04",
+      legs: [
+        { type: "revenue", account: "BOOKING_REVENUE", side: "DEBIT", grossCents: 20_000, booking, chargeIdentity: `booking:${BOOKING}:test`, evidence: {} },
+        { type: "revenue", account: "BOOKING_REVENUE", side: "CREDIT", grossCents: keptCents, booking, chargeIdentity: `booking:${BOOKING}:test`, taxAnchorDate: MEMBER_MONEY_TEST_TAX_ANCHOR, evidence: {} },
+        { type: "amount", account: "MEMBER_RECEIVABLE", side: "CREDIT", amountCents: 20_000 - keptCents, booking, debtor: { kind: "MEMBER", memberId: OWNER }, evidence: {} },
+      ] });
+  });
+}
+
 /** The refund debts (R05) the journal holds for one scope and id: each batch's face. */
 function refundDebts(scope: "hand-back" | "modification", id: string) {
   return prisma.memberMoneyObligation.findMany({
@@ -287,8 +312,7 @@ async function journalCleared(taskId: string, cents = 10_000): Promise<void> {
   expect(applicationState.memberMoneyConservationProblems(state)).toEqual([]);
   expect(await prisma.$transaction((tx) => money.readBookingReceiptCensus(tx, PAYMENT))).toEqual([]);
   // The owner decision (22 Nov 2026): card money Stripe has no record of is a receipt in Stripe clearing, to be matched.
-  const [row] = await prisma.paymentTransaction.findMany({ where: { paymentId: PAYMENT } });
-  expect(row).toMatchObject({ source: "STRIPE", stripePaymentIntentId: null });
+  expect(await prisma.paymentTransaction.count({ where: { paymentId: PAYMENT, source: "STRIPE", stripePaymentIntentId: null, status: { in: ["SUCCEEDED", "PARTIALLY_REFUNDED", "REFUNDED"] } } })).toBe(1);
   const receipt = await prisma.memberMoneyLine.findMany({ where: { bookingId: BOOKING, account: "STRIPE_CLEARING", side: "DEBIT" }, select: { amountCents: true } });
   expect(receipt).toEqual([{ amountCents: 20_000 }]);
 }
@@ -316,6 +340,7 @@ async function journalCleared(taskId: string, cents = 10_000): Promise<void> {
     confirmation = await import("@/lib/booking-ledger-confirmation-sync");
     clubTime = await import("@/lib/club-time");
     money = await import("@/lib/member-money");
+    doors = await import("@/lib/member-money/doors");
     resolution = await import("@/lib/manual-refund-task-resolution");
     ledgerRows = await import("@/lib/payment-transactions");
     application = await import("@/lib/member-money/internal/application-read");
@@ -512,12 +537,77 @@ async function journalCleared(taskId: string, cents = 10_000): Promise<void> {
     });
 
     // Only a hand-back's completion, which posts the row's receipt with R14, may write the row (review of #5290).
-    it("an allocation that does not ask for the row refuses a payment with no ledger rows, writing none", async () => {
+    it("an allocation with no journal to post its receipt refuses a payment with no ledger rows, writing none", async () => {
       await seed("NO_STRIPE_RECORD");
-      // MUTATION: defaulting `seedUnevidencedCardRow` to true writes the row here, with no journal receipt behind it.
+      // MUTATION: seeding without a journal writes the row here, with no receipt behind it.
       await expect(ledgerRows.applyLocalRefundAllocation({ paymentId: PAYMENT, amountCents: 10_000 }))
         .rejects.toBeInstanceOf(ledgerRows.RefundAllocationExceedsCapturedError);
       expect(await prisma.paymentTransaction.count({ where: { paymentId: PAYMENT } })).toBe(0);
+    });
+
+    // Review of #5290 (item 4): whoever allocates, the row never exists without its receipt.
+    it("any allocation with a journal posts the seeded row's receipt in the same transaction", async () => {
+      await seed("NO_STRIPE_RECORD", { journaled: true });
+      await prisma.$transaction((tx) => ledgerRows.applyLocalRefundAllocation({ paymentId: PAYMENT, amountCents: 10_000, store: tx, journal: JOURNAL }));
+      expect(await prisma.$transaction((tx) => money.readBookingReceiptCensus(tx, PAYMENT))).toEqual([]);
+      expect(await prisma.memberMoneyLine.findMany({ where: { bookingId: BOOKING, account: "STRIPE_CLEARING", side: "DEBIT" }, select: { amountCents: true } }))
+        .toEqual([{ amountCents: 20_000 }]);
+    });
+
+    // Review of #5290 (item 2): an unpaid card ask's row captured nothing, so it does not stop the row.
+    it("an unpaid card ask on the payment does not stop Mark paid back", async () => {
+      await seed("NO_STRIPE_RECORD", { journaled: true, unpaidAsk: true });
+      await remove("card");
+      const task = await prisma.manualRefundTask.findFirstOrThrow({ where: { bookingId: BOOKING, status: "OPEN" } });
+      expect(task.amountCents).toBeGreaterThan(0);
+      await markPaidBack();
+      await paidBackOnce(task.id, task.amountCents!);
+      await journalCleared(task.id, task.amountCents!);
+    });
+
+    // Review of #5290 (item 8): another writer catches the intentless row's receipt up first; it still collects.
+    it("a receipt another writer posted first is collected, so nothing is left unapplied", async () => {
+      await seed("NO_STRIPE_RECORD", { journaled: true, intentlessCapture: true });
+      await remove("card");
+      await prisma.$transaction(async (tx) => {
+        await ledgerRows.reconcilePaymentAggregates({ paymentId: PAYMENT, store: tx });
+        await money.postBookingReceipts(tx, JOURNAL, { paymentId: PAYMENT });
+      });
+      const taskId = await markPaidBack();
+      await paidBackOnce(taskId);
+      await journalCleared(taskId);
+    });
+
+    // Review of #5290 (item 7): a cancellation's own hand-back on such a payment closes the same way, its receipt
+    // collecting the fee the cancellation kept.
+    it("a cancellation's hand-back on it closes too", async () => {
+      await seed("NO_STRIPE_RECORD");
+      await postR01();
+      await cancelKeeping(2_000);
+      const taskId = await prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+        const task = await tx.manualRefundTask.create({ data: {
+          bookingId: BOOKING, paymentId: PAYMENT, amountCents: 18_000, raisedAmountCents: 18_000, kind: "CANCELLED_BOOKING_HAND_BACK",
+          reason: `Booking ${BOOKING} cancelled; refund by hand.`,
+        } });
+        await doors.postHandBackObligation(tx, JOURNAL, { bookingId: BOOKING, taskId: task.id, amountCents: 18_000, origin: "APP", debtorRead: "booking-row" });
+        return task.id;
+      });
+      expect(await markPaidBack()).toBe(taskId);
+      await paidBackOnce(taskId, 18_000);
+      await journalCleared(taskId, 18_000);
+    });
+
+    // Review of #5290 (item 9): account credit is the member's other choice, and the same row holds it.
+    it("account credit on it, with no ledger rows, is held once against the payment", async () => {
+      await seed("NO_STRIPE_RECORD", { journaled: true });
+      const result = await remove("credit");
+      expect(result).toMatchObject({ pendingRefundAmountCents: 0, accountCreditAmountCents: 10_000 });
+      await ledgerRows.reconcilePaymentAggregates({ paymentId: PAYMENT });
+      expect((await prisma.payment.findUniqueOrThrow({ where: { id: PAYMENT } })).refundedAmountCents).toBe(10_000);
+      expect(await prisma.memberCredit.count({ where: { memberId: OWNER, sourceBookingId: BOOKING } })).toBe(1);
+      expect(await prisma.$transaction((tx) => money.readBookingReceiptCensus(tx, PAYMENT))).toEqual([]);
+      expect(await expectJournalAndDebtsAgree()).toEqual([]);
     });
 
     it("an edit financial review on it is paid back by hand, not sent to the card", async () => {

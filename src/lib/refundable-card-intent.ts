@@ -6,6 +6,7 @@
  * from the same read rather than a copy of it (`INV-SSOT`).
  */
 import { PaymentSource, type Prisma } from "@prisma/client";
+import { paidByOrganiserCard } from "@/lib/group-organiser-paid";
 import { LEDGER_ROWS_NEWEST_FIRST } from "@/lib/payment-ledger-order";
 import { isCapturedTransactionStatus } from "@/lib/payment-transaction-status";
 
@@ -52,4 +53,24 @@ export async function paymentHasRefundableCardIntent(
 ): Promise<boolean> {
   if (payment.stripePaymentIntentId) return true;
   return (await readRefundableCardIntentId(store, payment.id)) !== null;
+}
+
+/**
+ * #5212 (`INV-PAY-160`), #5290 (`INV-PAY-169`): THE answer to "does a refund
+ * on this booking have a card to go back to?" (`INV-SSOT`). Only where it was
+ * paid through Stripe and Stripe holds a record of the payment; otherwise the
+ * refund is the treasurer's to send by bank transfer and no card refund is
+ * promised or owed. A joiner the organiser paid for by card is answered by the
+ * organiser's combined payment, which holds the intent; the joiner's mirror
+ * never has one of its own. An edit's settlement and quote label
+ * (`editReductionRefundsToCard`), an edit financial review's route, a
+ * hand-back's bank refund line (`handBackHasNoCardRefund`) and the refund
+ * allocator's intentless row (`applyLocalRefundAllocation`) all ask it.
+ */
+export async function bookingHasCardToRefund(
+  store: RefundableCardIntentReader,
+  booking: { organiserSettled: boolean; parentBookingId: string | null; payment: { id: string; source: string; stripePaymentIntentId: string | null } | null },
+): Promise<boolean> {
+  if (booking.payment?.source !== PaymentSource.STRIPE) return false;
+  return paidByOrganiserCard(booking) || paymentHasRefundableCardIntent(store, booking.payment);
 }

@@ -3,7 +3,7 @@ import type { EditReviewSettlementRoute } from "@/lib/edit-financial-review-sett
 import { isJournalHandBackTask, type HandBackFacts } from "@/lib/manual-refund-task-hand-back-population";
 import { cancelCardShortfallPart, isEditRefundHandBackTask, isNonCancellationHandBackTask } from "@/lib/manual-refund-task-settlement-rules";
 import { lockMemberCreditLedger, requireMemberCreditRecipient } from "@/lib/member-credit";
-import { postBookingReceipts, postHandBackPayment, postRefundObligation, restoreHandBackObligation, withdrawRefundObligation, type BookingJournalContext } from "@/lib/member-money/doors";
+import { postHandBackPayment, postRefundObligation, restoreHandBackObligation, withdrawRefundObligation, type BookingJournalContext } from "@/lib/member-money/doors";
 import { memberMoneyEventKeys } from "@/lib/member-money";
 import { lockPaymentForRefundedTotal } from "@/lib/payment-transactions";
 import {
@@ -349,16 +349,6 @@ export async function postHandBackCompletion(tx: Prisma.TransactionClient, journ
   if (review) {
     await postRefundObligation(tx, journal, { bookingId: task.bookingId, scope: "review", id: task.id, amountCents: route.refundCents,
       origin: "OFFICER", actorMemberId: input.actingMemberId, debtorRead: "booking-row", reason: "Refund owed, paid back by hand" });
-  }
-  // #5290: card money Stripe has no record of that this completion consumed (an intentless captured row, perhaps
-  // written by its own allocation) posts its receipt first, collecting what the charge still owes, so R14 is funded
-  // from the rest. Only those rows: a deferred saved-card receipt is collected by its own settlement. A receipt
-  // already posted is left as it is. Under the Payment lock R14 takes.
-  const intentless = input.fundingTransactionIds.length === 0 ? [] : await tx.paymentTransaction.findMany({
-    where: { id: { in: [...input.fundingTransactionIds] }, source: "STRIPE", stripePaymentIntentId: null }, select: { id: true },
-  });
-  if (intentless.length > 0) {
-    await postBookingReceipts(tx, journal, { paymentId: task.paymentId, decision: { transactionIds: intentless.map((row) => row.id), collect: true } });
   }
   await postHandBackPayment(tx, journal, { bookingId: task.bookingId, taskId: task.id, cents: route.refundCents,
     account: input.inCash ? "CASH" : "BANK", fundingTransactionIds: input.fundingTransactionIds,

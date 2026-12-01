@@ -33,7 +33,7 @@ import { MemberMoneyReservationRefused, postBookingReceipts, postCardRefundCash,
 import { createAuditLog } from "@/lib/audit";
 import { REFUND_SLICE_KEY_METADATA } from "@/lib/refund-slice-evidence";
 import { isLateCaptureRefundedBookingStatus } from "@/lib/additional-payment-chase";
-import { paidByOrganiserCard } from "@/lib/group-organiser-paid";
+import { bookingHasCardToRefund } from "@/lib/refundable-card-intent";
 import { syncBookingLedgerSettlements } from "@/lib/booking-ledger-settlement-sync";
 import { compareLedgerRowsNewestFirst, LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
 // Moved to a leaf so the booking ledger's settlement sync can share them
@@ -259,23 +259,20 @@ export function legacyBackfillRows(
 
 /**
  * #5290 (`INV-PAY-169`): the row a refund allocation writes for a succeeded
- * card payment Stripe holds no record of and with no ledger rows, else null:
- * captured, PRIMARY, no intent, the payment's own figures. A hand-back then
- * has a row to sit on, and `reconcilePaymentAggregates` keeps it. Only a
- * hand-back's allocation writes it, under the Payment lock; never a reconcile.
+ * card payment with no captured rows, else null: captured, PRIMARY, no intent,
+ * the payment's own figures. Uncaptured rows (an unpaid ask, a failed attempt)
+ * do not stop it. The backfill runs first, so a captured legacy charge already
+ * has its row and the payment's amount is all primary money. The allocator
+ * writes it only where the booking has no card to refund
+ * (`bookingHasCardToRefund`), under the Payment lock, and posts its receipt in
+ * the same transaction; never a reconcile.
  */
 export function unevidencedCardCaptureRow(
   payment: NonNullable<Awaited<ReturnType<typeof loadPaymentWithTransactions>>>,
-  booking: { organiserSettled: boolean; parentBookingId: string | null } | null,
 ): Prisma.PaymentTransactionUncheckedCreateInput | null {
   const succeeded = payment.status === PaymentStatus.SUCCEEDED || payment.status === PaymentStatus.PARTIALLY_REFUNDED;
-  if (
-    payment.source !== PaymentSource.STRIPE || !succeeded || payment.stripePaymentIntentId ||
-    payment.additionalPaymentIntentId || payment.transactions.length > 0 || payment.amountCents <= 0 ||
-    !booking || paidByOrganiserCard({ ...booking, payment }) // a joiner's mirror: the organiser's payment holds the money
-  ) {
-    return null;
-  }
+  const captured = payment.transactions.some((transaction) => isCapturedTransactionStatus(transaction.status));
+  if (payment.source !== PaymentSource.STRIPE || !succeeded || captured || payment.amountCents <= 0) return null;
   return {
     paymentId: payment.id,
     kind: PaymentTransactionKind.PRIMARY,
@@ -1855,7 +1852,7 @@ export class RefundAllocationExceedsCapturedError extends Error {
 export async function applyLocalRefundAllocation({
   paymentId,
   amountCents,
-  preferTransactionIds = [], onlyTransactionIds, heldBackByTransaction, seedUnevidencedCardRow = false,
+  preferTransactionIds = [], onlyTransactionIds, heldBackByTransaction, journal,
   store = prisma,
 }: {
   paymentId: string;
@@ -1864,18 +1861,24 @@ export async function applyLocalRefundAllocation({
   preferTransactionIds?: readonly string[];
   /** #4154: placed on these charges and no other; short of headroom there, it throws as any shortfall does. */ onlyTransactionIds?: readonly string[];
   heldBackByTransaction?: ReadonlyMap<string, number>; // #4866: a cancellation's (`readSupersededCaptureHeldBack`)
-  /** #5290: a hand-back completion, which catches the row's receipt up in the journal (`unevidencedCardCaptureRow`). */
-  seedUnevidencedCardRow?: boolean;
+  /**
+   * #5290 (`INV-PAY-169`): present, a payment whose booking has no card to refund and no captured rows first gets
+   * its intentless row (`unevidencedCardCaptureRow`), and every receipt on the payment is caught up here, that row's
+   * collected. Absent, such a payment is refused as before.
+   */
+  journal?: BookingJournalContext;
   store?: PaymentStore;
 }): Promise<ReadonlyArray<{ transactionId: string; cents: number }>> {
   return withStoreTransaction(store, async (db) => {
     await lockPaymentForRefundedTotal(db, paymentId);
     let payment = await ensurePaymentTransactionsBackfilled(db, paymentId);
     if (!payment) throw new Error("Payment not found");
-    const unevidenced = seedUnevidencedCardRow && unevidencedCardCaptureRow(payment,
-      await db.booking.findUnique({ where: { id: payment.bookingId }, select: { organiserSettled: true, parentBookingId: true } }));
-    if (unevidenced) {
-      await db.paymentTransaction.create({ data: unevidenced });
+    const unevidenced = journal ? unevidencedCardCaptureRow(payment) : null;
+    let seededId: string | null = null;
+    if (unevidenced && !(await bookingHasCardToRefund(db, {
+      ...(await db.booking.findUniqueOrThrow({ where: { id: payment.bookingId }, select: { organiserSettled: true, parentBookingId: true } })), payment,
+    }))) {
+      seededId = (await db.paymentTransaction.create({ data: unevidenced, select: { id: true } })).id;
       payment = (await loadPaymentWithTransactions(db, paymentId))!;
     }
 
@@ -1915,6 +1918,11 @@ export async function applyLocalRefundAllocation({
     }
 
     await reconcilePaymentAggregates({ paymentId, store: db });
+    // #5290: the seeded row's receipt books in Stripe clearing and collects what the charge still owes, in this
+    // transaction, so no row exists without its receipt; any other unbridged receipt on the payment catches up.
+    if (journal) {
+      await postBookingReceipts(db, journal, { paymentId, ...(seededId ? { decision: { transactionIds: [seededId], collect: true } } : {}) });
+    }
     return consumed;
   });
 }
