@@ -2,8 +2,10 @@ import "server-only";
 
 import { createHash, randomBytes } from "node:crypto";
 
+import { getAppBaseUrl } from "@/lib/app-url";
 import {
   BOUNCE_MAILBOX_MICROSOFT_DEFAULT_TENANT,
+  BOUNCE_MAILBOX_OAUTH_CALLBACK_PATH,
   BOUNCE_MAILBOX_OAUTH_SCOPES,
   type BounceMailboxOAuthProvider,
   type BounceMailboxSignInError,
@@ -26,6 +28,15 @@ import {
  */
 
 const PROVIDER_FETCH_TIMEOUT_MS = 15_000;
+
+/**
+ * The redirect URI: the callback under this site's public address. The club
+ * registers it in its app, the sign-in sends it, and the code exchange must
+ * send the very same one.
+ */
+export function bounceMailboxRedirectUri(): string {
+  return new URL(BOUNCE_MAILBOX_OAUTH_CALLBACK_PATH, getAppBaseUrl()).toString();
+}
 
 function microsoftBase(tenant: string | null): string {
   return `https://login.microsoftonline.com/${encodeURIComponent(tenant ?? BOUNCE_MAILBOX_MICROSOFT_DEFAULT_TENANT)}/oauth2/v2.0`;

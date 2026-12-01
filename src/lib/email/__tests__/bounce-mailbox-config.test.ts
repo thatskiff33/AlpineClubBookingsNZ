@@ -60,6 +60,7 @@ vi.mock("@/lib/integration-credentials", () => ({
   deleteIntegrationCredentialInTransaction: mocks.deleteCredential,
 }));
 vi.mock("@/lib/audit", () => ({ createAuditLog: mocks.createAuditLog }));
+vi.mock("@/lib/app-url", () => ({ getAppBaseUrl: () => "https://bookings.example.org" }));
 
 const {
   BounceMailboxChangedError,
@@ -74,6 +75,8 @@ const {
 const { StaleCredentialWriteError } = await import("@/lib/integration-credential-actor");
 
 const ACTOR = { kind: "admin", memberId: "admin-1" } as const;
+/** #5518: the address a club registers in its Google or Microsoft app, under the site's public address. */
+const REDIRECT_URI = "https://bookings.example.org/api/admin/email-bounce-mailbox/sign-in/callback";
 const DRAFT = { host: "mail.club.example.org", port: 993, tls: "IMPLICIT", username: "bounces@club.example.org", folder: "INBOX" } as const;
 
 function storedMailbox(overrides: Record<string, unknown> = {}) {
@@ -101,6 +104,7 @@ describe("getBounceMailboxStatus", () => {
       lastCheckOutcome: "OK",
       lastBouncesApplied: 2,
       nonBounceMessagesSeen: 12,
+      oauthRedirectUri: REDIRECT_URI,
     });
     expect(JSON.stringify(status)).not.toContain("old password");
   });
@@ -115,6 +119,7 @@ describe("getBounceMailboxStatus", () => {
       lastCheckOutcome: null,
       lastBouncesApplied: null,
       nonBounceMessagesSeen: 0,
+      oauthRedirectUri: REDIRECT_URI,
     });
   });
 });

@@ -14,6 +14,7 @@ import {
 } from "@/lib/integration-credentials";
 import { prisma } from "@/lib/prisma";
 import { isPrismaUniqueConstraintError } from "@/lib/prisma-errors";
+import { bounceMailboxRedirectUri } from "./bounce-mailbox-oauth";
 import { BOUNCE_MAILBOX_OAUTH_IMAP, type BounceMailboxOAuthProvider } from "./bounce-mailbox-oauth-shared";
 import {
   BOUNCE_MAILBOX_CLIENT_SECRET_KEY,
@@ -98,6 +99,7 @@ export async function getBounceMailboxStatus(): Promise<BounceMailboxStatus> {
             tenant: row?.oauthTenant ?? null,
             access: secretState(secrets.clientSecret, secrets.refreshToken),
           },
+    oauthRedirectUri: bounceMailboxRedirectUri(),
     lastCheckedAt: row?.lastCheckedAt?.toISOString() ?? null,
     lastCheckOutcome: row?.lastCheckOutcome ?? null,
     lastBouncesApplied: row?.lastBouncesApplied ?? null,

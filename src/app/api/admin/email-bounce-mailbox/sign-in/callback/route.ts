@@ -5,12 +5,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { adminHref } from "@/lib/admin-hubs";
 import { getAppBaseUrl } from "@/lib/app-url";
 import { getAuditRequestContext } from "@/lib/audit";
-import { BounceMailboxSignInFailure } from "@/lib/email/bounce-mailbox-oauth";
-import {
-  BOUNCE_MAILBOX_OAUTH_CALLBACK_PATH,
-  BOUNCE_MAILBOX_SIGN_IN_QUERY,
-  type BounceMailboxSignInError,
-} from "@/lib/email/bounce-mailbox-oauth-shared";
+import { BounceMailboxSignInFailure, bounceMailboxRedirectUri } from "@/lib/email/bounce-mailbox-oauth";
+import { BOUNCE_MAILBOX_SIGN_IN_QUERY, type BounceMailboxSignInError } from "@/lib/email/bounce-mailbox-oauth-shared";
 import {
   BOUNCE_MAILBOX_SIGN_IN_COOKIE_PATH,
   BOUNCE_MAILBOX_SIGN_IN_STATE_COOKIE,
@@ -67,7 +63,7 @@ export async function GET(request: NextRequest) {
       cookieState: request.cookies.get(BOUNCE_MAILBOX_SIGN_IN_STATE_COOKIE)?.value ?? null,
       code: params.get("code"),
       providerError: params.get("error"),
-      redirectUri: new URL(BOUNCE_MAILBOX_OAUTH_CALLBACK_PATH, baseUrl).toString(),
+      redirectUri: bounceMailboxRedirectUri(),
       actor: { kind: "admin", memberId: guard.session.user.id },
       request: getAuditRequestContext(request),
       now: new Date(),

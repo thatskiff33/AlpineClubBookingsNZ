@@ -4,11 +4,10 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 
 import { parseJsonRequestBody } from "@/lib/api-json";
-import { getAppBaseUrl } from "@/lib/app-url";
 import { getAuditRequestContext } from "@/lib/audit";
 import { refuseBounceMailboxUnlessFullAdmin } from "@/lib/email/bounce-mailbox-admin-gate";
+import { bounceMailboxRedirectUri } from "@/lib/email/bounce-mailbox-oauth";
 import {
-  BOUNCE_MAILBOX_OAUTH_CALLBACK_PATH,
   BOUNCE_MAILBOX_OAUTH_LIMITS,
   bounceMailboxClientSecretProblem,
   validateBounceMailboxOAuthDraft,
@@ -74,7 +73,7 @@ export async function POST(request: Request) {
     const started = await startBounceMailboxSignIn({
       draft: draft.value,
       clientSecret,
-      redirectUri: new URL(BOUNCE_MAILBOX_OAUTH_CALLBACK_PATH, getAppBaseUrl()).toString(),
+      redirectUri: bounceMailboxRedirectUri(),
       actor: { kind: "admin", memberId: guard.session.user.id },
       request: getAuditRequestContext(request),
       now: new Date(),
