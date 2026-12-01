@@ -33,13 +33,23 @@ const editQuotedPriceFiguresSchema = z.object({
  * credit, whichever the member chooses (the settlement options' two arms, not
  * the amount a save settled); `appliedCreditGiveBackCents` is what goes back to
  * the balance of credit the booking was paid with (#3809). All 0 on an
- * increase or a no-money edit.
+ * increase or a no-money edit. `refundRoute` (PR #5634 review) is where the
+ * money comes back (`editQuotedRefundRoute`): a dispute opening, or the card
+ * becoming a bank transfer, changes that without moving any amount.
  */
 export const editQuotedFiguresSchema = editQuotedPriceFiguresSchema.extend({
   unpaidAskOffsetCents: z.number().int(),
   refundOfferCents: z.number().int(),
   creditOfferCents: z.number().int(),
   appliedCreditGiveBackCents: z.number().int(),
+  refundRoute: z.enum([
+    "NONE",
+    "CARD",
+    "BANK_TRANSFER",
+    "HELD_FOR_DISPUTE",
+    "ORGANISER_CARD",
+    "ORGANISER_BANK_TRANSFER",
+  ]),
 });
 
 export type EditQuotedFigures = z.infer<typeof editQuotedFiguresSchema>;
@@ -160,7 +170,7 @@ export function editQuotedFigures(
   price: EditQuotedPriceFigures,
   settlement: {
     reduction: { offsetCents: number };
-    settlementOptions: { cardRefundAmountCents: number; accountCreditAmountCents: number } | null;
+    settlementOptions: EditQuotedSettlementOptions | null;
     appliedCreditGiveBackCents: number;
   },
 ): EditQuotedFigures {
@@ -170,7 +180,37 @@ export function editQuotedFigures(
     refundOfferCents: settlement.settlementOptions?.cardRefundAmountCents ?? 0,
     creditOfferCents: settlement.settlementOptions?.accountCreditAmountCents ?? 0,
     appliedCreditGiveBackCents: settlement.appliedCreditGiveBackCents,
+    refundRoute: editQuotedRefundRoute(settlement.settlementOptions),
   };
+}
+
+/** The parts of the settlement options the figures read (`BookingModificationSettlementOptions`). */
+type EditQuotedSettlementOptions = {
+  cardRefundAmountCents: number;
+  accountCreditAmountCents: number;
+  returnsToOrganiser: boolean;
+  organiserRefundByBankTransfer: boolean;
+  refundByBankTransfer: boolean;
+  refundHeldForDispute: boolean;
+};
+
+export type EditQuotedRefundRoute = EditQuotedFigures["refundRoute"];
+
+/**
+ * PR #5634 review (`INV-MOD-064`): where a reduction's money goes, in the order
+ * `applyPaymentAdjustments` settles it. The organiser's payment first; then a
+ * bank transfer, which a dispute never holds (the save's hold needs a card to
+ * return to); then a dispute hold, which sends the whole credit-tier amount to
+ * the treasurer whatever the member chose (`heldForDisputeSettlementCents`);
+ * otherwise the card. "NONE" with no options: nothing captured comes back.
+ */
+export function editQuotedRefundRoute(options: EditQuotedSettlementOptions | null): EditQuotedRefundRoute {
+  if (!options) return "NONE";
+  if (options.returnsToOrganiser) {
+    return options.organiserRefundByBankTransfer ? "ORGANISER_BANK_TRANSFER" : "ORGANISER_CARD";
+  }
+  if (options.refundByBankTransfer) return "BANK_TRANSFER";
+  return options.refundHeldForDispute ? "HELD_FOR_DISPUTE" : "CARD";
 }
 
 /**

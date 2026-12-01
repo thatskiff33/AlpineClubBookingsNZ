@@ -1,7 +1,7 @@
 import { reductionLeftAfterAskCents, type ReductionAgainstUnpaidAsk } from "@/lib/additional-ask-reduction";
 import { bookingOwner, type BookingOwnerSource } from "@/lib/booking-owner";
 import { previewPaidReductionCreditGiveBackCents } from "@/lib/booking-modify-credit-give-back";
-import type { BookingModificationSettlementOptions } from "@/lib/booking-modify-settlement-options";
+import { reductionCardBasisCents, type BookingModificationSettlementOptions } from "@/lib/booking-modify-settlement-options";
 import type { CalendarDate } from "@/lib/club-time";
 import {
   assertEditQuotedFigures,
@@ -47,7 +47,7 @@ export async function readEditQuotedFigures(
     booking,
     ownerMemberId: bookingOwner(booking).memberId ?? null,
     reductionCents: reductionLeftAfterAskCents(reduction),
-    cardBasisCents: settlementOptions?.basisAmountCents ?? 0,
+    cardBasisCents: reductionCardBasisCents(settlementOptions),
     todayAtClub,
     db,
   });
@@ -63,15 +63,15 @@ export async function readEditQuotedFigures(
  * Xero applied-credit repair writes under alone, so the door's `lock(1)` read
  * can be stale. Refused inside the writer's transaction, so the give-back's
  * writes roll back, and before anything leaves it. `bound` is absent with no
- * quote; an untiered give-back (a finished-stay correction) is not the tiered
- * figure a quote binds, so it is not compared.
+ * quote. A quote never meets an untiered give-back: the only edits that settle
+ * one (a finished-stay or work-party correction) refuse quoted figures at entry
+ * (`assertFinishedStayCorrectionCall`, `assertOfficerWorkPartyCorrectionCall`).
  */
 export function settledAsQuoted<T extends { appliedCreditGivenBackCents: number }>(
   bound: EditQuotedFigures | undefined,
   settled: T,
-  untiered = false,
 ): T {
-  if (bound && !untiered && settled.appliedCreditGivenBackCents !== bound.appliedCreditGiveBackCents) {
+  if (bound && settled.appliedCreditGivenBackCents !== bound.appliedCreditGiveBackCents) {
     throw new EditPriceChangedError({ ...bound, appliedCreditGiveBackCents: settled.appliedCreditGivenBackCents });
   }
   return settled;

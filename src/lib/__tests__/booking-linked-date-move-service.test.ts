@@ -255,6 +255,7 @@ function batchResult(
       refundOfferCents: 0,
       creditOfferCents: 0,
       appliedCreditGiveBackCents: 0,
+      refundRoute: "NONE" as const,
     },
     booking: { id: bookingId, checkIn: range.checkIn, checkOut: range.checkOut },
     priceDiffCents: money.priceDiffCents,

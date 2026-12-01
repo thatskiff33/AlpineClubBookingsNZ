@@ -96,6 +96,7 @@ const PREVIEWED: EditQuotedFigures = {
   refundOfferCents: 0,
   creditOfferCents: 0,
   appliedCreditGiveBackCents: 0,
+  refundRoute: "NONE",
 };
 /** What the save computes on `SAVE_DAY`: the move now costs the 50% tier's fee. */
 const FRESH: EditQuotedFigures = { ...PREVIEWED, changeFeeCents: FEE_CENTS, netChargeCents: FEE_CENTS };
@@ -112,6 +113,8 @@ const PREVIEWED_REDUCTION: EditQuotedFigures = {
   refundOfferCents: NIGHT_CENTS,
   creditOfferCents: NIGHT_CENTS,
   appliedCreditGiveBackCents: 0,
+  // Paid by Internet Banking: the refund is the treasurer's bank transfer.
+  refundRoute: "BANK_TRANSFER",
 };
 /** What the save computes on `SAVE_DAY`: the same price, settled at the 50% / 80% tier. */
 const FRESH_REDUCTION: EditQuotedFigures = {
@@ -606,6 +609,7 @@ async function theEdit() {
       refundOfferCents: 0,
       creditOfferCents: 0,
       appliedCreditGiveBackCents: NIGHT_CENTS,
+      refundRoute: "NONE",
     };
 
     beforeEach(async () => {
@@ -736,9 +740,10 @@ async function theEdit() {
       unpaidAskOffsetCents: NIGHT_CENTS,
       refundOfferCents: 0,
       creditOfferCents: 0,
+      refundRoute: "NONE",
     };
     /** Once the ask is paid, the same reduction is returned at the save day's 50% / 80% tier instead. */
-    const FRESH_AFTER_PAYMENT: EditQuotedFigures = { ...FRESH_REDUCTION, unpaidAskOffsetCents: 0 };
+    const FRESH_AFTER_PAYMENT: EditQuotedFigures = { ...FRESH_REDUCTION, unpaidAskOffsetCents: 0, refundRoute: "CARD" };
 
     /**
      * Card-paid for the first night; the second night's increase is an unpaid

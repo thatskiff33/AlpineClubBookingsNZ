@@ -52,6 +52,7 @@ const previewed = {
   refundOfferCents: 12_000,
   creditOfferCents: 12_000,
   appliedCreditGiveBackCents: 0,
+  refundRoute: "CARD" as const,
 };
 const fresh = { ...previewed, changeFeeCents: 3_000, netChargeCents: -9_000 };
 

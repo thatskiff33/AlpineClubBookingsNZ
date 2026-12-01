@@ -10,6 +10,7 @@ import {
   EditFiguresRequiredError,
   EditPriceChangedError,
   editQuotedFigures,
+  editQuotedRefundRoute,
   requireEditQuotedFigures,
 } from "@/lib/edit-quoted-figures";
 
@@ -22,6 +23,16 @@ const figures = {
   refundOfferCents: 5000,
   creditOfferCents: 8000,
   appliedCreditGiveBackCents: 1500,
+  refundRoute: "CARD" as const,
+};
+// The settlement options' route flags for a member's own card payment, no dispute.
+const CARD_OPTIONS = {
+  cardRefundAmountCents: 0,
+  accountCreditAmountCents: 0,
+  returnsToOrganiser: false,
+  organiserRefundByBankTransfer: false,
+  refundByBankTransfer: false,
+  refundHeldForDispute: false,
 };
 // What a page served before #5516 sends: the price alone.
 const priceOnly = { newFinalPriceCents: 10000, priceDiffCents: -12000, changeFeeCents: 0, netChargeCents: -12000 };
@@ -58,15 +69,37 @@ describe("booking edit approval (#4924)", () => {
   });
 
   it("reads the split off the edit's one ask read, its options and its give-back (#5516)", () => {
-    const { unpaidAskOffsetCents, refundOfferCents, creditOfferCents, appliedCreditGiveBackCents, ...price } = figures;
-    const settlementOptions = { cardRefundAmountCents: refundOfferCents, accountCreditAmountCents: creditOfferCents };
+    const { unpaidAskOffsetCents, refundOfferCents, creditOfferCents, appliedCreditGiveBackCents, refundRoute: _route, ...price } = figures;
+    const settlementOptions = { ...CARD_OPTIONS, cardRefundAmountCents: refundOfferCents, accountCreditAmountCents: creditOfferCents };
     expect(
       editQuotedFigures(price, { reduction: { offsetCents: unpaidAskOffsetCents }, settlementOptions, appliedCreditGiveBackCents }),
     ).toEqual(figures);
     // No options: nothing captured to return, or an increase.
     expect(
       editQuotedFigures(price, { reduction: { offsetCents: 0 }, settlementOptions: null, appliedCreditGiveBackCents: 0 }),
-    ).toEqual({ ...price, unpaidAskOffsetCents: 0, refundOfferCents: 0, creditOfferCents: 0, appliedCreditGiveBackCents: 0 });
+    ).toEqual({ ...price, unpaidAskOffsetCents: 0, refundOfferCents: 0, creditOfferCents: 0, appliedCreditGiveBackCents: 0, refundRoute: "NONE" as const });
+  });
+
+  it("binds where the money goes: organiser, bank transfer, dispute hold, card or none (PR #5634 review)", () => {
+    expect(editQuotedRefundRoute(null)).toBe("NONE");
+    expect(editQuotedRefundRoute(CARD_OPTIONS)).toBe("CARD");
+    expect(editQuotedRefundRoute({ ...CARD_OPTIONS, refundHeldForDispute: true })).toBe("HELD_FOR_DISPUTE");
+    expect(editQuotedRefundRoute({ ...CARD_OPTIONS, refundByBankTransfer: true })).toBe("BANK_TRANSFER");
+    // The save's hold needs a card to return to, so a bank transfer is never held.
+    expect(editQuotedRefundRoute({ ...CARD_OPTIONS, refundByBankTransfer: true, refundHeldForDispute: true })).toBe("BANK_TRANSFER");
+    expect(editQuotedRefundRoute({ ...CARD_OPTIONS, returnsToOrganiser: true })).toBe("ORGANISER_CARD");
+    expect(editQuotedRefundRoute({ ...CARD_OPTIONS, returnsToOrganiser: true, organiserRefundByBankTransfer: true })).toBe(
+      "ORGANISER_BANK_TRANSFER",
+    );
+    // A dispute opening between preview and save moves no amount, yet refuses the save.
+    const { refundRoute: _route, unpaidAskOffsetCents: _offset, refundOfferCents: _refund, creditOfferCents: _credit, appliedCreditGiveBackCents: _given, ...price } = figures;
+    const held = editQuotedFigures(price, {
+      reduction: { offsetCents: 2000 },
+      settlementOptions: { ...CARD_OPTIONS, cardRefundAmountCents: 5000, accountCreditAmountCents: 8000, refundHeldForDispute: true },
+      appliedCreditGiveBackCents: 1500,
+    });
+    expect(held).toEqual({ ...figures, refundRoute: "HELD_FOR_DISPUTE" });
+    expect(() => assertEditQuotedFigures(figures, held)).toThrow(EditPriceChangedError);
   });
 
   it("derives every preview field without redefining it", () => {

@@ -309,7 +309,7 @@ export async function calculateModificationSettlementOptions({
  * cash not yet refunded AND not already promised back by an open edit refund
  * hand-back.
  */
-function settlementBasisCents(
+export function settlementBasisCents(
   booking: Pick<LoadedBookingForModify, "status" | "payment">,
   netChargeCents: number,
   refundableCashCents: number,
@@ -318,6 +318,17 @@ function settlementBasisCents(
   const hasSettledPayment =
     isSettledBookingStatus(booking.status) && hasCapturedPayment(booking.payment);
   return basisAmountCents > 0 && hasSettledPayment ? basisAmountCents : null;
+}
+
+/**
+ * #5516 review (`INV-SSOT`, `INV-MOD-064`): the card basis a paid reduction's
+ * applied-credit give-back leaves to the cash arm (#3809) - the basis the
+ * options were sized on, 0 with none. The quote's bound give-back
+ * (`readEditQuotedFigures`) and the settled one (`applyPaymentAdjustments`)
+ * both read it here, so they cannot drift into a permanent refusal.
+ */
+export function reductionCardBasisCents(options: Pick<BookingModificationSettlementOptions, "basisAmountCents"> | null): number {
+  return options?.basisAmountCents ?? 0;
 }
 
 /**

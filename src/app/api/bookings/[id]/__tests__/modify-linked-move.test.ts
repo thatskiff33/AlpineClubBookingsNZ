@@ -86,8 +86,8 @@ const DEPENDENT = "bk-dependent-01";
 const ACCEPT_KEY = `v1:${"a".repeat(64)}`;
 const DECLINE_KEY = `v1:${"b".repeat(64)}`;
 
-const PRIMARY_FIGURES = { newFinalPriceCents: 12_500, priceDiffCents: 2_500, changeFeeCents: 1_000, netChargeCents: 3_500, unpaidAskOffsetCents: 0, refundOfferCents: 0, creditOfferCents: 0, appliedCreditGiveBackCents: 0 };
-const DEPENDENT_FIGURES = { newFinalPriceCents: 8_800, priceDiffCents: -1_200, changeFeeCents: 1_000, netChargeCents: -200, unpaidAskOffsetCents: 0, refundOfferCents: 0, creditOfferCents: 0, appliedCreditGiveBackCents: 0 };
+const PRIMARY_FIGURES = { newFinalPriceCents: 12_500, priceDiffCents: 2_500, changeFeeCents: 1_000, netChargeCents: 3_500, unpaidAskOffsetCents: 0, refundOfferCents: 0, creditOfferCents: 0, appliedCreditGiveBackCents: 0, refundRoute: "NONE" as const };
+const DEPENDENT_FIGURES = { newFinalPriceCents: 8_800, priceDiffCents: -1_200, changeFeeCents: 1_000, netChargeCents: -200, unpaidAskOffsetCents: 0, refundOfferCents: 0, creditOfferCents: 0, appliedCreditGiveBackCents: 0, refundRoute: "NONE" as const };
 
 function quote(
   overrides: Partial<LinkedMoveQuote> = {},

@@ -73,6 +73,8 @@ export function assertFinishedStayCorrectionCall(call: {
   readonly hasCallerTransaction: boolean;
   readonly actorRole: string;
   readonly adminOverride: boolean;
+  /** The request carries a member's preview figures (`INV-MOD-064`). */
+  readonly quotedFigures: boolean;
 }): void {
   if (!call.hasCallerTransaction) {
     throw new Error(
@@ -85,6 +87,11 @@ export function assertFinishedStayCorrectionCall(call: {
   }
   if (call.adminOverride) {
     throw new Error("#3750: a finished-stay correction is not a date-only admin override.");
+  }
+  if (call.quotedFigures) {
+    // #5516 review: its give-back is untiered, which no preview figure describes, so a
+    // quote here could not bind it. The officer's approval has no preview to honour.
+    throw new Error("#5516: a finished-stay correction carries no preview figures (`INV-MOD-064`).");
   }
 }
 

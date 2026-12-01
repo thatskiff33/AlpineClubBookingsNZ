@@ -1,8 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 
-// The read module reaches the Prisma client through the give-back read; the guard under test is pure.
+// The read module reaches the Prisma client through the give-back read; the guards under test are pure.
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 
+import { assertOfficerWorkPartyCorrectionCall } from "@/lib/booking-batch-work-party-correction";
+import { assertFinishedStayCorrectionCall } from "@/lib/booking-finished-stay-correction";
 import { EditPriceChangedError } from "@/lib/edit-quoted-figures";
 import { settledAsQuoted } from "@/lib/edit-quoted-figures-read";
 
@@ -15,6 +17,7 @@ const bound = {
   refundOfferCents: 5000,
   creditOfferCents: 8000,
   appliedCreditGiveBackCents: 1500,
+  refundRoute: "CARD" as const,
 };
 
 describe("settledAsQuoted (#5516, INV-MOD-064)", () => {
@@ -31,9 +34,25 @@ describe("settledAsQuoted (#5516, INV-MOD-064)", () => {
     }
   });
 
-  it("does not compare with no quote, or an untiered (finished-stay) give-back", () => {
+  it("does not compare with no quote", () => {
     const moved = { appliedCreditGivenBackCents: 0 };
     expect(settledAsQuoted(undefined, moved)).toBe(moved);
-    expect(settledAsQuoted(bound, moved, true)).toBe(moved);
+  });
+});
+
+describe("a quote never meets an untiered give-back (#5516 review)", () => {
+  const officerCall = { hasCallerTransaction: true, actorRole: "ADMIN" };
+
+  it("refuses preview figures on a finished-stay correction at the batch entry", () => {
+    expect(() => assertFinishedStayCorrectionCall({ ...officerCall, adminOverride: false, quotedFigures: true })).toThrow(
+      /carries no preview figures/,
+    );
+    expect(() => assertFinishedStayCorrectionCall({ ...officerCall, adminOverride: false, quotedFigures: false })).not.toThrow();
+  });
+
+  it("refuses preview figures on a work-party correction at the batch entry", () => {
+    expect(() =>
+      assertOfficerWorkPartyCorrectionCall({ ...officerCall, inputKeys: ["promoCodes", "quotedFigures"] }),
+    ).toThrow(/not: quotedFigures/);
   });
 });

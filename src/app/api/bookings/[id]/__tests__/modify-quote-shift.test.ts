@@ -145,6 +145,7 @@ describe("POST /api/bookings/[id]/modify-quote shift preview (issue #1668)", () 
       refundOfferCents: 0,
       creditOfferCents: 0,
       appliedCreditGiveBackCents: 0,
+      refundRoute: "NONE" as const,
     });
     expect(body.capacityAvailable).toBe(true);
     expect(body.itemizedChanges).toEqual([

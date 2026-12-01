@@ -3,6 +3,7 @@ import {
   EDIT_PRICE_CHANGED_CODE,
   editQuotedFiguresSchema,
   type EditQuotedFigures,
+  type EditQuotedRefundRoute,
 } from "@/lib/edit-quoted-figures";
 import { formatCents } from "@/lib/utils";
 
@@ -26,11 +27,21 @@ function describeNetCharge(cents: number, format: ClubFormat): string {
   return "no extra charge or reduction";
 }
 
+/** PR #5634 review: where the money now goes, when that moved and no amount did. */
+const REFUND_ROUTE_PHRASE: Record<EditQuotedRefundRoute, string> = {
+  NONE: "nothing paid now comes back",
+  CARD: "the refund now goes back to your card",
+  BANK_TRANSFER: "the refund is now sent by bank transfer",
+  HELD_FOR_DISPUTE: "a payment dispute now holds the money, so the treasurer returns it and no account credit is given",
+  ORGANISER_CARD: "the money now goes back to the group organiser's card",
+  ORGANISER_BANK_TRANSFER: "the money now goes back to the group organiser by bank transfer",
+};
+
 /**
  * #5516 (`INV-MOD-064`): what moved in how a reduction settles, when the price
  * did not: what is set against an unpaid ask, the refund and the account credit
  * offered for what is left (both named, as the member may have chosen either),
- * and the applied credit given back.
+ * the applied credit given back, and (PR #5634 review) where the money goes.
  */
 function describeSettlementChange(previewed: EditQuotedFigures, fresh: EditQuotedFigures, format: ClubFormat): string | null {
   const moved = (label: string, key: keyof EditQuotedFigures) =>
@@ -40,6 +51,7 @@ function describeSettlementChange(previewed: EditQuotedFigures, fresh: EditQuote
     moved("the refund", "refundOfferCents"),
     moved("the account credit", "creditOfferCents"),
     moved("the credit returned to your balance", "appliedCreditGiveBackCents"),
+    previewed.refundRoute === fresh.refundRoute ? null : REFUND_ROUTE_PHRASE[fresh.refundRoute],
   ].filter((change): change is string => change !== null);
   return changes.length > 0 ? changes.join(", and ") : null;
 }

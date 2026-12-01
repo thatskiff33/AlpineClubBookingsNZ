@@ -664,6 +664,7 @@ export async function modifyBookingBatch({
       hasCallerTransaction: Boolean(callerTx && preTransaction),
       actorRole: actor.role,
       adminOverride: Boolean(input.adminOverride),
+      quotedFigures: input.quotedFigures !== undefined,
     });
   }
   if (callerTx && !preTransaction) {
@@ -1495,7 +1496,7 @@ export async function modifyBookingBatch({
       changeFeeRecordedByCaller: feeAddedToAmountOwed,
       // #3980: an officer approves a correction again rather than retrying it.
       ...(finishedStayCorrection ? { primaryInvoiceRaisedMessage: FINISHED_STAY_INVOICE_RAISED_MESSAGE } : {}),
-    }), finishedStayReductionInFull);
+    }));
     if (feeAddedToAmountOwed) {
       // Owner decision (7 Oct 2026, "Add fee to amount owed"): recorded where
       // the pay steps read it, claimed against the invoice link this edit read
