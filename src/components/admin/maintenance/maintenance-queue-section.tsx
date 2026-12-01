@@ -383,9 +383,7 @@ export function MaintenanceQueueSection() {
           </div>
 
           {loading ? (
-            <div className="py-8 text-center">
-              <Spinner />
-            </div>
+            <div className="py-8 text-center"><Spinner /></div>
           ) : reports.length === 0 ? (
             <EmptyState
               icon={Wrench}

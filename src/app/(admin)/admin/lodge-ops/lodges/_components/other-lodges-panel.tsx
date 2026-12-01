@@ -518,8 +518,6 @@ export function OtherLodgesPanel({
         </DialogContent>
       </Dialog>
 
-      {/* Not a heading (#5216): it repeats the panel's own "Other lodges" h2
-          just above, so a second entry would only echo it in the outline. */}
       <Card>
         <CardHeader>
           <CardTitle headingLevel="none" className="flex items-center gap-2">

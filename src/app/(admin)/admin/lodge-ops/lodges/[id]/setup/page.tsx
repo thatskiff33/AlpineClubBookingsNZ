@@ -469,30 +469,20 @@ export default function LodgeSetupWizardPage() {
     </AdminViewOnlySectionBanner>
   );
 
-  // Until the lodge is read its name, part of the page's h1, is unknown: the
-  // page keeps a visually hidden h1, its registry name, meanwhile (#5216).
-  const pendingTitle = (
-    <h1 className="sr-only">{getAdminPage("lodge-setup").label}</h1>
-  );
-
-  if (loading) {
+  // Until the lodge is read its name, in the h1, is unknown: a hidden one (#5216).
+  if (loading || loadError || !lodge) {
     return (
       <div>
         {viewOnlyBanner}
-        {pendingTitle}
-        <div className="py-12 text-center text-muted-foreground">Loading...</div>
-      </div>
-    );
-  }
-  if (loadError || !lodge) {
-    return (
-      <div>
-        {viewOnlyBanner}
-        {pendingTitle}
-        <div className="space-y-4">
-          <p className="text-destructive">{loadError ?? "Lodge not found"}</p>
-          <BackLink {...adminLink("lodges")} />
-        </div>
+        <h1 className="sr-only">{getAdminPage("lodge-setup").label}</h1>
+        {loading ? (
+          <div className="py-12 text-center text-muted-foreground">Loading...</div>
+        ) : (
+          <div className="space-y-4">
+            <p className="text-destructive">{loadError ?? "Lodge not found"}</p>
+            <BackLink {...adminLink("lodges")} />
+          </div>
+        )}
       </div>
     );
   }

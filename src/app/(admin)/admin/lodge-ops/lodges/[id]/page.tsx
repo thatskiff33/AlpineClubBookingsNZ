@@ -389,33 +389,22 @@ export default function LodgeConfigurationHubPage() {
     </AdminViewOnlySectionBanner>
   );
 
-  // Until the lodge is read its name, the page's h1, is unknown: the page
-  // keeps a visually hidden h1, its registry name, meanwhile (#5216).
-  const pendingTitle = (
-    <h1 className="sr-only">{getAdminPage("lodge-detail").label}</h1>
-  );
-
-  if (loading) {
+  // Until the lodge is read its name, the h1, is unknown: a hidden one (#5216).
+  if (loading || error || !lodge) {
     return (
       <div>
         {viewOnlyBanner}
-        {pendingTitle}
-        <p className="text-sm text-muted-foreground">Loading lodge...</p>
-      </div>
-    );
-  }
-
-  if (error || !lodge) {
-    return (
-      <div>
-        {viewOnlyBanner}
-        {pendingTitle}
-        <div className="space-y-4">
-          <p className="text-sm text-destructive" role="alert">
-            {error ?? "Lodge not found."}
-          </p>
-          <BackLink {...adminLink("lodges")} />
-        </div>
+        <h1 className="sr-only">{getAdminPage("lodge-detail").label}</h1>
+        {loading ? (
+          <p className="text-sm text-muted-foreground">Loading lodge...</p>
+        ) : (
+          <div className="space-y-4">
+            <p className="text-sm text-destructive" role="alert">
+              {error ?? "Lodge not found."}
+            </p>
+            <BackLink {...adminLink("lodges")} />
+          </div>
+        )}
       </div>
     );
   }
