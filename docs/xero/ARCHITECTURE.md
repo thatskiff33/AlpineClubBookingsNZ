@@ -2205,9 +2205,11 @@ through `decideLinkedRefundedTotalCents`) finds every payment's modification
 notes by its Xero invoice, whatever its source. The inbound sync links an
 edit's note and its allocation to the edit, not the payment, so before #4444 a
 later note's recount dropped a card payment's earlier edit notes and raised a
-false refund-ledger-divergence alert. Each note id counts once per payment: a
-note the payment links as its own refund or account note, with an amount the
-recount could read, is not added again by its allocation.
+false refund-ledger-divergence alert. Each note id counts once across
+payments: a note any payment links as its own refund or account note, with an
+amount the recount could read, is not added again by an allocation, to that
+payment's invoice or another's (#5466). A direct link outranks an allocation,
+so the note counts on the payment it is linked to.
 
 **The cap (owner decision, 23 Nov 2026, on
 [#4444](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/4444)).** A
@@ -2233,13 +2235,15 @@ with its reversal voided in Xero the notes read $190 ($80 failed + $80 bank +
 $30), the cap holds the $110 returned. A recount racing a note's void (#4288)
 can only raise a card as far as Stripe's refunds back it.
 
-Stated limit: counting once is per payment. A note linked directly to one
-payment and allocated to another payment's invoice counts on both. The cap
-bounds that for a card payment; a bank transfer's is bounded only by its
-amount paid, as before #4444.
+Before #5466 counting once was per payment: a note linked directly to one
+payment and allocated to another payment's invoice counted on both, which for
+a bank transfer could overstate the second payment's refunded total up to its
+amount paid. A direct link whose amount cannot be read counts nothing, so the
+allocation still counts the note once.
 
 Pinned by `xero-credit-note-repairs.test.ts`,
 `card-recount-earlier-edit-note.realdb.test.ts`,
+`xero-shared-note-counted-once.realdb.test.ts`,
 `xero-recount-failed-later-refund.realdb.test.ts`,
 `xero-refund-note-stale-live-status.realdb.test.ts`,
 `allocation-write-real-rules.test.ts`,
