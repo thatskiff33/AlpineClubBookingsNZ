@@ -5,4 +5,4 @@
   addresses; the new hub URLs redirect back there until the admin hubs are
   switched on. Who may open each page is unchanged, the Google sign-in verify
   step still returns to the Google setup page, and the rest of Club settings
-  follows in a second pull request.
+  moves in a later step.

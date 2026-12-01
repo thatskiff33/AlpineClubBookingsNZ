@@ -467,7 +467,7 @@ function unresolvedStatuses(checks: SetupStepCheck[]): SetupStatus[] {
  * 3. When a database snapshot is available and the club is not configured, the
  *    step is *blocked* (not configured yet). With no snapshot (e.g. setup:check
  *    before the DB is reachable) and no primary config, it is a *warning*
- *    ("configure via /admin/setup") — an absent file is no longer a hard block.
+ *    ("complete Setup in the admin area") — an absent file is no longer a hard block.
  */
 function buildClubConfigCheck(
   club: ClubConfigReadResult,
