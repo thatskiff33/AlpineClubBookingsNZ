@@ -557,7 +557,16 @@ for recipients, data flows and enablement; they do not keep recipient lists.
   Admin → System → Email deliverability. The server, user name and folder
   live in `BounceMailboxSettings`; changing the server or user name requires
   the password again in the same save, so a stored password is never sent to
-  a server it was not entered for.
+  a server it was not entered for. For a Google or Microsoft mailbox (#5518,
+  `INV-INT-049`) it holds instead the club's OAuth client secret, the refresh
+  token, and while a sign-in is under way a pending sign-in (the app, its
+  secret, the `state` and PKCE verifier, the admin and a 10-minute expiry).
+  Stranding them stops bounce reading until a Full Admin signs in again. The
+  sign-in's two routes, `POST /api/admin/email-bounce-mailbox/sign-in` and the
+  provider's return to `GET .../sign-in/callback`, both need a recently
+  signed-in Full Admin; the callback also needs the `state` cookie its start
+  set, scoped to that path, and the pending sign-in of the same admin. The
+  token is only ever sent to the provider's fixed IMAP server.
 - `stripe` — secret key, publishable key, webhook signing secret (#2082).
 - `google` — OAuth client id and secret, plus a non-secret `verified_at`
   marker (#2087).

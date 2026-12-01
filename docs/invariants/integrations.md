@@ -1249,3 +1249,30 @@ only when it names an email the app sent, to that address.
 Pinned by `delivery-status-notification.test.ts`,
 `mailbox-bounce-feedback.test.ts` and the `bounce-mailbox*.test.ts` suites,
 one on PostgreSQL.
+
+### INV-INT-049
+
+A Google Workspace or Gmail, or Microsoft 365 or Outlook, bounce mailbox
+(#5518) is read by the `INV-INT-048` job, signing in by OAuth through the
+club's own app registration, never a shared one (`INV-CONFIG-001`).
+
+- **Scopes.** Google `https://mail.google.com/`, the only one that opens IMAP;
+  Microsoft `IMAP.AccessAsUser.All` with `offline_access`; both with
+  `openid email`. The account that signed in is the mailbox, its address
+  from the token endpoint's id token.
+- **Sign-in.** Authorization code with PKCE and the client secret. The start
+  stores one encrypted pending sign-in (app, secret, `state`, verifier, admin,
+  10-minute expiry). The callback needs the `state` in its cookie and the
+  pending sign-in, from the same admin, then claims it by version and writes
+  the mailbox, secret and refresh token in one transaction, removing any
+  password. Both halves need a recently signed-in Full Admin.
+- **Server.** The provider's fixed IMAP host, whatever the row says.
+- **Refresh.** Each run turns the refresh token into an access token first.
+  Revoked or expired access records `SIGN_IN_FAILED`; a refresh token
+  Microsoft replaces is stored, claimed on the one spent.
+- **One method.** A password save or turn-off removes every OAuth secret.
+- **Screen.** Never shows a secret; the callback's result is a fixed code.
+
+Pinned by `bounce-mailbox-oauth.test.ts`, `bounce-mailbox-sign-in.test.ts`,
+`bounce-mailbox-config.test.ts`, `bounce-mailbox-job.test.ts` and the
+sign-in route tests.

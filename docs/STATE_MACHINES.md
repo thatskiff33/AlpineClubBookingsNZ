@@ -4676,6 +4676,15 @@ transaction, the suppression only when its own mark moved the row: a run that
 dies part-way leaves neither and the next read does both, and of two runs
 reading one report at once only the one whose mark landed counts it.
 
+A Google Workspace or Gmail, or Microsoft 365 or Outlook, mailbox (#5518,
+`INV-INT-049`) is read the same way, by the same job, after one extra step: a
+sign-in through the club's own app. The mailbox's sign-in is
+`PASSWORD -> (start) pending -> (callback, same admin, within 10 minutes)
+GOOGLE or MICROSOFT`; a password save, a turn-off or a newer start ends a
+pending one, and a callback that finds it gone changes nothing. Each run first
+turns the refresh token into an access token; revoked or expired access
+records `SIGN_IN_FAILED`, and the card asks for a new sign-in.
+
 In the mailbox itself the job changes one thing (owner decisions, 29 Nov
 2026): each bounce report it has handled, whether or not it named an email the
 app sent, is marked as read (`\Seen`), after its database work and before the
