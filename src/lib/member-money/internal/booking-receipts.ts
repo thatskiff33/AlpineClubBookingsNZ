@@ -52,7 +52,7 @@ export function bookingReceiptRow<R extends { id: string; reason: string | null 
 
 /**
  * Stable identities shared with the census; never amount, timing or array position. A card capture is keyed by
- * its Stripe intent. #5290: card money Stripe holds no record of (a captured row naming no intent) is keyed by
+ * its Stripe intent. #5290 (`INV-PAY-169`): card money Stripe has no record of (a row naming no intent) is keyed by
  * its row like any other receipt, and still books to Stripe clearing (`CAPTURE_KIND_RECEIPTS.CARD_CAPTURE`), so
  * the clearing report shows it as money to match (owner decision, 22 Nov 2026).
  */

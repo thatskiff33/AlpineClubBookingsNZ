@@ -257,10 +257,10 @@ export function legacyBackfillRows(
 }
 
 /**
- * #5290: the row a refund allocation writes for a succeeded card payment Stripe
- * holds no record of and with no ledger rows, else null: captured, PRIMARY, no
- * intent, the payment's own figures. A hand-back then has a row to sit on, and
- * `reconcilePaymentAggregates` (refunded total from rows) keeps it. Only the
+ * #5290 (`INV-PAY-169`): the row a refund allocation writes for a succeeded
+ * card payment Stripe holds no record of and with no ledger rows, else null:
+ * captured, PRIMARY, no intent, the payment's own figures. A hand-back then
+ * has a row to sit on, and `reconcilePaymentAggregates` keeps it. Only the
  * allocator writes it, under the Payment lock; never `legacyBackfillRows`.
  */
 export function unevidencedCardCaptureRow(

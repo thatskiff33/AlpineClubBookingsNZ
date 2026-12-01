@@ -4490,16 +4490,7 @@ edit's card refund debt).
   reduction taken as account credit is still credit. A price increase is not
   read.
 - Entries posted before this rule are not rewritten.
-- **The treasurer closes that task by Mark paid back** (#5290, owner decision
-  of 22 Nov 2026), and the refund shows once in each record. With no ledger
-  rows, the allocator first writes one captured card row naming no intent
-  from the payment's own figures (`unevidencedCardCaptureRow`), so the refund
-  has a row to sit on and a recount keeps it. The completion posts one
-  `BANK_REFUND` line (`handBackHasNoCardRefund`). In the journal, a card
-  receipt naming no intent is keyed by its row and booked to Stripe clearing
-  for the clearing report to match; the completion catches it up, then funds
-  R14 from it, paying the task's R05. An edit financial review on such a
-  payment takes `local-allocation` (`editReviewRefundGoesBackOnCard`).
+- Marking that task paid back: `INV-PAY-169`.
 - No new lock, key or order (`INV-LOCK-001` through `INV-LOCK-003`).
 - Proven by `edit-refund-no-stripe-record.test.ts`,
   `organiser-child-refund-edit.test.ts`,
@@ -4786,3 +4777,30 @@ and what the primary invoice bills), **`INV-PAY-136`** (the edit's claim),
   `xero-cash-credit-allocation.test.ts`, `xero-booking-repair.test.ts`,
   `xero-cash-credits-read.test.ts` and
   `xero-cash-credit-allocation.realdb.test.ts`.
+
+## INV-PAY-169
+
+**Related: `INV-PAY-160`** (the hand-back it closes), **`INV-PAY-117`** (the
+edit's by-hand refund).
+
+- **The treasurer closes an edit's hand-back on a card payment Stripe has no
+  record of by Mark paid back, and the refund shows once in each record**
+  (#5290, owner decision of 22 Nov 2026).
+- **The payment.** The refund allocator places the refund on the payment's
+  captured rows. A payment with none first gets one captured PRIMARY card row
+  naming no intent, from its own figures (`unevidencedCardCaptureRow`), under
+  the Payment lock the allocator holds. `reconcilePaymentAggregates` derives
+  `refundedAmountCents` from rows, so a recount keeps the refund.
+- **The booking ledger.** The completion posts one `BANK_REFUND` line
+  (`handBackHasNoCardRefund`): no card refund row will ever post that money.
+- **The journal.** A card receipt whose row names no intent is keyed by its row
+  (`bookingReceiptEventKey`) and booked to Stripe clearing, so the clearing
+  report shows it as money to match. The completion catches the receipt up,
+  then funds R14 from it, paying the hand-back's R05.
+- **An edit financial review** on such a payment is paid back by hand
+  (`local-allocation`): `editReviewRefundGoesBackOnCard` is true only for a card
+  payment Stripe holds a record of.
+- No new lock, key or order (`INV-LOCK-001` through `INV-LOCK-003`).
+- Proven by `edit-hand-back-no-stripe-record.test.ts`,
+  `member-money-receipts.test.ts`, `booking-payment-state.test.ts` and
+  `modification-refund-prepersist.realdb.test.ts`.
