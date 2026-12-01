@@ -1514,12 +1514,8 @@ export async function sendBookingModifiedEmail(params: {
   const changeSummary = bookingModificationSummaryRows(params, format)
     .map((row) => `${row.label}: ${row.value}\n`)
     .join("");
-  // #5528 review (`INV-PAY-169`): a linked Internet Banking addition says its
-  // own invoice will follow only while Xero is on; the outbox raises nothing
-  // while it is off. Read only where that sentence could be said.
-  const xeroInvoicingOff =
-    params.additionalAmountCents > 0 && params.additionalPaymentMethod === "INTERNET_BANKING" &&
-    params.asksAmountNowDue !== true && !(await isXeroInvoicingEnabled());
+  // #5528 review (`INV-PAY-169`): no "will follow" while Xero is off, as the outbox raises nothing; read only where it could be said.
+  const xeroInvoicingOff = params.additionalAmountCents > 0 && params.additionalPaymentMethod === "INTERNET_BANKING" && params.asksAmountNowDue !== true && !(await isXeroInvoicingEnabled());
   // #3827: the refund sentence is the template's own (D-3813-6), and a split
   // payment's credit share follows it (D-3813-5).
   const settlementNote =
@@ -1539,8 +1535,7 @@ export async function sendBookingModifiedEmail(params: {
         : params.additionalAmountCents > 0
           ? params.additionalPaymentMethod === "INTERNET_BANKING"
             ? internetBankingAskNote({ amount: formatMoneyCents(params.additionalAmountCents, format),
-                asksAmountNowDue: params.asksAmountNowDue === true, paymentReference: params.paymentReference,
-                changeInvoiceFollows: !xeroInvoicingOff })
+                asksAmountNowDue: params.asksAmountNowDue === true, paymentReference: params.paymentReference, changeInvoiceFollows: !xeroInvoicingOff })
             : `An additional payment of ${formatMoneyCents(params.additionalAmountCents, format)} is required.`
           : (params.billedToOrganiserCents ?? 0) > 0
             ? organiserBilledSentence(formatMoneyCents(params.billedToOrganiserCents!, format))
