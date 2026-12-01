@@ -4788,28 +4788,25 @@ organiser's extra invoice), **`INV-LOCKOUT-073`** (the notify choice).
 - **A linked Internet Banking increase's invoice is said to follow, and its
   number is sent** (#5528; owner, 27 Nov 2026, "invoice to follow"). It is
   billed on a supplementary invoice the outbox raises after commit.
-- **The edit's email** asks for the addition and says a separate invoice
-  will follow (`internetBankingAskNote`, HTML and editable body). It names no
-  invoice number; the bank reference stays the booking's.
-  `{{xeroInvoiceNumber}}` is supplied empty, so a saved override still renders.
-- **The number.** Once Xero has created the invoice,
-  `createXeroSupplementaryInvoice` queues `booking-change-invoice` to the
-  booking's owner: number (else id), amount, the booking's reference. Keyed
-  on the Xero invoice id, so a replay queues nothing more; queued before the
-  row completes, so a failure fails the row and its retry sends it.
-- **Who.** An invoice the caller raised unpaid, on an Internet Banking
-  booking, not an organiser's place (`INV-PAY-148` notifies the organiser),
-  and for a change never asked of a card (`changeCaptureArms`; an unstamped
-  card ask taken since the change counts as its). A gap invoice the #4494
-  overlap downgraded to unpaid is not one, nor one on a booking cancelled
-  while it was queued: the cancellation settles it.
-- **Always sent**, as a payment instruction: outside the per-edit notify
-  choice, like the primary invoice's email (`INV-LOCKOUT-073`); the booking's
+- **The edit's email** asks for the addition with the booking's reference and
+  says a separate invoice will follow (`internetBankingAskNote`, HTML and
+  editable body), naming no number; `{{xeroInvoiceNumber}}` is empty. With
+  Xero switched off nothing is raised, so nothing is promised.
+- **The number.** Once Xero has the invoice, `createXeroSupplementaryInvoice`
+  queues `booking-change-invoice` to the owner: number (`xeroInvoiceDisplayName`),
+  amount, reference, and that an early payer need not pay again. Keyed on the
+  Xero invoice id and queued before the row completes, so a replay sends
+  nothing more and a failure's retry sends it.
+- **Who.** An invoice raised unpaid on an Internet Banking booking, not an
+  organiser's place, for a change never asked of a card
+  (`changeCardAsksWhere`: an unstamped card ask since the change counts, a
+  released-credit request does not). Not a gap invoice the #4494 overlap
+  downgraded, nor one on a booking cancelled while queued.
+- **Always sent**, as a payment instruction, outside the notify choice; the
   "No emails" switch still withholds it.
-- **The booking page's** Internet Banking card (shown while the primary is
-  owed, with its amount and number) adds the change's invoice number once
-  raised (`readBookingChangeInvoices`), else says it will follow
-  (`CHANGE_INVOICE_FOLLOWS_SENTENCE`, the email's wording).
+- **The booking page's** Internet Banking card names each change invoice with
+  its amount, billed apart from "Amount due" (`readBookingChangeInvoices`), or
+  says one will follow while Xero is on (`CHANGE_INVOICE_FOLLOWS_SENTENCE`).
 - **Unchanged:** the unlinked increase (`INV-PAY-163`).
 - Pinned by `ib-unlinked-fee-ask.realdb.test.ts`,
   `booking-change-invoice-email.test.ts`, `xero-supplementary-invoices.test.ts`,
