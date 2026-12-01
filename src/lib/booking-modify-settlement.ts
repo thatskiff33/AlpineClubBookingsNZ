@@ -165,10 +165,8 @@ import {
   editReductionRefundsToCard,
   hasSettledCardPayment,
   modificationCardRefundTier,
-  reductionCardBasisCents,
-  refundableCashForModification,
+  reductionCardBasisCents, refundableCashForModification,
   resolveSelectedSettlementAmount,
-  settlementBasisCents,
   type BookingModificationSettlementOptions,
 } from "@/lib/booking-modify-settlement-options";
 
@@ -280,11 +278,7 @@ export async function applyPaymentAdjustments(
       ? await giveBackPaidReductionCredit(tx, {
           booking,
           reductionCents: -netAmountCents,
-          // #5516 review (`INV-SSOT`): the options' basis, as the quote's bound give-back reads it;
-          // only a direct caller with no options (none in production) works it out, by the same rule.
-          cardBasisCents: settlementOptions !== undefined
-            ? reductionCardBasisCents(settlementOptions)
-            : (settlementBasisCents(booking, netAmountCents, remainingRefundableCents) ?? 0),
+          cardBasisCents: reductionCardBasisCents(settlementOptions, { booking, netChargeCents: netAmountCents, refundableCashCents: remainingRefundableCents }),
           todayAtClub,
           format,
           untiered: reductionUntiered,

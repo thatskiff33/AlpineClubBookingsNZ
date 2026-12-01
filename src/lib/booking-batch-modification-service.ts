@@ -663,8 +663,7 @@ export async function modifyBookingBatch({
     assertFinishedStayCorrectionCall({
       hasCallerTransaction: Boolean(callerTx && preTransaction),
       actorRole: actor.role,
-      adminOverride: Boolean(input.adminOverride),
-      quotedFigures: input.quotedFigures !== undefined,
+      adminOverride: Boolean(input.adminOverride), quotedFigures: input.quotedFigures !== undefined, // #5516 review: none on a correction
     });
   }
   if (callerTx && !preTransaction) {

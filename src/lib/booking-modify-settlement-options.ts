@@ -309,7 +309,7 @@ export async function calculateModificationSettlementOptions({
  * cash not yet refunded AND not already promised back by an open edit refund
  * hand-back.
  */
-export function settlementBasisCents(
+function settlementBasisCents(
   booking: Pick<LoadedBookingForModify, "status" | "payment">,
   netChargeCents: number,
   refundableCashCents: number,
@@ -325,9 +325,17 @@ export function settlementBasisCents(
  * applied-credit give-back leaves to the cash arm (#3809) - the basis the
  * options were sized on, 0 with none. The quote's bound give-back
  * (`readEditQuotedFigures`) and the settled one (`applyPaymentAdjustments`)
- * both read it here, so they cannot drift into a permanent refusal.
+ * both read it here, so they cannot drift into a permanent refusal. Only a
+ * direct caller that passes no options at all (none in production) is sized
+ * from `unsized`, by the options' own basis rule.
  */
-export function reductionCardBasisCents(options: Pick<BookingModificationSettlementOptions, "basisAmountCents"> | null): number {
+export function reductionCardBasisCents(
+  options: Pick<BookingModificationSettlementOptions, "basisAmountCents"> | null | undefined,
+  unsized?: { booking: Pick<LoadedBookingForModify, "status" | "payment">; netChargeCents: number; refundableCashCents: number },
+): number {
+  if (options === undefined && unsized) {
+    return settlementBasisCents(unsized.booking, unsized.netChargeCents, unsized.refundableCashCents) ?? 0;
+  }
   return options?.basisAmountCents ?? 0;
 }
 
