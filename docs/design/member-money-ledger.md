@@ -1113,6 +1113,21 @@ appeal's `release_claim`, a kept late capture, a part to check's dismissal) move
 its merged-debtor residue the same way, to the owner read under the booking row
 (#5191).
 
+After a merge, everything belongs to the survivor (owner decision, 27 Nov 2026,
+[#5438](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/5438#issuecomment-7201132011)).
+When a refund family's D4 successor was posted before that whole reversal, the
+reversal of the root R05 would leave the merged-away member owing minus what
+was carried on and the survivor's successor owing it. So the whole reversal
+then closes the family on its tip: Dr refund payable on the tip (the
+survivor's), Cr refund payable on the root, for the tip's net, under
+`refund-successor-close|<reversal>|<tip>`. Every member of the family nets 0
+and the merged-away member carries nothing; refund payable moves only between
+the family's own obligations, so no member is paid or charged. With no
+successor, the reversal alone nets 0 and nothing is closed. The refund census
+lists a family left unbalanced before #5438 (`REFUND_PAYABLE_UNBALANCED`), and
+the owner-run `member-money:refund-reservations --repair-refund-families`
+closes it the same way, one booking per transaction, idempotently.
+
 A successor is only ever posted for the current owner, from the chain's one
 live tip, with the face the chain still has to collect: the live charge less
 everything collected. Every collection lands on the owner's live obligation.

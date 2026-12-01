@@ -2326,6 +2326,7 @@ reconciles them on redeploy:
 pnpm run member-money:refund-reservations --dry-run
 pnpm run member-money:refund-reservations --reconcile
 pnpm run member-money:refund-reservations --release <reservationId> --note "<why>"
+pnpm run member-money:refund-reservations --repair-refund-families
 ```
 
 The default and `--dry-run` only read. `ANSWERABLE_RESERVATION` is one a
@@ -2344,7 +2345,17 @@ made before M4c (M9 back-posts history) or while the journal was inactive.
 `KEPT_REST_WITHOUT_CLOSE_OUT` is a part close whose record says the club kept
 the rest, whose R14 paid its debt in the journal, and whose rest has no
 close-out. A close whose debt was never in the journal posts its bank cash
-unapplied and has no debt to close out, so it is not listed. Open reservations give exit status 2.
+unapplied and has no debt to close out, so it is not listed.
+`REFUND_PAYABLE_UNBALANCED` (#5438) is a refund debt that owes less than
+nothing, or one withdrawn whole whose debts do not all net 0: before #5438, a
+whole withdrawal after a member merge left the merged-away member owing minus
+what was carried to the survivor, and the survivor owing it. It is listed once
+per booking. `--repair-refund-families` closes each such debt on the surviving
+member, one booking per transaction; it changes the journal only (nobody is
+paid or charged) and a second run posts nothing. Its JSON gives `posted` and
+the findings left after it. A live debt owing less than nothing is listed but
+never repaired: report it as a defect. Open reservations and unbalanced
+refund debts give exit status 2.
 No provider call; nothing is matched by amount or time.
 
 Since Ledger M4d (#5185) it also lists each booking's bank and cash hand-back
