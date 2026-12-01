@@ -16,6 +16,18 @@ import { XeroFake } from "@/test/providers/xero-fake";
 import { xeroTransport } from "@/test/providers/xero-transport";
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
 
+/** Set to make the shared Xero client answer as after a lost connection. */
+const lostConnection = vi.hoisted(() => ({ now: false }));
+vi.mock("@/lib/xero-api-client", async (importOriginal) => {
+  const real = (await importOriginal()) as typeof import("@/lib/xero-api-client");
+  return {
+    ...real,
+    getAuthenticatedXeroClient: (...args: Parameters<typeof real.getAuthenticatedXeroClient>) => {
+      if (lostConnection.now) throw new real.XeroReconnectRequiredError("Xero is not connected. Please connect via admin panel.");
+      return real.getAuthenticatedXeroClient(...args);
+    },
+  };
+});
 vi.mock("@/lib/xero-api-usage", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/xero-api-usage")),
   recordXeroApiUsage: async () => undefined,
@@ -38,6 +50,9 @@ const OFFICER_ID = `${P}officer`;
 const LODGE_ID = `${P}lodge`;
 const BOOKING_ID = `${P}booking`;
 const PAYMENT_ID = `${P}payment`;
+/** A second booking's bank-transfer payment whose invoice the modification note is allocated to. */
+const OTHER_BOOKING_ID = `${P}other-booking`;
+const OTHER_PAYMENT_ID = `${P}other-payment`;
 const MISSING_ID = `${P}missing`;
 const MODIFICATION_ID = `${P}modification`;
 const PAID_CENTS = 60_000;
@@ -64,8 +79,8 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
   }
 
   async function clearRun() {
-    await db.xeroObjectLink.deleteMany({ where: { localId: { in: [PAYMENT_ID, MODIFICATION_ID] } } });
-    await db.payment.deleteMany({ where: { id: PAYMENT_ID } });
+    await db.xeroObjectLink.deleteMany({ where: { localId: { in: [PAYMENT_ID, OTHER_PAYMENT_ID, MODIFICATION_ID] } } });
+    await db.payment.deleteMany({ where: { id: { in: [PAYMENT_ID, OTHER_PAYMENT_ID] } } });
   }
 
   /**
@@ -129,7 +144,7 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
     fences = await import("@/lib/xero-resolved-in-xero-fences");
     retirement = await import("@/lib/xero-refund-note-not-found");
     await clearRun();
-    await db.booking.deleteMany({ where: { id: BOOKING_ID } });
+    await db.booking.deleteMany({ where: { id: { in: [BOOKING_ID, OTHER_BOOKING_ID] } } });
     await db.lodge.deleteMany({ where: { id: LODGE_ID } });
     await db.member.deleteMany({ where: { id: { in: [MEMBER_ID, OFFICER_ID] } } });
     savedConnection = await db.xeroConnection.findUnique({ where: { id: "default" }, select: { tenantId: true, expiresAt: true } });
@@ -137,6 +152,12 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
       await db.member.create({ data: { id, email: `${id}@example.invalid`, passwordHash: "not-a-real-password", firstName: "Missing", lastName: "Note", role: "USER", ageTier: "ADULT", canLogin: true } });
     }
     await db.lodge.create({ data: { id: LODGE_ID, name: "Race 5233 Lodge", slug: "race-5233" } });
+    await db.booking.create({
+      data: {
+        id: OTHER_BOOKING_ID, memberId: MEMBER_ID, lodgeId: LODGE_ID, checkIn: new Date("2026-09-01T00:00:00.000Z"), checkOut: new Date("2026-09-03T00:00:00.000Z"),
+        status: "CONFIRMED", totalPriceCents: PAID_CENTS, finalPriceCents: PAID_CENTS,
+      },
+    });
     await db.booking.create({
       data: {
         id: BOOKING_ID, memberId: MEMBER_ID, lodgeId: LODGE_ID, checkIn: new Date("2026-08-01T00:00:00.000Z"), checkOut: new Date("2026-08-03T00:00:00.000Z"),
@@ -160,10 +181,20 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
 
   afterEach(() => override.resetXeroClientForTests());
 
+  /** A fresh fake for the retirement half of a twin test: the same contact and invoice, but no note. */
+  async function freshXero() {
+    await clearRun();
+    fake = new XeroFake(P);
+    contactId = fake.createContact(`${P}contact`, "Missing Note").contactID;
+    invoiceId = fake.createInvoice(`${P}invoice`, contactId, PAID_CENTS).invoiceID;
+    install();
+    await db.xeroConnection.update({ where: { id: "default" }, data: { tenantId: session.tenantId } });
+  }
+
   afterAll(async () => {
     if (!db) return;
     await clearRun();
-    await db.booking.deleteMany({ where: { id: BOOKING_ID } });
+    await db.booking.deleteMany({ where: { id: { in: [BOOKING_ID, OTHER_BOOKING_ID] } } });
     await db.lodge.deleteMany({ where: { id: LODGE_ID } });
     await db.member.deleteMany({ where: { id: { in: [MEMBER_ID, OFFICER_ID] } } });
     if (savedConnection) await db.xeroConnection.update({ where: { id: "default" }, data: savedConnection });
@@ -313,8 +344,125 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
     const { syncBookingFromXeroNow } = await import("@/lib/xero-sync-now");
     const result = await syncBookingFromXeroNow(BOOKING_ID);
     expect(result.missingRefundNotes).toEqual([
-      { creditNoteId: MISSING_ID, number: `CN-${MISSING_ID}`, role: "REFUND_CREDIT_NOTE", paymentId: PAYMENT_ID, countedCents: MISSING_CENTS },
+      { creditNoteId: MISSING_ID, number: `CN-${MISSING_ID}`, role: "REFUND_CREDIT_NOTE", paymentId: PAYMENT_ID, countedCents: MISSING_CENTS, recountOwed: false },
     ]);
     expect(result.message).toContain("Xero has no such note");
+  });
+  /**
+   * The review's two-payment shape: the note is this payment's refund note and
+   * also a modification note allocated to another booking's bank-transfer
+   * invoice, whose stored refunded total counts it. A void decides that payment
+   * under its row (#5251) and turns its allocation off (#5289 A); so must the
+   * retirement.
+   */
+  async function twoPayments(noteId: string, settle: () => Promise<unknown>) {
+    await fixture("REFUND_CREDIT_NOTE", noteId);
+    const otherInvoiceId = fake.createInvoice(`${P}other-invoice`, contactId, PAID_CENTS).invoiceID;
+    await db.payment.create({
+      data: {
+        id: OTHER_PAYMENT_ID, bookingId: OTHER_BOOKING_ID, amountCents: PAID_CENTS, source: "INTERNET_BANKING", status: "PARTIALLY_REFUNDED",
+        refundedAmountCents: MISSING_CENTS, xeroInvoiceId: otherInvoiceId,
+      },
+    });
+    await db.xeroObjectLink.create({
+      data: {
+        localModel: "BookingModification", localId: MODIFICATION_ID, xeroObjectType: "CREDIT_NOTE", xeroObjectId: noteId, xeroObjectNumber: `CN-${noteId}`,
+        role: "MODIFICATION_CREDIT_NOTE", active: true, metadata: { status: "AUTHORISED", total: MISSING_CENTS / 100, appliedAmount: MISSING_CENTS / 100, remainingCredit: 0 },
+      },
+    });
+    await db.xeroObjectLink.create({
+      data: {
+        localModel: "Payment", localId: OTHER_PAYMENT_ID, xeroObjectType: "ALLOCATION", xeroObjectId: `${noteId}:${otherInvoiceId}`, role: "MODIFICATION_CREDIT_NOTE_ALLOCATION",
+        active: true, metadata: { creditNoteId: noteId, invoiceId: otherInvoiceId, amountCents: MISSING_CENTS },
+      },
+    });
+    await settle();
+    const payments = await db.payment.findMany({ where: { id: { in: [PAYMENT_ID, OTHER_PAYMENT_ID] } }, orderBy: { id: "asc" }, select: { id: true, refundedAmountCents: true, status: true } });
+    const allocation = await db.xeroObjectLink.findFirstOrThrow({ where: { localId: OTHER_PAYMENT_ID, xeroObjectType: "ALLOCATION" }, select: { active: true } });
+    const modification = await db.xeroObjectLink.findFirstOrThrow({ where: { localId: MODIFICATION_ID }, select: { active: true, metadata: true } });
+    return {
+      payments: payments.map((payment) => ({ ...payment, id: payment.id === PAYMENT_ID ? "own" : "other" })),
+      otherAllocationActive: allocation.active,
+      // Xero's void reads VOIDED; a note Xero does not hold is recorded DELETED. Either stops it counting.
+      modificationCancelled: (modification.metadata as Record<string, unknown>).status !== "AUTHORISED",
+    };
+  }
+
+  it("MUTATION: another payment the modification note is allocated to is decided again, as after a void", async () => {
+    const voidedId = fake.createCreditNote(`${P}voided`, contactId, MISSING_CENTS).creditNoteID;
+    const voided = await twoPayments(voidedId, async () => {
+      fake.voidCreditNote(voidedId);
+      const { reconcileXeroCreditNote } = await import("@/lib/xero-inbound/credit-note");
+      await reconcileXeroCreditNote(voidedId);
+    });
+    await freshXero();
+    let result: Awaited<ReturnType<typeof retire>> | null = null;
+    const retired = await twoPayments(MISSING_ID, async () => { result = await retire("REFUND_CREDIT_NOTE"); });
+    expect(retired).toEqual(voided);
+    // The other payment no longer counts the note it was refunded through.
+    expect(retired.payments.find((payment) => payment.id === "other")?.refundedAmountCents).toBe(0);
+    expect(retired.otherAllocationActive).toBe(false);
+    // The audit names it, with its stored total before and after.
+    expect(result).toMatchObject({ otherPayments: [{ paymentId: OTHER_PAYMENT_ID, refundedAmountCentsBefore: MISSING_CENTS, refundedAmountCentsAfter: 0 }] });
+  });
+
+  it("Sync from Xero now after a retirement passes over the retired note instead of failing", async () => {
+    await freshXero();
+    await laterRecountWithModificationNote(MISSING_ID, () => retire("REFUND_CREDIT_NOTE"));
+    const { syncBookingFromXeroNow } = await import("@/lib/xero-sync-now");
+    const result = await syncBookingFromXeroNow(BOOKING_ID);
+    expect(result.missingRefundNotes).toEqual([]);
+  });
+
+  it("Sync from Xero now offers to finish a retirement whose recount is owed", async () => {
+    await fixture("REFUND_CREDIT_NOTE", MISSING_ID);
+    await retire("REFUND_CREDIT_NOTE");
+    // As a retirement left by a recount that lost its claims: the record says the recount is still owed.
+    const link = await db.xeroObjectLink.findFirstOrThrow({ where: { localId: PAYMENT_ID, xeroObjectId: MISSING_ID }, select: { id: true, metadata: true } });
+    const metadata = link.metadata as Record<string, Record<string, unknown>>;
+    await db.xeroObjectLink.update({ where: { id: link.id }, data: { metadata: { ...metadata, retiredNotFoundInXero: { ...metadata.retiredNotFoundInXero, recounted: false } } } });
+    const { syncBookingFromXeroNow } = await import("@/lib/xero-sync-now");
+    expect((await syncBookingFromXeroNow(BOOKING_ID)).missingRefundNotes).toEqual([expect.objectContaining({ creditNoteId: MISSING_ID, recountOwed: true })]);
+    await retire("REFUND_CREDIT_NOTE");
+    expect((await syncBookingFromXeroNow(BOOKING_ID)).missingRefundNotes).toEqual([]);
+  });
+
+  it("Sync from Xero now names an invoice Xero cannot find and still lists the missing note", async () => {
+    await fixture("REFUND_CREDIT_NOTE", MISSING_ID);
+    // The booking's invoice was raised in the old organisation too.
+    await db.payment.update({ where: { id: PAYMENT_ID }, data: { xeroInvoiceId: `${P}old-organisation-invoice` } });
+    const { syncBookingFromXeroNow } = await import("@/lib/xero-sync-now");
+    const result = await syncBookingFromXeroNow(BOOKING_ID);
+    expect(result.missingInvoiceIds).toEqual([`${P}old-organisation-invoice`]);
+    expect(result.missingRefundNotes).toEqual([expect.objectContaining({ creditNoteId: MISSING_ID, recountOwed: false })]);
+  });
+
+  /** The link and totals a refused retirement must leave as they were. */
+  async function untouched() {
+    const link = await db.xeroObjectLink.findFirstOrThrow({ where: { localId: PAYMENT_ID, xeroObjectId: MISSING_ID }, select: { active: true, metadata: true } });
+    const payment = await db.payment.findUniqueOrThrow({ where: { id: PAYMENT_ID }, select: { refundedAmountCents: true, xeroRefundCreditNoteId: true } });
+    return { active: link.active, status: (link.metadata as Record<string, unknown>).status, payment };
+  }
+
+  it.each([
+    ["Xero's daily limit", { statusCode: 429, headers: { "x-rate-limit-problem": "day", "retry-after": "3600" } }, 429],
+    ["a Xero server error", { statusCode: 500, body: { Message: "An error occurred" } }, 500],
+  ] as const)("fails closed on %s at the note read", async (_name, failure, status) => {
+    await fixture("REFUND_CREDIT_NOTE", MISSING_ID);
+    const before = await untouched();
+    session.failNext(failure);
+    const refused = await retire("REFUND_CREDIT_NOTE").then(() => null, (error: unknown) => error);
+    expect(refused).toBeInstanceOf(retirement.RefundNoteRetirementError);
+    if (status === 429) expect((refused as InstanceType<typeof retirement.RefundNoteRetirementError>).original).toMatchObject({ status: 429 });
+    expect(await untouched()).toEqual(before);
+  });
+
+  it("fails closed when Xero needs reconnecting at the note read", async () => {
+    await fixture("REFUND_CREDIT_NOTE", MISSING_ID);
+    const before = await untouched();
+    lostConnection.now = true;
+    const refused = await retire("REFUND_CREDIT_NOTE").then(() => null, (error: unknown) => error).finally(() => { lostConnection.now = false; });
+    expect((refused as InstanceType<typeof retirement.RefundNoteRetirementError>).original).toMatchObject({ status: 409, message: expect.stringContaining("reconnecting") });
+    expect(await untouched()).toEqual(before);
   });
 });
