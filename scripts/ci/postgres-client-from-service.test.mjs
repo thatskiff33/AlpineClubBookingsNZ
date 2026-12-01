@@ -36,7 +36,7 @@ describe("the PostgreSQL client shims run only a digest-pinned service image (#5
   });
 
   it("refuses an image named by a tag alone, and one it cannot read", () => {
-    for (const image of ["postgres:16-alpine", "postgres", ""]) {
+    for (const image of ["postgres:16-alpine", "postgres", "", "postgres:16-alpine@sha256:", "postgres@sha256:0cef"]) {
       const result = run(image);
       expect(result.status, image).toBe(1);
       expect(result.githubPath, image).toBe("");
