@@ -11,7 +11,7 @@ const document = (remainingCents: number, overrides: Partial<XeroCashCreditMisma
   kind: "OVERPAYMENT", xeroContactId: "contact-1", remainingCents, syncedAt: REFRESHED, ...overrides,
 });
 const backing = (overrides: Partial<XeroCashCreditBacking> = {}): XeroCashCreditBacking => ({
-  freeCentsByMember: new Map([["m1", 3_000]]), unallocatedHeldCents: 0, deductedCents: 0, lastSliceChangeAt: null, returningCents: 0, ...overrides,
+  freeCentsByMember: new Map([["m1", 3_000]]), unallocatedHeldCents: 0, deductedCents: 0, lastSliceChangeAt: null, returningCents: 0, earlierOwnMoneyGrantCents: 0, ...overrides,
 });
 const contacts = new Map([["m1", "contact-1"], ["m2", "contact-2"]]);
 const kinds = (doc: XeroCashCreditMismatchDocument, b: XeroCashCreditBacking) =>
@@ -47,5 +47,16 @@ describe("xeroCashCreditMismatches", () => {
   it("flags backed credit a merge moved to a member on another Xero contact", () => {
     const moved = backing({ freeCentsByMember: new Map([["m1", 1_000], ["m2", 2_000], ["m3", 400]]) });
     expect(kinds(document(3_400), moved)).toEqual([["CREDIT_ON_OTHER_CONTACT", 2_400]]);
+  });
+
+  // #5204 (named acceptance item, 22 Nov 2026): money that already has ordinary credit is flagged, not credited twice.
+  it("flags the unconverted balance an earlier own-money grant may already have given the member", () => {
+    const fresh = backing({ freeCentsByMember: new Map(), earlierOwnMoneyGrantCents: 30_000 });
+    const [flag] = xeroCashCreditMismatches(document(30_000), fresh, contacts);
+    expect(flag).toMatchObject({ kind: "EARLIER_OWN_MONEY_GRANT", cents: 30_000 });
+    expect(flag!.message).toMatch(/may be the same money.*do not convert it/);
+    // Only what Xero holds beyond the converted credit, and never more than was granted.
+    expect(kinds(document(5_000), backing({ earlierOwnMoneyGrantCents: 1_000 }))).toEqual([["EARLIER_OWN_MONEY_GRANT", 1_000]]);
+    expect(kinds(document(3_000), backing({ earlierOwnMoneyGrantCents: 1_000 }))).toEqual([]);
   });
 });

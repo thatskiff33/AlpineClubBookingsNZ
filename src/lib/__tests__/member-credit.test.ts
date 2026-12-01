@@ -36,8 +36,8 @@ const prismaMock = {
   },
   payment: { findUnique: vi.fn() },
   // #5204: a conversion's document and the member whose contact it must be.
-  xeroCashCredit: { findUnique: vi.fn() },
-  member: { findUnique: vi.fn() },
+  xeroCashCredit: { findUnique: vi.fn(), findMany: vi.fn(async () => []) },
+  member: { findUnique: vi.fn(), findMany: vi.fn(async () => []) },
   cancellationPolicy: {
     findMany: vi.fn().mockResolvedValue([]),
   },
@@ -2084,12 +2084,40 @@ describe("converting a Xero overpayment into credit", () => {
 
   it("waits while credit from the document is on its way back after a cancel", async () => {
     // The return removes the allocation in Xero before it records that, so Xero's balance cannot be trusted yet.
-    prismaMock.memberCreditCashAllocation.findMany.mockResolvedValueOnce([
-      { xeroCashCreditId: "cash-row", heldCents: 0, returningCents: 1_000, xeroAllocationId: "allocation-1", updatedAt: new Date("2026-06-30T00:00:00.000Z") },
-    ] as never);
+    const returning = [
+      { id: "slice-1", xeroCashCreditId: "cash-row", heldCents: 0, returningCents: 1_000, generation: 1, xeroAllocationId: "allocation-1", updatedAt: new Date("2026-06-30T00:00:00.000Z") },
+    ];
+    // Read before and after the lots (#5204 review): both reads see it returning.
+    prismaMock.memberCreditCashAllocation.findMany.mockResolvedValueOnce(returning as never).mockResolvedValueOnce(returning as never);
     const { reviewAdminAdjustmentRequest } = await import("@/lib/member-credit");
     await expect(reviewAdminAdjustmentRequest("member-1", "req-1", "APPROVE", "admin-approver")).rejects.toThrow(/still being returned/);
     expect(prismaMock.memberCredit.create).not.toHaveBeenCalled();
+  });
+
+  // #5204, the named acceptance item of 22 Nov 2026: money that already has ordinary credit is not credited twice.
+  it("refuses to convert an open overpayment an earlier own-money grant to the member may already have credited", async () => {
+    // A $25 transfer: an officer granted it as "Member's own money" (credit note raised), and Xero still holds it as an overpayment.
+    xeroReads(2_500);
+    prismaMock.xeroCashCredit.findMany.mockResolvedValue([{ id: "cash-row", xeroContactId: "contact-1", documentDate: new Date("2026-06-10T00:00:00.000Z") }] as never);
+    prismaMock.member.findMany.mockResolvedValue([{ id: "member-1", xeroContactId: "contact-1" }] as never);
+    prismaMock.adminCreditAdjustmentRequest.findMany.mockResolvedValue([
+      { memberId: "member-1", amountCents: 2_500, reviewedAt: new Date("2026-06-12T00:00:00.000Z"), createdAt: new Date("2026-06-11T00:00:00.000Z") },
+    ] as never);
+    try {
+      const { reviewAdminAdjustmentRequest } = await import("@/lib/member-credit");
+      await expect(reviewAdminAdjustmentRequest("member-1", "req-1", "APPROVE", "admin-approver")).rejects.toThrow(
+        /None of this overpayment can be converted: since its date this member was granted ordinary credit that may be the same money/,
+      );
+      expect(prismaMock.adminCreditAdjustmentRequest.findMany).toHaveBeenCalledWith(expect.objectContaining({
+        where: expect.objectContaining({ status: "APPROVED", xeroCashCreditId: null, OR: [{ grantAccount: "MEMBER_OWN_MONEY" }, { grantAccount: null }], memberId: { in: ["member-1"] } }),
+      }));
+      expect(prismaMock.adminCreditAdjustmentRequest.updateMany).not.toHaveBeenCalled();
+      expect(prismaMock.memberCredit.create).not.toHaveBeenCalled();
+    } finally {
+      prismaMock.xeroCashCredit.findMany.mockResolvedValue([] as never);
+      prismaMock.member.findMany.mockResolvedValue([] as never);
+      prismaMock.adminCreditAdjustmentRequest.findMany.mockReset();
+    }
   });
 
   it("refuses when Xero shows the document used up, or now on another contact", async () => {

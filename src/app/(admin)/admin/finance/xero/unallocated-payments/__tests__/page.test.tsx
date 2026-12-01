@@ -20,8 +20,8 @@ import XeroUnallocatedPaymentsPage from "@/app/(admin)/admin/finance/xero/unallo
 const QUEUE = {
   refreshedAt: "2026-06-30T14:00:00.000Z",
   rows: [
-    { id: "a", kind: "OVERPAYMENT", xeroDocumentId: "op-1", xeroContactId: "contact-1", currencyCode: "NZD", documentDate: "2026-06-20", totalCents: 20_000, remainingCents: 12_345, member: { id: "member-1", name: "Cash Credit" }, problems: [], mismatches: [], convertibleCents: 10_000 },
-    { id: "b", kind: "PREPAYMENT", xeroDocumentId: "pp-1", xeroContactId: "contact-2", currencyCode: "AUD", documentDate: null, totalCents: 5_000, remainingCents: 5_000, member: null, problems: [], mismatches: [], convertibleCents: 5_000 },
+    { id: "a", kind: "OVERPAYMENT", xeroDocumentId: "op-1", xeroContactId: "contact-1", currencyCode: "NZD", documentDate: "2026-06-20", totalCents: 20_000, remainingCents: 12_345, member: { id: "member-1", name: "Cash Credit" }, problems: [], mismatches: [], convertibleCents: 10_000, convertLimitedBy: "ALREADY_CREDIT" },
+    { id: "b", kind: "PREPAYMENT", xeroDocumentId: "pp-1", xeroContactId: "contact-2", currencyCode: "AUD", documentDate: null, totalCents: 5_000, remainingCents: 5_000, member: null, problems: [], mismatches: [], convertibleCents: 5_000, convertLimitedBy: null },
   ],
 };
 
@@ -195,5 +195,28 @@ describe("XeroUnallocatedPaymentsPage", () => {
     expect(deducted).toHaveTextContent(/deducted in the app.*20\.00 on the overpayment of .*2026, Cash Credit/);
     expect(used).toHaveTextContent(/nothing left on this prepayment.*50\.00 on the prepayment$/);
     expect(screen.queryByRole("region", { name: "Needs attention" })).not.toBeInTheDocument();
+  });
+
+  // #5204 review: the page offers Convert only where the conversion's cap would allow it (`conversionRoom`).
+  it("does not offer Convert while credit is returning, or where an earlier ordinary grant may be the same money", async () => {
+    const held = {
+      ...QUEUE,
+      rows: [
+        { ...QUEUE.rows[0]!, convertibleCents: 0, convertLimitedBy: "RETURNING" },
+        { ...QUEUE.rows[0]!, id: "c", xeroDocumentId: "op-2", convertibleCents: 0, convertLimitedBy: "EARLIER_OWN_MONEY_GRANT", mismatches: [{ kind: "EARLIER_OWN_MONEY_GRANT", cents: 12_345, message: "Since this overpayment's date the member was granted ordinary credit that may be the same money." }] },
+        { ...QUEUE.rows[0]!, id: "d", xeroDocumentId: "op-3", convertibleCents: 2_345, convertLimitedBy: "EARLIER_OWN_MONEY_GRANT" },
+      ],
+    };
+    fetchMock.mockImplementation(async (url: string) => (url === "/api/admin/xero/organisation" ? json(200, { shortCode: null }) : json(200, held)));
+    render(<XeroUnallocatedPaymentsPage />);
+    const [, returning, granted, partly] = await screen.findAllByRole("row");
+    expect(within(returning!).queryByRole("button", { name: "Convert to credit" })).not.toBeInTheDocument();
+    expect(within(returning!).getByText(/being returned to it/)).toBeInTheDocument();
+    expect(within(granted!).queryByRole("button", { name: "Convert to credit" })).not.toBeInTheDocument();
+    expect(within(granted!).getByText("May already be credit: see Out of step with the app")).toBeInTheDocument();
+    expect(within(await screen.findByRole("region", { name: "Out of step with the app" })).getByRole("listitem")).toHaveTextContent(/may be the same money.*123\.45/);
+    fireEvent.click(within(partly!).getByRole("button", { name: "Convert to credit" }));
+    expect(within(partly!).getByLabelText("Amount ($)")).toHaveValue("23.45");
+    expect(within(partly!).getByText(/an earlier ordinary grant to this member may be the same money/)).toBeInTheDocument();
   });
 });

@@ -138,6 +138,7 @@ const CASH_CREDIT_QUEUE_FIELDS = {
     problems: { kind: true, bookingId: true, cents: true, message: true, operationId: true },
     mismatches: { kind: true, cents: true, message: true },
     convertibleCents: true,
+    convertLimitedBy: true,
   },
   refreshedAt: true,
 } as const satisfies ConnectionShapeFor<XeroCashCreditQueue>;

@@ -12,7 +12,7 @@ const h = vi.hoisted(() => ({
   client: vi.fn(),
   // #5204: what the app's credit says each document backs; proved in `xero-cash-credit-backing.test.ts`.
   backing: vi.fn(async (_db: unknown, ids: readonly string[]) =>
-    new Map(ids.map((id) => [id, { freeCentsByMember: new Map<string, number>(), unallocatedHeldCents: 0, deductedCents: 0, lastSliceChangeAt: null, returningCents: 0 }]))),
+    new Map(ids.map((id) => [id, { freeCentsByMember: new Map<string, number>(), unallocatedHeldCents: 0, deductedCents: 0, lastSliceChangeAt: null, returningCents: 0, earlierOwnMoneyGrantCents: 0 }]))),
 }));
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/prisma", () => ({ prisma: { xeroCashCredit: { findMany: h.findMany } } }));
@@ -365,8 +365,8 @@ describe("listXeroCashCreditQueue with a stubbed database (#5204)", () => {
 
   it("keeps a used-up document listed while app credit still names it, with the mismatch and nothing left to convert", async () => {
     h.backing.mockResolvedValueOnce(new Map([
-      ["row-op-1", { freeCentsByMember: new Map([["m1", 3_000]]), unallocatedHeldCents: 0, deductedCents: 0, lastSliceChangeAt: null, returningCents: 0 }],
-      ["row-op-2", { freeCentsByMember: new Map([["m1", 2_000]]), unallocatedHeldCents: 0, deductedCents: 1_000, lastSliceChangeAt: null, returningCents: 0 }],
+      ["row-op-1", { freeCentsByMember: new Map([["m1", 3_000]]), unallocatedHeldCents: 0, deductedCents: 0, lastSliceChangeAt: null, returningCents: 0, earlierOwnMoneyGrantCents: 0 }],
+      ["row-op-2", { freeCentsByMember: new Map([["m1", 2_000]]), unallocatedHeldCents: 0, deductedCents: 1_000, lastSliceChangeAt: null, returningCents: 0, earlierOwnMoneyGrantCents: 0 }],
     ]));
     const used = { ...row("op-1", "contact-1", null), remainingCents: 0 };
     const deducted = { ...row("op-2", "contact-1", null), remainingCents: 5_000 };
@@ -384,6 +384,22 @@ describe("listXeroCashCreditQueue with a stubbed database (#5204)", () => {
     expect(queue.rows.map((r) => [r.xeroDocumentId, r.mismatches.map((m) => [m.kind, m.cents]), r.convertibleCents])).toEqual([
       ["op-1", [["XERO_HOLDS_LESS", 3_000]], 0],
       ["op-2", [["APP_HOLDS_LESS", 1_000]], 3_000],
+    ]);
+  });
+
+  it("flags an open document an earlier own-money grant may already have credited, and offers none of it to convert", async () => {
+    // #5204 (named acceptance item, 22 Nov 2026): $300 granted as "Member's own money", and the same $300 still open in Xero.
+    h.backing.mockResolvedValueOnce(new Map([
+      ["row-op-1", { freeCentsByMember: new Map<string, number>(), unallocatedHeldCents: 0, deductedCents: 0, lastSliceChangeAt: null, returningCents: 0, earlierOwnMoneyGrantCents: 30_000 }],
+    ]));
+    const open = { ...row("op-1", "contact-1", null), remainingCents: 30_000 };
+    const stub = queueDb([open], { lastSuccessfulSyncAt: READ_AT }, [{ id: "m1", firstName: "Aroha", lastName: "Ngata", email: "a@example.test", xeroContactId: "contact-1" }]);
+
+    const queue = await listXeroCashCreditQueue(stub as never);
+
+    expect(h.backing).toHaveBeenLastCalledWith(stub, ["row-op-1"]);
+    expect(queue.rows.map((r) => [r.mismatches.map((m) => [m.kind, m.cents]), r.convertibleCents, r.convertLimitedBy])).toEqual([
+      [[["EARLIER_OWN_MONEY_GRANT", 30_000]], 0, "EARLIER_OWN_MONEY_GRANT"],
     ]);
   });
 

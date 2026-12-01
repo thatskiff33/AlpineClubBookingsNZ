@@ -40,7 +40,7 @@ import { utcDateOnlyString } from "@/lib/club-time/intl";
 import { memberDisplayName } from "@/lib/member-serialization";
 import { callXeroApi, getAuthenticatedXeroClient } from "@/lib/xero-api-client";
 import { listXeroCashCreditProblems, type XeroCashCreditProblem } from "@/lib/xero-cash-credit-problems";
-import { backedCentsXeroHolds, loadXeroCashCreditBacking } from "@/lib/xero-cash-credit-backing";
+import { conversionRoom, loadXeroCashCreditBacking, type ConversionLimit } from "@/lib/xero-cash-credit-backing";
 import { loadBackingMemberContacts, xeroCashCreditMismatches, type XeroCashCreditMismatch } from "@/lib/xero-cash-credit-mismatches";
 import { getXeroErrorStatusCode } from "@/lib/xero-error-shape";
 import { xeroCalendarDateAsDateOnly } from "@/lib/xero-provider-dates";
@@ -343,10 +343,12 @@ export interface XeroCashCreditQueueRow {
   /** Where the app's credit and Xero's balance disagree (#5204, owner decision 3). */
   mismatches: XeroCashCreditMismatch[];
   /**
-   * What is left to convert at the last refresh: the balance less the credit
-   * already converted from it that Xero still holds. Approval re-reads Xero.
+   * What is left to convert at the last refresh (`conversionRoom`, the rule
+   * the conversion's cap reads). Approval re-reads Xero.
    */
   convertibleCents: number;
+  /** What holds part or all of the balance back from conversion, or null when nothing does. */
+  convertLimitedBy: ConversionLimit | null;
 }
 
 export interface XeroCashCreditQueue {
@@ -354,8 +356,6 @@ export interface XeroCashCreditQueue {
   /** When the newest complete refresh began, or null before the first one. */
   refreshedAt: Date | null;
 }
-
-const backedCentsOf = (backing: Parameters<typeof backedCentsXeroHolds>[0] | undefined) => (backing ? backedCentsXeroHolds(backing) : 0);
 
 /** One line per booking and cause: two lots backed by one document share a booking's failure. */
 function queueProblemsOf(problems: XeroCashCreditProblem[]): XeroCashCreditQueueProblem[] {
@@ -366,6 +366,12 @@ function queueProblemsOf(problems: XeroCashCreditProblem[]): XeroCashCreditQueue
     merged.set(key, seen ? { ...seen, cents: seen.cents + cents } : { kind, bookingId, cents, message, operationId: operation?.id ?? null });
   }
   return [...merged.values()];
+}
+
+/** The row's room to convert, as the conversion's cap works it out. */
+function convertibleOf(remainingCents: number, backing: Parameters<typeof conversionRoom>[1]) {
+  const room = conversionRoom(remainingCents, backing);
+  return { convertibleCents: room.cents, convertLimitedBy: room.limitedBy };
 }
 
 /**
@@ -381,23 +387,11 @@ export async function listXeroCashCreditQueue(db: typeof prisma = prisma): Promi
     select: { xeroCashCreditId: true },
     distinct: ["xeroCashCreditId"],
   })).flatMap((row) => (row.xeroCashCreditId ? [row.xeroCashCreditId] : []));
-  const backings = await loadXeroCashCreditBacking(db, backedIds);
-  const backedDocuments = backedIds.length === 0 ? [] : await db.xeroCashCredit.findMany({
-    where: { id: { in: backedIds } },
-    select: { id: true, kind: true, xeroContactId: true, remainingCents: true, syncedAt: true },
-  });
-  const contactByMember = await loadBackingMemberContacts(db, backings.values());
-  const mismatchesById = new Map(backedDocuments.map((document) => [
-    document.id,
-    xeroCashCreditMismatches(document, backings.get(document.id)!, contactByMember),
-  ] as const));
-  const flaggedIds = [...new Set([
-    ...problems.map((problem) => problem.xeroCashCreditId),
-    ...[...mismatchesById].flatMap(([id, mismatches]) => (mismatches.length > 0 ? [id] : [])),
-  ])];
-  const [documents, cursor] = await Promise.all([
+  const flaggableIds = [...new Set([...backedIds, ...problems.map((problem) => problem.xeroCashCreditId)])];
+  // Every document the queue could list: open ones, and any credit or a problem names.
+  const [candidates, cursor] = await Promise.all([
     db.xeroCashCredit.findMany({
-      where: flaggedIds.length === 0 ? { remainingCents: { gt: 0 } } : { OR: [{ remainingCents: { gt: 0 } }, { id: { in: flaggedIds } }] },
+      where: flaggableIds.length === 0 ? { remainingCents: { gt: 0 } } : { OR: [{ remainingCents: { gt: 0 } }, { id: { in: flaggableIds } }] },
       orderBy: [{ documentDate: { sort: "asc", nulls: "last" } }, { xeroDocumentId: "asc" }],
     }),
     db.xeroSyncCursor.findUnique({
@@ -405,6 +399,17 @@ export async function listXeroCashCreditQueue(db: typeof prisma = prisma): Promi
       select: { lastSuccessfulSyncAt: true },
     }),
   ]);
+  // Open documents too: an earlier ordinary grant can flag one no credit names yet.
+  const backings = await loadXeroCashCreditBacking(db, candidates.map((document) => document.id));
+  const contactByMember = await loadBackingMemberContacts(db, backings.values());
+  const mismatchesById = new Map(candidates.map((document) => [
+    document.id,
+    xeroCashCreditMismatches(document, backings.get(document.id)!, contactByMember),
+  ] as const));
+  const problemIds = new Set(problems.map((problem) => problem.xeroCashCreditId));
+  // A used-up document stays listed while it carries a problem or a mismatch.
+  const documents = candidates.filter((document) =>
+    document.remainingCents > 0 || problemIds.has(document.id) || (mismatchesById.get(document.id)?.length ?? 0) > 0);
   const contactIds = [...new Set(documents.map((document) => document.xeroContactId))];
   const members = contactIds.length === 0 ? [] : await db.member.findMany({
     where: { xeroContactId: { in: contactIds } },
@@ -427,7 +432,7 @@ export async function listXeroCashCreditQueue(db: typeof prisma = prisma): Promi
         member: member ? { id: member.id, name: memberDisplayName(member) } : null,
         problems: queueProblemsOf(problems.filter((problem) => problem.xeroCashCreditId === document.id)),
         mismatches: mismatchesById.get(document.id) ?? [],
-        convertibleCents: Math.max(0, document.remainingCents - backedCentsOf(backings.get(document.id))),
+        ...convertibleOf(document.remainingCents, backings.get(document.id)),
       };
     }),
   };

@@ -6,15 +6,17 @@
  * backed by the document and raises no credit note: the money is already the
  * member's, in Xero, and is spent by allocating the document (`INV-PAY-167`).
  *
- * THE CAP. A conversion may take no more than the document's balance in Xero
- * less the credit already converted from it that Xero still holds
- * (`backedCentsXeroHolds`). A request is checked against the last refresh when
+ * THE CAP. A conversion may take no more than the room to convert
+ * (`conversionRoom`, `xero-cash-credit-backing.ts`): the document's balance in
+ * Xero less the credit already converted from it that Xero still holds, less
+ * ordinary "member's own money" grants that may already be the same money
+ * (`xero-cash-credit-earlier-grants.ts`). A request is checked against the last refresh when
  * it is made. Approval reads the document fresh from Xero, before its
  * transaction, then re-checks under the DOCUMENT'S advisory key
  * ({@link lockXeroCashCreditDocument}), so two approvals of conversions of one
  * document, even for two members after a merge, cannot both fit under one
  * balance (`INV-PAY-169`). While credit from the document is on its way back
- * after a cancel, nothing is converted: the return removes the allocation in
+ * after a cancel, the room is none: the return removes the allocation in
  * Xero before it records that, so neither side can be read as settled.
  *
  * WHO. The document's contact must be the member's linked Xero contact, now,
@@ -26,7 +28,7 @@ import type { ClubFormat } from "@/lib/club-format";
 import { MemberCreditValidationError } from "@/lib/policies/member-credit";
 import { prisma } from "@/lib/prisma";
 import { formatCents } from "@/lib/utils";
-import { backedCentsXeroHolds, loadXeroCashCreditBacking } from "@/lib/xero-cash-credit-backing";
+import { conversionRoom, loadXeroCashCreditBacking, XeroCashCreditBackingChangedError } from "@/lib/xero-cash-credit-backing";
 import { XERO_CASH_CREDIT_KIND_WORD as KIND_WORD } from "@/lib/xero-cash-credit-problems";
 import { readXeroCashCreditDocument, type XeroCashCreditDocument, type XeroCashCreditReader } from "@/lib/xero-cash-credits";
 
@@ -51,8 +53,7 @@ type DocumentReading = Pick<XeroCashCreditDocument, "xeroContactId" | "currencyC
 
 /**
  * Refuse a conversion of `amountCents` the reading does not allow: another
- * contact, another currency, or more than is left once the credit already
- * converted from the document is taken off. Under the document key at
+ * contact, another currency, or more than the room to convert. Under the document key at
  * approval; a best-effort check against the snapshot when the request is made.
  */
 async function assertConversionFits(
@@ -72,21 +73,30 @@ async function assertConversionFits(
       `This ${word} is in ${input.reading.currencyCode}, not the club's currency, so it cannot become credit.`,
     );
   }
-  const backing = (await loadXeroCashCreditBacking(tx, [input.xeroCashCreditId], { allocatedSince: input.allocatedSince })).get(input.xeroCashCreditId);
-  if (backing && backing.returningCents > 0) {
-    // Mid-return, Xero's balance and the app's records disagree by the slice's cents in either direction.
-    throw new MemberCreditValidationError(
-      `Credit from this ${word} is still being returned to it after a cancellation. Convert it once the return has finished.`,
-    );
+  let backing;
+  try {
+    backing = (await loadXeroCashCreditBacking(tx, [input.xeroCashCreditId], { allocatedSince: input.allocatedSince })).get(input.xeroCashCreditId);
+  } catch (error) {
+    if (error instanceof XeroCashCreditBackingChangedError) throw new MemberCreditValidationError(error.message);
+    throw error;
   }
-  const roomCents = Math.max(0, input.reading.remainingCents - (backing ? backedCentsXeroHolds(backing) : 0));
-  if (input.amountCents > roomCents) {
-    throw new MemberCreditValidationError(
-      roomCents === 0
-        ? `Nothing of this ${word} is left to convert: Xero's balance is already credit in the app.`
-        : `Only ${formatCents(roomCents, format)} of this ${word} is left to convert.`,
-    );
+  const room = conversionRoom(input.reading.remainingCents, backing);
+  if (input.amountCents <= room.cents) return;
+  throw new MemberCreditValidationError(conversionRefusal(word, room, format));
+}
+
+/** Why the room is short, in the words the officer sees (the queue says the same of a row it will not offer). */
+function conversionRefusal(word: string, room: ReturnType<typeof conversionRoom>, format: ClubFormat): string {
+  if (room.limitedBy === "RETURNING") {
+    return `Credit from this ${word} is still being returned to it after a cancellation. Convert it once the return has finished.`;
   }
+  if (room.limitedBy === "EARLIER_OWN_MONEY_GRANT") {
+    const left = room.cents === 0 ? `None of this ${word} can be converted` : `Only ${formatCents(room.cents, format)} of this ${word} can be converted`;
+    return `${left}: since its date this member was granted ordinary credit that may be the same money (as "Member's own money", or before grants named an account). If that grant was for this ${word}, the member already has the credit. If it was for other money, finance applies the rest of the ${word} by hand in Xero.`;
+  }
+  return room.cents === 0
+    ? `Nothing of this ${word} is left to convert: Xero's balance is already credit in the app.`
+    : `Only ${formatCents(room.cents, format)} of this ${word} is left to convert.`;
 }
 
 async function documentRow(db: Pick<Prisma.TransactionClient, "xeroCashCredit">, xeroCashCreditId: string) {

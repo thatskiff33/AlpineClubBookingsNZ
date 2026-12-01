@@ -4,7 +4,7 @@ import { matchesWhere } from "./support/prisma-where";
 
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 
-import { backedCentsXeroHolds, loadXeroCashCreditBacking } from "@/lib/xero-cash-credit-backing";
+import { backedCentsXeroHolds, conversionRoom, loadXeroCashCreditBacking, roomToConvertCents, XeroCashCreditBackingChangedError, type XeroCashCreditBacking } from "@/lib/xero-cash-credit-backing";
 import { loadFreeCreditLots } from "@/lib/xero-applied-credit-lots";
 
 // #5204: what each Xero overpayment still backs in the app, the one figure the
@@ -16,10 +16,23 @@ const lot = (id: string, memberId: string, amountCents: number, xeroCashCreditId
   outsideSpendConvergedAt: null, openingCreditBatch: null, createdAt: READ_AT,
 });
 const slice = (memberCreditId: string, heldCents: number, xeroAllocationId: string | null, updatedAt: Date): Row => ({
-  memberCreditId, xeroCashCreditId: "P", appliedToBookingId: `booking-${memberCreditId}`, heldCents, returningCents: 0, xeroAllocationId, updatedAt,
+  id: `slice-${memberCreditId}-${heldCents}`, memberCreditId, xeroCashCreditId: "P", appliedToBookingId: `booking-${memberCreditId}`, heldCents, returningCents: 0,
+  generation: 1, xeroAllocationId, updatedAt,
 });
+const DOCUMENTS: Row[] = [
+  { id: "P", xeroContactId: "contact-1", documentDate: new Date("2026-06-10T00:00:00.000Z") },
+  { id: "Q", xeroContactId: "contact-2", documentDate: null },
+];
 
-function stub(credits: Row[], slices: Row[]) {
+interface StubOptions {
+  members?: Row[];
+  grants?: Row[];
+  /** Called on each read of the slices, so a test can change them between reads. */
+  onSliceRead?: (read: number) => void;
+}
+
+function stub(credits: Row[], slices: Row[], options: StubOptions = {}) {
+  let sliceReads = 0;
   const pick = (rows: Row[], where: unknown) => rows.filter((row) => matchesWhere(row, where as Record<string, unknown>));
   const sum = (rows: Row[], by: string[], field: string) => {
     const groups = new Map<string, Row[]>();
@@ -36,10 +49,18 @@ function stub(credits: Row[], slices: Row[]) {
     },
     memberCreditNoteAllocation: { groupBy: async () => [] },
     memberCreditCashAllocation: {
-      findMany: async ({ where }: { where: unknown }) => pick(slices, where),
+      findMany: async ({ where }: { where: unknown }) => {
+        options.onSliceRead?.(++sliceReads);
+        return pick(slices, where).map((row) => ({ ...row }));
+      },
       groupBy: async ({ by, where, _sum }: { by: string[]; where: unknown; _sum: Record<string, true> }) => sum(pick(slices, where), by, Object.keys(_sum)[0]!),
     },
     memberCreditCashReturn: { groupBy: async () => [] },
+    xeroCashCredit: { findMany: async ({ where }: { where: unknown }) => pick(DOCUMENTS, where) },
+    member: { findMany: async ({ where }: { where: unknown }) => pick(options.members ?? [], where) },
+    adminCreditAdjustmentRequest: { findMany: async ({ where }: { where: unknown }) => pick(options.grants ?? [], where) },
+    // The club's calendar: grants approved before New Zealand's midnight fall on the day before in UTC.
+    clubTimeSettings: { findUnique: async () => ({ timeZone: "Pacific/Auckland" }) },
   } as unknown as Prisma.TransactionClient;
 }
 
@@ -78,6 +99,78 @@ describe("loadXeroCashCreditBacking", () => {
   it("gives an empty backing to a document no credit names", async () => {
     const backing = (await loadXeroCashCreditBacking(stub(credits, slices), ["Q"])).get("Q")!;
     expect(backedCentsXeroHolds(backing)).toBe(0);
+  });
+});
+
+describe("loadXeroCashCreditBacking: a slice that changes between its reads (#5204 review)", () => {
+  const credits = [lot("lot-1", "m1", 3_000, "P")];
+
+  it("reads the lots again when a return clears between the slice reads, so its cents are never missed", async () => {
+    // A return of 1,000 is on its way back when the read begins and clears before the second slice read.
+    const slices = [{ ...slice("lot-1", 0, null, READ_AT), returningCents: 1_000 }];
+    const backing = (await loadXeroCashCreditBacking(stub(credits, slices, {
+      onSliceRead: (read) => {
+        if (read === 2) Object.assign(slices[0]!, { returningCents: 0, generation: 2 });
+      },
+    }), ["P"])).get("P")!;
+    // The second attempt reads the cleared slice and the lot with the 1,000 back as free credit.
+    expect(backing.returningCents).toBe(0);
+    expect(backedCentsXeroHolds(backing)).toBe(3_000);
+  });
+
+  it("gives up, changing nothing, when the slices keep changing", async () => {
+    const slices = [slice("lot-1", 1_000, null, READ_AT)];
+    const db = stub(credits, slices, { onSliceRead: (read) => Object.assign(slices[0]!, { generation: read }) });
+    await expect(loadXeroCashCreditBacking(db, ["P"])).rejects.toBeInstanceOf(XeroCashCreditBackingChangedError);
+  });
+});
+
+describe("earlier member's-own-money grants (#5204, named acceptance item of 22 Nov 2026)", () => {
+  const members = [{ id: "m1", xeroContactId: "contact-1" }];
+  const grant = (id: string, amountCents: number, reviewedAt: string, extra: Row = {}): Row => ({
+    id, memberId: "m1", amountCents, status: "APPROVED", xeroCashCreditId: null, grantAccount: "MEMBER_OWN_MONEY", reviewedAt: new Date(reviewedAt), createdAt: new Date(reviewedAt), ...extra,
+  });
+  const grants = [
+    grant("own-money", 30_000, "2026-06-09T13:00:00.000Z"), // 10 Jun 01:00 in New Zealand: on the document's date
+    grant("before-choice", 500, "2026-06-20T00:00:00.000Z", { grantAccount: null }),
+    grant("before-the-money", 700, "2026-06-09T11:00:00.000Z"), // 9 Jun 23:00 in New Zealand
+    grant("goodwill", 900, "2026-06-20T00:00:00.000Z", { grantAccount: "GOODWILL" }),
+    grant("pending", 1_100, "2026-06-20T00:00:00.000Z", { status: "PENDING" }),
+    grant("a-conversion", 1_300, "2026-06-20T00:00:00.000Z", { grantAccount: null, xeroCashCreditId: "P" }),
+    grant("a-deduction", -1_500, "2026-06-20T00:00:00.000Z", { grantAccount: null }),
+  ];
+
+  it("counts own-money and pre-choice grants to the contact's member approved on or after the document's date in the club's calendar", async () => {
+    const backings = await loadXeroCashCreditBacking(stub([], [], { members, grants }), ["P", "Q"]);
+    expect(backings.get("P")!.earlierOwnMoneyGrantCents).toBe(30_500);
+    // Another contact's document counts none of them.
+    expect(backings.get("Q")!.earlierOwnMoneyGrantCents).toBe(0);
+  });
+
+  it("holds an earlier grant back from conversion, and names it as the limit", async () => {
+    // A $300 transfer granted as own money, and the same $300 still open in Xero.
+    const backing = (await loadXeroCashCreditBacking(stub([], [], { members, grants: [grants[0]!] }), ["P"])).get("P")!;
+    expect(conversionRoom(30_000, backing)).toEqual({ cents: 0, limitedBy: "EARLIER_OWN_MONEY_GRANT" });
+    expect(conversionRoom(50_000, backing)).toEqual({ cents: 20_000, limitedBy: "EARLIER_OWN_MONEY_GRANT" });
+  });
+});
+
+describe("conversionRoom: the one room-to-convert rule (#5204 review, INV-SSOT)", () => {
+  const backing = (over: Partial<XeroCashCreditBacking> = {}): XeroCashCreditBacking => ({
+    freeCentsByMember: new Map(), unallocatedHeldCents: 0, deductedCents: 0, lastSliceChangeAt: null, returningCents: 0, earlierOwnMoneyGrantCents: 0, ...over,
+  });
+
+  it("is the whole balance with nothing converted, and none while any credit is returning", () => {
+    expect(conversionRoom(5_000, undefined)).toEqual({ cents: 5_000, limitedBy: null });
+    expect(conversionRoom(5_000, backing())).toEqual({ cents: 5_000, limitedBy: null });
+    expect(conversionRoom(5_000, backing({ returningCents: 1 }))).toEqual({ cents: 0, limitedBy: "RETURNING" });
+  });
+
+  it("takes off the converted credit Xero still holds, then earlier grants", () => {
+    const converted = backing({ freeCentsByMember: new Map([["m1", 1_000]]), unallocatedHeldCents: 500 });
+    expect(conversionRoom(5_000, converted)).toEqual({ cents: 3_500, limitedBy: "ALREADY_CREDIT" });
+    expect(roomToConvertCents(5_000, { ...converted, earlierOwnMoneyGrantCents: 3_000 })).toBe(500);
+    expect(conversionRoom(1_000, converted)).toEqual({ cents: 0, limitedBy: "ALREADY_CREDIT" });
   });
 });
 

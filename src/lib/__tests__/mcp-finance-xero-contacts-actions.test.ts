@@ -396,6 +396,7 @@ describe("cash credits", () => {
         problems: [{ kind: "RETURN_FAILED", bookingId: "booking-3", cents: 4_500, message: "Xero refused to return this credit: voided", operationId: "operation-9" }],
         mismatches: [{ kind: "APP_HOLDS_LESS", cents: 1_000, message: "Credit from this overpayment was deducted in the app, but Xero still holds the money on the overpayment." }],
         convertibleCents: 3_500,
+        convertLimitedBy: "ALREADY_CREDIT",
       },
     ],
   };

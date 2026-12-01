@@ -24,7 +24,7 @@ import type { Prisma, XeroCashCreditKind } from "@prisma/client";
 import { backedCentsXeroHolds, type XeroCashCreditBacking } from "@/lib/xero-cash-credit-backing";
 import { XERO_CASH_CREDIT_KIND_WORD as KIND_WORD } from "@/lib/xero-cash-credit-problems";
 
-export const XERO_CASH_CREDIT_MISMATCH_KINDS = ["APP_HOLDS_LESS", "XERO_HOLDS_LESS", "CREDIT_ON_OTHER_CONTACT"] as const;
+export const XERO_CASH_CREDIT_MISMATCH_KINDS = ["APP_HOLDS_LESS", "XERO_HOLDS_LESS", "CREDIT_ON_OTHER_CONTACT", "EARLIER_OWN_MONEY_GRANT"] as const;
 
 export type XeroCashCreditMismatchKind = (typeof XERO_CASH_CREDIT_MISMATCH_KINDS)[number];
 
@@ -82,6 +82,15 @@ export function xeroCashCreditMismatches(
       kind: "CREDIT_ON_OTHER_CONTACT",
       cents: elsewhereCents,
       message: `Credit backed by this ${word} now belongs to a member whose Xero contact is not the ${word}'s, for example after a member merge. Xero will not apply it to that member's invoices; finance needs to resolve the contact in Xero.`,
+    });
+  }
+  // Of what Xero holds beyond the converted credit, the cents an earlier grant may already have given the member.
+  const maybeTwiceCents = Math.min(backing.earlierOwnMoneyGrantCents, Math.max(0, document.remainingCents - appCents));
+  if (maybeTwiceCents > 0) {
+    mismatches.push({
+      kind: "EARLIER_OWN_MONEY_GRANT",
+      cents: maybeTwiceCents,
+      message: `Since this ${word}'s date the member was granted ordinary credit that may be the same money (as "Member's own money", or before grants named an account), so it is held back from conversion. If the grant was for this ${word}, the member already has the credit: do not convert it, and resolve the ${word} in Xero. If the grant was for other money, apply the ${word} by hand in Xero.`,
     });
   }
   return mismatches;

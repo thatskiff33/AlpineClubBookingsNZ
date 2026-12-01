@@ -2,8 +2,9 @@
  * #5204: what the app says each Xero overpayment or prepayment still backs.
  * One loader, read by the conversion's cap (`xero-cash-credit-conversion.ts`)
  * and by the finance queue's mismatch flags (`xero-cash-credit-mismatches.ts`),
- * so the two can never disagree about how much of a document is already the
- * app's (`INV-SSOT`). It reads the app's records only and never calls Xero.
+ * and one room-to-convert rule ({@link conversionRoom}) both read, so the two
+ * can never disagree about how much of a document is already the app's
+ * (`INV-SSOT`). It reads the app's records only and never calls Xero.
  *
  * Of a document's credit, Xero still holds on the document:
  * - the free credit of every lot it backs, whichever member now holds the lot
@@ -13,13 +14,16 @@
  * Cents allocated in Xero have left the document there. Cents on their way
  * back are neither: the return removes the whole allocation in Xero before it
  * records the removal, so for a moment Xero holds a returning slice's held and
- * returning cents while the app counts neither. A reader that must not
- * over-count waits until no slice on the document is returning
- * (`returningCents`).
+ * returning cents while the app counts neither. Nothing is converted while any
+ * slice on the document is returning (`returningCents`).
+ *
+ * Ordinary credit an officer granted earlier that may be the same money
+ * (`xero-cash-credit-earlier-grants.ts`) is held back from conversion too.
  */
 import type { Prisma } from "@prisma/client";
 import { loadFreeCreditLots } from "@/lib/xero-applied-credit-lots";
 import { CASH_CREDIT_DEDUCTION_WHERE } from "@/lib/xero-cash-credit-deductions";
+import { earlierOwnMoneyGrantCentsByDocument } from "@/lib/xero-cash-credit-earlier-grants";
 
 export interface XeroCashCreditBacking {
   /** Free backed credit per member holding a lot on the document. */
@@ -32,6 +36,8 @@ export interface XeroCashCreditBacking {
   lastSliceChangeAt: Date | null;
   /** Cents on their way back to the document after a cancel, not yet recorded as returned. */
   returningCents: number;
+  /** Ordinary "member's own money" grants that may already be this document's money. */
+  earlierOwnMoneyGrantCents: number;
 }
 
 /** The cents of a document's credit that Xero should still hold on it. */
@@ -41,17 +47,69 @@ export function backedCentsXeroHolds(backing: XeroCashCreditBacking): number {
   return free + backing.unallocatedHeldCents;
 }
 
+/** Why a document cannot all be converted: credit returning to it, credit already converted, or an earlier grant. */
+export type ConversionLimit = "RETURNING" | "ALREADY_CREDIT" | "EARLIER_OWN_MONEY_GRANT";
+
+/**
+ * THE ROOM TO CONVERT (`INV-PAY-169`): Xero's balance on the document, less
+ * the credit already converted from it that Xero still holds, less earlier
+ * ordinary grants that may be the same money; none at all while credit is on
+ * its way back to it. The conversion's cap and the finance queue both read it.
+ * `limitedBy` names what took the most recent cents off, or null when the
+ * whole balance can be converted.
+ */
+export function conversionRoom(remainingCents: number, backing: XeroCashCreditBacking | undefined): { cents: number; limitedBy: ConversionLimit | null } {
+  const balance = Math.max(0, remainingCents);
+  if (!backing) return { cents: balance, limitedBy: null };
+  // Mid-return, Xero's balance and the app's records disagree by the slice's cents in either direction.
+  if (backing.returningCents > 0) return { cents: 0, limitedBy: "RETURNING" };
+  const afterConverted = Math.max(0, balance - backedCentsXeroHolds(backing));
+  const cents = Math.max(0, afterConverted - backing.earlierOwnMoneyGrantCents);
+  if (cents < afterConverted) return { cents, limitedBy: "EARLIER_OWN_MONEY_GRANT" };
+  return { cents, limitedBy: cents < balance ? "ALREADY_CREDIT" : null };
+}
+
+/** {@link conversionRoom}'s cents. */
+export function roomToConvertCents(remainingCents: number, backing: XeroCashCreditBacking | undefined): number {
+  return conversionRoom(remainingCents, backing).cents;
+}
+
+/** The document's slices kept changing while the backing was read; the caller tries again later. */
+export class XeroCashCreditBackingChangedError extends Error {
+  override readonly name = "XeroCashCreditBackingChangedError";
+}
+
+/** Reads of the lots between two equal reads of the slices before the loader gives up. */
+const BACKING_READ_ATTEMPTS = 3;
+
 const emptyBacking = (): XeroCashCreditBacking => ({
   freeCentsByMember: new Map(),
   unallocatedHeldCents: 0,
   deductedCents: 0,
   lastSliceChangeAt: null,
   returningCents: 0,
+  earlierOwnMoneyGrantCents: 0,
 });
 
+type BackingSlice = {
+  id: string;
+  xeroCashCreditId: string;
+  heldCents: number;
+  returningCents: number;
+  generation: number;
+  xeroAllocationId: string | null;
+  updatedAt: Date;
+};
+
+const sliceStamp = (slices: readonly BackingSlice[]) =>
+  JSON.stringify([...slices].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+    .map((slice) => [slice.id, slice.heldCents, slice.returningCents, slice.generation, slice.xeroAllocationId, slice.updatedAt.getTime()]));
+
 /**
- * Per document id (`XeroCashCredit.id`), what its credit backs. A document no
- * credit names maps to an empty backing.
+ * Per document id (`XeroCashCredit.id`), what its credit backs, and the
+ * earlier grants that may be its money. A document no credit names backs
+ * nothing. Throws {@link XeroCashCreditBackingChangedError} when its slices
+ * keep changing under the read.
  *
  * `allocatedSince`: a slice whose allocation was recorded at or after this
  * instant still counts as unallocated. The conversion passes the moment it
@@ -67,26 +125,42 @@ export async function loadXeroCashCreditBacking(
   const byDocument = new Map(xeroCashCreditIds.map((id) => [id, emptyBacking()] as const));
   if (xeroCashCreditIds.length === 0) return byDocument;
   const ids = [...xeroCashCreditIds];
-  const owners = await db.memberCredit.findMany({
-    where: { xeroCashCreditId: { in: ids }, amountCents: { gt: 0 } },
-    select: { memberId: true },
-    distinct: ["memberId"],
+  const readSlices = (): Promise<BackingSlice[]> => db.memberCreditCashAllocation.findMany({
+    where: { xeroCashCreditId: { in: ids } },
+    select: { id: true, xeroCashCreditId: true, heldCents: true, returningCents: true, generation: true, xeroAllocationId: true, updatedAt: true },
   });
-  // Lots before slices: a holder the caller's keys do not cover may plan a spend
-  // in between, and its cents are then counted twice (free, then held), never
-  // missed. Twice only ever lowers the room to convert.
-  const lots = await loadFreeCreditLots(db, owners.map((owner) => owner.memberId));
-  const [slices, deductions] = await Promise.all([
-    db.memberCreditCashAllocation.findMany({
-      where: { xeroCashCreditId: { in: ids } },
-      select: { xeroCashCreditId: true, heldCents: true, returningCents: true, xeroAllocationId: true, updatedAt: true },
-    }),
+  // The lots are read through `cashCentsDrawnByLot` (held and returning cents both drawn) and
+  // the slices in their own statements. A holder the caller's keys do not cover can spend, or a
+  // return can clear, between them: a clear would leave its cents counted as drawn on the lot
+  // and as nothing on the slice, so missed. So the slices are read before and after the lots,
+  // and the lots read again until both reads agree.
+  let read: { slices: BackingSlice[]; lots: Awaited<ReturnType<typeof loadFreeCreditLots>> } | null = null;
+  for (let attempt = 0; attempt < BACKING_READ_ATTEMPTS && !read; attempt += 1) {
+    const before = await readSlices();
+    const owners = await db.memberCredit.findMany({
+      where: { xeroCashCreditId: { in: ids }, amountCents: { gt: 0 } },
+      select: { memberId: true },
+      distinct: ["memberId"],
+    });
+    const lots = await loadFreeCreditLots(db, owners.map((owner) => owner.memberId));
+    const after = await readSlices();
+    if (sliceStamp(before) === sliceStamp(after)) read = { slices: after, lots };
+  }
+  if (!read) throw new XeroCashCreditBackingChangedError("Credit from this Xero overpayment or prepayment kept changing while it was read. Try again shortly.");
+  const { slices, lots } = read;
+  const [deductions, documents] = await Promise.all([
     db.memberCredit.groupBy({
       by: ["xeroCashCreditId"],
       where: { ...CASH_CREDIT_DEDUCTION_WHERE, xeroCashCreditId: { in: ids } },
       _sum: { amountCents: true },
     }),
+    db.xeroCashCredit.findMany({ where: { id: { in: ids } }, select: { id: true, xeroContactId: true, documentDate: true } }),
   ]);
+  const earlierGrants = await earlierOwnMoneyGrantCentsByDocument(db, documents);
+  for (const [id, cents] of earlierGrants) {
+    const backing = byDocument.get(id);
+    if (backing) backing.earlierOwnMoneyGrantCents = cents;
+  }
   for (const [memberId, { lots: free }] of lots) {
     for (const lot of free) {
       const backing = lot.xeroCashCreditId ? byDocument.get(lot.xeroCashCreditId) : undefined;
