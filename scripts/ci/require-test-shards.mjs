@@ -1,7 +1,7 @@
 import { performance } from "node:perf_hooks";
 
 import { escapeRegex } from "./escape-regex.mjs";
-import { isRateLimited } from "../lib/github-rate-limit.mjs";
+import { isRateLimited, requestedWaitMs } from "../lib/github-rate-limit.mjs";
 import { isMainModule } from "../lib/is-main-module.mjs";
 
 // #3431: this is the sole required-check bridge for independent jobs.
@@ -152,28 +152,6 @@ export class TransientActionsApiError extends Error {
     this.name = "TransientActionsApiError";
     this.retryAfterMs = retryAfterMs;
   }
-}
-
-/**
- * The wait a rate-limited answer asks for, from its own headers only (never
- * this machine's clock): `Retry-After` in seconds or as a date, else the
- * primary limit's `x-ratelimit-reset` against the answer's `Date`.
- * Undefined when the answer does not say.
- */
-function requestedWaitMs(headers) {
-  const header = (name) => headers?.get?.(name) ?? null;
-  const sentAt = Date.parse(header("date") ?? "");
-  const retryAfter = header("retry-after");
-  if (retryAfter !== null) {
-    if (/^\d+$/.test(retryAfter.trim())) return Number(retryAfter.trim()) * 1000;
-    const until = Date.parse(retryAfter);
-    if (Number.isFinite(until) && Number.isFinite(sentAt)) return Math.max(0, until - sentAt);
-  }
-  const reset = header("x-ratelimit-reset");
-  if (header("x-ratelimit-remaining") === "0" && /^\d+$/.test(reset ?? "") && Number.isFinite(sentAt)) {
-    return Math.max(0, Number(reset) * 1000 - sentAt);
-  }
-  return undefined;
 }
 
 /** The error for a non-OK answer: transient for 5xx, 429 and a rate-limit 403, otherwise final. */
