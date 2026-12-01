@@ -42,7 +42,7 @@ export function SendHistoryCard({ refreshVersion }: { refreshVersion: number }) 
   const clubTime = useClubTime();
 
   const historyPage = useAdminQueuePage({ filterKey: "send-history" });
-  const { page, setPage, receive, beginLoad } = historyPage;
+  const { page, setPage, receive, fail, beginLoad } = historyPage;
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [loading, setLoading] = useState(true);
   // #4961: a failed history read is said, never shown as "No bulk
@@ -76,15 +76,17 @@ export function SendHistoryCard({ refreshVersion }: { refreshVersion: number }) 
         if (!isCurrent()) return;
         setHistory([]);
         setLoadError(message);
+        fail();
       }
     } catch {
       if (!isCurrent()) return;
       setHistory([]);
       setLoadError(ADMIN_LOAD_NETWORK_ERROR);
+      fail();
     } finally {
       if (isCurrent()) setLoading(false);
     }
-  }, [beginLoad, receive, page]);
+  }, [beginLoad, receive, fail, page]);
 
   // `refreshVersion` re-reads after a send even when the card is on page 1.
   useEffect(() => {
@@ -98,15 +100,16 @@ export function SendHistoryCard({ refreshVersion }: { refreshVersion: number }) 
         <CardDescription>Previous bulk communications</CardDescription>
       </CardHeader>
       <CardContent>
-        {loading ? (
-          <p className="text-sm text-muted-foreground">Loading...</p>
-        ) : loadError ? (
+        {/* The error stays mounted through its own retry (AdminLoadError). */}
+        {loadError ? (
           <AdminLoadError
             title="Send history could not be loaded"
             message={loadError}
-            onRetry={() => void fetchHistory()}
+            onRetry={() => fetchHistory()}
             data-testid="communications-history-load-error"
           />
+        ) : loading ? (
+          <p className="text-sm text-muted-foreground">Loading...</p>
         ) : history.length === 0 ? (
           <p className="text-sm text-muted-foreground">
             No bulk communications sent yet.

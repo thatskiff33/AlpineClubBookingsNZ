@@ -3,8 +3,11 @@
 import { useCallback, useEffect, useState } from "react";
 import { Camera, CheckCircle2, Trash2, Wrench } from "lucide-react";
 
+import { AdminLoadError } from "@/components/admin/admin-load-error";
 import { Pagination } from "@/components/admin/admin-pagination";
 import { useAdminQueuePage } from "@/components/admin/use-admin-queue-page";
+import { ADMIN_LOAD_FAILED_ERROR, ADMIN_LOAD_NETWORK_ERROR } from "@/lib/admin-query-error";
+import { apiErrorMessageFromResponse } from "@/lib/api-error-message";
 import {
   AdminViewOnlySectionBanner,
   ViewOnlyActionButton,
@@ -215,11 +218,14 @@ export function MaintenanceQueueSection() {
   const queuePage = useAdminQueuePage({
     filterKey: `${status}|${lodgeId}|${source}`,
   });
-  const { page, receive, beginLoad } = queuePage;
+  const { page, receive, fail, beginLoad } = queuePage;
 
   const [payload, setPayload] = useState<ListPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  // #4961, #5361: a failed list read is said in place of the rows, so the
+  // previous page's rows never sit under the pager of the page that failed.
+  const [listError, setListError] = useState<string | null>(null);
 
   const [detail, setDetail] = useState<DetailReport | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
@@ -234,18 +240,27 @@ export function MaintenanceQueueSection() {
       const params = new URLSearchParams({ status, source, page: String(page) });
       if (lodgeId !== "ALL") params.set("lodgeId", lodgeId);
       const res = await fetch(`/api/admin/maintenance-reports?${params.toString()}`);
-      if (!res.ok) throw new Error("Failed to load the maintenance queue");
-      const body = (await res.json()) as ListPayload;
       if (!isCurrent()) return; // a newer read owns the list
+      if (!res.ok) {
+        const message = await apiErrorMessageFromResponse(res, ADMIN_LOAD_FAILED_ERROR);
+        if (!isCurrent()) return;
+        setListError(message);
+        fail();
+        return;
+      }
+      const body = (await res.json()) as ListPayload;
+      if (!isCurrent()) return;
       setPayload(body);
+      setListError(null);
       receive(body, Array.isArray(body?.reports) ? body.reports.length : 0);
     } catch {
       if (!isCurrent()) return;
-      setError("The maintenance queue could not be loaded. Please try again.");
+      setListError(ADMIN_LOAD_NETWORK_ERROR);
+      fail();
     } finally {
       if (isCurrent()) setLoading(false);
     }
-  }, [beginLoad, receive, status, lodgeId, source, page]);
+  }, [beginLoad, receive, fail, status, lodgeId, source, page]);
 
   useEffect(() => {
     void load();
@@ -382,7 +397,15 @@ export function MaintenanceQueueSection() {
             </div>
           </div>
 
-          {loading ? (
+          {/* The error stays mounted through its own retry (AdminLoadError). */}
+          {listError ? (
+            <AdminLoadError
+              title="The maintenance queue could not be loaded"
+              message={listError}
+              onRetry={() => load()}
+              data-testid="maintenance-queue-load-error"
+            />
+          ) : loading ? (
             <div className="py-8 text-center">
               <Spinner />
             </div>
