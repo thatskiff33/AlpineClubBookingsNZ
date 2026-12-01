@@ -40,6 +40,8 @@ const MIN_EXCEPTION_REASON_LENGTH = 40;
 const UNREACHED_ALLOWED: Readonly<Record<string, string>> = {
   "src/lib/edit-financial-review.ts::raiseEditFinancialReviewTask":
     "Joins its caller's transaction and refuses the root client; no edit path calls it yet, so whichever caller lands is scanned then.",
+  "src/lib/member-money/internal/refund-census.ts::repairBookingRefundFamilies":
+    "#5438: the owner-run repair's only caller is `scripts/member-money-refund-reservations.ts` (outside `src/`), which opens each booking's transaction with LOCK1_HOLDER_TRANSACTION_BUDGET.",
 };
 
 const sources = lockCensusSources();

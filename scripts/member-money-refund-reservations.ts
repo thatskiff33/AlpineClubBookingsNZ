@@ -10,6 +10,7 @@
  */
 import { Prisma } from "@prisma/client";
 import { releaseCardRefundReservationByOperator } from "../src/lib/card-refund-reservation-operator";
+import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "../src/lib/db-transaction";
 import { readBookingRefundCensus, reconcileMadeRefundReservations, receiptPopulationPaymentIds, repairBookingRefundFamilies } from "../src/lib/member-money";
 import { isBookingJournalInactive, resolveBookingMoneyPostingContext } from "../src/lib/member-money/doors";
 import { prisma } from "../src/lib/prisma";
@@ -60,7 +61,8 @@ async function main() {
     // #5438: only the bookings the read-only census lists; each re-read under its own locks before anything posts.
     const listed = new Set((await census(paymentIds)).filter((f) => f.kind === "REFUND_PAYABLE_UNBALANCED").map((f) => f.bookingId));
     for (const bookingId of [...listed].sort()) {
-      posted += await prisma.$transaction((tx) => repairBookingRefundFamilies(tx, context, bookingId), { timeout: 30_000 });
+      // INV-LOCK-006: it waits for lock(1) behind the same holders the withdrawal doors do.
+      posted += await prisma.$transaction((tx) => repairBookingRefundFamilies(tx, context, bookingId), LOCK1_HOLDER_TRANSACTION_BUDGET);
     }
   }
   const findings = await census(paymentIds);

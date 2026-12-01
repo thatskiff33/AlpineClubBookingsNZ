@@ -106,9 +106,10 @@ async function familyRefundPayable(tx: Db, members: readonly ApplicationObligati
  * RP on the root, for the tip's net, under `refundSuccessorClose`, so every member of the family nets 0 and the
  * merged-away member carries nothing. Refund-payable only: no receivable moves and nobody is paid or charged.
  *
- * A family with no successor, or whose tip nets 0, posts nothing; a replay finds its close posted. Anything but 0
- * on every member afterwards throws, rolling the caller back. The caller holds `lock(1)`, the booking row and the
- * Payment row (the withdrawal doors, `reverseRefundObligation`; the repair, `repairUnbalancedRefundFamilies`).
+ * A family with no successor, or whose tip nets 0 (closed already, so a replay), posts nothing and returns false.
+ * Anything but 0 on every member afterwards throws, rolling the caller back. The caller holds `lock(1)` (asserted),
+ * then the booking row, then the Payment row, and reads nothing before them: the withdrawal doors
+ * (`reverseRefundObligation`) and the repair (`repairBookingRefundFamilies`).
  */
 export async function closeReversedFamilyOnTip(tx: Db, context: MemberMoneyPostingContext, booking: RefundBooking, rootKey: string,
   reversal: MemberMoneyEventKey): Promise<boolean> {
@@ -121,20 +122,18 @@ export async function closeReversedFamilyOnTip(tx: Db, context: MemberMoneyPosti
   // INV-LOCK-001: closing a withdrawn debt changes settlement money the cancel, capture and refund writers read under
   // `lock(1)`; every caller already holds it, so its absence is a caller bug, refused before anything posts.
   await assertGlobalLockHeld(tx, "Closing a withdrawn refund family on its tip (#5438)");
-  let posted = false;
-  if (!(await eventPosted(tx, eventKey))) {
-    if (cents < 0) throw new MemberMoneyPlanError([`refund family ${rootKey}'s tip ${tip.key} nets ${cents}, so it cannot close on the tip`]);
-    const leg = { type: "amount" as const, account: "REFUND_PAYABLE" as const, amountCents: cents, booking, evidence: { closesFamily: rootKey, reversal } };
-    await postMemberMoneyEvent(tx, context, { kind: "TRANSFER", eventKey, origin: "APP",
-      source: { kind: "BOOKING", id: booking.bookingId, version: eventKey }, reason: "Refund debt withdrawn after a member merge: closed on the survivor",
-      legs: [{ ...leg, side: "DEBIT", debtor: lineDebtor(tip), obligationKey: tip.key }, { ...leg, side: "CREDIT", debtor: lineDebtor(root), obligationKey: root.key }] });
-    posted = true;
-  }
+  if (cents < 0) throw new MemberMoneyPlanError([`refund family ${rootKey}'s tip ${tip.key} nets ${cents}, so it cannot close on the tip`]);
+  // No separate "already posted" read: a family closed nets 0 on its tip and returned above, and an identical replay
+  // of the key is the store's own (`writeMemberMoneyBatch`), so a second close can never post (#5438 mutation record).
+  const leg = { type: "amount" as const, account: "REFUND_PAYABLE" as const, amountCents: cents, booking, evidence: { closesFamily: rootKey, reversal } };
+  await postMemberMoneyEvent(tx, context, { kind: "TRANSFER", eventKey, origin: "APP",
+    source: { kind: "BOOKING", id: booking.bookingId, version: eventKey }, reason: "Refund debt withdrawn after a member merge: closed on the survivor",
+    legs: [{ ...leg, side: "DEBIT", debtor: lineDebtor(tip), obligationKey: tip.key }, { ...leg, side: "CREDIT", debtor: lineDebtor(root), obligationKey: root.key }] });
   const left = [...(await familyRefundPayable(tx, members))].filter(([, net]) => net !== 0);
   if (left.length > 0) {
     throw new MemberMoneyPlanError([`refund family ${rootKey} withdrawn whole still nets ${left.map(([id, net]) => `${net} on ${id}`).join(", ")}`]);
   }
-  return posted;
+  return true;
 }
 
 /** What refund-payable lines leave owed: their credits less their debits. The one reading of a debt's balance from its lines. */

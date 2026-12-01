@@ -631,6 +631,17 @@ describe("the refund census and the rollback rules", () => {
     expect(t.db.rows("memberMoneyEvent").filter((e) => String(e.eventKey).startsWith("refund-successor-close|"))).toHaveLength(1);
   });
 
+  it("MUTATION (#5438): a close that would still leave a member of the family off 0 refuses, so its caller rolls back", async () => {
+    const t = await cancelled();
+    t.db.rows("booking", { id: t.id })[0]!.memberId = B;
+    await refundFamilyTip(t.db.tx, context, { bookingId: t.id, lodgeId: LODGE }, t.root, { kind: "MEMBER", memberId: B });
+    const r05 = t.journalOf(t.root)!;
+    await reverseMemberMoneyJournal(t.db.tx, context, { reversesJournalId: r05.id as string, origin: "OFFICER", source: { kind: "BOOKING", id: t.id, version: "legacy" }, reason: "legacy withdrawal" });
+    const debt = t.db.rows("memberMoneyLine", { account: "REFUND_PAYABLE", side: "CREDIT" })[0]!;
+    t.db.seed("memberMoneyLine", { ...debt, id: "stray-credit", amountCents: 1_000 });
+    await expect(repairBookingRefundFamilies(t.db.tx, context, t.id)).rejects.toBeInstanceOf(MemberMoneyPlanError);
+  });
+
   it("#5438: a live family owing less than nothing is listed but never repaired", async () => {
     const t = await cancelled();
     const debt = t.db.rows("memberMoneyLine", { account: "REFUND_PAYABLE" })[0]!;
