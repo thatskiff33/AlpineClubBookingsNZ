@@ -59,11 +59,11 @@ function publishedPorts(serviceBody: string): { entries: string[]; unparsed: str
 /** The host address an entry listens on when no variable is set; "" is every interface. */
 function defaultHostAddress(entry: string): string {
   const resolved = entry.replace(/\$\{[A-Za-z0-9_]+(?::?-([^}]*))?\}/g, (_, fallback?: string) => fallback ?? "");
-  const parts = resolved.split(":");
-  return parts.length === 3 ? parts[0] : "";
+  // `host:hostPort:containerPort`, where host may be a bracketed IPv6 address.
+  return resolved.match(/^(\[[^\]]*\]|[^:]*):[^:]*:[^:]*$/)?.[1] ?? "";
 }
 
-const LOOPBACK = new Set(["127.0.0.1", "::1", "[::1]"]);
+const LOOPBACK = new Set(["127.0.0.1", "[::1]"]);
 
 describe("published Compose ports (#5497)", () => {
   const published = composeFiles.flatMap((file) =>
