@@ -19,7 +19,7 @@ import { requireAdmin } from "@/lib/session-guards";
 
 /**
  * GET /api/admin/email-bounce-mailbox/sign-in/callback (#5518,
- * `INV-INT-048`): where Google or Microsoft sends the browser back after a
+ * `INV-INT-049`): where Google or Microsoft sends the browser back after a
  * bounce mailbox sign-in. Finishes it (`completeBounceMailboxSignIn` checks
  * the `state` against the cookie and the pending sign-in, which must be this
  * administrator's and under 10 minutes old) and returns to the deliverability

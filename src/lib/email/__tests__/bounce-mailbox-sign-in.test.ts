@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
- * #5518 (INV-INT-048): connecting a Google or Microsoft bounce mailbox, with
+ * #5518 (INV-INT-049): connecting a Google or Microsoft bounce mailbox, with
  * the provider stubbed. A sign-in finishes only for the administrator who
  * started it, from the browser it started in, within 10 minutes, and once;
  * when it does, the mailbox, the app's secret and the refresh token are
