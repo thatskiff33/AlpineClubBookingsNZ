@@ -2382,7 +2382,7 @@ describe("the registry is inert", () => {
     "src/components/admin/subscription-lockout-settings-panel.tsx":
       "C5: the Xero setup links are adminHref; C6: the fee console and age tier links",
     "src/lib/__tests__/asset-url-404.test.ts":
-      "C5: the beforeFiles pin follows the moved Website and Finance pages",
+      "C5: the beforeFiles pin follows the moved Website and Finance pages; C12 part 1 (#4809): and Setup",
     "src/lib/admin-member-detail-helpers.ts":
       "C5: the member back-link label is the registry label of the Bookings or Finance page it returns to",
     "src/lib/audit-query.ts":
