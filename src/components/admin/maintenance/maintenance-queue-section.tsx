@@ -389,6 +389,8 @@ export function MaintenanceQueueSection() {
           ) : reports.length === 0 ? (
             <EmptyState
               icon={Wrench}
+              // Inside the "Reported faults" card, a level under its title.
+              headingLevel={3}
               title="Nothing to deal with"
               description={
                 status === "OPEN"
