@@ -75,6 +75,7 @@ import {
   getBookingInvoiceIssueDate,
 } from "./xero-invoice-helpers";
 import { providerAmountToCents } from "@/lib/money-provider-amount";
+import { isXeroAppliedCreditOperationBusyError } from "@/lib/xero-applied-credit-operation-serialization";
 import { buildXeroBookingInvoiceCorrelationKey } from "@/lib/xero-booking-invoice-key";
 import { storedXeroInvoiceSendOutcome, type XeroInvoiceEmailFailureCause } from "@/lib/xero-booking-invoice-outcome";
 import {
@@ -108,6 +109,15 @@ import type { XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
 export interface CreateXeroBookingInvoiceOptions
   extends FindOrCreateXeroContactOptions {
   syncOperation?: XeroOperationClaim;
+  /**
+   * #5204: set only by the outbox, whose catch gives a waiting operation back
+   * to PENDING. A card booking's applied-credit allocation that must wait (an
+   * overpayment return on its payment, say) then leaves this operation to that
+   * catch instead of failing it for an officer; the next run finds the invoice
+   * linked and re-drives the allocation. An inline run (an officer's retry) has
+   * no such catch, so it still fails.
+   */
+  allocationWaitReturnsToQueue?: boolean;
 }
 
 export interface UpdateXeroBookingInvoiceOptions
@@ -646,6 +656,8 @@ export async function createXeroInvoiceForBooking(
   // catch's record, not the row, is what a queued run relies on.
   let paymentResponseBody: XeroPayment | null = null;
   let paymentReceipt: Parameters<typeof recordPrimaryInvoicePaymentReceipt>[0] | null = null;
+  // #5204: the card allocation below only has to wait; the outbox's catch gives the row back to PENDING.
+  let allocationWaits = false;
   try {
     const response = await retryXeroWriteWithContactRepair({
       memberId: bookingOwner(booking).memberId,
@@ -1145,11 +1157,21 @@ export async function createXeroInvoiceForBooking(
     // with the applied slice outstanding. xeroInvoiceId is already persisted above,
     // so a throw here fails the op and the retry short-circuits on it (no duplicate
     // invoice). No-op for IB / no-credit / legacy full-price captures.
-    await settleCardAppliedCreditAllocation(
-      booking.payment,
-      bookingId,
-      options?.createdByMemberId
-    );
+    // #5204: an allocation that only has to wait (a cancel's overpayment return on
+    // this payment is unfinished) goes back to the outbox's queue rather than
+    // failing, when nothing else this run did needs an officer: the next run
+    // replays against the linked invoice and allocates once the return is done.
+    try {
+      await settleCardAppliedCreditAllocation(
+        booking.payment,
+        bookingId,
+        options?.createdByMemberId
+      );
+    } catch (error) {
+      allocationWaits = Boolean(options?.allocationWaitReturnsToQueue) &&
+        isXeroAppliedCreditOperationBusyError(error) && !paymentWriteError && !invoiceEmailError;
+      throw error;
+    }
 
     await completeXeroSyncOperation(operationClaim!, {
       status: paymentWriteError || invoiceEmailError ? "PARTIAL" : "SUCCEEDED",
@@ -1223,7 +1245,9 @@ export async function createXeroInvoiceForBooking(
     // #4525 (M13): a run failing after the link records the receipt now, outside any transaction, as the end of
     // the run would have: the replay that follows a queued run cannot read the payment back. Never throws.
     if (paymentReceipt) await recordPrimaryInvoicePaymentReceipt(paymentReceipt);
-    await failXeroSyncOperation(operationClaim!, error, paymentResponseBody?.paymentID ? { error, payment: paymentResponseBody } : undefined);
+    if (!allocationWaits) {
+      await failXeroSyncOperation(operationClaim!, error, paymentResponseBody?.paymentID ? { error, payment: paymentResponseBody } : undefined);
+    }
     throw error;
   }
 }

@@ -3109,6 +3109,7 @@ describe("processQueuedXeroOutboxOperations", () => {
     expect(mocks.createXeroInvoiceForBooking).toHaveBeenCalledWith("booking_1", {
       createdByMemberId: "admin_1",
       syncOperation: xeroClaim("op_booking_1"),
+      allocationWaitReturnsToQueue: true,
     });
   });
 

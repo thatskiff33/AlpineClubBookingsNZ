@@ -998,6 +998,30 @@ describe("createXeroInvoiceForBooking", () => {
       );
     });
 
+    // #5204 review: a cancel's overpayment return on the payment makes the allocation wait; the
+    // outbox's run is given back to its queue (its catch re-queues a busy error), never failed.
+    it("leaves a queued run whose card allocation must wait to the outbox, and still fails an inline one", async () => {
+      const { XeroAppliedCreditOperationBusyError } = (await vi.importActual("@/lib/xero-applied-credit-operation-serialization")) as typeof import("@/lib/xero-applied-credit-operation-serialization");
+      mocks.prisma.booking.findUnique.mockResolvedValue(cardCreditBooking());
+      const waiting = new XeroAppliedCreditOperationBusyError("This allocation waits for overpayment-backed credit still on its way back in Xero");
+      mocks.allocateAppliedCreditForBooking.mockRejectedValue(waiting);
+
+      await expect(createXeroInvoiceForBooking("booking_1", { syncOperation: xeroClaim("op_queued"), allocationWaitReturnsToQueue: true })).rejects.toBe(waiting);
+      expect(mocks.failXeroSyncOperation).not.toHaveBeenCalled();
+      expect(mocks.completeXeroSyncOperation).not.toHaveBeenCalled();
+
+      await expect(createXeroInvoiceForBooking("booking_1", { syncOperation: xeroClaim("op_inline") })).rejects.toBe(waiting);
+      expect(mocks.failXeroSyncOperation).toHaveBeenCalledWith(expect.anything(), waiting, expect.anything());
+    });
+
+    it("still fails a queued run whose card allocation failed for good, or whose invoice email failed", async () => {
+      mocks.prisma.booking.findUnique.mockResolvedValue(cardCreditBooking());
+      const refused = new Error("Xero refused the allocation");
+      mocks.allocateAppliedCreditForBooking.mockRejectedValue(refused);
+      await expect(createXeroInvoiceForBooking("booking_1", { syncOperation: xeroClaim("op_queued"), allocationWaitReturnsToQueue: true })).rejects.toBe(refused);
+      expect(mocks.failXeroSyncOperation).toHaveBeenCalledWith(expect.anything(), refused, expect.anything());
+    });
+
     it("MUTATION #3955 round 4 (finding 3): an invoice billing less than cash plus credit records only the cash the credit leaves due", async () => {
       // Built before a 5.00 fee was recorded: it bills 100.00, while the card
       // took 85.00 and 20.00 of credit was applied. 80.00 of cash, so the
