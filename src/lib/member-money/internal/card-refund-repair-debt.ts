@@ -1,8 +1,9 @@
 import type { Prisma } from "@prisma/client";
-import { cardRefundOperationUnmadeCents, isOwedCardRefundOperation, OPEN_CARD_REFUND_OPERATION_WHERE } from "../../open-card-refund-owed";
+import { cardRefundOperationUnmadeCents } from "../../open-card-refund-owed";
 import { formatCentsPlain } from "../../utils";
 import { lockMemberMoneyPayment, readMemberMoneyApplicationState } from "./application-read";
 import { eventPosted } from "./booking-journal-read";
+import { openCardRefundRowsOfLiveDebt } from "./hand-back-census";
 import { isBookingJournalInactive, type BookingJournalContext } from "./journal-activity";
 import { memberMoneyEventKeys, type MemberMoneyEventKey } from "./keys";
 import { refundFamily, refundFamilyOpenCents, refundObligationChain } from "./refund-family";
@@ -84,13 +85,11 @@ async function liveDebtOf(tx: Db, row: Parameters<typeof resolveCardRefundObliga
   return ref ? (await refundObligationChain(tx, ref.scope, ref.id)).live : null;
 }
 
-/** What the booking's open card refund rows paying this debt still have to make: report v3's legacy side, for one debt. */
+/**
+ * What the booking's open card refund rows paying this debt still have to make: report v3's side, for one debt. The
+ * rows are the census's own selection (`openCardRefundRowsOfLiveDebt`, #5268 delta review 5), so this guard
+ * cannot drift from the nightly check it mirrors.
+ */
 async function openRowsUnmadeCents(tx: Db, bookingId: string, live: MemberMoneyEventKey): Promise<number> {
-  const rows = await tx.paymentRecoveryOperation.findMany({ where: { bookingId, ...OPEN_CARD_REFUND_OPERATION_WHERE }, orderBy: { id: "asc" },
-    select: { type: true, idempotencyKey: true, bookingId: true, paymentIntentId: true, amountCents: true, allocationPlan: true } });
-  let cents = 0;
-  for (const row of rows.filter(isOwedCardRefundOperation)) {
-    if ((await liveDebtOf(tx, row)) === live) cents += cardRefundOperationUnmadeCents(row);
-  }
-  return cents;
+  return (await openCardRefundRowsOfLiveDebt(tx, bookingId, live)).reduce((cents, row) => cents + cardRefundOperationUnmadeCents(row), 0);
 }
