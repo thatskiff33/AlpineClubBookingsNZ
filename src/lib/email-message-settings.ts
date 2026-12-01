@@ -309,11 +309,10 @@ function settingsReplacements(
     [defaults.emailFromName, settings.emailFromName],
     [defaults.supportEmail, settings.supportEmail],
     [defaults.contactEmail, settings.contactEmail],
+    // The default public address is the configured origin when one is set
+    // (#5499), so this one pair also rewrites every link the builders made.
     ...(rewriteOrigin
-      ? ([
-          [defaults.publicUrl, settings.publicUrl],
-          [configuredAppOrigin() ?? undefined, settings.publicUrl],
-        ] as Array<[string | undefined, string]>)
+      ? ([[defaults.publicUrl, settings.publicUrl]] as Array<[string | undefined, string]>)
       : []),
     [defaults.lodgeTravelNote, settings.lodgeTravelNote],
   ];
