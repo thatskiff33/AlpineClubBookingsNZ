@@ -61,6 +61,12 @@ The **Your authenticator was reset** email (#4618) is account-security mail,
 like the password-reset and email-change notices. It goes to the member whose
 authenticator and passkeys were reset, and no booking flag withholds it.
 
+The three "not sent" alerts, **Booking confirmation not sent**, **Waitlist
+email not sent** and **Booking email not sent** (#5433), are ordinary admin
+templates here. Each tells officers that an email a member was owed did not
+reach them and will not be sent automatically. Set one to *Do not email* and
+that email is still dropped, but nobody is told.
+
 ### Bulk email categories
 
 Delivery rules govern automated emails. Bulk email that an admin sends —
@@ -74,7 +80,10 @@ the member's own preferences instead, according to its category (#4987,
 | **Club notice** — club business | **Club notices**, on unless turned off | Receives it |
 | **Club newsletter** — optional news | **Club newsletters**, off unless turned on | Does not receive it |
 
-Email suppression (bounces and complaints) applies to both.
+Email suppression (bounces and complaints) applies to both. A complaint also
+sends officers the **Admin Email Complaint** alert, once per complaint report
+for each address it names (owner decision D6), on the Reported issues preference (D4); like any admin
+alert, it can be muted here, and then none is sent (#5469).
 
 ## Troubleshooting
 

@@ -1,0 +1,21 @@
+From: MAILER-DAEMON@mail.club.example.org
+To: bookings@club.example.org
+Subject: Undelivered Mail Returned to Sender
+MIME-Version: 1.0
+Content-Type: multipart/report; report-type=delivery-status; boundary="nohdrs"
+
+--nohdrs
+Content-Type: text/plain
+
+Your message could not be delivered.
+
+--nohdrs
+Content-Type: message/delivery-status
+
+Reporting-MTA: dns; mail.club.example.org
+
+Final-Recipient: rfc822; member@example.com
+Action: failed
+Status: 5.1.1
+
+--nohdrs--

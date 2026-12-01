@@ -24,6 +24,13 @@ import {
   tryLockHostingCoverageOwners,
 } from "@/lib/adult-member-hosting-coverage-lock";
 import { bookingOwner } from "@/lib/booking-owner";
+import {
+  parseStoredHostingReview,
+  readGroupTripCoverFreshness,
+  storedHostingReviewDiffers,
+  storedHostingReviewOf,
+  type GroupTripCoverFreshness,
+} from "@/lib/adult-member-hosting-stored-review";
 import { lockAdultMemberHostingPolicySet } from "@/lib/adult-member-hosting-policy-set";
 import { enqueueHostingCoverageReevaluation } from "@/lib/adult-member-hosting-coverage-queue";
 import {
@@ -63,6 +70,12 @@ import {
   reportGroupTripDependentCeilingBound,
 } from "@/lib/adult-member-hosting-coverage-ceilings";
 import {
+  HOSTING_COVERAGE_MEMBER_FANOUT_LIMIT,
+  hostingCoverageMemberAttendanceWhere,
+  hostingCoverageMemberFanoutCeilingBinds,
+  invalidateMemberGroupTripCover,
+} from "@/lib/adult-member-hosting-member-fanout";
+import {
   GROUP_TRIP_IDENTITY_SELECT,
   groupTripCoverageDependentWhere,
   groupTripCoverageSourceWhere,
@@ -75,10 +88,7 @@ import type {
   AdultMemberHostingPolicyExceptionViolation,
   AdultMemberHostScope,
 } from "@/lib/booking-policy-exceptions";
-import {
-  ACTIVE_BOOKING_STATUSES,
-  isHostingCoverageSourceBookingStatus,
-} from "@/lib/booking-status";
+import { isHostingCoverageSourceBookingStatus } from "@/lib/booking-status";
 import {
   addDaysDateOnly,
   eachDateOnlyInRange,
@@ -106,7 +116,7 @@ import {
   type SubscriptionLockoutDb,
 } from "@/lib/subscription-lockout-enforcement";
 import type { AgeTierSettingsReader } from "@/lib/subscription-lockout-facts";
-import { seasonYearOfStoredDate } from "@/lib/financial-year";
+import { getFinancialYearEndMonth, seasonYearOfStoredDate } from "@/lib/financial-year";
 
 /**
  * Booking-side integration for the adult-member hosting policy (#2364).
@@ -185,6 +195,7 @@ export type AdultMemberHostingReviewDb = AdultMemberHostingReadDb & Pick<
   | "hostingCoverageReevaluation"
   | "auditLog"
   | "$executeRaw"
+  | "groupBooking" // #5239: the trip revision stamped onto the snapshot
 >;
 
 /** The narrow client the policy read needs on its own. */
@@ -989,9 +1000,9 @@ async function evaluateLoadedBookingAdultMemberHosting(
   options: {
     /**
      * The season the subscription bridge judges settlement in, when the caller has
-     * already resolved it authoritatively. Omitted by every writer, which runs
-     * behind a gated request that has seeded the financial-year cache; supplied by
-     * read-only evidence callers, which cannot. See
+     * already resolved it: evidence callers. A writer omits it and gets the month this
+     * process last resolved, BY NAME (#5259): resolving it would read, maybe reach Xero,
+     * under the writer's locks (`INV-LOCK-004`). See
      * `evaluatePersistedBookingAdultMemberHostingReadOnly`.
      */
     seasonYear?: number;
@@ -1132,7 +1143,7 @@ async function evaluateLoadedBookingAdultMemberHosting(
         ...groupTrip.participants,
       ],
       db,
-      options.seasonYear ?? seasonYearOfStoredDate(booking.checkIn),
+      options.seasonYear ?? seasonYearOfStoredDate(booking.checkIn, getFinancialYearEndMonth()),
       options.subscriptionLockoutMode,
       options.readAgeTierSettings,
     );
@@ -1155,8 +1166,11 @@ export async function evaluateBookingAdultMemberHosting(
 ): Promise<{
   violation: AdultMemberHostingPolicyExceptionViolation | null;
   resolved: ResolvedAdultMemberHostingPolicy;
+  groupTripCoverFreshness: GroupTripCoverFreshness | null; // null: no trip key
 }> {
-  return evaluateLoadedBookingAdultMemberHosting(
+  const acquireGroupKey = acquireHostingCoverageGroupKey(db);
+  let groupTripCoverFreshness: GroupTripCoverFreshness | null = null;
+  const evaluated = await evaluateLoadedBookingAdultMemberHosting(
     booking,
     db,
     async () => {
@@ -1168,8 +1182,13 @@ export async function evaluateBookingAdultMemberHosting(
         throw new HostingCoverageParticipantRetryError();
       }
     },
-    acquireHostingCoverageGroupKey(db),
+    // #5239: under the trip key, before any sibling is read as cover.
+    async (groupBookingId) => {
+      await acquireGroupKey(groupBookingId);
+      groupTripCoverFreshness = await readGroupTripCoverFreshness(db, groupBookingId);
+    },
   );
+  return { ...evaluated, groupTripCoverFreshness };
 }
 
 /**
@@ -1240,9 +1259,9 @@ function acquireHostingCoverageGroupKey(
  * but it must never join a writer lock cohort or mutate database state.
  *
  * `seasonYear` EXISTS BECAUSE THIS FORM HAS NO GATED REQUEST BEHIND IT. The
- * subscription bridge (#2543) judges settlement in a membership season, and the
- * season comes from `seasonYearOfStoredDate`, whose year-end month defaults to the
- * process-level financial-year cache in `financial-year.ts`. Writers reach this rule through routes that have
+ * subscription bridge (#2543) judges settlement in a membership season, and a
+ * writer's season comes from the year-end the process last resolved (the
+ * financial-year cache in `financial-year.ts`). Writers reach this rule through routes that have
  * already called `refreshFinancialYearConfig`; a read-only evidence caller has
  * not, so on a cold process the cache is still the March default and a club with
  * any other year-end month would have its hosts judged against a season row that
@@ -1389,29 +1408,6 @@ export async function withSubscriptionSettlement(
       ? { ...participant, subscriptionSettled: false }
       : participant;
   });
-}
-
-/**
- * Read a stored snapshot back without trusting it.
- *
- * The column is JSON, so a hand-edited or partially-written value is possible.
- * A value that does not carry the two fields the comparison actually reads is
- * treated as "no snapshot", which reopens the review rather than silently
- * comparing against nonsense.
- */
-export function parseStoredHostingReview(
-  value: unknown,
-): AdultMemberHostingPolicyExceptionViolation | null {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const row = value as Record<string, unknown>;
-  if (row.reasonCode !== "ADULT_MEMBER_HOSTING_REQUIRED") return null;
-  if (typeof row.policyId !== "string") return null;
-  if (typeof row.policyVersion !== "number") return null;
-  const requirements = row.requirements;
-  if (!requirements || typeof requirements !== "object") return null;
-  const uncovered = (requirements as Record<string, unknown>).uncovered;
-  if (!Array.isArray(uncovered)) return null;
-  return value as AdultMemberHostingPolicyExceptionViolation;
 }
 
 export type HostingReviewOutcome = (
@@ -1881,11 +1877,8 @@ export async function reconcileAdultMemberHostingReview(
     });
   }
 
-  const { violation, resolved } = await evaluateBookingAdultMemberHosting(
-    booking,
-    db,
-    failFastCoverageOwner,
-  );
+  const { violation, resolved, groupTripCoverFreshness } =
+    await evaluateBookingAdultMemberHosting(booking, db, failFastCoverageOwner);
   const mode = resolved.mode;
 
   // The ENFORCED consequence (#2569 §1): do not confirm a non-compliant booking.
@@ -1939,6 +1932,7 @@ export async function reconcileAdultMemberHostingReview(
     return { action: "cleared", violation: null, mode };
   }
 
+  const stored = storedHostingReviewOf(violation, groupTripCoverFreshness);
   if (!recorded) {
     const openedStatus = options.openedStatus ?? AdminReviewStatus.PENDING;
     const decision =
@@ -1955,7 +1949,7 @@ export async function reconcileAdultMemberHostingReview(
     await db.booking.update({
       where: { id: bookingId },
       data: {
-        adultMemberHostingReview: violation,
+        adultMemberHostingReview: stored,
         adultMemberHostingReviewStatus: openedStatus,
         adultMemberHostingReviewReason: decision?.reason ?? null,
         adultMemberHostingReviewedById: decision?.byMemberId ?? null,
@@ -1966,13 +1960,21 @@ export async function reconcileAdultMemberHostingReview(
   }
 
   if (!adultMemberHostingReviewChanged(previous, violation)) {
+    // The same hazard, so the decision and every notice stand; but the kiosk
+    // reads the evidence and its stamp, which may have moved (#5239).
+    if (storedHostingReviewDiffers(booking.adultMemberHostingReview, stored)) {
+      await db.booking.update({
+        where: { id: bookingId },
+        data: { adultMemberHostingReview: stored },
+      });
+    }
     return { action: "unchanged", violation, mode };
   }
 
   await db.booking.update({
     where: { id: bookingId },
     data: {
-      adultMemberHostingReview: violation,
+      adultMemberHostingReview: stored,
       adultMemberHostingReviewStatus: AdminReviewStatus.PENDING,
       adultMemberHostingReviewReason: null,
       adultMemberHostingReviewedById: null,
@@ -2070,15 +2072,15 @@ async function hasHostingSiblingAtActiveLodge(
  * clearing a snapshot left behind by a lodge that has since switched the rule off
  * is exactly its job.
  *
- * THE THRESHOLD IS NOT THE SIBLING'S, and the difference is deliberate rather than
- * drift (#2623 F5). That seam gates on `resolved.mode !== "ENFORCED"`, because all
- * it does is enqueue queue work that only an ENFORCED lodge can ever act on. This
- * one gates on `hostingModeIsActive` — ENFORCED *or* ADMIN_REVIEW_REQUIRED —
- * because under review-only the dependants still have to be re-read and a review
- * snapshot still has to be written, so the fence is genuinely owed. Narrowing this
- * to the sibling's test skips the fence at a review-only lodge that needs it, and
- * the `ADMIN_REVIEW_REQUIRED` case in `adult-member-hosting-same-owner.test.ts`
- * fails if you try it.
+ * THE THRESHOLD IS THE SIBLING'S: `hostingModeIsActive`, ENFORCED *or*
+ * ADMIN_REVIEW_REQUIRED, because under review-only the dependants still have to be
+ * re-read and a review snapshot still has to be written, so the fence is genuinely
+ * owed. The confirming seam used to stop at `ENFORCED` (#2623 F5) on the reasoning
+ * that only an enforcing lodge acts on queue work; the review snapshot and the
+ * kiosk's "no queued row means nothing changed" are that work at a review-only
+ * lodge (`INV-HOST-045`), so both now share the one test. Narrowing this skips the
+ * fence at a review-only lodge that needs it, and the `ADMIN_REVIEW_REQUIRED` case
+ * in `adult-member-hosting-same-owner.test.ts` fails if you try it.
  *
  * WHICH LODGE'S MODE (#3209). Clubs configure this rule PER LODGE, so "the lodge
  * of the booking that changed has it off" answers nothing about the lodges of the
@@ -2226,10 +2228,7 @@ export async function reconcileAdultMemberHostingReviewWithSiblings(
   let fanOut: {
     proof: HostingCoverageQueueParticipantProof;
     plannedSameOwner: CoverageOwnerFacts[];
-    verifiedGroupTrip: {
-      identity: GroupTripIdentity;
-      dependents: CoverageOwnerFacts[];
-    } | null;
+    verifiedGroupTrip: GroupTripDependentPlan | null;
   } | null = null;
   if (plannedBooking) {
     // #3039: plan the Group Trip dependents BEFORE the participant fence, because the
@@ -2895,19 +2894,17 @@ async function settleSameOwnerDependentCoverage(
   // turn it into a live incident source, an officer override can leave it
   // confirmed but uncovered, and a later correction must close that incident.
   // Only the cross-booking fan-out needs the owner lock and dependent inspection.
+  // Queued at every active mode, as the kiosk reads no row as "nothing changed"
+  // (`INV-HOST-045`); incidents and overrides exist only under ENFORCED, and the
+  // drain resolves any stray one at review-only.
   if (!resolved.hostScopes.sameBookingOwner) {
-    if (resolved.mode !== "ENFORCED") return;
     const context = options.coverageChange ?? { cause: "SYSTEM_CHANGE" as const };
-    if (context.cause === "OFFICER_OVERRIDE" && !context.reason?.trim()) {
-      throw new Error(
-        "Overriding adult-member hosting coverage requires an explicit reason",
-      );
+    if (resolved.mode === "ENFORCED") {
+      if (context.cause === "OFFICER_OVERRIDE" && !context.reason?.trim()) {
+        throw new Error("Overriding adult-member hosting coverage requires an explicit reason");
+      }
+      await resolveOwnCoverageIncidentAfterChange(booking, db, context.actorMemberId ?? null);
     }
-    await resolveOwnCoverageIncidentAfterChange(
-      booking,
-      db,
-      context.actorMemberId ?? null,
-    );
     await enqueueHostingCoverageReevaluation(
       {
         memberId: bookingOwner(booking).memberId,
@@ -3319,31 +3316,44 @@ async function planGroupTripCoverageDependents(
   booking: GroupTripCoverageSourceFacts,
   resolved: ResolvedAdultMemberHostingPolicy,
   db: AdultMemberHostingReviewDb,
-): Promise<{
-  identity: GroupTripIdentity;
-  dependents: CoverageOwnerFacts[];
-} | null> {
+): Promise<GroupTripDependentPlan | null> {
   if (!resolved.hostScopes.sameGroupTrip) return null;
-  const identity =
-    groupTripIdentityOf(booking) ??
-    (await readInheritedSplitPairGroupTrip(db, booking));
+  const identity = await readGroupTripIdentity(db, booking);
   if (!identity) return null;
 
+  const rows = (await db.booking.findMany({
+    where: groupTripCoverageDependentWhere(booking, identity),
+    orderBy: [...COVERAGE_READ_ORDER],
+    take: GROUP_TRIP_COVERAGE_DEPENDENT_LIMIT,
+    select: COVERAGE_OWNER_FACTS_BASE_SELECT,
+  })) as CoverageOwnerRow[];
   // #3480: a trip sibling owned by an organisation holds no member-nights and
   // is not a participant, so it is not planned, not locked and not enqueued.
-  const dependents = coverageParticipantsOf(
-    (await db.booking.findMany({
-      where: groupTripCoverageDependentWhere(booking, identity),
-      orderBy: [...COVERAGE_READ_ORDER],
-      take: GROUP_TRIP_COVERAGE_DEPENDENT_LIMIT,
-      select: COVERAGE_OWNER_FACTS_BASE_SELECT,
-    })) as CoverageOwnerRow[],
-  );
   // NO CEILING REPORT HERE, deliberately: this read runs at least twice per fan-out
   // (the unlocked plan, then the under-lock re-verify) plus once more on the
   // post-commit drain-scope read, so reporting here produced two or three warnings
-  // for one truncation. `settleGroupTripDependentCoverage` reports it once, durably.
-  return { identity, dependents };
+  // for one truncation. `settleGroupTripDependentCoverage` reports it once, durably,
+  // from `readCount`: the rows READ, before the organisation-owned ones are dropped.
+  return { identity, dependents: coverageParticipantsOf(rows), readCount: rows.length, lodgeId: booking.lodgeId };
+}
+
+/** A Group Trip's dependents as planned or verified; `readCount` is the raw rows read. */
+type GroupTripDependentPlan = {
+  identity: GroupTripIdentity;
+  dependents: CoverageOwnerFacts[];
+  readCount: number;
+  lodgeId: string;
+};
+
+/**
+ * A booking's Group Trip as the fan-out resolves it: the canonical relations, then
+ * the split-pair carve-out (`INV-HOST-043`). Merge's cover invalidation uses it too.
+ */
+export async function readGroupTripIdentity(
+  db: Pick<AdultMemberHostingReadDb, "booking">,
+  booking: GroupTripCoverageSourceFacts,
+): Promise<GroupTripIdentity | null> {
+  return groupTripIdentityOf(booking) ?? (await readInheritedSplitPairGroupTrip(db, booking));
 }
 
 /**
@@ -3356,7 +3366,7 @@ async function planGroupTripCoverageDependents(
  * transaction never locked.
  */
 function groupTripDependentFingerprint(
-  plan: { identity: GroupTripIdentity; dependents: readonly CoverageOwnerFacts[] } | null,
+  plan: Pick<GroupTripDependentPlan, "identity" | "dependents"> | null,
 ): string {
   if (!plan) return "";
   return [
@@ -3416,9 +3426,9 @@ function coverageBookingSetFingerprint(
 async function lockAndVerifyGroupTripCoverageDependents(
   booking: GroupTripCoverageSourceFacts,
   resolved: ResolvedAdultMemberHostingPolicy,
-  planned: { identity: GroupTripIdentity; dependents: CoverageOwnerFacts[] } | null,
+  planned: GroupTripDependentPlan | null,
   db: AdultMemberHostingReviewDb,
-): Promise<{ identity: GroupTripIdentity; dependents: CoverageOwnerFacts[] } | null> {
+): Promise<GroupTripDependentPlan | null> {
   if (!planned) return null;
   // THE protocol, not a second copy of it: `acquireHostingCoverageGroupKey` tries
   // the key fail-fast and only then takes it blocking, and it is the one place in
@@ -3499,7 +3509,7 @@ async function lockAndVerifyGroupTripCoverageDependents(
  * did it.
  */
 async function settleGroupTripDependentCoverage(
-  verified: { identity: GroupTripIdentity; dependents: CoverageOwnerFacts[] } | null,
+  verified: GroupTripDependentPlan | null,
   actorMemberId: string | null,
   participantProof: HostingCoverageQueueParticipantProof,
   db: AdultMemberHostingReviewDb,
@@ -3514,16 +3524,14 @@ async function settleGroupTripDependentCoverage(
    */
   alreadyQueuedBookingIds?: ReadonlySet<string>,
 ): Promise<number> {
-  if (!verified || verified.dependents.length === 0) return 0;
+  if (!verified) return 0;
   // ONE durable record per trip per transaction when the bound binds. What a bound
   // ceiling costs here is a booking nobody re-evaluates, so it is written as an audit
   // row rather than left to a log line — see `reportGroupTripDependentCeilingBound`.
+  // The RAW count (#5239): a cap filled by organisation-owned rows still truncated.
   await reportGroupTripDependentCeilingBound(
-    {
-      groupBookingId: verified.identity.groupBookingId,
-      lodgeId: verified.dependents[0]?.lodgeId ?? "",
-    },
-    verified.dependents.length,
+    { groupBookingId: verified.identity.groupBookingId, lodgeId: verified.lodgeId },
+    verified.readCount,
     "group-trip-fanout",
     db,
   );
@@ -3618,9 +3626,10 @@ export async function loadGroupTripCoverageDependentBookingIds(
  * course, which is correct — a confirmation adds attendance, and attendance can
  * RESTORE cover as easily as remove it.
  *
- * Returns the queued item id, or null when nothing was queued: the club is not
- * enforcing or the booking has gone. `SAME_BOOKING` alone still queues this
- * booking; only the cross-booking owner lock depends on `SAME_BOOKING_OWNER`.
+ * Returns the queued item id, or null when nothing was queued: the rule is off at
+ * this lodge (review-only queues too, `INV-HOST-045`) or the booking has gone.
+ * `SAME_BOOKING` alone still queues this booking; only the cross-booking owner lock
+ * depends on `SAME_BOOKING_OWNER`.
  *
  * IT ALSO OWES THE GROUP TRIP FAN-OUT (#3039), and the group-settlement reaper is
  * the case that proves it rather than an argument by symmetry. Confirming ADDS
@@ -3708,7 +3717,7 @@ export async function enqueueOwnHostingCoverageReevaluation(
   if (!plannedBooking) return null;
 
   const resolved = await loadAdultMemberHostingPolicy(plannedBooking.lodgeId, db);
-  if (resolved.mode !== "ENFORCED") return null;
+  if (!hostingModeIsActive(resolved.mode)) return null;
 
   const actorMemberId = context.actorMemberId ?? null;
   // #3039: THIS SEAM OWES THE GROUP FAN-OUT TOO, and the reaper is the case that
@@ -3776,10 +3785,7 @@ export async function enqueueOwnHostingCoverageReevaluation(
   // this is where they join the key discipline: the queue rows and the confirmation
   // commit together, and a concurrent removal of the cover cannot slip between them.
   // GROUP FIRST, then owner — the same order every other holder takes.
-  let verifiedGroupTrip: {
-    identity: GroupTripIdentity;
-    dependents: CoverageOwnerFacts[];
-  } | null = null;
+  let verifiedGroupTrip: GroupTripDependentPlan | null = null;
   try {
     verifiedGroupTrip = await lockAndVerifyGroupTripCoverageDependents(
       booking,
@@ -3830,17 +3836,8 @@ export async function enqueueOwnHostingCoverageReevaluation(
 }
 
 /**
- * A ceiling on the bookings ONE person's lifecycle change fans out to.
- *
- * Higher than the per-account ceilings because the set is a different shape — every
- * current-or-future booking this person ATTENDS, across lodges — and still small:
- * fifty live stays for one member is already far beyond a club member's real
- * footprint. Truncation is warned about for the same reason the dependent reads warn.
- */
-export const HOSTING_COVERAGE_MEMBER_FANOUT_LIMIT = 50;
-
-/**
- * The deterministic bounded candidate set shared by ordinary fan-out and merge.
+ * The deterministic bounded candidate set shared by ordinary fan-out and merge,
+ * with `ceilingBound` from the RAW rows read (`adult-member-hosting-member-fanout.ts`).
  *
  * `today` is the club's day as the UTC-midnight `@db.Date` encoding
  * (`INV-DATE-026`), resolved by the caller BEFORE it opened the transaction
@@ -3856,7 +3853,7 @@ export async function loadHostingCoverageMemberFanoutCandidates(
   memberId: string,
   db: AdultMemberHostingReviewDb,
   today: Date,
-): Promise<GroupTripCoverageSourceFacts[]> {
+): Promise<{ candidates: GroupTripCoverageSourceFacts[]; ceilingBound: boolean }> {
   // #3480: THE ONE REACHABLE DOOR FOR A SCHOOL BOOKING INTO THIS FAN-OUT. A club
   // member may be a guest on a school's organisation-owned booking (a teacher who
   // is also a member), and this read is by ATTENDANCE, so that booking is in the
@@ -3865,17 +3862,9 @@ export async function loadHostingCoverageMemberFanoutCandidates(
   // here rather than at each of the three callers (the standing fan-out, its
   // under-lock re-read, and merge's plan) so they cannot disagree about it. The
   // narrowing happens after `take`, so a school row can occupy one of the fifty
-  // slots; that is a slot, not a lost obligation, and the ceiling is already far
-  // above a member's real footprint.
-  return coverageParticipantsOf((await db.booking.findMany({
-    where: {
-      deletedAt: null,
-      status: { in: [...ACTIVE_BOOKING_STATUSES] },
-      // Current or future stays only — a checkout on or after today still has
-      // nights the rule can judge.
-      checkOut: { gte: today },
-      guests: { some: { memberId } },
-    },
+  // slots, which is why `ceilingBound` counts the rows read, not the candidates.
+  const rows = (await db.booking.findMany({
+    where: hostingCoverageMemberAttendanceWhere(memberId, today),
     orderBy: [{ checkIn: "asc" }, { id: "asc" }],
     take: HOSTING_COVERAGE_MEMBER_FANOUT_LIMIT,
     // THE GROUP TRIP IDENTITY RELATIONS ARE SELECTED HERE RATHER THAN RE-READ (#3039).
@@ -3886,7 +3875,11 @@ export async function loadHostingCoverageMemberFanoutCandidates(
     // (`INV-SSOT-001`). Merge's plan takes the same rows as `CoverageOwnerFacts` and
     // is unaffected — this type is a superset.
     select: GROUP_TRIP_COVERAGE_SOURCE_SELECT,
-  })) as GroupTripCoverageSourceRow[]);
+  })) as GroupTripCoverageSourceRow[];
+  return {
+    candidates: coverageParticipantsOf(rows),
+    ceilingBound: hostingCoverageMemberFanoutCeilingBinds(rows.length),
+  };
 }
 
 /**
@@ -3919,16 +3912,15 @@ export async function loadHostingCoverageMemberFanoutCandidates(
  * widen it into the lodge-wide sweep #2575 rejected. Past stays are excluded because
  * a lapse cannot retroactively break a completed attendance record (§3).
  *
- * GATED ON `ENFORCED` AND NOT ON THE SCOPE, deliberately, and this is the one place
- * the two gates differ. Incidents exist only under `ENFORCED` — that rule is
- * unchanged — but a lapse removes cover under `SAME_BOOKING` just as surely as under
- * `SAME_BOOKING_OWNER`, and the drain reconciles each booking through the shared
- * evaluator, which honours whichever scopes the lodge actually has on. Gating on the
- * scope would have left an enforcing single-booking club with no lapse detection at
- * all, for no reason.
+ * GATED ON AN ACTIVE MODE AND NOT ON THE SCOPE, deliberately. Incidents exist only
+ * under `ENFORCED`; under review-only the row refreshes the review snapshot the
+ * kiosk reads (`INV-HOST-045`). A lapse removes cover under `SAME_BOOKING` just as
+ * surely as under `SAME_BOOKING_OWNER`, and the drain reconciles each booking through
+ * the shared evaluator, which honours whichever scopes the lodge has on. Gating on
+ * the scope would have left a single-booking club with no lapse detection at all.
  *
  * THE PARTICIPANT FENCE IS ALREADY MODE-GATED HERE and always was: the per-lodge
- * `ENFORCED` filter below returns 0 before any proof is acquired, so #2623 T5's
+ * active-mode filter below returns 0 before any proof is acquired, so #2623 T5's
  * report that this seam takes the participant lock ungated does not hold against
  * this code. The subject barrier ABOVE it is ungated, and deliberately — see the
  * comment at that lock.
@@ -3992,14 +3984,17 @@ export async function enqueueHostingCoverageReevaluationForMember(
   // retry a non-enforcing club can still see on a standing write is the price of
   // that fence, and it is a price this repository has decided to pay.
   await lockHostingCoverageMemberLifecycleTarget(db, memberId);
-  const plannedAttended = await loadHostingCoverageMemberFanoutCandidates(memberId, db, today);
-  if (plannedAttended.length === 0) return 0;
-  if (plannedAttended.length >= HOSTING_COVERAGE_MEMBER_FANOUT_LIMIT) {
-    logger.warn(
-      { memberId, limit: HOSTING_COVERAGE_MEMBER_FANOUT_LIMIT },
-      "Hosting coverage member fan-out hit its ceiling; a booking this member attends may not have been re-evaluated",
-    );
-  }
+  const plannedFanout = await loadHostingCoverageMemberFanoutCandidates(memberId, db, today);
+  const plannedAttended = plannedFanout.candidates;
+  // #5239: a bound ceiling leaves bookings past it un-re-checked, so every trip this
+  // person attends is invalidated, as the LAST write on every path that returns.
+  const settled = async (queued: number): Promise<number> => {
+    if (plannedFanout.ceilingBound) {
+      await invalidateMemberGroupTripCover(memberId, today, db, "member-standing-fanout");
+    }
+    return queued;
+  };
+  if (plannedAttended.length === 0 && !plannedFanout.ceilingBound) return 0;
 
   // One policy read per distinct lodge rather than per booking: the resolver is
   // already the hot path on every booking write and this can touch several stays.
@@ -4011,12 +4006,12 @@ export async function enqueueHostingCoverageReevaluationForMember(
       await loadAdultMemberHostingPolicy(booking.lodgeId, db),
     );
   }
-  const enforcing = (booking: { lodgeId: string }): boolean =>
-    resolvedByLodge.get(booking.lodgeId)?.mode === "ENFORCED";
+  const active = (booking: { lodgeId: string }): boolean =>
+    hostingModeIsActive(resolvedByLodge.get(booking.lodgeId)?.mode ?? "DISABLED");
   const plannedQueueOwners = plannedAttended
-    .filter(enforcing)
+    .filter(active)
     .map((booking) => bookingOwner(booking).memberId);
-  if (plannedQueueOwners.length === 0) return 0;
+  if (plannedQueueOwners.length === 0) return settled(0);
 
   const actorMemberId = context.actorMemberId ?? null;
   // #3039: A STANDING CHANGE OWES THE GROUP TRIP FAN-OUT TOO, and this seam is the
@@ -4049,11 +4044,11 @@ export async function enqueueHostingCoverageReevaluationForMember(
     {
       booking: GroupTripCoverageSourceFacts;
       resolved: ResolvedAdultMemberHostingPolicy;
-      plan: { identity: GroupTripIdentity; dependents: CoverageOwnerFacts[] };
+      plan: GroupTripDependentPlan;
     }
   >();
   for (const booking of plannedAttended) {
-    if (!enforcing(booking)) continue;
+    if (!active(booking)) continue;
     const resolved = resolvedByLodge.get(booking.lodgeId);
     if (!resolved) continue;
     const plan = await planGroupTripCoverageDependents(booking, resolved, db);
@@ -4069,7 +4064,7 @@ export async function enqueueHostingCoverageReevaluationForMember(
     .sort(([left], [right]) => left.localeCompare(right))
     .map(([, entry]) => entry);
   const plannedSources = [
-    ...plannedAttended.filter(enforcing).map(sourceParticipant),
+    ...plannedAttended.filter(active).map(sourceParticipant),
     // The fence has to hold every owner the queue will name, and a trip dependent's
     // owner is somebody this person may not share a booking with at all.
     ...plannedGroupTrips.flatMap((entry) =>
@@ -4087,7 +4082,7 @@ export async function enqueueHostingCoverageReevaluationForMember(
   // the one planned set; a changed owner or new booking outside it is a safe
   // retry, never a late participant acquisition.
   // The SAME club day as the planning pass above — see `today`'s docblock.
-  const attended = await loadHostingCoverageMemberFanoutCandidates(memberId, db, today);
+  const { candidates: attended } = await loadHostingCoverageMemberFanoutCandidates(memberId, db, today);
   // The SAME comparison the Group Trip fan-out uses — one definition, and the
   // order-sensitive one, because both reads apply the same `orderBy` so a changed
   // order is a changed world. This used to be a length check plus a `Map`-keyed
@@ -4099,7 +4094,7 @@ export async function enqueueHostingCoverageReevaluationForMember(
     throw new HostingCoverageParticipantRetryError();
   }
   for (const booking of attended) {
-    if (enforcing(booking)) {
+    if (active(booking)) {
       assertHostingCoverageQueueParticipantsLocked(participantProof, {
         memberId: bookingOwner(booking).memberId,
         lodgeId: booking.lodgeId,
@@ -4113,10 +4108,7 @@ export async function enqueueHostingCoverageReevaluationForMember(
   // them, BEFORE any owner key. Sorted by `GroupBooking.id` above, and every
   // acquisition is tried fail-fast first, so a transaction holding one trip key
   // never waits for another.
-  const verifiedGroupTrips: Array<{
-    identity: GroupTripIdentity;
-    dependents: CoverageOwnerFacts[];
-  }> = [];
+  const verifiedGroupTrips: GroupTripDependentPlan[] = [];
   for (const entry of plannedGroupTrips) {
     const verified = await lockAndVerifyGroupTripCoverageDependents(
       entry.booking,
@@ -4130,7 +4122,7 @@ export async function enqueueHostingCoverageReevaluationForMember(
   const sameOwnerQueueOwners = attended
     .filter(
       (booking) =>
-        enforcing(booking) &&
+        active(booking) &&
         resolvedByLodge.get(booking.lodgeId)?.hostScopes.sameBookingOwner === true,
     )
     .map((booking) => bookingOwner(booking).memberId);
@@ -4144,7 +4136,7 @@ export async function enqueueHostingCoverageReevaluationForMember(
   let queued = 0;
   const ownItemBookingIds = new Set<string>();
   for (const booking of attended) {
-    if (!enforcing(booking)) continue;
+    if (!active(booking)) continue;
     ownItemBookingIds.add(booking.id);
 
     // The plural lock above already took §9's key for every applicable OWNER in
@@ -4178,7 +4170,7 @@ export async function enqueueHostingCoverageReevaluationForMember(
       ownItemBookingIds,
     );
   }
-  return queued;
+  return settled(queued);
 }
 
 /**
@@ -4571,9 +4563,9 @@ export async function reconcileSameOwnerCoverageIncident(
     enforcement: "REVIEW_ONLY",
   });
   if (outcome.mode !== "ENFORCED") {
-    // The club is no longer enforcing (or the booking moved out of scope), so an
-    // incident is no longer the right instrument. Resolve rather than leave a row
-    // an officer can do nothing useful with.
+    // Not enforcing: no incident. The reconcile above has re-stamped the review
+    // snapshot, all a review-only lodge's row is for (`INV-HOST-045`); resolve any
+    // stray incident rather than leave a row an officer can do nothing with.
     const closed = await resolveHostingCoverageIncidents(
       { bookingId: params.bookingId, resolution: "COVERAGE_RESTORED" },
       db,

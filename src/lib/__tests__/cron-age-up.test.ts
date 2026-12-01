@@ -33,6 +33,13 @@ vi.mock("../prisma", () => ({
   },
 }));
 
+// The club's year-end, resolved once per run (#5259). March unless a case
+// says otherwise; `vi.fn(impl)` keeps that default through `clearAllMocks()`.
+const financialYear = vi.hoisted(() => ({
+  refreshFinancialYearConfig: vi.fn(async () => 3),
+}));
+vi.mock("../financial-year-server", () => financialYear);
+
 vi.mock("../email", () => ({
   sendAgeUpInvitationEmail: vi.fn(),
   sendAgeUpParentEmailHandoffEmail: vi.fn(),
@@ -352,6 +359,46 @@ describe("checkAgeUpMembers", () => {
       await checkAgeUpMembers();
 
       expect(pointerWrites()).toEqual([]);
+    });
+  });
+
+  describe("judges the age in the season the club's resolved year-end puts today in (#5259)", () => {
+    // 15 June 2026 is in the 2026 season under a March year-end (from 1 April
+    // 2026) and a December one (from 1 January 2026), and in the 2025 season
+    // under a June one (from 1 July 2025). A member born 1 September 2007 is 18
+    // at the first two starts and 17 at the third; one born 15 February 2008 is
+    // 18 at the March start only, which tells December apart from March.
+    beforeEach(() => {
+      vi.setSystemTime(new Date("2026-06-15T00:00:00.000Z"));
+    });
+
+    it.each([
+      [3, "2007-09-01", 1],
+      [6, "2007-09-01", 0],
+      [12, "2007-09-01", 1],
+      [3, "2008-02-15", 1],
+      [12, "2008-02-15", 0],
+    ])("year-end month %i, born %s, upgrades %i member", async (yearEndMonth, born, upgraded) => {
+      financialYear.refreshFinancialYearConfig.mockResolvedValueOnce(yearEndMonth);
+      mockedFindMany.mockResolvedValue([
+        {
+          id: "m1",
+          email: "youth@example.com",
+          firstName: "Alice",
+          lastName: "Smith",
+          dateOfBirth: new Date(`${born}T00:00:00.000Z`),
+          inheritEmailFromId: null,
+          inheritEmailFrom: null,
+        },
+      ] as any);
+      mockedEmailLogFind.mockResolvedValue(null);
+      mockedUpdate.mockResolvedValue({} as any);
+      mockedCreateToken.mockResolvedValue({} as any);
+      mockedSendEmail.mockResolvedValue(EMAIL_SENT);
+
+      const result = await checkAgeUpMembers();
+
+      expect(result.upgraded).toBe(upgraded);
     });
   });
 
@@ -812,6 +859,32 @@ describe("checkAgeUpMembers", () => {
           sourceMemberId: "parent1",
         }),
       }),
+    });
+  });
+
+  // #5298: the stranded-email sweep sends a handoff whose hand-over was lost, so
+  // it is recorded as handed off and the next run does not send a second copy.
+  it("records the parent handoff when its hand-over was lost, so the next run does not send it again", async () => {
+    mockedFindMany.mockResolvedValue([
+      {
+        id: "m3",
+        email: "child@placeholder.com",
+        firstName: "Charlie",
+        lastName: "Brown",
+        dateOfBirth: dobForAge(18),
+        parentMemberId: null,
+        inheritParentEmail: false,
+        inheritEmailFromId: "parent1",
+        inheritEmailFrom: { id: "parent1", email: "parent@example.com", firstName: "Pat", lastName: "Parent" },
+        parent: null,
+      },
+    ] as any);
+    mockedSendHandoffEmail.mockResolvedValue({ status: "handover_lost", emailLogId: "log-1" } as any);
+
+    await checkAgeUpMembers();
+
+    expect(mockedAuditLogCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({ action: "member.age_up.parent_email_handoff_sent", subjectMemberId: "m3" }),
     });
   });
 

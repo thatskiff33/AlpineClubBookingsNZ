@@ -36,6 +36,7 @@
  * an owner who changed) writes nothing and says why; the caller keeps the
  * original failure.
  */
+import { noteHasOpenDeductionCorrection } from "@/lib/admin-credit-deduction-note-guard";
 import { BookingStatus, CreditType, type Prisma } from "@prisma/client";
 import { prisma } from "./prisma";
 import logger from "@/lib/logger";
@@ -43,7 +44,7 @@ import { createAuditLog } from "./audit";
 import { bookingOwner } from "@/lib/booking-owner";
 import { syncBookingLedgerCredits } from "@/lib/booking-ledger-credit-sync";
 import { deriveBookingAppliedCreditCents, lockMemberCreditLedger } from "./member-credit";
-import { unallocatedAppliedCents } from "./xero-applied-credit-ledger-state";
+import { unallocatedAppliedCents, UNSTAMPED_APPLIED_CREDIT } from "./xero-applied-credit-ledger-state";
 import { assertNoAppliedCreditDeallocationFence } from "./xero-applied-credit-operation-serialization";
 import { findFundingLotsForNote, sliceHeldInXero } from "./xero-applied-credit-slice-lookup";
 import { CREDIT_SPENT_OUTSIDE_APP_REASON_PREFIX } from "./xero-operation-resolution";
@@ -74,7 +75,9 @@ export type ConvergeRefusal =
   | "slice-already-in-xero"
   | "shared-credit-note"
   | "unexplained-spend"
-  | "nothing-missing";
+  | "nothing-missing"
+  // #5241: an officer's deduction is changing this note in Xero right now.
+  | "deduction-correction-open";
 
 export type ConvergeResult =
   | { converged: true; writtenDownCents: number; closedOperations: number }
@@ -233,6 +236,7 @@ export async function convergeCreditNoteSpentOutsideApp(input: ConvergeInput): P
     if (!lot || otherLots.length > 0 || lot.id !== slice.memberCreditId) {
       return { converged: false, reason: "shared-credit-note" };
     }
+    if (await noteHasOpenDeductionCorrection(tx, creditNoteId)) return { converged: false, reason: "deduction-correction-open" };
 
     // What Xero shows spent on things the app has no record of, less what this
     // routine has already written down for the note. The slice bounds the rest.
@@ -292,7 +296,7 @@ export async function convergeCreditNoteSpentOutsideApp(input: ConvergeInput): P
     // release.
     if ((await unallocatedAppliedCents(bookingId, tx)) === 0) {
       await tx.memberCredit.updateMany({
-        where: { appliedToBookingId: bookingId, type: CreditType.BOOKING_APPLIED, xeroCreditNoteId: null },
+        where: { appliedToBookingId: bookingId, type: CreditType.BOOKING_APPLIED, ...UNSTAMPED_APPLIED_CREDIT },
         data: { xeroCreditNoteId: creditNoteId },
       });
     }

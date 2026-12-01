@@ -764,18 +764,38 @@ Four rules, and they are all deliberate:
 **The census enforces D1 while the sweep finishes** (#4951,
 `INV-PUB-006`). `src/components/ui/__tests__/card-title-classification-census.test.ts`
 fails when any `CardTitle` under `src/app/(public)`, `src/app/(authenticated)`,
-`src/app/(website-dynamic)`, `src/app/(website)`, `src/components/website` or
-in the shared member cards it lists omits `headingLevel`, and holds the count
-of unclassified titles
-everywhere else at exactly `UNCLASSIFIED_BASELINE` (253 when #4951 landed, 231
-after the member sweep, #5216). It fails both ways: a new unclassified title
+`src/app/(website-dynamic)`, `src/app/(website)`, `src/components/website`,
+the Finance area (`src/app/(admin)/admin/finance`, `src/app/(finance)`,
+`src/components/finance`), the Bookings area (`src/app/(admin)/admin/booking-desk`,
+`src/app/(admin)/admin/rules`, `src/components/admin/booking-policies`,
+`src/components/admin/booking-requests`), the Membership area
+(`src/app/(admin)/admin/membership`, `src/components/admin/family-groups`), the
+Website, Messages and System areas and the admin home
+(`src/app/(admin)/admin/website`, `src/app/(admin)/admin/messages`,
+`src/app/(admin)/admin/system`, `src/app/(admin)/admin/dashboard`),
+those hubs' page folders from before the admin hubs move (#4468), or in the
+shared cards it lists omits `headingLevel`, and holds the count of unclassified
+titles everywhere else at exactly `UNCLASSIFIED_BASELINE` (253 when #4951
+landed, 231 after the member sweep, 198 after the Finance sweep, 164 after the
+Bookings sweep, 128 after the Membership sweep, 81 after the Website,
+Messages and System sweep, #5216). It fails both ways: a new unclassified title
 must be classified rather than raise the number, and a sweep that classifies
 titles lowers the constant in the same change and adds what it swept to the
 census's forbidden roots or shared-file list, so it cannot regress. The member
 sweep covered the components several kinds of page share (the booking editor,
 the edit-booking panel, the guest-consent card, the officer's cards on
 `/bookings/[id]`) and the public website, including the membership application
-page. The admin, finance and lodge screens are swept by area. When the baseline
+page. The Finance sweep covered the Finance hub, the `/finance` workspace and
+the refund and Xero activity cards they draw. The Bookings sweep covered the
+Bookings and Fees & booking rules hubs, the booking-policy sections and
+booking-request queues they draw, and the member-guest policy card. The
+Membership sweep covered the Members hub's screens, the member page's cards,
+and the committee, family-group, induction and subscription-lockout cards they
+draw. The Website, Messages and System sweep covered those hubs and the admin
+home, the website editors, notice editor, message-board retention, Stuck States
+refund and dashboard handover cards they draw, and the hub card grid
+(`AdminHubSectionCards`), whose caller passes its cards' level. The remaining
+admin and lodge screens are swept by area. When the baseline
 reaches zero, `headingLevel` becomes required by the type and the census
 retires.
 
@@ -952,7 +972,7 @@ Use these ownership boundaries when adding new code:
 | Policy rules | `src/lib/policies/` | Pricing, age-tier, cancellation, change-fee, minimum-stay, member-credit, and booking-route decisions live as testable policy helpers. |
 | Operational Xero | `src/lib/xero-*.ts` | Import the focused module that owns the behavior. The `src/lib/xero.ts` compatibility facade was retired in #4930, and the module-graph census fails any import of it. |
 | Admin/member services | `src/lib/admin-member-xero-actions.ts`, `src/lib/member-serialization.ts`, `src/lib/member-lifecycle-actions.ts`, `src/lib/membership-cancellation-*.ts` | Shared admin/member request wrappers, DTO shape, lifecycle actions, and cancellation workflows live outside page files. |
-| Admin hub registry | `src/lib/admin-hubs/` | One entry per admin page: its hub, old and hub URLs, area or admission rule, and module flags (epic #4468). Inert until #4815 flips `ADMIN_HUBS_LIVE`. Since C2 (#4799), `security-map.ts` generates the page half of the route-to-area map, the special admission paths and the admin page module gates from it, for every page's old and hub path. Since C3 (#4800), `next.config.ts` builds its redirects and `beforeFiles` rewrites from it (`buildAdminUrlRules`), the sidebar's active link is its `activeAdminHref` (a moved page's old and hub path are one page), every other `usePathname()` reader whose output depends on an admin path goes through `canonicalAdminPathname` (a key, such as help content) or `servedAdminPathname` (a URL, such as a return-to link) so the server render and the browser agree under a rewrite, `buildAdminUrlRules` refuses a dynamic page moving without a static sibling its pattern captures, and `revalidateAdminPage(id)` (`src/lib/admin-page-revalidation.ts`) is the only way production code revalidates an admin page: it refreshes the page's file path, which under a rewrite is the destination. Since S1 (#4796), a page that holds a merged page declares its `tabs` or `anchors` (linked with `adminTabHref` and `adminAnchorHref`, read by the shared `AdminPageTabs` shell), and `retired.ts` lists each page retired by a merge: `buildAdminUrlRules` gives its old URL a redirect, ahead of every other rule (a 307 for its first release, so a rollback is safe, made permanent one release later), to where its destination is served, query kept; a retired page has no file and no security-map entry. Relative imports only, so `next.config.ts` can load it. |
+| Admin hub registry | `src/lib/admin-hubs/` | One entry per admin page: its hub, old and hub URLs, area or admission rule, and module flags (epic #4468). Inert until #4815 flips `ADMIN_HUBS_LIVE`. Since C2 (#4799), `security-map.ts` generates the page half of the route-to-area map, the special admission paths and the admin page module gates from it, for every page's old and hub path. Since C3 (#4800), `next.config.ts` builds its redirects and `beforeFiles` rewrites from it (`buildAdminUrlRules`), the sidebar's active link is its `activeAdminHref` (a moved page's old and hub path are one page), every other `usePathname()` reader whose output depends on an admin path goes through `canonicalAdminPathname` (a key, such as help content) or `servedAdminPathname` (a URL, such as a return-to link) so the server render and the browser agree under a rewrite, `buildAdminUrlRules` refuses a dynamic page moving without a static sibling its pattern captures, and `revalidateAdminPage(id)` (`src/lib/admin-page-revalidation.ts`) is the only way production code revalidates an admin page: it refreshes the page's file path, which under a rewrite is the destination. Since S1 (#4796), a page that holds a merged page declares its `tabs` or `anchors` (linked with `adminTabHref` and `adminAnchorHref`, read by the shared `AdminPageTabs` shell), and `retired.ts` lists each page retired by a merge: `buildAdminUrlRules` gives its old URL a redirect, ahead of every other rule (a 307 for its first release, so a rollback is safe, made permanent one release later), to where its destination is served, query kept; a retired page has no file and no security-map entry. The Lodge hub's prefix is `lodge-ops` (C11 #4808), because `/admin/lodge` is the kiosk page and a `kiosk` module prefix; prefixes match at a segment boundary, so no other Lodge page takes the kiosk gate. Relative imports only, so `next.config.ts` can load it. |
 | Business logic | `src/lib/` | Keep money in integer cents, dates as New Zealand date-only lodge nights, and external calls outside long database transactions where practical. |
 | Database | `prisma/schema.prisma`, `prisma/migrations/` | Schema changes must include deployable migrations and respect the blue/green migration policy. |
 | Operations | `scripts/`, `deploy/`, Compose files | Deployment helpers should be reusable by forks through environment overrides. |
@@ -960,12 +980,17 @@ Use these ownership boundaries when adding new code:
 
 ### Paid-booking import engine
 
-`src/lib/booking-import/` separates pure CSV parsing, read-only planning and
-one-booking-per-transaction confirmation. It composes the existing booking
-rules and manual settlement body rather than calling the ordinary booking
-create service. Child A of #5005 is intentionally unreachable from routes and
-screens. Its [engine contract](design/booking-import.md) describes the preview,
-reconciliation totals, batch identity and later children.
+`src/lib/booking-import/` separates pure CSV parsing (`columns.ts` holds the
+columns and the mapping the screen proposes, with no Prisma import), read-only
+planning, one-booking-per-transaction confirmation, and batch reversal
+(`reverse.ts`). It composes the existing booking rules, manual settlement and
+reversal, and cancel rather than calling the ordinary booking create service.
+`request.ts` and `batches.ts` serve the routes under
+`/api/admin/bookings/import/` (filed under finance, each also checking
+bookings at the same level, O4), and the Bookings hub's **Import Paid
+Bookings** page and its batch page are the screen. Its
+[engine contract](design/booking-import.md) describes the preview,
+reconciliation totals, batch identity, reversal and the remaining children.
 
 ### Bed-allocation preference resolution
 
@@ -1166,6 +1191,14 @@ passes `viewerCanViewFinance`. Each row set is read with the count's own
 `where` and capped at `STUCK_STATE_DETAIL_ROW_CAP`; the page says how many more
 there are (`INV-PAY-156`). The payment counts, their row reads and the shared
 row shape live in `src/lib/stuck-state-payment-signals.ts`.
+The nightly booking money check and the two credit faults (#4910,
+`INV-PAY-166`) live in `src/lib/stuck-state-money-signals.ts`: what the
+`booking-money-census` job's latest good `CronJobRun` summary found (drift
+critical, known classes info), a warning when that job failed or went stale
+(the cron-health classifier's answer, from its rows alone), members with a
+negative credit balance and cancelled bookings still holding applied credit.
+Their rows name bookings and members under `viewerCanViewMembership` alone;
+a credit amount also needs `viewerCanViewFinance`.
 The page also lists the card refunds Stripe gave up on (#3372), each with its
 "Paid another way" close: the list names bookings and money still owed, so the
 page loads it only for `{ area: "finance", level: "view" }`, and the close
@@ -1202,7 +1235,7 @@ staleness threshold as an intervention state rather than as progress, and asks
 `getXeroOperationRetryMeta` whether a retry is even possible rather than
 re-deriving it — so the booking page and the Xero operations screen cannot
 describe one row differently. A deliberately withheld invoice email (#2258,
-#2929, #3035) is not a fault and raises nothing; only `invoiceEmailError` does,
+#2929, #3035) is not a fault and raises nothing; only `invoiceSendError` does,
 and the payload now records WHICH of its three causes it was. When it fires, the
 vaguer paid-with-no-invoice row is suppressed rather than stacked beneath it.
 
@@ -1254,10 +1287,13 @@ When one body decides between success and failure, parse it once with
 `readApiObjectOrEmpty` (or `readApiObjectOrNull` when a missing body must be
 told apart) and hand the result to `apiErrorMessageFromBody`; do not spell the
 "unreadable counts as empty" rule again.
+A refused write made outside the section-edit hook throws
+`saveRefusalFromResponse(res, fallback)` and shows
+`saveErrorMessage(err, fallback)`, so a bare or HTML 403 reads as the shared
+forbidden reason on every card, as it does inside the hook.
 `admin-failed-response-json-census.test.ts` fails on a new bare
-`await res.json()` read of a failed reply under `src/app/(admin)`, and in the
-admin components its own header names. That header, not this page, says how far
-into `src/components/admin` the census reaches. It does
+`await res.json()` read of a failed reply under `src/app/(admin)` or
+`src/components/admin`. It does
 not see a `.then((r) => r.json())` chain or an `err.message` shown from a catch,
 so review those by eye. It has no allowance list: an unguarded failure read
 anywhere it scans fails.
@@ -2052,7 +2088,9 @@ Both writes go through `fetchWithRecentAuth` and are in `STEP_UP_ROUTES`. The
 rule lives in `second-factor-enrolment.ts`; the session claims in
 `officer-two-factor-claims.ts`; the gate in `two-factor-gate.ts`; the reset in
 `officer-factor-reset.ts`. All of it is inert while `OFFICER_SIGN_IN_ENFORCED`
-is false.
+is false, except the reset button and its route, which follow
+`factorResetAvailable` (`factor-reset-availability.ts`): the club-wide
+two-factor module on, or the switch on.
 
 Browser-facing API routes treat an unexpected exception as operator-only
 diagnostic data: the complete error is sent to the structured logger, while the
@@ -2094,6 +2132,12 @@ The source of truth is `prisma/schema.prisma`. Key domains are:
   connection rather than a separate finance token store.
 - Cron run records, email logs, webhook logs, processed webhook events, and
   backup/audit-retention support records.
+- Each email log row (`EmailLog`) keeps two ids for a sent message: `messageId`,
+  the Message-ID header the mail library generated, and, since #5469,
+  `providerMessageId`, the id the mail server gave it, read from the server's
+  reply by `src/lib/email/provider-message-id.ts` (null for a server the app
+  does not recognise, and for rows sent before #5469). Bounce and complaint
+  reports find their email by it (`INV-INT-044`).
 - Owed notices (`OwedNotice`, #5433): a notice a committed change still owes,
   written in the change's own transaction by a deterministic id and cleared
   once sent; the confirm-pending and email retry jobs sweep what the first
@@ -2560,7 +2604,7 @@ same-owner cover, a separate urgent incident opens without changing
    the same lodge serialise while bookings at different lodges never contend.
    `CONCURRENCY_AND_LOCKING.md` maps the full advisory-lock landscape (all seven
    lock families, which paths take which, and the ordering disciplines).
-   Member lifecycle approval (delete / archive) acquires
+   Member lifecycle approval (delete / archive) and unarchive (#5540) acquire
    `pg_advisory_xact_lock(hashtext('member-lifecycle:<memberId>'))` inside
    the transaction. Future approve / reject paths that recount eligibility
    then mutate the member graph should follow the same idiom so a parallel
@@ -3099,7 +3143,8 @@ With those reads gone, each route states its own mode:
   `trips/hut-leader-instructions` — which no route claims — is still a perfectly good
   page.
 - `/`, `/join`, `/contact` and `/join/apply` declare
-  `export const dynamic = "force-dynamic"` as a hold pending #2352 slices 2 and 3.
+  `export const dynamic = "force-dynamic"`: they are built on every visit by design
+  (#5264).
 - The eight `(website-dynamic)` routes declare it permanently, and their group layout
   declares it as well so a page added there is per-request by default rather than by
   remembering: a per-assignment PIN-gated page, the token-bearing screens, and the
@@ -3582,8 +3627,20 @@ on Addy availability.
 
 ### Email
 
-AWS SES SMTP sends transactional email. SES SNS feedback is ingested for bounce
-and complaint suppression. Email templates should avoid embedding secrets and
+AWS SES SMTP, or an SMTP relay, sends transactional email. SES SNS feedback is
+ingested for bounce and complaint suppression: the SES adapter
+(`email/ses-feedback.ts`) turns a notification into one service-neutral
+`DeliveryFeedbackEvent`. A relay service `EMAIL_RELAY_SERVICE` declares
+(SMTP2GO, Mailgun, Postmark, SendGrid, Resend; #5520) reports through
+`/api/webhooks/mail-feedback/<service>`, authenticated with its secret from the
+credential store, and its adapter in `email/mail-feedback/` builds the same
+event (`INV-INT-047`). One rule
+(`email/delivery-feedback.ts`) suppresses the address, marks a bounced email,
+and alerts officers of a complaint (`INV-INT-044`). To add another mail
+service: an entry in `email/provider-message-id.ts` saying how its reply to a
+send names the message, and, for its bounce and complaint reports, an adapter
+that builds the event (a relay service's in `MAIL_FEEDBACK_ADAPTERS`, which the
+shared webhook serves); the rule does not change. Email templates should avoid embedding secrets and
 should use effective recipient logic for dependents where required. Editable
 templates and admin/system delivery policies are registered in the email
 message registry and surfaced in Admin Setup and Admin Notifications.
@@ -3663,9 +3720,9 @@ reference):
 flowchart TD
     Leader["app cron-leader<br/>(CRON_ENABLED=true)"]
     Leader --> Q15["Every 15 min<br/>once-ever-alert-sweep, payment-recovery,<br/>internet-banking-hold-release, xero-waiting-invoice-reaper,<br/>late-capture-held-alert, credit-release-asks,<br/>duplicate-capture-kept-alert, combined-invoice-cover-release,<br/>xero-outbox, xero-operation-replay, xero-inbound-reconcile,<br/>xero-credit-note-outside-spend-mirror"]
-    Leader --> Q30["Every 30 min<br/>waitlist-processor, email-retry"]
+    Leader --> Q30["Every 30 min<br/>waitlist-processor, email-retry, bounce-mailbox"]
     Leader --> Q3h["Every 3 h<br/>additional-payment-reminders, confirm-pending,<br/>placeholder-guest-name-reminders, pre-arrival-reminders,<br/>purge-booking-requests, quote-expiry-reminders,<br/>school-attendee-confirmations, group-settlement-reaper,<br/>policy-exception-hold-reaper, hosting-coverage-reevaluation"]
-    Leader --> Daily["Daily<br/>complete-bookings, data-pruning, draft-cleanup,<br/>age-up, email-inheritance-reconcile,<br/>capacity-warnings, admin-digest,<br/>credit-reconciliation, hut-leader-auto-assign,<br/>checkin-reminders, pending-deadline-alerts,<br/>member-guest-consent-expiry,<br/>nomination-reminders, finance-daily-sync,<br/>xero-membership-refresh, xero-link-backfill,<br/>xero-link-cleanup, xero-bank-refund-void-follow-up,<br/>xero-reconciliation-report,<br/>xero-credit-sync-check, xero-cash-credit-refresh"]
+    Leader --> Daily["Daily<br/>complete-bookings, data-pruning, draft-cleanup,<br/>age-up, email-inheritance-reconcile,<br/>capacity-warnings, admin-digest,<br/>credit-reconciliation, booking-money-census,<br/>hut-leader-auto-assign,<br/>checkin-reminders, pending-deadline-alerts,<br/>member-guest-consent-expiry,<br/>nomination-reminders, finance-daily-sync,<br/>xero-membership-refresh, xero-link-backfill,<br/>xero-link-cleanup, xero-bank-refund-void-follow-up,<br/>xero-reconciliation-report,<br/>xero-credit-sync-check, xero-cash-credit-refresh"]
     Leader --> Cfg["Configurable<br/>backup"]
 ```
 
@@ -3682,15 +3739,16 @@ flowchart TD
 | `placeholder-guest-name-reminders` | Every 3 hours | Chase a member whole-lodge booking whose party is still "Guest 1..N" (#2550). Uses the same `attendeeConfirmationLeadDays` / `attendeeConfirmationReminderDays` settings as the school prompt, escalating to a DAILY final reminder from two days before check-in through the morning of arrival (the window deliberately includes the arrival day), and stops as soon as every guest is named. No token and no public page — the member edits their own guests behind their login. Visibility only: it never withholds check-in, confirmation, or roster generation |
 | `hosting-coverage-reevaluation` | Every 3 hours | Drain the bounded hosting-coverage queue (#2576). Every path that can change adult-member qualification records the owner, lodge and exact nights to re-examine inside its own transaction, and drains that inline right after committing; this sweep is the BACKSTOP and authority on completion. Each claimed item re-reads committed facts inside a short transaction so its transaction-scoped owner lock protects incident reconciliation, never a lodge-wide sweep; email runs after that commit under an expiring delivery lease, is stamped only after success, and failed delivery is retryable. It opens, updates or resolves one urgent compliance incident per booking, never changes booking status, and exposes unresolved rows in the Booking Officer's `/admin/bookings` queue. |
 | `once-ever-alert-sweep` | Every 15 minutes | Give back a once-ever admin alert claim still marked as having no email behind it 15 minutes after it was taken, so the caller's next run sends the alert, and re-send a raised-once alert stored as owed while no claim holds it, for up to 7 days (#5255, `INV-INT-042`). First task of the payments cycle; never sends an alert twice, because an alert's email row clears the mark in the same transaction that writes it |
-| `payment-recovery` | Every 15 minutes | Cancel or refund superseded Stripe PaymentIntents, and retry owed card refunds; then read card refunds still recorded pending back from Stripe, so one Stripe failed is owed again (organiser children's `reconcilePendingOrganiserChildRefunds`, the rest's `reconcilePendingCardRefunds`, #4104; each read times out at 10 s with no retries, each sweep starts no new read after 60 s, and both read the least recently read first, #4130). First task of the payments cycle (`src/lib/payments-cron-runner.ts`), which the cron leader and `POST /api/cron/payments` both call (#3663); each of its five tasks is error-isolated and records its own run |
-| `internet-banking-hold-release` | Every 15 minutes | Release an Internet Banking booking whose payment hold deadline has passed unpaid: cancel the booking, free its beds, fail the pending payment and clear its unpaid invoice. A stay that has started (check-in on or before the club's today) is never cancelled: it is counted `skippedStarted` and finance is alerted once (`INV-PAY-016`). A hold that throws is retried next run and the run records a `warning` admin cron health shows. Second task of the payments cycle |
-| `xero-waiting-invoice-reaper` | Every 15 minutes | Settle a booking change's `WAITING_PAYMENT` Xero invoice that has waited past 14 days: keep it while the payment can still be made, release it if the payment was captured, retire it only once closed. Third task of the payments cycle |
-| `late-capture-held-alert` | Every 15 minutes | Re-announce a card payment captured after its booking was cancelled and held for a treasurer's approval, while it is still waiting, when nobody has received its alert yet (#3635). Fourth task of the payments cycle; the once-ever claim makes a delivered alert a no-op |
-| `credit-release-asks` | Every 15 minutes | Ask the member by card for credit that was released when a credit note was spent in Xero, record the card payment on the booking's own invoice, and close a request Xero shows paid (#4253, `INV-ADDPAY-045`, `INV-ADDPAY-046`). Raising a request is off until an operator sets the `CREDIT_RELEASE_ASK`/`WRITER` `XeroSyncCursor` row to `enabled: true`; releases from before that are asked for in audited batches only while the `BACKLOG` row is enabled too (`INV-ADDPAY-050`). Sixth task of the payments cycle (`src/lib/payments-cron-runner.ts`) |
-| `duplicate-capture-kept-alert` | Every 15 minutes | Deliver an owed alert for a card payment kept on a paid or completed booking with no other payment the app counts as settling it and no record of which payment settled it, when a crash or a failed send left it undelivered (#4285, `INV-PAY-043`). Fifth task of the payments cycle; tries a marker an hour after it was owed, re-judged first in one read-only snapshot (waiting only while a card refund that may take from this capture is in flight; who else holds money read the way an admin is told, so a capture behind a dead cancel or a duplicate refund that failed later is named; a booking cancelled since, told with the cancellation's recorded refund, a card refund read as the booking page reads it (not sent while a refund Stripe failed later is owed again; an organiser-card child's as its debt to the organiser's card) and a shortfall part as its hand-back task stands; every alert showing what the card still holds after card refunds), and the once-a-day cooldown still holds, so a send whose cooldown was claimed just before a crash waits about 24 hours |
-| `combined-invoice-cover-release` | Every 15 minutes | Release a combined group invoice's ledger export cover once its VOID operation has finished with the invoice void or not in Xero, never one carrying money, through the one release writer, which then turns the group's replacement invoice's `ALREADY_COVERED` conflict into cover (#4525). Heals a void whose release no handler wrote (an old-colour handler while it drains, or a crash between a VOID and its release) within one cycle. Seventh task of the payments cycle; newest manifests first, at most 5,000 invoices a run, a warning when capped; changes nothing in Xero |
+| `payment-recovery` | Every 15 minutes | Cancel or refund superseded Stripe PaymentIntents, and retry owed card refunds; then read card refunds still recorded pending back from Stripe, so one Stripe failed is owed again (organiser children's `reconcilePendingOrganiserChildRefunds`, the rest's `reconcilePendingCardRefunds`, #4104; each read times out at 10 s with no retries, each sweep starts no new read after 60 s, and both read the least recently read first, #4130). A task of the payments cycle (`src/lib/payments-cron-runner.ts`), in run order with the rows above and below, which the cron leader and `POST /api/cron/payments` both call (#3663); each of its tasks is error-isolated and records its own run |
+| `internet-banking-hold-release` | Every 15 minutes | Release an Internet Banking booking whose payment hold deadline has passed unpaid: cancel the booking, free its beds, fail the pending payment and clear its unpaid invoice. A stay that has started (check-in on or before the club's today) is never cancelled: it is counted `skippedStarted` and finance is alerted once (`INV-PAY-016`). A hold that throws is retried next run and the run records a `warning` admin cron health shows. A task of the payments cycle |
+| `xero-waiting-invoice-reaper` | Every 15 minutes | Settle a booking change's `WAITING_PAYMENT` Xero invoice that has waited past 14 days: keep it while the payment can still be made, release it if the payment was captured, retire it only once closed. A task of the payments cycle |
+| `late-capture-held-alert` | Every 15 minutes | Re-announce a card payment captured after its booking was cancelled and held for a treasurer's approval, while it is still waiting, when nobody has received its alert yet (#3635). A task of the payments cycle; the once-ever claim makes a delivered alert a no-op |
+| `credit-release-asks` | Every 15 minutes | Ask the member by card for credit that was released when a credit note was spent in Xero, record the card payment on the booking's own invoice, and close a request Xero shows paid (#4253, `INV-ADDPAY-045`, `INV-ADDPAY-046`). Raising a request is off until an operator sets the `CREDIT_RELEASE_ASK`/`WRITER` `XeroSyncCursor` row to `enabled: true`; releases from before that are asked for in audited batches only while the `BACKLOG` row is enabled too (`INV-ADDPAY-050`). A task of the payments cycle (`src/lib/payments-cron-runner.ts`) |
+| `duplicate-capture-kept-alert` | Every 15 minutes | Deliver an owed alert for a card payment kept on a paid or completed booking with no other payment the app counts as settling it and no record of which payment settled it, when a crash or a failed send left it undelivered (#4285, `INV-PAY-043`). A task of the payments cycle; tries a marker an hour after it was owed, re-judged first in one read-only snapshot (waiting only while a card refund that may take from this capture is in flight; who else holds money read the way an admin is told, so a capture behind a dead cancel or a duplicate refund that failed later is named; a booking cancelled since, told with the cancellation's recorded refund, a card refund read as the booking page reads it (not sent while a refund Stripe failed later is owed again; an organiser-card child's as its debt to the organiser's card) and a shortfall part as its hand-back task stands; every alert showing what the card still holds after card refunds), and the once-a-day cooldown still holds, so a send whose cooldown was claimed just before a crash waits about 24 hours |
+| `combined-invoice-cover-release` | Every 15 minutes | Release a combined group invoice's ledger export cover once its VOID operation has finished with the invoice void or not in Xero, never one carrying money, through the one release writer, which then turns the group's replacement invoice's `ALREADY_COVERED` conflict into cover (#4525). Heals a void whose release no handler wrote (an old-colour handler while it drains, or a crash between a VOID and its release) within one cycle. A task of the payments cycle; newest manifests first, at most 5,000 invoices a run, a warning when capped; changes nothing in Xero |
 | `waitlist-processor` | Every 30 minutes | Expire offers and advance waitlist |
 | `email-retry` | Every 30 minutes | Sweep the owed notices (capped per run, #5433), then retry failed email sends |
+| `bounce-mailbox` | Every 30 minutes (:10 and :40) | Read the club's bounce mailbox, when one is named, over IMAP and TLS, apply each standard delivery status notification about an email the app sent to that address, mark each bounce report it handled as read, and count other mail without opening it (#5517, `INV-INT-048`); SKIPPED with no mailbox |
 | `xero-outbox` | Every 15 minutes | Process queued Xero outbox operations |
 | `xero-operation-replay` | Every 15 minutes | Replay queued Xero retries |
 | `xero-inbound-reconcile` | Every 15 minutes | Process inbound Xero events |
@@ -3708,7 +3766,8 @@ flowchart TD
 | `draft-cleanup` | Daily | Delete expired draft bookings; leave out and report any that financial history names (`INV-MONEY-043`) |
 | `member-guest-consent-expiry` | Daily at 04:30 NZT when the member-guests module is enabled | Expire lapsed member-guest consent requests, release the bed, and settle the reduction as account credit to the booking owner; rows the shared removal path refuses are counted separately for the admin exception list |
 | `pending-deadline-alerts` | Daily | Alert admins about pending bookings approaching deadline |
-| `credit-reconciliation` | Daily | Reconcile account-credit ledger state and alert on refunded Stripe payments missing Xero credit notes |
+| `credit-reconciliation` | Daily | Check the app's own account-credit records (no Xero comparison): report negative balances and cancelled bookings still holding applied credit to Sentry, and re-queue refunded card payments' missing Xero credit notes |
+| `booking-money-census` | Daily 05:30 club time | Run the booking-ledger and booking-money reconciliation censuses read-only, record a bounded summary for Stuck States, and email admins once per new disagreement, never for a known class (#4910, `INV-PAY-166`); takes no lock, repairs nothing |
 | `hut-leader-auto-assign` | Daily | Suggest hut leaders |
 | `age-up` | Daily | Process age-tier/member transitions |
 | `email-inheritance-reconcile` | Daily 06:45 NZT | Converge every family email-inheritance pointer onto the one-hop rule (#2716); runs just after `age-up` because ageing a member in or out of ADULT changes who may be a source |

@@ -6,6 +6,7 @@
  */
 import type { CapacityCancellationRefund } from "@/lib/booking-card-refund-copy";
 import type { ClubFormat } from "@/lib/club-format";
+import type { CalendarDate } from "@/lib/club-time";
 import type { OwedNoticeMarker } from "@/lib/owed-notice/store";
 
 export type MarkBookingPaymentSucceededResult = {
@@ -37,10 +38,14 @@ export type MarkBookingPaymentSucceededResult = {
    * #5433 (owner decision D1): the paid confirmation's owed marker, which the
    * settle committed with a fresh "paid" when the caller asked for it
    * (`owesPaidConfirmation`). The caller hands it to
-   * `deliverPaidBookingConfirmation` after the commit; absent on every other
-   * outcome, and on "paid" for a caller that sends no confirmation.
+   * `deliverPaidBookingConfirmation` after the commit. Null when the caller
+   * asked and the settle marked the booking paid but the booking cannot key a
+   * marker (the caller then sends it once, unkeyed); absent on every other
+   * outcome, and on "paid" for a caller that did not ask, so the after-commit
+   * sequence never takes "not asked" for "cannot be keyed" (#5433, the card
+   * recovery doors, fix round 1).
    */
-  paidConfirmation?: OwedNoticeMarker;
+  paidConfirmation?: OwedNoticeMarker | null;
 };
 
 /** The card settle door's input (`markBookingPaymentSucceeded`), here with the other settlement types (#5005, #5433). */
@@ -74,9 +79,11 @@ export type StripeSettlementSource = {
   /**
    * #5433 (owner decision D1): the caller sends the member the paid
    * confirmation, so a fresh PAID claim records it as owed in this settle's
-   * transaction. Set by the three callers that send it (the Stripe webhook,
-   * the confirm-payment route, the confirm-pending job's saved-card charge);
-   * every other card door sends none, or only on an officer's choice, and
+   * transaction. Set by every card door that confirms a booking by itself:
+   * the Stripe webhook, the confirm-payment route, the confirm-pending job's
+   * saved-card charge, the create-payment-intent and payment-link recoveries
+   * and the charge-saved-method route (`paid-booking-confirmation-after-commit.ts`).
+   * An officer's confirm-pending-guests sends only on the officer's choice and
    * writes no marker.
    */
   owesPaidConfirmation?: boolean;
@@ -122,4 +129,35 @@ export type ManualSettlementSource = {
   additionalCoverage: ManualAdditionalCoverage | null;
 };
 
-export type BookingSettlementSource = StripeSettlementSource | ManualSettlementSource;
+/**
+ * #5008 (`INV-ADDPAY-053`): an officer settles a booking by a DEPOSIT less than its
+ * worth. The deposit is recorded as the settling cash payment, exactly as a manual
+ * settle records its cash, and the rest is raised as one request with cause
+ * `balance` and a due date, in the same transaction. The deposit is the officer's
+ * figure (what was actually received); everything else is recomputed under the locks.
+ */
+export type DepositSettlementSource = {
+  kind: "deposit";
+  actingAdminMemberId: string;
+  note: string | null;
+  /** What the club received, in integer cents: more than 0, less than the amount owing. */
+  depositCents: number;
+  /** The balance's due date, a club calendar date from today to check-in. */
+  balanceDueOn: CalendarDate;
+  /** The club's today, read before the transaction (no settings read under the locks). */
+  today: CalendarDate;
+  /**
+   * The booking's worth (price plus any change fee) the officer was shown. A
+   * mismatch under the locks is a 409, as a moved figure is on the manual settle.
+   */
+  expectedWorthCents: number;
+};
+
+/** The two settlements an officer records, which share the manual arm of the settlement body. */
+export type OfficerSettlementSource = ManualSettlementSource | DepositSettlementSource;
+
+export type BookingSettlementSource = StripeSettlementSource | OfficerSettlementSource;
+
+export function isOfficerSettlement(settlement: BookingSettlementSource): settlement is OfficerSettlementSource {
+  return settlement.kind === "manual" || settlement.kind === "deposit";
+}

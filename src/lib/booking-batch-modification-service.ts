@@ -1,4 +1,4 @@
-import { assertEditQuotedFigures } from "@/lib/edit-quoted-figures";
+import { assertEditQuotedFigures, type EditQuotedFigures } from "@/lib/edit-quoted-figures";
 import { queueOrganiserExtraForChange } from "@/lib/organiser-extra-invoice-queue";
 import { paidByOrganiserInternetBanking } from "@/lib/group-organiser-paid";
 import { isUnpaidConfirmedWholeLodge } from "@/lib/booking-payment-flow";
@@ -48,10 +48,6 @@ import { creditGiveBackHistory } from "@/lib/booking-credit-give-back-marker";
 import { requestIsOtherLodgeRateElectionOnly } from "@/lib/booking-other-lodge-rate";
 import { classifyModificationRequest } from "@/lib/booking-edit-price-class";
 import { acquireLodgeCapacityLock } from "@/lib/capacity";
-import {
-  assertNoPendingEditFinancialReview,
-} from "@/lib/edit-financial-review";
-import { bookingHasOpenFinancialReview } from "@/lib/booking-financial-review-visibility";
 import { linkModificationToOutstandingChangeRequest } from "@/lib/booking-change-request-linkage";
 import { getDefaultLodgeId } from "@/lib/lodges";
 import { assertBookingEnvelopeInvariants } from "@/lib/booking-envelope-invariants";
@@ -121,6 +117,7 @@ import {
 } from "@/lib/member-guest-add-policy";
 import type { MemberGuestAddActor } from "@/lib/member-guest-consent";
 import { resolveSubscriptionLockoutMode } from "@/lib/member-subscription-eligibility";
+import { clubFinancialYearEndMonth } from "@/lib/financial-year-server";
 import type { SubscriptionLockoutMode } from "@/lib/membership-lockout-settings";
 import {
   dateOnlyInstantOf,
@@ -166,7 +163,7 @@ import {
   type FinishedStayChangeFeeRule,
   type FinishedStayCorrection,
 } from "@/lib/booking-finished-stay-correction";
-import { batchModificationSettlementFacts, unpaidAskResultFacts, type BatchModificationSettlementFacts, type BatchModificationTransactionResult, type ModifiedBooking } from "@/lib/booking-batch-modification-transaction-result";
+import { batchModificationResultFacts, unpaidAskResultFacts, type BatchModificationSettlementFacts, type BatchModificationTransactionResult, type ModifiedBooking } from "@/lib/booking-batch-modification-transaction-result";
 
 /**
  * WHY a change fee on this booking was waived, as it is stored (#3232 D2).
@@ -186,6 +183,7 @@ export const LINKED_MOVE_CHANGE_FEE_WAIVED_REASON =
 
 export type BatchModificationResponse = BatchModificationSettlementFacts & {
   booking: ModifiedBooking;
+  quotedFigures: EditQuotedFigures;
   /**
    * The `BookingModification` row this edit wrote (#3750), so a caller that
    * owns the transaction can link it — the finished-stay change-request
@@ -284,14 +282,14 @@ export type BatchModificationResponse = BatchModificationSettlementFacts & {
  * Everything a batch modification must resolve BEFORE its transaction opens
  * (#3232, `INV-LOCK-004`).
  *
- * Three reads, and each of them is here for a reason already written down
+ * The reads, and each of them is here for a reason already written down
  * somewhere else in the tree:
  *
  *  - the member-guest add policy, whose own module header says it must be read
  *    before the caller opens its transaction;
- *  - the club's subscription-lockout mode, which `INV-LOCK-004` names explicitly
- *    as a reader to resolve first and pass in as a value, because it can refresh
- *    the financial-year configuration from Xero;
+ *  - the club's subscription-lockout mode and (#5259) its financial year-end, which
+ *    `INV-LOCK-004` names as readers to resolve first and pass in as values,
+ *    because either can reach Xero for the financial-year configuration;
  *  - the Xero lock dates, which on a cold cache is a live HTTPS request with a
  *    possible OAuth refresh.
  *
@@ -302,6 +300,7 @@ export type BatchModificationResponse = BatchModificationSettlementFacts & {
 interface BatchModificationPreparation {
   readonly memberGuestPolicy: Awaited<ReturnType<typeof loadMemberGuestAddPolicy>>;
   readonly subscriptionLockoutMode: SubscriptionLockoutMode;
+  readonly yearEndMonth: number;
   readonly xeroLockDates: XeroLockDateFacts;
   /**
    * #3029 (`INV-MOD-059`): whether a guest this edit ADDS, or a placeholder it
@@ -376,17 +375,15 @@ async function prepareBookingBatchModification(options: {
       options.adminOverride.requestedCheckIn,
     );
   }
-  const [memberGuestPolicy, subscriptionLockoutMode, xeroLockDates, guestDietarySeeding, journal] =
+  const [memberGuestPolicy, subscriptionLockoutMode, yearEndMonth, xeroLockDates, guestDietarySeeding, journal] =
     await Promise.all([
       loadMemberGuestAddPolicy(),
-      resolveSubscriptionLockoutMode(),
-      resolveXeroLockDateFacts(options.candidateCheckIns, {
-        audience: options.audience,
-      }),
+      resolveSubscriptionLockoutMode(), clubFinancialYearEndMonth(),
+      resolveXeroLockDateFacts(options.candidateCheckIns, { audience: options.audience }),
       resolveBookingGuestDietarySeeding(),
       resolveBookingMoneyPostingContext(),
     ]);
-  return { memberGuestPolicy, subscriptionLockoutMode, xeroLockDates, guestDietarySeeding, journal };
+  return { memberGuestPolicy, subscriptionLockoutMode, yearEndMonth, xeroLockDates, guestDietarySeeding, journal };
 }
 
 /**
@@ -1065,7 +1062,7 @@ export async function modifyBookingBatch({
       // the planner's refusals and the paid-up-adult requirement branch on the
       // same mode `modify-quote` previewed, and no settings read happens under
       // the global + per-lodge locks this transaction holds.
-      subscriptionLockoutMode,
+      subscriptionLockoutMode, yearEndMonth: preparation.yearEndMonth,
     });
     const guestNameUpdates = resolveGuestNameUpdates({
       booking,
@@ -1131,31 +1128,6 @@ export async function modifyBookingBatch({
     // meaning `modify-quote` gives them.
     const pricePreservingModification = priceClass.pricePreserving;
 
-    // #3032 (epic #2797): refuse a second money-affecting edit while this
-    // booking's last one is still under financial review. Taken here - under both
-    // locks, on the post-lock re-read, and BEFORE `calculateModifiedPricing`
-    // below or any write - so a refused edit changes nothing at all.
-    //
-    // THE PREDICATE IS `pricePreservingModification` ITSELF, not a second
-    // expression that agrees with it today. An earlier revision fenced on
-    // `!identityOnly && !creditElectionOnly` and repriced on that pair MINUS the
-    // other-lodge term, so one request carrying `guestUpdates` AND
-    // `otherLodgeMemberGuestIds` - a shape the route's schema accepts - skipped
-    // the fence and then re-rated its guests off stored money that was under
-    // review. #2978 fixed the identical drift on the neighbouring predicate one
-    // revision earlier; two expressions for one question is the defect, so there
-    // is now exactly one (`INV-SSOT`).
-    //
-    // A name correction and a credit election pass through: neither reads the
-    // booking's stored money, so neither can compound an unresolved amount. The
-    // rule itself, and why it is this narrow, are in
-    // `assertNoPendingEditFinancialReview`.
-    await assertNoPendingEditFinancialReview({
-      bookingId,
-      moneyAffecting: !pricePreservingModification,
-      store: tx,
-    });
-
     const pricingResult = pricePreservingModification
       ? buildIdentityOnlyPricing(booking)
       : await calculateModifiedPricing(tx, {
@@ -1169,7 +1141,7 @@ export async function modifyBookingBatch({
           removeGuestIds: input.removeGuestIds,
           guestsForPricing: guestPlan.guestsForPricing,
           // #2543 — see the `prepareGuestPlan` call above.
-          subscriptionLockoutMode,
+          subscriptionLockoutMode, yearEndMonth: preparation.yearEndMonth,
           // Finding 2 (privacy re-review of MG3 #2308). #2526: read the SAME
           // answer the guest plan used, so a policy-exception approval (which
           // borrows ADMIN only for the reviewed minimum-stay override) prices
@@ -1426,7 +1398,8 @@ export async function modifyBookingBatch({
     // before anything leaves the transaction: the promo writes above roll back
     // with the refusal, and nothing durable or external has run yet.
     // `netChargeCents` is the pre-offset figure the preview reports.
-    assertEditQuotedFigures(input.quotedFigures, { newFinalPriceCents, priceDiffCents, changeFeeCents, netChargeCents });
+    const quotedFigures = { newFinalPriceCents, priceDiffCents, changeFeeCents, netChargeCents };
+    assertEditQuotedFigures(input.quotedFigures, quotedFigures);
     if (settlementOptions?.requiresSettlementMethod && !input.settlementMethod) {
       throw new BookingModificationSettlementMethodRequiredError();
     }
@@ -1978,6 +1951,7 @@ export async function modifyBookingBatch({
 
     return {
       booking: updatedBooking,
+      quotedFigures,
       pendingHostingReconcile:
         hostingReconcile === "CALLER" ? reconcileHosting : undefined,
       priceDiffCents,
@@ -2029,7 +2003,7 @@ export async function modifyBookingBatch({
       paymentSource: booking.payment?.source ?? null,
       paymentReference: booking.payment?.reference ?? null,
       xeroInvoiceNumber: booking.payment?.xeroInvoiceNumber ?? null,
-      zeroDollarAutoPaid: lifecycle.zeroDollarAutoPaid,
+      zeroDollarAutoPaid: lifecycle.zeroDollarAutoPaid, primaryInvoiceBillsIncrease: payments.primaryInvoiceBillsIncrease, // #5288
       supersededPrimaryPaymentIntents: lifecycle.supersededPrimaryPaymentIntents,
       xeroAdditionalAmountCents: payments.xeroAdditionalAmountCents,
       xeroRefundAmountCents: payments.xeroRefundAmountCents,
@@ -2234,28 +2208,9 @@ export async function modifyBookingBatch({
     });
 
     return {
-      booking: result.booking,
-      bookingModificationId: result.bookingModificationId,
-      priceDiffCents: result.priceDiffCents,
-      changeFeeCents: result.changeFeeCents,
-      refundAmountCents: result.refundAmountCents,
-      accountCreditAmountCents: result.accountCreditAmountCents,
-      appliedCreditGivenBackCents: result.appliedCreditGivenBackCents,
-      refundedExcessCreditCents: result.refundedExcessCreditCents,
-      additionalAmountCents: result.additionalAmountCents,
-      billedToOrganiserCents: result.billedToOrganiserCents,
-      settlementMethod: result.settlementMethod,
-      requiresSettlementMethod: result.requiresSettlementMethod,
+      ...batchModificationResultFacts(result),
       additionalPaymentClientSecret: additionalMint.additionalPaymentClientSecret ?? null,
       stripeRefundId: refund.stripeRefundId ?? null,
-      promoRemoved: result.promoRemoved,
-      promoChanged: result.promoChanged,
-      promoCoverage: result.promoCoverage,
-      promoChangeNotApplied: result.promoChangeNotApplied,
-      choreWarnings: result.choreWarnings,
-      creditElectionCents: result.creditElectionCents,
-      ...batchModificationSettlementFacts(result),
-      capacityOverridden: result.capacityOverridden,
     };
   };
 
@@ -2278,31 +2233,12 @@ export async function modifyBookingBatch({
     // amount is payable ACROSS the bookings and settles on each separately
     // (`formatLinkedMoveMoneySentence`), rather than implying one payment step.
     return {
-      booking: result.booking,
-      bookingModificationId: result.bookingModificationId,
+      ...batchModificationResultFacts(result),
       ...(result.pendingHostingReconcile
         ? { pendingHostingReconcile: result.pendingHostingReconcile }
         : {}),
-      priceDiffCents: result.priceDiffCents,
-      changeFeeCents: result.changeFeeCents,
-      refundAmountCents: result.refundAmountCents,
-      accountCreditAmountCents: result.accountCreditAmountCents,
-      appliedCreditGivenBackCents: result.appliedCreditGivenBackCents,
-      refundedExcessCreditCents: result.refundedExcessCreditCents,
-      additionalAmountCents: result.additionalAmountCents,
-      billedToOrganiserCents: result.billedToOrganiserCents,
-      settlementMethod: result.settlementMethod,
-      requiresSettlementMethod: result.requiresSettlementMethod,
       additionalPaymentClientSecret: null,
       stripeRefundId: null,
-      promoRemoved: result.promoRemoved,
-      promoChanged: result.promoChanged,
-      promoCoverage: result.promoCoverage,
-      promoChangeNotApplied: result.promoChangeNotApplied,
-      choreWarnings: result.choreWarnings,
-      creditElectionCents: result.creditElectionCents,
-      ...batchModificationSettlementFacts(result),
-      capacityOverridden: result.capacityOverridden,
       deferredPostCommit: async () => {
         await runPostCommit();
       },
@@ -2448,8 +2384,8 @@ async function dispatchBatchPostTransactionSideEffects({
     // #3653: the organiser child refund raises the one note, after Stripe.
     organiserChildRefundOwnsCreditNote: result.organiserChildRefund !== null,
     settlementAmountCents: result.xeroRefundAmountCents,
-    createPrimaryInvoiceWhenMissing:
-      result.zeroDollarAutoPaid && !result.hasIssuedXeroInvoice,
+    createPrimaryInvoiceWhenMissing: result.zeroDollarAutoPaid && !result.hasIssuedXeroInvoice,
+    primaryInvoiceBillsIncrease: result.primaryInvoiceBillsIncrease, // #5288
     requiresAdditionalStripePayment:
       result.xeroAdditionalAmountCents > 0 && result.hasSucceededPayment,
     additionalPaymentIntentId: additionalMint.additionalPaymentIntentId,
@@ -2505,28 +2441,6 @@ async function dispatchBatchPostTransactionSideEffects({
     firstName: result.memberFirstName,
   };
 
-  /*
-    #3032 (epic #2797): does this booking's money sit under review as this email
-    is written?
-
-    NOT "did this edit park money" - no edit parks money since #4317, so a
-    value derived from THIS edit would be a constant `false` dressed up as a
-    computation. What it reads is a review task raised before #4317 that is
-    still open (waves B and C retire it). The question the member is owed is the one
-    every other member-facing surface answers: is the club still working out an
-    amount on this booking. Read from `bookingHasOpenFinancialReview`, the same
-    reader behind the booking-detail banner and the My Bookings row, so the
-    email cannot say one thing while the page the member opens says another
-    (`INV-SSOT`).
-
-    Read after the transaction commits, deliberately: this edit decided nothing
-    about the review, so the honest answer is the booking's state now, not a
-    value captured earlier in a transaction that never touched it.
-  */
-  const financialReviewPending = await bookingHasOpenFinancialReview(
-    result.booking.id,
-  );
-
   sendBookingModifiedEmail({
     bookingId: result.booking.id,
     recipientMemberId: result.memberId,
@@ -2559,7 +2473,6 @@ async function dispatchBatchPostTransactionSideEffects({
     // who closed the panel without reading the banner still has this.
     promoChangeNotAppliedNote: result.promoChangeNotApplied?.message ?? null,
     addedGuests: result.addedGuests, // #4030: named in the change rows
-    financialReviewPending,
     refundDestination,
     refundByBankTransfer: editRefundBankTransferPayee(result, result.booking), // #3949: the member or the group organiser
     lodgeId: result.booking.lodgeId,

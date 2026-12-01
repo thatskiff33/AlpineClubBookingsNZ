@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
 import type { ReactNode } from "react";
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@/lib/__tests__/support/club-time-render";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@/lib/__tests__/support/club-season-render";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // One URLSearchParams per test file, as Next keeps it stable between renders.
@@ -21,7 +21,7 @@ vi.mock("@/hooks/use-xero-org-short-code", () => ({ useXeroOrgShortCode: () => (
 vi.mock("@/components/admin/manual-refund-task-queue", () => ({ ManualRefundTaskQueue: () => null }));
 vi.mock("@/app/(admin)/admin/finance/subscriptions/_components/subscription-billing-panel", () => ({ SubscriptionBillingPanel: () => null }));
 vi.mock("@/components/club-identity-provider", () => ({ useClubIdentity: () => ({ hutLeaderLabel: "Hut Leader" }) }));
-vi.mock("@/app/(admin)/admin/hut-leaders/_components/assignment-form", () => ({
+vi.mock("@/app/(admin)/admin/lodge-ops/hut-leaders/_components/assignment-form", () => ({
   // The real form's conflict preview reads the page's assignments, so stale
   // rows would warn about a clash with an assignment nobody can see.
   AssignmentForm: ({ onVisibleMonthChange, onPickNights, onSelectAnyMember, summary }: {
@@ -55,7 +55,7 @@ vi.mock("@/components/ui/select", async () => {
 
 import PaymentsPage from "@/app/(admin)/admin/finance/payments/page";
 import SubscriptionsPage from "@/app/(admin)/admin/finance/subscriptions/page";
-import HutLeadersPage from "@/app/(admin)/admin/hut-leaders/page";
+import HutLeadersPage from "@/app/(admin)/admin/lodge-ops/hut-leaders/page";
 import CommunicationsPage from "@/app/(admin)/admin/messages/communications/page";
 import { ADMIN_LOAD_FAILED_ERROR } from "@/lib/admin-query-error";
 

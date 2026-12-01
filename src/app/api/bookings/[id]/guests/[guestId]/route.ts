@@ -14,7 +14,6 @@ import {
   readHostingCoverageOverride,
 } from "@/lib/adult-member-hosting-same-owner";
 import { ApiError } from "@/lib/api-error";
-import { EditFinancialReviewPendingError } from "@/lib/edit-financial-review";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { logAudit } from "@/lib/audit";
@@ -57,6 +56,7 @@ import { authorizationRoleFromAccessRoles } from "@/lib/access-roles";
 import { bookingManagementAuthorizationRole } from "@/lib/admin-permissions";
 import type { BookingModificationSettlementMethod } from "@/lib/booking-modify";
 import { clubFormatValues } from "@/lib/club-format-server";
+import { clubFinancialYearEndMonth } from "@/lib/financial-year-server";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import {
   TRANSACTION_CONTENDED_STATUS_CHECK_MESSAGE,
@@ -148,12 +148,16 @@ export async function DELETE(
   const format = await clubFormatValues();
   // #4627: the journal's posting context, likewise resolved before the transaction.
   const journal = await resolveBookingMoneyPostingContext();
+  // #5259: the club's resolved year-end, likewise; the removal's reprice places
+  // the booking in its membership season with it.
+  const yearEndMonth = await clubFinancialYearEndMonth();
 
   try {
     const result = await prisma.$transaction((tx) =>
       removeBookingGuestInTransaction({
         format,
         journal,
+        yearEndMonth,
         tx,
         bookingId,
         guestId,
@@ -360,15 +364,6 @@ export async function DELETE(
         // #2390: same words as the edit preview and the booking history when a
         // usage cap stopped the promotion reaching somebody on this booking.
         promoCoverageNote: result.promoCoverage?.message ?? null,
-        /*
-          #3032 (epic #2797): the removal path is the one that PARKS money, so
-          the honest source is the transaction that decided it - not a read
-          taken here afterwards, which would answer a different question that
-          another lane's edit could have changed in between. That is why
-          `RemoveBookingGuestResult` carries the answer out (see the field's own
-          docblock), and why this is a single hand-off rather than a query.
-        */
-        financialReviewPending: result.financialReviewPending,
         refundDestination: refund.refundDestination,
         // D-3813-6: an internet-banking refund is the club's to send.
         refundByBankTransfer: editRefundBankTransferPayee(result, result.booking), // #3949: the member or the group organiser
@@ -377,7 +372,7 @@ export async function DELETE(
         // promo the remaining guests relied on (#1042). #4052: a card ask is
         // named as one even while its failed mint waits for its retry - never
         // as Internet Banking because no intent came back.
-        ...additionalTerms,
+        ...additionalTerms, paymentReference: result.booking.payment?.reference ?? null, // #5288: the only ask may be this email
         billedToOrganiserCents: result.billedToOrganiserCents, // #4299
       }, format).catch((err) =>
         logger.error({ err, bookingId }, "Failed to send booking modified email")
@@ -517,29 +512,6 @@ export async function DELETE(
     if (err instanceof SameOwnerCoverageOverrideRequiredError) {
       return NextResponse.json(
         buildSameOwnerCoverageOverrideRequiredBody(err),
-        { status: err.status },
-      );
-    }
-    // #3032 (epic #2797): this booking's LAST edit is still under financial
-    // review, so a second money-affecting removal would have to price against
-    // the amount nobody has confirmed yet. MUST stay above the generic
-    // `ApiError` branch - this error extends ApiError, and that branch would
-    // drop the machine-readable code the edit panel needs to say what happens
-    // next rather than showing a bare failure.
-    //
-    // THIS REPLACED THE `FINANCIAL_REVIEW_REQUIRED` BRANCH, which #3031 put here
-    // and #3032 made unreachable from this route: an unpriceable removal is no
-    // longer refused, it is committed and its money parked
-    // (`removeBookingGuestInTransaction`), and DELETE is the only handler in this
-    // file. A catch for an error that can no longer arrive is dead code claiming
-    // a behaviour the route does not have, so it is gone rather than left as
-    // defence in depth. What DOES still reach here is the fence above - and it
-    // was falling through to the generic branch and losing its code, which the
-    // preview route (`modify-quote`) already surfaces, so the two doors
-    // disagreed about the same refusal.
-    if (err instanceof EditFinancialReviewPendingError) {
-      return NextResponse.json(
-        { error: err.message, code: err.code },
         { status: err.status },
       );
     }

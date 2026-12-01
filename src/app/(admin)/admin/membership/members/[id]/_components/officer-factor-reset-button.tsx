@@ -2,17 +2,20 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { useSession } from "next-auth/react";
 
 import { fetchWithRecentAuth } from "@/components/confirm-its-you";
+import { FocusedActionError } from "@/components/focused-action-error";
 import { Button } from "@/components/ui/button";
 import { isKioskSessionMember } from "@/lib/member-roles";
-import { OFFICER_SIGN_IN_ENFORCED } from "@/lib/officer-sign-in-switch";
+import { factorResetAvailable } from "@/lib/factor-reset-availability";
 import { REAUTH_REQUIRED_CODE } from "@/lib/recent-auth";
 
 /**
- * The reset button where it may be offered: the officer sign-in release is
- * on, the viewer is a Full Admin, it is not their own account, and the member
- * is not the lodge kiosk. Otherwise nothing.
+ * The reset button where it may be offered: the club-wide two-factor module
+ * is on or officer sign-in is switched on (`factorResetAvailable`, the rule
+ * the route answers by), the viewer is a Full Admin, it is not their own
+ * account, and the member is not the lodge kiosk. Otherwise nothing.
  */
 export function OfficerFactorResetSlot({
   member,
@@ -23,7 +26,9 @@ export function OfficerFactorResetSlot({
   isSelf: boolean;
   actorIsFullAdmin: boolean;
 }) {
-  if (!OFFICER_SIGN_IN_ENFORCED || !actorIsFullAdmin || isSelf) return null;
+  // The viewer's `twoFactorRequired` session claim is the club-wide module.
+  const twoFactorModuleOn = useSession().data?.user?.twoFactorRequired === true;
+  if (!factorResetAvailable(twoFactorModuleOn) || !actorIsFullAdmin || isSelf) return null;
   if (isKioskSessionMember(member)) return null;
   return <OfficerFactorResetButton memberId={member.id} />;
 }
@@ -37,10 +42,12 @@ export function OfficerFactorResetButton({ memberId }: { memberId: string }) {
   const router = useRouter();
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState("");
+  const [failure, setFailure] = useState("");
 
   async function reset() {
     setPending(true);
     setMessage("");
+    setFailure("");
     try {
       const response = await fetchWithRecentAuth(
         `/api/admin/security/two-factor-reset/${memberId}`,
@@ -51,7 +58,7 @@ export function OfficerFactorResetButton({ memberId }: { memberId: string }) {
         code?: string;
       } | null;
       if (!response.ok) {
-        setMessage(
+        setFailure(
           body?.code === REAUTH_REQUIRED_CODE
             ? "The reset needs you to confirm it's you first."
             : (body?.error ?? "The reset did not run."),
@@ -61,7 +68,7 @@ export function OfficerFactorResetButton({ memberId }: { memberId: string }) {
       setMessage("Their authenticator and passkeys were reset, and their sessions ended.");
       router.refresh();
     } catch {
-      setMessage("The reset did not run.");
+      setFailure("The reset did not run.");
     } finally {
       setPending(false);
     }
@@ -76,11 +83,12 @@ export function OfficerFactorResetButton({ memberId }: { memberId: string }) {
         Ends their sessions and emails them. Their next sign-in goes to set-up,
         with no new grace period.
       </p>
-      {message ? (
-        <p role="status" className="text-sm">
-          {message}
-        </p>
-      ) : null}
+      {/* Success is polite; a failure is an alert, styled as one (#4620).
+          Always mounted so it is announced; out of the layout while empty. */}
+      <p role="status" className={message ? "text-sm" : "sr-only"}>
+        {message}
+      </p>
+      <FocusedActionError id={`factor-reset-error-${memberId}`} error={failure} />
     </div>
   );
 }

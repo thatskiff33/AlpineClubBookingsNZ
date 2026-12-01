@@ -25,7 +25,7 @@ import {
 } from "@/components/admin/notice-editor";
 import { useClubTime } from "@/components/club-time-provider";
 import { parseInstant, type BoundClubTime } from "@/lib/club-time";
-import { adminLink } from "@/lib/admin-hubs";
+import { adminLink, getAdminPage } from "@/lib/admin-hubs";
 
 const READS_PAGE_SIZE = 25;
 
@@ -92,7 +92,7 @@ function ReadStatusTable({ noticeId }: { noticeId: string }) {
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Read status</CardTitle>
+        <CardTitle headingLevel={2}>Read status</CardTitle>
         <CardDescription>
           {data
             ? `${data.readCount} of ${data.audienceCount} in the audience have read this notice` +
@@ -231,11 +231,16 @@ export default function EditNoticePage() {
       <BackLink {...adminLink("notices")} />
 
       {notice === undefined ? (
-        <p className="text-sm text-muted-foreground">Loading notice...</p>
+        <>
+          {/* The editor's title is the h1 once the notice loads; until then
+              the page still needs one (INV-PUB-006). */}
+          <h1 className="sr-only">{getAdminPage("notice-detail").label}</h1>
+          <p className="text-sm text-muted-foreground">Loading notice...</p>
+        </>
       ) : notice === null ? (
         <Card>
           <CardHeader>
-            <CardTitle>Notice not found</CardTitle>
+            <CardTitle headingLevel={1}>Notice not found</CardTitle>
             <CardDescription>
               {loadError ??
                 "This notice does not exist or has been deleted."}

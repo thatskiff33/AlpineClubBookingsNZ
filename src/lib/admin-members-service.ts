@@ -22,7 +22,7 @@ import {
   parseCalendarDate,
 } from "@/lib/club-time";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
-import { clubSeasonYear } from "@/lib/financial-year";
+import { clubCurrentSeasonYear as resolveClubCurrentSeasonYear } from "@/lib/financial-year-server";
 import { UNASSIGNED_MEMBERSHIP_TYPE_VALUE } from "@/lib/membership-type-filter";
 import { subscriptionCategoryFilterWhere } from "@/lib/subscription-category-filter";
 import { serializeSubscriptionCategorySummary, subscriptionCategorySummarySelect } from "@/lib/subscription-categories";
@@ -34,6 +34,7 @@ import {
 import {
   effectiveSubscriptionBehavior,
   isSubscriptionNotRequiredForMembershipType,
+  loadRoleDefaultSubscriptionBehaviors,
   membershipTypeAgeExemption,
 } from "@/lib/membership-types";
 import logger from "@/lib/logger";
@@ -286,13 +287,15 @@ export async function listAdminMembers(
   // The season the club is in AT `now`, from the club's PERSISTED zone rather
   // than the container's month (INV-CONFIG-002). `now` is pinned so the whole
   // listing is judged against one moment.
-  const currentSeasonYear = clubSeasonYear(
-    await readClubTimeZoneOutsideRequest(),
-    fixedClubClock(now),
-  );
-  const [ageTierSettings, lockoutSettings] = await Promise.all([
+  const zone = await readClubTimeZoneOutsideRequest();
+  const currentSeasonYear = await resolveClubCurrentSeasonYear(zone, fixedClubClock(now));
+  // The club's today at the same moment: the day "Age today" reads ages on.
+  const today = clubToday(zone, fixedClubClock(now));
+  const [ageTierSettings, lockoutSettings, roleDefaults] = await Promise.all([
     getAgeTierSettings(),
     loadMembershipLockoutSettings(),
+    // #5451: an unassigned member's stored role-default type, as billing reads it.
+    loadRoleDefaultSubscriptionBehaviors(prisma),
   ]);
   // #2149/#5190: the SQL exempt-filter derives from the SAME rule and settings as
   // the displayed flag (`isSubscriptionNotRequiredForMembershipType`): the shared
@@ -300,8 +303,10 @@ export async function listAdminMembers(
   // `subscriptionNotRequiredMemberConditions`.
   const notRequiredSubscriptionConditions = subscriptionNotRequiredMemberConditions({
     seasonYear: currentSeasonYear,
+    today,
     ageTierSettings,
     liabilitySettings: lockoutSettings,
+    roleDefaults,
   });
 
   // Build where clause
@@ -1053,18 +1058,20 @@ export async function listAdminMembers(
     const currentMembershipType = currentSeasonAssignment?.membershipType ?? null;
     // #2149: role carries no subscription exemption. Membership type is the sole
     // authority via the shared derivation: the assigned season type wins, else
-    // the role→default-type fallback (so a bare ADMIN/LODGE account resolves to
-    // its NOT_REQUIRED built-in type, while a fee-paying admin with a REQUIRED
-    // assignment correctly owes a subscription). The current-season row (already
+    // the club's stored role-default type as billing reads it (#5451: a bare
+    // ADMIN/LODGE account is NOT_REQUIRED unless the club changed that type; a
+    // fee-paying admin with a REQUIRED assignment owes). The current-season row (already
     // selected as m.subscriptions[0]) still lets a NOT_REQUIRED row dominate a
     // BASED_ON_AGE_TIER type after a mid-season tier promotion (#2041).
     const liabilityFacts = {
       subscriptionBehavior: effectiveSubscriptionBehavior(
         currentMembershipType?.subscriptionBehavior,
         m.role,
+        roleDefaults,
       ),
       member: m,
       seasonYear: currentSeasonYear,
+      today,
       ageTierSettings,
       liabilitySettings: lockoutSettings,
     };
@@ -1341,7 +1348,9 @@ export async function createAdminMember(
   // zone read from inside it would be an uncached query on the GLOBAL client while
   // the transaction holds a connection.
   const clubZoneForCreate = await readClubTimeZoneOutsideRequest();
-  const clubCurrentSeasonYear = clubSeasonYear(clubZoneForCreate);
+  // The club's resolved year-end, not the process cache (#5259); it may read
+  // Xero, which is one more reason this stays outside the transaction.
+  const clubCurrentSeasonYear = await resolveClubCurrentSeasonYear(clubZoneForCreate);
   const clubTodayForCreate = dateOnlyInstantOf(clubToday(clubZoneForCreate));
   const clubCurrentSeasonStart = getSeasonStartDate(clubCurrentSeasonYear);
   // Determine age tier from DOB if provided, otherwise use explicit value or default

@@ -10,6 +10,8 @@ import { NextRequest } from "next/server";
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
+    // #5451: the stored role-default types the lists fall back to; none here.
+    membershipType: { findMany: async () => [] },
     seasonalMembershipAssignment: { findUnique: vi.fn().mockResolvedValue(null) },
     member: {
       findUnique: vi.fn(),
@@ -137,6 +139,8 @@ function putMember(id: string, body: Record<string, unknown>) {
 function mockUpdateTransaction() {
   vi.mocked(prisma.$transaction).mockImplementation(async (operation: any) =>
     operation({
+      // #5451: the new member's stored role-default type; none here.
+      membershipType: { findMany: async () => [] },
       member: {
         update: prisma.member.update,
         updateMany: prisma.member.updateMany,
@@ -426,6 +430,8 @@ describe("issue #1012 — Full Admin gate on access-role writes", () => {
       vi.mocked(prisma.member.findMany).mockResolvedValue([]);
       vi.mocked(prisma.$transaction).mockImplementation(async (fn: any) =>
         fn({
+          // #5451: the new member's stored role-default type; none here.
+          membershipType: { findMany: async () => [] },
           member: {
             create: vi.fn(async ({ data }: any) => ({
               id: "new-1",
@@ -460,6 +466,8 @@ describe("issue #1012 — Full Admin gate on access-role writes", () => {
       vi.mocked(prisma.member.findMany).mockResolvedValue([]);
       vi.mocked(prisma.$transaction).mockImplementation(async (fn: any) =>
         fn({
+          // #5451: the new member's stored role-default type; none here.
+          membershipType: { findMany: async () => [] },
           member: {
             create: vi.fn(async ({ data }: any) => ({
               id: "new-admin",
@@ -527,6 +535,8 @@ describe("issue #1012 — Full Admin gate on access-role writes", () => {
       vi.mocked(prisma.member.findFirst).mockResolvedValue(null);
       vi.mocked(prisma.$transaction).mockImplementation(async (fn: any) =>
         fn({
+          // #5451: the new member's stored role-default type; none here.
+          membershipType: { findMany: async () => [] },
           member: {
             create: vi.fn().mockResolvedValue({
               id: "m9",

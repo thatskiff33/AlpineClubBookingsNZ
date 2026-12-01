@@ -62,20 +62,19 @@ import {
 } from "@/lib/xero-inbound/settle-from-cash";
 import { IB_RECEIPT_KEPT_REASON } from "@/lib/xero-inbound/ib-receipt-reasons";
 import { afterKeptSettleCommits, type KeptSettleFollowUp } from "@/lib/xero-inbound/kept-settle-correction-recount";
+import { recordKeptFloorAlertInTransaction } from "@/lib/xero-inbound/kept-settle-floor-alert";
 import {
   cashSettlementMarkerInTransaction,
   raiseCashSettlementAlert,
   readCashSettlementNotice,
   type CashSettlementMarker,
 } from "@/lib/xero-inbound/settle-from-cash-notice";
+import { bankTransferPaymentsOfInvoiceWhere } from "@/lib/xero-inbound/bank-transfer-payment-of-invoice";
 import { exactPrefix } from "@/lib/prisma-exact-prefix";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import { groupSettlementMismatchMessage } from "@/lib/xero-inbound/group-settlement-mismatch-message";
-import {
-  classifyXeroInvoiceCashEvidence,
-  quantifyXeroInvoiceCashCents,
-  type XeroInvoiceCashQuantification,
-} from "@/lib/xero-inbound/invoice-cash-evidence";
+import { classifyXeroInvoiceCashEvidence, NO_APP_CASH_ALLOCATIONS, quantifyXeroInvoiceCashCents, type XeroInvoiceCashQuantification } from "@/lib/xero-inbound/invoice-cash-evidence";
+import { loadInvoiceAppCashAllocations } from "@/lib/xero-inbound/invoice-app-cash-allocations";
 
 export { classifyXeroInvoiceCashEvidence, quantifyXeroInvoiceCashCents };
 
@@ -171,30 +170,17 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
     return result;
   }
 
-  const paymentWhere = [
-    {
-      xeroInvoiceId: invoiceId,
-    },
-    ...(linkedPaymentIds.length > 0
-      ? [
-          {
-            id: {
-              in: linkedPaymentIds,
-            },
-          },
-        ]
-      : []),
-  ];
-  const paymentFilter = {
-    source: PaymentSource.INTERNET_BANKING,
-    OR: paymentWhere,
-  };
+  // #5289 C (`INV-SSOT`): the one rule for an invoice's bank-transfer payment, which the
+  // note sync's allocation write and the outbound allocation completion lock by too.
+  const paymentFilter = bankTransferPaymentsOfInvoiceWhere(invoiceId, linkedPaymentIds);
 
   // #1435: settlement itself is cash-gated, not just credit minting (#1357).
   // Without positive cash evidence the loop settles NOTHING — no
   // PaymentTransaction/Payment SUCCEEDED flip, no booking PAID flip, no
   // member credit, no emails.
-  const cashEvidence = classifyXeroInvoiceCashEvidence(invoice);
+  // #5204: overpayment-backed credit the app spent on this invoice is not cash, like its clearing-note echo.
+  const appAllocated = await loadInvoiceAppCashAllocations(invoice);
+  const cashEvidence = classifyXeroInvoiceCashEvidence(invoice, appAllocated);
   const invoiceHasCashPayment = cashEvidence === "cash";
   if (!invoiceHasCashPayment) {
     // The app's own clearing-note echo (every ordinary unpaid-IB
@@ -302,7 +288,7 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
   // (already-cancelled and late-capacity-failure). The clamp is per payment —
   // cash is not apportioned across multiple matched payments, a shape no app
   // flow produces (group settlements ride their own settlement path).
-  const invoiceCash = quantifyXeroInvoiceCashCents(invoice);
+  const invoiceCash = quantifyXeroInvoiceCashCents(invoice, appAllocated);
   // #3979: the invoice's total and the credit notes Xero lists as applied to it.
   const invoiceFacts = paidInvoiceFacts(invoice);
   const receiptDate = xeroCalendarDate(invoice.fullyPaidOnDate)
@@ -346,14 +332,14 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
     // #3979: written inside the transaction, alerted only after it commits.
     // Declared through `as` so the read after the await is not narrowed to null.
     let cashSettlementMarker = null as CashSettlementMarker | null;
-    let keptFollowUp = { correctionNotes: [], floorAlert: null } as KeptSettleFollowUp;
+    let keptFollowUp = { correctionNotes: [] } as KeptSettleFollowUp;
     const outcome = await prisma.$transaction(async (tx) => {
       // #4516 (M4b): the PRIMARY rows this delivery moved to captured, the only receipts its hook may collect.
       // Null until the receipt is written: an arm that returns before it posts nothing.
       let receiptRowIds = null as string[] | null;
       const settled = await (async () => {
       cashSettlementMarker = null;
-      keptFollowUp = { correctionNotes: [], floorAlert: null };
+      keptFollowUp = { correctionNotes: [] };
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
 
       // Pre-lock read: only the lodge key, which is immutable. The booking's
@@ -463,7 +449,11 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
         secondInstrument: secondInstrument !== null,
         invoice: invoiceFacts,
       });
-      keptFollowUp = { correctionNotes: receiptFigure.plan.kind !== "rewrite" ? receiptFigure.appliedCorrectionNotes : [], floorAlert: receiptFigure.floorAlert };
+      keptFollowUp = { correctionNotes: receiptFigure.plan.kind !== "rewrite" ? receiptFigure.appliedCorrectionNotes : [] };
+      // #5289 F (D4): a keep held at the bank-transfer floor owes its alert; recorded with the total, sent after the commit.
+      if (receiptFigure.floorAlert) {
+        await recordKeptFloorAlertInTransaction(tx, { bookingId: fresh.bookingId, invoiceId, invoiceNumber, alert: receiptFigure.floorAlert });
+      }
       const cashSettlementNotice = await readCashSettlementNotice(tx, {
         plan: receiptFigure.plan,
         recordedCents: receiptFigure.receiptCents,
@@ -1346,6 +1336,7 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
     // #4095 (`INV-PAY-126`): a kept receipt holds the stored figure, so a
     // correction already synced against it is recounted now; a replay recounts
     // again, so an event retried for one left unrecounted finishes it (#4449: a backstop).
+    // #5289 F: first any floor alert the payment still owes, this keep's or an earlier one's.
     result.unrecountedCorrectionNoteIds.push(...(await afterKeptSettleCommits(invoiceId, outcome.payment.id, keptFollowUp, format)));
 
     // #3979 (`INV-PAY-125`): a kept figure, or cash that disagrees with what
@@ -1833,7 +1824,7 @@ export async function syncGroupSettlementForPaidInvoice(invoice: Invoice, format
   // (e.g. an operator writing the invoice off in Xero) carries zero cash and
   // must not flip a whole group of child bookings to PAID. The settlement
   // stays PENDING for the group-settlement reaper's normal expiry handling.
-  const cashEvidence = classifyXeroInvoiceCashEvidence(invoice);
+  const cashEvidence = classifyXeroInvoiceCashEvidence(invoice, NO_APP_CASH_ALLOCATIONS); // #5204: credit is never spent on a combined group invoice
   const settlementId = settlement?.id ?? abandonedFor!.localId;
 
   if (!settlement) {
@@ -1911,7 +1902,7 @@ export async function syncGroupSettlementForPaidInvoice(invoice: Invoice, format
 
   // #3642: what the organiser actually paid. A figure that could not be read
   // exactly is never used to settle a whole group; it goes to the operators.
-  const cash = quantifyXeroInvoiceCashCents(invoice);
+  const cash = quantifyXeroInvoiceCashCents(invoice, NO_APP_CASH_ALLOCATIONS);
   if (!cash.complete) {
     logger.error(
       { invoiceId, settlementId: settlement.id, knownCents: cash.knownCents },

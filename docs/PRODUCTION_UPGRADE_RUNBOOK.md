@@ -71,6 +71,11 @@ subscription**: its preview shows who the choice will start or stop charging,
 and which records it resets, before it can be saved. Choosing needs Membership
 edit and Finance edit.
 
+Do not merge member records until the old colour has fully drained either
+(#5239): an old-colour merge does not mark the Group Trips the merged person
+attends for their adult cover to be checked again, so the lodge kiosk could show
+cover from another booking in the trip as current when it may not be.
+
 ---
 
 ## 1. Pre-flight
@@ -1869,6 +1874,25 @@ cleared can be restored except from the pre-migrate backup. The previous colour
 never reads the new columns. See
 [its upgrade note](UPGRADING.md#old-stays-dietary-notes-are-cleared-on-the-first-night-after-upgrading-4916)
 and `INV-PRIV-023`.
+
+### 3.1d Re-check review-only Group Trip cover once the old colour stops (#5572)
+
+Before #5572 a lodge whose adult-hosting rule is review-only
+(`ADMIN_REVIEW_REQUIRED`) queued no cover re-check when a Group Trip sibling
+was reverted or an adult's membership lapsed, and the draining colour still
+queues none. Once the previous colour has stopped serving, run:
+
+```bash
+pnpm run hosting:review-only-group-trip-recheck          # dry run: prints the count
+pnpm run hosting:review-only-group-trip-recheck --apply  # queues the re-checks
+```
+
+It queues one re-check per Group Trip booking with a night ahead at each
+review-only lodge with Group Trip cover on, behind the hosting policy-set lock.
+A re-run skips bookings whose re-check is still queued. If it stops with a
+transaction timeout it was waiting behind a member merge and wrote nothing: run
+it again. The hosting cron drains them; until then the kiosk shows those cards
+as "needs re-checking". See `INV-HOST-045`.
 
 ### 3.2 Re-run the audit category backfills
 

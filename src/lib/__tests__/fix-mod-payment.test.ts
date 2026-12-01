@@ -11,6 +11,13 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+// #5238: these cases pin the save's own writes, driven through the route, not
+// the door's rule that a save carries its preview's figures (pinned by
+// `modify-quoted-figures.test.ts`), so their figure-less bodies still reach it.
+vi.mock("@/lib/edit-quoted-figures", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/edit-quoted-figures")),
+  requireEditQuotedFigures: () => {},
+}));
 
 const mockPlanStripeRefundAllocation = vi.hoisted(() => vi.fn());
 import { NextRequest } from "next/server";
@@ -100,9 +107,6 @@ vi.mock("@/lib/prisma", () => ({
     // route's early getDefaultLodgeCapacity guard reads it off the singleton).
     lodgeSettings: { findUnique: async () => ({ capacity: 100 }) },
     bookingGuest: { create: mockBookingGuestCreate, update: mockBookingGuestUpdate },
-    // #3032: the pending-review fence reads this under the booking-edit locks.
-    // Empty by default - no financial review is open - so every pre-#3032 test
-    // asserts exactly what it asserted before.
     // #3954: no increase is waiting on its mint's recovery for a reduction to net off.
     // Final review: a re-issuing door reads its recovery back after commit
     // (`readReissuedAskRecovery`); none by default.
@@ -115,10 +119,6 @@ vi.mock("@/lib/prisma", () => ({
       // #3827 (`INV-PAY-117`): no open edit refund hand-back on file.
       aggregate: vi.fn(async () => ({ _sum: { amountCents: null } })),
       findFirst: vi.fn().mockResolvedValue(null),
-      // #3032: the modified email asks whether the club is still working
-      // out an amount on this booking (`bookingHasOpenFinancialReview`).
-      // Empty by default - no review is open - so every pre-#3032
-      // assertion in this file means exactly what it meant before.
       findMany: vi.fn().mockResolvedValue([]),
       // #3166: the two calls `raiseEditFinancialReviewTask` makes when the date
       // path parks. Present on every double rather than only the parking cases,
@@ -353,6 +353,7 @@ import { calculateChangeFee } from "@/lib/change-fee";
 import { processRefund, createPaymentIntent, findOrCreateCustomer, getPaymentIntent, constructWebhookEvent } from "@/lib/stripe";
 import { calculateDualRefundAmounts } from "@/lib/cancellation";
 import {
+  fenceHostingCoverageQueue,
   fenceHostingPolicyFindMany,
   fenceMemberFindMany,
   hostingMemberRow,
@@ -590,6 +591,7 @@ function makeTx(booking: ReturnType<typeof makeBooking>) {
     adultMemberHostingPolicy: {
       findMany: fenceHostingPolicyFindMany({ mode: "ADMIN_REVIEW_REQUIRED" }),
     },
+    hostingCoverageReevaluation: fenceHostingCoverageQueue(),
     booking: {
       findUnique: fenceBooking.findUnique,
       findMany: fenceBooking.findMany,
@@ -619,9 +621,6 @@ function makeTx(booking: ReturnType<typeof makeBooking>) {
       deleteMany: vi.fn().mockResolvedValue({ count: 0 }),
       createMany: vi.fn().mockResolvedValue({ count: 0 }),
     },
-    // #3032: the pending-review fence reads this under the booking-edit locks.
-    // Empty by default - no financial review is open - so every pre-#3032 test
-    // asserts exactly what it asserted before.
     // #3954: no increase is waiting on its mint's recovery for a reduction to net off.
     paymentRecoveryOperation: { findMany: vi.fn(async () => []) },
     manualRefundTask: {
@@ -630,10 +629,6 @@ function makeTx(booking: ReturnType<typeof makeBooking>) {
       findFirst: vi.fn().mockResolvedValue(null),
       // #4516 (M4d): the internet-banking reduction's task, read back for its R05.
       findUniqueOrThrow: vi.fn().mockResolvedValue({ id: "hand-back-1", amountCents: 3000 }),
-      // #3032: the modified email asks whether the club is still working
-      // out an amount on this booking (`bookingHasOpenFinancialReview`).
-      // Empty by default - no review is open - so every pre-#3032
-      // assertion in this file means exactly what it meant before.
       findMany: vi.fn().mockResolvedValue([]),
       // #3166: the two calls `raiseEditFinancialReviewTask` makes when the date
       // path parks. Present on every double rather than only the parking cases,

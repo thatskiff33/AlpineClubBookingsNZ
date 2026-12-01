@@ -6,9 +6,14 @@ import {
   type AdminCronRun,
 } from "@/lib/admin-cron-health";
 import {
+  BOOKING_MONEY_CENSUS_CRON_SCHEDULE,
+  BOOKING_MONEY_CENSUS_JOB_NAME,
+} from "@/lib/booking-money-census-job";
+import {
   FINANCE_SYNC_CRON_JOB_NAME,
   FINANCE_SYNC_CRON_SCHEDULE,
 } from "@/lib/finance-sync-cron-config";
+import { PAYMENTS_CRON_JOB_NAMES } from "@/lib/payments-cron-jobs";
 
 /**
  * CT-5 (#2869): every definition names the CLUB's persisted timezone, which the
@@ -238,6 +243,26 @@ describe("admin cron health", () => {
     expect(draftCleanup?.note).toBeUndefined();
   });
 
+  it("tracks the nightly booking money check as a daily CronJobRun-backed job (#4910)", () => {
+    const definitions = getAdminCronJobDefinitions(CLUB_TIME_ZONE, {
+      CRON_ENABLED: "true",
+    } as unknown as NodeJS.ProcessEnv);
+    const moneyCheck = definitions.find(
+      (definition) => definition.jobName === BOOKING_MONEY_CENSUS_JOB_NAME
+    );
+
+    expect(moneyCheck).toMatchObject({
+      label: "Booking money check",
+      schedule: BOOKING_MONEY_CENSUS_CRON_SCHEDULE,
+      timezone: CLUB_TIME_ZONE,
+      expectedLocalTime: `05:30 daily in ${CLUB_TIME_ZONE}`,
+      staleAfterMinutes: 2160,
+      recordsRuns: true,
+      enabled: true,
+    });
+    expect(BOOKING_MONEY_CENSUS_CRON_SCHEDULE).toBe("30 5 * * *");
+  });
+
   it("tracks general cron cycle jobs with matching freshness thresholds", () => {
     const definitions = getAdminCronJobDefinitions(CLUB_TIME_ZONE, {
       CRON_ENABLED: "true",
@@ -295,6 +320,11 @@ describe("admin cron health", () => {
         staleAfterMinutes: 60,
         recordsRuns: true,
       });
+    }
+    // #5256: every task the runner names has exactly one row, so a task added
+    // to the names module without a health row, or listed twice, fails here.
+    for (const jobName of Object.values(PAYMENTS_CRON_JOB_NAMES)) {
+      expect(definitions.filter((definition) => definition.jobName === jobName)).toHaveLength(1);
     }
   });
 

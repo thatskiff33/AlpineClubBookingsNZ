@@ -32,6 +32,7 @@ function editDoorMember(overrides: Partial<LoadedMember> = {}): LoadedMember {
     twoFactorEnabled: false,
     twoFactorMethod: null,
     totpSecret: null,
+    totpLastAcceptedStep: null,
     googleSub: null,
     twoFactorEnrolledAt: null,
     twoFactorFailedAttempts: 0,

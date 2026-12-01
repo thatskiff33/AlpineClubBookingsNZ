@@ -293,9 +293,68 @@ one button that reaches Xero at all only asks it a question.
    The **Xero Mappings** shortcuts in Finance Setup and the setup checklist open
    its **Account mapping** step (`?step=mapping`); if an earlier step is still
    unfinished, the wizard opens that step first.
-2. **Import Members from Xero** maps each contact group to an age tier and can send
+2. **Age-up Credits** is the account (and, if you like, the item) for the
+   credit note a member gets when they move mid-season to a cheaper or free age
+   group under the *Their age today* subscription rule (see
+   [Subscriptions](subscriptions.md)). It is optional: until you set it, these
+   credits post to the **Subscription Income** account, the one their season
+   invoice was coded to, and the setup checklist says so. Membership
+   cancellation credits keep their own **Membership Cancellation Credits**
+   mapping.
+3. **Import Members from Xero** maps each contact group to an age tier and can send
    invite emails; **Repair Canonical Links** and **Scan for Duplicates & Family
    Groups** clean up the link ledger.
+
+Each account mapping offers only the kind of Xero account it can use: a bank
+mapping lists bank accounts, an income mapping lists revenue accounts, and so
+on.
+
+**Stripe Fees**, which is optional, lists every expense account whatever type
+Xero gives it: expense, overhead, direct costs or depreciation (#5567). A club
+that books card fees to an overhead account, such as Bank Fees, can choose it.
+Save still refuses an account that is not an expense account at all, such as a
+bank or liability account.
+
+**Hut Fee Refunds**, the account refund credit notes are coded to, takes
+either kind your club prefers (#5235), and its list is headed **Revenue
+accounts** and **Expense accounts**:
+
+- a **revenue** account shows refunds as a reduction of hut fee income. This is
+  the default (`200`), so a club that changes nothing sees no change;
+- an **expense** account shows refunds as their own cost line and leaves income
+  gross.
+
+The same account takes the nights a booking edit removes, on whichever invoice
+or credit note the edit raises. With an expense account, an edit that removes
+some nights and adds others therefore shows the removed nights as a cost and
+the added nights as income, not one net figure.
+
+Which is right is your treasurer's or accountant's call. Either way the credit
+note carries the same GST as the invoice it refunds. Xero decides which tax
+rates may be used on an expense account, so when a GST-registered club chooses
+an expense account the save asks Xero, and refuses it on the row if a tax rate
+refund notes can still carry (the rate of any registered period a refundable
+booking was made in, or one in force from today) cannot be used on expenses:
+Xero would reject those credit notes. Map **Hut Fee Refunds** to a revenue
+account instead, or ask your accountant which account and rate to use. The Xero
+check on [System Health](health.md) warns if that changes later in Xero. A
+failed card refund's reversal invoice is coded like the card refund note it
+undoes, even if the mapping has changed since.
+
+**Save refuses the wrong kind of account.** When you set or change a mapping,
+the app checks the code against your chart of accounts, reading it from Xero
+first if its copy is more than an hour old, and refuses, for example, an asset,
+liability or bank account on **Hut Fee Refunds**, or a code that is not an
+active account (an archived one). Revenue mappings take any income account:
+revenue, sales or other income. The message names the mapping and nothing is
+saved. If Xero cannot be reached the save says so; try again. Only while Xero
+is not connected is a code saved unchecked. **Refresh Xero reference data** on
+the mappings card renews the copy; do that first for an account just created in
+Xero. A stored code the chart does not list gets its own notice on its row.
+If a configuration import is running, the save asks you to try again. A code saved before
+this check existed is left alone when you save other mappings, and the setup
+checklist and the mapping row point it out. The checklist uses the last stored chart even after its hour is up; refresh it if the account has changed in Xero. If another save changes an account
+code after yours starts checking it but before it writes, reload and try again.
 
 ### Subscribe to Xero webhooks, including credit notes
 
@@ -340,6 +399,10 @@ count; reload once the update has finished.
 Each change has an audit entry (`xero.credit_note.outside_spend_mirrored` or
 `xero.credit_note.outside_spend_restored`). A note voided or deleted in Xero is never
 changed automatically; it is reported to the error log for an officer to look at.
+The exception is the app's own change: while an officer's deduction is correcting
+a note, the note is left alone and looked at again later, and a note voided by a
+completed deduction is not reported
+([deducting credit that has a Xero note](refund-requests.md#deducting-credit-that-has-a-xero-note)).
 Operators can switch the writes off with no deploy
 ([how](../xero/ARCHITECTURE.md#the-inbound-credit-note-mirror-4270)); while off, the log
 says what it would have done.
@@ -365,6 +428,40 @@ next refresh.
 
 For now the list is for looking only: allocate the money in Xero as before.
 Turning one into member credit is coming in a later release.
+
+**Needs attention.** Once credit backed by one of these documents exists, the
+app applies it to a booking's invoice in Xero when the member spends it, and
+takes it back off the invoice when the booking is cancelled, expires or is
+reduced. When Xero will not do one of those, the page lists it under **Needs
+attention**, above the table, with:
+
+- what went wrong, in the failed operation's own words;
+- the amount, the document and the member;
+- **Open booking**, and **Retry in Xero operations** where there is an
+  operation to retry.
+
+A document with something under **Needs attention** stays on the list even
+when Xero shows it fully used. The most likely message is:
+
+> Xero could not return this credit because the accounting period is locked or
+> closed. Finance needs to resolve this in Xero, then retry. The invoice has
+> not been cleared.
+
+The member already has their credit back in the app. What is unfinished is
+Xero: the overpayment is still applied to the cancelled booking's invoice, and
+the app holds back the credit note that would clear that invoice until the
+credit is returned, so the invoice is never cleared twice. Move the lock date
+or reopen the period in Xero, then retry the operation under **Xero →
+Operations**. The app does not retry a refusal like this by itself. Any other
+refusal shows Xero's own reason: fix that in Xero, then retry the same way.
+
+The booking repair check (`pnpm run xero:booking-repair --dry-run`) names the
+same bookings: `CASH_CREDIT_RETURN_FAILED` for a return that failed,
+`CASH_CREDIT_SPEND_UNCONFIRMED` for credit a booking holds that Xero has not
+applied (the document is on a different contact, or was used or voided in Xero
+first), and `CASH_CREDIT_XERO_ALLOCATION_UNRESOLVED`, a report-only note of
+credit the app's records show still applied in Xero with nothing left to
+return it.
 
 ### Manage auto-grouping (Xero member grouping)
 
@@ -412,12 +509,13 @@ never change; only how much of each price is GST does.
 The Xero health check warns if the tax code in force is missing or inactive in
 Xero, its rate differs, Xero's GST registration disagrees with the card, a
 mapped tax category's rate has gone, the **Opening Credits** account is
-mapped while a GST-registered club has no usable **Exempt** rate, or the
+mapped while a GST-registered club has no usable **Exempt** rate, the
 **Opening Credits** account is stored on the Xero account another mapping
-uses. The account mapping refuses to save that last one, so it appears only
-if two people saved mappings, or one saved while a configuration import ran,
-at the same moment; choose an account for **Opening Credits** that no other
-mapping uses. How
+uses, or **Hut Fee Refunds** is mapped to an expense account and Xero says the
+tax code in force cannot be used on expenses. The account mapping refuses to
+save a shared **Opening Credits** account, so that warning appears only for
+mappings stored before the refusal existed; choose an account for **Opening
+Credits** that no other mapping uses. How
 it works: [Tax treatment](../xero/ARCHITECTURE.md#tax-treatment).
 It checks only today's treatment. Bookings made under an earlier treatment
 still use that treatment's tax code on their later edits, credit notes and
@@ -516,7 +614,7 @@ keeps the pause on until it is checked too. How it works:
 | Membership Status Refresh | Refresh current-season paid status from Xero | Also a daily cron; linked members only |
 | Xero Operations | Filter and page outbound work; retry / reset / mark non-replayable / resolve it | Dataset Reset keeps the section and Inbound state; write actions need finance edit and are idempotent |
 | Inbound Events | Filter and page stored webhooks; replay an event | Dataset Reset keeps the section and Operations state; Replay needs finance edit |
-| Xero Setup → Mappings | Account/item code mappings and hut/joining fee item codes | Finance edit; joining-fee amounts live in [Fees](fees.md) |
+| Xero Setup → Mappings | Account/item code mappings and hut/joining fee item codes | Finance edit; joining-fee amounts live in [Fees](fees.md); Age-up Credits falls back to Subscription Income while unset |
 | GST / tax treatment | Schedule a change to GST registration, rate or Xero tax code from a future date | Full Admin only; checked against Xero; bookings already made keep their treatment |
 | Tax categories | Map Sales tax on expenses, Exempt and Zero rated to Xero tax rates; shows Sales tax on income | Full Admin only; shown once Xero is connected; checked against Xero |
 | Member grouping | Grouping mode + rules, dry-run, bulk re-sync | Finance edit; never auto-re-groups; runbook-driven cutover |
@@ -538,7 +636,7 @@ keeps the pause on until it is checked too. How it works:
 | **Resolve (fixed in Xero)** on a failed refund credit note says the app cannot read its amount | The job's stored amount is unreadable, so no note can be checked against it, and **Retry** refuses it too (#4421) | Use **Mark non-replayable** on it (it stops re-runs; the row stays listed) and ask the treasurer what Xero needs for that refund. Don't also make a credit note by hand |
 | **Resolve (fixed in Xero)** on a failed refund credit note says a later run already made its note | A retry of it, or another run of the same note, already raised its credit note in Xero (#4421) | Nothing to resolve: that note records the refund. Don't make another by hand; if you did, ask the treasurer whether to void it. If that earlier note was later voided in Xero, follow the voided-note task on the treasurer's refund list instead |
 | An allocation is **Failed** with `CREDIT_NOTE_SPENT_OUTSIDE_APP`: "the credit note this allocation needs has only $X left in Xero; it was used outside the app" | The credit note was used in Xero directly (an offset, a payment made against it, a manual allocation) and the app was not told, so it tried to apply credit Xero no longer has. Xero refused the allocation, so nothing changed in Xero | **A booking's applied-credit allocation fixes itself**: the app writes the used credit down, stops counting it as applied to the booking, and closes the failed rows, which leave Active failures labelled "Closed: credit used outside the app". The member's credit balance does not change. The released amount is now unpaid on the booking's invoice in Xero, which is where to collect it from (Xero's receivables); the booking page in the app does not show a balance for a booking that was already paid, and an email asking the member to pay follows in a later release. A failure recorded before this release clears the same way when you **Retry in background** on the booking's applied-credit allocation (or its invoice, on a card booking). **Any other credit-note allocation** (for example a booking change's credit note) still fails and stays: if the use in Xero was a mistake, reverse it there and **Retry in background**. A retry that fails with the same message on an applied-credit allocation means something the app could not account for is involved (for example the credit was used on one of the club's own invoices, which the normal sync handles, or the note is shared by several credits): leave it and ask for help. If you reverse the use in Xero **after** the app has converged, the app gives the credit back by itself within about 15 minutes (see "A credit note used or un-used in Xero") |
-| A Xero sync alert says **the refunds Xero accounts for on a bank-transfer payment add up to less than the refunds the club recorded on it** | Xero is short a refund credit note for money the club has paid back. The alert names the payment, its booking and, when Xero gave one, the credit note whose change raised it. The app kept its own record of the refunds | The alert's advice, in its own words: "A refund on this payment may have no Xero credit note of its own: a later refund can be counted under the payment's first refund note instead of getting its own. Check the booking's invoice in Xero and raise a credit note by hand only for a refund whose credit note was never raised. Never raise one by hand for a refund whose credit note was voided in Xero: a voided note is handled on the treasurer's refund list or on Stuck States, and once it has been answered there, any replacement note comes from that answer." Open the booking's invoice in Xero and compare its refund credit notes with the refunds on the booking. A note you raise by hand is not linked to the payment in the app, so the alert can come back when the payment's other notes change in Xero: check your note is there and carry on. The payment's refunded total stays at the club's own record unless an older version had already lowered it; see [the deploy note](../xero/ARCHITECTURE.md#a-later-refund-folded-into-the-first-note-4230) |
+| A Xero sync alert says **the refunds Xero accounts for on a bank-transfer payment add up to less than the refunds the club recorded on it** | Xero is short a refund credit note for money the club has paid back. The alert names the payment, its booking and, when Xero gave one, the credit note whose change raised it. The app kept its own record of the refunds. It is not raised while a refund credit note for the payment is still waiting to be sent to Xero (or failed and can still be retried), and an invoice correction (a price cut) counts beside the recorded refunds, so neither makes Xero look short. When a bank-transfer payment is recorded paid, the booking's staff timeline shows **Bank-transfer refunds kept above what Xero shows**, and the alert is sent once even if the app stopped part-way: it stays owed until it reaches an admin or waits in the email retry, and the hourly limit on other Xero alerts does not hold it back | The alert's advice, in its own words: "A refund on this payment may have no Xero credit note of its own: a later refund can be counted under the payment's first refund note instead of getting its own. Check the booking's invoice in Xero and raise a credit note by hand only for a refund whose credit note was never raised. Never raise one by hand for a refund whose credit note was voided in Xero: a voided note is handled on the treasurer's refund list or on Stuck States, and once it has been answered there, any replacement note comes from that answer." Open the booking's invoice in Xero and compare its refund credit notes with the refunds on the booking. A note you raise by hand is not linked to the payment in the app, so the alert can come back when the payment's other notes change in Xero: check your note is there and carry on. The payment's refunded total stays at the club's own record unless an older version had already lowered it; see [the deploy note](../xero/ARCHITECTURE.md#a-later-refund-folded-into-the-first-note-4230) |
 | A credit note voided in Xero still looks live here | The Xero app is not subscribed to Credit Notes, or the void was delivered before credit-note events were reconciled | In the Xero developer portal (**My Apps → your app → Webhooks**), tick **Credit Notes** as well as Invoices and Contacts. Then open **Inbound Events**, filter Category to CREDITNOTE, and **Replay** the void. A later void is recorded on its own. A payment's voided refund note is then switched off, whatever the payment, and the payment's refunded total is recounted. Replaying the same void again recounts it again and does not undo or re-adopt anything, though it may send the refund divergence alert again. A refund request's own voided note is switched off too, but moves no refunded total. An internet-banking payment's voided refund is then handled each night as [Voided bank-transfer refund notes](../xero/ARCHITECTURE.md#voided-bank-transfer-refund-notes-4162) describes |
 | A membership subscription invoice operation is **Failed** with "Membership subscription charge not found: [REDACTED]" | A fault before this release (#3971): the job lost the charge it was meant to invoice, so the member was never invoiced | Press **Retry in background** on the row. It goes back to the queue and the next Xero run invoices and emails the member; check the charge in [Subscriptions](subscriptions.md) afterwards. If one charge has several failed rows, only the newest offers the button; the older ones are superseded and need nothing, and show as repaired once it succeeds |
 | An operation is stuck **Running** with no Retry button | Its run stopped without finishing it — a worker was interrupted, or (before this release) a requeue failed early | After 15 minutes the row shows **Mark failed**. Use it, fix the cause named in the error, then **Retry in background** |

@@ -390,7 +390,12 @@ club's rule with the request's lockout mode or through its own transaction, neve
 from a second connection. The owner joins the
 FACTS batch only, never `repricedMemberIds`: an owner who is not staying holds no
 nights, so counting them as repriced would inflate the violation's count and emit
-a rate notice about a charge nobody received.
+a rate notice about a charge nobody received. Under *Their age today*, aging
+into liability does not block booking until the part-season invoice is issued.
+An issued unpaid or overdue top-up also blocks, even if the annual invoice is
+paid. A credit never blocks (`INV-MONEY-051`–`053`). Aging into a free tier
+clears only the months from the birthday: an issued, unpaid season invoice
+still blocks (owner decision, 29 Nov 2026).
 
 ### INV-LOCKOUT-021
 
@@ -1253,7 +1258,8 @@ withholds that one send. The invoice is still raised and AUTHORISED, the
 withhold is a `SKIPPED_NO_EMAILS` row naming this reason under its own sync-
 operation key, and nothing persistent moves. The instruction is **persisted** on
 `XeroSyncOperation.invoiceEmailDelivery`, written once at enqueue like
-`queueType` and never updated, so a retry still withholds deliberately. **Every
+`queueType` and never updated bar an edit's `ASKED_BY_EDIT` on an unwithheld
+`PENDING`/`FAILED` create (#5552), so a retry still withholds deliberately. **Every
 booking-invoice enqueuer must state it** — required-and-nullable, so a new one
 cannot compile until its author answers — and a `null` **inherits** the last
 instruction under the same correlation key, so a re-mint cannot forget it. It

@@ -40,7 +40,7 @@ interface LifecycleActor {
 export interface MemberLifecycleActionRequest {
   id: string;
   memberId: string;
-  action: "ARCHIVE" | "DELETE";
+  action: "ARCHIVE" | "DELETE" | "UNARCHIVE";
   status: "REQUESTED" | "APPROVED" | "REJECTED";
   reason: string;
   reviewNote: string | null;
@@ -394,4 +394,13 @@ export interface PendingCreditAdjustmentItem {
   createdAt: string;
   grantAccount: "MEMBER_OWN_MONEY" | "GOODWILL" | null;
   requestedBy: AdminActor;
+}
+
+/** An approved deduction whose Xero correction is still reserved. */
+export interface PendingCreditDeductionCorrectionItem {
+  id: string;
+  requestId: string;
+  amountCents: number;
+  description: string;
+  createdAt: string;
 }

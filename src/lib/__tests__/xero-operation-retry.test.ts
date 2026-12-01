@@ -230,6 +230,8 @@ import {
   XeroOperationRetryError,
 } from "@/lib/xero-operation-retry";
 import { RESOLVED_IN_XERO_RETRY_REASON } from "@/lib/xero-operation-resolution";
+import { storedXeroInvoiceSendOutcome, type XeroInvoiceSendOutcome } from "@/lib/xero-booking-invoice-outcome";
+import { sanitizeForJson } from "@/lib/xero-sync";
 import { XERO_REFUND_NOTE_UNRECORDED_ERROR_CODE } from "@/lib/xero-operation-error-codes";
 import { UNRECORDED_REFUND_NOTE_RETRY_REASON } from "@/lib/xero-refund-note-in-flight";
 import {
@@ -238,6 +240,7 @@ import {
   XERO_OUTBOX_APPLIED_CREDIT_DEALLOCATION_TYPE,
   XERO_OUTBOX_GROUP_SETTLEMENT_INVOICE_TYPE,
 } from "@/lib/xero-operation-outbox-payload";
+import { XERO_OUTBOX_APPLIED_CREDIT_CASH_RETURN_TYPE } from "@/lib/xero-cash-credit-return-payload";
 import { CLUB_NAME } from "@/config/club-identity";
 import { PRIMARY_INVOICE_NOTHING_LEFT_DUE_REASON } from "@/lib/xero-primary-invoice-fee-at-link";
 import { PARTIAL_REPAIR_EMAIL_STILL_FAILED_MESSAGE } from "@/lib/xero-partial-invoice-repair-amount";
@@ -246,10 +249,24 @@ import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import { cardRefundNoteKeyTag } from "@/lib/card-refund-paid-another-way-cash";
 import { setXeroInvoicingEnabled } from "@/lib/__tests__/helpers/xero-invoicing-guard-mock";
 import { SUBSCRIPTION_INVOICING_XERO_OFF_MESSAGE } from "@/lib/xero-invoicing-off";
+import { buildEntranceFeeInvoiceIdempotencyKey } from "@/lib/xero-mappings";
+import { ENTRANCE_FEE_RETRY_UNREADABLE_MESSAGE } from "@/lib/xero-outbox-entrance-fee-context";
 
 /** #5228: a Retry's requeue (`returnOutboxRowToPending`) - its guard, narrowed to the request it read. */
 function requeuedWhere(guard: unknown) {
   return { AND: [guard, { id: "op_123", requestPayload: { equals: expect.anything() } }] };
+}
+
+/**
+ * An invoice create's completion payload as the row STORES it and the fence
+ * reads it (#5420): the email leg through its one builder, the whole through
+ * the real `sanitizeForJson`, which redacts by key name.
+ */
+function storedInvoicePayload(extra: Record<string, unknown>, send: Partial<XeroInvoiceSendOutcome> = {}) {
+  return sanitizeForJson({
+    ...extra,
+    ...storedXeroInvoiceSendOutcome({ accepted: false, response: null, error: null, withheldByNoEmails: false, withheldForEnvironment: false, ...send }),
+  });
 }
 
 function makeOperation(overrides: Record<string, unknown> = {}) {
@@ -350,6 +367,28 @@ describe("resolved in Xero is never re-run (#3635, INV-INT-025)", () => {
       );
     }
   );
+
+  it("retries a failed overpayment return through the outbox, the only action it offers (#5204)", async () => {
+    const failedReturn = makeOperation({
+      entityType: "ALLOCATION",
+      operationType: "DELETE",
+      localModel: "Payment",
+      localId: "pay_1",
+      queueType: XERO_OUTBOX_APPLIED_CREDIT_CASH_RETURN_TYPE,
+      requestPayload: { queueType: XERO_OUTBOX_APPLIED_CREDIT_CASH_RETURN_TYPE, bookingId: "book_1", restorationCreditId: "credit_1", clearReturnedCents: false },
+      // Never "resolved in Xero": a resolved return would hold the invoice's clearing note for good.
+      manuallyResolvedAt: RESOLVED_AT,
+    });
+    expect(getXeroOperationRetryMeta(failedReturn)).toEqual({ supported: true, reason: null });
+    mocks.findUniqueOperation.mockResolvedValue(failedReturn);
+
+    await expect(retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST)).resolves.toEqual({
+      message: "Queued overpayment return retry.",
+    });
+    expect(mocks.updateManyOperation).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ status: "PENDING" }) })
+    );
+  });
 
   it("retryXeroSyncOperation re-reads the row and 409s a resolved one without claiming it or calling Xero", async () => {
     mocks.findUniqueOperation.mockResolvedValue(makeOperation({ manuallyResolvedAt: RESOLVED_AT }));
@@ -1291,23 +1330,82 @@ describe("retryXeroSyncOperation", () => {
     });
   });
 
-  it("replays entrance-fee invoice creation with contact relink enabled", async () => {
-    mocks.findUniqueOperation.mockResolvedValue(
-      makeOperation({
-        localModel: "Member",
-        localId: "mem_123",
-      })
-    );
-
-    await expect(
-      retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST, { createdByMemberId: "admin_1" })
-    ).resolves.toEqual({
-      message: "Retried Xero joining fee invoice creation.",
+  // #5419: the fee comes from the row - its queued request, else the invoice it saved - never the club's settings.
+  describe("a joining fee invoice row (#5419)", () => {
+    const correlationKey = buildEntranceFeeInvoiceIdempotencyKey("mem_123", "YOUTH", 7_500);
+    const joiningFeeRow = (overrides: Record<string, unknown> = {}) =>
+      makeOperation({ localModel: "Member", localId: "mem_123", correlationKey, ...overrides });
+    const executionRequest = (line: Record<string, unknown>) => ({
+      invoices: [{ type: "ACCREC", reference: "Entrance fee (Youth) - mem_123", lineItems: [line] }],
     });
 
-    expect(mocks.createXeroEntranceFeeInvoice).toHaveBeenCalledWith("mem_123", {
-      createdByMemberId: "admin_1",
-      repairExistingLink: true,
+    it("sends the queued amount and narration on the claimed row", async () => {
+      mocks.findUniqueOperation.mockResolvedValue(joiningFeeRow({
+        requestPayload: { queueType: "ENTRANCE_FEE_INVOICE", category: "YOUTH", itemCode: null, feeAmountCents: 7_500, description: "Joining fee as agreed" },
+      }));
+      mocks.createXeroEntranceFeeInvoice.mockResolvedValue("inv_1");
+
+      await expect(retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST, { createdByMemberId: "admin_1" })).resolves.toEqual({
+        message: "Retried Xero joining fee invoice creation.",
+      });
+      expect(mocks.updateManyOperation).toHaveBeenCalledWith(expect.objectContaining({
+        where: expect.objectContaining({ id: "op_123", status: { in: ["FAILED", "PARTIAL"] } }),
+        data: expect.objectContaining({ status: "RUNNING" }),
+      }));
+      expect(mocks.createXeroEntranceFeeInvoice).toHaveBeenCalledWith("mem_123", {
+        createdByMemberId: "admin_1",
+        repairExistingLink: true,
+        syncOperation: { id: "op_123", startedAt: expect.any(Date) },
+        precomputedEntranceFee: {
+          category: "YOUTH",
+          feeMapping: { itemCode: null, amountCents: 7_500 },
+          description: "Joining fee as agreed",
+        },
+      });
+    });
+
+    it("reads the amount from the invoice the row saved once its queued request is gone, only where the row's key agrees", async () => {
+      mocks.findUniqueOperation.mockResolvedValue(joiningFeeRow({
+        requestPayload: executionRequest({ quantity: 1, unitAmount: 75, itemCode: "JOIN", description: "Joining fee as agreed", accountCode: "200" }),
+      }));
+      mocks.createXeroEntranceFeeInvoice.mockResolvedValue("inv_1");
+
+      await retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST, { createdByMemberId: "admin_1" });
+      expect(mocks.createXeroEntranceFeeInvoice).toHaveBeenCalledWith("mem_123", expect.objectContaining({
+        precomputedEntranceFee: {
+          category: "YOUTH",
+          feeMapping: { itemCode: "JOIN", amountCents: 7_500 },
+          description: "Joining fee as agreed",
+        },
+      }));
+    });
+
+    it.each([
+      ["a line whose amount the row's key does not name", { requestPayload: executionRequest({ quantity: 1, unitAmount: 80 }) }],
+      ["a row with no correlation key", { correlationKey: null, requestPayload: executionRequest({ quantity: 1, unitAmount: 75 }) }],
+      ["a line of another quantity", { requestPayload: executionRequest({ quantity: 2, unitAmount: 37.5 }) }],
+      ["a row holding no request", { requestPayload: null }],
+    ])("MUTATION: refuses with 409 and sends nothing for %s", async (_label, overrides) => {
+      mocks.findUniqueOperation.mockResolvedValue(joiningFeeRow(overrides));
+
+      await expect(retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST, { createdByMemberId: "admin_1" })).rejects.toMatchObject({
+        status: 409,
+        message: ENTRANCE_FEE_RETRY_UNREADABLE_MESSAGE,
+      });
+      expect(mocks.updateManyOperation).not.toHaveBeenCalled();
+      expect(mocks.createXeroEntranceFeeInvoice).not.toHaveBeenCalled();
+    });
+
+    it("MUTATION: never reports success when the handler closed the row with no invoice", async () => {
+      mocks.findUniqueOperation
+        .mockResolvedValueOnce(joiningFeeRow({ requestPayload: executionRequest({ quantity: 1, unitAmount: 75 }) }))
+        .mockResolvedValueOnce({ responsePayload: { conflict: "PROVIDER_MISMATCH", reference: "Entrance fee (Youth) - mem_123" } });
+      mocks.createXeroEntranceFeeInvoice.mockResolvedValue(null);
+
+      await expect(retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST, { createdByMemberId: "admin_1" })).rejects.toMatchObject({
+        status: 409,
+        message: expect.stringContaining("No joining fee invoice was sent"),
+      });
     });
   });
 
@@ -2501,12 +2599,10 @@ describe("retryXeroSyncOperation", () => {
     const emailOnlyPartial = makeOperation({
       status: "PARTIAL",
       xeroObjectId: "inv_123",
-      responsePayload: {
-        invoice: { invoices: [{ total: 45.67 }] },
-        paymentError: null,
-        paymentSkipped: true,
-        invoiceEmailError: { message: "emailInvoice failed" },
-      },
+      responsePayload: storedInvoicePayload(
+        { invoice: { invoices: [{ total: 45.67 }] }, paymentError: null, paymentSkipped: true },
+        { error: { message: "emailInvoice failed" }, failureCause: "PROVIDER" },
+      ),
     });
     mocks.findUniqueOperation.mockResolvedValue(emailOnlyPartial);
 
@@ -2522,15 +2618,44 @@ describe("retryXeroSyncOperation", () => {
     expect(mocks.createXeroPaymentForInvoice).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["not yet paid", false],
+    ["captured", true],
+  ])("refuses it for an email-only PARTIAL stored before #5420 (%s), whose email keys all read [REDACTED]", async (_name, paymentSkipped) => {
+    // What such a row holds: the writer's old `invoiceEmail...` keys, every value
+    // redacted on the way in. No payment leg ran, so it is an Internet Banking
+    // invoice and still reads as an email fault: no bank payment is recorded.
+    const storedBefore5420 = makeOperation({
+      status: "PARTIAL",
+      xeroObjectId: "inv_123",
+      responsePayload: sanitizeForJson({
+        invoice: { invoices: [{ total: 45.67 }] },
+        payment: null,
+        paymentError: null,
+        paymentSkipped,
+        invoiceEmail: null,
+        invoiceEmailError: new Error("emailInvoice failed"),
+        invoiceEmailWithheldByNoEmails: false,
+        invoiceEmailWithheldByCreationChoice: false,
+      }),
+    });
+    mocks.findUniqueOperation.mockResolvedValue(storedBefore5420);
+
+    expect(getXeroOperationRetryMeta(storedBefore5420)).toMatchObject({ supported: false, reason: expect.stringContaining("falsely settle") });
+    await expect(
+      retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST, { createdByMemberId: "admin_1" })
+    ).rejects.toThrow();
+    expect(mocks.createXeroPaymentForInvoice).not.toHaveBeenCalled();
+  });
+
   it("refuses it for a withheld-by-No-emails PARTIAL too", async () => {
     const withheldPartial = makeOperation({
       status: "PARTIAL",
       xeroObjectId: "inv_123",
-      responsePayload: {
-        invoice: { invoices: [{ total: 45.67 }] },
-        paymentError: null,
-        invoiceEmailWithheldByNoEmails: true,
-      },
+      responsePayload: storedInvoicePayload(
+        { invoice: { invoices: [{ total: 45.67 }] }, paymentError: null },
+        { withheldByNoEmails: true },
+      ),
     });
     mocks.findUniqueOperation.mockResolvedValue(withheldPartial);
 
@@ -2549,11 +2674,10 @@ describe("retryXeroSyncOperation", () => {
     const withheldAtCreation = makeOperation({
       status: "PARTIAL",
       xeroObjectId: "inv_123",
-      responsePayload: {
-        invoice: { invoices: [{ total: 45.67 }] },
-        paymentError: null,
-        invoiceEmailWithheldByCreationChoice: true,
-      },
+      responsePayload: storedInvoicePayload(
+        { invoice: { invoices: [{ total: 45.67 }] }, paymentError: null },
+        { withheldByCreationChoice: true },
+      ),
     });
     mocks.findUniqueOperation.mockResolvedValue(withheldAtCreation);
 
@@ -4051,16 +4175,15 @@ describe("retryXeroSyncOperation", () => {
 // every other retry that writes the original. A resolve, a mark or a second
 // retry landing after the read makes the claim lose: nothing written, no Xero.
 describe("PARTIAL repairs claim the original before they write or call Xero (#4256)", () => {
-  const partialInvoice = (totalDollars: number, extra: Record<string, unknown> = {}) =>
+  const partialInvoice = (totalDollars: number, send: Partial<XeroInvoiceSendOutcome> = {}, extra: Record<string, unknown> = {}) =>
     makeOperation({
       status: "PARTIAL",
       xeroObjectId: "inv_123",
       xeroObjectNumber: "INV-0042",
-      responsePayload: {
-        invoice: { invoices: [{ total: totalDollars }] },
-        paymentError: { message: "Xero 503" },
-        ...extra,
-      },
+      responsePayload: storedInvoicePayload(
+        { invoice: { invoices: [{ total: totalDollars }] }, paymentError: { message: "Xero 503" }, ...extra },
+        send,
+      ),
     });
   const partialRefundNote = () =>
     makeOperation({
@@ -4230,14 +4353,63 @@ describe("PARTIAL repairs claim the original before they write or call Xero (#42
     }, { retryClaim: true, alert: false });
   });
 
+  /** A card invoice row stored before #5420: the writer's old keys, each `invoiceEmail...` value redacted. */
+  const cardInvoiceStoredBefore5420 = (paymentLeg: Record<string, unknown>, lastErrorMessage: string | null = null) =>
+    makeOperation({
+      status: "PARTIAL",
+      xeroObjectId: "inv_123",
+      xeroObjectNumber: "INV-0042",
+      lastErrorMessage,
+      responsePayload: sanitizeForJson({
+        invoice: { invoices: [{ total: 45.67 }] },
+        paymentSkipped: false,
+        ...paymentLeg,
+        invoiceEmail: null,
+        invoiceEmailError: null,
+        invoiceEmailFailureCause: null,
+        invoiceEmailSkipped: true,
+        invoiceEmailWithheldByNoEmails: false,
+        invoiceEmailWithheldByCreationChoice: false,
+        invoiceEmailWithheldForEnvironment: false,
+      }),
+    });
+
+  it("MUTATION: a card invoice stored before #5420 closes SUCCEEDED once repaired, with no email message (#5420)", async () => {
+    // Its redacted email keys used to read as "the email failed", so the repair
+    // left it PARTIAL for an email a card invoice is never due.
+    mocks.findUniqueOperation.mockResolvedValue(cardInvoiceStoredBefore5420({ payment: null, paymentError: new Error("Xero 503") }));
+    await retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST);
+    expect(mocks.createXeroPaymentForInvoice).toHaveBeenCalledTimes(1);
+    const completion = mocks.completeXeroSyncOperation.mock.calls[0][1];
+    expect(completion).toMatchObject({ status: "SUCCEEDED", responsePayload: { paymentError: null } });
+    expect(completion).not.toHaveProperty("lastErrorMessage");
+  });
+
+  it("a card invoice the repair left PARTIAL before #5420, its payment recorded, is offered Retry and closes without paying again (#5420)", async () => {
+    const leftPartial = cardInvoiceStoredBefore5420(
+      { payment: { paymentID: "xpay_earlier", amount: 45.67 }, paymentError: null },
+      PARTIAL_REPAIR_EMAIL_STILL_FAILED_MESSAGE,
+    );
+    mocks.findUniqueOperation.mockResolvedValue(leftPartial);
+    mocks.findManyXeroObjectLink.mockResolvedValue([
+      { xeroObjectId: "xpay_earlier", xeroObjectType: "PAYMENT", role: "INVOICE_PAYMENT", metadata: { invoiceId: "inv_123", amountCents: 4567 } },
+    ]);
+
+    expect(getXeroOperationRetryMeta(leftPartial).supported).toBe(true);
+    await retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST);
+    expect(mocks.createXeroPaymentForInvoice).not.toHaveBeenCalled();
+    expect(mocks.completeXeroSyncOperation.mock.calls[0][1]).toMatchObject({ status: "SUCCEEDED" });
+    expect(mocks.completeXeroSyncOperation.mock.calls[0][1]).not.toHaveProperty("lastErrorMessage");
+  });
+
   it("leaves it PARTIAL while its invoice email fault remains, which the repair does not send", async () => {
-    mocks.findUniqueOperation.mockResolvedValue(partialInvoice(45.67, { invoiceEmailError: "SES refused" }));
+    mocks.findUniqueOperation.mockResolvedValue(partialInvoice(45.67, { error: "SES refused" }));
     await retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST);
     expect(mocks.completeXeroSyncOperation).toHaveBeenCalledWith(
       expect.objectContaining({ id: "op_123" }),
       expect.objectContaining({
         status: "PARTIAL",
-        responsePayload: expect.objectContaining({ paymentError: null, invoiceEmailError: "SES refused" }),
+        responsePayload: expect.objectContaining({ paymentError: null, invoiceSendError: "SES refused" }),
         // #4256 review: the stale payment fault's message is replaced.
         lastErrorMessage: PARTIAL_REPAIR_EMAIL_STILL_FAILED_MESSAGE,
       }),
@@ -4300,7 +4472,7 @@ describe("PARTIAL repairs claim the original before they write or call Xero (#42
   });
 
   it("a zero-cash repair with an email fault stays PARTIAL, records no payment and says the email is what is left", async () => {
-    mocks.findUniqueOperation.mockResolvedValue(partialInvoice(0, { invoiceEmailError: "SES refused" }));
+    mocks.findUniqueOperation.mockResolvedValue(partialInvoice(0, { error: "SES refused" }));
     await retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST);
     expect(mocks.createXeroPaymentForInvoice).not.toHaveBeenCalled();
     expect(mocks.completeXeroSyncOperation).toHaveBeenCalledWith(
@@ -4447,7 +4619,7 @@ describe("PARTIAL repairs claim the original before they write or call Xero (#42
     });
 
     it("recognises the original invoice sender's stored payment without a separate payment operation", async () => {
-      mocks.findUniqueOperation.mockResolvedValue({ ...partialInvoice(45.67, { payment: { paymentID: "xpay_earlier", amount: 45.67 } }) });
+      mocks.findUniqueOperation.mockResolvedValue({ ...partialInvoice(45.67, {}, { payment: { paymentID: "xpay_earlier", amount: 45.67 } }) });
       mocks.findUniquePayment.mockResolvedValue({ id: "pay_123", source: "STRIPE", bookingId: "book_123", stripePaymentIntentId: "pi_123" });
       mocks.findManyXeroObjectLink.mockResolvedValue([paymentLink({ invoiceId: "inv_123", amountCents: 4567 })]);
       mocks.findFirstOperation.mockResolvedValue(null);

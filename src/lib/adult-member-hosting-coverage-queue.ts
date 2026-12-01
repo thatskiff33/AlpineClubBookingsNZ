@@ -72,6 +72,26 @@ export type HostingCoverageReevaluationClaim = Pick<
 >;
 
 const HOSTING_COVERAGE_REEVALUATION_LEASE_MS = 15 * 60 * 1000;
+/** Claims after which a row is retired: no drain picks it up again. */
+const HOSTING_COVERAGE_REEVALUATION_MAX_ATTEMPTS = 5;
+
+/**
+ * A row a drain can still claim at `now`: unprocessed, not retired, and either
+ * unclaimed or held under a lease that has run out. THE one spelling of "this
+ * row will still run from the start" — the claim below reads it, and so does
+ * `hostingCoverageReevaluationsWaitingToRun`, so a caller that asks "is the
+ * re-check already queued?" cannot mean something the claim does not.
+ */
+function claimableHostingCoverageReevaluationWhere(
+  now: Date,
+  maxAttempts: number = HOSTING_COVERAGE_REEVALUATION_MAX_ATTEMPTS,
+) {
+  return {
+    processedAt: null,
+    attempts: { lt: maxAttempts },
+    OR: [{ claimToken: null }, { claimExpiresAt: { lt: now } }],
+  } satisfies Prisma.HostingCoverageReevaluationWhereInput;
+}
 
 /**
  * Record one bounded unit of re-evaluation work, INSIDE the caller's transaction.
@@ -186,13 +206,13 @@ export async function claimHostingCoverageReevaluations(
   db: HostingCoverageQueueDb,
 ): Promise<HostingCoverageReevaluationItem[]> {
   const limit = options.limit ?? 25;
-  const maxAttempts = options.maxAttempts ?? 5;
   const claimedAt = new Date();
   const candidates = await db.hostingCoverageReevaluation.findMany({
     where: {
-      processedAt: null,
-      attempts: { lt: maxAttempts },
-      OR: [{ claimToken: null }, { claimExpiresAt: { lt: claimedAt } }],
+      ...claimableHostingCoverageReevaluationWhere(
+        claimedAt,
+        options.maxAttempts,
+      ),
       ...(options.excludeIds && options.excludeIds.length > 0
         ? { id: { notIn: [...options.excludeIds] } }
         : {}),
@@ -455,7 +475,9 @@ export async function bookingsWithTheirOwnStoryPending(
     where: {
       processedAt: null,
       sourceBookingId: { in: [...candidates] },
-      attempts: { lt: options.maxAttempts ?? 5 },
+      attempts: {
+        lt: options.maxAttempts ?? HOSTING_COVERAGE_REEVALUATION_MAX_ATTEMPTS,
+      },
       OR: [{ cause: { not: "SYSTEM_CHANGE" } }, { NOT: { reason: null } }],
     },
     select: { sourceBookingId: true },
@@ -464,5 +486,56 @@ export async function bookingsWithTheirOwnStoryPending(
     rows
       .map((row) => row.sourceBookingId)
       .filter((id): id is string => typeof id === "string"),
+  );
+}
+
+/**
+ * The rows about `sourceBookingIds` that are still waiting to run from the
+ * start, with the scope each will re-check (#5572).
+ *
+ * "A row exists for this booking" is weaker than "this booking will be
+ * re-checked", in three ways a writer deciding whether to queue again has to
+ * see past:
+ *
+ *  - a row a live worker holds may already have re-read its facts and be about
+ *    to mark itself processed, so a change committed since is not in it;
+ *  - a retired row (`attempts` at the maximum) never runs again;
+ *  - a row names one owner, one lodge and an explicit night list, and re-checks
+ *    nothing outside them.
+ *
+ * So only claimable rows come back, and each carries its owner, lodge and
+ * parsed nights for the caller to compare against the row it means to write.
+ */
+export async function hostingCoverageReevaluationsWaitingToRun(
+  sourceBookingIds: readonly string[],
+  db: HostingCoverageQueueDb,
+  options: { now?: Date } = {},
+): Promise<
+  { sourceBookingId: string; memberId: string; lodgeId: string; nights: string[] }[]
+> {
+  if (sourceBookingIds.length === 0) return [];
+  const rows = await db.hostingCoverageReevaluation.findMany({
+    where: {
+      ...claimableHostingCoverageReevaluationWhere(options.now ?? new Date()),
+      sourceBookingId: { in: [...new Set(sourceBookingIds)] },
+    },
+    select: {
+      sourceBookingId: true,
+      memberId: true,
+      lodgeId: true,
+      nights: true,
+    },
+  });
+  return rows.flatMap((row) =>
+    row.sourceBookingId === null
+      ? []
+      : [
+          {
+            sourceBookingId: row.sourceBookingId,
+            memberId: row.memberId,
+            lodgeId: row.lodgeId,
+            nights: parseNights(row.nights),
+          },
+        ],
   );
 }

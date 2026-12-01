@@ -6,15 +6,14 @@
  * walks the route files and fails on one that is neither, so a new route
  * cannot become reachable, or stay unreachable, by accident.
  *
- * Two kinds of reason. A permanent one says the route is never an action. A
- * `not-yet:` one names the officer stage that will decide it; that task
- * removes its rule here in the same change that adds the catalogue entries.
- * Every member route is decided (ALP-797): an action or a permanent reason.
+ * Every reason is permanent: the route is never an action. ALP-727 retired the
+ * staged `not-yet:` reasons once every member route (ALP-797) and every
+ * officer area (ALP-724) was decided, so a route nobody has decided about is
+ * unclassified, never deferred.
  *
  * A member route that is never an action is listed by its exact method and
  * path (`PERMANENT_ROUTES`), so the reason cannot spread to a neighbour.
  */
-import { getAdminRouteRequirement, type AdminPermissionArea } from "@/lib/admin-permissions";
 import { adminRouteApiPath, STEP_UP_ROUTES, stepUpRouteKey } from "@/lib/step-up-routes";
 
 import { MCP_ACTIONS, mcpActionRouteFile, type McpAction } from "./catalogue";
@@ -38,7 +37,8 @@ export const MCP_PERMANENT_EXCLUSION_REASONS = {
   "website-flow": "Serves the website's own screens and steps, not something a member asks for.",
   "access-secrets":
     "Shows or changes lodge door codes, sign or meeting links that let someone in, or other access details, which stay on the website.",
-  "site-helper": "The website's own help assistant; the member's AI app answers them itself.",
+  "site-helper":
+    "The website's own AI assistants, page help and AI Diagnostics; the connected AI app answers the question itself.",
   "privacy-posture":
     "Decides who may browse members' names, which an officer chooses on the website, never an AI app.",
   "unread-value":
@@ -47,51 +47,26 @@ export const MCP_PERMANENT_EXCLUSION_REASONS = {
   "changes-charges":
     "Changes what a member owes or is invoiced, or previews such a change for an officer to confirm, which an officer reviews and confirms on the website.",
   "ends-membership":
-    "Decides a request to archive, delete or cancel someone's membership, which cannot be undone from an app and is decided on the website.",
+    "Decides a request to archive, delete or cancel someone's membership, or undoes an archive, which is decided on the website, never from an app.",
   "sign-in-access":
     "Sends someone a sign-in link or changes who signs in with an email address, which stays on the website.",
   "mass-message": "Emails many members at once, which an officer composes, checks and sends on the website.",
   "privacy-request":
     "Part of answering a person's request for their own data, which a Full Admin does on the website after proving who they are again.",
   "switched-off": "Does nothing but answer that it is switched off.",
+  // Finance (ALP-721). Finance setup is a recorded exception to the rule that
+  // an officer area's configuration is an action (owner decision, #5305
+  // comment 7131138226, item 4).
+  "club-setup":
+    "Sets up the club's money and its links to other services: the bank account members pay into, fees, tax settings, finance-report, accounting and item-code mappings, Xero contact grouping, integration credentials, the Xero and Stripe connections, the Xero member import and webhook health check, and the analytics, MiroTalk, Google and Alpine Central Server integration settings, which an officer changes on the website.",
+  "service-export": "An export another system collects with its own shared key, not something a person asks for.",
+  // Support & System (ALP-724). The officer gate offers an action by admin
+  // area and level (`INV-MCP-009`); these routes admit only a Full Admin.
+  "full-admin":
+    "A setting only a Full Admin may see or change, such as the club's currency, time zone, or whether the site may send to real people, which stays on the website.",
 } as const;
 
 export type McpPermanentExclusionReason = keyof typeof MCP_PERMANENT_EXCLUSION_REASONS;
-
-/**
- * Officer areas whose every route method has been decided: each is a
- * catalogue action or has a permanent reason. A route added to one of these
- * areas is unclassified until someone decides about it.
- *
- * - `bookings` (Bookings & Beds): ALP-719.
- * - `membership` (Membership): ALP-720.
- * - `lodge` (Lodge Operations): ALP-722.
- */
-const MCP_DECIDED_ADMIN_AREAS = ["bookings", "membership", "lodge"] as const satisfies readonly AdminPermissionArea[];
-
-type McpDecidedAdminArea = (typeof MCP_DECIDED_ADMIN_AREAS)[number];
-
-type McpNotYetAdminArea = Exclude<AdminPermissionArea, McpDecidedAdminArea>;
-
-/**
- * The task that will bring each remaining group of officer routes into the
- * catalogue, by admin area not yet decided. Every member route is decided:
- * ALP-718 split them into five follow-ons, the last of which (ALP-797, groups
- * and whole-lodge) removed the member rule, so a new member route fails the
- * census until someone decides about it.
- */
-export const MCP_NOT_YET_TASKS = {
-  finance: "ALP-721",
-  content: "ALP-723",
-  support: "ALP-724",
-  overview: "ALP-724",
-} as const satisfies Record<McpNotYetAdminArea, string>;
-
-function isNotYetAdminArea(area: AdminPermissionArea): area is McpNotYetAdminArea {
-  return !(MCP_DECIDED_ADMIN_AREAS as readonly AdminPermissionArea[]).includes(area);
-}
-
-export type McpExclusionReason = McpPermanentExclusionReason | `not-yet:${string}`;
 
 /**
  * Path prefixes that are never actions. A prefix matches itself and anything
@@ -273,6 +248,8 @@ const PERMANENT_ROUTES: ReadonlyArray<{
   {
     reason: "changes-charges",
     routes: [
+      // Restores reserved credit after a live Xero check; reviewed on the website.
+      "POST /api/admin/members/[id]/credits/corrections/[correctionId]",
       "POST /api/admin/members/[id]/seasonal-membership/preview",
       "PATCH /api/admin/members/[id]/seasonal-membership",
       "POST /api/admin/members/bulk-membership-type/preview",
@@ -287,11 +264,13 @@ const PERMANENT_ROUTES: ReadonlyArray<{
   },
   // Approving archives or deletes the member, or ends their membership and
   // its future bookings. Raising the request is an action: a second officer
-  // decides it here, on the website.
+  // decides it here, on the website. A Full Admin's unarchive (#5540) is the
+  // archive's one reverse edge, decided in one step on the website too.
   {
     reason: "ends-membership",
     routes: [
       "PATCH /api/admin/member-lifecycle-action-requests/[requestId]",
+      "POST /api/admin/members/[id]/lifecycle/unarchive",
       "POST /api/admin/membership-cancellation-requests/[requestId]/participants/[participantId]",
     ],
   },
@@ -381,30 +360,171 @@ const PERMANENT_ROUTES: ReadonlyArray<{
       "PUT /api/admin/food-orders/settings",
     ],
   },
+
+  // --- Content (ALP-723) ---------------------------------------------------
+  // File uploads from the officer's browser: photos into a gallery folder, an
+  // image into the page image library, and the site logo.
+  {
+    reason: "needs-browser",
+    routes: [
+      "POST /api/admin/image-manager/upload",
+      "POST /api/admin/image-library",
+      "POST /api/admin/site-style/logo",
+    ],
+  },
+
+  // --- Finance (ALP-721) ---------------------------------------------------
+  // Money that goes through Stripe (owner decision, #5305 comment
+  // 7131138226, item 1): marking a booking paid cancels the member's open card
+  // checkouts and posts a receipt, and withdrawing an extra payment request
+  // cancels a card request and retires its ledger row. Marking a member's
+  // subscription paid by hand, or reversing it, emails a receipt and moves
+  // their booking prices, so it stays with booking mark-paid (owner decision,
+  // #5305 comment 7200981104).
+  {
+    reason: "moves-money",
+    routes: [
+      "POST /api/admin/bookings/[id]/mark-paid",
+      "POST /api/admin/bookings/[id]/additional-payment/withdraw",
+      "POST /api/admin/subscriptions/[id]/manual-payment",
+    ],
+  },
+  // Handlers that call `requireRecentAuth` without being on `STEP_UP_ROUTES`
+  // (which lists the destructive operations, #4619). A connection never holds
+  // a fresh proof (`INV-MCP-005`); the census finds every such handler.
+  {
+    reason: "fresh-proof",
+    routes: [
+      "POST /api/admin/opening-credits/preview",
+      "POST /api/admin/opening-credits/confirm",
+      "POST /api/admin/opening-credits/[id]/reverse",
+      "POST /api/admin/bookings/import/preview",
+      "POST /api/admin/bookings/import/confirm",
+      "POST /api/admin/bookings/import/batches/[id]/reverse",
+    ],
+  },
+  // The finance area also holds the club's setup screens: fees, tax, bank
+  // details, accounting mappings, and the connections to Xero, Stripe,
+  // Google, MiroTalk, analytics and the Alpine Central Server. Credentials,
+  // OAuth hand-offs and mappings that every later invoice follows stay where
+  // an officer sees the whole screen. `import-members` is the one-off import
+  // that seeds the member list from Xero during setup.
+  {
+    reason: "club-setup",
+    routes: [
+      "GET /api/admin/alpine-server/version",
+      "POST /api/admin/alpine-server/lodge-links",
+      "PUT /api/admin/alpine-server/lodge-links",
+      "POST /api/admin/alpine-server/other-lodges/download",
+      "POST /api/admin/alpine-server/other-lodges/upload",
+      "GET /api/admin/club-tax",
+      "PUT /api/admin/club-tax",
+      "DELETE /api/admin/club-tax",
+      "GET /api/admin/fee-configuration",
+      "POST /api/admin/fee-configuration",
+      "GET /api/admin/integrations/analytics",
+      "PUT /api/admin/integrations/analytics",
+      "POST /api/admin/integrations/analytics/reconsent",
+      "GET /api/admin/integrations/credentials",
+      "GET /api/admin/integrations/google/status",
+      "POST /api/admin/integrations/google/verify/start",
+      "GET /api/admin/integrations/mirotalk",
+      "GET /api/admin/integrations/stripe/status",
+      "GET /api/admin/integrations/wizard-progress",
+      "POST /api/admin/integrations/wizard-progress",
+      "GET /api/admin/internet-banking-settings",
+      "PUT /api/admin/internet-banking-settings",
+      "GET /api/admin/setup/finance-report-mappings",
+      "PUT /api/admin/setup/finance-report-mappings",
+      "POST /api/admin/setup/finance-report-mappings/backfill",
+      "GET /api/admin/xero/account-mappings",
+      "PUT /api/admin/xero/account-mappings",
+      "GET /api/admin/xero/item-code-mappings",
+      "PUT /api/admin/xero/item-code-mappings",
+      "GET /api/admin/xero/tax-categories",
+      "PUT /api/admin/xero/tax-categories",
+      "DELETE /api/admin/xero/tax-categories",
+      "GET /api/admin/xero/chart-of-accounts",
+      "GET /api/admin/xero/items",
+      "GET /api/admin/xero/contact-groups",
+      "GET /api/admin/xero/organisation",
+      "GET /api/admin/xero/member-grouping",
+      "POST /api/admin/xero/member-grouping",
+      "GET /api/admin/xero/connect",
+      "GET /api/admin/xero/callback",
+      "GET /api/admin/xero/webhook-health",
+      "PUT /api/admin/xero/webhook-health",
+      "GET /api/admin/xero/webhook/verify-status",
+      "POST /api/admin/xero/import-members",
+    ],
+  },
+  // --- Support & System and Admin Overview (ALP-724) ---------------------
+  // Handlers that admit only a Full Admin (`requireAdmin({ permission: false
+  // })`) although their path sits in the support area.
+  {
+    reason: "full-admin",
+    routes: [
+      "PUT /api/admin/club-format",
+      "GET /api/admin/club-time-zone",
+      "PUT /api/admin/club-time-zone",
+      "GET /api/admin/environment-safety",
+      "PATCH /api/admin/environment-safety",
+    ],
+  },
+  // AI Diagnostics answers a question with its own model.
+  { reason: "site-helper", routes: ["POST /api/admin/ai-diagnostics/ask"] },
+  // Configuration bundles are zip files uploaded and downloaded.
+  {
+    reason: "needs-browser",
+    routes: [
+      "POST /api/admin/config-transfer/export",
+      "POST /api/admin/config-transfer/plan",
+      "POST /api/admin/config-transfer/reseal",
+    ],
+  },
+  // Reissues a failed email with a fresh link: a member setup invite (a
+  // sign-in link, website-only as sending one is), a nomination or a
+  // membership cancellation confirmation. One handler serves all three.
+  { reason: "sign-in-access", routes: ["POST /api/admin/email-failures/[id]/reissue-token"] },
+  // The backup setup wizard's resume cursor, and the sidebar's role-menu
+  // cookie (whose other methods answer only 405).
+  {
+    reason: "website-flow",
+    routes: [
+      "GET /api/admin/backups/wizard-progress",
+      "POST /api/admin/backups/wizard-progress",
+      "GET /api/admin/menu-role",
+      "POST /api/admin/menu-role",
+      "PUT /api/admin/menu-role",
+      "PATCH /api/admin/menu-role",
+      "DELETE /api/admin/menu-role",
+    ],
+  },
+
+  // The bounce mailbox setup card's own read (#5517): the server and user
+  // name it edits. Its changes need a fresh proof, and whether the job is
+  // reading bounces shows in the health action's background jobs.
+  { reason: "website-flow", routes: ["GET /api/admin/email-bounce-mailbox"] },
+
+  // Answers with a redirect into the old finance dashboard, not with data.
+  { reason: "website-flow", routes: ["GET /api/finance/legacy-dashboard/auth"] },
+  // The paid-booking import screen's own reads (#5005): the batches and one
+  // batch's reversal preview, which only matter beside its confirm and
+  // reverse, both fresh-proof above.
+  {
+    reason: "website-flow",
+    routes: ["GET /api/admin/bookings/import/batches", "GET /api/admin/bookings/import/batches/[id]"],
+  },
+  // Also needs the dashboard's shared bearer key, which no person holds.
+  { reason: "service-export", routes: ["GET /api/finance/legacy-dashboard/bookings"] },
 ];
 
-/** Finance officer routes that sit outside `/api/admin`. */
-const FINANCE_NOT_YET_PREFIXES: readonly string[] = ["/api/finance"];
-
 /**
- * Money routes whose path the `bookings` area guards but which belong to the
- * Finance lane (ALP-721), as `METHOD /path`. Withdrawing an extra payment
- * request cancels a card request and retires its ledger row, and its handler
- * demands finance edit (owner decision, #5305 comment 7093303964, item 3).
- * Checked before the path's area, which is decided and has no `not-yet`.
- */
-export const MCP_FINANCE_NOT_YET_ROUTES: readonly string[] = [
-  "POST /api/admin/bookings/[id]/additional-payment/withdraw",
-];
-
-/**
- * Every exact `METHOD /api/path` an exclusion names, permanent or Finance
- * not-yet. The census checks each against a real route file and method, so an
+ * Every exact `METHOD /api/path` a permanent exclusion names. The census checks each against a real route file and method, so an
  * entry left behind by a moved or deleted route fails instead of lingering.
  */
 export const MCP_EXACT_EXCLUDED_ROUTES: readonly string[] = [
   ...PERMANENT_ROUTES.flatMap((rule) => rule.routes),
-  ...MCP_FINANCE_NOT_YET_ROUTES,
 ];
 
 function underPrefix(path: string, prefix: string): boolean {
@@ -442,7 +562,7 @@ const ACTIONS_BY_ROUTE: ReadonlyMap<string, McpAction> = new Map(
 
 export type McpRouteClassification =
   | { readonly kind: "action"; readonly action: McpAction }
-  | { readonly kind: "excluded"; readonly reason: McpExclusionReason }
+  | { readonly kind: "excluded"; readonly reason: McpPermanentExclusionReason }
   | { readonly kind: "unclassified" };
 
 /** Where one route method stands. `unclassified` fails the census. */
@@ -453,19 +573,5 @@ export function classifyMcpRoute(file: string, method: string): McpRouteClassifi
   const action = ACTIONS_BY_ROUTE.get(stepUpRouteKey(file, method));
   if (action) return { kind: "action", action };
 
-  const path = adminRouteApiPath(file);
-  if (MCP_FINANCE_NOT_YET_ROUTES.includes(`${method} ${path}`)) {
-    return { kind: "excluded", reason: `not-yet:${MCP_NOT_YET_TASKS.finance}` };
-  }
-  const adminArea = getAdminRouteRequirement(path, method)?.area;
-  if (adminArea) {
-    // A route in a decided area has no `not-yet` to fall back on.
-    return isNotYetAdminArea(adminArea)
-      ? { kind: "excluded", reason: `not-yet:${MCP_NOT_YET_TASKS[adminArea]}` }
-      : { kind: "unclassified" };
-  }
-  if (FINANCE_NOT_YET_PREFIXES.some((prefix) => underPrefix(path, prefix))) {
-    return { kind: "excluded", reason: `not-yet:${MCP_NOT_YET_TASKS.finance}` };
-  }
   return { kind: "unclassified" };
 }

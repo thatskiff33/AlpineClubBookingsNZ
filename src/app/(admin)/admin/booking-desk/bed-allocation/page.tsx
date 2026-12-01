@@ -1641,7 +1641,7 @@ export default function AdminBedAllocationPage() {
       */}
       <Card>
         <CardHeader>
-          <CardTitle className="text-base">Allocation preferences</CardTitle>
+          <CardTitle headingLevel={2} className="text-base">Allocation preferences</CardTitle>
         </CardHeader>
         <CardContent className="space-y-2 text-sm text-muted-foreground">
           <p>
@@ -1664,7 +1664,7 @@ export default function AdminBedAllocationPage() {
 
       <Card>
         <CardHeader>
-          <CardTitle className="text-base">Board drag controls</CardTitle>
+          <CardTitle headingLevel={2} className="text-base">Board drag controls</CardTitle>
         </CardHeader>
         <CardContent>
           <label className="flex items-center gap-3 text-sm font-medium">
@@ -1770,7 +1770,7 @@ export default function AdminBedAllocationPage() {
                 held for a {hutLeaderLabel.toLowerCase()} with no booking, so no
                 guest can be placed on them for those nights. Change the dates or
                 the bed on the{" "}
-                <Link className="underline" href="/admin/hut-leaders">
+                <Link className="underline" href={adminHref("hut-leaders")}>
                   {hutLeaderLabel} Assignments
                 </Link>{" "}
                 page.
@@ -1789,7 +1789,7 @@ export default function AdminBedAllocationPage() {
 
           <Card>
             <CardHeader>
-              <CardTitle className="text-base">
+              <CardTitle headingLevel={2} className="text-base">
                 Bookings approved, awaiting allocation
               </CardTitle>
             </CardHeader>
@@ -1888,7 +1888,7 @@ export default function AdminBedAllocationPage() {
 
           <Card>
             <CardHeader>
-              <CardTitle className="text-base">Allocation Board</CardTitle>
+              <CardTitle headingLevel={2} className="text-base">Allocation Board</CardTitle>
             </CardHeader>
             <CardContent className="space-y-4">
               {payload.rooms.length === 0 ? (

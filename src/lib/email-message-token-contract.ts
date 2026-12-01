@@ -71,8 +71,10 @@ export const OPTIONAL_TEMPLATE_TOKENS: Record<string, readonly string[]> = {
   // The credit-restored sentence is composed whole by the sender and empty
   // when no applied credit was restored (#1164 D7) — declared for the same
   // reason as booking-confirmed's doorCodeNote above.
-  "booking-cancelled": ["creditRestoredMessage"],
-  "booking-modified": ["paymentNote"],
+  "booking-cancelled": ["creditRestoredMessage", "calendarRemovalNote"],
+  // #5249: the calendar sentences, EMPTY unless an entry was offered.
+  "booking-bumped": ["calendarRemovalNote"],
+  "booking-modified": ["paymentNote", "calendarUpdateNote"],
   // #2268 sweep. Each of these was an "[only when …]" annotated line.
   "checkin-reminder": ["choreListNote"],
   // #2350 adds a third: the outstanding-additional-payment sentence is composed
@@ -122,6 +124,8 @@ export const OPTIONAL_TEMPLATE_TOKENS: Record<string, readonly string[]> = {
   // and EMPTY on every day the versions match - which is the ordinary day.
   "admin-daily-digest": ["serverVersionNote"],
   "admin-refund-request": ["requestedAmountNote"],
+  // #5501: the page title line, EMPTY when the member's browser sent no title.
+  "admin-issue-report": ["pageTitleLine"],
   "admin-booking-change-request": ["reasonNote"],
   "admin-xero-repeated-failure": [
     "localRecordNote",
@@ -240,6 +244,8 @@ export const EMPTYABLE_OVERRIDE_TOKENS: Record<string, readonly string[]> = {
   // where `bookingListLodgeLabel` hides the lodge (a one-lodge club).
   "admin-capacity-warning": ["lodgeName"],
   "admin-booking-bumped": ["lodgeName"],
+  // #5501: `pageTitle ?? ""`, so a saved `Page: {{pageTitle}}` can dangle.
+  "admin-issue-report": ["pageTitle"],
 };
 
 export function extractTokens(value: string): string[] {

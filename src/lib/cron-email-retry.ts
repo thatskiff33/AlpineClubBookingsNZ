@@ -10,82 +10,211 @@ import {
 import {
   EMAIL_RETRY_BACKOFF_MS,
   EMAIL_RETRY_MAX_ATTEMPTS,
+  HANDED_OVER,
   REPLAYABLE_FAILED_EMAIL_WHERE,
+  emailRetryClaimWhere,
 } from "@/lib/email/retry-selection";
-import { retireReplayableEmailRow } from "@/lib/email/retire-replayable";
+import { retireReplayableEmailRow, type RetiredEmailBodies } from "@/lib/email/retire-replayable";
+import { tagOutgoingEmail, type SentEmailIds } from "@/lib/email/provider-message-id";
 import { replayStillWanted } from "@/lib/email/retry-still-wanted";
 import {
   describeDeliveryDecision,
   resolveDeliveryPolicy,
 } from "@/lib/environment-delivery-policy";
 import { getActiveEmailSuppression } from "@/lib/email-suppression";
+import { suppressedEmailErrorMessage } from "@/lib/email/suppressed-email-message";
 import {
   ALWAYS_BOOKING_SCOPED_TEMPLATE_NAMES,
   resolveBookingEmailGate,
 } from "@/lib/booking-email-suppression";
 import { resolveBookingEmailLink } from "@/lib/booking-email-authority";
+import { calendarRemovalRetryHtml, retryCalendarRemovalAttachments } from "@/lib/booking-calendar-removal";
 import {
   finalizeBookingEmailHtml,
   hasBookingDetailHref,
 } from "@/lib/booking-email-html";
-import { adminEmailDeliveryFailedTemplate } from "@/lib/email-templates/admin-ops";
-import { renderEmailHtml } from "@/lib/email-theme";
+import { alertOfficersOfUndeliveredEmail } from "@/lib/email/delivery-failed-alert";
+import { sweepStrandedQueuedEmails } from "@/lib/email/handover";
 
-const RETRY_FAILURE_ALERT_TEMPLATE = "admin-email-failure";
+/** A write before the claim matched nothing: another writer changed the row since this run read it (#5569). */
+const ROW_CHANGED_AFTER_READ = "An email row changed after the retry job read it; left as it is (#5569)";
 
 /**
- * The guard on this job's pre-send claim (F33, #1885): the row is still
- * `FAILED` with exactly the attempts and bodies the run read. A row another run
- * claimed, or whose body `releaseUnreceivedAlertCopies` dropped (#4669), matches
- * nothing. Exported so the real-database proof of that race issues this claim.
+ * Retire a booking email this run will not send because it cannot be checked
+ * (#2258, #2362), through the one guarded retirement (`retireReplayableEmailRow`),
+ * on the row as this run read it. `logMessage` is logged only when the
+ * retirement landed; a failed or missed one is logged as such. No log line
+ * carries a body.
  */
-export function emailRetryClaimWhere(
-  row: Pick<EmailLog, "id" | "attempts" | "htmlBody" | "bookingRetryHtmlBody">,
-): Prisma.EmailLogWhereInput {
-  return {
-    id: row.id,
-    status: "FAILED",
-    attempts: row.attempts,
-    htmlBody: row.htmlBody,
-    bookingRetryHtmlBody: row.bookingRetryHtmlBody,
-  };
-}
-
-async function retireUnverifiableBookingEmail(params: {
-  emailLogId: string;
-  bookingId: string;
-  templateName: string;
-  to: string;
-  expectedAttempts: number;
-  expectedHtmlBody: string | null;
-  expectedBookingRetryHtmlBody: string | null;
-  errorMessage: string;
-  logMessage: string;
-}): Promise<void> {
+async function retireBookingEmail(
+  emailLog: Pick<EmailLog, "id" | "bookingId" | "templateName" | "to" | "attempts" | "htmlBody" | "bookingRetryHtmlBody">,
+  { errorMessage, logMessage, bodies }: { errorMessage: string; logMessage: string; bodies?: RetiredEmailBodies },
+): Promise<void> {
   const retired = await retireReplayableEmailRow({
-    id: params.emailLogId,
-    attempts: params.expectedAttempts,
-    htmlBody: params.expectedHtmlBody,
-    bookingRetryHtmlBody: params.expectedBookingRetryHtmlBody,
-    errorMessage: params.errorMessage,
-  })
-    .catch((err) => {
-      logger.error(
-        { err, emailLogId: params.emailLogId, bookingId: params.bookingId },
-        "Failed to retire an unverifiable booking email",
-      );
-      return { count: 0 };
-    });
-  if (retired.count !== 1) return;
+    id: emailLog.id,
+    attempts: emailLog.attempts,
+    htmlBody: emailLog.htmlBody,
+    bookingRetryHtmlBody: emailLog.bookingRetryHtmlBody,
+    errorMessage,
+    bodies,
+  }).catch((err) => {
+    logger.error({ err, emailLogId: emailLog.id, bookingId: emailLog.bookingId }, "Failed to retire a booking email the retry job cannot check");
+    return null;
+  });
+  if (retired?.count === 0) logger.warn({ emailLogId: emailLog.id }, ROW_CHANGED_AFTER_READ);
+  if (retired?.count !== 1) return;
   logger.warn(
     {
-      emailLogId: params.emailLogId,
-      bookingId: params.bookingId,
-      templateName: params.templateName,
-      to: params.to,
+      emailLogId: emailLog.id,
+      bookingId: emailLog.bookingId,
+      templateName: emailLog.templateName,
+      to: emailLog.to,
+      expectedAttempts: emailLog.attempts,
     },
-    params.logMessage,
+    logMessage,
   );
+}
+
+/**
+ * A write this run makes BEFORE its claim, to a row it has decided not to send
+ * (#5569, `INV-INT-043`): guarded on the row as this run read it, the claim's
+ * own guard, so a row another run has claimed or settled since is left to it.
+ * `true` only when this run's write landed; a failed or missed write is logged.
+ */
+async function settleUnclaimedRow(
+  emailLog: Parameters<typeof emailRetryClaimWhere>[0],
+  data: Prisma.EmailLogUpdateManyMutationInput,
+  failureMessage: string,
+): Promise<boolean> {
+  const written = await prisma.emailLog
+    .updateMany({ where: emailRetryClaimWhere(emailLog), data })
+    .catch((err) => {
+      logger.error({ err, emailLogId: emailLog.id }, failureMessage);
+      return null;
+    });
+  if (written?.count === 1) return true;
+  if (written) logger.warn({ emailLogId: emailLog.id }, ROW_CHANGED_AFTER_READ);
+  return false;
+}
+
+/**
+ * The state this run's pre-send claim writes (#5298, #5569, `INV-INT-043`).
+ * The claim spreads it into its data, and every write after the claim is
+ * guarded on the same object (`ReplayClaim`), so the two cannot drift. A
+ * replay that outlasted `strandedQueuedAfterMs()` may have been settled by the
+ * stranded-email sweep, and an officer may have pressed Try again since, so an
+ * unguarded write could overwrite a row another replay now owns. The attempts
+ * and the stamp are what tell this claim from that later one.
+ */
+function replayClaimState(newAttempts: number, claimedAt: Date) {
+  return { ...HANDED_OVER, attempts: newAttempts, lastAttemptAt: claimedAt };
+}
+/** The row exactly as this run's claim left it: the guard on every later write. */
+type ReplayClaim = { id: string } & ReturnType<typeof replayClaimState>;
+
+/**
+ * The mail server accepted the replay (or development mode stood in for it).
+ * A write that fails leaves the row `QUEUED` (claimed), never `FAILED`: a
+ * `FAILED` row would be re-sent on the next run although the email already
+ * went out (F33, #1885). A write that misses is only logged (#5569): the email
+ * went out, and the row belongs to whatever settled it.
+ */
+async function recordReplaySent(claim: ReplayClaim, sentIds: Partial<SentEmailIds> = {}): Promise<void> {
+  try {
+    const { count } = await prisma.emailLog.updateMany({
+      where: claim,
+      data: {
+        status: "SENT",
+        sentAt: new Date(),
+        ...sentIds, // #5469
+        errorMessage: null,
+        // #3035: the row is delivered, so nothing about it is being withheld.
+        // Leaving a stale `deliveryBlockReason` here would keep a SENT message
+        // inside the withheld population for good; see `recordReplayFailure`
+        // for why that count must drain.
+        deliveryBlockReason: null,
+      },
+    });
+    if (count === 0) {
+      // The ids are kept here only, so a bounce about this copy can be traced.
+      logger.warn({ emailLogId: claim.id, ...sentIds }, "A replay the mail server accepted found its row already settled by another writer (usually the stranded-email sweep); left as it is (#5569)");
+    }
+  } catch (err) {
+    logger.error({ err, emailLogId: claim.id }, "Failed to update EmailLog to SENT after retry; leaving the row QUEUED so it is not re-sent");
+  }
+}
+
+/** #5469: the retry job's suppression read failed; the row waits for the next run. */
+const SUPPRESSION_UNREADABLE: unique symbol = Symbol("suppression-unreadable");
+
+/**
+ * A replay the provider refused or the transport failed. The row goes back to
+ * `FAILED` for the next run, or to the review queue with an officer alert at
+ * the ceiling, only while it is still as this run claimed it (#5298,
+ * `INV-INT-043`): a replay that outlasted `strandedQueuedAfterMs()` may have
+ * been flagged `UNCONFIRMED` at the ceiling by the stranded-email sweep, which
+ * has told officers already, and an unguarded write would set its attempts
+ * back below the ceiling and have it sent again.
+ */
+async function recordReplayFailure({ emailLog, claim, err }: {
+  emailLog: Pick<EmailLog, "id" | "to" | "templateName">;
+  claim: ReplayClaim;
+  err: unknown;
+}): Promise<void> {
+  const errorMessage = err instanceof Error ? err.message : String(err);
+  const newAttempts = claim.attempts;
+  logger.error({ err, emailLogId: emailLog.id, attempt: newAttempts }, "Email retry failed");
+  const restored = await prisma.emailLog
+    .updateMany({
+      where: claim,
+      data: {
+        // Restore FAILED (the claim moved the row to QUEUED) — will
+        // retry again if attempts < MAX.
+        status: "FAILED",
+        attempts: newAttempts,
+        lastAttemptAt: new Date(),
+        errorMessage,
+        /*
+          AND CLEAR THE ENVIRONMENT BLOCK REASON (#3035 review). This row may
+          have been failed by the environment gate earlier — undeclared role,
+          or a live site in capture mode — and `deliveryBlockReason` was
+          written nowhere else and cleared nowhere at all. So once an operator
+          repaired the configuration and the replay then hit a genuine provider
+          failure, the row kept the stale block reason for the life of the
+          installation: counted forever by
+          `readWithheldApplicationEmail`, which selects
+          `FAILED` + `deliveryBlockReason NOT NULL`. Admin -> Environment would
+          go on telling a healthy live club it was holding mail back, which
+          breaks owner decision 1 — the count has to DRAIN after the repair,
+          because a count that never drains cannot distinguish anything.
+
+          It also falsifies the column's own documented contract in
+          `schema.prisma` ("NULL for … a genuine transport failure") and
+          INV-CONFIG-004's promise that a safety block is distinguishable from a
+          transport failure by more than a message string. This write is now
+          exactly that: a transport failure, so the reason is NULL and the
+          message string is the provider's.
+        */
+        deliveryBlockReason: null,
+      },
+    })
+    .catch((updateErr) => {
+      logger.error({ err: updateErr, emailLogId: emailLog.id }, "Failed to update EmailLog after retry failure");
+      return null;
+    });
+  if (restored?.count === 0) {
+    logger.warn({ emailLogId: emailLog.id }, "A failed replay found its row already settled by another writer (usually the stranded-email sweep); left as it is (#5298)");
+    return;
+  }
+
+  // Alert officers when email exhausts retries
+  if (newAttempts >= EMAIL_RETRY_MAX_ATTEMPTS) {
+    await alertOfficersOfUndeliveredEmail({
+      recipient: emailLog.to,
+      templateName: emailLog.templateName,
+      attemptCount: newAttempts,
+    });
+  }
 }
 
 /**
@@ -94,19 +223,25 @@ async function retireUnverifiableBookingEmail(params: {
  * EMAIL_RETRY_MAX_ATTEMPTS and re-sends.
  * Token-bearing templates are intentionally excluded because their HTML bodies
  * are not retained in EmailLog.
- * SES/SNS bounce and complaint feedback marks undeliverable messages as
- * BOUNCED, so they are excluded from retry recovery. Suppression is
- * re-checked per row before each retry send (F26, #1885) because a FAILED
- * row can predate the suppression that SNS feedback created.
+ * A bounce report marks only the message it names as BOUNCED, and a complaint
+ * marks none (#5469, `INV-INT-044`), so a bounced row is excluded from retry
+ * recovery. Other rows to the address keep their status: suppression is re-checked per row before
+ * each retry send (F26, #1885), and that check, not a status rewrite, is what
+ * stops a FAILED row to an address SNS feedback has since suppressed.
  * Each row is claimed (FAILED -> QUEUED) with a guarded update before the
  * send so an interrupted or concurrent run can never deliver the same email
  * twice (F33, #1885).
+ * Rows a crash left QUEUED are settled first (#5298, INV-INT-043,
+ * `sweepStrandedQueuedEmails`): re-sent once if never handed over, flagged
+ * to officers otherwise.
  * Runs every 30 minutes.
  */
 export async function retryFailedEmails(): Promise<{
   retried: number;
   succeeded: number;
   failed: number;
+  /** #5469: rows left for the next run because their suppression could not be read. */
+  skipped: number;
 }> {
   /*
     Environment-safety boundary (#3035, ENV-SAFETY 2; epic #2986). INV-CONFIG-004.
@@ -146,7 +281,7 @@ export async function retryFailedEmails(): Promise<{
       { job: "retryFailedEmails" },
       "Skipped the email retry run: this installation is not the club's live site, so no message was replayed and no provider was contacted. Every failed row is left untouched",
     );
-    return { retried: 0, succeeded: 0, failed: 0 };
+    return { retried: 0, succeeded: 0, failed: 0, skipped: 0 };
   }
   if (delivery.kind !== "allow") {
     /*
@@ -201,6 +336,11 @@ export async function retryFailedEmails(): Promise<{
   */
   await getEmailTransporter(delivery.clearance);
 
+  // #5298 (INV-INT-043): settle rows a crash left QUEUED first, so a row it
+  // hands back as FAILED is replayed by the selection below in this same run,
+  // unless 50 older-created failures fill it; then a later run replays it.
+  await sweepStrandedQueuedEmails();
+
   // Backoff: don't retry emails until at least 15 minutes after the last attempt
   const backoffThreshold = new Date(Date.now() - EMAIL_RETRY_BACKOFF_MS);
 
@@ -220,6 +360,7 @@ export async function retryFailedEmails(): Promise<{
   let retried = 0;
   let succeeded = 0;
   let failed = 0;
+  let skipped = 0;
 
   for (const emailLog of failedEmails) {
     /*
@@ -248,7 +389,7 @@ export async function retryFailedEmails(): Promise<{
         `Email retry stopped part-way: ${describeDeliveryDecision(stillPermitted)}`,
       );
     }
-    const { transporter } = await getEmailTransporter(stillPermitted.clearance);
+    const { transporter, mailService } = await getEmailTransporter(stillPermitted.clearance);
 
     const usesBookingRetryBody = emailLog.bookingRetryHtmlBody != null;
     // Retained HTML, rendered by whichever process first attempted this
@@ -257,44 +398,31 @@ export async function retryFailedEmails(): Promise<{
     // re-theming a replay would change what the member is shown relative to
     // what the club approved at send time.
     let retryHtml = emailLog.bookingRetryHtmlBody ?? emailLog.htmlBody!;
-    // F26 (#1885): a FAILED row can be created before an SNS bounce/complaint
-    // suppresses the recipient (the pre-send check in core.ts passed, then the
-    // SMTP send failed after the suppression landed). Re-check here so a
-    // suppressed recipient is never re-delivered. Mirrors core.ts: on check
-    // failure proceed (fail-open, same as the pre-send path); on an active
-    // suppression mark the row BOUNCED with the same reason string and drop
-    // the retained body.
-    const activeSuppression = await getActiveEmailSuppression(
-      emailLog.to,
-    ).catch((err) => {
-      logger.error(
-        { err, to: emailLog.to, templateName: emailLog.templateName },
-        "Failed to check email suppression state before retry",
-      );
-      return null;
+    // F26 (#1885): re-check suppression, which can postdate the row; #5469: a
+    // failed read skips the row, unclaimed and counted, for the next run.
+    const activeSuppression = await getActiveEmailSuppression(emailLog.to).catch((err: unknown): typeof SUPPRESSION_UNREADABLE => {
+      logger.error({ err, emailLogId: emailLog.id }, "Failed to check email suppression state before retry; left for the next run");
+      return SUPPRESSION_UNREADABLE;
     });
+    if (activeSuppression === SUPPRESSION_UNREADABLE) { skipped++; continue; }
 
     if (activeSuppression) {
-      await prisma.emailLog
-        .update({
-          where: { id: emailLog.id },
-          data: {
-            status: "BOUNCED",
-            htmlBody: null,
-            bookingRetryHtmlBody: null,
-            errorMessage: `Email suppressed after SES ${activeSuppression.reason.toLowerCase()} feedback`,
-            // #3035: the recipient's address is the reason now, not the
-            // environment. See the failure branch below on why the block reason
-            // must not persist past the thing it described.
-            deliveryBlockReason: null,
-          },
-        })
-        .catch((err) => {
-          logger.error(
-            { err, emailLogId: emailLog.id },
-            "Failed to update suppressed email log during retry",
-          );
-        });
+      const blocked = await settleUnclaimedRow(
+        emailLog,
+        {
+          status: "BOUNCED",
+          htmlBody: null,
+          bookingRetryHtmlBody: null,
+          errorMessage: suppressedEmailErrorMessage(activeSuppression.reason),
+          // #3035: the recipient's address is the reason now, not the
+          // environment. See the failure branch below on why the block reason
+          // must not persist past the thing it described.
+          deliveryBlockReason: null,
+        },
+        "Failed to update suppressed email log during retry",
+      );
+      // A suppressed skip is not a retry attempt, whether or not the write landed.
+      if (!blocked) continue;
       logger.warn(
         {
           to: emailLog.to,
@@ -304,7 +432,6 @@ export async function retryFailedEmails(): Promise<{
         },
         "Skipped email retry to suppressed recipient",
       );
-      // A suppressed skip is not a retry attempt.
       continue;
     }
 
@@ -339,36 +466,15 @@ export async function retryFailedEmails(): Promise<{
         // stuck rows every run and retry dies for every newer email behind them.
         // Pushing attempts to EMAIL_RETRY_MAX_ATTEMPTS drops it out of the query
         // and lands it in the review queue, which is what the operator needs.
-        await prisma.emailLog
-          .update({
-            where: { id: emailLog.id },
-            data: {
-              attempts: EMAIL_RETRY_MAX_ATTEMPTS,
-              lastAttemptAt: new Date(),
-              // #3035: retired for a #2258 attribution reason, not an
-              // environment one.
-              deliveryBlockReason: null,
-              errorMessage:
-                "Not retried: this booking email predates the per-booking \"No emails\" switch (#2258) and carries no booking, so it cannot be checked against it. Re-send it by hand if the booking still needs it.",
-            },
-          })
-          .catch((err) => {
-            logger.error(
-              { err, emailLogId: emailLog.id },
-              "Failed to retire an unattributable booking email",
-            );
-          });
-        logger.warn(
-          {
-            emailLogId: emailLog.id,
-            templateName: emailLog.templateName,
-            to: emailLog.to,
-            expectedAttempts: emailLog.attempts,
-            expectedHtmlBody: emailLog.htmlBody,
-            expectedBookingRetryHtmlBody: emailLog.bookingRetryHtmlBody,
-          },
-          "Retired a booking-scoped email with no recorded booking (queued before #2258); it cannot be checked against the booking's \"No emails\" switch",
-        );
+        // Its body is kept: the review queue reads this row as retired with
+        // its body (`REQUEUEABLE_EMAIL_FAILURE_WHERE`).
+        await retireBookingEmail(emailLog, {
+          errorMessage:
+            "Not retried: this booking email predates the per-booking \"No emails\" switch (#2258) and carries no booking, so it cannot be checked against it. Re-send it by hand if the booking still needs it.",
+          logMessage:
+            "Retired a booking-scoped email with no recorded booking (queued before #2258); it cannot be checked against the booking's \"No emails\" switch",
+          bodies: "keep-for-review-queue",
+        });
         // Not a retry attempt: nothing was sent.
         continue;
       }
@@ -387,28 +493,24 @@ export async function retryFailedEmails(): Promise<{
         continue;
       }
       if (bookingGate.decision === "withhold") {
-        await prisma.emailLog
-          .update({
-            where: { id: emailLog.id },
-            data: {
-              status: "SKIPPED_NO_EMAILS",
-              htmlBody: null,
-              bookingRetryHtmlBody: null,
-              errorMessage:
-                'Withheld: this booking has the "No emails" switch turned on',
-              // #3035: the club's own decision is the reason now. Keeping an
-              // environment block reason here would also make a business
-              // withhold count as an environment-safety one, which is exactly
-              // the conflation INV-CONFIG-004 forbids.
-              deliveryBlockReason: null,
-            },
-          })
-          .catch((err) => {
-            logger.error(
-              { err, emailLogId: emailLog.id },
-              "Failed to mark a retry as withheld for a no-emails booking",
-            );
-          });
+        const withheld = await settleUnclaimedRow(
+          emailLog,
+          {
+            status: "SKIPPED_NO_EMAILS",
+            htmlBody: null,
+            bookingRetryHtmlBody: null,
+            errorMessage:
+              'Withheld: this booking has the "No emails" switch turned on',
+            // #3035: the club's own decision is the reason now. Keeping an
+            // environment block reason here would also make a business
+            // withhold count as an environment-safety one, which is exactly
+            // the conflation INV-CONFIG-004 forbids.
+            deliveryBlockReason: null,
+          },
+          "Failed to mark a retry as withheld for a no-emails booking",
+        );
+        // A withheld skip is not a retry attempt.
+        if (!withheld) continue;
         logger.warn(
           {
             to: emailLog.to,
@@ -417,7 +519,6 @@ export async function retryFailedEmails(): Promise<{
           },
           'Skipped email retry for a booking with "No emails" turned on',
         );
-        // A withheld skip is not a retry attempt.
         continue;
       }
 
@@ -432,14 +533,7 @@ export async function retryFailedEmails(): Promise<{
           emailLog.bookingBodyOverrideApplied == null ||
           emailLog.bookingDetailLinkIncluded == null
         ) {
-          await retireUnverifiableBookingEmail({
-            emailLogId: emailLog.id,
-            bookingId: emailLog.bookingId,
-            templateName: emailLog.templateName,
-            to: emailLog.to,
-            expectedAttempts: emailLog.attempts,
-            expectedHtmlBody: emailLog.htmlBody,
-            expectedBookingRetryHtmlBody: emailLog.bookingRetryHtmlBody,
+          await retireBookingEmail(emailLog, {
             errorMessage:
               "Not retried: this booking email predates retry-time recipient authorization context (#2362). Re-send it by hand if the recipient still needs it.",
             logMessage:
@@ -456,14 +550,7 @@ export async function retryFailedEmails(): Promise<{
           emailLog.bookingDetailLinkIncluded &&
           !hasBookingDetailHref(retryHtml)
         ) {
-          await retireUnverifiableBookingEmail({
-            emailLogId: emailLog.id,
-            bookingId: emailLog.bookingId,
-            templateName: emailLog.templateName,
-            to: emailLog.to,
-            expectedAttempts: emailLog.attempts,
-            expectedHtmlBody: emailLog.htmlBody,
-            expectedBookingRetryHtmlBody: emailLog.bookingRetryHtmlBody,
+          await retireBookingEmail(emailLog, {
             errorMessage:
               "Not retried: the retained booking-detail link could not be safely located under the current application URL (#2362). Re-send it by hand after reviewing the recipient and deployment URL.",
             logMessage:
@@ -494,7 +581,6 @@ export async function retryFailedEmails(): Promise<{
       }
     }
 
-    const newAttempts = emailLog.attempts + 1;
     const retainedHtml =
       emailLog.bookingRetryHtmlBody ?? emailLog.htmlBody;
 
@@ -503,12 +589,16 @@ export async function retryFailedEmails(): Promise<{
     // row is no longer FAILED, the claim finds nothing, and we never
     // double-send. Two overlapping cron runs race the same guarded update and
     // only one wins.
+    // #5298 (INV-INT-043): the claim records that this run may now reach the
+    // mail server (`HANDED_OVER`), so a crash from here leaves a row the
+    // stranded-email sweep only flags. Every later write is guarded on
+    // `replayClaim`, the same state.
+    const claimState = replayClaimState(emailLog.attempts + 1, new Date());
+    const replayClaim: ReplayClaim = { id: emailLog.id, ...claimState };
     const claim = await prisma.emailLog.updateMany({
       where: emailRetryClaimWhere(emailLog),
       data: {
-        status: "QUEUED",
-        attempts: newAttempts,
-        lastAttemptAt: new Date(),
+        ...claimState,
         ...(retryHtml !== retainedHtml
           ? usesBookingRetryBody
             ? { bookingRetryHtmlBody: retryHtml }
@@ -531,150 +621,36 @@ export async function retryFailedEmails(): Promise<{
         { to: emailLog.to, subject: emailLog.subject },
         "Email retry (dev mode)",
       );
-      await prisma.emailLog
-        .update({
-          where: { id: emailLog.id },
-          data: {
-            status: "SENT",
-            sentAt: new Date(),
-            errorMessage: null,
-            deliveryBlockReason: null,
-          },
-        })
-        .catch((err) => {
-          logger.error(
-            { err, emailLogId: emailLog.id },
-            "Failed to update EmailLog to SENT after dev-mode retry",
-          );
-        });
+      await recordReplaySent(replayClaim);
       succeeded++;
       continue;
     }
 
     let result: SentMessageInfo;
+    const serviceTag = tagOutgoingEmail(mailService); // #5520: how its reports name it
     try {
+      const attachments = await retryCalendarRemovalAttachments(emailLog);
+      const deliveryHtml = calendarRemovalRetryHtml(retryHtml, emailLog.templateName, attachments.length > 0);
       result = await transporter.sendMail({
         from: formatEmailFromAddress(EMAIL_FROM),
         to: emailLog.to,
         subject: emailLog.subject,
-        html: retryHtml,
-        text: htmlToPlainText(retryHtml),
+        html: deliveryHtml,
+        text: htmlToPlainText(deliveryHtml),
+        attachments,
+        ...serviceTag.mailOptions,
       });
     } catch (err) {
-      const errorMessage = err instanceof Error ? err.message : String(err);
-      logger.error(
-        { err, emailLogId: emailLog.id, attempt: newAttempts },
-        "Email retry failed",
-      );
-
-      await prisma.emailLog
-        .update({
-          where: { id: emailLog.id },
-          data: {
-            // Restore FAILED (the claim moved the row to QUEUED) — will
-            // retry again if attempts < MAX.
-            status: "FAILED",
-            attempts: newAttempts,
-            lastAttemptAt: new Date(),
-            errorMessage,
-            /*
-              AND CLEAR THE ENVIRONMENT BLOCK REASON (#3035 review). This row may
-              have been failed by the environment gate earlier — undeclared role,
-              or a live site in capture mode — and `deliveryBlockReason` was
-              written nowhere else and cleared nowhere at all. So once an operator
-              repaired the configuration and the replay then hit a genuine provider
-              failure, the row kept the stale block reason for the life of the
-              installation: counted forever by
-              `readWithheldApplicationEmail`, which selects
-              `FAILED` + `deliveryBlockReason NOT NULL`. Admin -> Environment would
-              go on telling a healthy live club it was holding mail back, which
-              breaks owner decision 1 — the count has to DRAIN after the repair,
-              because a count that never drains cannot distinguish anything.
-
-              It also falsifies the column's own documented contract in
-              `schema.prisma` ("NULL for … a genuine transport failure") and
-              INV-CONFIG-004's promise that a safety block is distinguishable from a
-              transport failure by more than a message string. This write is now
-              exactly that: a transport failure, so the reason is NULL and the
-              message string is the provider's.
-            */
-            deliveryBlockReason: null,
-          },
-        })
-        .catch((updateErr) => {
-          logger.error(
-            { err: updateErr, emailLogId: emailLog.id },
-            "Failed to update EmailLog after retry failure",
-          );
-        });
-
-      // Alert admin when email exhausts retries
-      if (
-        newAttempts >= EMAIL_RETRY_MAX_ATTEMPTS &&
-        emailLog.templateName !== RETRY_FAILURE_ALERT_TEMPLATE
-      ) {
-        try {
-          const { sendEmail, getAdminEmails } = await import("./email");
-          // #2548: the shared resolver, so this system-failure alert reaches
-          // the same audience as every other one — access-role resolved, with
-          // definition-backed custom roles included — instead of re-deriving it
-          // from the legacy `role: "ADMIN"` scalar.
-          const admins = await getAdminEmails();
-          for (const adminEmail of admins) {
-            await sendEmail({
-              to: adminEmail,
-              subject: "Email delivery permanently failed",
-              html: await renderEmailHtml(() => adminEmailDeliveryFailedTemplate({
-                recipient: emailLog.to,
-                templateName: emailLog.templateName,
-                attemptCount: newAttempts,
-              })),
-              // Admin failure alert: never withheld by a booking flag (#2258).
-              bookingContext: "none",
-              templateName: RETRY_FAILURE_ALERT_TEMPLATE,
-              templateData: {
-                originalRecipient: emailLog.to,
-                originalTemplateName: emailLog.templateName,
-                attemptCount: newAttempts,
-              },
-            }).catch(() => {}); // Don't let alert failure break the cron
-          }
-        } catch {
-          // Non-critical
-        }
-      }
-
+      await recordReplayFailure({ emailLog, claim: replayClaim, err });
       failed++;
       continue;
     }
 
-    // The provider accepted the message. If this SENT write fails, leave the
-    // row QUEUED (claimed) rather than restoring FAILED: a FAILED row would
-    // be re-sent on the next run even though the email already went out
-    // (F33, #1885). At-most-once beats a duplicate money-adjacent email.
-    await prisma.emailLog
-      .update({
-        where: { id: emailLog.id },
-        data: {
-          status: "SENT",
-          sentAt: new Date(),
-          messageId: result.messageId || null,
-          errorMessage: null,
-          // #3035: the row is delivered, so nothing about it is being withheld.
-          // Leaving a stale `deliveryBlockReason` here would keep a SENT message
-          // inside the withheld population for good — see the failure branch
-          // above for why that count must drain.
-          deliveryBlockReason: null,
-        },
-      })
-      .catch((err) => {
-        logger.error(
-          { err, emailLogId: emailLog.id },
-          "Failed to update EmailLog to SENT after retry; leaving the row QUEUED so it is not re-sent",
-        );
-      });
+    // The provider accepted the message. At-most-once beats a duplicate
+    // money-adjacent email: see `recordReplaySent`.
+    await recordReplaySent(replayClaim, serviceTag.sentIds(result));
     succeeded++;
   }
 
-  return { retried, succeeded, failed };
+  return { retried, succeeded, failed, skipped };
 }

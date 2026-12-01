@@ -147,13 +147,17 @@ later edit re-prices the rest of the stay.
 1. In **Financial year**, leave **Financial year-end month** on **Follow Xero**
    unless your membership year differs from your accounting year. Choosing an
    explicit month changes how every subscription season is calculated (existing
-   records are not migrated).
+   records are not migrated). The season pickers and season names on the admin
+   screens and the member profile follow it too: with a June year-end, 15 June
+   2026 is in the season shown as "2025 - 2026 (Jul-Jun)".
 
 ### Configure paid-subscription detection (finance)
 
 1. In **Paid-subscription detection**, pick the **Subscription account code**
    (an invoice line posted to it counts as a subscription; defaults to 203 Annual
-   Subs when unset) and optionally a **Subscription item code**.
+   Subs when unset) and optionally a **Subscription item code**. The list offers
+   the organisation's revenue accounts, the kind the Subscription Income mapping
+   accepts.
 2. Choose an **Item code matching** mode:
    - **Single item code** (default): only the one subscription item code above
      is matched — today's behaviour, unchanged.
@@ -313,7 +317,16 @@ Choosing, or changing, the rule needs both **Membership edit** and **Finance
 edit**, because it changes who is invoiced; an officer with Membership edit
 alone sees the rule but cannot change it, and can still change the other
 lockout settings. A chosen rule can be changed but not set back to *Not
-chosen*, and *age today* is not available yet. The same preview is available to
+chosen*. With **Their age today**, a birthday alone does not block booking. An
+issued, unpaid part-season invoice or top-up does; a credit never does. A
+member who ages into a free tier owes nothing for the months from their
+birthday, but still owes the months before it: while their season invoice is
+issued and unpaid, even after the credit comes off it, they are held to the
+usual rule until it is paid. The Xero sync and the members and
+subscriptions lists follow the same rule: such a member's season stays unpaid,
+or paid, and is not shown or saved as not required. A season
+that has ended is read by the member's age on its last day, and one not yet
+begun by their age on its first. The same preview is available to
 scripts at
 `GET /api/admin/membership-lockout-settings/liability-impact?requiredTypeAgeRule=ALWAYS_OWES&liabilityAgeSource=SEASON_START`
 (membership view), and a configuration import (full admin only) can also set the
@@ -350,7 +363,7 @@ marked paid, never gets the note.
 | Item code matching | Membership | Single item code, or look-through to every fee-schedule item code | Single item code | Look-through resolves codes from [fee configuration](fees.md); overlap with other fee codes is warned |
 | Age-tier requirement | Bookings | Which age tiers must have a paid subscription | (read-only here) | Edit on [Age Groups](age-tier-settings.md) |
 | Required-type age rule | Membership and Finance (edit) | Whether an exempt age tier exempts a member on an always-required type | Not chosen | Chosen with the age source, after a preview of who it changes; cannot return to Not chosen (#5190) |
-| Liability age source | Membership and Finance (edit) | Which age decides a member's tier for liability | Not chosen | Season start or season end; age today not yet available (#5190) |
+| Liability age source | Membership and Finance (edit) | Which age decides a member's tier for liability | Not chosen | Season start, season end, or their age today; no date of birth uses the stored tier |
 
 ## Troubleshooting
 

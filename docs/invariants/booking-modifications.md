@@ -124,30 +124,38 @@ second ask for the same money. Not recorded means not raised.
 
 ## INV-MOD-062
 
-- **An edit settles only the figures its preview showed the member** (#4924).
-  The preview (`modify-quote`) returns `quotedFigures` — new final price, price
-  difference, change fee, net charge before any unpaid-ask offset — and the
-  panel sends them back unchanged on Save. `modifyBookingBatch` compares them
-  with its own figures on the post-lock re-read, before anything leaves the
-  transaction (earlier in-transaction promo writes roll back with it); the
-  admin date shift compares them with a no-money edit at the stored price. Any
-  difference (the club day crossed a change-fee band, a rate or promotion
-  moved, the two pricing paths drifted) refuses with 409
-  `EDIT_PRICE_CHANGED` carrying the fresh figures and writes nothing: no
-  booking, payment, credit, Xero or email row, no Stripe call. The panel keeps
-  the edit open, names the old and new amounts and re-runs the preview.
+- **An edit settles only the figures its preview showed the member** (#4924,
+  #5238). The preview (`modify-quote`) returns `quotedFigures` (new final
+  price, price difference, change fee, net charge before any unpaid-ask
+  offset) and the panel sends them back unchanged on Save. Each writer compares
+  them with its own figures before its first write: `modifyBookingBatch` on the
+  post-lock re-read, `modifyBookingDates` before any settlement, and the admin
+  date shift against a no-money edit at the stored price. Any difference
+  refuses with 409 `EDIT_PRICE_CHANGED` carrying the fresh figures and writes
+  nothing: no booking, payment, credit, Xero or email row, no Stripe call.
+- **A linked move binds every booking it moves** (#3232). The offer carries
+  each booking's `quotedFigures`; accepting sends the primary's as
+  `quotedFigures` and the others' as `linkedQuotedFigures`, keyed by booking.
+  Each booking's save compares its own in the one transaction, so a moved price
+  on either rolls back both, and the refusal carries the fresh offer as
+  `linkedMove` for the member to answer again (none when the move would no
+  longer touch another booking).
+- **A save without figures is refused** (owner decision, 20 Nov 2026, #5238).
+  `PUT /api/bookings/[id]/modify` and `/modify-dates` answer 409
+  `EDIT_FIGURES_REQUIRED`, "please reload", before any service runs, as they do
+  for a move-both acceptance without `linkedQuotedFigures`. Officer callers with
+  no preview (exception approval, change-request execution) call the services
+  directly and price afresh.
 - The save's request schema is the preview's, extended with save-only answers
   (`batchModifySchema` in `booking-modify-request.ts`), and one predicate,
   `isDateOnlyOverrideViolation`, refuses a date-only override at both doors.
-- A save without figures saves as before. That is a temporary blue-green
-  window for panels and scripts older than #4924, not a contract. Unbound
-  today: `PUT /api/bookings/[id]/modify-dates`, the second booking of a linked
-  move (#3232) and the move-both arm, whose requests carry dates only.
-- Enforced by `booking-modify-quoted-figures.test.ts` (schema census,
-  predicate, per-figure comparison), `modify-quoted-figures.test.ts` (route),
-  `edit-booking-panel-price-changed.test.tsx` and
+- Enforced by `booking-modify-quoted-figures.test.ts`, the
+  `modify-quoted-figures` and `modify-dates-quoted-figures` route suites,
+  `booking-linked-date-move-service.test.ts`, the panel's
+  `edit-booking-panel-save-figures`, `-price-changed` and `-linked-move`
+  suites, `modify-quote-figures-census.test.ts`, and
   `edit-quoted-figures.realdb.test.ts`, which crosses a fee band between
-  preview and save on PostgreSQL and proves the refusal wrote nothing.
+  preview and save at both doors on PostgreSQL and proves nothing was written.
 
 ## INV-MOD-004
 
@@ -1007,10 +1015,9 @@ arithmetic, a today's-rate refund, averaged per-night rows or without the
 edit-time discount keeps its rows and price, and a guest already below zero is
 left as found, neither driven deeper nor repaired. These rules bind edits from
 here on; any correction is an owner decision and a separate, audited adjustment
-(#2745, #2756).
+(#2745, #2756; read-only audit `bookings:audit-mid-stay-edits`, #5242).
 
-History, measurements and rejected alternatives: #2736, #2743, #2744 and #2756
-(and #2770, #4317).
+History: #2736, #2743, #2744, #2756, #2770, #4317.
 
 ## INV-MOD-020
 
@@ -1280,7 +1287,7 @@ actually taken.
 
 ## INV-MOD-041
 
-### Where it holds, and the one fence left
+### Where it holds, and the retired fence
 
 **It holds on EVERY edit door, and none of them parks** (#4317). The doors in
 `INV-MOD-044` price every edit from stored data; a door added later prices the
@@ -1288,16 +1295,16 @@ same way, or this heading changes. A booking with no stored night rows no
 longer parks: its nights are valued from the stay envelope and its stored total.
 One parked before #4317 prices the same way. `bookings:edit-review-cleanup`
 closes any still-OPEN review and re-bases a frozen headline once (#4343); until
-that run, `editedBookingTotalCents` carries the gap. The fence stays until the
-OPEN count is 0. No path raises or reopens a review.
+that run, `editedBookingTotalCents` carries the gap. No path raises or reopens
+a review.
 
-**Legacy: the fence stays until every review raised before #4317 is settled**
-(waves B and C). `assertNoPendingEditFinancialReview` sits ahead of every
-money-affecting edit and throws a 409 while any `EDIT_FINANCIAL_REVIEW` task on
-the booking is OPEN, because the edit would price against money the older one
-parked. Identity-only edits (`moneyAffecting: false`) pass straight through, and
-a consent-authority removal is exempt. The cleanup dismisses that still-open
-review once the guest is gone and moves no more money; an officer is warned.
+**The pending-review fence is retired** (#4344 wave C2). It refused a
+money-affecting edit while an `EDIT_FINANCIAL_REVIEW` task on the booking was
+OPEN, and no edit is refused on that ground now. That rests on none being
+OPEN: #4343's clean-up settles them, and the owner confirms the census reads
+zero before this release serves (its deploy step). A consent removal made while
+one was open already credited the guest, so the cleanup dismisses that review
+and moves no more money.
 
 ## INV-MOD-042
 
@@ -1316,8 +1323,12 @@ reprices, and records no late-notice fee on the quote, the history, the
 payment, the amount owed, the invoice, or either ledger. #4661 and #4735, which
 added that fee to an unpaid booking, are withdrawn for every new edit. A fee
 already stored that way is left as it is. A paid edit's fee is recorded on the
-payment once, by `applyPaymentAdjustments`, whatever was captured (#5039). A
-finished stay's removal retention is not this fee (`INV-PAY-119`).
+payment once, by `applyPaymentAdjustments`, whatever was captured (#5039),
+and is asked for: by card, on a supplementary invoice, or, on an Internet
+Banking booking with no primary invoice linked, on that invoice, which the
+edit raises (#5288, `INV-PAY-163`). A finished stay's removal retention is not
+this fee (`INV-PAY-119`). Pinned by `unpaid-edit-change-fee-owed.realdb.test.ts`
+and `ib-unlinked-fee-ask.realdb.test.ts`.
 
 **A promotion change asked for in the same request is applied.** A parked edit
 used to drop a `promoCode`, `promoCodes` or `removePromoCode` and say so in one
@@ -1478,15 +1489,13 @@ removes any of them is a change to the rule above, not a tidy-up.
 
 - **Legacy (only a review raised before #4317 can be open): a member can still
   be asked for, and pay, the PRE-EDIT price while it is.** A parked shortening
-  left `Booking.finalPriceCents` at the figure it had before, and no payment path is fenced on an open review —
-  `bookingHasOpenFinancialReview` is read by the member's banner, the modified
-  email, the history builders and a diagnostic, and by nothing that takes money.
-  That is deliberate: the stored total IS the last figure a person stood behind,
+  left `Booking.finalPriceCents` at the figure it had before, and no payment path
+  is fenced on an open review. That is deliberate: the stored total IS the last figure a person stood behind,
   the review exists precisely to settle the difference afterwards through
   `chooseEditReviewSettlementRoute`, and fencing payment would strand a member
   on a `PAYMENT_PENDING` booking they cannot pay for, on a booking the club then
-  holds no money against. The member is told, by the banner and by the email,
-  that the adjustment is still being worked out.
+  holds no money against. Since #4344 wave C2 the member is no longer shown a
+  pending-review banner or email note; #4343's clean-up left no review open.
 
 ## INV-MOD-050
 
@@ -1534,8 +1543,8 @@ and the acceptance re-price in `guest-acceptance-reprice-settlement.test.ts`.
 Against a real server, `edit-auto-pricing-doors.realdb.test.ts` drives the
 removal, date, batch and in-progress doors and the ledger reversal.
 
-The legacy fence and queue stay pinned by `edit-financial-review.test.ts` and
-`edit-financial-review-races.realdb.test.ts`, and the waitlist offer sweep's
+The legacy OPEN-review lookup and queue stay pinned by
+`edit-financial-review.test.ts` and `edit-financial-review-races.realdb.test.ts`, and the waitlist offer sweep's
 refusal to reprice over a blank by `waitlist.test.ts`.
 
 ## INV-MOD-053

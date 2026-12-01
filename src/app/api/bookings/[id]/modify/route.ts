@@ -3,7 +3,7 @@ import { parseJsonRequestBody } from "@/lib/api-json";
 import { hostingCoverageParticipantRetryResponse } from "@/lib/adult-member-hosting-retry-response";
 import { isDateOnlyOverrideViolation } from "@/lib/booking-modify-quote-request";
 import { batchModifySchema } from "@/lib/booking-modify-request";
-import { EditPriceChangedError, editPriceChangedBody } from "@/lib/edit-quoted-figures";
+import { editQuotedFiguresRefusal, requireEditQuotedFigures } from "@/lib/edit-quoted-figures";
 import {
   guestRequestSchemaError,
 } from "@/lib/booking-guest-stay-range-input";
@@ -44,7 +44,6 @@ import {
 import { modifyBookingWithLinkedMoveSupport } from "@/lib/booking-linked-date-move-arms";
 import { clubTime } from "@/lib/club-time/server";
 import { adminShiftBookingDates } from "@/lib/booking-date-modification-service";
-import { EditFinancialReviewPendingError } from "@/lib/edit-financial-review";
 import {
   BookingModifyReviewJustificationRequiredError,
 } from "@/lib/booking-modify-validation";
@@ -182,6 +181,7 @@ export async function PUT(
   const format = await clubFormatValues();
 
   try {
+    requireEditQuotedFigures(parsed.data);
     const result =
       adminOverride && pricingMode === "shift"
         ? await adminShiftBookingDates({
@@ -209,6 +209,7 @@ export async function PUT(
             ...(parsed.data.hostingCoverageLinkedMove
               ? { linkedMove: parsed.data.hostingCoverageLinkedMove }
               : {}),
+            linkedQuotedFigures: parsed.data.linkedQuotedFigures,
             input: parsed.data,
             ipAddress,
             todayAtClub,
@@ -216,12 +217,10 @@ export async function PUT(
 
     return NextResponse.json(result);
   } catch (err) {
-    // #4924 (`INV-MOD-062`): the save's own figures differ from the ones the
-    // member previewed. Thrown inside the save's transaction before its first
-    // write, so nothing was settled; the body carries the fresh figures.
-    if (err instanceof EditPriceChangedError) {
-      return NextResponse.json(editPriceChangedBody(err), { status: err.status });
-    }
+    // #4924, #5238 (`INV-MOD-062`): no figures, or figures the save no longer
+    // matches; thrown before the first write, so nothing was settled.
+    const figuresRefusal = editQuotedFiguresRefusal(err);
+    if (figuresRefusal) return NextResponse.json(figuresRefusal.body, { status: figuresRefusal.status });
     // The edit commits before its refund and additional-ask steps, so a
     // contended lock(1) transaction (INV-LOCK-006) asks for a status check.
     // The linked move answers its own LINKED_MOVE_CONTENDED 503 below.
@@ -314,18 +313,6 @@ export async function PUT(
     // panel can reveal the required justification field even when its local
     // predicate missed the trip.
     if (err instanceof BookingModifyReviewJustificationRequiredError) {
-      return NextResponse.json(
-        { error: err.message, code: err.code },
-        { status: err.status },
-      );
-    }
-    // #3032: and the same courtesy for the fence - this booking's LAST edit is
-    // still under review, so this one would have to price against an amount
-    // nobody has confirmed. It was falling through to the generic ApiError
-    // branch and losing its code, while the PREVIEW route already surfaced it,
-    // so quote and apply disagreed about the same refusal - which is exactly the
-    // parity the epic requires of them.
-    if (err instanceof EditFinancialReviewPendingError) {
       return NextResponse.json(
         { error: err.message, code: err.code },
         { status: err.status },

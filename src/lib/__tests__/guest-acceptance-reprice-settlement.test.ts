@@ -84,10 +84,6 @@ vi.mock("@/lib/cancellation", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/cancellation")),
   loadCancellationPolicy: h.loadCancellationPolicy,
 }));
-vi.mock("@/lib/edit-financial-review", async (importOriginal) => ({
-  ...((await importOriginal()) as typeof import("@/lib/edit-financial-review")),
-  assertNoPendingEditFinancialReview: vi.fn(async () => undefined),
-}));
 vi.mock("@/lib/night-adjustment-write", () => ({ recordBookingNightAdjustments: vi.fn() }));
 vi.mock("@/lib/booking-ledger-modification-sync", () => ({ postModificationLedgerLines: vi.fn() }));
 vi.mock("@/lib/booking-modification-pricing", () => ({
@@ -271,6 +267,26 @@ describe("the full reduction goes back the way it was paid (D-3813-5)", () => {
     });
     expect(h.loadCancellationPolicy).not.toHaveBeenCalled();
     expect(h.clampAppliedCreditToBookingPrice).not.toHaveBeenCalled();
+  });
+
+  it("re-prices while an old edit review is still open (#4344 wave C2)", async () => {
+    // The retired pending-review fence left the price alone while an OPEN
+    // `EDIT_FINANCIAL_REVIEW` row sat on the booking. One is on file here, on
+    // both reads a fence put back would use.
+    const openReview = { id: "task-open", bookingId: "booking-1", occurrenceKey: "occ-1", amountCents: null, raisedAmountCents: null, reviewContext: null };
+    const client = tx(booking());
+    Object.assign(client.manualRefundTask, {
+      findFirst: vi.fn(async () => openReview),
+      findMany: vi.fn(async () => [openReview]),
+    });
+    const result = await repriceBookingAfterGuestAcceptance(client as never, {
+      bookingId: "booking-1",
+      acceptedGuestId: "g-cara",
+      actorMemberId: "cara",
+      todayAtClub: TODAY,
+      format: CLUB_FORMAT_TEST, journal: JOURNAL,
+    });
+    expect(result).toMatchObject({ repriced: true, priceDiffCents: -6000, refundAmountCents: 6000 });
   });
 
   it("internet banking: the whole $60 goes back by the bank-transfer refund, not to a card", async () => {
@@ -469,6 +485,37 @@ describe("after commit: the card refund, the Xero correction, the email and the 
         entityId: "mod-1",
         subjectMemberId: "ann",
       }),
+    );
+  });
+
+  /*
+    #5288 (`INV-PAY-163`): this door's Xero leg is told what the settlement
+    decided, as the date, batch and guest-removal doors' legs are. The result's
+    type makes the door carry the answer out of the transaction; only this test
+    makes it hand the answer on, because the Xero leg's parameter is optional.
+
+    THE MUTATION THAT FAILS IT: delete the `primaryInvoiceBillsIncrease` line
+    from the `queueXeroBookingEditSettlement` call in
+    `settleGuestAcceptanceRepriceAfterCommit`.
+  */
+  it.each([true, false])("MUTATION (#5288): passes the settlement's primary-invoice answer (%s) to the Xero leg", async (primaryInvoiceBillsIncrease) => {
+    const reprice = await accept(booking());
+    if (!reprice.repriced) throw new Error("expected a re-price");
+    // An acceptance's reduction never bills an increase, so the settlement answers no.
+    expect(reprice.primaryInvoiceBillsIncrease).toBe(false);
+    h.executeBookingModificationRefund.mockResolvedValue({ stripeRefundId: "re_1", refundDestination: "own" });
+    h.sendBookingModifiedEmail.mockResolvedValue(undefined);
+
+    await settleGuestAcceptanceRepriceAfterCommit({
+      bookingId: "booking-1",
+      actorMemberId: "cara",
+      reprice: { ...reprice, primaryInvoiceBillsIncrease },
+      format: CLUB_FORMAT_TEST,
+    });
+
+    expect(h.queueXeroBookingEditSettlement).toHaveBeenCalledTimes(1);
+    expect(h.queueXeroBookingEditSettlement).toHaveBeenCalledWith(
+      expect.objectContaining({ bookingId: "booking-1", bookingModificationId: "mod-1", primaryInvoiceBillsIncrease }),
     );
   });
 

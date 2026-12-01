@@ -2,7 +2,7 @@
 
 import "@testing-library/jest-dom/vitest";
 import type { ComponentProps } from "react";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@/lib/__tests__/support/club-time-render";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@/lib/__tests__/support/club-season-render";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AdminPermissionMatrix } from "@/lib/admin-permissions";
 import {
@@ -36,6 +36,7 @@ vi.mock("next-auth/react", () => ({
 // SiteStyleWizard and the Modules page call useRouter().refresh() after a save;
 // the render-only cases here never save, so a stub router is enough.
 vi.mock("next/navigation", () => ({
+  usePathname: () => "/",
   useRouter: () => ({ refresh: vi.fn(), push: vi.fn(), replace: vi.fn() }),
   useParams: () => ({ id: "lodge-1" }),
   useSearchParams: () => new URLSearchParams(),
@@ -123,19 +124,19 @@ import { PromoCodesPageClient } from "@/app/(admin)/admin/rules/promo-codes/prom
 // #1940 pass 3 delegated lanes (membership / lodge settings editors).
 import AdminMemberFieldsPage from "@/app/(admin)/admin/membership/member-fields/page";
 import AdminMembershipTypesPage from "@/app/(admin)/admin/membership/membership-types/page";
-import LockersPage from "@/app/(admin)/admin/lockers/page";
+import LockersPage from "@/app/(admin)/admin/lodge-ops/lockers/page";
 import CommitteePage from "@/app/(admin)/admin/membership/committee/page";
 import AdminDisplayDevicesPage from "@/app/(admin)/admin/lodge-ops/display/devices/page";
 import AdminDisplayLayoutsPage from "@/app/(admin)/admin/lodge-ops/display/layouts/page";
 import AdminDisplayTemplatesPage from "@/app/(admin)/admin/lodge-ops/display/templates/page";
 import { LodgeCapacityCard } from "@/components/admin/lodge-capacity-card";
 import { LodgeDisplaySettingsCard } from "@/app/(admin)/admin/lodge-ops/lodges/[id]/_components/lodge-display-settings-card";
-import ChoresPage from "@/app/(admin)/admin/chores/page";
-import AdminWorkPartiesPage from "@/app/(admin)/admin/work-parties/page";
+import ChoresPage from "@/app/(admin)/admin/lodge-ops/chores/page";
+import AdminWorkPartiesPage from "@/app/(admin)/admin/lodge-ops/work-parties/page";
 import AdminLodgesPage from "@/app/(admin)/admin/lodge-ops/lodges/page";
-import HutLeadersPage from "@/app/(admin)/admin/hut-leaders/page";
-import AdminLodgePage from "@/app/(admin)/admin/lodge/page";
-import RosterPage from "@/app/(admin)/admin/roster/page";
+import HutLeadersPage from "@/app/(admin)/admin/lodge-ops/hut-leaders/page";
+import AdminLodgePage from "@/app/(admin)/admin/lodge-ops/lodge/page";
+import RosterPage from "@/app/(admin)/admin/lodge-ops/roster/page";
 import LodgeConfigurationHubPage from "@/app/(admin)/admin/lodge-ops/lodges/[id]/page";
 import LodgeSetupWizardPage from "@/app/(admin)/admin/lodge-ops/lodges/[id]/setup/page";
 import { ClubIdentityProvider } from "@/components/club-identity-provider";
@@ -2697,7 +2698,7 @@ describe("DeletionRequestsClient view-only gating (#1997, membership)", () => {
 
     await waitFor(() =>
       expect(
-        screen.getByRole("heading", { name: /Deletion Requests/i }),
+        screen.getByRole("heading", { level: 1, name: /Deletion Requests/i }),
       ).toBeInTheDocument(),
     );
     expect(
@@ -2943,6 +2944,9 @@ describe("MemberCreditCard view-only gating (#1997, finance)", () => {
     creditLoading: false,
     creditError: "",
     pendingAdjustmentRequests: [],
+    pendingCorrections: [],
+    cancellingCorrectionId: null,
+    onCancelCorrection: vi.fn(),
     reviewingAdjustmentId: null,
     showAdjustmentForm: false,
     adjustmentError: "",
@@ -2972,6 +2976,26 @@ describe("MemberCreditCard view-only gating (#1997, finance)", () => {
     expect(
       screen.getByRole("button", { name: /Request Adjustment/i }),
     ).toBeEnabled();
+  });
+
+  // #5241: cancelling a queued Xero correction restores member credit, so it is finance:edit only.
+  const withCorrection = {
+    ...props,
+    pendingCorrections: [{ id: "corr-1", requestId: "req-1", amountCents: -2500, description: "Granted in error", createdAt: "2026-07-01T00:00:00.000Z" }],
+  } as ComponentProps<typeof MemberCreditCard>;
+
+  it("disables Cancel correction for a finance:view admin", () => {
+    sessionMatrix = matrix("view", { finance: "view" });
+    render(<MemberCreditCard {...withCorrection} />);
+
+    expect(screen.getByRole("button", { name: /Cancel correction/i })).toBeDisabled();
+  });
+
+  it("enables Cancel correction for a finance:edit admin", () => {
+    sessionMatrix = matrix("view", { finance: "edit" });
+    render(<MemberCreditCard {...withCorrection} />);
+
+    expect(screen.getByRole("button", { name: /Cancel correction/i })).toBeEnabled();
   });
 });
 
@@ -3846,7 +3870,9 @@ describe("member detail cards hand their reason to the page banner (#2168)", () 
             {...({
               member,
               pendingArchiveRequest: null,
-              reviewedArchiveRequests: [],
+              lifecycleRequests: [],
+              canUnarchive: false,
+              unarchive: { submitting: false, error: "", clearError: vi.fn(), submit: vi.fn() },
               isArchiveRequester: false,
               canRequestArchive: true,
               canRequestCancellation: false,

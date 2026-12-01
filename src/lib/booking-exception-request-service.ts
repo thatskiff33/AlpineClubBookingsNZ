@@ -8,6 +8,8 @@ import { buildModificationExceptionQueueWhere, buildNewBookingExceptionQueueWher
 import { getBookingTimingSettings } from "@/lib/booking-timing-settings";
 import { adminListPage, adminQueueCreatedOrder, type AdminListPage } from "@/lib/admin-list-page";
 import { addDaysDateOnly, parseDateOnly, formatDateOnly } from "@/lib/date-only";
+import { seasonYearOfStoredDate } from "@/lib/financial-year";
+import { clubFinancialYearEndMonth } from "@/lib/financial-year-server";
 import { clubTimeZone } from "@/lib/club-time/server";
 import { normalizeGuestStayRange } from "@/lib/booking-guest-stay-range-input";
 import { getStayNights } from "@/lib/policies/pricing";
@@ -77,6 +79,7 @@ import {
   type ProposalGuest,
   type ProposalParty,
 } from "@/lib/booking-exception-requests";
+import type { ExceptionQueueStatusFilter } from "@/lib/booking-exception-request-shared";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import { optionalDateOnly, optionalNightList } from "@/lib/booking-exception-delta-values";
 
@@ -760,6 +763,7 @@ export async function evaluateProposalPartyViolations(
   db: PolicyEvaluationDb,
   lodgeId: string,
   party: ProposalParty,
+  yearEndMonth: number, // the club's resolved year-end (#5259), resolved before any transaction
   /**
    * Who is asking, and about which booking (#2543/#2569). Optional, and used by
    * both the paid-up-adult and adult-member-hosting evaluations below.
@@ -783,7 +787,7 @@ export async function evaluateProposalPartyViolations(
     bookingId?: string | null;
   },
 ): Promise<PolicyExceptionViolation[]> {
-  return evaluatePartyViolations(db, lodgeId, party, presence, true);
+  return evaluatePartyViolations(db, lodgeId, party, presence, true, seasonYearOfStoredDate(parseDateOnly(party.checkIn), yearEndMonth));
 }
 
 /**
@@ -798,17 +802,12 @@ export async function evaluatePersistedBookingNonHostingPolicyViolations(
   lodgeId: string,
   party: ProposalParty,
   presence: { requestedByMemberId?: string | null; bookingId: string },
-  options?: {
+  options: {
     /**
-     * The membership season these nights fall in, resolved authoritatively by the
-     * caller. See the same parameter on `evaluateProposedPaidUpAdultPresence` for
-     * why a read-only evidence caller must resolve it rather than letting the
-     * paid-up-adult rule read the process-level financial-year cache: nothing on a
-     * diagnostics path seeds that cache, so a club whose year-end month is not
-     * March would have its party judged in the wrong season. Omitted by every
-     * product caller, whose gated request has already seeded it.
+     * The membership season, resolved by the caller from stored state (#5259); see
+     * `evaluateProposedPaidUpAdultPresence` on why never from a process cache.
      */
-    seasonYear?: number;
+    seasonYear: number;
     /**
      * The club's subscription-lockout mode, read authoritatively by the caller. Same
      * reason as `seasonYear`: left to itself the paid-up-adult rule peeks it through
@@ -834,9 +833,9 @@ export async function evaluatePersistedBookingNonHostingPolicyViolations(
     party,
     presence,
     false,
-    options?.seasonYear,
-    options?.subscriptionLockoutMode,
-    options?.readAgeTierSettings,
+    options.seasonYear,
+    options.subscriptionLockoutMode,
+    options.readAgeTierSettings,
   );
 }
 
@@ -848,7 +847,7 @@ async function evaluatePartyViolations(
     | { requestedByMemberId?: string | null; bookingId?: string | null }
     | undefined,
   includeProposedHosting: boolean,
-  seasonYear?: number,
+  seasonYear: number,
   subscriptionLockoutMode?: SubscriptionLockoutMode,
   readAgeTierSettings?: AgeTierSettingsReader,
 ): Promise<PolicyExceptionViolation[]> {
@@ -879,7 +878,7 @@ async function evaluatePartyViolations(
         groupBookingId,
         lodgeId,
         checkIn,
-        checkOut,
+        checkOut, seasonYear,
         guests: party.guests.map((guest) => ({
           firstName: guest.firstName,
           lastName: guest.lastName,
@@ -1361,6 +1360,7 @@ export async function createNewBookingExceptionRequest(
     prisma,
     input.lodgeId,
     proposedParty,
+    await clubFinancialYearEndMonth(),
     // #2543 — no live booking exists yet, so every cross-family member guest in the
     // proposal is somebody who would be invited PENDING.
     { requestedByMemberId: input.requestedByMemberId },
@@ -1585,6 +1585,7 @@ export async function createModificationExceptionRequest(
     prisma,
     input.lodgeId,
     input.proposed,
+    await clubFinancialYearEndMonth(),
     // #2543 — a modification: rows already on the booking are judged by their
     // stored consent status, and only the ones this proposal would newly invite
     // count as not-yet-present.
@@ -1929,18 +1930,6 @@ export async function cancelModificationExceptionRequest(input: {
 const ACTOR_SELECT = {
   select: { id: true, firstName: true, lastName: true, email: true },
 } as const;
-
-export type ExceptionQueueStatusFilter =
-  | "REQUESTED"
-  | "APPROVED"
-  | "REJECTED"
-  | "CANCELLED"
-  | "SUPERSEDED"
-  // #2553: a request the hold reaper closed. Accepted by the admin queue route's
-  // own filter too, so the type and the route agree; the officer SCREEN that
-  // surfaces an "Expired" tab is #2526.
-  | "EXPIRED"
-  | "ALL";
 
 /** One covered policy as frozen into the evidence, for the officer queue. */
 export interface ExceptionQueuePolicyRef {

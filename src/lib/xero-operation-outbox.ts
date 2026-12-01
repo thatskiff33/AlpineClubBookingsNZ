@@ -19,7 +19,7 @@ import {
 import { claimXeroSyncOperationToRunning } from "@/lib/xero-operation-claim";
 import { cardRefundNoteKey, readCardRefundNoteShare } from "@/lib/card-refund-own-note-share";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
-import { clubSeasonYear } from "@/lib/financial-year";
+import { clubCurrentSeasonYear } from "@/lib/financial-year-server";
 import { buildXeroBookingInvoiceCorrelationKey } from "@/lib/xero-booking-invoice-key";
 import { findActivePrimaryInvoiceLink } from "@/lib/xero-booking-invoice-evidence";
 import {
@@ -60,11 +60,10 @@ import {
 } from "@/lib/xero-mappings";
 import { createXeroCreditNoteForModification } from "@/lib/xero-modification-credit-notes";
 import { allocateAppliedCreditForBooking } from "@/lib/xero-applied-credit-allocation";
-import { scanSpacesAdminGrantNotesAwaitingRetry } from "@/lib/admin-grant-credit-note";
+import { isCreditLotOutboxPayload, runCreditLotOutboxOperation, scanSpacesCreditLotWaits } from "@/lib/xero-credit-lot-outbox";
 import { scanSpacesGroupInvoiceEmailsDeferred } from "@/lib/xero-group-settlement-invoice-outbox";
-import { createAdminGrantCreditNote } from "@/lib/xero-admin-grant-credit-note";
 import { unallocatedAppliedCreditCentsByBooking } from "@/lib/xero-applied-credit-ledger-state";
-import { deallocateExcessAppliedCreditForBooking } from "@/lib/xero-applied-credit-deallocation";
+import { isAppliedCreditRemovalPayload, runAppliedCreditRemovalOperation } from "@/lib/xero-applied-credit-removal-outbox";
 import { outboxScanLeavesAwaitingOwnNote, OWN_NOTE_EXPECTED_KEY } from "@/lib/unpaid-ask-billed-offset-order";
 import {
   findResolvedBookingInvoiceCreate,
@@ -81,7 +80,6 @@ import { recordAdditionalCaptureReceipt } from "@/lib/additional-capture-xero-re
 import { outboxScanSpacesWaitingReceipts } from "@/lib/additional-capture-receipt-gate";
 import { scanSpacesRefundNotesAwaitingResolve } from "@/lib/xero-refund-note-in-flight";
 import { scanSpacesTaxCategoriesAwaitingMapping, xeroOutboxWaitOf } from "@/lib/xero-tax-category-hold";
-import { XERO_OUTBOX_ADMIN_GRANT_CREDIT_NOTE_TYPE } from "@/lib/admin-grant-credit-note-payload";
 import { organisationContactDetailsOrganisationId, XERO_OUTBOX_ORGANISATION_CONTACT_DETAILS_TYPE } from "@/lib/organisation-contact-details-payload";
 import { syncOrganisationContactDetails } from "@/lib/organisation-xero-contact-details";
 import { isXeroConnected } from "@/lib/xero-token-store";
@@ -97,17 +95,14 @@ import {
   liveChargeWhere,
   membershipChargeNeedsNoInvoice,
 } from "@/lib/subscription-charge-already-paid";
-import {
-  readXeroInvoiceEmailInstruction,
-  type XeroInvoiceEmailInstruction,
-} from "@/lib/xero-invoice-email-instruction";
+import { readXeroInvoiceEmailInstruction, type XeroInvoiceEmailInstruction } from "@/lib/xero-invoice-email-instruction";
+import { markBookingInvoiceCreatesAskedByEdit } from "@/lib/xero-booking-invoice-asked-by-edit";
 import {
   getQueuedOutboxExpectedOperation,
   readQueuedOutboxRequestFor,
   subscriptionInvoiceChargeId,
   XERO_OUTBOX_ACCOUNT_CREDIT_NOTE_TYPE,
   XERO_OUTBOX_APPLIED_CREDIT_ALLOCATION_TYPE,
-  XERO_OUTBOX_APPLIED_CREDIT_DEALLOCATION_TYPE,
   XERO_OUTBOX_BOOKING_INVOICE_TYPE,
   XERO_OUTBOX_BOOKING_INVOICE_UPDATE_TYPE,
   XERO_OUTBOX_CREDIT_NOTE_ALLOCATION_TYPE,
@@ -125,7 +120,7 @@ import {
   XERO_OUTBOX_SUBSCRIPTION_INVOICE_TYPE,
   type QueuedOutboxExpectedOperation,
 } from "@/lib/xero-operation-outbox-payload";
-import { linkReviewTaskId, queuedReviewTaskId, reviewTaskKeyParts } from "@/lib/xero-review-task-key";
+import { honouredNoteScope, linkReviewTaskId, queuedReviewTaskId, reviewTaskKeyParts } from "@/lib/xero-review-task-key";
 import { supplementaryInvoicePayload } from "@/lib/xero-supplementary-invoice-enqueue";
 import { OUTSTANDING_SUPPLEMENTARY_INVOICE_STATUSES, stillWaitingOnIntentWhere, waitingSupplementaryInvoiceOperationsWhere } from "@/lib/xero-supplementary-invoice-statuses";
 import { formatDateOnly } from "@/lib/date-only";
@@ -382,13 +377,13 @@ export async function enqueueXeroEntranceFeeInvoiceOperation(
  *
  * ## Why it cannot pick up a stranger's withhold
  *
- * Only the on-behalf booking create ever writes a non-null value, and it writes
- * one only where it enqueues: the Internet Banking create, and the zero-dollar
- * confirmed create. The card path enqueues no booking invoice at all, so it
- * leaves no row to inherit from; and `switch-to-internet-banking`, the one route
- * that could later raise a first invoice for a booking that had none, admits
- * only a `PAYMENT_PENDING` booking, which a zero-dollar create never leaves
- * behind (it is `CONFIRMED`). Rows written before #2929 are null and are skipped
+ * The on-behalf booking create writes a non-null value only where it enqueues:
+ * the Internet Banking create, and the zero-dollar confirmed create. The card
+ * path enqueues no booking invoice, so it leaves no row to inherit from; and
+ * `switch-to-internet-banking` admits only a `PAYMENT_PENDING` booking, which a
+ * zero-dollar create never leaves behind (it is `CONFIRMED`). The one other
+ * writer, a booking edit's ASKED_BY_EDIT (#5288), is inherited on purpose: its
+ * own email asked the member. Rows written before #2929 are null and skipped
  * by the `not: null` filter, so an older null can never mask a newer choice.
  *
  * Returns `null` when no previous operation expressed a choice, which is every
@@ -434,8 +429,8 @@ export async function enqueueXeroBookingInvoiceOperation(
      * `xero-operation-outbox` census that names every null-passing caller, so a
      * second count cannot drift out of step with it.)
      *
-     * `null` means "this caller has no creation-time choice to express" — which
-     * is every enqueuer but the on-behalf booking create. It is not the same as
+     * `null` means "this caller has no instruction to record" — every enqueuer
+     * but the on-behalf booking create and #5288's edit. It is not the same as
      * `SEND`: see {@link inheritedBookingInvoiceEmailInstruction}, which lets a
      * null-passing RE-MINT of the same invoice keep the instruction the original
      * enqueue recorded.
@@ -589,6 +584,7 @@ export async function enqueueXeroBookingInvoiceOperation(
     },
   });
 
+  await markBookingInvoiceCreatesAskedByEdit(bookingId, booking.payment.id, existingQueuedOperation, options.invoiceEmailDelivery);
   if (existingQueuedOperation) {
     return {
       queueOperationId: existingQueuedOperation.id,
@@ -1510,7 +1506,7 @@ export async function enqueueXeroModificationCreditNoteOperation(
     refundAmountCents,
     bookingModificationId,
   } = params;
-  const reviewTaskId = bookingModificationId ? params.reviewTaskId : undefined;
+  const reviewTaskId = honouredNoteScope(bookingModificationId, params.reviewTaskId);
   const db = options?.store ?? prisma;
 
   if (refundAmountCents <= 0) {
@@ -2079,7 +2075,7 @@ export async function queueApprovedMembershipCancellationXeroOperations(params: 
   participantId: string;
   createdByMemberId?: string;
 }) {
-  const seasonYear = clubSeasonYear(await readClubTimeZoneOutsideRequest());
+  const seasonYear = await clubCurrentSeasonYear(await readClubTimeZoneOutsideRequest());
   const subscription = await prisma.memberSubscription.findUnique({
     where: {
       memberId_seasonYear: {
@@ -2174,7 +2170,7 @@ export async function processQueuedXeroOutboxOperations(options?: {
     where: {
       ...OUTBOX_PENDING_WHERE,
       // Rows waiting their turn are looked at only every few minutes, not on every kick (#3954, #3953, #4692 `INV-INT-035`); an owed group invoice email every minute (#4919); a line whose tax category is not mapped yet, every five (#4988).
-      AND: [outboxScanLeavesAwaitingOwnNote(new Date()), outboxScanSpacesWaitingReceipts(new Date()), scanSpacesRefundNotesAwaitingResolve(new Date()), scanSpacesAdminGrantNotesAwaitingRetry(new Date()), scanSpacesGroupInvoiceEmailsDeferred(new Date()), scanSpacesTaxCategoriesAwaitingMapping(new Date())],
+      AND: [outboxScanLeavesAwaitingOwnNote(new Date()), outboxScanSpacesWaitingReceipts(new Date()), scanSpacesRefundNotesAwaitingResolve(new Date()), scanSpacesCreditLotWaits(new Date()), scanSpacesGroupInvoiceEmailsDeferred(new Date()), scanSpacesTaxCategoriesAwaitingMapping(new Date())],
       // #5228: never a row whose request names no queue type - it is not sent
       // from a guess, and must not fill the batch ahead of the work behind it.
       NOT: NAMES_NO_QUEUE_TYPE,
@@ -2345,8 +2341,8 @@ export async function processQueuedXeroOutboxOperations(options?: {
           format,
           { createdByMemberId: queuedOperation.createdByMemberId ?? undefined, syncOperation: claimed, memberCreditId: payload.memberCreditId }
         );
-      } else if (payload?.queueType === XERO_OUTBOX_ADMIN_GRANT_CREDIT_NOTE_TYPE) {
-        await createAdminGrantCreditNote({ syncOperation: claimed, payload });
+      } else if (isCreditLotOutboxPayload(payload)) { // #4431 grant note, #5241 deduction correction, #5190 PR 3 age-up credit
+        await runCreditLotOutboxOperation(payload, claimed, queuedOperation.createdByMemberId);
       } else if (payload?.queueType === XERO_OUTBOX_ORGANISATION_CONTACT_DETAILS_TYPE && contactDetailsOrganisationId) { // #5245: read fresh at send time
         await syncOrganisationContactDetails({ organisationId: contactDetailsOrganisationId, syncOperation: claimed, createdByMemberId: queuedOperation.createdByMemberId ?? undefined });
       } else if (payload?.queueType === XERO_OUTBOX_MODIFICATION_ACCOUNT_CREDIT_NOTE_TYPE) {
@@ -2449,12 +2445,8 @@ export async function processQueuedXeroOutboxOperations(options?: {
           createdByMemberId: queuedOperation.createdByMemberId ?? undefined,
           syncOperation: claimed,
         });
-      } else if (
-        payload?.queueType === XERO_OUTBOX_APPLIED_CREDIT_DEALLOCATION_TYPE
-      ) {
-        await deallocateExcessAppliedCreditForBooking(payload.bookingId, {
-          syncOperation: claimed,
-        });
+      } else if (isAppliedCreditRemovalPayload(payload)) { // deallocation, #5204 overpayment return
+        await runAppliedCreditRemovalOperation(claimed, payload, queuedOperation.createdByMemberId ?? undefined);
       } else {
         throw new Error("Queued Xero outbox payload is incomplete.");
       }

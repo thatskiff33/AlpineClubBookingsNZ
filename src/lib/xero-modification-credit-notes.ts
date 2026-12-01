@@ -9,6 +9,7 @@
 
 import { CreditNote, type LineItem } from "xero-node";
 import { prisma } from "./prisma";
+import logger from "./logger";
 import { bookingOwner } from "@/lib/booking-owner";
 import { buildXeroInvoiceUrl } from "@/lib/xero-links";
 import {
@@ -42,7 +43,7 @@ import {
 } from "@/lib/xero-refund-method";
 import { resolveModificationDocumentLineItems } from "@/lib/xero-modification-line-items";
 import { XERO_OUTBOX_MODIFICATION_CREDIT_NOTE_TYPE } from "@/lib/xero-operation-outbox-payload";
-import { isUnpaidAskBilledOffsetNoteScope, reviewTaskKeyParts } from "@/lib/xero-review-task-key";
+import { honouredNoteScope, isUnpaidAskBilledOffsetNoteScope, reviewTaskKeyParts } from "@/lib/xero-review-task-key";
 import {
   awaitsMissingOwnNote,
   BILLED_OFFSET_AWAITING_OWN_NOTE_CODE,
@@ -53,6 +54,7 @@ import {
 } from "@/lib/unpaid-ask-billed-offset-order";
 import {
   findUnconvergedAppliedCreditDeallocation,
+  findUnfinishedCashCreditReturn,
   needsOperatorXeroRetry,
   XeroAppliedCreditOperationBusyError,
 } from "@/lib/xero-applied-credit-operation-serialization";
@@ -69,6 +71,7 @@ import {
 } from "@/lib/xero-modification-note-refusal";
 import type { ClubFormat } from "@/lib/club-format";
 import type { XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
+import { recordModificationCreditNoteManifest } from "@/lib/member-money/doors";
 
 /**
  * `refundMethod` is how the reduction went back to the member (`INV-PAY-101`,
@@ -112,7 +115,7 @@ export async function createXeroCreditNoteForModification(params: {
     repairExistingLink,
     syncOperation,
   } = params;
-  const reviewTaskId = bookingModificationId ? params.reviewTaskId : undefined;
+  const reviewTaskId = honouredNoteScope(bookingModificationId, params.reviewTaskId);
   const recordedReviewTask = reviewTaskId ? { reviewTaskId } : {};
   const wording = modificationNoteWording(params);
   // Recorded on the operation so the treasurer's audit trail and any repair
@@ -173,6 +176,9 @@ export async function createXeroCreditNoteForModification(params: {
       throw failed;
     }
   }
+
+  // #5204 (`INV-PAY-167`): no note gets past an overpayment return that has not succeeded.
+  await holdNoteForUnfinishedCashReturn(booking.payment.id, syncOperation);
 
   // #3954 round 6: a reduction's billed-offset note is raised AFTER the edit's
   // own note on the same anchor, never before it: while that note is still
@@ -410,9 +416,7 @@ export async function createXeroCreditNoteForModification(params: {
     });
 
     const created = response.body.creditNotes?.[0];
-    if (!created?.creditNoteID) {
-      throw new Error("Failed to create modification credit note");
-    }
+    if (!created?.creditNoteID) throw new Error("Failed to create modification credit note");
     const createdCreditNoteId = created.creditNoteID;
 
     // One allocation call per target, each with its own Xero idempotency key.
@@ -510,11 +514,55 @@ export async function createXeroCreditNoteForModification(params: {
       xeroObjectNumber: created.creditNoteNumber ?? null,
       extraLinks: [noteLink, ...allocationLinks],
     });
+    await recordSentNoteManifest({ bookingModificationId, bookingId, reviewTaskId, legacyKey: creditNoteIdempotencyKey, lines: itemised?.lineItems ?? [modRefundLineItem],
+      taxRendering, priceLines: itemised?.record ?? null, itemisedShareTaskIds: itemised?.itemisedShareTaskIds ?? [], providerCreditNoteId: createdCreditNoteId });
 
     return createdCreditNoteId;
   } catch (error) {
     await failXeroSyncOperation(operationClaim!, error);
     throw error;
+  }
+}
+
+/**
+ * #5204 (`INV-PAY-167`): an overpayment return on this payment removes cents
+ * from the invoice, and every note on the booking - a clearing note above all
+ * - is sized on the invoice that return leaves. While it is on its way the
+ * note waits (PENDING again); once Xero has refused it, the note fails, held,
+ * with the return's reason, and is retried after it. No clearing attempt
+ * gets past a return that has not succeeded.
+ */
+async function holdNoteForUnfinishedCashReturn(paymentId: string, syncOperation: XeroOperationClaim | undefined): Promise<void> {
+  const cashReturn = await findUnfinishedCashCreditReturn(paymentId, prisma);
+  if (!cashReturn) return;
+  if (cashReturn.status !== "FAILED" && cashReturn.status !== "PARTIAL") {
+    throw new XeroAppliedCreditOperationBusyError(
+      `Credit note waits for overpayment return ${cashReturn.id} (${cashReturn.status}) on payment ${paymentId}`,
+      cashReturn.status,
+    );
+  }
+  const held = new Error(
+    `Credit note held: overpayment return ${cashReturn.id} is ${cashReturn.status}${cashReturn.lastErrorMessage ? ` (${cashReturn.lastErrorMessage})` : ""}. Retry that Xero operation once finance has resolved it, then retry this note.`,
+  );
+  if (syncOperation) await failXeroSyncOperation(syncOperation, held);
+  throw held;
+}
+
+/**
+ * #4525 (ALP-753): what an edit's note returns of the journal, recorded once
+ * its row has completed, or gone PARTIAL (the note is in Xero either way). A
+ * booking-anchored clearing note has no edit behind it and records none. Never
+ * throws, so nothing about the note or its row changes.
+ */
+async function recordSentNoteManifest(
+  input: Omit<Parameters<typeof recordModificationCreditNoteManifest>[0], "modificationId"> & { bookingModificationId: string | undefined },
+): Promise<void> {
+  const { bookingModificationId, ...rest } = input;
+  if (!bookingModificationId) return;
+  try {
+    await recordModificationCreditNoteManifest({ ...rest, modificationId: bookingModificationId });
+  } catch (error) {
+    logger.error({ err: error, bookingId: input.bookingId, creditNoteId: input.providerCreditNoteId }, "Could not record the edit's credit note's export manifest; the note is unchanged");
   }
 }
 

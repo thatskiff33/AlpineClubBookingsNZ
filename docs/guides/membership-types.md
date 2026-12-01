@@ -67,6 +67,11 @@ change.
      otherwise. At least one box must stay ticked. An edit that would turn N/A-only
      on or off is blocked while current or future-season members hold an age tier
      the new selection does not cover — reassign or reclassify those members first.
+   A built-in type's **Subscription behavior** also decides it for every member
+   whose role falls back to that type because they have no season assignment
+   (for example Full for an ordinary member, Admin for an admin account). Billing,
+   the members list, its CSV export and the subscriptions list all read the saved
+   setting, so they agree with each other.
    Full and Non-Member have fixed booking behavior because bookings use them by
    key. If an older edit left one with the wrong behavior, click **Restore
    expected booking behavior**, then **Save changes**.

@@ -6,7 +6,6 @@ import { useSession } from "next-auth/react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { FocusedActionError } from "@/components/focused-action-error";
-import { BackLink } from "@/components/admin/back-link";
 import { AdminViewOnlySectionBanner } from "@/components/admin/view-only-action";
 import { FamilyGroupEditorDialog } from "@/components/admin/family-group-editor-dialog";
 import {
@@ -41,6 +40,7 @@ import { subscriptionStatusLabel } from "@/lib/status-colors";
 import { SubjectAccessReport } from "./_components/subject-access-report";
 import { MemberDetailHeader } from "./_components/member-detail-header";
 import { MemberGroupCard } from "./_components/member-group-card";
+import { MemberPageUnavailable } from "./_components/member-page-unavailable";
 import { MemberSummaryStrip } from "./_components/member-summary-strip";
 import { MemberContactGroup } from "./_components/member-contact-group";
 import { MemberAccountAccessGroup } from "./_components/member-account-access-group";
@@ -93,6 +93,7 @@ import type {
 } from "@/lib/admin-member-xero-actions";
 import type { MemberContactCreateRecoveryState } from "@/lib/xero-contact-create-recovery";
 import { useClubFormat } from "@/components/club-format-provider";
+import { useClubSeason } from "@/components/club-season-provider";
 import {
   getXeroPartialSuccessGuidance,
   isXeroPartialSuccessRecovery,
@@ -115,6 +116,7 @@ export default function MemberDetailPage({
   params: Promise<{ id: string }>;
 }) {
   const format = useClubFormat();
+  const season = useClubSeason();
   const { id } = use(params);
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -450,6 +452,9 @@ export default function MemberDetailPage({
     creditBalance,
     creditHistory,
     pendingAdjustmentRequests,
+    pendingCorrections,
+    cancellingCorrectionId,
+    handleCancelCorrection,
     creditLoading,
     creditError,
     showAdjustmentForm,
@@ -480,6 +485,7 @@ export default function MemberDetailPage({
     handleSubmitArchiveRequest,
     handleReviewArchiveRequest,
     handleSubmitCancellationRequest,
+    unarchive,
   } = useMemberLifecycleActions({ id, fetchMember, setLoading });
 
   // Xero link/push state
@@ -688,28 +694,20 @@ export default function MemberDetailPage({
     />
   );
 
-  if (loading) {
+  // Every state returns the banner and the Xero recovery alert first in the
+  // same wrapper, so the alert stays mounted, and keeps focus, as the page
+  // moves between loading, unavailable and the loaded member.
+  if (loading || pageError || !member) {
     return (
       <div>
         {viewOnlyBanner}
         {xeroRecoveryAlert}
-        <div className="py-12 text-center">
-          <p className="text-sm text-muted-foreground">Loading member details...</p>
-        </div>
-      </div>
-    );
-  }
-  if (pageError || !member) {
-    return (
-      <div>
-        {viewOnlyBanner}
-        {xeroRecoveryAlert}
-        <div className="space-y-4">
-          <BackLink href={backHref} label={backLabel} />
-          <div className="p-3 bg-danger-3 border border-danger-6 text-danger-11 rounded-md text-sm">
-            {pageError || "Member not found"}
-          </div>
-        </div>
+        <MemberPageUnavailable
+          loading={loading}
+          error={pageError}
+          backHref={backHref}
+          backLabel={backLabel}
+        />
       </div>
     );
   }
@@ -733,9 +731,6 @@ export default function MemberDetailPage({
   );
   const pendingArchiveRequest =
     archiveRequests.find((request) => request.status === "REQUESTED") ?? null;
-  const reviewedArchiveRequests = archiveRequests
-    .filter((request) => request.status !== "REQUESTED")
-    .slice(0, 3);
   const isArchiveRequester =
     pendingArchiveRequest?.requestedBy?.id === session?.user?.id;
   const canRequestArchive = Boolean(
@@ -804,7 +799,7 @@ export default function MemberDetailPage({
       currentSeasonSubscriptionLabel: currentSeasonSubscription
         ? subscriptionStatusLabel(currentSeasonSubscription.status)
         : null,
-    }, format),
+    }, season),
     finance: formatMemberFinancePreview({
       creditBalanceCents: creditLoading ? null : creditBalance,
       promoCodeCount: member.promoCodes?.length ?? 0,
@@ -1053,6 +1048,9 @@ export default function MemberDetailPage({
               creditLoading={creditLoading}
               creditError={creditError}
               pendingAdjustmentRequests={pendingAdjustmentRequests}
+              pendingCorrections={pendingCorrections}
+              cancellingCorrectionId={cancellingCorrectionId}
+              onCancelCorrection={handleCancelCorrection}
               reviewingAdjustmentId={reviewingAdjustmentId}
               showAdjustmentForm={showAdjustmentForm}
               adjustmentError={adjustmentError}
@@ -1117,7 +1115,9 @@ export default function MemberDetailPage({
               canEdit={canEditMembership}
               member={member}
               pendingArchiveRequest={pendingArchiveRequest}
-              reviewedArchiveRequests={reviewedArchiveRequests}
+              lifecycleRequests={lifecycleRequests}
+              canUnarchive={actorIsFullAdmin && memberIsArchived}
+              unarchive={unarchive}
               isArchiveRequester={isArchiveRequester}
               canRequestArchive={canRequestArchive}
               canRequestCancellation={canRequestCancellation}

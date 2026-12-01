@@ -75,6 +75,7 @@ export function IntegrationReadinessSection({
       </div>
       <AdminHubSectionCards
         sections={sections}
+        headingLevel={3}
         features={features}
         permissionMatrix={permissionMatrix}
       />

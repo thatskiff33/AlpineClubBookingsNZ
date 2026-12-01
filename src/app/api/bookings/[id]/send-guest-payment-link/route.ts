@@ -156,7 +156,7 @@ export async function POST(
   }
 
   if (suppressed > 0 && sent === 0) {
-    // Every recipient address is SES-suppressed (prior bounce/complaint): the
+    // Every recipient address is suppressed (prior bounce/complaint): the
     // link was minted but nothing was delivered, so tell the truth (F25/#1885).
     return NextResponse.json(
       {

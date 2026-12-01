@@ -6,12 +6,13 @@ import { asRecord, readString } from "./xero-json";
 import {
   canonicalRefundNoteFromField,
   isPerDeltaRefundNoteLink,
-  isRefundCreditNoteLinkCancelledInXero, isRefundNoteLinkOf, keepStoredRefundNoteVoid, REFUND_NOTE_LINK_ROLES,
+  isAccountCreditNoteLinkOf, isRefundCreditNoteLinkCancelledInXero, isRefundNoteLinkOf, keepStoredRefundNoteVoid, REFUND_NOTE_LINK_ROLES,
   perDeltaRefundNoteIds,
   neverCanonicalRefundNoteIds,
   readCanonicalRefundNoteField,
 } from "./xero-refund-note-status";
-import { adoptCanonicalRefundNote, type CanonicalRefundNoteAdoption, completeAdoptingCanonicalRefundNote } from "./xero-refund-note-adoption";
+import { adoptCanonicalRefundNote, type CanonicalRefundNoteAdoption } from "./xero-refund-note-adoption";
+import { completeUnderPaymentRows, noteAllocationIntentOf } from "./xero-payment-first-completion";
 import { buildXeroObjectUrl, stripXeroOrgShortCode } from "./xero-links";
 import { mergeXeroObjectLinkMetadata, planXeroObjectLinkMetadataMerge } from "./xero-object-link-metadata-merge";
 import {
@@ -41,12 +42,12 @@ export interface XeroSyncOperationInput {
   requestPayload?: unknown;
   /**
    * The creation-time Xero-invoice-email delivery instruction for this
-   * operation (#2929), or absent where the enqueuer has no such choice to
-   * express — which is every enqueuer but the on-behalf booking create.
+   * operation (#2929), or absent where the enqueuer has none to record: every
+   * one but the on-behalf booking create and #5288's edit (`ASKED_BY_EDIT`).
    *
-   * Written once here and NEVER updated afterwards, for the same reason
-   * `queueType` is: the handlers that rewrite `requestPayload` wholesale would
-   * otherwise destroy it on the first provider round-trip. Typed rather than a
+   * Written once here and not updated afterwards (bar #5552's `ASKED_BY_EDIT`
+   * on a PENDING or FAILED create), like `queueType`: the handlers that rewrite
+   * `requestPayload` wholesale would otherwise destroy it. Typed rather than a
    * bare string so an enqueuer cannot invent a third value, and read back only
    * through `readXeroInvoiceEmailInstruction`.
    */
@@ -107,7 +108,7 @@ export interface XeroSyncOperationCompletion {
   extraLinks?: XeroObjectLinkInput[];
   /** #4256: a non-SUCCEEDED row's message; else it keeps the one it had. */
   lastErrorMessage?: string;
-  /** #4279: adopt this note as the payment's refund note, only if the claim wins (`completeAdoptingCanonicalRefundNote`). */
+  /** #4279: adopt this note as the payment's refund note, only if the claim wins (`completeUnderPaymentRows`). */
   canonicalRefundNote?: CanonicalRefundNoteAdoption;
 }
 
@@ -678,6 +679,10 @@ async function normalizePaymentRefundLinkWithClient(
     return link;
   }
 
+  // #4347 (`INV-ADDPAY-041`): an account-credit note is judged by the same rule,
+  // locking only its own row. No pointer, no sibling, and no Payment row here.
+  if (isAccountCreditNoteLinkOf(link)) return keepStoredRefundNoteVoid(client, link);
+
   if (REFUND_NOTE_LINK_ROLES.some((role) => isRefundNoteLinkOf(link, role))) {
     // #4195, #4223: own row first. An explicit void already locked the Payment row (#4200).
     // Keeps a void this write waited on.
@@ -1013,6 +1018,7 @@ export async function completeXeroSyncOperation(
   );
 
   let lostClaim = null as { laterClaimHolds: boolean } | null; // #4686: a part-success refused for a lost claim (`INV-INT-029`).
+  let linksRecorded = false; // #5289 B: whether this transaction wrote the completion's links.
   const completeWithClient = async (tx: Prisma.TransactionClient) => {
     const status = completion.status ?? "SUCCEEDED";
     const data = {
@@ -1036,6 +1042,7 @@ export async function completeXeroSyncOperation(
         xeroObjectId: completion.xeroObjectId ?? null,
         recordLinks: async () => {
           for (const link of completion.extraLinks ?? []) await upsertXeroObjectLinkWithClient(tx, link);
+          linksRecorded = true;
         },
         lostClaim: (laterClaimHolds) => void (lostClaim = { laterClaimHolds }),
       });
@@ -1047,10 +1054,13 @@ export async function completeXeroSyncOperation(
     for (const link of completion.extraLinks ?? []) {
       await upsertXeroObjectLinkWithClient(tx, link);
     }
+    linksRecorded = true;
 
     return operation;
   };
-  const operation = completion.canonicalRefundNote ? await completeAdoptingCanonicalRefundNote(prisma, completion.canonicalRefundNote, options, completeWithClient)
+  const allocation = noteAllocationIntentOf(completion.extraLinks); // #4279, #5289 B: these take Payment rows before the claim.
+  const operation = completion.canonicalRefundNote || allocation
+    ? await completeUnderPaymentRows(prisma, { adoption: completion.canonicalRefundNote, allocation }, options, completeWithClient, () => linksRecorded)
     : options?.store ? await completeWithClient(options.store) : await prisma.$transaction(completeWithClient);
 
   // #4686: its Xero object is traced after commit (or only logged inside a caller's own `store`), never written over the row.

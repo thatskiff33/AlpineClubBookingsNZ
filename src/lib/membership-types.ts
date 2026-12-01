@@ -6,11 +6,12 @@ import type {
   Role,
   SubscriptionStatus,
 } from "@prisma/client";
+import type { CalendarDate } from "@/lib/club-time";
 import type { AgeTierSettingData } from "@/lib/policies/age-tier";
 import {
   ADMIN_LIST_LIABILITY_SIDE,
   liabilityRuleFor,
-  resolveMemberSubscriptionLiability,
+  resolveMemberSeasonLiability,
   type SubscriptionLiabilitySettings,
 } from "@/lib/policies/subscription";
 import { buildUniqueCatalogueKey, normalizeCatalogueText } from "@/lib/catalogue-key";
@@ -165,6 +166,10 @@ const BUILT_IN_MEMBERSHIP_TYPE_KEYS = BUILT_IN_MEMBERSHIP_TYPES.map(
 
 export type BuiltInMembershipTypeKey =
   (typeof BUILT_IN_MEMBERSHIP_TYPES)[number]["key"];
+
+function isBuiltInMembershipTypeKey(key: string): key is BuiltInMembershipTypeKey {
+  return (BUILT_IN_MEMBERSHIP_TYPE_KEYS as readonly string[]).includes(key);
+}
 
 const BUILT_IN_MEMBERSHIP_TYPE_ALLOWED_AGE_TIERS = {
   FULL: ["INFANT", "CHILD", "YOUTH", "ADULT"],
@@ -491,55 +496,94 @@ export function defaultMembershipTypeNameForRole(
 }
 
 /**
+ * Each built-in type's subscription behaviour in THIS club (#5451): the stored,
+ * club-editable row, keyed by built-in key, which a member with no season
+ * assignment falls back to through their role. Billing reads the same rows
+ * (`storedRoleDefaultMembershipTypeWhere`), so the lists agree with it. Only a
+ * missing row (an unseeded database: built-ins cannot be deleted) takes the
+ * seed value, as `resolveMembershipTypePoliciesForMembers` does for booking;
+ * billing raises `MISSING_MEMBERSHIP_ASSIGNMENT` there instead.
+ */
+export type RoleDefaultSubscriptionBehaviors = Readonly<
+  Record<BuiltInMembershipTypeKey, MembershipTypeSubscriptionBehavior>
+>;
+
+/** Overlays the club's stored built-in rows on the seed values. */
+export function roleDefaultSubscriptionBehaviors(
+  storedRows: ReadonlyArray<{ key: string; subscriptionBehavior: MembershipTypeSubscriptionBehavior }>,
+): RoleDefaultSubscriptionBehaviors {
+  const behaviors = Object.fromEntries(
+    BUILT_IN_MEMBERSHIP_TYPES.map((type) => [type.key, type.subscriptionBehavior]),
+  ) as Record<BuiltInMembershipTypeKey, MembershipTypeSubscriptionBehavior>;
+  for (const row of storedRows) {
+    if (isBuiltInMembershipTypeKey(row.key)) behaviors[row.key] = row.subscriptionBehavior;
+  }
+  return behaviors;
+}
+
+/** The stored rows, by billing's unfiltered lookup (archived still counts, `INV-MONEY-016`). */
+export async function loadRoleDefaultSubscriptionBehaviors(
+  db: Pick<Prisma.TransactionClient, "membershipType">,
+): Promise<RoleDefaultSubscriptionBehaviors> {
+  return roleDefaultSubscriptionBehaviors(
+    await db.membershipType.findMany({
+      where: storedRoleDefaultMembershipTypeWhere([...BUILT_IN_MEMBERSHIP_TYPE_KEYS]),
+      select: { key: true, subscriptionBehavior: true },
+    }),
+  );
+}
+
+/**
  * Effective membership-type subscription behaviour for a member (#2149). The
  * membership TYPE is the sole authority for whether a subscription is owed:
  * an explicit season assignment wins; with no assignment the member's role maps
- * to a built-in default type (the same fallback the canonical policy resolver
- * uses). This is the shared, DB-free primitive the admin members list, the
- * subscriptions list, and the CSV export all use so their exempt classification
- * cannot drift from the canonical resolver. Role carries NO exemption of its
- * own; it only selects the fallback type when no assignment exists.
+ * to its default type, read from the club's stored row (#5451,
+ * `RoleDefaultSubscriptionBehaviors`) as billing reads it. This is the shared,
+ * DB-free primitive the admin members list, the subscriptions list, and the CSV
+ * export all use so their exempt classification cannot drift from billing.
+ * Role carries NO exemption of its own; it only selects the fallback type when
+ * no assignment exists.
  */
 export function effectiveSubscriptionBehavior(
   assignmentBehavior: MembershipTypeSubscriptionBehavior | null | undefined,
   role: Role,
+  roleDefaults: RoleDefaultSubscriptionBehaviors,
 ): MembershipTypeSubscriptionBehavior {
-  if (assignmentBehavior) {
-    return assignmentBehavior;
-  }
-  const key = defaultMembershipTypeKeyForRole(role);
-  return (
-    BUILT_IN_MEMBERSHIP_TYPES.find((type) => type.key === key)
-      ?.subscriptionBehavior ?? "REQUIRED"
-  );
+  return assignmentBehavior ?? roleDefaults[defaultMembershipTypeKeyForRole(role)];
 }
 
 /**
  * Shared "subscription not required" (exempt) decision for display surfaces
  * (#2149): the admin members list, its CSV export and the subscriptions list.
- * It is the ONE liability rule (#5190, `resolveMemberSubscriptionLiability`) on
+ * It is the ONE liability rule (#5190, `resolveMemberSeasonLiability`) on
  * the side `ADMIN_LIST_LIABILITY_SIDE` names: billing (owner decision Q2,
  * 22 Nov 2026). While the club is `NOT_CHOSEN` the flag says who the billing
  * run charges, which can differ from who booking access lets book; once the
- * club has chosen, the two are the same rule. Their SQL filters are built from
- * the same settings and side by `subscriptionNotRequiredMemberConditions`.
+ * club has chosen, the two are the same rule. Under "Age today" a member is
+ * not required only when neither their tier today nor their season-start tier
+ * owes, so one who aged into a free tier keeps showing their season invoice's
+ * status. Their SQL filters are built from the same settings and side by
+ * `subscriptionNotRequiredMemberConditions`.
  */
 export function isSubscriptionNotRequiredForMembershipType(params: {
   subscriptionBehavior: MembershipTypeSubscriptionBehavior | null | undefined;
   member: { ageTier: AgeTier; dateOfBirth: Date | null };
   seasonRowStatus: SubscriptionStatus | null | undefined;
   seasonYear: number;
+  /** The club's today: the day "Age today" reads the member's age on. */
+  today: CalendarDate;
   ageTierSettings: AgeTierSettingData[];
   liabilitySettings: SubscriptionLiabilitySettings;
 }): boolean {
-  return !resolveMemberSubscriptionLiability({
+  return !resolveMemberSeasonLiability({
     subscriptionBehavior: params.subscriptionBehavior,
     member: params.member,
     seasonRowStatus: params.seasonRowStatus,
     seasonYear: params.seasonYear,
+    asOf: params.today,
     rule: liabilityRuleFor(ADMIN_LIST_LIABILITY_SIDE, params.liabilitySettings),
     ageTierSettings: params.ageTierSettings,
-  }).owes;
+  }).owesForSeason;
 }
 
 // test seam

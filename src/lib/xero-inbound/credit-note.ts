@@ -7,15 +7,20 @@ import { buildXeroInvoiceUrl } from "@/lib/xero-links";
 import { callXeroApi, getAuthenticatedXeroClient } from "@/lib/xero-api-client";
 import { type XeroObjectLinkInput, upsertXeroObjectLink } from "@/lib/xero-sync";
 import { buildCreditNoteAllocationTargets, buildSyntheticAllocationLinkId, buildXeroPaymentDisplayNumber, getCreditNoteAmountCents } from "./amounts";
-import { creditNoteAllocationSnapshotStamp, readStoredCreditNoteSnapshots, retireUnlistedCreditNoteAllocations, withHeldFloorAlerts, writeCurrentCreditNoteAllocations } from "./retire-unlisted-credit-note-allocations";
+import { creditNoteAllocationSnapshotStamp, directRecountPaymentIds, readStoredCreditNoteSnapshots, retireUnlistedCreditNoteAllocations, withHeldFloorAlerts, writeCurrentCreditNoteAllocations } from "./retire-unlisted-credit-note-allocations";
 import { dedupeResolvedXeroObjectLinks, dedupeXeroObjectLinks, findActiveXeroObjectLinks, findPaymentIdsWithCancelledRefundNoteMirror, getDerivedInboundAllocationRole, isDeletedXeroPaymentStatus, recoverBookingScopedLinksFromOutboundOperations } from "./object-links";
 import { creditNotePaymentsForAbsence, retireDeletedPaymentLinksAbsentFromPayload } from "./deleted-payment-links";
 import { writeXeroInboundAuditLogs } from "./audit";
 import { type XeroAuditLocalLink } from "./types";
 import { repairAccountCreditAllocationBusinessState, repairRefundedPaymentBusinessState, resolveAccountCreditPaymentsFromMemberCredits, resolveAppliedCreditPaymentsFromLocalProvenance } from "./credit-note-repairs";
 import { resolveModificationRefundAmountsByPaymentId } from "./modification-note-refunds";
+import { writeCreditNoteLinks } from "./modification-note-status-write";
+import type { BankTransferFloorAlert } from "./credit-note-bank-transfer-floor";
 import { accountCreditNoteHeld, accountCreditNoteRaisedFor, stampCancellationCreditXeroNote } from "@/lib/xero-account-credit-note-stamp";
-import { isIncludedRefundCreditNoteStatus, isRefundNoteLinkOf, mayRecordAsCanonicalRefundNote, withoutVoidedRefundNoteLinks, xeroCreditNoteSnapshotMetadata } from "@/lib/xero-refund-note-status";
+import { accountCreditNoteReadingIsCurrent } from "@/lib/xero-account-credit-note-reading";
+import { ACCOUNT_CREDIT_NOTE_ROLE } from "@/lib/xero-booking-credit-note-link-roles";
+import type { Prisma } from "@prisma/client";
+import { isAccountCreditNoteLinkOf, isIncludedRefundCreditNoteStatus, isRefundNoteLinkOf, mayRecordAsCanonicalRefundNote, withoutVoidedRefundNoteLinks, xeroCreditNoteSnapshotMetadata } from "@/lib/xero-refund-note-status";
 
 /** #4291: the audit source naming a recount reached only through a voided mirror. */
 const VOIDED_MIRROR_RECOUNT_AUDIT_SOURCE = "xero-inbound-credit-note-voided-mirror-recount";
@@ -85,9 +90,7 @@ export async function reconcileXeroCreditNote(creditNoteId: string) {
   );
   const existingAccountCreditPaymentIds = new Set(
     relatedLinks
-      .filter(
-        (link) => link.localModel === "Payment" && link.role === "ACCOUNT_CREDIT_NOTE"
-      )
+      .filter((link) => isAccountCreditNoteLinkOf(link))
       .map((link) => link.localId)
   );
 
@@ -134,7 +137,7 @@ export async function reconcileXeroCreditNote(creditNoteId: string) {
             xeroObjectType: "CREDIT_NOTE",
             xeroObjectId: creditNote.creditNoteID!,
             xeroObjectNumber: creditNote.creditNoteNumber ?? null,
-            role: "ACCOUNT_CREDIT_NOTE",
+            role: ACCOUNT_CREDIT_NOTE_ROLE,
             metadata: xeroCreditNoteSnapshotMetadata(creditNote),
             // F4 (#1354): merge over the outbound {amountCents, watermarkCents}
             // instead of destroying the per-delta covering inputs.
@@ -153,15 +156,20 @@ export async function reconcileXeroCreditNote(creditNoteId: string) {
     logger.warn({ err, creditNoteId: creditNote.creditNoteID }, "Could not refresh a credit note's spend reading; its links keep the previous one until the note's next event");
     return {};
   });
-  for (const link of creditNoteLinks) {
-    await upsertXeroObjectLink(withCreditNoteSpendEvidence(link, spendEvidence));
-  }
+  // #5251: a modification note's own status goes in under the Payment rows it is counted on, their totals decided again.
+  const statusFloorAlerts: BankTransferFloorAlert[] = [];
+  await writeCreditNoteLinks(creditNote.creditNoteID!, creditNoteLinks.map((link) => withCreditNoteSpendEvidence(link, spendEvidence)), statusFloorAlerts);
+  // #4347: whether the note's account-credit rows, as the writes above left
+  // them, still take this reading. One they refused (a stored void, a newer
+  // snapshot) neither stamps a member's credit nor mirrors outside spend.
+  const readingMetadata = xeroCreditNoteSnapshotMetadata(creditNote);
+  const readingIsCurrentOn = (db: Prisma.TransactionClient | typeof prisma) => accountCreditNoteReadingIsCurrent(creditNote.creditNoteID!, readingMetadata, db);
 
   const linkedRefundPaymentIds = creditNoteLinks
     .filter((link) => isRefundNoteLinkOf(link))
     .map((link) => link.localId);
   const linkedAccountCreditPaymentIds = creditNoteLinks
-    .filter((link) => link.localModel === "Payment" && link.role === "ACCOUNT_CREDIT_NOTE")
+    .filter((link) => isAccountCreditNoteLinkOf(link))
     .map((link) => link.localId);
   const paymentCandidates = await prisma.payment.findMany({
     where: {
@@ -242,7 +250,7 @@ export async function reconcileXeroCreditNote(creditNoteId: string) {
   // credit that row named is stamped by id, else one equal credit, oldest
   // first; the first stamp ends the pass.
   const raisedFor =
-    creditNoteAmountCents !== null && accountCreditPayments.length > 0 && !(await accountCreditNoteHeld(creditNote.creditNoteID))
+    creditNoteAmountCents !== null && accountCreditPayments.length > 0 && (await readingIsCurrentOn(prisma)) && !(await accountCreditNoteHeld(creditNote.creditNoteID))
       ? await accountCreditNoteRaisedFor({ creditNoteId: creditNote.creditNoteID, paymentIds: accountCreditPayments.map((payment) => payment.id) })
       : null;
   if (raisedFor && creditNoteAmountCents !== null) {
@@ -295,9 +303,7 @@ export async function reconcileXeroCreditNote(creditNoteId: string) {
       ),
   ]);
 
-  for (const link of resolvedCreditNoteLinks) {
-    await upsertXeroObjectLink(link);
-  }
+  await writeCreditNoteLinks(creditNote.creditNoteID!, resolvedCreditNoteLinks, statusFloorAlerts);
 
   // #4288: a LIVE reading's allocations and refund payments are as old as its
   // status, so neither is written for a payment whose refund-note row (either
@@ -350,15 +356,14 @@ export async function reconcileXeroCreditNote(creditNoteId: string) {
   // #4449: the writes' and removals' floor alerts are held, then sent for the payments the recount does not decide.
   const { refundedPaymentRepair, voidedMirrorAuditLinks } = await withHeldFloorAlerts(async (held) => {
     await writeCurrentCreditNoteAllocations(allocationLinks, { isModificationNote, heldFloorAlerts: held.alerts });
-    // #4447: the invoices this reading no longer lists, in the same pass as the
-    // writes above and before the recount. A stored snapshot that refuses the
-    // reading turns nothing off.
-    await retireUnlistedCreditNoteAllocations({
+    // #4447: the invoices this reading no longer lists, in the same pass as the writes above and before
+    // the recount (#5289 A: all of them for a cancelled modification note). A refusing snapshot turns nothing off.
+    const removal = await retireUnlistedCreditNoteAllocations({
       creditNoteId: creditNote.creditNoteID!,
       isModificationNote,
       heldFloorAlerts: held.alerts,
       status: creditNote.status,
-      readingMetadata: xeroCreditNoteSnapshotMetadata(creditNote),
+      readingMetadata,
       priorSnapshots: priorCreditNoteSnapshots,
       listedInvoiceIds: new Set(allocationTargets.map((target) => target.invoiceId)),
     });
@@ -389,7 +394,9 @@ export async function reconcileXeroCreditNote(creditNoteId: string) {
         role: "REFUND_CREDIT_NOTE",
       }));
 
-    const directPaymentIds = [...paymentCandidates, ...accountCreditPayments].map((payment) => payment.id).concat(voidedMirrorPaymentIds);
+    // #5289 A: a cancelled reading's removed payments are found nowhere else; the recount decides them again.
+    const linkedPaymentIds = [...paymentCandidates, ...accountCreditPayments].map((payment) => payment.id);
+    const directPaymentIds = directRecountPaymentIds({ linkedPaymentIds, voidedMirrorPaymentIds, status: creditNote.status, removedPaymentIds: removal.decidedPaymentIds });
     held.recountedPaymentIds = new Set([...directPaymentIds, ...modificationRefundAmountsByPaymentId.keys()]);
     const refundedPaymentRepair = await repairRefundedPaymentBusinessState({
       creditNoteId: creditNote.creditNoteID!,
@@ -405,13 +412,14 @@ export async function reconcileXeroCreditNote(creditNoteId: string) {
       recomputeModificationRefundAmounts: resolveCurrentModificationRefunds,
     });
     return { refundedPaymentRepair, voidedMirrorAuditLinks };
-  });
+  }, statusFloorAlerts);
 
   const accountCreditAllocationRepair =
     accountCreditPayments.length > 0 || appliedCreditPayments.length > 0
       ? await repairAccountCreditAllocationBusinessState(
           creditNote.creditNoteID,
-          allocationTargets
+          allocationTargets,
+          readingMetadata, // #4347: refused when the account-credit row has moved past it
         )
       : {
           matchedPayments: 0,
@@ -507,7 +515,8 @@ export async function reconcileXeroCreditNote(creditNoteId: string) {
   let mirrorFailed = false;
   try {
     const mirrorEvidence = creditNoteMirrorEvidenceFrom(creditNote);
-    if (mirrorEvidence) await mirrorCreditNoteOutsideSpend(mirrorEvidence);
+    // #4347: checked now, then again under the mirror's member-credit lock.
+    if (mirrorEvidence && (await readingIsCurrentOn(prisma))) await mirrorCreditNoteOutsideSpend(mirrorEvidence, { readingIsCurrent: readingIsCurrentOn });
   } catch (err) {
     mirrorFailed = true;
     logger.error({ err, creditNoteId: creditNote.creditNoteID }, "Mirroring a credit note spent outside the app failed; the sweep will try again");

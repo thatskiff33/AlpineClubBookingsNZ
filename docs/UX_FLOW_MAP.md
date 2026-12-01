@@ -305,6 +305,16 @@ Journey: Review the relevant fee section; stage changes using its permission con
 
 [Guide](guides/fees.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
 
+### Import Paid Bookings — booking-import
+
+Screen: `/admin/booking-import`.
+
+Shows: Import batches and their totals; each batch's page has Reverse batch.
+
+Journey: Upload, map columns, check the preview's totals, then Import.
+
+[Guide](guides/moving-in.md#7-future-bookings-import-prepaid-stays)
+
 ### Promo Codes — promo-codes
 
 Screen: `/admin/promo-codes`.
@@ -445,7 +455,7 @@ Screen: `/admin/members`.
 
 Shows: A searchable member list and individual membership records.
 
-Journey: Search, filter or bulk-select members, open a profile, and use its permitted actions. A Full Admin answers an access request from a profile's Lifecycle & Deletion section: download that member's subject access report, or find someone else by email or a non-member guest by name. Merge preview and execution failures take focus and scroll into view.
+Journey: Search, filter or bulk-select members, open a profile, and use its permitted actions. From a profile's Lifecycle & Deletion section, a Full Admin downloads subject access reports (that member, anyone by email, a non-member guest by name) and unarchives an archived member (#5540). Merge preview and execution failures take focus and scroll into view.
 
 [Guide](guides/members.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
 
@@ -681,7 +691,7 @@ Screen: `/admin/payments`.
 
 Shows: Payment records, statuses and links to related bookings.
 
-Journey: Filter payments, open a record, and inspect its booking and provider status. On **Money to settle**, a refund handed to the treasurer because its card payment is disputed offers **Reduce by lost dispute** when the dispute was lost for part of it: the confirmation states what the refund was, what it is reduced by and what is still owed, and the task stays open for the rest (#4516). The same holds for a booking change's refund held by a dispute; lost money is counted once across a payment's refunds, oldest first, and a row with lost money set against it offers no **Mark paid back** (`INV-PAY-157`).
+Journey: Filter payments, open a record, and inspect its booking and provider status. On **Money to settle**, a refund handed to the treasurer because its card payment is disputed offers **Reduce by lost dispute** when the dispute was lost for part of it: the confirmation states what the refund was, what it is reduced by and what is still owed, and the task stays open for the rest (#4516). The same holds for a booking change's refund held by a dispute; lost money is counted once across a payment's refunds, oldest first, and a row with lost money set against it offers no **Mark paid back** (`INV-PAY-157`). A cancelled imported booking's refund also offers **Give as account credit** (#5005, `INV-PAY-165`).
 
 [Guide](guides/payments.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
 
@@ -749,9 +759,9 @@ Journey: Inspect connection and operations status; open a failed item to follow 
 
 Screen: `/admin/xero/unallocated-payments`.
 
-Shows: Open Xero overpayments and prepayments: date, balance, member or "No member linked", contact link (#5204).
+Shows: Xero overpayments and prepayments: date, balance, member, contact link; failed spends and returns under "Needs attention" (#5204).
 
-Journey: Read the nightly list; finance edit can Refresh from Xero.
+Journey: Read the nightly list; finance edit refreshes from Xero.
 
 [Guide](guides/xero.md#unallocated-payments) · [History](UX_FLOW_HISTORY.md#journey-inventory)
 
@@ -939,9 +949,9 @@ Journey: Export configuration or inspect an import before applying it.
 
 Screen: `/admin/email-deliverability`.
 
-Shows: Email delivery results and eligible retry controls.
+Shows: Email delivery results, retry controls, relay bounce-report secrets and the bounce mailbox.
 
-Journey: Filter delivery outcomes and inspect a failure before retrying eligible mail. A failed booking confirmation, pre-arrival reminder or guest payment link links to its booking, where an officer sends a fresh copy.
+Journey: Filter outcomes and inspect failures before retrying mail. A failed booking confirmation, pre-arrival reminder or guest payment link links to its booking for a fresh copy. Try again warns of possible duplicates.
 
 [Guide](guides/email-deliverability.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
 
@@ -1059,11 +1069,12 @@ Screen: `/admin/stuck-states`.
 
 Shows: Operational incidents and guided repair actions.
 
-Journey: Inspect flagged records and use the documented recovery for the selected state.
+Journey: Inspect flagged records and follow each one's documented recovery.
 A signal over particular bookings lists them under it (at most 50, then "and N
 more"), each linking to the booking; its **Open** link goes to that list, or to
-Background Jobs for operations still retrying (#4959). Payment lists need
-Finance view and Membership view; the unnamed-guest list needs Membership view.
+Background Jobs for operations still retrying (#4959). Payment and money check
+(#4910) lists need Finance and Membership view; unnamed-guest lists, Membership
+view.
 A card refund Stripe gave up on is settled on its row, never with a new Stripe
 dashboard refund (#4368): **Paid another way**, or **Try the card again** after a
 confirm dialog; a row a later Stripe refund covers reads "nothing left owed" and

@@ -237,6 +237,7 @@ const AGGREGATE_CAPTURED_STATUS_AUTHORITY_READERS = new Map([
   ["src/lib/refunded-total-shortfall-audit.ts", "Prisma payment.findMany status filter"],
   ["src/lib/xero-booking-edit-conditions.ts", "primary-invoice payment.status"],
   ["src/lib/xero-booking-invoices.ts", "booking.payment.status for allocation and invoice payment"],
+  ["src/lib/xero-refund-expense-tax.ts", "booking.payment.status: a booking whose payment still holds unrefunded money can still be refunded, so its tax period counts (#5235)"],
 ]);
 
 function aggregateCapturedStatusAuthorityReaders(files: readonly SourceFile[]): string[] {
@@ -313,7 +314,7 @@ describe("INV-SSOT: captured Payment and PaymentTransaction status guard (#3606,
     );
     expect(unregisteredAggregateCapturedStatusReaders(files)).toEqual([]);
     expect(crossedStatusAuthorityCalls(files)).toEqual([]);
-  }, 15000);
+  }, CENSUS_TIMEOUT_MS);
 
   it("rejects either predicate handed the other receiver", () => {
     expect(crossedStatusAuthorityCalls([

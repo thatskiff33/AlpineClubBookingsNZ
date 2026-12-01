@@ -4,8 +4,8 @@ import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { clubFormat, clubFormatValues } from "@/lib/club-format-server";
 import type { BoundClubFormat } from "@/lib/club-format-bound";
-import { clubSeasonYear } from "@/lib/financial-year";
-import { seasonSelectLabel } from "@/lib/season-label";
+import { clubFinancialYearEndMonth } from "@/lib/financial-year-server";
+import { bindClubSeason } from "@/lib/season-label";
 import {
   ProfileDetailsCard,
   ProfileDetailsPageActions,
@@ -49,6 +49,7 @@ import {
 } from "@/lib/status-colors";
 import { loadMemberFieldsFlags } from "@/lib/member-fields-settings";
 import { requiresPaidSubscriptionForMemberForBooking } from "@/lib/membership-type-policy";
+import { ISSUED_UNPAID_AGE_UP_TOP_UP, seasonRowStatusOwed } from "@/lib/subscription-lockout-facts";
 import { hasAdminAccess } from "@/lib/access-roles";
 import { getFirstAccessibleAdminHref } from "@/lib/admin-permissions";
 import { MEMBER_ACCESS_ROLE_SELECT } from "@/lib/access-role-definitions";
@@ -151,8 +152,9 @@ export default async function ProfilePage({
   // carry a comment saying it deliberately stayed on the host's clock because no
   // call site could fix itself — which was true of the helper it called, and is
   // the reason the fix had to be a new zone-aware function rather than a better
-  // argument (CT-4 group F1, #2870).
-  const currentSeasonYear = clubSeasonYear(club.zone);
+  // argument (CT-4 group F1, #2870). The year-end is the club's resolved one (#5259).
+  const season = bindClubSeason(await clubFinancialYearEndMonth(), club);
+  const currentSeasonYear = season.currentSeasonYear();
 
   const member = await prisma.member.findUnique({
     where: { id: session.user.id },
@@ -217,7 +219,7 @@ export default async function ProfilePage({
       },
       subscriptions: {
         orderBy: { seasonYear: "desc" },
-        select: { status: true, seasonYear: true },
+        select: { status: true, seasonYear: true, ageUpAdjustments: ISSUED_UNPAID_AGE_UP_TOP_UP },
       },
     },
   });
@@ -235,16 +237,15 @@ export default async function ProfilePage({
   const { pendingDeletionRequest, pendingEmailChange } =
     await loadProfilePendingRequests({ memberId: member.id, isAdmin, club });
 
-  const currentSub = member.subscriptions.find(
-    (s) => s.seasonYear === currentSeasonYear,
-  );
+  // #5190 PR 3: an issued, unpaid age-up top-up is part of what they owe.
+  const currentSub = member.subscriptions.find((s) => s.seasonYear === currentSeasonYear);
   const subscriptionRequired =
     await requiresPaidSubscriptionForMemberForBooking(prisma, {
       memberId: member.id,
       seasonYear: currentSeasonYear,
     });
   const subscriptionStatus = subscriptionRequired
-    ? (currentSub?.status ?? null)
+    ? (currentSub ? seasonRowStatusOwed(currentSub) : null)
     : "NOT_REQUIRED";
   const subscriptionHistory = member.subscriptions;
   const availablePromoCodes = await getAvailablePromoCodesForMember(member.id);
@@ -405,7 +406,7 @@ export default async function ProfilePage({
             <Separator />
             <div className="flex justify-between items-center">
               <span className="text-muted-foreground">
-                Subscription {seasonSelectLabel(currentSeasonYear, club.format)}
+                Subscription {season.selectLabel(currentSeasonYear)}
               </span>
               <Badge
                 className={subscriptionStatusClass(
@@ -506,7 +507,7 @@ export default async function ProfilePage({
           ) : (
             <div className="divide-y">
               {subscriptionHistory.map((sub) => {
-                const label = seasonSelectLabel(sub.seasonYear, club.format);
+                const label = season.selectLabel(sub.seasonYear);
                 const isCurrent = sub.seasonYear === currentSeasonYear;
                 return (
                   <div
@@ -521,8 +522,8 @@ export default async function ProfilePage({
                         </span>
                       )}
                     </span>
-                    <Badge className={subscriptionStatusClass(sub.status)}>
-                      {subscriptionStatusLabel(sub.status)}
+                    <Badge className={subscriptionStatusClass(seasonRowStatusOwed(sub))}>
+                      {subscriptionStatusLabel(seasonRowStatusOwed(sub))}
                     </Badge>
                   </div>
                 );

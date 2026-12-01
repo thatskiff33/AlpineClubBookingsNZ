@@ -1113,8 +1113,10 @@ reported `document-title` on the Members page in every attempt, although the
 fixture already waits up to 2 seconds for a title (`settleTitle`) before it
 scans. That is the observed symptom. The likely cause, inferred and not
 reproduced in a browser, is that the page replaced its URL with the URL it was
-already on at mount, and that soft navigation dropped the `<title>`. The page
-no longer makes that no-op replace.
+already on at mount, and that soft navigation dropped the `<title>`. No admin
+list makes that no-op replace any more: Members and the other lists that keep
+their filters in the address share `useAdminListUrlSync`, which replaces only
+when the address shown differs (#5295).
 
 Before a spec leaves a page, assert three things: the URL, the page's own
 content in place of the loading skeleton (no `[data-route-loading]` left, and a
@@ -1131,6 +1133,23 @@ Wait for the stub's home-page `page_view` and all recorded requests to settle;
 record URLs when requests begin. A live Google loader returning 200 does not
 guarantee a hit will arrive (run 44464520408). Neither a quiet-period timeout
 nor the live service is a reliable readiness signal.
+
+### 10. An authenticator code is accepted once (issue #5610)
+
+The app refuses an authenticator code for a step at or before the last one it
+accepted for that member, and the suite runs on real time, so two sign-ins
+inside one 30-second step cannot both use "the current code". Every code a
+spec expects to be accepted comes from `acceptableTotpCode(secret)` in
+`e2e/helpers/auth.ts`, never from otpauth directly (`wrongTotpCode`, which
+must be refused, is the one deliberate exception): it uses the current step
+when that is past the last one used, otherwise the next step once, and when
+that is used too it waits (a bounded poll on the clock, at most one period)
+for the step after. It records the step per secret under
+`e2e/.auth/totp-steps/` before the code is submitted, so a retry never reuses
+an accepted code. The record is safe without a lock only because one sign-in
+runs at a time (`workers: 1`); raising the worker count needs a cross-process
+lock around it. The cost is real time: a persona signed in three times within
+half a minute waits for the third.
 
 ### What is deliberately NOT the fix
 

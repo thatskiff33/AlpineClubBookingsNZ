@@ -33,6 +33,15 @@ export const ADMIN_SYSTEM_TEMPLATE_NAMES = new Set<EmailAuditTemplateName>([
   // sendToAdmins on the adminBookingReviewRequired preference; not
   // delivery-locked, because no money moved.
   "admin-booking-confirmation-unsent",
+  // #4910: the nightly booking money check found something it had not
+  // reported before. sendToAdmins on the adminPaymentFailure preference like
+  // its reconcile-by-hand siblings; not delivery-locked, because no money
+  // moved and the finding stays on the Stuck States page.
+  "admin-booking-money-census",
+  // #5433 PR 4: a member notice the confirm-pending job owed did not reach its
+  // owner. sendToAdmins on the adminBookingReviewRequired preference; not
+  // delivery-locked, because no money moved.
+  "admin-booking-notice-unsent",
   // #3663: an expired internet banking hold left alone because the stay has
   // started. sendToAdmins on the adminPaymentFailure preference like its
   // reconcile-by-hand siblings; not delivery-locked, because no money moved.
@@ -109,6 +118,10 @@ export const ADMIN_SYSTEM_TEMPLATE_NAMES = new Set<EmailAuditTemplateName>([
   "admin-refund-request",
   "admin-booking-change-request",
   "admin-issue-report",
+  // #5469: a recipient complained about a club email and the address is now
+  // blocked. sendToAdmins on the adminIssueReport preference (Support & System
+  // edit, who can lift the block); not delivery-locked, as no money moved.
+  "admin-email-complaint",
   // #2780: a maintenance report was lodged. Ordinary admin alert plumbing -
   // sendToAdmins, gated by the adminMaintenanceReport preference (Lodge
   // Operations edit) and by the club-wide delivery rules. Deliberately NOT in

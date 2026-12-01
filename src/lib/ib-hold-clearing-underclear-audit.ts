@@ -49,7 +49,7 @@ import { formatCents } from "@/lib/utils";
 import type { ClubFormat } from "@/lib/club-format";
 import { asRecord, readNumber } from "@/lib/xero-json";
 import { distinctClearingAllocations } from "@/lib/xero-clearing-allocations";
-import { unpaidInvoiceClearingAmountCents } from "@/lib/invoice-clearing-amount";
+import { loadBookingClearingCoverage, unpaidInvoiceClearingAmountCents } from "@/lib/invoice-clearing-amount";
 import { XERO_OUTBOX_REFUND_CREDIT_NOTE_TYPE } from "@/lib/xero-operation-outbox-payload";
 
 /**
@@ -79,6 +79,8 @@ export interface IbHoldClearingRow {
   /** Applied credit already allocated to the invoice as a Xero credit note —
    * the precise allocation ledger the release reads (INV-PAY-017), positive. */
   xeroAllocatedAppliedCreditCents: number;
+  /** #5204: overpayment or prepayment cents still held on the invoice, positive. */
+  xeroAllocatedCashCreditCents: number;
   clearingNotes: IbHoldClearingNote[];
   /** Xero recorded a payment against the invoice after the release. */
   paidInCashAfterRelease: boolean;
@@ -104,6 +106,7 @@ export interface UnderClearedIbHoldFinding {
   finalPriceCents: number;
   changeFeeCents: number;
   xeroAllocatedAppliedCreditCents: number;
+  xeroAllocatedCashCreditCents: number;
   /** The INV-PAY-017 size (`unpaidInvoiceClearingAmountCents`). */
   expectedClearingCents: number;
   /** What the notes raised for this hold actually allocated. */
@@ -143,10 +146,12 @@ export function deriveIbHoldClearingFinding(
     0,
     row.xeroAllocatedAppliedCreditCents,
   );
+  const xeroAllocatedCashCreditCents = Math.max(0, row.xeroAllocatedCashCreditCents);
   const expectedClearingCents = unpaidInvoiceClearingAmountCents({
     finalPriceCents: row.finalPriceCents,
     changeFeeCents: row.changeFeeCents,
     xeroAllocatedAppliedCreditCents,
+    xeroAllocatedCashCreditCents,
   });
   const allocatedClearingCents = row.clearingNotes.reduce(
     (sum, note) => sum + Math.max(0, note.allocatedCents),
@@ -166,6 +171,7 @@ export function deriveIbHoldClearingFinding(
     finalPriceCents: row.finalPriceCents,
     changeFeeCents: row.changeFeeCents,
     xeroAllocatedAppliedCreditCents,
+    xeroAllocatedCashCreditCents,
     expectedClearingCents,
     allocatedClearingCents,
     deltaCents,
@@ -324,10 +330,8 @@ export async function auditIbHoldClearingUnderclears(options?: {
     // The ledger the release itself reads (INV-PAY-017): precise allocation
     // slices, not the MemberCredit note stamp, which survives a partial
     // deallocation and so misstates the clearing amount.
-    const allocated = await db.memberCreditNoteAllocation.aggregate({
-      where: { appliedToBookingId: payment.bookingId },
-      _sum: { amountCents: true },
-    });
+    // #5204: both allocated figures, through the one loader the release uses.
+    const coverage = await loadBookingClearingCoverage(db, payment.bookingId);
     const operations = await db.xeroSyncOperation.findMany({
       where: {
         entityType: "CREDIT_NOTE",
@@ -368,7 +372,7 @@ export async function auditIbHoldClearingUnderclears(options?: {
       xeroInvoiceId: payment.xeroInvoiceId,
       xeroInvoiceNumber: payment.xeroInvoiceNumber,
       finalPriceCents: payment.booking.finalPriceCents,
-      xeroAllocatedAppliedCreditCents: allocated._sum.amountCents ?? 0,
+      ...coverage,
       clearingNotes: resolveIbHoldClearingNotes({
         operations,
         allocationLinks,
@@ -484,6 +488,7 @@ export function formatIbHoldClearingAuditReport(
     lines.push(
       `    Xero-allocated credit: ${formatCents(finding.xeroAllocatedAppliedCreditCents, format)}`,
     );
+    lines.push(`    overpayment held: ${formatCents(finding.xeroAllocatedCashCreditCents, format)}`);
     lines.push(`    expected clearing: ${formatCents(finding.expectedClearingCents, format)}`);
     lines.push(`    allocated:         ${formatCents(finding.allocatedClearingCents, format)}`);
     lines.push(`    OPEN DELTA:        ${formatCents(finding.deltaCents, format)}`);

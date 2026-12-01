@@ -9,12 +9,11 @@ import {
   MCP_WEBSITE_ONLY_ACTIONS,
   mcpActionRouteFile,
 } from "@/lib/mcp/catalogue";
+import { CONTENT_MCP_ACTIONS } from "@/lib/mcp/catalogue/content";
 import { MEMBERSHIP_MCP_ACTIONS } from "@/lib/mcp/catalogue/membership";
 import {
   classifyMcpRoute,
   MCP_EXACT_EXCLUDED_ROUTES,
-  MCP_FINANCE_NOT_YET_ROUTES,
-  MCP_NOT_YET_TASKS,
   MCP_PERMANENT_EXCLUSION_REASONS,
   mcpPermanentExclusion,
 } from "@/lib/mcp/exclusions";
@@ -28,6 +27,7 @@ import {
   STEP_UP_ROUTES,
   stepUpRouteKey,
 } from "@/lib/step-up-routes";
+import { stripComments } from "@/lib/__tests__/support/strip-comments";
 import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
 
 // The census parses every API route file once: a few seconds on an idle
@@ -49,6 +49,10 @@ const PREVIEW_ROUTE_KEYS: readonly string[] = [
   "POST src/app/api/admin/bed-allocation/allocations/move/route.ts",
   "POST src/app/api/admin/bed-allocation/allocations/removal/route.ts",
   "POST src/app/api/admin/booking-requests/[id]/link-conflicts/route.ts",
+  // ALP-724: the booking message and email template previews render wording
+  // with sample data. They write nothing, not even an audit row.
+  "POST src/app/api/admin/booking-messages/preview/route.ts",
+  "POST src/app/api/admin/email-templates/preview/route.ts",
   // ALP-795: looks a member up by exact email; writes only its own audit row
   // and its rate-limit counters.
   "POST src/app/api/members/guest-candidates/resolve/route.ts",
@@ -296,6 +300,27 @@ function officerReachOffMemberOnly(file: string, catalogued: ReadonlySet<string>
   return { decided, violations };
 }
 
+/** The exported handler of `method` in a route file, as source text, or null. */
+/** The finance workspace's API, which guards itself rather than through `requireAdmin`. */
+function underFinanceWorkspace(path: string): boolean {
+  return path === "/api/finance" || path.startsWith("/api/finance/");
+}
+
+function handlerSource(file: string, method: string): string | null {
+  const source = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true);
+  for (const statement of source.statements) {
+    if (ts.isFunctionDeclaration(statement) && hasExport(statement) && statement.name?.text === method) {
+      return statement.getText(source);
+    }
+    if (ts.isVariableStatement(statement) && hasExport(statement)) {
+      for (const declaration of statement.declarationList.declarations) {
+        if (ts.isIdentifier(declaration.name) && declaration.name.text === method) return declaration.getText(source);
+      }
+    }
+  }
+  return null;
+}
+
 function allRouteMethods(): Array<{ file: string; method: string }> {
   const files = new Set<string>();
   walkDir("src/app/api", files);
@@ -321,44 +346,24 @@ describe("AI app action census (ALP-653, INV-MCP-006)", { timeout: CENSUS_TIMEOU
   });
 
   it("names a real reason on every exclusion", () => {
-    const tasks = new Set<string>(Object.values(MCP_NOT_YET_TASKS));
     const permanent = new Set<string>(Object.keys(MCP_PERMANENT_EXCLUSION_REASONS));
     for (const route of routeMethods) {
       const result = classifyMcpRoute(route.file, route.method);
       if (result.kind !== "excluded") continue;
-      const known = result.reason.startsWith("not-yet:")
-        ? tasks.has(result.reason.slice("not-yet:".length))
-        : permanent.has(result.reason);
-      expect(known, `${route.method} ${route.file}: ${result.reason}`).toBe(true);
+      expect(permanent.has(result.reason), `${route.method} ${route.file}: ${result.reason}`).toBe(true);
     }
   });
 
-  // ALP-718 decided its member routes; ALP-719 the Bookings & Beds officer
-  // routes; ALP-722 the Lodge Operations ones.
-  it.each(["ALP-718", "ALP-719", "ALP-722"])("leaves no route waiting on %s, which decided its routes", (task) => {
-    expect(Object.values(MCP_NOT_YET_TASKS)).not.toContain(task);
-    const waiting = routeMethods
-      .filter((route) => {
-        const result = classifyMcpRoute(route.file, route.method);
-        return result.kind === "excluded" && result.reason === `not-yet:${task}`;
-      })
-      .map((route) => stepUpRouteKey(route.file, route.method));
-    expect(waiting).toEqual([]);
-  });
-
-  it("leaves no route waiting on ALP-720, which decided the Membership admin area", () => {
-    expect(Object.values(MCP_NOT_YET_TASKS)).not.toContain("ALP-720");
-    const membership = routeMethods.filter(
-      (route) => getAdminRouteRequirement(adminRouteApiPath(route.file), route.method)?.area === "membership",
-    );
-    expect(membership.length).toBeGreaterThan(100);
-    for (const route of membership) {
-      const result = classifyMcpRoute(route.file, route.method);
-      expect(result.kind, `${route.method} ${route.file}`).not.toBe("unclassified");
-      if (result.kind === "excluded") expect(result.reason, `${route.method} ${route.file}`).not.toMatch(/^not-yet:/);
-    }
-    // The area is finished: a new membership route has to be decided, not deferred.
-    expect(classifyMcpRoute("src/app/api/admin/lockers/brand-new/route.ts", "GET")).toEqual({ kind: "unclassified" });
+  // ALP-727 retired the staged `not-yet:` reasons. Every member route and every
+  // officer area is decided, so nothing may be deferred again: a route is an
+  // action, a permanent reason, or a census failure. The real protection is the
+  // type (a reason is a permanent key) with the real-reason test above; this
+  // fails fast if the staging machinery is written back in.
+  it("defers no route: no not-yet classification remains (ALP-727)", () => {
+    const code = stripComments(readFileSync("src/lib/mcp/exclusions.ts", "utf8"));
+    expect(code).not.toMatch(/not-yet|NOT_YET|DECIDED_ADMIN_AREAS/);
+    // A new route in a decided officer area has no deferral to fall back on.
+    expect(classifyMcpRoute("src/app/api/admin/members/brand-new/route.ts", "GET")).toEqual({ kind: "unclassified" });
   });
 
   it("runs every Membership action on a route the area gates, answering a connection through its shape", () => {
@@ -368,41 +373,32 @@ describe("AI app action census (ALP-653, INV-MCP-006)", { timeout: CENSUS_TIMEOU
     }
   });
 
-  it("brings every Bookings & Beds officer route in, or keeps it website-only for a stated reason", () => {
-    const bookingsRoutes = routeMethods.filter(
-      (route) => getAdminRouteRequirement(adminRouteApiPath(route.file), route.method)?.area === "bookings",
+  it("keeps only the Content file uploads on the website (ALP-723)", () => {
+    const content = routeMethods.filter(
+      (route) => getAdminRouteRequirement(adminRouteApiPath(route.file), route.method)?.area === "content",
     );
-    expect(bookingsRoutes.length).toBeGreaterThan(90);
-    for (const route of bookingsRoutes) {
+    expect(content.length).toBeGreaterThan(30);
+    const excluded: string[] = [];
+    for (const route of content) {
       const result = classifyMcpRoute(route.file, route.method);
-      const key = stepUpRouteKey(route.file, route.method);
-      // Only the money routes the owner handed to the Finance lane wait on it
-      // (#5305 comment 7093303964, item 3).
-      if (MCP_FINANCE_NOT_YET_ROUTES.includes(`${route.method} ${adminRouteApiPath(route.file)}`)) {
-        expect(result, key).toEqual({ kind: "excluded", reason: "not-yet:ALP-721" });
-        continue;
-      }
-      expect(result.kind === "action" || (result.kind === "excluded" && !result.reason.startsWith("not-yet:")), key).toBe(true);
+      if (result.kind === "excluded") excluded.push(`${route.method} ${adminRouteApiPath(route.file)} ${result.reason}`);
     }
-    expect(MCP_FINANCE_NOT_YET_ROUTES).toEqual(["POST /api/admin/bookings/[id]/additional-payment/withdraw"]);
-    // A new route in a decided area is not covered by a neighbour's decision.
-    expect(classifyMcpRoute("src/app/api/admin/bookings/[id]/brand-new/route.ts", "POST")).toEqual({
-      kind: "unclassified",
-    });
+    // Only the file uploads stay on the website; nothing in the area needs a fresh proof.
+    expect(excluded.sort()).toEqual([
+      "POST /api/admin/image-library needs-browser",
+      "POST /api/admin/image-manager/upload needs-browser",
+      "POST /api/admin/site-style/logo needs-browser",
+    ]);
   });
 
-  it("brings every Lodge Operations officer route in, or keeps it website-only for a stated reason", () => {
-    const lodgeRoutes = routeMethods.filter(
-      (route) => getAdminRouteRequirement(adminRouteApiPath(route.file), route.method)?.area === "lodge",
-    );
-    expect(lodgeRoutes.length).toBeGreaterThan(70);
-    const undecided = lodgeRoutes
-      .filter((route) => {
-        const result = classifyMcpRoute(route.file, route.method);
-        return !(result.kind === "action" || (result.kind === "excluded" && !result.reason.startsWith("not-yet:")));
-      })
-      .map((route) => stepUpRouteKey(route.file, route.method));
-    expect(undecided).toEqual([]);
+  it("runs every Content action on a route the area gates", () => {
+    expect(CONTENT_MCP_ACTIONS.length).toBeGreaterThan(30);
+    for (const action of CONTENT_MCP_ACTIONS) {
+      expect(mcpActionAdminRequirement(action)?.area, action.id).toBe("content");
+    }
+  });
+
+  it("keeps the Lodge Operations kiosk, access and privacy routes website-only for a stated reason", () => {
     // The kiosk, its PIN and the display screens stay with the kiosk; door
     // codes and the links that let someone in stay on the website.
     const reason = (file: string, method: string) => classifyMcpRoute(`src/app/api/${file}/route.ts`, method);
@@ -420,10 +416,47 @@ describe("AI app action census (ALP-653, INV-MCP-006)", { timeout: CENSUS_TIMEOU
     // member-guest save is (owner decision D-18): an app may read it, never save it.
     expect(reason("admin/lodges/[id]/roster-settings", "GET").kind).toBe("action");
     expect(reason("admin/lodges/[id]/roster-settings", "PUT")).toEqual({ kind: "excluded", reason: "privacy-posture" });
-    // A new route in the decided area is not covered by a neighbour's decision.
-    expect(classifyMcpRoute("src/app/api/admin/hut-leaders/brand-new/route.ts", "GET")).toEqual({
+  });
+
+  it("keeps the Support & System settings and fresh-proof routes website-only for a stated reason", () => {
+    const reason = (file: string, method: string) => classifyMcpRoute(`src/app/api/${file}/route.ts`, method);
+    // The AI app connection settings stay website-only for good.
+    expect(reason("admin/mcp/settings", "GET")).toEqual({ kind: "excluded", reason: "auth-flow" });
+    expect(reason("admin/mcp/grants", "GET")).toEqual({ kind: "excluded", reason: "auth-flow" });
+    expect(reason("admin/mcp/grants/[id]", "DELETE")).toEqual({ kind: "excluded", reason: "auth-flow" });
+    // Fresh proof: backup restore, config import, credentials, modules, sign-in rules.
+    for (const [file, method] of [
+      ["admin/backups/restore", "POST"],
+      ["admin/config-transfer/apply", "POST"],
+      ["admin/modules", "PUT"],
+      ["admin/security/password-policy", "PUT"],
+      ["admin/access-roles", "POST"],
+    ] as const) {
+      expect(reason(file, method), `${method} ${file}`).toEqual({ kind: "excluded", reason: "fresh-proof" });
+    }
+    // Full Admin only: the officer gate offers actions by area and level.
+    expect(reason("admin/club-format", "PUT")).toEqual({ kind: "excluded", reason: "full-admin" });
+    expect(reason("admin/club-format", "GET").kind).toBe("action");
+    expect(reason("admin/club-time-zone", "GET")).toEqual({ kind: "excluded", reason: "full-admin" });
+    expect(reason("admin/environment-safety", "PATCH")).toEqual({ kind: "excluded", reason: "full-admin" });
+    // A new route in a decided area is not covered by a neighbour's decision.
+    expect(classifyMcpRoute("src/app/api/admin/issue-reports/brand-new/route.ts", "GET")).toEqual({
       kind: "unclassified",
     });
+  });
+
+  it("gives the Full Admin reason only to handlers that admit only a Full Admin", () => {
+    // `requireAdmin({ permission: false })`: no area and level can express it,
+    // so no catalogue entry could gate it (`INV-MCP-009`).
+    const fullAdmin = routeMethods.filter(
+      (route) => classifyMcpRoute(route.file, route.method).kind === "excluded" &&
+        mcpPermanentExclusion(route.file, route.method) === "full-admin",
+    );
+    expect(fullAdmin.length).toBeGreaterThan(0);
+    for (const route of fullAdmin) {
+      const gate = extractRouteGates(readFileSync(route.file, "utf8")).gates[route.method as HttpMethod];
+      expect(gate, `${route.method} ${route.file}`).toEqual({ kind: "explicit", permission: { kind: "full-admin" } });
+    }
   });
 
   it("answers a connection on every officer action only through the connection projection", () => {
@@ -441,7 +474,10 @@ describe("AI app action census (ALP-653, INV-MCP-006)", { timeout: CENSUS_TIMEOU
     // through a shared guard wrapper, overrides the path's rule; the entry must
     // carry it as `requires`, and only then. The gate is read by the one
     // reader the admin authorization proof uses (`INV-SSOT-001`).
-    const mismatched = MCP_ACTIONS.filter((action) => mcpActionAdminRequirement(action) !== null).flatMap((action) => {
+    // The finance workspace's own guards are read by the test after this one.
+    const mismatched = MCP_ACTIONS.filter(
+      (action) => mcpActionAdminRequirement(action) !== null && !underFinanceWorkspace(action.path),
+    ).flatMap((action) => {
       const file = mcpActionRouteFile(action);
       if (!action.path.startsWith("/api/admin/")) {
         // Outside `/api/admin` only a pinned route may be an officer action.
@@ -469,6 +505,69 @@ describe("AI app action census (ALP-653, INV-MCP-006)", { timeout: CENSUS_TIMEOU
       MCP_ACTIONS.filter((action) => action.requires !== undefined).map((action) => `${action.method} ${action.path}`),
     );
     expect(Object.keys(OFFICER_ROUTES_OUTSIDE_ADMIN).filter((route) => !officerRoutes.has(route))).toEqual([]);
+  });
+
+  it("offers each finance workspace action at the level its own guard enforces", () => {
+    // `/api/finance` routes guard themselves rather than through `requireAdmin`,
+    // and the path's rule goes by method alone, so `requires` must name the
+    // level the handler's guard demands (ALP-721).
+    const workspace = MCP_ACTIONS.filter((action) => underFinanceWorkspace(action.path));
+    expect(workspace.length).toBeGreaterThan(0);
+    for (const action of workspace) {
+      const source = handlerSource(mcpActionRouteFile(action), action.method) ?? "";
+      const guard = action.requires?.level === "view" ? "requireFinanceViewerApiAccess(" : "requireFinanceManagerApiAccess(";
+      expect(action.requires?.area, action.id).toBe("finance");
+      expect(source.includes(guard), `${action.id} calls ${guard}`).toBe(true);
+    }
+  });
+
+  it("keeps the Finance money and setup routes the owner kept website-only off the catalogue", () => {
+    // #5305 comment 7131138226: item 1, Stripe-touching money; item 4, setup.
+    // Comment 7200981104: a subscription marked paid by hand, as booking mark-paid.
+    const ownerDecided: Array<[string, string, string]> = [
+      ["src/app/api/admin/bookings/[id]/mark-paid/route.ts", "POST", "moves-money"],
+      ["src/app/api/admin/bookings/[id]/additional-payment/withdraw/route.ts", "POST", "moves-money"],
+      ["src/app/api/admin/subscriptions/[id]/manual-payment/route.ts", "POST", "moves-money"],
+      ["src/app/api/admin/internet-banking-settings/route.ts", "PUT", "club-setup"],
+      ["src/app/api/admin/fee-configuration/route.ts", "POST", "club-setup"],
+      ["src/app/api/admin/club-tax/route.ts", "PUT", "club-setup"],
+      ["src/app/api/admin/xero/account-mappings/route.ts", "PUT", "club-setup"],
+      ["src/app/api/admin/xero/item-code-mappings/route.ts", "PUT", "club-setup"],
+      ["src/app/api/admin/integrations/credentials/route.ts", "GET", "club-setup"],
+      ["src/app/api/admin/xero/connect/route.ts", "GET", "club-setup"],
+    ];
+    for (const [file, method, reason] of ownerDecided) {
+      expect(classifyMcpRoute(file, method), `${method} ${file}`).toEqual({ kind: "excluded", reason });
+    }
+  });
+
+  it("excludes every handler that asks for a fresh proof itself", () => {
+    // A connection never holds one (INV-MCP-005), so such a handler could only ever refuse it.
+    const asking = routeMethods.filter((route) => handlerSource(route.file, route.method)?.includes("requireRecentAuth("));
+    expect(asking.length).toBeGreaterThan(0);
+    for (const route of asking) {
+      expect(classifyMcpRoute(route.file, route.method), `${route.method} ${route.file}`).toEqual({
+        kind: "excluded",
+        reason: "fresh-proof",
+      });
+    }
+  });
+
+  it("gives the fresh-proof reason only to a route that still asks for one", () => {
+    // The reverse: a hand-listed handler that stops asking for a fresh proof
+    // must not stay excluded under a reason that is no longer true.
+    const stepUp = new Set(STEP_UP_ROUTES.map((route) => stepUpRouteKey(route.file, route.method)));
+    const freshProof = routeMethods.filter((route) => {
+      const result = classifyMcpRoute(route.file, route.method);
+      return result.kind === "excluded" && result.reason === "fresh-proof";
+    });
+    expect(freshProof.length).toBeGreaterThan(0);
+    for (const route of freshProof) {
+      const asks =
+        stepUp.has(stepUpRouteKey(route.file, route.method)) ||
+        Boolean(handlerSource(route.file, route.method)?.includes("requireRecentAuth("));
+      expect(asks, `${route.method} ${route.file}`).toBe(true);
+    }
   });
 
   it("points every catalogue entry at a route method that exists", () => {
@@ -640,12 +739,11 @@ describe("AI app action census (ALP-653, INV-MCP-006)", { timeout: CENSUS_TIMEOU
   });
 
   it("leaves nothing under the member family and cancellation routes undecided", () => {
-    // ALP-795 removed their not-yet rule: a new route there fails the census until decided.
+    // A new route there fails the census until decided.
     expect(classifyMcpRoute("src/app/api/members/brand-new/route.ts", "GET")).toEqual({ kind: "unclassified" });
   });
 
   it("decides every lodge-life route (ALP-796) and its officer powers (ALP-722)", () => {
-    expect(Object.values(MCP_NOT_YET_TASKS)).not.toContain("ALP-796");
     const route = (file: string, method: string) => classifyMcpRoute(`src/app/api/${file}/route.ts`, method);
     const actionId = (file: string, method: string) => {
       const result = route(file, method);
@@ -670,14 +768,7 @@ describe("AI app action census (ALP-653, INV-MCP-006)", { timeout: CENSUS_TIMEOU
     expect(route("food-orders/[id]/price", "PUT")).toEqual({ kind: "unclassified" });
   });
 
-  it("leaves no member route waiting: stage 2 (ALP-718's five follow-ons) decided them all", () => {
-    const stage2 = ["ALP-718", "ALP-794", "ALP-795", "ALP-796", "ALP-797"];
-    for (const task of stage2) expect(Object.values(MCP_NOT_YET_TASKS)).not.toContain(task);
-    const waiting = routeMethods.filter((route) => {
-      const result = classifyMcpRoute(route.file, route.method);
-      return result.kind === "excluded" && stage2.some((task) => result.reason === `not-yet:${task}`);
-    });
-    expect(waiting).toEqual([]);
+  it("leaves no member route undecided: stage 2 (ALP-718's five follow-ons) decided them all", () => {
     // A new route beside the group and whole-lodge routes is undecided, not waiting.
     expect(classifyMcpRoute("src/app/api/group-bookings/[code]/brand-new/route.ts", "POST")).toEqual({
       kind: "unclassified",

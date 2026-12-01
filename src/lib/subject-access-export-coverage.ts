@@ -76,6 +76,7 @@ export const SUBJECT_ACCESS_EXPORT_COVERAGE = {
   MembershipSubscriptionCharge: SHARED,
   MembershipSubscriptionChargeComponent: SHARED,
   MembershipSubscriptionChargeCoverage: "additionalRecords.MembershipSubscriptionChargeCoverage",
+  MemberSubscriptionAgeUpAdjustment: "additionalRecords.MemberSubscriptionAgeUpAdjustment",
   FamilyGroupSeasonInvoiceMarker: SHARED,
   MembershipBillingException: "additionalRecords.MembershipBillingException",
   MembershipSubscriptionBillingSettings: CLUB_CONFIG,
@@ -154,6 +155,7 @@ export const SUBJECT_ACCESS_EXPORT_COVERAGE = {
   OtherLodge: CLUB_CONFIG,
   ServerNzSettings: CLUB_CONFIG,
   MirotalkSettings: CLUB_CONFIG,
+  BounceMailboxSettings: CLUB_CONFIG,
   LodgeSettings: CLUB_CONFIG,
   EmailMessageSetting: CLUB_CONFIG,
   ClubIdentitySettings: CLUB_CONFIG,
@@ -206,6 +208,8 @@ export const SUBJECT_ACCESS_EXPORT_COVERAGE = {
   MemberCredit: "credits",
   MemberCreditNoteAllocation: "credits",
   AdminCreditAdjustmentRequest: "additionalRecords.AdminCreditAdjustmentRequest",
+  AdminCreditDeductionCorrection: "additionalRecords.AdminCreditDeductionCorrection",
+  AdminCreditDeductionCorrectionLine: "additionalRecords.AdminCreditDeductionCorrectionLine",
   // #4988: the subject posted or reversed an opening-credit batch. The credit
   // rows a batch gave the subject are already in `credits`.
   OpeningCreditBatch: "additionalRecords.OpeningCreditBatch",

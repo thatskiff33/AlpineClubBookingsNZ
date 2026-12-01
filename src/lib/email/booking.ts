@@ -5,10 +5,11 @@ import {
   bookingCancelledRefundSentence,
   type BookingCancelledRefundMethod,
   type BookingModifiedRefundDestination,
-  bookingModifiedRefundSentence,
+  bookingModifiedRefundSentence, internetBankingAskSentence,
   organiserBilledSentence,
 } from "@/lib/booking-modified-email-copy";
 import { resolveBookingEmailLink } from "@/lib/booking-email-authority";
+import { resolveBookingCalendarRemoval, resolveCalendarUpdateNote } from "@/lib/booking-calendar-removal";
 import {
   type BookingCalendarLinks,
   bookingAddToCalendarBlock,
@@ -63,7 +64,6 @@ import { CLUB_NAME } from "@/config/club-identity";
 import { paymentRequestCauseSentence, preArrivalOutstandingNote, type AdditionalAskCause } from "@/lib/additional-ask-cause";
 import { bankTransferNoteText, type BankTransferOffer } from "@/lib/credit-release-bank-transfer";
 import { EMAIL_DEFAULT_LODGE_NAME } from "@/lib/email-message-settings";
-import { financialReviewNote } from "@/lib/booking-financial-review-copy";
 import { appliedCreditGiveBackNote, unpaidAskCancelledNote } from "@/lib/booking-credit-give-back-copy";
 import { supersededPaymentRefundedTemplate } from "@/lib/email-templates/refunds";
 import { supersededRefundOwingSentence } from "@/lib/superseded-additional-refund-event";
@@ -72,6 +72,7 @@ import { loadEmailMessageSettingsForLodge } from "@/lib/email-message-settings";
 import { loadEffectiveModuleFlags } from "@/lib/module-settings";
 import { sendEmail, type EmailSendOutcome } from "./core";
 import { BOOKING_CONFIRMED_TEMPLATE_NAME } from "./booking-confirmed-template";
+import { SAVED_CARD_CHARGE_FAILED_TEMPLATE, SPLIT_GUEST_PORTION_CANCELLED_TEMPLATE } from "./owed-notice-templates";
 import {
   bookingOwnerEmailContext,
   type BookingOwnerEmailSource,
@@ -780,6 +781,13 @@ export async function sendBookingBumpedEmail(
   recipientCanBookOnline: boolean,
 ): Promise<EmailSendOutcome> {
   const rebook = bookingBumpedRebookAction(recipientCanBookOnline);
+  // #5249: a member offered a calendar entry gets its cancellation and a note.
+  const calendar = await resolveBookingCalendarRemoval({
+    bookingId: bookingContext.bookingId,
+    recipientMemberId: bookingContext.recipientMemberId,
+    deliveryAddress: email,
+    templateName: "booking-bumped",
+  });
   return sendEmail({
     to: email,
     subject: `Booking Update - ${EMAIL_DEFAULT_LODGE_NAME}`,
@@ -795,6 +803,7 @@ export async function sendBookingBumpedEmail(
       checkOut,
       guestCount,
       recipientCanBookOnline,
+      calendar.note,
     )),
     bookingContext: bookingOwnerEmailContext(bookingContext.bookingId, bookingContext.recipientMemberId),
     templateName: "booking-bumped",
@@ -807,7 +816,9 @@ export async function sendBookingBumpedEmail(
       // the path so the club's own configured public URL still resolves it.
       rebookLabel: rebook.label,
       rebookPath: rebook.path,
+      calendarRemovalNote: calendar.note,
     },
+    attachments: calendar.attachments,
     lodgeId,
     idempotencyKey: bookingContext.idempotencyKey,
   });
@@ -861,6 +872,13 @@ export async function sendBookingCancelledEmail(
   // #4097: the parts of an own-card refund its card refund could not carry; the refund line names each.
   shortfall: { bankCents: number; checkCents: number } = { bankCents: 0, checkCents: 0 },
 ) {
+  // #5249: a member offered a calendar entry gets its cancellation and a note.
+  const calendar = await resolveBookingCalendarRemoval({
+    bookingId: bookingContext.bookingId,
+    recipientMemberId: bookingContext.recipientMemberId,
+    deliveryAddress: email,
+    templateName: "booking-cancelled",
+  });
   await sendEmail({
     to: email,
     subject: `Booking Cancelled - ${EMAIL_DEFAULT_LODGE_NAME}`,
@@ -875,6 +893,7 @@ export async function sendBookingCancelledEmail(
       creditRestoredBasis,
       refundSentenceCents,
       shortfall,
+      calendar.note,
     )),
     bookingContext: bookingOwnerEmailContext(bookingContext.bookingId, bookingContext.recipientMemberId),
     templateName: "booking-cancelled",
@@ -895,7 +914,9 @@ export async function sendBookingCancelledEmail(
         creditRestoredCents > 0
           ? `${formatMoneyCents(creditRestoredCents, format)}${creditRestoredSentenceTail(creditRestoredBasis)}`
           : "",
+      calendarRemovalNote: calendar.note,
     },
+    attachments: calendar.attachments,
     lodgeId,
   });
 }
@@ -926,6 +947,7 @@ export async function sendSplitGuestPortionCancelledEmail(params: {
   parentBookingReference?: string | null;
   // Booking's lodge (multi-lodge phase 8): see sendBookingConfirmedEmail.
   lodgeId?: string | null;
+  idempotencyKey?: string;
 }) {
   await sendEmail({
     to: params.email,
@@ -938,7 +960,7 @@ export async function sendSplitGuestPortionCancelledEmail(params: {
       parentBookingReference: params.parentBookingReference ?? null,
     })),
     bookingContext: bookingOwnerEmailContext(params.bookingId, params.recipientMemberId),
-    templateName: "split-guest-portion-cancelled",
+    templateName: SPLIT_GUEST_PORTION_CANCELLED_TEMPLATE,
     templateData: {
       firstName: params.firstName,
       checkIn: emailCalendarDay(params.checkIn),
@@ -958,6 +980,7 @@ export async function sendSplitGuestPortionCancelledEmail(params: {
       // false when the parent booking is not settled.
       ownBookingNote: splitGuestPortionOwnBookingLine(params.parentConfirmed),
     },
+    idempotencyKey: params.idempotencyKey,
     lodgeId: params.lodgeId,
   });
 }
@@ -1433,8 +1456,8 @@ export async function sendBookingModifiedEmail(params: {
   /**
    * #3809: applied credit this change gave back - the booking was paid with
    * account credit, and the reduction returned it, tiered like a card refund.
-   * REQUIRED for the reason `financialReviewPending` is: a default answers the
-   * question wrongly for every caller that has a figure. 0 where none was.
+   * REQUIRED with no default: a default answers the question wrongly for
+   * every caller that has a figure. 0 where none was.
    */
   appliedCreditGivenBackCents: number;
   additionalAmountCents: number;
@@ -1442,11 +1465,11 @@ export async function sendBookingModifiedEmail(params: {
   billedToOrganiserCents?: number;
   /**
    * #3954: this edit's price drop cancelled the member's unpaid additional payment
-   * outright (`unpaidAskOffsetCents > 0` and nothing re-issued). REQUIRED, as
-   * `financialReviewPending` is: every sender answers it.
+   * outright (`unpaidAskOffsetCents > 0` and nothing re-issued). REQUIRED, so
+   * every sender answers it.
    */
   unpaidAskCancelled: boolean;
-  additionalPaymentMethod?: "STRIPE" | "INTERNET_BANKING";
+  additionalPaymentMethod?: "STRIPE" | "INTERNET_BANKING"; asksAmountNowDue?: boolean; // #5288: the amount now due, not an addition (`additionalAskEmailTerms`)
   paymentReference?: string | null;
   xeroInvoiceNumber?: string | null;
   // #2390: the plain-English sentence about who a capped promotion still covers
@@ -1460,10 +1483,8 @@ export async function sendBookingModifiedEmail(params: {
    * email, the admin-editable body, the edit panel and the booking's history
    * all carry the identical sentence.
    *
-   * OPTIONAL, unlike `financialReviewPending` below, and the difference is not
-   * an oversight. That flag is a question every caller of this sender can be in
-   * the middle of, so a default silently answered it wrongly for all of them.
-   * This one has exactly ONE caller that can ever have a value - the batch
+   * OPTIONAL, unlike the required flags here, and the difference is not an
+   * oversight. This one has exactly ONE caller that can ever have a value - the batch
    * modify service - because it is the only edit door whose request schema
    * accepts `promoCode`/`removePromoCode` at all. The guest-add, guest-remove
    * and date-change senders have no promo input to drop, so asking them the
@@ -1471,27 +1492,12 @@ export async function sendBookingModifiedEmail(params: {
    */
   promoChangeNotAppliedNote?: string | null;
   addedGuests: ReadonlyArray<BookingModificationAddedGuest>; // #4030: named in the change rows; `[]` = nobody
-  /**
-   * #3033 (epic #2797): this change saved and its refund or credit could not be
-   * worked out from stored history, so the club is deciding it.
-   *
-   * REQUIRED, with no default (#3032). It arrived optional-and-false so that
-   * #3033 could land the rendering without touching this lane's files, and that
-   * left the fix INERT: every production caller took the default, so the member
-   * whose adjustment was under review still got the silent money section the
-   * flag exists to prevent. A default here is not a convenience, it is a wrong
-   * answer that no call site has to look at - which is why this follows
-   * `confirmedAmountCents` and `assertNoPendingEditFinancialReview`'s
-   * `moneyAffecting` in making the compiler ask every caller the question
-   * instead (`INV-SSOT`, "prefer unrepresentable over policed").
-   */
-  financialReviewPending: boolean;
   /** #3916, #4057: REQUIRED; the answer `executeBookingModificationRefund` gives after the refund ran, never recomputed. */
   refundDestination: BookingModifiedRefundDestination;
   /**
    * #3827 (D-3813-6, `INV-PAY-117`): the refund is a bank transfer the club
-   * still has to send. REQUIRED, as `financialReviewPending` is; the template's
-   * own field says why. #3949: who it goes to, member or group organiser.
+   * still has to send. REQUIRED; the template's own field
+   * says why. #3949: who it goes to, member or group organiser.
    */
   refundByBankTransfer: BankTransferRefundPayee | null;
   // Booking's lodge (multi-lodge phase 8): see sendBookingConfirmedEmail.
@@ -1514,37 +1520,6 @@ export async function sendBookingModifiedEmail(params: {
   const paymentReferenceContext = params.paymentReference
     ? ` Payment reference: ${params.paymentReference}.`
     : "";
-  /*
-    #3033: TWO NOTES, COMPOSED. Kept in step with `bookingModifiedTemplate`,
-    which composes the same two for the same member out of the same shared
-    clauses — a change made to one and not the other means the HTML email and
-    the admin-editable body disagree about money.
-
-    Before this, an unresolved adjustment fell through all three settlement
-    tests (each of which requires a positive amount, which it has none of by
-    construction) and {{paymentNote}} rendered EMPTY — a "Booking Modified"
-    email with a silent money section, on precisely the change where the member
-    most needs to hear that a figure is coming.
-
-    The review note does not REPLACE a settlement note, because both can be
-    true: the same edit can surrender nights that cannot be valued while adding
-    nights that price normally, and suppressing the payment instruction would
-    tell a member to do nothing while money went uncollected. The three
-    settlement notes stay mutually exclusive among themselves, exactly as
-    before.
-
-    No amount is named in the review half, because there is not one to name. Not
-    zero, not the booking's new total, not an estimate.
-  */
-  const reviewNote = params.financialReviewPending
-    ? financialReviewNote({
-        // The two PAST-TENSE settlement arms below. "Nothing has been refunded
-        // or charged for it yet" cannot stand beside "a refund has been
-        // processed" in one email about one change.
-        moneyAlreadyMoved:
-          params.refundAmountCents > 0 || accountCreditAmountCents > 0 || params.appliedCreditGivenBackCents > 0,
-      })
-    : "";
   // #3827: the refund sentence is the template's own (D-3813-6), and a split
   // payment's credit share follows it (D-3813-5).
   const settlementNote =
@@ -1563,7 +1538,7 @@ export async function sendBookingModifiedEmail(params: {
         ? `Account credit of ${formatMoneyCents(accountCreditAmountCents, format)} has been added for future bookings.`
         : params.additionalAmountCents > 0
           ? params.additionalPaymentMethod === "INTERNET_BANKING"
-            ? `An additional Internet Banking payment of ${formatMoneyCents(params.additionalAmountCents, format)} is required.${xeroInvoicePaymentContext}${paymentReferenceContext} Xero reconciliation confirms the payment before it is treated as paid.`
+            ? `${internetBankingAskSentence(formatMoneyCents(params.additionalAmountCents, format), params.asksAmountNowDue === true)}${xeroInvoicePaymentContext}${paymentReferenceContext} Xero reconciliation confirms the payment before it is treated as paid.`
             : `An additional payment of ${formatMoneyCents(params.additionalAmountCents, format)} is required.`
           : (params.billedToOrganiserCents ?? 0) > 0
             ? organiserBilledSentence(formatMoneyCents(params.billedToOrganiserCents!, format))
@@ -1572,12 +1547,20 @@ export async function sendBookingModifiedEmail(params: {
   // composed with the settlement note rather than one of its arms.
   const giveBackNote = appliedCreditGiveBackNote(params.appliedCreditGivenBackCents, format);
   const askCancelledNote = unpaidAskCancelledNote(params.unpaidAskCancelled);
-  const paymentNote = [reviewNote, settlementNote, giveBackNote, askCancelledNote].filter(Boolean).join(" ");
+  const paymentNote = [settlementNote, giveBackNote, askCancelledNote].filter(Boolean).join(" ");
+  // #5249: moved dates leave a saved calendar entry stale; a sentence, no file.
+  const calendarNote = await resolveCalendarUpdateNote({
+    ...params,
+    deliveryAddress: params.email,
+    templateName: "booking-modified",
+  });
 
   await sendEmail({
     to: params.email,
     subject: `Booking Modified - ${EMAIL_DEFAULT_LODGE_NAME}`,
-    html: await renderEmailHtml(() => bookingModifiedTemplate(params, format)),
+    html: await renderEmailHtml(() =>
+      bookingModifiedTemplate({ ...params, calendarUpdateNote: calendarNote }, format),
+    ),
     bookingContext: bookingOwnerEmailContext(params.bookingId, params.recipientMemberId),
     templateName: "booking-modified",
     templateData: {
@@ -1608,6 +1591,7 @@ export async function sendBookingModifiedEmail(params: {
       paymentReference: params.paymentReference ?? "",
       xeroInvoiceNumber: params.xeroInvoiceNumber ?? "",
       paymentNote,
+      calendarUpdateNote: calendarNote,
     },
     lodgeId: params.lodgeId,
   });
@@ -1842,18 +1826,20 @@ export async function sendSavedCardChargeFailedEmail(params: {
   checkIn: Date;
   checkOut: Date;
   lodgeId?: string | null;
+  idempotencyKey?: string;
 }) {
   await sendEmail({
     to: params.email,
     subject: `Your Saved Card Needs Replacing - ${EMAIL_DEFAULT_LODGE_NAME}`,
     html: await renderEmailHtml(() => savedCardChargeFailedTemplate(params)),
     bookingContext: bookingOwnerEmailContext(params.bookingId, params.recipientMemberId),
-    templateName: "saved-card-charge-failed",
+    templateName: SAVED_CARD_CHARGE_FAILED_TEMPLATE,
     templateData: {
       firstName: params.firstName,
       checkIn: emailCalendarDay(params.checkIn),
       checkOut: emailCalendarDay(params.checkOut),
     },
     lodgeId: params.lodgeId,
+    idempotencyKey: params.idempotencyKey,
   });
 }

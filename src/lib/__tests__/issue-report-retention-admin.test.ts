@@ -198,6 +198,76 @@ describe("issue report retention and admin triage", () => {
     );
   });
 
+  // GHSA-q9f4-243m-6f54. A row written before new reports were held to the
+  // configured origin can carry another host. This is the link an officer
+  // clicks, so both readers apply the same rule on the way out.
+  it("shows a stored page address on the configured origin only, in the list and the detail", async () => {
+    adminSession();
+    const original = process.env.NEXTAUTH_URL;
+    process.env.NEXTAUTH_URL = "https://club.example";
+    try {
+      const poisoned = {
+        ...reportRecord(),
+        pageUrl: "https://evil.example/admin/members?tab=1#top",
+      };
+      mocks.issueReportFindMany.mockResolvedValue([poisoned]);
+      mocks.issueReportCount.mockResolvedValue(1);
+      mocks.issueReportFindUnique.mockResolvedValue(poisoned);
+
+      const list = await listIssueReports(
+        new NextRequest("http://localhost/api/admin/issue-reports?status=OPEN", {
+          headers: { "x-forwarded-host": "evil.example", host: "evil.example" },
+        })
+      );
+      const detail = await getIssueReport(
+        new NextRequest("http://localhost/api/admin/issue-reports/issue-1", {
+          headers: { "x-forwarded-host": "evil.example", host: "evil.example" },
+        }),
+        { params: Promise.resolve({ id: "issue-1" }) }
+      );
+      const listBody = await list.json();
+      const detailBody = await detail.json();
+
+      expect(listBody.reports[0].pageUrl).toBe(
+        "https://club.example/admin/members?tab=1#top"
+      );
+      expect(detailBody.report.pageUrl).toBe(
+        "https://club.example/admin/members?tab=1#top"
+      );
+      expect(JSON.stringify(listBody)).not.toContain("evil.example");
+      expect(JSON.stringify(detailBody)).not.toContain("evil.example");
+    } finally {
+      if (original === undefined) delete process.env.NEXTAUTH_URL;
+      else process.env.NEXTAUTH_URL = original;
+    }
+  });
+
+  it("falls back to the site's own address when a stored page address is not a web address, in the list and the detail", async () => {
+    adminSession();
+    const original = process.env.NEXTAUTH_URL;
+    process.env.NEXTAUTH_URL = "https://club.example";
+    try {
+      const notAWebAddress = { ...reportRecord(), pageUrl: "javascript:alert(1)" };
+      mocks.issueReportFindUnique.mockResolvedValue(notAWebAddress);
+      mocks.issueReportFindMany.mockResolvedValue([notAWebAddress]);
+      mocks.issueReportCount.mockResolvedValue(1);
+
+      const detail = await getIssueReport(
+        new NextRequest("http://localhost/api/admin/issue-reports/issue-1"),
+        { params: Promise.resolve({ id: "issue-1" }) }
+      );
+      const list = await listIssueReports(
+        new NextRequest("http://localhost/api/admin/issue-reports?status=OPEN")
+      );
+
+      expect((await detail.json()).report.pageUrl).toBe("https://club.example");
+      expect((await list.json()).reports[0].pageUrl).toBe("https://club.example");
+    } finally {
+      if (original === undefined) delete process.env.NEXTAUTH_URL;
+      else process.env.NEXTAUTH_URL = original;
+    }
+  });
+
   it("deletes screenshots without deleting report metadata", async () => {
     adminSession();
     mocks.issueReportFindUnique
@@ -245,5 +315,30 @@ describe("issue report retention and admin triage", () => {
         targetId: "issue-1",
       })
     );
+  });
+
+  // #5500: the same rule as the report itself. PostgreSQL cannot store NUL, so
+  // a decision's free text is refused as a 400 before the row is even read,
+  // rather than failing on the write as a 500.
+  it.each([
+    ["resolution note", { action: "resolve", note: "Fixed\u0000 in the booking form." }],
+    ["screenshot deletion reason", { action: "deleteScreenshot", reason: "Sensitive\u0000 data visible" }],
+  ])("refuses a NUL character in the %s with a 400 that says so", async (_field, decision) => {
+    adminSession();
+
+    const response = await patchIssueReport(
+      new NextRequest("http://localhost/api/admin/issue-reports/issue-1", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(decision),
+      }),
+      { params: Promise.resolve({ id: "issue-1" }) }
+    );
+
+    expect(response.status).toBe(400);
+    expect(JSON.stringify(await response.json())).toContain("Text cannot contain the NUL character");
+    expect(mocks.issueReportFindUnique).not.toHaveBeenCalled();
+    expect(mocks.issueReportUpdate).not.toHaveBeenCalled();
+    expect(mocks.logAudit).not.toHaveBeenCalled();
   });
 });

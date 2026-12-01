@@ -86,6 +86,19 @@ vi.mock("@/lib/payment-reconciliation", () => ({
   markBookingPaymentSucceeded: vi.fn(),
 }));
 
+// #5433: the payment-link recovery asks the settle for the confirmation's owed
+// marker and delivers it through the owed notice (proved in
+// paid-booking-confirmation-notice.test.ts and paid-booking-confirmation.realdb.test.ts).
+const confirmation = vi.hoisted(() => ({
+  deliver: vi.fn(), sendUnrecorded: vi.fn(),
+  marker: { id: "booking-confirmed:booking-1:1782864000000", kind: "booking-confirmed", subjectId: "booking-1", eventAt: new Date("2026-07-01T00:00:00.000Z"), variant: null, payload: null },
+}));
+vi.mock("@/lib/paid-booking-confirmation-notice", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/paid-booking-confirmation-notice")),
+  deliverPaidBookingConfirmation: confirmation.deliver,
+  sendUnrecordedPaidBookingConfirmation: confirmation.sendUnrecorded,
+}));
+
 vi.mock("@/lib/booking-payment-cleanup", () => ({
   queueSupersededPrimaryIntentCancellations: vi.fn().mockResolvedValue([]),
 }));
@@ -151,14 +164,7 @@ import {
   sendBookingRequestApprovedEmail,
   sendSplitGuestPaymentLinkEmail,
 } from "@/lib/email";
-import { bindClubTime, requireClubTimeZone } from "@/lib/club-time";
-import { resolveBookingNarrative } from "@/lib/booking-narrative";
-import {
-  FINANCIAL_REVIEW_NOTHING_MOVED,
-  FINANCIAL_REVIEW_AMOUNT_PREDATES_THE_CHANGE,
-  FINANCIAL_REVIEW_NOT_IN_THAT_FIGURE,
-  FINANCIAL_REVIEW_WORKING_IT_OUT,
-} from "@/lib/booking-financial-review-copy";
+import { requireClubTimeZone } from "@/lib/club-time";
 import {
   resolvePaymentLink,
   revokePaymentLinkById,
@@ -171,6 +177,7 @@ import { createPaymentIntentForPaymentLink } from "@/lib/payment-link-intent";
 import {
   issueSplitGuestPaymentLink,
   mintSplitGuestPaymentLinkIfAbsent,
+  prepareSplitGuestPaymentLinkReissue,
 } from "@/lib/payment-link-split-guest";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import { BOOKING_ALREADY_PAID_CODE, SWITCHED_TO_INTERNET_BANKING_BODY } from "@/lib/payment-recovery-contract";
@@ -322,20 +329,6 @@ describe("resolvePaymentLink", () => {
   });
 });
 
-/**
- * The financial-review read `getPaymentLinkContext` now REQUIRES (#3194).
- *
- * A spy rather than a literal, so every case below has to state its own answer
- * and the call itself can be asserted. The parameter has no default in the
- * source for the same reason: a silent "no" about a member's money is what this
- * issue is removing, not something to reintroduce as a convenience.
- */
-function reviewReader(answer: boolean) {
-  return vi.fn<(bookingId: string) => Promise<boolean>>(async () => answer);
-}
-
-const noReview = () => ({ readOpenFinancialReview: reviewReader(false) });
-
 describe("getPaymentLinkContext", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -350,7 +343,7 @@ describe("getPaymentLinkContext", () => {
   it("returns a payable context for a PENDING booking without marking the link used", async () => {
     mockedFindUnique.mockResolvedValue(baseLink() as never);
 
-    const context = await getPaymentLinkContext(RAW_TOKEN, noReview());
+    const context = await getPaymentLinkContext(RAW_TOKEN);
 
     expect(context.state).toBe("payable");
     expect(context.payable?.amountCents).toBe(12000);
@@ -375,7 +368,7 @@ describe("getPaymentLinkContext", () => {
     // $30 of account credit applied: 120.00 + 25.00 - 30.00.
     vi.mocked(prisma.memberCredit.aggregate).mockResolvedValueOnce({ _sum: { amountCents: -3000 } } as never);
 
-    const context = await getPaymentLinkContext(RAW_TOKEN, noReview());
+    const context = await getPaymentLinkContext(RAW_TOKEN);
 
     expect(context.payable?.amountCents).toBe(11500);
     expect(context.narrative.message).toContain("$115.00");
@@ -390,7 +383,7 @@ describe("getPaymentLinkContext", () => {
     );
     vi.mocked(prisma.memberCredit.aggregate).mockResolvedValueOnce({ _sum: { amountCents: -12000 } } as never);
 
-    const context = await getPaymentLinkContext(RAW_TOKEN, noReview());
+    const context = await getPaymentLinkContext(RAW_TOKEN);
 
     expect(context.state).toBe("nothing_to_pay");
     expect(context.payable).toBeNull();
@@ -409,7 +402,7 @@ describe("getPaymentLinkContext", () => {
     );
     vi.mocked(prisma.memberCredit.aggregate).mockResolvedValueOnce({ _sum: { amountCents: null } } as never);
 
-    const context = await getPaymentLinkContext(RAW_TOKEN, noReview());
+    const context = await getPaymentLinkContext(RAW_TOKEN);
 
     expect(context.state).toBe("nothing_to_pay");
     expect(context.narrative.message).toMatch(/has nothing left to pay\.$/);
@@ -421,7 +414,7 @@ describe("getPaymentLinkContext", () => {
   it("offers card payment on an ordinary payable booking", async () => {
     mockedFindUnique.mockResolvedValue(baseLink() as never);
 
-    const context = await getPaymentLinkContext(RAW_TOKEN, noReview());
+    const context = await getPaymentLinkContext(RAW_TOKEN);
 
     expect(context.payable?.cardPaymentAvailable).toBe(true);
   });
@@ -445,7 +438,7 @@ describe("getPaymentLinkContext", () => {
       }) as never
     );
 
-    const context = await getPaymentLinkContext(RAW_TOKEN, noReview());
+    const context = await getPaymentLinkContext(RAW_TOKEN);
 
     expect(context.payable?.cardPaymentAvailable).toBe(false);
     expect(context.payable?.internetBankingReference).toBe("BOOKING-BOOKING-");
@@ -464,7 +457,7 @@ describe("getPaymentLinkContext", () => {
       }) as never
     );
 
-    const context = await getPaymentLinkContext(RAW_TOKEN, noReview());
+    const context = await getPaymentLinkContext(RAW_TOKEN);
 
     expect(context.lodgeName).toBe("Second Lodge");
   });
@@ -472,7 +465,7 @@ describe("getPaymentLinkContext", () => {
   it("asks the database for the booking's lodge name and nothing else about the lodge", async () => {
     mockedFindUnique.mockResolvedValue(baseLink() as never);
 
-    await getPaymentLinkContext(RAW_TOKEN, noReview());
+    await getPaymentLinkContext(RAW_TOKEN);
 
     const include = mockedFindUnique.mock.calls[0]?.[0] as unknown as {
       include: { booking: { include: Record<string, unknown> } };
@@ -491,7 +484,7 @@ describe("getPaymentLinkContext", () => {
     });
     mockedFindUnique.mockResolvedValue(baseLink() as never);
 
-    const context = await getPaymentLinkContext(RAW_TOKEN, noReview());
+    const context = await getPaymentLinkContext(RAW_TOKEN);
 
     expect(context.state).toBe("payable");
     expect(context.payable?.internetBankingReference).toBeUndefined();
@@ -503,7 +496,7 @@ describe("getPaymentLinkContext", () => {
     );
     mockedUpdate.mockResolvedValue({} as never);
 
-    const context = await getPaymentLinkContext(RAW_TOKEN, noReview());
+    const context = await getPaymentLinkContext(RAW_TOKEN);
 
     expect(context.state).toBe("paid");
     expect(context.payable).toBeNull();
@@ -522,7 +515,7 @@ describe("getPaymentLinkContext", () => {
       }) as never
     );
 
-    const context = await getPaymentLinkContext(RAW_TOKEN, noReview());
+    const context = await getPaymentLinkContext(RAW_TOKEN);
 
     expect(context.state).toBe("paid");
     // Link already marked used — not re-marked.
@@ -537,7 +530,7 @@ describe("getPaymentLinkContext", () => {
       }) as never
     );
 
-    const context = await getPaymentLinkContext(RAW_TOKEN, noReview());
+    const context = await getPaymentLinkContext(RAW_TOKEN);
 
     expect(context.state).toBe("paid");
     expect(mockedUpdate).not.toHaveBeenCalled();
@@ -548,7 +541,7 @@ describe("getPaymentLinkContext", () => {
       baseLink({ expiresAt: new Date("2000-01-01T00:00:00.000Z") }) as never
     );
 
-    const context = await getPaymentLinkContext(RAW_TOKEN, noReview());
+    const context = await getPaymentLinkContext(RAW_TOKEN);
 
     expect(context.state).toBe("expired_payable");
     expect(context.canRequestFreshLink).toBe(true);
@@ -569,7 +562,7 @@ describe("getPaymentLinkContext", () => {
       },
     ] as never);
 
-    const context = await getPaymentLinkContext(RAW_TOKEN, noReview());
+    const context = await getPaymentLinkContext(RAW_TOKEN);
 
     expect(context.state).toBe("bumped");
     expect(context.narrative.message).toMatch(/filled up/i);
@@ -580,7 +573,7 @@ describe("getPaymentLinkContext", () => {
       baseLink({ booking: baseBooking({ status: BookingStatus.CANCELLED }) }) as never
     );
 
-    const context = await getPaymentLinkContext(RAW_TOKEN, noReview());
+    const context = await getPaymentLinkContext(RAW_TOKEN);
 
     expect(context.state).toBe("cancelled_pre_payment");
     expect(context.narrative.message).toMatch(/cancelled/i);
@@ -604,7 +597,7 @@ describe("getPaymentLinkContext", () => {
       { kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: "cancel-card-shortfall:booking-1", status: "COMPLETED" },
     ] as never);
 
-    const context = await getPaymentLinkContext(RAW_TOKEN, noReview());
+    const context = await getPaymentLinkContext(RAW_TOKEN);
 
     expect(context.narrative.message).toContain("$40.00 was refunded to you by bank transfer");
   });
@@ -627,7 +620,7 @@ describe("getPaymentLinkContext", () => {
       { id: "op-1", idempotencyKey: "capacity_claim_failed_refund_recovery_booking-1_pi_1", status: "FAILED", attempts: 5, nextRetryAt: null },
     ] as never);
 
-    const context = await getPaymentLinkContext(RAW_TOKEN, noReview());
+    const context = await getPaymentLinkContext(RAW_TOKEN);
 
     expect(context.narrative.message).toContain("$120.00 is being refunded to you; the club will be in touch about the card refund.");
     expect(context.narrative.message).not.toContain("on its way");
@@ -667,313 +660,10 @@ describe("getPaymentLinkContext", () => {
       ] as never);
       givenCardRefundPaidInPart(fakes, { bookingId: "booking-1", refundCents: 12000, paidBackCents: 4000, restClosed });
 
-      const context = await getPaymentLinkContext(RAW_TOKEN, noReview());
+      const context = await getPaymentLinkContext(RAW_TOKEN);
 
       expect(context.narrative.message).toContain(`Under the cancellation policy in effect at the time, ${said}`);
     });
-  });
-});
-
-/**
- * #3194 (epic #2797): THE PAYMENT LINK MUST NOT TELL A MEMBER THEIR BOOKING IS
- * SETTLED WHILE THE CLUB IS STILL WORKING OUT WHAT THEY OWE.
- *
- * The booking's own page has said so since #3033. This page did not, because
- * `bookingHasOpenFinancialReview` is `server-only` and nobody threaded the
- * answer through - so one member got two answers about one booking, and the
- * reassuring one was the uninformed one.
- *
- * Every case here carries its CONTROL: the same fixture with the review closed
- * must produce the context this route has always produced, because "a booking
- * with no open review is completely unchanged" is an acceptance criterion and
- * not an assumption.
- */
-describe("getPaymentLinkContext under an open financial review", () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    mockedBookingEventFindMany.mockResolvedValue([] as never);
-    loadEffectiveModuleFlagsMock.mockResolvedValue({
-      xeroIntegration: true,
-      internetBankingPayments: true,
-    });
-  });
-
-  it("asks the injected reader about THIS booking, exactly once", async () => {
-    mockedFindUnique.mockResolvedValue(baseLink() as never);
-    const readOpenFinancialReview = reviewReader(false);
-
-    await getPaymentLinkContext(RAW_TOKEN, { readOpenFinancialReview });
-
-    expect(readOpenFinancialReview).toHaveBeenCalledTimes(1);
-    expect(readOpenFinancialReview).toHaveBeenCalledWith("booking-1");
-  });
-
-  it("stops a PAID booking saying there is nothing more to do", async () => {
-    mockedFindUnique.mockResolvedValue(
-      baseLink({ booking: baseBooking({ status: BookingStatus.PAID }) }) as never,
-    );
-    mockedUpdate.mockResolvedValue({} as never);
-
-    const context = await getPaymentLinkContext(RAW_TOKEN, {
-      readOpenFinancialReview: reviewReader(true),
-    });
-
-    expect(context.financialReviewPending).toBe(true);
-    expect(context.state).toBe("financial_review_pending");
-    expect(
-      `${context.narrative.message} ${context.narrative.nextStep}`,
-    ).not.toMatch(/nothing more to do/i);
-    expect(context.narrative.message).toContain(FINANCIAL_REVIEW_WORKING_IT_OUT);
-    expect(context.narrative.message).toContain(FINANCIAL_REVIEW_NOTHING_MOVED);
-    // No amount, anywhere: the epic's rule, and the post-edit total on the
-    // booking is exactly the authoritative-looking figure it forbids.
-    expect(
-      `${context.narrative.headline} ${context.narrative.message} ${context.narrative.nextStep}`,
-    ).not.toContain("$");
-  });
-
-  /*
-    THE QUESTION THIS PAGE EXISTS TO ANSWER: "did my payment go through?"
-
-    The case above has no payment event, so the paid narrative names no figure
-    and the page loses nothing by it. This one is the real member: they paid by
-    internet banking, the club recorded it, and they opened the link to check.
-    `getPaymentLinkContext` reads through `loadPaymentLinkRecord`, so a link
-    already marked used still renders - and `PaymentForm` returns to this same URL
-    after a redirect-based method, so the page is re-fetched seconds after paying
-    on it.
-
-    Before #3194's fix the whole page was the standalone review narrative, which
-    says nothing about a payment: same member, same booking, minutes apart, the
-    payment confirmed on the way in and unmentioned on the way back.
-  */
-  it("still confirms the payment on a PAID booking under review", async () => {
-    mockedFindUnique.mockResolvedValue(
-      baseLink({ booking: baseBooking({ status: BookingStatus.PAID }) }) as never,
-    );
-    mockedUpdate.mockResolvedValue({} as never);
-    mockedBookingEventFindMany.mockResolvedValue([
-      {
-        type: BookingEventType.MEMBER_PAID,
-        occurredAt: new Date("2026-06-20T02:00:00.000Z"),
-        amountCents: 12000,
-        reason: null,
-        snapshot: null,
-      },
-    ] as never);
-
-    const context = await getPaymentLinkContext(RAW_TOKEN, {
-      readOpenFinancialReview: reviewReader(true),
-    });
-
-    expect(context.state).toBe("financial_review_pending");
-    expect(context.narrative.headline).toBe("Payment received");
-    expect(context.narrative.message).toContain(
-      "we've received your payment of $120.00",
-    );
-    // And the review is disclosed in the same breath, with the sentence that
-    // keeps the two amounts apart.
-    expect(context.narrative.message).toContain(
-      FINANCIAL_REVIEW_NOT_IN_THAT_FIGURE,
-    );
-    expect(context.narrative.message).toContain(FINANCIAL_REVIEW_WORKING_IT_OUT);
-    expect(
-      `${context.narrative.message} ${context.narrative.nextStep}`,
-    ).not.toMatch(/nothing more to do/i);
-    // Exactly one figure: money the club HAS. No amount is invented for the
-    // change, which is the thing nobody knows yet.
-    expect(context.narrative.message.match(/\$/g)).toHaveLength(1);
-  });
-
-  it("CONTROL: the same paid booking with no review says only that it is paid", async () => {
-    mockedFindUnique.mockResolvedValue(
-      baseLink({ booking: baseBooking({ status: BookingStatus.PAID }) }) as never,
-    );
-    mockedUpdate.mockResolvedValue({} as never);
-    mockedBookingEventFindMany.mockResolvedValue([
-      {
-        type: BookingEventType.MEMBER_PAID,
-        occurredAt: new Date("2026-06-20T02:00:00.000Z"),
-        amountCents: 12000,
-        reason: null,
-        snapshot: null,
-      },
-    ] as never);
-
-    const context = await getPaymentLinkContext(RAW_TOKEN, noReview());
-
-    expect(context.state).toBe("paid");
-    expect(context.narrative.message).toContain(
-      "we've received your payment of $120.00",
-    );
-    expect(context.narrative.message).not.toContain(
-      FINANCIAL_REVIEW_NOT_IN_THAT_FIGURE,
-    );
-    expect(context.narrative.nextStep).toMatch(/nothing more to do/i);
-  });
-
-  it("CONTROL: the same PAID booking with no open review is unchanged", async () => {
-    mockedFindUnique.mockResolvedValue(
-      baseLink({ booking: baseBooking({ status: BookingStatus.PAID }) }) as never,
-    );
-    mockedUpdate.mockResolvedValue({} as never);
-
-    const context = await getPaymentLinkContext(RAW_TOKEN, noReview());
-
-    expect(context.financialReviewPending).toBe(false);
-    expect(context.state).toBe("paid");
-    expect(context.narrative.nextStep).toMatch(/nothing more to do/i);
-  });
-
-  /*
-    THE CASE THAT COSTS A MEMBER THEIR BOOKING IF IT IS GOT WRONG.
-
-    A CONFIRMED-unpaid booking can carry an open review: one edit can surrender
-    nights that cannot be valued while adding nights that price normally. The
-    booking's stored price is still due and this link is the only way this member
-    can pay it - though that stored price is the PRE-change one, which is why the
-    wording says so rather than presenting it as settled (#3194 fix round).
-
-    If the review flag were allowed to decide whether the
-    page can take money, they would be shown a card saying "pay below" with
-    nothing below it, pay nothing, and lose the booking when the hold expired -
-    while not one cent of the money under review had moved either way.
-  */
-  it("keeps a CONFIRMED-unpaid booking payable, with the review disclosed", async () => {
-    mockedFindUnique.mockResolvedValue(
-      baseLink({
-        booking: baseBooking({ status: BookingStatus.CONFIRMED }),
-      }) as never,
-    );
-
-    const context = await getPaymentLinkContext(RAW_TOKEN, {
-      readOpenFinancialReview: reviewReader(true),
-    });
-
-    expect(context.financialReviewPending).toBe(true);
-    expect(context.state).toBe("financial_review_pending");
-    // The payment card's own data survives intact.
-    expect(context.payable).not.toBeNull();
-    expect(context.payable?.amountCents).toBe(12000);
-    expect(context.payable?.status).toBe(BookingStatus.CONFIRMED);
-    expect(context.payable?.internetBankingReference).toBe("BOOKING-BOOKING-");
-    // And both facts are in the wording: the amount due, and - since the #3194
-    // fix round - that the amount is the one from BEFORE this member's change,
-    // because a parked edit writes `finalPriceCents` back unchanged while saving
-    // the new dates and deleting the departing guest's row. "Not part of that
-    // figure" is the sentence for money already RECEIVED, which cannot go stale.
-    expect(context.narrative.message).toContain("$120.00");
-    expect(context.narrative.message).toContain(
-      FINANCIAL_REVIEW_AMOUNT_PREDATES_THE_CHANGE,
-    );
-    expect(context.narrative.message).not.toContain(
-      FINANCIAL_REVIEW_NOT_IN_THAT_FIGURE,
-    );
-  });
-
-  it("CONTROL: the same CONFIRMED booking with no open review is unchanged", async () => {
-    mockedFindUnique.mockResolvedValue(
-      baseLink({
-        booking: baseBooking({ status: BookingStatus.CONFIRMED }),
-      }) as never,
-    );
-
-    const context = await getPaymentLinkContext(RAW_TOKEN, noReview());
-
-    expect(context.state).toBe("payable");
-    expect(context.payable?.amountCents).toBe(12000);
-    expect(context.narrative.message).not.toContain(
-      FINANCIAL_REVIEW_NOT_IN_THAT_FIGURE,
-    );
-    expect(context.narrative.message).not.toContain(
-      FINANCIAL_REVIEW_AMOUNT_PREDATES_THE_CHANGE,
-    );
-  });
-
-  it("keeps the fresh-link offer on an expired link that is under review", async () => {
-    mockedFindUnique.mockResolvedValue(
-      baseLink({ expiresAt: new Date("2000-01-01T00:00:00.000Z") }) as never,
-    );
-
-    const context = await getPaymentLinkContext(RAW_TOKEN, {
-      readOpenFinancialReview: reviewReader(true),
-    });
-
-    // The wording state moves; the LINK's own state does not, and the member
-    // still needs the button that emails them a new one.
-    expect(context.state).toBe("financial_review_pending");
-    expect(context.canRequestFreshLink).toBe(true);
-    expect(context.narrative.message).toMatch(/expired/i);
-    expect(context.narrative.message).toContain(FINANCIAL_REVIEW_WORKING_IT_OUT);
-  });
-
-  it("leaves a CANCELLED booking's own narrative in charge", async () => {
-    mockedFindUnique.mockResolvedValue(
-      baseLink({
-        booking: baseBooking({ status: BookingStatus.CANCELLED }),
-      }) as never,
-    );
-
-    const context = await getPaymentLinkContext(RAW_TOKEN, {
-      readOpenFinancialReview: reviewReader(true),
-    });
-
-    // What happened to the booking outranks the review, which assumes a stay
-    // that is still going ahead (#3033's ordering, unchanged here).
-    expect(context.state).toBe("cancelled_pre_payment");
-    expect(context.financialReviewPending).toBe(true);
-  });
-
-  /*
-    WHAT THIS CHECKS, EXACTLY (renamed in review, #3194): that this module hands
-    the review answer to the shared resolver and then adds NO WORDING OF ITS OWN.
-    Both sides below are the same pure function over the same facts, so it is a
-    pin on `payment-link-context.ts`, not on the booking-detail page - it renders none of
-    that page and would not notice a change to it.
-
-    It is kept rather than deleted because the second assertion gives it teeth:
-    the same resolver asked WITHOUT the review returns something different, so a
-    payment link that stopped threading the flag - or that composed its own
-    sentences on top - fails here rather than passing on a tautology.
-
-    The claim the acceptance criteria actually rest on, that the two SURFACES
-    cannot come to say different things, is held by
-    `booking-financial-review-copy.test.ts`, which derives what each narrative
-    adds and pins the pay page's own composition against it.
-  */
-  it("hands the review flag to the shared resolver and adds no wording of its own", async () => {
-    const booking = baseBooking({ status: BookingStatus.PAID });
-    mockedFindUnique.mockResolvedValue(baseLink({ booking }) as never);
-    mockedUpdate.mockResolvedValue({} as never);
-
-    const context = await getPaymentLinkContext(RAW_TOKEN, {
-      readOpenFinancialReview: reviewReader(true),
-    });
-
-    const resolverInput = {
-      club: bindClubTime(requireClubTimeZone("Pacific/Auckland"), CLUB_FORMAT_TEST),
-      booking: {
-        status: booking.status,
-        finalPriceCents: booking.finalPriceCents,
-        amountOwed: { owedCents: booking.finalPriceCents, dueCents: booking.finalPriceCents, appliedCreditCents: 0 },
-        checkIn: booking.checkIn,
-        checkOut: booking.checkOut,
-        firstName: booking.member.firstName,
-        adminReviewStatus: null,
-        adminReviewNotes: null,
-        adminReviewReason: null,
-      },
-      events: [],
-    };
-
-    expect(context.narrative).toEqual(
-      resolveBookingNarrative({ ...resolverInput, financialReviewPending: true }, CLUB_FORMAT_TEST),
-    );
-    // The flag really reached it: the same facts without the review resolve to
-    // different wording, so this cannot pass on a dropped flag.
-    expect(context.narrative).not.toEqual(
-      resolveBookingNarrative({ ...resolverInput, financialReviewPending: false }, CLUB_FORMAT_TEST),
-    );
   });
 });
 
@@ -1028,7 +718,7 @@ describe("reissuePaymentLinkForToken", () => {
     mockedFindUnique.mockResolvedValue(
       baseLink({ booking: { ...record.booking, status: BookingStatus.PAYMENT_PENDING } }) as never,
     );
-    const context = await getPaymentLinkContext(RAW_TOKEN, noReview());
+    const context = await getPaymentLinkContext(RAW_TOKEN);
     expect(context.payable?.amountCents).toBe(32500);
   });
 
@@ -1501,6 +1191,68 @@ describe("createPaymentIntentForPaymentLink", () => {
     );
     expect(queueXeroInvoiceForPaidBookingMock).toHaveBeenCalledWith({
       bookingId: "booking-1",
+    });
+  });
+
+  // #5433 (the card recovery doors): the recovery of a capture whose webhook was
+  // missed owes the confirmation, as the webhook would have; the webhook arriving
+  // later reads already_paid and sends nothing (paid-booking-confirmation.realdb.test.ts).
+  describe("#5433: the payment-link recovery owes the booking confirmation", () => {
+    function recover(paymentStatus: PaymentStatus = PaymentStatus.PENDING) {
+      mockedFindUnique.mockResolvedValue(
+        baseLink({ booking: baseBooking({ payment: { id: "pay-1", stripePaymentIntentId: "pi_existing", status: paymentStatus } }) }) as never,
+      );
+      mockedGetPaymentIntent.mockResolvedValue({ id: "pi_existing", status: "succeeded", client_secret: "secret_existing", currency: "nzd", amount: 12000, payment_method: "pm_123" } as never);
+      return createPaymentIntentForPaymentLink(RAW_TOKEN);
+    }
+
+    it("asks the settle to record the confirmation as owed, and delivers the marker once after the invoice is queued", async () => {
+      mockedMarkSucceeded.mockResolvedValue({ outcome: "paid", bookingId: "booking-1", bumpedBookingIds: [], paidConfirmation: confirmation.marker } as never);
+
+      await expect(recover()).resolves.toEqual({ type: "alreadyPaid" });
+      expect(mockedMarkSucceeded).toHaveBeenCalledWith(expect.objectContaining({ owesPaidConfirmation: true }));
+      expect(confirmation.deliver).toHaveBeenCalledTimes(1);
+      expect(confirmation.deliver).toHaveBeenCalledWith(confirmation.marker, CLUB_FORMAT_TEST, "payment-link");
+      expect(confirmation.sendUnrecorded).not.toHaveBeenCalled();
+      expect(confirmation.deliver.mock.invocationCallOrder[0]).toBeGreaterThan(queueXeroInvoiceForPaidBookingMock.mock.invocationCallOrder[0]!);
+    });
+
+    it("a fresh paid settle whose marker could not be keyed sends the confirmation unkeyed", async () => {
+      mockedMarkSucceeded.mockResolvedValue({ outcome: "paid", bookingId: "booking-1", bumpedBookingIds: [], paidConfirmation: null } as never);
+
+      await expect(recover()).resolves.toEqual({ type: "alreadyPaid" });
+      expect(confirmation.deliver).not.toHaveBeenCalled();
+      expect(confirmation.sendUnrecorded).toHaveBeenCalledWith("booking-1", CLUB_FORMAT_TEST, "payment-link");
+    });
+
+    it.each(["already_paid", "duplicate_capture_refunded", "duplicate_capture_kept"] as const)(
+      "a settle another payment already made (%s) sends nothing; the invoice queue is unchanged",
+      async (outcome) => {
+        mockedMarkSucceeded.mockResolvedValue({ outcome, bookingId: "booking-1", bumpedBookingIds: [] } as never);
+
+        await expect(recover()).resolves.toEqual({ type: "alreadyPaid" });
+        expect(queueXeroInvoiceForPaidBookingMock).toHaveBeenCalledTimes(1);
+        expect(confirmation.deliver).not.toHaveBeenCalled();
+        expect(confirmation.sendUnrecorded).not.toHaveBeenCalled();
+      },
+    );
+
+    it("a payment already recorded as succeeded settles nothing here and sends nothing", async () => {
+      mockedFindPaymentTransaction.mockResolvedValueOnce({ status: PaymentStatus.SUCCEEDED } as never);
+
+      await expect(recover(PaymentStatus.SUCCEEDED)).resolves.toEqual({ type: "alreadyPaid" });
+      expect(mockedMarkSucceeded).not.toHaveBeenCalled();
+      expect(queueXeroInvoiceForPaidBookingMock).toHaveBeenCalledTimes(1);
+      expect(confirmation.deliver).not.toHaveBeenCalled();
+      expect(confirmation.sendUnrecorded).not.toHaveBeenCalled();
+    });
+
+    it("a capacity-race cancellation sends no confirmation", async () => {
+      mockedMarkSucceeded.mockResolvedValue({ outcome: "cancelled_refunded", bookingId: "booking-1", bumpedBookingIds: [] } as never);
+
+      await expect(recover()).rejects.toMatchObject({ kind: "cancelled_refunded" });
+      expect(confirmation.deliver).not.toHaveBeenCalled();
+      expect(confirmation.sendUnrecorded).not.toHaveBeenCalled();
     });
   });
 
@@ -2487,6 +2239,27 @@ describe("issueSplitGuestPaymentLink (#1967)", () => {
     });
   });
 
+  it("reports a lost email hand-over (#5298) as transient, not an undeliverable address", async () => {
+    mockedBookingFindUnique
+      .mockResolvedValueOnce(splitChild() as never)
+      .mockResolvedValueOnce({ status: BookingStatus.PENDING } as never);
+    mockedPaymentLinkFindFirst.mockResolvedValue(null);
+    mockedPaymentLinkCreate.mockResolvedValue({ id: "pl-fresh" } as never);
+    vi.mocked(sendSplitGuestPaymentLinkEmail).mockResolvedValueOnce({
+      status: "handover_lost",
+      emailLogId: "log-1",
+    } as never);
+
+    expect(await issueSplitGuestPaymentLink("child-1", CLUB_FORMAT_TEST)).toEqual({
+      outcome: "transient_failure",
+    });
+    expect(mockedUpdateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ id: "pl-fresh", revokedAt: null }),
+      })
+    );
+  });
+
   it("reports a confirmed COPY as withheld, which is the deliberate bucket", async () => {
     /*
       Not transient: a copy is a copy until somebody re-declares it, so "try again
@@ -2527,6 +2300,93 @@ describe("issueSplitGuestPaymentLink (#1967)", () => {
         where: expect.objectContaining({ id: "pl-fresh" }),
       })
     );
+  });
+  // #5433 PR 4, round 2, item 4: the owed link's recovery passes `recordOwed`,
+  // which runs inside the re-issue's own transaction. The double stages the
+  // transaction's writes and applies them only when the callback resolves, as
+  // PostgreSQL commits or rolls back.
+  describe("prepareSplitGuestPaymentLinkReissue with recordOwed (#5433)", () => {
+    function stagingTransaction() {
+      const committed: string[] = [];
+      const order: string[] = [];
+      mockedTransaction.mockImplementation(async (arg: unknown) => {
+        const staged: string[] = [];
+        const tx = {
+          booking: { findUnique: mockedBookingFindUnique },
+          paymentLink: {
+            findFirst: mockedPaymentLinkFindFirst,
+            create: vi.fn(async () => {
+              staged.push("mint");
+              order.push("mint");
+              return { id: "pl-new" };
+            }),
+            updateMany: vi.fn(async () => {
+              staged.push("revoke");
+              order.push("revoke");
+              return { count: 1 };
+            }),
+          },
+          owedNotice: { createMany: vi.fn(async () => (staged.push("marker"), order.push("marker"), { count: 1 })) },
+        };
+        const value = await (arg as (t: typeof tx) => Promise<unknown>)(tx);
+        committed.push(...staged);
+        return value;
+      });
+      return { committed, order };
+    }
+
+    it("runs recordOwed as the transaction's last write, after the revoke and the mint, and hands back what it recorded", async () => {
+      const { committed, order } = stagingTransaction();
+      mockedBookingFindUnique.mockResolvedValueOnce(splitChild() as never).mockResolvedValueOnce({ status: BookingStatus.PENDING } as never);
+      mockedPaymentLinkFindFirst.mockResolvedValue(null);
+      const recordOwed = vi.fn(async (tx: { owedNotice: { createMany: () => Promise<unknown> } }, minted: { paymentLinkId: string }) => {
+        await tx.owedNotice.createMany();
+        return `marker-for-${minted.paymentLinkId}`;
+      });
+
+      const prepared = await prepareSplitGuestPaymentLinkReissue("child-1", recordOwed as never);
+
+      expect(prepared).toMatchObject({ kind: "minted", minted: { paymentLinkId: "pl-new" }, owed: "marker-for-pl-new" });
+      expect(order).toEqual(["revoke", "mint", "marker"]);
+      expect(committed).toEqual(["revoke", "mint", "marker"]);
+      expect(sendSplitGuestPaymentLinkEmail).not.toHaveBeenCalled();
+    });
+
+    it("rolls back the revoke and the mint when the marker insert fails", async () => {
+      const { committed } = stagingTransaction();
+      mockedBookingFindUnique.mockResolvedValueOnce(splitChild() as never).mockResolvedValueOnce({ status: BookingStatus.PENDING } as never);
+      mockedPaymentLinkFindFirst.mockResolvedValue(null);
+      const recordOwed = vi.fn(async () => {
+        throw new Error("OwedNotice insert failed");
+      });
+
+      await expect(prepareSplitGuestPaymentLinkReissue("child-1", recordOwed)).rejects.toThrow("OwedNotice insert failed");
+
+      expect(committed).toEqual([]);
+    });
+
+    it.each([
+      ["just_sent", () => {
+        mockedBookingFindUnique.mockResolvedValueOnce(splitChild() as never).mockResolvedValueOnce({ status: BookingStatus.PENDING } as never);
+        mockedPaymentLinkFindFirst.mockResolvedValue({ id: "pl-active", createdAt: new Date() } as never);
+      }],
+      ["not_payable", () => {
+        mockedBookingFindUnique.mockResolvedValueOnce(splitChild() as never).mockResolvedValueOnce({ status: BookingStatus.CANCELLED } as never);
+      }],
+      ["withheld", () => {
+        mockedBookingFindUnique.mockResolvedValueOnce(splitChild({ noEmails: true }) as never);
+      }],
+    ])("never calls recordOwed when the re-issue answers %s", async (kind, arrange) => {
+      const { committed } = stagingTransaction();
+      arrange();
+      const recordOwed = vi.fn();
+
+      const prepared = await prepareSplitGuestPaymentLinkReissue("child-1", recordOwed);
+
+      expect(prepared).toEqual({ kind });
+      expect(recordOwed).not.toHaveBeenCalled();
+      expect(committed).toEqual([]);
+    });
   });
 });
 

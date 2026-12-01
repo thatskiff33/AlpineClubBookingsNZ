@@ -25,11 +25,13 @@ import {
   GRANT_ACCOUNT_MISSING_MESSAGE,
   type AdminCreditGrantAccount,
 } from "@/lib/admin-credit-grant-account";
-import { assertDeductionLeavesNotedCreditUntouched, enqueueAdminGrantCreditNote } from "@/lib/admin-grant-credit-note";
+import { enqueueAdminGrantCreditNote } from "@/lib/admin-grant-credit-note";
 import { buildXeroIdempotencyKey, startXeroSyncOperation } from "@/lib/xero-sync";
 import { XERO_OUTBOX_APPLIED_CREDIT_DEALLOCATION_TYPE } from "@/lib/xero-operation-outbox-payload";
 import { repairLegacyAppliedCreditNoteAllocationsForBooking } from "@/lib/xero-applied-credit-allocation-repair";
 import { assertNoAppliedCreditDeallocationFence } from "@/lib/xero-applied-credit-operation-serialization";
+import { handBackRestoredCashCredit, markCashSlicesReturning, type CashReturnClearing } from "@/lib/xero-cash-credit-slices";
+import { loadBookingClearingCoverage } from "@/lib/invoice-clearing-amount";
 import {
   assertGrantAccountMatchesAmount,
   assertMatchingIdempotentAdjustmentRequest,
@@ -42,6 +44,7 @@ import {
   validateCreditApplicationAgainstBalance,
   validateNegativeAdjustmentAgainstBalance,
 } from "@/lib/policies/member-credit";
+import { auditQueuedDeductionApproval, creditDeductedDisclosureText, reserveNotedCreditDeduction } from "@/lib/admin-credit-deduction-reserve";
 import { cancellationCreditDescription } from "@/lib/cancellation-settled-money";
 
 const MEMBER_CREDIT_LOCK_NAMESPACE = "member-credit-ledger";
@@ -510,7 +513,7 @@ export async function giveBackAppliedCredit(
   const givenBackCents = Math.max(0, Math.min(appliedCreditCents, await giveBackCentsOf(appliedCreditCents, payment)));
   if (givenBackCents <= 0) return { appliedCreditCents, givenBackCents: 0, payment };
 
-  await tx.memberCredit.create({
+  const givenBack = await tx.memberCredit.create({
     data: {
       memberId,
       amountCents: givenBackCents,
@@ -521,6 +524,7 @@ export async function giveBackAppliedCredit(
     },
   });
   await syncBookingLedgerCredits({ bookingId, store: tx });
+  await markCashSlicesReturning(tx, { bookingId, cents: givenBackCents, creditRowId: givenBack.id, cause: "give-back" }); // #5204
 
   // Never on a CANCELLED booking: its invoice stands as the cancellation left
   // it, and releasing credit allocated against it would reopen it with an
@@ -535,7 +539,8 @@ export async function giveBackAppliedCredit(
       where: { appliedToBookingId: bookingId },
       _sum: { amountCents: true },
     });
-    const targetAppliedCents = appliedCreditCents - givenBackCents;
+    // #5204: overpayment cents still held cover their share; the hand-back above took them first.
+    const targetAppliedCents = appliedCreditCents - givenBackCents - (await loadBookingClearingCoverage(tx, bookingId)).xeroAllocatedCashCreditCents;
     if ((allocated._sum.amountCents ?? 0) > targetAppliedCents) {
       const correlationKey = buildXeroIdempotencyKey(
         "booking", bookingId, "applied-credit-deallocation", targetAppliedCents, "v1"
@@ -606,7 +611,8 @@ export async function applyCreditToBooking(
  * the tiered restore amount so the applied-credit slice is penalised by the same
  * cancellation tier as the card slice. When omitted, the FULL applied total is
  * restored — the payment-reconciliation `capacity_failed` system void relies on
- * this default (a system void must never penalise the member).
+ * this default (a system void must never penalise the member). `cashReturn`
+ * (#5204): set only by a caller that raises its own clearing note afterwards.
  *
  * Idempotency (#1636): the restore row carries `restoredFromBookingId = bookingId`,
  * a nullable-unique key that only this function sets, so at most ONE restore row
@@ -633,7 +639,8 @@ export async function restoreCreditFromBooking(
   memberId: string,
   bookingId: string,
   tx?: Prisma.TransactionClient,
-  restoreAmountCentsOverride?: number
+  restoreAmountCentsOverride?: number,
+  cashReturn?: CashReturnClearing,
 ): Promise<number> {
   const db = tx || prisma;
   // #3792: the member ledger lock, before the read, so the inbound Xero
@@ -696,7 +703,7 @@ export async function restoreCreditFromBooking(
   if (inserted.count === 0) {
     return 0;
   }
-
+  await handBackRestoredCashCredit(tx, bookingId, amount, cashReturn); // #5204: overpayment cents go back with it, same tx
   return amount;
 }
 
@@ -947,7 +954,6 @@ export async function createAdminAdjustmentRequest(
   try {
     const request = await prisma.$transaction(async (tx) => {
       await lockMemberCreditLedger(memberId, tx);
-      await assertDeductionLeavesNotedCreditUntouched(memberId, amountCents, tx);
 
       const createdRequest = await tx.adminCreditAdjustmentRequest.create({
         data: {
@@ -1066,7 +1072,6 @@ export async function reviewAdminAdjustmentRequest(
     }
 
     if (decision === "APPROVE") {
-      await assertDeductionLeavesNotedCreditUntouched(request.memberId, request.amountCents, tx);
       validateAdjustmentAmount(request.amountCents);
       await validateNegativeAdjustmentBalance(
         request.memberId,
@@ -1116,10 +1121,15 @@ export async function reviewAdminAdjustmentRequest(
         decision,
         request,
         credit: null,
+        correctionId: null,
       };
     }
 
-    const credit = await tx.memberCredit.create({
+    const reservation = request.amountCents < 0
+      ? await reserveNotedCreditDeduction(tx, { ...request, approvedById: adminId })
+      : null;
+    const correctionId = reservation?.correctionId ?? null;
+    const credit = reservation?.credit ?? await tx.memberCredit.create({
       data: {
         memberId: request.memberId,
         amountCents: request.amountCents,
@@ -1139,7 +1149,7 @@ export async function reviewAdminAdjustmentRequest(
       });
     }
 
-    await createAuditLog(
+    if (!correctionId) await createAuditLog(
       {
         action: "member.credit.adjustment.approve",
         category: "payment",
@@ -1170,17 +1180,20 @@ export async function reviewAdminAdjustmentRequest(
           text:
             request.amountCents >= 0
               ? `Credit of ${formatCents(request.amountCents, format)} added to your account. Reason: ${request.description}`
-              : `Credit of ${formatCents(Math.abs(request.amountCents), format)} deducted from your account. Reason: ${request.description}`,
+              : creditDeductedDisclosureText(request, format),
         },
         ipAddress,
       },
       tx
     );
+    // #5241: the member's timeline entry is written once Xero agrees, by the correction's completion.
+    else await auditQueuedDeductionApproval(tx, { request, adminId, creditId: credit.id, amount: formatAdjustmentAmount(request.amountCents, format), ipAddress });
 
     return {
       decision,
       request,
       credit,
+      correctionId,
     };
   });
 
@@ -1197,7 +1210,7 @@ export async function reviewAdminAdjustmentRequest(
       : "Admin credit adjustment rejected"
   );
 
-  if (result.decision === "APPROVE" && result.request.amountCents > 0 && result.credit) {
+  if (result.decision === "APPROVE" && result.credit) {
     void import("@/lib/xero-operation-outbox")
       .then(({ kickQueuedXeroOutboxOperationsIfConnected }) => kickQueuedXeroOutboxOperationsIfConnected())
       .catch((error: unknown) => {

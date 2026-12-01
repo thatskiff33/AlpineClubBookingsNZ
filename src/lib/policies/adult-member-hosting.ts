@@ -377,7 +377,16 @@ export function hostScopesAreSameBookingOnly(
   return enabled.length === 1 && enabled[0] === "SAME_BOOKING";
 }
 
-/** Whether a resolved consequence actually evaluates the rule. */
+/**
+ * Whether a resolved consequence actually evaluates the rule.
+ *
+ * ALSO THE QUEUEING ANSWER (#5239 follow-up, `INV-HOST-045`). Every seam that can
+ * change cover — the reconcile, confirming and membership-standing seams, the
+ * same-owner settle step and the member merge — queues a re-evaluation at every
+ * active mode, so at either consequence "no queued row" means "nothing changed",
+ * and the kiosk may show cover resting on another booking. There was a separate,
+ * `ENFORCED`-only predicate for that question; it is gone so the two cannot drift.
+ */
 export function hostingModeIsActive(
   mode: EffectiveAdultMemberHostingMode,
 ): mode is AdultMemberHostingConsequence {

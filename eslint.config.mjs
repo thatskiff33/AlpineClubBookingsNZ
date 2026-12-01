@@ -1586,6 +1586,10 @@ const AMBIENT_AUTHORITY_RESOLVERS = {
     // own name and branding, with a persisted row competing with a shipped
     // default — the same two-sources-and-a-guess as the year-end.
     "getClubIdentitySync",
+    // `financial-year.ts`. Module cache seeded by `refreshFinancialYearConfig()`,
+    // falls back to March, so a cold process answers for the shipped default.
+    // Every season derivation takes the club's resolved year-end instead (#5259).
+    "getFinancialYearEndMonth",
     // `email-theme.ts`. Module cache seeded by `primeEmailPalette()`, falls back
     // to `DEFAULT_EMAIL_PALETTE`. An unseeded worker renders a club's email in
     // the shipped colours and nothing says so.
@@ -1595,65 +1599,6 @@ const AMBIENT_AUTHORITY_RESOLVERS = {
     // names cannot see a function that reads them.
     "readEnvironmentClubTimeZoneSeed",
     "classifyEnvironmentClubTimeZoneSeed",
-  ],
-  /**
-   * NAMED, MEASURED, AND NOT YET BANNED — with the condition that promotes each
-   * one published beside it.
-   *
-   * THIS IS NOT AN EXEMPTION, and the difference is structural rather than
-   * verbal. An exemption is a FILE the arm stops applying to, it lives on
-   * `SRC_RESTRICTION_EXEMPTIONS`, and it shelters whatever else that file grows
-   * later — which is precisely how the `= APP_TIME_ZONE` default survived for
-   * months inside a lift written for a READ. `AUTHORITY_DEFAULT_RESTRICTIONS`
-   * carries no such entry, `ssot-authority-default-guard.test.ts` asserts that
-   * it never will, and nothing here changes that. A pending name is the arm
-   * declining to fire on ONE identifier anywhere in the tree, with its live
-   * count pinned in that same suite, so the count is a ratchet with a
-   * MECHANICAL trigger: delete the last default and the census fails and tells
-   * you to promote the name.
-   */
-  pending: [
-    {
-      name: "getFinancialYearEndMonth",
-      /**
-       * Two live defaults remain, and the reason each is still here is a
-       * measurement rather than reluctance. #3133 expected zero — #3116 was
-       * deleting all four in flight — and #3136 merged having fixed the money
-       * paths WITHOUT deleting them.
-       *
-       * `season-label.ts`'s `seasonSelectLabel` — thirteen non-test callers,
-       * TEN of them inside five `"use client"` files, and the value is not
-       * available in a browser at all: the cache is a module-level `let` whose
-       * only writer is `server-only`, so `getFinancialYearEndMonth()` in a
-       * client bundle returns the March default unconditionally. That module's
-       * own docblock reasons this out at length and concludes that plumbing the
-       * LABEL alone makes the screen WORSE, because `clubSeasonYear()` beside it
-       * reads the same unseeded cache and the picker would then name `(Jul-Jun)`
-       * while still selecting April-based season years. Deferring both together
-       * is coherent; finishing half is not.
-       *
-       * `financial-year.ts`'s `seasonYearOfCalendarDate` — worse, and not for
-       * its own sake. Two optional pass-throughs forward the parameter,
-       * `seasonYearOfStoredDate(value, yearEndMonth?)` and
-       * `clubSeasonYear(zone, clock?, yearEndMonth?)`, and requiring it
-       * cascades to roughly NINETY non-test call sites across booking,
-       * waitlist, quote, membership, Xero, cron and `prisma/seed.ts`. Most of
-       * them have no year-end in scope, so the change that would actually get
-       * written at each is `getFinancialYearEndMonth()` AT the call site — which
-       * satisfies the letter of this rule while reading the same cold cache, and
-       * spreads one ambient read into ninety modules. That is worse for single
-       * source of truth, not better, by the same argument this file already
-       * makes for excluding `APP_STRIPE_CURRENCY`.
-       *
-       * Promote this name — move it to `banned` above and delete its pin in
-       * `ssot-authority-default-guard.test.ts` — when both defaults are gone.
-       * Neither is deleted by threading harder; each needs a decision the arm
-       * cannot make. The year-end has to reach the browser as data the way the
-       * zone already does, through `ClubTimeSettings` and the provider, and the
-       * cascade has to be taken as its own change.
-       */
-      liveDefaults: 2,
-    },
   ],
 };
 
@@ -1714,7 +1659,7 @@ const AUTHORITY_DEFAULT_RESTRICTIONS = [
 ];
 
 /**
- * The banned and pending resolver names, for the second instrument in
+ * The banned resolver names, for the second instrument in
  * `ssot-authority-default-guard.test.ts`.
  *
  * Read from HERE rather than from a copy in the suite, for the reason

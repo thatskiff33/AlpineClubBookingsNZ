@@ -95,8 +95,11 @@ import { BOOKINGS_BOOKING_MCP_ACTIONS } from "./catalogue/bookings-bookings";
 import { BOOKINGS_REQUEST_MCP_ACTIONS } from "./catalogue/bookings-requests";
 import { BOOKINGS_REVIEW_QUEUE_MCP_ACTIONS } from "./catalogue/bookings-review-queues";
 import { BOOKINGS_SETUP_MCP_ACTIONS } from "./catalogue/bookings-setup";
+import { CONTENT_MCP_ACTIONS } from "./catalogue/content";
+import { FINANCE_MCP_ACTIONS } from "./catalogue/finance";
 import { MEMBERSHIP_MCP_ACTIONS } from "./catalogue/membership";
 import { LODGE_MCP_ACTIONS } from "./catalogue/lodge";
+import { SUPPORT_MCP_ACTIONS } from "./catalogue/support";
 
 /**
  * `read` changes none of the member's own data. A read may still touch shared
@@ -203,7 +206,7 @@ const MEMBER_ACTIONS: readonly McpAction[] = [
     id: "list_my_bookings",
     title: "List my bookings",
     summary:
-      "The signed-in member's bookings, newest stay first: the ones they made and the ones they are a guest on. `truncated` is true when there are older ones than the 200 listed. `finalPriceCents` is null on a booking someone else made, and `priceBeingChecked` means the club has not yet confirmed the figure.",
+      "The signed-in member's bookings, newest stay first: the ones they made and the ones they are a guest on. `truncated` is true when there are older ones than the 200 listed. `finalPriceCents` is null on a booking someone else made.",
     method: "GET",
     path: "/api/bookings/mine",
     kind: "read",
@@ -214,7 +217,7 @@ const MEMBER_ACTIONS: readonly McpAction[] = [
     id: "get_my_booking",
     title: "Read one of my bookings",
     summary:
-      "A summary of one booking the signed-in member made or is a guest on: dates, lodge, status, party and, for a booking they made, the price and their note. `priceBeingChecked` means the club has not yet confirmed the figure.",
+      "A summary of one booking the signed-in member made or is a guest on: dates, lodge, status, party and, for a booking they made, the price and their note.",
     method: "GET",
     path: "/api/bookings/[id]",
     params: bookingIdParams,
@@ -645,8 +648,7 @@ const MEMBER_ACTIONS: readonly McpAction[] = [
  */
 export const MCP_ACTIONS: readonly McpAction[] = [
   ...MEMBER_ACTIONS,
-  // Bookings & Beds (ALP-719), every route the `bookings` area guards bar the
-  // fresh-proof ones.
+  // Bookings & Beds (ALP-719), every route the `bookings` area guards bar the fresh-proof ones.
   ...BOOKINGS_BOOKING_MCP_ACTIONS,
   ...BOOKINGS_REQUEST_MCP_ACTIONS,
   ...BOOKINGS_REVIEW_QUEUE_MCP_ACTIONS,
@@ -655,8 +657,14 @@ export const MCP_ACTIONS: readonly McpAction[] = [
   // Membership (ALP-720), every route the `membership` area guards bar the
   // fresh-proof ones and those with a permanent reason.
   ...MEMBERSHIP_MCP_ACTIONS,
+  // Finance (ALP-721), in `catalogue/finance.ts`.
+  ...FINANCE_MCP_ACTIONS,
   // Lodge Operations (ALP-722), in `catalogue/lodge.ts`.
   ...LODGE_MCP_ACTIONS,
+  // Content (ALP-723), every route the `content` area guards bar file uploads.
+  ...CONTENT_MCP_ACTIONS,
+  // Support & System and Admin Overview (ALP-724), in `catalogue/support.ts`.
+  ...SUPPORT_MCP_ACTIONS,
 ];
 
 export const MCP_WEBSITE_ONLY_ACTIONS: readonly McpWebsiteOnlyAction[] = [

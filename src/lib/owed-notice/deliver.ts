@@ -26,7 +26,8 @@
  *
  * Stated limits:
  * - A crash during the provider call itself leaves the member's row `QUEUED`,
- *   which nothing replays (the window every inline send has).
+ *   which the stranded-email sweep flags to officers rather than replays
+ *   (`INV-INT-043`, the window every inline send has).
  * - A claim is a stamp, not a lease: a send still running a kind's whole wait
  *   after its claim, or a large clock difference between two app instances,
  *   lets a sweep claim the marker again. The member is still sent one email
@@ -239,6 +240,11 @@ export async function deliverOwedNotice<S>(
  * alerts seven days), for a kind with no reason to differ.
  */
 export const OWED_OFFICER_ALERT_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** An officers' alert's cut-off, and every kind's that shares the seven days: that long after its event. */
+export function owedOfficerAlertSendBy(marker: Pick<OwedNoticeMarker, "eventAt">): Date {
+  return new Date(marker.eventAt.getTime() + OWED_OFFICER_ALERT_MAX_AGE_MS);
+}
 
 export type OwedNoticeSweepOutcome = "delivered" | "kept" | "cleared" | "expired" | "claim-lost";
 

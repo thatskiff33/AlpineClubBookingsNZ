@@ -49,10 +49,16 @@ vi.mock("@/lib/member-subscription-defaults", async (importOriginal) => ({
   clearStaleNotRequiredRows: mocks.clearStale,
 }));
 
-vi.mock("@/lib/financial-year-server", () => ({
-  getFinancialYearResolution: mocks.getFinancialYearResolution,
-  refreshFinancialYearConfig: mocks.refreshFinancialYearConfig,
-}));
+vi.mock("@/lib/financial-year-server", async () => {
+  const { clubSeasonYear } = await import("@/lib/financial-year");
+  type ClubTimeZone = Parameters<typeof clubSeasonYear>[0];
+  return {
+    getFinancialYearResolution: mocks.getFinancialYearResolution,
+    refreshFinancialYearConfig: mocks.refreshFinancialYearConfig,
+    // The route's current season, under a March year-end (#5259).
+    clubCurrentSeasonYear: async (zone: ClubTimeZone) => clubSeasonYear(zone, undefined, 3),
+  };
+});
 
 import {
   GET as getLockoutSettings,
@@ -155,6 +161,24 @@ describe("membership lockout settings route guards (#1940)", () => {
     expect(response.status).toBe(200);
     expect(mocks.upsert).toHaveBeenCalledTimes(1);
     expect(mocks.auditLogCreate).toHaveBeenCalled();
+  });
+
+  it("answers a save with the year-end month now in effect (#5259)", async () => {
+    // The panel compares it with the month the page was drawn with, and
+    // refreshes the admin layout's season provider when the save moved it.
+    mocks.getFinancialYearResolution.mockResolvedValue({
+      overrideMonth: 6,
+      xeroMonth: null,
+      effectiveMonth: 6,
+    });
+    const response = await putLockoutSettings(
+      request({ financialYearEndMonthOverride: 6 }),
+    );
+
+    expect(response.status).toBe(200);
+    expect((await response.json()).financialYear).toEqual(
+      expect.objectContaining({ effectiveMonth: 6 }),
+    );
   });
 
   // ---------------------------------------------------------------------------
@@ -296,7 +320,6 @@ describe("membership lockout settings route: the subscription liability rule (#5
     ["only one answer", { requiredTypeAgeRule: "ALWAYS_OWES" }],
     ["the other answer alone", { liabilityAgeSource: "SEASON_END" }],
     ["half not chosen", { requiredTypeAgeRule: "ALWAYS_OWES", liabilityAgeSource: "NOT_CHOSEN" }],
-    ["age today, until part-season invoices ship", { requiredTypeAgeRule: "ALWAYS_OWES", liabilityAgeSource: "CURRENT_AGE" }],
   ])("refuses %s, writing nothing", async (_label, body) => {
     const response = await putLockoutSettings(request(body));
     expect(response.status).toBe(400);

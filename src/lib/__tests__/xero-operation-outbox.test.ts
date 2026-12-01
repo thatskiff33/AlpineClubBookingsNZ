@@ -55,6 +55,7 @@ const mocks = vi.hoisted(() => ({
   createXeroCreditNoteForModification: vi.fn(),
   allocateAppliedCreditForBooking: vi.fn(),
   deallocateExcessAppliedCreditForBooking: vi.fn(),
+  returnCashCreditForBooking: vi.fn(),
   createXeroEntranceFeeInvoice: vi.fn(),
   createXeroInvoiceForBooking: vi.fn(),
   createXeroInvoiceForGroupSettlement: vi.fn(),
@@ -67,6 +68,8 @@ const mocks = vi.hoisted(() => ({
   createXeroCardRefundReversalInvoice: vi.fn(),
   recordAdditionalCaptureReceipt: vi.fn(),
   createAdminGrantCreditNote: vi.fn(),
+  completeAdminCreditDeductionCorrection: vi.fn(),
+  createAgeUpCredit: vi.fn(),
   syncOrganisationContactDetails: vi.fn(),
   enqueueAdditionalCaptureReceiptOperation: vi.fn(),
   anchorCaptureHasReceipt: vi.fn(),
@@ -284,6 +287,9 @@ vi.mock("@/lib/xero-applied-credit-allocation", () => ({
 vi.mock("@/lib/xero-applied-credit-deallocation", () => ({
   deallocateExcessAppliedCreditForBooking: mocks.deallocateExcessAppliedCreditForBooking,
 }));
+vi.mock("@/lib/xero-cash-credit-allocation", () => ({
+  returnCashCreditForBooking: mocks.returnCashCreditForBooking,
+}));
 vi.mock("@/lib/xero-modification-credit-notes", () => ({
   createXeroCreditNoteForModification: mocks.createXeroCreditNoteForModification,
 }));
@@ -303,6 +309,14 @@ vi.mock("@/lib/organisation-xero-contact-details", () => ({
 
 vi.mock("@/lib/xero-admin-grant-credit-note", () => ({
   createAdminGrantCreditNote: mocks.createAdminGrantCreditNote,
+}));
+vi.mock("@/lib/xero-admin-credit-deduction-correction", () => ({
+  completeAdminCreditDeductionCorrection: mocks.completeAdminCreditDeductionCorrection,
+}));
+// #5190 PR 3: the worker is mocked; its scan spacing is the real one.
+vi.mock("@/lib/subscription-age-up-credit", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/subscription-age-up-credit")),
+  createAgeUpCredit: mocks.createAgeUpCredit,
 }));
 vi.mock("@/lib/additional-capture-receipt-enqueue", () => ({
   enqueueAdditionalCaptureReceiptOperation: mocks.enqueueAdditionalCaptureReceiptOperation,
@@ -520,6 +534,8 @@ describe("enqueueXeroBookingInvoiceOperation", () => {
       },
     });
     mocks.findFirstOperation.mockResolvedValue(null);
+    // The edit's marking of failed creates (#5552) finds none unless a test says so.
+    mocks.updateManyOperation.mockResolvedValue({ count: 0 });
     mocks.startXeroSyncOperation.mockResolvedValue({ id: "op_booking_1" });
   });
 
@@ -654,6 +670,105 @@ describe("enqueueXeroBookingInvoiceOperation", () => {
     );
   });
 
+  it("persists the booking edit's own instruction the same way (#5288)", async () => {
+    // The one other enqueuer that writes a value: an unlinked Internet Banking
+    // increase (`queueEditPrimaryInvoice`), whose booking-changed email is the
+    // ask. Every other edit passes null through that same call site.
+    await enqueueXeroBookingInvoiceOperation("booking_1", {
+      createdByMemberId: "admin_1",
+      invoiceEmailDelivery: "ASKED_BY_EDIT",
+    });
+
+    expect(mocks.startXeroSyncOperation).toHaveBeenCalledWith(
+      expect.objectContaining({ invoiceEmailDelivery: "ASKED_BY_EDIT" }),
+    );
+  });
+
+  describe("a create queued before the edit (#5552)", () => {
+    // The dedup lookup answers the waiting create; every other lookup (the
+    // resolved-in-Xero fence) finds nothing.
+    function waitingCreate(status: string, invoiceEmailDelivery: string | null) {
+      mocks.findFirstOperation.mockImplementation(async (args: { where?: Record<string, unknown> }) =>
+        args?.where?.correlationKey && args.where.status ? { id: "op_waiting", status, invoiceEmailDelivery } : null,
+      );
+      mocks.updateManyOperation.mockResolvedValue({ count: 1 });
+    }
+
+    // Every failed create for this booking's invoice that Xero would still
+    // email: one statement, guarded on FAILED, as an officer's Retry claims it.
+    const failedCreatesMarking = {
+      where: {
+        correlationKey: "booking:booking_1:invoice:v1",
+        direction: "OUTBOUND",
+        entityType: "INVOICE",
+        operationType: "CREATE",
+        localModel: "Payment",
+        localId: "payment_1",
+        status: "FAILED",
+        OR: [
+          { invoiceEmailDelivery: null },
+          { invoiceEmailDelivery: { notIn: ["ASKED_BY_EDIT", "WITHHELD_AT_CREATION"] } },
+        ],
+      },
+      data: { invoiceEmailDelivery: "ASKED_BY_EDIT" },
+    };
+    const waitingCreateMarkings = () =>
+      mocks.updateManyOperation.mock.calls.filter(([args]) => args.where.id === "op_waiting");
+
+    it.each([null, "SEND", "unrecognised"])(
+      "marks a waiting create recorded %s ASKED_BY_EDIT, guarded on it still being unclaimed",
+      async (recorded) => {
+        waitingCreate("PENDING", recorded);
+
+        await expect(
+          enqueueXeroBookingInvoiceOperation("booking_1", { invoiceEmailDelivery: "ASKED_BY_EDIT" }),
+        ).resolves.toMatchObject({ queueOperationId: "op_waiting" });
+
+        expect(mocks.startXeroSyncOperation).not.toHaveBeenCalled();
+        expect(mocks.updateManyOperation).toHaveBeenCalledWith({
+          where: { id: "op_waiting", status: "PENDING", invoiceEmailDelivery: recorded },
+          data: { invoiceEmailDelivery: "ASKED_BY_EDIT" },
+        });
+      },
+    );
+
+    it.each([
+      { case: "a create withheld at creation", status: "PENDING", recorded: "WITHHELD_AT_CREATION" },
+      { case: "a create already running", status: "RUNNING", recorded: null },
+    ] as const)("leaves the waiting create as it is for $case", async ({ status, recorded }) => {
+      waitingCreate(status, recorded);
+
+      await expect(
+        enqueueXeroBookingInvoiceOperation("booking_1", { invoiceEmailDelivery: "ASKED_BY_EDIT" }),
+      ).resolves.toMatchObject({ queueOperationId: "op_waiting" });
+
+      expect(waitingCreateMarkings()).toEqual([]);
+    });
+
+    it.each([
+      { case: "beside a waiting create", waiting: true },
+      { case: "before it mints a fresh one", waiting: false },
+    ])("marks every failed create ASKED_BY_EDIT, guarded on FAILED, $case", async ({ waiting }) => {
+      if (waiting) waitingCreate("PENDING", null);
+
+      await enqueueXeroBookingInvoiceOperation("booking_1", { invoiceEmailDelivery: "ASKED_BY_EDIT" });
+
+      expect(mocks.updateManyOperation).toHaveBeenCalledWith(failedCreatesMarking);
+      expect(mocks.startXeroSyncOperation).toHaveBeenCalledTimes(waiting ? 0 : 1);
+    });
+
+    it.each([
+      { case: "beside a waiting create", waiting: true },
+      { case: "with none waiting", waiting: false },
+    ])("an enqueuer with no instruction marks nothing, $case", async ({ waiting }) => {
+      if (waiting) waitingCreate("PENDING", null);
+
+      await enqueueXeroBookingInvoiceOperation("booking_1", { invoiceEmailDelivery: null });
+
+      expect(mocks.updateManyOperation).not.toHaveBeenCalled();
+    });
+  });
+
   it("records no instruction for the fifteen enqueuers with no choice to express, when nothing was recorded before (#2929)", async () => {
     // THE ONE PLACE THE LIVE POPULATION IS COUNTED. Seventeen call sites reach
     // this function; the two in `booking-create` carry the officer's answer and
@@ -670,6 +785,9 @@ describe("enqueueXeroBookingInvoiceOperation", () => {
     //
     // Recount with, and keep this list in step with:
     //   grep -rn "invoiceEmailDelivery: null" --include=*.ts src/ | grep -v __tests__
+    // The booking-edit settlement's site (`queueEditPrimaryInvoice`) is not in
+    // that grep: it passes null for every edit but #5288's unlinked Internet
+    // Banking increase, which records ASKED_BY_EDIT (the test above).
     await enqueueXeroBookingInvoiceOperation("booking_1", {
       createdByMemberId: "admin_1",
       invoiceEmailDelivery: null,
@@ -2569,15 +2687,18 @@ describe("processQueuedXeroOutboxOperations", () => {
         expect.objectContaining({ OR: expect.any(Array) }),
         expect.objectContaining({ OR: expect.any(Array) }),
         expect.objectContaining({ OR: expect.any(Array) }),
-        expect.objectContaining({ OR: expect.any(Array) }),
+        // #4431 and #5190 PR 3: the two credit-lot waits share one arm.
+        { AND: [expect.objectContaining({ OR: expect.any(Array) }), expect.objectContaining({ OR: expect.any(Array) })] },
         expect.objectContaining({ OR: expect.any(Array) }),
         expect.objectContaining({ OR: expect.any(Array) }),
       ],
       // #5228: never a row whose request names no queue type.
       NOT: NAMES_NO_QUEUE_TYPE,
     });
-    // #4299, #4369, #4431 and #5245: the pinned types, the organiser extra, the reversal, the admin grant note, and a school's contact details.
-    expect(args.where.queueType.in).toHaveLength(22);
+    // #4299, #4369, #4431, #5241, #5245, #5190 and #5204: the pinned types, the organiser extra, the reversal, the admin grant note, the deduction correction, a school's contact details, an age-up credit, and the overpayment return.
+    expect(args.where.queueType.in).toHaveLength(25);
+    expect(args.where.queueType.in).toContain("AGE_UP_CREDIT");
+    expect(args.where.queueType.in).toContain("APPLIED_CREDIT_CASH_RETURN");
     expect(args.where.queueType.in).toContain("ORGANISER_EXTRA_ADJUSTMENT");
     expect(args.where.queueType.in).toContain("CARD_REFUND_REVERSAL_INVOICE");
     expect(args.where.queueType.in).toContain("ADMIN_GRANT_CREDIT_NOTE");
@@ -2692,7 +2813,8 @@ describe("processQueuedXeroOutboxOperations", () => {
     const { BILLED_OFFSET_AWAITING_OWN_NOTE_CODE, BILLED_OFFSET_OWN_NOTE_RECHECK_MS } = await import("@/lib/unpaid-ask-billed-offset-order");
     const { ADDITIONAL_CAPTURE_RECEIPT_RECHECK_MS, ADDITIONAL_CAPTURE_RECEIPT_WAITING_CODE } = await import("@/lib/additional-capture-receipt-gate");
     const { ADMIN_GRANT_NOTE_AWAITING_RETRY_RECHECK_MS } = await import("@/lib/admin-grant-credit-note");
-    const { ADMIN_GRANT_NOTE_AWAITING_RETRY_CODE, GROUP_SETTLEMENT_INVOICE_EMAIL_DEFERRED_CODE } = await import("@/lib/xero-operation-error-codes");
+    const { ADMIN_GRANT_NOTE_AWAITING_RETRY_CODE, AGE_UP_CREDIT_AWAITING_SEASON_INVOICE_CODE, GROUP_SETTLEMENT_INVOICE_EMAIL_DEFERRED_CODE } = await import("@/lib/xero-operation-error-codes");
+    const { AGE_UP_CREDIT_SEASON_INVOICE_RECHECK_MS } = await import("@/lib/subscription-age-up-credit");
     const { GROUP_SETTLEMENT_INVOICE_EMAIL_DEFERRED_RECHECK_MS } = await import("@/lib/xero-group-settlement-invoice-outbox");
     const { XERO_TAX_CATEGORY_AWAITING_MAPPING_CODE } = await import("@/lib/xero-operation-error-codes");
     const { XERO_TAX_CATEGORY_AWAITING_MAPPING_RECHECK_MS } = await import("@/lib/xero-tax-category-hold");
@@ -2743,11 +2865,23 @@ describe("processQueuedXeroOutboxOperations", () => {
         ],
       },
       // #4431: a failed admin grant note is spaced until its retry is due.
+      // #5190 PR 3: an age-up credit waiting for its season invoice, the same way.
       {
-        OR: [
-          { lastErrorCode: null },
-          { lastErrorCode: { not: ADMIN_GRANT_NOTE_AWAITING_RETRY_CODE } },
-          { updatedAt: { lte: new Date(Date.now() - ADMIN_GRANT_NOTE_AWAITING_RETRY_RECHECK_MS) } },
+        AND: [
+          {
+            OR: [
+              { lastErrorCode: null },
+              { lastErrorCode: { not: ADMIN_GRANT_NOTE_AWAITING_RETRY_CODE } },
+              { updatedAt: { lte: new Date(Date.now() - ADMIN_GRANT_NOTE_AWAITING_RETRY_RECHECK_MS) } },
+            ],
+          },
+          {
+            OR: [
+              { lastErrorCode: null },
+              { lastErrorCode: { not: AGE_UP_CREDIT_AWAITING_SEASON_INVOICE_CODE } },
+              { updatedAt: { lte: new Date(Date.now() - AGE_UP_CREDIT_SEASON_INVOICE_RECHECK_MS) } },
+            ],
+          },
         ],
       },
       // #4919: a group invoice whose email is owed is asked for again a minute on.
@@ -3825,6 +3959,22 @@ describe("processQueuedXeroOutboxOperations dispatch domain (#1272)", () => {
       },
       handler: mocks.deallocateExcessAppliedCreditForBooking,
     },
+    // #5204: the hand-back of a booking's overpayment cents.
+    APPLIED_CREDIT_CASH_RETURN: {
+      op: {
+        id: "op_applied_credit_cash_return_1",
+        localId: "payment_1",
+        localModel: "Payment",
+        createdByMemberId: "admin_1",
+        requestPayload: {
+          queueType: "APPLIED_CREDIT_CASH_RETURN",
+          bookingId: "booking_1",
+          restorationCreditId: "credit_restored_1",
+          clearReturnedCents: true,
+        },
+      },
+      handler: mocks.returnCashCreditForBooking,
+    },
     MEMBERSHIP_CANCELLATION_CREDIT_NOTE: {
       op: {
         id: "op_membership_cancel_credit_1",
@@ -3970,6 +4120,28 @@ describe("processQueuedXeroOutboxOperations dispatch domain (#1272)", () => {
       },
       handler: mocks.createAdminGrantCreditNote,
     },
+    // #5241: the correction row is the anchor; the payload names it.
+    ADMIN_CREDIT_DEDUCTION_CORRECTION: {
+      op: {
+        id: "op_admin_deduction_1",
+        localId: "correction_1",
+        localModel: "AdminCreditDeductionCorrection",
+        createdByMemberId: "admin_1",
+        requestPayload: { queueType: "ADMIN_CREDIT_DEDUCTION_CORRECTION", correctionId: "correction_1" },
+      },
+      handler: mocks.completeAdminCreditDeductionCorrection,
+    },
+    // #5190 PR 3: the adjustment is the anchor; the worker reads it fresh.
+    AGE_UP_CREDIT: {
+      op: {
+        id: "op_age_up_credit_1",
+        localId: "adjustment_1",
+        localModel: "MemberSubscriptionAgeUpAdjustment",
+        createdByMemberId: "admin_1",
+        requestPayload: { queueType: "AGE_UP_CREDIT", adjustmentId: "adjustment_1" },
+      },
+      handler: mocks.createAgeUpCredit,
+    },
     // #5245: the school is the row's anchor; the payload is its queue type alone.
     ORGANISATION_CONTACT_DETAILS: {
       op: {
@@ -3999,6 +4171,7 @@ describe("processQueuedXeroOutboxOperations dispatch domain (#1272)", () => {
     mocks.allocateCreditNoteToInvoice.mockResolvedValue(undefined);
     mocks.allocateAppliedCreditForBooking.mockResolvedValue(undefined);
     mocks.deallocateExcessAppliedCreditForBooking.mockResolvedValue(undefined);
+    mocks.returnCashCreditForBooking.mockResolvedValue(undefined);
     mocks.createXeroMembershipCancellationCreditNote.mockResolvedValue("cn");
     mocks.syncXeroMembershipCancellationContact.mockResolvedValue({
       memberId: "member_1",
@@ -4012,6 +4185,8 @@ describe("processQueuedXeroOutboxOperations dispatch domain (#1272)", () => {
     mocks.voidXeroInvoiceForCancelledGroupSettlement.mockResolvedValue(undefined);
     mocks.createXeroMembershipSubscriptionInvoice.mockResolvedValue("inv");
     mocks.createAdminGrantCreditNote.mockResolvedValue(undefined);
+    mocks.completeAdminCreditDeductionCorrection.mockResolvedValue(undefined);
+    mocks.createAgeUpCredit.mockResolvedValue(undefined);
     mocks.syncOrganisationContactDetails.mockResolvedValue(undefined);
   });
 

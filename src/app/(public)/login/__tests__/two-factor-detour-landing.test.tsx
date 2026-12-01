@@ -360,4 +360,88 @@ describe("/login/enroll officer branch is app-only (#4618)", () => {
     const element = (await runEnroll()) as unknown as { props: { appOnly?: boolean } };
     expect(element.props.appOnly).toBeUndefined();
   });
+
+  // #4620 lock-out walk: the gate sends each of these officers here, so the
+  // page must offer the app rather than bounce them back to the gate.
+  it.each([
+    ["on emailed codes", { twoFactorEnrolled: true, twoFactorMethod: "EMAIL" }],
+    ["whose app was switched off", { twoFactorEnrolled: false, twoFactorMethod: "TOTP" }],
+    ["with the flag on and no method stored", { twoFactorEnrolled: true, twoFactorMethod: null }],
+  ])("renders the app-only panel for a required officer %s", async (_label, factor) => {
+    mockAuth.mockResolvedValue(
+      sessionUser({
+        twoFactorRequired: false,
+        officerTwoFactorRequired: true,
+        twoFactorSatisfiesOfficer: false,
+        ...factor,
+      }),
+    );
+    const element = (await runEnroll()) as unknown as { props: { appOnly?: boolean } };
+    expect(element.props.appOnly).toBe(true);
+  });
+
+  it("sends an officer whose sign-in challenge is still owed to /login/verify (ALP-810)", async () => {
+    mockAuth.mockResolvedValue(
+      sessionUser({
+        twoFactorRequired: false,
+        officerTwoFactorRequired: true,
+        twoFactorSatisfiesOfficer: true,
+        officerSignInChallenge: true,
+        twoFactorEnrolled: true,
+        hasPasskey: true,
+      }),
+    );
+    await expect(runEnroll()).rejects.toThrow(/redirect:\/login\/verify$/);
+  });
+
+  it("sends an officer who already has a qualifying factor on to their landing", async () => {
+    mockAuth.mockResolvedValue(
+      sessionUser({
+        twoFactorRequired: false,
+        officerTwoFactorRequired: true,
+        twoFactorSatisfiesOfficer: true,
+        twoFactorMethod: "TOTP",
+      }),
+    );
+    await expect(runEnroll()).rejects.toThrow("redirect:/dashboard");
+  });
+});
+
+// ALP-810 (INV-AUTH-012): a required officer with an app or a passkey is
+// challenged with the module off, and is not offered an emailed code.
+describe("/login/verify for an officer's sign-in challenge (ALP-810)", () => {
+  const officer = {
+    twoFactorRequired: false,
+    officerTwoFactorRequired: true,
+    twoFactorSatisfiesOfficer: true,
+    twoFactorEnrolled: true,
+    hasPasskey: true,
+    twoFactorMethod: "EMAIL" as const,
+  };
+
+  it("shows the challenge with the module off and turns the emailed code away", async () => {
+    mockAuth.mockResolvedValue(sessionUser({ ...officer, officerSignInChallenge: true }));
+    const element = (await runVerify()) as unknown as { props: { emailAccepted: boolean } };
+    expect(element.props.emailAccepted).toBe(false);
+  });
+
+  it("sends the same officer on once the challenge is passed", async () => {
+    mockAuth.mockResolvedValue(
+      sessionUser({ ...officer, officerSignInChallenge: true, twoFactorVerified: true }),
+    );
+    await expect(runVerify()).rejects.toThrow("redirect:/dashboard");
+  });
+
+  it("does not challenge an officer the rule does not reach with the module off", async () => {
+    mockAuth.mockResolvedValue(sessionUser({ ...officer, officerSignInChallenge: false }));
+    await expect(runVerify()).rejects.toThrow("redirect:/dashboard");
+  });
+
+  it("keeps a member's emailed code under the module", async () => {
+    mockAuth.mockResolvedValue(
+      sessionUser({ twoFactorEnrolled: true, twoFactorMethod: "EMAIL" }),
+    );
+    const element = (await runVerify()) as unknown as { props: { emailAccepted: boolean } };
+    expect(element.props.emailAccepted).toBe(true);
+  });
 });

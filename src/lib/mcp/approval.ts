@@ -13,6 +13,7 @@ import { McpGrantScope } from "@prisma/client";
 import { z } from "zod";
 
 import { hasAdminPortalAccess } from "@/lib/admin-permissions";
+import { signInChallengeOwed } from "@/lib/officer-two-factor-claims";
 
 import { MCP_CONNECTION_REFUSAL_MESSAGES, mcpConnectionRefusal } from "./connection-gate";
 import { buildMcpGrantSession } from "./grant-session";
@@ -100,6 +101,7 @@ export interface McpApprovingUser {
   readonly name?: string | null;
   readonly sessionIssuedAt?: number;
   readonly twoFactorRequired?: boolean;
+  readonly officerSignInChallenge?: boolean;
   readonly twoFactorVerified?: boolean;
 }
 
@@ -107,7 +109,8 @@ export function mcpApprovingSignIn(user: McpApprovingUser): McpApprovingSignIn |
   if (typeof user.sessionIssuedAt !== "number") return null;
   return {
     sessionIssuedAt: new Date(user.sessionIssuedAt),
-    twoFactorVerified: user.twoFactorRequired === true && user.twoFactorVerified === true,
+    // A challenge owed and passed, the module's or an officer's (ALP-810).
+    twoFactorVerified: signInChallengeOwed(user) && user.twoFactorVerified === true,
   };
 }
 

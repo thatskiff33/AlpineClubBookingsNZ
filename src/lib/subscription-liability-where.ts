@@ -2,15 +2,17 @@ import type { Prisma } from "@prisma/client";
 
 import type { CalendarDate } from "@/lib/club-time";
 import { dateOfBirthPrefilterBoundForMinAge } from "@/lib/date-of-birth-prefilter";
-import { NON_MEMBER_ROLE_VALUES, OPERATIONAL_ROLE_VALUES } from "@/lib/member-roles";
+import { ROLE_VALUES } from "@/lib/member-roles";
 import {
-  getSeasonStartCalendarDate,
-  type AgeTierSettingData,
-} from "@/lib/policies/age-tier";
+  defaultMembershipTypeKeyForRole,
+  type RoleDefaultSubscriptionBehaviors,
+} from "@/lib/membership-types";
+import type { AgeTierSettingData } from "@/lib/policies/age-tier";
 import {
   ADMIN_LIST_LIABILITY_SIDE,
-  getSeasonEndCalendarDate,
+  liabilityReferenceDate,
   liabilityRuleFor,
+  seasonChargeLiabilityRule,
   type LiabilityAgeTierSource,
   type SubscriptionLiabilitySettings,
 } from "@/lib/policies/subscription";
@@ -21,7 +23,7 @@ import {
 
 /**
  * The SQL form of "this member owes no subscription this season" (#5190): the
- * shared liability rule (`resolveMemberSubscriptionLiability`) on the side the
+ * shared liability rule (`resolveMemberSeasonLiability`) on the side the
  * admin lists show (`ADMIN_LIST_LIABILITY_SIDE`, billing until the club chooses
  * a rule — owner decision Q2, 22 Nov 2026) as a Prisma `OR` list, for the admin members list, its CSV export and the
  * subscriptions list, which filter in the database and then display the rule's
@@ -30,13 +32,18 @@ import {
  * members.
  *
  * A member's effective type is their season assignment, else their role's
- * built-in default (`effectiveSubscriptionBehavior`). No role default is
- * `BASED_ON_AGE_TIER`, so a clause that needs that type needs an assignment.
+ * default type as the club has stored it (`effectiveSubscriptionBehavior`,
+ * #5451), so each behaviour clause matches an assignment of that behaviour or
+ * no assignment and a role whose stored default has it.
  */
 export function subscriptionNotRequiredMemberConditions(input: {
   seasonYear: number;
+  /** The club's today: the day "Age today" reads the age on (#5190 PR 3). */
+  today: CalendarDate;
   ageTierSettings: AgeTierSettingData[];
   liabilitySettings: SubscriptionLiabilitySettings;
+  /** The club's stored role-default types (`loadRoleDefaultSubscriptionBehaviors`). */
+  roleDefaults: RoleDefaultSubscriptionBehaviors;
   /**
    * Whether to include the saved-row exemption clause, for a side whose rule
    * lets a saved row exempt (only booking access while the club has not
@@ -48,38 +55,57 @@ export function subscriptionNotRequiredMemberConditions(input: {
 }): Prisma.MemberWhereInput[] {
   const { seasonYear } = input;
   const rule = liabilityRuleFor(ADMIN_LIST_LIABILITY_SIDE, input.liabilitySettings);
-  const assignedBehavior = (subscriptionBehavior: "NOT_REQUIRED" | "BASED_ON_AGE_TIER") => ({
-    seasonalMembershipAssignments: {
-      some: { seasonYear, membershipType: { subscriptionBehavior } },
-    },
-  });
-  const exemptTier = exemptAgeTierWhere(
-    rule.ageSource,
-    seasonYear,
-    input.ageTierSettings,
-  );
-  return [
-    // #2149: the role's default type is NOT_REQUIRED and no assignment overrides it.
-    {
-      AND: [
-        { seasonalMembershipAssignments: { none: { seasonYear } } },
-        { role: { in: [...OPERATIONAL_ROLE_VALUES, ...NON_MEMBER_ROLE_VALUES] } },
+  type ExemptingBehavior = "NOT_REQUIRED" | "BASED_ON_AGE_TIER";
+  const effectiveBehavior = (subscriptionBehavior: ExemptingBehavior): Prisma.MemberWhereInput => {
+    const assigned: Prisma.MemberWhereInput = {
+      seasonalMembershipAssignments: {
+        some: { seasonYear, membershipType: { subscriptionBehavior } },
+      },
+    };
+    const roles = ROLE_VALUES.filter(
+      (role) => input.roleDefaults[defaultMembershipTypeKeyForRole(role)] === subscriptionBehavior,
+    );
+    if (roles.length === 0) return assigned;
+    return {
+      OR: [
+        assigned,
+        {
+          AND: [
+            { seasonalMembershipAssignments: { none: { seasonYear } } },
+            { role: { in: roles } },
+          ],
+        },
       ],
-    },
-    assignedBehavior("NOT_REQUIRED"),
+    };
+  };
+  const exemptOn = (source: LiabilityAgeTierSource) =>
+    exemptAgeTierWhere(source, seasonYear, input.today, input.ageTierSettings);
+  // `resolveMemberSeasonLiability`: under "Age today" a member is exempt for
+  // the season only when the tier today AND the season-start tier, which the
+  // season charge is billed at, are both exempt.
+  const seasonChargeSource = seasonChargeLiabilityRule(rule).ageSource;
+  const exemptTier =
+    seasonChargeSource === rule.ageSource
+      ? exemptOn(rule.ageSource)
+      : { AND: [exemptOn(rule.ageSource), exemptOn(seasonChargeSource)] };
+  return [
+    // #2149: the effective type is NOT_REQUIRED.
+    effectiveBehavior("NOT_REQUIRED"),
     // #2041 (only while NOT_CHOSEN): a BASED_ON_AGE_TIER member's saved
     // NOT_REQUIRED row.
     ...(rule.seasonRowExempts && input.includeSeasonRowExemption !== false
       ? [{
-          ...assignedBehavior("BASED_ON_AGE_TIER"),
-          subscriptions: { some: { seasonYear, status: "NOT_REQUIRED" as const } },
+          AND: [
+            effectiveBehavior("BASED_ON_AGE_TIER"),
+            { subscriptions: { some: { seasonYear, status: "NOT_REQUIRED" as const } } },
+          ],
         }]
       : []),
     // An exempt age tier: for any type when the rule lets the tier exempt a
-    // REQUIRED type, otherwise only for a BASED_ON_AGE_TIER assignment.
+    // REQUIRED type, otherwise only for a BASED_ON_AGE_TIER type.
     rule.requiredTypeAgeRule === "AGE_TIER_EXEMPTS"
       ? exemptTier
-      : { AND: [assignedBehavior("BASED_ON_AGE_TIER"), exemptTier] },
+      : { AND: [effectiveBehavior("BASED_ON_AGE_TIER"), exemptTier] },
   ];
 }
 
@@ -94,6 +120,7 @@ export function subscriptionNotRequiredMemberConditions(input: {
 function exemptAgeTierWhere(
   source: LiabilityAgeTierSource,
   seasonYear: number,
+  today: CalendarDate,
   ageTierSettings: AgeTierSettingData[],
 ): Prisma.MemberWhereInput {
   const exemptSettings = ageTierSettings.filter(
@@ -103,10 +130,7 @@ function exemptAgeTierWhere(
     ageTier: { in: [...exemptSettings.map((setting) => setting.tier), "NOT_APPLICABLE"] },
   };
   if (source === "STORED_TIER") return storedTierExempt;
-  const reference: CalendarDate =
-    source === "SEASON_START"
-      ? getSeasonStartCalendarDate(seasonYear)
-      : getSeasonEndCalendarDate(seasonYear);
+  const reference = liabilityReferenceDate(source, seasonYear, today);
   return {
     OR: [
       { AND: [{ dateOfBirth: null }, storedTierExempt] },

@@ -1,0 +1,38 @@
+Date: Sat, 28 Nov 2026 13:12:44 +1300 (NZDT)
+From: MAILER-DAEMON@mail.club.example.org (Mail Delivery System)
+Subject: Delayed Mail (still being retried)
+To: bookings@club.example.org
+Auto-Submitted: auto-replied
+MIME-Version: 1.0
+Content-Type: multipart/report; report-type=delivery-status;
+	boundary="5Ab0C1d2Efgh.1764288764/mail.club.example.org"
+Message-Id: <20261128001244.5Ab0C1d2Efgh@mail.club.example.org>
+
+--5Ab0C1d2Efgh.1764288764/mail.club.example.org
+Content-Type: text/plain; charset=utf-8
+
+This is the mail system at host mail.club.example.org.
+
+####################################################################
+# THIS IS A WARNING ONLY.  YOU DO NOT NEED TO RESEND YOUR MESSAGE. #
+####################################################################
+
+--5Ab0C1d2Efgh.1764288764/mail.club.example.org
+Content-Type: message/delivery-status
+
+Reporting-MTA: dns; mail.club.example.org
+
+Final-Recipient: rfc822; member@example.com
+Action: delayed
+Status: 4.4.1
+Will-Retry-Until: Wed, 2 Dec 2026 09:12:43 +1300 (NZDT)
+
+--5Ab0C1d2Efgh.1764288764/mail.club.example.org
+Content-Type: text/rfc822-headers
+
+From: Example Alpine Club <bookings@club.example.org>
+To: member@example.com
+Subject: Your booking is confirmed
+Message-ID: <9a8b7c6d-delayed-sample@club.example.org>
+
+--5Ab0C1d2Efgh.1764288764/mail.club.example.org--

@@ -3,7 +3,7 @@ import { createReplayWriter } from "./replay-write";
 /** Stateful, cent-based subset of Xero Accounting. No transport or credentials. */
 type Contact = { contactID: string; memberId: string };
 type Invoice = {
-  invoiceID: string; contactID: string; totalCents: number;
+  invoiceID: string; contactID: string; totalCents: number; reference?: string;
   status: "AUTHORISED" | "PAID" | "VOIDED";
 };
 type CreditNote = {
@@ -18,6 +18,8 @@ type CashCredit = {
   cashCreditID: string; kind: "OVERPAYMENT" | "PREPAYMENT"; contactID: string; date: string;
   totalCents: number; remainingCents: number; status: "AUTHORISED" | "PAID" | "VOIDED";
 };
+/** #5204: part of an overpayment or prepayment applied to one invoice. */
+type CashAllocation = { allocationID: string; cashCreditID: string; invoiceID: string; amountCents: number };
 
 export class XeroValidationError extends Error {
   readonly response;
@@ -38,6 +40,9 @@ export class XeroFake {
   private creditNotes = new Map<string, CreditNote>();
   private allocations = new Map<string, Allocation>();
   private cashCredits = new Map<string, CashCredit>();
+  private cashAllocations = new Map<string, CashAllocation>();
+  /** #5204: while set, Xero refuses to change an allocation, as after a lock date or a closed period. */
+  private periodLocked = false;
   private readonly write = createReplayWriter(() => new XeroValidationError("Idempotency key reused with different parameters"));
 
   private cents(value: number) {
@@ -59,11 +64,12 @@ export class XeroFake {
     });
   }
 
-  createInvoice(key: string, contactID: string, totalCents: number) {
+  createInvoice(key: string, contactID: string, totalCents: number, reference?: string) {
+    // The reference is not part of the replay identity: a replay returns the original document.
     return this.write(key, ["invoice", contactID, totalCents], () => {
       this.get(this.contacts, contactID);
       if (!Number.isSafeInteger(totalCents) || totalCents < 0) throw new XeroValidationError("Invoice total must be non-negative integer cents");
-      const invoice: Invoice = { invoiceID: `${this.idPrefix}invoice-${this.invoices.size + 1}`, contactID, totalCents, status: totalCents === 0 ? "PAID" : "AUTHORISED" };
+      const invoice: Invoice = { invoiceID: `${this.idPrefix}invoice-${this.invoices.size + 1}`, contactID, totalCents, reference, status: totalCents === 0 ? "PAID" : "AUTHORISED" };
       this.invoices.set(invoice.invoiceID, invoice);
       return invoice;
     });
@@ -84,7 +90,7 @@ export class XeroFake {
   }
 
   private credited(invoiceID: string) {
-    return [...this.allocations.values()].filter(a => a.invoiceID === invoiceID).reduce((n, a) => n + a.amountCents, 0);
+    return [...this.allocations.values(), ...this.cashAllocations.values()].filter(a => a.invoiceID === invoiceID).reduce((n, a) => n + a.amountCents, 0);
   }
 
   private remaining(note: CreditNote) {
@@ -191,10 +197,56 @@ export class XeroFake {
     cashCredit.remainingCents = 0;
   }
 
+  /**
+   * #5204: apply part of an overpayment or prepayment to an invoice. Xero
+   * refuses a document and invoice on different contacts (since 8 Oct 2026),
+   * more than the document holds, or more than the invoice owes.
+   */
+  allocateCashCredit(key: string, cashCreditID: string, invoiceID: string, amountCents: number) {
+    return this.write(key, ["cash-allocation", cashCreditID, invoiceID, amountCents], () => {
+      this.cents(amountCents);
+      const cashCredit = this.get(this.cashCredits, cashCreditID);
+      const invoice = this.get(this.invoices, invoiceID);
+      if (this.periodLocked) throw new XeroValidationError("The allocation date cannot be before the period lock date");
+      if (invoice.status !== "AUTHORISED" || cashCredit.status !== "AUTHORISED") throw new XeroValidationError("Document not of valid status for allocation");
+      if (invoice.contactID !== cashCredit.contactID) throw new XeroValidationError("The contact on the overpayment must match the contact on the invoice");
+      if (amountCents > cashCredit.remainingCents) throw new XeroValidationError("Allocation amount is greater than the remaining credit");
+      if (amountCents > invoice.totalCents - this.paid(invoiceID) - this.credited(invoiceID)) throw new XeroValidationError("Allocation amount is greater than amount outstanding on the invoice");
+      const allocation = { allocationID: `${this.idPrefix}cash-allocation-${this.nextAllocation++}`, cashCreditID, invoiceID, amountCents };
+      this.cashAllocations.set(allocation.allocationID, allocation);
+      cashCredit.remainingCents -= amountCents;
+      if (cashCredit.remainingCents === 0) cashCredit.status = "PAID";
+      this.refresh(invoice);
+      return allocation;
+    });
+  }
+
+  /**
+   * #5204: Xero's DELETE of one allocation. It takes no idempotency key; a
+   * second delete of the same allocation is "not found". Returns the deleted
+   * allocation, which Xero flags `IsDeleted`.
+   */
+  deleteCashAllocation(cashCreditID: string, allocationID: string) {
+    const allocation = this.get(this.cashAllocations, allocationID);
+    if (allocation.cashCreditID !== cashCreditID) throw new XeroValidationError("Object not found");
+    if (this.periodLocked) throw new XeroValidationError("The allocation cannot be deleted because it is dated before the period lock date");
+    const cashCredit = this.get(this.cashCredits, cashCreditID);
+    this.cashAllocations.delete(allocationID);
+    cashCredit.remainingCents += allocation.amountCents;
+    cashCredit.status = "AUTHORISED";
+    this.refresh(this.get(this.invoices, allocation.invoiceID));
+    return allocation;
+  }
+
+  /** #5204: lock (or unlock) the period, so allocation changes are refused. */
+  lockPeriod(locked = true) {
+    this.periodLocked = locked;
+  }
+
   /** Snapshots are detached: a retained read can arrive after a later void. */
   snapshot() {
     return structuredClone({
-      contacts: [...this.contacts.values()], cashCredits: [...this.cashCredits.values()], payments: [...this.payments.values()], allocations: [...this.allocations.values()],
+      contacts: [...this.contacts.values()], cashCredits: [...this.cashCredits.values()], cashAllocations: [...this.cashAllocations.values()], payments: [...this.payments.values()], allocations: [...this.allocations.values()],
       invoices: [...this.invoices.values()].map(i => ({ ...i, amountPaidCents: this.paid(i.invoiceID), amountCreditedCents: this.credited(i.invoiceID), amountDueCents: i.status === "VOIDED" ? 0 : i.totalCents - this.paid(i.invoiceID) - this.credited(i.invoiceID) })),
       creditNotes: [...this.creditNotes.values()].map(n => ({ ...n, remainingCreditCents: n.status === "VOIDED" ? 0 : this.remaining(n) })),
     });

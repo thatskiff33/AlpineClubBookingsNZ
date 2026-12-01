@@ -5,6 +5,7 @@ import {
   isWithinRecentAuthWindow,
   passwordSignInOwesStrongerFactor,
   RECENT_AUTH_WINDOW_MS,
+  recentAuthRefusalBody,
   recentAuthSignInCounts,
   recentAuthSignInProofFromChallengeKind,
   type RecentAuthSignInProof,
@@ -23,6 +24,17 @@ describe("recent authentication window (#4616)", () => {
   afterEach(() => {
     vi.setSystemTime(frozenTestNow());
     mockAuth.mockReset();
+  });
+
+  it("is five minutes, pinned as a number rather than read back", () => {
+    expect(RECENT_AUTH_WINDOW_MS).toBe(300_000);
+  });
+
+  it("refuses a non-finite stamp, which would otherwise never expire", () => {
+    const now = frozenTestNow().getTime();
+    // now - Infinity is -Infinity, which is inside any window.
+    expect(isWithinRecentAuthWindow(Number.POSITIVE_INFINITY, now)).toBe(false);
+    expect(isWithinRecentAuthWindow(Number.NEGATIVE_INFINITY, now)).toBe(false);
   });
 
   it("uses the frozen clock, and five minutes still passes", () => {
@@ -48,6 +60,33 @@ describe("recent authentication window (#4616)", () => {
     mockAuth.mockResolvedValue({ user: { id: "member-1" } });
     expect((await requireRecentAuth()).ok).toBe(true);
     expect(mockAuth).not.toHaveBeenCalled();
+  });
+
+  // The lost-factor reset is open under the club-wide module before the
+  // switch is on, and it keeps its fresh proof there (owner decision,
+  // 30 Nov 2026, #4620).
+  it("still checks the caller who asks for it while officer sign-in is off", async () => {
+    expect(OFFICER_SIGN_IN_ENFORCED).toBe(false);
+    const signedInAt = Date.now();
+    mockAuth.mockResolvedValue({
+      user: { id: "member-1", lastAuthenticatedAt: signedInAt },
+    });
+    expect((await requireRecentAuth({ whileReleaseOff: true })).ok).toBe(true);
+
+    vi.setSystemTime(signedInAt + RECENT_AUTH_WINDOW_MS + 1000);
+    const stale = await requireRecentAuth({ whileReleaseOff: true });
+    expect(stale.ok).toBe(false);
+    if (!stale.ok) {
+      expect(stale.response.status).toBe(403);
+      await expect(stale.response.json()).resolves.toEqual(recentAuthRefusalBody());
+    }
+
+    mockAuth.mockResolvedValue({ user: { id: "member-1" } });
+    expect((await requireRecentAuth({ whileReleaseOff: true })).ok).toBe(false);
+    mockAuth.mockResolvedValue(null);
+    const anonymous = await requireRecentAuth({ whileReleaseOff: true });
+    expect(anonymous.ok).toBe(false);
+    if (!anonymous.ok) expect(anonymous.response.status).toBe(401);
   });
 
   it("counts a password only when no authenticator is owed, and an authenticator app always", () => {
@@ -104,6 +143,14 @@ describe("recent authentication window (#4616)", () => {
     expect(owes(app, false, false)).toBe(false);
     expect(owes(passkeyOnly, false, false)).toBe(false);
     expect(owes(emailOnly, true, true)).toBe(false);
+    // Owed exactly when the factor satisfies the officer rule: a flag left on
+    // with no method stored is not an app the officer gate accepts either.
+    const flagNoMethod = { twoFactorEnabled: true, twoFactorMethod: null, hasPasskey: false };
+    expect(owes(flagNoMethod, false, true)).toBe(false);
     expect(owes(none, true, true)).toBe(false);
+    // Being a required officer never removes what the module owes: with the
+    // module on, that same flag is owed for an officer as for anyone else.
+    expect(owes(flagNoMethod, true, false)).toBe(true);
+    expect(owes(flagNoMethod, true, true)).toBe(true);
   });
 });

@@ -554,6 +554,28 @@ describe("Xero operation admin retry routes", () => {
     });
   });
 
+  it("MUTATION: refuses to mark an overpayment return non-replayable, as the booking's clearing notes wait for its retry (#5204)", async () => {
+    for (const operation of [
+      { queueType: "APPLIED_CREDIT_CASH_RETURN", requestPayload: {} },
+      // An older row carries its queue type only in the payload.
+      { queueType: null, requestPayload: { queueType: "APPLIED_CREDIT_CASH_RETURN" } },
+    ]) {
+      mocks.xeroOperationFindUnique.mockResolvedValueOnce({ id: "op_return", status: "FAILED", replayable: true, ...operation });
+
+      const response = await markNonReplayableOperation(
+        new NextRequest("http://localhost", { method: "POST", body: JSON.stringify({ reason: "Gave up on it." }) }),
+        { params: Promise.resolve({ id: "op_return" }) }
+      );
+
+      expect(response.status).toBe(409);
+      await expect(response.json()).resolves.toEqual({
+        error: "An overpayment return cannot be marked non-replayable: the booking's clearing notes wait for it. Resolve the cause in Xero, then retry it.",
+      });
+    }
+    expect(mocks.xeroOperationUpdateMany).not.toHaveBeenCalled();
+    expect(mocks.createAuditLog).not.toHaveBeenCalled();
+  });
+
   it("MUTATION: answers 409 and audits nothing when a retry claimed the row after the route read it (#4256)", async () => {
     // The route read FAILED; a retry's claim then moved it to RUNNING, so the
     // status-guarded write matches nothing.
@@ -643,8 +665,8 @@ describe("Xero operation admin retry routes", () => {
       body: JSON.stringify({ reason: "Credit note raised by hand in Xero." }),
     });
 
-  it("refuses to resolve an applied-credit allocation or deallocation, and says to retry it (#3635)", async () => {
-    for (const queueType of ["APPLIED_CREDIT_ALLOCATION", "APPLIED_CREDIT_DEALLOCATION"]) {
+  it("refuses to resolve an applied-credit allocation, deallocation or overpayment return, and says to retry it (#3635, #5204)", async () => {
+    for (const queueType of ["APPLIED_CREDIT_ALLOCATION", "APPLIED_CREDIT_DEALLOCATION", "APPLIED_CREDIT_CASH_RETURN"]) {
       mocks.xeroOperationUpdateMany.mockClear();
       mocks.xeroOperationFindUnique.mockResolvedValueOnce({
         id: "op_credit",
@@ -918,7 +940,7 @@ describe("Xero operation admin retry routes", () => {
       count: where.lastErrorCode === "PARTIAL_REPAIR_RUNNING" || where.lastErrorCode === "REFUND_NOTE_UNRECORDED" ? 0 : 3,
     }));
 
-    const response = await resetStaleRunning();
+    const response = await resetStaleRunning(new Request("http://localhost/api/admin/xero/operations/reset-stale-running", { method: "POST" }));
 
     expect(response.status).toBe(200);
     expect(mocks.xeroOperationUpdateMany).toHaveBeenCalledWith(
@@ -985,7 +1007,7 @@ describe("Xero operation admin retry routes", () => {
     });
     mocks.createAuditLog.mockRejectedValue(new Error("audit insert failed"));
 
-    const response = await resetStaleRunning();
+    const response = await resetStaleRunning(new Request("http://localhost/api/admin/xero/operations/reset-stale-running", { method: "POST" }));
 
     expect(response.status).toBe(500);
     expect(row.status).toBe("RUNNING");
@@ -996,7 +1018,7 @@ describe("Xero operation admin retry routes", () => {
   it("writes no audit row when no operation was stale", async () => {
     mocks.xeroOperationUpdateMany.mockResolvedValue({ count: 0 });
 
-    const response = await resetStaleRunning();
+    const response = await resetStaleRunning(new Request("http://localhost/api/admin/xero/operations/reset-stale-running", { method: "POST" }));
 
     expect(response.status).toBe(200);
     expect(mocks.createAuditLog).not.toHaveBeenCalled();
@@ -1007,7 +1029,7 @@ describe("Xero operation admin retry routes", () => {
       count: where.lastErrorCode === "PARTIAL_REPAIR_RUNNING" ? 1 : where.lastErrorCode === "REFUND_NOTE_UNRECORDED" ? 0 : 2,
     }));
 
-    const response = await resetStaleRunning();
+    const response = await resetStaleRunning(new Request("http://localhost/api/admin/xero/operations/reset-stale-running", { method: "POST" }));
 
     await expect(response.json()).resolves.toMatchObject({
       count: 3,

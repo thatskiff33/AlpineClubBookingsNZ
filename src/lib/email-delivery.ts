@@ -1,4 +1,10 @@
 import {
+  MAIL_SERVICE_LABEL,
+  RELAY_MAIL_SERVICES,
+  isRelayMailService,
+  type RelayMailService,
+} from "@/lib/email/provider-message-id";
+import {
   readEnv,
   readTransportTimeouts,
   type EmailTransportTimeouts,
@@ -41,7 +47,7 @@ import {
  * the exact defect class this epic exists to remove. See
  * {@link classifyCaptureHost}.
  */
-type EmailDeliveryMode = "aws-ses" | "smtp-relay" | "local-capture";
+export type EmailDeliveryMode = "aws-ses" | "smtp-relay" | "local-capture";
 
 /**
  * What a transport can DO, which is the only thing the delivery policy needs.
@@ -279,9 +285,44 @@ export interface ResolvedEmailDeliveryConfig {
    * is a rule that stops holding the day somebody rewords it.
    */
   captureHost: CaptureHostVerdict;
+  /**
+   * #5520: which mail service an SMTP relay is, as `EMAIL_RELAY_SERVICE`
+   * declares it, so the app can read the id the service gives each email and
+   * accept its bounce and complaint reports. Null for every other mode, and for
+   * a relay that names none (or one the app does not know, which is a warning,
+   * never a refusal to send). Never inferred from the host name.
+   */
+  relayService: RelayMailService | null;
   issues: string[];
   warnings: string[];
   transportOptions: EmailTransportOptions | null;
+}
+
+/** The setting that names the relay's mail service (#5520). */
+export const EMAIL_RELAY_SERVICE_ENV = "EMAIL_RELAY_SERVICE";
+
+/**
+ * The relay's declared mail service. An unknown name is a warning: it only
+ * switches off bounce handling, so it must not stop the club's email.
+ */
+function readRelayService(
+  env: EnvMap,
+  mode: EmailDeliveryMode | "invalid",
+  warnings: string[],
+): RelayMailService | null {
+  const raw = readEnv(env, EMAIL_RELAY_SERVICE_ENV)?.toLowerCase();
+  if (!raw) return null;
+  if (mode !== "smtp-relay") {
+    warnings.push(
+      `${EMAIL_RELAY_SERVICE_ENV} is set but USE_SMTP_RELAY is not, so it is ignored.`,
+    );
+    return null;
+  }
+  if (isRelayMailService(raw)) return raw;
+  warnings.push(
+    `${EMAIL_RELAY_SERVICE_ENV} must be one of ${RELAY_MAIL_SERVICES.join(", ")}; "${raw}" is not recognised, so bounce and complaint reports from the relay are not read.`,
+  );
+  return null;
 }
 
 function parseBooleanFlag(
@@ -361,6 +402,7 @@ export function resolveEmailDeliveryConfigFromEnv(
   }
 
   const timeouts = readTransportTimeouts(env, warnings);
+  const relayService = readRelayService(env, mode, warnings);
 
   if (mode === "aws-ses") {
     const host =
@@ -385,8 +427,9 @@ export function resolveEmailDeliveryConfigFromEnv(
       ok: issues.length === 0,
       mode,
       modeSource,
-      modeLabel: "AWS SES",
+      modeLabel: MAIL_SERVICE_LABEL["aws-ses"],
       captureHost: "not-applicable",
+      relayService: null,
       issues,
       warnings,
       transportOptions:
@@ -473,6 +516,7 @@ export function resolveEmailDeliveryConfigFromEnv(
       modeLabel:
         mode === "local-capture" ? CAPTURE_TRANSPORT_MODE_LABEL : "SMTP Relay",
       captureHost,
+      relayService,
       issues,
       warnings,
       transportOptions:
@@ -498,6 +542,7 @@ export function resolveEmailDeliveryConfigFromEnv(
     modeSource,
     modeLabel: "Not configured",
     captureHost: "not-applicable",
+    relayService: null,
     issues,
     warnings,
     transportOptions: null,
@@ -541,6 +586,7 @@ export function refuseAmbiguousImplicitSesDefault(
     modeSource: config.modeSource,
     modeLabel: "Not configured",
     captureHost: config.captureHost,
+    relayService: null,
     issues: [
       /*
         THE ADVICE HERE HAS TO BE ADVICE THAT WORKS (#3035 review). The first

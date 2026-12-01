@@ -9,9 +9,18 @@ import { prisma } from "./prisma";
 import { paymentHasCaptureEvidence } from "@/lib/payment-capture-evidence";
 
 /**
+ * The stamp-free marker of an applied-credit row the engine has not settled
+ * yet: no Xero note stamped and (#5204) no overpayment or prepayment stamped,
+ * which the engine writes instead when only backed credit covered the booking.
+ * Every reader of "unallocated applied credit" spreads this one form.
+ */
+export const UNSTAMPED_APPLIED_CREDIT = { xeroCreditNoteId: null, xeroCashCreditId: null } as const satisfies Prisma.MemberCreditWhereInput;
+
+/**
  * THE unallocated predicate (#1620, #3836 `INV-PAY-024`): per booking, the
- * applied credit whose `BOOKING_APPLIED` rows carry no Xero note yet. The
- * engine, its enqueue and the Xero booking repair pass all read this one form.
+ * applied credit whose `BOOKING_APPLIED` rows carry no Xero stamp yet
+ * ({@link UNSTAMPED_APPLIED_CREDIT}). The engine, its enqueue and the Xero
+ * booking repair pass all read this one form.
  */
 export async function unallocatedAppliedCreditCentsByBooking(
   bookingIds: string[],
@@ -20,7 +29,7 @@ export async function unallocatedAppliedCreditCentsByBooking(
   if (bookingIds.length === 0) return new Map();
   const rows = await db.memberCredit.groupBy({
     by: ["appliedToBookingId"],
-    where: { appliedToBookingId: { in: bookingIds }, type: CreditType.BOOKING_APPLIED, xeroCreditNoteId: null },
+    where: { appliedToBookingId: { in: bookingIds }, type: CreditType.BOOKING_APPLIED, ...UNSTAMPED_APPLIED_CREDIT },
     _sum: { amountCents: true },
   });
   return new Map(

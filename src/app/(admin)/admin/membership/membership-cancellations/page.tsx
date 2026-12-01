@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSession } from "next-auth/react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
+import { useAdminListUrlSync } from "@/hooks/use-admin-list-url-sync";
 import { Archive, CheckCircle2, RefreshCw, XCircle } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -332,9 +333,9 @@ function approvalUnavailableReason(
 
   if (participant.status !== "REQUESTED") return null;
 
-  if (!participant.active || participant.cancelledAt) {
-    return "Approval is unavailable because this membership is already inactive or cancelled — so its Xero and booking checks were not run either. Reject this request instead, or reactivate the membership first.";
-  }
+  // #5556: only a deactivated member can be reactivated (INV-LIFE-013).
+  if (participant.cancelledAt) return "Approval is unavailable because this membership is already cancelled — so its Xero and booking checks were not run either. Reject this request instead.";
+  if (!participant.active) return "Approval is unavailable because this membership is already inactive — so its Xero and booking checks were not run either. Reject this request instead, or reactivate the membership first.";
 
   if (requestStatus !== "REQUESTED") {
     return "Approval is unavailable because this request has already been reviewed. Reload the queue to see its current state.";
@@ -366,7 +367,6 @@ function MembershipCancellationRequests() {
   // Participant/archive review writes membership-area routes; a view-only
   // membership admin browses the queues but cannot act (#1997).
   const canEditMembership = useAdminAreaEditAccess("membership");
-  const router = useRouter();
   const searchParams = useSearchParams();
   const initialStatus = searchParams.get("status");
   const [filter, setFilter] = useState<RequestFilter>(
@@ -446,9 +446,7 @@ function MembershipCancellationRequests() {
   const requestsHref = adminTabHref("membership-cancellations", "requests");
   const queueHref = queueQuery ? `${requestsHref}?${queueQuery}` : requestsHref;
 
-  useEffect(() => {
-    router.replace(queueHref, { scroll: false });
-  }, [queueHref, router]);
+  useAdminListUrlSync(queueHref);
 
   /**
    * Reload the cancellation queue. Returns the failure message when the reload
@@ -803,7 +801,7 @@ function MembershipCancellationRequests() {
 
       <Card>
         <CardHeader>
-          <CardTitle>Archive Review Queue</CardTitle>
+          <CardTitle headingLevel={3}>Archive Review Queue</CardTitle>
           <CardDescription>
             {archiveData
               ? `${archiveData.pendingCount} archive request${
@@ -955,7 +953,7 @@ function MembershipCancellationRequests() {
 
       <Card>
         <CardHeader>
-          <CardTitle>Cancellation Review Queue</CardTitle>
+          <CardTitle headingLevel={3}>Cancellation Review Queue</CardTitle>
           <CardDescription>
             {data ? `${data.total} request${data.total === 1 ? "" : "s"}` : "Loading requests"}
           </CardDescription>
@@ -986,9 +984,9 @@ function MembershipCancellationRequests() {
                   <div className="flex flex-col gap-2 lg:flex-row lg:items-start lg:justify-between">
                     <div className="space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <h3 className="text-base font-semibold text-foreground">
+                        <h4 className="text-base font-semibold text-foreground">
                           Request {request.id.slice(-8)}
-                        </h3>
+                        </h4>
                         {statusBadge(request.status)}
                       </div>
                       <p className="text-sm text-muted-foreground">

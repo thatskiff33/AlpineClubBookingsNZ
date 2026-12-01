@@ -10,7 +10,7 @@ import {
   resolveCreditReleaseChase,
   type AdditionalPaymentReminderKind,
 } from "@/lib/additional-payment-chase";
-import { ASK_CAUSE_ROWS, additionalAskCause } from "@/lib/additional-ask-cause";
+import { ASK_CAUSE_ROWS, additionalAskCause, chainIncludesBalance } from "@/lib/additional-ask-cause";
 import type { BankTransferOffer } from "@/lib/credit-release-bank-transfer";
 import { prepareCreditReleaseReminder } from "@/lib/credit-release-reminder-gate";
 import { canReceiveChaseEmail } from "@/lib/reminder-recipient-reachability";
@@ -19,6 +19,7 @@ import { readBookingNoEmails } from "@/lib/booking-email-suppression";
 import { clubToday, dateOnlyInstantOf } from "@/lib/club-time";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import { sendAdditionalPaymentReminderEmail } from "@/lib/email";
+import { isLeftForTheEmailRetryJob } from "@/lib/email/send-outcome";
 import {
   describeDeliveryDecision,
   resolveDeliveryPolicy,
@@ -338,14 +339,10 @@ export async function sendAdditionalPaymentReminders(): Promise<AdditionalPaymen
           above skip an unreachable recipient BEFORE the claim; reaching here at
           all means the state changed under this very pass.
         */
-        const replayable =
-          (outcome.status === "withheld_for_booking" &&
-            outcome.reason === "booking_flag_unreadable") ||
-          // #3035: every environment-safety withhold except the confirmed-copy
-          // one leaves the same replayable FAILED EmailLog row, so the stamp stays
-          // for the same reason. Only the terminal case gets its stamp back.
-          (outcome.status === "withheld_for_environment" &&
-            outcome.reason !== "environment_non_production");
+        // #3035, #5298: an environment fault (not the confirmed copy) and a
+        // lost hand-over leave the message to the retry job too, so the stamp
+        // stays for the same reason.
+        const replayable = isLeftForTheEmailRetryJob(outcome);
         if (!replayable) {
           await restoreAdditionalPaymentStamps({ claim, now });
         }
@@ -504,6 +501,10 @@ function resolveChaseFor(params: {
 }): DueAdditionalPaymentReminder | null {
   const payment = params.booking.payment;
   if (!payment) return null;
+  // #5008 (`INV-ADDPAY-053`): a deposit balance is chased only on the dates its due date sets,
+  // never by this chase, whose wording says the member changed their booking. Until that chase
+  // exists (#5008 child C) nothing here selects one, alone or folded into a later request.
+  if (chainIncludesBalance(payment.transactions)) return null;
 
   const episodeStartedAt = additionalPaymentEpisodeStartedAt({
     paymentCreatedAt: payment.createdAt,

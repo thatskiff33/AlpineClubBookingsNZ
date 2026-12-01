@@ -11,6 +11,7 @@ import { Invoice, type XeroClient } from "xero-node";
 import logger from "@/lib/logger";
 import { prisma } from "./prisma";
 import { clubSeasonYear } from "./financial-year";
+import { SEASON_YEAR_MAX, SEASON_YEAR_MIN } from "@/lib/season-year-range";
 import { refreshFinancialYearConfig } from "@/lib/financial-year-server";
 import { buildXeroInvoiceUrl } from "@/lib/xero-links";
 import {
@@ -29,20 +30,13 @@ import {
   seasonStartMonthOf,
   seasonYearOfCalendarDate,
 } from "@/lib/financial-year";
-import {
-  clubToday,
-  compareCalendarDates,
-  dateOnlyInstantOf,
-  type CalendarDate,
-} from "@/lib/club-time";
+import { clubToday, dateOnlyInstantOf } from "@/lib/club-time";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
-import {
-  xeroCalendarDate,
-  xeroCalendarDateAsDateOnly,
-  xeroInstant,
-} from "@/lib/xero-provider-dates";
+import { xeroCalendarDate } from "@/lib/xero-provider-dates";
+import { determineSubscriptionStatus } from "@/lib/xero-subscription-invoice-status";
 import { loadMembershipLockoutSettings } from "@/lib/membership-lockout-settings";
 import { owesSubscriptionForAccess } from "@/lib/subscription-lockout-facts";
+import { syncAgeUpTopUpInvoices, withoutAgeUpTopUpInvoices } from "@/lib/subscription-age-up-sync";
 import { enqueueHostingCoverageReevaluationForMember } from "@/lib/adult-member-hosting-review";
 import { isHostingCoverageParticipantRetry } from "@/lib/adult-member-hosting-queue-participants";
 import { settleHostingCoverageAfterCommit } from "@/lib/adult-member-hosting-coverage-drain";
@@ -77,6 +71,7 @@ type MembershipSubscriptionStatus =
   | "NOT_REQUIRED";
 
 interface CheckMembershipStatusOptions {
+  yearEndMonth?: number;
   changedInvoiceIds?: Set<string>;
   forceRefreshOnlineInvoiceUrl?: boolean;
 }
@@ -327,6 +322,7 @@ export async function syncMemberSubscriptionHistoryForLinkedContact(
   memberId: string,
   options?: {
     seasonYears?: number[];
+    yearEndMonth?: number;
     forceRefreshOnlineInvoiceUrl?: boolean;
   }
 ): Promise<{
@@ -341,16 +337,16 @@ export async function syncMemberSubscriptionHistoryForLinkedContact(
   }>;
   errors: Array<{ seasonYear: number; error: string }>;
 }> {
+  const yearEndMonth = options?.yearEndMonth ?? await refreshFinancialYearConfig();
   const seasonYears = Array.from(
     new Set(
       (options?.seasonYears?.length
         ? options.seasonYears
-        : [clubSeasonYear(await readClubTimeZoneOutsideRequest())]
+        : [clubSeasonYear(await readClubTimeZoneOutsideRequest(), undefined, yearEndMonth)]
       ).filter(
         (seasonYear): seasonYear is number =>
           Number.isInteger(seasonYear) &&
-          seasonYear >= 2020 &&
-          seasonYear <= 2040
+          seasonYear >= SEASON_YEAR_MIN && seasonYear <= SEASON_YEAR_MAX
       )
     )
   ).sort((left, right) => right - left);
@@ -367,6 +363,7 @@ export async function syncMemberSubscriptionHistoryForLinkedContact(
   for (const seasonYear of seasonYears) {
     try {
       const result = await checkMembershipStatus(memberId, seasonYear, {
+        yearEndMonth,
         forceRefreshOnlineInvoiceUrl:
           options?.forceRefreshOnlineInvoiceUrl ?? true,
       });
@@ -523,8 +520,9 @@ export async function checkMembershipStatus(
   });
   if (!member) throw new Error(`Member not found: ${memberId}`);
 
+  const yearEndMonth = options?.yearEndMonth ?? await refreshFinancialYearConfig();
   const year =
-    seasonYear ?? clubSeasonYear(await readClubTimeZoneOutsideRequest());
+    seasonYear ?? clubSeasonYear(await readClubTimeZoneOutsideRequest(), undefined, yearEndMonth);
 
   // #1944 non-clobber guard: never let Xero discovery downgrade a subscription
   // that was manually marked paid outside the Xero pipeline. The finance:edit
@@ -667,7 +665,7 @@ export async function checkMembershipStatus(
     // own season window now derives from the same resolved year-end (#3116).
     // Hoisting it also stops the settings/mapping read happening twice per
     // member on the matching path.
-    const matchOptions = await buildSubscriptionInvoiceMatchOptions();
+    const matchOptions = await buildSubscriptionInvoiceMatchOptions(yearEndMonth);
     const response = immutableChargeInvoiceId
       ? await callXeroApi(
           () =>
@@ -718,7 +716,8 @@ export async function checkMembershipStatus(
         (invoice) => invoice.invoiceID === immutableChargeInvoiceId
       );
     } else {
-      subscriptionInvoice = findSubscriptionInvoice(invoices, year, matchOptions);
+      // #5190 PR 3: an age-up top-up is never the member's season invoice.
+      subscriptionInvoice = findSubscriptionInvoice(await withoutAgeUpTopUpInvoices(invoices), year, matchOptions);
     }
 
     if (!subscriptionInvoice) {
@@ -1330,13 +1329,12 @@ export function hasStrongSubscriptionInvoiceMatch(
  * flat primary item code is ALWAYS folded into `itemCodes` so it participates in
  * matching regardless of the fee-schedule read.
  */
-export async function buildSubscriptionInvoiceMatchOptions(): Promise<SubscriptionInvoiceMatchOptions> {
-  const [subscriptionMapping, lockoutSettings, yearEndMonth] = await Promise.all([
+export async function buildSubscriptionInvoiceMatchOptions(
+  yearEndMonth: number,
+): Promise<SubscriptionInvoiceMatchOptions> {
+  const [subscriptionMapping, lockoutSettings] = await Promise.all([
     getResolvedAccountMapping("subscriptionIncome"),
     loadMembershipLockoutSettings(),
-    // Resolved here rather than defaulted from the process cache, because the
-    // sweep that consumes these options runs from the Xero cron (#3116).
-    refreshFinancialYearConfig(),
   ]);
   const primaryItemCode = subscriptionMapping.itemCode;
   const feeScheduleCodes = lockoutSettings.useFeeScheduleItemCodes
@@ -1357,68 +1355,6 @@ export async function buildSubscriptionInvoiceMatchOptions(): Promise<Subscripti
   };
 }
 
-// test seam
-/**
- * Subscription status from a Xero invoice, judged against the CLUB's calendar
- * day rather than against the host's clock. Exported for testing.
- *
- * `clubToday` is passed in rather than read here so this stays a pure function
- * of the provider payload plus one explicit civil-time fact — which is what lets
- * the hostile-host-zone tests hold the club zone constant while moving `TZ`.
- */
-export function determineSubscriptionStatus(
-  invoice: Invoice,
-  clubToday: CalendarDate,
-): {
-  status: "PAID" | "UNPAID" | "OVERDUE";
-  paidAt?: Date;
-} {
-  const invoiceStatus = invoice.status;
-
-  if (invoiceStatus === Invoice.StatusEnum.PAID) {
-    // TWO DIFFERENT CONCEPTS, and the old code read both with `new Date(...)`.
-    // `fullyPaidOnDate` is a CALENDAR DATE (Xero types it `string` and documents
-    // it as a date); `updatedDateUTC` is an INSTANT the provider names as UTC. A
-    // calendar day has no time of day, so the paid-at instant it implies is the
-    // start of that day in UTC — the same date-only encoding every other calendar
-    // value in this system carries (INV-DATE-010) — not host-local midnight,
-    // which is what the previous parse produced for an offset-less payload.
-    const paidAt =
-      xeroCalendarDateAsDateOnly(invoice.fullyPaidOnDate) ??
-      xeroInstant(invoice.updatedDateUTC) ??
-      undefined;
-    return { status: "PAID", paidAt };
-  }
-
-  if (
-    invoiceStatus === Invoice.StatusEnum.AUTHORISED ||
-    invoiceStatus === Invoice.StatusEnum.SUBMITTED
-  ) {
-    // Past due is a CALENDAR comparison: an invoice is overdue once the club's
-    // today is past its due day, not once some instant derived from that day has
-    // elapsed. The old `new Date(invoice.dueDate) < new Date()` compared a
-    // midnight — UTC midnight for an SDK `Date`, host-local midnight for an
-    // offset-less string — against the wall clock, so the flip happened partway
-    // through the due date itself, at an hour that moved with the container's
-    // zone: an invoice went OVERDUE on the afternoon of the day it was due in
-    // New Zealand, and on the EVENING BEFORE on a host west of Greenwich.
-    const dueDate = xeroCalendarDate(invoice.dueDate);
-    if (dueDate && compareCalendarDates(clubToday, dueDate) > 0) {
-      return { status: "OVERDUE" };
-    }
-    return { status: "UNPAID" };
-  }
-
-  // Draft invoices — treat as not yet properly invoiced. VOIDED/DELETED
-  // invoices technically also fall here, but since #2147 the subscription write
-  // path in checkMembershipStatus intercepts a VOIDED/DELETED invoice BEFORE
-  // calling this (routing it to releaseVoidedSubscriptionInvoice, which sets
-  // NOT_INVOICED — no longer locked out). This function still runs over voided
-  // invoices only in collectSubscriptionInvoiceMatches' isPaid ranking, where a
-  // voided invoice is correctly a non-paid (union-only loser) candidate.
-  return { status: "UNPAID" };
-}
-
 /**
  * Refresh membership status for all active members. Called by the daily
  * cron job.
@@ -1427,6 +1363,7 @@ export async function refreshAllMembershipStatuses(
   seasonYear?: number,
   options?: {
     includeBackfillCandidates?: boolean;
+    yearEndMonth?: number;
   }
 ): Promise<{
   seasonYear: number;
@@ -1440,8 +1377,9 @@ export async function refreshAllMembershipStatuses(
   errors: number;
   errorDetails: Array<{ member: string; error: string }>;
 }> {
+  const yearEndMonth = options?.yearEndMonth ?? await refreshFinancialYearConfig();
   const year =
-    seasonYear ?? clubSeasonYear(await readClubTimeZoneOutsideRequest());
+    seasonYear ?? clubSeasonYear(await readClubTimeZoneOutsideRequest(), undefined, yearEndMonth);
   const syncStartedAt = new Date();
   const cursor = await getXeroSyncCursor(
     MEMBERSHIP_SYNC_CURSOR_RESOURCE,
@@ -1455,7 +1393,6 @@ export async function refreshAllMembershipStatuses(
   // One resolution for the whole sweep, so the query window and every invoice
   // classified from it agree, and neither depends on what warmed the process
   // cache (#3116).
-  const yearEndMonth = await refreshFinancialYearConfig();
   const { start: windowStart, end: windowEnd } =
     getMembershipSeasonWindow(year, yearEndMonth);
 
@@ -1480,6 +1417,8 @@ export async function refreshAllMembershipStatuses(
         .filter((invoiceId): invoiceId is string => Boolean(invoiceId))
     )
   );
+  // #5190 PR 3: a top-up has no coverage, so its invoice is followed here.
+  await syncAgeUpTopUpInvoices(changedInvoices, clubToday(await readClubTimeZoneOutsideRequest()));
   const changedChargeCoverage = changedInvoiceIds.length > 0
     ? await prisma.membershipSubscriptionChargeCoverage.findMany({
         where: {
@@ -1659,6 +1598,7 @@ export async function refreshAllMembershipStatuses(
         },
       });
       const result = await checkMembershipStatus(member.id, year, {
+        yearEndMonth,
         changedInvoiceIds: new Set([
           ...(member.xeroContactId
             ? changedInvoiceIdsByContact.get(member.xeroContactId) ?? []

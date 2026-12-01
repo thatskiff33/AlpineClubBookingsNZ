@@ -1,9 +1,11 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
+import Link from "next/link";
 import { startAuthentication } from "@simplewebauthn/browser";
 import { Copy, Fingerprint, KeyRound, Loader2, Mail, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { useActionFocusReturn } from "@/hooks/use-scroll-to-feedback";
 import {
   Card,
   CardContent,
@@ -19,6 +21,7 @@ import { OptionCard, OptionCardGroup } from "@/components/ui/option-card";
 import { useQrDataUrl } from "@/hooks/use-qr-data-url";
 import { apiErrorMessageFromResponse } from "@/lib/api-error-message";
 import { RetiredRecoveryCodesNotice } from "@/components/retired-recovery-codes-notice";
+import { PROFILE_SECURITY_HREF } from "@/lib/second-factor-enrolment";
 
 type EnrollMethod = "TOTP" | "EMAIL";
 type VerifyMethod = "TOTP" | "EMAIL" | "RECOVERY";
@@ -100,6 +103,7 @@ export function TwoFactorEnrollPanel({
   const [emailCode, setEmailCode] = useState("");
   const [emailSent, setEmailSent] = useState(false);
   const [loading, setLoading] = useState(false);
+  const focusReturn = useActionFocusReturn();
   const [error, setError] = useState("");
   const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
   const setupQrDataUrl = useQrDataUrl(totpSetup?.otpauthUrl ?? null, 192);
@@ -131,6 +135,7 @@ export function TwoFactorEnrollPanel({
   }, [method, totpSetup]);
 
   async function sendEmailCode() {
+    focusReturn.capture();
     setLoading(true);
     setError("");
     try {
@@ -146,11 +151,13 @@ export function TwoFactorEnrollPanel({
       setError(err instanceof Error ? err.message : "Failed to send code");
     } finally {
       setLoading(false);
+      focusReturn.release();
     }
   }
 
   async function enrollTotp() {
     if (!totpSetup) return;
+    focusReturn.capture();
     setLoading(true);
     setError("");
     try {
@@ -169,10 +176,12 @@ export function TwoFactorEnrollPanel({
       setError(err instanceof Error ? err.message : "Enrollment failed");
     } finally {
       setLoading(false);
+      focusReturn.release();
     }
   }
 
   async function enrollEmail() {
+    focusReturn.capture();
     setLoading(true);
     setError("");
     try {
@@ -191,6 +200,7 @@ export function TwoFactorEnrollPanel({
       setError(err instanceof Error ? err.message : "Enrollment failed");
     } finally {
       setLoading(false);
+      focusReturn.release();
     }
   }
 
@@ -238,6 +248,17 @@ export function TwoFactorEnrollPanel({
               />
             )}
           </OptionCardGroup>
+          {appOnly ? (
+            // An officer can satisfy the rule with a passkey instead, which is
+            // added from the profile security card (#4620 lock-out walk).
+            <p className="text-sm text-muted-foreground">
+              No authenticator app?{" "}
+              <Link href={PROFILE_SECURITY_HREF} className="underline underline-offset-4">
+                Add a passkey from your profile
+              </Link>{" "}
+              instead.
+            </p>
+          ) : null}
 
           {method === "TOTP" ? (
             <div className="space-y-4">
@@ -328,22 +349,32 @@ export function TwoFactorVerifyPanel({
   callbackUrl,
   enrolledMethod,
   hasPasskey = false,
+  emailAccepted = true,
   recoveryCodesRetired = false,
 }: {
   callbackUrl: string;
   enrolledMethod: "TOTP" | "EMAIL" | null;
   /** A passkey is saved. It sits beside the app or email code. */
   hasPasskey?: boolean;
+  /**
+   * False for an officer's challenge (ALP-810): an emailed code is not
+   * offered, leaving the passkey and a recovery code.
+   */
+  emailAccepted?: boolean;
   /** The member's saved recovery codes were retired by a key change (#4456). */
   recoveryCodesRetired?: boolean;
 }) {
-  const [method, setMethod] = useState<VerifyMethod>(enrolledMethod ?? "RECOVERY");
+  // The code the member may type besides a recovery code, if any.
+  const codeMethod = enrolledMethod === "EMAIL" && !emailAccepted ? null : enrolledMethod;
+  const [method, setMethod] = useState<VerifyMethod>(codeMethod ?? "RECOVERY");
   const [code, setCode] = useState("");
   const [emailSent, setEmailSent] = useState(false);
   const [loading, setLoading] = useState(false);
+  const focusReturn = useActionFocusReturn();
   const [error, setError] = useState("");
 
   async function sendEmailCode() {
+    focusReturn.capture();
     setLoading(true);
     setError("");
     try {
@@ -359,10 +390,12 @@ export function TwoFactorVerifyPanel({
       setError(err instanceof Error ? err.message : "Failed to send code");
     } finally {
       setLoading(false);
+      focusReturn.release();
     }
   }
 
   async function verify() {
+    focusReturn.capture();
     setLoading(true);
     setError("");
     try {
@@ -375,11 +408,14 @@ export function TwoFactorVerifyPanel({
       if (!response.ok) {
         throw new Error(await apiErrorMessageFromResponse(response, "Invalid code"));
       }
+      // `loading` stays true while the page unloads, as in login-form.tsx, so
+      // the accepted code cannot be submitted again: an authenticator code is
+      // accepted once, and a second submit would be counted as a failure (#5610).
       completeTwoFactorSignIn(callbackUrl);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Verification failed");
-    } finally {
       setLoading(false);
+      focusReturn.release();
     }
   }
 
@@ -391,6 +427,7 @@ export function TwoFactorVerifyPanel({
   }
 
   async function signInWithPasskey() {
+    focusReturn.capture();
     setLoading(true);
     setError("");
     try {
@@ -423,6 +460,7 @@ export function TwoFactorVerifyPanel({
       setError(err instanceof Error ? err.message : "That passkey didn't work. Try again.");
     } finally {
       setLoading(false);
+      focusReturn.release();
     }
   }
 
@@ -433,9 +471,11 @@ export function TwoFactorVerifyPanel({
             anywhere in the tree — this card is the page's whole content. */}
         <CardTitle headingLevel={1}>Verify your sign-in</CardTitle>
         <CardDescription>
-          {enrolledMethod
+          {codeMethod
             ? "Enter a two-factor code to continue."
-            : "Use your passkey to continue."}
+            : enrolledMethod
+              ? "Use your passkey or a recovery code to continue."
+              : "Use your passkey to continue."}
         </CardDescription>
       </CardHeader>
       <form noValidate onSubmit={submitVerify}>
@@ -444,19 +484,23 @@ export function TwoFactorVerifyPanel({
 
           {recoveryCodesRetired ? (
             <RetiredRecoveryCodesNotice>
-              Sign in with your {enrolledMethod === "EMAIL" ? "email" : "app"} code, then
+              {codeMethod
+                ? `Sign in with your ${codeMethod === "EMAIL" ? "email" : "app"} code, then`
+                : "Sign in with your passkey, then"}{" "}
               generate new recovery codes from your profile.
             </RetiredRecoveryCodesNotice>
           ) : null}
 
           {enrolledMethod ? (
             <OptionCardGroup label="Verification method">
-              <OptionCard
-                icon={enrolledMethod === "EMAIL" ? Mail : KeyRound}
-                title={enrolledMethod === "EMAIL" ? "Email" : "App"}
-                selected={method === enrolledMethod}
-                onSelect={() => setMethod(enrolledMethod)}
-              />
+              {codeMethod ? (
+                <OptionCard
+                  icon={codeMethod === "EMAIL" ? Mail : KeyRound}
+                  title={codeMethod === "EMAIL" ? "Email" : "App"}
+                  selected={method === codeMethod}
+                  onSelect={() => setMethod(codeMethod)}
+                />
+              ) : null}
               <OptionCard
                 icon={ShieldCheck}
                 title="Recovery"
@@ -478,7 +522,7 @@ export function TwoFactorVerifyPanel({
             </Button>
           ) : null}
 
-          {enrolledMethod && method === "EMAIL" ? (
+          {codeMethod === "EMAIL" && method === "EMAIL" ? (
             <Button
               type="button"
               variant="outline"

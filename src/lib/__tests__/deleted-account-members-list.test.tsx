@@ -22,6 +22,8 @@ const mockGetXeroContactGroupMemberships = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
+    // #5451: the stored role-default types the lists fall back to; none here.
+    membershipType: { findMany: async () => [] },
     seasonalMembershipAssignment: { findUnique: vi.fn().mockResolvedValue(null) },
     accessRoleDefinition: { findMany: vi.fn().mockResolvedValue([]) },
     member: { findMany: vi.fn(), findUnique: vi.fn(), count: vi.fn() },

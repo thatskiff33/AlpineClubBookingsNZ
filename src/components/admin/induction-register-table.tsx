@@ -299,7 +299,7 @@ export function InductionRegisterTable() {
       {confirmDialog}
       <Card>
         <CardHeader>
-          <CardTitle>Start an induction</CardTitle>
+          <CardTitle headingLevel={2}>Start an induction</CardTitle>
           <CardDescription>
             Create a New Member, {hutLeaderLabel}, youth-to-full, or re-induction
             workflow for an existing member.
@@ -430,7 +430,7 @@ export function InductionRegisterTable() {
 
       <Card>
         <CardHeader>
-          <CardTitle>Induction register</CardTitle>
+          <CardTitle headingLevel={2}>Induction register</CardTitle>
           <CardDescription>
             Signed induction records and assigned signers.
           </CardDescription>

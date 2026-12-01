@@ -1,4 +1,4 @@
-import type { Prisma } from "@prisma/client";
+import type { EmailHandoverState, Prisma } from "@prisma/client";
 
 /**
  * The email retry ceiling: the cron replays a `FAILED` row only while
@@ -16,6 +16,52 @@ below it.
  * that depends on the mailer.
  */
 export const EMAIL_RETRY_MAX_ATTEMPTS = 3;
+
+/**
+ * A row a sender or the email retry job has claimed and may have handed to the
+ * mail server (#5298, #5569, `INV-INT-043`). Each claim writes this with its
+ * own stamp, and every write after the claim is guarded on it at that stamp,
+ * so a claim and its guard come from one object and cannot drift.
+ */
+export const HANDED_OVER = { status: "QUEUED", handoverState: "STARTED" } as const;
+
+/**
+ * A `FAILED` row exactly as a caller read it: its attempts and both bodies.
+ * The guard on the email retry job's pre-send claim (F33, #1885), on every
+ * write that job makes before its claim (#5569), and on a retirement
+ * (`retireReplayableEmailRow`). A row another run claimed, or whose body
+ * `releaseUnreceivedAlertCopies` dropped (#4669), matches nothing, so of two
+ * writers that read the same row only the first one's write lands.
+ */
+export function emailRetryClaimWhere(row: {
+  id: string;
+  attempts: number;
+  htmlBody: string | null;
+  bookingRetryHtmlBody: string | null;
+}): Prisma.EmailLogWhereInput {
+  return {
+    id: row.id,
+    status: "FAILED",
+    attempts: row.attempts,
+    htmlBody: row.htmlBody,
+    bookingRetryHtmlBody: row.bookingRetryHtmlBody,
+  };
+}
+
+/** `EmailLog.attempts`'s default: a row no retry has claimed yet. */
+export const FIRST_EMAIL_ATTEMPT = 1;
+
+/**
+ * #5298 (INV-INT-043): a `FAILED` row the stranded-email sweep flagged as
+ * possibly delivered, still waiting for an officer. An officer's Try again
+ * hands it back below the ceiling, and from then on it is an ordinary retry.
+ */
+export function isUnconfirmedDeliveryAwaitingOfficer(row: {
+  attempts: number;
+  handoverState?: EmailHandoverState | null;
+}): boolean {
+  return row.handoverState === "UNCONFIRMED" && row.attempts >= EMAIL_RETRY_MAX_ATTEMPTS;
+}
 
 /**
  * The email retry cron replays a `FAILED` row only while it holds a body in one

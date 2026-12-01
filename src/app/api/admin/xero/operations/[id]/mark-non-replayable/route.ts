@@ -1,16 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
 import { parseJsonRequestBody } from "@/lib/api-json";
-import { z } from "zod";
-import { XERO_OPERATION_REASON_MAX, XERO_OPERATION_REASON_MIN } from "@/lib/xero-operation-resolution";
+import { xeroOperationReasonBodySchema } from "@/lib/admin-xero-sync-schemas";
 import { createAuditLog } from "@/lib/audit";
 import { prisma } from "@/lib/prisma";
+import { XERO_OPERATION_MARKED_CONNECTION_SHAPE } from "@/lib/connection-shapes/finance-xero-sync";
+import { connectionJson } from "@/lib/mcp-connection-request";
 import { requireAdmin } from "@/lib/session-guards";
 import { getXeroOperationRetryMeta } from "@/lib/xero-operation-retry";
+import { readAppliedCreditLedgerQueueType } from "@/lib/xero-applied-credit-operation-serialization";
+import { XERO_OUTBOX_APPLIED_CREDIT_CASH_RETURN_TYPE } from "@/lib/xero-cash-credit-return-payload";
 import logger from "@/lib/logger";
-
-const reviewSchema = z.object({
-  reason: z.string().trim().min(XERO_OPERATION_REASON_MIN).max(XERO_OPERATION_REASON_MAX),
-});
 
 export async function POST(
   request: NextRequest,
@@ -23,8 +22,7 @@ export async function POST(
   const session = guard.session;
   const jsonBody = await parseJsonRequestBody(request);
   if (!jsonBody.ok) return jsonBody.response;
-  const body = jsonBody.body;
-  const parsed = reviewSchema.safeParse(body);
+  const parsed = xeroOperationReasonBodySchema.safeParse(jsonBody.body);
   if (!parsed.success) {
     return NextResponse.json(
       { error: "Invalid review payload", details: parsed.error.flatten() },
@@ -46,6 +44,15 @@ export async function POST(
     if (operation.status !== "FAILED" && operation.status !== "PARTIAL") {
       return NextResponse.json(
         { error: "Only failed or partially-completed Xero operations can be marked non-replayable." },
+        { status: 409 }
+      );
+    }
+
+    // #5204: every clearing note on the booking waits for this return, and only
+    // a retry finishes it; a return that can never be retried holds them for good.
+    if (readAppliedCreditLedgerQueueType(operation) === XERO_OUTBOX_APPLIED_CREDIT_CASH_RETURN_TYPE) {
+      return NextResponse.json(
+        { error: "An overpayment return cannot be marked non-replayable: the booking's clearing notes wait for it. Resolve the cause in Xero, then retry it." },
         { status: 409 }
       );
     }
@@ -97,10 +104,10 @@ export async function POST(
       );
     }
 
-    return NextResponse.json({
+    return connectionJson(request, {
       ok: true,
       message: "Xero operation marked non-replayable with an audit record.",
-    });
+    }, XERO_OPERATION_MARKED_CONNECTION_SHAPE);
   } catch (error) {
     logger.error({ err: error, operationId: id }, "Failed to mark Xero operation non-replayable");
     return NextResponse.json(

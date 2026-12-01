@@ -128,7 +128,7 @@ async function getStats(permissionMatrix: Promise<AdminPermissionMatrix>) {
     getHutLeaderDashboardCoverage({
       scope: { kind: "all" },
       today,
-      handovers: canViewAdminHrefWithMatrix(matrix, "/admin/hut-leaders")
+      handovers: canViewAdminHrefWithMatrix(matrix, adminHref("hut-leaders"))
         ? { from: today, to: dateOnlyInstantOf(addCalendarDays(todayKey, 6)) }
         : null,
     }),
@@ -347,11 +347,11 @@ export default async function AdminDashboardPage() {
   );
   const canViewHutLeaders = canViewAdminHrefWithMatrix(
     permissionMatrix,
-    "/admin/hut-leaders",
+    adminHref("hut-leaders"),
   );
   const canViewRoster = canViewAdminHrefWithMatrix(
     permissionMatrix,
-    "/admin/roster",
+    adminHref("roster"),
   );
   const canViewBedAllocation =
     stats.bedAllocationEnabled &&
@@ -417,7 +417,7 @@ export default async function AdminDashboardPage() {
             <Link href={`${adminHref("bookings")}?upcoming=7`} className="group">
               <Card className="h-full hover:shadow-md transition-shadow cursor-pointer">
                 <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                  <CardTitle className="text-sm font-medium">Bookings</CardTitle>
+                  <CardTitle headingLevel="none" className="text-sm font-medium">Bookings</CardTitle>
                   <BookOpen className="h-4 w-4 text-muted-foreground" />
                 </CardHeader>
                 <CardContent>
@@ -434,10 +434,10 @@ export default async function AdminDashboardPage() {
           )}
 
           {canViewHutLeaders && (
-            <Link href="/admin/hut-leaders" className="group">
+            <Link href={adminHref("hut-leaders")} className="group">
               <Card className="h-full hover:shadow-md transition-shadow cursor-pointer">
                 <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                  <CardTitle className="text-sm font-medium">
+                  <CardTitle headingLevel="none" className="text-sm font-medium">
                     {CLUB_HUT_LEADER_LABEL} Assignment
                   </CardTitle>
                   <UserCheck className="h-4 w-4 text-muted-foreground" />
@@ -461,10 +461,10 @@ export default async function AdminDashboardPage() {
           )}
 
           {canViewRoster && (
-            <Link href="/admin/roster" className="group">
+            <Link href={adminHref("roster")} className="group">
               <Card className="h-full hover:shadow-md transition-shadow cursor-pointer">
                 <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                  <CardTitle className="text-sm font-medium">
+                  <CardTitle headingLevel="none" className="text-sm font-medium">
                     Roster Assignment
                   </CardTitle>
                   <ClipboardList className="h-4 w-4 text-muted-foreground" />
@@ -487,7 +487,7 @@ export default async function AdminDashboardPage() {
             <Link href={adminHref("bed-allocation")} className="group">
               <Card className="h-full hover:shadow-md transition-shadow cursor-pointer">
                 <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                  <CardTitle className="text-sm font-medium">
+                  <CardTitle headingLevel="none" className="text-sm font-medium">
                     Bed Allocation
                   </CardTitle>
                   <BedDouble className="h-4 w-4 text-muted-foreground" />
@@ -655,7 +655,7 @@ export default async function AdminDashboardPage() {
                   <Users className="h-5 w-5 text-info-11" />
                 </div>
                 <div>
-                  <CardTitle className="text-base">Members</CardTitle>
+                  <CardTitle headingLevel={3} className="text-base">Members</CardTitle>
                   <CardDescription>View and manage members</CardDescription>
                 </div>
               </div>
@@ -677,7 +677,7 @@ export default async function AdminDashboardPage() {
                   <CalendarRange className="h-5 w-5 text-success-11" />
                 </div>
                 <div>
-                  <CardTitle className="text-base">Seasons</CardTitle>
+                  <CardTitle headingLevel={3} className="text-base">Seasons</CardTitle>
                   <CardDescription>Configure seasons and rates</CardDescription>
                 </div>
               </div>
@@ -699,7 +699,7 @@ export default async function AdminDashboardPage() {
                   <BookOpen className="h-5 w-5 text-cat1-11" />
                 </div>
                 <div>
-                  <CardTitle className="text-base">Bookings</CardTitle>
+                  <CardTitle headingLevel={3} className="text-base">Bookings</CardTitle>
                   <CardDescription>View all lodge bookings</CardDescription>
                 </div>
               </div>
@@ -721,7 +721,7 @@ export default async function AdminDashboardPage() {
                   <Tag className="h-5 w-5 text-warning-11" />
                 </div>
                 <div>
-                  <CardTitle className="text-base">Promo Codes</CardTitle>
+                  <CardTitle headingLevel={3} className="text-base">Promo Codes</CardTitle>
                   <CardDescription>Discounts and vouchers</CardDescription>
                 </div>
               </div>
@@ -750,14 +750,14 @@ export default async function AdminDashboardPage() {
                   <ClipboardList className="h-5 w-5 text-primary" />
                 </div>
                 <div>
-                  <CardTitle className="text-base">Chore Roster</CardTitle>
+                  <CardTitle headingLevel={3} className="text-base">Chore Roster</CardTitle>
                   <CardDescription>Assign and manage chores</CardDescription>
                 </div>
               </div>
             </CardHeader>
             <CardContent>
               <Button asChild variant="outline" size="sm" className="w-full">
-                <Link href="/admin/roster">
+                <Link href={adminHref("roster")}>
                   View Roster
                   <ArrowRight className="ml-2 h-4 w-4" />
                 </Link>

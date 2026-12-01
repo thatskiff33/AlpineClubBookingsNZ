@@ -586,6 +586,7 @@ describe("auth session refresh", () => {
       officerTwoFactorRequired: false,
       officerTwoFactorGraceEndsAt: null,
       twoFactorSatisfiesOfficer: false,
+      officerSignInChallenge: false,
     });
   });
 
@@ -1058,6 +1059,80 @@ describe("auth session refresh", () => {
     } finally {
       officerClaimsOverride.claims = null;
     }
+  });
+
+  describe("a required officer's sign-in challenge with the module off (ALP-810)", () => {
+    // Claims as the resolver builds them once officer sign-in is switched on.
+    function officerClaims(satisfies: boolean) {
+      officerClaimsOverride.claims = {
+        officerTwoFactorRequired: true,
+        twoFactorSatisfiesOfficer: satisfies,
+        officerSignInChallenge: satisfies,
+        officerTwoFactorGraceEndsAt: satisfies ? null : Date.now() + 86_400_000,
+        shouldStampGrace: false,
+      };
+    }
+
+    beforeEach(() => {
+      officerClaimsOverride.claims = null;
+    });
+
+    for (const provider of ["credentials", "magic-link", "google"]) {
+      it(`owes the officer's passkey after a ${provider} sign-in`, async () => {
+        signedInMember({ passkey: true });
+        officerClaims(true);
+        const signedIn = await signIn(provider);
+        expect(signedIn).toEqual(
+          expect.objectContaining({
+            twoFactorRequired: false,
+            officerSignInChallenge: true,
+            twoFactorVerified: false,
+            twoFactorVerifiedByChallenge: false,
+          }),
+        );
+      });
+    }
+
+    it("stays unverified on refresh until a challenge is consumed, then stays verified", async () => {
+      signedInMember({ twoFactorEnabled: true, twoFactorMethod: "TOTP" });
+      officerClaims(true);
+      const token = { id: "member-1", sessionIssuedAt: Date.now() };
+
+      const unchallenged = await authConfig.callbacks.jwt?.({
+        token: { ...token, twoFactorVerified: true },
+      } as never);
+      expect(unchallenged).toEqual(expect.objectContaining({ twoFactorVerified: false }));
+
+      const challenged = await authConfig.callbacks.jwt?.({
+        token: { ...token, twoFactorVerifiedByChallenge: true },
+      } as never);
+      expect(challenged).toEqual(expect.objectContaining({ twoFactorVerified: true }));
+    });
+
+    it("does not challenge an officer who has only an emailed code", async () => {
+      signedInMember({ twoFactorEnabled: true, twoFactorMethod: "EMAIL" });
+      officerClaims(false);
+      const signedIn = await signIn("credentials");
+      expect(signedIn).toEqual(
+        expect.objectContaining({ officerSignInChallenge: false, twoFactorVerified: true }),
+      );
+    });
+
+    it("projects the claim onto session.user only when it is exactly true", async () => {
+      for (const [claim, projected] of [
+        [true, true],
+        ["true", false],
+        [undefined, false],
+      ] as const) {
+        const session = await authConfig.callbacks.session?.({
+          session: { user: { id: "member-1" }, expires: "2099-01-01T00:00:00.000Z" },
+          token: { id: "member-1", role: "MEMBER", officerSignInChallenge: claim },
+        } as never);
+        expect(
+          (session as { user: { officerSignInChallenge?: boolean } }).user.officerSignInChallenge,
+        ).toBe(projected);
+      }
+    });
   });
 
   it("still stamps a passkey holder's password sign-in when only the module is on", async () => {

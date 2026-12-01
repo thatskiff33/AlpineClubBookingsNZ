@@ -44,11 +44,6 @@ import {
   type AggregatedPolicyExceptions,
 } from "@/lib/booking-policy-exceptions";
 import {
-  EDIT_FINANCIAL_REVIEW_PENDING_CODE,
-  EDIT_FINANCIAL_REVIEW_PENDING_MESSAGE,
-  findOpenEditFinancialReviewTask,
-} from "@/lib/edit-financial-review";
-import {
   editedBookingTotalCents,
   NegativeEditedHeadlineError,
   NegativeStoredGuestTotalError,
@@ -167,6 +162,7 @@ import { getGuestBedNightKeys, sameNightKeys } from "@/lib/booking-guest-stay-ra
 import { promoBreakdownLines } from "@/lib/booking-edit-promo-lines";
 import { overCapacityNights } from "@/lib/over-capacity-confirmation";
 import { seasonYearOfStoredDate } from "@/lib/financial-year";
+import { clubFinancialYearEndMonth } from "@/lib/financial-year-server";
 import { storedDateOnly } from "@/lib/stored-calendar-day";
 import { bookingManagementAuthorizationRole } from "@/lib/admin-permissions";
 import { BOOKING_CHANGE_QUOTE_CONNECTION_SHAPE } from "@/lib/connection-shapes-bookings";
@@ -637,41 +633,6 @@ export async function POST(
     );
   }
 
-  /**
-   * #3032 (epic #2797): the preview half of the pending-review fence.
-   *
-   * The save path refuses a money-affecting edit while this booking's last one is
-   * still under financial review. Without the same refusal here the preview would
-   * price a refund from a baseline the club has already admitted it cannot read,
-   * show the member a figure, and let the save 409 on submit — which is exactly
-   * the preview/apply divergence this file's own other-lodge and quote-priced
-   * exemptions exist to prevent (owner decision, 21 Aug 2026: "two
-   * hand-maintained lists drift; one cannot").
-   *
-   * THE PREDICATE IS THE SAME ONE: `priceClass.pricePreserving` is the save
-   * path's `pricePreservingModification`, from `classifyModificationRequest`.
-   *
-   * Read on the module client rather than a transaction because a preview opens
-   * none and writes nothing: a race with a completing review costs a stale quote,
-   * which the save then refuses under its own locks.
-   */
-  const previewIsPricePreserving = priceClass.pricePreserving;
-  if (!previewIsPricePreserving) {
-    const pendingReview = await findOpenEditFinancialReviewTask(
-      bookingId,
-      prisma,
-    );
-    if (pendingReview) {
-      return NextResponse.json(
-        {
-          error: EDIT_FINANCIAL_REVIEW_PENDING_MESSAGE,
-          code: EDIT_FINANCIAL_REVIEW_PENDING_CODE,
-        },
-        { status: 409 },
-      );
-    }
-  }
-
   // #2337: the synchronous narrow gate (admin, whole-lodge, placeholder-only). It
   // shares the resolver the apply path uses, so a bad link is refused with the
   // same message before pricing runs.
@@ -707,14 +668,12 @@ export async function POST(
   // HOISTED FROM ~500 LINES BELOW BY #2978, AND THAT MOVED MORE THAN THE READ.
   // There are roughly fifteen early returns between here and where this used to
   // sit, so a preview that refuses at one of them now performs this settings
-  // read where before it short-circuited first. Two consequences worth having in
-  // the open: the read is cached but can reach Xero for the organisation's
-  // accounting year when the Xero module is on, and — the reason the hoist is a
-  // net improvement rather than a cost — it reseeds the financial-year cache
-  // BEFORE the `seasonYearOfStoredDate(booking.checkIn)` calls below, so a cold
-  // process at a club with a non-March year end no longer judges the season
-  // against the March default.
+  // read where before it short-circuited first. Worth having in the open: the
+  // read is cached but can reach Xero for the organisation's accounting year
+  // when the Xero module is on.
   const subscriptionLockoutMode = await resolveSubscriptionLockoutMode();
+  // #5259: the club's RESOLVED year-end, once, for every season this preview judges.
+  const yearEndMonth = await clubFinancialYearEndMonth();
 
   let otherLodgeElection: OtherLodgeRateElection;
   try {
@@ -739,7 +698,7 @@ export async function POST(
     const otherLodgeEligibleGuestIds =
       isAdmin && requestCarriesOtherLodgeElection(otherLodgeInput)
         ? await resolveOtherLodgeRateEligibleGuestIds(prisma, {
-            seasonYear: seasonYearOfStoredDate(booking.checkIn),
+            seasonYear: seasonYearOfStoredDate(booking.checkIn, yearEndMonth),
             guests: booking.guests,
           })
         : new Set<string>();
@@ -838,7 +797,7 @@ export async function POST(
   // election through the same echo for the same reason. The save holds the
   // stored final price on exactly these edits (ALP-573), so the zeros below
   // are what it settles.
-  if (previewIsPricePreserving) {
+  if (priceClass.pricePreserving) {
     const refused = await dependantIdentityResponse([], new Set());
     if (refused) return refused;
     const unchangedFigures = unchangedPriceQuotedFigures(booking.finalPriceCents);
@@ -1247,7 +1206,7 @@ export async function POST(
   if (partyThrottled) return partyThrottled;
 
   const totalGuestCount = guestsForPricing.length;
-  const seasonYear = seasonYearOfStoredDate(newCheckIn);
+  const seasonYear = seasonYearOfStoredDate(newCheckIn, yearEndMonth);
 
   const bookingLodgeId = booking.lodgeId ?? (await getDefaultLodgeId(prisma));
   const lodgeCapacity = await getLodgeCapacity(bookingLodgeId);
@@ -1349,6 +1308,7 @@ export async function POST(
       unpaidMemberGuests = await findUnpaidMemberGuestNames(prisma, {
         bookingMemberId: bookingOwner(booking).memberId,
         checkIn: isInProgressEdit && editableFrom ? editableFrom : newCheckIn,
+        yearEndMonth,
         guests: normalizedAddGuests ?? [],
       });
     } catch (error) {

@@ -21,7 +21,7 @@ import {
 } from "./xero-booking-repair-utils";
 import { bookingOwner } from "@/lib/booking-owner";
 import { cancellationCreditsOf, getCancellationCreditCents } from "@/lib/cancellation-settled-money";
-import { unpaidInvoiceClearingAmountCents } from "@/lib/invoice-clearing-amount";
+import { unpaidInvoiceClearingAmountCents, type InvoiceClearingCoverage } from "@/lib/invoice-clearing-amount";
 
 export function buildMemberName(booking: BookingRepairRecord) {
   return `${bookingOwner(booking).member.firstName} ${bookingOwner(booking).member.lastName}`.trim();
@@ -212,13 +212,14 @@ export function getKnownModificationRefundTotalCents(
 /**
  * The clearing note a cancelled unpaid booking's invoice needs, sized by the
  * one INV-PAY-017 helper the release and the cancel path use (#3535). The
- * allocation sum is the booking's `MemberCreditNoteAllocation` total, which the
- * loader reads; without it this arm queued a full note against an invoice whose
- * applied credit was already allocated.
+ * coverage is the booking's `MemberCreditNoteAllocation` total and (#5204) its
+ * overpayment cents still held, which the loader reads through
+ * `loadInvoiceClearingCoverage`; without it this arm queued a full note against
+ * an invoice whose applied credit was already allocated.
  */
 export function getUnpaidCancellationClearingAmountCents(
   booking: BookingRepairRecord,
-  xeroAllocatedAppliedCreditCents: number
+  coverage: InvoiceClearingCoverage
 ) {
   if (!booking.payment?.xeroInvoiceId) {
     return 0;
@@ -227,7 +228,7 @@ export function getUnpaidCancellationClearingAmountCents(
   return unpaidInvoiceClearingAmountCents({
     finalPriceCents: booking.finalPriceCents,
     changeFeeCents: booking.payment.changeFeeCents,
-    xeroAllocatedAppliedCreditCents,
+    ...coverage,
   });
 }
 
@@ -409,7 +410,7 @@ export type PrimaryInvoiceEditTiming =
  * resolver's own filter, so within the matched set the flag is unambiguous.
  *
  * A REAL mint's payload never carries it: it writes `invoice`, `payment`,
- * `paymentSkipped` and `invoiceEmailSkipped`, none of which is a bare `skipped`.
+ * `paymentSkipped` and `invoiceSendSkipped`, none of which is a bare `skipped`.
  */
 function isReAssertedInvoiceCompletion(operation: XeroOperationRecord) {
   return readJsonRecord(operation.responsePayload)?.skipped === true;

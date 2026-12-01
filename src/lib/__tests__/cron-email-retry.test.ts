@@ -19,6 +19,9 @@ const mocks = vi.hoisted(() => ({
   sendEmail: vi.fn(),
   getAdminEmails: vi.fn(),
   getActiveEmailSuppression: vi.fn(),
+  sweepStrandedQueuedEmails: vi.fn(),
+  // #5249: what the replay asks for a cancelled or bumped email's calendar file.
+  retryCalendarRemovalAttachments: vi.fn(async () => [] as unknown[]),
 }));
 
 vi.mock("@/lib/prisma", () => ({
@@ -79,6 +82,20 @@ vi.mock("@/lib/email", () => ({
   getAdminEmails: mocks.getAdminEmails,
 }));
 
+// #5298: the stranded-QUEUED sweep has its own suites (`handover.test.ts`, and
+// on PostgreSQL `stranded-queued-email.realdb.test.ts`); here it only has to run
+// before the selection, so its reads never consume this file's row fixtures.
+vi.mock("@/lib/email/handover", () => ({
+  sweepStrandedQueuedEmails: mocks.sweepStrandedQueuedEmails,
+}));
+
+vi.mock("@/lib/booking-calendar-removal", async (importOriginal) => ({
+  ...(await importOriginal()) as typeof import("@/lib/booking-calendar-removal"),
+  retryCalendarRemovalAttachments: mocks.retryCalendarRemovalAttachments,
+}));
+
+import { calendarRemovalNote } from "@/lib/email-message-notes";
+import logger from "@/lib/logger";
 import { retryFailedEmails } from "@/lib/cron-email-retry";
 import { declareEnvironmentRole } from "@/lib/__tests__/helpers/environment-role";
 
@@ -100,6 +117,17 @@ function failedEmail(overrides: Record<string, unknown> = {}) {
     ...overrides,
   };
 }
+
+/**
+ * #5569 (`INV-INT-043`): the row as this run's pre-send claim left it, which
+ * every write after the claim is guarded on. `newAttempts` is the fixture's
+ * attempts plus one.
+ */
+function replayClaimHeld(newAttempts: number) {
+  return { id: "email_1", status: "QUEUED", handoverState: "STARTED", attempts: newAttempts, lastAttemptAt: expect.any(Date) };
+}
+/** The claim on `failedEmail({ attempts: 1 })`. */
+const REPLAY_CLAIM_HELD = replayClaimHeld(2);
 
 /*
   #3035 (ENV-SAFETY 2): this suite exercises a real SEND, so it has to say which
@@ -182,13 +210,28 @@ describe("retryFailedEmails (issue #820)", () => {
     );
   });
 
+  it("settles stranded QUEUED rows before it selects, so a row handed back is replayed in the same run (#5298)", async () => {
+    const order: string[] = [];
+    mocks.sweepStrandedQueuedEmails.mockImplementationOnce(async () => {
+      order.push("sweep");
+    });
+    mocks.findMany.mockImplementationOnce(async () => {
+      order.push("select");
+      return [];
+    });
+
+    await retryFailedEmails();
+
+    expect(order).toEqual(["sweep", "select"]);
+  });
+
   it("marks a successfully re-sent email as SENT and increments attempts", async () => {
     mocks.findMany.mockResolvedValue([failedEmail({ attempts: 1 })]);
     mocks.sendMail.mockResolvedValue({ messageId: "msg_1" });
 
     const result = await retryFailedEmails();
 
-    expect(result).toEqual({ retried: 1, succeeded: 1, failed: 0 });
+    expect(result).toEqual({ retried: 1, succeeded: 1, failed: 0, skipped: 0 });
     // The row is claimed atomically (FAILED -> QUEUED, attempts incremented)
     // before the send so a concurrent/interrupted run cannot double-send (F33).
     expect(mocks.updateMany).toHaveBeenCalledWith({
@@ -199,16 +242,74 @@ describe("retryFailedEmails (issue #820)", () => {
         htmlBody: "<p>hello</p>",
         bookingRetryHtmlBody: null,
       },
-      data: expect.objectContaining({ status: "QUEUED", attempts: 2 }),
+      // #5298: and records that this run may reach the mail server, so a
+      // crash from here is flagged by the stranded sweep, never re-sent.
+      data: expect.objectContaining({ status: "QUEUED", attempts: 2, handoverState: "STARTED" }),
     });
     expect(mocks.sendMail).toHaveBeenCalledTimes(1);
-    expect(mocks.update).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: { id: "email_1" },
-        data: expect.objectContaining({ status: "SENT", messageId: "msg_1" }),
-      }),
-    );
+    // #5569: the SENT write is guarded on the row still being this run's claim.
+    expect(mocks.updateMany).toHaveBeenLastCalledWith({
+      where: REPLAY_CLAIM_HELD,
+      data: expect.objectContaining({ status: "SENT", messageId: "msg_1" }),
+    });
+    // The guard's time is the claim's own, not any recent time.
+    const [[claimArgs], [sentArgs]] = mocks.updateMany.mock.calls;
+    expect(sentArgs.where.lastAttemptAt).toBe(claimArgs.data.lastAttemptAt);
+    expect(mocks.update).not.toHaveBeenCalled();
     expect(mocks.sendEmail).not.toHaveBeenCalled();
+  });
+
+  it("MUTATION: stores the id SES gave a re-sent email, read from its reply (#5469)", async () => {
+    mocks.resolveEmailDeliveryConfig.mockReturnValue({
+      ok: true,
+      mode: "aws-ses",
+      modeSource: "explicit-flag",
+      modeLabel: "AWS SES",
+      transportOptions: {
+        host: "email-smtp.ap-southeast-2.amazonaws.com",
+        port: 587,
+        secure: false,
+        auth: { user: "ses-user", pass: "ses-pass" },
+      },
+      issues: [],
+      warnings: [],
+    });
+    mocks.findMany.mockResolvedValue([failedEmail({ attempts: 1 })]);
+    mocks.sendMail.mockResolvedValue({ messageId: "<msg_1@example.test>", response: "250 Ok 0100018c-ee77-000000" });
+
+    await retryFailedEmails();
+
+    expect(mocks.updateMany).toHaveBeenLastCalledWith({
+      where: REPLAY_CLAIM_HELD,
+      data: expect.objectContaining({ status: "SENT", providerMessageId: "0100018c-ee77-000000" }),
+    });
+  });
+
+  it("MUTATION: stores no id when the server is not a recognised mail service (#5469)", async () => {
+    // The default here is an SMTP relay; its reply happens to look like SES's.
+    mocks.findMany.mockResolvedValue([failedEmail({ attempts: 1 })]);
+    mocks.sendMail.mockResolvedValue({ messageId: "msg_1", response: "250 Ok 0100018c-ee77-000000" });
+
+    await retryFailedEmails();
+
+    expect(mocks.updateMany).toHaveBeenLastCalledWith({
+      where: REPLAY_CLAIM_HELD,
+      data: expect.objectContaining({ status: "SENT", providerMessageId: null }),
+    });
+  });
+
+  it("MUTATION: skips a row, unclaimed and unsent, when the suppression read fails (#5469)", async () => {
+    // A bounce no longer rewrites the address's pending rows, so this check is
+    // all that stops them: a failed read leaves the row for the next run.
+    mocks.findMany.mockResolvedValue([failedEmail({ attempts: 1 })]);
+    mocks.getActiveEmailSuppression.mockRejectedValue(new Error("database unreachable"));
+
+    const result = await retryFailedEmails();
+
+    expect(mocks.sendMail).not.toHaveBeenCalled();
+    expect(mocks.updateMany).not.toHaveBeenCalled();
+    expect(mocks.update).not.toHaveBeenCalled();
+    expect(result).toEqual({ retried: 0, succeeded: 0, failed: 0, skipped: 1 });
   });
 
   it("keeps a still-retryable email FAILED and does not alert admins yet", async () => {
@@ -217,12 +318,29 @@ describe("retryFailedEmails (issue #820)", () => {
 
     const result = await retryFailedEmails();
 
-    expect(result).toEqual({ retried: 1, succeeded: 0, failed: 1 });
+    expect(result).toEqual({ retried: 1, succeeded: 0, failed: 1, skipped: 0 });
     // attempts incremented, status restored to FAILED for the next run
     // (the pre-send claim moved it to QUEUED).
-    const updateArg = mocks.update.mock.calls[0][0];
+    // #5298: guarded on the row as this run claimed it (the claim is the first write).
+    const updateArg = mocks.updateMany.mock.calls[1][0];
+    expect(updateArg.where).toMatchObject({ id: "email_1", status: "QUEUED", handoverState: "STARTED", attempts: 1 });
     expect(updateArg.data.attempts).toBe(1);
     expect(updateArg.data.status).toBe("FAILED");
+    expect(mocks.sendEmail).not.toHaveBeenCalled();
+  });
+
+  // #5298: a replay that outlasted the stranded threshold may have been flagged
+  // UNCONFIRMED at the ceiling; its late failure must not put it back below.
+  it("leaves a row the stranded-email sweep flagged meanwhile, and does not alert again", async () => {
+    mocks.findMany.mockResolvedValue([failedEmail({ attempts: 2 })]);
+    mocks.sendMail.mockRejectedValue(new Error("smtp 421"));
+    mocks.updateMany.mockResolvedValueOnce({ count: 1 }).mockResolvedValueOnce({ count: 0 });
+    mocks.getAdminEmails.mockResolvedValue(["admin@example.test"]);
+
+    await retryFailedEmails();
+
+    expect(mocks.updateMany).toHaveBeenCalledTimes(2);
+    expect(mocks.update).not.toHaveBeenCalled();
     expect(mocks.sendEmail).not.toHaveBeenCalled();
   });
 
@@ -241,24 +359,26 @@ describe("retryFailedEmails (issue #820)", () => {
       "member@example.test",
     );
     expect(mocks.sendMail).not.toHaveBeenCalled();
-    // Never claimed — a suppressed skip is not a retry attempt.
-    expect(mocks.updateMany).not.toHaveBeenCalled();
+    // Never claimed: a suppressed skip is not a retry attempt. Its one write is
+    // guarded on the row as this run read it (#5569), like the claim.
+    expect(mocks.updateMany).toHaveBeenCalledTimes(1);
+    expect(mocks.update).not.toHaveBeenCalled();
     // Mirrors core.ts's suppressed write: BOUNCED, body dropped, same reason string.
     // Plus `deliveryBlockReason: null` (#3035): this row may have been failed by
     // the environment gate before, and that column was cleared NOWHERE — so a
     // stale value would keep a bounced address inside the environment-withheld
     // count for the life of the installation.
-    expect(mocks.update).toHaveBeenCalledWith({
-      where: { id: "email_1" },
+    expect(mocks.updateMany).toHaveBeenCalledWith({
+      where: { id: "email_1", status: "FAILED", attempts: 1, htmlBody: "<p>hello</p>", bookingRetryHtmlBody: null },
       data: {
         status: "BOUNCED",
         htmlBody: null,
         bookingRetryHtmlBody: null,
-        errorMessage: "Email suppressed after SES bounce feedback",
+        errorMessage: "Email suppressed after a bounce report",
         deliveryBlockReason: null,
       },
     });
-    expect(result).toEqual({ retried: 0, succeeded: 0, failed: 0 });
+    expect(result).toEqual({ retried: 0, succeeded: 0, failed: 0, skipped: 0 });
   });
 
   it("does not send when the pre-send claim is lost (row already claimed/sent) (F33, #1885)", async () => {
@@ -269,24 +389,160 @@ describe("retryFailedEmails (issue #820)", () => {
 
     expect(mocks.sendMail).not.toHaveBeenCalled();
     expect(mocks.update).not.toHaveBeenCalled();
-    expect(result).toEqual({ retried: 0, succeeded: 0, failed: 0 });
+    expect(result).toEqual({ retried: 0, succeeded: 0, failed: 0, skipped: 0 });
   });
 
   it("never restores FAILED when the post-send SENT write fails, so an interrupted retry cannot re-send (F33, #1885)", async () => {
-    mocks.findMany.mockResolvedValue([failedEmail()]);
+    mocks.findMany.mockResolvedValue([failedEmail({ attempts: 1 })]);
     mocks.sendMail.mockResolvedValue({ messageId: "msg_1" });
     // SES accepted the message but the SENT write dies (crash-equivalent).
-    mocks.update.mockRejectedValue(new Error("db connection lost"));
+    mocks.updateMany
+      .mockResolvedValueOnce({ count: 1 })
+      .mockRejectedValueOnce(new Error("db connection lost"));
 
     const result = await retryFailedEmails();
 
     expect(mocks.sendMail).toHaveBeenCalledTimes(1);
-    // The row must stay QUEUED (claimed) — writing FAILED back would re-send
-    // an email SES already accepted on the next cron run.
-    for (const call of mocks.update.mock.calls) {
-      expect(call[0].data.status).not.toBe("FAILED");
+    // The claim, then the SENT write that died, and nothing after it. The row
+    // must stay QUEUED (claimed): writing FAILED back would re-send an email
+    // SES already accepted on the next cron run.
+    expect(mocks.updateMany).toHaveBeenCalledTimes(2);
+    expect(mocks.updateMany.mock.calls[1][0]).toEqual({ where: REPLAY_CLAIM_HELD, data: expect.objectContaining({ status: "SENT" }) });
+    expect(mocks.update).not.toHaveBeenCalled();
+    expect(result).toEqual({ retried: 1, succeeded: 1, failed: 0, skipped: 0 });
+  });
+
+  // #5569: a replay that outlasted the stranded threshold may find the sweep
+  // settled its row, and an officer's Try again may have handed it to another
+  // replay. The email went out, so the miss is logged and nothing else written.
+  it("MUTATION: a late SENT write after the sweep settled the row changes nothing (#5569)", async () => {
+    mocks.findMany.mockResolvedValue([failedEmail({ attempts: 1 })]);
+    mocks.sendMail.mockResolvedValue({ messageId: "msg_1" });
+    mocks.updateMany.mockResolvedValueOnce({ count: 1 }).mockResolvedValueOnce({ count: 0 });
+
+    const result = await retryFailedEmails();
+
+    expect(mocks.updateMany).toHaveBeenCalledTimes(2);
+    expect(mocks.updateMany).toHaveBeenLastCalledWith({ where: REPLAY_CLAIM_HELD, data: expect.objectContaining({ status: "SENT" }) });
+    expect(mocks.update).not.toHaveBeenCalled();
+    expect(mocks.sendEmail).not.toHaveBeenCalled();
+    expect(result).toEqual({ retried: 1, succeeded: 1, failed: 0, skipped: 0 });
+    // The late copy's id is kept in the log, the one place left to trace a bounce about it.
+    expect(logger.warn).toHaveBeenCalledWith(expect.objectContaining({ emailLogId: "email_1", messageId: "msg_1" }), expect.stringContaining("already settled"));
+  });
+
+  it("MUTATION: records a development-mode replay SENT under its claim's guard, without contacting the mail server (#5569)", async () => {
+    vi.stubEnv("NODE_ENV", "development");
+    try {
+      mocks.findMany.mockResolvedValue([failedEmail({ attempts: 1 })]);
+
+      const result = await retryFailedEmails();
+
+      expect(mocks.sendMail).not.toHaveBeenCalled();
+      expect(result).toEqual({ retried: 1, succeeded: 1, failed: 0, skipped: 0 });
+      expect(mocks.updateMany).toHaveBeenCalledTimes(2);
+      expect(mocks.updateMany).toHaveBeenLastCalledWith({ where: REPLAY_CLAIM_HELD, data: expect.objectContaining({ status: "SENT", deliveryBlockReason: null }) });
+      const [[claimArgs], [sentArgs]] = mocks.updateMany.mock.calls;
+      expect(sentArgs.where.lastAttemptAt).toBe(claimArgs.data.lastAttemptAt);
+    } finally {
+      // The next test's `beforeEach` declares its environment role again.
+      vi.unstubAllEnvs();
     }
-    expect(result).toEqual({ retried: 1, succeeded: 1, failed: 0 });
+  });
+
+  /*
+    #5569, the changelog's case. A replay stalls past the stranded threshold;
+    the sweep flags its row; an officer presses Try again; the next run claims
+    the row and sends again. The old replay's late SENT must change nothing,
+    and the new attempt's own outcome (here a failure, with its officer alert)
+    must land. The row starts at attempts 2, so both claims write attempts 3
+    and only the claim's stamp tells them apart.
+
+    The row's writes behave as PostgreSQL's would: one lands only when its
+    `where` matches the row. A guard that drops the stamp lets the late SENT
+    land while the new attempt is still sending, which the first order catches.
+  */
+  it.each([
+    ["while the officer's new attempt is still sending", "in-flight"],
+    ["after the officer's new attempt failed", "after"],
+  ] as const)("MUTATION: an old replay's late SENT changes nothing %s (#5569)", async (_label, order) => {
+    const start = new Date();
+    const row: Record<string, unknown> = {
+      ...failedEmail({ attempts: 2 }),
+      status: "FAILED",
+      handoverState: "PENDING",
+      lastAttemptAt: new Date(start.getTime() - 31 * 60_000),
+    };
+    const matches = (where: Record<string, unknown>) =>
+      Object.entries(where).every(([key, value]) =>
+        value instanceof Date ? row[key] instanceof Date && (row[key] as Date).getTime() === value.getTime() : row[key] === value,
+      );
+    mocks.updateMany.mockImplementation(async ({ where, data }: { where: Record<string, unknown>; data: Record<string, unknown> }) => {
+      if (!matches(where)) return { count: 0 };
+      Object.assign(row, data);
+      return { count: 1 };
+    });
+    mocks.findMany.mockImplementation(async () => [{ ...row }]);
+    mocks.getAdminEmails.mockResolvedValue(["admin@example.test"]);
+    const sends: Array<{ resolve: (value: unknown) => void; reject: (err: Error) => void }> = [];
+    mocks.sendMail.mockImplementation(() => new Promise((resolve, reject) => sends.push({ resolve, reject })));
+
+    try {
+      const firstRun = retryFailedEmails();
+      await vi.waitFor(() => expect(sends).toHaveLength(1));
+      expect(row).toMatchObject({ status: "QUEUED", handoverState: "STARTED", attempts: 3 });
+
+      // The sweep flags the stalled replay, then an officer presses Try again.
+      Object.assign(row, { status: "FAILED", attempts: 3, handoverState: "UNCONFIRMED" });
+      Object.assign(row, { attempts: 2, lastAttemptAt: new Date(start.getTime() - 16 * 60_000) });
+      vi.setSystemTime(new Date(start.getTime() + 31 * 60_000));
+      const secondRun = retryFailedEmails();
+      await vi.waitFor(() => expect(sends).toHaveLength(2));
+      const newClaim = { ...row };
+      expect(newClaim).toMatchObject({ status: "QUEUED", handoverState: "STARTED", attempts: 3 });
+
+      if (order === "in-flight") {
+        sends[0]!.resolve({ messageId: "late_copy" });
+        await expect(firstRun).resolves.toMatchObject({ succeeded: 1 });
+        expect(row).toEqual(newClaim);
+        sends[1]!.reject(new Error("smtp 421"));
+        await secondRun;
+      } else {
+        sends[1]!.reject(new Error("smtp 421"));
+        await secondRun;
+        const failedRow = { ...row };
+        sends[0]!.resolve({ messageId: "late_copy" });
+        await expect(firstRun).resolves.toMatchObject({ succeeded: 1 });
+        expect(row).toEqual(failedRow);
+      }
+
+      // The new attempt's FAILED write and its officer alert both landed.
+      expect(row).toMatchObject({ status: "FAILED", attempts: 3, errorMessage: "smtp 421" });
+      expect(row.messageId).toBeUndefined();
+      expect(mocks.sendEmail).toHaveBeenCalledWith(expect.objectContaining({ to: "admin@example.test", templateName: "admin-email-failure" }));
+    } finally {
+      vi.setSystemTime(start);
+      // `vi.clearAllMocks` keeps implementations: leave no row store or
+      // never-settling send behind for the next test.
+      mocks.updateMany.mockResolvedValue({ count: 1 });
+      mocks.sendMail.mockResolvedValue({ messageId: "msg_1" });
+    }
+  });
+
+  it("MUTATION: leaves a blocked address's row another run changed since it was read (#5569)", async () => {
+    mocks.findMany.mockResolvedValue([failedEmail({ attempts: 1 })]);
+    mocks.getActiveEmailSuppression.mockResolvedValue({ id: "sup-1", reason: "BOUNCE" });
+    mocks.updateMany.mockResolvedValueOnce({ count: 0 });
+
+    const result = await retryFailedEmails();
+
+    expect(mocks.updateMany).toHaveBeenCalledTimes(1);
+    expect(mocks.updateMany.mock.calls[0][0].where).toEqual({ id: "email_1", status: "FAILED", attempts: 1, htmlBody: "<p>hello</p>", bookingRetryHtmlBody: null });
+    expect(mocks.update).not.toHaveBeenCalled();
+    expect(mocks.sendMail).not.toHaveBeenCalled();
+    expect(result).toEqual({ retried: 0, succeeded: 0, failed: 0, skipped: 0 });
+    // No "skipped to a suppressed recipient" record for a write that did not land.
+    expect(logger.warn).not.toHaveBeenCalledWith(expect.anything(), "Skipped email retry to suppressed recipient");
   });
 
   it("alerts admins when an email exhausts its retries", async () => {
@@ -296,7 +552,7 @@ describe("retryFailedEmails (issue #820)", () => {
 
     const result = await retryFailedEmails();
 
-    expect(result).toEqual({ retried: 1, succeeded: 0, failed: 1 });
+    expect(result).toEqual({ retried: 1, succeeded: 0, failed: 1, skipped: 0 });
     expect(mocks.sendEmail).toHaveBeenCalledWith(
       expect.objectContaining({
         to: "admin@example.test",
@@ -391,16 +647,33 @@ describe('retryFailedEmails and the per-booking "No emails" switch (#2258)', () 
     const result = await retryFailedEmails();
 
     expect(mocks.sendMail).not.toHaveBeenCalled();
-    // Not claimed, so it is not counted as a retry attempt.
-    expect(mocks.updateMany).not.toHaveBeenCalled();
-    expect(result).toEqual({ retried: 0, succeeded: 0, failed: 0 });
-    expect(mocks.update).toHaveBeenCalledWith({
-      where: { id: "email_1" },
+    // Not claimed, so it is not counted as a retry attempt. Its one write is
+    // guarded on the row as this run read it (#5569), like the claim.
+    expect(result).toEqual({ retried: 0, succeeded: 0, failed: 0, skipped: 0 });
+    expect(mocks.updateMany).toHaveBeenCalledTimes(1);
+    expect(mocks.updateMany).toHaveBeenCalledWith({
+      where: { id: "email_1", status: "FAILED", attempts: 0, htmlBody: "<p>hello</p>", bookingRetryHtmlBody: null },
       data: expect.objectContaining({
         status: "SKIPPED_NO_EMAILS",
         htmlBody: null,
       }),
     });
+    expect(mocks.update).not.toHaveBeenCalled();
+  });
+
+  it("MUTATION: leaves a withheld row another run changed since it was read (#5569)", async () => {
+    mocks.findMany.mockResolvedValue([failedEmail({ bookingId: "bk_1" })]);
+    mocks.bookingFindUnique.mockResolvedValue({ noEmails: true });
+    mocks.updateMany.mockResolvedValueOnce({ count: 0 });
+
+    const result = await retryFailedEmails();
+
+    expect(mocks.updateMany).toHaveBeenCalledTimes(1);
+    expect(mocks.updateMany.mock.calls[0][0].where).toEqual({ id: "email_1", status: "FAILED", attempts: 0, htmlBody: "<p>hello</p>", bookingRetryHtmlBody: null });
+    expect(mocks.update).not.toHaveBeenCalled();
+    expect(mocks.sendMail).not.toHaveBeenCalled();
+    expect(result).toEqual({ retried: 0, succeeded: 0, failed: 0, skipped: 0 });
+    expect(logger.warn).not.toHaveBeenCalledWith(expect.anything(), 'Skipped email retry for a booking with "No emails" turned on');
   });
 
   it("fails closed and leaves the row untouched when the switch cannot be read", async () => {
@@ -412,7 +685,42 @@ describe('retryFailedEmails and the per-booking "No emails" switch (#2258)', () 
     expect(mocks.sendMail).not.toHaveBeenCalled();
     expect(mocks.update).not.toHaveBeenCalled();
     expect(mocks.updateMany).not.toHaveBeenCalled();
-    expect(result).toEqual({ retried: 0, succeeded: 0, failed: 0 });
+    expect(result).toEqual({ retried: 0, succeeded: 0, failed: 0, skipped: 0 });
+  });
+
+
+  it.each([true, false])("matches rebuilt attachment availability (%s)", async (attached) => {
+    const html = `<p>Club wording. ${calendarRemovalNote(!attached)}</p>`;
+    mocks.findMany.mockResolvedValue([failedEmail({ templateName: "booking-cancelled", htmlBody: html, subject: "Your booking has been cancelled" })]);
+    mocks.retryCalendarRemovalAttachments.mockResolvedValueOnce(attached ? [{ filename: "stay.ics" }] : []);
+    await retryFailedEmails();
+    expect(mocks.sendMail).toHaveBeenCalledWith(expect.objectContaining({
+      subject: "Your booking has been cancelled",
+      html: expect.stringContaining(`<p>Club wording. ${calendarRemovalNote(attached)}</p>`),
+      text: expect.stringContaining(`<p>Club wording. ${calendarRemovalNote(attached)}</p>`),
+    }));
+  });
+
+  // #5249: the calendar cancellation is not stored with the row, so a replay of
+  // a cancelled or bumped email must rebuild it; without this the member whose
+  // first send failed gets the sentence naming an attachment that is missing.
+  it("replays a cancelled email with the calendar file the removal rules rebuild", async () => {
+    const row = failedEmail({ templateName: "booking-cancelled" });
+    const attachment = {
+      filename: "lodge-stay-cancelled-20260801.ics",
+      content: Buffer.from("METHOD:CANCEL"),
+      contentType: "text/calendar; charset=utf-8; method=CANCEL",
+    };
+    mocks.findMany.mockResolvedValue([row]);
+    mocks.retryCalendarRemovalAttachments.mockResolvedValueOnce([attachment]);
+
+    const result = await retryFailedEmails();
+
+    expect(result.succeeded).toBe(1);
+    expect(mocks.retryCalendarRemovalAttachments).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "email_1", templateName: "booking-cancelled", bookingId: "bk_1" }),
+    );
+    expect(mocks.sendMail.mock.calls[0][0].attachments).toEqual([attachment]);
   });
 
   it("replays normally when the booking's switch is off", async () => {
@@ -445,7 +753,7 @@ describe('retryFailedEmails and the per-booking "No emails" switch (#2258)', () 
 
     const result = await retryFailedEmails();
 
-    expect(result).toEqual({ retried: 1, succeeded: 1, failed: 0 });
+    expect(result).toEqual({ retried: 1, succeeded: 1, failed: 0, skipped: 0 });
     expect(mocks.sendMail).toHaveBeenCalledTimes(1);
     const retry = mocks.sendMail.mock.calls[0][0];
     expect(retry.html).toContain("Operational update");
@@ -480,7 +788,7 @@ describe('retryFailedEmails and the per-booking "No emails" switch (#2258)', () 
 
     const result = await retryFailedEmails();
 
-    expect(result).toEqual({ retried: 1, succeeded: 1, failed: 0 });
+    expect(result).toEqual({ retried: 1, succeeded: 1, failed: 0, skipped: 0 });
     expect(mocks.sendMail).toHaveBeenCalledTimes(1);
     expect(mocks.sendMail.mock.calls[0][0].html).toContain("Club-authored body");
     expect(mocks.sendMail.mock.calls[0][0].html).not.toContain(
@@ -503,7 +811,7 @@ describe('retryFailedEmails and the per-booking "No emails" switch (#2258)', () 
 
     const result = await retryFailedEmails();
 
-    expect(result).toEqual({ retried: 1, succeeded: 1, failed: 0 });
+    expect(result).toEqual({ retried: 1, succeeded: 1, failed: 0, skipped: 0 });
     expect(mocks.sendMail.mock.calls[0][0].to).toBe(
       "old-mailbox@example.test",
     );
@@ -526,7 +834,7 @@ describe('retryFailedEmails and the per-booking "No emails" switch (#2258)', () 
 
     const result = await retryFailedEmails();
 
-    expect(result).toEqual({ retried: 1, succeeded: 1, failed: 0 });
+    expect(result).toEqual({ retried: 1, succeeded: 1, failed: 0, skipped: 0 });
     expect(mocks.sendMail.mock.calls[0][0].html).toContain(quarantinedHtml);
     expect(mocks.sendMail.mock.calls[0][0].html).toContain(
       "/bookings/bk_1",
@@ -554,7 +862,7 @@ describe('retryFailedEmails and the per-booking "No emails" switch (#2258)', () 
 
     const result = await retryFailedEmails();
 
-    expect(result).toEqual({ retried: 1, succeeded: 1, failed: 0 });
+    expect(result).toEqual({ retried: 1, succeeded: 1, failed: 0, skipped: 0 });
     expect(mocks.sendMail.mock.calls[0][0].html).toBe(storedOverride);
     expect(mocks.updateMany.mock.calls[0][0].data).not.toHaveProperty(
       "htmlBody",
@@ -574,7 +882,7 @@ describe('retryFailedEmails and the per-booking "No emails" switch (#2258)', () 
 
     const result = await retryFailedEmails();
 
-    expect(result).toEqual({ retried: 1, succeeded: 1, failed: 0 });
+    expect(result).toEqual({ retried: 1, succeeded: 1, failed: 0, skipped: 0 });
     expect(mocks.sendMail.mock.calls[0][0].html).toBe(bearerHtml);
   });
 
@@ -589,7 +897,7 @@ describe('retryFailedEmails and the per-booking "No emails" switch (#2258)', () 
 
     const result = await retryFailedEmails();
 
-    expect(result).toEqual({ retried: 0, succeeded: 0, failed: 0 });
+    expect(result).toEqual({ retried: 0, succeeded: 0, failed: 0, skipped: 0 });
     expect(mocks.sendMail).not.toHaveBeenCalled();
     expect(mocks.updateMany).toHaveBeenCalledWith({
       where: expect.objectContaining({ id: "email_1", status: "FAILED" }),
@@ -612,7 +920,7 @@ describe('retryFailedEmails and the per-booking "No emails" switch (#2258)', () 
 
     const result = await retryFailedEmails();
 
-    expect(result).toEqual({ retried: 0, succeeded: 0, failed: 0 });
+    expect(result).toEqual({ retried: 0, succeeded: 0, failed: 0, skipped: 0 });
     expect(mocks.sendMail).not.toHaveBeenCalled();
     expect(mocks.updateMany).toHaveBeenCalledWith({
       where: expect.objectContaining({ id: "email_1", status: "FAILED" }),
@@ -635,7 +943,7 @@ describe('retryFailedEmails and the per-booking "No emails" switch (#2258)', () 
 
     const result = await retryFailedEmails();
 
-    expect(result).toEqual({ retried: 0, succeeded: 0, failed: 0 });
+    expect(result).toEqual({ retried: 0, succeeded: 0, failed: 0, skipped: 0 });
     expect(mocks.sendMail).not.toHaveBeenCalled();
     expect(mocks.updateMany).toHaveBeenCalledWith({
       where: {
@@ -662,18 +970,44 @@ describe('retryFailedEmails and the per-booking "No emails" switch (#2258)', () 
 
     expect(mocks.sendMail).not.toHaveBeenCalled();
     // Not claimed, so not counted as a retry attempt...
-    expect(mocks.updateMany).not.toHaveBeenCalled();
-    expect(result).toEqual({ retried: 0, succeeded: 0, failed: 0 });
+    expect(result).toEqual({ retried: 0, succeeded: 0, failed: 0, skipped: 0 });
     // ...but RETIRED, not left as found: attempts goes to the max so the row
     // leaves this cron's selection window and enters the >=3 operator review
-    // queue, with an errorMessage saying what to do about it.
-    expect(mocks.update).toHaveBeenCalledWith({
-      where: { id: "email_1" },
+    // queue, with an errorMessage saying what to do about it. Guarded on the
+    // row as this run read it (#5569), and its body is kept for the queue.
+    expect(mocks.updateMany).toHaveBeenCalledTimes(1);
+    const [[retire]] = mocks.updateMany.mock.calls;
+    expect(retire).toEqual({
+      where: { id: "email_1", status: "FAILED", attempts: 0, htmlBody: "<p>hello</p>", bookingRetryHtmlBody: null },
       data: expect.objectContaining({
         attempts: 3,
         errorMessage: expect.stringContaining("No emails"),
       }),
     });
+    expect(retire.data).not.toHaveProperty("htmlBody");
+    expect(retire.data).not.toHaveProperty("bookingRetryHtmlBody");
+    expect(mocks.update).not.toHaveBeenCalled();
+    // The retirement's log line names the row, never its body (#5569 review).
+    const retiredLog = vi.mocked(logger.warn).mock.calls.find(([, message]) => String(message).startsWith("Retired a booking-scoped email"));
+    expect(retiredLog?.[0]).toEqual({ emailLogId: "email_1", bookingId: null, templateName: "booking-confirmed", to: "member@example.test", expectedAttempts: 0 });
+    expect(JSON.stringify(retiredLog)).not.toContain("<p>hello</p>");
+  });
+
+  it("MUTATION: leaves an unattributable row another run changed since it was read (#5569)", async () => {
+    mocks.findMany.mockResolvedValue([
+      failedEmail({ id: "email_1", bookingId: null, templateName: "booking-confirmed" }),
+    ]);
+    mocks.updateMany.mockResolvedValueOnce({ count: 0 });
+
+    const result = await retryFailedEmails();
+
+    expect(mocks.updateMany).toHaveBeenCalledTimes(1);
+    expect(mocks.updateMany.mock.calls[0][0].where).toEqual({ id: "email_1", status: "FAILED", attempts: 0, htmlBody: "<p>hello</p>", bookingRetryHtmlBody: null });
+    expect(mocks.update).not.toHaveBeenCalled();
+    expect(mocks.sendMail).not.toHaveBeenCalled();
+    expect(result).toEqual({ retried: 0, succeeded: 0, failed: 0, skipped: 0 });
+    // No "retired" record for a retirement that did not happen.
+    expect(logger.warn).not.toHaveBeenCalledWith(expect.anything(), expect.stringContaining("Retired a booking-scoped email"));
   });
 
   // The reason retiring matters, not just tidiness: the query is
@@ -690,10 +1024,11 @@ describe('retryFailedEmails and the per-booking "No emails" switch (#2258)', () 
 
     // Every one of them is retired in this single run, so the next run's batch
     // is free for newer mail rather than re-selecting these.
-    expect(mocks.update).toHaveBeenCalledTimes(50);
-    for (const call of mocks.update.mock.calls) {
+    expect(mocks.updateMany).toHaveBeenCalledTimes(50);
+    for (const call of mocks.updateMany.mock.calls) {
       expect(call[0].data.attempts).toBe(3);
     }
+    expect(mocks.update).not.toHaveBeenCalled();
     expect(mocks.sendMail).not.toHaveBeenCalled();
   });
 
@@ -777,6 +1112,7 @@ describe("retryFailedEmails and the environment-safety boundary (#3035)", () => 
       retried: 0,
       succeeded: 0,
       failed: 0,
+      skipped: 0,
     });
     expect(mocks.findMany).not.toHaveBeenCalled();
     expect(mocks.update).not.toHaveBeenCalled();
@@ -823,6 +1159,7 @@ describe("retryFailedEmails and the environment-safety boundary (#3035)", () => 
       retried: 1,
       succeeded: 1,
       failed: 0,
+      skipped: 0,
     });
     expect(mocks.sendMail).toHaveBeenCalledTimes(1);
   });
@@ -874,8 +1211,12 @@ describe("retryFailedEmails clears a stale environment block reason (#3035)", ()
   });
 
   /** The last write this cron made to the row. */
+  // The last row write, by either delegate (#5298: a failed replay's write is a guarded `updateMany`).
   function lastWrite() {
-    return mocks.update.mock.calls.at(-1)?.[0] as {
+    const writes = [...mocks.update.mock.calls, ...mocks.updateMany.mock.calls]
+      .map(([args], index) => ({ args, order: [...mocks.update.mock.invocationCallOrder, ...mocks.updateMany.mock.invocationCallOrder][index]! }))
+      .sort((a, b) => a.order - b.order);
+    return writes.at(-1)?.args as {
       data: Record<string, unknown>;
     };
   }

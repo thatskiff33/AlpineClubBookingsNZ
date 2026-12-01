@@ -17,7 +17,7 @@ const mocks = vi.hoisted(() => ({
   familyMarker: { findFirst: vi.fn(), create: vi.fn(), updateMany: vi.fn() },
   transaction: vi.fn(),
   clubTimeSettings: { findUnique: vi.fn() },
-  refreshFinancialYearConfig: vi.fn(),
+  clubFinancialYearEndMonth: vi.fn(),
   closeAlreadyPaid: vi.fn(),
 }));
 
@@ -33,7 +33,7 @@ vi.mock("@/lib/membership-subscription-billing", () => ({
   SubscriptionBillingError: mocks.SubscriptionBillingError,
 }));
 vi.mock("@/lib/logger", () => ({
-  default: { error: vi.fn() },
+  default: { error: vi.fn(), warn: vi.fn() },
 }));
 vi.mock("@/lib/xero-subscription-invoices", () => ({ enqueueMembershipSubscriptionChargeOperation: mocks.enqueue }));
 vi.mock("@/lib/audit", () => ({ createAuditLog: mocks.audit }));
@@ -48,7 +48,7 @@ vi.mock("@/lib/membership-subscription-charge-close", async (importOriginal) => 
 // under the season's advisory lock (#3116). Mocked here because the real module
 // reaches Prisma and the provider, neither of which this route test stands up.
 vi.mock("@/lib/financial-year-server", () => ({
-  refreshFinancialYearConfig: mocks.refreshFinancialYearConfig,
+  clubFinancialYearEndMonth: mocks.clubFinancialYearEndMonth,
 }));
 vi.mock("@/lib/prisma", () => ({
   prisma: {
@@ -82,6 +82,8 @@ const preview = {
   exemptMemberIds: [],
   exemptMembers: [],
   alreadyInvoiced: [],
+  alreadyInvoicedFamilies: [],
+  ungroupedCategoryMembers: [],
   totalCents: 0,
   confirmationToken: "a".repeat(64),
 };
@@ -101,7 +103,7 @@ describe("admin subscription billing route", () => {
     mocks.buildPreview.mockResolvedValue(preview);
     mocks.confirmPreview.mockResolvedValue({ chargeIds: ["charge-1"], exceptionCount: 0 });
     mocks.reconcile.mockResolvedValue({ resolvedCount: 0 });
-    mocks.refreshFinancialYearConfig.mockResolvedValue(3);
+    mocks.clubFinancialYearEndMonth.mockResolvedValue(3);
     mocks.enqueue.mockResolvedValue({ queueOperationId: "op-1", message: "queued" });
     mocks.charges.findMany.mockResolvedValue([]);
     mocks.exceptions.findMany.mockResolvedValue([]);
@@ -118,6 +120,27 @@ describe("admin subscription billing route", () => {
     expect(response.status).toBe(200);
     expect(mocks.requireAdmin).toHaveBeenCalledWith({ permission: { area: "finance", level: "view" } });
   });
+
+  it.each([
+    [3, 2026],
+    [6, 2025],
+    [12, 2026],
+  ])(
+    "with no seasonYear, previews the decision date's season under a year-end of month %i (#5259)",
+    async (yearEndMonth, seasonYear) => {
+      // 15 June 2026: inside season 2026 for a March or December club, and the
+      // last month of season 2025 for a June club, which the Subscriptions
+      // screen now selects too.
+      mocks.clubFinancialYearEndMonth.mockResolvedValue(yearEndMonth);
+      const response = await GET(
+        new NextRequest("http://localhost/api/admin/subscription-billing?decisionDate=2026-06-15"),
+      );
+      expect(response.status).toBe(200);
+      expect(mocks.buildPreview).toHaveBeenCalledWith(
+        expect.objectContaining({ seasonYear }),
+      );
+    },
+  );
 
   it("returns the default 30 due days with preview and visible queues", async () => {
     const response = await GET(new NextRequest("http://localhost/api/admin/subscription-billing?seasonYear=2026&decisionDate=2026-07-13"));
@@ -275,7 +298,7 @@ describe("admin subscription billing route", () => {
     // The year-end is resolved HERE and handed to reconcile, so the reconcile
     // transaction never resolves it under the season's advisory lock (#3116).
     expect(mocks.reconcile).toHaveBeenCalledWith({ seasonYear: 2026, decisionDate: expect.any(Date), yearEndMonth: 3 });
-    expect(mocks.refreshFinancialYearConfig).toHaveBeenCalled();
+    expect(mocks.clubFinancialYearEndMonth).toHaveBeenCalled();
     const body = await response.json();
     expect(body).toMatchObject({ success: true, reconciledCount: 3, preview, settings: { invoiceDueDays: 30 } });
     // Audits the reconciliation when it resolved rows.
@@ -293,6 +316,34 @@ describe("admin subscription billing route", () => {
     expect(mocks.audit).not.toHaveBeenCalledWith(
       expect.objectContaining({ action: "membership-subscription-billing.reconcile" }),
     );
+  });
+
+  // #5458: the refresh waits on the season key behind a confirm. Losing that
+  // wait rolled its transaction back, so the officer is told to retry, and the
+  // route records and reloads nothing.
+  it.each(["P2028", "P2034"])("REFRESH_PREVIEW answers 503 with a retry message when the reconcile loses the wait (%s)", async (code) => {
+    mocks.reconcile.mockRejectedValue(Object.assign(new Error("Transaction API error"), { code }));
+    const response = await POST(request({ action: "REFRESH_PREVIEW", seasonYear: 2026, decisionDate: "2026-07-13" }));
+    expect(response.status).toBe(503);
+    const body = await response.json();
+    expect(body.error).toMatch(/Nothing was changed; try again/);
+    expect(mocks.audit).not.toHaveBeenCalled();
+    expect(mocks.buildPreview).not.toHaveBeenCalled();
+    expect(mocks.revalidatePath).not.toHaveBeenCalled();
+  });
+
+  it("CONFIRM_ANNUAL_BATCH answers 503 when the confirm transaction loses the wait, and queues nothing (#5458)", async () => {
+    mocks.confirmPreview.mockRejectedValue(Object.assign(new Error("Transaction API error"), { code: "P2028" }));
+    const response = await POST(request({ action: "CONFIRM_ANNUAL_BATCH", seasonYear: 2026, decisionDate: "2026-07-13", confirmationToken: preview.confirmationToken, confirmed: true }));
+    expect(response.status).toBe(503);
+    expect((await response.json()).error).toMatch(/Nothing was changed; try again/);
+    expect(mocks.enqueue).not.toHaveBeenCalled();
+  });
+
+  it("REFRESH_PREVIEW still answers 500 for a reconcile failure that is not contention", async () => {
+    mocks.reconcile.mockRejectedValue(new Error("boom"));
+    const response = await POST(request({ action: "REFRESH_PREVIEW", seasonYear: 2026, decisionDate: "2026-07-13" }));
+    expect(response.status).toBe(500);
   });
 
   it("REFRESH_PREVIEW rejects a malformed decision date", async () => {

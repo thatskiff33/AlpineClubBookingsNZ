@@ -1,5 +1,8 @@
+import { readAdminCreditDeductionPayload, XERO_OUTBOX_ADMIN_CREDIT_DEDUCTION_CORRECTION_TYPE, type AdminCreditDeductionPayload } from "@/lib/admin-credit-deduction-payload";
+import { readCashCreditReturnPayload, XERO_OUTBOX_APPLIED_CREDIT_CASH_RETURN_TYPE, type CashCreditReturnPayload } from "@/lib/xero-cash-credit-return-payload";
 import type { EntranceFeeCategory } from "@prisma/client";
 import { readAdminGrantCreditNotePayload, XERO_OUTBOX_ADMIN_GRANT_CREDIT_NOTE_TYPE, type AdminGrantCreditNotePayload } from "@/lib/admin-grant-credit-note-payload";
+import { AGE_UP_ADJUSTMENT_LOCAL_MODEL, readAgeUpCreditPayload, XERO_OUTBOX_AGE_UP_CREDIT_TYPE, type AgeUpCreditPayload } from "@/lib/age-up-credit-payload";
 import { readOrganiserExtraAdjustmentPayload, XERO_OUTBOX_ORGANISER_EXTRA_ADJUSTMENT_TYPE, type OrganiserExtraAdjustmentPayload } from "@/lib/organiser-extra-adjustment-payload";
 import { asRecord, readNumber, readString } from "@/lib/xero-json";
 import { readCardRefundReversalInvoicePayload, XERO_OUTBOX_CARD_REFUND_REVERSAL_INVOICE_TYPE, type QueuedCardRefundReversalInvoiceOutboxPayload } from "@/lib/xero-card-refund-reversal-outbox";
@@ -54,7 +57,10 @@ export const XERO_OUTBOX_QUEUE_TYPES = [
   XERO_OUTBOX_ADDITIONAL_CAPTURE_RECEIPT_TYPE,
   XERO_OUTBOX_ORGANISER_EXTRA_ADJUSTMENT_TYPE, // #4299 (`INV-PAY-148`)
   XERO_OUTBOX_ADMIN_GRANT_CREDIT_NOTE_TYPE, // #4431
+  XERO_OUTBOX_ADMIN_CREDIT_DEDUCTION_CORRECTION_TYPE,
   XERO_OUTBOX_ORGANISATION_CONTACT_DETAILS_TYPE, // #5245: a school's corrected email and phone
+  XERO_OUTBOX_APPLIED_CREDIT_CASH_RETURN_TYPE, // #5204
+  XERO_OUTBOX_AGE_UP_CREDIT_TYPE, // #5190 PR 3: a mid-season age-up credit
 ] as const;
 
 interface QueuedEntranceFeeOutboxPayload {
@@ -216,6 +222,7 @@ export function subscriptionInvoiceOutboxRow(chargeId: string) {
 }
 
 export type QueuedOutboxPayload =
+  | AgeUpCreditPayload
   | OrganiserExtraAdjustmentPayload
   | QueuedEntranceFeeOutboxPayload
   | QueuedBookingInvoiceOutboxPayload
@@ -228,6 +235,7 @@ export type QueuedOutboxPayload =
   | QueuedCreditNoteAllocationOutboxPayload
   | QueuedAppliedCreditAllocationOutboxPayload
   | QueuedAppliedCreditDeallocationOutboxPayload
+  | CashCreditReturnPayload // #5204
   | QueuedMembershipCancellationCreditNoteOutboxPayload
   | QueuedMembershipCancellationContactOutboxPayload
   | QueuedGroupSettlementInvoiceOutboxPayload
@@ -236,12 +244,13 @@ export type QueuedOutboxPayload =
   | QueuedKeptLateCaptureInvoiceOutboxPayload
   | QueuedCardRefundReversalInvoiceOutboxPayload
   | QueuedAdditionalCaptureReceiptOutboxPayload
+  | AdminCreditDeductionPayload
   | AdminGrantCreditNotePayload
   | OrganisationContactDetailsPayload;
 
 export interface QueuedOutboxExpectedOperation {
   entityType: "INVOICE" | "CREDIT_NOTE" | "ALLOCATION" | "CONTACT" | "PAYMENT";
-  operationType: "CREATE" | "UPDATE" | "ALLOCATE";
+  operationType: "CREATE" | "UPDATE" | "ALLOCATE" | "DELETE";
   localModels: ReadonlyArray<
     | "Member"
     | "Payment"
@@ -249,6 +258,7 @@ export interface QueuedOutboxExpectedOperation {
     | "BookingModification"
     | "MemberSubscription"
     | "MembershipCancellationRequestParticipant"
+    | "MemberSubscriptionAgeUpAdjustment"
     | "GroupBookingSettlement"
     | "MembershipSubscriptionCharge"
     | "MemberCreditNoteAllocation"
@@ -259,6 +269,7 @@ export interface QueuedOutboxExpectedOperation {
     | "PaymentTransaction"
     | "MemberCredit"
     | "Organisation"
+    | "AdminCreditDeductionCorrection" // #5241
   >;
 }
 
@@ -314,7 +325,10 @@ export function readQueuedOutboxPayload(
   }
 
   if (queueType === XERO_OUTBOX_ORGANISER_EXTRA_ADJUSTMENT_TYPE) return readOrganiserExtraAdjustmentPayload(value);
+  if (queueType === XERO_OUTBOX_ADMIN_CREDIT_DEDUCTION_CORRECTION_TYPE) return readAdminCreditDeductionPayload(value);
+  if (queueType === XERO_OUTBOX_APPLIED_CREDIT_CASH_RETURN_TYPE) return readCashCreditReturnPayload(value); // #5204
   if (queueType === XERO_OUTBOX_ADMIN_GRANT_CREDIT_NOTE_TYPE) return readAdminGrantCreditNotePayload(value);
+  if (queueType === XERO_OUTBOX_AGE_UP_CREDIT_TYPE) return readAgeUpCreditPayload(value);
   if (queueType === XERO_OUTBOX_ORGANISATION_CONTACT_DETAILS_TYPE) return readOrganisationContactDetailsPayload(value);
   if (queueType === XERO_OUTBOX_BOOKING_INVOICE_TYPE) {
     const bookingId = readString(payload.bookingId);
@@ -577,7 +591,11 @@ export function getQueuedOutboxExpectedOperation(
   }
 
   if (queueType === XERO_OUTBOX_ADDITIONAL_CAPTURE_RECEIPT_TYPE) return { entityType: "PAYMENT", operationType: "CREATE", localModels: ["PaymentTransaction"] };
+  if (queueType === XERO_OUTBOX_ADMIN_CREDIT_DEDUCTION_CORRECTION_TYPE) return { entityType: "CREDIT_NOTE", operationType: "UPDATE", localModels: ["AdminCreditDeductionCorrection"] };
+  // #5204: removes (and may recreate smaller) an overpayment allocation.
+  if (queueType === XERO_OUTBOX_APPLIED_CREDIT_CASH_RETURN_TYPE) return { entityType: "ALLOCATION", operationType: "DELETE", localModels: ["Payment"] };
   if (queueType === XERO_OUTBOX_ADMIN_GRANT_CREDIT_NOTE_TYPE) return { entityType: "CREDIT_NOTE", operationType: "CREATE", localModels: ["MemberCredit"] };
+  if (queueType === XERO_OUTBOX_AGE_UP_CREDIT_TYPE) return { entityType: "CREDIT_NOTE", operationType: "CREATE", localModels: [AGE_UP_ADJUSTMENT_LOCAL_MODEL] };
   if (queueType === XERO_OUTBOX_ORGANISATION_CONTACT_DETAILS_TYPE) return { entityType: "CONTACT", operationType: "UPDATE", localModels: ["Organisation"] };
   if (queueType === XERO_OUTBOX_GROUP_SETTLEMENT_INVOICE_VOID_TYPE) {
     return {

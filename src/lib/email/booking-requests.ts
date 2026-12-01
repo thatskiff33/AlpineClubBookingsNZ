@@ -8,6 +8,7 @@ import {
   schoolAttendeeConfirmationTemplate,
   splitGuestPaymentLinkTemplate,
 } from "@/lib/email-templates/booking-requests";
+import { BOOKING_REQUEST_PAYMENT_EXPIRED_TEMPLATE, SPLIT_GUEST_PAYMENT_LINK_TEMPLATE } from "./owed-notice-templates";
 import {
   composeOptionalEmailLine,
 } from "../email-message-notes";
@@ -15,6 +16,7 @@ import { CLUB_NAME } from "@/config/club-identity";
 import { formatBookingReference } from "@/lib/booking-reference";
 import { formatCents as formatMoneyCents } from "@/lib/utils";
 import { sendEmail, type EmailSendOutcome } from "./core";
+import { buildTokenLink } from "@/lib/email-token-links";
 import {
   classifyBookingOwnerContext,
   type BookingEmailSourceContext,
@@ -41,8 +43,7 @@ export async function sendBookingRequestVerificationEmail(params: {
   // identity via prepareEmailMessage; null keeps club-wide identity.
   lodgeId?: string | null;
 }) {
-  const baseUrl = process.env.NEXTAUTH_URL || "http://localhost:3000";
-  const verifyUrl = `${baseUrl}/booking-requests/verify/${params.token}`;
+  const verifyUrl = buildTokenLink("booking-request-verify", params.token);
 
   await sendEmail({
     to: params.email,
@@ -60,7 +61,6 @@ export async function sendBookingRequestVerificationEmail(params: {
     templateName: "booking-request-verification",
     templateData: {
       firstName: params.firstName,
-      token: params.token,
       verifyUrl,
       checkIn: emailCalendarDay(params.checkIn),
       checkOut: emailCalendarDay(params.checkOut),
@@ -100,8 +100,7 @@ export async function sendBookingRequestApprovedEmail(params: {
 },
   format: ClubFormat,
 ): Promise<EmailSendOutcome> {
-  const baseUrl = process.env.NEXTAUTH_URL || "http://localhost:3000";
-  const payUrl = `${baseUrl}/pay/${params.token}`;
+  const payUrl = buildTokenLink("pay", params.token);
 
   // Return the send outcome so callers can tell a delivered email from a
   // suppressed one (F25, #1885) instead of assuming the mail went out.
@@ -122,7 +121,6 @@ export async function sendBookingRequestApprovedEmail(params: {
     templateName: "booking-request-approved",
     templateData: {
       firstName: params.firstName,
-      token: params.token,
       payUrl,
       checkIn: emailCalendarDay(params.checkIn),
       checkOut: emailCalendarDay(params.checkOut),
@@ -207,11 +205,12 @@ export async function sendSplitGuestPaymentLinkEmail(params: {
   bookingId: string;
   expiresAt: Date;
   lodgeId?: string | null;
+  /** #5433: an owed notice's event key; the email's `EmailLog` row is then durable, so a later run cannot send it twice. */
+  idempotencyKey?: string;
 },
   format: ClubFormat,
 ): Promise<EmailSendOutcome> {
-  const baseUrl = process.env.NEXTAUTH_URL || "http://localhost:3000";
-  const payUrl = `${baseUrl}/pay/${params.token}`;
+  const payUrl = buildTokenLink("pay", params.token);
 
   return sendEmail({
     to: params.email,
@@ -227,10 +226,9 @@ export async function sendSplitGuestPaymentLinkEmail(params: {
       expiresAt: params.expiresAt,
     }, format)),
     bookingContext: classifyBookingOwnerContext(params.bookingContext),
-    templateName: "split-guest-payment-link",
+    templateName: SPLIT_GUEST_PAYMENT_LINK_TEMPLATE,
     templateData: {
       firstName: params.firstName,
-      token: params.token,
       payUrl,
       checkIn: emailCalendarDay(params.checkIn),
       checkOut: emailCalendarDay(params.checkOut),
@@ -244,6 +242,7 @@ export async function sendSplitGuestPaymentLinkEmail(params: {
       // above. Same value, same override branch, same defect.
       expiresAt: emailClubDateTime(params.expiresAt),
     },
+    idempotencyKey: params.idempotencyKey,
   });
 }
 
@@ -270,8 +269,7 @@ export async function sendBookingRequestQuoteEmail(params: {
 },
   format: ClubFormat,
 ) {
-  const baseUrl = process.env.NEXTAUTH_URL || "http://localhost:3000";
-  const respondUrl = `${baseUrl}/booking-requests/respond/${params.token}`;
+  const respondUrl = buildTokenLink("booking-request-respond", params.token);
 
   // RETURNS the mailer's outcome (#3035). It used to swallow it, so both callers
   // recorded a `success` audit row and told an officer the quote had gone out
@@ -298,7 +296,6 @@ export async function sendBookingRequestQuoteEmail(params: {
     templateName: "booking-request-quote",
     templateData: {
       firstName: params.firstName,
-      token: params.token,
       respondUrl,
       checkIn: emailCalendarDay(params.checkIn),
       checkOut: emailCalendarDay(params.checkOut),
@@ -371,6 +368,8 @@ export async function sendBookingRequestPaymentExpiredEmail(params: {
   // Lodge the request is for (multi-lodge): overlays that lodge's
   // identity via prepareEmailMessage; null keeps club-wide identity.
   lodgeId?: string | null;
+  /** #5433: an owed notice's event key; the email's `EmailLog` row is then durable, so a later run cannot send it twice. */
+  idempotencyKey?: string;
 }) {
   await sendEmail({
     to: params.email,
@@ -382,12 +381,13 @@ export async function sendBookingRequestPaymentExpiredEmail(params: {
       checkOut: params.checkOut,
     })),
     bookingContext: classifyBookingOwnerContext(params.bookingContext),
-    templateName: "booking-request-payment-expired",
+    templateName: BOOKING_REQUEST_PAYMENT_EXPIRED_TEMPLATE,
     templateData: {
       firstName: params.firstName,
       checkIn: emailCalendarDay(params.checkIn),
       checkOut: emailCalendarDay(params.checkOut),
     },
+    idempotencyKey: params.idempotencyKey,
   });
 }
 
@@ -410,8 +410,7 @@ export async function sendSchoolAttendeeConfirmationEmail(params: {
   guestCount: number;
   isReminder: boolean;
 }) {
-  const baseUrl = process.env.NEXTAUTH_URL || "http://localhost:3000";
-  const confirmUrl = `${baseUrl}/school-bookings/confirm/${params.token}`;
+  const confirmUrl = buildTokenLink("school-attendee-confirm", params.token);
 
   await sendEmail({
     to: params.email,
@@ -431,9 +430,7 @@ export async function sendSchoolAttendeeConfirmationEmail(params: {
     templateName: "school-attendee-confirmation",
     templateData: {
       firstName: params.firstName,
-      // Registered defaultBody references {{token}} for the confirm link, so an
-      // admin override can render it (the hardcoded sender builds the link in HTML).
-      token: params.token,
+      confirmUrl,
       // #2268: the same fallback the hand-built HTML uses, applied here so the
       // flat body's "{{schoolName}}'s stay" is never orphaned as "'s stay"
       // when the booking records no school name.

@@ -7,7 +7,7 @@ import {
   requireStoredCalendarDay,
   type CalendarDate,
 } from "@/lib/club-time";
-import { getSeasonStartMonth } from "@/lib/financial-year";
+import { getSeasonStartMonth, seasonStartMonthOf } from "@/lib/financial-year";
 
 /**
  * THE AGE-TIER COMPARISON HAS TWO SIDES AND THEY SHARE ONE FRAME (#3082).
@@ -76,6 +76,18 @@ export function getSeasonStartCalendarDate(seasonYear: number): CalendarDate {
 }
 
 /**
+ * The same day under a year-end the caller already resolved (#5259), for a run
+ * that derived its season year from that month and must date the season's
+ * start from it too, not from the process cache the form above reads.
+ */
+export function seasonStartCalendarDateUnder(
+  seasonYear: number,
+  yearEndMonth: number,
+): CalendarDate {
+  return calendarDateFromParts(seasonYear, seasonStartMonthOf(yearEndMonth), 1);
+}
+
+/**
  * The same day as a date-only `Date` - UTC midnight, the one encoding a
  * `@db.Date` column keeps (`INV-DATE-019`'s first exact boundary,
  * `INV-DATE-026`).
@@ -108,7 +120,9 @@ export function getSeasonStartDate(seasonYear: number): Date {
  * function is given on the price path comes from
  * {@link getSeasonStartCalendarDate}, which always returns day 1 of a month, so
  * 28 February is unreachable as a reference and aligning the conventions would
- * move nobody's tier at any configured year-end month.
+ * move nobody's tier at any configured year-end month. The LIABILITY path under
+ * "Age today" (#5190 PR 3) does read any day: there a 29 February birthday
+ * counts from 1 March in a non-leap year, by this function's rule.
  *
  * SO DO NOT ALIGN THEM ANYWAY, for the honest reason rather than the false one:
  * the divergence is harmless and unreachable here, `member-age.ts` serves a

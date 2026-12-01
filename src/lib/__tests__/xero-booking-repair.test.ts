@@ -15,11 +15,8 @@ import { modificationNoteWording, readModificationNoteWording } from "@/lib/xero
 import { buildAdditionalIntentRecoveryIdempotencyKey, buildEditFinancialReviewChargeReason, buildLateCaptureApprovalRefundRecoveryIdempotencyKey } from "@/lib/payment-recovery-keys";
 import { compareLedgerRowsNewestFirst } from "@/lib/payment-ledger-order";
 import { cardRefundPaidAnotherWayOccurrenceKey } from "@/lib/manual-refund-task-settlement-rules";
-import {
-  addKeptChangeCaptureFinding,
-  keptInvoiceBillsChange,
-  type KeptChangeCaptureRepairEvidence,
-} from "@/lib/xero-booking-repair-additional-capture";
+import { addKeptChangeCaptureFinding, keptInvoiceBillsChange } from "@/lib/xero-booking-repair-additional-capture";
+import type { KeptChangeCaptureRepairEvidence } from "@/lib/xero-booking-repair-kept-change-evidence";
 import { CREDIT_RELEASE_ASK_REASON } from "@/lib/credit-release-ask-keys";
 import { XERO_PARTIAL_REPAIR_RUNNING_CODE } from "@/lib/xero-stale-operations";
 import { REDACTED_SECRET } from "@/lib/redact-sensitive-json";
@@ -371,6 +368,9 @@ function createDependencies(state: {
   allocatedAppliedCreditByBookingId?: Record<string, number>;
   // #3836: applied credit with no Xero note stamped, per booking.
   unallocatedAppliedCreditByBookingId?: Record<string, number>;
+  // #5204: overpayment cents held on the invoice, per booking, and the slices not simply held or returned.
+  heldCashCreditByBookingId?: Record<string, number>;
+  cashCreditSlices?: Array<Record<string, any> & { appliedToBookingId: string }>;
 }) {
   const links = state.links ?? [];
   const operations = state.operations ?? [];
@@ -551,6 +551,18 @@ function createDependencies(state: {
         // so), and `readCaptureRecorder`'s supplementary-invoice reads, matched
         // as the real queries match them.
         findFirst: vi.fn().mockImplementation(async ({ where }: any = {}) => {
+          // The capture's own receipt row, as the keep's reading asks for it (`readKeptCaptureRecord`): the
+          // one per capture by its key, whose fixtures name the intent in their payload.
+          if (String(where?.correlationKey ?? "").includes("additional-capture-receipt")) {
+            return (
+              operations.find(
+                (op: any) =>
+                  op.queueType === "ADDITIONAL_CAPTURE_RECEIPT" &&
+                  op.status !== "CANCELLED" &&
+                  String(where.correlationKey).includes(String(op.requestPayload?.paymentIntentId)),
+              ) ?? null
+            );
+          }
           if (where?.correlationKey) return state.primaryInvoiceFiguresOperation ?? null;
           const live = operations.filter((op: any) => op.queueType === where?.queueType && op.status !== "CANCELLED");
           if (where?.localId) return live.find((op: any) => op.localModel === where.localModel && op.localId === where.localId) ?? null;
@@ -608,6 +620,20 @@ function createDependencies(state: {
               appliedToBookingId: bookingId,
               _sum: { amountCents: state.allocatedAppliedCreditByBookingId![bookingId] },
             }))
+        ),
+      },
+      memberCreditCashAllocation: {
+        // #5204: the held overpayment cents (INV-PAY-017's cash term), and the slices the cash-credit findings judge.
+        groupBy: vi.fn().mockImplementation(async ({ where }: any) =>
+          (where?.appliedToBookingId?.in ?? [])
+            .filter((bookingId: string) => bookingId in (state.heldCashCreditByBookingId ?? {}))
+            .map((bookingId: string) => ({
+              appliedToBookingId: bookingId,
+              _sum: { heldCents: state.heldCashCreditByBookingId![bookingId] },
+            })),
+        ),
+        findMany: vi.fn().mockImplementation(async ({ where }: any) =>
+          (state.cashCreditSlices ?? []).filter((slice) => (where?.appliedToBookingId?.in ?? []).includes(slice.appliedToBookingId)),
         ),
       },
       memberCredit: {
@@ -686,6 +712,11 @@ function createDependencies(state: {
         }),
       },
       payment: {
+        // The keep's reading (`readKeptCaptureRecord`) reads the payment's primary invoice id.
+        findUnique: vi.fn().mockImplementation(async ({ where }: any) => {
+          const booking = state.bookings.find((item) => item.payment?.id === where?.id);
+          return booking?.payment ? { ...booking.payment, bookingId: booking.id } : null;
+        }),
         update: vi.fn().mockImplementation(async ({ where, data }: any) => {
           const booking = state.bookings.find((item) => item.payment?.id === where.id);
           if (booking?.payment) {
@@ -825,6 +856,8 @@ function createDependencies(state: {
     // #4324: the keep's own decision, for a kept change capture.
     planKeptLateCaptureXeroRecord: vi.fn().mockResolvedValue({ kind: "receipt-queued", queueOperationId: "op_receipt" }),
     alertKeptCaptureRefusal: vi.fn().mockResolvedValue(undefined),
+    // #4381: a paid-another-way close's missing receipt, by the close's own split.
+    queueMissingPaidAnotherWayReceipt: vi.fn().mockResolvedValue("receipt-then-refund-note"),
     // #3548: the repair's settle of an operator-applied refund note. Tests that
     // do not apply that action never call it.
     finishRefundCreditNoteSettlement: vi.fn().mockResolvedValue({
@@ -2909,6 +2942,222 @@ describe("runBookingXeroRepair", () => {
     expect(fullyBooking.findings.map((finding) => finding.code)).not.toContain(
       "CANCELLED_BOOKING_OPEN_INVOICE"
     );
+  });
+
+  // #5204 (`INV-PAY-017`, `INV-PAY-167`, `INV-PAY-168`): overpayment- and
+  // prepayment-backed credit. Held cents are coverage, returning cents are not;
+  // the arm queues no clearing note beside a return; a failed return or spend
+  // is reported with its stored message and only ever retried.
+  describe("overpayment-backed credit on a booking invoice (#5204)", () => {
+    const cancelledUnpaid = () =>
+      makeBooking({ status: "CANCELLED", payment: { ...makeBooking().payment, status: "FAILED", changeFeeCents: 500 } });
+    const slice = (overrides: Record<string, unknown> = {}) => ({
+      id: "slice_1",
+      appliedToBookingId: "booking_1",
+      xeroCashCreditId: "cash_1",
+      heldCents: 0,
+      returningCents: 0,
+      xeroAllocationId: null,
+      updatedAt: new Date("2026-06-20T00:00:00.000Z"),
+      xeroCashCredit: { kind: "OVERPAYMENT", remainingCents: 0, syncedAt: new Date("2026-06-10T00:00:00.000Z") },
+      ...overrides,
+    });
+    const cashReturnOp = (overrides: Record<string, unknown> = {}) =>
+      makeOperation({
+        id: "op_cash_return", localModel: "Payment", localId: "payment_1", entityType: "ALLOCATION", operationType: "DELETE",
+        status: "FAILED", queueType: "APPLIED_CREDIT_CASH_RETURN", xeroObjectType: null, xeroObjectId: null, completedAt: null,
+        correlationKey: "xero:v1:credit:credit_restore:cash-credit-return:v1",
+        requestPayload: { queueType: "APPLIED_CREDIT_CASH_RETURN", bookingId: "booking_1", restorationCreditId: "credit_restore", clearReturnedCents: true },
+        ...overrides,
+      });
+    const allocationOp = (overrides: Record<string, unknown> = {}) =>
+      makeOperation({
+        id: "op_cash_spend", localModel: "Payment", localId: "payment_1", entityType: "ALLOCATION", operationType: "ALLOCATE",
+        status: "FAILED", queueType: "APPLIED_CREDIT_ALLOCATION", xeroObjectType: null, xeroObjectId: null, completedAt: null,
+        requestPayload: { queueType: "APPLIED_CREDIT_ALLOCATION", bookingId: "booking_1" },
+        ...overrides,
+      });
+    const run = async (state: Parameters<typeof createDependencies>[0]) =>
+      (await runBookingXeroRepair(CLUB_FORMAT_TEST, { dependencies: createDependencies(state), scope: { all: true } })).passes[0].bookings[0];
+
+    it("sizes the clearing note net of the overpayment cents still held, beside the credit-note cents", async () => {
+      const booking = await run({
+        bookings: [cancelledUnpaid()],
+        allocatedAppliedCreditByBookingId: { booking_1: 4000 },
+        heldCashCreditByBookingId: { booking_1: 2500 },
+      });
+      expect(booking.actions.find((action) => action.type === "QUEUE_MODIFICATION_CREDIT_NOTE")?.payload).toMatchObject({
+        refundAmountCents: 10000 + 500 - 4000 - 2500,
+      });
+    });
+
+    it("queues no clearing note when held overpayment cents cover the whole invoice", async () => {
+      const booking = await run({ bookings: [cancelledUnpaid()], heldCashCreditByBookingId: { booking_1: 10500 } });
+      expect(booking.actions.map((action) => action.type)).not.toContain("QUEUE_MODIFICATION_CREDIT_NOTE");
+      expect(booking.findings.map((finding) => finding.code)).not.toContain("CANCELLED_BOOKING_OPEN_INVOICE");
+    });
+
+    it.each(["PENDING", "RUNNING", "FAILED"])("queues no clearing note beside a %s overpayment return", async (status) => {
+      const booking = await run({
+        bookings: [cancelledUnpaid()],
+        operations: [cashReturnOp({ status, lastErrorCode: status === "FAILED" ? "CASH_CREDIT_RETURN_PERIOD_LOCKED" : null })],
+        cashCreditSlices: [slice({ returningCents: 6000, xeroAllocationId: "alloc_1" })],
+      });
+      expect(booking.actions.map((action) => action.type)).not.toContain("QUEUE_MODIFICATION_CREDIT_NOTE");
+      expect(booking.findings).toContainEqual(
+        expect.objectContaining({
+          code: "BLOCKED_BY_XERO_OPERATION",
+          safeToAutoApply: false,
+          details: { operationId: "op_cash_return", operationStatus: status },
+        }),
+      );
+    });
+
+    it("MUTATION: queues no clearing note while cents are still marked returning, even with no return operation on record", async () => {
+      const booking = await run({ bookings: [cancelledUnpaid()], cashCreditSlices: [slice({ returningCents: 6000, xeroAllocationId: "alloc_1" })] });
+      expect(booking.actions.map((action) => action.type)).not.toContain("QUEUE_MODIFICATION_CREDIT_NOTE");
+      expect(booking.findings).toContainEqual(
+        expect.objectContaining({
+          code: "CASH_CREDIT_XERO_ALLOCATION_UNRESOLVED",
+          severity: "warning",
+          safeToAutoApply: false,
+          actions: [],
+          details: expect.objectContaining({ problem: "RETURN_NOT_QUEUED", cents: 6000, cashAllocationIds: ["slice_1"] }),
+        }),
+      );
+    });
+
+    it("reports a return Xero refused for a locked period in the owner's exact words, with a retry that is never auto-applied", async () => {
+      const lockedMessage =
+        "Xero could not return this credit because the accounting period is locked or closed. Finance needs to resolve this in Xero, then retry. The invoice has not been cleared.";
+      const state = {
+        bookings: [cancelledUnpaid()],
+        operations: [cashReturnOp({ lastErrorCode: "CASH_CREDIT_RETURN_PERIOD_LOCKED", lastErrorMessage: lockedMessage })],
+        cashCreditSlices: [
+          slice({ returningCents: 6000, xeroAllocationId: "alloc_1" }),
+          slice({ id: "slice_2", xeroCashCreditId: "cash_2", heldCents: 500, returningCents: 1500, xeroAllocationId: "alloc_2" }),
+        ],
+      };
+      const booking = await run(state);
+      const failed = booking.findings.filter((finding) => finding.code === "CASH_CREDIT_RETURN_FAILED");
+      // One finding for the one failed operation, however many slices it holds up.
+      expect(failed).toEqual([
+        expect.objectContaining({
+          severity: "critical",
+          summary: lockedMessage,
+          safeToAutoApply: false,
+          details: {
+            problem: "RETURN_FAILED",
+            cents: 7500,
+            cashAllocationIds: ["slice_1", "slice_2"],
+            xeroCashCreditIds: ["cash_1", "cash_2"],
+            operationId: "op_cash_return",
+            operationStatus: "FAILED",
+            lastErrorCode: "CASH_CREDIT_RETURN_PERIOD_LOCKED",
+          },
+          actions: [expect.objectContaining({ key: "retry:op_cash_return", type: "REQUEUE_XERO_OPERATION", safeToAutoApply: false })],
+        }),
+      ]);
+
+      // --apply leaves the refused return alone: nothing is requeued and no note is queued.
+      const deps = createDependencies(state);
+      const applied = await runBookingXeroRepair(CLUB_FORMAT_TEST, { dependencies: deps, scope: { all: true }, apply: true });
+      expect(applied.passes[0].bookings[0].actions.find((action) => action.key === "retry:op_cash_return")?.status).toBe("planned");
+      expect(deps.enqueueXeroModificationCreditNoteOperation).not.toHaveBeenCalled();
+    });
+
+    it("shows Xero's own reason for any other refused return, and auto-retries a return that failed without a refusal", async () => {
+      const refused = await run({
+        bookings: [cancelledUnpaid()],
+        operations: [cashReturnOp({ lastErrorCode: "CASH_CREDIT_RETURN_REFUSED", lastErrorMessage: "Xero refused to return this credit: The invoice is part of a batch payment." })],
+        cashCreditSlices: [slice({ returningCents: 6000, xeroAllocationId: "alloc_1" })],
+      });
+      expect(refused.findings).toContainEqual(
+        expect.objectContaining({
+          code: "CASH_CREDIT_RETURN_FAILED",
+          summary: "Xero refused to return this credit: The invoice is part of a batch payment.",
+          safeToAutoApply: false,
+        }),
+      );
+
+      const transient = await run({
+        bookings: [cancelledUnpaid()],
+        operations: [cashReturnOp({ lastErrorCode: "503", lastErrorMessage: "Xero is unavailable" })],
+        cashCreditSlices: [slice({ returningCents: 6000, xeroAllocationId: "alloc_1" })],
+      });
+      expect(transient.findings).toContainEqual(
+        expect.objectContaining({
+          code: "CASH_CREDIT_RETURN_FAILED",
+          summary: "Xero is unavailable",
+          safeToAutoApply: true,
+          actions: [expect.objectContaining({ key: "retry:op_cash_return", safeToAutoApply: true })],
+        }),
+      );
+    });
+
+    it.each([
+      ["CASH_CREDIT_CONTACT_MISMATCH", "The overpayment op-1 is not on the same Xero contact as invoice inv_primary, so Xero would refuse to apply it."],
+      ["CASH_CREDIT_EXHAUSTED", "The overpayment op-1 no longer holds the $60.00 this booking needs from it (it was used or voided in Xero)."],
+    ])("reports held cents Xero never confirmed after a %s refusal, with its message and no auto-retry", async (code, message) => {
+      const booking = await run({
+        bookings: [makeBooking()],
+        operations: [makePrimaryInvoiceCreateOperation(), allocationOp({ lastErrorCode: code, lastErrorMessage: message })],
+        cashCreditSlices: [slice({ heldCents: 6000 })],
+      });
+      expect(booking.findings.filter((finding) => finding.code === "CASH_CREDIT_SPEND_UNCONFIRMED")).toEqual([
+        expect.objectContaining({
+          severity: "critical",
+          summary: message,
+          safeToAutoApply: false,
+          details: expect.objectContaining({ problem: "SPEND_FAILED", cents: 6000, operationId: "op_cash_spend", lastErrorCode: code }),
+          actions: [expect.objectContaining({ key: "retry:op_cash_spend", type: "REQUEUE_XERO_OPERATION", safeToAutoApply: false })],
+        }),
+      ]);
+      // Never a credit note in the overpayment's place.
+      expect(booking.actions.map((action) => action.type).filter((type) => type.includes("CREDIT_NOTE"))).toEqual([]);
+    });
+
+    it("warns, with no action, when a refresh taken since shows the document short of an unconfirmed slice", async () => {
+      const short = slice({ heldCents: 6000, xeroCashCredit: { kind: "PREPAYMENT", remainingCents: 2000, syncedAt: new Date("2026-06-25T00:00:00.000Z") } });
+      const booking = await run({ bookings: [makeBooking()], operations: [makePrimaryInvoiceCreateOperation()], cashCreditSlices: [short] });
+      expect(booking.findings.filter((finding) => finding.code === "CASH_CREDIT_SPEND_UNCONFIRMED")).toEqual([
+        expect.objectContaining({
+          severity: "warning",
+          safeToAutoApply: false,
+          actions: [],
+          summary: expect.stringContaining("this prepayment held less in Xero than a booking still needs from it"),
+          details: expect.objectContaining({ problem: "DOCUMENT_SHORT", cents: 6000 }),
+        }),
+      ]);
+      // A reading older than the slice says nothing about it: the app's own allocations may explain it.
+      const stale = await run({
+        bookings: [makeBooking()],
+        operations: [makePrimaryInvoiceCreateOperation()],
+        cashCreditSlices: [slice({ heldCents: 6000, xeroCashCredit: { kind: "PREPAYMENT", remainingCents: 2000, syncedAt: new Date("2026-06-10T00:00:00.000Z") } })],
+      });
+      expect(stale.findings.map((finding) => finding.code)).not.toContain("CASH_CREDIT_SPEND_UNCONFIRMED");
+    });
+
+    it("reports a returned slice that still records a Xero allocation, and offers nothing", async () => {
+      const booking = await run({
+        bookings: [makeBooking()],
+        operations: [makePrimaryInvoiceCreateOperation()],
+        cashCreditSlices: [slice({ xeroAllocationId: "alloc_left" })],
+      });
+      expect(booking.findings.filter((finding) => finding.code === "CASH_CREDIT_XERO_ALLOCATION_UNRESOLVED")).toEqual([
+        expect.objectContaining({
+          severity: "warning",
+          safeToAutoApply: false,
+          actions: [],
+          details: expect.objectContaining({ problem: "ALLOCATION_LEFT_BEHIND", cashAllocationIds: ["slice_1"] }),
+        }),
+      ]);
+    });
+
+    it("reports nothing for a booking with no unsettled slice", async () => {
+      const booking = await run({ bookings: [makeBooking()], operations: [makePrimaryInvoiceCreateOperation()] });
+      expect(booking.findings.map((finding) => finding.code).filter((code) => code.startsWith("CASH_CREDIT_"))).toEqual([]);
+    });
   });
 
   describe("ordinary price-increase payment plan (#4413)", () => {
@@ -6317,9 +6566,14 @@ describe("runBookingXeroRepair", () => {
           apply?: boolean;
           /** The #4253 sweep's $30 credit-release ask before the capture: carried into it (its share), or not (held). */
           sweep?: "share" | "held";
+          /** #4381: the approval was COMPLETED and its card refund closed paid another way, the note waiting for the receipt - or (`none`) the close planned no Xero record. */
+          closedPaidAnotherWay?: true | "none";
+          /** #4381: the close's note was already asked for. */
+          noteAsked?: true;
         } = {},
       ) => {
         const deps = createDependencies({
+          ...(options.noteAsked ? { paidAnotherWayNoteAsked: true } : {}),
           bookings: [booking],
           operations: options.operations ?? [],
           links: options.links ?? [],
@@ -6327,8 +6581,27 @@ describe("runBookingXeroRepair", () => {
             mod_change: { newData: options.marked === false ? {} : { primaryInvoiceSettlement: { settledAgainstPrimaryInvoice: true } } },
           },
           lateCaptureApprovalTasks: [
-            { id: "task_kept", bookingId: booking.id, lateCaptureApprovalIntentId: "pi_kept", status: "DISMISSED", createdAt: RAISED_AT },
+            {
+              id: "task_kept",
+              bookingId: booking.id,
+              lateCaptureApprovalIntentId: "pi_kept",
+              status: options.closedPaidAnotherWay ? "COMPLETED" : "DISMISSED",
+              createdAt: RAISED_AT,
+            },
           ],
+          ...(options.closedPaidAnotherWay
+            ? {
+                lateCaptureApprovalRefunds: [{ id: "op_dead", idempotencyKey: buildLateCaptureApprovalRefundRecoveryIdempotencyKey("pi_kept") }],
+                paidAnotherWayCloses: [
+                  {
+                    kind: "CANCELLED_BOOKING_HAND_BACK",
+                    occurrenceKey: cardRefundPaidAnotherWayOccurrenceKey("op_dead", {
+                      xeroRefundNote: options.closedPaidAnotherWay === "none" ? "none" : "after-receipt",
+                    }),
+                  },
+                ],
+              }
+            : {}),
         });
         // Exercise the loader's separate invoice and receipt reads against one store.
         const operations = options.operations ?? [];
@@ -6343,7 +6616,9 @@ describe("runBookingXeroRepair", () => {
             { id: "txn_primary", source: "STRIPE", status: "SUCCEEDED", reason: null, amountCents: 8000, carriedAskCents: options.sweep === "share" ? 3000 : 0, withdrawnAt: null, stripePaymentIntentId: "pi_kept" },
           ];
           transactions.findUnique.mockImplementation(async ({ where }: any) =>
-            where?.stripePaymentIntentId === "pi_kept" ? { paymentId: "payment_1", amountCents: 8000 } : null,
+            where?.stripePaymentIntentId === "pi_kept"
+              ? { kind: "ADDITIONAL", paymentId: "payment_1", amountCents: 8000, bookingModificationId: "mod_change", reason: null }
+              : null,
           );
           transactions.findMany.mockImplementation(async ({ where }: any) =>
             where?.paymentId === "payment_1" && where?.kind === "ADDITIONAL" ? ledger : [],
@@ -6499,12 +6774,15 @@ describe("runBookingXeroRepair", () => {
           return findings;
         };
         const unknown = (recordedElsewhere: boolean): KeptChangeCaptureRepairEvidence => ({
-          evidence: { answeredByChangeInvoice: false, changeId: null, settledAgainstPrimary: false, changeInvoices: "none", billedByGapInvoice: false, primaryMissedChange: false },
+          changeId: null,
           route: "change-unknown",
+          liveKeptInvoice: false,
           receiptOperations: [],
           receiptLinked: false,
           receiptLinks: [],
+          receiptStoodDown: false,
           recordedElsewhere,
+          creditReleaseSweep: false,
           alreadyRecordedCents: 0,
           primaryInvoiceIdSynced: true,
         });
@@ -6556,6 +6834,151 @@ describe("runBookingXeroRepair", () => {
         const receiptLink = { ...primaryInvoiceLink, id: "link_receipt", localModel: "PaymentTransaction", localId: "txn_primary", xeroObjectType: "PAYMENT", role: "ADDITIONAL_CAPTURE_PAYMENT" };
         const receipted = await runChange(unsynced, { links: [primaryInvoiceLink, receiptLink] });
         expect(changeFinding(receipted.bookingReport)).toBeUndefined();
+
+        // #4381 MUTATION: the same for a capture whose approved refund was closed paid another way, on a change nothing bills - never passed over unlisted.
+        const closed = await runChange(unsynced, {
+          links: [primaryInvoiceLink],
+          closedPaidAnotherWay: true,
+          marked: false,
+          operations: [changeOperation("CANCELLED", "WITHDRAWN_BY_OFFICER", "pi_superseded")],
+        });
+        expect(changeFinding(closed.bookingReport)).toMatchObject({
+          severity: "manual_review",
+          summary: expect.stringMatching(/^A late card payment whose approved refund was paid another way for a booking change.*SYNC_PAYMENT_PRIMARY_INVOICE_FIELD/),
+        });
+        expect(closed.bookingReport.actions.some((a) => a.type === "QUEUE_KEPT_LATE_CAPTURE_RECORD" || a.type === "QUEUE_KEPT_LATE_CAPTURE_INVOICE")).toBe(false);
+      });
+
+      /**
+       * #4381 (owner, 25 Oct 2026 on #4324; `INV-PAY-144`): the same capture,
+       * its approved refund closed as paid another way, the close's note waiting
+       * for the receipt. The tool splits it as the close does - never a
+       * kept-capture invoice beside the invoice that bills the change.
+       */
+      describe("#4381: the same capture, its approved refund closed paid another way", () => {
+        const closeFinding = (bookingReport: { findings: { code: string }[] }) =>
+          bookingReport.findings.find((finding) => finding.code === "PAID_ANOTHER_WAY_LATE_CAPTURE_WITHOUT_XERO_RECEIPT");
+        // #4381 (owner, 28 Nov 2026): a close with no note raised and none queued.
+        const noNoteFinding = (bookingReport: { findings: { code: string }[] }) =>
+          bookingReport.findings.find((finding) => finding.code === "PAID_ANOTHER_WAY_REFUND_NOTE_RECORD_BY_HAND") as
+            | { severity: string; safeToAutoApply: boolean; summary: string; details: Record<string, unknown> }
+            | undefined;
+        // #4381: a close whose capture the credit-release sweep holds waits for its note.
+        const sweepWaitFinding = (bookingReport: { findings: { code: string }[] }) =>
+          bookingReport.findings.find((finding) => finding.code === "PAID_ANOTHER_WAY_REFUND_NOTE_AWAITS_CREDIT_RELEASE") as
+            | { severity: string; safeToAutoApply: boolean; summary: string; actions: unknown[]; details: Record<string, unknown> }
+            | undefined;
+
+        it("MUTATION: the primary invoice bills the change - its receipt, by the close's own split on --apply, and no kept-capture invoice", async () => {
+          const { bookingReport } = await runChange(changeBooking(), { closedPaidAnotherWay: true });
+          expect(changeFinding(bookingReport)).toMatchObject({
+            severity: "critical",
+            safeToAutoApply: true,
+            details: expect.objectContaining({ manualRefundTaskId: "task_kept", capturedCents: 8000, recordedBy: "ADDITIONAL_CAPTURE_RECEIPT" }),
+          });
+          expect(String((changeFinding(bookingReport) as unknown as { summary: string }).summary)).toMatch(/^A treasurer paid back, another way, a late card payment/);
+          expect(bookingReport.actions.find((a) => a.type === "QUEUE_KEPT_LATE_CAPTURE_RECORD")).toMatchObject({
+            payload: { manualRefundTaskId: "task_kept", bookingId: "booking_1", paymentIntentId: "pi_kept", paidAnotherWayClose: true },
+          });
+          expect(bookingReport.actions.find((a) => a.type === "QUEUE_KEPT_LATE_CAPTURE_INVOICE")).toBeUndefined();
+          expect(closeFinding(bookingReport)).toBeUndefined();
+
+          const applied = await runChange(changeBooking(), { closedPaidAnotherWay: true, apply: true });
+          expect(applied.deps.queueMissingPaidAnotherWayReceipt).toHaveBeenCalledWith(
+            expect.anything(),
+            expect.objectContaining({ manualRefundTaskId: "task_kept", paymentIntentId: "pi_kept" }),
+          );
+          expect(applied.deps.planKeptLateCaptureXeroRecord).not.toHaveBeenCalled();
+          expect(applied.bookingReport.actions.find((a) => a.type === "QUEUE_KEPT_LATE_CAPTURE_RECORD")).toMatchObject({ status: "queued" });
+        });
+
+        // The close of a capture no change can be read from plans no Xero record (owner Q1), so it stores `none`.
+        it("MUTATION no change can be read from it: named for an officer in the close's words, nothing queued", async () => {
+          const { bookingReport } = await runChange(changeBooking({ bookingModificationId: null }), { closedPaidAnotherWay: "none" });
+          expect(changeFinding(bookingReport)).toMatchObject({ severity: "manual_review", safeToAutoApply: false });
+          expect(String((changeFinding(bookingReport) as unknown as { summary: string }).summary)).toMatch(
+            /^A late card payment whose approved refund was paid another way on this cancelled booking names no booking change/,
+          );
+          expect(bookingReport.actions.some((a) => a.type === "QUEUE_KEPT_LATE_CAPTURE_INVOICE" || a.type === "QUEUE_KEPT_LATE_CAPTURE_RECORD")).toBe(false);
+        });
+
+        it("MUTATION #4381 (owner, 28 Nov 2026): a close that planned no Xero record for a change that can be read queues no receipt, and is named for an officer to record by hand", async () => {
+          const { bookingReport } = await runChange(changeBooking(), { closedPaidAnotherWay: "none" });
+          expect(changeFinding(bookingReport)).toBeUndefined();
+          expect(closeFinding(bookingReport)).toBeUndefined();
+          expect(bookingReport.actions.some((a) => a.type === "QUEUE_KEPT_LATE_CAPTURE_INVOICE" || a.type === "QUEUE_KEPT_LATE_CAPTURE_RECORD")).toBe(false);
+          expect(noNoteFinding(bookingReport)).toMatchObject({
+            severity: "warning",
+            safeToAutoApply: false,
+            details: expect.objectContaining({ noRefundNote: "none", recordByHandCents: 6000 }),
+          });
+          expect(noNoteFinding(bookingReport)?.summary).toMatch(/Record the \$60\.00 paid back as a refund by hand in Xero/);
+        });
+
+        it("MUTATION nothing bills the change: the kept-capture invoice net of what the sweep records, by the close's own split on --apply", async () => {
+          const { bookingReport } = await runChange(changeBooking(), {
+            closedPaidAnotherWay: true,
+            marked: false,
+            operations: [changeOperation("CANCELLED", "WITHDRAWN_BY_OFFICER", "pi_superseded")],
+            sweep: "share",
+          });
+          expect(changeFinding(bookingReport)).toMatchObject({
+            severity: "critical",
+            safeToAutoApply: true,
+            details: expect.objectContaining({ recordedBy: "KEPT_LATE_CAPTURE_INVOICE", capturedCents: 8000, alreadyRecordedCents: 3000, recordsCents: 5000 }),
+          });
+          // Sized under the task row and the anchor by the apply, never from this pass's snapshot.
+          const action = bookingReport.actions.find((a) => a.type === "QUEUE_KEPT_LATE_CAPTURE_RECORD");
+          expect(action).toMatchObject({ payload: { manualRefundTaskId: "task_kept", bookingId: "booking_1", paymentIntentId: "pi_kept", paidAnotherWayClose: true } });
+          expect(action?.description).toContain("records a card payment whose refund was paid another way for a booking change nothing in Xero bills. The close's own decision");
+          expect(bookingReport.actions.find((a) => a.type === "QUEUE_KEPT_LATE_CAPTURE_INVOICE")).toBeUndefined();
+          expect(closeFinding(bookingReport)).toBeUndefined();
+        });
+
+        it("MUTATION the sweep holds all of it: nothing queued, and (#4381, owner 28 Nov 2026) the close is named as waiting for its note, never to record by hand", async () => {
+          const { bookingReport } = await runChange(changeBooking(), {
+            closedPaidAnotherWay: true,
+            marked: false,
+            operations: [changeOperation("CANCELLED", "WITHDRAWN_BY_OFFICER", "pi_superseded")],
+            sweep: "held",
+          });
+          expect(changeFinding(bookingReport)).toBeUndefined();
+          expect(closeFinding(bookingReport)).toBeUndefined();
+          expect(bookingReport.actions.some((a) => a.type === "QUEUE_KEPT_LATE_CAPTURE_INVOICE" || a.type === "QUEUE_KEPT_LATE_CAPTURE_RECORD")).toBe(false);
+          // The close keeps its waiting key, so a refund recorded by hand would be credited twice.
+          expect(noNoteFinding(bookingReport)).toBeUndefined();
+          expect(sweepWaitFinding(bookingReport)).toMatchObject({
+            severity: "info",
+            safeToAutoApply: false,
+            actions: [],
+            details: expect.objectContaining({ noRefundNote: "credit-release-sweep", closeAmountCents: 6000 }),
+          });
+          expect(sweepWaitFinding(bookingReport)?.summary).toMatch(/One for the \$60\.00 paid back is queued automatically once that credit is released \(#4380\)\. Do not record it by hand in Xero/);
+          expect(sweepWaitFinding(bookingReport)?.summary).not.toMatch(/Record .* as a refund by hand/);
+
+          // Once its note was asked for, nothing is named.
+          const asked = await runChange(changeBooking(), {
+            closedPaidAnotherWay: true,
+            marked: false,
+            operations: [changeOperation("CANCELLED", "WITHDRAWN_BY_OFFICER", "pi_superseded")],
+            sweep: "held",
+            noteAsked: true,
+          });
+          expect(noNoteFinding(asked.bookingReport)).toBeUndefined();
+          expect(sweepWaitFinding(asked.bookingReport)).toBeUndefined();
+        });
+
+        it("the change's own invoice names the capture and was never sent: the kept-capture invoice for the gross capture, as before", async () => {
+          const { bookingReport } = await runChange(changeBooking(), {
+            closedPaidAnotherWay: true,
+            operations: [changeOperation("WAITING_PAYMENT", null, "pi_kept")],
+          });
+          expect(closeFinding(bookingReport)).toMatchObject({ severity: "critical", safeToAutoApply: true });
+          expect(bookingReport.actions.find((a) => a.type === "QUEUE_KEPT_LATE_CAPTURE_INVOICE")).toMatchObject({
+            payload: expect.objectContaining({ manualRefundTaskId: "task_kept", capturedCents: 8000 }),
+          });
+          expect(changeFinding(bookingReport)).toBeUndefined();
+        });
       });
 
       describe("review MF2 (round 3): the dry run lists the figure --apply records", () => {
@@ -6626,12 +7049,15 @@ describe("runBookingXeroRepair", () => {
 
         it("review I11: one predicate - a kept invoice bills the change only where it is asked for, or this pass raises it", () => {
           const found = (over: Partial<KeptChangeCaptureRepairEvidence> = {}): KeptChangeCaptureRepairEvidence => ({
-            evidence: { answeredByChangeInvoice: false, changeId: "mod_change", settledAgainstPrimary: false, changeInvoices: "withdrawn", billedByGapInvoice: false, primaryMissedChange: false },
+            changeId: "mod_change",
             route: "kept-invoice",
+            liveKeptInvoice: false,
             receiptOperations: [],
             receiptLinked: false,
             receiptLinks: [],
+            receiptStoodDown: false,
             recordedElsewhere: false,
+            creditReleaseSweep: false,
             alreadyRecordedCents: 0,
             primaryInvoiceIdSynced: true,
             ...over,
@@ -7218,17 +7644,27 @@ describe("runBookingXeroRepair", () => {
             expect(bookingReport.actions.find((a) => a.type === "REQUEUE_XERO_OPERATION")).toBeUndefined();
           });
 
-          it.each(["now", "none"] as const)(
-            "MUTATION: note will follow - a close planned %s with its receipt in Xero gets no record-by-hand finding",
-            async (plan) => {
-              const bookingReport = await runClosed(plan, [resolvedKept], refunded(), {
-                paidAnotherWayReceipt: { kind: "recorded", invoiceId: "inv_kept" },
-                paidAnotherWayNoteAsked: plan === "now",
-              });
-              expect(keptByHand(bookingReport)).toBeUndefined();
-              expect(closeByHand(bookingReport)).toBeUndefined();
-            },
-          );
+          it("MUTATION: note will follow - a close planned now with its receipt in Xero gets no record-by-hand finding", async () => {
+            const bookingReport = await runClosed("now", [resolvedKept], refunded(), {
+              paidAnotherWayReceipt: { kind: "recorded", invoiceId: "inv_kept" },
+              paidAnotherWayNoteAsked: true,
+            });
+            expect(keptByHand(bookingReport)).toBeUndefined();
+            expect(closeByHand(bookingReport)).toBeUndefined();
+          });
+
+          // #4381 (owner, 28 Nov 2026): a close that planned no note has none raised and none queued, so it is
+          // named - never as a receipt resolved by hand, which it is not.
+          it("MUTATION: a close planned none with no note asked is named for an officer to record by hand", async () => {
+            const bookingReport = await runClosed("none", [resolvedKept], refunded(), {
+              paidAnotherWayReceipt: { kind: "recorded", invoiceId: "inv_kept" },
+              paidAnotherWayNoteAsked: false,
+            });
+            expect(keptByHand(bookingReport)).toBeUndefined();
+            expect(closeByHand(bookingReport)).toMatchObject({ details: expect.objectContaining({ noRefundNote: "none" }) });
+            expect(closeByHand(bookingReport)?.summary).toMatch(/has no Xero refund credit note, and none is queued/);
+            expect(closeByHand(bookingReport)?.summary).not.toMatch(/resolved by hand in Xero, so/);
+          });
 
           it.each(["after-receipt", "none"] as const)(
             "MUTATION: record by hand - resolved before the app sent it (close planned %s): the close's finding, sized from the capture's refunds less its notes",
@@ -11839,12 +12275,12 @@ describe("#5220: the repair tool's run of the keep's decision on a retired chang
     status: "planned" as const,
     resultMessage: null as string | null,
   });
-  const run = async (plan: unknown) => {
+  const run = async (plan: unknown, alerted: string | null = "sent") => {
     const order: string[] = [];
     const deps = {
       prisma: { $transaction: async (fn: (tx: unknown) => unknown) => { const out = await fn({}); order.push("commit"); return out; } },
       planKeptLateCaptureXeroRecord: vi.fn().mockResolvedValue(plan),
-      alertKeptCaptureRefusal: vi.fn(async () => { order.push("alert"); }),
+      alertKeptCaptureRefusal: vi.fn(async () => { order.push("alert"); return alerted; }),
     };
     const planned = action();
     await applyKeptChangeCaptureRecordAction(planned as never, deps as never);
@@ -11863,7 +12299,29 @@ describe("#5220: the repair tool's run of the keep's decision on a retired chang
     expect(planned.status).toBe("skipped");
     // Not "a change invoice already answers": no invoice was issued, and the report says so.
     expect(planned.resultMessage).toContain("could not be re-issued");
+    expect(planned.resultMessage).toContain("an officer was emailed");
   });
+
+  // #5312: the report says an officer was emailed only when the email went out.
+  for (const [alerted, says] of [
+    ["undelivered", "the officer's email could not be sent"],
+    ["queued-for-retry", "the officer's email did not send and is queued to retry"],
+    ["no-recipients", "no officer was emailed"],
+    ["skipped-by-policy", "no officer was emailed"],
+  ] as const) {
+    it(`a refusal whose officer email was ${alerted} never reports one emailed`, async () => {
+      const plan = {
+        kind: "change-payment",
+        paymentIntentId: "pi_kept",
+        refusalAlert: { operationId: "op_retired", localModel: "BookingModification", localId: "mod_change", paymentIntentId: "pi_kept", reason: "short-of-ask", wasRetired: true },
+      };
+      const { planned } = await run(plan, alerted);
+      expect(planned.status).toBe("skipped");
+      expect(planned.resultMessage).toContain("marked captured");
+      expect(planned.resultMessage).toContain(says);
+      expect(planned.resultMessage).not.toContain("an officer was emailed");
+    });
+  }
 
   it("reports the receipt it queued beside a revived unpaid invoice", async () => {
     const { planned } = await run({ kind: "change-payment", paymentIntentId: "pi_kept", receiptQueueOperationId: "op_receipt" });

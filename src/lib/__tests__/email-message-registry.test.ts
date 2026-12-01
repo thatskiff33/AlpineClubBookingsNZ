@@ -2,24 +2,43 @@ import { describe, expect, it } from "vitest";
 import { duplicateCaptureKeptAction } from "@/lib/duplicate-capture-kept-note";
 import {
   EMAIL_TEMPLATE_DEFINITIONS,
-  SENSITIVE_EMAIL_SUBJECT_TOKEN_SET,
-  getSensitiveEmailSubjectTokens,
   getDefaultDeliveryMode,
   getEmailTemplateDefinition,
   isAdminSystemTemplate,
 } from "@/lib/email-message-registry";
+import { SENSITIVE_EMAIL_SUBJECT_TOKEN_SET, getSensitiveEmailSubjectTokens } from "@/lib/email-sensitive-subject-tokens";
 import {
   neutraliseSensitiveSubjectContent,
   renderTemplateString,
   validateApprovedTemplateTokens,
   validateEmailTemplateContent,
 } from "@/lib/email-message-renderer";
+import { calendarRemovalNote, calendarUpdateNote } from "@/lib/email-message-notes";
 import {
   ALWAYS_BOOKING_SCOPED_TEMPLATE_NAMES,
   isBookingSuppressibleTemplate,
 } from "@/lib/booking-email-suppression";
 
 describe("email message registry", () => {
+  // #5249: a club that customised these emails keeps its wording. The calendar
+  // sentence is an optional token, so a stored override without it still saves
+  // and sends, and one that adds it is accepted.
+  it.each([
+    ["booking-cancelled", "calendarRemovalNote", calendarRemovalNote(true)],
+    ["booking-bumped", "calendarRemovalNote", calendarRemovalNote(true)],
+    ["booking-modified", "calendarUpdateNote", calendarUpdateNote()],
+  ] as const)("offers %s an optional {{%s}} previewed from its composer (#5249)", (templateName, token, sample) => {
+    const definition = getEmailTemplateDefinition(templateName)!;
+    expect(definition.allowedTokens).toContain(token);
+    expect(definition.requiredTokens).not.toContain(token);
+    expect(definition.defaultBody).toContain(`{{${token}}}`);
+    expect(definition.sampleData[token]).toBe(sample);
+    const subject = definition.defaultSubject;
+    const withoutToken = definition.defaultBody.replace(`{{${token}}}`, "");
+    expect(validateEmailTemplateContent({ templateName, subject, bodyText: withoutToken }).valid).toBe(true);
+    expect(validateEmailTemplateContent({ templateName, subject, bodyText: `${withoutToken}\n\n{{${token}}}` }).valid).toBe(true);
+  });
+
   it("requires {{offerNote}} in the officers' waitlist offer alert, as its sibling requires {{noticeNote}} (#5433 round 3, item 5)", () => {
     for (const [templateName, token] of [["admin-waitlist-offer", "offerNote"], ["admin-waitlist-notice-unsent", "noticeNote"]] as const) {
       const definition = getEmailTemplateDefinition(templateName)!;
@@ -148,7 +167,7 @@ describe("email message registry", () => {
     const validation = validateEmailTemplateContent({
       templateName: "password-reset",
       subject: "Reset your password",
-      bodyText: "Hi {{memberName}}, reset here {{BASE_URL}}/reset-password?token={{token}}",
+      bodyText: "Hi {{memberName}}, reset here {{resetUrl}}",
     });
 
     expect(validation.valid).toBe(false);
@@ -163,7 +182,7 @@ describe("email message registry", () => {
     });
 
     expect(validation.valid).toBe(false);
-    expect(validation.missingRequiredTokens).toContain("token");
+    expect(validation.missingRequiredTokens).toContain("resetUrl");
   });
 
   // #3827 (D-3813-7): an approved appeal goes to the card OR by bank
@@ -246,12 +265,12 @@ describe("email message registry", () => {
   it("rejects credential tokens in subject lines", () => {
     const validation = validateEmailTemplateContent({
       templateName: "password-reset",
-      subject: "Your reset code is {{token}}",
-      bodyText: "Reset here {{BASE_URL}}/reset-password?token={{token}}",
+      subject: "Your reset link is {{resetUrl}}",
+      bodyText: "Reset here {{resetUrl}}",
     });
 
     expect(validation.valid).toBe(false);
-    expect(validation.sensitiveSubjectTokens).toEqual(["token"]);
+    expect(validation.sensitiveSubjectTokens).toEqual(["resetUrl"]);
   });
 
   it("classifies every bearer-link data alias as subject-sensitive", () => {
@@ -587,7 +606,7 @@ describe("#1967/#1994 split-settlement email templates", () => {
     // override can never drop it (and it stays in the sensitive-log set).
     expect(definition.audience).toBe("member");
     expect(isAdminSystemTemplate("split-guest-payment-link")).toBe(false);
-    expect(definition.requiredTokens).toContain("token");
+    expect(definition.requiredTokens).toContain("payUrl");
     expect(definition.deliveryEditable).toBe(false);
     expect(getDefaultDeliveryMode("split-guest-payment-link")).toBe("always");
   });
@@ -632,7 +651,7 @@ describe("#1993 Part A terminal split-cancellation email templates", () => {
     expect(getDefaultDeliveryMode("split-guest-portion-cancelled")).toBe(
       "always",
     );
-    expect(definition.requiredTokens).not.toContain("token");
+    expect(definition.requiredTokens).not.toContain("payUrl");
     for (const token of definition.requiredTokens) {
       expect(definition.defaultBody).toContain(`{{${token}}}`);
     }

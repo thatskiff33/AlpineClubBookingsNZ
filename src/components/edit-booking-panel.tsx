@@ -39,7 +39,7 @@ import {
 import { AccountCreditCard } from "@/components/edit-booking/account-credit-card";
 import { AdminOverrideCard } from "@/components/edit-booking/admin-override-card";
 import { ChangeRequestCard } from "@/components/edit-booking/change-request-card";
-import type { ChangeRequestAddGuest } from "@/lib/booking-change-request-guests";
+import { useActionFocusReturn } from "@/hooks/use-scroll-to-feedback";
 import { EditDatesCard } from "@/components/edit-booking/edit-dates-card";
 import { EditGuestsCard } from "@/components/edit-booking/edit-guests-card";
 import { EditDependantIdentityQuestion } from "@/components/edit-booking/edit-dependant-identity-question";
@@ -91,8 +91,8 @@ import {
 } from "@/components/edit-booking/hooks/use-hosting-coverage-linked-move";
 import { HostingCoverageLinkedMovePrompt } from "@/components/hosting-coverage-linked-move-prompt";
 import {
-  hostingCoverageLinkedMoveAnswer,
-  readHostingCoverageLinkedMovePrompt,
+  hostingCoverageLinkedMoveAnswerFields,
+  readLinkedMoveRefusal,
 } from "@/lib/hosting-coverage-linked-move-client";
 import { useMemberGuestFinder } from "@/components/edit-booking/hooks/use-member-guest-finder";
 import { useOtherLodgeRate } from "@/components/edit-booking/hooks/use-other-lodge-rate";
@@ -106,6 +106,7 @@ import {
   usePromoSelectionState,
 } from "@/components/edit-booking/hooks/use-promo-selection";
 import { useReviewJustificationLatch } from "@/components/edit-booking/hooks/use-review-justification-latch";
+import { useChangeRequestSubmission } from "@/components/edit-booking/hooks/use-change-request-submission";
 
 /**
  * The edit-booking panel's shell: the pending edit's state, the mutations, and
@@ -335,6 +336,7 @@ export function EditBookingPanel({
   // Save state
   const [saving, setSaving] = useState(false);
   const saveInFlightRef = useRef(false);
+  const focusReturn = useActionFocusReturn();
   const [saveError, setSaveError] = useState("");
   // #2390: the coverage the SAVE came back with, when it differs from what the
   // preview showed. The preview reads the promotion's counters unlocked and the
@@ -361,10 +363,7 @@ export function EditBookingPanel({
   const [savedPromoChangeNotApplied, setSavedPromoChangeNotApplied] = useState<
     string | null
   >(null);
-  const [requestReason, setRequestReason] = useState("");
-  const [requestSubmitting, setRequestSubmitting] = useState(false);
-  const [requestError, setRequestError] = useState("");
-  const [requestSuccess, setRequestSuccess] = useState("");
+  const changeRequest = useChangeRequestSubmission(booking.id);
 
   const today = booking.editPolicy.today;
   const minEditableDate = booking.editPolicy.editableFrom ?? today;
@@ -1313,6 +1312,7 @@ export function EditBookingPanel({
     }
     if (saveInFlightRef.current) return;
     saveInFlightRef.current = true;
+    focusReturn.capture();
     setSaving(true);
     // A fresh save attempt retires the previous refusal's offer (#2562).
     setExceptionOfferState(null);
@@ -1325,7 +1325,7 @@ export function EditBookingPanel({
       // unchanged so the save refuses rather than settle a different amount.
       // Added after the signature, like the linked-move answers below: a
       // re-priced preview is not a different proposal and must not retire an
-      // open prompt. No preview, no figures — the save then prices as before.
+      // open prompt. No preview, no figures: the server asks for a reload (#5238).
       const previewedFigures = quote?.quotedFigures ?? null;
       if (previewedFigures) body.quotedFigures = previewedFigures;
       if (overrideState) {
@@ -1340,13 +1340,10 @@ export function EditBookingPanel({
       // stranded set — so the key comes off the prompt rather than being picked
       // here. A null answer means the arm is not answerable (the offer said there
       // are not beds for both), and the save then carries no answer at all so the
-      // server re-prompts rather than acting on half of one.
+      // server re-prompts rather than acting on half of one. Accepting also binds
+      // every booking to the figure the offer showed for it (#5238).
       if (linkedMoveState && linkedMoveChoice) {
-        const answer = hostingCoverageLinkedMoveAnswer(
-          linkedMoveState.prompt,
-          linkedMoveChoice,
-        );
-        if (answer) body.hostingCoverageLinkedMove = answer;
+        Object.assign(body, hostingCoverageLinkedMoveAnswerFields(linkedMoveState.prompt, linkedMoveChoice));
         // #3232: and the return method for the other booking's refund, added HERE
         // rather than in the payload builder for the reason its state slot gives —
         // in the builder it would change the proposal signature and retire this
@@ -1371,29 +1368,32 @@ export function EditBookingPanel({
 
       const data = await res.json();
       if (!res.ok) {
-        // #4924: the price moved since the preview, so nothing was saved. Say
-        // what changed, keep the edit open and price it again.
+        // #4924: the price moved since the preview, so nothing was saved. Say what
+        // changed (no amounts after an accepted move: the figures may be the other
+        // booking's), keep the edit open and price it again; the answer goes (#5238).
         const freshFigures = readEditPriceChangedFigures(data);
         if (freshFigures) {
-          setSaveError(editPriceChangedMessage(previewedFigures, freshFigures, format));
+          setLinkedMoveState(null);
+          setLinkedMoveChoice(null);
+          setSaveError(editPriceChangedMessage(linkedMoveState && linkedMoveChoice === "MOVE_BOTH" ? null : previewedFigures, freshFigures, format));
           requote();
           return;
         }
         // #3232, BEFORE the officer's override prompt: a linked-move offer is
         // raised for the BOOKING'S OWN MEMBER, admin or not, so it must not be
         // gated on `actingAsAdmin` the way the override prompt is. The two bodies
-        // carry different codes, so only one reader can ever match.
-        const linkedMovePrompt = readHostingCoverageLinkedMovePrompt(data);
-        if (linkedMovePrompt) {
+        // carry different codes, so only one reader can ever match. #5238: the
+        // fresh offer of an acceptance whose price moved arrives the same way.
+        const linkedMoveRefusal = readLinkedMoveRefusal(data);
+        if (linkedMoveRefusal) {
           setLinkedMoveState({
-            prompt: linkedMovePrompt,
+            prompt: linkedMoveRefusal.prompt,
             proposalSignature: refusedHostingProposalSignature,
             notifyMemberChoice,
           });
           setLinkedMoveChoice(null);
-          setSaveError(
-            "Choose whether to move both bookings or only this one, then save again.",
-          );
+          setSaveError(linkedMoveRefusal.message);
+          if (linkedMoveRefusal.priceChanged) requote();
           return;
         }
         const hostingPrompt = actingAsAdmin
@@ -1531,39 +1531,7 @@ export function EditBookingPanel({
     } finally {
       saveInFlightRef.current = false;
       setSaving(false);
-    }
-  }
-
-  async function handleSubmitChangeRequest(cardAddGuests: ChangeRequestAddGuest[]) {
-    setRequestError("");
-    setRequestSuccess("");
-    setRequestSubmitting(true);
-
-    try {
-      const body = mergeChangeRequestGuests(buildModificationPayload(), cardAddGuests);
-
-      const res = await fetch(`/api/bookings/${booking.id}/change-requests`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          ...body,
-          reason: requestReason.trim() || undefined,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setRequestError(data.error || "Failed to submit request");
-        return false;
-      }
-
-      setRequestReason("");
-      setRequestSuccess("Request sent to admins");
-      return true;
-    } catch {
-      setRequestError("Failed to submit request");
-      return false;
-    } finally {
-      setRequestSubmitting(false);
+      focusReturn.release();
     }
   }
 
@@ -1856,15 +1824,17 @@ export function EditBookingPanel({
 
       {showChangeRequestPath && (
         <ChangeRequestCard
-          reason={requestReason}
-          submitting={requestSubmitting}
-          error={requestError}
-          success={requestSuccess}
+          reason={changeRequest.reason}
+          submitting={changeRequest.submitting}
+          error={changeRequest.error}
+          success={changeRequest.success}
           hasEditorChanges={hasChanges}
           editorChanges={buildModificationPayload()}
           guestContext={{ booking, ageTierOptions, familyMembers }}
-          onReasonChange={setRequestReason}
-          onSubmit={handleSubmitChangeRequest}
+          onReasonChange={changeRequest.setReason}
+          onSubmit={(cardAddGuests) =>
+            changeRequest.submit(() => mergeChangeRequestGuests(buildModificationPayload(), cardAddGuests))
+          }
         />
       )}
 

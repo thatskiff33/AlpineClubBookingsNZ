@@ -50,8 +50,12 @@
  *
  * #3133 then deleted the default itself, on `seasonYearsLabel` and
  * `seasonMonthsLabel` both, so the shape that produced this whole issue can no
- * longer be written at either. `seasonSelectLabel` keeps its default for the
- * display sites, and `INV-SSOT-003` carries why.
+ * longer be written at either. #5259 deleted `seasonSelectLabel`'s too, once the
+ * year-end reached the browser: a `"use client"` screen now names its seasons
+ * through `useClubSeason()` from `@/components/club-season-provider`, which binds
+ * the same derivation to the server-resolved year-end, so either import counts as
+ * adoption below. The underlying season-year derivations also require an
+ * explicit year-end; neither the year nor its label defaults to a process cache.
  *
  * ## The regex is self-checked, because a source scan that matches nothing is
  * indistinguishable from a source scan that passes
@@ -107,7 +111,9 @@ const ADOPTED = [
   "src/lib/admin-member-detail-helpers.ts",
   // The four money and provider sites, adopted by #3116. See this file's
   // docblock for why they were held back and what changed.
-  "src/lib/membership-subscription-billing.ts",
+  // The subscription invoice line's season name: #5190 PR 3 moved the line
+  // builders out of `membership-subscription-billing.ts` into this module.
+  "src/lib/membership-charge-calculation.ts",
   "src/lib/xero-subscription-invoices.ts",
   "src/lib/membership-cancellation-xero.ts",
   "src/lib/xero-record-activity.ts",
@@ -146,7 +152,7 @@ function read(relative: string): string {
   // COMMENTS ARE STRIPPED BEFORE MATCHING, and that is not cosmetic. This
   // repository documents each defect at the site where it was removed, so the
   // files that were cleaned MOST are the ones whose comments most often quote
-  // the very text the scan is looking for - `membership-subscription-billing.ts`
+  // the very text the scan is looking for - `membership-charge-calculation.ts`
   // now explains what its invoice line used to say and why it changed. Matching
   // raw source would read that explanation as an unadopted site and fail a file
   // precisely because it was documented well. One shared `stripComments`, never
@@ -181,7 +187,9 @@ describe("the surfaces that adopted the shared derivation (#3103)", () => {
   it.each(ADOPTED)("%s names a season by the club's year-end", (relative) => {
     const source = read(relative);
     expect(source).not.toMatch(TWO_CALENDAR_YEAR_NAME);
-    expect(source).toContain('from "@/lib/season-label"');
+    expect(source).toMatch(
+      /from "@\/lib\/season-label"|from "@\/components\/club-season-provider"/,
+    );
   });
 
   it("keeps the roll-forward picker's next-season arithmetic", () => {

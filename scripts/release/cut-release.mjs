@@ -996,10 +996,10 @@ function requireFirstParent(firstParent, sha) {
  * The `main` push run of `CI_WORKFLOW_FILE` for `sha` whose
  * `PUBLISH_IMAGES_JOB_NAME` job succeeded: the only evidence that the images a
  * deploy of its tag pulls exist (INV-OPS-021). A cancelled, failed or
- * unfinished run published nothing, and since #5356 a newer merge may replace
- * an intermediate commit's queued run, so this asks GitHub rather than
- * trusting the first-parent chain. Any answer it cannot read refuses, never
- * passes.
+ * unfinished run published nothing, and a newer merge cancels an intermediate
+ * non-release commit's run (only a release merge's always finishes), so this
+ * asks GitHub rather than trusting the first-parent chain. Any answer it cannot
+ * read refuses, never passes.
  */
 function requirePublishedImages(cmd, repo, sha) {
   const short = sha.slice(0, 12);
@@ -1061,9 +1061,11 @@ function requirePublishedImages(cmd, repo, sha) {
       (found.length > 0 ? `Found: ${found.join("; ")}.` : "GitHub has no such run for it."),
     found.length > 0
       ? `Nothing was created. Wait for the run to finish, or re-run it if it was cancelled or failed: ` +
-          `gh run rerun ${runs[0].id} --repo ${repo.slug}, started only when nothing is pending on ${MAIN_BRANCH} ` +
-          `(gh run list --workflow ${CI_WORKFLOW_FILE} --branch ${MAIN_BRANCH} --status pending --repo ${repo.slug}), ` +
-          `because a re-run replaces ${MAIN_BRANCH}'s pending run. Publish once "${PUBLISH_IMAGES_JOB_NAME}" has succeeded.`
+          `gh run rerun ${runs[0].id} --repo ${repo.slug}. A re-run of a release merge's run cancels nothing; any other ` +
+          `${MAIN_BRANCH} commit's re-run joins ${MAIN_BRANCH}'s shared group, cancels the run in progress there and is cancelled ` +
+          `by the next merge, so start it when no ${MAIN_BRANCH} run is queued or in progress ` +
+          `(gh run list --workflow ${CI_WORKFLOW_FILE} --branch ${MAIN_BRANCH} --limit 5 --repo ${repo.slug}). ` +
+          `Publish once "${PUBLISH_IMAGES_JOB_NAME}" has succeeded.`
       : `Nothing was created. Tag a ${MAIN_BRANCH} commit whose ${CI_WORKFLOW_FILE} run published its images.`,
   );
 }

@@ -336,7 +336,11 @@ safe (`browserslist` above is the standing example).
 
 - Keep GitHub Actions default permissions at `contents: read`. Grant elevated
   permissions only on the job that needs them, such as `packages: write` for
-  GHCR publishing on `main`.
+  GHCR publishing on `main`. `deployment-image-contracts.test.ts` fails a
+  workflow whose top-level permissions grant any write, and names each job
+  allowed `contents: write` with its reason (#5613): today the epic branch
+  sync, which merges its pull requests, and the wiki sync, which pushes the
+  wiki.
 - Do not reference GitHub Actions by default branches such as `master` or
   `main`. Use released major tags for trusted first-party and widely used
   actions that Dependabot can track, and use explicit release tags for scanner
@@ -934,7 +938,7 @@ sixty lines to a six-hundred-line file both pass their own pull-request run,
 merge cleanly to 720 against a 700 budget, and nothing would ever say so — after
 which the next change to that file is measured against 720. The workflow
 therefore passes the last judged `main` commit as `--base` (`INV-OPS-021`: the
-push event's own pre-push commit, unless a newer merge replaced that commit's
+push event's own pre-push commit, unless a newer merge cancelled that commit's
 run or its run stopped before the ratchet), and keys that on the event name,
 because a `pull_request` payload carries a `before` field too and it means
 something else entirely.
@@ -1283,7 +1287,7 @@ were off by two orders of magnitude.
 | `src/lib/xero-hardening.ts` | Accepted as-is for now: central Xero hardening policy and diagnostics boundary. The `xero-hardening-canonical-links.ts` ↔ `xero-hardening-report.ts` clone pair (112 duplicated lines / 2 clones, jscpd 2026-07-07) is recorded as accepted under this same disposition (#1524 C4, owner-ticked 2026-07; same subsystem call as #1208 items 5/6). |
 | `src/lib/finance-sync-xero-datasets.ts` | Split (#1531, #1524 C3) into a re-export barrel over cohesive `src/lib/finance-sync-xero-datasets/` modules (`constants`, `types`, `date-format`, `report-snapshot`, `invoice-helpers`, `open-invoices`, `aged-invoices-snapshot`, `open-invoices-snapshot`, `report-sync`, `monthly-facts`, `chart-of-accounts`, `invoice-sync`). Behavior-preserving verbatim motion with an acyclic import graph (`constants`/`types`/`date-format` are leaves; the sync orchestrators sit on top); the barrel re-exports the unchanged public surface (29 functions/consts + the `FinanceMonthlyFactsWindowInput` type). The self-duplicated clone regions were deduped: the accounts-receivable and accounts-payable invoice builders now share one generic `buildFinanceOpenInvoicesSnapshot` (each snapshot's persisted invoice shape is supplied verbatim by the caller, keeping `expectedPaymentDate`/`plannedPaymentDate` divergent), and the aged + open-invoice builders share `updateContactDueDateRange`/`compareOpenInvoicePayloadsByDueDate`/`deriveSnapshotCurrency`. jscpd (min-tokens 70) dropped from 186 duplicated lines / 7 clones to 38 / 3 (2026-07-08); the 3 residual clones are the intentionally-separate AR-vs-AP payload literals plus two short prefix regions whose further extraction would over-abstract. |
 | `src/lib/finance-dashboard-page.ts` | Split (#2957) by **view**: the file keeps only the page-level loading (club zone, lodges, seasons, sync status), the selection labels and the `view` dispatch, and one module per dashboard view sits under `src/lib/finance-dashboard-page/` (`bookings-view`, `pnl-view` for revenue and costs, `ratios-view`, `pricing-sensitivity-view`, `balance-sheet-views` for cash, balance sheet and working capital, `sync-health-view`), with the shared view-model shapes and the projection helpers every view uses in `model.ts` and the derived chart palette in `series-colors.ts`. Every builder body moved verbatim, and there is **no barrel re-export**: the client, the route and the tests import the module that owns the symbol, so the old file cannot quietly become the dependency magnet again. A later view goes in its own module beside these; anything that two views need goes in `model.ts` (or a small named leaf, as the Xero reports source note does), never back into the facade. |
-| `src/app/(authenticated)/bookings/[id]/page.tsx` | Split (#2958) by **domain responsibility**, on the #2957/#2956 shape: the page keeps only the shell — auth, the club clock, the read, the viewer gate and redirect, the D-12 arrival-instructions gate, and the composition of sections — and everything else moved verbatim into two route-local directories. `_lib/` holds the server-side loading, projection and orchestration, one module per domain seam: `load-booking-detail` (the one `findUnique` and its `BookingDetailRecord`), `booking-detail-viewer` (who is looking), `booking-detail-consent` (the #2250 self-removal and #2307 consent cards), `booking-detail-history` (audit rows, events, the once-read #3033 review flag, narrative, timeline), `booking-detail-edit-access` (cancel/modify/override/room/name gates and the two panel gates), `booking-detail-linked-party` (split children and the organiser group), `booking-detail-payment` (the money projection and the pay-door gates), `booking-detail-editor-data` (the `BookingEditorData` payload with its admin-only spreads), `booking-detail-messages` (merge data and the rendered booking messages) and `booking-detail-admin-tools` (every admin-gated read the tools card is fed). `_components/` holds one server section per cohesive render block (`booking-status-banners`, `booking-admin-tools-section`, `booking-consent-cards`, `booking-linked-party-sections`, `booking-review-notices`, `booking-stay-preferences`, `booking-payment-cards`, `booking-lifecycle-actions`, `booking-cancellation-outcome`, `booking-notes-and-history`), each taking the projection groups it names and destructuring them at its top so the JSX moved byte-for-byte. **No barrel**; each module exports its result type and the page composes them in the order the section rail declares. Canonical booking lifecycle, settlement and authorization services stayed where they were and are called exactly as before. The thirteen source-contract suites that read the page were pointed at the module that now owns each pinned symbol, with no assertion changed in meaning. A new section goes in its own `_components/` module and a new server-side read in the `_lib/` module for its domain (or a new one), never back into the page. **Measured against the base at merge time: `page.tsx` went 2,792 -> 388 LOC** (route-page-shell budget 500), and the route directory's production files went 3 files / 2,915 LOC -> 23 files / 3,933 LOC. **This row is the one home for those numbers.** They are measurements rather than facts about the design, so a second copy goes stale silently: the branch first recorded 2,761, which was the page's length at the *branch point* and stopped being true once the branch merged the epic twice and took #3269's thirty-line addition into `load-booking-detail`. Nothing else states them — the changelog fragment and the split's own census docblock point here instead — and a later change re-measures here rather than adding a number of its own. |
+| `src/app/(authenticated)/bookings/[id]/page.tsx` | Split (#2958) by **domain responsibility**, on the #2957/#2956 shape: the page keeps only the shell — auth, the club clock, the read, the viewer gate and redirect, the D-12 arrival-instructions gate, and the composition of sections — and everything else moved verbatim into two route-local directories. `_lib/` holds the server-side loading, projection and orchestration, one module per domain seam: `load-booking-detail` (the one `findUnique` and its `BookingDetailRecord`), `booking-detail-viewer` (who is looking), `booking-detail-consent` (the #2250 self-removal and #2307 consent cards), `booking-detail-history` (audit rows, events, narrative, timeline), `booking-detail-edit-access` (cancel/modify/override/room/name gates and the two panel gates), `booking-detail-linked-party` (split children and the organiser group), `booking-detail-payment` (the money projection and the pay-door gates), `booking-detail-editor-data` (the `BookingEditorData` payload with its admin-only spreads), `booking-detail-messages` (merge data and the rendered booking messages) and `booking-detail-admin-tools` (every admin-gated read the tools card is fed). `_components/` holds one server section per cohesive render block (`booking-status-banners`, `booking-admin-tools-section`, `booking-consent-cards`, `booking-linked-party-sections`, `booking-review-notices`, `booking-stay-preferences`, `booking-payment-cards`, `booking-lifecycle-actions`, `booking-cancellation-outcome`, `booking-notes-and-history`), each taking the projection groups it names and destructuring them at its top so the JSX moved byte-for-byte. **No barrel**; each module exports its result type and the page composes them in the order the section rail declares. Canonical booking lifecycle, settlement and authorization services stayed where they were and are called exactly as before. The thirteen source-contract suites that read the page were pointed at the module that now owns each pinned symbol, with no assertion changed in meaning. A new section goes in its own `_components/` module and a new server-side read in the `_lib/` module for its domain (or a new one), never back into the page. **Measured against the base at merge time: `page.tsx` went 2,792 -> 388 LOC** (route-page-shell budget 500), and the route directory's production files went 3 files / 2,915 LOC -> 23 files / 3,933 LOC. **This row is the one home for those numbers.** They are measurements rather than facts about the design, so a second copy goes stale silently: the branch first recorded 2,761, which was the page's length at the *branch point* and stopped being true once the branch merged the epic twice and took #3269's thirty-line addition into `load-booking-detail`. Nothing else states them — the changelog fragment and the split's own census docblock point here instead — and a later change re-measures here rather than adding a number of its own. |
 | `src/app/(admin)/admin/membership/members/[id]/page.tsx` | Queued for future route-shell thinning as member-detail sections continue to move local state out. |
 | `src/app/(admin)/admin/membership/family-groups/page.tsx` | Route-shell thinning completed (#1530, closes the #1524 C2 carry-over). The request-review duplication with `src/components/admin/family-group-editor.tsx` was extracted to a shared `FamilyGroupRequestReviewSection` (`src/components/admin/family-groups/request-review-section.tsx`) that both the admin page and the editor render; the per-request state and the approve/reject/search handlers now live there once (behaviour-preserving — the two prior copies differed only by a `member`/`adult` noun and their refresh callback, now props). jscpd (min-tokens 70) across the pair drops from the catalogued 225 duplicated lines / 7 clones to 29 lines / 3 clones — the residue is the unavoidable shared UI-import block plus the create/edit member-search combobox, left inline because its surrounding selected-member badges differ between the two forms. page.tsx thinned 786 → 565 LOC; editor 715 → 499 LOC. |
 
@@ -1473,6 +1477,12 @@ falls inside them. The report header echoes back the two days you asked for, so
 check it against what you typed before reading the findings. Both dates must be
 real calendar days: `--to 2026-04-31` is refused rather than quietly read as
 1 May, which is what it used to do.
+
+An applied link backfill can come back as `manual_review` for a credit note's
+allocation link that is off: a Xero reading removed that allocation, so the
+tool leaves it off (#5289). Check the note in Xero; the backfill is offered
+again on every run until the allocation is back in Xero or the finding is
+resolved by hand.
 
 **Reading an archived report from before #2868.** Only the CHECK-IN half of the
 window was wrong, and this matters because the error does not go the way the
@@ -1847,7 +1857,39 @@ missing supplementary invoice is still reported.
 A late capture the treasurer **approved** refunding, whose card refund Stripe
 gave up on and which was then closed as **Paid another way** before Xero had
 its receipt, owes that receipt too, and the close's bank-transfer note waits
-for it (#3372, `INV-PAY-122`). When the receipt row failed before reaching
+for it (#3372, `INV-PAY-122`). Since #4381 (`INV-PAY-144`), where that payment
+was for a **booking change** on a booking whose Xero invoice exists and no
+receipt was queued, the tool lists it as `KEPT_LATE_CAPTURE_NOT_RECORDED_IN_XERO`
+instead, worded for a refund paid another way, with the `recordedBy` and
+amounts described above. Its `--apply` runs the close's own decision again under
+the approval task's row and the change's lock: a payment on the invoice that
+bills the change, or a kept-payment invoice for the part no other Xero document
+records, and the bank-transfer note follows it. A payment no booking change can
+be read from is reported `manual_review`, as for a kept payment: the close
+queued nothing for it, so record the payment and its bank refund by hand. One
+whose booking lacks its synced invoice id is reported "cannot tell yet", as
+above. Only a change whose own unsent invoice names the payment still gets the
+kept-payment invoice for the whole payment, under the finding below. Where
+one invoice already in Xero records the whole payment (the booking's invoice,
+when the payment was part of what it recorded at its link, or another invoice
+covering the change without naming the payment), the close queues its
+bank-transfer note against that invoice straight away, and the tool queues
+one a close made before that change still waits for
+(`PAID_ANOTHER_WAY_REFUND_NOTE_NOT_QUEUED`). Where other documents record it
+but no one invoice in Xero can be named for certain, the close queues nothing
+and its dialog says to record the refund by hand. Wherever a close has no
+bank-transfer note raised and none queued - that case, or a close that
+planned none - the tool reports `PAID_ANOTHER_WAY_REFUND_NOTE_RECORD_BY_HAND`
+with what was paid back: record that refund by hand in Xero against the
+invoice that records the payment. It is report-only and keeps appearing after
+you do. Where the credit-release sweep holds the payment, the close keeps
+waiting for its note, which is queued once that credit is released (#4380):
+the tool reports `PAID_ANOTHER_WAY_REFUND_NOTE_AWAITS_CREDIT_RELEASE`, also
+report-only, and the dialog says the same. Do not record that refund by hand,
+or the note that follows credits it a second time. A close made
+before #4381 that already raised a kept-payment invoice
+beside the invoice billing the change is not found by the tool; correct it in
+Xero by hand. When the receipt row failed before reaching
 Xero, or none was queued, `PAID_ANOTHER_WAY_LATE_CAPTURE_WITHOUT_XERO_RECEIPT`
 retries or queues it. Both are safe to auto-apply: the worker and the enqueue
 re-read the task and the close under the task's row lock before anything is
@@ -2059,8 +2101,9 @@ its own transaction under the member's credit-ledger advisory lock, re-checking
 the predicate under that lock so a re-run heals nothing. It makes ZERO
 Xero/Stripe/SES calls. The daily credit-reconciliation cron also alerts
 (alert-only, no auto-heal) under the tag
-`credit-reconciliation:orphaned-applied-credits`; a post-fix hit means a NEW
-regression — diagnose before running this script.
+`credit-reconciliation:orphaned-applied-credits`, and Stuck States lists each
+booking under **Cancelled bookings still holding credit** (#4910); a post-fix
+hit means a NEW regression — diagnose before running this script.
 
 Always start with a dry run (the default) against a non-production copy:
 
@@ -2178,6 +2221,28 @@ DATABASE_URL=<live database> pnpm run bookings:edit-review-cleanup -- --apply --
 The before-values are on the booking's `PRICE_REBASE` history row and the audit
 entry, which is how a headline can be put back by hand. Do not roll production
 back below `5bab5c49`.
+
+### Give older activity records a seven-year expiry (#5265)
+
+`pnpm run audit:expiry-backfill` is the owner's one-off for activity records
+written before v0.14.0 with no retention class and no expiry, which are kept
+for ever. The owner decided on 20 Nov 2026 that they get seven years from the
+day each was recorded. It does nothing until it is run. Census (the default)
+and `--dry-run` write nothing; `--apply` writes only `expiresAt`, a batch at a
+time, with one `AUDIT_EXPIRY_BACKFILLED` entry per batch. A second apply
+changes nothing.
+
+```bash
+DATABASE_URL=<database> pnpm run audit:expiry-backfill
+DATABASE_URL=<database> pnpm run audit:expiry-backfill -- --dry-run
+DATABASE_URL=<operator connection> pnpm run audit:expiry-backfill -- --apply --actor <memberId> --confirm-total <n> [--allow-delete <n>]
+```
+
+Records already past seven years are deleted for good at the next nightly
+clean-up, which is why apply asks for that count. Until that clean-up runs an
+apply can be undone without restoring a backup. The steps, the undo, and what
+the report's sections mean:
+[`AUDIT_RETENTION_ARCHIVE_RUNBOOK.md`](AUDIT_RETENTION_ARCHIVE_RUNBOOK.md#older-entries-with-no-expiry-5265).
 
 ### Census the booking money verdicts, night-price provenance and edit reviews (#3278, #3531)
 
@@ -2492,6 +2557,25 @@ sign-off goes stale and holds the gate again, so nothing stays "in flight"
 unseen. The census takes no lock, so run it off-peak against
 production; a whole history is read in one transaction, 500 bookings a page.
 
+### The nightly run of both censuses (#4910)
+
+The `booking-money-census` cron job runs this census and `booking-money:census`
+every night at 05:30 club time ([`INV-PAY-166`](invariants/payment-and-settlement.md#inv-pay-166)).
+It is the same code, read-only, with no acknowledgement file, so every finding
+is reported. It records a bounded summary on its `CronJobRun` row (verdict,
+counts per class, up to 20 booking ids per class, the reconciliation totals)
+and emails admins who receive payment failure alerts once per new drift finding
+(a census class on a booking whose records disagree); known classes are never
+emailed, and a night with no new drift sends nothing. Stuck States
+shows the latest good run: drift as **Booking money records disagree**, known
+classes as **Known booking money classes not acknowledged**, and **Money check
+did not run** when the latest run failed or is more than 36 hours old.
+
+What stays operator work: the full report, `--json`, `--fail-on-gap`, checking
+known classes against the owner's `--acknowledged` file, and every repair. Run
+the command above against a non-production copy, or production under a
+SELECT-only role, to see what a finding is.
+
 ### Back-post the booking ledger and open the cut-over gate (#3583)
 
 `pnpm run booking-ledger:back-post` (`scripts/backfill-booking-ledger.ts`) posts
@@ -2707,7 +2791,15 @@ finalPrice + changeFees - (captured - refunded) - credit - uncollected ask
   the #3340 class, and it is what a delta-sized ask produced when it superseded
   an unpaid one: minting the replacement retired the first extra, so its unpaid
   balance simply stopped being owed. Investigate each one and invoice by hand —
-  **but read the Internet Banking caveat below first.**
+  **but read the Internet Banking caveat below first.** The report lists these
+  as "Money nobody is asking for".
+- **Positive, billed on a Xero invoice** (#5288) — an Internet Banking booking
+  whose primary invoice is linked, whose primary or supplementary invoice link is
+  active, or whose primary or supplementary invoice create is still queued or
+  running. Listed apart, as "Billed on a Xero invoice; check Xero before
+  invoicing by hand". A FAILED create alone is not evidence, but a linked
+  primary invoice is, so a later edit whose supplementary invoice failed is
+  listed here too: check that edit's invoice in Xero.
 - **Negative** — the club holds more than the price. Normal after a policy-tiered
   reduction (the retained slice is a charge, not a prepayment) or a reduction
   settled as account credit. Worth a glance, rarely worth an action.
@@ -2715,13 +2807,19 @@ finalPrice + changeFees - (captured - refunded) - credit - uncollected ask
 **AN INTERNET BANKING BOOKING'S PRICE INCREASE IS AN EXPECTED POSITIVE, AND
 INVOICING IT BY HAND WOULD BILL THE MEMBER TWICE.** The identity's "uncollected
 ask" term reads the Stripe ask columns. An Internet Banking edit does not raise
-one: it bills through a SUPPLEMENTARY XERO INVOICE, which lives in the Xero
-outbox and leaves no ADDITIONAL `PaymentTransaction` behind. So an IB booking
-with a paid primary that takes a +$70 edit gains $70 of price, no captured cash
-and no ask — and the census reports +7000 as `unasked`, when the club is already
-asking for it on an invoice. **Before acting on any positive residual, check the
-booking's payment source and its Xero supplementary invoices.** A card booking's
-positive residual is the real thing; an IB one almost never is.
+one: it bills through a Xero invoice - a supplementary one once the primary is
+linked, or the primary itself, which the edit raises when none is linked yet
+(#5288, [`INV-PAY-163`](invariants/payment-and-settlement.md)) - and leaves no
+ADDITIONAL `PaymentTransaction` behind. So an IB booking that takes a +$70 edit
+gains $70 of price, no captured cash and no ask. The census now reads the Xero
+evidence and lists such a row as billed on a Xero invoice rather than as
+nobody's. **Before acting on a row in either positive list, check the booking's
+payment source and its Xero invoices.** A card booking's positive residual is
+the real thing; an IB one is real only when Xero holds no invoice for it.
+One IB shape is left there on purpose (#5288): a booking with a bank transfer
+recorded and no primary invoice linked. An edit raising its worth asks nobody,
+because a new primary invoice would bill the transfer again, so it stays under
+"Money nobody is asking for" for the treasurer to invoice.
 
 **A CREDIT-PAID ($0) BOOKING THAT GREW BEFORE #3502 IS USUALLY A REAL POSITIVE.**
 A booking paid wholly with account credit has a $0 captured payment and no card
@@ -2757,11 +2855,10 @@ retention, look at the booking's changes: an increase, then a reduction, with an
 ADDITIONAL card payment captured after the reduction. Report them to the owner;
 the census never repairs.
 
-That gap is not closed in the arithmetic on purpose. A term reading the Xero
-outbox would make the identity depend on an external system's queue state, and a
-queued-but-unsent invoice, a failed one and a sent one are three different
-answers to "is the club asking for this?" that only a person can weigh. The
-census is a report; this is one of the things the person reading it has to know.
+That gap is not closed in the arithmetic on purpose: the identity reads no Xero
+state. The verdict reads it instead, so the report sorts rows, but a queued
+invoice, a failed one and a sent one still need a person to weigh. The census is
+a report; this is one of the things the person reading it has to know.
 
 ```bash
 DATABASE_URL=<non-prod copy> pnpm run payments:audit-booking-ledger
@@ -2947,8 +3044,9 @@ pnpm run xero:applied-credit-account-note-link-repair --apply --payment <payment
   settle: a failed recount, or a link an inbound sync running at the same time
   made active again (run the repair again for that one). The recount never
   lowers a Stripe payment's recorded refund, nor a bank-transfer payment's
-  below its own refund detail: it raises an admin alert instead, so settle
-  that one by hand. Keep the dry-run output with the change record.
+  below its own refund detail plus the corrections its links count (capped at
+  the stored total): it raises an admin alert instead, so settle that one by
+  hand. Keep the dry-run output with the change record.
 - **Then raise the missing cancellation notes.** Retiring a link raises
   nothing by itself. For each booking `--apply` names, run
   `pnpm run xero:booking-repair --booking <bookingId> --dry-run`, review its
@@ -3148,7 +3246,12 @@ pnpm run xero:stuck-queued-report --release   # fails exactly the rows it has ju
    officer checks Xero for the document, then uses Retry (or resolves it by
    hand if it is there). A refund note's Retry bills only what the payment
    still shows uncovered, so cover added since the row was queued is not billed
-   twice.
+   twice. A joining fee invoice's Retry sends the amount and narration the row
+   was queued with, whatever fee is configured now (#5419). If the row no
+   longer records them, or the invoice is not sent (an exempt member, or a
+   conflicting invoice already in Xero), the Retry fails with the reason and
+   never reports success: raise the invoice by hand if it is missing, then
+   mark the operation resolved.
 
 ### Audit bank-transfer receipts settled at a stale figure (#3979)
 
@@ -3201,6 +3304,114 @@ is READ-ONLY and repairs nothing: a cash mirror moves only on Stripe evidence.
 DATABASE_URL=<non-prod copy> pnpm run payments:audit-organiser-child-refunds
 DATABASE_URL=<non-prod copy> pnpm run payments:audit-organiser-child-refunds --json
 ```
+
+### Audit mid-stay edits made before the #2743 and #2744 fixes (#5242)
+
+Before PRs #2757 and #2758 (merged 10 Aug 2026; first released in v0.14.0) an
+edit to a booking whose stay had started could price wrongly in two ways:
+a guest whose nights had ended was put back on the booking and billed again
+(#2743), and nights the edit gave back were credited at the rates of the day,
+with each guest's membership type and subscription standing read afresh, not
+at the rate the member paid (#2744). Both are fixed going forward and old
+bookings were left as they were (`INV-MOD-025`).
+`scripts/audit-mid-stay-edit-history.ts` lists the old edits that may carry
+either error, with the amount at stake. It is READ-ONLY and repairs nothing: it
+has no write path and no `--apply`. Whether to credit or refund anyone is the
+owner's decision on #5242.
+
+Running it on production is an owner step. Agents run it against a local or
+test database only and never connect to production.
+
+```bash
+pnpm run --silent bookings:audit-mid-stay-edits > ~/mid-stay-edit-audit.txt
+pnpm run --silent bookings:audit-mid-stay-edits --summary
+pnpm run --silent bookings:audit-mid-stay-edits --json > ~/mid-stay-edit-audit.json
+pnpm run --silent bookings:audit-mid-stay-edits --before 2026-08-11T00:00:00+12:00
+```
+
+The full list and the JSON carry booking ids, so they go to the home directory,
+never into this checkout.
+
+**Why it cannot be exact.** Before the fixes each edit kept one record: the
+stay's dates and price before and after, and the names of guests removed and
+added. There is no per-guest before and after, and every guest's nights were
+rewritten. So a price rise with nothing bought, or an edit that only added
+guests, can be judged; an extension, an edit that both bought and gave back
+nights, or a booking edited again later can only be bounded. #2743 re-billed an
+ended guest on any edit, a shortening included, so every give-back that did not
+raise the price is listed with its amount unknown: the re-bill would hide inside
+the credit and nothing records whether a guest had left. A one-guest booking is
+no exception, because a guest's dates need only sit inside the booking's.
+
+**Every give-back is a possible #2744 case.** The old pricing valued the nights
+given back at the season rates of the day, and read each guest's membership
+type and subscription standing afresh (a member whose subscription is unpaid is
+priced as a non-member). The record holds neither the price paid for those
+nights nor that standing. So every edit after check-in that gave nights back is
+listed, whether or not anything looks wrong. Example: a member books while
+their subscription is unpaid, at the non-member rate, pays it, then shortens the
+stay; the nights come back at the member rate and nothing on the booking shows
+it. Where the audit can see a cause, the reason names it: season rates changed
+after booking (a season deleted since counts), the booking carried a discount
+or promo, or a guest or night price is below zero. The figure on these lines is
+the "credit given": what the edit took off the price, net of anything it
+bought. It limits an over-credit only when the edit bought nothing, and never
+limits a short credit. Example of the first: one night paid at $10 credited at
+$150 is a $140 over-credit, but with a $100 night bought in the same edit the
+credit given is only $50. Example: 4 nights paid at $50, the rate later
+cut to $20, 2 nights given back; the credit given was $40, the right credit
+$100, and the $60 the member is short is not in the record. An officer's date
+override that re-priced the stay ("recalculate") worked outside the mid-stay
+rules: a date change put every guest on the full new dates, one whose nights
+had ended included, and nights with no stored price took the rates of the day.
+So each one made after check-in is listed for a person to compare with what the
+member booked; its figure is the net change, which bounds nothing, since nights
+may have moved both ways, and a $0.00 net change is listed too.
+
+A name edit is examined too: until #1099 (4 Jul 2026) it ran the same pricing,
+so one saved after check-in could bill an ended guest again; a later one
+changed no price and reads as clear. Shift-mode overrides moved no money, a
+paid booking's spelling fix (#1386) has never re-priced, a guest-to-member link
+was refused beside any other change, and the separate add-guest and
+remove-guest actions refused a stay under way, so none of them is examined.
+
+**Reading the header.** It prints the merge times of #2757 and #2758, when the
+marker migration (`20260810020000_backfill_bed_allocation_audit_category`, the
+first merged after both fixes) finished on this database, the cut-off used, and
+how many edits after check-in came after the cut-off (made under the fixes, not
+examined). By default the cut-off is the marker's finish plus 24 hours. If this
+install began running the fixes at a different time - it upgraded straight to a
+later release, or the migration ran apart from the deploy - re-run with
+`--before` set to that moment, with its zone. On a database with no record of
+the marker the audit stops and asks for `--before`, rather than guess; the
+marker is therefore not on the never-squash list.
+
+**Reading the list.** One line per edit and shape: booking id, the
+modification id, the club date of the edit, the shape, its certainty, the
+amount and the reason. It carries no member id; the booking leads to the member.
+
+- `certain`: the record shows the error and its amount - the price rose though
+  the edit bought nothing, or rose by more than the guests it added cost. Where
+  that edit also gave nights back, the amount is a floor and the reason says so.
+- `possible`: a person checks the booking. "up to" is a limit, not a finding of
+  that much; "amount unknown" means an over-charge may hide inside a net credit;
+  "credit given" is what a give-back took off the price, and does not limit how
+  far short that credit may be.
+- `officer-recalculated`: an officer override re-priced the stay; its "net
+  change" is not a limit, and it has its own line in the summary.
+- `unreadable`: the edit's record could not be read; it is listed, never
+  dropped.
+
+The list holds booking ids: keep the file off the public repository and issue,
+and delete it once the decision is recorded. Post only the `--summary` output
+on #5242. Every give-back after check-in is listed, so a zero on the #2744 line
+means no such edit was made before the cut-off, not that some were checked and
+passed. All zeros closes #5242; otherwise file a follow-up
+decision issue with the counts and the money from the summary. Nothing is
+adjusted without that decision.
+
+Do not run it while a migration runs: it reads in ONE read-only
+`RepeatableRead` snapshot held for up to 120 seconds.
 
 ### Audit IB hold-expiry invoice under-clears (#1597)
 
@@ -3781,14 +3992,16 @@ are set — see [`DEPLOYMENT.md`](../DEPLOYMENT.md#the-deploy-refuses-a-commit-t
    - its `ci.yml` push run on `main` has not published its images: GitHub
      reports no run whose `Publish GHCR images` job succeeded, because the run
      is still going, failed, was cancelled by hand, never started, or was
-     replaced while queued by a newer merge (`INV-OPS-021`, #5356; normally
-     only an intermediate commit given with `--commit`, since the default
-     `origin/main` loses its pending run only to a manual re-run). The refusal
-     names the commit and the run. Wait for the run, or re-run it with
-     `gh run rerun <run-id>` and publish once that job succeeds. A re-run joins
-     `main`'s queue and replaces whatever is pending there, so start it only
-     when nothing is pending on `main`
-     (`gh run list --workflow ci.yml --branch main --status pending`). The
+     cancelled by a newer merge (`INV-OPS-021`, owner decision 29 Nov 2026).
+     A release merge's run has a group of its own and is never cancelled by a
+     merge, so this normally refuses only a non-release commit: one given with
+     `--commit`, or `origin/main` after another merge landed (for example
+     with `--carry-late-fragments`). The refusal names the commit and the
+     run. Wait for the run, or re-run it with `gh run rerun <run-id>` and
+     publish once that job succeeds. A non-release commit's re-run joins
+     `main`'s shared group: it cancels the run in progress there and the next
+     merge cancels it, so start it only when no `main` run is queued or in
+     progress (`gh run list --workflow ci.yml --branch main --limit 5`). The
      check runs in the dry run too, on the commit that would be tagged (on a
      resume, the tagged commit), and refuses when GitHub's answer cannot be
      read — a fine-grained token needs **Actions: Read**;

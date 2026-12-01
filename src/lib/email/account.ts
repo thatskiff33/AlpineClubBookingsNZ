@@ -20,12 +20,12 @@ import {
 } from "@/config/club-identity";
 import { MEMBER_SETUP_INVITE_TTL_DAYS } from "../member-setup-invite";
 import { sendEmail } from "./core";
+import { buildTokenLink } from "@/lib/email-token-links";
 import { renderEmailHtml } from "@/lib/email-theme";
 import { emailClubDateTime } from "@/lib/email-templates-club-time";
 
 export async function sendPasswordResetEmail(email: string, token: string) {
-  const baseUrl = process.env.NEXTAUTH_URL || "http://localhost:3000";
-  const resetUrl = `${baseUrl}/reset-password?token=${token}`;
+  const resetUrl = buildTokenLink("reset-password", token);
 
   await sendEmail({
     to: email,
@@ -36,13 +36,12 @@ export async function sendPasswordResetEmail(email: string, token: string) {
     // password reset, magic link or email-change notice is account lockout.
     bookingContext: "none",
     templateName: "password-reset",
-    templateData: { token, resetUrl },
+    templateData: { resetUrl },
   });
 }
 
 export async function sendMagicLinkEmail(email: string, token: string) {
-  const baseUrl = process.env.NEXTAUTH_URL || "http://localhost:3000";
-  const loginUrl = `${baseUrl}/login/magic?token=${token}`;
+  const loginUrl = buildTokenLink("magic-login", token);
 
   await sendEmail({
     to: email,
@@ -53,7 +52,7 @@ export async function sendMagicLinkEmail(email: string, token: string) {
     // password reset, magic link or email-change notice is account lockout.
     bookingContext: "none",
     templateName: "magic-link-login",
-    templateData: { token, loginUrl },
+    templateData: { loginUrl },
   });
 }
 
@@ -62,8 +61,7 @@ export async function sendAdminPasswordResetEmail(
   token: string,
   expiryLabel = "1 hour",
 ) {
-  const baseUrl = process.env.NEXTAUTH_URL || "http://localhost:3000";
-  const resetUrl = `${baseUrl}/reset-password?token=${token}`;
+  const resetUrl = buildTokenLink("reset-password", token);
 
   await sendEmail({
     to: email,
@@ -74,7 +72,7 @@ export async function sendAdminPasswordResetEmail(
     // password reset, magic link or email-change notice is account lockout.
     bookingContext: "none",
     templateName: "admin-password-reset",
-    templateData: { token, resetUrl, expiryLabel },
+    templateData: { resetUrl, expiryLabel },
   });
 }
 
@@ -83,8 +81,7 @@ export async function sendMemberSetupInviteEmail(
   firstName: string,
   token: string,
 ) {
-  const baseUrl = process.env.NEXTAUTH_URL || "http://localhost:3000";
-  const resetUrl = `${baseUrl}/reset-password?token=${token}`;
+  const resetUrl = buildTokenLink("reset-password", token);
 
   await sendEmail({
     to: email,
@@ -97,7 +94,6 @@ export async function sendMemberSetupInviteEmail(
     templateName: "member-setup-invite",
     templateData: {
       firstName,
-      token,
       resetUrl,
       expiryLabel: `${MEMBER_SETUP_INVITE_TTL_DAYS} days`,
     },
@@ -134,8 +130,7 @@ export async function sendVerificationEmail(
   token: string,
   expiresAt: Date,
 ) {
-  const baseUrl = process.env.NEXTAUTH_URL || "http://localhost:3000";
-  const verifyUrl = `${baseUrl}/verify-email?token=${token}`;
+  const verifyUrl = buildTokenLink("verify-email", token);
 
   await sendEmail({
     to: email,
@@ -148,7 +143,6 @@ export async function sendVerificationEmail(
     templateName: "email-verification",
     templateData: {
       firstName,
-      token,
       verifyUrl,
       expiresAt: emailClubDateTime(expiresAt),
     },
@@ -165,8 +159,7 @@ export async function sendEmailChangeVerification(
   token: string,
   expiresAt: Date,
 ) {
-  const baseUrl = process.env.NEXTAUTH_URL || "http://localhost:3000";
-  const verifyUrl = `${baseUrl}/confirm-email-change?token=${token}`;
+  const verifyUrl = buildTokenLink("confirm-email-change", token);
 
   await sendEmail({
     to: newEmail,
@@ -179,7 +172,6 @@ export async function sendEmailChangeVerification(
     templateName: "email-change-verification",
     templateData: {
       newEmail,
-      token,
       verifyUrl,
       expiresAt: emailClubDateTime(expiresAt),
     },

@@ -4,13 +4,16 @@
  * The operator's way back when a club's only Full Admin has lost their
  * authenticator or passkey (#4618). It clears the same factors as the in-app
  * reset, and it is audited under the named system actor. It prints no secret.
+ * It runs under the same rule as the in-app reset (`factorResetAvailable`):
+ * the club-wide two-factor module is on, or officer sign-in is switched on.
  */
 import process from "node:process";
 
 import { sendOfficerFactorResetEmail } from "../src/lib/email/account";
 import logger from "../src/lib/logger";
+import { factorResetAvailable } from "../src/lib/factor-reset-availability";
+import { loadEffectiveModuleFlagsStrict } from "../src/lib/module-settings";
 import { clearMemberSecondFactors } from "../src/lib/officer-factor-reset";
-import { OFFICER_SIGN_IN_ENFORCED } from "../src/lib/officer-sign-in-switch";
 import { OFFICER_FACTOR_RESET_JOB_NAME } from "../src/lib/two-factor-audit";
 import { normaliseSignInEmail } from "../src/lib/login-throttle";
 import { prisma } from "../src/lib/prisma";
@@ -20,8 +23,8 @@ const USAGE = `Usage:
   pnpm run auth:reset-factors -- --member <email>
 
   Clears that member's authenticator app, emailed codes and passkeys, and
-  ends their sessions. While the officer sign-in release is off, it writes
-  nothing.
+  ends their sessions. It runs while two-factor sign-in is on for the club,
+  or once officer sign-in is switched on. Otherwise it writes nothing.
 
   --member <email>   The member's sign-in email.
   --help, -h         Show this help.
@@ -85,8 +88,11 @@ export async function runResetFactorsCommand(
     io.error(`${parsed.message}\n\n${USAGE}`);
     return 1;
   }
-  if (!OFFICER_SIGN_IN_ENFORCED) {
-    io.error("The officer sign-in release is off. Nothing was written.");
+  // The strict read: a database failure is an error here, never "module off".
+  if (!factorResetAvailable((await loadEffectiveModuleFlagsStrict()).twoFactor)) {
+    io.error(
+      "Two-factor sign-in is off for this club and officer sign-in is not switched on. Nothing was written.",
+    );
     return 1;
   }
 

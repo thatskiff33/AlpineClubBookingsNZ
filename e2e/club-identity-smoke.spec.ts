@@ -42,7 +42,7 @@ async function setClubNameOverride(page: Page, value: string): Promise<void> {
   const nameInput = page.locator("#club-identity-name");
   await expect(nameInput).toBeVisible();
   await page
-    .getByRole("region", { name: "Club identity" })
+    .getByRole("region", { name: "Club names and details", exact: true })
     .getByRole("button", { name: "Edit", exact: true })
     .click();
   await expect(nameInput).toBeEnabled();
@@ -70,7 +70,7 @@ async function saveClubIdentity(page: Page): Promise<void> {
 async function openIdentityPage(page: Page): Promise<void> {
   await page.goto(adminHref("club-identity"));
   await expect(
-    page.getByRole("heading", { name: "Club Identity" }),
+    page.getByRole("heading", { name: "Club Identity", level: 1, exact: true }),
   ).toBeVisible();
 }
 

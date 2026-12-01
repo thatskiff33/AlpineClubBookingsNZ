@@ -52,6 +52,15 @@ export function composeOptionalEmailLine(
 }
 
 /**
+ * #5501 — the issue-report alert's "Page title: …" line, or nothing when the
+ * member's browser sent no title. The sender and the editor preview both call
+ * it, so the preview shows the line a real alert carries.
+ */
+export function issueReportPageTitleLine(pageTitle: string | null | undefined): string {
+  return composeOptionalEmailLine("Page title", pageTitle, { trailing: "\n" });
+}
+
+/**
  * #2268 — one line of a chore list for a flat email body: `Name: description`,
  * or just `Name` when the chore carries no description, so the line can never
  * trail off after a colon. Each line brings its own newline.
@@ -536,6 +545,32 @@ export function bookingBumpedRebookAction(
   return recipientCanBookOnline
     ? { label: "Book Again", path: "/book" }
     : { label: "Contact the Club", path: "/contact" };
+}
+
+/**
+ * #5249: the sentence the cancelled and bumped emails carry for a member who was
+ * offered an add-to-calendar entry with their confirmation. A calendar file
+ * cannot reliably remove an entry a member saved (some apps ignore it, and an
+ * entry added through the Google Calendar or Outlook.com link is out of its
+ * reach), so the sentence always ends with removing it by hand. `attached` is
+ * false when the cancellation file could not be built, and then the sentence
+ * names no attachment. Fills `{{calendarRemovalNote}}` and the HTML templates'
+ * paragraph alike, so the two cannot drift.
+ */
+export function calendarRemovalNote(attached: boolean): string {
+  return attached
+    ? "If you added this stay to your calendar, open the attached calendar file to remove it, and delete the entry yourself if it is still showing."
+    : "If you added this stay to your calendar, please remove it.";
+}
+
+/**
+ * #5249: the sentence a date-changing booking-modified email carries for a
+ * member who was offered an add-to-calendar entry. No update file is attached:
+ * an app that ignores the event id would add a second entry beside the stale
+ * one. Fills `{{calendarUpdateNote}}` and the HTML template's paragraph alike.
+ */
+export function calendarUpdateNote(): string {
+  return "If you added this stay to your calendar, it still shows the old dates, so please update it.";
 }
 
 /**

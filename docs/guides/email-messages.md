@@ -37,7 +37,11 @@ permission area; a view-only support role can read but not save.
 2. Edit any of **Club name**, **Bookings name**, **Sender display name**,
    **Support email**, **Contact email**, or **Public URL**, then click
    **Save Email Settings**. These feed the `{{CLUB_NAME}}`, `{{SUPPORT_EMAIL}}`,
-   `{{BASE_URL}}` and related tokens in every template. (Lodge name, travel note,
+   `{{BASE_URL}}` and related tokens in every template. **Public URL** does not
+   apply to the emails that carry a single-use link (sign-in, password reset,
+   verification, invitations, pay and confirmation links, chores, and the
+   booking confirmation with its calendar file): every address in those stays
+   on the site's own address, `NEXTAUTH_URL` (`INV-AUTH-015`). (Lodge name, travel note,
    and door code are no longer set here — a single-lodge club edits them on
    **Club Identity** under [Site Appearance & Content](appearance.md); a
    multi-lodge club sets them per lodge under **Setup → Lodges** (see
@@ -50,7 +54,11 @@ permission area; a view-only support role can read but not save.
    sends.
 2. Insert any of the **Tokens** chips into the **Subject** or **Body**. A
    highlighted token is **required** — the save is rejected if you remove it
-   (for example the sign-in `{{token}}` in a magic-link email).
+   (for example the sign-in link `{{loginUrl}}` in a magic-link email). A
+   single-use link such as `{{resetUrl}}`, `{{loginUrl}}` or `{{payUrl}}` is a
+   complete address the club builds: put it on its own, with a space or a new
+   line on each side, as in `Reset Password: {{resetUrl}}`. The save is refused
+   if any text touches it, and the raw `{{token}}` is no longer offered.
 3. Click **Preview** to render the subject and body with sample values, then
    **Save Template**. Use **Restore Default** to drop your override and return to
    the built-in wording.
@@ -140,7 +148,12 @@ payment we asked for has been cancelled, so you no longer need to pay it."
 booking the club asks by card it reads "An additional payment of $X is
 required.", also while the card request waits to be retried; on a booking paid
 by internet banking it names an Internet Banking payment against the Xero
-invoice; any other amount still to pay is named without a method (#4052).
+invoice; any other amount still to pay is named without a method (#4052). On a
+booking paid with account credit whose Xero invoice is not linked yet, the
+change raises that invoice, and the sentence reads "The amount now due on this
+booking is $X by Internet Banking. This replaces any earlier amount we asked
+for.": $X is the whole amount the invoice will show as due, so a member edited
+twice is told one figure, not two to add up (#5288).
 
 `{{paymentNote}}` on the **Your Request Was Approved** message (an approved
 booking-rule exception that created a new booking) says what is left to pay, and
@@ -208,6 +221,12 @@ wait rather than the moment the refund is made. The booking's **No emails** swit
 the admin alert beside it (**Superseded payment auto-refunded**) is not silenced
 by that switch.
 
+**Your Refund Is Now Account Credit** (`imported-refund-credited`, #5005) tells a
+member that an officer gave their cancelled imported booking's refund as account
+credit instead of a bank transfer, with `{{amount}}` the amount credited. It is
+sent once per refund task, straight after the officer confirms, and the
+booking's **No emails** switch withholds it.
+
 `{{amountDue}}` on the **Booking Request Approved** and **Split Guest Payment
 Link** messages is what the pay link asks the member to pay: the booking's price
 plus any change fee recorded on it, less account credit already applied - the
@@ -239,6 +258,36 @@ Outlook.com) after the "Add this stay to your calendar:" lead-in. A mail app
 that blocks images shows the three service names instead — members never see
 the written-out addresses. Place the token on its own line inside your
 wording and Preview to see the row in place.
+
+When a booking whose confirmation offered those calendar links is later
+cancelled or bumped, the download link stops working, but an entry the member
+already saved stays in their calendar (#5249). So the **Booking Cancelled** and
+**Booking Update** (bumped) messages carry a calendar file that cancels the same
+entry, and **`{{calendarRemovalNote}}`** renders one sentence: "If you added
+this stay to your calendar, open the attached calendar file to remove it, and
+delete the entry yourself if it is still showing." The **Booking Modified**
+message carries **`{{calendarUpdateNote}}`** when the dates moved: "If you added
+this stay to your calendar, it still shows the old dates, so please update it."
+No file is attached to that one, because a calendar that ignores the entry's id
+would add a second entry beside the stale one.
+
+Both tokens are empty, and no file is attached, unless the member was sent the
+Booking Confirmed message and is still allowed the booking link it carried, so a
+school contact or a member who never had the calendar links sees nothing. If the
+file cannot be built the sentence drops its mention of an attachment, including
+when a failed email is retried. Retries adjust only this standard sentence;
+your surrounding wording is kept. The
+shipped default wording places each token on a line of its own. A club that
+saved its own wording for these messages keeps it unchanged: the file is still
+attached, but the sentence shows only after you add the token to your wording.
+
+**What the file can and cannot do.** Calendar apps differ in how they treat a
+cancellation for an entry that was added from a downloaded file: one may remove
+the entry, another may show a cancelled copy or ignore the file. Which app does
+what has not been tested yet, so do not promise members that opening the file
+removes the stay. An entry added through the Google Calendar or Outlook.com
+link has no connection to the file at all, so no file can remove it. That is
+why the sentence always ends with removing the entry by hand.
 
 A second, related pair works the other way round: **`{{rebookLabel}}` and
 `{{rebookPath}}`** in the **Booking Update** (bumped) message. That email goes to
@@ -343,7 +392,7 @@ after that the only copy is the one written to the audit log — your subject an
 body in full, not an extract — which needs someone with database access to read
 back. One caveat on "in full": the audit log masks any **line** that reads like
 it carries a password, token or card number, so the built-in password-reset
-line `Reset Password: {{BASE_URL}}/reset-password?token={{token}}` is stored as
+line `Reset Password: {{resetUrl}}` is stored as
 `Reset Password=[REDACTED]` and would have to be retyped. Every other line is
 kept exactly as you wrote it. If you are unsure, copy your wording somewhere
 safe first.
@@ -362,6 +411,15 @@ you want both reworded; editing only one leaves the other on its built-in text.
 > and the leftover row is reported at the top of this page as a stale override
 > needing cleanup. Re-apply your wording to whichever of the two you want to
 > change.
+
+> **Upgrade note (#5501).** The officers' **Admin Issue Report** alert now
+> shows the page address on its Page line (`{{pageUrl}}`) and the page title,
+> which the member's browser sends, on a line of its own
+> (`{{pageTitleLine}}`, empty when there is no title). `{{pageTitle}}` is now
+> the title alone: it no longer falls back to the address, so a saved copy
+> with `Page: {{pageTitle}}` prints a bare `Page:` for a report with no title,
+> and the editor warns about that line. Swap it for `Page: {{pageUrl}}` and
+> `{{pageTitleLine}}`, or restore the default.
 
 > **Upgrade note (#5403).** The officers' **Admin Booking Bumped** alert is sent
 > again. The pending-booking job sends it, once per booking, when it releases a
@@ -460,18 +518,14 @@ you want both reworded; editing only one leaves the other on its built-in text.
 > missing a required token, and it cannot be saved again until you add
 > `{{offerNote}}` back or restore the default. Nothing is blocked until then.
 >
-> Three limits officers should know. The offer email is withheld if **No
+> Two limits officers should know. The offer email is withheld if **No
 > emails** is on for the booking when the email is sent, and turning emails
 > back on later does not send it: the member is not told of the offer by
 > email. They are told if the offer expires only if emails are on at that
-> moment. So contact them directly, or retract the offer.
-> When the mail provider reports a bounce or
-> a complaint for a member's address, every earlier email to that address is
-> marked bounced too, so a member who did receive their offer can still be
-> reported in a **Waitlist email not sent** alert when it lapses; that alert
-> says only that the email is not known to have reached them. And a **Waitlist
+> moment. So contact them directly, or retract the offer. And a **Waitlist
 > Offer Expired** email that cannot be delivered raises no alert: the member
-> is simply back on the waitlist.
+> is simply back on the waitlist. What a bounce or complaint marks changed
+> in #5469 (the next upgrade note).
 >
 > During the switch to this version, a server still running the version
 > before it that expires an offer this version made and never sent sends the
@@ -486,6 +540,69 @@ you want both reworded; editing only one leaves the other on its built-in text.
 > otherwise it is not sent and moves to the email-failure review queue. It gets no window restart and no
 > "not sent" alert; and if such an offer lapses, the member is sent **Waitlist
 > Offer Expired** as before.
+
+> **Upgrade note (#5469, bounces and complaints).** When the mail service
+> reports that an email bounced, only that email is now marked bounced. Before,
+> every earlier email to the address was marked bounced too, so a member's
+> email history could show emails that arrived as bounced. A temporary bounce
+> (a full mailbox, say) follows the same rule as a permanent one. A complaint,
+> usually the recipient marking an email as spam, now marks no email at all:
+> the email arrived, so it keeps showing as sent. A "not spam" report, the
+> recipient moving a club email out of their spam folder, changes nothing: the
+> address is not blocked and no alert is sent (owner decision D5).
+>
+> The address is blocked from further emails exactly as before: at once for a
+> complaint or a permanent bounce, from the second temporary bounce. The block
+> covers this site's own emails; invoices emailed by Xero are not covered by it
+> (owner decision D7). Once it is blocked, nothing of the site's own waiting to
+> be sent or retried goes to it. After a first temporary bounce, an email to the
+> address that failed and is waiting for a retry is now retried, where before it
+> was marked bounced and dropped.
+>
+> What an officer can notice:
+>
+> - A new alert, **Admin Email Complaint** (`admin-email-complaint`), sent once
+>   per complaint report for each address it names (owner decision D6). It
+>   gives the address, the
+>   complaint's type in plain words, the members whose record uses the address
+>   (five by name and a count of the rest, or that no member record does),
+>   which email the complaint was about and when it was sent (or that the app
+>   could not tell), and that the address is now blocked for the site's own
+>   emails, invoices emailed by Xero excepted. It links to **Email
+>   Deliverability**, where the block is listed and can be lifted. It goes to
+>   officers who receive **Reported issues** alerts (owner decision D4: Support
+>   & System edit, which lifting a block needs), and its wording is editable
+>   like the others. If it cannot be sent at once, it is kept and tried again
+>   until an officer has it, for up to 7 days: every 15 minutes after a send
+>   that failed, and a day later when nobody could receive it. It is not sent
+>   at all when the template is muted or nobody receives Reported issues
+>   alerts, and it is dropped for good if the block is lifted before it goes.
+> - A member who received their waitlist offer email still counts as told if
+>   they mark it as spam, or if another email to them later bounces or draws a
+>   complaint, so no **Waitlist email not sent** alert is raised for it. If the
+>   offer lapses, the **Waitlist Offer Expired** email is attempted, but when
+>   the member marked an email as spam their address is blocked, so it is
+>   refused and does not reach them; the complaint alert is how officers hear.
+>   An offer email that bounced counts as not told, as before, when the app can
+>   match the bounce to it (see Limits).
+> - An exhausted email failure to a blocked address no longer offers **Try
+>   again** on Email Deliverability; it says the address is blocked instead.
+>
+> To tell which email a report is about, the app now keeps the id the mail
+> service gave each email when it accepted it. Only AWS SES is recognised
+> (`USE_AWS_SES=true`).
+>
+> Limits. An email sent before this version, or while a server still running
+> the version before it was handling mail during the switch, has no stored
+> id: a report about it marks it only when SES includes the original email
+> headers, an optional setting
+> ([`CONFIGURATION.md`](../../CONFIGURATION.md#ses-bounce-and-complaint-feedback)).
+> Without it, the address is still blocked but no email is marked, so a
+> bounced offer email of that age counts as told. The same holds for email
+> sent through an SMTP relay. Emails already marked bounced before this version
+> stay marked. During the switch, a server still running the version before it
+> marks every email to the address on a bounce or a complaint (a "not spam"
+> report included), as before, and sends no complaint alert.
 
 > **Upgrade note (#5433, card-payment confirmations).** A member's **Booking
 > Confirmed** email after paying by card is no longer lost if the payment is
@@ -539,11 +656,111 @@ you want both reworded; editing only one leaves the other on its built-in text.
 >
 > Nothing changes for the other ways a booking is confirmed: an officer's
 > charge of a saved card, an officer's confirmation of pending guests (which
-> still sends only when the officer asks), a zero-balance confirmation, a bank
-> transfer, and the recovery of a card payment found already taken. During the
+> still sends only when the officer asks), a bank transfer, and the recovery
+> of a card payment found already taken. A zero-balance confirmation follows
+> the same rules since the next note, and the charge of a saved card and the
+> recovery of a card payment found already taken since the card recovery doors
+> note below. During the
 > switch to this version a server still running the version before it sends
 > the confirmation as it always did, so an owner can be sent two: one by this
 > version after Stripe's notice, and one by the older server's scheduled job.
+
+> **Upgrade note (#5433, the rest of the hold-deadline job).** The job that
+> acts on pending bookings when their hold runs out no longer loses an email
+> if the app is interrupted after the booking change is saved and before the
+> email goes. A later run of the email retry job (every 30 minutes) sends it
+> instead, so it can arrive late, usually within an hour, and the member is not
+> sent it twice. That covers:
+>
+> - the **Booking Confirmed** email for a booking confirmed with nothing to
+>   pay, now on the same rules as a card payment's (above), and built by the
+>   same email: a booking whose non-member guests are charged separately gets
+>   the paragraph about them, and an owner who cannot be emailed raises the
+>   **Booking confirmation not sent** alert;
+> - the requester's **Booking Request Payment Expired** email and the
+>   officers' **Admin Booking Request Hold Cancelled** notice, when an approved
+>   request booking is still unpaid at the end of its check-in day;
+> - the member's **Split Guest Portion Cancelled** email and the officers'
+>   **Admin Split Settlement Cancelled** notice, when a
+>   split booking's guest portion is still unpaid then;
+> - the **Split Guest Payment Link** email. If it was never sent, a later run
+>   replaces the link with a fresh one and sends that; each link is emailed at
+>   most once, and the fresh link is owed in its own right if that send is
+>   interrupted too. Fresh links are spaced out: the first after about half an
+>   hour, then 6 hours, 24 hours and every 48 hours after the one before, so a
+>   fault that keeps every send failing makes five fresh links (six in all),
+>   and the seven days below run from the first link. At the end the unsent
+>   link is cancelled before officers are alerted. A send that is refused
+>   rather than interrupted (a suppressed address, or a test environment's
+>   send gate) cancels its link with no alert, and the job's next two-day
+>   extension sends a new one, as before;
+> - the **Saved Card Charge Failed** email and the officers' **Admin Payment
+>   Failure** alert when a saved card is found unusable. That alert now says the
+>   owner is emailed separately rather than that they have been emailed, and a
+>   delayed copy says Stripe's own message was not kept.
+>
+> A late email is not sent once the booking has moved on: a cancellation
+> notice once the booking is no longer cancelled, a payment link once the
+> booking is no longer pending or the link was used or replaced, and a
+> request for a new card once a card has been saved or the booking is no
+> longer pending or awaiting its card (paid, cancelled or ended). A
+> cancellation notice is tried until the end of the check-out day, the others
+> until the end of the check-in day, and none for more than seven days (owner
+> decision, 27 Nov 2026), except while the email retry job is still retrying
+> a failed send, which it gives up within a few hours; past that, officers are
+> alerted once if the member was not told.
+>
+> What an officer can notice: a new alert, **Booking email not sent**
+> (`admin-booking-notice-unsent`). It is sent once per email when one of the
+> member emails above (other than the confirmation, which has its own alert)
+> could not be sent in time, or, for the cancellation notices and the request
+> for a new card, did not reach the owner: the send failed, the address
+> bounced or is on the suppression list, or the owner has no address that can
+> be emailed at all (owner decision, 27 Nov 2026). For the payment link it is
+> sent only when the link could not be emailed in time; a link email that
+> fails is replaced on a later run instead. Its note says which email it was,
+> so it reads on its own; it can arrive moments before the routine notice
+> about the same booking, because the member's email goes first. A
+> zero-balance confirmation follows the card payment's rule and raises
+> **Booking confirmation not sent** for an owner who cannot be emailed (owner
+> decision, 27 Nov 2026). It goes to officers
+> who receive **Booking review required** alerts, and its wording is
+> editable like the others. No alert is sent for an email the booking's
+> **No emails** switch held back. The reminders officers get while a request
+> booking or a guest portion stays unpaid are unchanged: the next one goes out
+> anyway.
+>
+> During the switch to this version, a server still running the version
+> before it sends these emails as it always did, with nothing kept for a
+> later run.
+
+> **Upgrade note (#5433, the card recovery doors).** Three ways a card payment
+> confirms a booking sent the member no **Booking Confirmed** email at all, and
+> now send it on the same rules as a card payment on the booking page (above):
+>
+> - a card payment the member made whose notice from Stripe did not reach the
+>   app, found when the member comes back to the pay step;
+> - the same for a payment made through the booking's payment link, found
+>   when the link is used again;
+> - a charge of a saved card through the charge-saved-method route, whether
+>   an officer or an authorised scheduled call starts it (owner decision,
+>   28 Nov 2026).
+>
+> Before, these sent nothing, and Stripe's notice arriving afterwards found the
+> booking already paid and sent nothing either, so the member was told only
+> when Stripe's notice happened to confirm the booking first. Now the member
+> gets one confirmation, whichever of these or Stripe's notice confirms the
+> booking first. If the app is interrupted after the payment is
+> saved, a later run of the email retry job (every 30 minutes) sends it, until
+> the end of the check-in day or for seven days after the payment if that
+> comes first, and officers get **Booking confirmation not sent** when it could
+> not be sent in time, did not reach the owner, or the owner cannot be emailed
+> at all, as for every card payment (owner decisions, 23 and 25 Nov 2026). The
+> booking's Xero invoice is queued first, as before.
+>
+> An officer's confirmation of pending guests is unchanged: it still sends only
+> when the officer asks. During the switch to this version, a server still
+> running the version before it sends nothing for these three, as before.
 
 ## Settings reference
 
@@ -556,7 +773,7 @@ Shared email variables (top card):
 | Sender display name | The "from" name on outbound email | `{{CLUB_EMAIL_FROM_NAME}}` |
 | Support email | The support address shown to members | `{{SUPPORT_EMAIL}}` |
 | Contact email | The general contact address | `{{CONTACT_EMAIL}}` |
-| Public URL | The site's base URL for links | `{{BASE_URL}}` |
+| Public URL | The site's base URL for links, except in emails that carry a single-use link, which always use `NEXTAUTH_URL` | `{{BASE_URL}}` |
 
 Per-template editor:
 
@@ -566,6 +783,7 @@ Per-template editor:
 | No conditional syntax | Tokens are substituted, nothing more. A value that does not apply renders as nothing — use the pre-composed `…Note` / `…Line` chips for anything optional, and never write `[only when …]` guidance into a body |
 | Required tokens | The highlighted chip(s) must stay in the body — removing an essential bearer token (e.g. a `/pay/<token>` or sign-in link), the lodge access details, or the promo explanation on a payment confirmation is refused. A sentence under the chips names the required tokens, and any older token that satisfies the same requirement instead (`{{promoSummary}}` **or** `{{promoAdjustment}}`/`{{discount}}`; `{{doorCodeNote}}` **or** your own label around `{{doorCode}}`) |
 | Subject safety | Sensitive token values (e.g. raw tokens) are never allowed in a subject line |
+| Single-use links | In an email that carries a sign-in, reset, verification, invitation, pay or confirmation link, that link is one whole value (`{{resetUrl}}`, `{{loginUrl}}`, `{{payUrl}}`…) and must stand on its own. A saved copy in the old form `{{BASE_URL}}/reset-password?token={{token}}` opens and sends as `{{resetUrl}}`, the rest of your wording kept. A saved copy whose link has text against it, is missing, or uses `{{token}}` is **not sent**: members get the built-in wording until you fix it, and the editor says so (`INV-AUTH-015`) |
 | Override vs default | Saving stores an override; **Restore Default** deletes it and reverts to the built-in text |
 | Stale overrides | A count is shown if any stored overrides reference templates that no longer exist (a data-cleanup task) |
 | Retired tokens | A warning names any saved override still using a token its template no longer offers. A token that is not supplied renders as **nothing**, so the line it sits on can go out empty — open the named template, swap the old token for the chips now shown, and save (or reset it to the current default) |

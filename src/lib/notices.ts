@@ -11,12 +11,14 @@ import {
 } from "@/lib/membership-type-policy";
 import { prisma } from "@/lib/prisma";
 import {
+  ISSUED_UNPAID_AGE_UP_TOP_UP,
+  seasonRowStatusOwed,
   loadMemberSubscriptionSettlements,
   subscriptionIsSettled,
 } from "@/lib/subscription-lockout-facts";
 import { fixedClubClock } from "@/lib/club-time";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
-import { clubSeasonYear } from "@/lib/financial-year";
+import { clubCurrentSeasonYear } from "@/lib/financial-year-server";
 
 // ---------------------------------------------------------------------------
 // Member Notices audience resolution (server-only).
@@ -53,7 +55,7 @@ type FinancialDb = Parameters<typeof requiresPaidSubscriptionForMemberForBooking
  * member-facing /api/member/subscription-status route reports:
  *   - not subscription-required (Life/honorary/operational type, age-tier
  *     exemption, or lockout disabled) => financial (in good standing), OR
- *   - current-season MemberSubscription.status === "PAID".
+ *   - current-season MemberSubscription is PAID, top-up included (#5190).
  * No parallel definition of "financial" is introduced.
  */
 export async function isMemberFinancial(
@@ -68,12 +70,10 @@ export async function isMemberFinancial(
     return true;
   }
   const sub = await prisma.memberSubscription.findUnique({
-    where: {
-      memberId_seasonYear: { memberId: params.memberId, seasonYear: params.seasonYear },
-    },
-    select: { status: true },
+    where: { memberId_seasonYear: { memberId: params.memberId, seasonYear: params.seasonYear } },
+    select: { status: true, ageUpAdjustments: ISSUED_UNPAID_AGE_UP_TOP_UP },
   });
-  return sub?.status === "PAID";
+  return sub != null && seasonRowStatusOwed(sub) === "PAID";
 }
 
 /**
@@ -142,7 +142,7 @@ export async function getMemberAudienceKeys(
   // The CLUB's season at the caller's moment (INV-CONFIG-002). `options.now`
   // stays a pinnable instant; it becomes the clock rather than a value read with
   // host-local getters.
-  const seasonYear = clubSeasonYear(
+  const seasonYear = await clubCurrentSeasonYear(
     await readClubTimeZoneOutsideRequest(),
     options.now ? fixedClubClock(options.now) : undefined,
   );
@@ -496,7 +496,7 @@ export async function resolveNoticeAudienceMembers(
   options: { now?: Date } = {},
 ): Promise<ResolvedAudienceMember[]> {
   const now = options.now ?? new Date();
-  const seasonYear = clubSeasonYear(await readClubTimeZoneOutsideRequest(), fixedClubClock(now));
+  const seasonYear = await clubCurrentSeasonYear(await readClubTimeZoneOutsideRequest(), fixedClubClock(now));
 
   const notice = await prisma.notice.findUnique({
     where: { id: noticeId },

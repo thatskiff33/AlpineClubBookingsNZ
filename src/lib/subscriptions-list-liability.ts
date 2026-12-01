@@ -6,9 +6,11 @@ import type {
 } from "@prisma/client";
 
 import type { AgeTierSettingData } from "@/lib/age-tier";
+import type { CalendarDate } from "@/lib/club-time";
 import {
   effectiveSubscriptionBehavior,
   isSubscriptionNotRequiredForMembershipType,
+  type RoleDefaultSubscriptionBehaviors,
 } from "@/lib/membership-types";
 import type { SubscriptionLiabilitySettings } from "@/lib/policies/subscription";
 import {
@@ -34,8 +36,12 @@ export function isSubscriptionsListMemberNotRequired(
   },
   rule: {
     seasonYear: number;
+    /** The club's today: the day "Age today" reads the age on. */
+    today: CalendarDate;
     ageTierSettings: AgeTierSettingData[];
     liabilitySettings: SubscriptionLiabilitySettings;
+    /** The club's stored role-default types, as billing reads them (#5451). */
+    roleDefaults: RoleDefaultSubscriptionBehaviors;
   },
   seasonSubscriptionStatus?: SubscriptionStatus
 ) {
@@ -43,15 +49,17 @@ export function isSubscriptionsListMemberNotRequired(
   // exemption), through the shared liability rule on the lists' side (billing
   // until the club chooses, #5190 Q2), so this admin list agrees with the
   // members list and export.
+  const { roleDefaults, ...liabilityRule } = rule;
   return isSubscriptionNotRequiredForMembershipType({
     subscriptionBehavior: effectiveSubscriptionBehavior(
       member.seasonalMembershipAssignments?.[0]?.membershipType
         .subscriptionBehavior,
-      member.role
+      member.role,
+      roleDefaults,
     ),
     member,
     seasonRowStatus: seasonSubscriptionStatus,
-    ...rule,
+    ...liabilityRule,
   });
 }
 
@@ -70,14 +78,16 @@ export function subscriptionsListBillingNote(
   rule: Parameters<typeof isSubscriptionsListMemberNotRequired>[1],
 ) {
   const { member } = subscription;
+  const { roleDefaults, ...liabilityRule } = rule;
   return notRequiredRowBillingNote({
     subscriptionBehavior: effectiveSubscriptionBehavior(
       member.seasonalMembershipAssignments?.[0]?.membershipType
         .subscriptionBehavior,
-      member.role
+      member.role,
+      roleDefaults,
     ),
     member,
     seasonRow: subscription,
-    ...rule,
+    ...liabilityRule,
   });
 }

@@ -158,7 +158,7 @@ function ItemRow({ item }: { item: StuckStateItem }) {
                   </div>
                 </div>
                 <Button asChild variant="ghost" size="sm">
-                  <Link href={detail.href}>Open booking</Link>
+                  <Link href={detail.href}>{detail.opens === "member" ? "Open member" : "Open booking"}</Link>
                 </Button>
               </li>
             ))}
@@ -317,7 +317,7 @@ export default async function AdminStuckStatesPage() {
 
       <Card>
         <CardHeader className="flex flex-row items-center justify-between gap-3">
-          <CardTitle className="flex items-center gap-2 text-lg">
+          <CardTitle headingLevel={2} className="flex items-center gap-2 text-lg">
             <ShieldAlert className="h-5 w-5 text-muted-foreground" />
             Operator Queue
           </CardTitle>

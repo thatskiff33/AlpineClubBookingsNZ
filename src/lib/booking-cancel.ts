@@ -116,7 +116,7 @@ import {
   memberCancelRefusal,
 } from "@/lib/booking-cancel-eligibility";
 import type { ClubFormat } from "@/lib/club-format";
-import { unpaidInvoiceClearingAmountCents } from "@/lib/invoice-clearing-amount";
+import { loadBookingClearingCoverage, unpaidInvoiceClearingAmountCents } from "@/lib/invoice-clearing-amount";
 import { cancelRefundDisposition } from "@/lib/cancel-refund-method";
 import { disputedRefundSentence, ownCardRefundWithShortfallSentence } from "@/lib/booking-modified-email-copy";
 import { alertCancelCardShortfall, cancelRaisesCardShortfall, raiseCancelCardShortfallHandBack, type CancelCardShortfall } from "@/lib/cancel-card-refund-shortfall";
@@ -132,6 +132,7 @@ import {
   recordPartPaymentInClaim,
 } from "@/lib/internet-banking-part-payment-at-cancel";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
+import { CANCEL_REFUND_REFUSED_MESSAGE, CancelRefundRefusedError } from "@/lib/booking-cancel-refund-refusal";
 import { appendReturnedCreditSentence } from "@/lib/booking-cancel-credit-sentence";
 import type { CancelBookingResult } from "@/lib/booking-cancel-result";
 
@@ -261,6 +262,7 @@ export async function cancelBooking(
      * block by inventing a reason.
      */
     hostingCoverageOverride?: HostingCoverageOverrideInput;
+    refuseRefund?: boolean; // #5005: 409 instead of refunding or restoring anything (booking-cancel-refund-refusal.ts)
   } = {}
 ): Promise<CancelBookingResponse> {
   // Issue #1705: resolve the honoured email choice once, so the main cancel and
@@ -283,7 +285,8 @@ export async function cancelBooking(
     notifyMember,
     options.enforceStartedStayBlock ?? false,
     options.hostingCoverageOverride ?? null,
-    options.enforceMemberCancelDoor ?? false
+    options.enforceMemberCancelDoor ?? false,
+    options.refuseRefund ?? false
   );
 
   if (result.status === 200) {
@@ -500,7 +503,8 @@ async function performBookingCancellation(
   hostingCoverageOverride: HostingCoverageOverrideInput | null = null,
   // #3497: the member-door status guard (see the guard below). Default false so
   // every internal/officer caller is unaffected.
-  enforceMemberCancelDoor = false
+  enforceMemberCancelDoor = false,
+  refuseRefund = false // #5005: see booking-cancel-refund-refusal.ts
 ): Promise<CancelBookingResponse> {
   // Issue #1705 (#1698 pattern): a suppressed admin cancel records the choice in
   // the audit metadata — notifyMember is false only when an authorized admin
@@ -536,9 +540,7 @@ async function performBookingCancellation(
     },
   });
 
-  if (!booking) {
-    return { status: 404, error: "Booking not found" };
-  }
+  if (!booking) return { status: 404, error: "Booking not found" };
 
   // Authorization (issue #1313, option A2): the booking owner, a Full Admin
   // (sessionUserRole === "ADMIN"), OR a Booking Officer (bookings:edit, passed
@@ -631,11 +633,7 @@ async function performBookingCancellation(
   // deletion cleanup) never pass this option and reach the generic PENDING
   // branch exactly as before.
   if (requireRequestHold && booking.status !== "AWAITING_REVIEW") {
-    return {
-      status: 409,
-      error:
-        "This hold can no longer be released (it was just approved or cancelled).",
-    };
+    return { status: 409, error: "This hold can no longer be released (it was just approved or cancelled)." };
   }
 
   // Bookings awaiting admin review have no payment yet; same no-payment
@@ -1231,11 +1229,11 @@ async function performBookingCancellation(
           })
         : null;
       const appliedAtCancelCents = tiered ? await deriveBookingAppliedCreditCents(bookingId, tx) : 0;
+      // The one test for whether this cancel raises the invoice's clearing note below (#5204).
+      const raisesClearingNote = Boolean(fresh.payment?.xeroInvoiceId) && !freshPaymentCaptured && !manualPartPayment;
       const creditRestoredCents = !restoreMemberId
         ? 0
-        : tiered
-          ? await restoreCreditFromBooking(restoreMemberId, bookingId, tx, tiered.creditToRestoreCents)
-          : await restoreCreditFromBooking(restoreMemberId, bookingId, tx);
+        : await restoreCreditFromBooking(restoreMemberId, bookingId, tx, tiered?.creditToRestoreCents, { callerClearsInvoice: raisesClearingNote });
       // #3611: nothing kept, so only the stay is reversed (if confirmed on the ledger) -
       // unless the tier kept credit (#3809), which the ledger keeps so owed(b) reaches zero.
       const creditKept = tiered ? { keptCents: appliedAtCancelCents - creditRestoredCents, policyKeptCents: tiered.appliedCreditBaseCents - creditRestoredCents } : { keptCents: 0 };
@@ -1258,16 +1256,8 @@ async function performBookingCancellation(
           format,
         );
       }
-      const xeroAllocated = await tx.memberCreditNoteAllocation.aggregate({
-        where: {
-          appliedToBookingId: bookingId,
-        },
-        _sum: { amountCents: true },
-      });
-      const xeroAllocatedAppliedCreditCents = Math.max(
-        0,
-        xeroAllocated._sum.amountCents ?? 0
-      );
+      // #5204: and the overpayment cents still held on it (`INV-PAY-017`'s one loader).
+      const clearingCoverage = await loadBookingClearingCoverage(tx, bookingId);
 
       // #2576 §6. Cancellation is the first change class the owner names, and it
       // is the one that removes attendance outright: cancelling the booking a
@@ -1296,7 +1286,8 @@ async function performBookingCancellation(
         freshPaymentCaptured,
         additionalCancellation,
         creditRestoredCents,
-        xeroAllocatedAppliedCreditCents,
+        clearingCoverage,
+        raisesClearingNote,
         partPaymentReviewTaskRaised,
         // #3809: the tiered credit's frozen figures, for a later review's netting (`INV-PAY-113`).
         creditLedger: tiered ? { ...creditKept, policyKeptCents: creditKept.policyKeptCents ?? 0, keptBeyondPolicyCents: creditKept.keptCents - (creditKept.policyKeptCents ?? 0), appliedCreditCents: appliedAtCancelCents, creditRestoredCents, appliedCreditBaseCents: tiered.appliedCreditBaseCents } : null,
@@ -1328,7 +1319,8 @@ async function performBookingCancellation(
       freshPaymentCaptured,
       additionalCancellation,
       creditRestoredCents,
-      xeroAllocatedAppliedCreditCents,
+      clearingCoverage,
+      raisesClearingNote,
       partPaymentReviewTaskRaised,
       creditLedger,
     } = claim;
@@ -1376,11 +1368,11 @@ async function performBookingCancellation(
     // src/lib/xero-inbound/credit-note-repairs.ts). Subtract exactly those
     // (floored at 0) so the clearing note never over-allocates the invoice.
     const xeroClearingAmountCents =
-      fresh.payment?.xeroInvoiceId && !freshPaymentCaptured && !manualPartPayment
+      raisesClearingNote && fresh.payment
         ? unpaidInvoiceClearingAmountCents({
             finalPriceCents: fresh.finalPriceCents,
             changeFeeCents: fresh.payment.changeFeeCents,
-            xeroAllocatedAppliedCreditCents,
+            ...clearingCoverage,
           })
         : 0;
 
@@ -1434,7 +1426,7 @@ async function performBookingCancellation(
         paymentTaken: freshPaymentCaptured,
         capturedPaymentStatusPreserved: freshPaymentCaptured,
         xeroClearingAmountCents,
-        xeroAllocatedAppliedCreditCents,
+        ...clearingCoverage,
         queuedXeroClearingCreditNote: xeroClearingAmountCents > 0,
         partPaymentReviewTaskRaised,
         creditRestoredCents,
@@ -1680,6 +1672,7 @@ async function performBookingCancellation(
       capAppliedCredit: await bookingReducedThroughCreditGiveBack(bookingId, tx),
     });
     const { paidAmountCents, refundableBaseCents } = money;
+    if (refuseRefund && (money.refundAmountCents > 0 || money.creditToRestoreCents > 0)) throw new CancelRefundRefusedError();
     let refundAmountCents = money.refundAmountCents;
     let refundPercentage = money.refundPercentage;
 
@@ -2038,6 +2031,7 @@ async function performBookingCancellation(
     };
   }, LOCK1_HOLDER_TRANSACTION_BUDGET).catch((err: unknown) => {
     if (err instanceof PartPaymentChangedError) return { claimed: false as const };
+    if (err instanceof CancelRefundRefusedError) return { claimed: false as const, refundRefused: true as const };
     throw err;
   });
 
@@ -2045,10 +2039,8 @@ async function performBookingCancellation(
   // real 409. This MUST be non-200 so the outer cancelBooking does not re-run
   // the group/child cleanup and does not report a false refundAmountCents:0.
   if (!claim.claimed) {
-    return {
-      status: 409,
-      error: "This booking is already being cancelled or has been cancelled",
-    };
+    const error = "refundRefused" in claim ? CANCEL_REFUND_REFUSED_MESSAGE : "This booking is already being cancelled or has been cancelled";
+    return { status: 409, error };
   }
 
   const {

@@ -63,9 +63,11 @@
  * spend shows when the note's next event is reconciled, and a reversal clears the
  * same way. The converge (#4219) and the mirror, not this flag, act on the ledger.
  */
+import { notesWithOpenDeductionCorrection } from "@/lib/admin-credit-deduction-note-guard";
 import { CreditType, type Prisma } from "@prisma/client";
+import { loadCashCoveredAppliedCents } from "@/lib/invoice-clearing-amount";
 import { getMemberCreditBalance } from "@/lib/member-credit";
-import { bookingsAppliedCreditSettledByCancel, unallocatedAppliedCreditCentsByBooking } from "@/lib/xero-applied-credit-ledger-state";
+import { bookingsAppliedCreditSettledByCancel, unallocatedAppliedCreditCentsByBooking, UNSTAMPED_APPLIED_CREDIT } from "@/lib/xero-applied-credit-ledger-state";
 import { loadFreeCreditLots } from "@/lib/xero-applied-credit-lots";
 import { fillLotsInOrder } from "@/lib/xero-applied-credit-plan";
 import { fundingLotWhere, slicesHeldInXero } from "@/lib/xero-applied-credit-slice-lookup";
@@ -125,10 +127,13 @@ async function membersOfBookings(db: Prisma.TransactionClient, bookingIds: strin
   return [...new Set([...applied, ...slicedLots].map((row) => row.memberId))];
 }
 
-/** Per member, the applied credit of each booking that no slice covers yet. */
+/**
+ * Per member, the applied credit of each booking that no slice covers yet:
+ * neither a note slice nor (#5204) an overpayment slice, which never draws on a note.
+ */
 async function unslicedAppliedByMember(db: Prisma.TransactionClient, memberIds: string[]): Promise<Map<string, Map<string, number>>> {
   const rows = await db.memberCredit.findMany({
-    where: { memberId: { in: memberIds }, type: CreditType.BOOKING_APPLIED, xeroCreditNoteId: null, appliedToBookingId: { not: null } },
+    where: { memberId: { in: memberIds }, type: CreditType.BOOKING_APPLIED, ...UNSTAMPED_APPLIED_CREDIT, appliedToBookingId: { not: null } },
     select: { memberId: true, appliedToBookingId: true },
   });
   const ownerOf = new Map(rows.flatMap((row) => (row.appliedToBookingId ? [[row.appliedToBookingId, row.memberId] as const] : [])));
@@ -140,7 +145,8 @@ async function unslicedAppliedByMember(db: Prisma.TransactionClient, memberIds: 
   const slicedCents = new Map(sliced.map((row) => [row.appliedToBookingId, row._sum.amountCents ?? 0]));
   const byMember = new Map<string, Map<string, number>>();
   for (const bookingId of waiting) {
-    const cents = (unallocated.get(bookingId) ?? 0) - (slicedCents.get(bookingId) ?? 0);
+    const cashCents = await loadCashCoveredAppliedCents(db, bookingId);
+    const cents = (unallocated.get(bookingId) ?? 0) - (slicedCents.get(bookingId) ?? 0) - cashCents;
     const memberId = ownerOf.get(bookingId);
     if (cents <= 0 || !memberId) continue;
     byMember.set(memberId, (byMember.get(memberId) ?? new Map()).set(bookingId, cents));
@@ -233,7 +239,9 @@ export async function findCreditNotesSpentOutsideApp(
   const judgedNoteIds = [...new Set(judged.map((lot) => lot.xeroCreditNoteId!))];
   const fundingLots = await db.memberCredit.groupBy({ by: ["xeroCreditNoteId"], where: fundingLotWhere({ in: judgedNoteIds }), _count: { _all: true } });
   const shared = new Set(fundingLots.flatMap((row) => (row._count._all > 1 && row.xeroCreditNoteId ? [row.xeroCreditNoteId] : [])));
-  const candidates = judged.filter((lot) => !shared.has(lot.xeroCreditNoteId!));
+  // #5241: a note an officer's deduction is still correcting is looked at once it settles.
+  const correcting = await notesWithOpenDeductionCorrection(db, judgedNoteIds);
+  const candidates = judged.filter((lot) => !shared.has(lot.xeroCreditNoteId!) && !correcting.has(lot.xeroCreditNoteId!));
   if (candidates.length === 0) return [];
 
   // Only the candidates' slices: the mirror's sum, and the ones still to send.

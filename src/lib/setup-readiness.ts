@@ -2,8 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { bookableAgeTierEnum } from "@/lib/age-tier-schema";
 import { isHttpUrl } from "@/lib/http-url";
-import { adminHref, adminTabHref, getAdminPage } from "@/lib/admin-hubs";
-import { xeroMappingHref } from "@/lib/admin-hubs/xero-setup";
+import { adminHref, adminTabHref } from "@/lib/admin-hubs";
 import {
   CLUB_TIME_ZONE_FALLBACK,
   CLUB_TIME_ZONE_MAX_LENGTH,
@@ -18,6 +17,7 @@ import { usableClubCurrencyCode } from "@/lib/club-format";
 import { clubFormatXeroBaseCurrencyMismatch } from "@/lib/club-format-copy";
 import { xeroBaseCurrencyMismatch } from "@/lib/xero-base-currency";
 import { SEED_COMMAND_DETAILS } from "@/lib/seed-commands";
+import { SETUP_STEP_IDS, type SetupStepId } from "@/lib/setup-step-ids";
 /*
   TYPE-ONLY, and it has to stay that way. `environment-role.ts` imports
   `@/lib/prisma`, and this module is imported by the `tsx` entrypoints
@@ -40,7 +40,8 @@ import {
   type AdminModuleKey,
   type AdminModuleSettingsSnapshot,
 } from "./admin-modules";
-import { resolveEmailDeliveryConfigFromEnv } from "@/lib/email-delivery";
+import type { RelayMailService } from "@/lib/email/provider-message-id";
+import { buildEmailDeliveryCheck } from "@/lib/setup-readiness-email";
 import { XERO_REQUIRED_REPORT_OAUTH_SCOPES, detectLegacyProviderEnv } from "@/lib/xero-config";
 import { authSecretWeaknessReason } from "@/lib/integration-crypto";
 import { BROWSER_SENTRY_OFF_DETAIL, getBrowserSentryDsn } from "@/lib/observability/browser-sentry-config";
@@ -48,32 +49,8 @@ import { DATA_ENCRYPTION_KEYS_ENV, DATA_ENCRYPTION_LEGACY_KEY_ENV } from "@/lib/
 import { buildDataEncryptionKeyCheck, type DataKeyRingSource, type DataKeyUsageSnapshot } from "@/lib/setup-readiness-data-keys";
 import { buildDatabaseRoleCheck, type DatabaseRoleSnapshot } from "@/lib/setup-readiness-database-role";
 import { describeEnvironmentRoleDeclaration, describeEnvironmentRoleOverride } from "@/lib/setup-readiness-environment-role";
+import { buildXeroMappingCheck, type XeroMappingSetupSnapshot } from "@/lib/setup-readiness-xero-mapping";
 
-export const SETUP_STEP_IDS = [
-  "club-config",
-  "club-time-zone",
-  "environment-role",
-  "runtime-env",
-  "auth-secret-strength",
-  "data-encryption-keys",
-  "database-role",
-  "seed-admin",
-  "feature-flags",
-  "booking-policies",
-  "membership-cancellation",
-  "age-tiers",
-  "seasons-rates",
-  "key-rate-holders",
-  "stripe",
-  "email-ses",
-  "sentry",
-  "address-autocomplete",
-  "xero-operational",
-  "finance-dashboard",
-  "xero-mappings",
-] as const;
-
-export type SetupStepId = (typeof SETUP_STEP_IDS)[number];
 type SetupStatus = "complete" | "warning" | "blocked" | "not_started";
 type SetupCategoryId =
   | "foundation"
@@ -95,7 +72,7 @@ interface SetupProgressInput {
   completedByMemberId?: string | null;
 }
 
-export interface SetupDatabaseSnapshot {
+export interface SetupDatabaseSnapshot extends XeroMappingSetupSnapshot {
   adminCount: number;
   adminModuleSettings?: AdminModuleSettingsSnapshot | null;
   ageTierSettingCount: number;
@@ -132,25 +109,11 @@ export interface SetupDatabaseSnapshot {
   stripePublishableKeySet?: boolean;
   stripeWebhookSecretSet?: boolean;
   stripeNeedsReentry?: boolean;
-  xeroAccountMappingCount: number;
   /**
-   * Labels of the mapping keys that have a registered fallback and are still
-   * unset (#2717, `INV-INT-021`). The count above says nothing about them — it
-   * counts any row carrying a code, so an upgrading club reads "configured" on
-   * the very day a new key ships, which is the silence the owner rejected.
-   * Optional for callers that took no database snapshot.
+   * #5520: the relay mail services whose bounce-webhook secret is stored and
+   * readable. Absent when it could not be read.
    */
-  xeroUnsetFallbackMappingLabels?: string[];
-  /**
-   * `INV-INT-021`, #3529: one sentence per unset asking key — "Label: what the
-   * system does without it" — so the checklist can say WHY a choice is waiting
-   * for a key that has no fallback (a bank-transfer refund note raised without
-   * a settling payment) as well as for one that does. Same population as the
-   * labels above, in the same order.
-   */
-  xeroUnsetMappingConsequences?: string[];
-  xeroHutFeeItemMappingCount: number;
-  xeroEntranceFeeMappingCount: number;
+  mailFeedbackConnectedServices?: readonly RelayMailService[];
   // Per-membership-type rate gaps (#1930, E4): "TypeName — SeasonName" entries
   // for every MEMBER_RATE type × active/future season whose rate coverage is
   // incomplete (see computeMembershipTypeRateGaps). Any entry means a booking
@@ -1754,53 +1717,6 @@ function buildStripeCheck(
   );
 }
 
-function buildEmailCheck(
-  env: Env,
-  progress: SetupProgressState,
-): SetupStepCheck {
-  const emailDelivery = resolveEmailDeliveryConfigFromEnv(env);
-  const issues = [...emailDelivery.issues];
-  const details = [
-    `Selected delivery mode: ${emailDelivery.modeLabel}`,
-    ...emailDelivery.warnings.map((warning) => `Warning: ${warning}`),
-  ];
-
-  if (!hasEnv(env, "EMAIL_FROM")) {
-    issues.push("EMAIL_FROM is missing");
-  }
-
-  if (emailDelivery.mode === "aws-ses" && !hasEnv(env, "SES_SNS_TOPIC_ARN")) {
-    issues.push("SES_SNS_TOPIC_ARN is missing for deployed SES feedback");
-  }
-
-  if (issues.length === 0) {
-    details.push("Secrets are set; values are not displayed.");
-  }
-
-  return applyProgress(
-    {
-      id: "email-ses",
-      title: "Email Delivery",
-      description:
-        "Email sending via AWS SES or SMTP relay, plus optional SES SNS feedback.",
-      status: issues.length === 0 ? "complete" : "blocked",
-      required: true,
-      message:
-        issues.length === 0
-          ? `Email delivery is configured (${emailDelivery.modeLabel}).`
-          : `Email delivery setup needs attention (${emailDelivery.modeLabel}).`,
-      details: issues.length === 0 ? details : [...details, ...issues],
-      href: adminHref("health"),
-      action: {
-        type: "provider-test",
-        provider: "smtp",
-        label: "Test Email",
-      },
-    },
-    progress,
-  );
-}
-
 function buildSentryCheck(
   env: Env,
   progress: SetupProgressState,
@@ -2032,82 +1948,6 @@ function buildFinanceDashboardCheck(
   );
 }
 
-function buildXeroMappingCheck(
-  db: SetupDatabaseSnapshot | undefined,
-  progress: SetupProgressState,
-): SetupStepCheck {
-  if (!db) {
-    return applyProgress(
-      {
-        id: "xero-mappings",
-        title: "Xero Mappings",
-        description:
-          "Chart of accounts, hut fee item codes, and joining-fee categories.",
-        status: "warning",
-        required: false,
-        message: "Xero mapping database state was not checked.",
-        details: [`Review mappings in ${getAdminPage("xero-setup").label} after connecting Xero.`],
-        href: xeroMappingHref(),
-      },
-      progress,
-    );
-  }
-
-  const accountMappings = db?.xeroAccountMappingCount ?? 0;
-  const hutFeeMappings = db?.xeroHutFeeItemMappingCount ?? 0;
-  const entranceFeeMappings = db?.xeroEntranceFeeMappingCount ?? 0;
-  // A mapping that is falling back is a mapping nobody has decided (#2717,
-  // `INV-INT-021`). The owner's decision rejected silence, and the account
-  // count cannot see this: it counts rows with a code, so every upgrading club
-  // would read "configured" while a new key was quietly unset.
-  const unsetFallbackMappings = db?.xeroUnsetFallbackMappingLabels ?? [];
-  // A key with no fallback that says what happens without it (#3529) is the
-  // same undecided state, and is named separately so it is never called a
-  // fallback. The label is the text before the first ": ".
-  const unsetMappingConsequences = db?.xeroUnsetMappingConsequences ?? [];
-  const unsetConsequenceLabels = unsetMappingConsequences.map(
-    (sentence) => sentence.split(": ")[0] ?? sentence,
-  );
-  const unsetMappings = [...unsetFallbackMappings, ...unsetConsequenceLabels];
-  const complete =
-    accountMappings > 0 &&
-    hutFeeMappings > 0 &&
-    entranceFeeMappings > 0 &&
-    unsetMappings.length === 0;
-
-  return applyProgress(
-    {
-      id: "xero-mappings",
-      title: "Xero Mappings",
-      description:
-        "Chart of accounts, hut fee item codes, and joining-fee categories.",
-      status: complete ? "complete" : "warning",
-      required: false,
-      message: complete
-        ? "Xero account and item mappings are configured."
-        : unsetMappings.length > 0 &&
-            accountMappings > 0 &&
-            hutFeeMappings > 0 &&
-            entranceFeeMappings > 0
-          ? unsetConsequenceLabels.length === 0
-            ? `Choose an account for ${unsetMappings.join(" and ")} — until you do, those entries keep posting where they did before.`
-            : `Choose an account for ${unsetMappings.join(" and ")} — the details say what happens until you do.`
-          : "Map Xero accounts and item codes before using live Xero sync.",
-      details: [
-        `Account mappings: ${accountMappings}`,
-        ...(unsetFallbackMappings.length > 0
-          ? [`Not chosen yet, using a fallback: ${unsetFallbackMappings.join(", ")}`]
-          : []),
-        ...unsetMappingConsequences.map((sentence) => `Not chosen yet — ${sentence}`),
-        `Hut fee item mappings: ${hutFeeMappings}`,
-        `Joining fee mappings: ${entranceFeeMappings}`,
-      ],
-      href: xeroMappingHref(),
-    },
-    progress,
-  );
-}
-
 export function buildSetupReadiness(
   input: {
     env?: Env;
@@ -2154,7 +1994,7 @@ export function buildSetupReadiness(
     ],
     integrations: [
       buildStripeCheck(env, input.database, progress),
-      buildEmailCheck(env, progress),
+      applyProgress(buildEmailDeliveryCheck(env, input.database?.mailFeedbackConnectedServices), progress),
       buildSentryCheck(env, progress),
       buildAddressAutocompleteCheck(env, input.database, progress),
       buildOperationalXeroCheck(
@@ -2166,7 +2006,7 @@ export function buildSetupReadiness(
     ],
     finance: [
       buildFinanceDashboardCheck(input.database, progress),
-      buildXeroMappingCheck(input.database, progress),
+      applyProgress(buildXeroMappingCheck(input.database), progress),
     ],
   };
 

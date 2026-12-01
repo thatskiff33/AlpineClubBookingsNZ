@@ -352,19 +352,21 @@ legitimately depend on being offered an out-of-service lodge.
   10 Aug 2026, #2717): an account filter, a fallback for while unset, a setup
   prompt saying so. Never a hard failure on upgrade, never a silent default.
 - **Filter on the account's CLASS, not its type** — Xero types four kinds of
-  account as expenses; class is the field meaning "an expense account".
+  account as expenses; class means "an expense account".
   `normalizeXeroAccountClass` is the ONE reading of it, shared with the finance
-  reports. A definition may narrow to types within its class.
-- **Structural: that a filter exists, and that the picker obeys it.**
-  `accountClass` is REQUIRED on every definition in
+  reports. A definition may narrow to types within a class or accept several
+  (`hutFeeRefunds`, #5235).
+- **Structural: a filter exists and the picker obeys it.**
+  `accepts` is REQUIRED on every definition in
   `src/lib/xero-account-mapping-keys.ts`, the one registry the picker, API
   allowlist, resolver and seed derive from; `accountsForMappingKey` is a
   picker's only filter.
-- **NOT structural: the stored code.** Judging it needs
-  the org's chart, so config transfer and the API are TRUSTED for the value.
-  `mappingWriteViolation` refuses only what the registry sees: unknown key,
-  account code on an item-only key, item code on a key reading none, blank code.
-  The setup screen flags a stored code outside the filter.
+- **A code set or changed is checked against a fresh chart** (owner,
+  22/28 Nov 2026, #5235): save and config transfer refuse one outside
+  `accepts` or unlisted (`changedCodeRefusals`), fetching a stale chart (503
+  if unreachable). Unchecked only while disconnected. `mappingWriteViolation` refuses what the registry
+  sees: unknown key, account code on an item-only key, item code on a key
+  reading none, blank code.
 - **The fallback is ONE hop, and verbatim**: while unset,
   `getResolvedAccountMappingWithFallback` returns the fallback key's resolution
   unchanged, so an upgrading club posts where it did. A fallback key declares
@@ -372,7 +374,7 @@ legitimately depend on being offered an out-of-service lodge.
 - **"Configured" means the club CHOSE a code** — `isCodeExplicitlyConfigured`,
   asked of the code being shown, never a server flag that stales mid-edit.
 - **The prompt is in TWO places**, the mapping row and the `xero-mappings` setup
-  step: the mappings section is collapsed by default.
+  step: the mappings section starts collapsed.
 - **`goodwillWriteOffs` is the first instance**: whole EXPENSE class, falling
   back to `hutFeeRefunds`, reclassifying nothing. Only a noteless legacy
   `ADMIN_ADJUSTMENT` mint, or a Goodwill grant while unset, routes to it.
@@ -648,6 +650,44 @@ Pinned by `xero-admin-grant-credit-note.test.ts`, `member-credit.test.ts`,
 `xero-operation-outbox-payload.test.ts` and
 `xero-admin-grant-credit-note-contact-repair.realdb.test.ts`.
 
+## Deducting credit that has a Xero note (#5241)
+
+### INV-INT-045
+
+An approved deduction of credit with a Xero credit note corrects that note in
+Xero; the member's free credit on the note then equals Xero's remaining credit
+to the cent. It never raises a second credit note.
+
+- **Reserved, then corrected.** Approval writes the deduction under the member's
+  credit-ledger lock as write-down rows stamped with the note
+  (`reserveNotedCreditDeduction`) and queues one
+  `ADMIN_CREDIT_DEDUCTION_CORRECTION`. Noteless credit is taken first. A grant
+  note still queued refuses the deduction.
+- **Void or bill back, one line per note.** A note is voided only when it funds
+  one lot, wholly unused and taken whole. Otherwise the app raises an unemailed
+  invoice for only the cents taken back, with the note's contact, account and
+  tax basis, and allocates it to the note. `correctXeroCreditNote`
+  (`xero-credit-note-correction.ts`) is the one helper, for #4517 and #5204 to
+  reuse.
+- **Applied once.** Each write has its own `buildXeroIdempotencyKey` key. A
+  retry reads the note and finds the invoice by reference before writing. A
+  note changed in Xero, or with mixed lines, fails without a write; several
+  notes are all read before the first write.
+- **Cancel only when untouched.** Cancel reads the operation, then Xero: no live
+  invoice with the reference, and a void line's note not voided. Under the lock
+  it claims the operation exactly as read, then the correction, and writes
+  restore rows. The fence (`providerMutationStartedAt`) refuses cancel; it lifts
+  only with no line completed and a definite refusal. Never marked resolved.
+- **Readers wait.** The outside-spend mirror, the converge and the flag skip a
+  note while its correction is RESERVED (`admin-credit-deduction-note-guard.ts`).
+  A note voided by a completed correction raises no alert.
+- **Lock.** The member credit-ledger key only (`INV-LOCK-001`, `INV-LOCK-003`).
+
+Pinned by `admin-credit-deduction-plan.test.ts`,
+`admin-credit-deduction-reserve.test.ts`, `xero-credit-note-correction.test.ts`,
+`admin-credit-deduction-lifecycle.test.ts` and, against real PostgreSQL,
+`admin-credit-deduction-correction.realdb.test.ts`.
+
 ## One outcome per Xero operation row (#4356)
 
 ### INV-INT-029
@@ -762,8 +802,8 @@ and, against real PostgreSQL, `xero-inbound-abandoned-operation.realdb.test.ts`.
 A provider event whose attempt died after its claim is reprocessed, never lost
 as a duplicate and never applied twice by racing takeovers.
 
-- **One lease.** Stripe and SES/SNS claim a `ProcessedWebhookEvent` row
-  through `webhook-claim-lease.ts`: a COMPLETED claim is a duplicate; a
+- **One lease.** Stripe, SES/SNS and relay mail webhooks (#5520) claim a
+  `ProcessedWebhookEvent` row through `webhook-claim-lease.ts`: a COMPLETED claim is a duplicate; a
   PROCESSING one inside `WEBHOOK_PROCESSING_LEASE_MINUTES` forces a provider
   retry (SES answers 503); one past it is taken over in one guarded
   `updateMany`. Completion and release are fenced on the attempt's
@@ -777,7 +817,8 @@ as a duplicate and never applied twice by racing takeovers.
   over through the same guard; losing it answers 409. A fresh one is refused.
 - **The operation row** the dead attempt left is recovered by `INV-INT-038`.
 - **Replays are harmless.** Handlers are idempotent; the same SES feedback
-  (message id and event type) is not counted twice toward suppression.
+  (message id and event type) is not counted twice toward suppression; what
+  a report changes is `INV-INT-044`.
 - **A poison event stops being retaken.** After three dead attempts (the
   `INV-INT-038` row's `attemptCount`), the worker leaves the event PROCESSING
   and logs an error each run; only Replay retries it.
@@ -808,11 +849,18 @@ worker reads the stored row. A redacted key reaches it as `"[REDACTED]"`.
   row instead.
 - **Rows stored before a fix still parse.** A blanked key is ignored, and the
   row's Retry on Xero Operations re-runs it.
+- **A completion payload is stored the same way (#5420).**
+  `completeXeroSyncOperation` redacts `responsePayload` too, so the invoice
+  email outcome the retry fence and booking page read back is stored under
+  `invoiceSend...` keys, defined in
+  `xero-booking-invoice-outcome.ts`. An older row, its email keys blanked,
+  reads as no email fault only where its payment leg ran.
 
 Pinned by `xero-operation-outbox.test.ts`: every queue type's stored payload
 must reach its handler with the same arguments as the payload it was queued
 with. The retry is pinned by `xero-operation-retry.test.ts` and, against a real
-database, `xero-subscription-invoice-retry.realdb.test.ts`.
+database, `xero-subscription-invoice-retry.realdb.test.ts`. The completion
+payload is pinned by `xero-booking-invoice-outcome-contract.test.ts`.
 
 ## Alpine Central Server API version (triyder/AlpineClubBookingsNZ#49)
 
@@ -1001,8 +1049,8 @@ decision, 18 Nov 2026).
   `INV-LOCK-002`); the `AlertCooldown` row lock serialises, registered in the
   writer index (`INV-LOCK-003`). The confirm holds no provider call.
 - **Known limits, not owner-accepted:** an alert raised while every database
-  write fails is only logged (#5297); an email row a crash left `QUEUED` is
-  never sent (#5298); if one recipient's row write fails while another's
+  write fails is kept on disk by `INV-INT-046`; an email row a crash leaves
+  `QUEUED` is settled by `INV-INT-043`; if one recipient's row write fails while another's
   commits, the claim is kept and that recipient gets nothing, with no `FAILED`
   row to retry.
 
@@ -1011,3 +1059,194 @@ Pinned by `admin-alert-once-lost-cases.test.ts`, `admin-alert-once.test.ts`,
 `admin-alert-once-census.test.ts`, `alert-cooldown.test.ts`,
 `attempt-log-once-ever-claim.test.ts` and, against real PostgreSQL,
 `admin-alert-once-sweep.realdb.test.ts`.
+
+## Emails a crash left QUEUED (#5298)
+
+### INV-INT-043
+
+After a crash, only a `QUEUED` email provably never handed to the mail server can be
+resent automatically (#5298).
+
+- **Claim.** The sender must win `PENDING` at attempt 1 to `STARTED` before sending;
+  `handover_lost` sends nothing. Sender and replay writes check row ownership. Retry
+  claims write `STARTED`.
+- **Sweep.** Each 30-minute retry run checks up to 50 rows past
+  `strandedQueuedAfterMs()`, ignoring rows older than seven days. Guarding each write
+  against the row as read, it releases unclaimed first attempts for owner-retried alerts
+  to their owner; otherwise it queues retained bodies for replay or flags **Never sent**
+  without one. All other cases, including legacy rows and ambiguous commits, are flagged
+  `UNCONFIRMED`. Both flags alert officers. Only an officer's **Try again** resends
+  unconfirmed mail, with a duplicate warning. Unconfirmed keyed mail counts as told.
+- **Callers.** Normally `handover_lost` counts as owed to the retry job. For
+  owner-retried alerts it does not. If another recipient received the alert or the job
+  holds another copy, the sender hands lost copies to the job because the owner stops
+  retrying.
+- **No new lock** (`INV-LOCK-001`); in the writer index (`INV-LOCK-003`).
+- **Known limits.** Only a log line records a lost copy the sender hands to the job if
+  that write fails or the sweep claimed the row first (the sender stalled past the
+  threshold). Late replay SENTs store no mail-server id; their bounces match no row.
+  Release depends on the owner retrying: a past-cutoff marker beyond its
+  hard ceiling clears unsent. `owedOfficerAlertOutcome` alerts (bump, waitlist, hold-ended
+  cancellation, saved-card-unusable) may arrive twice after a crash under their
+  at-least-once contract. Classifying them as owner-retried would lose alerts when every
+  hand-over fails without a crash.
+
+Pinned by `handover.test.ts`, `durable-email-idempotency.test.ts`,
+`cron-email-retry.test.ts`,
+`email-failure-review-queue.test.ts`, `email-deliverability-section.test.tsx`,
+`admin-alert-audience.test.ts`, `admin-alert-once-census.test.ts` and
+`stranded-queued-email.realdb.test.ts` (PostgreSQL).
+
+## Bounce and complaint reports (#5469)
+
+### INV-INT-044
+
+A bounce or complaint report changes only what it names: the address's
+suppression and, for a bounce, the one email it is about (owner decisions,
+27 and 28 Nov 2026).
+
+- **One event, one rule.** Each mail service's adapter turns its report into
+  a `DeliveryFeedbackEvent`; `applyDeliveryFeedback`
+  (`email/delivery-feedback.ts`) alone acts on it; SES's is
+  `email/ses-feedback.ts`; relay services' `email/mail-feedback/` (#5520).
+- **The id is stored at send** in `EmailLog.providerMessageId` by both send
+  paths, for SES and a declared relay service (`provider-message-id.ts`):
+  the documented id its reply carries, or Postmark's metadata tag.
+- **Which email.** The stored id; failing that, the Message-ID header the
+  report carries, warning when that row's stored id differs. Never the
+  address.
+- **A bounce** marks that row `BOUNCED`. **A complaint** marks nothing;
+  officers get `admin-email-complaint` once per report for each address it
+  names (D6), while blocked, through `sendReplayableAdminAlertOnceEver`
+  keyed on suppression row and report, never the address. Unstored and
+  unsent, it throws so the report is redelivered. **"Not spam"** changes
+  nothing (D5).
+- **Suppression is unchanged**, decided by the event's kind, and stops
+  pending sends: the email core and the retry job check it first.
+- **Replays are harmless:** the row is already `BOUNCED`, the suppression
+  is not counted twice, and the alert claim is kept.
+- **No new lock:** one status-guarded update (`INV-LOCK-001`).
+- **Limits.** Rows with no stored id match only by header. The previous
+  release marks every row during a switchover. Old marks stay. No alert
+  for a muted template, an empty audience or a block lifted first; a crash
+  before the store, after the redeliveries end, loses it.
+
+Pinned by `ses-feedback-named-message.test.ts`,
+`ses-feedback-adapter.test.ts`, `mail-feedback-adapters.test.ts`,
+`provider-message-id.test.ts`,
+`cron-email-retry.test.ts` and `phase6a-notifications.test.ts`.
+
+## Owed alerts kept on disk during a database outage (#5297)
+
+### INV-INT-046
+
+An owed admin alert the database refuses is kept on local disk and sent once
+the database answers, never twice (owner decision, 20 Nov 2026).
+
+- **Spool.** `markAlertOwedOrSpool` (`admin-alert-spool.ts`) writes the owed
+  row; if that throws, it writes the same fields to
+  `ADMIN_ALERT_SPOOL_DIR`, one file per key (`sha256` of it): a temporary
+  file, synced, renamed over. A repeat overwrites. Raised-once alerts
+  (`INV-INT-042`) and the Internet Banking hold's owed marker use it. Disk
+  refused too: logged only, as before; only then is it unstored for
+  `throwIfUnstored` (`INV-INT-044`).
+- **No second channel.** The spool never sends: a direct send would have no
+  claim or `EmailLog` row. The error log line (Sentry when configured) is the
+  signal as it fires.
+- **Ingest.** The once-ever alert sweep renames each file to a claim (one it
+  cannot rename is skipped), writes it through create-only `markAlertOwed`
+  stamped when spooled, then deletes the claim or renames it aside, never
+  re-read. A crash's claim is handed back after an hour. Sends go only through
+  the once-ever claim: an alert sent meanwhile is settled unsent, a lost-reply
+  claim given back after 15 minutes, a `QUEUED` email row `INV-INT-043`'s.
+  The 7-day give-up runs from the spool time, file included.
+- **Privacy.** A file holds exactly the owed row's fields: ids, cents and
+  error text. Mode 0600 in a 0700 directory, outside anything web-served, not
+  backed up, deleted once ingested, at most 500 files; an unreadable one is
+  logged and deleted.
+- **Storage.** The `admin_alert_spool` volume on every app container
+  outlives restarts and swaps.
+- **No lock.** Create-only rows; no advisory key (`INV-LOCK-001`), in the
+  writer index (`INV-LOCK-003`).
+- **Known limit:** a full disk then leaves the log as the only record.
+
+Pinned by `admin-alert-spool.test.ts`, `admin-alert-once-sweep.test.ts`,
+`admin-alert-once-replayable.test.ts`, `internet-banking-payment-cron.test.ts`
+and `admin-alert-db-outage.realdb.test.ts` (PostgreSQL).
+
+## A relay mail service's reports (#5520)
+
+### INV-INT-047
+
+A relay mail service's bounce or complaint report changes nothing unless the
+service is the declared one, its webhook is connected and the report passes
+that service's authenticity check.
+
+- **One route,** `/api/webhooks/mail-feedback/<service>`, for SMTP2GO,
+  Mailgun, Postmark, SendGrid and Resend (`email/mail-feedback/webhook.ts`):
+  rate limited, body bounded, then one 401, nothing parsed, when the service
+  is not the one `EMAIL_RELAY_SERVICE` declares, its secret is not stored
+  (`mail-feedback` credentials: Full Admin, write-only, removable at the
+  version shown) or the check fails.
+- **The check is the service's own,** constant-time and fail-closed
+  (`email/mail-feedback/verify.ts`): Mailgun's HMAC over timestamp and token,
+  SendGrid's ECDSA over timestamp and body, Resend's Svix HMAC with a
+  five-minute window, and for SMTP2GO and Postmark, which do not sign, the
+  generated password in the webhook address. A stored secret is shape-checked
+  on entry.
+- **Not a bounce:** an event the service is still retrying, and a service
+  declining to send to an address on its own list (Mailgun `suppress-*`,
+  SendGrid `dropped`, SMTP2GO `reject`, Resend `Suppressed`), change nothing
+  and claim no lease but Mailgun's token. Mailgun's `permanent` blocks only with
+  `reason: "bounce"`.
+- **Idempotent:** each report acted on claims the `INV-INT-039` lease by its
+  own id (SMTP2GO's: a digest of email id, recipient, event and time);
+  Mailgun's, which signs no report body, by its signed token too, so a used
+  token carries no other report; what it changes is `INV-INT-044`. A failed
+  report answers 500; its batch continues.
+- **Limits.** Matching by Message-ID misses an email whose header the service
+  replaced; the address is still blocked. A crash between the rule and the
+  lease's completion reapplies the report on takeover. An email the service
+  declined to send still reads as sent.
+
+Pinned by `mail-feedback-webhook.test.ts`, `mail-feedback-verify.test.ts`,
+`mail-feedback-adapters.test.ts`, `mail-feedback-setup.test.ts` and
+`api-route-boundaries.test.ts`.
+
+## Bounces read from the club's mailbox (#5517)
+
+### INV-INT-048
+
+A "delivery failed" message in the club's bounce mailbox changes something
+only when it names an email the app sent, to that address.
+
+- **One adapter.** `email/mailbox-bounce-feedback.ts` turns a standard
+  delivery status notification (`email/delivery-status-notification.ts`)
+  into the `INV-INT-044` event. A delay warning is not a bounce.
+- **Forgery.** The failed recipient must be the `to` of an `EmailLog` row,
+  sent within 30 days and still markable, whose Message-ID the report
+  returns. That id is random: only its recipient can name it. The event
+  names only that row and address.
+- **Kind.** `5.x.x` is permanent, `4.x.x` on a failed recipient temporary,
+  under the existing threshold. No complaints.
+- **Counted once.** One transaction marks the row `BOUNCED` and, only when
+  that mark moved the row, writes the suppression: a repeat read or
+  overlapping run changes nothing.
+- **The job** (`email/bounce-mailbox-job.ts`, every 30 minutes) is SKIPPED
+  with no mailbox. Over TLS it lists only the window's mail and reads only
+  reports' first 256 KiB, 200 messages a run, under a session deadline. It
+  saves UIDVALIDITY and the last finished UID, guarded on the mailbox and
+  position read. A failure records a fixed outcome.
+- **In the mailbox** it only flags each handled bounce report `\Seen`.
+  Fetches peek: other mail is untouched and only counted, with the
+  position.
+- **The password** is in the credential store. A new server or user name
+  needs it in the same save, claimed on the server read; the job reads both
+  in one uncached snapshot. The server must resolve only to public
+  addresses. Changes need a recently signed-in Full Admin.
+- **No new lock** (`INV-LOCK-001`): guarded updates only.
+- **Limits.** Non-standard bounces are unread; a refused flag fails nothing.
+
+Pinned by `delivery-status-notification.test.ts`,
+`mailbox-bounce-feedback.test.ts` and the `bounce-mailbox*.test.ts` suites,
+one on PostgreSQL.

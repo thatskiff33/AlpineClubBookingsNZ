@@ -24,7 +24,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { expectRecoveryAlertToHoldFocus } from "@/lib/__tests__/helpers/focus";
 
 const mockFetchJson = vi.fn();
-vi.mock("../api", () => ({
+vi.mock("../api", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   fetchJson: (...a: unknown[]) => mockFetchJson(...a),
   postJson: vi.fn(),
 }));
@@ -65,10 +66,15 @@ vi.mock("@/components/ui/select", () => {
     SelectItem: ({ value, children }: { value: string; children?: React.ReactNode }) => (
       <option value={value}>{children}</option>
     ),
+    // A picker with class headings (#5235): the heading is the group's first,
+    // disabled option.
+    SelectGroup: ({ children }: { children?: React.ReactNode }) => <optgroup>{children}</optgroup>,
+    SelectLabel: ({ children }: { children?: React.ReactNode }) => <option disabled>{children}</option>,
   };
 });
 
 import { MappingsPanel } from "../mappings-panel";
+import { XeroRequestError } from "../api";
 
 /** The connected org's chart, as the chart-of-accounts route serialises it. */
 const CHART = [
@@ -180,14 +186,12 @@ describe("the goodwill fallback notice (#2717)", () => {
     await screen.findByText("Goodwill & Write-Offs");
     fireEvent.click(screen.getByRole("button", { name: /edit mappings/i }));
 
+    // By its current value: since #5235 the Hut Fee Refunds picker offers 429
+    // too, so "the picker that offers 429" no longer names one picker.
     const goodwillSelect = screen
       .getAllByRole("combobox")
-      .find((select) =>
-        Array.from((select as HTMLSelectElement).options).some(
-          (option) => option.value === "429",
-        ),
-      ) as HTMLSelectElement;
-    expect(goodwillSelect.value).toBe("429");
+      .find((select) => (select as HTMLSelectElement).value === "429") as HTMLSelectElement;
+    expect(goodwillSelect).toBeDefined();
     expect(screen.queryByText(/goodwill entries keep posting/i)).toBeNull();
 
     fireEvent.change(goodwillSelect, { target: { value: "__none__" } });
@@ -202,8 +206,60 @@ describe("the goodwill fallback notice (#2717)", () => {
     mountPanel(mappingRows({}));
     await screen.findByText("Goodwill & Write-Offs");
     fireEvent.click(screen.getByRole("button", { name: /edit mappings/i }));
+    // Three times: the goodwill picker, Hut Fee Refunds, which accepts expense
+    // accounts too (#5235), and Stripe Fees, which takes the whole expense
+    // class as goodwill does (#5567).
     await waitFor(() => {
-      expect(screen.getAllByText("429 - General Expenses").length).toBeGreaterThan(0);
+      expect(screen.getAllByText("429 - General Expenses")).toHaveLength(3);
     });
+  });
+});
+
+describe("a refused save (#5235)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("shows the server's own sentence, so the officer reads which mapping was refused and why", async () => {
+    const refusal =
+      "Hut Fee Refunds needs a revenue or expense account, and the code chosen for it is an asset account in the connected Xero organisation. No account mapping was saved.";
+    mountPanel(mappingRows({}));
+    await screen.findByText("Goodwill & Write-Offs");
+    fireEvent.click(screen.getByRole("button", { name: /edit mappings/i }));
+    mockFetchJson.mockImplementation(async (url: string, init?: { method?: string }) => {
+      if (url === "/api/admin/xero/account-mappings" && init?.method === "PUT") throw new Error(refusal);
+      throw new Error(`unexpected fetch ${url}`);
+    });
+    fireEvent.click(screen.getByRole("button", { name: /^save/i }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe(refusal);
+    // Still editing: nothing was saved, and the staged choices are kept.
+    expect(screen.getAllByRole("combobox").length).toBeGreaterThan(0);
+  });
+
+  it("also shows a refusal about one mapping on that mapping's row, until its code is changed (#5235 review)", async () => {
+    const refusal =
+      "Hut Fee Refunds cannot use that expense account: Xero's tax rate OUTPUT2 (15% GST on Income), which refund credit notes carry, cannot be used on expenses, so Xero would reject them. Choose a revenue account, or ask your accountant which account and tax rate refunds should use. No account mapping was saved.";
+    mountPanel(mappingRows({ hutFeeRefunds: { code: "429" } }));
+    await screen.findByText("Goodwill & Write-Offs");
+    fireEvent.click(screen.getByRole("button", { name: /edit mappings/i }));
+    mockFetchJson.mockImplementation(async (url: string, init?: { method?: string }) => {
+      if (url === "/api/admin/xero/account-mappings" && init?.method === "PUT") {
+        throw new XeroRequestError(refusal, { error: refusal, key: "hutFeeRefunds" });
+      }
+      throw new Error(`unexpected fetch ${url}`);
+    });
+    fireEvent.click(screen.getByRole("button", { name: /^save/i }));
+
+    await waitFor(() => expect(screen.getAllByRole("alert")).toHaveLength(2));
+    for (const alert of screen.getAllByRole("alert")) expect(alert.textContent).toBe(refusal);
+
+    // Choosing another account takes the row's copy away; the top one stays until the next save.
+    const refundsPicker = screen
+      .getAllByRole("combobox")
+      .find((select) => (select as HTMLSelectElement).value === "429")!;
+    fireEvent.change(refundsPicker, { target: { value: "200" } });
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
   });
 });
