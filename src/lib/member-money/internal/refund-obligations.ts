@@ -208,8 +208,8 @@ type OwnedRefundBooking = RefundBooking & { owner: MemberMoneyDebtor };
  * snapshot instead, and with no merge nothing moves.
  *
  * #5438: when D4 had carried the debt on to a successor (the survivor's), the reversal leaves the root owing minus
- * that and the successor owing it, so the family is then closed on its tip (`closeReversedFamilyOnTip`): every
- * member nets 0, and the merged-away member carries nothing. Refund-payable only; nobody is paid or charged.
+ * that and the successors owing it, so the family is then closed on the survivor (`closeReversedFamilyOnTip`):
+ * every member nets 0, and the merged-away members carry nothing. Refund-payable only; nobody is paid or charged.
  */
 async function reverseRefundObligation(tx: Db, context: MemberMoneyPostingContext, input: {
   booking: OwnedRefundBooking; live: MemberMoneyEventKey; actorMemberId: string | null; reason: string;

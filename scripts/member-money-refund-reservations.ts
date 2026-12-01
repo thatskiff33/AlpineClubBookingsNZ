@@ -5,15 +5,16 @@
  * after a rollback across M4c runs. `--release <reservationId> --note "<why>"` releases one reservation nothing can
  * answer (OPERATOR), with its funding, audited (`card-refund-reservation-operator.ts`). `--repair-refund-families`
  * (#5438) closes each refund debt withdrawn whole after a member merge on the survivor, for every booking the census
- * lists `REFUND_PAYABLE_UNBALANCED`, one transaction per booking (`repairBookingRefundFamilies`); journal-only, and a
- * second run posts nothing. No provider call; nothing is matched by amount or time.
+ * lists with a `repairable` `REFUND_PAYABLE_UNBALANCED` family, one transaction per booking (`repairRefundFamilies`);
+ * journal-only, and a second run posts nothing. It prints each booking's closes, each booking the journal refused (the
+ * run carries on past it, then exits 1), and the findings left. No provider call; nothing is matched by amount or time.
  */
 import { Prisma } from "@prisma/client";
 import { releaseCardRefundReservationByOperator } from "../src/lib/card-refund-reservation-operator";
-import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "../src/lib/db-transaction";
-import { readBookingRefundCensus, reconcileMadeRefundReservations, receiptPopulationPaymentIds, repairBookingRefundFamilies } from "../src/lib/member-money";
+import { readBookingRefundCensus, reconcileMadeRefundReservations, receiptPopulationPaymentIds } from "../src/lib/member-money";
 import { isBookingJournalInactive, resolveBookingMoneyPostingContext } from "../src/lib/member-money/doors";
 import { prisma } from "../src/lib/prisma";
+import { repairRefundFamilies, type RefundFamilyRepairRun } from "../src/lib/refund-family-repair";
 
 const USAGE = "member-money:refund-reservations [--dry-run | --reconcile | --repair-refund-families | --release <reservationId> --note \"<why>\"]";
 
@@ -57,17 +58,18 @@ async function main() {
   if (reconcile) for (const paymentId of paymentIds) {
     posted += await prisma.$transaction((tx) => reconcileMadeRefundReservations(tx, context, paymentId), { timeout: 30_000 });
   }
+  let repaired: Pick<RefundFamilyRepairRun, "closed" | "refused"> | undefined;
   if (repair) {
-    // #5438: only the bookings the read-only census lists; each re-read under its own locks before anything posts.
-    const listed = new Set((await census(paymentIds)).filter((f) => f.kind === "REFUND_PAYABLE_UNBALANCED").map((f) => f.bookingId));
-    for (const bookingId of [...listed].sort()) {
-      // INV-LOCK-006: it waits for lock(1) behind the same holders the withdrawal doors do.
-      posted += await prisma.$transaction((tx) => repairBookingRefundFamilies(tx, context, bookingId), LOCK1_HOLDER_TRANSACTION_BUDGET);
-    }
+    // #5438: only the bookings the read-only census lists as repairable; each re-read under its own locks before anything posts.
+    const listed = (await census(paymentIds)).filter((f) => f.kind === "REFUND_PAYABLE_UNBALANCED" && f.repairable).map((f) => f.bookingId);
+    const run = await repairRefundFamilies(context, listed);
+    posted += run.posted;
+    repaired = { closed: run.closed, refused: run.refused };
   }
   const findings = await census(paymentIds);
-  console.log(JSON.stringify({ mode: reconcile ? "reconcile" : repair ? "repair-refund-families" : "dry-run", payments: paymentIds.length, posted, findings }, null, 2));
+  console.log(JSON.stringify({ mode: reconcile ? "reconcile" : repair ? "repair-refund-families" : "dry-run", payments: paymentIds.length, posted, ...repaired, findings }, null, 2));
   if (findings.some((f) => f.kind === "STRANDED_RESERVATION" || f.kind === "ANSWERABLE_RESERVATION" || f.kind === "REFUND_PAYABLE_UNBALANCED")) process.exitCode = 2;
+  if ((repaired?.refused.length ?? 0) > 0) process.exitCode = 1;
 }
 main().catch((error: unknown) => {
   console.error(error instanceof Error ? error.message : "Refund reservations command failed");
