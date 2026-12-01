@@ -63,13 +63,16 @@ function analyticsLoader() {
 }
 
 /**
- * Every `gtag(...)` call that has been queued, copied into flat argument arrays for
- * comparison. The raw entries are `Arguments` objects, which the
- * "queues gtag commands in the form gtag.js reads" test pins.
+ * Every `gtag(...)` call that has been queued, as flat argument arrays for
+ * comparison. Only `Arguments` entries are copied; anything else is returned as
+ * pushed, so a stray object is never flattened to `[]`. The "queues gtag commands
+ * in the form gtag.js reads" test pins that every entry is an `Arguments` object.
  */
 function queuedCalls(): unknown[][] {
   return (window.dataLayer ?? []).map((entry) =>
-    Array.from(entry as ArrayLike<unknown>),
+    isArgumentsObject(entry)
+      ? Array.from(entry as ArrayLike<unknown>)
+      : (entry as unknown[]),
   );
 }
 
