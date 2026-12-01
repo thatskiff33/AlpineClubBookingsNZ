@@ -205,6 +205,7 @@ vi.mock("@/lib/logger", () => ({
 }));
 
 import { POST } from "@/app/api/bookings/[id]/modify-quote/route";
+import { editQuotedRefundRoute } from "@/lib/edit-quoted-figures";
 import { prepareGuestPlan } from "@/lib/booking-modify-plan";
 import { resolveTargetDates } from "@/lib/booking-modify-validation";
 import { buildModificationProposalParties } from "@/lib/booking-exception-request-service";
@@ -1445,6 +1446,8 @@ describe("#4197 re-rates, fees and rate recalculations add up too", () => {
       refundOfferCents: (route.body.settlementOptions as { cardRefundAmountCents?: number } | null)?.cardRefundAmountCents ?? 0,
       creditOfferCents: (route.body.settlementOptions as { accountCreditAmountCents?: number } | null)?.accountCreditAmountCents ?? 0,
       appliedCreditGiveBackCents: route.body.appliedCreditGiveBackCents,
+      // PR #5634 review: and where it goes, read off the same options.
+      refundRoute: editQuotedRefundRoute(route.body.settlementOptions as Parameters<typeof editQuotedRefundRoute>[0]),
     });
   });
 
