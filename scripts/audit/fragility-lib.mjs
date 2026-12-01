@@ -192,17 +192,6 @@ export function isBlameIgnoredPath(path) {
   return BLAME_IGNORED.some((pattern) => pattern.test(path));
 }
 
-/**
- * True when a GitHub error response is a rate limit worth waiting out. A 403
- * is also what a bad token or missing access returns, and retrying that would
- * loop forever, so a 403 only counts when GitHub says the budget is spent.
- */
-export function isRateLimited(status, headers) {
-  if (status === 429) return true;
-  if (status !== 403) return false;
-  return headers.get("x-ratelimit-remaining") === "0" || headers.get("retry-after") !== null;
-}
-
 /** How many rate-limit waits one request gets before the collector records it as a gap and moves on. */
 export const MAX_RATE_LIMIT_WAITS = 10;
 

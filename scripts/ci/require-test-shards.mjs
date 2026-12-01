@@ -1,6 +1,7 @@
 import { performance } from "node:perf_hooks";
 
 import { escapeRegex } from "./escape-regex.mjs";
+import { isRateLimited } from "../lib/github-rate-limit.mjs";
 import { isMainModule } from "../lib/is-main-module.mjs";
 
 // #3431: this is the sole required-check bridge for independent jobs.
@@ -179,8 +180,7 @@ function requestedWaitMs(headers) {
 function failedResponseError(response, what) {
   const message = `GitHub ${what} API returned HTTP ${response.status}`;
   const { status, headers } = response;
-  const rateLimited = status === 403 && (headers?.get?.("x-ratelimit-remaining") === "0" || headers?.get?.("retry-after") != null);
-  if (status >= 500 || status === 429 || rateLimited) return new TransientActionsApiError(message, requestedWaitMs(headers));
+  if (status >= 500 || isRateLimited(status, headers)) return new TransientActionsApiError(message, requestedWaitMs(headers));
   return new Error(message);
 }
 
@@ -219,9 +219,10 @@ export async function getActionsApiJson({ apiUrl, repository, token, fetchImpl =
   try {
     return await response.json();
   } catch (error) {
-    // The timeout also covers reading the body; a body that is not JSON is final.
-    if (isTransientFetchFailure(error)) throw transient(error);
-    throw new Error(`GitHub ${what} API returned a body that is not JSON`);
+    // A body that arrived and is not JSON is final; any other failure here is
+    // the body not arriving whole: the timeout fired or the connection dropped.
+    if (error instanceof SyntaxError) throw new Error(`GitHub ${what} API returned a body that is not JSON`);
+    throw transient(error);
   }
 }
 
@@ -248,6 +249,7 @@ function apiRetryDelayMs(attempt, retryAfterMs) {
  * Any other error, and the last of `MAX_API_ATTEMPTS`, is thrown unchanged.
  */
 export async function retryTransientApiFailure(load, { now, sleep, deadline, onRetry = warnRetry }) {
+  if (!Number.isFinite(deadline)) throw new Error("A retry needs the gate's deadline");
   for (let attempt = 1; ; attempt += 1) {
     try {
       return await load();

@@ -63,7 +63,6 @@ import {
   isExcludedEarlierCommit,
   isFixPr,
   isFixSubject,
-  isRateLimited,
   issueNumbersFromBranch,
   issueUrl,
   pairKey,
@@ -73,6 +72,7 @@ import {
   refFromArgs,
   withRateLimitRetries,
 } from "./fragility-lib.mjs";
+import { isRateLimited } from "../lib/github-rate-limit.mjs";
 
 const execFileAsync = promisify(execFile);
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");

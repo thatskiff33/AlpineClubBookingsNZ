@@ -446,9 +446,10 @@ whose jobs start promptly releases the gate as soon as they finish.
 (#5362). Every waiting gate (`require-test-shards.mjs` and
 `wait-for-run-artifacts.mjs`) reads the API through `getActionsApiJson`. An
 HTTP 5xx, a 429, a 403 that is a rate-limit refusal (`x-ratelimit-remaining: 0`
-or a `Retry-After`), a request that times out after 10 seconds or never reaches
-GitHub is tried again, up to six tries in all, 5, 10, 20, 40 and 60 seconds
-apart, or longer if GitHub asks. A retry that would pass the gate's total
+or a `Retry-After`, read by `scripts/lib/github-rate-limit.mjs`), and a request
+that times out after 10 seconds, never reaches GitHub or has its answer cut off
+are tried again: up to six tries in all, 5, 10, 20, 40 and 60 seconds apart,
+or longer if GitHub asks. A retry that would pass the gate's total
 wait is not made: the gate fails there. Any other 4xx, a body that is not
 JSON and a payload in the wrong shape fail the gate at once. The shard gate
 polls every 15 seconds for its first five minutes, then once a minute, so a

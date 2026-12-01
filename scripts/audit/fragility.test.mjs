@@ -5,6 +5,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { collectAnchors } from "../check-doc-links.mjs";
+import { isRateLimited } from "../lib/github-rate-limit.mjs";
 import {
   blameCommitCounts,
   changedOldRanges,
@@ -14,7 +15,6 @@ import {
   isBlameIgnoredPath,
   isExcludedEarlierCommit,
   isFixPr,
-  isRateLimited,
   issueNumbersFromBranch,
   normaliseScope,
   parseFixScope,

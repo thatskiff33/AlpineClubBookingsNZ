@@ -15,6 +15,7 @@ import {
   parseShardGateArgs,
   RUN_END_GRACE_MINUTES,
   requireTestShards,
+  retryTransientApiFailure,
   shardGatePollIntervalMs,
   shardGateWaitMs,
 } from "./require-test-shards.mjs";
@@ -438,10 +439,12 @@ describe("the gate rides out transient Actions API failures, and only those (#53
     expect(state.retries).toBe(1);
   });
 
-  it("retries a fetch timeout, a network failure, a 429 and a rate-limit 403", async () => {
+  it("retries a fetch timeout, a network failure, a body cut off, a 429 and a rate-limit 403", async () => {
     const timeout = Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" });
+    const dropped = { ok: true, status: 200, headers: headers(), json: async () => { throw new TypeError("terminated"); } };
     const firsts = [
       () => { throw timeout; },
+      () => dropped,
       () => { throw new TypeError("fetch failed"); },
       () => failed(429),
       () => failed(403, { "x-ratelimit-remaining": "0" }),
@@ -505,6 +508,11 @@ describe("the gate rides out transient Actions API failures, and only those (#53
     const late = gate((s) => (s.calls === 1 ? failed(503, { "retry-after": String(200 * 60) }) : ok()));
     await expect(late.promise).rejects.toThrow(/would pass the gate's wait/);
     expect(late.state.sleeps).toEqual([]);
+  });
+
+  it("refuses to retry without the gate's deadline, rather than retrying unbounded by the wait", async () => {
+    await expect(retryTransientApiFailure(async () => "jobs", { now: () => 0, sleep: async () => {} }))
+      .rejects.toThrow(/needs the gate's deadline/);
   });
 
   it("polls every 15 seconds for five minutes, then every minute, and lands its last poll on the wait's end", async () => {
