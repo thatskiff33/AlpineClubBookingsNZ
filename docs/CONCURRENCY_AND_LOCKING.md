@@ -132,6 +132,7 @@ the legacy `hashtext(<memberId>)` contact-link key's in
 **Xero refund-note links.**
 [Stripe repair (#2901)](#stripe-refund-note-link-repair-deliberately-lock-free-2901) ·
 [applied-credit repair (#4712)](#applied-credit-account-note-link-repair-lock-free-4712) ·
+[shared edit note recount (#5466)](#a-shared-edit-notes-recount-after-a-direct-row-changes-lock-free-5466) ·
 [heal (#4161)](#refund-note-link-heal-4161) ·
 [deleted payment (#4531)](#retiring-a-deleted-xero-payments-link-4531) ·
 [voided bank transfer (#4162)](#voided-bank-transfer-refund-note-follow-up-4162) ·
@@ -8775,6 +8776,49 @@ that writer's own status-guarded claim, retried once. No provider call.
   needing a second run, never reporting it settled.
 - **Concurrent recount.** A recount that loses its claim twice is named, not
   retried further.
+
+## A shared edit note's recount after a direct row changes: lock-free (#5466)
+
+Since #5466 an edit's credit note that two payments reach counts once, on the
+payment of the booking the edit was raised for (`shared-note-owner.ts`,
+`INV-PAY-126`). So payment B's refunded total can depend on payment A's own
+refund or account-credit row for the note, which A's writers change without
+B's `Payment` row. Each writer that turns such a row on or off runs
+`recountPaymentsSharingNote` (`xero-inbound/shared-note-recount.ts`) after its
+own commit: the resolve withdrawal (`lock(1)`, then A's row, the link last, as
+before), the Stripe refund-note link repair (lock-free, #2901) and the #4712
+repair (lock-free). The hand-made recordings re-read the note through the
+inbound reconcile after their commit, whose recount covers the payments the
+note's allocations name.
+
+The recount is `repairRefundedPaymentBusinessState` with no note being synced:
+reads outside any transaction, writes through its claim on each payment's row
+as read (status, totals, `updatedAt`), re-runs once from scratch when the claim
+is lost. It joins no advisory cohort and takes no key (`INV-LOCK-001`); no lock
+order changes (`INV-LOCK-002`); nothing is registered (`INV-LOCK-003`). No
+provider call. The writers' own transactions are unchanged.
+
+What keeps B right when A's row changes beside B's other writers:
+
+- **A kept settle or an allocation write holding B's row** (#4449, #5251) reads
+  A's rows in its transaction at READ COMMITTED, so a row A's writer commits
+  after that read is not in the figure it writes. The writer's recount runs
+  after its own commit: if it reads B's row before the settle commits, its
+  claim waits on B's row and then loses to the settle's `updatedAt`, and its
+  re-run reads the settle's row and A's committed row; if after, it reads both.
+  Either way B's stored total ends at the figure A's new row gives. The settle's
+  answer is fixed for the rows it read, as before; what changes is that one of
+  them can be another payment's.
+- **The inbound recount of the note** reads A's rows itself and recounts the
+  payments its allocations name, so a sync racing the writer converges the same
+  way through the claim.
+- **A recount that loses twice or fails** is logged at error and returned (the
+  #4712 repair names the payment as needing a second run). B then holds its
+  older figure until its next credit-note recount; nothing else writes it.
+
+`xero-shared-note-counted-once.realdb.test.ts` proves the recount moves the
+note when A's row is switched on and off. No new lock, so the lock inventory
+tests are unchanged.
 
 ## Refund-note link heal (#4161)
 

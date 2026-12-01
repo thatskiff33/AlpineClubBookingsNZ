@@ -4055,15 +4055,16 @@ _Split from `INV-PAY-057` (#3220)._
   a part payment recognised at cancel included, is cash-sized. That receipt
   still includes the corrected amount, so the correction keeps counting and the
   net stays the cash. A recount finds any payment's modification notes by its
-  one invoice (#4444, #5289), bar notes a direct link counts (#5466). A card
-  payment's total never exceeds Stripe's refunds (owner, 23 Nov).
+  one invoice (#4444, #5289); a note two payments share counts on its edit's
+  booking's payment (#5466). A card payment's total never exceeds Stripe's
+  refunds (owner).
   A keep sets the whole refunded total its links record under the `Payment`
   row (`decideLinkedRefundedTotalCents`, floored), never an increment; every
   allocation writer (inbound, a voided note's removal, the app's own, a
   note's status, #5251) locks the payment the settle's rule finds first and
   decides it, so a writer
-  queued on `lock(1)` reads the net (#4449, #5289). The recount after a keep
-  or replay is a backstop; failing, the event is retried (#4095).
+  queued on `lock(1)` reads the net (#4449, #5289). A recount after a keep
+  or replay is a backstop, retried on failure (#4095).
 - **The refunded-total repair writes through a claim** on the row it read
   (status, totals, `updatedAt`, which every settle transition touches),
   re-running once from scratch when lost, and never un-refunds a payment whose
@@ -4071,8 +4072,8 @@ _Split from `INV-PAY-057` (#3220)._
   organiser-settled child, today's answer stands.
 - The Xero repair tool leaves notes that moved no cash out of its known
   modification refunds.
-- Pinned by the suites the
-  [Xero guide](../xero/ARCHITECTURE.md#card-recount-stripe-cap) lists.
+- Pinned by the [Xero guide](../xero/ARCHITECTURE.md#card-recount-stripe-cap)'s
+  suites.
 
 ## INV-PAY-148
 

@@ -2206,10 +2206,8 @@ through `decideLinkedRefundedTotalCents`) finds every payment's modification
 notes by its Xero invoice, whatever its source. The inbound sync links an
 edit's note and its allocation to the edit, not the payment, so before #4444 a
 later note's recount dropped a card payment's earlier edit notes and raised a
-false refund-ledger-divergence alert. A direct link outranks an allocation
-(#5466): a note any payment links as its own refund or account note, with an
-amount the recount could read, is added by no allocation, to that payment's
-invoice or another's, so it counts on the payment it is linked to.
+false refund-ledger-divergence alert. A note two payments reach counts once
+([Shared credit notes](#shared-credit-notes), #5466).
 
 **The cap (owner decision, 23 Nov 2026, on
 [#4444](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/4444)).** A
@@ -2235,19 +2233,6 @@ with its reversal voided in Xero the notes read $190 ($80 failed + $80 bank +
 $30), the cap holds the $110 returned. A recount racing a note's void (#4288)
 can only raise a card as far as Stripe's refunds back it.
 
-Before #5466 counting once was per payment: a note linked directly to one
-payment and allocated to another payment's invoice counted on both, which for
-a bank transfer could overstate the second payment's refunded total up to its
-amount paid. A direct link whose amount cannot be read counts nothing, so the
-allocation still counts the note once.
-
-Stated limits. A note linked directly to two payments still counts on each, as
-before #5466; its own sync counts it on neither (the recount's long-standing
-"multiple local payments" skip) and, since #5466, not by an allocation either.
-And a writer that turns a payment's direct link on or off (a refund-note
-repair, a withdrawn resolve) recounts only that payment: another payment whose
-invoice carries the note's allocation takes the change at its next recount.
-
 Pinned by `xero-credit-note-repairs.test.ts`,
 `card-recount-earlier-edit-note.realdb.test.ts`,
 `xero-shared-note-counted-once.realdb.test.ts`,
@@ -2265,6 +2250,62 @@ Pinned by `xero-credit-note-repairs.test.ts`,
 `bank-transfer-payment-of-invoice.test.ts`,
 `xero-refunded-columns.test.ts` and
 `kept-settle-queued-cancel.realdb.test.ts`.
+
+### Shared credit notes
+
+`INV-PAY-126`, #5466 (`shared-note-owner.ts`). A payment counts a note
+directly, through its own refund or account-credit row, and an edit's note
+(one with an active `MODIFICATION_CREDIT_NOTE` link) by its allocation to the
+payment's invoice. Before #5466 that was counted once per payment, so a note
+with a direct row on payment A and an allocation to payment B's invoice
+counted on both. One payment holds one booking, so A and B are two bookings.
+
+**The rule.** An edit's note that any payment counts directly belongs to the
+booking the edit was raised for: only that booking's payment counts it, by its
+own row if it has one, else by the allocation to its own invoice. A row or an
+allocation on any other payment never counts it. A note whose anchors name two
+bookings, or no edit at all, keeps "a direct row outranks an allocation": each
+payment with a counting row counts it, no allocation does. A note no payment
+counts directly is unchanged: each allocation counts where it lands.
+
+**Why the edit's booking.** No current writer gives a payment a direct row for
+another booking's edit note: the outbox raises a payment's own notes, the
+inbound sync re-links only what a payment already records, and the two
+hand-made recordings refuse a note that has any other link or an allocation
+to another invoice. Such a row comes from before #4712 (an account-credit link
+written on every booking the credit was spent on) or from a hand edit. Trusting
+it would refund B's edit on A: cancelling B would pay its $50 back again, and
+if A and B belong to different members, money would move between them. An
+edit's note on A's own booking, allocated by hand to B's invoice, paid part of
+what B's invoice owed: it is A's refund, never B's, whatever A keeps after its
+card cap or its clamp.
+
+**Whether a payment's rows count a note** is one test, `countedNoteRowsCents`,
+read by both the links' decision and the recount's note being synced: the
+refund row first, active, no row VOIDED/DELETED, at the first row's amount. A
+refund row turned off beside an active account-credit row counts nothing, in
+either.
+
+**After a direct row changes.** Who counts an edit's note depends on every
+payment's rows for it, so a writer that turns one on or off recounts every
+payment the note reaches after its commit (`recountPaymentsSharingNote`): the
+resolve withdrawal, the Stripe refund-note link repair and the #4712
+account-note repair. The hand-made recordings re-read the note through the
+inbound reconcile, which recounts the payments its allocations name. The
+recount reads outside any transaction and writes through its claim on each
+payment's row; see `docs/CONCURRENCY_AND_LOCKING.md`.
+
+**Stated limits.** A note directly counted on two payments with no single
+edit booking still counts on each, as before #5466; its own sync counts it on
+neither (the recount's "multiple local payments" skip). An edit's note no
+payment links directly but a treasurer allocated to another booking's invoice
+still counts on that booking's payment, as before; #5466 changes only notes a
+direct row shares. Stored totals the rule changes move at each payment's next
+recount; `scripts/xero-shared-note-owner-report.ts` lists them first
+([runbook](../MAINTENANCE.md#list-the-refunded-totals-the-shared-note-rule-changes-5466)).
+
+Pinned by `xero-shared-note-counted-once.realdb.test.ts` and
+`xero-credit-note-repairs.test.ts`.
 
 ## Flow 3 — Repair and hardening
 
