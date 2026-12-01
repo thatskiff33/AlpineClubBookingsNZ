@@ -48,15 +48,19 @@ import type { RefundMethod } from "@/lib/xero-refund-method";
 /**
  * `noCardRefundWillPost` for a task (`INV-SSOT`): a cancellation's card refund
  * shortfall (#4097), or a card payment Stripe holds no record of (#5290), so
- * no Stripe refund can ever carry its money. The completion (before its
- * allocation, as its route was chosen) and the back-post both ask this.
+ * no Stripe refund can ever carry its money. The completion (of its route's
+ * payment, before its allocation, as the route was chosen) and the back-post
+ * both ask this.
  */
 export async function handBackHasNoCardRefund(
   store: Pick<Prisma.TransactionClient, "payment">,
-  task: Parameters<typeof isCancelCardShortfallTask>[0] & { paymentId: string | null; payment: { source: PaymentSource } | null },
+  task: Parameters<typeof isCancelCardShortfallTask>[0],
+  paymentId: string | null,
 ): Promise<boolean> {
   if (isCancelCardShortfallTask(task)) return true;
-  return task.payment?.source === "STRIPE" && task.paymentId !== null && (await readRefundableCardIntentId(store, task.paymentId)) === null;
+  if (paymentId === null) return false;
+  const payment = await store.payment.findUnique({ where: { id: paymentId }, select: { source: true } });
+  return payment?.source === "STRIPE" && (await readRefundableCardIntentId(store, paymentId)) === null;
 }
 
 export async function postHandBackLedgerLine({

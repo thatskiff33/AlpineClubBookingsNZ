@@ -350,10 +350,16 @@ export async function postHandBackCompletion(tx: Prisma.TransactionClient, journ
     await postRefundObligation(tx, journal, { bookingId: task.bookingId, scope: "review", id: task.id, amountCents: route.refundCents,
       origin: "OFFICER", actorMemberId: input.actingMemberId, debtorRead: "booking-row", reason: "Refund owed, paid back by hand" });
   }
-  // #5290: a receipt the journal has not bridged yet on a row this completion consumed (card money Stripe has no
-  // record of, whose row the allocation may just have written) posts first, collecting what the charge still owes,
-  // so R14 is funded from the rest. A receipt already posted is left as it is. Under the Payment lock R14 takes.
-  await postBookingReceipts(tx, journal, { paymentId: task.paymentId, decision: { transactionIds: input.fundingTransactionIds, collect: true } });
+  // #5290: card money Stripe has no record of that this completion consumed (an intentless captured row, perhaps
+  // written by its own allocation) posts its receipt first, collecting what the charge still owes, so R14 is funded
+  // from the rest. Only those rows: a deferred saved-card receipt is collected by its own settlement. A receipt
+  // already posted is left as it is. Under the Payment lock R14 takes.
+  const intentless = input.fundingTransactionIds.length === 0 ? [] : await tx.paymentTransaction.findMany({
+    where: { id: { in: [...input.fundingTransactionIds] }, source: "STRIPE", stripePaymentIntentId: null }, select: { id: true },
+  });
+  if (intentless.length > 0) {
+    await postBookingReceipts(tx, journal, { paymentId: task.paymentId, decision: { transactionIds: intentless.map((row) => row.id), collect: true } });
+  }
   await postHandBackPayment(tx, journal, { bookingId: task.bookingId, taskId: task.id, cents: route.refundCents,
     account: input.inCash ? "CASH" : "BANK", fundingTransactionIds: input.fundingTransactionIds,
     actorMemberId: input.actingMemberId, debtorRead: "booking-row" });

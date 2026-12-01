@@ -543,7 +543,7 @@ async function backPostBooking(tx: Tx, bookingId: string, journal: BookingJourna
       amountCents: task.amountCents ?? 0,
       refundMethod: "internet-banking",
       paymentSource: task.payment?.source ?? null,
-      noCardRefundWillPost: await handBackHasNoCardRefund(tx, task), // #4097, #5290
+      noCardRefundWillPost: await handBackHasNoCardRefund(tx, task, task.paymentId), // #4097, #5290
       officerMemberId: task.completedByMemberId!,
       store: tx,
     });

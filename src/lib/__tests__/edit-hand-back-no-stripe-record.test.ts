@@ -57,30 +57,30 @@ describe("unevidencedCardCaptureRow (#5290)", () => {
 });
 
 describe("handBackHasNoCardRefund (#4097, #5290)", () => {
-  const store = (stripePaymentIntentId: string | null, transactions: unknown[] = []) => ({
-    payment: { findUnique: vi.fn().mockResolvedValue({ stripePaymentIntentId, transactions }) },
+  const store = (stripePaymentIntentId: string | null, transactions: unknown[] = [], source = "STRIPE") => ({
+    payment: { findUnique: vi.fn().mockResolvedValue({ source, stripePaymentIntentId, transactions }) },
   }) as unknown as Parameters<typeof handBackHasNoCardRefund>[0];
-  const editHandBack = { kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: "edit-refund-hand-back:m1", paymentId: "payment-1" };
+  const editHandBack = { kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: "edit-refund-hand-back:m1" };
 
   it("is true for a card payment Stripe holds no record of, even with a ledger row that names no intent", async () => {
-    expect(await handBackHasNoCardRefund(store(null), { ...editHandBack, payment: { source: "STRIPE" } })).toBe(true);
+    expect(await handBackHasNoCardRefund(store(null), editHandBack, "payment-1")).toBe(true);
     const intentless = [{ source: "STRIPE", stripePaymentIntentId: null, status: "SUCCEEDED" }];
-    expect(await handBackHasNoCardRefund(store(null, intentless), { ...editHandBack, payment: { source: "STRIPE" } })).toBe(true);
+    expect(await handBackHasNoCardRefund(store(null, intentless), editHandBack, "payment-1")).toBe(true);
   });
 
   it("is false for a card payment Stripe can refund, whose refund posts from its refund row", async () => {
-    expect(await handBackHasNoCardRefund(store("pi_1"), { ...editHandBack, payment: { source: "STRIPE" } })).toBe(false);
+    expect(await handBackHasNoCardRefund(store("pi_1"), editHandBack, "payment-1")).toBe(false);
   });
 
   it("is true for a cancellation's card shortfall, without reading the payment", async () => {
     const reader = store("pi_1");
-    const shortfall = { ...editHandBack, occurrenceKey: `${CANCEL_CARD_SHORTFALL_KEY_PREFIX}b1:bank`, payment: { source: "STRIPE" as const } };
-    expect(await handBackHasNoCardRefund(reader, shortfall)).toBe(true);
+    const shortfall = { ...editHandBack, occurrenceKey: `${CANCEL_CARD_SHORTFALL_KEY_PREFIX}b1:bank` };
+    expect(await handBackHasNoCardRefund(reader, shortfall, "payment-1")).toBe(true);
     expect(reader.payment.findUnique).not.toHaveBeenCalled();
   });
 
   it("is false off a card payment, where the poster posts anyway", async () => {
-    expect(await handBackHasNoCardRefund(store(null), { ...editHandBack, payment: { source: "INTERNET_BANKING" } })).toBe(false);
-    expect(await handBackHasNoCardRefund(store(null), { ...editHandBack, paymentId: null, payment: null })).toBe(false);
+    expect(await handBackHasNoCardRefund(store(null, [], "INTERNET_BANKING"), editHandBack, "payment-1")).toBe(false);
+    expect(await handBackHasNoCardRefund(store(null), editHandBack, null)).toBe(false);
   });
 });
