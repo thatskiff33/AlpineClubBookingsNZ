@@ -320,6 +320,104 @@ async function conservationHolds(bookingId: string) {
     }
   });
 
+  /**
+   * #5438 (owner decision, 27 Nov 2026, comment 7201132011): after a merge everything belongs to the survivor. A refund
+   * debt raised on the duplicate, a merge, then a reservation step that posts D4's successor on the survivor (and skips,
+   * `merged-debtor`, because the receipt stayed on the duplicate): a whole withdrawal after that reverses the root R05
+   * on the duplicate. Without closing the family on the survivor's tip, the duplicate is left owing −X refund-payable
+   * and the survivor +X for a debt nobody owes any more.
+   */
+  describe("a whole withdrawal after a merge and a D4 successor (#5438)", () => {
+    const context = memberMoneyTestContext();
+    const LATE = 3_000;
+
+    /** Each REFUND obligation of the booking, by key, with its net refund-payable (credits less debits) and debtor. */
+    async function refundPayableNets(bookingId: string) {
+      const obligations = await prisma.memberMoneyObligation.findMany({ where: { kind: "REFUND", lines: { some: { bookingId } } },
+        select: { obligationKey: true, memberId: true, lines: { where: { account: "REFUND_PAYABLE" }, select: { side: true, amountCents: true } } } });
+      return new Map(obligations.map((o) => [o.obligationKey, {
+        memberId: o.memberId, cents: o.lines.reduce((n, l) => n + (l.side === "CREDIT" ? l.amountCents : -l.amountCents), 0) }]));
+    }
+    async function memberRefundPayable(bookingId: string, memberId: string) {
+      return [...(await refundPayableNets(bookingId)).values()].filter((o) => o.memberId === memberId).reduce((n, o) => n + o.cents, 0);
+    }
+    async function expectEveryFamilyMemberAtZero(bookingId: string) {
+      const nets = await refundPayableNets(bookingId);
+      expect(nets.size).toBeGreaterThan(1);
+      expect([...nets].filter(([, o]) => o.cents !== 0)).toEqual([]);
+    }
+    async function merge(master: string, loser: string) {
+      await (await previewMerge(master, loser, ADMIN))();
+    }
+
+    /**
+     * A card booking the duplicate owns, settled, with a late capture whose receipt posted on the duplicate and whose
+     * capture-return R05 is raised on the duplicate before any merge.
+     */
+    async function lateCaptureOnDuplicate(tag: string) {
+      const { loser, master } = await mergePairFor(tag);
+      const id = `${PREFIX}b-${tag}`;
+      await createHistoryBooking(prisma, { ...names, memberId: loser }, id, { payment: { amountCents: PRICE, source: "STRIPE", intent: `pi_${id}` } });
+      await settleHistoryByCard(id, PRICE);
+      const { syncBookingLedgerSettlements } = await import("@/lib/booking-ledger-settlement-sync");
+      const { postBookingReceipts, postRefundObligation } = await import("@/lib/member-money/doors");
+      const intent = `${id}-late`;
+      const late = await prisma.paymentTransaction.create({ data: { paymentId: `${id}-payment`, source: "STRIPE", kind: "ADDITIONAL", status: "SUCCEEDED", amountCents: LATE, stripePaymentIntentId: intent } });
+      await prisma.$transaction((tx) => syncBookingLedgerSettlements({ paymentId: `${id}-payment`, store: tx }));
+      await prisma.$transaction((tx) => postBookingReceipts(tx, context, { paymentId: `${id}-payment`, decision: { paymentIntentId: intent, collect: false } }));
+      await prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+        await postRefundObligation(tx, context, { bookingId: id, scope: "capture-return", id: intent, amountCents: LATE, origin: "APP", debtorRead: "booking-row" });
+      });
+      return { id, loser, master, intent, lateId: late.id };
+    }
+
+    /** The automatic refund's reservation step: D4 posts the successor on the owner, then skips (the receipt stayed behind). */
+    async function reservationStep(f: { id: string; intent: string; lateId: string }) {
+      const { reserveCardRefundSlice } = await import("@/lib/member-money/doors");
+      const { buildLateCaptureRefundStripeKeyPrefix, refundSliceStripeIdempotencyKey } = await import("@/lib/payment-recovery-keys");
+      const prefix = buildLateCaptureRefundStripeKeyPrefix(f.id, f.intent);
+      const key = refundSliceStripeIdempotencyKey(prefix, { paymentTransactionId: f.lateId, amountCents: LATE });
+      const outcome = await prisma.$transaction((tx) => reserveCardRefundSlice(tx, context, { paymentId: `${f.id}-payment`,
+        obligation: { scope: "capture-return", id: f.intent, ensureFaceCents: LATE },
+        attemptKey: key, senderKeyPrefix: prefix, paymentTransactionId: f.lateId, amountCents: LATE, planAttemptKeys: [key] }));
+      expect(outcome).toEqual({ outcome: "skipped", reason: "merged-debtor" });
+      return key;
+    }
+
+    /** Stripe refuses the slice it was sent anyway; no reservation answers it. */
+    async function refusal(f: { id: string; intent: string; lateId: string }, key: string, tag: string) {
+      const { recordStripeRefundsAgainstTransaction } = await import("@/lib/payment-transactions");
+      await recordStripeRefundsAgainstTransaction({ paymentId: `${f.id}-payment`, paymentTransactionId: f.lateId, journal: context, attemptKeys: new Map([[`re_${f.id}-${tag}`, key]]),
+        refunds: [{ id: `re_${f.id}-${tag}`, amount: LATE, currency: "nzd", status: "failed", created: 1_782_864_000, payment_intent: f.intent, metadata: { refundSliceKey: key } }] });
+    }
+
+    /** The keep, as `prepareLateCaptureDecision` runs it: lock(1), the booking row, then the keep. */
+    function keepNow(f: { id: string; intent: string }) {
+      return prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+        const { lockBookingRowForOwnerRead } = await import("@/lib/booking-row-lock");
+        await lockBookingRowForOwnerRead(tx, f.id);
+        const { closeKeptCaptureReturn } = await import("@/lib/member-money/doors");
+        return closeKeptCaptureReturn(tx, context, { bookingId: f.id, paymentIntentId: f.intent, actorMemberId: ADMIN });
+      });
+    }
+
+    it("the keep: R05 on the duplicate, merge, successor on the survivor, refusal, keep: every family member nets 0", async () => {
+      const f = await lateCaptureOnDuplicate("5438-keep");
+      await merge(f.master, f.loser);
+      const key = await reservationStep(f);
+      // The successor is posted on the survivor: the family's tip is the survivor's.
+      expect(await memberRefundPayable(f.id, f.master)).toBe(LATE);
+      await refusal(f, key, "refused");
+      expect(await keepNow(f)).toBe(true);
+      await expectEveryFamilyMemberAtZero(f.id);
+      expect(await memberRefundPayable(f.id, f.loser)).toBe(0);
+      expect(await memberRefundPayable(f.id, f.master)).toBe(0);
+      await conservationHolds(f.id);
+    });
+  });
+
   it("MUTATION: the appeal holds the booking row first; the merge waits for it, and both commit", async () => {
     const { id, loser, master, requestId } = await appealOnDuplicatesBooking("appeal-first");
     // The merge reaches the owner move and waits on the booking row the appeal holds.
