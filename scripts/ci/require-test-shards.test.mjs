@@ -11,9 +11,11 @@ import {
   classifyRequiredJobs,
   classifyTestShardJobs,
   getAttemptJobs,
+  MAX_API_ATTEMPTS,
   parseShardGateArgs,
   RUN_END_GRACE_MINUTES,
   requireTestShards,
+  shardGatePollIntervalMs,
   shardGateWaitMs,
 } from "./require-test-shards.mjs";
 
@@ -110,7 +112,6 @@ describe("required verify's independent test-shard gate", () => {
       sleep: async (ms) => { clock += ms; },
       maxQueueMinutes: 1,
       maxRunMinutes: 1,
-      intervalMs: 60_000,
     })).rejects.toThrow(/Timed out after 1 minutes' runner queue \+ 1 minutes' job limit \+ 5 minutes' grace waiting for Test shard jobs: missing 4\/4/);
   });
 
@@ -404,6 +405,121 @@ describe("attempt-scoped GitHub jobs read", () => {
     await expect(getAttemptJobs({ ...options, fetchImpl: async () => ({ ok: false, status: 403 }) })).rejects.toThrow(/HTTP 403/);
     await expect(getAttemptJobs({ ...options, fetchImpl: async () => ({ ok: true, json: async () => ({ jobs: null }) }) })).rejects.toThrow(/invalid job list/);
     await expect(getAttemptJobs({ ...options, fetchImpl: async () => ({ ok: true, json: async () => ({ total_count: 1, jobs: [] }) }) })).rejects.toThrow(/incomplete page/);
+  });
+});
+
+// #5362: with a 110-minute wait the gate makes many calls, and one HTTP 5xx,
+// timeout or rate-limit refusal used to fail `verify`. These drive the real
+// API reader through an injected fetch and clock: never the network or the
+// calendar.
+describe("the gate rides out transient Actions API failures, and only those (#5362)", () => {
+  const context = { apiUrl: "https://api.github.com", repository: "club/repo", runId: "123", attempt: "1", token: "test-token" };
+  const headers = (values = {}) => new Headers(values);
+  const ok = (jobs = passed()) => ({ ok: true, status: 200, headers: headers(), json: async () => ({ total_count: jobs.length, jobs }) });
+  const failed = (status, values) => ({ ok: false, status, headers: headers(values) });
+  // A gate on an injected clock that its sleeps advance, reading through `fetchImpl`.
+  const gate = (fetchImpl, extra = {}) => {
+    const state = { clock: 0, sleeps: [], calls: 0, retries: 0 };
+    const promise = requireTestShards({
+      ...ALLOW,
+      now: () => state.clock,
+      sleep: async (ms) => { state.sleeps.push(ms); state.clock += ms; },
+      onRetry: () => { state.retries += 1; },
+      loadJobs: () => getAttemptJobs({ ...context, fetchImpl: async (...args) => { state.calls += 1; return fetchImpl(state, ...args); } }),
+      ...extra,
+    });
+    return { state, promise };
+  };
+
+  it("passes after one HTTP 502 followed by success", async () => {
+    const { state, promise } = gate((s) => (s.calls === 1 ? failed(502) : ok()));
+    await expect(promise).resolves.toBeUndefined();
+    expect(state.calls).toBe(2);
+    expect(state.retries).toBe(1);
+  });
+
+  it("retries a fetch timeout, a network failure, a 429 and a rate-limit 403", async () => {
+    const timeout = Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" });
+    const firsts = [
+      () => { throw timeout; },
+      () => { throw new TypeError("fetch failed"); },
+      () => failed(429),
+      () => failed(403, { "x-ratelimit-remaining": "0" }),
+      () => failed(403, { "retry-after": "30" }),
+      () => failed(503),
+    ];
+    for (const first of firsts) {
+      const { state, promise } = gate((s) => (s.calls === 1 ? first() : ok()));
+      await expect(promise, String(first)).resolves.toBeUndefined();
+      expect(state.retries, String(first)).toBe(1);
+    }
+  });
+
+  it("fails at once on a 403 that is not a rate limit, any other 4xx, and an invalid payload", async () => {
+    const answers = [
+      [() => failed(403), /HTTP 403/],
+      [() => failed(403, { "x-ratelimit-remaining": "42" }), /HTTP 403/],
+      [() => failed(401), /HTTP 401/],
+      [() => failed(404), /HTTP 404/],
+      [() => ({ ok: true, status: 200, headers: headers(), json: async () => ({ jobs: "none" }) }), /invalid job list/],
+      [() => ({ ok: true, status: 200, headers: headers(), json: async () => { throw new SyntaxError("Unexpected token"); } }), /not JSON/],
+      [() => { throw new TypeError("Invalid URL"); }, /Invalid URL/],
+    ];
+    for (const [answer, error] of answers) {
+      const { state, promise } = gate(() => answer());
+      await expect(promise).rejects.toThrow(error);
+      expect(state.calls, String(error)).toBe(1);
+      expect(state.sleeps, String(error)).toEqual([]);
+    }
+  });
+
+  it("fails a persistent rate-limit 403 after a bounded number of tries, with growing waits", async () => {
+    const { state, promise } = gate(() => failed(403, { "x-ratelimit-remaining": "0" }));
+    await expect(promise).rejects.toThrow(/HTTP 403/);
+    expect(state.calls).toBe(MAX_API_ATTEMPTS);
+    expect(state.sleeps).toEqual([5_000, 10_000, 20_000, 40_000, 60_000]);
+  });
+
+  it("waits as long as GitHub asks, from the answer's own headers", async () => {
+    const date = "Tue, 01 Dec 2026 21:00:00 GMT";
+    const reset = String(Date.parse(date) / 1000 + 600);
+    const { state, promise } = gate((s) => (s.calls === 1 ? failed(403, { "x-ratelimit-remaining": "0", "x-ratelimit-reset": reset, date }) : ok()));
+    await expect(promise).resolves.toBeUndefined();
+    expect(state.sleeps).toEqual([600_000]);
+    const asked = gate((s) => (s.calls === 1 ? failed(429, { "retry-after": "90" }) : ok()));
+    await expect(asked.promise).resolves.toBeUndefined();
+    expect(asked.state.sleeps).toEqual([90_000]);
+  });
+
+  it("never retries past the gate's overall wait", async () => {
+    // 1 + 1 + 5 minutes' wait; the API fails from minute 6 on, and the
+    // backoff (5 s, 10 s, 20 s, 40 s ...) would carry it past minute 7.
+    const waitMs = shardGateWaitMs({ maxQueueMinutes: 1, maxRunMinutes: 1 });
+    const { state, promise } = gate(
+      (s) => (s.clock < 6 * 60_000 ? ok(passed().slice(1)) : failed(500)),
+      { maxQueueMinutes: 1, maxRunMinutes: 1 },
+    );
+    await expect(promise).rejects.toThrow(/HTTP 500, and a retry in \d+ s would pass the gate's wait/);
+    expect(state.clock).toBeLessThan(waitMs);
+    // A Retry-After longer than what is left fails at once rather than outliving the gate.
+    const late = gate((s) => (s.calls === 1 ? failed(503, { "retry-after": String(200 * 60) }) : ok()));
+    await expect(late.promise).rejects.toThrow(/would pass the gate's wait/);
+    expect(late.state.sleeps).toEqual([]);
+  });
+
+  it("polls every 15 seconds for five minutes, then every minute, and lands its last poll on the wait's end", async () => {
+    expect(shardGatePollIntervalMs(0)).toBe(15_000);
+    expect(shardGatePollIntervalMs(5 * 60_000 - 1)).toBe(15_000);
+    expect(shardGatePollIntervalMs(5 * 60_000)).toBe(60_000);
+    // Each read takes 7 s of the injected clock, so polls fall off the minute.
+    const { state, promise } = gate((s) => { s.clock += 7_000; return ok(passed().slice(1)); });
+    await expect(promise).rejects.toThrow(/Timed out/);
+    const waitMs = shardGateWaitMs(ALLOW);
+    // The last sleep ends on the wait's end; only that last read runs past it.
+    expect(state.clock - 7_000).toBe(waitMs);
+    // About one call a minute after the first five: far fewer than a flat 15 seconds' 440.
+    expect(state.calls).toBeLessThan(140);
+    expect(state.sleeps.filter((ms) => ms === 60_000).length).toBeGreaterThan(90);
   });
 });
 

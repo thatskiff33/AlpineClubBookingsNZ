@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 
+import { TransientActionsApiError } from "./require-test-shards.mjs";
 import { classifyArtifactWait, parseArtifactWaitArgs, waitForRunArtifacts } from "./wait-for-run-artifacts.mjs";
 
 const wanted = ["e2e-app-image-1", "e2e-seeded-db-1"];
@@ -61,6 +62,25 @@ describe("waiting for this run's artifacts in a required job (#4397)", () => {
       maxWaitMs: 30_000,
       intervalMs: 15_000,
     })).rejects.toThrow(/Timed out waiting for artifacts: e2e-app-image-1, e2e-seeded-db-1/);
+  });
+
+  it("retries a transient API failure on either read, but fails at once on any other (#5362)", async () => {
+    const done = [job(upstream[0], "completed", "success"), job(upstream[1], "completed", "success")];
+    const flaky = (value) => { let calls = 0; return async () => { if ((calls += 1) === 1) throw new TransientActionsApiError("HTTP 502"); return value; }; };
+    const sleeps = [];
+    await expect(waitForRunArtifacts({
+      wanted, upstream,
+      loadJobs: flaky(done),
+      loadArtifacts: flaky(wanted.map((name) => artifact(name))),
+      now: () => 0, sleep: async (ms) => { sleeps.push(ms); }, onRetry: () => {},
+    })).resolves.toBeUndefined();
+    expect(sleeps).toEqual([5_000, 5_000]);
+    await expect(waitForRunArtifacts({
+      wanted, upstream,
+      loadJobs: async () => done,
+      loadArtifacts: async () => { throw new Error("GitHub artifacts API returned HTTP 404"); },
+      now: () => 0, sleep: async () => { throw new Error("waited instead of failing"); },
+    })).rejects.toThrow(/HTTP 404/);
   });
 
   it("the CLI fails closed without a GitHub run identity", () => {

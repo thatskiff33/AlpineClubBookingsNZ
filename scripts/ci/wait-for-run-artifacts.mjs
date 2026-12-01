@@ -1,6 +1,13 @@
 import { performance } from "node:perf_hooks";
 
-import { UPSTREAM_JOB_NAME, assertUpstreamSucceeded, getAttemptJobs, getRunApiJson, parseMaxWaitMinutes } from "./require-test-shards.mjs";
+import {
+  UPSTREAM_JOB_NAME,
+  assertUpstreamSucceeded,
+  getAttemptJobs,
+  getRunApiJson,
+  parseMaxWaitMinutes,
+  retryTransientApiFailure,
+} from "./require-test-shards.mjs";
 import { isMainModule } from "../lib/is-main-module.mjs";
 
 // #4397: lets a REQUIRED job use another job's output without a `needs:`
@@ -12,7 +19,8 @@ import { isMainModule } from "../lib/is-main-module.mjs";
 // job ends in anything but success, or when the wait times out. Doing their
 // own shard of the suite afterwards, instead of a separate idle gate job,
 // halved the runner-minutes a pull request holds (run 40248216639 queued its
-// runners 25 minutes behind two polling gates).
+// runners 25 minutes behind two polling gates). It keeps a flat 15-second
+// poll: the job's own work waits on it, and its wait is short (#5362).
 const POLL_INTERVAL_MS = 15_000;
 const DEFAULT_MAX_WAIT_MS = 45 * 60_000;
 
@@ -67,14 +75,18 @@ export async function waitForRunArtifacts({
   now = () => performance.now(),
   sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   intervalMs = POLL_INTERVAL_MS,
+  onRetry,
 }) {
   const start = now();
+  // #5362: a transient API failure is retried, within this wait only.
+  const retry = { now, sleep, deadline: start + maxWaitMs, onRetry };
   let missingAfterUpstreamDone = 0;
   while (true) {
     // Jobs first: an artifact uploaded before its job finished is then
     // listed by the time the artifacts are read.
-    const jobs = await loadJobs();
-    const { missing, upstreamDone } = classifyArtifactWait({ artifacts: await loadArtifacts(), jobs, wanted, upstream });
+    const jobs = await retryTransientApiFailure(loadJobs, retry);
+    const artifacts = await retryTransientApiFailure(loadArtifacts, retry);
+    const { missing, upstreamDone } = classifyArtifactWait({ artifacts, jobs, wanted, upstream });
     if (missing.length === 0) return;
     missingAfterUpstreamDone = upstreamDone ? missingAfterUpstreamDone + 1 : 0;
     if (missingAfterUpstreamDone >= 2) throw new Error(`Every upstream job finished but ${missing.join(", ")} never appeared`);

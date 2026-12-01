@@ -442,6 +442,20 @@ waiting gates take runner slots the jobs they wait for could use, and can
 lengthen the queue. That cost arises only in a run that would once have timed out; a run
 whose jobs start promptly releases the gate as soon as they finish.
 
+**A waiting gate rides out a brief Actions API outage, and nothing else**
+(#5362). Every waiting gate (`require-test-shards.mjs` and
+`wait-for-run-artifacts.mjs`) reads the API through `getActionsApiJson`. An
+HTTP 5xx, a 429, a 403 that is a rate-limit refusal (`x-ratelimit-remaining: 0`
+or a `Retry-After`), a request that times out after 10 seconds or never reaches
+GitHub is tried again, up to six tries in all, 5, 10, 20, 40 and 60 seconds
+apart, or longer if GitHub asks. A retry that would pass the gate's total
+wait is not made: the gate fails there. Any other 4xx, a body that is not
+JSON and a payload in the wrong shape fail the gate at once. The shard gate
+polls every 15 seconds for its first five minutes, then once a minute, so a
+110-minute wait makes about 125 calls instead of 440 against the
+repository's shared `GITHUB_TOKEN` budget of 1,000 requests an hour. The
+artifact wait keeps a flat 15 seconds: the job's own work waits on it.
+
 **The PR-body gates read the description from a file, never an environment
 variable** (#4053). `verify` writes `.pull_request.body` from
 `$GITHUB_EVENT_PATH` to `$RUNNER_TEMP/pr-body.md` and the gates open it

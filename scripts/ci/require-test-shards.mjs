@@ -12,7 +12,21 @@ import { isMainModule } from "../lib/is-main-module.mjs";
 // the jobs in both workflows.
 export const EXPECTED_SHARD_COUNT = 4;
 export const DEFAULT_SHARD_LABEL = "Test shard";
-const POLL_INTERVAL_MS = 15_000;
+/**
+ * #5362: the gate polls every 15 seconds for its first five minutes, when a
+ * fast run is about to finish, then once a minute. A 110-minute wait makes
+ * about 125 calls instead of 440, against the repository's shared
+ * `GITHUB_TOKEN` budget (1,000 requests an hour).
+ */
+const FAST_POLL_INTERVAL_MS = 15_000;
+const FAST_POLL_MINUTES = 5;
+const SLOW_POLL_INTERVAL_MS = 60_000;
+
+/** How long the shard gate sleeps before its next poll, `elapsedMs` into its wait. */
+export function shardGatePollIntervalMs(elapsedMs) {
+  return elapsedMs < FAST_POLL_MINUTES * 60_000 ? FAST_POLL_INTERVAL_MS : SLOW_POLL_INTERVAL_MS;
+}
+
 /**
  * #5222: how long the gate waits is not a free number. An awaited job may sit
  * in the runner queue (`--max-queue-minutes`, 37 minutes seen on 17 Nov 2026)
@@ -126,25 +140,131 @@ export function classifyTestShardJobs(jobs, count = EXPECTED_SHARD_COUNT, label 
 }
 
 /**
+ * #5362: an Actions API failure that a later try can get past: HTTP 5xx, 429,
+ * a 403 that is a rate-limit refusal, or a request that timed out or never
+ * reached GitHub. `retryAfterMs` is how long GitHub asked us to wait, when it
+ * said. Every other failure is a plain `Error` and fails the gate at once.
+ */
+export class TransientActionsApiError extends Error {
+  constructor(message, retryAfterMs) {
+    super(message);
+    this.name = "TransientActionsApiError";
+    this.retryAfterMs = retryAfterMs;
+  }
+}
+
+/**
+ * The wait a rate-limited answer asks for, from its own headers only (never
+ * this machine's clock): `Retry-After` in seconds or as a date, else the
+ * primary limit's `x-ratelimit-reset` against the answer's `Date`.
+ * Undefined when the answer does not say.
+ */
+function requestedWaitMs(headers) {
+  const header = (name) => headers?.get?.(name) ?? null;
+  const sentAt = Date.parse(header("date") ?? "");
+  const retryAfter = header("retry-after");
+  if (retryAfter !== null) {
+    if (/^\d+$/.test(retryAfter.trim())) return Number(retryAfter.trim()) * 1000;
+    const until = Date.parse(retryAfter);
+    if (Number.isFinite(until) && Number.isFinite(sentAt)) return Math.max(0, until - sentAt);
+  }
+  const reset = header("x-ratelimit-reset");
+  if (header("x-ratelimit-remaining") === "0" && /^\d+$/.test(reset ?? "") && Number.isFinite(sentAt)) {
+    return Math.max(0, Number(reset) * 1000 - sentAt);
+  }
+  return undefined;
+}
+
+/** The error for a non-OK answer: transient for 5xx, 429 and a rate-limit 403, otherwise final. */
+function failedResponseError(response, what) {
+  const message = `GitHub ${what} API returned HTTP ${response.status}`;
+  const { status, headers } = response;
+  const rateLimited = status === 403 && (headers?.get?.("x-ratelimit-remaining") === "0" || headers?.get?.("retry-after") != null);
+  if (status >= 500 || status === 429 || rateLimited) return new TransientActionsApiError(message, requestedWaitMs(headers));
+  return new Error(message);
+}
+
+/** A request that timed out or never reached GitHub; anything else a fetch throws is final. */
+function isTransientFetchFailure(error) {
+  return error?.name === "TimeoutError" || (error instanceof TypeError && error.message === "fetch failed");
+}
+
+/**
  * One GET against this repository's Actions API at `actions/<path>`: the one
  * copy of its validation, headers and timeout (#4397, #5356), shared by the
- * shard gate, the artifact wait and `resolve-main-push-base.mjs`.
+ * shard gate, the artifact wait and `resolve-main-push-base.mjs`. A failure a
+ * later try can get past throws `TransientActionsApiError` (#5362); this
+ * makes one request only, and `retryTransientApiFailure` decides on a retry.
  */
 export async function getActionsApiJson({ apiUrl, repository, token, fetchImpl = fetch }, path, params = {}, what = "Actions") {
   if (!/^[-\w.]+\/[-\w.]+$/.test(repository ?? "")) throw new Error("Invalid GITHUB_REPOSITORY");
   if (!token) throw new Error(`GITHUB_TOKEN is required to read this run's ${what}`);
   const url = new URL(`repos/${repository}/actions/${path}`, `${new URL(apiUrl).toString().replace(/\/$/, "")}/`);
   for (const [key, value] of Object.entries(params)) url.searchParams.set(key, String(value));
-  const response = await fetchImpl(url, {
-    signal: AbortSignal.timeout(10_000),
-    headers: {
-      Accept: "application/vnd.github+json",
-      Authorization: `Bearer ${token}`,
-      "X-GitHub-Api-Version": "2022-11-28",
-    },
-  });
-  if (!response.ok) throw new Error(`GitHub ${what} API returned HTTP ${response.status}`);
-  return response.json();
+  const transient = (error) => new TransientActionsApiError(`GitHub ${what} API request failed: ${error.message}`);
+  let response;
+  try {
+    response = await fetchImpl(url, {
+      signal: AbortSignal.timeout(10_000),
+      headers: {
+        Accept: "application/vnd.github+json",
+        Authorization: `Bearer ${token}`,
+        "X-GitHub-Api-Version": "2022-11-28",
+      },
+    });
+  } catch (error) {
+    throw isTransientFetchFailure(error) ? transient(error) : error;
+  }
+  if (!response.ok) throw failedResponseError(response, what);
+  try {
+    return await response.json();
+  } catch (error) {
+    // The timeout also covers reading the body; a body that is not JSON is final.
+    if (isTransientFetchFailure(error)) throw transient(error);
+    throw new Error(`GitHub ${what} API returned a body that is not JSON`);
+  }
+}
+
+/**
+ * #5362: how many times one read is tried, and the backoff between tries
+ * (5, 10, 20, 40, then 60 seconds), so about two and a half minutes of
+ * outage is ridden out. GitHub's own requested wait wins when it is longer.
+ */
+export const MAX_API_ATTEMPTS = 6;
+const FIRST_RETRY_DELAY_MS = 5_000;
+const MAX_BACKOFF_MS = 60_000;
+
+/** The wait before try `attempt + 1`, after `attempt` transient failures. */
+function apiRetryDelayMs(attempt, retryAfterMs) {
+  const backoff = Math.min(FIRST_RETRY_DELAY_MS * 2 ** (attempt - 1), MAX_BACKOFF_MS);
+  return Math.max(backoff, retryAfterMs ?? 0);
+}
+
+/**
+ * Runs `load`, retrying it after a `TransientActionsApiError` with bounded
+ * backoff (#5362). It never sleeps past `deadline`, the waiting gate's own
+ * end on the `now` clock: a retry that could not start before then fails
+ * at once with the last error, so a retry never lengthens the gate's wait.
+ * Any other error, and the last of `MAX_API_ATTEMPTS`, is thrown unchanged.
+ */
+export async function retryTransientApiFailure(load, { now, sleep, deadline, onRetry = warnRetry }) {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await load();
+    } catch (error) {
+      if (!(error instanceof TransientActionsApiError) || attempt >= MAX_API_ATTEMPTS) throw error;
+      const delayMs = apiRetryDelayMs(attempt, error.retryAfterMs);
+      if (now() + delayMs >= deadline) {
+        throw new Error(`${error.message}, and a retry in ${Math.ceil(delayMs / 1000)} s would pass the gate's wait`);
+      }
+      onRetry(error, attempt, delayMs);
+      await sleep(delayMs);
+    }
+  }
+}
+
+function warnRetry(error, attempt, delayMs) {
+  console.log(`::warning::${error.message}; retrying in ${Math.ceil(delayMs / 1000)} s (try ${attempt + 1} of ${MAX_API_ATTEMPTS})`);
 }
 
 /** One GET against one run's Actions API, `actions/runs/<runId>/<suffix>`. */
@@ -182,13 +302,15 @@ export async function requireTestShards({
   sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   maxQueueMinutes,
   maxRunMinutes,
-  intervalMs = POLL_INTERVAL_MS,
+  pollIntervalMs = shardGatePollIntervalMs,
+  onRetry,
 }) {
   const maxWaitMs = shardGateWaitMs({ maxQueueMinutes, maxRunMinutes });
   if (!Number.isFinite(maxWaitMs)) throw new Error("The gate needs --max-queue-minutes and --max-run-minutes");
   const start = now();
+  const deadline = start + maxWaitMs;
   while (true) {
-    const jobs = await loadJobs();
+    const jobs = await retryTransientApiFailure(loadJobs, { now, sleep, deadline, onRetry });
     const pending = [...classifyTestShardJobs(jobs, count, label, upstream, from), ...classifyRequiredJobs(jobs, required)];
     if (pending.length === 0) return;
     if (now() - start >= maxWaitMs) {
@@ -197,7 +319,8 @@ export async function requireTestShards({
         + ` waiting for ${label} jobs: ${pending.join(", ")}`,
       );
     }
-    await sleep(intervalMs);
+    // Never sleep past the wait: the last poll lands on its end.
+    await sleep(Math.min(pollIntervalMs(now() - start), Math.max(0, deadline - now())));
   }
 }
 
