@@ -706,8 +706,9 @@ describe("admin query validation and pagination", () => {
     });
   });
 
-  // #5202 / INV-OPS-020: the Open filter is the queue's pending work, so it
-  // reads oldest first; the others stay newest first. `id` breaks ties.
+  // #5202, #5361 / INV-OPS-020: Open and In progress are the queue's pending
+  // work, so they read oldest first; Resolved and All stay newest first. `id`
+  // breaks ties.
   describe("GET /api/admin/maintenance-reports", () => {
     it("reads the Open filter oldest first and answers through adminListPage", async () => {
       mocks.maintenanceReportCount.mockResolvedValue(40);
@@ -729,7 +730,18 @@ describe("admin query validation and pagination", () => {
       );
     });
 
-    it.each(["IN_PROGRESS", "RESOLVED", "ALL"])("reads the %s filter newest first", async (status) => {
+    it("reads the In progress filter oldest first", async () => {
+      const response = await getMaintenanceReports(
+        request("/api/admin/maintenance-reports?status=IN_PROGRESS")
+      );
+
+      expect(response.status).toBe(200);
+      expect(mocks.maintenanceReportFindMany).toHaveBeenCalledWith(
+        expect.objectContaining({ orderBy: [{ createdAt: "asc" }, { id: "asc" }] })
+      );
+    });
+
+    it.each(["RESOLVED", "ALL"])("reads the %s filter newest first", async (status) => {
       const response = await getMaintenanceReports(
         request(`/api/admin/maintenance-reports?status=${status}`)
       );

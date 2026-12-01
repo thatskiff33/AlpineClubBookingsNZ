@@ -2044,7 +2044,7 @@ approvals, change requests, public requests, policy exceptions, the
 membership cancellation and archive queues, both deletion-request
 queues, the maintenance queue and the communications send history (which has
 no filter, and returns to page 1 after a send, where the new send is) — do so
-today: pending filters (the maintenance queue's is Open) read oldest first, a filter change returns to page 1, the page is kept in the URL
+today: pending filters (the maintenance queue's are Open and In progress) read oldest first, a filter change returns to page 1, the page is kept in the URL
 wherever the screen keeps its filter there (not the deletion-request queues,
 the policy exceptions tab, the maintenance queue or the send history, which keep
 it in memory), a slower read for a page
