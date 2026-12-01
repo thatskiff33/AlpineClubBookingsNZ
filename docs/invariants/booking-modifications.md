@@ -165,7 +165,7 @@ second ask for the same money. Not recorded means not raised.
   credit (`refundOfferCents`, `creditOfferCents`: the settlement options' two
   arms, whichever the member picks); and the applied credit given back
   (`appliedCreditGiveBackCents`, #3809). All 0 on an increase or a no-money
-  edit. `refundRoute` binds where the money goes (card, bank transfer, held for
+  edit. `quotedRefundRoute` binds where the money goes (card, bank transfer, held for
   a dispute, the organiser, or nowhere), so a dispute opening refuses too. The
   preview and both writers read them through one function,
   `readEditQuotedFigures`, off the edit's one unpaid-ask read and its

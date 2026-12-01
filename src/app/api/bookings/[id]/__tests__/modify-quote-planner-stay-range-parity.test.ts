@@ -1447,7 +1447,7 @@ describe("#4197 re-rates, fees and rate recalculations add up too", () => {
       creditOfferCents: (route.body.settlementOptions as { accountCreditAmountCents?: number } | null)?.accountCreditAmountCents ?? 0,
       appliedCreditGiveBackCents: route.body.appliedCreditGiveBackCents,
       // PR #5634 review: and where it goes, read off the same options.
-      refundRoute: editQuotedRefundRoute(route.body.settlementOptions as Parameters<typeof editQuotedRefundRoute>[0]),
+      quotedRefundRoute: editQuotedRefundRoute(route.body.settlementOptions as Parameters<typeof editQuotedRefundRoute>[0]),
     });
   });
 

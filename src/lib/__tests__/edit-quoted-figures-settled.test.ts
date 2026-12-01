@@ -17,7 +17,7 @@ const bound = {
   refundOfferCents: 5000,
   creditOfferCents: 8000,
   appliedCreditGiveBackCents: 1500,
-  refundRoute: "CARD" as const,
+  quotedRefundRoute: "CARD" as const,
 };
 
 describe("settledAsQuoted (#5516, INV-MOD-064)", () => {
@@ -38,12 +38,12 @@ describe("settledAsQuoted (#5516, INV-MOD-064)", () => {
     const held = { appliedCreditGivenBackCents: 1500, refundHeldForDispute: true };
     expect(() => settledAsQuoted(bound, held)).toThrow(EditPriceChangedError);
     try { settledAsQuoted(bound, held); } catch (error) {
-      expect(error).toMatchObject({ figures: { ...bound, refundRoute: "HELD_FOR_DISPUTE" } });
+      expect(error).toMatchObject({ figures: { ...bound, quotedRefundRoute: "HELD_FOR_DISPUTE" } });
     }
   });
 
   it("passes a hold the preview already showed, and refuses one that went away", () => {
-    const heldBound = { ...bound, refundRoute: "HELD_FOR_DISPUTE" as const };
+    const heldBound = { ...bound, quotedRefundRoute: "HELD_FOR_DISPUTE" as const };
     const held = { appliedCreditGivenBackCents: 1500, refundHeldForDispute: true };
     expect(settledAsQuoted(heldBound, held)).toBe(held);
     expect(() => settledAsQuoted(heldBound, { ...held, refundHeldForDispute: false })).toThrow(EditPriceChangedError);

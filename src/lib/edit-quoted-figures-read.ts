@@ -77,13 +77,13 @@ export function settledAsQuoted<T extends { appliedCreditGivenBackCents: number;
   settled: T,
 ): T {
   if (!bound) return settled;
-  const boundHeld = bound.refundRoute === "HELD_FOR_DISPUTE";
+  const boundHeld = bound.quotedRefundRoute === "HELD_FOR_DISPUTE";
   if (settled.appliedCreditGivenBackCents !== bound.appliedCreditGiveBackCents || settled.refundHeldForDispute !== boundHeld) {
     throw new EditPriceChangedError({
       ...bound,
       appliedCreditGiveBackCents: settled.appliedCreditGivenBackCents,
       // Only a card refund is ever held (`editQuotedRefundRoute`), so a hold that came or went moves it between these two.
-      refundRoute: settled.refundHeldForDispute === boundHeld ? bound.refundRoute : boundHeld ? "CARD" : "HELD_FOR_DISPUTE",
+      quotedRefundRoute: settled.refundHeldForDispute === boundHeld ? bound.quotedRefundRoute : boundHeld ? "CARD" : "HELD_FOR_DISPUTE",
     });
   }
   return settled;

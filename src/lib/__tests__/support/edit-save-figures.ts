@@ -15,7 +15,7 @@ export const SAVE_FIGURES: EditQuotedFigures = {
   refundOfferCents: 0,
   creditOfferCents: 0,
   appliedCreditGiveBackCents: 0,
-  refundRoute: "NONE" as const,
+  quotedRefundRoute: "NONE" as const,
 };
 
 /** The body as an up-to-date panel sends it: with figures, unless it set its own. */

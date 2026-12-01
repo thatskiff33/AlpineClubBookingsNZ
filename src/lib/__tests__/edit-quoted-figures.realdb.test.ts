@@ -44,7 +44,7 @@
  * 10. PR #5634 review: a card payment's dispute opened between the preview and
  *     the save moves no amount, but hands the money to the treasurer and mints
  *     no account credit; both writers refuse the preview's figures on its
- *     bound `refundRoute` and write nothing. A dispute that commits after the
+ *     bound `quotedRefundRoute` and write nothing. A dispute that commits after the
  *     door's options read, seen only by the settlement's own hold read, is
  *     refused there too (`settledAsQuoted`).
  *
@@ -102,7 +102,7 @@ const PREVIEWED: EditQuotedFigures = {
   refundOfferCents: 0,
   creditOfferCents: 0,
   appliedCreditGiveBackCents: 0,
-  refundRoute: "NONE",
+  quotedRefundRoute: "NONE",
 };
 /** What the save computes on `SAVE_DAY`: the move now costs the 50% tier's fee. */
 const FRESH: EditQuotedFigures = { ...PREVIEWED, changeFeeCents: FEE_CENTS, netChargeCents: FEE_CENTS };
@@ -120,7 +120,7 @@ const PREVIEWED_REDUCTION: EditQuotedFigures = {
   creditOfferCents: NIGHT_CENTS,
   appliedCreditGiveBackCents: 0,
   // Paid by Internet Banking: the refund is the treasurer's bank transfer.
-  refundRoute: "BANK_TRANSFER",
+  quotedRefundRoute: "BANK_TRANSFER",
 };
 /** What the save computes on `SAVE_DAY`: the same price, settled at the 50% / 80% tier. */
 const FRESH_REDUCTION: EditQuotedFigures = {
@@ -621,7 +621,7 @@ async function theEdit() {
       refundOfferCents: 0,
       creditOfferCents: 0,
       appliedCreditGiveBackCents: NIGHT_CENTS,
-      refundRoute: "NONE",
+      quotedRefundRoute: "NONE",
     };
 
     beforeEach(async () => {
@@ -752,10 +752,10 @@ async function theEdit() {
       unpaidAskOffsetCents: NIGHT_CENTS,
       refundOfferCents: 0,
       creditOfferCents: 0,
-      refundRoute: "NONE",
+      quotedRefundRoute: "NONE",
     };
     /** Once the ask is paid, the same reduction is returned at the save day's 50% / 80% tier instead. */
-    const FRESH_AFTER_PAYMENT: EditQuotedFigures = { ...FRESH_REDUCTION, unpaidAskOffsetCents: 0, refundRoute: "CARD" };
+    const FRESH_AFTER_PAYMENT: EditQuotedFigures = { ...FRESH_REDUCTION, unpaidAskOffsetCents: 0, quotedRefundRoute: "CARD" };
 
     /**
      * Card-paid for the first night; the second night's increase is an unpaid
@@ -862,9 +862,9 @@ async function theEdit() {
     const INTENT = "pi_race_4924_disputed";
     const DISPUTE_ID = "dp_race_4924";
     /** Card-paid, no dispute: the night back at the save day's 50% / 80% tier, to the card or as credit. */
-    const PREVIEWED_ON_CARD: EditQuotedFigures = { ...FRESH_REDUCTION, refundRoute: "CARD" };
+    const PREVIEWED_ON_CARD: EditQuotedFigures = { ...FRESH_REDUCTION, quotedRefundRoute: "CARD" };
     /** The same amounts, now held for the treasurer: no account credit, whatever the member chose. */
-    const FRESH_HELD: EditQuotedFigures = { ...PREVIEWED_ON_CARD, refundRoute: "HELD_FOR_DISPUTE" };
+    const FRESH_HELD: EditQuotedFigures = { ...PREVIEWED_ON_CARD, quotedRefundRoute: "HELD_FOR_DISPUTE" };
 
     beforeEach(async () => {
       await prisma.paymentTransaction.deleteMany({ where: { payment: { bookingId: BOOKING_ID } } });

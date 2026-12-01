@@ -33,16 +33,18 @@ const editQuotedPriceFiguresSchema = z.object({
  * credit, whichever the member chooses (the settlement options' two arms, not
  * the amount a save settled); `appliedCreditGiveBackCents` is what goes back to
  * the balance of credit the booking was paid with (#3809). All 0 on an
- * increase or a no-money edit. `refundRoute` (PR #5634 review) is where the
+ * increase or a no-money edit. `quotedRefundRoute` (PR #5634 review) is where the
  * money comes back (`editQuotedRefundRoute`): a dispute opening, or the card
- * becoming a bank transfer, changes that without moving any amount.
+ * becoming a bank transfer, changes that without moving any amount. Named apart
+ * from a linked-move offer's `refundRoute` (`EditRefundRoute`), the label of the
+ * one card-or-credit question, which travels in the same payload.
  */
 export const editQuotedFiguresSchema = editQuotedPriceFiguresSchema.extend({
   unpaidAskOffsetCents: z.number().int(),
   refundOfferCents: z.number().int(),
   creditOfferCents: z.number().int(),
   appliedCreditGiveBackCents: z.number().int(),
-  refundRoute: z.enum([
+  quotedRefundRoute: z.enum([
     "NONE",
     "CARD",
     "BANK_TRANSFER",
@@ -180,7 +182,7 @@ export function editQuotedFigures(
     refundOfferCents: settlement.settlementOptions?.cardRefundAmountCents ?? 0,
     creditOfferCents: settlement.settlementOptions?.accountCreditAmountCents ?? 0,
     appliedCreditGiveBackCents: settlement.appliedCreditGiveBackCents,
-    refundRoute: editQuotedRefundRoute(settlement.settlementOptions),
+    quotedRefundRoute: editQuotedRefundRoute(settlement.settlementOptions),
   };
 }
 
@@ -194,7 +196,7 @@ type EditQuotedSettlementOptions = {
   refundHeldForDispute: boolean;
 };
 
-export type EditQuotedRefundRoute = EditQuotedFigures["refundRoute"];
+export type EditQuotedRefundRoute = EditQuotedFigures["quotedRefundRoute"];
 
 /**
  * PR #5634 review (`INV-MOD-064`): where a reduction's money goes, in the order

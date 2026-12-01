@@ -37,7 +37,7 @@ const STRANDED = [
 function quote(overrides: Partial<LinkedMoveQuote> = {}): LinkedMoveQuote {
   return {
     primary: {
-      quotedFigures: { newFinalPriceCents: 11_000, priceDiffCents: 1000, changeFeeCents: 2500, netChargeCents: 3500, unpaidAskOffsetCents: 0, refundOfferCents: 0, creditOfferCents: 0, appliedCreditGiveBackCents: 0, refundRoute: "NONE" as const },
+      quotedFigures: { newFinalPriceCents: 11_000, priceDiffCents: 1000, changeFeeCents: 2500, netChargeCents: 3500, unpaidAskOffsetCents: 0, refundOfferCents: 0, creditOfferCents: 0, appliedCreditGiveBackCents: 0, quotedRefundRoute: "NONE" as const },
       bookingId: "b-source",
       reference: "BK-SOURCE",
       proposedCheckIn: "2026-08-20",

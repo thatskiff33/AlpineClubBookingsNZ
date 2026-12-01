@@ -21,7 +21,7 @@ const figures = {
   refundOfferCents: 5000,
   creditOfferCents: 8000,
   appliedCreditGiveBackCents: 1500,
-  refundRoute: "CARD" as const,
+  quotedRefundRoute: "CARD" as const,
 };
 // The settlement options' route flags for a member's own card payment, no dispute.
 const CARD_OPTIONS = {
@@ -75,7 +75,7 @@ describe("booking edit approval (#4924)", () => {
     // No options: nothing captured to return, or an increase.
     expect(
       editQuotedFigures(price, { reduction: { offsetCents: 0 }, settlementOptions: null, appliedCreditGiveBackCents: 0 }),
-    ).toEqual({ ...price, unpaidAskOffsetCents: 0, refundOfferCents: 0, creditOfferCents: 0, appliedCreditGiveBackCents: 0, refundRoute: "NONE" as const });
+    ).toEqual({ ...price, unpaidAskOffsetCents: 0, refundOfferCents: 0, creditOfferCents: 0, appliedCreditGiveBackCents: 0, quotedRefundRoute: "NONE" as const });
   });
 
   it("binds where the money goes: organiser, bank transfer, dispute hold, card or none (PR #5634 review)", () => {
@@ -95,7 +95,7 @@ describe("booking edit approval (#4924)", () => {
       settlementOptions: { ...CARD_OPTIONS, cardRefundAmountCents: 5000, accountCreditAmountCents: 8000, refundHeldForDispute: true },
       appliedCreditGiveBackCents: 1500,
     });
-    expect(held).toEqual({ ...figures, refundRoute: "HELD_FOR_DISPUTE" });
+    expect(held).toEqual({ ...figures, quotedRefundRoute: "HELD_FOR_DISPUTE" });
     expect(() => assertEditQuotedFigures(figures, held)).toThrow(EditPriceChangedError);
   });
 

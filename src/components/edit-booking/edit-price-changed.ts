@@ -5,6 +5,7 @@ import {
   type EditQuotedFigures,
   type EditQuotedRefundRoute,
 } from "@/lib/edit-quoted-figures";
+import { editRefundDestinationPhrase } from "@/lib/edit-refund-route";
 import { formatCents } from "@/lib/utils";
 
 /**
@@ -27,11 +28,15 @@ function describeNetCharge(cents: number, format: ClubFormat): string {
   return "no extra charge or reduction";
 }
 
-/** PR #5634 review: where the money now goes, when that moved and no amount did. */
+/**
+ * PR #5634 review: where the money now goes, when that moved and no amount did.
+ * The member's own card or bank-transfer refund is worded by the one wording of
+ * it (`editRefundDestinationPhrase`, `INV-SSOT-001`); the other routes have none.
+ */
 const REFUND_ROUTE_PHRASE: Record<EditQuotedRefundRoute, string> = {
   NONE: "nothing paid now comes back",
-  CARD: "the refund now goes back to your card",
-  BANK_TRANSFER: "the refund is now sent by bank transfer",
+  CARD: `the refund now comes back ${editRefundDestinationPhrase("CARD")}`,
+  BANK_TRANSFER: `the refund now comes back ${editRefundDestinationPhrase("BANK_TRANSFER")}`,
   HELD_FOR_DISPUTE: "a payment dispute now holds the money, so the treasurer returns it and no account credit is given",
   ORGANISER_CARD: "the money now goes back to the group organiser's card",
   ORGANISER_BANK_TRANSFER: "the money now goes back to the group organiser by bank transfer",
@@ -44,14 +49,14 @@ const REFUND_ROUTE_PHRASE: Record<EditQuotedRefundRoute, string> = {
  * the applied credit given back, and (PR #5634 review) where the money goes.
  */
 function describeSettlementChange(previewed: EditQuotedFigures, fresh: EditQuotedFigures, format: ClubFormat): string | null {
-  const moved = (label: string, key: Exclude<keyof EditQuotedFigures, "refundRoute">) =>
+  const moved = (label: string, key: Exclude<keyof EditQuotedFigures, "quotedRefundRoute">) =>
     previewed[key] === fresh[key] ? null : `${label} of ${formatCents(previewed[key], format)} is now ${formatCents(fresh[key], format)}`;
   const changes = [
     moved("the amount set against what you still owe", "unpaidAskOffsetCents"),
     moved("the refund", "refundOfferCents"),
     moved("the account credit", "creditOfferCents"),
     moved("the credit returned to your balance", "appliedCreditGiveBackCents"),
-    previewed.refundRoute === fresh.refundRoute ? null : REFUND_ROUTE_PHRASE[fresh.refundRoute],
+    previewed.quotedRefundRoute === fresh.quotedRefundRoute ? null : REFUND_ROUTE_PHRASE[fresh.quotedRefundRoute],
   ].filter((change): change is string => change !== null);
   return changes.length > 0 ? changes.join(", and ") : null;
 }
