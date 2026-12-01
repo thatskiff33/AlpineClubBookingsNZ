@@ -203,18 +203,22 @@ function MaintenanceQueueRow({
   );
 }
 
-export function MaintenanceQueueSection() {
-  const formatStamp = useMaintenanceStampFormatter();
-  const canEdit = useAdminAreaEditAccess("lodge");
-
-  const [status, setStatus] = useState<QueueReport["status"] | "ALL">("OPEN");
-  const [lodgeId, setLodgeId] = useState("ALL");
-  const [source, setSource] = useState<QueueReport["source"] | "ALL">("ALL");
-
-  // INV-OPS-020: the queue pages through the shared hook, so a filter change
-  // returns to page 1, a page a triage emptied steps back one, and a slower read
-  // for a page or filter left behind never replaces the one shown. The page
-  // stays in memory, as the filters do.
+/**
+ * The queue's list read for one set of filters (INV-OPS-020). The queue pages
+ * through the shared hook, so a filter change returns to page 1, a page a
+ * triage emptied steps back one, and a slower read for a page or filter left
+ * behind never replaces the one shown. The page stays in memory, as the
+ * filters do. `setActionError` clears the section's action error as each read
+ * starts.
+ */
+function useMaintenanceQueueList(
+  { status, lodgeId, source }: {
+    status: QueueReport["status"] | "ALL";
+    lodgeId: string;
+    source: QueueReport["source"] | "ALL";
+  },
+  setActionError: (message: string) => void,
+) {
   const queuePage = useAdminQueuePage({
     filterKey: `${status}|${lodgeId}|${source}`,
   });
@@ -222,20 +226,14 @@ export function MaintenanceQueueSection() {
 
   const [payload, setPayload] = useState<ListPayload | null>(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
   // #4961, #5361: a failed list read is said in place of the rows, so the
   // previous page's rows never sit under the pager of the page that failed.
   const [listError, setListError] = useState<string | null>(null);
 
-  const [detail, setDetail] = useState<DetailReport | null>(null);
-  const [detailLoading, setDetailLoading] = useState(false);
-  const [note, setNote] = useState("");
-  const [busy, setBusy] = useState(false);
-
   const load = useCallback(async () => {
     const isCurrent = beginLoad();
     setLoading(true);
-    setError("");
+    setActionError("");
     try {
       const params = new URLSearchParams({ status, source, page: String(page) });
       if (lodgeId !== "ALL") params.set("lodgeId", lodgeId);
@@ -260,11 +258,33 @@ export function MaintenanceQueueSection() {
     } finally {
       if (isCurrent()) setLoading(false);
     }
-  }, [beginLoad, receive, fail, status, lodgeId, source, page]);
+  }, [beginLoad, receive, fail, setActionError, status, lodgeId, source, page]);
 
   useEffect(() => {
     void load();
   }, [load]);
+
+  return { queuePage, payload, loading, listError, load };
+}
+
+export function MaintenanceQueueSection() {
+  const formatStamp = useMaintenanceStampFormatter();
+  const canEdit = useAdminAreaEditAccess("lodge");
+
+  const [status, setStatus] = useState<QueueReport["status"] | "ALL">("OPEN");
+  const [lodgeId, setLodgeId] = useState("ALL");
+  const [source, setSource] = useState<QueueReport["source"] | "ALL">("ALL");
+
+  const [error, setError] = useState("");
+  const { queuePage, payload, loading, listError, load } = useMaintenanceQueueList(
+    { status, lodgeId, source },
+    setError,
+  );
+
+  const [detail, setDetail] = useState<DetailReport | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
 
   async function openDetail(id: string) {
     setDetailLoading(true);
