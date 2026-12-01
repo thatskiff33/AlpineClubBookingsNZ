@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { bookableAgeTierEnum } from "@/lib/age-tier-schema";
-import { isHttpUrl } from "@/lib/http-url";
+import { appOriginOf } from "@/config/app-origin";
 import { adminHref, adminTabHref } from "@/lib/admin-hubs";
 import {
   CLUB_TIME_ZONE_FALLBACK,
@@ -1158,7 +1158,7 @@ function buildRuntimeEnvCheck(
     missing.push("AUTH_SECRET or NEXTAUTH_SECRET");
   }
   const issues = [...missing];
-  if (hasEnv(env, "NEXTAUTH_URL") && !isHttpUrl(readEnv(env, "NEXTAUTH_URL"))) {
+  if (hasEnv(env, "NEXTAUTH_URL") && appOriginOf(readEnv(env, "NEXTAUTH_URL")) === null) {
     issues.push("NEXTAUTH_URL must be a valid http(s) URL");
   }
   const authTrustHost = readEnv(env, "AUTH_TRUST_HOST");
