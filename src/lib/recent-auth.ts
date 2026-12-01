@@ -124,7 +124,7 @@ export function enrolmentSignInAgainBody(holdsEmailCode: boolean) {
  * whenever it offers an app or a passkey.
  */
 export const LOST_FACTOR_HELP =
-  "Lost your authenticator app or passkey? Ask a club administrator to reset your factors, then set them up again at your next sign-in.";
+  "Lost your authenticator app or passkey? Ask a Full Admin, or whoever runs your club's site, to reset your factors, then set them up again.";
 
 export function recentAuthRefusalBody() {
   return {

@@ -12,8 +12,15 @@
  * passkey guard's `registrationAllowed`) at its own top level before that
  * call, keeps the result, and returns the refusal in the next statement. A
  * writer called outside an exported handler (a module-level helper) is
- * flagged, since nothing ties it to a proof. The scanner's discrimination is
- * proved against synthetic sources at the bottom.
+ * flagged, since nothing ties it to a proof. That check follows direct calls
+ * only, so a second one refuses every other way of reaching a writer: outside
+ * the defining modules a writer's name may appear only in a plain import and
+ * as a direct call. Re-exporting or assigning it under another name, an
+ * aliased import, destructuring it from a namespace, `.bind`/`.call`/`.apply`,
+ * a string key and passing it as a value are all refused, whether or not a
+ * proof is near (#5585 review, third round). Neither check reads the proof's
+ * arguments. The scanner's discrimination is proved against synthetic sources
+ * at the bottom.
  */
 
 import { readdirSync, readFileSync, statSync } from "node:fs";
@@ -180,6 +187,28 @@ function scanFactorChangeProof(files: Map<string, string>) {
   return { callers: callers.sort(), unproved: unproved.sort() };
 }
 
+/**
+ * Files that reach a writer other than by a plain import and a direct call.
+ * `scanFactorChangeProof` proves direct calls; every other mention would hand
+ * the writer on unchecked, so it is refused outright.
+ */
+function indirectWriterMentions(files: Map<string, string>): string[] {
+  const flagged: string[] = [];
+  const names = FACTOR_WRITERS.join("|");
+  const plainImport = /\bimport\s+(?:type\s+)?\{([^}]*)\}\s*from\s*["'][^"']+["'];?/g;
+  for (const [file, text] of files) {
+    if (DEFINING_MODULES.has(file)) continue;
+    let aliased = false;
+    const source = stripComments(text).replace(plainImport, (_match, body: string) => {
+      if (new RegExp(`\\b(?:${names})\\s+as\\b`).test(body)) aliased = true;
+      return "";
+    });
+    const handedOn = new RegExp(`\\b(?:${names})\\b(?!\\s*\\()`).test(source);
+    if (aliased || handedOn) flagged.push(file);
+  }
+  return flagged.sort();
+}
+
 function readSourceTree(root: string): Map<string, string> {
   const files = new Map<string, string>();
   const walk = (dir: string) => {
@@ -202,6 +231,34 @@ describe("factor change proof census (#5585 review)", { timeout: CENSUS_TIMEOUT_
     const result = scanFactorChangeProof(readSourceTree(join(process.cwd(), "src")));
     expect(result.callers).toEqual(EXPECTED_CALLERS);
     expect(result.unproved).toEqual([]);
+  });
+
+  it("finds no file that reaches a factor writer other than by a plain import and a direct call", () => {
+    expect(indirectWriterMentions(readSourceTree(join(process.cwd(), "src")))).toEqual([]);
+  });
+
+  it.each([
+    ["re-exported under another name", 'import { replaceRecoveryCodes } from "@/lib/two-factor";\nexport const mint = replaceRecoveryCodes;\n'],
+    ["imported under an alias", 'import { deletePasskey as d } from "@/lib/webauthn";\nexport { d as drop };\n'],
+    ["destructured from a namespace", 'import * as tf from "@/lib/two-factor";\nconst { replaceRecoveryCodes: mint } = tf;\nexport const go = () => mint({});\n'],
+    ["bound", 'import * as tf from "@/lib/two-factor";\nexport const go = tf.enrollTwoFactor.bind(null);\n'],
+    ["reached by a string key", 'import * as tf from "@/lib/two-factor";\nexport const go = () => tf["enrollTwoFactor"]({});\n'],
+    ["passed as a value", 'import { replaceRecoveryCodes } from "@/lib/two-factor";\nexport const go = () => withRetry(replaceRecoveryCodes, 3);\n'],
+    ["destructured from a dynamic import", 'export async function POST() {\n  const { enrollTwoFactor } = await import("@/lib/two-factor");\n  return enrollTwoFactor({});\n}\n'],
+  ])("refuses a writer %s", (_label, source) => {
+    expect(indirectWriterMentions(new Map([["src/lib/wrapper.ts", source]]))).toEqual(["src/lib/wrapper.ts"]);
+  });
+
+  it.each([
+    ["a plain import and a direct call", 'import { enrollTwoFactor } from "@/lib/two-factor";\nexport async function POST() {\n  return enrollTwoFactor({});\n}\n'],
+    ["a call through a namespace import", 'import * as tf from "@/lib/two-factor";\nexport async function POST() {\n  return tf.replaceRecoveryCodes({});\n}\n'],
+    ["a mention only in a comment", '// deletePasskey calls this\nexport const x = 1;\n'],
+  ])("allows %s", (_label, source) => {
+    expect(indirectWriterMentions(new Map([["src/app/api/x/route.ts", source]]))).toEqual([]);
+  });
+
+  it("leaves the defining modules out of the indirect-mention check", () => {
+    expect(indirectWriterMentions(new Map([["src/lib/two-factor.ts", "export const mint = replaceRecoveryCodes;\n"]]))).toEqual([]);
   });
 
   it("pins the passkey guard's registrationAllowed to call requireEnrolmentProof and return its refusal", () => {
