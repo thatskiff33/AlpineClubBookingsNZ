@@ -40,6 +40,9 @@ export async function InternetBankingPaymentCard({
   const internetBankingPayment = payment.internetBankingPayment;
   if (!internetBankingPayment) return null;
   const changeInvoices = await loadBookingDetailChangeInvoices({ booking, viewer, access, payment });
+  const primaryInvoice = internetBankingPayment.xeroInvoiceId
+    ? xeroInvoiceDisplayName({ number: internetBankingPayment.xeroInvoiceNumber, id: internetBankingPayment.xeroInvoiceId })
+    : internetBankingPayment.xeroInvoiceNumber;
   return (
     <Card className="border-warning-6 bg-warning-3">
       <CardHeader>
@@ -62,17 +65,10 @@ export async function InternetBankingPaymentCard({
               <span className="font-medium">{internetBankingPayment.reference}</span>
             </div>
           ) : null}
-          {internetBankingPayment.xeroInvoiceId ? (
+          {primaryInvoice ? (
             <div>
               <span className="text-warning-11">Xero invoice:</span>{" "}
-              <span className="font-medium">
-                {xeroInvoiceDisplayName({ number: internetBankingPayment.xeroInvoiceNumber, id: internetBankingPayment.xeroInvoiceId })}
-              </span>
-            </div>
-          ) : internetBankingPayment.xeroInvoiceNumber ? (
-            <div>
-              <span className="text-warning-11">Xero invoice:</span>{" "}
-              <span className="font-medium">{internetBankingPayment.xeroInvoiceNumber}</span>
+              <span className="font-medium">{primaryInvoice}</span>
             </div>
           ) : null}
           {changeInvoices?.invoices.map((invoice) => (
