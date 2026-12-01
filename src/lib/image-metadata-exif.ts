@@ -42,6 +42,14 @@ export function readExifOrientation(tiff: Buffer): number | null {
 }
 
 /**
+ * What a format's Orientation reader found in the bytes it was given (#5360):
+ * the Orientation (2-8), `null` for upright or none, or `"not-reached"` when
+ * the bytes end before the reader could tell — a caller holding only the start
+ * of a file then reads more.
+ */
+export type OrientationReading = number | null | "not-reached";
+
+/**
  * Whether an Orientation turns the picture a quarter turn, so it displays with
  * its stored width and height swapped: 5 to 8 transpose the picture, 2 to 4
  * only mirror or flip it (#5360). The one rule for every place that records or

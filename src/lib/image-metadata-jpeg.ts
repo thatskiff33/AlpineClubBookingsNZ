@@ -3,6 +3,7 @@ import {
   EXIF_APP1_PREFIX,
   orientationOnlyExif,
   readExifOrientation,
+  type OrientationReading,
 } from "@/lib/image-metadata-exif";
 
 /**
@@ -143,10 +144,10 @@ function jpegOrientationSegment(orientation: number): Buffer {
 /**
  * The Orientation a JPEG displays with: that of its first EXIF APP1, the one
  * `stripJpegMetadata` keeps (#5360). Walks only the marker segments before the
- * first scan, so the start of the file is enough. `null` for none, or when the
- * walk cannot reach one.
+ * first scan, so the start of the file is enough; `"not-reached"` when `bytes`
+ * end before that walk does. `null` for none, or a structure it cannot walk.
  */
-export function readJpegOrientation(bytes: Buffer): number | null {
+export function readJpegOrientation(bytes: Buffer): OrientationReading {
   if (bytes.length < 2 || bytes[0] !== 0xff || bytes[1] !== 0xd8) return null;
   let offset = 2;
   while (offset + 4 <= bytes.length) {
@@ -161,9 +162,10 @@ export function readJpegOrientation(bytes: Buffer): number | null {
     if (segLen < 2) return null;
     const segEnd = offset + 2 + segLen;
     if (marker === 0xe1 && bytes.toString("latin1", offset + 4, offset + 10) === EXIF_APP1_PREFIX) {
+      if (segEnd > bytes.length) return "not-reached";
       return readExifOrientation(bytes.subarray(offset + 10, segEnd));
     }
     offset = segEnd;
   }
-  return null;
+  return "not-reached";
 }

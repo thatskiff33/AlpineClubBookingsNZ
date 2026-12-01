@@ -3,6 +3,7 @@ import {
   EXIF_APP1_PREFIX,
   orientationOnlyExif,
   readExifOrientation,
+  type OrientationReading,
 } from "@/lib/image-metadata-exif";
 
 /**
@@ -145,34 +146,30 @@ export function stripWebpMetadata(bytes: Buffer): Buffer | null {
 const VP8X_EXIF_FLAG = 0b0000_1000;
 
 /**
- * Whether a WebP's first chunk declares an EXIF chunk. The EXIF chunk itself
- * follows the picture data, so a reader holding only the start of the file
- * must read on to find its Orientation (#5360).
+ * The Orientation a WebP displays with: that of its first EXIF chunk, the one
+ * `stripWebpMetadata` keeps, when the VP8X flags declare one (#5360). The EXIF
+ * chunk follows the picture data, so the start of the file is rarely enough:
+ * `"not-reached"` when `bytes` end before it. `null` for none.
  */
-export function webpDeclaresExif(bytes: Buffer): boolean {
-  return (
+export function readWebpOrientation(bytes: Buffer): OrientationReading {
+  const declaresExif =
     bytes.length >= 21 &&
     bytes.toString("ascii", 12, 16) === "VP8X" &&
-    (must(bytes[20], "webpDeclaresExif: length checked") & VP8X_EXIF_FLAG) !== 0
-  );
-}
-
-/**
- * The Orientation a WebP displays with: that of its first EXIF chunk, the one
- * `stripWebpMetadata` keeps, when the VP8X flags declare it (#5360). `null` for
- * none, or when the chunk is not within `bytes`.
- */
-export function readWebpOrientation(bytes: Buffer): number | null {
-  if (!webpDeclaresExif(bytes)) return null;
+    (must(bytes[20], "readWebpOrientation: length checked") & VP8X_EXIF_FLAG) !== 0;
+  if (!declaresExif) return null;
+  // The RIFF size says where the file ends, so a walk that stops at the end of
+  // `bytes` knows whether it saw every chunk.
+  const fileEnd = 8 + bytes.readUInt32LE(4);
   let offset = 12;
-  while (offset + 8 <= bytes.length) {
+  while (offset + 8 <= Math.min(bytes.length, fileEnd)) {
     const size = bytes.readUInt32LE(offset + 4);
     if (bytes.toString("ascii", offset, offset + 4) === "EXIF") {
+      if (offset + 8 + size > bytes.length) return "not-reached";
       let tiff = bytes.subarray(offset + 8, offset + 8 + size);
       if (tiff.toString("latin1", 0, 6) === EXIF_APP1_PREFIX) tiff = tiff.subarray(6);
       return readExifOrientation(tiff);
     }
     offset += 8 + size + (size % 2);
   }
-  return null;
+  return offset + 8 > fileEnd ? null : "not-reached";
 }

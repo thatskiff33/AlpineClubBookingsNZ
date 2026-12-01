@@ -622,6 +622,46 @@ describe("{{photo-gallery: <folder>}} website-sized copies (#4935)", () => {
     expect(image).toMatchObject({ width: 900, height: 1200 });
   });
 
+  // #5360: a phone portrait is landscape pixels plus an EXIF Orientation the
+  // cleaner keeps; the lightbox is given the size it displays at, not the
+  // stored one, or it stretches the photo.
+  it("gives a photo turned by its EXIF Orientation its displayed size, copies included", async () => {
+    const bytes = await sharp({
+      create: { width: 2000, height: 1500, channels: 3, background: "#335577" },
+    })
+      .withMetadata({ orientation: 6 })
+      .jpeg()
+      .toBuffer();
+    await fs.writeFile(path.join(absDir, "portrait.jpg"), bytes);
+    await writeImageDerivatives(bytes, absDir, "portrait.jpg");
+
+    const [image] = await galleryImages();
+    expect(image).toMatchObject({ width: 1500, height: 2000 });
+    expect(image?.copies?.length).toBeGreaterThan(0);
+    for (const copy of image?.copies ?? []) {
+      expect(copy.height).toBeGreaterThan(copy.width);
+    }
+  });
+
+  it("reads on to a WebP's Orientation, which follows its picture data", async () => {
+    // Noise, so the picture data alone outruns the first 64 KB read.
+    const noise = Buffer.alloc(300 * 200 * 3);
+    let seed = 1;
+    for (let i = 0; i < noise.length; i += 1) {
+      seed = (Math.imul(seed, 1103515245) + 12345) >>> 0;
+      noise[i] = seed >>> 24;
+    }
+    const bytes = await sharp(noise, { raw: { width: 300, height: 200, channels: 3 } })
+      .withMetadata({ orientation: 8 })
+      .webp({ lossless: true })
+      .toBuffer();
+    expect(bytes.indexOf(Buffer.from("EXIF", "ascii"))).toBeGreaterThan(64 * 1024);
+    await fs.writeFile(path.join(absDir, "turned.webp"), bytes);
+
+    const [image] = await galleryImages();
+    expect(image).toMatchObject({ width: 200, height: 300 });
+  });
+
   it("does not open the copies folder as a gallery", async () => {
     const bytes = await store("lodge.jpg", 2000, 1500);
     await writeImageDerivatives(bytes, absDir, "lodge.jpg");

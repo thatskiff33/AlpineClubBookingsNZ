@@ -1,6 +1,10 @@
 import { crc32 } from "node:zlib";
 
-import { orientationOnlyExif, readExifOrientation } from "@/lib/image-metadata-exif";
+import {
+  orientationOnlyExif,
+  readExifOrientation,
+  type OrientationReading,
+} from "@/lib/image-metadata-exif";
 
 /**
  * Hidden-data removal for PNG images, behind `stripImageMetadata` in
@@ -68,18 +72,22 @@ function pngChunk(type: string, data: Buffer): Buffer {
 }
 
 /**
- * The Orientation a PNG displays with: that of an `eXIf` chunk before the
- * picture data (#5360), where the PNG specification puts it and browsers read
- * it. `null` for none, or when the walk cannot reach one.
+ * The Orientation a PNG displays with: that of its first `eXIf` chunk before
+ * the picture data (#5360), the one `stripPngMetadata` keeps, where the PNG
+ * specification puts it and browsers read it. `"not-reached"` when `bytes` end
+ * before the picture data does; `null` for none.
  */
-export function readPngOrientation(bytes: Buffer): number | null {
+export function readPngOrientation(bytes: Buffer): OrientationReading {
   let offset = 8; // the signature
   while (offset + 8 <= bytes.length) {
     const len = bytes.readUInt32BE(offset);
     const type = bytes.toString("ascii", offset + 4, offset + 8);
     if (type === "IDAT" || type === "IEND") return null;
-    if (type === "eXIf") return readExifOrientation(bytes.subarray(offset + 8, offset + 8 + len));
+    if (type === "eXIf") {
+      if (offset + 8 + len > bytes.length) return "not-reached";
+      return readExifOrientation(bytes.subarray(offset + 8, offset + 8 + len));
+    }
     offset += 12 + len;
   }
-  return null;
+  return "not-reached";
 }

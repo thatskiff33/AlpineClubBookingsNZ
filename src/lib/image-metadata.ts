@@ -1,10 +1,14 @@
 import { must } from "@/lib/indexed-access";
 import { stripAvifMetadata } from "@/lib/image-metadata-avif";
 import { stripGifMetadata } from "@/lib/image-metadata-gif";
-import { stripJpegMetadata } from "@/lib/image-metadata-jpeg";
-import { stripPngMetadata } from "@/lib/image-metadata-png";
+import {
+  orientationSwapsSides,
+  type OrientationReading,
+} from "@/lib/image-metadata-exif";
+import { readJpegOrientation, stripJpegMetadata } from "@/lib/image-metadata-jpeg";
+import { readPngOrientation, stripPngMetadata } from "@/lib/image-metadata-png";
 import { stripSvgMetadata } from "@/lib/image-metadata-svg";
-import { stripWebpMetadata } from "@/lib/image-metadata-webp";
+import { readWebpOrientation, stripWebpMetadata } from "@/lib/image-metadata-webp";
 
 /**
  * Shared constants and helpers for the database-backed image library
@@ -314,33 +318,92 @@ function extractSvgDimensions(bytes: Buffer): ImageDimensions | null {
   return null;
 }
 
+function extractStoredDimensions(
+  bytes: Buffer,
+  contentType: AllowedMediaImageContentType,
+): ImageDimensions | null {
+  switch (contentType) {
+    case "image/png":
+      return extractPngDimensions(bytes);
+    case "image/gif":
+      return extractGifDimensions(bytes);
+    case "image/jpeg":
+      return extractJpegDimensions(bytes);
+    case "image/webp":
+      return extractWebpDimensions(bytes);
+    case "image/svg+xml":
+      return extractSvgDimensions(bytes);
+    default:
+      return null;
+  }
+}
+
+/** The EXIF Orientation the image is drawn with: only JPEG, PNG and WebP keep one. */
+function readOrientation(
+  bytes: Buffer,
+  contentType: AllowedMediaImageContentType,
+): OrientationReading {
+  switch (contentType) {
+    case "image/jpeg":
+      return readJpegOrientation(bytes);
+    case "image/png":
+      return readPngOrientation(bytes);
+    case "image/webp":
+      return readWebpOrientation(bytes);
+    default:
+      return null;
+  }
+}
+
 /**
- * Best-effort dimension extraction for formats where it is cheap to do
- * without an image-processing dependency. Returns null when the format
- * isn't supported (AVIF) or the bytes can't be parsed.
+ * An image's size measured from the first bytes of its file. `complete` is
+ * false when what decides the DISPLAYED size may lie past the end of `bytes`:
+ * a JPEG frame header not yet found, or an EXIF Orientation not yet reached (a
+ * WebP keeps it after the picture data). A caller reading part of a file reads
+ * more then; on a whole file, an unreached Orientation counts as upright.
+ */
+export type ImageStartMeasurement = {
+  dimensions: ImageDimensions | null;
+  complete: boolean;
+};
+
+/**
+ * The size an image DISPLAYS at, from the first bytes of its file (or all of
+ * them): the stored width and height, swapped when the EXIF Orientation the
+ * cleaner keeps turns the picture a quarter turn (#5360). Browsers apply that
+ * Orientation, so the stored sides would stretch a phone portrait wherever the
+ * size is given ahead of the picture (the gallery lightbox, `<img>` width and
+ * height).
+ */
+export function measureImageStart(
+  bytes: Buffer,
+  contentType: AllowedMediaImageContentType,
+): ImageStartMeasurement {
+  try {
+    const stored = extractStoredDimensions(bytes, contentType);
+    const orientation = readOrientation(bytes, contentType);
+    const reached = orientation !== "not-reached";
+    const swaps = reached && orientationSwapsSides(orientation);
+    return {
+      dimensions: stored && swaps ? { width: stored.height, height: stored.width } : stored,
+      complete: reached && (stored !== null || contentType !== "image/jpeg"),
+    };
+  } catch {
+    return { dimensions: null, complete: contentType !== "image/jpeg" };
+  }
+}
+
+/**
+ * Best-effort DISPLAYED dimensions of a whole image file (see
+ * `measureImageStart`), for formats where it is cheap to do without an
+ * image-processing dependency. Returns null when the format isn't supported
+ * (AVIF) or the bytes can't be parsed.
  */
 export function extractImageDimensions(
   bytes: Buffer,
   contentType: AllowedMediaImageContentType,
 ): ImageDimensions | null {
-  try {
-    switch (contentType) {
-      case "image/png":
-        return extractPngDimensions(bytes);
-      case "image/gif":
-        return extractGifDimensions(bytes);
-      case "image/jpeg":
-        return extractJpegDimensions(bytes);
-      case "image/webp":
-        return extractWebpDimensions(bytes);
-      case "image/svg+xml":
-        return extractSvgDimensions(bytes);
-      default:
-        return null;
-    }
-  } catch {
-    return null;
-  }
+  return measureImageStart(bytes, contentType).dimensions;
 }
 
 /**

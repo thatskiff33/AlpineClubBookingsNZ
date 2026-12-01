@@ -10,6 +10,7 @@ import {
   MAX_MEDIA_IMAGE_BYTES,
   detectImageContentType,
   extractImageDimensions,
+  measureImageStart,
   mediaImageServingUrl,
   sanitiseMediaImageFilename,
   IMAGE_NOT_CLEAN_MESSAGE,
@@ -265,6 +266,58 @@ describe("extractImageDimensions — WebP (VP8X)", () => {
     expect(
       extractImageDimensions(buildWebpVp8x(16384, 16384), "image/webp"),
     ).toEqual({ width: 16384, height: 16384 });
+  });
+});
+
+// A phone stores a portrait as landscape pixels plus an EXIF Orientation the
+// cleaner keeps; browsers draw it turned, so the recorded size must be the
+// turned one or the gallery lightbox stretches it (#5360). sharp's
+// `autoOrient` is the independent oracle for the displayed size.
+describe("extractImageDimensions — displayed size under an EXIF Orientation (#5360)", () => {
+  async function orientedPhoto(format: "jpeg" | "png" | "webp", orientation: number) {
+    const photo = await sharp({ create: { width: 6, height: 4, channels: 3, background: "red" } })
+      .withMetadata({ orientation })
+      .toFormat(format)
+      .toBuffer();
+    const cleaned = stripImageMetadata(photo, `image/${format}`);
+    expect(cleaned.ok).toBe(true);
+    return cleaned.bytes;
+  }
+
+  const cases = (["jpeg", "png", "webp"] as const).flatMap((format) =>
+    [1, 2, 3, 4, 5, 6, 7, 8].map((orientation) => [format, orientation] as const),
+  );
+
+  it.each(cases)("records a cleaned %s with Orientation %i at the size it displays", async (format, orientation) => {
+    const bytes = await orientedPhoto(format, orientation);
+    const { autoOrient } = await sharp(bytes).metadata();
+
+    expect(extractImageDimensions(bytes, `image/${format}`)).toEqual(autoOrient);
+    expect(autoOrient).toEqual(orientation >= 5 ? { width: 4, height: 6 } : { width: 6, height: 4 });
+  });
+
+  it("asks for more of a WebP whose Orientation lies past the bytes read, then swaps", async () => {
+    const bytes = await orientedPhoto("webp", 6);
+    const exifAt = bytes.indexOf(Buffer.from("EXIF", "ascii"));
+    expect(exifAt).toBeGreaterThan(30); // after the picture data
+
+    expect(measureImageStart(bytes.subarray(0, exifAt), "image/webp")).toEqual({
+      dimensions: { width: 6, height: 4 },
+      complete: false,
+    });
+    expect(measureImageStart(bytes, "image/webp")).toEqual({
+      dimensions: { width: 4, height: 6 },
+      complete: true,
+    });
+  });
+
+  it("treats an upright WebP's start as complete: there is no Orientation to find", async () => {
+    const bytes = await orientedPhoto("webp", 1);
+
+    expect(measureImageStart(bytes.subarray(0, 30), "image/webp")).toEqual({
+      dimensions: { width: 6, height: 4 },
+      complete: true,
+    });
   });
 });
 
