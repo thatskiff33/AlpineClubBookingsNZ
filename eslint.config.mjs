@@ -1103,7 +1103,7 @@ export const APP_ORIGIN_ENV_READERS = [
   {
     file: "src/lib/webauthn-relying-party.ts",
     reason:
-      "The passkey relying party: its id is the setting's hostname, and a passkey must refuse to register when the setting is missing or unusable rather than fall back to an address.",
+      "The passkey relying party (`INV-AUTH-009`): its id must stay byte-identical to what existing passkeys were registered under, so it reads the setting as written rather than through the origin helper.",
   },
   {
     file: "src/lib/session-idle-expiry.ts",
