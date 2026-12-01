@@ -442,11 +442,15 @@ jobs:
           sudo systemctl stop systemd-timesyncd || true
           sudo date -u -s "$TARGET"
           # Where the clock was parked, on the wall clock and on uptime (which
-          # no wall-clock change moves), for the end-of-run check (#5362).
+          # no wall-clock change moves), read together straight after the
+          # shift, for the end-of-run check (#5362). The wall clock is read,
+          # not worked out from $TARGET: a relative instant such as
+          # "+1 month" would resolve against the already-shifted clock.
+          PARKED_EPOCH="$(date -u +%s)"
           read -r PARKED_UPTIME _ < /proc/uptime
           {
             echo "target=$TARGET"
-            echo "parked_epoch=$(date -u -d "$TARGET" +%s)"
+            echo "parked_epoch=$PARKED_EPOCH"
             echo "parked_uptime=$PARKED_UPTIME"
           } >> "$GITHUB_OUTPUT"
 

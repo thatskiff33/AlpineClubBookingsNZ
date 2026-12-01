@@ -46,8 +46,15 @@ describe("the rollover proof's end-of-run clock check (#5362)", () => {
       PARKED_EPOCH_SECONDS: "${{ steps.shift.outputs.parked_epoch }}",
       PARKED_UPTIME_SECONDS: "${{ steps.shift.outputs.parked_uptime }}",
     });
-    expect(steps[shift].run).toMatch(/echo "parked_epoch=\$\(date -u -d "\$TARGET" \+%s\)"/);
-    expect(steps[shift].run).toMatch(/read -r PARKED_UPTIME _ < \/proc\/uptime/);
+    // Both readings are taken straight after the shift, from the clock itself:
+    // never worked out from the target, which may be relative to the shifted clock.
+    const lines = steps[shift].run.split("\n").map((line) => line.trim());
+    const shifted = lines.indexOf('sudo date -u -s "$TARGET"');
+    expect(shifted).toBeGreaterThan(-1);
+    const epochAt = lines.indexOf('PARKED_EPOCH="$(date -u +%s)"');
+    const uptimeAt = lines.indexOf("read -r PARKED_UPTIME _ < /proc/uptime");
+    expect(epochAt > shifted && uptimeAt > shifted).toBe(true);
+    expect(lines).toContain('echo "parked_epoch=$PARKED_EPOCH"');
     expect(steps[shift].run).toMatch(/echo "parked_uptime=\$PARKED_UPTIME"/);
   });
 });
