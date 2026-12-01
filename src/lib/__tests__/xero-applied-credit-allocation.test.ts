@@ -204,6 +204,9 @@ const h = vi.hoisted(() => {
         return row ? { id: row.id, amountCents: row.amountCents } : null;
       },
     },
+    // #5204: no overpayment-backed credit here.
+    memberCreditCashAllocation: { findMany: vi.fn(async () => []), findUnique: vi.fn(async () => null), count: vi.fn(async () => 0), aggregate: vi.fn(async () => ({ _sum: { heldCents: null } })), groupBy: vi.fn(async () => []) },
+    memberCreditCashReturn: { groupBy: vi.fn(async () => []), findMany: vi.fn(async () => []) },
     xeroObjectLink: {
       findFirst: async ({ where }: { where: Link }) => {
         const row = state.links.find(
@@ -290,6 +293,7 @@ function noteLot(
     creditType: CreditType.CANCELLATION_REFUND,
     openingCredit: false,
     xeroCreditNoteId,
+    xeroCashCreditId: null,
     remainingCents,
   };
 }
@@ -300,6 +304,7 @@ function adminLot(id: string, remainingCents: number): AppliedCreditLot {
     creditType: CreditType.ADMIN_ADJUSTMENT,
     openingCredit: false,
     xeroCreditNoteId: null,
+    xeroCashCreditId: null,
     remainingCents,
   };
 }
@@ -311,6 +316,7 @@ function restoredLot(id: string, remainingCents: number): AppliedCreditLot {
     creditType: CreditType.CANCELLATION_REFUND,
     openingCredit: false,
     xeroCreditNoteId: null,
+    xeroCashCreditId: null,
     remainingCents,
   };
 }
@@ -378,6 +384,7 @@ describe("planAppliedCreditAllocation (#1620 allocate-existing)", () => {
       creditType: CreditType.ADMIN_ADJUSTMENT,
       openingCredit: false,
       xeroCreditNoteId: "cn-grant",
+      xeroCashCreditId: null,
       remainingCents: 2000,
     };
     const plan = planAppliedCreditAllocation([stamped, adminLot("legacy", 1000)], 3000);

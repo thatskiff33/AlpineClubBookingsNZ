@@ -44,7 +44,7 @@ import { createAuditLog } from "./audit";
 import { bookingOwner } from "@/lib/booking-owner";
 import { syncBookingLedgerCredits } from "@/lib/booking-ledger-credit-sync";
 import { deriveBookingAppliedCreditCents, lockMemberCreditLedger } from "./member-credit";
-import { unallocatedAppliedCents } from "./xero-applied-credit-ledger-state";
+import { unallocatedAppliedCents, UNSTAMPED_APPLIED_CREDIT } from "./xero-applied-credit-ledger-state";
 import { assertNoAppliedCreditDeallocationFence } from "./xero-applied-credit-operation-serialization";
 import { findFundingLotsForNote, sliceHeldInXero } from "./xero-applied-credit-slice-lookup";
 import { CREDIT_SPENT_OUTSIDE_APP_REASON_PREFIX } from "./xero-operation-resolution";
@@ -296,7 +296,7 @@ export async function convergeCreditNoteSpentOutsideApp(input: ConvergeInput): P
     // release.
     if ((await unallocatedAppliedCents(bookingId, tx)) === 0) {
       await tx.memberCredit.updateMany({
-        where: { appliedToBookingId: bookingId, type: CreditType.BOOKING_APPLIED, xeroCreditNoteId: null },
+        where: { appliedToBookingId: bookingId, type: CreditType.BOOKING_APPLIED, ...UNSTAMPED_APPLIED_CREDIT },
         data: { xeroCreditNoteId: creditNoteId },
       });
     }

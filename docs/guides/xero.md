@@ -429,6 +429,40 @@ next refresh.
 For now the list is for looking only: allocate the money in Xero as before.
 Turning one into member credit is coming in a later release.
 
+**Needs attention.** Once credit backed by one of these documents exists, the
+app applies it to a booking's invoice in Xero when the member spends it, and
+takes it back off the invoice when the booking is cancelled, expires or is
+reduced. When Xero will not do one of those, the page lists it under **Needs
+attention**, above the table, with:
+
+- what went wrong, in the failed operation's own words;
+- the amount, the document and the member;
+- **Open booking**, and **Retry in Xero operations** where there is an
+  operation to retry.
+
+A document with something under **Needs attention** stays on the list even
+when Xero shows it fully used. The most likely message is:
+
+> Xero could not return this credit because the accounting period is locked or
+> closed. Finance needs to resolve this in Xero, then retry. The invoice has
+> not been cleared.
+
+The member already has their credit back in the app. What is unfinished is
+Xero: the overpayment is still applied to the cancelled booking's invoice, and
+the app holds back the credit note that would clear that invoice until the
+credit is returned, so the invoice is never cleared twice. Move the lock date
+or reopen the period in Xero, then retry the operation under **Xero →
+Operations**. The app does not retry a refusal like this by itself. Any other
+refusal shows Xero's own reason: fix that in Xero, then retry the same way.
+
+The booking repair check (`pnpm run xero:booking-repair --dry-run`) names the
+same bookings: `CASH_CREDIT_RETURN_FAILED` for a return that failed,
+`CASH_CREDIT_SPEND_UNCONFIRMED` for credit a booking holds that Xero has not
+applied (the document is on a different contact, or was used or voided in Xero
+first), and `CASH_CREDIT_XERO_ALLOCATION_UNRESOLVED`, a report-only note of
+credit the app's records show still applied in Xero with nothing left to
+return it.
+
 ### Manage auto-grouping (Xero member grouping)
 
 1. **Xero member grouping** (`/admin/xero/member-grouping`, also linked from the

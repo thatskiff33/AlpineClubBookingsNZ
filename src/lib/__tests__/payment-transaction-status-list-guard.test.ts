@@ -314,7 +314,7 @@ describe("INV-SSOT: captured Payment and PaymentTransaction status guard (#3606,
     );
     expect(unregisteredAggregateCapturedStatusReaders(files)).toEqual([]);
     expect(crossedStatusAuthorityCalls(files)).toEqual([]);
-  }, 15000);
+  }, CENSUS_TIMEOUT_MS);
 
   it("rejects either predicate handed the other receiver", () => {
     expect(crossedStatusAuthorityCalls([

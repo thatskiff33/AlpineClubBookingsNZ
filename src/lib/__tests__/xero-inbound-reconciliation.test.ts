@@ -35,6 +35,9 @@ const mocks = vi.hoisted(() => ({
   memberCreditNoteAllocationAggregate: vi.fn(),
   memberCreditNoteAllocationFindMany: vi.fn(),
   memberCreditNoteAllocationFindFirst: vi.fn(),
+  // #5204: the app's own overpayment allocations on the paid invoice.
+  appCashPaymentFindMany: vi.fn(),
+  appCashSliceFindMany: vi.fn(),
   linkFindMany: vi.fn(),
   linkFindFirst: vi.fn(),
   linkUpdateMany: vi.fn(),
@@ -200,6 +203,7 @@ vi.mock("@/lib/prisma", () => ({
       // #4705: whether an applied slice records the note, before the inbound stamp.
       findFirst: mocks.memberCreditNoteAllocationFindFirst,
     },
+    memberCreditCashAllocation: { findMany: mocks.appCashSliceFindMany },
     xeroObjectLink: {
       // #4447: the snapshot read and the unlisted-allocation retire are new
       // reads. They answer [] here, without taking a slot from the ordered
@@ -254,7 +258,12 @@ vi.mock("@/lib/prisma", () => ({
       // source, answers none here, without taking a slot from the ordered
       // `paymentFindMany` queue the cases below set up.
       // #5289 C: so does its read by the settle's rule (`bankTransferPaymentIdsOfInvoices`).
+      // #5204: the read of the invoice's booking for the app's own overpayment
+      // allocations (`loadInvoiceAppCashAllocations`) has its own answer too.
       findMany: (args: { where?: Record<string, unknown>; select?: Record<string, unknown> }) =>
+        args?.select?.bookingId === true && Object.keys(args.select).length === 1 && typeof args?.where?.xeroInvoiceId === "string"
+          ? mocks.appCashPaymentFindMany(args)
+          :
         (args?.select?.source === true && args?.where?.xeroInvoiceId !== undefined) ||
         (args?.select?.xeroInvoiceId === true && args?.where?.source === "INTERNET_BANKING" && Array.isArray(args?.where?.OR))
           ? Promise.resolve([])
@@ -562,6 +571,8 @@ describe("processStoredXeroInboundEvents", () => {
     });
     mocks.memberCreditNoteAllocationFindMany.mockResolvedValue([]);
     mocks.memberCreditNoteAllocationFindFirst.mockResolvedValue(null);
+    mocks.appCashPaymentFindMany.mockResolvedValue([]);
+    mocks.appCashSliceFindMany.mockResolvedValue([]);
     mocks.inboundUpdateMany.mockResolvedValue({ count: 1 });
     mocks.xeroSyncOperationFindMany.mockResolvedValue([]);
     mocks.xeroSyncCursorFindUnique.mockResolvedValue(null);
@@ -661,6 +672,8 @@ describe("processStoredXeroInboundEvents", () => {
         memberCreditNoteAllocation: {
           aggregate: mocks.memberCreditNoteAllocationAggregate,
         },
+        // #5204: no overpayment slices on these bookings, so nothing beyond the note allocations is covered.
+        memberCreditCashAllocation: { findMany: async () => [] },
         xeroSyncOperation: {
           findMany: mocks.txOperationFindMany,
         },
@@ -2092,7 +2105,11 @@ describe("processStoredXeroInboundEvents", () => {
             // #3792: read and written by the applied-credit restore.
             findMany: mocks.memberCreditFindMany,
             createMany: mocks.memberCreditCreateMany,
+            // #5204: the restore then looks up its own row, to hand overpayment cents back with it.
+            findUnique: async () => ({ id: "credit_restored_cap" }),
           },
+          // #5204: this booking was paid with no overpayment-backed credit, so nothing is handed back.
+          memberCreditCashAllocation: { findMany: async () => [] },
           // #3369: the durable record of money the system cannot move itself.
           manualRefundTask: {
             findFirst: mocks.manualRefundTaskFindFirst,
@@ -4746,8 +4763,9 @@ describe("processStoredXeroInboundEvents", () => {
     // Real member money reconciled Xero-side as an Overpayment and allocated
     // to the invoice: amountPaid stays 0 (allocations accrue to
     // amountCredited), but the overpayments collection is present. The app
-    // itself can only produce credit-note allocations, so this can never be
-    // the clearing-note echo — it must settle.
+    // holds no allocation of its own on this invoice (#5204), so this is not
+    // spent member credit and can never be the clearing-note echo — it must
+    // settle.
     mockPendingInternetBankingInboundEvent({
       amountPaid: 0,
       invoicePayments: [],
@@ -4784,6 +4802,81 @@ describe("processStoredXeroInboundEvents", () => {
         mergeMetadata: true,
       }),
     );
+  });
+
+  // #5204: overpayment-backed credit the member spent sits on the invoice as
+  // an overpayment allocation, exactly as the operator's above does. It is
+  // credit, not a receipt.
+  describe("the app's own overpayment allocation (#5204)", () => {
+    const spentCredit = (cents: number) => {
+      mocks.appCashPaymentFindMany.mockResolvedValue([{ bookingId: "booking_ib_gate" }]);
+      mocks.appCashSliceFindMany.mockResolvedValue([
+        { heldCents: cents, returningCents: 0, xeroCashCredit: { xeroDocumentId: "xover_1" } },
+      ]);
+    };
+
+    it("does not settle an invoice only the app's own overpayment allocation cleared", async () => {
+      spentCredit(12345);
+      mockPendingInternetBankingInboundEvent({
+        amountPaid: 0,
+        invoicePayments: [],
+        invoiceOverpayments: [{ overpaymentID: "xover_1", appliedAmount: 123.45, total: 500 }],
+      });
+
+      await expect(processStoredXeroInboundEvents()).resolves.toMatchObject({ succeeded: 1, failed: 0 });
+
+      expect(mocks.appCashPaymentFindMany).toHaveBeenCalledWith({ where: { xeroInvoiceId: "inv_ib_gate" }, select: { bookingId: true } });
+      expect(mocks.appCashSliceFindMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { appliedToBookingId: { in: ["booking_ib_gate"] } } }),
+      );
+      expect(mocks.paymentTransactionCreate).not.toHaveBeenCalled();
+      for (const [args] of mocks.paymentTransactionUpdateMany.mock.calls) {
+        expect(args.data.status).toBeUndefined();
+      }
+      expect(mocks.bookingUpdate).not.toHaveBeenCalled();
+      expect(mocks.memberCreditCreate).not.toHaveBeenCalled();
+      expect(sendBookingConfirmedEmail).not.toHaveBeenCalled();
+      expect(mocks.auditLogCreate).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          action: "xero.invoice.reconciled",
+          metadata: expect.objectContaining({
+            internetBankingPaymentSync: expect.objectContaining({ skippedNoCashEvidencePayments: 1, paidInternetBankingBookings: 0 }),
+          }),
+        }),
+      });
+    });
+
+    it("records the transfer alone as the receipt when spent credit covers the rest of the invoice", async () => {
+      // $123.45 booking: $23.45 of overpayment-backed credit spent, $100.00 transferred.
+      spentCredit(2345);
+      mockPendingInternetBankingInboundEvent({
+        amountPaid: 100.0,
+        invoicePayments: [{ paymentID: "xpay_ib_gate", amount: 100.0, status: "AUTHORISED" }],
+        invoiceOverpayments: [{ overpaymentID: "xover_1", appliedAmount: 23.45, total: 500 }],
+      });
+      mocks.txPaymentTransactionFindMany.mockResolvedValue([
+        { kind: "PRIMARY", source: "INTERNET_BANKING", status: "PENDING", amountCents: 12345, refundedAmountCents: 0 },
+      ]);
+      mocks.paymentTransactionUpdateMany.mockResolvedValue({ count: 1 });
+
+      await expect(processStoredXeroInboundEvents()).resolves.toMatchObject({ succeeded: 1, failed: 0 });
+
+      expect(mocks.paymentTransactionUpdateMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({ paymentId: "pay_ib_gate", kind: "PRIMARY", source: "INTERNET_BANKING" }),
+          data: expect.objectContaining({ status: "SUCCEEDED", amountCents: 10000 }),
+        }),
+      );
+    });
+
+    it("reads nothing about its own allocations for an invoice that lists no overpayment or prepayment", async () => {
+      mockPendingInternetBankingInboundEvent({ amountPaid: 123.45 });
+
+      await expect(processStoredXeroInboundEvents()).resolves.toMatchObject({ succeeded: 1, failed: 0 });
+
+      expect(mocks.appCashPaymentFindMany).not.toHaveBeenCalled();
+      expect(mocks.appCashSliceFindMany).not.toHaveBeenCalled();
+    });
   });
 
   it("clears the primary-invoice allocation count once Xero lists none, so the audit judges the receipt again (#4095 item 9)", async () => {

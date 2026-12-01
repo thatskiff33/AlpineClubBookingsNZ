@@ -136,6 +136,9 @@ vi.mock("@/lib/prisma", () => ({
       findUnique: mocks.creditNoteAllocationFindUnique,
       findMany: mocks.creditNoteAllocationFindMany,
     },
+    // #5204: the engine also reads overpayment slices and their returns. None here.
+    memberCreditCashAllocation: { groupBy: async () => [], findMany: async () => [], findUnique: async () => null, count: async () => 0 },
+    memberCreditCashReturn: { groupBy: async () => [], findMany: async () => [] },
     xeroSyncOperation: { update: mocks.xeroSyncOperationUpdate, findMany: mocks.xeroSyncOperationFindMany },
     membershipSubscriptionCharge: {
       findUnique: mocks.chargeFindUnique,
@@ -213,6 +216,8 @@ vi.mock("@/lib/xero-applied-credit-operation-serialization", async (importOrigin
   assertNoAppliedCreditDeallocationFence: mocks.assertNoAppliedCreditDeallocationFence,
   // #3809: an edit's note waits on a deallocation; none is on its way here.
   findUnconvergedAppliedCreditDeallocation: async () => null,
+  // #5204: a clearing note waits on an unfinished overpayment return; none here.
+  findUnfinishedCashCreditReturn: async () => null,
 }));
 
 vi.mock("@/lib/xero-contacts", () => ({
@@ -681,7 +686,8 @@ describe.each(CLUB_DAY_CASES)(
       // #4220: the one lot loader groups the rows it reads by member.
       mocks.memberCreditFindMany.mockResolvedValue([
         // #4988: `openingCreditBatchId` is selected and always returned; null means not an opening credit.
-        { id: "lot_1", memberId: "mem_1", amountCents: 5000, xeroCreditNoteId: null, openingCreditBatchId: null },
+        // #5204: `xeroCashCreditId` likewise; null means not backed by an overpayment.
+        { id: "lot_1", memberId: "mem_1", amountCents: 5000, xeroCreditNoteId: null, openingCreditBatchId: null, xeroCashCreditId: null },
       ]);
       mocks.creditNoteAllocationGroupBy.mockResolvedValue([]);
       mocks.transaction.mockImplementation(async (run: (tx: unknown) => unknown) =>
@@ -704,6 +710,9 @@ describe.each(CLUB_DAY_CASES)(
             findUnique: mocks.creditNoteAllocationFindUnique,
             findMany: mocks.creditNoteAllocationFindMany,
           },
+          // #5204: the lot loader and the engine also read overpayment slices and their returns. None here.
+          memberCreditCashAllocation: { groupBy: async () => [], findMany: async () => [], findUnique: async () => null, count: async () => 0 },
+          memberCreditCashReturn: { groupBy: async () => [], findMany: async () => [] },
         }),
       );
       mocks.retryXeroWriteWithContactRepair.mockRejectedValue(new Error(SENTINEL));
