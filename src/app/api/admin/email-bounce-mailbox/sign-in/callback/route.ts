@@ -38,7 +38,7 @@ export async function GET(request: NextRequest) {
     const response = NextResponse.redirect(url);
     // One use: the cookie goes whatever happened.
     response.cookies.set(BOUNCE_MAILBOX_SIGN_IN_STATE_COOKIE, "", {
-      ...getOAuthStateCookieOptions(BOUNCE_MAILBOX_SIGN_IN_COOKIE_PATH, request.url),
+      ...getOAuthStateCookieOptions(BOUNCE_MAILBOX_SIGN_IN_COOKIE_PATH),
       maxAge: 0,
     });
     return response;

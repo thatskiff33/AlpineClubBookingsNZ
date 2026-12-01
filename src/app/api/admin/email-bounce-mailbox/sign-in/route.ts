@@ -82,7 +82,7 @@ export async function POST(request: Request) {
     response.cookies.set(
       BOUNCE_MAILBOX_SIGN_IN_STATE_COOKIE,
       started.state,
-      getOAuthStateCookieOptions(BOUNCE_MAILBOX_SIGN_IN_COOKIE_PATH, request.url),
+      getOAuthStateCookieOptions(BOUNCE_MAILBOX_SIGN_IN_COOKIE_PATH),
     );
     return response;
   } catch (error) {
