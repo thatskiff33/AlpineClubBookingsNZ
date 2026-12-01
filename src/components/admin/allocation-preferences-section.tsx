@@ -332,7 +332,7 @@ export function AllocationPreferencesSection({
         className="focus:outline-none"
       >
         <CardHeader className="flex flex-row items-center justify-between">
-          <CardTitle {...section.titleProps} className="text-base">
+          <CardTitle headingLevel={2} {...section.titleProps} className="text-base">
             Allocation preferences
           </CardTitle>
           {draft && !section.editing ? (
@@ -594,7 +594,7 @@ export function AllocationPreferencesPanel({
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="text-base">Allocation preferences</CardTitle>
+        <CardTitle headingLevel={2} className="text-base">Allocation preferences</CardTitle>
       </CardHeader>
       <CardContent className="text-sm text-muted-foreground">
         {scopeReason(scope)}

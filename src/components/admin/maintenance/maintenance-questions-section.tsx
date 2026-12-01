@@ -254,7 +254,7 @@ export function MaintenanceQuestionsSection() {
       <Card {...section.sectionRegionProps}>
         <CardHeader className="flex flex-row items-start justify-between gap-3">
           <div>
-            <CardTitle {...section.titleProps}>What the form asks</CardTitle>
+            <CardTitle headingLevel={2} {...section.titleProps}>What the form asks</CardTitle>
             <CardDescription>
               Both the members&apos; form and the QR one ask these, in this order,
               after &quot;what needs fixing?&quot;. Up to {MAX_MAINTENANCE_QUESTIONS}.

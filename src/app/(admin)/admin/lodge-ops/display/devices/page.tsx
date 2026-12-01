@@ -313,7 +313,7 @@ export default function AdminDisplayDevicesPage() {
 
       <Card>
         <CardHeader>
-          <CardTitle>Setting up a screen</CardTitle>
+          <CardTitle headingLevel={2}>Setting up a screen</CardTitle>
         </CardHeader>
         <CardContent className="space-y-2 text-sm">
           <p>
@@ -343,7 +343,7 @@ export default function AdminDisplayDevicesPage() {
 
       <Card>
         <CardHeader>
-          <CardTitle>Add a display device</CardTitle>
+          <CardTitle headingLevel={2}>Add a display device</CardTitle>
         </CardHeader>
         <CardContent className="flex flex-wrap items-end gap-3">
           <div className="space-y-1">
@@ -388,7 +388,7 @@ export default function AdminDisplayDevicesPage() {
 
       <Card>
         <CardHeader>
-          <CardTitle>Devices</CardTitle>
+          <CardTitle headingLevel={2}>Devices</CardTitle>
         </CardHeader>
         <CardContent>
           {loading && <p className="text-muted-foreground text-sm">Loading…</p>}
