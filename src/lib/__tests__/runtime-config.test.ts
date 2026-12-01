@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { configuredAppOrigin } from "@/config/app-origin";
 import {
   getAuthSecret,
   getAuthTrustHost,
@@ -89,6 +90,25 @@ describe("runtime-config", () => {
       "NEXTAUTH_URL must be a valid http(s) URL",
       "AUTH_TRUST_HOST must be true or false",
     ]);
+  });
+
+  // #5499: the boot check and link building must judge NEXTAUTH_URL by one
+  // rule, or boot passes while every email link silently falls back to
+  // localhost, or refuses a setting the links would have used.
+  it.each([
+    "https://example.org/",
+    "  https://example.org/bookings/  ",
+    "not-a-url",
+    "ftp://example.org",
+    "javascript:alert(1)",
+    "https://",
+  ])("calls NEXTAUTH_URL %j valid exactly when links get an origin from it", (setting) => {
+    process.env.AUTH_SECRET = "secret";
+    process.env.CRON_SECRET = "cron-secret";
+    process.env.NEXTAUTH_URL = setting;
+
+    expect(getRuntimeConfigIssues().includes("NEXTAUTH_URL must be a valid http(s) URL"))
+      .toBe(configuredAppOrigin() === null);
   });
 
   it("returns an ok check when the critical runtime config is present", () => {

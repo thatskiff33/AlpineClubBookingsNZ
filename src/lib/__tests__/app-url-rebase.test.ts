@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { configuredAppOrigin } from "@/config/app-origin";
 import { getAppBaseUrl, rebaseOntoAppOrigin } from "@/lib/app-url";
 
 /**
@@ -25,6 +26,29 @@ describe("the site's own origin", () => {
       (getAppBaseUrl as (...args: unknown[]) => string)("https://evil.example")
     ).toBe("https://club.example");
   });
+
+  // #5499: every link is `${origin}/path`, so the origin must be bare whatever
+  // the operator typed; a trailing slash used to double up in emails.
+  it.each([
+    ["https://club.example/", "https://club.example"],
+    ["  https://club.example//  ", "https://club.example"],
+    ["https://club.example/bookings/", "https://club.example"],
+    ["https://club.example:8443/x?y=1#z", "https://club.example:8443"],
+  ])("reduces the setting %j to its origin", (setting, origin) => {
+    process.env.NEXTAUTH_URL = setting;
+    expect(getAppBaseUrl()).toBe(origin);
+    expect(configuredAppOrigin()).toBe(origin);
+    expect(`${getAppBaseUrl()}/admin`).not.toMatch(/[^:]\/\//);
+  });
+
+  it.each(["", "   ", "club.example", "ftp://club.example", "javascript:alert(1)"])(
+    "configures no origin for the unusable setting %j",
+    (setting) => {
+      process.env.NEXTAUTH_URL = setting;
+      expect(configuredAppOrigin()).toBeNull();
+      expect(getAppBaseUrl()).toBe("http://localhost:3000");
+    },
+  );
 
   it("uses the built-in default when nothing is configured, never a request", () => {
     delete process.env.NEXTAUTH_URL;

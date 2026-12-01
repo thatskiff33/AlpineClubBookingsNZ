@@ -22,6 +22,7 @@ import { sendEmail } from "./core";
 import { buildTokenLink } from "@/lib/email-token-links";
 import { renderEmailHtml } from "@/lib/email-theme";
 import { emailClubDateTime } from "@/lib/email-templates-club-time";
+import { getAppBaseUrl } from "@/lib/app-url";
 
 // ---- Family group emails ----
 
@@ -30,7 +31,7 @@ export async function sendFamilyGroupInvitationEmail(
   inviterName: string,
   groupName: string,
 ) {
-  const baseUrl = process.env.NEXTAUTH_URL || "http://localhost:3000";
+  const baseUrl = getAppBaseUrl();
   const profileUrl = `${baseUrl}/profile`;
 
   await sendEmail({
@@ -246,7 +247,7 @@ export async function sendPartnerLinkRequestEmail(
   email: string,
   requesterName: string,
 ) {
-  const baseUrl = process.env.NEXTAUTH_URL || "http://localhost:3000";
+  const baseUrl = getAppBaseUrl();
   const profileUrl = `${baseUrl}/profile`;
 
   await sendEmail({

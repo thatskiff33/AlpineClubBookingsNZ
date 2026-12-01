@@ -27,7 +27,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { BackLink } from "@/components/admin/back-link";
-import { adminHref, adminLink } from "@/lib/admin-hubs";
+import { adminHref, adminLink, getAdminPage } from "@/lib/admin-hubs";
 import { LodgeSettingsLinkCard } from "./_components/lodge-settings-link-card";
 import {
   useAdminAreaEditAccess,
@@ -389,25 +389,22 @@ export default function LodgeConfigurationHubPage() {
     </AdminViewOnlySectionBanner>
   );
 
-  if (loading) {
+  // Until the lodge is read its name, the h1, is unknown: a hidden one (#5216).
+  if (loading || error || !lodge) {
     return (
       <div>
         {viewOnlyBanner}
-        <p className="text-sm text-muted-foreground">Loading lodge...</p>
-      </div>
-    );
-  }
-
-  if (error || !lodge) {
-    return (
-      <div>
-        {viewOnlyBanner}
-        <div className="space-y-4">
-          <p className="text-sm text-destructive" role="alert">
-            {error ?? "Lodge not found."}
-          </p>
-          <BackLink {...adminLink("lodges")} />
-        </div>
+        <h1 className="sr-only">{getAdminPage("lodge-detail").label}</h1>
+        {loading ? (
+          <p className="text-sm text-muted-foreground">Loading lodge...</p>
+        ) : (
+          <div className="space-y-4">
+            <p className="text-sm text-destructive" role="alert">
+              {error ?? "Lodge not found."}
+            </p>
+            <BackLink {...adminLink("lodges")} />
+          </div>
+        )}
       </div>
     );
   }
@@ -446,7 +443,7 @@ export default function LodgeConfigurationHubPage() {
 
       <Card>
         <CardHeader>
-          <CardTitle className="flex items-center gap-2 text-base">
+          <CardTitle headingLevel={2} className="flex items-center gap-2 text-base">
             <KeyRound className="h-4 w-4" />
             Identity
           </CardTitle>
@@ -477,7 +474,7 @@ export default function LodgeConfigurationHubPage() {
 
       <Card>
         <CardHeader>
-          <CardTitle className="flex items-center gap-2 text-base">
+          <CardTitle headingLevel={2} className="flex items-center gap-2 text-base">
             <Gauge className="h-4 w-4" />
             Capacity
           </CardTitle>
@@ -584,7 +581,7 @@ export default function LodgeConfigurationHubPage() {
       {modules.lobbyDisplay === true && (
         <Card>
           <CardHeader className="pb-2">
-            <CardTitle className="flex items-center gap-2 text-base">
+            <CardTitle headingLevel={2} className="flex items-center gap-2 text-base">
               <Monitor className="h-4 w-4" />
               Lobby display
             </CardTitle>
@@ -631,7 +628,7 @@ export default function LodgeConfigurationHubPage() {
           return (
             <Card key={area.key}>
               <CardHeader className="pb-2">
-                <CardTitle className="flex items-center justify-between text-base">
+                <CardTitle headingLevel={2} className="flex items-center justify-between text-base">
                   <span className="flex items-center gap-2">
                     <Icon className="h-4 w-4" />
                     {area.title}

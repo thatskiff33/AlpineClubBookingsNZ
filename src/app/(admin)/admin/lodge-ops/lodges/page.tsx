@@ -367,7 +367,7 @@ export default function AdminLodgesPage() {
       {showForm ? (
         <Card>
           <CardHeader>
-            <CardTitle>{creating ? "Add lodge" : "Edit lodge"}</CardTitle>
+            <CardTitle headingLevel={2}>{creating ? "Add lodge" : "Edit lodge"}</CardTitle>
             <CardDescription>
               The address feeds the public {"{{lodge-address}}"} content token.
               The door code and travel note appear in booking and pre-arrival
