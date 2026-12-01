@@ -823,9 +823,8 @@ export async function applyStripeRefundNoteLinkRepairs(
             });
           }
 
-          const changedLinkIds = new Set([...freshPlan.reactivateLinkIds, ...freshPlan.deactivateLinkIds]);
-          const changedNoteIds = [...new Set(freshPlan.links.filter((link) => changedLinkIds.has(link.linkId)).map((link) => link.xeroObjectId))];
-          return { reactivated, deactivated, changedNoteIds };
+          const changed = new Set([...freshPlan.reactivateLinkIds, ...freshPlan.deactivateLinkIds]);
+          return { reactivated, deactivated, changedNoteIds: [...new Set(freshPlan.links.filter((link) => changed.has(link.linkId)).map((link) => link.xeroObjectId))] };
         }
       );
     } catch (error) {
@@ -852,9 +851,7 @@ export async function applyStripeRefundNoteLinkRepairs(
     reactivatedLinks += outcome.reactivated;
     deactivatedLinks += outcome.deactivated;
     // #5466: a refund-note link switched on or off can move an edit's note onto or off another payment.
-    for (const creditNoteId of outcome.changedNoteIds) {
-      await recountPaymentsSharingNoteAfterCommit(creditNoteId, { writer: "stripe-refund-note-link-repair" });
-    }
+    for (const creditNoteId of outcome.changedNoteIds) await recountPaymentsSharingNoteAfterCommit(creditNoteId, { writer: "stripe-refund-note-link-repair" });
     logger.info(
       {
         paymentId: plan.paymentId,
