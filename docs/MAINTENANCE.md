@@ -2987,8 +2987,13 @@ a stored plan (Stripe refused it once) and a refund of a different amount went
 back after. A dashboard refund made after a row with no stored plan was raised
 counts as part of the row and leaves no gap.
 
-Where **Paid another way** instead answers "asks for more than its payment
-still holds", the charge is not what is short: see procedure C.
+Where the payment as a whole holds less than the row too, but no less than
+the charge, A still settles it: lowering the row to its charge settles both,
+and **Paid another way** and the row's note both name A. Where **Paid another
+way** instead answers "reads as holding less than both this refund and its
+charge", lowering the row to its charge would not settle it: see procedure C.
+One rule decides which (`supersededCloseShortfall`), for the close, the note
+and A alike.
 
 **What it writes.** The row's amount, lowered by exactly the gap; on a row
 with a stored plan, its one unsent slice too, by the same amount. Where the
@@ -3005,8 +3010,10 @@ in two groups. Lowering the row counts them as part of this refund.
   from the booking. A is refused until you have checked: compare what the
   booking's payment still holds with the booking's price, refund any
   difference from the booking in the ordinary way, then apply with
-  `--acknowledge-other-refunds`. The acknowledgement is kept on the audit
-  entry.
+  `--acknowledge-other-refunds <cents>`, giving that share in cents exactly
+  as the dry run prints it. A recomputes the share under its locks and
+  refuses any other figure, so the acknowledgement covers what you checked
+  and nothing that changed since. It is kept on the audit entry.
 - **Given to no card refund** (a Stripe dashboard refund, or one older than
   the refund records). If one was sent for something else the member was
   owed, such as a price decrease after an edit made before #4879, the member
@@ -3020,10 +3027,12 @@ in two groups. Lowering the row counts them as part of this refund.
   not exactly one unsent slice on its own charge (only that shape can be
   lowered exactly);
 - a charge that is not on the row's own payment;
-- a row whose charge holds enough, so the payment as a whole is what is short
-  (procedure C's);
+- a row whose payment as a whole holds less than both the row and its charge
+  (procedure C's, #5656);
+- a charge holding more than the row has to send: there is nothing to lower;
 - part of the gap given to other card refunds, without
-  `--acknowledge-other-refunds`;
+  `--acknowledge-other-refunds <cents>` naming exactly that share, or with a
+  figure where no share went to another row;
 - a journal debt that holds a reservation or already disagrees with the row;
 - a refund on the payment that Stripe failed later and that has not gone back
   to the card: the row's own note says to wait for it (#4492);
@@ -3099,14 +3108,15 @@ never writes:
   proportion to each booking's current value (owner decision, 30 Nov 2026).
   Until that ships nothing closes the row and nothing here writes it; keep
   the report for that issue.
-- **A replaced payment's refund that asks for more than its payment still
-  holds, while its charge holds enough.** **Paid another way** says "asks for
-  more than its payment still holds" and the row's note names procedure C.
-  Money owed back another way on the booking (a hand-back, or another card
-  refund on the payment) is counted first, and the figures cannot say whether
-  that is the same money as this refund or which debt is too large. No
-  procedure settles it yet: take the report to the club's owner, and pay
-  neither until that is decided.
+- **A replaced payment's refund whose payment as a whole reads as holding
+  less than both the row and its charge.** **Paid another way** says "reads as
+  holding less than both this refund and its charge" and the row's note names
+  procedure C. Lowering the row to its charge (A) would not settle it, and the
+  figures do not say which of them is wrong. The tests reach it two ways: an
+  open hand-back on the booking counted first, and a payment's refunded total
+  read above its charges' refunds. Settling it is #5656. Until that ships, no
+  procedure writes it: take the report to the club's owner, and pay nothing
+  until that is decided.
 - **A group refund that names a card payment other than the organiser's**, or
   a replaced payment's refund whose stored plan procedure A cannot lower. Take
   the report to the owner.

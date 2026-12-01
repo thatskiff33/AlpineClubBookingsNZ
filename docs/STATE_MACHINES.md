@@ -6040,8 +6040,9 @@ DEAD -> DEAD          (#5268 developer repair, procedure A: a superseded
                        refund's amountCents, and a stored plan's one unsent
                        slice on its charge, lowered to what its charge holds,
                        where the rest already went back to the card on that
-                       charge; gap refunds another row owns need
-                       --acknowledge-other-refunds; the same locks and claim,
+                       charge (its payment holding no less); gap refunds
+                       another row owns need --acknowledge-other-refunds
+                       <cents> equal to that share; the same locks and claim,
                        also on the amount read; status and attempts unchanged,
                        so "Paid another way" then closes it; the same amount
                        leaves the row's live journal debt; no money, Stripe or
