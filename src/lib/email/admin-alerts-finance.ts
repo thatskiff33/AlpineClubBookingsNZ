@@ -47,10 +47,10 @@ import {
   emailCalendarDayOrUnknown,
 } from "@/lib/email-templates-club-time";
 import type { ClubFormat } from "@/lib/club-format";
-
-// N-04: Admin alert - payment failure
 import { adminHref } from "@/lib/admin-hubs";
 import { getAppBaseUrl } from "@/lib/app-url";
+
+// N-04: Admin alert - payment failure
 export async function sendAdminPaymentFailureAlert(data: {
   memberName: string;
   /**
@@ -130,8 +130,7 @@ export async function sendAdminLateCaptureAutoRefundAlert(data: {
 },
   format: ClubFormat,
 ) {
-  const baseUrl = getAppBaseUrl();
-  const reviewUrl = `${baseUrl}${adminHref("payments")}`;
+  const reviewUrl = `${getAppBaseUrl()}${adminHref("payments")}`;
   const bookingStateLabel = lateCaptureAutoRefundBookingStateLabel(
     data.bookingDeleted,
   );
@@ -202,8 +201,7 @@ export async function sendAdminLateCaptureHandBackConflictAlert(data: {
 },
   format: ClubFormat,
 ) {
-  const baseUrl = getAppBaseUrl();
-  const reviewUrl = `${baseUrl}${adminHref("payments")}`;
+  const reviewUrl = `${getAppBaseUrl()}${adminHref("payments")}`;
   const handBackConflictLabel = lateCaptureHandBackConflictSubjectLabel(
     data.refundSent,
   );
@@ -266,8 +264,7 @@ export async function sendAdminSupersededPaymentRefundAlert(data: {
 },
   format: ClubFormat,
 ): Promise<AdminAlertSendResult> {
-  const baseUrl = getAppBaseUrl();
-  const bookingUrl = `${baseUrl}/bookings/${data.bookingId}`;
+  const bookingUrl = `${getAppBaseUrl()}/bookings/${data.bookingId}`;
 
   return sendToAdmins({
     subject: `Superseded payment auto-refunded: ${data.memberName}`,
@@ -309,8 +306,7 @@ export async function sendAdminDuplicateCaptureRefundAlert(data: {
 },
   format: ClubFormat,
 ) {
-  const baseUrl = getAppBaseUrl();
-  const reviewUrl = `${baseUrl}${adminHref("payments")}`;
+  const reviewUrl = `${getAppBaseUrl()}${adminHref("payments")}`;
 
   await sendToAdmins({
     subject: data.refundFailed
@@ -378,8 +374,7 @@ export async function sendAdminManualSettlementConflictAlert(data: {
 },
   format: ClubFormat,
 ) {
-  const baseUrl = getAppBaseUrl();
-  const reviewUrl = `${baseUrl}${adminHref("payments")}`;
+  const reviewUrl = `${getAppBaseUrl()}${adminHref("payments")}`;
 
   // #5407: built only once someone can receive it, so the live Xero read in
   // the organisation stamp is not made for an alert switched off.
@@ -434,8 +429,7 @@ export async function sendAdminManualRefundTaskAlert(data: {
 },
   format: ClubFormat,
 ): Promise<AdminAlertSendOutcome> {
-  const baseUrl = getAppBaseUrl();
-  const reviewUrl = `${baseUrl}${adminHref("payments")}`;
+  const reviewUrl = `${getAppBaseUrl()}${adminHref("payments")}`;
   const situation = data.situation ?? "cash-cancellation";
 
   // #4042: the outcome, so the group alert is recorded as sent only when it was.

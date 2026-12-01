@@ -395,10 +395,9 @@ function buildMemberGuestConsentUrl(params: {
   guestId: string;
   isTarget: boolean;
 }): string {
-  const baseUrl = getAppBaseUrl();
   return params.isTarget
-    ? `${baseUrl}/bookings/${params.bookingId}#consent`
-    : `${baseUrl}/bookings/consent/${params.guestId}`;
+    ? `${getAppBaseUrl()}/bookings/${params.bookingId}#consent`
+    : `${getAppBaseUrl()}/bookings/consent/${params.guestId}`;
 }
 
 type NotificationContext = {
