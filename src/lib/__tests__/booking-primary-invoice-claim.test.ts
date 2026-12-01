@@ -79,7 +79,7 @@ const adjust = (
   changeFeeCents = 0,
   extra: Partial<Parameters<typeof applyPaymentAdjustments>[1]> = {},
 ) =>
-  applyPaymentAdjustments(tx, { settlementOptions: null,
+  applyPaymentAdjustments(tx, {
     booking,
     priceDiffCents,
     changeFeeCents,

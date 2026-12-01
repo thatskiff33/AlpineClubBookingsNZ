@@ -311,12 +311,12 @@ describe("an organiser child's reduction at the edit door (#3653)", () => {
     }
     // Review round 6: each part on its own - a $20 cut with a $20 change fee nets to nothing but is still refused.
     await expect(
-      applyPaymentAdjustments(txWithSettlement(null, "CANCELLED"), { settlementOptions: null, reduction: noReductionAgainstUnpaidAsk(0),
+      applyPaymentAdjustments(txWithSettlement(null, "CANCELLED"), { reduction: noReductionAgainstUnpaidAsk(0),
         ...SETTLEMENT_DAY, booking: ibChild(), priceDiffCents: -2000, changeFeeCents: 2000 }),
     ).rejects.toMatchObject({ status: 409, message: GROUP_CANCEL_IN_PROGRESS_PRICE_MESSAGE });
     // Once the cancel has claimed the child, or on a live group, it is not this refusal's to answer.
     await expect(
-      applyPaymentAdjustments(txWithSettlement(null, "OPEN"), { settlementOptions: null, reduction: noReductionAgainstUnpaidAsk(1000), ...SETTLEMENT_DAY, booking: ibChild(), priceDiffCents: 1000, changeFeeCents: 0 }),
+      applyPaymentAdjustments(txWithSettlement(null, "OPEN"), { reduction: noReductionAgainstUnpaidAsk(1000), ...SETTLEMENT_DAY, booking: ibChild(), priceDiffCents: 1000, changeFeeCents: 0 }),
     ).resolves.toBeDefined();
     // Nor is a card-paid child's: its refunds are reserved on the organiser's card, under its own rules.
     await expect(
@@ -330,7 +330,7 @@ describe("an organiser child's reduction at the edit door (#3653)", () => {
     // refunded total - the 10000 paid / 4000 refunded / +1000 sequence that
     // re-promised the 4000 to a later cancellation.
     await expect(
-      applyPaymentAdjustments(txWithSettlement(CARD_SETTLEMENT), { settlementOptions: null, reduction: noReductionAgainstUnpaidAsk(1000),
+      applyPaymentAdjustments(txWithSettlement(CARD_SETTLEMENT), { reduction: noReductionAgainstUnpaidAsk(1000),
         ...SETTLEMENT_DAY,
         booking: child(),
         priceDiffCents: 1000,
@@ -339,7 +339,7 @@ describe("an organiser child's reduction at the edit door (#3653)", () => {
     ).rejects.toBeInstanceOf(OrganiserChildRefundRefusedError);
 
     // The Internet Banking child keeps its supplementary-invoice path.
-    const ib = await applyPaymentAdjustments(txWithSettlement(null), { settlementOptions: null, reduction: noReductionAgainstUnpaidAsk(1000),
+    const ib = await applyPaymentAdjustments(txWithSettlement(null), { reduction: noReductionAgainstUnpaidAsk(1000),
       ...SETTLEMENT_DAY,
       booking: ibChild(),
       priceDiffCents: 1000,
@@ -355,7 +355,7 @@ describe("an organiser child's reduction at the edit door (#3653)", () => {
   it("refuses an organiser bank edit with no combined invoice before mutating its payment", async () => {
     const tx = txWithSettlement(null);
     vi.mocked(tx.groupBooking.findUnique).mockResolvedValue(null);
-    await expect(applyPaymentAdjustments(tx, { settlementOptions: null, reduction: noReductionAgainstUnpaidAsk(1000),
+    await expect(applyPaymentAdjustments(tx, { reduction: noReductionAgainstUnpaidAsk(1000),
       ...SETTLEMENT_DAY, booking: ibChild(), priceDiffCents: 1000, changeFeeCents: 0,
     })).rejects.toMatchObject({ status: 409, message: expect.stringContaining("combined invoice is not on record") });
     expect(tx.payment.update).not.toHaveBeenCalled();
@@ -391,7 +391,7 @@ describe("an organiser child's reduction at the edit door (#3653)", () => {
       const tx = txWithSettlement(null);
       vi.mocked(tx.groupBooking.findUnique).mockResolvedValue(null);
       const result = await applyPaymentAdjustments(tx, { reduction: noReductionAgainstUnpaidAsk(net), ...SETTLEMENT_DAY, booking: ibChild(), priceDiffCents: net, changeFeeCents: 0,
-        settlementOptions: net < 0 ? { ...ORGANISER_OPTIONS, organiserRefundByBankTransfer: true as const } : null });
+        ...(net < 0 ? { settlementOptions: { ...ORGANISER_OPTIONS, organiserRefundByBankTransfer: true } } : {}) });
       expect(result, String(net)).toMatchObject({ billedToOrganiserCents: 0, additionalAmountCents: 0 });
     }
   });

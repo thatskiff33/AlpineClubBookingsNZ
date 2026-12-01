@@ -261,7 +261,7 @@ describe("the settlement the first three doors share", () => {
       // the captured-payment branch (the only one that touches `tx`) is not
       // entered and the change fee is zero.
       {} as never,
-      { settlementOptions: null,
+      {
         booking: {
           status: "COMPLETED",
           payment: {

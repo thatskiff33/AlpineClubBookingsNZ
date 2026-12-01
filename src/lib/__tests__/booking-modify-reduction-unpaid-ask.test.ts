@@ -483,7 +483,7 @@ describe("#3954: a card-paid booking's reduction is set against its unpaid ask f
   it("MUTATION (#3954 x #3750): on a credit-paid booking the fee is recorded once - not again when the caller records it on the amount owed", async () => {
     const booking = grownBooking({ creditPaid: true });
     const reduction = await readReductionAgainstUnpaidAsk(tx, booking, -1_500);
-    await applyPaymentAdjustments(tx, { settlementOptions: null,
+    await applyPaymentAdjustments(tx, {
       booking, priceDiffCents: -2_000, changeFeeCents: 500, reduction,
       todayAtClub: TODAY, format: CLUB_FORMAT_TEST, changeFeeRecordedByCaller: true,
     });
@@ -491,7 +491,7 @@ describe("#3954: a card-paid booking's reduction is set against its unpaid ask f
 
     paymentUpdate.mockClear();
     paymentUpdateMany.mockClear();
-    await applyPaymentAdjustments(tx, { settlementOptions: null,
+    await applyPaymentAdjustments(tx, {
       booking, priceDiffCents: -2_000, changeFeeCents: 500, reduction: await readReductionAgainstUnpaidAsk(tx, booking, -1_500),
       todayAtClub: TODAY, format: CLUB_FORMAT_TEST,
     });
@@ -502,14 +502,14 @@ describe("#3954: a card-paid booking's reduction is set against its unpaid ask f
     const booking = grownBooking({ creditPaid: true });
     paymentUpdate.mockClear();
     paymentUpdateMany.mockClear();
-    const result = await applyPaymentAdjustments(tx, { settlementOptions: null,
+    const result = await applyPaymentAdjustments(tx, {
       booking, priceDiffCents: 1_000, changeFeeCents: 500, reduction: noReductionAgainstUnpaidAsk(1_500),
       todayAtClub: TODAY, format: CLUB_FORMAT_TEST, changeFeeRecordedByCaller: true,
     });
     expect(result.additionalAsk.amountCents).toBe(6_500);
     expect(feeIncrements()).not.toContain(500);
 
-    await applyPaymentAdjustments(tx, { settlementOptions: null,
+    await applyPaymentAdjustments(tx, {
       booking, priceDiffCents: 1_000, changeFeeCents: 500, reduction: noReductionAgainstUnpaidAsk(1_500),
       todayAtClub: TODAY, format: CLUB_FORMAT_TEST,
     });
@@ -605,7 +605,7 @@ describe("#5039: a paid edit's fee is recorded on its payment exactly once, what
 
   it("MUTATION: a caller that records the fee itself (a finished-stay correction) leaves the payment write without it", async () => {
     const booking = settledBooking({ creditPaid: true });
-    await applyPaymentAdjustments(tx, { settlementOptions: null,
+    await applyPaymentAdjustments(tx, {
       booking, priceDiffCents: -2_000, changeFeeCents: 500, reduction: noReductionAgainstUnpaidAsk(-1_500),
       todayAtClub: TODAY, format: CLUB_FORMAT_TEST, changeFeeRecordedByCaller: true,
     });
@@ -715,7 +715,7 @@ describe("#3954: the race with the member paying the ask", () => {
       calculateModificationSettlementOptions({ booking, netChargeCents: -8_000, reduction, db: tx as never, todayAtClub: TODAY }),
     ).rejects.toThrow(/INV-PAY-120 \(#3954\).*read it once/);
     await expect(
-      applyPaymentAdjustments(tx, { settlementOptions: null,
+      applyPaymentAdjustments(tx, {
         booking, priceDiffCents: 1_000, changeFeeCents: 0, reduction: noReductionAgainstUnpaidAsk(-2_000),
         todayAtClub: TODAY, format: CLUB_FORMAT_TEST,
       }),

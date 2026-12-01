@@ -102,17 +102,8 @@ function creditPaidBooking(overrides: { status?: BookingStatus; payment?: NonNul
   });
 }
 
-// PR #5634 review: sized as every door sizes it, on the edit's own settlement options.
-const reduce = async (booking: LoadedBookingForModify, priceDiffCents = -5_000) =>
+const reduce = (booking: LoadedBookingForModify, priceDiffCents = -5_000) =>
   applyPaymentAdjustments(tx, { reduction: noReductionAgainstUnpaidAsk(priceDiffCents),
-    settlementOptions: await calculateModificationSettlementOptions({
-      reduction: noReductionAgainstUnpaidAsk(priceDiffCents),
-      booking,
-      netChargeCents: priceDiffCents,
-      db: NO_HAND_BACKS as never,
-      todayAtClub: TODAY,
-    }),
-    settlementMethod: "card",
     booking,
     priceDiffCents,
     changeFeeCents: 0,
@@ -178,7 +169,7 @@ describe("#3809: a credit-paid booking's $50 reduction, tiered like a card refun
   it("a change fee folds into the reduction exactly as on the card path", async () => {
     credit.policy = TIERS["100%"];
 
-    const result = await applyPaymentAdjustments(tx, { settlementOptions: null, reduction: noReductionAgainstUnpaidAsk((-5_000) + (1_000)),
+    const result = await applyPaymentAdjustments(tx, { reduction: noReductionAgainstUnpaidAsk((-5_000) + (1_000)),
       booking: creditPaidBooking(),
       priceDiffCents: -5_000,
       changeFeeCents: 1_000,
@@ -610,7 +601,7 @@ describe("#3750 (F2 on #3955): a finished-stay correction's give-back is not tie
     // A swap whose removal fee (the tier's share) is already in the change fee:
     // $50 off the price, $20 of it kept as the fee, $30 left to give back.
     credit.policy = TIERS["50% with a $20 fee"];
-    const result = await applyPaymentAdjustments(tx, { settlementOptions: null,
+    const result = await applyPaymentAdjustments(tx, {
       booking: creditPaidBooking(),
       priceDiffCents: -5_000,
       changeFeeCents: 2_000,
@@ -630,7 +621,7 @@ describe("#3750 (F2 on #3955): a finished-stay correction's give-back is not tie
       const asked = await giveBackCentsOf(credit.applied, payment);
       return { appliedCreditCents: credit.applied, givenBackCents: Math.max(0, Math.min(credit.applied, asked)), payment };
     });
-    const tiered = await applyPaymentAdjustments(tx, { settlementOptions: null,
+    const tiered = await applyPaymentAdjustments(tx, {
       booking: creditPaidBooking(),
       priceDiffCents: -5_000,
       changeFeeCents: 2_000,

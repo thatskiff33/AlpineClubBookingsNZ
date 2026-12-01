@@ -82,7 +82,7 @@ function cardPaidBooking(payment: NonNullable<EditDoorBookingOverrides["payment"
 }
 
 const adjust = (booking: ReturnType<typeof cardPaidBooking>, priceDiffCents: number) =>
-  applyPaymentAdjustments(tx, { settlementOptions: null,
+  applyPaymentAdjustments(tx, {
     reduction: noReductionAgainstUnpaidAsk(priceDiffCents),
     booking,
     priceDiffCents,

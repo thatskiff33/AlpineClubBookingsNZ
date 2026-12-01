@@ -1940,7 +1940,7 @@ let webhookClient: PrismaClient;
       // A later +$10 increase, while the $30 re-issue still waits on its mint.
       const increase = await prisma.$transaction(async (tx) => {
         const booking = await tx.booking.findUniqueOrThrow({ where: { id: BOOKING_ID }, include: { payment: true, guests: true } });
-        const adjusted = await applyPaymentAdjustments(tx, { settlementOptions: null,
+        const adjusted = await applyPaymentAdjustments(tx, {
           booking: booking as never, priceDiffCents: 1_000, changeFeeCents: 0, reduction: noReductionAgainstUnpaidAsk(1_000),
           todayAtClub: "2026-07-01" as never, format: CLUB_FORMAT_TEST,
         });
@@ -1990,7 +1990,7 @@ let webhookClient: PrismaClient;
       const increaseBy = (cents: number) =>
         prisma.$transaction(async (tx) => {
           const booking = await tx.booking.findUniqueOrThrow({ where: { id: BOOKING_ID }, include: { payment: true, guests: true } });
-          const adjusted = await applyPaymentAdjustments(tx, { settlementOptions: null,
+          const adjusted = await applyPaymentAdjustments(tx, {
             booking: booking as never, priceDiffCents: cents, changeFeeCents: 0, reduction: noReductionAgainstUnpaidAsk(cents),
             todayAtClub: "2026-07-01" as never, format: CLUB_FORMAT_TEST,
           });
@@ -2061,7 +2061,7 @@ let webhookClient: PrismaClient;
         ]);
         return prisma.$transaction(async (tx) => {
           const booking = await tx.booking.findUniqueOrThrow({ where: { id: BOOKING_ID }, include: { payment: true, guests: true } });
-          const adjusted = await applyPaymentAdjustments(tx, { settlementOptions: null,
+          const adjusted = await applyPaymentAdjustments(tx, {
             booking: booking as never, priceDiffCents: cents, changeFeeCents: 0, reduction: noReductionAgainstUnpaidAsk(cents),
             todayAtClub: "2026-07-01" as never, format: CLUB_FORMAT_TEST,
           });
@@ -2838,7 +2838,7 @@ let webhookClient: PrismaClient;
       ]);
       return prisma.$transaction(async (tx) => {
         const booking = await tx.booking.findUniqueOrThrow({ where: { id: BOOKING_ID }, include: { payment: true, guests: true } });
-        const adjusted = await applyPaymentAdjustments(tx, { settlementOptions: null,
+        const adjusted = await applyPaymentAdjustments(tx, {
           booking: booking as never, priceDiffCents: cents, changeFeeCents: 0, reduction: noReductionAgainstUnpaidAsk(cents),
           todayAtClub: "2026-07-01" as never, format: CLUB_FORMAT_TEST,
         });
