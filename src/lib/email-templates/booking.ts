@@ -24,7 +24,7 @@ import {
 } from "@/lib/booking-money-lines";
 import type { PromoCodeAdjustment } from "@/lib/booking-promo-redemptions";
 import { bookingCancelledRefundMade, bookingCancelledRefundSentence, type BookingCancelledRefundMethod } from "@/lib/booking-modified-email-copy";
-import { type BookingModifiedRefundDestination, bookingModifiedRefundPending, bookingModifiedRefundSentence, internetBankingAskNote, organiserBilledSentence } from "@/lib/booking-modified-email-copy";
+import { type BookingModifiedRefundDestination, CHANGE_INVOICE_ALREADY_PAID_SENTENCE, bookingModifiedRefundPending, bookingModifiedRefundSentence, internetBankingAskNote, organiserBilledSentence } from "@/lib/booking-modified-email-copy";
 import { appliedCreditGiveBackNote, unpaidAskCancelledNote } from "@/lib/booking-credit-give-back-copy";
 import { escapeHtml } from "./escape";
 import {
@@ -601,6 +601,7 @@ export function bookingChangeInvoiceTemplate(data: {
       { label: "Payment reference", value: escapeHtml(data.paymentReference) },
     ])}
     ${paragraph("Please quote the payment reference above when you pay, so the club can match your payment to your booking.")}
+    ${paragraph(escapeHtml(CHANGE_INVOICE_ALREADY_PAID_SENTENCE))}
     ${invoiceQueryContactSentence()}
     ${button("View Booking", BASE_URL + "/bookings")}
   `);

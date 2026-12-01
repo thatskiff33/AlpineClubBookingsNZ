@@ -14,6 +14,7 @@ import { getEmailTemplateDefinition } from "@/lib/email-message-registry";
 import { ALWAYS_BOOKING_SCOPED_TEMPLATE_NAMES } from "@/lib/booking-email-suppression";
 import { BOOKING_URL_TEMPLATE_NAMES } from "@/lib/booking-email-template-contract";
 import { renderTemplateString } from "@/lib/email-message-renderer";
+import { CHANGE_INVOICE_ALREADY_PAID_SENTENCE } from "@/lib/booking-modified-email-copy";
 import { CLUB_FORMAT_TEST, CLUB_FORMAT_TEST_OTHER } from "./support/club-format-fixture";
 
 const params = {
@@ -82,6 +83,16 @@ describe("the booking change invoice email (#5528)", () => {
     expect(call.html).toContain("INV-&lt;1&gt;");
     expect(call.html).toContain("REF&amp;1");
     expect(call.html).not.toContain("<b>,");
+  });
+
+  it("tells a member who already paid by the reference not to pay again, in the HTML and the editable body", async () => {
+    // The Booking Modified email gave the amount and the reference before this
+    // invoice existed, so a member may have paid already (review of #5637).
+    await send();
+    const definition = getEmailTemplateDefinition("booking-change-invoice");
+    if (!definition) throw new Error("missing booking-change-invoice");
+    expect(lastCall().html).toContain(CHANGE_INVOICE_ALREADY_PAID_SENTENCE);
+    expect(renderTemplateString(definition.defaultBody, lastCall().templateData)).toContain(CHANGE_INVOICE_ALREADY_PAID_SENTENCE);
   });
 
   it("quotes the invoice number when the payment has no reference", async () => {

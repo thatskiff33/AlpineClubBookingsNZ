@@ -86,6 +86,15 @@ export function organiserBilledSentence(amount: string, when: "saved" | "quote" 
  */
 export const CHANGE_INVOICE_FOLLOWS_SENTENCE = "A separate invoice for this change will follow.";
 
+/**
+ * #5528 (`INV-PAY-169`): the change's invoice email, to a member who paid the
+ * amount the "Booking Modified" email asked for before the invoice was raised.
+ * That email gave the amount and the reference, so an early payer must not be
+ * asked to pay twice. One wording for the HTML email and its default body.
+ */
+export const CHANGE_INVOICE_ALREADY_PAID_SENTENCE =
+  "If you have already paid this amount using the payment reference, you do not need to pay again.";
+
 /** #5528 (`INV-PAY-169`): the booking page's label for a change's supplementary invoice once Xero has raised it. */
 export const CHANGE_INVOICE_LABEL = "Invoice for this change";
 
