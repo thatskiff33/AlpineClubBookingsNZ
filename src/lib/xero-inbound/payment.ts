@@ -1,6 +1,7 @@
 import { refreshFinancialYearConfig } from "@/lib/financial-year-server";
 import { prisma } from "@/lib/prisma";
 import { callXeroApi, getAuthenticatedXeroClient } from "@/lib/xero-api-client";
+import { syncAgeUpTopUpInvoiceById } from "@/lib/subscription-age-up-sync";
 import { checkMembershipStatus } from "@/lib/xero-membership-sync";
 import { type XeroObjectLinkInput, upsertXeroObjectLink } from "@/lib/xero-sync";
 import { buildXeroPaymentDisplayNumber } from "./amounts";
@@ -195,6 +196,20 @@ export async function reconcileXeroPayment(paymentId: string, resolvedYearEndMon
   const { refreshedSubscriptions } = invoiceId
     ? await refreshLinkedSubscriptionsForInvoice(invoiceId, linkedSubscriptionIds, yearEndMonth)
     : { refreshedSubscriptions: new Set<string>() };
+  // #5190 PR 3: a payment on an age-up top-up releases the member's booking
+  // now. The payment carries no invoice status, so the invoice is read, and
+  // only when it is a pending top-up's.
+  if (invoiceId) {
+    await syncAgeUpTopUpInvoiceById(invoiceId, async () => {
+      const invoiceResponse = await callXeroApi(() => xero.accountingApi.getInvoice(tenantId, invoiceId), {
+        operation: "getInvoice",
+        resourceType: "INVOICE",
+        workflow: "reconcileXeroPayment",
+        context: `reconcileXeroPayment(${paymentId}) top-up invoice ${invoiceId}`,
+      });
+      return invoiceResponse.body.invoices?.[0];
+    });
+  }
 
   await writeXeroInboundAuditLogs({
     source: "xero-inbound-payment",

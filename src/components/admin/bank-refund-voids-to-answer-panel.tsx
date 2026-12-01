@@ -166,7 +166,7 @@ export function BankRefundVoidsToAnswerPanel({
   return (
     <Card id={BANK_REFUND_VOIDS_ANCHOR}>
       <CardHeader>
-        <CardTitle className="flex items-center gap-2 text-lg">
+        <CardTitle headingLevel={2} className="flex items-center gap-2 text-lg">
           <Landmark className="h-5 w-5 text-muted-foreground" />
           Voided bank refund notes to answer
         </CardTitle>

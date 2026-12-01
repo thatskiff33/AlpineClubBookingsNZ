@@ -11,6 +11,7 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { isKioskSessionMember } from "@/lib/session-idle-expiry";
 import { MEMBER_PRIVILEGE_CHECK_SELECT } from "@/lib/access-role-definitions";
+import { OFFICER_SIGN_IN_ENFORCED } from "@/lib/officer-sign-in-switch";
 import { isMemberOfficerTwoFactorRequired } from "@/lib/second-factor-requirement";
 import {
   readTwoFactorClearEvidence,
@@ -71,8 +72,10 @@ export type ClearMemberSecondFactorsResult =
 
 /**
  * Clear every factor a lost phone could still use, and end the member's
- * sessions, in one transaction. Callers answer 404 or exit while the release
- * switch is off, so the officer rule is read as on here. Email is the caller's job, after commit.
+ * sessions, in one transaction. Callers answer 404 or exit unless
+ * `factorResetAvailable`. That includes the club-wide module with officer
+ * sign-in still off, so the officer rule is read here only once the switch is
+ * on. Email is the caller's job, after commit.
  * An empty factor still stamps the reset and the revocation, and still
  * records the audit row. A lost claim writes neither.
  */
@@ -80,7 +83,14 @@ export async function clearMemberSecondFactors(params: {
   memberId: string;
   actor: Exclude<TwoFactorActor, { kind: "member" }>;
   request?: TwoFactorRequestContext;
+  /**
+   * Whether the officer rule has been switched on. Production callers leave
+   * it out and get `OFFICER_SIGN_IN_ENFORCED`; the PostgreSQL proof passes it,
+   * as the pure officer rules take `releaseEnabled`.
+   */
+  officerRuleLive?: boolean;
 }): Promise<ClearMemberSecondFactorsResult> {
+  const officerRuleLive = params.officerRuleLive ?? OFFICER_SIGN_IN_ENFORCED;
   return prisma.$transaction(async (tx) => {
     await lockMemberFactorRow(tx, params.memberId);
     const target = await tx.member.findUnique({
@@ -104,6 +114,8 @@ export async function clearMemberSecondFactors(params: {
       where: { id: params.memberId },
       data: {
         totpSecret: null,
+        // Goes with the secret it belongs to (#5610).
+        totpLastAcceptedStep: null,
         twoFactorMethod: null,
         twoFactorEnabled: false,
         twoFactorEnrolledAt: null,
@@ -129,7 +141,11 @@ export async function clearMemberSecondFactors(params: {
     // officer whose grace never started gets the stamp now, with the same
     // NOW() as the reset, so grace is closed. Anyone else keeps a null stamp
     // and gets their first grace period when the rule first reaches them.
-    const officerRequired = await isMemberOfficerTwoFactorRequired(params.memberId, tx);
+    // While officer sign-in is off the rule has reached nobody, so a reset
+    // made under the club-wide module stamps no grace (INV-AUTH-012).
+    const officerRequired =
+      officerRuleLive &&
+      (await isMemberOfficerTwoFactorRequired(params.memberId, tx));
     await tx.$executeRaw`
       UPDATE "Member"
       SET "factorsResetAt" = NOW(),

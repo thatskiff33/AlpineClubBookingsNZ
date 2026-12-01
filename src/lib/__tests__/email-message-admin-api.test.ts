@@ -93,7 +93,7 @@ describe("admin email message APIs", () => {
       id: "override-1",
       templateName: "password-reset",
       subject: "Reset your password",
-      bodyText: "Reset here {{BASE_URL}}/reset-password?token={{token}}",
+      bodyText: "Reset here {{resetUrl}}",
       updatedByMemberId: "admin-1",
     });
     mocks.emailTemplateOverrideFindMany.mockResolvedValue([]);
@@ -126,7 +126,7 @@ describe("admin email message APIs", () => {
       request("/api/admin/email-templates", {
         templateName: "password-reset",
         subject: "Reset your password",
-        bodyText: "Reset here {{BASE_URL}}/reset-password?token={{token}}",
+        bodyText: "Reset here {{resetUrl}}",
       }),
     );
 
@@ -154,7 +154,7 @@ describe("admin email message APIs", () => {
       request("/api/admin/email-templates", {
         templateName: "password-reset",
         subject: "Reset your password",
-        bodyText: "Reset here {{BASE_URL}}/reset-password?token={{token}}",
+        bodyText: "Reset here {{resetUrl}}",
       }),
     );
 
@@ -174,7 +174,7 @@ describe("admin email message APIs", () => {
 
     expect(response.status).toBe(400);
     expect(body.error).toBe("Invalid email template");
-    expect(body.missingRequiredTokens).toContain("token");
+    expect(body.missingRequiredTokens).toContain("resetUrl");
     expect(body.unsafeLinks).toContain("javascript:alert(1)");
     expect(mocks.emailTemplateOverrideUpsert).not.toHaveBeenCalled();
   });
@@ -248,14 +248,14 @@ describe("admin email message APIs", () => {
       templateName: "booking-request-quote",
       subject: "Respond to your quote: {{respondUrl}}",
       bodyText:
-        "Respond here: {{BASE_URL}}/booking-requests/respond/{{token}}",
+        "Respond here: {{respondUrl}}",
       sensitiveToken: "respondUrl",
     },
     {
       templateName: "nomination-request",
       subject: "Review this nomination: {{reviewUrl}}",
       bodyText:
-        "Review {{applicantName}} here: {{BASE_URL}}/nominations/{{token}}",
+        "Review {{applicantName}} here: {{reviewUrl}}",
       sensitiveToken: "reviewUrl",
     },
   ])(
@@ -297,7 +297,7 @@ describe("admin email message APIs", () => {
       request("/api/admin/email-templates", {
         templateName: "password-reset",
         subject: "Reset your password",
-        bodyText: "Reset here {{BASE_URL}}/reset-password?token={{token}}",
+        bodyText: "Reset here {{resetUrl}}",
       }),
     );
 
@@ -388,7 +388,7 @@ describe("admin email message APIs", () => {
       {
         templateName: "password-reset",
         subject: "Reset your password",
-        bodyText: "Reset here {{BASE_URL}}/reset-password?token={{token}}",
+        bodyText: "Reset here {{resetUrl}}",
         updatedAt: new Date("2026-05-23T00:00:00.000Z"),
         updatedByMemberId: "admin-1",
       },
@@ -426,7 +426,7 @@ describe("admin email message APIs", () => {
         // A clean override is not flagged.
         templateName: "password-reset",
         subject: "Reset your password",
-        bodyText: "Reset here {{BASE_URL}}/reset-password?token={{token}}",
+        bodyText: "Reset here {{resetUrl}}",
         updatedAt: new Date("2026-05-23T00:00:00.000Z"),
         updatedByMemberId: "admin-1",
       },
@@ -483,7 +483,7 @@ describe("admin email message APIs", () => {
         // Current wording: not flagged.
         templateName: "password-reset",
         subject: "Reset your password",
-        bodyText: "Reset here {{BASE_URL}}/reset-password?token={{token}}",
+        bodyText: "Reset here {{resetUrl}}",
         updatedAt: new Date("2026-05-23T00:00:00.000Z"),
         updatedByMemberId: "admin-1",
       },
@@ -536,6 +536,54 @@ describe("admin email message APIs", () => {
     const response = await getEmailTemplates(new NextRequest("http://localhost/api/admin/email-templates"));
     const body = await response.json();
     expect(body.retiredTokenOverrides).toEqual([]);
+  });
+
+  // INV-AUTH-015: a body saved in the old single-use link form is shown as its
+  // link value, and a row whose link is not on its own is reported set aside.
+  it("shows an old-form single-use link as its link value, and flags a link with text against it", async () => {
+    mocks.emailTemplateOverrideFindMany.mockResolvedValue([
+      {
+        templateName: "password-reset",
+        subject: null,
+        bodyText: "Reset\n\nOur words.\n\nReset Password: {{BASE_URL}}/reset-password?token={{token}}",
+        bodyHtml: null,
+        updatedAt: new Date("2026-05-23T00:00:00.000Z"),
+        updatedByMemberId: "admin-1",
+      },
+      {
+        templateName: "magic-link-login",
+        subject: null,
+        bodyText: "Sign in\n\nGo https://elsewhere.example/?next={{loginUrl}}",
+        bodyHtml: null,
+        updatedAt: new Date("2026-05-23T00:00:00.000Z"),
+        updatedByMemberId: "admin-1",
+      },      {
+        // A rich row whose old link a tag splits: its text upgrades, its HTML
+        // does not, and the editor says what the send path will do.
+        templateName: "member-setup-invite",
+        subject: null,
+        bodyText: "Set up\n\nSet Up My Password: {{BASE_URL}}/reset-password?token={{token}}",
+        bodyHtml: "<h2>Set up</h2><p>Set Up My Password: <b>{{BASE_URL}}</b>/reset-password?token={{token}}</p>",
+        updatedAt: new Date("2026-05-23T00:00:00.000Z"),
+        updatedByMemberId: "admin-1",
+      },
+    ]);
+
+    const response = await getEmailTemplates(new NextRequest("http://localhost/api/admin/email-templates"));
+    const body = await response.json();
+    const byKey = new Map(
+      body.templates.map((template: { key: string }) => [template.key, template]),
+    ) as Map<string, { override: { bodyText: string }; staleContent: { reasons: string[] } }>;
+
+    const reset = byKey.get("password-reset")!;
+    expect(reset.override.bodyText).toBe("Reset\n\nOur words.\n\nReset Password: {{resetUrl}}");
+    expect(reset.staleContent.reasons).toEqual([]);
+    expect(byKey.get("magic-link-login")!.staleContent.reasons).toContain(
+      "token_link_override_set_aside",
+    );
+    expect(byKey.get("member-setup-invite")!.staleContent.reasons).toContain(
+      "token_link_override_set_aside",
+    );
   });
 
   // #2269 (F3): the advisory half. `staleContent` reports the plain FACT that a
@@ -1371,13 +1419,13 @@ describe("admin email message APIs", () => {
     // — and pinned at its REAL width, which is a whole line rather than a
     // fragment. The key-value redaction fires on template text shaped like
     // `password: value`, and the SHIPPED password-reset body is exactly that
-    // shape ("Reset Password: {{BASE_URL}}/reset-password?token={{token}}"), so
+    // shape ("Reset Password: {{resetUrl}}"), so
     // the entire link line archives as "Reset Password=[REDACTED]". The
     // confirmation dialog and docs/guides/email-messages.md both say so, with
     // this same example.
     const passwordResetDefault = getEmailTemplateDefinition("password-reset")!;
     expect(passwordResetDefault.defaultBody).toContain(
-      "Reset Password: {{BASE_URL}}/reset-password?token={{token}}",
+      "Reset Password: {{resetUrl}}",
     );
 
     mocks.emailTemplateOverrideFindUnique.mockResolvedValue({
@@ -1400,7 +1448,7 @@ describe("admin email message APIs", () => {
     expect(metadata.deletedOverride.bodyText).toContain(
       "Reset Password=[REDACTED]",
     );
-    expect(metadata.deletedOverride.bodyText).not.toContain("{{token}}");
+    expect(metadata.deletedOverride.bodyText).not.toContain("{{resetUrl}}");
     // Every other line is kept, so the archive is still worth having — the
     // caveat is one masked line, not a masked copy.
     expect(metadata.deletedOverride.bodyText).toContain(

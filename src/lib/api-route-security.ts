@@ -289,6 +289,11 @@ export const explicitPublicApiRoutes = {
     reason:
       "Alpine Central Server signed shared-post doorbell (epic #2992): HMAC over `${timestamp}.${body}` with the registration-issued secret, constant-time compare, 5-minute replay window. The body's CONTENT is ignored -- verification only ever triggers a pull of the authenticated /api/v1/feed/sync, so even a forged pass could not inject content.",
   },
+  "src/app/api/webhooks/mail-feedback/[service]/route.ts": {
+    boundary: "webhook",
+    reason:
+      "Relay mail services' bounce and complaint webhooks (#5520): rate limited, then each request authenticated with the service's stored secret (Mailgun HMAC, SendGrid ECDSA, Resend/Svix HMAC, or the webhook password SMTP2GO and Postmark send as basic authentication) before anything in it is read.",
+  },
   "src/app/api/webhooks/ses-sns/route.ts": {
     boundary: "webhook",
     reason: "AWS SNS signed SES feedback webhook.",

@@ -52,6 +52,7 @@ import {
   resolveSubscriptionLockoutPolicy,
 } from "@/lib/member-subscription-eligibility";
 import { findUnpaidMemberGuests } from "@/lib/booking-member-guest-subscriptions";
+import { requireCalendarDate } from "@/lib/club-time";
 
 function moduleFlags(xeroIntegration: boolean) {
   return {
@@ -64,6 +65,9 @@ function moduleFlags(xeroIntegration: boolean) {
     internetBankingPayments: false,
   };
 }
+
+// The club's today on the frozen test clock; only "Age today" reads it.
+const TODAY = requireCalendarDate("2026-07-01");
 
 const adultRequiresSubscription: AgeTierSettingData[] = [
   {
@@ -294,8 +298,14 @@ describe("starterSiteContent location scrub (#2490)", () => {
 // ── Subscription defaults for operational roles ──────────────────────────────
 
 describe("ensureDefaultSeasonSubscriptionForNewMember", () => {
-  function makeDb() {
-    return { memberSubscription: { upsert: vi.fn().mockResolvedValue({}) } };
+  // `stored` is the club's own built-in rows; empty means the seeded values.
+  function makeDb(stored: Array<{ key: string; subscriptionBehavior: string }> = []) {
+    return {
+      memberSubscription: { upsert: vi.fn().mockResolvedValue({}) },
+      membershipType: { findMany: vi.fn().mockResolvedValue(stored) },
+    } as unknown as Parameters<typeof ensureDefaultSeasonSubscriptionForNewMember>[0] & {
+      memberSubscription: { upsert: ReturnType<typeof vi.fn> };
+    };
   }
 
   it("creates a NOT_REQUIRED subscription for ADMIN without overwriting", async () => {
@@ -329,6 +339,22 @@ describe("ensureDefaultSeasonSubscriptionForNewMember", () => {
     await ensureDefaultSeasonSubscriptionForNewMember(db, { id: "m3", role: "USER" }, 2026);
 
     expect(db.memberSubscription.upsert).not.toHaveBeenCalled();
+  });
+
+  // #5451: billing reads the club's stored role-default type, so the new
+  // member's starting row follows that row, not the seed value.
+  it("follows the club's stored role-default type, not the seed value", async () => {
+    const owingAdmins = makeDb([{ key: "ADMIN", subscriptionBehavior: "REQUIRED" }]);
+    await ensureDefaultSeasonSubscriptionForNewMember(owingAdmins, { id: "m4", role: "ADMIN" }, 2026);
+    expect(owingAdmins.memberSubscription.upsert).not.toHaveBeenCalled();
+
+    const exemptMembers = makeDb([{ key: "FULL", subscriptionBehavior: "NOT_REQUIRED" }]);
+    await ensureDefaultSeasonSubscriptionForNewMember(exemptMembers, { id: "m5", role: "USER" }, 2026);
+    expect(exemptMembers.memberSubscription.upsert).toHaveBeenCalledWith({
+      where: { memberId_seasonYear: { memberId: "m5", seasonYear: 2026 } },
+      update: {},
+      create: { memberId: "m5", seasonYear: 2026, status: "NOT_REQUIRED" },
+    });
   });
 });
 
@@ -389,6 +415,7 @@ describe("reconcileSeasonSubscriptionForAssignment", () => {
       memberId: "m1",
       seasonYear: 2026,
       subscriptionBehavior: "REQUIRED",
+      today: TODAY,
     });
 
     expect(result).toEqual({ reconciled: true });
@@ -443,6 +470,7 @@ describe("reconcileSeasonSubscriptionForAssignment", () => {
       memberId: "m1",
       seasonYear: 2026,
       subscriptionBehavior: "BASED_ON_AGE_TIER",
+      today: TODAY,
     });
 
     expect(result).toEqual({ reconciled: true });
@@ -458,6 +486,7 @@ describe("reconcileSeasonSubscriptionForAssignment", () => {
       memberId: "m1",
       seasonYear: 2026,
       subscriptionBehavior: "REQUIRED",
+      today: TODAY,
     });
 
     expect(result).toEqual({ reconciled: false });
@@ -472,6 +501,7 @@ describe("reconcileSeasonSubscriptionForAssignment", () => {
       memberId: "m1",
       seasonYear: 2026,
       subscriptionBehavior: "REQUIRED",
+      today: TODAY,
     });
 
     expect(result).toEqual({ reconciled: true });
@@ -487,6 +517,7 @@ describe("reconcileSeasonSubscriptionForAssignment", () => {
       memberId: "m1",
       seasonYear: 2026,
       subscriptionBehavior: "BASED_ON_AGE_TIER",
+      today: TODAY,
     });
 
     expect(result).toEqual({ reconciled: false });
@@ -500,6 +531,7 @@ describe("reconcileSeasonSubscriptionForAssignment", () => {
       memberId: "m1",
       seasonYear: 2026,
       subscriptionBehavior: "NOT_REQUIRED",
+      today: TODAY,
     });
 
     expect(result).toEqual({ reconciled: false });
@@ -515,6 +547,7 @@ describe("reconcileSeasonSubscriptionForAssignment", () => {
       memberId: "m1",
       seasonYear: 2026,
       subscriptionBehavior: "REQUIRED",
+      today: TODAY,
     });
 
     expect(result).toEqual({ reconciled: false });
@@ -534,6 +567,7 @@ describe("reconcileSeasonSubscriptionForAssignment", () => {
         memberId: "m1",
         seasonYear: 2026,
         subscriptionBehavior: "REQUIRED",
+        today: TODAY,
       }),
     ).toEqual({ reconciled: true });
     expect(noActiveClaims.memberSubscription.updateMany).toHaveBeenCalledTimes(1);
@@ -549,6 +583,7 @@ describe("reconcileSeasonSubscriptionForAssignment", () => {
         memberId: "m1",
         seasonYear: 2026,
         subscriptionBehavior: "REQUIRED",
+        today: TODAY,
       }),
     ).toEqual({ reconciled: false });
     expect(activeClaim.memberSubscription.updateMany).not.toHaveBeenCalled();
@@ -564,6 +599,7 @@ describe("reconcileSeasonSubscriptionForAssignment", () => {
       memberId: "m1",
       seasonYear: 2026,
       subscriptionBehavior: "REQUIRED",
+      today: TODAY,
     });
 
     expect(result).toEqual({ reconciled: false });
@@ -581,6 +617,7 @@ describe("reconcileSeasonSubscriptionForAssignment", () => {
         memberId: "m1",
         seasonYear: 2026,
         subscriptionBehavior: "REQUIRED",
+        today: TODAY,
       });
       expect(result).toEqual({ reconciled: false });
       expect(db.memberSubscription.updateMany).not.toHaveBeenCalled();
@@ -594,6 +631,7 @@ describe("reconcileSeasonSubscriptionForAssignment", () => {
         memberId: "m1",
         seasonYear: 2026,
         subscriptionBehavior: "REQUIRED",
+        today: TODAY,
       }),
     ).toEqual({ reconciled: false });
     expect(noRow.memberSubscription.updateMany).not.toHaveBeenCalled();
@@ -609,6 +647,7 @@ describe("reconcileSeasonSubscriptionForAssignment", () => {
         memberId: "m1",
         seasonYear: 2026,
         subscriptionBehavior: "REQUIRED",
+        today: TODAY,
       }),
     ).toEqual({ reconciled: false });
     expect(alreadyReconciled.memberSubscription.updateMany).not.toHaveBeenCalled();

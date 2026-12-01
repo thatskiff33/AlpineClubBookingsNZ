@@ -17,18 +17,20 @@ website with OAuth 2.1 (authorisation code with PKCE, and dynamic client
 registration), the member approves it on `/connect/authorize`, and the app then
 calls `/api/mcp`. Each action it runs is sent back into the site as an ordinary
 request over loopback, as that member, so every permission check a browser
-meets applies unchanged. The rules are `INV-MCP-001` … `INV-MCP-008` in
+meets applies unchanged. The rules are `INV-MCP-001` … `INV-MCP-009` in
 [`mcp-connections.md`](../invariants/mcp-connections.md).
 
 Find the club's settings at **Admin → Help & system → AI app connections**
 (`/admin/system/ai-connections`). It has no direct sidebar entry — open it from
 the **Help & system** hub. The page exists only while the module is on.
 
-The end goal is that members can do everything on the website through an AI
-app, built in stages. Stage 1 is the foundation plus a first set of member
-actions; ALP-718 adds the member's own account and the club's published
-information, and ALP-794 the member's bookings; see
-[The roadmap](#the-roadmap).
+Members, and officers within their admin role, can do through an AI app
+everything on the website that is not kept on the website for a stated
+reason. The surface was built in stages and is now complete: every API route
+method is either an action below or has a permanent reason in
+[What stays on the website, and why](#what-stays-on-the-website-and-why); see
+[The roadmap](#the-roadmap) and
+[What has been tested](#what-has-been-tested).
 
 ## When you'd use it
 
@@ -176,18 +178,21 @@ member's password changes, their login is switched off, or the club's maximum
 session age passes — and the member connects again. Every way a connection
 ends is in [`STATE_MACHINES.md`](../STATE_MACHINES.md#ai-app-connection-lifecycle).
 
-## What an app can do in stage 1
+## What an app can do
 
 The catalogue is
-[`src/lib/mcp/catalogue.ts`](../../src/lib/mcp/catalogue.ts). Every action
-calls an existing API route, and the route decides, exactly as for a browser.
+[`src/lib/mcp/catalogue.ts`](../../src/lib/mcp/catalogue.ts), with each
+officer area's actions under `src/lib/mcp/catalogue/`. Every action calls an
+existing API route, and the route decides, exactly as for a browser. The
+table below is stage 1's first member actions; each section after it adds a
+later stage's.
 
 | Action | What it does | Kind | Route |
 | --- | --- | --- | --- |
 | `get_availability` | Free beds at a lodge for each night of one month | read | `GET /api/availability` |
 | `list_lodges` | The lodges that can be booked, with their ids | read | `GET /api/lodges` |
 | `list_my_bookings` | The member's newest 200 bookings, made by them or as a guest; says when there are older ones | read | `GET /api/bookings/mine` |
-| `get_my_booking` | A summary of one of those bookings; the price and note only on a booking the member made, and whether the price is still being checked | read | `GET /api/bookings/[id]` |
+| `get_my_booking` | A summary of one of those bookings; the price and note only on a booking the member made | read | `GET /api/bookings/[id]` |
 | `get_my_family_group` | The member and their family groups' active members: id, name, age group, relationship, whether they can be booked, whether they have their own login, and the family group ids the family actions take | read | `GET /api/members/family` |
 | `get_my_profile` | The member's own name, contact details, address, age group and whether two-step sign-in is on | read | `GET /api/profile/summary` |
 | `list_notices` | Club notices the member can see, each body as plain text | read | `GET /api/notices` |
@@ -1084,9 +1089,9 @@ Bookings & Beds above.
   on. The filter lists the screen draws from every entry are not sent either.
 - **Parts that stay on the website.** The route refuses these on an AI app
   request, though the action itself is offered: the email settings' public
-  address, which every email's links point to, sign-in and password-reset
-  links among them; changing a template that carries a one-time `{{token}}`
-  link (from the registry's required tokens); changing an email template
+  address, which most emails' links point to (single-use links always use
+  `NEXTAUTH_URL`, `INV-AUTH-015`); changing a template that requires a
+  one-time link such as `{{resetUrl}}` (from `TOKEN_LINK_TEMPLATES`); changing an email template
   that allows a token printing such a message (`{{bankTransferNote}}`,
   declared in `EMAIL_TOKENS_RENDERING_BOOKING_MESSAGES`), though its reset to
   the default stays open; changing or resetting the booking messages that
@@ -1581,6 +1586,53 @@ provider already received. The club's register row is `ai-apps` in
   `search_xero_contacts` 30 searches a minute, and the `sync_*_from_xero`
   actions 3 a minute between them. Past it the route answers 429.
 
+### What has been tested
+
+Automated, on every pull request:
+
+- **The route census** (`mcp-route-census.test.ts`): every API route method
+  is an action or has a permanent reason; no route is deferred; no action
+  sits on a fresh-proof or permanently excluded route; each officer action's
+  `requires` matches its handler's guard.
+- **The composed action set** (`mcp-composed-surface.test.ts`, ALP-727):
+  every catalogued action at once, through the server's own tool calls. A
+  member is offered every member action and no officer action; each officer
+  action is offered to an officer holding exactly its area and level, and
+  refused with the area missing or at view for an edit action; an officer
+  without the officer approval keeps every member action; a view-only
+  connection is shown no change tool, runs no change and records each
+  attempt, and sends every read; and every website-only action answers with
+  the page and runs nothing. The
+  officer's own approval is walked catalogue-wide in
+  `mcp-bookings-officer-visibility.test.ts`.
+- **Each area's own suites** (`mcp-*-actions.test.ts`,
+  `mcp-*-visibility.test.ts`): what each route sends a connection.
+- **Connections**: `mcp-oauth.test.ts`, `mcp-grant-lifecycle.test.ts`,
+  `mcp-endpoint.test.ts` and `mcp-module-off.test.ts` (see
+  [`STATE_MACHINES.md`](../STATE_MACHINES.md#ai-app-connection-lifecycle)).
+
+By hand, once, for ALP-727 (29 November 2026): a throwaway local database
+seeded by `prisma/seed.ts`, the app under `next dev`, and the shipped
+[`Caddyfile`](../../Caddyfile) unchanged in front of it on plain HTTP, with no
+live provider. Through Caddy: both discovery documents and the 401 that
+points at them; registration refused for a host not on **Approved AI apps**
+and accepted for loopback; an officer signing in, the approval screen with
+the officer notice, **Allow** delivering a code and `iss` to the loopback
+address; the PKCE code exchange; `tools/list`, `who_am_i` and
+`find_actions`; a member read, an officer read (`list_members`) and a member
+change sent over loopback, with one `MCP_ACTION_CALLED` row for the change; a
+website-only action answering with the page; lowering the club's limit to
+view only (no change tool, the change refused), switching officers off (401)
+and back on; the module off (404 on `/api/mcp`, the token endpoint and both
+discovery documents, the connection kept) and back on with the same token;
+refresh rotation; and the app revoking, after which the token answers 401,
+the connection is `REVOKED` (`app-revoked`) and no token is left.
+
+Stated limits of that run: `next dev` rather than the production image, plain
+HTTP on one machine rather than TLS at a public edge, one officer and no
+member-only account (member and officer reach are covered by the automated
+tests above), and no real AI app or provider.
+
 ## The roadmap
 
 Stage 1 (ALP-653) is the foundation. Stage 2 (ALP-718, then ALP-794,
@@ -1588,12 +1640,14 @@ ALP-795, ALP-796 and ALP-797) decided every member route: the actions above,
 or a permanent reason. ALP-719 decided the Bookings & Beds officer routes,
 ALP-720 the Membership ones, ALP-721 the Finance ones, ALP-722 the Lodge
 Operations ones, ALP-723 the Content ones and ALP-724 the Support & System
-and Admin Overview ones the same way. No officer area is waiting:
-`MCP_NOT_YET_TASKS` in [`exclusions.ts`](../../src/lib/mcp/exclusions.ts)
-is empty.
+and Admin Overview ones the same way.
 
-With all six officer tasks shipped, **ALP-727** reviews them together and makes
-the route census reject any `not-yet` exclusion.
+**ALP-727** reviewed the composed surface and retired the staging: there is
+no "not yet" exclusion any more, only an action or a permanent reason, and
+the route census fails if the deferral machinery is written back in. A new
+route is decided when it is added. Widening the surface past a permanent
+reason, such as letting an app move money, is a decision for the owner, not
+a stage.
 
 ## Adding an action (developers)
 
@@ -1611,8 +1665,7 @@ the route census reject any `not-yet` exclusion.
    Set `fixedBody` for any field the app must not choose. An officer area's
    actions go in a module of their own under `src/lib/mcp/catalogue/`,
    spread into `MCP_ACTIONS`, with their shapes under
-   `src/lib/connection-shapes/`; when every route in the area is decided,
-   add the area to `MCP_DECIDED_ADMIN_AREAS` in `exclusions.ts`. Set
+   `src/lib/connection-shapes/`. Set
    `requires` only where the handler demands more than the path's rule in
    `admin-permissions.ts`, or the route sits outside `/api/admin`; the census
    fails until the two match.
@@ -1641,20 +1694,19 @@ the route census reject any `not-yet` exclusion.
    `src/lib/__tests__/helpers/mcp-action-contract.ts`, signed in as
    `officerMemberSession()`: the connection's answer has exactly the
    `returns` fields, and the browser's answer is unchanged.
-4. A catalogue entry takes precedence over a `not-yet:` reason, so a single
-   route needs no exclusion change. When an officer task finishes its area,
-   it removes that area's `not-yet` rule in the same change. A new member
-   route has no `not-yet` rule to fall under: it needs an entry or a
-   permanent reason. A permanent
-   exclusion always wins: such a route can never be an action.
+4. A route that is never an action gets a permanent reason in
+   [`exclusions.ts`](../../src/lib/mcp/exclusions.ts), by its exact method
+   and path, instead of an entry. There is no "decide later": a route with
+   neither fails the census. A permanent exclusion always wins: such a route
+   can never be an action.
 5. Run the census, `src/lib/__tests__/mcp-route-census.test.ts`. It fails on
    an unclassified route, a catalogue entry whose route does not exist, an
    action on a permanently excluded route, and argument names that collide.
 6. Add the action to the tables above, and what it sends to
    [What a connection sends](#what-a-connection-sends-to-the-ai-provider).
 
-A new API route in an area nobody has decided about fails the census until it
-is given a catalogue entry or a reason.
+A new API route fails the census until it is given a catalogue entry or a
+permanent reason.
 
 ## Troubleshooting
 

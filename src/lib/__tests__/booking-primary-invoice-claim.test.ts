@@ -304,10 +304,11 @@ describe("an unlinked Internet Banking increase is billed on the primary invoice
     expect(result.additionalAmountCents).toBe(5_000);
     expect(result.additionalAsk.amountCents).toBe(0);
     expect(result.xeroAdditionalAmountCents).toBe(5_000);
-    // The credit read is the allocation engine's own: this booking's rows no Xero note carries.
+    // The credit read is the allocation engine's own: this booking's rows no Xero note carries, nor
+    // (#5204) an overpayment.
     expect(memberCreditGroupBy).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { appliedToBookingId: { in: ["booking_1"] }, type: "BOOKING_APPLIED", xeroCreditNoteId: null },
+        where: { appliedToBookingId: { in: ["booking_1"] }, type: "BOOKING_APPLIED", xeroCreditNoteId: null, xeroCashCreditId: null },
       }),
     );
     // The claim and its fee write stand, so the invoice the door raises bills the fee.

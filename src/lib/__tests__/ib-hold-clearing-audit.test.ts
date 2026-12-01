@@ -39,6 +39,7 @@ function makeRow(overrides: Partial<IbHoldClearingRow> = {}): IbHoldClearingRow 
     xeroInvoiceNumber: "INV-001",
     finalPriceCents: 15000,
     xeroAllocatedAppliedCreditCents: 0,
+    xeroAllocatedCashCreditCents: 0,
     clearingNotes: [makeNote()],
     paidInCashAfterRelease: false,
     ...overrides,
@@ -75,6 +76,18 @@ describe("deriveIbHoldClearingFinding (INV-PAY-017 audit sizing)", () => {
       deriveIbHoldClearingFinding(
         makeRow({
           xeroAllocatedAppliedCreditCents: 5000,
+          clearingNotes: [makeNote({ amountCents: 10000, allocatedCents: 10000 })],
+        }),
+      ),
+    ).toBeNull();
+  });
+
+  it("subtracts overpayment cents still held on the invoice as their own cover (#5204)", () => {
+    expect(
+      deriveIbHoldClearingFinding(
+        makeRow({
+          xeroAllocatedAppliedCreditCents: 2000,
+          xeroAllocatedCashCreditCents: 3000,
           clearingNotes: [makeNote({ amountCents: 10000, allocatedCents: 10000 })],
         }),
       ),
@@ -533,6 +546,8 @@ describe("auditIbHoldClearingUnderclears (#3535 scan)", () => {
           _sum: { amountCents: allocatedByBooking[where.appliedToBookingId] ?? 0 },
         }),
       },
+      // #5204: no overpayment cents held on the invoice.
+      memberCreditCashAllocation: { aggregate: async () => ({ _sum: { heldCents: null } }) },
       xeroSyncOperation: {
         findMany: async (query: { where: { OR: Array<{ localModel: string; localId: string }> } }) => {
           operationQueries.push(query);
@@ -748,6 +763,7 @@ describe("formatIbHoldClearingAuditReport (#3302, #3325)", () => {
       // covers.
       changeFeeCents: -500,
       xeroAllocatedAppliedCreditCents: 0,
+      xeroAllocatedCashCreditCents: 0,
       expectedClearingCents: 122956,
       allocatedClearingCents: 0,
       deltaCents: 122956,
@@ -806,6 +822,7 @@ describe("formatIbHoldClearingAuditReport (#3302, #3325)", () => {
           finalPriceCents: 15000,
           changeFeeCents: 0,
           xeroAllocatedAppliedCreditCents: 0,
+          xeroAllocatedCashCreditCents: 0,
           expectedClearingCents: 15000,
           allocatedClearingCents: 0,
           deltaCents: 15000,

@@ -11,6 +11,7 @@
 import { z } from "zod";
 
 import { adminListPageQueryFields } from "@/lib/admin-list-page";
+import { hasNoNul, POSTGRES_TEXT_NUL_MESSAGE } from "@/lib/postgres-text-schema";
 import { SETUP_STEP_IDS } from "@/lib/setup-step-ids";
 
 // ---------------------------------------------------------------------------
@@ -95,14 +96,29 @@ export const issueReportListQuerySchema = z.object({
   ...adminListPageQueryFields,
 });
 
+// Both free-text fields below are stored (the report row, and the audit log's
+// details), so they refuse NUL, which PostgreSQL cannot store (#5500).
+
 /** Resolving a report, without the `action` discriminator. */
 export const issueReportResolveBodySchema = z.object({
-  note: z.string().trim().max(1000).optional().describe("What was done, shown on the report."),
+  note: z
+    .string()
+    .trim()
+    .max(1000)
+    .refine(hasNoNul, POSTGRES_TEXT_NUL_MESSAGE)
+    .optional()
+    .describe("What was done, shown on the report."),
 });
 
 /** Deleting a report's screenshot ahead of its expiry, without the `action` discriminator. */
 export const issueReportDeleteScreenshotBodySchema = z.object({
-  reason: z.string().trim().max(300).optional().describe("Why the screenshot is deleted early; recorded in the audit log."),
+  reason: z
+    .string()
+    .trim()
+    .max(300)
+    .refine(hasNoNul, POSTGRES_TEXT_NUL_MESSAGE)
+    .optional()
+    .describe("Why the screenshot is deleted early; recorded in the audit log."),
 });
 
 /** `PATCH /api/admin/issue-reports/[id]`: resolve, reopen, or delete the screenshot. */

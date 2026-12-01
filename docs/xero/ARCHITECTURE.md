@@ -521,6 +521,14 @@ DB lock across the provider call, backstopped by the raw partial unique index
 `XeroObjectLink_entrance_fee_active_unique` (at most one ACTIVE entrance-fee link
 per member).
 
+An officer's Retry of a failed entrance-fee row (#5419) bills what the row was
+queued with, never the configured fee: `entranceFeeContextForRetry` reads its
+queued request, or else the invoice line the handler saved over it, trusted only
+when that line's amount reproduces the row's correlation key. The retry claims
+the row (`runWithClaimedOriginal`) and passes the claim, so the outcome lands on
+that row. A row that records no amount, or a handler that closes it without an
+invoice, answers 409 with the reason; it is never reported as a success.
+
 ## Tax treatment
 
 Every document above — membership subscription invoices, entrance-fee
@@ -591,15 +599,40 @@ disconnected too: only a row the connected tenant does not own is known to be
 unused, and disconnecting deletes the connection row. A registration scheduled
 while Opening Credits is mapped and Exempt is unusable is allowed (owner
 decision, 22 Nov 2026, on #4988): `readXeroTaxHealth` warns of that state, and
-the hold keeps each spent opening credit waiting. The account-mapping save's
-check and its writes are not one transaction (#5391), so two saves, or a save
-beside a config import, can still store a shared Opening Credits account;
-`readXeroTaxHealth` reports it by running the save's own rule,
-`openingCreditsAccountConflicts`, over the stored rows. The one writer,
+the hold keeps each spent opening credit waiting. The account-mapping save
+checks and writes in one transaction under the configuration import's key
+(#5391,
+[`xero-account-mapping-save.ts`](../../src/lib/xero-account-mapping-save.ts)),
+so two saves, or a save beside a config import, can no longer store a shared
+Opening Credits account; `readXeroTaxHealth` still reports one stored before
+that, by running the save's own rule, `openingCreditsAccountConflicts`, over
+the stored rows. The one writer,
 [`xero-tax-category-write.ts`](../../src/lib/xero-tax-category-write.ts)
 (Full Admin, `PUT`/`DELETE /api/admin/xero/tax-categories`), reads Xero's rates
 fresh before a Serializable single-table transaction with its audit row and no
 advisory lock; `readXeroTaxHealth` reports a mapping that stops passing.
+
+**A refund line on an expense account** (#5235). A club may map
+`hutFeeRefunds` to a revenue account or to an expense account
+(`INV-INT-021`). The account is the only thing that choice changes: every line
+that reads the mapping (the refund and edit credit notes, the card-refund
+reversal invoice, a supplementary invoice's negative line, an organiser-extra
+adjustment) still takes its tax type from the club's treatment through
+`xeroLineTax`, never from the account's own default, so a refund to a member
+carries the sales tax the original invoice line carried. Xero decides per tax
+rate which kinds of account the rate may sit on. The tax codes a refund note
+can still carry are those of every registered period in force from the
+earliest anchor of a refundable booking (stay not ended, or payment still
+holding money) and from today on (`readRefundableTaxTypes`,
+`xero-refund-expense-tax.ts`). The mapping save refuses an expense refunds
+account Xero says one of them cannot sit on (409 on that row; 503 when the
+rates cannot be read), and `readXeroTaxHealth` warns when the stored mapping
+reaches that state another way, judged against the chart last stored, even
+after its hour is up. The card-refund reversal copies the item and account
+codes of the payment's latest live card refund note
+(`hutFeeRefundLineCodedAs`), falling back to today's mapping only when no card
+note can be read.
+`xero-refund-method-documents.test.ts` pins the line for both kinds of account.
 
 ### The journal's GST on each line (#5208)
 
@@ -823,7 +856,9 @@ module every provider call goes through (`INV-OPS-013`). Shared JSON-guard micro
 | `xero-group-settlement-invoice-email` | The combined invoice's email fence under `lock(1)` (#4919): re-reads cancellation, binding, the organiser's "No emails" switch and the environment policy, then makes one bounded `emailInvoice` attempt. A 429, a 408 or 5xx, a provider cooldown, a missed deadline, a late start or a lock wait past the timeout leaves the email owed for the outbox to re-drive with the same idempotency key. |
 | `xero-invoice-helpers` | Shared date/allocation helpers for the six modules above. |
 | `xero-account-class` | Leaf, pure: the ONE reading of a Xero account's CLASS (#2717), shared by the admin account pickers and the finance reports so they cannot come to disagree about what an expense account is. |
-| `xero-account-mapping-keys` | Leaf, pure data: the ONE registry of account mapping keys (#2717) — label, description, required account-CLASS filter (optionally narrowed to named types), default code, registered fallback, and which keys carry a Xero Item code. The admin picker, the API allowlist, `xero-mappings`, the setup checklist and the seed all derive from it, which is what makes `INV-INT-021`'s filter structural rather than policed. `mappingWriteViolation` is the write path's refusal rule. |
+| `xero-account-mapping-keys` | Leaf, pure data: the ONE registry of account mapping keys (#2717) — label, description, the required list of account classes it accepts (`accepts`; each optionally narrowed to named types, and `hutFeeRefunds` accepts revenue or expense, #5235), default code, registered fallback, and which keys carry a Xero Item code. The admin picker, the API allowlist, `xero-mappings`, the setup checklist and the seed all derive from it, which is what makes `INV-INT-021`'s filter structural rather than policed. `mappingWriteViolation` is the write path's refusal rule for what the registry alone can see; `mappingCodeClassViolation` is the one question "is this code the right kind of account in this chart", asked by the save, the config import and the setup check. |
+| `xero-account-mapping-write-checks` | What both writers of the mapping rows ask before they write (#5235): `changedMappingCodes` picks the codes a write sets or changes, `changedCodeRefusals` refuses one the chart does not list or shows is the wrong kind, and `accountMappingImportFindings` applies both, with the Opening Credits rules, to the config import against its stored chart. The save (`xero-account-mapping-save`) reads its chart through `fetchChartOfAccountsFromXero` when the stored one is stale. |
+| `xero-account-mapping-save` | The Account Mapping screen's save, behind `PUT /api/admin/xero/account-mappings` (#5235, #5391): the account-class check and the Opening Credits refusals, then the writes in one transaction under the config-import key ([locking guide](../CONCURRENCY_AND_LOCKING.md#the-xero-account-mapping-save-takes-the-config-import-key-5391)). A refused save writes nothing. |
 | `xero-applied-credit-mint-accounts` | Leaf, pure: where a minted remainder note for a noteless lot lands (#2717). It is the noteless remainder, not a manual grant that already queued its own note. `mintSliceMappingKey` still sends a noteless legacy `ADMIN_ADJUSTMENT` to `goodwillWriteOffs` and a member's own money to `hutFeeRefunds`; an opening credit (#4988) goes to the optional `openingCredits` mapping, which falls back to `hutFeeRefunds` while unset. The line coding beside it keeps an unconfigured club's note unchanged, and marks the share the Opening Credits mapping itself coded as the note's one Exempt line, never merged into an income line. |
 | `xero-mappings` | Account-code / item-code resolution from `XeroAccountMapping`/`XeroItemCodeMapping` (with legacy fallbacks), entrance-fee categorisation and idempotency keys. `getResolvedAccountMappingWithFallback` applies a key's registered one-hop fallback (`INV-INT-021`), and `isCodeExplicitlyConfigured` is the one definition of a club having CHOSEN a code. |
 
@@ -866,6 +901,7 @@ module every provider call goes through (`INV-OPS-013`). Shared JSON-guard micro
 | `xero-resolve-refund-note` | "Resolve by hand" on a FAILED payment refund-note create that names no note (#4421, `INV-INT-028`): which rows ask for the Xero note's number (`refundNoteResolveShape`, `resolveCreditNotePrompt`), the note's check (reusing `verifyHandMadeRefundNote`), the `lock(1)`-then-Payment-row claim that records it on the row and as the payment's link (`writeHandMadeRefundNoteLink`), refusing a retry that ran or a note any other create row or link records, and the withdrawal that retires both (alerting if it fails). It also carries the resolve route's refund-note half (`resolveRecordingRefundNote`, `withdrawRecordedNoteOrAlert`, `answerExistingResolveMark`), and `xero-operation-resolve-guards.ts` its other pre-mark checks and plain mark writes, so the route stays a thin handler. Its words live in `bank-refund-void-follow-up-copy.ts`; the operator reason bounds in `xero-operation-resolution.ts`. |
 | `xero-credit-sync-checker` | #2501 detect-and-warn reconciliation of **applied account credit**: compares each booking's stamped `BOOKING_APPLIED` sum (BookingApp's known credit, the same figure the #2483 email nets from) against its live Xero invoice `amountCredited`, and warns admins on drift with the exact per-booking amount. Read-only, idempotent, fail-safe. See "Credit-sync drift checker" below. |
 | `xero-cash-credits` | #5204: the snapshot of unallocated receive overpayments and prepayments (`XeroCashCredit`) and the finance queue read from it. Read-only toward Xero; a refresh reads every page before it writes, and an older read never overwrites a newer one. See "Unallocated overpayments and prepayments (#5204)" below. |
+| `xero-cash-credit-slices`, `xero-cash-credit-allocation`, `xero-cash-credit-refusal`, `xero-cash-credit-problems`, `xero-cash-credit-return-payload`, `xero-applied-credit-removal-outbox` | #5204: credit backed by one of those documents. The ledger side of a spend and a hand-back (slices, return records, the queued return), the Xero side (allocate at spend, remove at return), the refusal codes and words, the one judgement of what needs finance that the queue and the repair check both read, the return's outbox payload, and the outbox's one branch for a deallocation or a return. See "Spending and returning backed credit (#5204)" below. |
 | `xero-cron-runner` | Maps each Xero cron task to its worker above, records `CronJobRun` rows, gates on module + connection. |
 | `xero-admin-failures`, `xero-admin-health`, `xero-record-activity`, `xero-admin-cache` | Admin overviews: failed-operation triage states, missing-invoice/missing-credit-note health snapshot, per-record activity timeline, cached chart-of-accounts/items. |
 
@@ -1604,6 +1640,53 @@ whose row, in either refund-note role, is VOIDED/DELETED when they are written
 as before #4288. No money reader uses a payment's `CREDIT_NOTE_ALLOCATION`
 links, and a `REFUND_PAYMENT` reader asks only whether one names the note. An
 older allocation link can therefore stay active beside a newer one.
+
+**Account-credit notes take the same rule (#4347, `INV-ADDPAY-041`).** A
+cancellation that keeps money as account credit raises an account-credit note,
+linked to the payment as `ACCOUNT_CREDIT_NOTE`. Its link was written unjudged,
+and the recount counted the reading itself, so an older AUTHORISED reading
+landing after a void put the refund back. Now:
+
+- every write of that link goes through `keepStoredRefundNoteVoid`
+  (`isAccountCreditNoteLinkOf`, a predicate of its own: the role is never in
+  `REFUND_NOTE_LINK_ROLES`). It locks only that row: no Payment row, no
+  sibling, no pointer. A kept write leaves `active` as the row holds it, because
+  the outbox's "already linked" check and the credit-lot code read that flag; a
+  voided account-credit link stays as active as it was before #4347;
+- every writer that records the note's Xero status stamps `providerUpdatedAt`:
+  the inbound reconcile, and the outbound create (`createUnappliedXeroCreditNote`),
+  which records Xero's whole answer to its create (status, amounts and
+  `UpdatedDateUTC`) when that answer carries a timestamp, and stays status-less
+  when it does not. Recording the amounts matters: an inbound reading of the same
+  snapshot may have landed first, and an equal-stamped write that named only a
+  status would null its figures. The other writers record no
+  reading and keep the stored stamp: the #4712 link repair only turns `active`
+  off, and the booking repair's link backfill and the outbox's "already linked"
+  completion write no status. A modification's account-credit note keeps its
+  status-less link (out of scope);
+- the recount counts the note being synced from each payment's own rows as they
+  stand now, its refund-note row and its account-credit row
+  (`countedNoteRowsCount`): the first row (the refund-note row when there is one)
+  must be active, and no row may be VOIDED/DELETED, so an account-credit row
+  beside a refund-note row vetoes only by its status. The amount comes from the
+  first row. It decides under the Payment row lock as above;
+- a reading the note's account-credit row refuses (`readingIsCurrent`, the
+  #4447 test: any stored snapshot would keep itself over the reading) does not
+  stamp the member's cancellation credit, is not mirrored as outside spend
+  (#4270) by the reconcile or the nightly mirror sweep, and posts no allocation
+  to the member's ledger. The mirror and the allocation repair re-check it after taking the member's credit lock, so a void
+  committing after the reconcile's own check still stops them. The stamp is
+  checked once, without that lock: it records which note funds a credit, never
+  an amount, and a void landing just after it is the ordinary "stamped, then
+  voided" order. A note with no account-credit row keeps its behaviour from
+  before #4347.
+
+Stated limits: a Xero reading with no `UpdatedDateUTC`, and a link written
+before the stamp existed, order only by "a stored void wins"; no timestamp is
+made up. During a blue/green deploy the old colour can still write the link
+unjudged until it drains. Account-credit notes an older reading already revived
+are not reported (#4336's report covers refund notes only). Lock order:
+[Refund-note link writes racing a void](../CONCURRENCY_AND_LOCKING.md#refund-note-link-writes-racing-a-void-4195-4223).
 
 A voided note is never re-adopted (owner decision). `findCanonicalPaymentRefundCreditNote`
 skips any note a link records VOIDED or DELETED, whether it arrives as the field,
@@ -3309,6 +3392,18 @@ Stated limits:
   failed refund's note still stands: Xero credits that amount twice until an
   officer voids one (owner decision, 25 Oct 2026). #4361 plans the automated
   design for this family of cases, #4359 included.
+- **A dead refund out of a group organiser's card, closed as "Paid another
+  way", is noted on each joiner's invoice** (#5267, owner decision 20 Nov 2026;
+  `INV-PAY-153`). A group the organiser paid for by card has one invoice per
+  joiner, so each joiner's close record takes the same bank-transfer note,
+  planned and keyed as any close's: a per-joiner refund one record, an old
+  whole-group refund one per joiner (`:child:<booking>`), whose notes add up to
+  the bank refund. A joiner with no invoice in Xero gets none, as any close.
+  No officer is emailed. Closes made before this release were left to an
+  officer by hand, and no code revisits them. An old whole-group close from
+  then wrote no record, so the nightly check can read its bank money as card
+  cash and raise a card note beside the officer's: the release note asks
+  officers to check and void one.
 - **A re-send whose final attempt loses its answer after `charge.refunded`
   left it to that attempt is noted by nobody.** The webhook defers to a row
   still mid-attempt; when that attempt's answer is lost (a timeout, a crash the
@@ -5047,12 +5142,13 @@ findings rather than replacing them.
 
 A member who pays more than they owe, or before any invoice exists, leaves the
 money in Xero as a **receive overpayment** or **receive prepayment** on their
-contact. This release lets finance see that money from inside the app. It does
-not turn it into credit, allocate it or change any clearing amount; those are
-later releases on the same issue, and the schema for them
-(`MemberCredit.xeroCashCreditId`, `AdminCreditAdjustmentRequest.xeroCashCreditId`,
-`MemberCreditCashAllocation`, `MemberCreditCashReturn`) is created now and left
-unwritten.
+contact. Finance sees that money from inside the app, and the app knows how to
+spend credit backed by one of these documents on a booking's invoice and how to
+return it ("Spending and returning backed credit" below). Turning a document
+into member credit is a later release on the same issue: no screen creates
+backed credit yet (`MemberCredit.xeroCashCreditId`,
+`AdminCreditAdjustmentRequest.xeroCashCreditId`), so the spend and the return
+have nothing to act on until it ships.
 
 **The snapshot.** `refreshXeroCashCredits` (`src/lib/xero-cash-credits.ts`)
 pages `getOverpayments` and `getPrepayments` with `Status=="AUTHORISED"`, 100 a
@@ -5102,3 +5198,144 @@ marks a document not in the club's currency. Its cents are in that currency.
 
 **Stated limits.** No live Xero call was made to build this: the paging, `where` filter and
 field shapes rest on the vendored `xero-node` SDK and the in-repo Xero fake.
+
+### Spending and returning backed credit (#5204)
+
+Credit backed by an overpayment or prepayment is the member's own money
+already in Xero, so spending it **allocates the document to the booking's
+invoice** and never mints a credit note (owner decision, 17 Nov 2026).
+Cancelling **removes that allocation** (owner decision, 18 Nov 2026).
+`INV-PAY-167` is the rule; this is how it is built.
+
+**The slice.** `MemberCreditCashAllocation` holds one row per backed lot and
+booking: the cents held on the invoice (`heldCents`), the cents handed back and
+not yet returned in Xero (`returningCents`), a `generation` and the Xero
+allocation's id. `xero-cash-credit-slices.ts` is the ledger side, written
+inside the caller's transaction; `xero-cash-credit-allocation.ts` is the Xero
+side, run by the outbox with every Xero call outside a transaction.
+
+**The spend.** The applied-credit allocation engine plans backed lots as
+slices beside its credit-note allocations, and the same
+`APPLIED_CREDIT_ALLOCATION` operation (a card booking's `BOOKING_INVOICE`
+operation) calls `spendCashSlicesForBooking`. It reads the document first. A
+document on a different contact from the invoice fails
+`CASH_CREDIT_CONTACT_MISMATCH`, and one that no longer holds the cents, or
+that Xero no longer returns, fails `CASH_CREDIT_EXHAUSTED`; both send nothing.
+Otherwise it allocates under an idempotency key built from the slice, its
+cents and its generation, and stamps the allocation's id with a guarded
+update. An allocation Xero itself refuses with a 400 fails
+`CASH_CREDIT_SPEND_REFUSED`, with Xero's reason. A run that died between the
+two adopts the allocation Xero already lists.
+
+**The return.** A restore of applied credit (cancel, hold expiry, a later
+give-back) moves the cents from held to returning in the same transaction that
+restores the credit, records which restored credit row they belong to
+(`MemberCreditCashReturn`), and queues one `APPLIED_CREDIT_CASH_RETURN`
+operation for it (`INV-PAY-019`). The worker, `returnCashCreditForBooking`,
+takes each slice in turn: read the document, delete the allocation, read back
+to confirm, clear the returning cents and raise the generation under the
+member's credit-ledger key, then allocate again whatever the club keeps under
+the raised generation's key and stamp it as the spend does. The removal is
+recorded before the kept cents are allocated again, so an allocation Xero
+holds that a slice has not recorded is always worth the slice's held plus
+returning cents, however many hand-backs land before the next run; a return
+that fails at the re-allocation leaves the kept cents held and unallocated,
+and its retry resumes there. A document Xero no longer returns confirms
+nothing: the return fails and the slice keeps its returning cents. A crash at
+any step resumes without a second allocation. Because the generation rises, spending the same cents again later
+is a new request to Xero, never a replay of the removed one. Removing an
+allocation reopens the invoice by that much. Only the never-captured cancel
+and the hold expiry raise a clearing note of their own, sized after the
+restore so it includes the returned cents, and they tell the restore so
+(`callerClearsInvoice`). Every other restore (a capacity cancel, a captured or
+part-paid cancel, the orphaned-credit heal) and a give-back on an already
+cancelled booking have the return queue a clearing note for the returned cents
+once Xero confirms them.
+
+**The clearing amount.** `invoice-clearing-amount.ts` subtracts the cents still
+held, beside credit-note allocations, through one loader (`INV-PAY-017`):
+`max(0, finalPrice + changeFee - noteAllocations - heldCashCents)`. Cents on
+their way back are not subtracted, and cancel and hold expiry read the figure
+after the restore.
+
+**Nothing clears early.** A modification credit note on the payment goes back
+to PENDING while a return is PENDING or RUNNING, and fails as held, with the
+return's reason, while one is FAILED or PARTIAL. So the invoice is never
+cleared while Xero still shows the credit allocated to it.
+
+**A deduction leaves it alone.** An officer's deduction (`INV-INT-045`) never
+takes backed credit. `reserveNotedCreditDeduction` counts as backed what the
+backed lots still hold free, plus the cents on their way back. So credit a
+cancel handed back is never deducted as if it had no backing, and cents held
+on a booking do not stop a deduction of the member's other credit.
+
+**A refusal stops for finance** (`INV-PAY-168`, `xero-cash-credit-refusal.ts`).
+A return Xero refuses with a 400 fails the operation: a lock date or closed
+period as `CASH_CREDIT_RETURN_PERIOD_LOCKED`, with the owner's exact words
+("Xero could not return this credit because the accounting period is locked or
+closed. Finance needs to resolve this in Xero, then retry. The invoice has not
+been cleared."), anything else as `CASH_CREDIT_RETURN_REFUSED` with Xero's own
+reason. A return refused when it allocates again the cents the club keeps
+says the credit itself is back, and leaves those cents held with no
+allocation, so the finance queue and the repair check still flag them. The
+repair check never retries one of these five codes by itself; an officer
+retries from Xero operations once the cause is fixed. A return cannot be
+marked non-replayable or resolved by hand: every clearing note on the booking
+waits for it, so a retry is the only way out.
+
+**Spent credit is not a payment.** Xero lists the app's allocation on the
+invoice exactly as it lists member money an operator applied from an
+overpayment in bank reconciliation, and the readers of an invoice's cash count
+the latter as a payment (`invoice-cash-evidence.ts`). They take the app's own
+cents off first, per Xero document (`invoice-app-cash-allocations.ts`: every
+cent the booking's slices hold or are still returning). So a hold expiry and
+a cancel do not find a payment in the credit the member spent
+(`INV-PAY-107`), and a paid invoice's receipt is its transfer alone
+(`INV-PAY-125`). What an operator applied beyond those cents, or from any
+other document, still counts.
+
+**After a captured booking's cancel.** A card booking's invoice stands as paid
+when it is cancelled, so the engine may still run for it, for example on a
+retry of an allocation that failed before the cancel. The cents its slices
+still hold and the cents the cancel handed back are answered for already, by
+the allocation that stays and by the return's clearing note, so the engine
+plans only what is left (`leftToPlanAfterCapturedRestore`), and only from lots
+no overpayment backs, and stamps the applied rows: the returned overpayment is
+free credit again and is never spent on the cancelled invoice. A cancel that
+landed before the engine's first plan found no slice to hand back, so that
+first plan hands back what the cancel restored in the same transaction that
+writes its slices (`handBackRestoreAheadOfFirstPlan`), never more than the
+restored credit row still has free; the spend then leaves those cents to the
+return, which keeps only the fee allocated.
+
+**Readers of the applied rows.** A booking's `BOOKING_APPLIED` rows count
+backed cents too, and no credit-note allocation ever holds them. The two
+readers that size note allocations from those rows take the backed cents off
+through `loadCashCoveredAppliedCents` (`invoice-clearing-amount.ts`): the
+unpaid cancel's note-slice check
+(`repairLegacyAppliedCreditNoteAllocationsForBooking`) and the inbound
+credit-note allocation reconcile (`credit-note-repairs.ts`).
+
+**One judgement, two readers.** `cashCreditProblemsForBooking`
+(`xero-cash-credit-problems.ts`) decides what finance has to look at, from the
+slices and the payment's operations:
+
+| What it finds | Repair check finding | Severity |
+| --- | --- | --- |
+| A return that failed | `CASH_CREDIT_RETURN_FAILED` | critical |
+| A spend whose operation failed | `CASH_CREDIT_SPEND_UNCONFIRMED` | critical |
+| Held cents not yet allocated, on a document a later refresh shows too small | `CASH_CREDIT_SPEND_UNCONFIRMED` | warning |
+| Cents returning with no return operation left to run | `CASH_CREDIT_XERO_ALLOCATION_UNRESOLVED` | warning, report-only |
+| An allocation still recorded on a slice that holds and returns nothing | `CASH_CREDIT_XERO_ALLOCATION_UNRESOLVED` | warning, report-only |
+
+The finance queue reads the same judgement: each row of
+`listXeroCashCreditQueue` carries `problems` (the message, the booking, the
+cents and the operation to retry), the page lists them under **Needs
+attention** above the table, and a document with a problem stays listed even
+when Xero shows it fully used.
+
+**Stated limits.** No live Xero call was made to build this either: the
+allocation and delete calls rest on the vendored `xero-node` SDK and the
+in-repo Xero fake, and the owner's demo-company pass is where Xero's own
+answer to removing an allocation is confirmed. The last two findings are
+judged from the app's own records, not a fresh read of the document.

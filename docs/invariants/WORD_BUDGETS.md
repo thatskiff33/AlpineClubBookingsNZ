@@ -103,7 +103,7 @@ while exceptions are proposed on their deciding issues (#2576, #3040, #3039,
 | `INV-OPS-013` | 1354 |
 | `INV-CONFIG-004` | 1304 |
 | `INV-OPS-012` | 1200 |
-| `INV-PAY-047` | 1162 |
+| `INV-PAY-047` | 1160 |
 | `INV-MOD-055` | 1002 |
 | `INV-ADDPAY-036` | 1137 |
 | `INV-SSOT-003` | 920 |
@@ -200,8 +200,10 @@ row per page:
 The [UX flow map](../UX_FLOW_MAP.md) is a screen directory, grouped by area,
 with short journeys and links to the detailed guides. `docs:indexcheck` enforces
 this ceiling using its existing word counter. History belongs in the linked
-[archive](../UX_FLOW_HISTORY.md), rather than being appended to the map.
+[archive](../UX_FLOW_HISTORY.md), rather than being appended to the map. A new
+screen's section is not history: #5005 raised the ceiling from 8000 to 8050 for
+Import Paid Bookings, the map being full on `main`.
 
 | Document | Ceiling |
 | --- | ---: |
-| `docs/UX_FLOW_MAP.md` | 8000 |
+| `docs/UX_FLOW_MAP.md` | 8050 |

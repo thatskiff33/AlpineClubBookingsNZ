@@ -1,5 +1,5 @@
 /**
- * The three officer claims a session refresh stamps (#4618).
+ * The officer claims a session refresh stamps (#4618, ALP-810).
  *
  * Pure: the refresh, the report and the tests all call this. Production
  * passes `OFFICER_SIGN_IN_ENFORCED`. `twoFactorRequired` (the
@@ -8,6 +8,7 @@
 
 import {
   isOfficerTwoFactorRequired,
+  isSecondFactorEnrolled,
   satisfiesOfficerSecondFactor,
   type OfficerTwoFactorAssignment,
 } from "@/lib/second-factor-enrolment";
@@ -21,6 +22,12 @@ import {
 export type OfficerTwoFactorClaims = {
   officerTwoFactorRequired: boolean;
   twoFactorSatisfiesOfficer: boolean;
+  /**
+   * A required officer who has an authenticator app or a passkey owes it at
+   * every sign-in, module on or off (INV-AUTH-012). An emailed code never
+   * completes this challenge.
+   */
+  officerSignInChallenge: boolean;
   /** Epoch milliseconds, or null when they are not required or they already satisfy. */
   officerTwoFactorGraceEndsAt: number | null;
   /** A guarded set-if-null write is still needed. */
@@ -54,10 +61,12 @@ export function buildOfficerTwoFactorClaims(input: {
     twoFactorMethod: input.twoFactorMethod,
     hasPasskey: input.hasPasskey,
   });
+  const officerSignInChallenge = officerTwoFactorRequired && twoFactorSatisfiesOfficer;
   if (!officerTwoFactorRequired || twoFactorSatisfiesOfficer) {
     return {
       officerTwoFactorRequired,
       twoFactorSatisfiesOfficer,
+      officerSignInChallenge,
       officerTwoFactorGraceEndsAt: null,
       shouldStampGrace: false,
     };
@@ -71,6 +80,7 @@ export function buildOfficerTwoFactorClaims(input: {
     return {
       officerTwoFactorRequired,
       twoFactorSatisfiesOfficer,
+      officerSignInChallenge,
       officerTwoFactorGraceEndsAt: input.factorsResetAt.getTime(),
       shouldStampGrace: false,
     };
@@ -80,6 +90,7 @@ export function buildOfficerTwoFactorClaims(input: {
     return {
       officerTwoFactorRequired,
       twoFactorSatisfiesOfficer,
+      officerSignInChallenge,
       officerTwoFactorGraceEndsAt: null,
       shouldStampGrace: true,
     };
@@ -89,6 +100,7 @@ export function buildOfficerTwoFactorClaims(input: {
     return {
       officerTwoFactorRequired,
       twoFactorSatisfiesOfficer,
+      officerSignInChallenge,
       officerTwoFactorGraceEndsAt: null,
       shouldStampGrace: false,
     };
@@ -108,6 +120,7 @@ export function buildOfficerTwoFactorClaims(input: {
   return {
     officerTwoFactorRequired,
     twoFactorSatisfiesOfficer,
+    officerSignInChallenge,
     officerTwoFactorGraceEndsAt: endsAt,
     shouldStampGrace: false,
   };
@@ -123,4 +136,44 @@ export function officerClaimsAreGated(
   if (!claims.officerTwoFactorRequired || claims.twoFactorSatisfiesOfficer) return false;
   if (claims.officerTwoFactorGraceEndsAt == null) return false;
   return officerGraceHasEnded(now, new Date(claims.officerTwoFactorGraceEndsAt));
+}
+
+/**
+ * Whether this session owes a second step at sign-in (ALP-810, INV-AUTH-012):
+ * the club-wide module, or a required officer who has an app or a passkey.
+ * Every "is a challenge owed" reader asks this, never `twoFactorRequired`
+ * alone, which stays the module's own answer.
+ */
+export function signInChallengeOwed(user: {
+  twoFactorRequired?: boolean | null;
+  officerSignInChallenge?: boolean | null;
+}): boolean {
+  return user.twoFactorRequired === true || user.officerSignInChallenge === true;
+}
+
+/**
+ * Whether a new sign-in factor must wait until this session has passed its
+ * sign-in challenge (ALP-810, INV-AUTH-012). True when a challenge is owed
+ * and not yet passed and the member already holds a factor that can answer
+ * it: for a required officer their app or passkey, for anyone else under the
+ * module any enrolled factor. A member with no factor yet may still enrol,
+ * which is how they first get one. Enrolling a factor marks the session
+ * verified, so without this a password alone would stand in for the factor
+ * the member already has.
+ */
+export function enrolmentWaitsForSignInChallenge(input: {
+  twoFactorRequired?: boolean | null;
+  officerSignInChallenge?: boolean | null;
+  twoFactorVerified?: boolean | null;
+  twoFactorEnabled?: boolean | null;
+  hasPasskey?: boolean | null;
+}): boolean {
+  if (!signInChallengeOwed(input) || input.twoFactorVerified === true) return false;
+  return (
+    input.officerSignInChallenge === true ||
+    isSecondFactorEnrolled({
+      twoFactorEnabled: input.twoFactorEnabled,
+      hasPasskey: input.hasPasskey,
+    })
+  );
 }

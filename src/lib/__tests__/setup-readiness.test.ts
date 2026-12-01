@@ -370,6 +370,49 @@ describe("setup-readiness", () => {
     expect(step?.details?.join(" ")).not.toContain("using a fallback");
   });
 
+  it("warns when a stored account code is the wrong kind of account for its mapping (#5235)", () => {
+    // The save and the import refuse such a code when it is set or changed. One
+    // stored before that check, or while no chart was cached, is reported here.
+    const sentence =
+      "Hut Fee Refunds needs a revenue or expense account, and the code chosen for it is an asset account in the connected Xero organisation.";
+    const readiness = buildSetupReadiness({
+      env: baseEnv,
+      configDir: makeConfigDir(),
+      database: {
+        ...completeDatabase,
+        xeroUnsetFallbackMappingLabels: ["Goodwill & Write-Offs"],
+        xeroMappingAccountKindProblems: [sentence],
+      },
+      now: new Date("2026-05-18T00:00:00.000Z"),
+    });
+
+    const step = findStep(readiness, "xero-mappings");
+    expect(step?.status).toBe("warning");
+    // Ahead of the undecided mapping, which the details still list.
+    expect(step?.message).toBe(
+      "At least one account mapping uses the wrong kind of Xero account, and entries keep posting to it until you choose another. The details name each one.",
+    );
+    expect(step?.details).toContain(`Wrong kind of account: ${sentence}`);
+    expect(step?.details?.join(" ")).toContain("using a fallback: Goodwill & Write-Offs");
+    // Non-required: it informs, and blocks nobody's setup.
+    expect(step?.required).toBe(false);
+    expect(readiness.summary.blocked).toBe(0);
+  });
+
+  it("MUTATION: a wrong kind of account alone keeps the mappings step from reading complete (#5235)", () => {
+    const readiness = buildSetupReadiness({
+      env: baseEnv,
+      configDir: makeConfigDir(),
+      database: {
+        ...completeDatabase,
+        xeroUnsetFallbackMappingLabels: [],
+        xeroMappingAccountKindProblems: ["Hut Fees Income needs a revenue account."],
+      },
+      now: new Date("2026-05-18T00:00:00.000Z"),
+    });
+    expect(findStep(readiness, "xero-mappings")?.status).toBe("warning");
+  });
+
   it("reports the mappings step complete once every fallback key is chosen (#2717)", () => {
     const readiness = buildSetupReadiness({
       env: baseEnv,
@@ -2167,5 +2210,43 @@ describe("setup-readiness Xero base currency (#3633)", () => {
     expect(step?.status).toBe("warning");
     expect(step?.message).toMatch(/base currency is NZD/);
     expect(step?.details.join(" ")).toMatch(/XERO_CLIENT_ID/);
+  });
+
+  describe("bounce and complaint reports from a relay mail service (#5520)", () => {
+    const relayEnv = {
+      ...baseEnv,
+      USE_SMTP_RELAY: "true",
+      EMAIL_SERVER_HOST: "mail.smtp2go.com",
+      EMAIL_SERVER_PORT: "2525",
+      EMAIL_SERVER_USER: "relay-user",
+      EMAIL_SERVER_PASSWORD: "relay-pass",
+    };
+    const emailStep = (env: Record<string, string>, connected?: readonly ("smtp2go" | "postmark")[]) =>
+      findStep(
+        buildSetupReadiness({
+          env,
+          database: { ...completeDatabase, mailFeedbackConnectedServices: connected },
+          configDir: makeConfigDir(),
+        }),
+        "email-ses",
+      )!;
+
+    it("MUTATION: shows the declared service as connected once its secret is stored", () => {
+      const step = emailStep({ ...relayEnv, EMAIL_RELAY_SERVICE: "smtp2go" }, ["smtp2go"]);
+      expect(step.status).toBe("complete");
+      expect(step.details).toContain("Bounce and complaint reports from SMTP2GO: connected.");
+    });
+
+    it("MUTATION: warns, without blocking, while the declared service is not connected", () => {
+      const step = emailStep({ ...relayEnv, EMAIL_RELAY_SERVICE: "smtp2go" }, ["postmark"]);
+      expect(step.status).toBe("warning");
+      expect(step.details.join(" ")).toContain("Bounce and complaint reports from SMTP2GO: not connected.");
+    });
+
+    it("says a relay that names no service has its reports unread", () => {
+      const step = emailStep(relayEnv, []);
+      expect(step.status).toBe("complete");
+      expect(step.details.join(" ")).toContain("Bounce and complaint reports: not read.");
+    });
   });
 });

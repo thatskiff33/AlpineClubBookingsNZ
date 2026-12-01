@@ -10,18 +10,25 @@ nodeLinker: isolated
 
 # Match the npm cooldown in .github/dependabot.yml: 7 days in minutes.
 minimumReleaseAge: 10080
-# No version is excluded from that wait today. The one exclusion this policy
-# landed with (#4455), nodemailer@10.2.1, was removed once main had moved to a
-# later Nodemailer, as its note said. If one is ever needed again
-# (`minimumReleaseAgeExclude`), it names one exact version and carries its own
-# note saying when it goes.
+# An exclusion (`minimumReleaseAgeExclude`) names one exact version and carries
+# its own note saying when it goes. The exclusion this policy landed with
+# (#4455), nodemailer@10.2.1, was removed once main had moved to a later
+# Nodemailer, as its note said.
+#
+# cross-spawn@7.1.2 (#5642, owner decision 2 Dec 2026): the newest 7.x release
+# with the fix for the critical advisory GHSA-ghv9-86vm-4v8m (7.1.0 was the
+# first), published 29 Nov 2026 at 03:57 UTC. Remove this entry once that
+# release is 7 days old, on or after 6 Dec 2026 at 03:57 UTC (#5643); the
+# lockfile then keeps 7.1.2 without it.
+minimumReleaseAgeExclude:
+  - cross-spawn@7.1.2
 
 # The single home of the version range for these two direct dependencies
 # (pnpm's "catalog"). package.json names both as `catalog:`, and the nodemailer
 # overrides below point here too, so each range is written exactly once; bump
 # it here.
 catalog:
-  nodemailer: ^10.5.0
+  nodemailer: ^10.6.1
   sharp: ^0.35.5
 
 # The former npm `overrides` block, translated one entry for one entry, less
@@ -54,7 +61,8 @@ overrides:
   browserslist: ^4.28.7
   ajv>fast-uri: ^3.1.9
   typed-rest-client>qs: ^6.16.1
-  "minimatch@>=7.0.0 <11.0.1": ^11.0.5
+  "minimatch@>=7.0.0 <11.0.8": ^11.0.9
+  "cross-spawn@>=7.0.0 <7.1.0": ^7.1.0
   "@prisma/config>effect": ^3.22.1
 
 # Dependencies allowed to run install scripts, pinned to the exact version that

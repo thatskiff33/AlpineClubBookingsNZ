@@ -71,6 +71,8 @@ export async function rewrapTwoFactorSecret(memberId: string, stored: string): P
   }
   const rewrapped = encryptTwoFactorSecret(plaintext);
   return prisma.$transaction(async (tx) => {
+    // The SAME secret under a new key, so `totpLastAcceptedStep` stays: a code
+    // already accepted is still used (#5610).
     const claimed = await tx.member.updateMany({
       where: { id: memberId, totpSecret: stored },
       data: { totpSecret: rewrapped },

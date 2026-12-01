@@ -52,6 +52,8 @@ const h = vi.hoisted(() => ({
   backfillFinanceMonthlyFacts: vi.fn(),
   getLatestFinanceSyncRun: vi.fn(),
   prisma: {
+    // #5451: the stored role-default types the lists fall back to; none here.
+    membershipType: { findMany: async () => [] },
     membershipSubscriptionCharge: { findMany: vi.fn(), count: vi.fn() },
     membershipBillingException: { findMany: vi.fn() },
     membershipSubscriptionBillingSettings: { findUnique: vi.fn() },
@@ -563,6 +565,7 @@ describe("list_manual_refund_tasks", () => {
     disputedHandBackLost: false,
     disputeReduction: { reducedByCents: 3_000, stillOwedCents: 9_000 },
     markPaidRefusal: null,
+    importedRefundCredit: false,
     cardShortfallHandBack: false,
     cardShortfallCheck: false,
     bankRefundVoidFollowUp: { voidedCreditNoteNumber: "CN-0007", voidedAt: "2026-06-29T00:00:00.000Z" },

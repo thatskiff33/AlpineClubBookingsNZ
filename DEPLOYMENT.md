@@ -820,15 +820,17 @@ echo "$GHCR_READ_TOKEN" | docker login ghcr.io -u <owner> --password-stdin
 Do not store that token in the repository or `.env`.
 
 A `main` commit has images exactly when its CI run's `Publish GHCR images`
-job succeeded, not merely because it is on `main`. A newer merge may replace
-`main`'s queued run, so an intermediate `main` commit can have no run and no
-images; a run that has started always finishes, and the newest `main` commit
-normally gets one (a manual re-run can replace its pending run; `INV-OPS-021`,
-#5356). A run whose `Publish GHCR images` job did not succeed (replaced while
-queued, skipped after a failed gate, failed, or cancelled by hand) published
-nothing; re-run it with `gh run rerun <run-id>`. A re-run joins `main`'s queue
-and replaces whatever is pending there, so start it only when nothing is
-pending on `main` (`gh run list --workflow ci.yml --branch main --status pending`).
+job succeeded, not merely because it is on `main`. A newer merge cancels
+`main`'s running and queued runs, so an intermediate `main` commit can have no
+result and no images. A release merge (a merged `release/v<version>` branch)
+has a group of its own and always runs to the end, so a release commit
+normally has images (`INV-OPS-021`, owner decision 29 Nov 2026). A run whose
+`Publish GHCR images` job did not succeed (cancelled by a newer merge or by
+hand, skipped after a failed gate, or failed) published nothing; re-run it
+with `gh run rerun <run-id>`. A re-run of any non-release commit joins
+`main`'s shared group: it cancels the run in progress there and the next merge
+cancels it, so start it only when no `main` run is queued or in progress
+(`gh run list --workflow ci.yml --branch main --limit 5`).
 `pnpm run release:cut publish` tags `origin/main` by default, asks GitHub for
 that job's result, and will not tag a commit without images.
 
@@ -840,9 +842,9 @@ workflow and composite-action references, including `docker://` actions.
 External images in the Dockerfile and Compose files keep readable tags and pin
 the multi-architecture index digest. Dependabot proposes Action and Docker
 updates for review. The pnpm minimum release age matches the npm Dependabot
-cooldown: seven days (`10080` minutes). No version is exempt from it: the
-exact-version exception made during rollout, for the already-locked
-`nodemailer@10.2.1`, was removed once `main` had moved to a later Nodemailer.
+cooldown: seven days (`10080` minutes). Any exact version let in sooner is
+listed, with the date it goes, in
+[the release-age exclusion register](docs/MAINTENANCE.md#the-release-age-exclusion-register).
 
 Both published images include a BuildKit SBOM and maximum build provenance,
 plus a GitHub build provenance attestation tied to the pushed image digest.
@@ -1376,6 +1378,33 @@ refuses `on` without it, refuses anything that is not one `host:port` (a
 hostname or IPv4 address, then a port; give an IPv6-only dashboard a hostname),
 and refuses either switch set to anything but `on` or `off`. A club that never ran
 such a dashboard leaves both settings unset.
+
+What turning the route on accepts (#5611):
+
+- The dashboard's pages are served on the app's own address, and the app's
+  content security policy does not cover them. A page the dashboard serves can
+  therefore still make requests to the app in the officer's browser, as that
+  officer, and script on its pages can read and write any cookie on this
+  address that is not marked HttpOnly. Only a dashboard the club runs and
+  trusts belongs there.
+- The dashboard's server no longer receives the app's cookies: Caddy removes
+  every cookie the app's own code sets, and every Auth.js cookie including the
+  session cookie, from each request before forwarding it. The dashboard's
+  responses cannot set or clear those cookies either: Caddy empties a
+  `Set-Cookie` for one of their names or with no cookie name, and removes any
+  `Clear-Site-Data` header. The dashboard's own cookies pass through
+  unchanged, and so do cookies that third-party scripts the club turns on (such
+  as analytics or the card form) set on the app's address.
+- The app's export for the dashboard (`/api/finance/legacy-dashboard/bookings`)
+  needs a signed-in finance viewer as well as `LEGACY_DASHBOARD_EXPORT_TOKEN`.
+  A dashboard behind this route no longer has the officer's cookie, and
+  fetching the export from the browser would need the token in the page, which
+  `CONFIGURATION.md` says not to do. So in practice the export is not
+  available to a dashboard behind this route. An installation whose dashboard
+  depends on it should keep the route off.
+- A separate hostname for the dashboard is the stronger setup. On its own it
+  does not restore the export either: the export still needs a signed-in
+  finance viewer, and the app does not let a page on another hostname read it.
 
 **Upgrading from 0.13.2 or earlier:** those releases served the
 `/finance-legacy*` route (to a fixed private address) and the `bookings.` and
@@ -2130,6 +2159,20 @@ backups. Test restore procedures before relying on backups. With the
 [least-privilege roles](#least-privilege-database-roles), restore as the operator
 role: the in-app restore over the live database is refused.
 
+## Admin alert spool
+
+An admin alert raised while the database refuses every write (an outage, a
+full disk, a failover) is kept as a small file until the payments cron, every
+15 minutes, moves it into the database and sends it once (#5297,
+`INV-INT-046`). Compose mounts the `admin_alert_spool` named volume at
+`/admin-alert-spool` on `app`, `app_blue` and `app_green` and sets
+`ADMIN_ALERT_SPOOL_DIR` to it, so a file a web slot wrote survives its restart
+or a blue/green swap and the cron leader reads it. The volume is normally
+empty: do not prune it, and do not back it up (each file is deleted once the
+database holds it). A bare install without Docker sets `ADMIN_ALERT_SPOOL_DIR`
+to a durable directory owned by the app user, the same for every process; see
+[CONFIGURATION.md](CONFIGURATION.md#cron-waitlist-and-backups).
+
 ## Webhooks
 
 Configure webhook endpoints for the deployed domain:
@@ -2137,6 +2180,19 @@ Configure webhook endpoints for the deployed domain:
 - Stripe: `/api/webhooks/stripe`
 - Xero: `/api/webhooks/xero`
 - SES SNS: `/api/webhooks/ses-sns`
+- A relay mail service's bounce and complaint reports (#5520):
+  `/api/webhooks/mail-feedback/<service>`, where `<service>` is `smtp2go`,
+  `mailgun`, `postmark`, `sendgrid` or `resend`
+
+The relay mail service's endpoint answers only for the one service
+`EMAIL_RELAY_SERVICE` declares (read with `USE_SMTP_RELAY=true`), and only once
+a Full Admin has stored that service's webhook secret on **Admin → Monitoring &
+Support → Email Deliverability**, which also shows the exact address to give
+the service. The secret is stored encrypted, never as an env var. Every other
+service's address, and the declared one's until its secret is stored, refuses
+every report with the same `401`. The endpoint must be reachable from the mail
+service over public HTTPS and needs no other deployment configuration. Details:
+[`CONFIGURATION.md`](CONFIGURATION.md#bounce-and-complaint-reports-from-a-relay-service).
 
 The SES SNS topic is env-configured (`SES_SNS_TOPIC_ARN`). The **Stripe**
 webhook signing secret is captured in-app (Admin > Integrations > Stripe) and

@@ -213,7 +213,12 @@ pushes a booking invoice, pays it in parts in the fake and reconciles each
 state, and
 [`stripe-webhook-round-trip.realdb.test.ts`](../src/test/providers/stripe-webhook-round-trip.realdb.test.ts)
 delivers a dashboard refund, its redelivery and a later `refund.failed`. A
-ledger stage writes its own per-pair proofs on these transports.
+ledger stage writes its own per-pair proofs on these transports. The export
+manifests' proofs (#4525) share one helper,
+[`manifest-round-trip.ts`](../src/test/providers/manifest-round-trip.ts): read
+a sent document back through the app's client and hold its recorded manifest
+to the lines Xero holds. Its first suite is
+[`xero-booking-invoice-manifest-round-trip.realdb.test.ts`](../src/test/providers/xero-booking-invoice-manifest-round-trip.realdb.test.ts).
 
 ### Contract fixtures and sandbox captures
 
@@ -261,7 +266,7 @@ Run the provider suites with:
 pnpm run test:named src/test/providers/provider-fakes.test.ts src/test/providers/provider-contracts.test.ts src/test/providers/ledger-scenarios.test.ts src/test/providers/round-trip.test.ts src/test/providers/provider-transports.test.ts src/test/providers/production-import-census.test.ts
 ```
 
-The two realdb suites need the race harness's disposable PostgreSQL
+These realdb suites need the race harness's disposable PostgreSQL
 (`RUN_CONCURRENCY_RACE_TESTS=1` and `CONCURRENCY_RACE_DATABASE_URL`) and run in
 the `realdb-all` CI job.
 
@@ -2119,6 +2124,19 @@ the release script, since #5472.
   no assertion failing. Run alone on a busy Windows host on 25 November 2026,
   thirteen of its repository cases exceeded 5,000ms and the slowest took
   6,369ms.
+
+Three census cases moved from inline literals to `AST_CENSUS_TIMEOUT_MS` or
+`CENSUS_TIMEOUT_MS` in #5204, after main's money coverage runs (on 29 and 30
+November 2026) timed each out at its 15,000ms or 30,000ms literal, which
+overrides the workflow's `--testTimeout`. Alone under `--coverage` on an idle
+2-CPU sandbox they took: the member parent-writer census 33,465ms and its
+partner census 16,532ms (a `ts.createSourceFile` parse of every file under
+`src/`, `scripts/` and `prisma/`, now `AST_CENSUS_TIMEOUT_MS`), the production
+source-graph case of `typecheck-project-coverage.test.ts` 29,229ms (one
+`ts.createProgram`, now `AST_CENSUS_TIMEOUT_MS`), and the captured-status
+readers scan of `payment-transaction-status-list-guard.test.ts` 21,106ms (now
+`CENSUS_TIMEOUT_MS`). They are not listed above because each passes its budget
+alone and under load; the budget is the fix.
 
 Two suites named with these are deliberately not listed.
 `reshaped-club-day-seams-contract.test.ts` timed out with them on its two

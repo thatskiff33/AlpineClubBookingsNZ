@@ -351,6 +351,8 @@ import {
   updateXeroBookingInvoiceForBooking,
 } from "@/lib/xero-booking-invoices";
 import { resetXeroRateLimitStateForTests } from "@/lib/xero-api-client";
+import { readXeroInvoiceOperationOutcome } from "@/lib/xero-booking-invoice-outcome";
+import { sanitizeForJson } from "@/lib/xero-sync";
 import { frozenTestNow } from "@/lib/__tests__/helpers/clock";
 import {
   connectedXeroFixture,
@@ -1032,7 +1034,8 @@ describe("createXeroInvoiceForBooking", () => {
       await expect(createXeroInvoiceForBooking("booking_1")).resolves.toBe("inv_1");
       expect(mocks.prisma.memberCredit.groupBy).toHaveBeenCalledWith({
         by: ["appliedToBookingId"],
-        where: { appliedToBookingId: { in: ["booking_1"] }, type: "BOOKING_APPLIED", xeroCreditNoteId: null },
+        // #5204: a row stamped as covered by an overpayment is allocated too.
+        where: { appliedToBookingId: { in: ["booking_1"] }, type: "BOOKING_APPLIED", xeroCreditNoteId: null, xeroCashCreditId: null },
         _sum: { amountCents: true },
       });
       expect(mocks.xeroClientInstance.accountingApi.createPayment).toHaveBeenCalledWith(
@@ -1716,7 +1719,7 @@ describe("createXeroInvoiceForBooking", () => {
           paymentError: null,
           paymentSkipped: true,
           paymentSkipReason: "Zero-total invoice does not require Xero payment recording.",
-          invoiceEmailSkipped: true,
+          invoiceSendSkipped: true,
         }),
       })
     );
@@ -1782,8 +1785,8 @@ describe("createXeroInvoiceForBooking", () => {
       expect.objectContaining({
         status: "SUCCEEDED",
         responsePayload: expect.objectContaining({
-          invoiceEmailError: null,
-          invoiceEmailWithheldByNoEmails: true,
+          invoiceSendError: null,
+          invoiceSendWithheldByBookingSwitch: true,
         }),
       })
     );
@@ -1839,21 +1842,21 @@ describe("createXeroInvoiceForBooking", () => {
     // NOT filed as a deliberate withhold.
     expect(mocks.prisma.emailLog.create).not.toHaveBeenCalled();
     // Visible and re-drivable: the operation completes PARTIAL with a populated
-    // invoiceEmailError, exactly as a failed emailInvoice call would.
+    // invoiceSendError, exactly as a failed emailInvoice call would.
     expect(mocks.completeXeroSyncOperation).toHaveBeenCalledWith(
       expect.objectContaining({ id: "op_1" }),
       expect.objectContaining({
         status: "PARTIAL",
         responsePayload: expect.objectContaining({
-          invoiceEmailError: expect.any(Error),
-          invoiceEmailSkipped: true,
-          invoiceEmailWithheldByNoEmails: false,
+          invoiceSendError: expect.any(Error),
+          invoiceSendSkipped: true,
+          invoiceSendWithheldByBookingSwitch: false,
           // #3001: WHICH fault, recorded beside the error. The error value is
           // not redacted and is never read back out of this payload, so without
           // this key the booking's warning can only say "sending it failed" —
           // and for THIS cause the obvious remedy, "send it from Xero
           // yourself", may email a booking whose switch is on.
-          invoiceEmailFailureCause: "NO_EMAILS_UNREADABLE",
+          invoiceSendFailureCause: "NO_EMAILS_UNREADABLE",
         }),
       })
     );
@@ -1920,10 +1923,10 @@ describe("createXeroInvoiceForBooking", () => {
         expect.objectContaining({
           status: "SUCCEEDED",
           responsePayload: expect.objectContaining({
-            invoiceEmailError: null,
-            invoiceEmailSkipped: true,
-            invoiceEmailWithheldByNoEmails: false,
-            invoiceEmailWithheldForEnvironment: true,
+            invoiceSendError: null,
+            invoiceSendSkipped: true,
+            invoiceSendWithheldByBookingSwitch: false,
+            invoiceSendWithheldForEnvironment: true,
           }),
         })
       );
@@ -1992,7 +1995,7 @@ describe("createXeroInvoiceForBooking", () => {
       what address may sit on that contact — so no invoice is raised, and there
       is nothing to report PARTIAL about.
 
-      The PARTIAL / `invoiceEmailError` shape #3035 built is still asserted, in
+      The PARTIAL / `invoiceSendError` shape #3035 built is still asserted, in
       `xero-invoice-email-boundary.test.ts` ("withholds as a FAULT when the
       installation is undeclared"), and it is still reachable from these
       workflows in the narrow window where the role is readable when the contact
@@ -2151,11 +2154,11 @@ describe("createXeroInvoiceForBooking", () => {
         expect.objectContaining({ status: "SUCCEEDED" }),
       );
       expect(completionPayload()).toMatchObject({
-        invoiceEmailError: null,
-        invoiceEmailSkipped: true,
-        invoiceEmailWithheldByCreationChoice: true,
-        invoiceEmailWithheldByNoEmails: false,
-        invoiceEmailWithheldForEnvironment: false,
+        invoiceSendError: null,
+        invoiceSendSkipped: true,
+        invoiceSendWithheldByCreationChoice: true,
+        invoiceSendWithheldByBookingSwitch: false,
+        invoiceSendWithheldForEnvironment: false,
       });
     });
 
@@ -2187,11 +2190,11 @@ describe("createXeroInvoiceForBooking", () => {
         expect.objectContaining({ status: "SUCCEEDED" }),
       );
       expect(completionPayload()).toMatchObject({
-        invoiceEmailError: null,
-        invoiceEmailSkipped: true,
-        invoiceEmailWithheldByCreationChoice: false,
-        invoiceEmailWithheldByNoEmails: false,
-        invoiceEmailWithheldForEnvironment: false,
+        invoiceSendError: null,
+        invoiceSendSkipped: true,
+        invoiceSendWithheldByCreationChoice: false,
+        invoiceSendWithheldByBookingSwitch: false,
+        invoiceSendWithheldForEnvironment: false,
       });
     });
 
@@ -2212,8 +2215,8 @@ describe("createXeroInvoiceForBooking", () => {
       );
       expect(mocks.prisma.emailLog.create).not.toHaveBeenCalled();
       expect(completionPayload()).toMatchObject({
-        invoiceEmailSkipped: false,
-        invoiceEmailWithheldByCreationChoice: false,
+        invoiceSendSkipped: false,
+        invoiceSendWithheldByCreationChoice: false,
       });
     });
 
@@ -2228,7 +2231,7 @@ describe("createXeroInvoiceForBooking", () => {
         mocks.xeroClientInstance.accountingApi.emailInvoice,
       ).toHaveBeenCalled();
       expect(completionPayload()).toMatchObject({
-        invoiceEmailWithheldByCreationChoice: false,
+        invoiceSendWithheldByCreationChoice: false,
       });
     });
 
@@ -2333,8 +2336,8 @@ describe("createXeroInvoiceForBooking", () => {
       ).not.toHaveBeenCalled();
       expect(mocks.prisma.emailLog.create).toHaveBeenCalledTimes(1);
       expect(completionPayload()).toMatchObject({
-        invoiceEmailWithheldByNoEmails: true,
-        invoiceEmailWithheldByCreationChoice: false,
+        invoiceSendWithheldByBookingSwitch: true,
+        invoiceSendWithheldByCreationChoice: false,
       });
     });
 
@@ -2389,7 +2392,8 @@ describe("createXeroInvoiceForBooking", () => {
     */
     it("keeps business suppression, environment-safety suppression, provider failure and an ordinary send distinguishable", async () => {
       async function signature() {
-        const payload = completionPayload();
+        // #5420: read as the row stores it, through the real sanitiser and the one reader.
+        const stored = readXeroInvoiceOperationOutcome(sanitizeForJson(completionPayload()));
         return {
           emailed:
             mocks.xeroClientInstance.accountingApi.emailInvoice.mock.calls
@@ -2400,11 +2404,13 @@ describe("createXeroInvoiceForBooking", () => {
               status: string;
             }
           ).status,
-          byCreationChoice: payload.invoiceEmailWithheldByCreationChoice,
-          forEnvironment: payload.invoiceEmailWithheldForEnvironment,
-          failed: payload.invoiceEmailError !== null,
+          byCreationChoice: stored?.invoiceEmailWithheldByCreationChoice,
+          forEnvironment: stored?.invoiceEmailWithheldForEnvironment,
+          failed: stored?.invoiceEmailFailed,
+          // #5420: true only where Xero accepted the send.
+          accepted: stored?.invoiceEmailAccepted,
           // #3001: three faults share one key, and they need three remedies.
-          cause: payload.invoiceEmailFailureCause ?? null,
+          cause: stored?.invoiceEmailFailureCause,
         };
       }
 
@@ -2468,6 +2474,7 @@ describe("createXeroInvoiceForBooking", () => {
         byCreationChoice: true,
         forEnvironment: false,
         failed: false,
+        accepted: false,
         cause: null,
       });
       expect(environmentSafety).toEqual({
@@ -2477,6 +2484,7 @@ describe("createXeroInvoiceForBooking", () => {
         byCreationChoice: false,
         forEnvironment: true,
         failed: false,
+        accepted: false,
         cause: null,
       });
       expect(providerFailure).toEqual({
@@ -2486,6 +2494,7 @@ describe("createXeroInvoiceForBooking", () => {
         byCreationChoice: false,
         forEnvironment: false,
         failed: true,
+        accepted: false,
         cause: "PROVIDER",
       });
       expect(ordinarySend).toEqual({
@@ -2495,6 +2504,7 @@ describe("createXeroInvoiceForBooking", () => {
         byCreationChoice: false,
         forEnvironment: false,
         failed: false,
+        accepted: true,
         cause: null,
       });
 
@@ -2570,8 +2580,9 @@ describe("createXeroInvoiceForBooking", () => {
       expect.objectContaining({
         status: "SUCCEEDED",
         responsePayload: expect.objectContaining({
-          invoiceEmail: {},
-          invoiceEmailSkipped: false,
+          invoiceSendAccepted: true,
+          invoiceSendResponse: {},
+          invoiceSendSkipped: false,
         }),
       })
     );
@@ -2632,7 +2643,7 @@ describe("createXeroInvoiceForBooking", () => {
           paymentSkipped: true,
           paymentSkipReason:
             "Internet Banking invoice payments are reconciled from Xero instead of recorded as Stripe bank payments.",
-          invoiceEmailSkipped: false,
+          invoiceSendSkipped: false,
         }),
       })
     );

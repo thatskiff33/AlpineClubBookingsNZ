@@ -56,17 +56,12 @@ import { refuseOrganiserBankChildPriceChangeInGroupCancel } from "@/lib/group-ca
 import { logAudit } from "@/lib/audit";
 import { getClientIp } from "@/lib/rate-limit-http";
 import { sendBookingModifiedEmail } from "@/lib/email";
-import { bookingHasOpenFinancialReview } from "@/lib/booking-financial-review-visibility";
 import {
   editedBookingTotalCents,
   refuseNegativeStoredGuestTotals,
   valuedNightLocksForGuest,
   withUnattachedStrandMoney,
 } from "@/lib/edit-night-valuation";
-import {
-  assertNoPendingEditFinancialReview,
-  EditFinancialReviewPendingError,
-} from "@/lib/edit-financial-review";
 import { queueXeroBookingEditSettlement } from "@/lib/xero-booking-edit-settlement";
 import {
   NO_ADDITIONAL_ASK,
@@ -80,6 +75,7 @@ import { resolveOrganiserBillingForNet } from "@/lib/organiser-billing";
 import { primaryInvoiceSettlementHistory, writeEditOnPayment } from "@/lib/booking-primary-invoice-claim";
 import { createModificationAdditionalPaymentIntent } from "@/lib/booking-modification-settlement";
 import { additionalAskEmailTerms } from "@/lib/additional-ask-email-terms";
+import { xeroBilledIncrease } from "@/lib/primary-invoice-bills-increase";
 import logger from "@/lib/logger";
 import { requiredNightPriceCents } from "@/lib/required-price-cents";
 import { parseJsonRequestBody } from "@/lib/api-json";
@@ -356,38 +352,6 @@ export async function POST(
           400
         );
       }
-
-      /**
-       * #3032 (epic #2797): the FOURTH money-affecting door, and it was the one
-       * with no fence on it.
-       *
-       * ADDING A GUEST IS UNCONDITIONALLY MONEY-AFFECTING - there is no
-       * identity-only shape here to exempt, which is why `moneyAffecting` is a
-       * literal rather than a predicate. This route reprices EVERY existing guest
-       * (`allGuestsForPricing` below), computes `priceDiffCents` against
-       * `booking.finalPriceCents`, charges on a positive delta, and then WRITES
-       * the new `finalPriceCents` back.
-       *
-       * What that does to a booking under review is worse than an ordinary
-       * compounding: an unreadable strand carries no locked night prices, so the
-       * reprice revalues it at today's rate - the #3031 defect - and the overstated
-       * total the review exists to hold gets silently absorbed into the stored
-       * figure. The admin then completes the review and credits the member against
-       * a total that has already had the same money taken out of it, so it leaves
-       * twice.
-       *
-       * PLACED LIKE THE OTHER THREE DOORS: inside the transaction, after
-       * `pg_advisory_xact_lock(1)` and `acquireLodgeCapacityLock`, after the
-       * post-lock re-read, and BEFORE any write - so a refused addition changes
-       * nothing at all. And below the 403 above, deliberately: telling a stranger
-       * that the club is reviewing a booking's money is a leak, and a 409 where a
-       * 403 belongs is a wrong answer besides.
-       */
-      await assertNoPendingEditFinancialReview({
-        bookingId,
-        moneyAffecting: true,
-        store: tx,
-      });
 
       const lodgeCapacity = await getLodgeCapacity(bookingLodgeId, tx);
       if (booking.guests.length + newGuests.length > lodgeCapacity) {
@@ -950,11 +914,13 @@ export async function POST(
       const hasSucceededPayment = canAskCardForIncrease(booking);
       const organiserBilling = await resolveOrganiserBillingForNet(tx, booking, priceDiffCents); // #4299 N-a: refuses only an increase
       const hasIssuedXeroInvoice = organiserBilling !== null || hasIssuedPrimaryXeroInvoice(booking);
+      // #5529 (`INV-PAY-163`): what Xero bills - this add, or what an unlinked primary will show as due.
+      const { xeroAdditionalAmountCents, primaryInvoiceBillsIncrease } = await xeroBilledIncrease(tx, booking, { netAmountCents: priceDiffCents, priceDiffCents, changeFeeCents: 0, hasSucceededPayment, hasIssuedXeroInvoice });
       // #4299 (`INV-PAY-148`): an organiser-paid bank place's add is invoiced to the organiser, never asked of the joiner.
-      const billedToOrganiserCents = organiserBilling && priceDiffCents > 0 ? priceDiffCents : 0;
+      const billedToOrganiserCents = organiserBilling ? xeroAdditionalAmountCents : 0;
 
       // #3340: this door sizes through sizeAdditionalAsk, like the other four. The Stripe
-      // arm carries the ask minting retires; the Xero arm below bills only this edit.
+      // arm carries the ask minting retires; the Xero arm below never folds it in.
       if (hasSucceededPayment && priceDiffCents > 0 && paidByOrganiserCard(booking)) {
         // #3653: the organiser paid for this booking out of one combined card
         // payment; an ask here would charge the joiner. Refused before commit,
@@ -971,8 +937,8 @@ export async function POST(
           foldedWaitingAskCents: foldedWaitingAsks.cents,
         });
         additionalAmountCents = additionalAsk.amountCents;
-      } else if (hasIssuedXeroInvoice && priceDiffCents > 0) {
-        additionalAmountCents = priceDiffCents - billedToOrganiserCents;
+      } else if (xeroAdditionalAmountCents > 0) {
+        additionalAmountCents = xeroAdditionalAmountCents - billedToOrganiserCents;
       }
 
       // #3980 (`INV-PAY-136`): this door settles for itself, so it makes the edits'
@@ -1173,7 +1139,7 @@ export async function POST(
         promoCoverage,
         oldGuestCount: booking.guests.length,
         hasSucceededPayment,
-        hasIssuedXeroInvoice,
+        hasIssuedXeroInvoice, primaryInvoiceBillsIncrease, // #5529
         paymentStatus: booking.payment?.status ?? null,
         paymentSource: booking.payment?.source ?? null,
         paymentReference: booking.payment?.reference ?? null,
@@ -1316,6 +1282,7 @@ export async function POST(
       priceDiffCents: result.priceDiffCents,
       changeFeeCents: 0,
       datesChanged: false,
+      primaryInvoiceBillsIncrease: result.primaryInvoiceBillsIncrease, // #5529: an unlinked bank increase
       requiresAdditionalStripePayment:
         result.hasIssuedXeroInvoice && result.priceDiffCents > 0 && result.hasSucceededPayment,
       additionalPaymentIntentId: additionalMint.additionalPaymentIntentId,
@@ -1323,40 +1290,17 @@ export async function POST(
       logger.error({ err, bookingId }, "Failed to queue Xero settlement for guest addition")
     );
 
-    // Send email
-    // #3369: the OWNER, not a re-read of a member row. A school's booking has no
+    // Send email. #3369: the OWNER, not a re-read of a member row. A school's booking has no
     // member to re-read, and the projection carries the same person-shaped name
     // and address the invented school member used to supply — so the school still
     // receives the message it received before this stage, at the same address.
     // The relation was loaded in the same transaction, so this is no staler than
     // the read it replaces.
-    // #3369: the owner as the transaction already resolved them — a school's
-    // booking has no member row to re-read, and these are the person-shaped
-    // projection the invented school member used to supply.
     const member = {
       email: result.memberEmail,
       firstName: result.memberFirstName,
     };
     if (notifyMember !== false) {
-      /*
-        #3032 (epic #2797): whether the club is still working out an amount on
-        this booking as the email is written. The booking's CURRENT state, read
-        through the same `bookingHasOpenFinancialReview` the booking-detail
-        banner and the My Bookings row use, so the email and the page the member
-        clicks through to cannot disagree (`INV-SSOT`).
-
-        #3166: this used to say "adding a guest raises no review of its own",
-        and that is no longer true. An add to a booking whose price history
-        cannot be read now parks and raises a task inside the transaction that
-        just committed, so this read finds THIS edit's own review and the member
-        is told in the same email that tells them the guest was added. Left as a
-        live read rather than a hard-coded value precisely so a change like this
-        one could not make it a lie.
-      */
-      const financialReviewPending = await bookingHasOpenFinancialReview(
-        result.booking.id,
-      );
-
       sendBookingModifiedEmail({
         bookingId: result.booking.id,
         recipientMemberId: result.memberId,
@@ -1385,7 +1329,6 @@ export async function POST(
         // #2390: same words as the edit preview and the booking history.
         promoCoverageNote: result.promoCoverage?.message ?? null,
         addedGuests: result.addedGuests, // #4030: named in the change rows
-        financialReviewPending,
         refundDestination: "own",
         lodgeId: result.booking.lodgeId,
       }, format).catch((err) =>
@@ -1406,32 +1349,6 @@ export async function POST(
       promoCoverage: result.promoCoverage,
     });
   } catch (err) {
-    /**
-     * #3032: the pending-review 409, ABOVE every other branch in this chain.
-     *
-     * `EditFinancialReviewPendingError` extends the SHARED `ApiError`, so the
-     * `SharedApiError` branch far below would answer it with the right status and
-     * the right sentence and NO `code` - and the surface that can offer "the club
-     * is pricing your last change" would show a bare error instead. Nothing would
-     * fail and nothing would log. It sits at the top rather than merely above that
-     * branch so no future subclass branch can be inserted in front of it.
-     */
-    /**
-     * #3032: the pending-review 409, ABOVE every other branch in this chain.
-     *
-     * `EditFinancialReviewPendingError` extends the SHARED `ApiError`, so the
-     * `SharedApiError` branch far below would answer it with the right status and
-     * the right sentence and NO `code` - and the surface that can offer "the club
-     * is pricing your last change" would show a bare error instead. Nothing would
-     * fail and nothing would log. It sits at the top rather than merely above that
-     * branch so no future subclass branch can be inserted in front of it.
-     */
-    if (err instanceof EditFinancialReviewPendingError) {
-      return NextResponse.json(
-        { error: err.message, code: err.code },
-        { status: err.status },
-      );
-    }
     // The add commits before its notifications and additional-ask steps, so a
     // contended lock(1) transaction (INV-LOCK-006) asks for a status check.
     const contended = transactionContendedResponse(

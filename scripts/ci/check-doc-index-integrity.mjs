@@ -2641,8 +2641,8 @@ function pullRequestBranchPoint(repoRoot, head, prBase) {
  * from their event (#5156; see {@link pullRequestBranchPoint}). Pushes to
  * `main` and to an `epic/**` integration branch (#3002) compare with the
  * immutable `PUSH_BASE_SHA` — on `main` the last judged main commit, which
- * `ci.yml` resolves because a newer merge may have replaced the previous
- * commit's queued run (#5356, INV-OPS-021), and on an epic branch the event's
+ * `ci.yml` resolves because a newer merge may have cancelled the previous
+ * commit's run (INV-OPS-021), and on an epic branch the event's
  * pre-push SHA — except the push that CREATES an epic branch, which
  * carries no such SHA and compares with the branch point instead. Local feature
  * branches compare with their merge-base against `origin/main` (or `main`).

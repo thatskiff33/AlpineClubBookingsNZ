@@ -188,7 +188,7 @@ function KeyCard({
     <Card>
       <CardHeader>
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <CardTitle>Anthropic API key</CardTitle>
+          <CardTitle headingLevel={2}>Anthropic API key</CardTitle>
           {keyState === "saved" ? (
             <StatusPill tone="success">Saved</StatusPill>
           ) : keyState === "needs_reentry" ? (
@@ -347,7 +347,7 @@ function BudgetCard() {
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Monthly spend cap</CardTitle>
+        <CardTitle headingLevel={2}>Monthly spend cap</CardTitle>
         <CardDescription>
           A hard limit on paid AI spend per calendar month, in {currencyCode}.
           Once reached, the assistant stops answering until the next month;
@@ -424,7 +424,7 @@ function SpendCurrencyCard() {
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Currency for AI spend</CardTitle>
+        <CardTitle headingLevel={2}>Currency for AI spend</CardTitle>
         <CardDescription>
           How New Zealand dollar AI prices are converted into the club&apos;s
           currency before they count against the cap. Shared with AI
@@ -479,7 +479,7 @@ function UsageCard() {
       <CardHeader>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <CardTitle>Usage this month</CardTitle>
+            <CardTitle headingLevel={2}>Usage this month</CardTitle>
             <CardDescription>
               Spend against the cap, token totals, and recent failures. Question
               text is never stored.

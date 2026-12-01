@@ -209,6 +209,7 @@ kinds stay as they were either way:
 | `MembershipSubscriptionCharge` | Member billing, invoice snapshots and billing decisions | Kept with booking / financial records for reconciliation and evidence; no new automatic deletion | Keep |
 | `MembershipSubscriptionChargeComponent` | Member billing, invoice snapshots and billing decisions | Kept with booking / financial records for reconciliation and evidence; no new automatic deletion | Keep |
 | `MembershipSubscriptionChargeCoverage` | Member billing, invoice snapshots and billing decisions | Kept with booking / financial records for reconciliation and evidence; no new automatic deletion | Keep |
+| `MemberSubscriptionAgeUpAdjustment` | Member billing: a mid-season age-up's part-season top-up or credit (#5190) | Kept with booking / financial records for reconciliation and evidence; no new automatic deletion | Keep |
 | `FamilyGroupSeasonInvoiceMarker` | Member billing, invoice snapshots and billing decisions | Kept with booking / financial records for reconciliation and evidence; no new automatic deletion | Keep |
 | `MembershipBillingException` | Member billing, invoice snapshots and billing decisions | Kept with booking / financial records for reconciliation and evidence; no new automatic deletion | Keep |
 | `MembershipSubscriptionBillingSettings` | Club configuration and last updating officer | While configuration is in use; keep updater attribution for administration | Keep |
@@ -283,6 +284,7 @@ kinds stay as they were either way:
 | `OtherLodge` | Partner lodge booking officer contact | While partner lodge registry / historical booking reference is needed | Keep |
 | `ServerNzSettings` | Club configuration and last updating officer | While configuration is in use; keep updater attribution for administration | Keep |
 | `MirotalkSettings` | Club configuration and last updating officer | While configuration is in use; keep updater attribution for administration | Keep |
+| `BounceMailboxSettings` | Club configuration (the bounce mailbox's server and user name), a count of messages there that were not bounce reports (the number only), and last updating officer | While configuration is in use; keep updater attribution for administration | Keep |
 | `LodgeSettings` | Club configuration and last updating officer | While configuration is in use; keep updater attribution for administration | Keep |
 | `EmailMessageSetting` | Club configuration and last updating officer | While configuration is in use; keep updater attribution for administration | Keep |
 | `PrivacyHostingSettings` | Hosting disclosure and last updating officer | While configuration is in use; keep updater attribution for administration | Keep |

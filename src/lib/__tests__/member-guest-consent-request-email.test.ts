@@ -40,9 +40,9 @@ import { parseDateOnly } from "@/lib/date-only";
 import {
   getDefaultDeliveryMode,
   getEmailTemplateDefinition,
-  getSensitiveEmailSubjectTokens,
   isAdminSystemTemplate,
 } from "@/lib/email-message-registry";
+import { getSensitiveEmailSubjectTokens } from "@/lib/email-sensitive-subject-tokens";
 import {
   neutraliseSensitiveSubjectContent,
   renderTemplateString,

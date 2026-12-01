@@ -123,6 +123,7 @@ export const REGISTRY_KEY_RENDERERS: Record<string, string> = {
   "notice-published": "noticePublishedTemplate",
   "refund-request-approved": "refundRequestApprovedTemplate",
   "superseded-payment-refunded": "supersededPaymentRefundedTemplate",
+  "imported-refund-credited": "importedRefundCreditedTemplate",
   "refund-request-declined": "refundRequestDeclinedTemplate",
   "website-contact": "websiteContactTemplate",
   // account
@@ -155,6 +156,7 @@ export const REGISTRY_KEY_RENDERERS: Record<string, string> = {
   "admin-waitlist-offer": "adminWaitlistOfferTemplate",
   "admin-waitlist-notice-unsent": "adminWaitlistNoticeUnsentTemplate",
   "admin-booking-confirmation-unsent": "adminBookingConfirmationUnsentTemplate",
+  "admin-booking-money-census": "adminBookingMoneyCensusTemplate",
   "admin-booking-notice-unsent": "adminBookingNoticeUnsentTemplate",
   "admin-whole-lodge-manual-invoice": "adminWholeLodgeManualInvoiceTemplate",
   // admin-alerts-finance

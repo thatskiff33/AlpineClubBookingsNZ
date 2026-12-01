@@ -4,18 +4,20 @@ import type {
   Role,
   SubscriptionStatus,
 } from "@prisma/client";
+import type { CalendarDate } from "@/lib/club-time";
 import { getAgeTierSettingsStrict } from "@/lib/age-tier";
 import { loadMembershipLockoutSettingsStrict } from "@/lib/membership-lockout-settings";
 import { resolveMembershipTypePoliciesForMembers } from "@/lib/membership-type-policy";
 import {
   effectiveSubscriptionBehavior,
   isSubscriptionNotRequiredForMembershipType,
+  loadRoleDefaultSubscriptionBehaviors,
 } from "@/lib/membership-types";
 import { memberDisplayName } from "@/lib/member-serialization";
 import {
   hasChosenLiabilityRule,
   liabilityRuleFor,
-  resolveMemberSubscriptionLiability,
+  resolveMemberSeasonLiability,
   type SubscriptionLiabilitySettings,
 } from "@/lib/policies/subscription";
 import { isInSubscriptionBillingPopulation } from "@/lib/subscription-billing-population";
@@ -32,8 +34,10 @@ import {
 } from "@/lib/subscription-season-row-note";
 
 // Structural client type so the helper works with PrismaClient, a transaction
-// client, and the seed script alike.
-interface MemberSubscriptionUpsertDb {
+// client, and the seed script alike. `membershipType` reads the club's stored
+// role-default type (#5451).
+interface MemberSubscriptionUpsertDb
+  extends Pick<Prisma.TransactionClient, "membershipType"> {
   memberSubscription: {
     upsert(args: {
       where: { memberId_seasonYear: { memberId: string; seasonYear: number } };
@@ -51,13 +55,13 @@ interface MemberSubscriptionUpsertDb {
  * (`SUBSCRIPTION_NOT_REQUIRED_ROLES`), a parallel role authority that contradicted
  * the PR's headline principle (membership TYPE is the sole subscription
  * authority; role carries no exemption of its own). A new member has no explicit
- * season assignment yet, so their effective type is the role's built-in default
- * (`defaultMembershipTypeKeyForRole` via `effectiveSubscriptionBehavior(null,
- * role)`) — the SAME shared resolver every read surface, the booking gate, and the
- * Xero sync use. For every real `Role` enum value this is byte-identical to the
- * retired role-set check (ADMIN/LODGE/SCHOOL/NON_MEMBER → NOT_REQUIRED built-ins,
- * USER → FULL/REQUIRED), so creation behaviour is unchanged — but the seed no
- * longer encodes its own role authority.
+ * season assignment yet, so their effective type is the role's default type as
+ * the club has stored it (`defaultMembershipTypeKeyForRole` via
+ * `effectiveSubscriptionBehavior`, #5451) — the SAME row billing and the admin
+ * lists read. With the seeded values this is the retired role-set check
+ * (ADMIN/LODGE/SCHOOL/NON_MEMBER → NOT_REQUIRED built-ins, USER → FULL/REQUIRED),
+ * but a club that changed a role-default type's subscription behaviour gets its
+ * own answer, and the seed no longer encodes its own role authority.
  *
  * Never overwrites an existing row (`update: {}`), so re-runs are no-ops.
  */
@@ -78,7 +82,8 @@ export async function ensureDefaultSeasonSubscriptionForNewMember(
    */
   seasonYear: number
 ): Promise<void> {
-  if (effectiveSubscriptionBehavior(null, member.role) !== "NOT_REQUIRED") {
+  const roleDefaults = await loadRoleDefaultSubscriptionBehaviors(db);
+  if (effectiveSubscriptionBehavior(null, member.role, roleDefaults) !== "NOT_REQUIRED") {
     return;
   }
 
@@ -108,6 +113,8 @@ async function owesOnBillingSide(
     seasonYear: number;
     subscriptionBehavior: MembershipTypeSubscriptionBehavior;
     settings: Parameters<typeof liabilityRuleFor>[1];
+    /** The club's today, resolved before the transaction (`INV-LOCK-004`). */
+    today: CalendarDate;
   },
 ): Promise<boolean> {
   const [member, ageTierSettings] = await Promise.all([
@@ -117,16 +124,19 @@ async function owesOnBillingSide(
     }),
     getAgeTierSettingsStrict(db),
   ]);
-  return resolveMemberSubscriptionLiability({
+  // The season answer: under "Age today" billing charges the season-start
+  // tier, so a member who has since aged into a free tier still owes one.
+  return resolveMemberSeasonLiability({
     subscriptionBehavior: params.subscriptionBehavior,
     member,
     // The row being reconciled is the NOT_REQUIRED one; billing's side of the
     // rule ignores it, chosen or not.
     seasonRowStatus: "NOT_REQUIRED",
     seasonYear: params.seasonYear,
+    asOf: params.today,
     rule: liabilityRuleFor("billing", params.settings),
     ageTierSettings,
-  }).owes;
+  }).owesForSeason;
 }
 
 /**
@@ -193,6 +203,11 @@ export async function reconcileSeasonSubscriptionForAssignment(
     memberId: string;
     seasonYear: number;
     subscriptionBehavior: MembershipTypeSubscriptionBehavior;
+    /**
+     * The club's today, resolved by the caller before its transaction
+     * (`INV-LOCK-004`): the day "Age today" reads the member's age on.
+     */
+    today: CalendarDate;
   }
 ): Promise<{ reconciled: boolean }> {
   if (params.subscriptionBehavior === "NOT_REQUIRED") {
@@ -324,9 +339,11 @@ export async function findStaleNotRequiredRows(
      * `settings` alone.
      */
     listSettings: SubscriptionLiabilitySettings;
+    /** The club's today, resolved before any transaction (`INV-LOCK-004`). */
+    today: CalendarDate;
   },
 ): Promise<StaleNotRequiredRow[]> {
-  const { seasonYear, settings, listSettings } = input;
+  const { seasonYear, settings, listSettings, today } = input;
   if (!hasChosenLiabilityRule(settings)) {
     return [];
   }
@@ -338,7 +355,7 @@ export async function findStaleNotRequiredRows(
     return [];
   }
   const memberIds = rows.map((row) => row.memberId);
-  const [policies, members, ageTierSettings] = await Promise.all([
+  const [policies, members, ageTierSettings, roleDefaults] = await Promise.all([
     resolveMembershipTypePoliciesForMembers(db, { memberIds, seasonYear }),
     db.member.findMany({
       where: { id: { in: memberIds } },
@@ -360,6 +377,7 @@ export async function findStaleNotRequiredRows(
       },
     }),
     getAgeTierSettingsStrict(db),
+    loadRoleDefaultSubscriptionBehaviors(db),
   ]);
   const rule = liabilityRuleFor("billing", settings);
   const stale: typeof members = [];
@@ -367,14 +385,15 @@ export async function findStaleNotRequiredRows(
     const policy = policies.get(member.id);
     if (
       policy !== undefined &&
-      resolveMemberSubscriptionLiability({
+      resolveMemberSeasonLiability({
         subscriptionBehavior: policy.subscriptionBehavior,
         member,
         seasonRowStatus: "NOT_REQUIRED",
         seasonYear,
+        asOf: today,
         rule,
         ageTierSettings,
-      }).owes
+      }).owesForSeason
     ) {
       stale.push(member);
     }
@@ -394,9 +413,11 @@ export async function findStaleNotRequiredRows(
         subscriptionBehavior: effectiveSubscriptionBehavior(
           member.seasonalMembershipAssignments[0]?.membershipType.subscriptionBehavior,
           member.role,
+          roleDefaults,
         ),
         member,
         seasonYear,
+        today,
         ageTierSettings,
         liabilitySettings: listSettings,
       };
@@ -446,6 +467,8 @@ export async function findStaleNotRequiredRows(
 export async function clearStaleNotRequiredRows(
   tx: Prisma.TransactionClient,
   seasonYear: number,
+  /** The club's today, resolved before the transaction (`INV-LOCK-004`). */
+  today: CalendarDate,
 ): Promise<StaleNotRequiredClearUp> {
   const nothingCleared: StaleNotRequiredClearUp = { clearedCount: 0, clearedMemberIds: [] };
   await lockSubscriptionBillingSeason(tx, seasonYear);
@@ -454,7 +477,7 @@ export async function clearStaleNotRequiredRows(
   await lockSubscriptionLiabilityRuleExclusive(tx);
   const settings = await loadMembershipLockoutSettingsStrict(tx);
   const owingMemberIds = (
-    await findStaleNotRequiredRows(tx, { seasonYear, settings, listSettings: settings })
+    await findStaleNotRequiredRows(tx, { seasonYear, settings, listSettings: settings, today })
   ).map((row) => row.memberId);
   if (owingMemberIds.length === 0) {
     return nothingCleared;

@@ -112,6 +112,9 @@ CI also runs independent static and container checks:
   longer needs it. The register below — not the workspace file, whose comments
   point here — is where an override records why it exists and when it retires.
   Adding an override means adding a row.
+- A release-age exclusion (`minimumReleaseAgeExclude`) names one exact version
+  and is a row in the release-age exclusion register below, with the date it
+  goes.
 - Exact-pinning a **direct** dependency *below its newest release, because the
   newer one is broken*, is a **hold**: it needs a row in the hold register below
   and a written condition that lifts it. An exact pin at the version that is
@@ -232,7 +235,8 @@ ranges and say why in their rows, and, since #5293, `effect`, held above
 `eslint-plugin-react-hooks` is a deliberate hold that is currently non-binding.
 `browserslist` is a security floor its parents' ranges do not guarantee
 (webpack accepts `^4.28.1`); it is non-binding under highest-version resolution
-but still required. Their rows say so. The `sharp` override was retired in #3673: `next@16.3.5` itself requires
+but still required. `cross-spawn` (#5642) is a floor of the same kind. Their
+rows say so. The `sharp` override was retired in #3673: `next@16.3.5` itself requires
 `^0.35.4`, which met its removal condition.
 
 Since #3673 the block lives in `pnpm-workspace.yaml`, translated one entry for
@@ -259,15 +263,28 @@ than the last install. Scope an override to its parent (`parent>name`) instead.
 | `browserslist` (`^4.28.7`) | **Security.** Two high advisories against `browserslist <= 4.28.6` — unbounded memory growth with no cache eviction (GHSA-c83g-rgw3-j3cx), and an uncaught crash / prototype write via untrusted `browserslist-stats.json` (GHSA-73wf-gq98-2v4g). Transitive only; nothing declares it directly. A **range**, not a pin, so it keeps floating with future patches. | every package that depends on browserslist (today `webpack` `^4.28.1`, `@babel/helper-compilation-targets` `^4.24.0`, and `update-browserslist-db`'s peer `>= 4.21.0`) *requires* 4.28.7 or later, meaning the lowest version its range accepts is 4.28.7 or higher (e.g. `^4.28.7`). A range that only *includes* 4.28.7 does not count, and `pnpm audit` cannot show this because highest-version resolution clears the advisory with or without the override. |
 | `ajv>fast-uri` (`^3.1.9`) | **Security, in build tooling only.** `fast-uri < 3.1.9` carries four advisories (GHSA-w74x-v6f9-j3xg, GHSA-xhq7-xmqj-769h, GHSA-wjr9-j795-jxcr, GHSA-333x-w4r6-6crp). It arrives only through `ajv@8` under Prisma's dev tooling (`prisma > @prisma/dev > @prisma/streams-local`), which the running application never loads. `ajv@8.20.0` accepts any `fast-uri@^3.0.1`, so the pin does not conflict with its range; remove it when the resolved version is at least 3.1.9 without it (#4326). |
 | `typed-rest-client>qs` (`^6.16.1`) | **Security, in development tooling only.** `qs 6.15.1` carries four moderate advisories (GHSA-q8mj-m7cp-5q26, GHSA-x5fp-wj9c-mxmx, GHSA-4mjr-xmp4-gh2g, GHSA-6pq8-jhm2-2vcw; all fixed by 6.16.1). It arrives only through `@stryker-mutator/core > typed-rest-client@2.3.1`, which pins qs at **exactly** 6.15.1, so this override sits outside the parent's declared range. Checked for #5252: typed-rest-client calls qs only in `Util.getUrlWithParsedQueryParams` (`qs.stringify` with standard options), reached by Stryker's dashboard reporter (not configured here) and `stryker init`; qs's changelog from 6.15.1 to 6.17.1 lists fixes and one new opt-in format, no breaking change; the call returns the same query strings on 6.17.1; and typed-rest-client 3.1.x itself declares `^6.16.1`. Cleared with the overrides that let the #5252 mitigation record apply. | `@stryker-mutator/core` depends on a `typed-rest-client` whose own qs range requires 6.16.1 or later (3.1.x does; Stryker 10.1.1 asks for `~2.3.0`). |
-| `minimatch@>=7.0.0 <11.0.1` (`^11.0.5`) | **Security, in development tooling only.** GHSA-g3hv-75wg-m249 (moderate) covers minimatch `>=7.0.0 <11.0.1` with no 10.x fix. The selector is the advisory's own range, so `minimatch@3.1.5` (under `eslint-plugin-import`, `-jsx-a11y` and `-react`, outside the range and on a different API) is untouched. Today it moves two parents **outside their declared ranges** onto the 11.0.5 that `glob` already used: `@typescript-eslint/typescript-estree@8.62.1` (`^10.2.2`) and `@stryker-mutator/core@10.1.1` (`~10.2.4`). When it was added it also moved `eslint@10.14.0` (`^10.2.6`) and `@eslint/config-array@0.23.5` (`^10.2.4`); since #5414 `main` is on `eslint@10.15.0` and `@eslint/config-array@0.23.6`, which both declare `^11.0.5` themselves, so the override no longer changes what they resolve to (parents and ranges re-read from the lockfile and the installed packages on 22 Nov 2026). Checked for #5252, over the four parents it moved then: 11.0's breaking changes remove `makeRe`, `Minimatch#regexp`, `AST`, `debug` and `matchOne` and change what `Minimatch.set` holds; none of the four parents uses any of them (they call `minimatch()`, `new Minimatch()`, `.match(path[, partial])`, `.negate`, `.pattern` and `.hasMagic()`); a differential of 10.2.6 against 11.0.5 over every glob in the repository's tool configs and every tracked path, in each parent's call shape, found no difference; and eslint, knip, vitest and the production build ran. | Both remaining parents require 11.0.1 or later. typescript-eslint 8.73.0 does (`^11.0.1`), but `main` still resolves 8.62.1; Stryker 10.1.1 does not. |
+| `minimatch@>=7.0.0 <11.0.8` (`^11.0.9`) | **Security, in development and build tooling only.** GHSA-g3hv-75wg-m249 (moderate) covers minimatch `>=7.0.0 <11.0.1` with no 10.x fix. In #5642 the selector widened from `<11.0.1` to `<11.0.8` and the floor rose from `^11.0.5` to `^11.0.9`, for three later advisories: GHSA-cf2h-pxjq-68xw (high: quadratic compile time for long wildcard patterns, `>=11.0.0 <=11.0.6`), GHSA-c859-jr93-m5j4 (moderate, `>=7.4.0 <=11.0.7`) and GHSA-hqmv-qgp3-jx75 (moderate, `>=11.0.3 <=11.0.7`). pnpm applies a version-selector override only to a parent whose declared range overlaps the selector, so the wider selector now also reaches the parents that declare `^11.0.5` themselves (`glob@14.0.4`, `eslint@10.15.0`, `@eslint/config-array@0.23.6`), whose ranges accept the affected 11.0.5 to 11.0.7; 11.0.9 is inside each of those ranges. Every copy resolves to 11.0.9. The selector spans the four advisories' ranges, so `minimatch@3.1.5` (under `eslint-plugin-import`, `-jsx-a11y` and `-react`, outside the range and on a different API) is untouched. Today it moves two parents **outside their declared ranges** onto the minimatch 11 that `glob` already used: `@typescript-eslint/typescript-estree@8.62.1` (`^10.2.2`) and `@stryker-mutator/core@10.1.1` (`~10.2.4`). When it was added it also moved `eslint@10.14.0` (`^10.2.6`) and `@eslint/config-array@0.23.5` (`^10.2.4`); since #5414 `main` is on `eslint@10.15.0` and `@eslint/config-array@0.23.6`, which both declare `^11.0.5` themselves, so the override no longer changes what they resolve to (parents and ranges re-read from the lockfile and the installed packages on 22 Nov 2026). Checked for #5252, over the four parents it moved then: 11.0's breaking changes remove `makeRe`, `Minimatch#regexp`, `AST`, `debug` and `matchOne` and change what `Minimatch.set` holds; none of the four parents uses any of them (they call `minimatch()`, `new Minimatch()`, `.match(path[, partial])`, `.negate`, `.pattern` and `.hasMagic()`); a differential of 10.2.6 against 11.0.5 over every glob in the repository's tool configs and every tracked path, in each parent's call shape, found no difference; and eslint, knip, vitest and the production build ran. | Every parent requires 11.0.8 or later, meaning the lowest version its range accepts is 11.0.8 or higher. None does today: `glob`, `eslint` and `@eslint/config-array` declare `^11.0.5`, typescript-estree 8.62.1 `^10.2.2` and Stryker 10.1.1 `~10.2.4`. |
 | `@prisma/config>effect` (`^3.22.1`) | **Security, in Prisma's configuration tooling.** GHSA-7589-6fvf-x4pw (high, CVE-2026-121707): `effect <=3.22.0` compiles `Schema.TemplateLiteral` templates with two or more string spans to a backtracking regular expression; fixed in 3.22.1. The installed `effect` arrives only through `prisma > @prisma/config`, and `@prisma/config@7.10.1`, the newest 7.x release, pins it at **exactly** 3.20.0, so this override takes `effect` **outside its parent's exact pin** (to 3.22.4). Checked for #5293: `@prisma/config` imports only `Schema.Struct`, `String`, `optional`, `Array`, `Boolean`, `NullOr`, `NonEmptyString`, `Any`, `mutable`, `decodeUnknownEither` and a schema's `make`, plus `Either` and `pipe` from `effect/Function`, never `Schema.TemplateLiteral`, and decodes only this repository's `prisma.config.ts`; Effect's changelog from 3.20.0 to 3.22.4 changes none of them (its one behaviour change, how a serialised `Cause.Fail` is named, is not used: `@prisma/config` throws the `ParseError` itself); the config still loads, an excess key is still refused with Effect's parse message, and Prisma generate, `migrate deploy`, the drift check, `prisma validate`, the data-migration verification suite and four real-database suites passed on PostgreSQL 16. **Not reached by this override:** the `prisma` command-line tool also bundles its own copy of `effect` 3.20.0 inside `build/cli.js`, which neither this override nor `pnpm audit` can reach. It loads `prisma.config.ts` through the installed `@prisma/config` (on 3.22.4), and the security review for #5293 found its bundled copy never builds a `Schema.TemplateLiteral` schema, so the weakness is not reachable through it. It is replaced when Prisma ships a release built on a fixed `effect`. | Prisma ships a release whose `@prisma/config` requires, and whose command-line tool bundles, `effect` 3.22.1 or later (keep `prisma`, `@prisma/client`, `@prisma/config` and `@prisma/adapter-pg` on one version). |
+| `cross-spawn@>=7.0.0 <7.1.0` (`^7.1.0`) | **Security floor.** GHSA-ghv9-86vm-4v8m (critical: command injection on Windows when spawning batch files) covers `>=7.0.0 <7.1.0`; the selector is the advisory's own range. Every parent's range still accepts an affected version: `@modelcontextprotocol/sdk` declares `^7.0.5`, and `eslint`, `execa` (under `@stryker-mutator/core`) and `foreground-child` (under Prisma's dev tooling) declare `^7.0.6`. It is non-binding under highest-version resolution, like `browserslist`: the lockfile holds 7.1.2 with or without it. Added in #5642. | Every parent requires 7.1.0 or later. |
+
+### The release-age exclusion register
+
+`pnpm-workspace.yaml` holds every new release for 7 days (`minimumReleaseAge`).
+An exclusion (`minimumReleaseAgeExclude`) lets one exact version in sooner. It
+is a row here and a note in the workspace file, and it is removed on the date
+its row gives. `deployment-image-contracts.test.ts` refuses an entry that is not
+one exact version.
+
+| exclusion | why it exists | goes when |
+| --- | --- | --- |
+| `cross-spawn@7.1.2` | **Security gate.** GHSA-ghv9-86vm-4v8m (critical: command injection on Windows when spawning batch files) covers `>=7.0.0 <7.1.0`, and the lockfile held 7.0.6. The fixed 7.x releases were published on 28 and 29 Nov 2026, inside the 7-day hold, so the required `Dependency audit` check failed on every pull request. Owner decision, 2 Dec 2026 (#5642): exclude this one version instead of waiting. Checked first, from the registry package: same publisher and the same three dependencies as 7.0.6, no install script that runs for a consumer, the same code as the upstream `v7.1.2` tag, and changes only in the Windows `cmd.exe` escaping path plus a file-handle close. Where it is used: build and development tooling (ESLint, Prisma's dev tooling, Stryker) and `@modelcontextprotocol/sdk`, a production dependency whose copy ships in the image. The application imports only that library's server modules; none of them loads `client/stdio.js`, the one file that uses `cross-spawn`. The override register above holds the floor. | 7.1.2 is 7 days old: on or after 6 Dec 2026 at 03:57 UTC (#5643). Removing the entry leaves the lockfile on 7.1.2. |
 
 ### The direct-dependency hold register
 
 An override constrains what a *parent* is allowed to resolve. A hold is the other
 thing: a package this project declares itself, deliberately pinned to an exact
 version so a Dependabot group PR cannot carry it forward. It is recorded here and
-not in the table above, because the removal-and-re-resolve check described below
+not in the override register, because the removal-and-re-resolve check described below
 does not apply — nothing transitive is being forced, so an inert hold looks
 identical to a load-bearing one.
 
@@ -336,7 +353,11 @@ safe (`browserslist` above is the standing example).
 
 - Keep GitHub Actions default permissions at `contents: read`. Grant elevated
   permissions only on the job that needs them, such as `packages: write` for
-  GHCR publishing on `main`.
+  GHCR publishing on `main`. `deployment-image-contracts.test.ts` fails a
+  workflow whose top-level permissions grant any write, and names each job
+  allowed `contents: write` with its reason (#5613): today the epic branch
+  sync, which merges its pull requests, and the wiki sync, which pushes the
+  wiki.
 - Do not reference GitHub Actions by default branches such as `master` or
   `main`. Use released major tags for trusted first-party and widely used
   actions that Dependabot can track, and use explicit release tags for scanner
@@ -934,7 +955,7 @@ sixty lines to a six-hundred-line file both pass their own pull-request run,
 merge cleanly to 720 against a 700 budget, and nothing would ever say so — after
 which the next change to that file is measured against 720. The workflow
 therefore passes the last judged `main` commit as `--base` (`INV-OPS-021`: the
-push event's own pre-push commit, unless a newer merge replaced that commit's
+push event's own pre-push commit, unless a newer merge cancelled that commit's
 run or its run stopped before the ratchet), and keys that on the event name,
 because a `pull_request` payload carries a `before` field too and it means
 something else entirely.
@@ -1283,7 +1304,7 @@ were off by two orders of magnitude.
 | `src/lib/xero-hardening.ts` | Accepted as-is for now: central Xero hardening policy and diagnostics boundary. The `xero-hardening-canonical-links.ts` ↔ `xero-hardening-report.ts` clone pair (112 duplicated lines / 2 clones, jscpd 2026-07-07) is recorded as accepted under this same disposition (#1524 C4, owner-ticked 2026-07; same subsystem call as #1208 items 5/6). |
 | `src/lib/finance-sync-xero-datasets.ts` | Split (#1531, #1524 C3) into a re-export barrel over cohesive `src/lib/finance-sync-xero-datasets/` modules (`constants`, `types`, `date-format`, `report-snapshot`, `invoice-helpers`, `open-invoices`, `aged-invoices-snapshot`, `open-invoices-snapshot`, `report-sync`, `monthly-facts`, `chart-of-accounts`, `invoice-sync`). Behavior-preserving verbatim motion with an acyclic import graph (`constants`/`types`/`date-format` are leaves; the sync orchestrators sit on top); the barrel re-exports the unchanged public surface (29 functions/consts + the `FinanceMonthlyFactsWindowInput` type). The self-duplicated clone regions were deduped: the accounts-receivable and accounts-payable invoice builders now share one generic `buildFinanceOpenInvoicesSnapshot` (each snapshot's persisted invoice shape is supplied verbatim by the caller, keeping `expectedPaymentDate`/`plannedPaymentDate` divergent), and the aged + open-invoice builders share `updateContactDueDateRange`/`compareOpenInvoicePayloadsByDueDate`/`deriveSnapshotCurrency`. jscpd (min-tokens 70) dropped from 186 duplicated lines / 7 clones to 38 / 3 (2026-07-08); the 3 residual clones are the intentionally-separate AR-vs-AP payload literals plus two short prefix regions whose further extraction would over-abstract. |
 | `src/lib/finance-dashboard-page.ts` | Split (#2957) by **view**: the file keeps only the page-level loading (club zone, lodges, seasons, sync status), the selection labels and the `view` dispatch, and one module per dashboard view sits under `src/lib/finance-dashboard-page/` (`bookings-view`, `pnl-view` for revenue and costs, `ratios-view`, `pricing-sensitivity-view`, `balance-sheet-views` for cash, balance sheet and working capital, `sync-health-view`), with the shared view-model shapes and the projection helpers every view uses in `model.ts` and the derived chart palette in `series-colors.ts`. Every builder body moved verbatim, and there is **no barrel re-export**: the client, the route and the tests import the module that owns the symbol, so the old file cannot quietly become the dependency magnet again. A later view goes in its own module beside these; anything that two views need goes in `model.ts` (or a small named leaf, as the Xero reports source note does), never back into the facade. |
-| `src/app/(authenticated)/bookings/[id]/page.tsx` | Split (#2958) by **domain responsibility**, on the #2957/#2956 shape: the page keeps only the shell — auth, the club clock, the read, the viewer gate and redirect, the D-12 arrival-instructions gate, and the composition of sections — and everything else moved verbatim into two route-local directories. `_lib/` holds the server-side loading, projection and orchestration, one module per domain seam: `load-booking-detail` (the one `findUnique` and its `BookingDetailRecord`), `booking-detail-viewer` (who is looking), `booking-detail-consent` (the #2250 self-removal and #2307 consent cards), `booking-detail-history` (audit rows, events, the once-read #3033 review flag, narrative, timeline), `booking-detail-edit-access` (cancel/modify/override/room/name gates and the two panel gates), `booking-detail-linked-party` (split children and the organiser group), `booking-detail-payment` (the money projection and the pay-door gates), `booking-detail-editor-data` (the `BookingEditorData` payload with its admin-only spreads), `booking-detail-messages` (merge data and the rendered booking messages) and `booking-detail-admin-tools` (every admin-gated read the tools card is fed). `_components/` holds one server section per cohesive render block (`booking-status-banners`, `booking-admin-tools-section`, `booking-consent-cards`, `booking-linked-party-sections`, `booking-review-notices`, `booking-stay-preferences`, `booking-payment-cards`, `booking-lifecycle-actions`, `booking-cancellation-outcome`, `booking-notes-and-history`), each taking the projection groups it names and destructuring them at its top so the JSX moved byte-for-byte. **No barrel**; each module exports its result type and the page composes them in the order the section rail declares. Canonical booking lifecycle, settlement and authorization services stayed where they were and are called exactly as before. The thirteen source-contract suites that read the page were pointed at the module that now owns each pinned symbol, with no assertion changed in meaning. A new section goes in its own `_components/` module and a new server-side read in the `_lib/` module for its domain (or a new one), never back into the page. **Measured against the base at merge time: `page.tsx` went 2,792 -> 388 LOC** (route-page-shell budget 500), and the route directory's production files went 3 files / 2,915 LOC -> 23 files / 3,933 LOC. **This row is the one home for those numbers.** They are measurements rather than facts about the design, so a second copy goes stale silently: the branch first recorded 2,761, which was the page's length at the *branch point* and stopped being true once the branch merged the epic twice and took #3269's thirty-line addition into `load-booking-detail`. Nothing else states them — the changelog fragment and the split's own census docblock point here instead — and a later change re-measures here rather than adding a number of its own. |
+| `src/app/(authenticated)/bookings/[id]/page.tsx` | Split (#2958) by **domain responsibility**, on the #2957/#2956 shape: the page keeps only the shell — auth, the club clock, the read, the viewer gate and redirect, the D-12 arrival-instructions gate, and the composition of sections — and everything else moved verbatim into two route-local directories. `_lib/` holds the server-side loading, projection and orchestration, one module per domain seam: `load-booking-detail` (the one `findUnique` and its `BookingDetailRecord`), `booking-detail-viewer` (who is looking), `booking-detail-consent` (the #2250 self-removal and #2307 consent cards), `booking-detail-history` (audit rows, events, narrative, timeline), `booking-detail-edit-access` (cancel/modify/override/room/name gates and the two panel gates), `booking-detail-linked-party` (split children and the organiser group), `booking-detail-payment` (the money projection and the pay-door gates), `booking-detail-editor-data` (the `BookingEditorData` payload with its admin-only spreads), `booking-detail-messages` (merge data and the rendered booking messages) and `booking-detail-admin-tools` (every admin-gated read the tools card is fed). `_components/` holds one server section per cohesive render block (`booking-status-banners`, `booking-admin-tools-section`, `booking-consent-cards`, `booking-linked-party-sections`, `booking-review-notices`, `booking-stay-preferences`, `booking-payment-cards`, `booking-lifecycle-actions`, `booking-cancellation-outcome`, `booking-notes-and-history`), each taking the projection groups it names and destructuring them at its top so the JSX moved byte-for-byte. **No barrel**; each module exports its result type and the page composes them in the order the section rail declares. Canonical booking lifecycle, settlement and authorization services stayed where they were and are called exactly as before. The thirteen source-contract suites that read the page were pointed at the module that now owns each pinned symbol, with no assertion changed in meaning. A new section goes in its own `_components/` module and a new server-side read in the `_lib/` module for its domain (or a new one), never back into the page. **Measured against the base at merge time: `page.tsx` went 2,792 -> 388 LOC** (route-page-shell budget 500), and the route directory's production files went 3 files / 2,915 LOC -> 23 files / 3,933 LOC. **This row is the one home for those numbers.** They are measurements rather than facts about the design, so a second copy goes stale silently: the branch first recorded 2,761, which was the page's length at the *branch point* and stopped being true once the branch merged the epic twice and took #3269's thirty-line addition into `load-booking-detail`. Nothing else states them — the changelog fragment and the split's own census docblock point here instead — and a later change re-measures here rather than adding a number of its own. |
 | `src/app/(admin)/admin/membership/members/[id]/page.tsx` | Queued for future route-shell thinning as member-detail sections continue to move local state out. |
 | `src/app/(admin)/admin/membership/family-groups/page.tsx` | Route-shell thinning completed (#1530, closes the #1524 C2 carry-over). The request-review duplication with `src/components/admin/family-group-editor.tsx` was extracted to a shared `FamilyGroupRequestReviewSection` (`src/components/admin/family-groups/request-review-section.tsx`) that both the admin page and the editor render; the per-request state and the approve/reject/search handlers now live there once (behaviour-preserving — the two prior copies differed only by a `member`/`adult` noun and their refresh callback, now props). jscpd (min-tokens 70) across the pair drops from the catalogued 225 duplicated lines / 7 clones to 29 lines / 3 clones — the residue is the unavoidable shared UI-import block plus the create/edit member-search combobox, left inline because its surrounding selected-member badges differ between the two forms. page.tsx thinned 786 → 565 LOC; editor 715 → 499 LOC. |
 
@@ -2097,8 +2118,9 @@ its own transaction under the member's credit-ledger advisory lock, re-checking
 the predicate under that lock so a re-run heals nothing. It makes ZERO
 Xero/Stripe/SES calls. The daily credit-reconciliation cron also alerts
 (alert-only, no auto-heal) under the tag
-`credit-reconciliation:orphaned-applied-credits`; a post-fix hit means a NEW
-regression — diagnose before running this script.
+`credit-reconciliation:orphaned-applied-credits`, and Stuck States lists each
+booking under **Cancelled bookings still holding credit** (#4910); a post-fix
+hit means a NEW regression — diagnose before running this script.
 
 Always start with a dry run (the default) against a non-production copy:
 
@@ -2551,6 +2573,25 @@ acknowledge each instance with its reference, and a figure that moves after
 sign-off goes stale and holds the gate again, so nothing stays "in flight"
 unseen. The census takes no lock, so run it off-peak against
 production; a whole history is read in one transaction, 500 bookings a page.
+
+### The nightly run of both censuses (#4910)
+
+The `booking-money-census` cron job runs this census and `booking-money:census`
+every night at 05:30 club time ([`INV-PAY-166`](invariants/payment-and-settlement.md#inv-pay-166)).
+It is the same code, read-only, with no acknowledgement file, so every finding
+is reported. It records a bounded summary on its `CronJobRun` row (verdict,
+counts per class, up to 20 booking ids per class, the reconciliation totals)
+and emails admins who receive payment failure alerts once per new drift finding
+(a census class on a booking whose records disagree); known classes are never
+emailed, and a night with no new drift sends nothing. Stuck States
+shows the latest good run: drift as **Booking money records disagree**, known
+classes as **Known booking money classes not acknowledged**, and **Money check
+did not run** when the latest run failed or is more than 36 hours old.
+
+What stays operator work: the full report, `--json`, `--fail-on-gap`, checking
+known classes against the owner's `--acknowledged` file, and every repair. Run
+the command above against a non-production copy, or production under a
+SELECT-only role, to see what a finding is.
 
 ### Back-post the booking ledger and open the cut-over gate (#3583)
 
@@ -3222,7 +3263,12 @@ pnpm run xero:stuck-queued-report --release   # fails exactly the rows it has ju
    officer checks Xero for the document, then uses Retry (or resolves it by
    hand if it is there). A refund note's Retry bills only what the payment
    still shows uncovered, so cover added since the row was queued is not billed
-   twice.
+   twice. A joining fee invoice's Retry sends the amount and narration the row
+   was queued with, whatever fee is configured now (#5419). If the row no
+   longer records them, or the invoice is not sent (an exempt member, or a
+   conflicting invoice already in Xero), the Retry fails with the reason and
+   never reports success: raise the invoice by hand if it is missing, then
+   mark the operation resolved.
 
 ### Audit bank-transfer receipts settled at a stale figure (#3979)
 
@@ -3963,14 +4009,16 @@ are set — see [`DEPLOYMENT.md`](../DEPLOYMENT.md#the-deploy-refuses-a-commit-t
    - its `ci.yml` push run on `main` has not published its images: GitHub
      reports no run whose `Publish GHCR images` job succeeded, because the run
      is still going, failed, was cancelled by hand, never started, or was
-     replaced while queued by a newer merge (`INV-OPS-021`, #5356; normally
-     only an intermediate commit given with `--commit`, since the default
-     `origin/main` loses its pending run only to a manual re-run). The refusal
-     names the commit and the run. Wait for the run, or re-run it with
-     `gh run rerun <run-id>` and publish once that job succeeds. A re-run joins
-     `main`'s queue and replaces whatever is pending there, so start it only
-     when nothing is pending on `main`
-     (`gh run list --workflow ci.yml --branch main --status pending`). The
+     cancelled by a newer merge (`INV-OPS-021`, owner decision 29 Nov 2026).
+     A release merge's run has a group of its own and is never cancelled by a
+     merge, so this normally refuses only a non-release commit: one given with
+     `--commit`, or `origin/main` after another merge landed (for example
+     with `--carry-late-fragments`). The refusal names the commit and the
+     run. Wait for the run, or re-run it with `gh run rerun <run-id>` and
+     publish once that job succeeds. A non-release commit's re-run joins
+     `main`'s shared group: it cancels the run in progress there and the next
+     merge cancels it, so start it only when no `main` run is queued or in
+     progress (`gh run list --workflow ci.yml --branch main --limit 5`). The
      check runs in the dry run too, on the commit that would be tagged (on a
      resume, the tagged commit), and refuses when GitHub's answer cannot be
      read — a fine-grained token needs **Actions: Read**;

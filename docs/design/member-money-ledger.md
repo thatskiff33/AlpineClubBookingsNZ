@@ -424,6 +424,10 @@ modules identify today's doors; their future writes converge on section 3's API.
 | R25 | Ask raised/replaced/carried/withdrawn; intent setup/cancel; reminder; invoice delivery/retry; source-only name/date correction | No new money legs. Instruments name obligations and collectible slices; withdrawing an instrument leaves debt. A real price change is R02. Preserve #3340's collection scope: no automatic catch-up billing of historical under-collection, no card ask for a bank invoice already collecting it. |
 | R26 | Historical import, back-post and correction | Link existing booking lines, credit lots, subscription snapshots, provider receipts and refund facts once. Reconstruct exact event pairs where evidence allows; otherwise an approved, explicitly labelled opening event uses Opening control. Unknown cents/attribution remain a blocking finding, never zero or an invented receipt. Corrections reverse/re-post with provenance; historical export coverage is adopted, not resent. |
 
+A deposit settle (#5008, `INV-ADDPAY-053`) posts R01 for the whole charge and the
+deposit's R08 applied to it, leaving the rest open; the balance request it raises
+is an R25 ask and posts no legs until it is paid.
+
 Paid future bookings carried over by #5005 post R01 and R08 through the manual
 cash settlement, with an import row identifying their adopted history
 (`INV-PAY-161`). They are never rendered to Xero by R26 back-posting or M13's
@@ -645,7 +649,12 @@ covers is `ALREADY_COVERED`. A bank note's R14 is read from what is posted:
 (including a cancellation noted on its own record, a card-shortfall part and a
 review closed by hand), each at its live chain tip, so a reversed R14 is never
 covered. A hand-back paid "In cash" posts its R14 on CASH while its Xero
-payment settles to the bank code: a known `COMPONENT_UNUSABLE` conflict. A payment left unsettled, part-settled or found
+payment settles to the bank code: a known `COMPONENT_UNUSABLE` conflict. So is
+a bank note from a group organiser's card refund closed paid another way
+(#5267): organiser shares post no R14 until M6. Until M6, so is the R13 of a
+reopened organiser joiner refund closed by bank: its row marks the failed refund
+only as `reopenedAfterRefundId`, and its unapplied R12 sits on the organiser's
+booking, not the joiner's. A payment left unsettled, part-settled or found
 already settled records nothing.
 
 `FAILED_LATER_REFUND_REVERSAL` records the invoice #4369's
@@ -785,6 +794,50 @@ owed a release, so live and money-carrying invoices never fill its pages; it
 reads 5,000 such VOIDs at most and warns on admin cron health when it stops
 at that cap or a release fails. The sweep is a lane decision under the owner's standing instruction of 25
 Nov 2026, the recommended option, for the owner to confirm.
+
+The edit credit note cohort (ALP-753, #5253) adds `MODIFICATION_CREDIT_NOTE`,
+and `createXeroCreditNoteForModification` still sends and allocates exactly as
+before. Once its row has completed, or gone PARTIAL (the note is in Xero
+either way), it calls `recordModificationCreditNoteManifest` with the lines it
+sent and its key (`creditNoteIdempotencyKey`). `planModificationCreditNote`
+mirrors the supplementary invoice through the same stay-slice match
+(`matchStaySlices`): the note returns a slice of the stay component, the
+negated movement of the edit's own `modification:` event, covered as positive
+cents and keyed by that event; a review task's note returns its task's one live
+closure; each settled review share the lines itemise is a slice of its own. A
+note that nets a change fee (a fee line, or a fee its event moved) is
+`REDUCTION_NETTED`; an increase, a share moving the other way, or lines that do
+not carry exactly the slices is `STAY_CENTS` or `REDUCTION_NETTED`; a missing,
+reversed or ambiguous event, and a give-back or billed-offset note (which
+returns applied credit or a billed offset, not a stay slice), are
+`COMPONENT_UNUSABLE`. A slice another note of the role still covers is
+`ALREADY_COVERED`, with no coverage. The coverage key refuses a race that
+loses; the losing note retries once, sees the winner and records
+`ALREADY_COVERED`, so it still has a manifest. A booking-anchored clearing note has no edit behind it and records
+nothing. The role's coverage is a group of its own: an invoice's cover of an
+event's slice and a note's cover of another event's never meet, and summing
+coverage across roles against the component's live gross is still the later
+step named above. Two limits stand, both shared with the supplementary
+invoice. The sender has no replay, so a manifest that failed to write stays
+unwritten until the same operation runs again. And the manifest is planned from
+the lines this attempt built: when Xero answers a repeated key with the note it
+already holds, the total is the same (the key carries the cents) but the frozen
+line codes and hash are this attempt's, not held to the lines Xero returned as
+the primary invoice's are (`confirmBilledPrimaryInvoice`). The shared match also
+refuses a reversed share closure for both documents, which the reader already
+drops (`readReviewClosure`).
+
+The booking-invoice family's round trip runs on the provider fakes
+(`xero-booking-invoice-manifest-round-trip.realdb.test.ts`): the primary
+invoice, an edit's credit note and a supplementary invoice billing a change fee
+and a settled review share are sent through the app's own senders over
+`xeroTransport`, read back through the app's own client, and each recorded
+manifest must cover exactly the lines Xero holds, its stay lines by
+`BOOKING_REVENUE` slices and its fee line by `FEE_REVENUE`. A repeat send moves
+no manifest, and a second note on the same slice is an `ALREADY_COVERED` row
+with no second cover. The read-back and the check live in one helper
+(`src/test/providers/manifest-round-trip.ts`), written for the refund-note
+(#5278) and failed-later reversal (#5287) round trips to reuse.
 
 | Rendered object | Ledger slice and coverage rule |
 | --- | --- |

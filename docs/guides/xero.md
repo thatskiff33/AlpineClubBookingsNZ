@@ -293,9 +293,68 @@ one button that reaches Xero at all only asks it a question.
    The **Xero Mappings** shortcuts in Finance Setup and the setup checklist open
    its **Account mapping** step (`?step=mapping`); if an earlier step is still
    unfinished, the wizard opens that step first.
-2. **Import Members from Xero** maps each contact group to an age tier and can send
+2. **Age-up Credits** is the account (and, if you like, the item) for the
+   credit note a member gets when they move mid-season to a cheaper or free age
+   group under the *Their age today* subscription rule (see
+   [Subscriptions](subscriptions.md)). It is optional: until you set it, these
+   credits post to the **Subscription Income** account, the one their season
+   invoice was coded to, and the setup checklist says so. Membership
+   cancellation credits keep their own **Membership Cancellation Credits**
+   mapping.
+3. **Import Members from Xero** maps each contact group to an age tier and can send
    invite emails; **Repair Canonical Links** and **Scan for Duplicates & Family
    Groups** clean up the link ledger.
+
+Each account mapping offers only the kind of Xero account it can use: a bank
+mapping lists bank accounts, an income mapping lists revenue accounts, and so
+on.
+
+**Stripe Fees**, which is optional, lists every expense account whatever type
+Xero gives it: expense, overhead, direct costs or depreciation (#5567). A club
+that books card fees to an overhead account, such as Bank Fees, can choose it.
+Save still refuses an account that is not an expense account at all, such as a
+bank or liability account.
+
+**Hut Fee Refunds**, the account refund credit notes are coded to, takes
+either kind your club prefers (#5235), and its list is headed **Revenue
+accounts** and **Expense accounts**:
+
+- a **revenue** account shows refunds as a reduction of hut fee income. This is
+  the default (`200`), so a club that changes nothing sees no change;
+- an **expense** account shows refunds as their own cost line and leaves income
+  gross.
+
+The same account takes the nights a booking edit removes, on whichever invoice
+or credit note the edit raises. With an expense account, an edit that removes
+some nights and adds others therefore shows the removed nights as a cost and
+the added nights as income, not one net figure.
+
+Which is right is your treasurer's or accountant's call. Either way the credit
+note carries the same GST as the invoice it refunds. Xero decides which tax
+rates may be used on an expense account, so when a GST-registered club chooses
+an expense account the save asks Xero, and refuses it on the row if a tax rate
+refund notes can still carry (the rate of any registered period a refundable
+booking was made in, or one in force from today) cannot be used on expenses:
+Xero would reject those credit notes. Map **Hut Fee Refunds** to a revenue
+account instead, or ask your accountant which account and rate to use. The Xero
+check on [System Health](health.md) warns if that changes later in Xero. A
+failed card refund's reversal invoice is coded like the card refund note it
+undoes, even if the mapping has changed since.
+
+**Save refuses the wrong kind of account.** When you set or change a mapping,
+the app checks the code against your chart of accounts, reading it from Xero
+first if its copy is more than an hour old, and refuses, for example, an asset,
+liability or bank account on **Hut Fee Refunds**, or a code that is not an
+active account (an archived one). Revenue mappings take any income account:
+revenue, sales or other income. The message names the mapping and nothing is
+saved. If Xero cannot be reached the save says so; try again. Only while Xero
+is not connected is a code saved unchecked. **Refresh Xero reference data** on
+the mappings card renews the copy; do that first for an account just created in
+Xero. A stored code the chart does not list gets its own notice on its row.
+If a configuration import is running, the save asks you to try again. A code saved before
+this check existed is left alone when you save other mappings, and the setup
+checklist and the mapping row point it out. The checklist uses the last stored chart even after its hour is up; refresh it if the account has changed in Xero. If another save changes an account
+code after yours starts checking it but before it writes, reload and try again.
 
 ### Subscribe to Xero webhooks, including credit notes
 
@@ -370,6 +429,40 @@ next refresh.
 For now the list is for looking only: allocate the money in Xero as before.
 Turning one into member credit is coming in a later release.
 
+**Needs attention.** Once credit backed by one of these documents exists, the
+app applies it to a booking's invoice in Xero when the member spends it, and
+takes it back off the invoice when the booking is cancelled, expires or is
+reduced. When Xero will not do one of those, the page lists it under **Needs
+attention**, above the table, with:
+
+- what went wrong, in the failed operation's own words;
+- the amount, the document and the member;
+- **Open booking**, and **Retry in Xero operations** where there is an
+  operation to retry.
+
+A document with something under **Needs attention** stays on the list even
+when Xero shows it fully used. The most likely message is:
+
+> Xero could not return this credit because the accounting period is locked or
+> closed. Finance needs to resolve this in Xero, then retry. The invoice has
+> not been cleared.
+
+The member already has their credit back in the app. What is unfinished is
+Xero: the overpayment is still applied to the cancelled booking's invoice, and
+the app holds back the credit note that would clear that invoice until the
+credit is returned, so the invoice is never cleared twice. Move the lock date
+or reopen the period in Xero, then retry the operation under **Xero →
+Operations**. The app does not retry a refusal like this by itself. Any other
+refusal shows Xero's own reason: fix that in Xero, then retry the same way.
+
+The booking repair check (`pnpm run xero:booking-repair --dry-run`) names the
+same bookings: `CASH_CREDIT_RETURN_FAILED` for a return that failed,
+`CASH_CREDIT_SPEND_UNCONFIRMED` for credit a booking holds that Xero has not
+applied (the document is on a different contact, or was used or voided in Xero
+first), and `CASH_CREDIT_XERO_ALLOCATION_UNRESOLVED`, a report-only note of
+credit the app's records show still applied in Xero with nothing left to
+return it.
+
 ### Manage auto-grouping (Xero member grouping)
 
 1. **Xero member grouping** (`/admin/xero/member-grouping`, also linked from the
@@ -416,12 +509,13 @@ never change; only how much of each price is GST does.
 The Xero health check warns if the tax code in force is missing or inactive in
 Xero, its rate differs, Xero's GST registration disagrees with the card, a
 mapped tax category's rate has gone, the **Opening Credits** account is
-mapped while a GST-registered club has no usable **Exempt** rate, or the
+mapped while a GST-registered club has no usable **Exempt** rate, the
 **Opening Credits** account is stored on the Xero account another mapping
-uses. The account mapping refuses to save that last one, so it appears only
-if two people saved mappings, or one saved while a configuration import ran,
-at the same moment; choose an account for **Opening Credits** that no other
-mapping uses. How
+uses, or **Hut Fee Refunds** is mapped to an expense account and Xero says the
+tax code in force cannot be used on expenses. The account mapping refuses to
+save a shared **Opening Credits** account, so that warning appears only for
+mappings stored before the refusal existed; choose an account for **Opening
+Credits** that no other mapping uses. How
 it works: [Tax treatment](../xero/ARCHITECTURE.md#tax-treatment).
 It checks only today's treatment. Bookings made under an earlier treatment
 still use that treatment's tax code on their later edits, credit notes and
@@ -520,7 +614,7 @@ keeps the pause on until it is checked too. How it works:
 | Membership Status Refresh | Refresh current-season paid status from Xero | Also a daily cron; linked members only |
 | Xero Operations | Filter and page outbound work; retry / reset / mark non-replayable / resolve it | Dataset Reset keeps the section and Inbound state; write actions need finance edit and are idempotent |
 | Inbound Events | Filter and page stored webhooks; replay an event | Dataset Reset keeps the section and Operations state; Replay needs finance edit |
-| Xero Setup → Mappings | Account/item code mappings and hut/joining fee item codes | Finance edit; joining-fee amounts live in [Fees](fees.md) |
+| Xero Setup → Mappings | Account/item code mappings and hut/joining fee item codes | Finance edit; joining-fee amounts live in [Fees](fees.md); Age-up Credits falls back to Subscription Income while unset |
 | GST / tax treatment | Schedule a change to GST registration, rate or Xero tax code from a future date | Full Admin only; checked against Xero; bookings already made keep their treatment |
 | Tax categories | Map Sales tax on expenses, Exempt and Zero rated to Xero tax rates; shows Sales tax on income | Full Admin only; shown once Xero is connected; checked against Xero |
 | Member grouping | Grouping mode + rules, dry-run, bulk re-sync | Finance edit; never auto-re-groups; runbook-driven cutover |

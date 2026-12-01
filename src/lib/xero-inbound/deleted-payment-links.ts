@@ -36,6 +36,7 @@ import { getXeroErrorStatusCode } from "@/lib/xero-error-shape";
 import { xeroDailyBudgetAllowsDeferrableCall } from "@/lib/xero-api-usage";
 import { isPrismaUniqueConstraintError } from "@/lib/prisma-errors";
 import { quantifyXeroInvoiceCashCents } from "./invoice-paid-effects";
+import { NO_APP_CASH_ALLOCATIONS } from "./invoice-cash-evidence";
 import { sumListedXeroPaymentCents } from "./amounts";
 import { DEFAULT_XERO_SYNC_SCOPE, DELETED_PAYMENT_RECHECK_CURSOR_RESOURCE } from "./constants";
 import {
@@ -147,7 +148,8 @@ function listedPayments(payments: PayloadPayment[] | undefined | null): Payments
 export function invoicePaymentsForAbsence(invoice: Invoice): PaymentsForAbsence {
   const listed = listedPayments(invoice.payments as PayloadPayment[] | undefined);
   if (!listed.trusted) return listed;
-  if (!quantifyXeroInvoiceCashCents(invoice).complete) {
+  // Only whether the figures are readable is asked, which the app's own allocations (#5204) never change.
+  if (!quantifyXeroInvoiceCashCents(invoice, NO_APP_CASH_ALLOCATIONS).complete) {
     return { trusted: false, reason: "The invoice's cash figures are incomplete." };
   }
   const amountPaidCents = providerAmountToCents(invoice.amountPaid);

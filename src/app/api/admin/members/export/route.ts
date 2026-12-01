@@ -22,10 +22,11 @@ import {
 import {
   effectiveSubscriptionBehavior,
   isSubscriptionNotRequiredForMembershipType,
+  loadRoleDefaultSubscriptionBehaviors,
 } from "@/lib/membership-types";
 import { UNASSIGNED_MEMBERSHIP_TYPE_VALUE } from "@/lib/membership-type-filter";
 import { subscriptionCategoryFilterWhere } from "@/lib/subscription-category-filter";
-import { fixedClubClock } from "@/lib/club-time";
+import { clubToday, fixedClubClock } from "@/lib/club-time";
 import { clubTime } from "@/lib/club-time/server";
 import { clubDownloadFilename } from "@/lib/club-download-filename";
 import { getClubIdentity } from "@/lib/club-identity-settings";
@@ -75,17 +76,24 @@ export async function GET(req: NextRequest) {
   // container's month (CT-4, #2870). `now` is pinned so the whole export is one
   // moment's answer.
   const currentSeasonYear = await clubCurrentSeasonYear(club.zone, fixedClubClock(now));
-  const [ageTierSettings, lockoutSettings] = await Promise.all([
+  const [ageTierSettings, lockoutSettings, roleDefaults] = await Promise.all([
     getAgeTierSettings(),
     loadMembershipLockoutSettings(),
+    // #5451: an unassigned member's stored role-default type, as billing reads it.
+    loadRoleDefaultSubscriptionBehaviors(prisma),
   ]);
   // #2149/#5190: mirror the members-list filter exactly — the shared liability
   // rule on the billing side until the club chooses (Q2), from the same settings
   // as the per-row column below.
+  // The club's today at the same pinned moment: "Age today" reads ages on it,
+  // and the download's filename carries it.
+  const today = clubToday(club.zone, fixedClubClock(now));
   const notRequiredSubscriptionConditions = subscriptionNotRequiredMemberConditions({
     seasonYear: currentSeasonYear,
+    today,
     ageTierSettings,
     liabilitySettings: lockoutSettings,
+    roleDefaults,
   });
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -313,9 +321,11 @@ export async function GET(req: NextRequest) {
         (m.seasonalMembershipAssignments ?? [])[0]?.membershipType
           .subscriptionBehavior,
         m.role,
+        roleDefaults,
       ),
       member: m,
       seasonYear: currentSeasonYear,
+      today,
       ageTierSettings,
       liabilitySettings: lockoutSettings,
     });
@@ -471,7 +481,6 @@ export async function GET(req: NextRequest) {
     const csv = [headers.join(","), ...rows.map((r) => r.join(","))].join(
       "\r\n",
     );
-    const today = club.today();
 
     // Privacy audit: record that a members CSV was exported. Only the applied
     // filters and the row count are stored — never member row contents.

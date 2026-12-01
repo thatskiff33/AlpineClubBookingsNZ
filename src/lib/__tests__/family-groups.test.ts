@@ -809,33 +809,45 @@ describe("PUT /api/members/family/[memberId]/details", () => {
   // confirm details for a member they have no shared family group with, for a
   // member who owns their own login, and a non-adult/non-login requester must
   // not be able to act at all. None of these may mutate the target member.
-  it("rejects confirming details for a member outside the requester's family groups", async () => {
+  // #5459: a member outside the requester's family groups answers exactly as
+  // an unknown id, whatever their state, so the refusal never tells a browser
+  // or an AI app connection whether that member exists or has their own login.
+  it("answers a member outside the requester's family groups as not found, whatever their state", async () => {
     mockedAuth.mockResolvedValue({ user: { id: "adult-1", role: "USER", accessRoles: [{ role: "USER" }] } } as any);
-    mockedPrisma.member.findUnique
-      .mockResolvedValueOnce(completeAdult as any)
-      .mockResolvedValueOnce({
-        ...completeAdult,
-        id: "stranger-child",
-        canLogin: false,
-        ageTier: "CHILD",
-        familyGroupMemberships: [{ familyGroupId: "other-group" }],
-      } as any);
+    const stranger = {
+      ...completeAdult,
+      id: "stranger",
+      familyGroupMemberships: [{ familyGroupId: "other-group" }],
+    };
+    const targets = [
+      null,
+      { ...stranger, canLogin: false, ageTier: "CHILD" },
+      { ...stranger, canLogin: true },
+      { ...stranger, canLogin: false, active: false },
+      { ...stranger, canLogin: false, familyGroupMemberships: [] },
+    ];
 
     const { PUT } = await import("@/app/api/members/family/[memberId]/details/route");
-    const res = await PUT(
-      makeReq("/api/members/family/stranger-child/details", "PUT", {
-        firstName: "Sam",
-        lastName: "Other",
-        dateOfBirth: "2018-01-01",
-        inheritContactFromSelf: true,
-      }),
-      { params: Promise.resolve({ memberId: "stranger-child" }) }
-    );
+    const answers = [];
+    for (const target of targets) {
+      mockedPrisma.member.findUnique
+        .mockResolvedValueOnce(completeAdult as any)
+        .mockResolvedValueOnce(target as any);
+      const res = await PUT(
+        makeReq("/api/members/family/stranger/details", "PUT", {
+          firstName: "Sam",
+          lastName: "Other",
+          dateOfBirth: "2018-01-01",
+          inheritContactFromSelf: true,
+        }),
+        { params: Promise.resolve({ memberId: "stranger" }) }
+      );
+      answers.push({ status: res.status, body: await res.json() });
+    }
 
-    expect(res.status).toBe(403);
-    await expect(res.json()).resolves.toMatchObject({
-      error: "You can only confirm details for members in your family group",
-    });
+    for (const answer of answers) {
+      expect(answer).toEqual({ status: 404, body: { error: "Family member not found" } });
+    }
     expect(mockedPrisma.member.update).not.toHaveBeenCalled();
   });
 

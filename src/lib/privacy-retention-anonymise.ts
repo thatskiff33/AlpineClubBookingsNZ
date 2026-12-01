@@ -34,7 +34,7 @@ export async function anonymiseFormerMember(
     data: {
       ...MEMBER_CONTACT_ERASURE_PATCH, email: `${id}@${DELETED_CONTACT_EMAIL_DOMAIN}`,
       deletedAt: now, canLogin: false, passwordHash: DELETED_ACCOUNT_PASSWORD_HASH,
-      googleSub: null, emailVerified: false, totpSecret: null, twoFactorEnabled: false,
+      googleSub: null, emailVerified: false, totpSecret: null, totpLastAcceptedStep: null, twoFactorEnabled: false,
       twoFactorMethod: null, twoFactorEnrolledAt: null, twoFactorLockedUntil: null, twoFactorFailedAttempts: 0,
       title: null, gender: null, occupation: null,
       comments: null, cancelledReason: null, archivedReason: null,

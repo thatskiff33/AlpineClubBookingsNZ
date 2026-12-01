@@ -1,3 +1,6 @@
+import { readdirSync, readFileSync, rmSync } from "node:fs";
+import path from "node:path";
+
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 
@@ -10,6 +13,8 @@ const mocks = vi.hoisted(() => ({
   txPaymentUpdate: vi.fn(),
   txBookingUpdate: vi.fn(),
   txMemberCreditAggregate: vi.fn(),
+  // #5204: the overpayment cents still held on the invoice.
+  txCashAllocationAggregate: vi.fn(),
   txPaymentTransactionFindMany: vi.fn(),
   createAuditLog: vi.fn(),
   reconcileBedAllocationsForBooking: vi.fn(),
@@ -259,6 +264,8 @@ describe("releaseExpiredInternetBankingHolds credit-note durability (#1357)", ()
           memberCreditNoteAllocation: {
             aggregate: mocks.txMemberCreditAggregate,
           },
+          // #5204: no overpayment cents held on the invoice.
+          memberCreditCashAllocation: { aggregate: async () => ({ _sum: { heldCents: null } }) },
           paymentTransaction: {
             findMany: mocks.txPaymentTransactionFindMany,
           },
@@ -281,6 +288,10 @@ describe("releaseExpiredInternetBankingHolds credit-note durability (#1357)", ()
     // so the clearing note is the full finalPrice.
     mocks.txMemberCreditAggregate.mockResolvedValue({
       _sum: { amountCents: 0 },
+    });
+    // #5204: default = no overpayment cents held on the invoice.
+    mocks.txCashAllocationAggregate.mockResolvedValue({
+      _sum: { heldCents: null },
     });
     // #1597: default = no captured ledger row (never-captured hold).
     mocks.txPaymentTransactionFindMany.mockResolvedValue([]);
@@ -536,12 +547,15 @@ describe("releaseExpiredInternetBankingHolds credit-note durability (#1357)", ()
     // Exactly one restore, on the SAME transaction client as the claim, with
     // NO override arg (100% — nothing was captured).
     expect(mocks.restoreCreditFromBooking).toHaveBeenCalledTimes(1);
+    // #5204: the release raises the invoice's clearing note after the restore,
+    // so an overpayment return leaves clearing to it.
     expect(mocks.restoreCreditFromBooking).toHaveBeenCalledWith(
       "mem_1",
       "booking_ib_1",
       txRef.current,
+      undefined,
+      { callerClearsInvoice: true },
     );
-    expect(mocks.restoreCreditFromBooking.mock.calls[0]).toHaveLength(3);
     // The CANCELLED narrative, audit metadata, and email all carry the amount.
     expect(mocks.recordBookingEvent).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -633,6 +647,8 @@ describe("releaseExpiredInternetBankingHolds credit-note durability (#1357)", ()
           memberCreditNoteAllocation: {
             aggregate: mocks.txMemberCreditAggregate,
           },
+          // #5204: no overpayment cents held on the invoice.
+          memberCreditCashAllocation: { aggregate: async () => ({ _sum: { heldCents: null } }) },
           paymentTransaction: { findMany: mocks.txPaymentTransactionFindMany },
         };
         txRef.current = tx;
@@ -722,6 +738,9 @@ describe("releaseExpiredInternetBankingHolds invoice-clearing sizing (#1597)", (
           },
           memberCreditNoteAllocation: {
             aggregate: mocks.txMemberCreditAggregate,
+          },
+          memberCreditCashAllocation: {
+            aggregate: mocks.txCashAllocationAggregate,
           },
           paymentTransaction: {
             findMany: mocks.txPaymentTransactionFindMany,
@@ -825,6 +844,54 @@ describe("releaseExpiredInternetBankingHolds invoice-clearing sizing (#1597)", (
     );
   });
 
+  it("clears the full finalPrice when the release sent every overpayment cent back (#5204)", async () => {
+    // NZ$50.00 of overpayment-backed credit sat on the invoice as a Xero
+    // allocation. The release restores it 100%, which marks those cents as
+    // returning before the read: nothing is left held, the return takes the
+    // allocation off the invoice, and the clearing note closes all 15000.
+    mocks.restoreCreditFromBooking.mockResolvedValue(5000);
+    mocks.txCashAllocationAggregate.mockResolvedValue({
+      _sum: { heldCents: 0 },
+    });
+
+    const result = await releaseExpiredInternetBankingHolds(NOW);
+
+    expect(result.released).toBe(1);
+    expect(mocks.enqueueXeroModificationCreditNoteOperation).toHaveBeenCalledWith(
+      clearingNote(15000),
+      { store: txRef.current },
+    );
+    // Held cents only, read after the restore (`INV-PAY-017`).
+    expect(mocks.txCashAllocationAggregate).toHaveBeenCalledTimes(1);
+    expect(mocks.txCashAllocationAggregate).toHaveBeenCalledWith({
+      where: { appliedToBookingId: "booking_ib_1" },
+      _sum: { heldCents: true },
+    });
+    expect(
+      mocks.restoreCreditFromBooking.mock.invocationCallOrder[0],
+    ).toBeLessThan(mocks.txCashAllocationAggregate.mock.invocationCallOrder[0]);
+  });
+
+  it("subtracts overpayment cents still held on the invoice, alongside note allocations (#5204)", async () => {
+    // The formula's own arm: any overpayment cents the loader still finds held
+    // are coverage that stays on the invoice, so the note must not re-credit
+    // them (Xero rejects over-allocation). 15000 - 5000 note - 3000 held.
+    mocks.txMemberCreditAggregate.mockResolvedValue({
+      _sum: { amountCents: 5000 },
+    });
+    mocks.txCashAllocationAggregate.mockResolvedValue({
+      _sum: { heldCents: 3000 },
+    });
+
+    const result = await releaseExpiredInternetBankingHolds(NOW);
+
+    expect(result.released).toBe(1);
+    expect(mocks.enqueueXeroModificationCreditNoteOperation).toHaveBeenCalledWith(
+      clearingNote(7000),
+      { store: txRef.current },
+    );
+  });
+
   it("enqueues no clearing note when the released hold has no issued invoice", async () => {
     // The create-time hold-slots shape is CONFIRMED and booking-create only
     // enqueues the invoice for a PAYMENT_PENDING booking, so this shape reaches
@@ -907,6 +974,8 @@ describe("releaseExpiredInternetBankingHolds adult-member hosting (#3209)", () =
           memberCreditNoteAllocation: {
             aggregate: mocks.txMemberCreditAggregate,
           },
+          // #5204: no overpayment cents held on the invoice.
+          memberCreditCashAllocation: { aggregate: async () => ({ _sum: { heldCents: null } }) },
           paymentTransaction: { findMany: mocks.txPaymentTransactionFindMany },
         };
         txRef.current = tx;
@@ -1055,6 +1124,8 @@ describe("releaseExpiredInternetBankingHolds keeps a hold with money against it 
           memberCreditNoteAllocation: {
             aggregate: mocks.txMemberCreditAggregate,
           },
+          // #5204: no overpayment cents held on the invoice.
+          memberCreditCashAllocation: { aggregate: async () => ({ _sum: { heldCents: null } }) },
           paymentTransaction: { findMany: mocks.txPaymentTransactionFindMany },
         }),
     );
@@ -1493,6 +1564,8 @@ describe("releaseExpiredInternetBankingHolds delta round (#3643 D4, D5, D9)", ()
           payment: { findUnique: mocks.txPaymentFindUnique, update: mocks.txPaymentUpdate },
           booking: { update: mocks.txBookingUpdate },
           memberCreditNoteAllocation: { aggregate: mocks.txMemberCreditAggregate },
+          // #5204: no overpayment cents held on the invoice.
+          memberCreditCashAllocation: { aggregate: async () => ({ _sum: { heldCents: null } }) },
           paymentTransaction: { findMany: mocks.txPaymentTransactionFindMany },
         }),
     );
@@ -1525,6 +1598,7 @@ describe("releaseExpiredInternetBankingHolds delta round (#3643 D4, D5, D9)", ()
       key: "internet-banking-hold-alert-owed:released-unreadable:pay_ib_1",
       due: "after-retry",
       retryAfterMs: 86_400_000,
+      now: expect.any(Date),
     });
     expect(mocks.createAuditLog).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -1545,7 +1619,27 @@ describe("releaseExpiredInternetBankingHolds delta round (#3643 D4, D5, D9)", ()
       key: "internet-banking-hold-alert-owed:released-unreadable:pay_ib_1",
       due: "next-run",
       retryAfterMs: 86_400_000,
+      now: expect.any(Date),
     });
+  });
+
+  // #5297 (`INV-INT-046`): the database refusing the marker leaves it on disk,
+  // for the once-ever alert sweep to write so the drain below finds it.
+  it("D4: an owed marker the database refuses is kept on disk with what the row would hold", async () => {
+    mocks.readHoldPaymentEvidence.mockResolvedValue(UNREADABLE);
+    mocks.sendAdminInternetBankingHoldKeptAlert.mockRejectedValue(new Error("database unreachable"));
+    mocks.markAlertOwed.mockRejectedValue(new Error("database unreachable"));
+    const spoolDir = process.env.ADMIN_ALERT_SPOOL_DIR!;
+    rmSync(spoolDir, { recursive: true, force: true });
+
+    const result = await releaseExpiredInternetBankingHolds(new Date("2026-07-12T08:00:00Z"));
+
+    expect(result.released).toBe(1);
+    const spooled = readdirSync(spoolDir).map((name) => JSON.parse(readFileSync(path.join(spoolDir, name), "utf8")));
+    expect(spooled).toEqual([
+      expect.objectContaining({ key: "internet-banking-hold-alert-owed:released-unreadable:pay_ib_1", due: "next-run", retryAfterMs: 86_400_000 }),
+    ]);
+    rmSync(spoolDir, { recursive: true, force: true });
   });
 
   it("D4: an owed alert whose drain send THREW is left due, not pushed a day out (#3635 N1)", async () => {

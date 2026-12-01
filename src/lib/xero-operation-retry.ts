@@ -20,6 +20,7 @@ import {
   XERO_OUTBOX_REFUND_CREDIT_NOTE_TYPE,
   XERO_OUTBOX_SUPPLEMENTARY_INVOICE_TYPE,
 } from "@/lib/xero-operation-outbox-payload";
+import { XERO_OUTBOX_APPLIED_CREDIT_CASH_RETURN_TYPE } from "@/lib/xero-cash-credit-return-payload";
 import { XERO_OUTBOX_CARD_REFUND_REVERSAL_INVOICE_TYPE } from "@/lib/xero-card-refund-reversal-outbox";
 import {
   cardRefundReversalInvoiceRequeuePayload,
@@ -31,7 +32,13 @@ import {
 } from "@/lib/xero-operation-retry-requeue-payloads";
 import { XERO_OUTBOX_ADMIN_GRANT_CREDIT_NOTE_TYPE } from "@/lib/admin-grant-credit-note-payload";
 import { organisationContactDetailsRetryLabel } from "@/lib/organisation-contact-details-payload";
+import { ageUpCreditRetryLabel } from "@/lib/age-up-credit-payload";
 import { getModificationNetAmountCents } from "@/lib/xero-booking-repair-analysis";
+import {
+  ENTRANCE_FEE_RETRY_UNREADABLE_MESSAGE,
+  entranceFeeContextForRetry,
+  entranceFeeRetrySentNothingMessage,
+} from "@/lib/xero-outbox-entrance-fee-context";
 import type { Prisma, XeroSyncOperation } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { returnOutboxRowToPending, UNCLAIMED } from "@/lib/xero-outbox-pending-request";
@@ -41,8 +48,9 @@ import {
   RESOLVED_IN_XERO_RETRY_REASON,
 } from "@/lib/xero-operation-resolution";
 import {
+  appliedCreditRequeueType,
+  appliedCreditRetryMessage,
   isAppliedCreditLedgerOperation,
-  readAppliedCreditLedgerQueueType,
 } from "@/lib/xero-applied-credit-operation-serialization";
 import { asArray, asRecord, readNumber, readString } from "@/lib/xero-json";
 import {
@@ -432,27 +440,6 @@ function isAdminGrantCreditNoteRetry(
   );
 }
 
-function appliedCreditRequeueType(
-  operation: Pick<RetryableOperation, "entityType" | "localModel" | "operationType" | "requestPayload"> & {
-    queueType?: string | null;
-  },
-) {
-  if (operation.entityType !== "ALLOCATION" || operation.localModel !== "Payment") {
-    return null;
-  }
-  const queueType = readAppliedCreditLedgerQueueType({
-    queueType: operation.queueType ?? null,
-    requestPayload: operation.requestPayload,
-  });
-  if (queueType === XERO_OUTBOX_APPLIED_CREDIT_ALLOCATION_TYPE && operation.operationType === "ALLOCATE") {
-    return queueType;
-  }
-  if (queueType === XERO_OUTBOX_APPLIED_CREDIT_DEALLOCATION_TYPE && operation.operationType === "UPDATE") {
-    return queueType;
-  }
-  return null;
-}
-
 function readAppliedCreditAllocationChildContext(payload: unknown): {
   parentOperationId: string | null;
   bookingId: string;
@@ -718,7 +705,7 @@ function partialInvoiceOperationHasPaymentFault(
   // WHAT THIS LINE ACTUALLY GOVERNS, stated as strongly as it holds and no
   // stronger. The ORDER above decides the live cases, not this line: a payload
   // carrying `paymentSkipped: true` has already returned, and an
-  // `invoiceEmailError` has too, so this is reached only by a payload that
+  // `invoiceSendError` has too, so this is reached only by a payload that
   // carries a creation-choice withhold and NEITHER of those. That conjunction
   // is impossible today in two independent ways -- a payment write error needs
   // a captured CARD payment, while this withhold needs an INTERNET_BANKING
@@ -961,7 +948,7 @@ export function getXeroOperationRetryMeta(operation: RetryableOperation): XeroOp
     return { supported: true, reason: null };
   }
   if (
-    isAdminGrantCreditNoteRetry(operation) &&
+    (isAdminGrantCreditNoteRetry(operation) || ageUpCreditRetryLabel(operation)) && // #5190 PR 3
     (operation.status === "FAILED" || operation.status === "PARTIAL")
   ) {
     return { supported: true, reason: null };
@@ -1254,6 +1241,12 @@ export function getXeroOperationRetryMeta(operation: RetryableOperation): XeroOp
       ? { supported: true, reason: null }
       : { supported: false, reason: "Stored applied-credit deallocation payload is incomplete." };
   }
+  if (operation.entityType === "ALLOCATION" && operation.operationType === "DELETE") {
+    // #5204: retried through the outbox, like the other applied-credit ledger rows.
+    return readQueuedOutboxPayload(operation.requestPayload)?.queueType === XERO_OUTBOX_APPLIED_CREDIT_CASH_RETURN_TYPE
+      ? { supported: true, reason: null }
+      : { supported: false, reason: "Stored overpayment return payload is incomplete." };
+  }
 
   if (
     operation.entityType === "SUBSCRIPTION" &&
@@ -1299,6 +1292,38 @@ async function getBookingModificationRetryData(bookingModificationId: string) {
   }
 
   return modification;
+}
+
+/**
+ * #5419: an officer's Retry of a joining fee invoice row. The fee comes from
+ * the row, never the club's current settings, and the row is claimed like the
+ * booking invoice's, so the outcome lands on it and a resolve or second retry
+ * makes this one lose. A retry that sends nothing answers 409, never success.
+ */
+async function retryEntranceFeeInvoice(
+  operation: XeroSyncOperation,
+  xero: XeroModule,
+  createdByMemberId: string | undefined,
+): Promise<{ message: string }> {
+  const entranceFee = entranceFeeContextForRetry(operation);
+  if (!entranceFee) {
+    throw new XeroOperationRetryError(ENTRANCE_FEE_RETRY_UNREADABLE_MESSAGE, 409);
+  }
+  const invoiceId = await runWithClaimedOriginal(operation.id, (claim) =>
+    xero.createXeroEntranceFeeInvoice(operation.localId!, {
+      createdByMemberId,
+      repairExistingLink: true,
+      syncOperation: claim,
+      precomputedEntranceFee: entranceFee,
+    }),
+  );
+  if (invoiceId === null) {
+    // The handler closed the row without an invoice (an exempt member, or a
+    // conflicting invoice already in Xero).
+    const closed = await prisma.xeroSyncOperation.findUnique({ where: { id: operation.id }, select: { responsePayload: true } });
+    throw new XeroOperationRetryError(entranceFeeRetrySentNothingMessage(closed?.responsePayload), 409);
+  }
+  return { message: "Retried Xero joining fee invoice creation." };
 }
 
 export async function retryXeroSyncOperation(
@@ -1351,17 +1376,11 @@ export async function retryXeroSyncOperation(
         "This applied-credit operation was already queued or claimed by another retry.",
       );
     }
-    return {
-      message:
-        appliedCreditType ===
-        XERO_OUTBOX_APPLIED_CREDIT_ALLOCATION_TYPE
-          ? "Queued applied-credit allocation retry."
-          : "Queued applied-credit deallocation retry.",
-    };
+    return { message: appliedCreditRetryMessage(appliedCreditType) };
   }
 
   // #5245: a school's contact details row goes back to the outbox too, which reads the details fresh.
-  const storedPayloadRequeue = organisationContactDetailsRetryLabel(operation) ?? (isAdminGrantCreditNoteRetry(operation) ? "admin grant credit note" : null);
+  const storedPayloadRequeue = organisationContactDetailsRetryLabel(operation) ?? ageUpCreditRetryLabel(operation) ?? (isAdminGrantCreditNoteRetry(operation) ? "admin grant credit note" : null);
   if (storedPayloadRequeue) {
     await requeueOutboxRowForRetry(operation, null, ["FAILED", "PARTIAL"], storedPayloadRequeue);
     return { message: `Queued ${storedPayloadRequeue} retry.` };
@@ -1675,11 +1694,7 @@ export async function retryXeroSyncOperation(
     }
 
     if (operation.localModel === "Member") {
-      await xero.createXeroEntranceFeeInvoice(operation.localId!, {
-        createdByMemberId,
-        repairExistingLink: true,
-      });
-      return { message: "Retried Xero joining fee invoice creation." };
+      return retryEntranceFeeInvoice(operation, xero, createdByMemberId);
     }
 
     if (operation.localModel === "BookingModification") {

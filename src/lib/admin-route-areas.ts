@@ -193,6 +193,8 @@ export const ROUTE_AREA_PREFIXES: Array<{
       "/api/admin/notification-delivery-policies",
       "/api/admin/booking-messages",
       "/api/admin/email",
+      // The bounce mailbox the bounce job reads (#5517); writes are Full Admin in the route.
+      "/api/admin/email-bounce-mailbox",
       "/api/admin/email-failures",
       "/api/admin/email-templates",
       "/api/admin/email-settings",
