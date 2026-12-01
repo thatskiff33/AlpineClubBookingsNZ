@@ -65,7 +65,7 @@ function idToken(claims: Record<string, unknown>): string {
 
 /** The token endpoint, granting `refresh-1` for the account `address`. */
 function grants(address = "bounces@club.example.org") {
-  return vi.fn(async (_url: string, _init: RequestInit) =>
+  return vi.fn<(url: string, init: RequestInit) => Promise<Response>>(async () =>
     new Response(JSON.stringify({ access_token: "a", refresh_token: "refresh-1", id_token: idToken({ email: address, email_verified: true }) }), {
       status: 200,
     }),

@@ -29,7 +29,7 @@ function idToken(claims: Record<string, unknown>): string {
 }
 
 function provider(status: number, body: unknown) {
-  return vi.fn(async (_url: string, _init: RequestInit) => new Response(JSON.stringify(body), { status }));
+  return vi.fn<(url: string, init: RequestInit) => Promise<Response>>(async () => new Response(JSON.stringify(body), { status }));
 }
 
 describe("bounceMailboxAuthorizationUrl", () => {
