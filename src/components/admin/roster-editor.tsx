@@ -8,7 +8,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { ViewOnlyActionButton } from "@/components/admin/view-only-action"
 import { useActionAttention } from "@/hooks/use-scroll-to-feedback"
 import { useSectionEditState } from "@/hooks/use-section-edit-state"
-import { ApiRefusalError, apiErrorMessageFromBody } from "@/lib/api-error-message"
+import { ApiRefusalError, apiErrorMessageFromBody, wordedForbiddenRefusal } from "@/lib/api-error-message"
 import { unverifiedWriteMessage } from "@/lib/unverified-write-copy"
 
 export interface RosterGuest {
@@ -303,8 +303,10 @@ export function RosterEditor({
       const errorBody = isRecord(body) ? body : {}
       const details = isRecord(errorBody.details) ? errorBody.details : {}
       if (!response.ok) {
+        // A worded 403 ("Two-factor verification required") keeps its own
+        // sentence; only the bare word becomes the permission copy (#5347).
         const message = response.status === 403
-          ? PERMISSION_COPY
+          ? wordedForbiddenRefusal(errorBody)?.message ?? PERMISSION_COPY
           : response.status >= 500
             ? NETWORK_COPY
             : apiErrorMessageFromBody(errorBody, REFUSED_COPY)

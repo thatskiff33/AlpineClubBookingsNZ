@@ -1924,7 +1924,13 @@ A new card uses `saveRefusalFromResponse` and nothing else for a refused save: i
 throws what `saveRefusalFromResponse` returns for every non-2xx reply. It does
 not test for a 403 and throw `ForbiddenSaveError` itself, which shows the shared
 copy even when the server sent a more useful sentence; a card that still does
-is not a model to copy (#5347). Any other sentence the
+is not a model to copy (#5347). A refused `load` follows the same rule through
+`loadRefusalFromResponse(res, fallback, viewForbiddenReason)`: a worded 403
+keeps its sentence, and the bare word or an unreadable page shows the card's
+own sentence about viewing it, never the raw word "Forbidden" (#5347). A card
+whose load needs status-specific copy of its own (the allocation preferences
+card's module-off, signed-out and not-found sentences) keeps a local reader,
+but its 403 branch still goes through `wordedForbiddenRefusal`. Any other sentence the
 officer should read is thrown as an `ApiRefusalError`
 (`src/lib/api-error-message.ts`; `apiRefusalFromResponse` reads a route's
 refusal into one). Everything else (a request that never got an answer, an
