@@ -42,6 +42,17 @@ export function readExifOrientation(tiff: Buffer): number | null {
 }
 
 /**
+ * Whether an Orientation turns the picture a quarter turn, so it displays with
+ * its stored width and height swapped: 5 to 8 transpose the picture, 2 to 4
+ * only mirror or flip it (#5360). The one rule for every place that records or
+ * reads an image's displayed size; `extractImageDimensions` in
+ * `@/lib/image-metadata` applies it.
+ */
+export function orientationSwapsSides(orientation: number | null): boolean {
+  return orientation !== null && orientation >= 5 && orientation <= 8;
+}
+
+/**
  * A big-endian TIFF structure holding one IFD with one entry: Orientation.
  * Always the same 26 bytes for a given value, so a second clean is identical.
  */

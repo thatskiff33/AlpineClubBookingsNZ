@@ -139,3 +139,31 @@ function jpegOrientationSegment(orientation: number): Buffer {
   header.write(EXIF_APP1_PREFIX, 4, "latin1");
   return Buffer.concat([header, tiff]);
 }
+
+/**
+ * The Orientation a JPEG displays with: that of its first EXIF APP1, the one
+ * `stripJpegMetadata` keeps (#5360). Walks only the marker segments before the
+ * first scan, so the start of the file is enough. `null` for none, or when the
+ * walk cannot reach one.
+ */
+export function readJpegOrientation(bytes: Buffer): number | null {
+  if (bytes.length < 2 || bytes[0] !== 0xff || bytes[1] !== 0xd8) return null;
+  let offset = 2;
+  while (offset + 4 <= bytes.length) {
+    if (bytes[offset] !== 0xff) return null;
+    while (offset + 4 < bytes.length && bytes[offset + 1] === 0xff) offset += 1;
+    const marker = must(bytes[offset + 1], "readJpegOrientation: offset within bytes.length");
+    // A scan, the end of the image or a marker with no length: no EXIF before it.
+    if (marker < 0xc0 || marker === 0xda || (marker >= 0xd0 && marker <= 0xd9) || (marker >= 0xf0 && marker <= 0xfd)) {
+      return null;
+    }
+    const segLen = bytes.readUInt16BE(offset + 2);
+    if (segLen < 2) return null;
+    const segEnd = offset + 2 + segLen;
+    if (marker === 0xe1 && bytes.toString("latin1", offset + 4, offset + 10) === EXIF_APP1_PREFIX) {
+      return readExifOrientation(bytes.subarray(offset + 10, segEnd));
+    }
+    offset = segEnd;
+  }
+  return null;
+}

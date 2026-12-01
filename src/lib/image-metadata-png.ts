@@ -66,3 +66,20 @@ function pngChunk(type: string, data: Buffer): Buffer {
   chunk.writeUInt32BE(crc32(chunk.subarray(4, 8 + data.length)), 8 + data.length);
   return chunk;
 }
+
+/**
+ * The Orientation a PNG displays with: that of an `eXIf` chunk before the
+ * picture data (#5360), where the PNG specification puts it and browsers read
+ * it. `null` for none, or when the walk cannot reach one.
+ */
+export function readPngOrientation(bytes: Buffer): number | null {
+  let offset = 8; // the signature
+  while (offset + 8 <= bytes.length) {
+    const len = bytes.readUInt32BE(offset);
+    const type = bytes.toString("ascii", offset + 4, offset + 8);
+    if (type === "IDAT" || type === "IEND") return null;
+    if (type === "eXIf") return readExifOrientation(bytes.subarray(offset + 8, offset + 8 + len));
+    offset += 12 + len;
+  }
+  return null;
+}
