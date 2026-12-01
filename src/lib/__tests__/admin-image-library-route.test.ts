@@ -412,6 +412,7 @@ describe("POST /api/admin/image-library", () => {
   // The type check skips only a plain one; the cleaner removes it.
   const SVG_BODY = '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="20"><rect width="10" height="20"/></svg>';
   const SVG_DTD = '<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">';
+  const SVG_DTD_SINGLE_QUOTED = "<!DOCTYPE svg PUBLIC '-//W3C//DTD SVG 1.1//EN' 'svg11.dtd' >";
 
   function svgUpload(text: string) {
     return POST(uploadRequest(new File([Buffer.from(text, "utf8")], "drawing.svg", { type: "image/svg+xml" })));
@@ -431,12 +432,25 @@ describe("POST /api/admin/image-library", () => {
     expect([data.width, data.height]).toEqual([10, 20]);
   });
 
+  it("accepts a plain DOCTYPE with single-quoted identifiers (#5360)", async () => {
+    const response = await svgUpload(`${SVG_DTD_SINGLE_QUOTED}${SVG_BODY}`);
+
+    expect(response.status).toBe(201);
+  });
+
   it.each([
     ["an internal subset declaring an entity", `<!DOCTYPE svg [<!ENTITY lol "lol">]>${SVG_BODY}`],
     // No `<` inside, so only the internal-subset check can refuse it: a
     // parameter-entity reference is how an external entity is pulled in.
     ["an internal subset referencing a parameter entity", `<!DOCTYPE svg [ %remote; ]>${SVG_BODY}`],
     ["an empty internal subset", `<!DOCTYPE svg []>${SVG_BODY}`],
+    // A `>` inside a quoted identifier must not end the DOCTYPE and hide the
+    // internal subset after it.
+    [
+      "an internal subset behind a quoted >",
+      `<!DOCTYPE svg SYSTEM "x><svg xmlns='http://www.w3.org/2000/svg'>" [<!ENTITY lol "lol">]>${SVG_BODY}`,
+    ],
+    ["an unclosed quoted identifier", `<!DOCTYPE svg SYSTEM "drawing.dtd>${SVG_BODY}`],
     ["an entity declaration outside any DOCTYPE", `<!ENTITY lol "lol">${SVG_BODY}`],
     ["a DOCTYPE for another root", `<!DOCTYPE html>${SVG_BODY}`],
     ["a DOCTYPE with no root name", `<!DOCTYPE>${SVG_BODY}`],

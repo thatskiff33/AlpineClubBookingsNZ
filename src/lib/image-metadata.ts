@@ -78,10 +78,10 @@ function skipComments(head: string, index: number): number {
 /**
  * The index after a plain `<!DOCTYPE svg ...>` at `index` (#5360), `index`
  * itself when there is no DOCTYPE, or -1 to refuse the file. Plain means an
- * `svg` root and no internal subset: a `[` (where entity declarations live,
- * the way to entity-expansion and external-entity attacks) is refused, as is
- * a `<` or a DOCTYPE not closed within the scanned head. The cleaner drops
- * the DOCTYPE either way.
+ * `svg` root and no internal subset: a `[` outside a quoted identifier (where
+ * entity declarations live, the way to entity-expansion and external-entity
+ * attacks) is refused, as is a `<`, an unclosed quote or a DOCTYPE not closed
+ * within the scanned head. The cleaner drops the DOCTYPE either way.
  */
 function skipPlainSvgDoctype(head: string, index: number): number {
   if (!head.startsWith("<!DOCTYPE", index)) {
@@ -95,15 +95,27 @@ function skipPlainSvgDoctype(head: string, index: number): number {
   if (afterName === undefined || !/[\s>]/.test(afterName)) {
     return -1;
   }
-  const end = head.indexOf(">", name + 3);
-  if (end === -1) {
-    return -1;
+  // Quoted public and system identifiers are stepped over whole, so a `>` in
+  // one cannot end the DOCTYPE early and hide what follows it.
+  let next = name + 3;
+  while (next < head.length) {
+    const char = head[next];
+    if (char === ">") {
+      return skipWhitespace(head, next + 1);
+    }
+    if (char === "[" || char === "<") {
+      return -1;
+    }
+    if (char === '"' || char === "'") {
+      const close = head.indexOf(char, next + 1);
+      if (close === -1) {
+        return -1;
+      }
+      next = close;
+    }
+    next += 1;
   }
-  const declaration = head.slice(name + 3, end);
-  if (declaration.includes("[") || declaration.includes("<")) {
-    return -1;
-  }
-  return skipWhitespace(head, end + 1);
+  return -1;
 }
 
 /**
