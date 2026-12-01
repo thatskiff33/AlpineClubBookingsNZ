@@ -35,6 +35,7 @@ import {
   ViewOnlyActionButton,
 } from "@/components/admin/view-only-action";
 import { isSafeHttpUrl } from "@/lib/http-url";
+import { SERVER_VERSION_PAUSE_SUMMARY } from "@/lib/servernz-api-version";
 import type { UploadAfterSave } from "@/lib/servernz-upload-after-save";
 import { OtherLodgeSiteUrlNote, SITE_URL_NOTE_ID } from "./other-lodge-site-url-note";
 import { uploadAfterSaveNotice } from "./other-lodge-upload-notice";
@@ -535,7 +536,7 @@ export function OtherLodgesPanel({
               an edit saved here will not leave this site until it resumes. */}
           {!loading && syncPaused ? (
             <p className="text-sm text-destructive" role="status" data-testid="server-version-paused">
-              Syncing with the Alpine Central Server is paused because the server
+              {SERVER_VERSION_PAUSE_SUMMARY} because the server
               is on a different software version from this site, so this list may
               be out of date and changes made here are not sent until the two
               match. See the{" "}
