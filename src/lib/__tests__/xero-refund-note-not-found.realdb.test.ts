@@ -239,7 +239,7 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
     const payment = await db.payment.findUniqueOrThrow({ where: { id: PAYMENT_ID }, select: { id: true, bookingId: true, refundedAmountCents: true, source: true, xeroInvoiceId: true } });
     const modification = await db.xeroObjectLink.findFirstOrThrow({ where: { localId: MODIFICATION_ID }, select: { active: true, metadata: true } });
     return {
-      linkedCents: (await decideLinkedRefundedTotalCents(db, [payment], { excludeCreditNoteId: sibling })).get(PAYMENT_ID) ?? 0,
+      linkedCents: (await decideLinkedRefundedTotalCents(db, [payment], { excludeCreditNoteId: sibling })).get(PAYMENT_ID)?.cents ?? 0,
       modificationCounts: modification.active && (modification.metadata as Record<string, unknown>).status === "AUTHORISED",
     };
   }
