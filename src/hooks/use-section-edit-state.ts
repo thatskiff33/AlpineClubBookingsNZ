@@ -90,7 +90,8 @@ import {
 /**
  * What a bare or unreadable 403 on a save becomes. A `save` callback gets it
  * from {@link saveRefusalFromResponse} rather than throwing it on a status
- * test, so a worded 403 keeps its own sentence (#5347). The hook maps it to the shared {@link ADMIN_FORBIDDEN_SAVE_REASON} copy, which is
+ * test, so a worded 403 keeps its own sentence (#5347). The hook maps it to
+ * the shared {@link ADMIN_FORBIDDEN_SAVE_REASON} copy, which is
  * the defence-in-depth case behind the UI gating (#1927): a stale tab still
  * showing live editors because the actor's permissions were narrowed after the
  * page loaded.
