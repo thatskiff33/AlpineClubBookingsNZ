@@ -351,7 +351,7 @@ export function MaintenanceQueueSection() {
 
       <Card>
         <CardHeader>
-          <CardTitle>Reported faults</CardTitle>
+          <CardTitle headingLevel={2}>Reported faults</CardTitle>
           <CardDescription>
             {payload
               ? `${payload.outstandingCount} still to deal with across all lodges.`
@@ -426,12 +426,12 @@ export function MaintenanceQueueSection() {
               data-testid="maintenance-queue-load-error"
             />
           ) : loading ? (
-            <div className="py-8 text-center">
-              <Spinner />
-            </div>
+            <div className="py-8 text-center"><Spinner /></div>
           ) : reports.length === 0 ? (
             <EmptyState
               icon={Wrench}
+              // Inside the "Reported faults" card, a level under its title.
+              headingLevel={3}
               title="Nothing to deal with"
               description={
                 status === "OPEN"
