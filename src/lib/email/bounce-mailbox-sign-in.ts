@@ -1,7 +1,5 @@
 import "server-only";
 
-import { timingSafeEqual } from "node:crypto";
-
 import { createAuditLog } from "@/lib/audit";
 import {
   StaleCredentialWriteError,
@@ -15,12 +13,12 @@ import {
   withCredentialTransaction,
 } from "@/lib/integration-credentials";
 import { prisma } from "@/lib/prisma";
+import { createOAuthState, isSameOAuthState } from "@/lib/xero-oauth-state";
 import { isPrismaUniqueConstraintError } from "@/lib/prisma-errors";
 import {
   bounceMailboxAuthorizationUrl,
   BounceMailboxSignInFailure,
   createPkcePair,
-  createSignInState,
   exchangeBounceMailboxCode,
   type ProviderFetch,
 } from "./bounce-mailbox-oauth";
@@ -63,6 +61,10 @@ import {
  * the same app may leave it out: the stored one is used.
  */
 
+/** The cookie that carries a sign-in's `state` from its start to its callback, and nowhere else. */
+export const BOUNCE_MAILBOX_SIGN_IN_STATE_COOKIE = "bounce_mailbox_oauth_state";
+export const BOUNCE_MAILBOX_SIGN_IN_COOKIE_PATH = "/api/admin/email-bounce-mailbox/sign-in";
+
 /** How long a started sign-in may take to come back. */
 export const BOUNCE_MAILBOX_SIGN_IN_TTL_MS = 10 * 60 * 1000;
 
@@ -100,12 +102,6 @@ function parsePending(value: string): PendingSignIn | null {
   }
 }
 
-function sameText(a: string, b: string): boolean {
-  const left = Buffer.from(a, "utf8");
-  const right = Buffer.from(b, "utf8");
-  return left.length === right.length && timingSafeEqual(left, right);
-}
-
 /** A sign-in again that leaves the client secret out, for an app other than the one connected. */
 export class BounceMailboxClientSecretRequiredError extends Error {
   constructor() {
@@ -128,7 +124,7 @@ export async function startBounceMailboxSignIn(params: {
   now: Date;
 }): Promise<{ state: string; authorizationUrl: string }> {
   const { draft, actor } = params;
-  const state = createSignInState();
+  const state = createOAuthState();
   const pkce = createPkcePair();
   await withCredentialTransaction([BOUNCE_MAILBOX_PROVIDER], async (tx) => {
     let clientSecret = params.clientSecret;
@@ -201,14 +197,14 @@ export async function completeBounceMailboxSignIn(params: {
   fetchImpl?: ProviderFetch;
 }): Promise<{ provider: BounceMailboxOAuthProvider; address: string }> {
   const { state, cookieState, actor } = params;
-  if (!state || !cookieState || !sameText(state, cookieState)) throw new BounceMailboxSignInFailure("not-started");
+  if (!isSameOAuthState(cookieState, state)) throw new BounceMailboxSignInFailure("not-started");
 
   const stored = await readIntegrationCredentialRow(prisma, BOUNCE_MAILBOX_PROVIDER, BOUNCE_MAILBOX_PENDING_SIGN_IN_KEY);
   const pending = stored.status === "configured" ? parsePending(stored.value) : null;
   if (
     stored.status !== "configured" ||
     !pending ||
-    !sameText(pending.state, state) ||
+    !isSameOAuthState(pending.state, state) ||
     pending.memberId !== actor.memberId ||
     !(Date.parse(pending.expiresAt) > params.now.getTime())
   ) {

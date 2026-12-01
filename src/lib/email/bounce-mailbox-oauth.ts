@@ -45,11 +45,6 @@ export function createPkcePair(): { verifier: string; challenge: string } {
   return { verifier, challenge: createHash("sha256").update(verifier).digest("base64url") };
 }
 
-/** A fresh, unguessable `state` for one sign-in. */
-export function createSignInState(): string {
-  return randomBytes(32).toString("base64url");
-}
-
 export type BounceMailboxOAuthApp = {
   provider: BounceMailboxOAuthProvider;
   clientId: string;

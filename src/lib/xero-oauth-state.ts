@@ -61,11 +61,24 @@ function getOAuthCookieDomain(requestUrl?: string): string | undefined {
   return undefined;
 }
 
-export function createXeroOAuthState(): string {
+/** A fresh, unguessable OAuth `state`: 32 random bytes, hex. */
+export function createOAuthState(): string {
   return randomBytes(32).toString("hex");
 }
 
+export function createXeroOAuthState(): string {
+  return createOAuthState();
+}
+
 export function isValidXeroOAuthState(
+  expectedState?: string | null,
+  receivedState?: string | null
+): boolean {
+  return isSameOAuthState(expectedState, receivedState);
+}
+
+/** Two OAuth `state` values are present and equal, compared in constant time. */
+export function isSameOAuthState(
   expectedState?: string | null,
   receivedState?: string | null
 ): boolean {
@@ -79,7 +92,13 @@ export function isValidXeroOAuthState(
   return expected.length === received.length && timingSafeEqual(expected, received);
 }
 
-export function getXeroOAuthStateCookieOptions(requestUrl?: string) {
+/**
+ * The cookie that carries an OAuth `state` to its callback: httpOnly, Secure
+ * on HTTPS, SameSite=Lax (the provider's redirect back is a top-level GET),
+ * 10 minutes, and scoped to `path`. Shared by the Xero connection and the
+ * bounce mailbox sign-in (#5518), which differ only in their path.
+ */
+export function getOAuthStateCookieOptions(path: string, requestUrl?: string) {
   const nextAuthUrl = process.env.NEXTAUTH_URL;
   const isSecure =
     nextAuthUrl?.startsWith("https://") ||
@@ -92,9 +111,13 @@ export function getXeroOAuthStateCookieOptions(requestUrl?: string) {
     secure: !!isSecure,
     sameSite: "lax" as const,
     maxAge: XERO_OAUTH_STATE_MAX_AGE_SECONDS,
-    path: XERO_OAUTH_STATE_PATH,
+    path,
     ...(domain ? { domain } : {}),
   };
+}
+
+export function getXeroOAuthStateCookieOptions(requestUrl?: string) {
+  return getOAuthStateCookieOptions(XERO_OAUTH_STATE_PATH, requestUrl);
 }
 
 export function getExpiredXeroOAuthStateCookieOptions(requestUrl?: string) {

@@ -3,9 +3,9 @@ import "server-only";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 
-import { isFullAdmin } from "@/lib/access-roles";
 import { parseJsonRequestBody } from "@/lib/api-json";
-import { createAuditLog, getAuditRequestContext } from "@/lib/audit";
+import { getAuditRequestContext } from "@/lib/audit";
+import { refuseBounceMailboxUnlessFullAdmin } from "@/lib/email/bounce-mailbox-admin-gate";
 import {
   BounceMailboxChangedError,
   BounceMailboxPasswordRequiredError,
@@ -15,7 +15,6 @@ import {
 } from "@/lib/email/bounce-mailbox-config";
 import {
   BOUNCE_MAILBOX_LIMITS,
-  BOUNCE_MAILBOX_SETTINGS_ID,
   bounceMailboxPasswordProblem,
   validateBounceMailboxDraft,
 } from "@/lib/email/bounce-mailbox-settings-shared";
@@ -31,7 +30,8 @@ import { requireAdmin } from "@/lib/session-guards";
  *          Any admin who can see the deliverability page.
  * PUT    — name the mailbox, with its password when it is new or the server
  *          or user name changed. FULL ADMIN, recently signed in.
- * DELETE — stop reading bounces and remove the password. The same gate.
+ * DELETE — stop reading bounces and remove the password, or a Google or
+ *          Microsoft sign-in (#5518). The same gate.
  *
  * WHY FULL ADMIN, as for the video-meeting server: the server named here is
  * where the stored password is sent, so whoever can name it could collect the
@@ -54,26 +54,6 @@ const bodySchema = z
 const PERMISSION_VIEW = { area: "support", level: "view" } as const;
 const PERMISSION_EDIT = { area: "support", level: "edit" } as const;
 
-/**
- * The Full Admin half of the edit gate PUT and DELETE share, after their
- * `support: edit` guard: null to go on, or the refusal, recorded.
- */
-async function refuseUnlessFullAdmin(user: { id: string } & Parameters<typeof isFullAdmin>[0], action: string) {
-  if (isFullAdmin(user)) return null;
-  await createAuditLog({
-    action: "email.bounce_mailbox.denied",
-    category: "security",
-    severity: "important",
-    outcome: "failure",
-    memberId: user.id,
-    actorMemberId: user.id,
-    entityType: "BounceMailboxSettings",
-    entityId: BOUNCE_MAILBOX_SETTINGS_ID,
-    summary: `Refused a non-Full-Admin attempt to ${action} the bounce mailbox`,
-  });
-  return NextResponse.json({ error: "Full admin access is required to change the bounce mailbox." }, { status: 403 });
-}
-
 export async function GET() {
   const guard = await requireAdmin({ permission: PERMISSION_VIEW });
   if (!guard.ok) return guard.response;
@@ -83,7 +63,7 @@ export async function GET() {
 export async function PUT(request: Request) {
   const guard = await requireAdmin({ permission: PERMISSION_EDIT });
   if (!guard.ok) return guard.response;
-  const refused = await refuseUnlessFullAdmin(guard.session.user, "change");
+  const refused = await refuseBounceMailboxUnlessFullAdmin(guard.session.user, "change");
   if (refused) return refused;
   const recent = await requireRecentAuth();
   if (!recent.ok) return recent.response;
@@ -125,7 +105,7 @@ export async function PUT(request: Request) {
 export async function DELETE(request: Request) {
   const guard = await requireAdmin({ permission: PERMISSION_EDIT });
   if (!guard.ok) return guard.response;
-  const refused = await refuseUnlessFullAdmin(guard.session.user, "turn off");
+  const refused = await refuseBounceMailboxUnlessFullAdmin(guard.session.user, "turn off");
   if (refused) return refused;
   const recent = await requireRecentAuth();
   if (!recent.ok) return recent.response;
