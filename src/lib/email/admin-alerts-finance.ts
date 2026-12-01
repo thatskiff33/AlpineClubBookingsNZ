@@ -50,6 +50,7 @@ import type { ClubFormat } from "@/lib/club-format";
 
 // N-04: Admin alert - payment failure
 import { adminHref } from "@/lib/admin-hubs";
+import { getAppBaseUrl } from "@/lib/app-url";
 export async function sendAdminPaymentFailureAlert(data: {
   memberName: string;
   /**
@@ -129,7 +130,7 @@ export async function sendAdminLateCaptureAutoRefundAlert(data: {
 },
   format: ClubFormat,
 ) {
-  const baseUrl = process.env.NEXTAUTH_URL || "http://localhost:3000";
+  const baseUrl = getAppBaseUrl();
   const reviewUrl = `${baseUrl}${adminHref("payments")}`;
   const bookingStateLabel = lateCaptureAutoRefundBookingStateLabel(
     data.bookingDeleted,
@@ -201,7 +202,7 @@ export async function sendAdminLateCaptureHandBackConflictAlert(data: {
 },
   format: ClubFormat,
 ) {
-  const baseUrl = process.env.NEXTAUTH_URL || "http://localhost:3000";
+  const baseUrl = getAppBaseUrl();
   const reviewUrl = `${baseUrl}${adminHref("payments")}`;
   const handBackConflictLabel = lateCaptureHandBackConflictSubjectLabel(
     data.refundSent,
@@ -265,7 +266,7 @@ export async function sendAdminSupersededPaymentRefundAlert(data: {
 },
   format: ClubFormat,
 ): Promise<AdminAlertSendResult> {
-  const baseUrl = process.env.NEXTAUTH_URL || "http://localhost:3000";
+  const baseUrl = getAppBaseUrl();
   const bookingUrl = `${baseUrl}/bookings/${data.bookingId}`;
 
   return sendToAdmins({
@@ -308,7 +309,7 @@ export async function sendAdminDuplicateCaptureRefundAlert(data: {
 },
   format: ClubFormat,
 ) {
-  const baseUrl = process.env.NEXTAUTH_URL || "http://localhost:3000";
+  const baseUrl = getAppBaseUrl();
   const reviewUrl = `${baseUrl}${adminHref("payments")}`;
 
   await sendToAdmins({
@@ -377,7 +378,7 @@ export async function sendAdminManualSettlementConflictAlert(data: {
 },
   format: ClubFormat,
 ) {
-  const baseUrl = process.env.NEXTAUTH_URL || "http://localhost:3000";
+  const baseUrl = getAppBaseUrl();
   const reviewUrl = `${baseUrl}${adminHref("payments")}`;
 
   // #5407: built only once someone can receive it, so the live Xero read in
@@ -433,7 +434,7 @@ export async function sendAdminManualRefundTaskAlert(data: {
 },
   format: ClubFormat,
 ): Promise<AdminAlertSendOutcome> {
-  const baseUrl = process.env.NEXTAUTH_URL || "http://localhost:3000";
+  const baseUrl = getAppBaseUrl();
   const reviewUrl = `${baseUrl}${adminHref("payments")}`;
   const situation = data.situation ?? "cash-cancellation";
 

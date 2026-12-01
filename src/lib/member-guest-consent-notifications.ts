@@ -20,6 +20,7 @@ import type {
   MemberGuestWithdrawnContext,
 } from "@/lib/member-guest-email-notes";
 import { prisma } from "@/lib/prisma";
+import { getAppBaseUrl } from "@/lib/app-url";
 
 /**
  * The ONE post-commit sender for every member-guest ADD ("+ Add Member Guest",
@@ -394,7 +395,7 @@ function buildMemberGuestConsentUrl(params: {
   guestId: string;
   isTarget: boolean;
 }): string {
-  const baseUrl = process.env.NEXTAUTH_URL || "http://localhost:3000";
+  const baseUrl = getAppBaseUrl();
   return params.isTarget
     ? `${baseUrl}/bookings/${params.bookingId}#consent`
     : `${baseUrl}/bookings/consent/${params.guestId}`;

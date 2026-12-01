@@ -8,6 +8,7 @@ import { renderEmailHtml } from "@/lib/email-theme";
 import { emailCalendarDay } from "@/lib/email-templates-club-time";
 import type { ClubFormat } from "@/lib/club-format";
 import { adminHref } from "@/lib/admin-hubs";
+import { getAppBaseUrl } from "@/lib/app-url";
 
 /**
  * #3639 (delta D7): a late capture on a cancelled booking HELD for a treasurer's
@@ -26,7 +27,7 @@ export async function sendAdminLateCaptureHeldAlert(data: {
 },
   format: ClubFormat,
 ): Promise<AdminAlertSendResult> {
-  const baseUrl = process.env.NEXTAUTH_URL || "http://localhost:3000";
+  const baseUrl = getAppBaseUrl();
   const reviewUrl = `${baseUrl}${adminHref("payments")}`;
 
   return sendToAdmins({
@@ -64,7 +65,7 @@ export async function sendAdminLateCaptureRefundedOutsideAppAlert(
   },
   format: ClubFormat,
 ): Promise<void> {
-  const baseUrl = process.env.NEXTAUTH_URL || "http://localhost:3000";
+  const baseUrl = getAppBaseUrl();
   const reviewUrl = `${baseUrl}${adminHref("payments")}`;
   await sendUnmuteableAdminAlert({
     subject: `Late payment refunded outside the app - check Xero: ${data.memberName}`,

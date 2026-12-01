@@ -4,6 +4,7 @@ import { escapeHtml } from "@/lib/email-templates/escape";
 import { normalizeEmailMessagePublicUrl } from "@/lib/email-message-public-url";
 import { lodgeOrderBy } from "@/lib/lodges";
 import { prisma } from "@/lib/prisma";
+import { configuredAppOrigin } from "@/config/app-origin";
 
 export const EMAIL_MESSAGE_SETTINGS_ID = "default";
 // The ClubIdentitySettings singleton is a DISTINCT table from EmailMessageSetting
@@ -101,7 +102,7 @@ function trimOptional(value: string | null | undefined): string | null {
 function getDefaultEmailMessageSettings(): EmailMessageSettings {
   const clubName = clubConfig.name;
   const publicUrl =
-    normalizeEmailMessagePublicUrl(process.env.NEXTAUTH_URL) ??
+    configuredAppOrigin() ??
     normalizeEmailMessagePublicUrl(clubConfig.publicUrl) ??
     FALLBACK_PUBLIC_URL;
   return {
@@ -311,7 +312,7 @@ function settingsReplacements(
     ...(rewriteOrigin
       ? ([
           [defaults.publicUrl, settings.publicUrl],
-          [process.env.NEXTAUTH_URL?.replace(/\/+$/, ""), settings.publicUrl],
+          [configuredAppOrigin() ?? undefined, settings.publicUrl],
         ] as Array<[string | undefined, string]>)
       : []),
     [defaults.lodgeTravelNote, settings.lodgeTravelNote],

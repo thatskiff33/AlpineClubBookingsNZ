@@ -33,28 +33,19 @@
 import { clubConfig, SAFE_DEFAULT_CONFIG } from "@/config/club";
 import type { ClubIdentity } from "@/config/club-identity-types";
 import { FALLBACK_LODGE_CAPACITY } from "@/lib/lodge-capacity";
+import { configuredAppOrigin } from "@/config/app-origin";
 
 /**
  * Bootstrap app origin for the identity layer: the `NEXTAUTH_URL` env var when
  * it is a valid absolute http(s) URL, else `SAFE_DEFAULT_CONFIG.publicUrl`
- * (never `config/club.json`). Mirrors `getAppBaseUrl()` (src/lib/app-url.ts) but
- * pins the fallback to the safe default's public URL rather than localhost, so
+ * (never `config/club.json`). Reads the setting through `configuredAppOrigin()`
+ * (src/config/app-origin.ts), as `getAppBaseUrl()` does, but pins the fallback
+ * to the safe default's public URL rather than localhost, so
  * `publicHost` stays a real host for `clubDomainEmail`. Guaranteed to return a
  * valid absolute http(s) URL, so callers can `new URL()` it without guarding.
  */
 function resolveBootstrapPublicUrl(): string {
-  const candidate = process.env.NEXTAUTH_URL?.trim();
-  if (candidate) {
-    try {
-      const parsed = new URL(candidate);
-      if (parsed.protocol === "http:" || parsed.protocol === "https:") {
-        return parsed.origin;
-      }
-    } catch {
-      // fall through to the safe default
-    }
-  }
-  return SAFE_DEFAULT_CONFIG.publicUrl;
+  return configuredAppOrigin() ?? SAFE_DEFAULT_CONFIG.publicUrl;
 }
 
 export const CLUB_NAME = clubConfig.name;

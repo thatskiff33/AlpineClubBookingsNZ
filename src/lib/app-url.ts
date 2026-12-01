@@ -1,3 +1,5 @@
+import { configuredAppOrigin } from "@/config/app-origin";
+
 const DEFAULT_APP_BASE_URL = "http://localhost:3000";
 
 function isHttpUrl(value: URL): boolean {
@@ -5,25 +7,18 @@ function isHttpUrl(value: URL): boolean {
 }
 
 /**
- * The site's own origin, from configuration (`NEXTAUTH_URL`) and from nowhere
- * else. It takes no argument on purpose: a link the club sends, stores or shows
- * must never be built from a request's `Host` or `X-Forwarded-Host` header, or
- * from `request.nextUrl.origin`, which is derived from them. A caller can set
- * those wherever a proxy does not overwrite them.
+ * The site's own origin, from configuration (`NEXTAUTH_URL`, read once in
+ * `@/config/app-origin`) and from nowhere else, falling back to localhost when
+ * nothing usable is configured. It takes no argument on purpose: a link the
+ * club sends, stores or shows must never be built from a request's `Host` or
+ * `X-Forwarded-Host` header, or from `request.nextUrl.origin`, which is derived
+ * from them. A caller can set those wherever a proxy does not overwrite them.
+ *
+ * Always a bare origin (no trailing slash, no path), so `${getAppBaseUrl()}/x`
+ * is a well-formed link whatever the setting looks like (#5499).
  */
 export function getAppBaseUrl(): string {
-  const candidate = process.env.NEXTAUTH_URL?.trim() || DEFAULT_APP_BASE_URL;
-
-  try {
-    const parsed = new URL(candidate);
-    if (!isHttpUrl(parsed)) {
-      throw new Error("Invalid app base URL protocol");
-    }
-
-    return parsed.origin;
-  } catch {
-    return DEFAULT_APP_BASE_URL;
-  }
+  return configuredAppOrigin() ?? DEFAULT_APP_BASE_URL;
 }
 
 function resolveUrlCandidate(input: string, baseUrl: string): URL | null {
