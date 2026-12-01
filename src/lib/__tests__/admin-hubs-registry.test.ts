@@ -2185,7 +2185,7 @@ describe("the registry is inert", () => {
     "src/app/(admin)/admin/rules/bookings-setup/page.tsx": "S1: its cards link with adminHref",
     "src/app/(admin)/admin/system/health/_components/integration-readiness-section.tsx":
       "S1: its cards link with adminHref; its id is the registry's anchor",
-    "src/app/(admin)/admin/setup/setup-page-client.tsx":
+    "src/app/(admin)/admin/settings/setup/setup-page-client.tsx":
       "S1: the cards for the merged setup pages link with adminHref; C8: and the Notifications & Email card; " +
       "#4968: its heading is the registry label",
     "src/app/(admin)/admin/messages/notifications/page.tsx":
@@ -2236,7 +2236,7 @@ describe("the registry is inert", () => {
     "src/app/(admin)/admin/website/image-manager/page.tsx": "C4: its back link is adminLink",
     "src/app/(admin)/admin/website/mountain-conditions/page.tsx":
       "C4: its back link is adminLink",
-    "src/app/(admin)/admin/setup/foundations/page.tsx":
+    "src/app/(admin)/admin/settings/setup/foundations/page.tsx":
       "#4968: its title is the registry label and its back link adminLink; its cards moved to setup/hub-cards.ts",
     "src/app/(admin)/admin/rules/booking-policies/cancellation/page.tsx":
       "C4: the public-pages link is adminHref; C6: its back link is adminLink",
@@ -2276,9 +2276,9 @@ describe("the registry is inert", () => {
       "C5: the Xero setup card is adminHref; C7: and the backup setup and AI assistant cards",
     "src/app/(admin)/admin/modules/_components/module-card.tsx":
       "C5: the Xero module setup link is adminHref; #5243: moved here from the Modules page",
-    "src/app/(admin)/admin/setup/finance/page.tsx":
+    "src/app/(admin)/admin/settings/setup/finance/page.tsx":
       "#4968: its heading is the registry label and its back link adminLink; its cards moved to setup/hub-cards.ts",
-    "src/app/(admin)/admin/stripe/setup/page.tsx": "C5: the payments link is adminHref",
+    "src/app/(admin)/admin/settings/stripe/setup/page.tsx": "C5: the payments link is adminHref",
     "src/components/admin/booking-requests/booking-approvals-panel.tsx":
       "C5: the refunds link is adminHref; C10: the booking record and the changes tab",
     "src/components/admin/subscription-lockout-settings-panel.tsx":
@@ -2528,9 +2528,9 @@ describe("the registry is inert", () => {
       "#4968: no setup card links to the page it is shown on",
     "src/lib/__tests__/setup-page-view-only.test.tsx":
       "#4968: the Setup heading assertion reads the registry label",
-    "src/app/(admin)/admin/setup/hub-cards.ts":
+    "src/app/(admin)/admin/settings/setup/hub-cards.ts":
       "#4968: the setup cards, titled with registry labels and linked with adminHref; C9: the Membership & Members card is adminHref; #4972: the Xero Mappings card opens Xero Setup at its mapping step",
-    "src/app/(admin)/admin/alpine-server/setup/page.tsx": "#4968: its heading is the registry label",
+    "src/app/(admin)/admin/settings/alpine-server/setup/page.tsx": "#4968: its heading is the registry label",
     "src/app/(admin)/admin/lodge-ops/chores/page.tsx": "#4968: its heading is the registry label",
     "src/app/(admin)/admin/config-transfer/page.tsx": "#4968: its heading is the registry label",
     "src/app/(admin)/admin/lodge-ops/roster/page.tsx":
@@ -2540,7 +2540,7 @@ describe("the registry is inert", () => {
     "src/app/(admin)/admin/rules/age-tier-settings/__tests__/heading-outline.test.tsx":
       "#5216: the h1 the outline test expects is the page's registry label",
     "src/app/(admin)/admin/system/backups/setup/page.tsx": "#4968: its heading is the registry label",
-    "src/app/(admin)/admin/video-meetings/setup/page.tsx": "#4968: its heading is the registry label",
+    "src/app/(admin)/admin/settings/video-meetings/setup/page.tsx": "#4968: its heading is the registry label",
     "src/app/(admin)/admin/system/backups/setup/backup-setup-wizard.tsx":
       "#4968: the wizard card is titled with the page's registry label, as its page heading is",
     "src/components/admin/booking-policies/booking-periods-section.tsx":
@@ -2569,7 +2569,7 @@ describe("the registry is inert", () => {
       "C17: the on-state hub specs are generated from ADMIN_PAGES, ADMIN_RETIRED_PAGES and ADMIN_HUBS_LIVE",
     "src/lib/__tests__/admin-url-census.test.ts":
       "C17: pins adminUrlPattern against the registry in both switch states",
-    "src/app/(admin)/admin/alpine-server/setup/alpine-server-setup.tsx": "C11 part 1 (#4808): the Lodges link is adminHref",
+    "src/app/(admin)/admin/settings/alpine-server/setup/alpine-server-setup.tsx": "C11 part 1 (#4808): the Lodges link is adminHref",
     "src/app/(admin)/admin/lodge-ops/display/page.tsx":
       "C11 part 1 (#4808): the hub's cards are adminHref, titled with their pages' registry labels",
     "src/app/(admin)/admin/lodge-ops/display/builder/page.tsx":
