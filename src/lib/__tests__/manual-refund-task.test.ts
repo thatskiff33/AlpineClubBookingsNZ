@@ -1502,7 +1502,7 @@ describe("#3030 - pricing an unknown amount at completion", () => {
       expect(xeroDueCents).toBe(18_000 - appliedAfterCents);
       // A later unpaid cancel's clearing note, by the cancel's own formula.
       const { unpaidInvoiceClearingAmountCents } = await import("@/lib/invoice-clearing-amount");
-      const clearingCents = unpaidInvoiceClearingAmountCents({ finalPriceCents: 18_000, changeFeeCents: 0, xeroAllocatedAppliedCreditCents: appliedAfterCents });
+      const clearingCents = unpaidInvoiceClearingAmountCents({ finalPriceCents: 18_000, changeFeeCents: 0, xeroAllocatedAppliedCreditCents: appliedAfterCents, xeroAllocatedCashCreditCents: 0 });
       expect(xeroDueCents - clearingCents).toBe(0);
       // The note follows the re-price, so the invoice stays in line with it.
       expect(mocks.createAuditLog).toHaveBeenCalledWith(

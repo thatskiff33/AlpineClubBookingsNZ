@@ -83,6 +83,9 @@ const LOT_ORDER_CONSUMER_CALLS: Record<string, string> = {
     "the engine's one plan, fed by gatherAppliedCreditLots (checked below), which reads through loadFreeCreditLots.",
   "fillLotsInOrder @ src/lib/xero-applied-credit-plan.ts > planAppliedCreditAllocation":
     "the planner's own fill: it receives the planner's lots, in the order the planner was given them.",
+  "fillLotsInOrder @ src/lib/xero-cash-credit-slices.ts > assertCashReturnsLeaveEnough":
+    "#5204: the engine's check before it plans, over the same gatherAppliedCreditLots lots it hands the planner next; " +
+    "it reads only how much the lots leave uncovered, which is the same in any order.",
   "fillLotsInOrder @ src/lib/xero-credit-note-spent-outside-flag.ts > drawnHere":
     "the early warning's replay of the engine's fill, over lots from loadFreeCreditLots for the same member.",
   "freeCreditLots @ src/lib/xero-applied-credit-lots.ts > loadFreeCreditLots":

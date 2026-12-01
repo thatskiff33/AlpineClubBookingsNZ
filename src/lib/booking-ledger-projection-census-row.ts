@@ -102,6 +102,8 @@ export type BookingLedgerCensusRow = {
     restoredFromBookingId: string | null;
     description: string;
     xeroCreditNoteId: string | null;
+    /** #5204: the overpayment or prepayment that stamps a row no note covers (`UNSTAMPED_APPLIED_CREDIT`). */
+    xeroCashCreditId: string | null;
   }>;
   tasks: ReadonlyArray<{
     id: string;

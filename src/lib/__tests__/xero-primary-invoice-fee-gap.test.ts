@@ -330,7 +330,8 @@ describe("the primary invoice's change-fee gap (#3955 X4)", () => {
     await expect(cardSettleAppliedCreditCents("booking_1", card)).resolves.toBe(3_000);
     expect(mocks.memberCredit.groupBy).toHaveBeenCalledWith({
       by: ["appliedToBookingId"],
-      where: { appliedToBookingId: { in: ["booking_1"] }, type: "BOOKING_APPLIED", xeroCreditNoteId: null },
+      // #5204: a row stamped as covered by an overpayment is allocated too.
+      where: { appliedToBookingId: { in: ["booking_1"] }, type: "BOOKING_APPLIED", xeroCreditNoteId: null, xeroCashCreditId: null },
       _sum: { amountCents: true },
     });
 

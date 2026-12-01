@@ -21,8 +21,11 @@
  */
 import { CreditNote } from "xero-node";
 import { storedShortBookingId } from "@/lib/booking-reference";
-import { CreditType, Prisma } from "@prisma/client";
+import type { Prisma } from "@prisma/client";
 import { appliedCreditSettledByCancel, unallocatedAppliedCents } from "./xero-applied-credit-ledger-state";
+import { appliedCreditStamp, stampAppliedCreditAllocated } from "./xero-applied-credit-stamp";
+import { hasUnallocatedCashSlices, spendCashSlicesForBooking } from "./xero-cash-credit-allocation";
+import { assertCashReturnsLeaveEnough, committedCashSlices, handBackRestoreAheadOfFirstPlan, leftToPlanAfterCapturedRestore, recordPlannedCashSlices } from "./xero-cash-credit-slices";
 import { prisma } from "./prisma";
 import { APPLIED_CREDIT_ALLOCATION_ROLE, APPLIED_CREDIT_REMAINDER_NOTE_ROLE } from "./xero-applied-credit-link-roles";
 import { sliceHeldInXero } from "./xero-applied-credit-slice-lookup";
@@ -410,7 +413,9 @@ export async function allocateAppliedCreditForBooking(
     "The booking was cancelled with nothing captured: its invoice is cleared by a note sized net of the allocations already committed, so nothing new is allocated (#3836).";
   if (
     (await appliedCreditSettledByCancel(bookingId, prisma)) &&
-    (await prisma.memberCreditNoteAllocation.count({ where: { appliedToBookingId: bookingId } })) === 0
+    (await prisma.memberCreditNoteAllocation.count({ where: { appliedToBookingId: bookingId } })) === 0 &&
+    // #5204: a committed overpayment slice is cover the clearing note was sized net of, so it is finished too.
+    !(await hasUnallocatedCashSlices(bookingId))
   ) {
     await completeSkip(syncOperation, settledSkipReason);
     return;
@@ -462,16 +467,24 @@ export async function allocateAppliedCreditForBooking(
         remainderNoteId: remainderCents > 0 ? remainderNoteId : null,
         remainderCents,
         noteAllocations: committed.filter((row) => row.xeroCreditNoteId !== remainderNoteId),
+        // #5204: committed overpayment slices are finished by the spend below, read from their rows.
+        cashSlices: [],
         mintSlices: [],
         mintTotalCents: 0,
         coveredCents: 0,
       };
     }
     const lots = await gatherAppliedCreditLots(creditOwnerMemberId, bookingId, tx);
-    const planned = planAppliedCreditAllocation(lots, lockedApplied, format);
+    // #5204: after a captured cancel's restore, nothing its overpayment slices answer for is planned again.
+    const left = await leftToPlanAfterCapturedRestore(tx, bookingId, lockedApplied);
+    // #5204: overpayment cents on their way back cannot fund this draw yet.
+    await assertCashReturnsLeaveEnough(tx, creditOwnerMemberId, lots, left.appliedCents, format, left);
+    const planned = planAppliedCreditAllocation(lots, left.appliedCents, format, left);
     // #4013: a retry must keep what an earlier attempt committed; refuse before any write.
     const committed = await tx.memberCreditNoteAllocation.findMany({ where: { appliedToBookingId: bookingId }, select: { memberCreditId: true, xeroCreditNoteId: true, amountCents: true } });
-    assertPlanKeepsCommittedSlices(bookingId, committed, planned, format);
+    assertPlanKeepsCommittedSlices(bookingId, [...committed, ...(left.answeredFor ? [] : await committedCashSlices(tx, bookingId))], planned, format);
+    await recordPlannedCashSlices(tx, bookingId, planned.cashSlices);
+    await handBackRestoreAheadOfFirstPlan(tx, bookingId, left.hasSlices, lots, planned); // #5204: a cancel before this first plan
     for (const na of planned.noteAllocations) {
       await tx.memberCreditNoteAllocation.upsert({
         where: {
@@ -489,14 +502,14 @@ export async function allocateAppliedCreditForBooking(
         update: {},
       });
     }
-    return { ...planned, settled: false as const, remainderNoteId: null, remainderCents: 0 };
+    return { ...planned, cashSlices: left.answeredFor ?? planned.cashSlices, settled: false as const, remainderNoteId: null, remainderCents: 0 };
   });
 
   if (!plan) {
     await completeSkip(syncOperation, "Applied credit already allocated.");
     return;
   }
-  if (plan.settled && plan.noteAllocations.length === 0 && !plan.remainderNoteId) {
+  if (plan.settled && plan.noteAllocations.length === 0 && !plan.remainderNoteId && !(await hasUnallocatedCashSlices(bookingId))) {
     await completeSkip(syncOperation, settledSkipReason);
     return;
   }
@@ -548,6 +561,10 @@ export async function allocateAppliedCreditForBooking(
       throw error;
     }
   }
+
+  // 2b) #5204: allocate the backed lots' slices from their own overpayment or
+  // prepayment. Never a credit note: a refusal fails the operation for finance.
+  await spendCashSlicesForBooking({ bookingId, paymentId: payment.id, invoiceId, syncOperationId });
 
   // 3) Mint + allocate the noteless (admin / restored) remainder, if any.
   // The remainder note's one allocation, idempotent on its completion link.
@@ -645,27 +662,10 @@ export async function allocateAppliedCreditForBooking(
   // key + per-row completion links make that retry idempotent.
   // A cancel-settled booking is never stamped (#3836): the cancel restored its
   // credit, and only the slices it had already counted were finished.
-  const representativeNoteId =
-    plan.noteAllocations[0]?.xeroCreditNoteId ?? remainderNoteId;
-  if (representativeNoteId && !plan.settled && (plan.mintTotalCents === 0 || mintStillDue)) {
-    await prisma.$transaction(async (tx) => {
-      const creditLedgerMemberId = creditOwnerMemberId;
-      // #3369: applied credit is a MEMBER ledger entry, so an organisation-owned
-      // booking has no ledger to lock and cannot reach this worker with credit
-      // applied. A null key would degenerate to a shared advisory key, which is
-      // an `INV-LOCK` hazard visible only under concurrency.
-      if (creditLedgerMemberId) {
-        await lockMemberCreditLedger(creditLedgerMemberId, tx);
-      }
-      await tx.memberCredit.updateMany({
-        where: {
-          appliedToBookingId: bookingId,
-          type: CreditType.BOOKING_APPLIED,
-          xeroCreditNoteId: null,
-        },
-        data: { xeroCreditNoteId: representativeNoteId },
-      });
-    });
+  // #5204: with no note at all, the overpayment that covered the booking is its stamp.
+  const stamp = appliedCreditStamp(plan.noteAllocations[0]?.xeroCreditNoteId ?? remainderNoteId, plan.cashSlices);
+  if (stamp && !plan.settled && (plan.mintTotalCents === 0 || mintStillDue)) {
+    await stampAppliedCreditAllocated(bookingId, creditOwnerMemberId, stamp);
   }
 
   logger.info(
@@ -674,6 +674,7 @@ export async function allocateAppliedCreditForBooking(
       invoiceId,
       appliedCents,
       noteAllocations: plan.noteAllocations.length,
+      cashSlices: plan.cashSlices.length,
       mintedRemainderCents: mintStillDue ? plan.mintTotalCents : 0,
       settledByCancel: plan.settled,
     },

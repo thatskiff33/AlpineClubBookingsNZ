@@ -47,9 +47,9 @@ export async function reserveNotedCreditDeduction(
     if (queued) throw new MemberCreditValidationError("This credit's Xero note is still being raised; approve once its Xero note is raised.");
   }
   const noteIds = [...new Set(free.flatMap((lot) => lot.xeroCreditNoteId ?? []))];
-  const [balance, cash, sources, slices, funded] = await Promise.all([
+  const [balance, cashReturning, sources, slices, funded] = await Promise.all([
     tx.memberCredit.aggregate({ where: { memberId: request.memberId }, _sum: { amountCents: true } }),
-    tx.memberCredit.aggregate({ where: { memberId: request.memberId, xeroCashCreditId: { not: null } }, _sum: { amountCents: true } }),
+    tx.memberCreditCashAllocation.aggregate({ where: { memberCredit: { memberId: request.memberId } }, _sum: { returningCents: true } }),
     tx.memberCredit.findMany({ where: { id: { in: free.map((lot) => lot.memberCreditId) } }, select: { id: true, amountCents: true } }),
     tx.memberCreditNoteAllocation.findMany({ where: { memberCreditId: { in: free.map((lot) => lot.memberCreditId) } }, select: { memberCreditId: true } }),
     tx.memberCredit.findMany({ where: fundingLotWhere({ in: noteIds }), select: { xeroCreditNoteId: true } }),
@@ -68,7 +68,11 @@ export async function reserveNotedCreditDeduction(
       sharesNote: funded.filter((row) => row.xeroCreditNoteId === lot.xeroCreditNoteId).length > 1,
     }];
   });
-  const plan = planAdminCreditDeduction(-request.amountCents, balance._sum.amountCents ?? 0, Math.max(0, cash._sum.amountCents ?? 0), lots);
+  // #5204: the balance's overpayment-backed cents are what the backed lots still hold free, plus
+  // cents on their way back from a cancelled booking. Cents held on a booking left the balance
+  // with their applied row, and the row a restore wrote carries no backing of its own.
+  const cashBackedCents = free.reduce((sum, lot) => sum + (lot.xeroCashCreditId ? lot.remainingCents : 0), 0) + (cashReturning._sum.returningCents ?? 0);
+  const plan = planAdminCreditDeduction(-request.amountCents, balance._sum.amountCents ?? 0, cashBackedCents, lots);
   let firstCredit: MemberCredit | undefined;
   const writeCredit = async (amountCents: number, noteId?: string) => {
     // Links only, typed so the spread cannot carry money; the row is a literal ADMIN_ADJUSTMENT and

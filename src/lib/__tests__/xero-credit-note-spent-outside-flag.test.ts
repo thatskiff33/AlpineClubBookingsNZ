@@ -31,6 +31,9 @@ interface Store {
   payment: Row[];
   booking: Row[];
   xeroSyncOperation: Row[];
+  /** #5204: overpayment slices and their hand-backs; none unless a case adds them. */
+  memberCreditCashAllocation?: Row[];
+  memberCreditCashReturn?: Row[];
   /** #5241: deduction correction lines, each carrying its correction's `status`. */
   adminCreditDeductionCorrectionLine?: Row[];
 }
@@ -94,7 +97,7 @@ function readOnlyDb(store: Store) {
             },
           };
         }
-        if (key in store) return model(key as keyof Store);
+        if (key in store || key === "memberCreditCashAllocation" || key === "memberCreditCashReturn") return model(key as keyof Store);
         return () => {
           calls.push(key);
           throw new Error(`write attempted: ${key}`);
@@ -112,6 +115,7 @@ const credit = (row: Row): Row => ({
   xeroCreditNoteId: null,
   outsideSpendConvergedAt: null,
   openingCreditBatchId: null,
+  xeroCashCreditId: null,
   appliedToBookingId: null,
   ...row,
 });
@@ -394,6 +398,16 @@ describe("the early warning: a credit note spent in Xero outside the app (#4220)
     });
     // The repair check's scope finds it from the booking, with no slice to lead there.
     expect((await find(early(), { bookingIds: ["b2"] })).map((f) => f.creditNoteId)).toEqual(["N2"]);
+  });
+
+  it("#5204: leaves out the cents an overpayment slice answers for, which never draw on a note", async () => {
+    // 6,000 of b2's 10,000 is backed by the member's overpayment and held on its invoice; only 4,000 waits for N2.
+    const backed: Store = {
+      ...early({ memberCredit: [credit({ id: "C2", memberId: "m2", amountCents: 6_000, type: "ADMIN_ADJUSTMENT", xeroCashCreditId: "cash_2", createdAt: new Date("2026-02-01T00:00:00.000Z") })] }),
+      memberCreditCashAllocation: [{ id: "cs2", memberCreditId: "C2", xeroCashCreditId: "cash_2", appliedToBookingId: "b2", heldCents: 6_000, returningCents: 0 }],
+    };
+    const [flag] = await find(backed);
+    expect(flag).toMatchObject({ creditNoteId: "N2", pendingAllocationCents: 4_000, unslicedDrawCents: 4_000, leftForAllocationCents: 4_000, bookingIds: ["b2"] });
   });
 
   it("does not warn early when Xero still has what the unsliced credit will draw", async () => {

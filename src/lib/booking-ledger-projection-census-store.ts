@@ -248,6 +248,7 @@ const CREDIT_SELECT = {
   restoredFromBookingId: true,
   description: true,
   xeroCreditNoteId: true,
+  xeroCashCreditId: true,
 } as const satisfies Prisma.MemberCreditSelect;
 
 /** The snapshot row one booking is judged from; exported for the real-database proof. */
