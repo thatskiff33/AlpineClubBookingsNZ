@@ -79,6 +79,10 @@ let observerClient: import("@prisma/client").PrismaClient;
 let keys: typeof import("@/lib/payment-recovery-keys");
 let MAX_PAYMENT_RECOVERY_ATTEMPTS: number;
 let harnessRole: { restore: () => void } | undefined;
+let memberMoney: typeof import("@/lib/member-money");
+let doors: typeof import("@/lib/member-money/doors");
+let journalComparison: (typeof import("@/lib/booking-ledger-projection-census-journal"))["journalRefundPayableComparison"];
+let journalFixtures: typeof import("./support/member-money-fixtures");
 /** Whole seconds after the refund ledger and the failed-later cutoff arrived on this database: when the row was raised. */
 let raisedSeconds = 0;
 
@@ -198,6 +202,38 @@ let raisedSeconds = 0;
         select: { action: true, details: true, category: true, severity: true, memberId: true, actorMemberId: true },
       });
     const repairAuditActions = async () => (await repairAudits()).map((row) => row.action);
+
+    /**
+     * Review finding 1: the booking in the member-money journal, as the row's first attempt left it. Its R01, then
+     * the superseded charge's refund debt (R05, capture-return) at `debtCents`, as the reservation step posts it at
+     * the row's face before Stripe gave up.
+     */
+    async function seedJournal(debtCents = SUPERSEDED_CENTS) {
+      const context = journalFixtures.memberMoneyTestContext();
+      const where = { bookingId: BOOKING_ID, lodgeId: LODGE_ID };
+      const debtor = { kind: "MEMBER" as const, memberId: MEMBER_ID };
+      const chargeKey = memberMoney.memberMoneyEventKeys.bookingCharge(BOOKING_ID);
+      await prisma.$transaction((tx) => memberMoney.postMemberMoneyEvent(tx, context, {
+        kind: "CHARGE", eventKey: chargeKey, origin: "APP", source: { kind: "BOOKING", id: BOOKING_ID, version: "1" }, reason: "Synthetic R01",
+        obligations: [{ key: chargeKey, kind: "CHARGE", debtor, faceCents: PRIMARY_CENTS, evidence: {} }],
+        legs: [
+          { type: "amount", account: "MEMBER_RECEIVABLE", side: "DEBIT", amountCents: PRIMARY_CENTS, booking: where, debtor, obligationKey: chargeKey, evidence: {} },
+          { type: "revenue", account: "BOOKING_REVENUE", side: "CREDIT", grossCents: PRIMARY_CENTS, booking: where, chargeIdentity: `booking:${BOOKING_ID}:test`,
+            taxAnchorDate: journalFixtures.MEMBER_MONEY_TEST_TAX_ANCHOR, evidence: {} },
+        ] }));
+      await prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+        await doors.postRefundObligation(tx, context, { bookingId: BOOKING_ID, scope: "capture-return", id: SUPERSEDED_INTENT, amountCents: debtCents, origin: "APP", debtorRead: "booking-row" });
+      });
+    }
+
+    /** Report v3 (`JOURNAL_REFUND_PAYABLE`) for the booking, as the nightly money check reads it: the journal's open refund payable against the open rows. */
+    async function refundPayable() {
+      const facts = (await prisma.$transaction((tx) => memberMoney.readBookingHandBackJournal(tx, [BOOKING_ID]))).get(BOOKING_ID);
+      const recoveryOperations = await prisma.paymentRecoveryOperation.findMany({ where: { bookingId: BOOKING_ID } });
+      const { identity } = journalComparison({ booking: { id: BOOKING_ID }, journal: { charged: true }, handBacks: facts, recoveryOperations } as never);
+      return { status: identity.status, journal: identity.columnCents, rows: identity.ledgerCents };
+    }
     /** What every repair audit row carries: who applied it, why, and that it is a critical payment entry. */
     const audited = (action: string) => ({ action, details: NOTE, category: "payment", severity: "critical", memberId: MEMBER_ID, actorMemberId: MEMBER_ID });
     const repair = (procedure: "A" | "B" | "C", apply = false, xero: string[] = []) =>
@@ -300,6 +336,10 @@ let raisedSeconds = 0;
       await Promise.all([lockHolderClient.$connect(), observerClient.$connect()]);
       keys = await import("@/lib/payment-recovery-keys");
       ({ MAX_PAYMENT_RECOVERY_ATTEMPTS } = await import("@/lib/payment-recovery-constants"));
+      memberMoney = await import("@/lib/member-money");
+      doors = await import("@/lib/member-money/doors");
+      ({ journalRefundPayableComparison: journalComparison } = await import("@/lib/booking-ledger-projection-census-journal"));
+      journalFixtures = await import("./support/member-money-fixtures");
 
       // Refunds made on this install since the refund ledger and the failed-later cutoff arrived. Read, never rewritten.
       const rows = await prisma.$queryRaw<Array<{ finished_at: Date | null }>>`
@@ -368,8 +408,11 @@ let raisedSeconds = 0;
       const applied = await repair("A", true);
       expect(applied).toMatchObject({ mode: "apply", outcome: "written", change: { kind: "owed-lowered", toAmountCents: HELD_CENTS } });
       expect(applied.next).toContain("Paid another way");
-      // What A cannot decide is said, not left out: the money already back may have been another debt's.
-      expect(applied.next).toContain("the member is still owed that much");
+      // What A cannot decide is said in the dry run, before anything is applied: the money already back may have been another debt's.
+      expect(dryRun.messages.join(" ")).toContain("Before applying, check the 20.00");
+      expect(dryRun.messages.join(" ")).toContain(`Given to no card refund (a Stripe dashboard refund, or one older than the refund records): ${OTHER_DOOR_REFUND} 20.00`);
+      // No journal debt on this booking: nothing is posted there.
+      expect(applied.messages.join(" ")).toContain("this refund's debt is not in the journal");
       // Only the amount moved: the row is still given up on, on the same plan and error.
       expect(await rowNow()).toEqual({ ...before, amountCents: HELD_CENTS, updatedAt: expect.any(Date) });
       // The audit row names who applied it and why.
@@ -452,15 +495,15 @@ let raisedSeconds = 0;
       await expectUnwritten(before);
       await prisma.paymentTransaction.update({ where: { id: SUPERSEDED_TXN }, data: { refundedAmountCents: OTHER_DOOR_CENTS } });
 
-      // A stored plan is never edited: its Stripe keys are built from its amounts.
+      // A stored plan the repair cannot lower exactly (two unsent slices) is never edited (review finding 2(a) lowers only one).
       await prisma.paymentRecoveryOperation.update({
         where: { id: operationId },
-        data: { allocationPlan: [{ paymentTransactionId: SUPERSEDED_TXN, amountCents: SUPERSEDED_CENTS }] },
+        data: { allocationPlan: [{ paymentTransactionId: SUPERSEDED_TXN, amountCents: 4_000 }, { paymentTransactionId: SUPERSEDED_TXN, amountCents: 2_500 }] },
       });
       const planned = await rowNow();
       const stored = await repair("A", true);
       expect(stored.outcome).toBe("refused");
-      expect(stored.messages.join(" ")).toContain("stored plan");
+      expect(stored.messages.join(" ")).toContain("not one unsent slice on its own charge");
       await expectUnwritten(planned);
       await expectNoMoneyMoved(OTHER_DOOR_CENTS);
     });
@@ -528,7 +571,93 @@ let raisedSeconds = 0;
       expect(report.outcome).toBe("refused");
       expect(report.messages.join(" ")).toContain("the charge is not what stops Paid another way");
       expect(report.messages.join(" ")).toContain("45.00 reads as owed");
+      // Review finding 2(b): no procedure writes it; C reports it for the owner.
+      expect(report.messages.join(" ")).toContain("run procedure C and take its report to the club's owner");
       await expectUnwritten(before);
+    });
+
+    it("review finding 1: with the row's debt in the member-money journal, procedure A then Paid another way leave the nightly money check agreeing at every step", async () => {
+      await seedJournal();
+      await seedGap();
+      // The issue's state: the journal holds the row's whole first face, and the row asks for it.
+      expect(await refundPayable()).toEqual({ status: "AGREE", journal: SUPERSEDED_CENTS, rows: SUPERSEDED_CENTS });
+
+      const dryRun = await repair("A");
+      expect(dryRun.outcome).toBe("would-write");
+      expect(dryRun.messages.join(" ")).toContain("loses 20.00 with the row");
+      const lowering = memberMoney.memberMoneyEventKeys.cardRefundRepairLowered(operationId, [OTHER_DOOR_REFUND]);
+      expect(await prisma.memberMoneyEvent.findUnique({ where: { eventKey: lowering } })).toBeNull();
+
+      expect((await repair("A", true)).outcome).toBe("written");
+      expect(await prisma.memberMoneyEvent.findUnique({ where: { eventKey: lowering } })).not.toBeNull();
+      expect(await refundPayable()).toEqual({ status: "AGREE", journal: HELD_CENTS, rows: HELD_CENTS });
+
+      expect(await bankClose(HELD_CENTS)).toMatchObject({ amountCents: HELD_CENTS });
+      // Closed, and the journal's debt is paid to nothing: no open refund payable is left behind for the nightly check.
+      expect(await refundPayable()).toEqual({ status: "AGREE", journal: 0, rows: 0 });
+      expect(asked).toEqual([]);
+    });
+
+    it("review finding 2(a): a row Stripe refused once keeps a one-slice plan; a later refund of another amount fills no slice, A lowers the row and its slice, and Paid another way then closes it", async () => {
+      const plan = [{ paymentTransactionId: SUPERSEDED_TXN, amountCents: SUPERSEDED_CENTS, stripeKeySuffix: "refused1" }];
+      await prisma.paymentRecoveryOperation.update({ where: { id: operationId }, data: { allocationPlan: plan } });
+      // A $20.00 refund made in the Stripe dashboard after the row was raised: of another amount, so it fills no slice.
+      await recordOnCharge(stripeRefund(OTHER_DOOR_REFUND, OTHER_DOOR_CENTS, "succeeded", raisedSeconds + 60));
+      await expect(bankClose(SUPERSEDED_CENTS)).rejects.toMatchObject({ status: 409, message: copy.SUPERSEDED_CHARGE_GAP_CLOSE_REFUSAL });
+
+      const applied = await repair("A", true);
+      expect(applied).toMatchObject({ outcome: "written", change: { toAmountCents: HELD_CENTS, toAllocationPlan: [{ ...plan[0], amountCents: HELD_CENTS }] } });
+      expect(await rowNow()).toMatchObject({ status: "FAILED", amountCents: HELD_CENTS, allocationPlan: [{ ...plan[0], amountCents: HELD_CENTS }] });
+      expect(await bankClose(HELD_CENTS)).toMatchObject({ amountCents: HELD_CENTS });
+      const cardCents = (await prisma.paymentRefund.findMany({ where: { paymentTransactionId: SUPERSEDED_TXN } })).reduce((sum, refund) => sum + refund.amountCents, 0);
+      expect(cardCents + HELD_CENTS).toBe(SUPERSEDED_CENTS);
+      expect(asked).toEqual([]);
+    });
+
+    it("review finding 3: a gap refund the app gives to another card refund is refused without --acknowledge-other-refunds, and written and audited with it", async () => {
+      // An edit review's refund, raised after the superseded row with an exact $20.00 slice on the old charge, made and closed.
+      const review = await prisma.paymentRecoveryOperation.create({
+        data: {
+          type: "REFUND_BOOKING_MODIFICATION", status: "SUCCEEDED", attempts: 1, bookingId: BOOKING_ID, paymentId: PAYMENT_ID, paymentTransactionId: SUPERSEDED_TXN,
+          paymentIntentId: SUPERSEDED_INTENT, amountCents: OTHER_DOOR_CENTS, idempotencyKey: `${keys.EDIT_FINANCIAL_REVIEW_REFUND_RECOVERY_PREFIX}race-5268-review`,
+          allocationPlan: [{ paymentTransactionId: SUPERSEDED_TXN, amountCents: OTHER_DOOR_CENTS }], nextRetryAt: null,
+          createdAt: new Date((raisedSeconds + 30) * 1000), succeededAt: new Date((raisedSeconds + 120) * 1000),
+        },
+      });
+      await recordOnCharge(stripeRefund(OTHER_DOOR_REFUND, OTHER_DOOR_CENTS, "succeeded", raisedSeconds + 60));
+      const before = await rowNow();
+      const refused = await repair("A", true);
+      expect(refused.outcome).toBe("refused");
+      expect(refused.messages.join(" ")).toContain(`${OTHER_DOOR_REFUND} 20.00 (card refund ${review.id})`);
+      await expectUnwritten(before);
+
+      const applied = await repairDeadCardRefund({ operationId, procedure: "A", apply: true, note: NOTE, actorMemberId: MEMBER_ID, acknowledgeOtherRefunds: true,
+        dependencies: { readXeroFindings: async () => [] } });
+      expect(applied).toMatchObject({ outcome: "written", change: { toAmountCents: HELD_CENTS, acknowledgedOwedElsewhereCents: OTHER_DOOR_CENTS } });
+      const [audit] = await prisma.auditLog.findMany({ where: { entityId: operationId, action: LOWERED }, select: { metadata: true } });
+      expect(audit?.metadata).toMatchObject({ acknowledgeOtherRefunds: true, change: { acknowledgedOwedElsewhereCents: OTHER_DOOR_CENTS } });
+    });
+
+    it("review finding 1: a charge that holds nothing, with the row's debt in the journal: A takes the whole debt with the row, and B then closes it agreeing", async () => {
+      await seedJournal();
+      await seedGap(SUPERSEDED_CENTS);
+      expect((await repair("A", true)).outcome).toBe("written");
+      expect(await refundPayable()).toEqual({ status: "AGREE", journal: 0, rows: 0 });
+      expect((await repair("B", true)).outcome).toBe("written");
+      expect(await refundPayable()).toEqual({ status: "AGREE", journal: 0, rows: 0 });
+    });
+
+    it("review finding 1: where the journal already disagrees with the row, procedure A refuses and writes nothing", async () => {
+      // The debt was posted at less than the row asks for, so the nightly check already reports this booking.
+      await seedJournal(SUPERSEDED_CENTS - 1_000);
+      await seedGap();
+      expect((await refundPayable()).status).toBe("DISAGREE");
+      const before = await rowNow();
+      const report = await repair("A", true);
+      expect(report.outcome).toBe("refused");
+      expect(report.messages.join(" ")).toContain("the journal already disagrees with them");
+      await expectUnwritten(before);
+      expect(await prisma.memberMoneyEvent.findUnique({ where: { eventKey: memberMoney.memberMoneyEventKeys.cardRefundRepairLowered(operationId, [OTHER_DOOR_REFUND]) } })).toBeNull();
     });
 
     it("a charge that holds nothing: procedure A lowers the refund to nothing, then procedure B closes it; a second apply of either writes nothing", async () => {

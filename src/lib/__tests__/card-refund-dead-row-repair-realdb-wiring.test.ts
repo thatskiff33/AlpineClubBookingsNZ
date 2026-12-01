@@ -37,6 +37,11 @@ describe("#5268: the dead card refund repair proof stays wired into CI", () => {
       "MUTATION: the row moved off dead under the Payment row while procedure B waited: its claim matches nothing, and nothing is written",
       "MUTATION: the row moved off dead, or its amount moved, under the Payment row while procedure A waited: nothing is lowered",
       "MUTATION: the row's amount moved under the Payment row while procedure A waited, and every check A reads still passes: its claim matches nothing",
+      "review finding 2(a): a row Stripe refused once keeps a one-slice plan; a later refund of another amount fills no slice, A lowers the row and its slice, and Paid another way then closes it",
+      "review finding 3: a gap refund the app gives to another card refund is refused without --acknowledge-other-refunds, and written and audited with it",
+      "review finding 1: with the row's debt in the member-money journal, procedure A then Paid another way leave the nightly money check agreeing at every step",
+      "review finding 1: a charge that holds nothing, with the row's debt in the journal: A takes the whole debt with the row, and B then closes it agreeing",
+      "review finding 1: where the journal already disagrees with the row, procedure A refuses and writes nothing",
     ]) {
       expect(suite).toContain(`it("${proof}"`);
     }
