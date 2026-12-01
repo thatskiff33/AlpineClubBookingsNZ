@@ -8,7 +8,7 @@ import {
   ManualRefundTaskStatus,
 } from "@prisma/client";
 import { bookingOwner } from "@/lib/booking-owner";
-import { postHandBackLedgerLine } from "@/lib/booking-ledger-hand-back";
+import { handBackHasNoCardRefund, postHandBackLedgerLine } from "@/lib/booking-ledger-hand-back";
 import { recordBookingEvent } from "@/lib/booking-events";
 import { recordManualRefundTaskClosureAudit } from "@/lib/manual-refund-task-audit";
 import { hasIssuedPrimaryXeroInvoice } from "@/lib/booking-payment-state";
@@ -38,7 +38,7 @@ import { decideJournalHandBackDismissal, lockCancellationHandBackBeforeClaim, po
 import { editRefundHandBackDismissAfterCancelMessage, zeroCompletionRefusal } from "@/lib/manual-refund-task-copy";
 import { recordBankRefundVoidAnswerInTransaction } from "@/lib/bank-refund-void-answer";
 import { isBankRefundVoidFollowUpTask } from "@/lib/bank-refund-void-follow-up-key";
-import { isCancelCardShortfallTask, isEditRefundHandBackTask, isNonCancellationHandBackTask, refundRequestIdOfHandBack,
+import { isEditRefundHandBackTask, isNonCancellationHandBackTask, refundRequestIdOfHandBack,
   isPartPaymentReviewTask, nonCancellationHandBackCompletedSnapshot, manualRefundTaskSettlementRefusal } from "@/lib/manual-refund-task-settlement-rules";
 import { groupOrganiserHandBackRefusal, isGroupOrganiserHandBackTask } from "@/lib/group-organiser-hand-back-rules";
 // #3498: what a settle MAY repair is the plan module's; the writes are the store's.
@@ -456,7 +456,7 @@ export async function resolveManualRefundTask(
           manualRefundTaskId: task.id,
           amountCents: settlementRoute.refundCents,
           refundMethod: refundMethodForEditReviewRoute(settlementRoute),
-          paymentSource: task.payment?.source ?? null, cardShortfall: isCancelCardShortfallTask(task), // #4097
+          paymentSource: task.payment?.source ?? null, noCardRefundWillPost: await handBackHasNoCardRefund(tx, task), // #4097, #5290
           officerMemberId: actingMemberId,
           store: tx,
         });

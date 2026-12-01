@@ -117,6 +117,12 @@ const mocks = vi.hoisted(() => ({
 // proved in its own suites and against Postgres; this suite tests what it
 // always tested.
 // #4516 (M4c): R05 posts on PostgreSQL (`member-money-refunds.realdb.test.ts`), not on this fake store.
+// #5290: whether Stripe holds a record of the payment is read from the ledger this fake store does not model;
+// every card payment here has one. The no-record route is proved on PostgreSQL (`modification-refund-prepersist`).
+vi.mock("@/lib/refundable-card-intent", () => ({
+  readRefundableCardIntentId: vi.fn(async () => "pi_recorded"),
+  paymentHasRefundableCardIntent: vi.fn(async () => true),
+}));
 vi.mock("@/lib/member-money/doors", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/member-money/doors")),
   postRefundObligation: vi.fn(async () => null),
@@ -124,6 +130,7 @@ vi.mock("@/lib/member-money/doors", async (importOriginal) => ({
   closeKeptCaptureReturn: vi.fn(async () => false),
   // #4516 (M4d): R14 and the keep's reversal write the journal, not this fake store.
   postHandBackPayment: vi.fn(async () => 0),
+  postBookingReceipts: vi.fn(async () => 0), // #5290: the completion's receipt catch-up, journal-only
   postKeptCapture: vi.fn(async () => false),
   reverseKeptCapture: vi.fn(async () => false),
 }));
@@ -135,7 +142,8 @@ vi.mock("@/lib/booking-ledger-modification-sync", () => ({
 vi.mock("@/lib/booking-ledger-credit-sync", () => ({
   syncBookingLedgerCredits: vi.fn().mockResolvedValue(undefined),
 }));
-vi.mock("@/lib/booking-ledger-hand-back", () => ({
+vi.mock("@/lib/booking-ledger-hand-back", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/booking-ledger-hand-back")),
   postHandBackLedgerLine: vi.fn().mockResolvedValue(undefined),
 }));
 
@@ -2706,7 +2714,7 @@ describe("#3032 - routing a confirmed review amount through canonical settlement
       amountCents: 9000,
       refundMethod: "internet-banking",
       paymentSource: null,
-      cardShortfall: false,
+      noCardRefundWillPost: false,
       officerMemberId: "admin-1",
       store: tx,
     });
@@ -3093,7 +3101,7 @@ describe("#3032 - routing a confirmed review amount through canonical settlement
       });
       expect(mocks.applyLocalRefundAllocation).toHaveBeenCalledWith({ paymentId: "payment-1", amountCents: 2000, store: tx, preferTransactionIds: ["txn-bank"], heldBackByTransaction: expect.any(Map) });
       expect(vi.mocked(postHandBackLedgerLine)).toHaveBeenCalledWith(
-        expect.objectContaining({ manualRefundTaskId: "task-9", amountCents: 2000, paymentSource: "STRIPE", cardShortfall: true }),
+        expect.objectContaining({ manualRefundTaskId: "task-9", amountCents: 2000, paymentSource: "STRIPE", noCardRefundWillPost: true }),
       );
       // #4516 (M4d): a cancellation's own hand-back takes lock(1), then its booking row, then (mocked) its Payment row.
       expect(mocks.executeRaw).toHaveBeenCalledTimes(2);
@@ -3157,7 +3165,7 @@ describe("#3032 - routing a confirmed review amount through canonical settlement
 
       mocks.capacityRaceRecoveryRows.mockReturnValueOnce([{ status: "SUCCEEDED", attempts: 1, nextRetryAt: null, lastError: null }]);
       await complete();
-      expect(vi.mocked(postHandBackLedgerLine)).toHaveBeenCalledWith(expect.objectContaining({ manualRefundTaskId: "task-9", amountCents: 2000, cardShortfall: true }));
+      expect(vi.mocked(postHandBackLedgerLine)).toHaveBeenCalledWith(expect.objectContaining({ manualRefundTaskId: "task-9", amountCents: 2000, noCardRefundWillPost: true }));
       expect(mocks.enqueueXeroRefundCreditNoteOperation).toHaveBeenCalledWith("payment-1", 2000, expect.objectContaining({ refundMethod: "internet-banking", paidAnotherWayTaskId: "task-9" }));
     });
 

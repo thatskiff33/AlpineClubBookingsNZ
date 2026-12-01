@@ -1,281 +1,79 @@
+/**
+ * #5290: a card payment Stripe holds no record of (no intent, no captured row naming one) is paid back by hand. The
+ * realdb proofs are in `modification-refund-prepersist.realdb.test.ts`; these pin the two pure rules they rest on:
+ * the one row the refund allocator may write for such a payment, and when a completed hand-back on a card payment
+ * still posts its own bank refund line.
+ */
+import { describe, expect, it, vi } from "vitest";
 import { PaymentSource, PaymentStatus } from "@prisma/client";
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { editDoorBooking, type EditDoorBookingOverrides } from "./support/edit-door-booking";
 
-import type { CalendarDate } from "@/lib/club-time";
-import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
-
-/*
-  #5212 (`INV-PAY-160`, owner decision of 18 Nov 2026): an edit that lowers the
-  price of a card-paid booking Stripe holds no record of sends the refund to
-  the treasurer, as an Internet Banking payment's goes, and promises the card
-  nothing. These pin the one read both the settlement and the debt's writer
-  answer from, and the settlement's gate. Each door, its journal and its debt
-  row are proved on PostgreSQL in `modification-refund-prepersist.realdb.test.ts`.
-*/
-
-// No capture here is disputed; the edit's hold is proved in
-// `stripe-dispute-edit.realdb.test.ts`.
-vi.mock("@/lib/stripe-dispute-hold", async (importOriginal) => ({
-  ...((await importOriginal()) as typeof import("@/lib/stripe-dispute-hold")),
-  paymentDisputedCaptureCents: async () => ({ cents: 0, disputes: [] }),
-}));
+vi.mock("server-only", () => ({}));
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
-vi.mock("@/lib/member-credit", async (importOriginal) => ({
-  ...((await importOriginal()) as object),
-  deriveBookingAppliedCreditCents: vi.fn(async () => 0),
-}));
-vi.mock("@/lib/cancellation", async (importOriginal) => ({
-  ...((await importOriginal()) as object),
-  loadCancellationPolicy: vi.fn(async () => [{ daysBeforeStay: 0, refundPercentage: 100, fixedFeeCents: 0 }]),
-}));
 
-const { applyPaymentAdjustments } = await import("@/lib/booking-modify-settlement");
-const { calculateFullReductionSettlementOptions, calculateModificationSettlementOptions, editRefundHasCardToReturnTo, fullReductionLockedReads } = await import("@/lib/booking-modify-settlement-options");
-const { noReductionAgainstUnpaidAsk } = await import("@/lib/additional-ask-reduction");
-const { editRefundBankTransferPayee, editRefundGoesBackByHand } = await import("@/lib/edit-refund-hand-back");
-const { paymentHasRefundableCardIntent, readRefundableCardIntentId } = await import("@/lib/refundable-card-intent");
-const { editRefundHandBackReason } = await import("@/lib/manual-refund-task-copy");
-const { bookingModifiedRefundSentence } = await import("@/lib/booking-modified-email-copy");
+import { unevidencedCardCaptureRow } from "@/lib/payment-transactions";
+import { UNEVIDENCED_CARD_CAPTURE_REASON } from "@/lib/payment-transaction-status";
+import { handBackHasNoCardRefund } from "@/lib/booking-ledger-hand-back";
+import { CANCEL_CARD_SHORTFALL_KEY_PREFIX } from "@/lib/manual-refund-task-settlement-rules";
 
-const TODAY = "2026-07-01" as CalendarDate;
+type LoadedPayment = Parameters<typeof unevidencedCardCaptureRow>[0];
 
-type LedgerRow = { source: PaymentSource; stripePaymentIntentId: string | null; status: PaymentStatus };
-
-/** What Stripe-facing rows the database holds for the payment. */
-const stored = vi.hoisted(() => ({ paymentIntentId: null as string | null, transactions: [] as unknown[] }));
-const paymentFindUnique = vi.fn(async () => ({
-  id: "payment_1",
-  stripePaymentIntentId: stored.paymentIntentId,
-  transactions: stored.transactions as LedgerRow[],
-}));
-const tx = {
-  // #3980: an edit that read no invoice link claims the payment row.
-  payment: { update: vi.fn(), updateMany: vi.fn(async () => ({ count: 1 })), findUnique: paymentFindUnique },
-  manualRefundTask: { aggregate: vi.fn(async () => ({ _sum: { amountCents: null } })) },
-  paymentRecoveryOperation: { findMany: vi.fn(async () => []) },
-} as unknown as Parameters<typeof applyPaymentAdjustments>[0];
-
-/** $200 paid by card, in full. */
-function cardPaidBooking(payment: NonNullable<EditDoorBookingOverrides["payment"]> = {}, overrides: EditDoorBookingOverrides = {}) {
-  return editDoorBooking({
-    id: "booking_5212",
-    status: "PAID",
-    checkIn: new Date("2026-08-01T00:00:00.000Z"),
-    lodgeId: "lodge_1",
-    finalPriceCents: 20_000,
-    payment: {
-      id: "payment_1",
-      status: PaymentStatus.SUCCEEDED,
-      source: PaymentSource.STRIPE,
-      amountCents: 20_000,
-      refundedAmountCents: 0,
-      creditAppliedCents: 0,
-      changeFeeCents: 0,
-      additionalAmountCents: 0,
-      additionalPaymentStatus: null,
-      stripePaymentIntentId: null,
-      ...payment,
-    },
+/** A succeeded $200 card payment with no intent and no ledger rows: the shape the allocator writes a row for. */
+function payment(overrides: Partial<LoadedPayment> = {}): LoadedPayment {
+  return {
+    id: "payment-1", source: PaymentSource.STRIPE, status: PaymentStatus.SUCCEEDED, amountCents: 20_000, refundedAmountCents: 0,
+    stripePaymentIntentId: null, additionalPaymentIntentId: null, stripePaymentMethodId: null, transactions: [],
     ...overrides,
-  });
+  } as unknown as LoadedPayment;
 }
 
-const adjust = (booking: ReturnType<typeof cardPaidBooking>, priceDiffCents: number) =>
-  applyPaymentAdjustments(tx, {
-    reduction: noReductionAgainstUnpaidAsk(priceDiffCents),
-    booking,
-    priceDiffCents,
-    changeFeeCents: 0,
-    todayAtClub: TODAY,
-    format: CLUB_FORMAT_TEST,
-  });
-
-beforeEach(() => {
-  vi.clearAllMocks();
-  stored.paymentIntentId = null;
-  stored.transactions = [];
-});
-
-describe("the intent a card refund is owed against", () => {
-  const captured = (intent: string | null, source: PaymentSource = PaymentSource.STRIPE): LedgerRow => ({
-    source,
-    stripePaymentIntentId: intent,
-    status: PaymentStatus.SUCCEEDED,
-  });
-
-  it("is the newest captured Stripe charge's, else the payment's own, else none", async () => {
-    stored.paymentIntentId = "pi_payment";
-    stored.transactions = [captured("pi_newest"), captured("pi_older")];
-    expect(await readRefundableCardIntentId(tx, "payment_1")).toBe("pi_newest");
-
-    stored.transactions = [];
-    expect(await readRefundableCardIntentId(tx, "payment_1")).toBe("pi_payment");
-
-    stored.paymentIntentId = null;
-    expect(await readRefundableCardIntentId(tx, "payment_1")).toBeNull();
-  });
-
-  it("never a charge that was not captured, was not Stripe's, or names no intent", async () => {
-    stored.transactions = [
-      { ...captured("pi_pending"), status: PaymentStatus.PENDING },
-      captured("pi_bank", PaymentSource.INTERNET_BANKING),
-      captured(null),
-    ];
-    expect(await readRefundableCardIntentId(tx, "payment_1")).toBeNull();
-  });
-
-  it("is none for a payment that is not there", async () => {
-    paymentFindUnique.mockResolvedValueOnce(null as never);
-    expect(await readRefundableCardIntentId(tx, "missing")).toBeNull();
-  });
-
-  it("a payment row that names its own intent answers without a read", async () => {
-    expect(await paymentHasRefundableCardIntent(tx, { id: "payment_1", stripePaymentIntentId: "pi_payment" })).toBe(true);
-    expect(paymentFindUnique).not.toHaveBeenCalled();
-  });
-
-  it.each<[string, LedgerRow[]]>([
-    ["no ledger rows", []],
-    ["a PENDING charge", [{ ...captured("pi_pending"), status: PaymentStatus.PENDING }]],
-    ["a captured Internet Banking payment", [captured("pi_bank", PaymentSource.INTERNET_BANKING)]],
-    ["a captured charge naming no intent", [captured(null)]],
-    ["a captured charge naming an intent", [captured("pi_capture")]],
-  ])("MUTATION: a payment naming its own intent, with %s, gets the same answer from both", async (_ledger, transactions) => {
-    // #5303: the shortcut answers true without reading, so the read must too.
-    // Tighten `readRefundableCardIntentId` to a captured charge only and every
-    // ledger without one goes red: the edit would promise the card a refund
-    // the debt's writer then refuses (`NoRefundPaymentIntentError`).
-    stored.paymentIntentId = "pi_payment";
-    stored.transactions = transactions;
-
-    const shortcut = await paymentHasRefundableCardIntent(tx, { id: "payment_1", stripePaymentIntentId: "pi_payment" });
-    const read = await readRefundableCardIntentId(tx, "payment_1");
-
-    expect(shortcut).toBe(true);
-    expect(read !== null).toBe(shortcut);
-  });
-
-  it("a payment row without one is answered by its captured charges", async () => {
-    expect(await paymentHasRefundableCardIntent(tx, { id: "payment_1", stripePaymentIntentId: null })).toBe(false);
-    stored.transactions = [captured("pi_capture")];
-    expect(await paymentHasRefundableCardIntent(tx, { id: "payment_1", stripePaymentIntentId: null })).toBe(true);
-  });
-});
-
-describe("whether an edit's reduction has a card to go back to", () => {
-  it("no payment row: no", async () => {
-    expect(await editRefundHasCardToReturnTo(tx, { payment: null, organiserSettled: false, parentBookingId: null })).toBe(false);
-  });
-
-  it("a joiner the organiser paid for by card: yes, without asking after the joiner's own mirror", async () => {
-    const child = cardPaidBooking({}, { organiserSettled: true, parentBookingId: "organiser_booking" });
-    expect(await editRefundHasCardToReturnTo(tx, child)).toBe(true);
-    expect(paymentFindUnique).not.toHaveBeenCalled();
-  });
-});
-
-describe("what the edit quote names as the money-back route", () => {
-  // #5303: the quote's label is the settlement's own answer, so it never
-  // promises the card a refund the save sends to the treasurer.
-  const quoteOptions = (booking: ReturnType<typeof cardPaidBooking>) =>
-    calculateModificationSettlementOptions({
-      booking,
-      netChargeCents: -5_000,
-      reduction: noReductionAgainstUnpaidAsk(-5_000),
-      db: tx as never,
-      todayAtClub: TODAY,
+describe("unevidencedCardCaptureRow (#5290)", () => {
+  it("is one captured PRIMARY card row naming no intent, carrying the payment's own figures", () => {
+    expect(unevidencedCardCaptureRow(payment({ refundedAmountCents: 5_000, status: PaymentStatus.PARTIALLY_REFUNDED }))).toEqual({
+      paymentId: "payment-1", kind: "PRIMARY", source: "STRIPE", amountCents: 20_000, refundedAmountCents: 5_000,
+      status: "PARTIALLY_REFUNDED", paymentMethodId: undefined, reason: UNEVIDENCED_CARD_CAPTURE_REASON,
     });
-
-  it("a card payment Stripe holds no record of: a bank transfer, as the save sends it", async () => {
-    const booking = cardPaidBooking();
-    expect(await quoteOptions(booking)).toMatchObject({ requiresSettlementMethod: true, refundByBankTransfer: true });
-    expect(editRefundGoesBackByHand(await adjust(booking, -5_000))).toBe(true);
+    expect(unevidencedCardCaptureRow(payment())).toMatchObject({ status: "SUCCEEDED", refundedAmountCents: 0 });
   });
 
-  it("an Internet Banking payment: a bank transfer, with no read of Stripe's record", async () => {
-    // Even one carrying a stale intent: there is no card to return to.
-    const booking = cardPaidBooking({ source: PaymentSource.INTERNET_BANKING, stripePaymentIntentId: "pi_stale" });
-    expect(await quoteOptions(booking)).toMatchObject({ requiresSettlementMethod: true, refundByBankTransfer: true });
-    expect(await editRefundHasCardToReturnTo(tx, booking)).toBe(false);
-    expect(paymentFindUnique).not.toHaveBeenCalled();
-  });
-
-  it("control: a card payment naming its intent is still the card's", async () => {
-    const booking = cardPaidBooking({ stripePaymentIntentId: "pi_payment" });
-    expect(await quoteOptions(booking)).toMatchObject({ requiresSettlementMethod: true, refundByBankTransfer: false });
-    expect(editRefundGoesBackByHand(await adjust(booking, -5_000))).toBe(false);
-  });
-
+  // Each guard on its own: dropping any one of them lets the allocator invent a row it must not.
   it.each([
-    ["a card payment Stripe holds no record of", cardPaidBooking(), true],
-    ["an Internet Banking payment", cardPaidBooking({ source: PaymentSource.INTERNET_BANKING, stripePaymentIntentId: "pi_stale" }), true],
-    ["control: a card payment naming its intent", cardPaidBooking({ stripePaymentIntentId: "pi_payment" }), false],
-  ] as const)("the full-reduction options (batch edit, guest acceptance) answer the same for %s", async (_case, booking, bankTransfer) => {
-    const options = calculateFullReductionSettlementOptions({
-      booking,
-      netChargeCents: -5_000,
-      refundableCashCents: 20_000,
-      todayAtClub: TODAY,
-      ...(await fullReductionLockedReads(tx as never, booking)),
-    });
-    expect(options).toMatchObject({ requiresSettlementMethod: true, refundByBankTransfer: bankTransfer });
+    ["a bank payment", { source: PaymentSource.INTERNET_BANKING }],
+    ["a payment not taken", { status: PaymentStatus.PENDING }],
+    ["a fully refunded payment", { status: PaymentStatus.REFUNDED }],
+    ["a payment Stripe holds an intent for", { stripePaymentIntentId: "pi_1" }],
+    ["a payment with an additional card charge", { additionalPaymentIntentId: "pi_2" }],
+    ["a payment that already has ledger rows", { transactions: [{ id: "t1" }] }],
+    ["a $0 payment", { amountCents: 0 }],
+  ] as const)("is null for %s", (_label, overrides) => {
+    expect(unevidencedCardCaptureRow(payment(overrides as Partial<LoadedPayment>))).toBeNull();
   });
 });
 
-describe("a card-paid booking's $50 reduction", () => {
-  it("MUTATION: with no Stripe record, promises the card nothing and is the treasurer's to send back", async () => {
-    // Drop `editRefundHasCardToReturnTo` from `hasSucceededPayment` and this
-    // owes the card $50 that no debt row can ever stand behind.
-    const result = await adjust(cardPaidBooking(), -5_000);
+describe("handBackHasNoCardRefund (#4097, #5290)", () => {
+  const store = (stripePaymentIntentId: string | null, transactions: unknown[] = []) => ({
+    payment: { findUnique: vi.fn().mockResolvedValue({ stripePaymentIntentId, transactions }) },
+  }) as unknown as Parameters<typeof handBackHasNoCardRefund>[0];
+  const editHandBack = { kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: "edit-refund-hand-back:m1", paymentId: "payment-1" };
 
-    expect(result.hasSucceededPayment).toBe(false);
-    expect(result.pendingRefundAmountCents).toBe(0);
-    expect(result.refundAmountCents).toBe(5_000);
-    expect(result.accountCreditAmountCents).toBe(0);
-    expect(editRefundGoesBackByHand(result)).toBe(true);
-    expect(editRefundBankTransferPayee(result, cardPaidBooking())).toBe("member");
+  it("is true for a card payment Stripe holds no record of, even with a ledger row that names no intent", async () => {
+    expect(await handBackHasNoCardRefund(store(null), { ...editHandBack, payment: { source: "STRIPE" } })).toBe(true);
+    const intentless = [{ source: "STRIPE", stripePaymentIntentId: null, status: "SUCCEEDED" }];
+    expect(await handBackHasNoCardRefund(store(null, intentless), { ...editHandBack, payment: { source: "STRIPE" } })).toBe(true);
   });
 
-  it("with the payment's own intent, is the card's as before", async () => {
-    const result = await adjust(cardPaidBooking({ stripePaymentIntentId: "pi_payment" }), -5_000);
-
-    expect(result.hasSucceededPayment).toBe(true);
-    expect(result.pendingRefundAmountCents).toBe(5_000);
-    expect(result.refundAmountCents).toBe(5_000);
-    expect(editRefundGoesBackByHand(result)).toBe(false);
+  it("is false for a card payment Stripe can refund, whose refund posts from its refund row", async () => {
+    expect(await handBackHasNoCardRefund(store("pi_1"), { ...editHandBack, payment: { source: "STRIPE" } })).toBe(false);
   });
 
-  it("with an intent only on a captured charge, is the card's too - the debt's writer would find it", async () => {
-    stored.transactions = [{ source: PaymentSource.STRIPE, stripePaymentIntentId: "pi_capture", status: PaymentStatus.SUCCEEDED }];
-    const result = await adjust(cardPaidBooking(), -5_000);
-
-    expect(result.hasSucceededPayment).toBe(true);
-    expect(result.pendingRefundAmountCents).toBe(5_000);
-    expect(editRefundGoesBackByHand(result)).toBe(false);
-  });
-});
-
-describe("a card-paid booking's $50 increase", () => {
-  it("is unchanged by a missing Stripe record: the read is a reduction's alone", async () => {
-    const result = await adjust(cardPaidBooking(), 5_000);
-
-    expect(result.hasSucceededPayment).toBe(true);
-    expect(result.additionalAmountCents).toBe(5_000);
-    expect(paymentFindUnique).not.toHaveBeenCalled();
-  });
-});
-
-describe("what the treasurer and the member are told", () => {
-  it("the task's reason names a card payment with no Stripe record among the by-hand payments", () => {
-    const reason = editRefundHandBackReason({ bookingId: "booking_5212", editLabel: "date change", payee: "member" });
-    expect(reason).toContain("or by a card payment with no Stripe record");
-    expect(reason).toContain("bank transfer");
+  it("is true for a cancellation's card shortfall, without reading the payment", async () => {
+    const reader = store("pi_1");
+    const shortfall = { ...editHandBack, occurrenceKey: `${CANCEL_CARD_SHORTFALL_KEY_PREFIX}b1:bank`, payment: { source: "STRIPE" as const } };
+    expect(await handBackHasNoCardRefund(reader, shortfall)).toBe(true);
+    expect(reader.payment.findUnique).not.toHaveBeenCalled();
   });
 
-  it("the member's email promises a bank transfer, never a refund to the card", () => {
-    const sentence = bookingModifiedRefundSentence("$50.00", "member", "own");
-    expect(sentence).toBe("The club will refund $50.00 to you by bank transfer.");
-    expect(sentence).not.toContain("original payment method");
+  it("is false off a card payment, where the poster posts anyway", async () => {
+    expect(await handBackHasNoCardRefund(store(null), { ...editHandBack, payment: { source: "INTERNET_BANKING" } })).toBe(false);
+    expect(await handBackHasNoCardRefund(store(null), { ...editHandBack, paymentId: null, payment: null })).toBe(false);
   });
 });

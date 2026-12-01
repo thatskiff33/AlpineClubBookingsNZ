@@ -50,12 +50,14 @@ export function bookingReceiptRow<R extends { id: string; reason: string | null 
   return row && row.reason !== ORGANISER_SHARE_RECEIPT_REASON ? row : undefined;
 }
 
-/** Stable identities shared with the census; never amount, timing or array position. */
+/**
+ * Stable identities shared with the census; never amount, timing or array position. A card capture is keyed by
+ * its Stripe intent. #5290: card money Stripe holds no record of (a captured row naming no intent) is keyed by
+ * its row like any other receipt, and still books to Stripe clearing (`CAPTURE_KIND_RECEIPTS.CARD_CAPTURE`), so
+ * the clearing report shows it as money to match (owner decision, 22 Nov 2026).
+ */
 export function bookingReceiptEventKey(row: { id: string; stripePaymentIntentId: string | null }, line: { id: string; kind: string }) {
-  if (line.kind === "CARD_CAPTURE") {
-    if (!row.stripePaymentIntentId) throw new MemberMoneyPlanError(["a card receipt has no capture identity"]);
-    return memberMoneyEventKeys.capture(row.stripePaymentIntentId);
-  }
+  if (line.kind === "CARD_CAPTURE" && row.stripePaymentIntentId) return memberMoneyEventKeys.capture(row.stripePaymentIntentId);
   return memberMoneyEventKeys.receipt(row.id, line.id);
 }
 

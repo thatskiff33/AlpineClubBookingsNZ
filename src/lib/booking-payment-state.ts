@@ -579,11 +579,10 @@ export function editReviewRefundSettlementPayment(task: {
  * complement over a non-null payment, so a new `PaymentSource` cannot be sent
  * down one route by the chooser and offered the other by the settle screen. A
  * missing source counts as NOT a card, matching the chooser's ledger fallback.
+ * #5290: nor does one Stripe holds no record of (`paymentHasRefundableCardIntent`).
  */
-export function editReviewRefundGoesBackOnCard(payment: {
-  source: string | null;
-}): boolean {
-  return payment.source === CARD_PAYMENT_SOURCE;
+export function editReviewRefundGoesBackOnCard(payment: { source: string | null; hasStripeRecord: boolean }): boolean {
+  return payment.source === CARD_PAYMENT_SOURCE && payment.hasStripeRecord;
 }
 
 /**
@@ -594,9 +593,10 @@ export function editReviewRefundGoesBackOnCard(payment: {
  */
 export function editReviewRefundIsPaidBackByHand(
   task: Parameters<typeof editReviewRefundSettlementPayment>[0],
+  { hasStripeRecord }: { hasStripeRecord: boolean },
 ): boolean {
   const payment = editReviewRefundSettlementPayment(task);
-  return payment !== null && !editReviewRefundGoesBackOnCard(payment);
+  return payment !== null && !editReviewRefundGoesBackOnCard({ ...payment, hasStripeRecord });
 }
 
 /**

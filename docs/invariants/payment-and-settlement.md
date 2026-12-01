@@ -4490,9 +4490,16 @@ edit's card refund debt).
   reduction taken as account credit is still credit. A price increase is not
   read.
 - Entries posted before this rule are not rewritten.
-- **Limit.** Marking that task paid is refused where the payment has no
-  captured ledger row or the journal holds the booking: neither can yet record
-  card money going back with no Stripe capture.
+- **The treasurer closes that task by Mark paid back** (#5290, owner decision
+  of 22 Nov 2026), and the refund shows once in each record. With no ledger
+  rows, the allocator first writes one captured card row naming no intent
+  from the payment's own figures (`unevidencedCardCaptureRow`), so the refund
+  has a row to sit on and a recount keeps it. The completion posts one
+  `BANK_REFUND` line (`handBackHasNoCardRefund`). In the journal, a card
+  receipt naming no intent is keyed by its row and booked to Stripe clearing
+  for the clearing report to match; the completion catches it up, then funds
+  R14 from it, paying the task's R05. An edit financial review on such a
+  payment takes `local-allocation` (`editReviewRefundGoesBackOnCard`).
 - No new lock, key or order (`INV-LOCK-001` through `INV-LOCK-003`).
 - Proven by `edit-refund-no-stripe-record.test.ts`,
   `organiser-child-refund-edit.test.ts`,

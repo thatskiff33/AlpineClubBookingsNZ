@@ -93,12 +93,19 @@ const mocks = vi.hoisted(() => ({
 // proved in its own suites and against Postgres; this suite tests what it
 // always tested.
 // #4516 (M4c): R05 posts on PostgreSQL (`member-money-refunds.realdb.test.ts`), not on this fake store.
+// #5290: whether Stripe holds a record of the payment is read from the ledger this fake store does not model;
+// every card payment here has one. The no-record route is proved on PostgreSQL (`modification-refund-prepersist`).
+vi.mock("@/lib/refundable-card-intent", () => ({
+  readRefundableCardIntentId: vi.fn(async () => "pi_recorded"),
+  paymentHasRefundableCardIntent: vi.fn(async () => true),
+}));
 vi.mock("@/lib/member-money/doors", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/member-money/doors")),
   postRefundObligation: vi.fn(async () => null),
   withdrawRefundObligation: vi.fn(async () => false),
   // #4516 (M4d): a hand-back's R14 writes the journal, not this fake store.
   postHandBackPayment: vi.fn(async () => 0),
+  postBookingReceipts: vi.fn(async () => 0), // #5290: the completion's receipt catch-up, journal-only
 }));
 
 vi.mock("@/lib/booking-ledger-modification-sync", () => ({
@@ -108,7 +115,8 @@ vi.mock("@/lib/booking-ledger-modification-sync", () => ({
 vi.mock("@/lib/booking-ledger-credit-sync", () => ({
   syncBookingLedgerCredits: vi.fn().mockResolvedValue(undefined),
 }));
-vi.mock("@/lib/booking-ledger-hand-back", () => ({
+vi.mock("@/lib/booking-ledger-hand-back", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/booking-ledger-hand-back")),
   postHandBackLedgerLine: vi.fn().mockResolvedValue(undefined),
 }));
 // #3635: the same, for the settlement lines the re-issue's real reconcile posts.

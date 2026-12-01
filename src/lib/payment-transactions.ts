@@ -49,6 +49,7 @@ import {
   isRefusedRefundStatus,
   LEGACY_ADDITIONAL_BACKFILL_REASON,
   LEGACY_PRIMARY_BACKFILL_REASON,
+  UNEVIDENCED_CARD_CAPTURE_REASON,
   latestTransactionOfKind, NO_CARD_REFUND_BANK_CASH, STRIPE_REFUND_EXCEEDS_CAPTURED_MESSAGE,
 } from "@/lib/payment-transaction-status";
 
@@ -253,6 +254,35 @@ export function legacyBackfillRows(
   }
 
   return rows;
+}
+
+/**
+ * #5290: the row a refund allocation writes for a succeeded card payment Stripe
+ * holds no record of and with no ledger rows, else null: captured, PRIMARY, no
+ * intent, the payment's own figures. A hand-back then has a row to sit on, and
+ * `reconcilePaymentAggregates` (refunded total from rows) keeps it. Only the
+ * allocator writes it, under the Payment lock; never `legacyBackfillRows`.
+ */
+export function unevidencedCardCaptureRow(
+  payment: NonNullable<Awaited<ReturnType<typeof loadPaymentWithTransactions>>>
+): Prisma.PaymentTransactionUncheckedCreateInput | null {
+  const succeeded = payment.status === PaymentStatus.SUCCEEDED || payment.status === PaymentStatus.PARTIALLY_REFUNDED;
+  if (
+    payment.source !== PaymentSource.STRIPE || !succeeded || payment.stripePaymentIntentId ||
+    payment.additionalPaymentIntentId || payment.transactions.length > 0 || payment.amountCents <= 0
+  ) {
+    return null;
+  }
+  return {
+    paymentId: payment.id,
+    kind: PaymentTransactionKind.PRIMARY,
+    source: PaymentSource.STRIPE,
+    amountCents: payment.amountCents,
+    refundedAmountCents: payment.refundedAmountCents,
+    status: applyRefundStatus(PaymentStatus.SUCCEEDED, payment.amountCents, payment.refundedAmountCents),
+    paymentMethodId: payment.stripePaymentMethodId ?? undefined,
+    reason: UNEVIDENCED_CARD_CAPTURE_REASON,
+  };
 }
 
 export async function ensurePaymentTransactionsBackfilled(
@@ -1835,8 +1865,13 @@ export async function applyLocalRefundAllocation({
 }): Promise<ReadonlyArray<{ transactionId: string; cents: number }>> {
   return withStoreTransaction(store, async (db) => {
     await lockPaymentForRefundedTotal(db, paymentId);
-    const payment = await ensurePaymentTransactionsBackfilled(db, paymentId);
+    let payment = await ensurePaymentTransactionsBackfilled(db, paymentId);
     if (!payment) throw new Error("Payment not found");
+    const unevidenced = unevidencedCardCaptureRow(payment); // #5290: card money Stripe has no record of
+    if (unevidenced) {
+      await db.paymentTransaction.create({ data: unevidenced });
+      payment = (await loadPaymentWithTransactions(db, paymentId))!;
+    }
 
     const preferredRank = (id: string) =>
       preferTransactionIds.includes(id) ? preferTransactionIds.indexOf(id) : preferTransactionIds.length;

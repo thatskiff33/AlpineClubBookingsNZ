@@ -26,9 +26,11 @@
  * the treasurer closed as paid another way has no refund row, so its close
  * posts its own `BANK_REFUND` on its own completed task
  * (`closeCardRefundPaidAnotherWay`, `INV-PAY-122`, `INV-MONEY-035`). The other
- * is: a cancellation's card refund shortfall (`cardShortfall`, #4097,
- * `INV-PAY-129`) is money no card refund carried, so no refund row will ever
- * post it, and it posts here on a card payment too.
+ * is `noCardRefundWillPost`: money no card refund carries, so no refund row
+ * will ever post it, and it posts here on a card payment too. That is a
+ * cancellation's card refund shortfall (#4097, `INV-PAY-129`), and a card
+ * payment Stripe holds no record of (#5290, `readRefundableCardIntentId`),
+ * whose hand-back the treasurer paid by bank transfer.
  *
  * Build in pure code, caught and logged; write unwrapped (#3590's review). The
  * key is the task id, and a task completes at most once, so a replay of the
@@ -39,7 +41,24 @@ import type { PaymentSource, Prisma } from "@prisma/client";
 import { planHandBackLine } from "@/lib/booking-ledger-credit-posting";
 import { buildBookingLedgerRows, writeBookingLedgerRows } from "@/lib/booking-ledger-write";
 import logger from "@/lib/logger";
+import { isCancelCardShortfallTask } from "@/lib/manual-refund-task-settlement-rules";
+import { readRefundableCardIntentId } from "@/lib/refundable-card-intent";
 import type { RefundMethod } from "@/lib/xero-refund-method";
+
+/**
+ * `noCardRefundWillPost` for a task (`INV-SSOT`): a cancellation's card refund
+ * shortfall (#4097), or a card payment Stripe holds no record of (#5290), so
+ * no Stripe refund can ever carry its money. The completion and the back-post
+ * both ask this, after any allocation (a row the allocator writes for such a
+ * payment names no intent either).
+ */
+export async function handBackHasNoCardRefund(
+  store: Pick<Prisma.TransactionClient, "payment">,
+  task: Parameters<typeof isCancelCardShortfallTask>[0] & { paymentId: string | null; payment: { source: PaymentSource } | null },
+): Promise<boolean> {
+  if (isCancelCardShortfallTask(task)) return true;
+  return task.payment?.source === "STRIPE" && task.paymentId !== null && (await readRefundableCardIntentId(store, task.paymentId)) === null;
+}
 
 export async function postHandBackLedgerLine({
   bookingId,
@@ -48,7 +67,7 @@ export async function postHandBackLedgerLine({
   amountCents,
   refundMethod,
   paymentSource,
-  cardShortfall = false,
+  noCardRefundWillPost = false,
   officerMemberId,
   store,
 }: {
@@ -60,12 +79,12 @@ export async function postHandBackLedgerLine({
   refundMethod: RefundMethod;
   /** The source of the payment the money comes back out of; null when the task has none. */
   paymentSource: PaymentSource | null;
-  /** #4097: the task is a cancellation's card refund shortfall (`isCancelCardShortfallTask`). */
-  cardShortfall?: boolean;
+  /** #4097, #5290: no card refund will post this money (a cancel's card shortfall, or no Stripe record to refund). */
+  noCardRefundWillPost?: boolean;
   officerMemberId: string;
   store: Pick<Prisma.TransactionClient, "bookingLedgerLine">;
 }): Promise<void> {
-  if (paymentSource === "STRIPE" && !cardShortfall) return;
+  if (paymentSource === "STRIPE" && !noCardRefundWillPost) return;
   let rows: ReturnType<typeof buildBookingLedgerRows> = [];
   try {
     // Money handed back by hand is a bank transfer and nothing else: a card

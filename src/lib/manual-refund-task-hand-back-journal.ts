@@ -3,7 +3,7 @@ import type { EditReviewSettlementRoute } from "@/lib/edit-financial-review-sett
 import { isJournalHandBackTask, type HandBackFacts } from "@/lib/manual-refund-task-hand-back-population";
 import { cancelCardShortfallPart, isEditRefundHandBackTask, isNonCancellationHandBackTask } from "@/lib/manual-refund-task-settlement-rules";
 import { lockMemberCreditLedger, requireMemberCreditRecipient } from "@/lib/member-credit";
-import { postHandBackPayment, postRefundObligation, restoreHandBackObligation, withdrawRefundObligation, type BookingJournalContext } from "@/lib/member-money/doors";
+import { postBookingReceipts, postHandBackPayment, postRefundObligation, restoreHandBackObligation, withdrawRefundObligation, type BookingJournalContext } from "@/lib/member-money/doors";
 import { memberMoneyEventKeys } from "@/lib/member-money";
 import { lockPaymentForRefundedTotal } from "@/lib/payment-transactions";
 import {
@@ -350,6 +350,10 @@ export async function postHandBackCompletion(tx: Prisma.TransactionClient, journ
     await postRefundObligation(tx, journal, { bookingId: task.bookingId, scope: "review", id: task.id, amountCents: route.refundCents,
       origin: "OFFICER", actorMemberId: input.actingMemberId, debtorRead: "booking-row", reason: "Refund owed, paid back by hand" });
   }
+  // #5290: a receipt the journal has not bridged yet (card money Stripe has no record of, whose ledger row the
+  // completion's allocation may just have written) is caught up first, so R14 is funded from it. Idempotent, under
+  // the same Payment lock R14 takes.
+  await postBookingReceipts(tx, journal, { paymentId: task.paymentId });
   await postHandBackPayment(tx, journal, { bookingId: task.bookingId, taskId: task.id, cents: route.refundCents,
     account: input.inCash ? "CASH" : "BANK", fundingTransactionIds: input.fundingTransactionIds,
     actorMemberId: input.actingMemberId, debtorRead: "booking-row" });
