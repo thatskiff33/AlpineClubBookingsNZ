@@ -1,5 +1,6 @@
 import logger from "@/lib/logger";
 import { getXeroWebhookHealth } from "@/lib/xero-webhook-health";
+import { isEffectiveModuleEnabled } from "@/lib/admin-modules";
 import { readStoredServerVersion } from "@/lib/servernz-version-check";
 import { prisma } from "@/lib/prisma";
 import {
@@ -67,11 +68,14 @@ const PENDING_COUNTERS = {
   // The STORED answer only, as the Daily digest reads it: the sidebar asks on
   // every admin navigation and must never call the server. "mismatch" needs a
   // stored API key, so an unlinked site never shows it. `failOnError`: a failed
-  // read is named unavailable, never a quiet "versions fine" 0.
-  alpineServerVersionMismatch: async () =>
-    (await readStoredServerVersion({ failOnError: true })).status === "mismatch"
+  // read is named unavailable, never a quiet "versions fine" 0. Module off:
+  // 0 with no read, as the Xero counter does, so nothing is queried or logged.
+  alpineServerVersionMismatch: async () => {
+    if (!(await isEffectiveModuleEnabled("alpineCentralServer"))) return 0;
+    return (await readStoredServerVersion({ failOnError: true })).status === "mismatch"
       ? 1
-      : 0,
+      : 0;
+  },
   familyRequests: () =>
     prisma.familyGroupJoinRequest.count({
       where: { status: "PENDING", type: { in: [...REVIEWED_REQUEST_TYPES] } },

@@ -826,7 +826,7 @@ server-bound transfer, both ways, is refused locally.
   `servernz-api.ts` refuses a server-bound request with
   `ServerNzVersionMismatchError` before any request is built; every function
   that reaches the server goes through it, and the only opt-out is the version
-  call itself. Callers that hold a single-flight claim or an attempt counter
+  call itself. Callers holding a single-flight claim or attempt counter
   ask first (`checkServerVersion` / `isServerSyncPaused`), so a pause takes no
   claim and burns no attempt.
 - **Integer equality, never a float.** `compareServerVersions` in
@@ -837,21 +837,22 @@ server-bound transfer, both ways, is refused locally.
 - **Nothing stored says "mismatch".** The row holds the server's last ANSWER
   (`ServerNzSettings.serverVersion`: NULL never asked, `"unknown"` for a 404,
   else `major.minor`); the mismatch is computed on every read against
-  `SERVERNZ_EXPECTED_SERVER_VERSION`, so upgrading this site is changing that
-  constant and nothing is reset.
+  `SERVERNZ_EXPECTED_SERVER_VERSION`, so an upgrade changes that constant
+  and resets nothing.
 - **A failed check never pauses.** Unreachable or refused keeps the stored
   answer and reports "could not check"; a NULL answer allows, after one inline
-  check. A 404 IS an answer (the server predates versioning) and pauses.
+  check. A 404 is an answer (server predates versioning) and pauses.
 - **Shown, and resumes by itself.** The nightly sync checks before its claim,
-  so a matching answer resumes syncing with no manual step; the setup page,
-  the lodges panel and the Daily digest show the two numbers while they
-  differ, and a lodge-only recipient gets only that entry, as its own
+  so a matching answer resumes syncing unaided; the setup page, lodges panel
+  and Daily digest show both numbers while they differ, the Needs Attention
+  queue flags it, and a lodge-only recipient gets only that entry, as its own
   template (`INV-PRIV` masking).
 
 Pinned by `servernz-api-version.test.ts`, `servernz-api-version-gate.test.ts`,
 `servernz-version-check.test.ts`, `cron-alpine-server-sync.test.ts`,
 `club-post-sharing.test.ts`, `club-post-mirror.test.ts`,
-`admin-daily-digest-server-version.test.ts`.
+`admin-daily-digest-server-version.test.ts`, `admin-pending-counts.test.ts`,
+`admin-work-queues.test.tsx`.
 
 ## Alpine Central Server free-beds answer (triyder/AlpineClubBookingsNZ#62)
 

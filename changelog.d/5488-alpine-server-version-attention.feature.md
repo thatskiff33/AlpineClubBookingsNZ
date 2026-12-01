@@ -1,5 +1,5 @@
 - **Needs Attention now shows when the Alpine Central Server is on a different
-  version (triyder/AlpineClubBookingsNZ#136).** While this site is linked to
+  version ([triyder/AlpineClubBookingsNZ#136](https://github.com/triyder/AlpineClubBookingsNZ/issues/136)).** While this site is linked to
   the Alpine Central Server and the two are on different software versions,
   every sync with the server is paused. Until now only the setup page and the
   Daily digest said so. The admin sidebar's **Needs Attention** section now

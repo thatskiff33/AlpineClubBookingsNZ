@@ -37,10 +37,15 @@ const mocks = vi.hoisted(() => ({
   loggerError: vi.fn(),
   clubTimeSettingsFindUnique: vi.fn(),
   readStoredServerVersion: vi.fn(),
+  isEffectiveModuleEnabled: vi.fn(),
 }));
 
 vi.mock("@/lib/servernz-version-check", () => ({
   readStoredServerVersion: mocks.readStoredServerVersion,
+}));
+
+vi.mock("@/lib/admin-modules", () => ({
+  isEffectiveModuleEnabled: mocks.isEffectiveModuleEnabled,
 }));
 
 vi.mock("@/lib/stuck-state-affected-count", () => ({
@@ -144,6 +149,7 @@ describe("getAdminPendingCounts", () => {
     mocks.issueReportCount.mockResolvedValue(11);
     mocks.getStuckStateAffectedCount.mockResolvedValue(17);
     mocks.readStoredServerVersion.mockResolvedValue({ status: "match" });
+    mocks.isEffectiveModuleEnabled.mockResolvedValue(true);
     // Uncovered lodge-nights (#2917), not bare dates: the SAME night at two
     // lodges is two rows, and the badge counts two — the sidebar number is
     // pieces of work, not calendar days.
@@ -181,6 +187,16 @@ describe("getAdminPendingCounts", () => {
     expect(counts.alpineServerVersionMismatch).toBe(expected);
     expect(counts.unavailable).toEqual([]);
     expect(mocks.readStoredServerVersion).toHaveBeenCalledWith({ failOnError: true });
+  });
+
+  it("counts 0 without reading the stored answer while the Alpine Central Server module is off", async () => {
+    mocks.isEffectiveModuleEnabled.mockResolvedValue(false);
+    mocks.readStoredServerVersion.mockResolvedValue({ status: "mismatch" });
+    const counts = await getAdminPendingCounts();
+    expect(counts.alpineServerVersionMismatch).toBe(0);
+    expect(counts.unavailable).toEqual([]);
+    expect(mocks.isEffectiveModuleEnabled).toHaveBeenCalledWith("alpineCentralServer");
+    expect(mocks.readStoredServerVersion).not.toHaveBeenCalled();
   });
 
   it("names the Alpine Central Server count unavailable when its stored answer cannot be read", async () => {
