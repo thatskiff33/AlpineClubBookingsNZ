@@ -1935,8 +1935,8 @@ keeps its sentence, and the bare word or an unreadable page shows the card's
 own sentence about viewing it, never the raw word "Forbidden" (#5347). A card
 whose load needs status-specific copy of its own (the allocation preferences
 card's module-off, signed-out and not-found sentences) keeps a local reader,
-but its 403 branch still goes through `wordedForbiddenRefusal`. Any other sentence the
-officer should read is thrown as an `ApiRefusalError`
+but its 403 branch still goes through `wordedForbiddenRefusal`. Any other
+sentence the officer should read is thrown as an `ApiRefusalError`
 (`src/lib/api-error-message.ts`; `apiRefusalFromResponse` reads a route's
 refusal into one). Everything else (a request that never got an answer, an
 unreadable body, a bug) shows the section's required `saveErrorFallback`, and
