@@ -238,7 +238,11 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
     const { decideLinkedRefundedTotalCents } = await import("@/lib/xero-inbound/linked-refunded-total");
     const payment = await db.payment.findUniqueOrThrow({ where: { id: PAYMENT_ID }, select: { id: true, bookingId: true, refundedAmountCents: true, source: true, xeroInvoiceId: true } });
     const modification = await db.xeroObjectLink.findFirstOrThrow({ where: { localId: MODIFICATION_ID }, select: { active: true, metadata: true } });
+    // #5289 A: a void turns the modification note's allocation link off, and so must the retirement.
+    const allocation = await db.xeroObjectLink.findFirstOrThrow({ where: { localId: PAYMENT_ID, xeroObjectType: "ALLOCATION" }, select: { active: true } });
     return {
+      allocationActive: allocation.active,
+      refundedAmountCents: payment.refundedAmountCents,
       linkedCents: (await decideLinkedRefundedTotalCents(db, [payment], { excludeCreditNoteId: sibling })).get(PAYMENT_ID)?.cents ?? 0,
       modificationCounts: modification.active && (modification.metadata as Record<string, unknown>).status === "AUTHORISED",
     };
@@ -258,7 +262,7 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
     const retired = await laterRecountWithModificationNote(MISSING_ID, () => retire("REFUND_CREDIT_NOTE"));
     expect(retired).toEqual(voided);
     // The sibling is the note being recounted, so only the retired note could count here: it does not.
-    expect(retired).toEqual({ linkedCents: 0, modificationCounts: false });
+    expect(retired).toMatchObject({ linkedCents: 0, modificationCounts: false, allocationActive: false });
   });
 
   it("refuses when the confirmed organisation is not the one connected now", async () => {

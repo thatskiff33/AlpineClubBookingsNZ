@@ -11,6 +11,7 @@ import { xeroCreditNoteSnapshotMetadata } from "@/lib/xero-refund-note-status";
 import { getRefundContributionCentsFromCreditNoteMetadata } from "@/lib/xero-inbound/amounts";
 import { repairRefundedPaymentBusinessState } from "@/lib/xero-inbound/credit-note-repairs";
 import { findPaymentIdsWithCancelledRefundNoteMirror } from "@/lib/xero-inbound/object-links";
+import { directRecountPaymentIds, retireUnlistedCreditNoteAllocations, withHeldFloorAlerts } from "@/lib/xero-inbound/retire-unlisted-credit-note-allocations";
 import { readResolvedRefundCreditNoteCoverage, sumRefundCreditNoteCoverageCents } from "@/lib/xero-resolved-in-xero-fences";
 import { asRecord } from "@/lib/xero-json";
 import type { MissingRefundNote } from "@/lib/xero-missing-refund-note";
@@ -121,13 +122,27 @@ export async function retireRefundNoteXeroCannotFind(input: {
         xeroObjectNumber: link.xeroObjectNumber, role: other.role, mergeMetadata: true, metadata: deletedSnapshot(other.metadata),
       });
     }
-    const repair = await repairRefundedPaymentBusinessState({
-      creditNoteId: input.creditNoteId, creditNote: { status: CreditNote.StatusEnum.DELETED, creditNoteNumber: link.xeroObjectNumber ?? undefined },
+    const repair = await withHeldFloorAlerts(async (held) => {
+      // #5289 A: a cancelled reading of a modification note turns off every allocation link it still has and
+      // decides those payments' totals, so the retirement does the same; for any other note it turns nothing off.
+      const removal = await retireUnlistedCreditNoteAllocations({
+        creditNoteId: input.creditNoteId, isModificationNote: others.some((other) => other.role === "MODIFICATION_CREDIT_NOTE"),
+        heldFloorAlerts: held.alerts, status: CreditNote.StatusEnum.DELETED, readingMetadata: deletedSnapshot(stored),
+        priorSnapshots: [], listedInvoiceIds: new Set<string>(),
+      });
       // #4291: a cancelled reading recounts the payments whose own refund-note mirror it turned off, and only them.
       // A refund request's note is not one: its void leaves the payment's total to the request.
-      directPaymentIds: await findPaymentIdsWithCancelledRefundNoteMirror(input.creditNoteId),
-      // A voided reading lists no allocations, and a note Xero does not hold has none: no modification share.
-      modificationRefundAmountsByPaymentId: new Map(),
+      const directPaymentIds = directRecountPaymentIds({
+        linkedPaymentIds: [], voidedMirrorPaymentIds: await findPaymentIdsWithCancelledRefundNoteMirror(input.creditNoteId),
+        status: CreditNote.StatusEnum.DELETED, removedPaymentIds: removal.decidedPaymentIds,
+      });
+      held.recountedPaymentIds = new Set(directPaymentIds);
+      return repairRefundedPaymentBusinessState({
+        creditNoteId: input.creditNoteId, creditNote: { status: CreditNote.StatusEnum.DELETED, creditNoteNumber: link.xeroObjectNumber ?? undefined },
+        directPaymentIds,
+        // A voided reading lists no allocations, and a note Xero does not hold has none: no modification share.
+        modificationRefundAmountsByPaymentId: new Map(),
+      });
     });
     if (repair.unsettledPaymentIds?.length) throw new XeroSyncNowError("The link is retired, but its refunded total could not be recounted. Retry Retire to finish.", 409);
     audit.after = await totals(input.paymentId);

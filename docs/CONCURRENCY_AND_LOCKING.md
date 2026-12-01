@@ -8850,7 +8850,9 @@ row through `lockPaymentForRefundedTotal`, then the link `FOR UPDATE`
 (`keepStoredRefundNoteVoid`), the pointer release in that same transaction
 (`INV-LOCK-002`: Payment, then the link). A `REFUND_REQUEST_CREDIT_NOTE` link,
 and the note's other links (a modification note's, say), lock only their own
-row, as their void does. So it races only counterparts a void already races,
+row, as their void does. A modification note's allocation links go off
+through `retireUnlistedCreditNoteAllocations`, the void's own removal (each
+payment's row, then its link). So it races only counterparts a void already races,
 and `judgeRefundNoteWrite` applies DELETED over any stored status. The recount
 after commit is `repairRefundedPaymentBusinessState`, with its own claims, as
 the inbound credit-note sync runs it. A retry after a committed retirement

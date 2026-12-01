@@ -1551,8 +1551,9 @@ connection's tenant still matches the one confirmed and one more live read of
 the note answers not found. It then writes the link as DELETED
 (`judgeRefundNoteWrite` always applies it), which on the payment's own role
 releases the pointer as above, marks the note's other links (but not
-account-credit ones, #4347) DELETED as a void reading does, and recounts
-exactly the payments this lookup finds, as a cancelled reading does. A refund request's note
+account-credit ones, #4347) DELETED as a void reading does, turns off a
+modification note's allocation links as a void does (#5289 A), and recounts
+the payments this lookup finds and those removals decided, as a cancelled reading does. A refund request's note
 (`REFUND_REQUEST_CREDIT_NOTE`) is not one, so its retirement recounts no
 payment, as its void does not. Like a void it is final: a later live reading
 cannot revive the link. `INV-PAY-169`.

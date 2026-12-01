@@ -4803,8 +4803,9 @@ call in a transaction).
   them; account-credit links are #4347's. No new lock, and no provider call
   inside a transaction.
 - **The recount is the cancelled reading's**: the payments whose own
-  refund-note mirror records the void, with the note's modification share
-  derived as the inbound sync does. A refund request's note recounts none.
+  refund-note mirror records the void, and, for a modification note, those
+  whose allocation links it turns off as a void does (#5289 A); no
+  modification share. A refund request's note recounts none.
 - **It is final**: a later live reading cannot revive the link.
 - Every attempt, success or refusal, writes an important `xero` audit row
   with the ids, role, counted cents and the totals before and after.
