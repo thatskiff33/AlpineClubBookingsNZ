@@ -49,6 +49,11 @@ const SITES: ReadonlyArray<{ file: string; guards: ReadonlyArray<{ gate: string;
     file: "src/app/(admin)/admin/messages/communications/_components/send-history-card.tsx",
     guards: [{ gate: "loadError ? (", empty: "No bulk communications sent yet." }],
   },
+  {
+    // #5361: a failed page read is said in place of the rows.
+    file: "src/components/admin/maintenance/maintenance-queue-section.tsx",
+    guards: [{ gate: "listError ? (", empty: 'title="Nothing to deal with"' }],
+  },
 ];
 
 /** How far before its empty state a gate may sit and still be the same JSX branch chain. */
