@@ -39,7 +39,11 @@
     "vitest.stryker.config.mts",
     // Loaded by the fixture's index.html, which the Vite server in
     // scripts/e2e-contracts/dialog-viewport.pw.ts serves (#4967); never imported.
-    "scripts/e2e-contracts/fixtures/dialog-viewport/main.tsx"
+    "scripts/e2e-contracts/fixtures/dialog-viewport/main.tsx",
+    // #5466: the shared-note owner report, run as `pnpm exec tsx --conditions=react-server
+    // scripts/xero-shared-note-owner-report.ts` (docs/MAINTENANCE.md). Its npm script waits for
+    // package.json to be free of the dependency-audit fix (#5642); then this entry goes.
+    "scripts/xero-shared-note-owner-report.ts"
     // NOTE: the five documented operator CLIs listed here until #2850 —
     // xero-booking-repair, xero-refund-note-link-repair,
     // backfill-orphaned-applied-credits, audit-ib-hold-clearing and

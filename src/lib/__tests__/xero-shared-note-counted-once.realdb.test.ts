@@ -361,7 +361,7 @@ let refundCreatedSeconds = 0;
       // The note's own sync's recount: A linked directly, B by its allocation.
       await repairRefundedPaymentBusinessState({
         creditNoteId: SHARED_NOTE,
-        creditNote: { status: "AUTHORISED", total: SHARED_CENTS / 100 },
+        creditNote: { status: "AUTHORISED", total: SHARED_CENTS / 100 } as never,
         directPaymentIds: [A.payment],
         modificationRefundAmountsByPaymentId: new Map([[B.payment, SHARED_CENTS]]),
       });
@@ -370,6 +370,28 @@ let refundCreatedSeconds = 0;
       await repairRefundedPaymentBusinessState({ creditNoteId: null, creditNote: {}, directPaymentIds: PAYMENTS, modificationRefundAmountsByPaymentId: new Map() });
       expect(await refunded()).toEqual({ A: 0, B: SHARED_CENTS });
       expect(await linkedCents()).toEqual({ A: 0, B: SHARED_CENTS });
+    });
+
+    it("the read-only report lists the stored totals the rule would change, and changes none", async () => {
+      await seedPayments({ A: "INTERNET_BANKING", B: "INTERNET_BANKING" });
+      await linkAsEditNote(EDIT_B, SHARED_NOTE, SHARED_CENTS);
+      await linkOnPayment(A.payment, SHARED_NOTE, "REFUND_CREDIT_NOTE");
+      await inbound(SHARED_NOTE, SHARED_CENTS, B.invoice);
+      // The totals as the rule before #5466 left them: N's $50 on both.
+      await prisma.payment.update({ where: { id: A.payment }, data: { refundedAmountCents: SHARED_CENTS, status: "PARTIALLY_REFUNDED" } });
+
+      const { findSharedNoteOwnerChanges } = await import("@/lib/xero-shared-note-owner-report");
+      const report = await findSharedNoteOwnerChanges();
+      // B's $50 is its own; A's comes down to nothing at its next recount.
+      expect(report.changes.filter((change) => PAYMENTS.includes(change.paymentId))).toEqual([
+        {
+          paymentId: A.payment, bookingId: A.booking, source: "INTERNET_BANKING",
+          storedRefundedCents: SHARED_CENTS, decidedRefundedCents: 0, storedStatus: "PARTIALLY_REFUNDED", decidedStatus: "SUCCEEDED",
+          creditNoteIds: [SHARED_NOTE],
+        },
+      ]);
+      expect(await refunded()).toEqual({ A: SHARED_CENTS, B: SHARED_CENTS });
+      expect(alerts).toEqual([]);
     });
 
     it("a direct row whose amount can't be read counts nothing, so the allocation still counts the note once, on its own booking's B", async () => {
