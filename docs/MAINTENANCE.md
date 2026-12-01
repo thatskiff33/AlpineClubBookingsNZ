@@ -3285,8 +3285,8 @@ payments first.
 with #5466. It is read-only: safe at any time.
 
 ```bash
-pnpm exec tsx --conditions=react-server scripts/xero-shared-note-owner-report.ts          # each payment, its stored and new total, and the notes
-pnpm exec tsx --conditions=react-server scripts/xero-shared-note-owner-report.ts --json   # the same, machine-readable
+pnpm run xero:shared-note-owner-report         # each payment, its stored and new total, and the notes
+pnpm run xero:shared-note-owner-report --json # the same, machine-readable
 ```
 
 1. **Read it.** Each line names the payment, its booking, how it was paid, its

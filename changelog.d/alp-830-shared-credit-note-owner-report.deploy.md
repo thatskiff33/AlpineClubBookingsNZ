@@ -5,7 +5,7 @@ operator
 ## What to do
 
 Run the read-only shared-note report once on the live site and give its list to the treasurer:
-`pnpm exec tsx --conditions=react-server scripts/xero-shared-note-owner-report.ts`.
+`pnpm run xero:shared-note-owner-report`.
 It names each payment whose stored refunded total or status changes now that
 an edit's Xero credit note two payments reach counts only on the payment of the
 booking the edit was raised for. Those totals change on their own at each

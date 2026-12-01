@@ -3,8 +3,8 @@
  * would change - an edit's credit note two payments reach now counts once, on
  * the payment of the booking it was raised for.
  *
- *   pnpm exec tsx --conditions=react-server scripts/xero-shared-note-owner-report.ts          # each payment, its stored and new total, and the notes
- *   pnpm exec tsx --conditions=react-server scripts/xero-shared-note-owner-report.ts --json   # machine-readable (logs go to stderr)
+ *   pnpm run xero:shared-note-owner-report         # each payment, its stored and new total, and the notes
+ *   pnpm run xero:shared-note-owner-report --json # machine-readable (logs go to stderr)
  *
  * Read-only: it writes nothing, takes no lock and makes no Xero call. Each
  * total listed moves on its own at the payment's next credit-note recount.

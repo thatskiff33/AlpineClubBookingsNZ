@@ -156,7 +156,7 @@ export async function runSharedNoteOwnerReportCli(
 ): Promise<number> {
   const unknown = argv.filter((arg) => arg !== "--json");
   if (unknown.length > 0) {
-    io.err(`Unknown argument ${unknown[0]}. Usage: pnpm exec tsx --conditions=react-server scripts/xero-shared-note-owner-report.ts [--json]`);
+    io.err(`Unknown argument ${unknown[0]}. Usage: pnpm run xero:shared-note-owner-report [--json]`);
     return 1;
   }
   const report = await findSharedNoteOwnerChanges();
