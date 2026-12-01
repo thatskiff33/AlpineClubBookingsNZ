@@ -5,6 +5,7 @@ import {
   laterStripeRefundsCovering,
   paidAnotherWayRefusal,
   supersededCloseFillsItsCharge,
+  supersededCloseShortfall,
   type DeadCardRefundOperation,
   type DeadCardRefundPayment,
   type DeadCardRefundStillOwed,
@@ -66,7 +67,7 @@ export type DeadCardRefundRepairChange =
       explainedByStripeRefundIds: string[];
       /** The gap's refunds, with the card refund the app gives each to (review finding 3). */
       gapRefunds: GapRefund[];
-      /** Up to how much of the gap paid other card refunds, acknowledged with `--acknowledge-other-refunds`; 0 for none. */
+      /** Up to how much of the gap paid other card refunds, acknowledged with `--acknowledge-other-refunds <cents>` at exactly this figure; 0 for none. */
       acknowledgedOwedElsewhereCents: number;
       /** How much less the row has to make: what leaves its debt in the member-money journal, where the debt is there. */
       journalCents: number;
@@ -182,8 +183,8 @@ export interface GapRefund {
 
 /** Options a procedure decides with. */
 export interface RepairOptions {
-  /** `--acknowledge-other-refunds`: see `DeadCardRefundRepairInput.acknowledgeOtherRefunds`. */
-  acknowledgeOtherRefunds?: boolean;
+  /** `--acknowledge-other-refunds <cents>`: see `DeadCardRefundRepairInput.acknowledgeOtherRefundsCents`. Null or absent: none. */
+  acknowledgeOtherRefundsCents?: number | null;
 }
 
 /**
@@ -212,9 +213,11 @@ export function loweredRow(operation: Pick<DeadCardRefundOperation, "amountCents
  * - a superseded payment's refund, with no stored plan or a plan `loweredRow`
  *   can lower exactly (one unsent slice on its own charge);
  * - its charge is on its own payment and is the intent the row names;
- * - the charge, not only the payment, holds less than the row has to send
- *   (where only the payment does, money owed back another way is counted
- *   first, and only a person can tell which debt is the same money: C reports);
+ * - the charge holds less than the row has to send, and the payment holds no
+ *   less than the charge (`supersededCloseShortfall`: `charge-short` or
+ *   `both-short`). Where the payment holds less than the charge, lowering the
+ *   row to the charge would not settle it, and only a person can tell which
+ *   figure is wrong: C reports it (#5656);
  * - the app's card refunds on that charge are exactly Stripe's, and add up to
  *   the charge's refunded total, so every cent missing from the charge went
  *   back to the member's card and nothing went back another way;
@@ -228,7 +231,10 @@ export function loweredRow(operation: Pick<DeadCardRefundOperation, "amountCents
  * - (review finding 3) no refund in the gap is one the app gives to another
  *   card refund row, unless the developer acknowledges it
  *   (`acknowledgeOtherRefunds`): such a refund paid that row's debt, not this
- *   one, so the member is still owed up to that much from the booking.
+ *   one, so the member is still owed up to that much from the booking. The
+ *   developer acknowledges it by giving that share, in cents, as the dry run
+ *   printed it (`acknowledgeOtherRefundsCents`); any other figure is refused,
+ *   so the acknowledgement covers the split read under the locks, no other.
  * So card refunds on the charge plus a later bank close can never add up to
  * more than the charge took.
  */
@@ -242,14 +248,19 @@ export function planOwedShrink({ operation, payment, charges }: RepairFacts, opt
   }
   const owed = deadCardRefundStillOwed(payment, operation.id);
   const sized = { paymentId: payment.id, amountCents: charge.amountCents, refundedAmountCents: charge.refundedAmountCents };
-  if (supersededCloseFillsItsCharge(sized, payment.id, owed)) {
+  // #5268 delta review 1 (`INV-SSOT`): the one classification Paid another way's refusal and the row's hint read too.
+  const shortfall = supersededCloseShortfall(sized, payment.id, owed);
+  if (shortfall === "fills") {
     return { kind: "nothing", reason: `Nothing to repair: this refund owes ${money(owed.ownCents)} and its charge holds exactly that.`, next: "Close it with Paid another way on its row in Stuck States." };
   }
   if (owed.ownCents === 0) {
     return { kind: "nothing", reason: "Nothing to lower: this refund has nothing of its own left to send.", next: nothingOwedNext(payment, operation) };
   }
+  if (shortfall === "payment-short") return refuse(paymentShortReport(owed, charge.heldCents));
+  if (shortfall === "other") {
+    return refuse(`This refund has ${money(owed.ownCents)} left to send and its charge holds ${money(charge.heldCents)}, more than that, so there is nothing to lower. ${OWNER}`);
+  }
   const gapCents = owed.ownCents - charge.heldCents;
-  if (gapCents <= 0) return refuse(paymentShortReport(owed, charge.heldCents));
   const lowered = loweredRow(operation, gapCents);
   if (!lowered) {
     return refuse(`This refund keeps a stored plan that is not one unsent slice on its own charge, so the repair cannot lower it exactly. ${OWNER}`);
@@ -285,11 +296,20 @@ export function planOwedShrink({ operation, payment, charges }: RepairFacts, opt
   const split = gapSplit(gapRefunds);
   const otherRowCents = sum(gapRefunds.filter((refund) => refund.attributedToOperationId !== null));
   const owedElsewhereCents = Math.min(gapCents, otherRowCents);
-  if (owedElsewhereCents > 0 && !options.acknowledgeOtherRefunds) {
+  const acknowledged = options.acknowledgeOtherRefundsCents ?? null;
+  if (acknowledged !== null && acknowledged !== owedElsewhereCents) {
+    return refuse(
+      owedElsewhereCents > 0
+        ? `--acknowledge-other-refunds says ${acknowledged} cents, and ${owedElsewhereCents} cents (${money(owedElsewhereCents)}) of the gap went back as refunds the app gives to other card refunds on this booking, as read now. The booking changed since the dry run, or the figure is wrong: run the dry run again and check what it says.`
+        : `--acknowledge-other-refunds says ${acknowledged} cents, and none of the gap went back as refunds the app gives to other card refunds on this booking, as read now. Run it without that flag.`,
+      ...split,
+    );
+  }
+  if (owedElsewhereCents > 0 && acknowledged === null) {
     return refuse(
       `Up to ${money(owedElsewhereCents)} of the ${money(gapCents)} gap went back as refunds the app gives to other card refunds on this booking, so it paid those, not this one, and the member may still be owed it.`,
       ...split,
-      `Check the booking: compare what its payment still holds with its price. If the member is owed it, refund that much from the booking in the ordinary way, then run procedure A again with --acknowledge-other-refunds. Otherwise run it with --acknowledge-other-refunds once you have confirmed nothing more is owed.`,
+      `Check the booking: compare what its payment still holds with its price. If the member is owed it, refund that much from the booking in the ordinary way, then run procedure A again with --acknowledge-other-refunds ${owedElsewhereCents}. Otherwise run it with --acknowledge-other-refunds ${owedElsewhereCents} once you have confirmed nothing more is owed.`,
     );
   }
   return {
@@ -349,19 +369,22 @@ function gapSplit(gapRefunds: ReadonlyArray<GapRefund>): string[] {
  */
 function gapCheck(gapCents: number, owedElsewhereCents: number): string {
   return owedElsewhereCents > 0
-    ? `Acknowledged (--acknowledge-other-refunds): up to ${money(owedElsewhereCents)} of the gap paid other card refunds, and the member is refunded that much from the booking in the ordinary way if it is owed.`
+    ? `Acknowledged (--acknowledge-other-refunds ${owedElsewhereCents}): up to ${money(owedElsewhereCents)} of the gap paid other card refunds, and the member is refunded that much from the booking in the ordinary way if it is owed.`
     : `Before applying, check the ${money(gapCents)} that had already gone back: if it was sent for something else the member was owed (a price decrease after an edit, for example), the member is still owed that much. Compare what the booking's payment still holds with the booking's price, and refund any difference from the booking in the ordinary way.`;
 }
 
 /**
- * Review finding 2(b): the payment as a whole holds less than the row's own
- * unsent amount while its charge does not. Money owed back another way on the
- * booking (a hand-back, or another card refund on the payment) is counted
- * first, and the figures cannot say whether it is the same money as this
- * refund or which debt is too large. No procedure writes that; C reports it.
+ * Review finding 2(b), #5268 delta review 1: the payment as a whole reads as
+ * holding less than the row's own unsent amount and less than its charge
+ * (`supersededCloseShortfall`: `payment-short`). The figures do not say which
+ * of them is wrong, so no procedure writes it; C reports it, and settling it
+ * is #5656. Only what the figures show is said, not a cause.
  */
 function paymentShortReport(owed: Pick<DeadCardRefundStillOwed, "ownCents" | "owedCents">, heldCents: number): string {
-  return `This refund has ${money(owed.ownCents)} left to send and its charge still holds ${money(heldCents)}, so the charge is not what stops Paid another way: the payment as a whole holds less, so only ${money(owed.owedCents)} reads as owed. Money owed back another way on this booking (a hand-back, or another card refund on the payment) is counted first, and only a person can tell whether it is the same money as this refund. No procedure writes this: run procedure C and take its report to the club's owner.`;
+  const charge = heldCents >= owed.ownCents
+    ? `its charge still holds ${money(heldCents)}, so the charge is not what stops Paid another way`
+    : `its charge holds ${money(heldCents)}, and lowering the refund to that would still not let Paid another way close it`;
+  return `This refund has ${money(owed.ownCents)} left to send and ${charge}: the payment as a whole reads as holding less, so only ${money(owed.owedCents)} reads as owed. The figures do not say which of them is wrong. No procedure writes this yet (issue #5656): run procedure C and take its report to the club's owner.`;
 }
 
 /** Where a row with nothing of its own unsent goes next: its button, or procedure B. */

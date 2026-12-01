@@ -44,12 +44,13 @@ Follow "${DEAD_CARD_REFUND_REPAIR_SECTION}" in docs/MAINTENANCE.md.
   --actor <id>       Required with --apply: the member recorded as having
                      applied it. Kept on the audit row as who did it.
   --note "<why>"     Required with --apply; kept on the audit row.
-  --acknowledge-other-refunds
-                     Procedure A only. Needed to apply where part of the gap
-                     went back as refunds the app gives to other card refund
-                     rows: you have checked the booking and will refund the
-                     member that much from it in the ordinary way. The dry run
-                     shows the split.
+  --acknowledge-other-refunds <cents>
+                     Procedure A only. Needed where part of the gap went back
+                     as refunds the app gives to other card refund rows: you
+                     have checked the booking and will refund the member that
+                     much from it in the ordinary way. Give that share in
+                     cents, exactly as the dry run prints it; any other figure
+                     is refused.
 
 It reads Stripe, and for B the booking's Xero dry run. It never sends money,
 never asks Stripe for a refund and never writes to Xero.`);
@@ -62,7 +63,7 @@ interface Args {
   apply: boolean;
   actorMemberId: string | null;
   note: string | null;
-  acknowledgeOtherRefunds: boolean;
+  acknowledgeOtherRefundsCents: number | null;
   help: boolean;
 }
 
@@ -74,7 +75,7 @@ function valueOf(argv: readonly string[], index: number, flag: string, what: str
 }
 
 export function parseCardRefundRepairArgs(argv: readonly string[]): Args {
-  const args: Args = { bookingId: null, operationId: null, procedure: "C", apply: false, actorMemberId: null, note: null, acknowledgeOtherRefunds: false, help: false };
+  const args: Args = { bookingId: null, operationId: null, procedure: "C", apply: false, actorMemberId: null, note: null, acknowledgeOtherRefundsCents: null, help: false };
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
     if (arg === "--help" || arg === "-h") {
@@ -84,7 +85,10 @@ export function parseCardRefundRepairArgs(argv: readonly string[]): Args {
     } else if (arg === "--dry-run") {
       args.apply = false;
     } else if (arg === "--acknowledge-other-refunds") {
-      args.acknowledgeOtherRefunds = true;
+      const cents = valueOf(argv, index, arg, "the share of the gap in cents, as the dry run prints it");
+      if (!/^\d+$/.test(cents) || !Number.isSafeInteger(Number(cents))) throw new Error("--acknowledge-other-refunds takes a whole number of cents, such as 2000.");
+      args.acknowledgeOtherRefundsCents = Number(cents);
+      index += 1;
     } else if (arg === "--booking") {
       args.bookingId = valueOf(argv, index, arg, "a booking id");
       index += 1;
@@ -162,7 +166,7 @@ async function main() {
     apply: args.apply,
     actorMemberId: args.actorMemberId,
     note: args.note,
-    acknowledgeOtherRefunds: args.acknowledgeOtherRefunds,
+    acknowledgeOtherRefundsCents: args.acknowledgeOtherRefundsCents,
   });
   printReport(report);
   if (report.outcome === "refused") process.exitCode = 1;

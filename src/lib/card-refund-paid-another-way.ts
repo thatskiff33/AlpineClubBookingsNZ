@@ -37,7 +37,8 @@ import {
   lastErrorSuggestsStripeMayHaveRefunded,
   laterStripeRefundsCovering,
   paidAnotherWayRefusal,
-  supersededCloseFillsItsCharge,
+  supersededCloseShortfall,
+  supersededShortfallProcedure,
   tryCardAgainRefusal,
   deadCardRefundRowKind,
   type LaterStripeRefund,
@@ -404,7 +405,8 @@ function paidAnotherWayReason(bookingId: string, paidBack: PaidBackChoice, rest:
  * A superseded intent's refund closes only while what it owes is exactly what
  * its transaction still holds, so the whole of it lands there and the
  * transaction reads fully refunded (#3924 round 4, M7). Anything else is a
- * state the close cannot make true: the written repair's procedure A (#5268).
+ * state the close cannot make true: the written repair's procedure A, or C
+ * where the payment rather than the charge is short (#5268).
  */
 async function assertSupersededCloseFillsItsTransaction(
   tx: Prisma.TransactionClient,
@@ -417,9 +419,14 @@ async function assertSupersededCloseFillsItsTransaction(
         select: { paymentId: true, amountCents: true, refundedAmountCents: true },
       })
     : null;
-  // #4368 review R2 (`INV-SSOT`): the one rule (`supersededCloseFillsItsCharge`), which "Try the card again" reads too.
-  if (!supersededCloseFillsItsCharge(transaction, operation.paymentId, owed)) {
-    throw new CardRefundPaidAnotherWayError(SUPERSEDED_CHARGE_GAP_CLOSE_REFUSAL, 409);
+  // #4368 review R2, #5268 delta review 1 (`INV-SSOT`): the one classification (`supersededCloseShortfall`),
+  // which the row's hint and procedure A read too, so the refusal names the procedure they name.
+  const procedure = supersededShortfallProcedure(supersededCloseShortfall(transaction, operation.paymentId, owed));
+  if (procedure !== null) {
+    throw new CardRefundPaidAnotherWayError(
+      procedure === "C" ? SUPERSEDED_PAYMENT_GAP_CLOSE_REFUSAL : SUPERSEDED_CHARGE_GAP_CLOSE_REFUSAL,
+      409,
+    );
   }
 }
 
@@ -526,9 +533,6 @@ export async function closeCardRefundPaidAnotherWay(
       }
       // F3: never capped below its own unsent amount, and never for nothing -
       // either would read the transaction refunded when it is not.
-      if (ownCents === 0 || owedCents !== ownCents) {
-        throw new CardRefundPaidAnotherWayError(SUPERSEDED_PAYMENT_GAP_CLOSE_REFUSAL, 409);
-      }
       await assertSupersededCloseFillsItsTransaction(tx, operation, { ownCents, owedCents });
     }
     // F4 / round 6: decided before the record, whose key carries the answer;

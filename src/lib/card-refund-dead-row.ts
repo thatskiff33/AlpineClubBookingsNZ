@@ -387,10 +387,49 @@ export function supersededCloseFillsItsCharge(
 }
 
 /**
+ * #5268 delta review 1 (`INV-SSOT`): WHY "PAID ANOTHER WAY" CANNOT CLOSE A
+ * SUPERSEDED INTENT'S REFUND, classified once. The close's refusal
+ * (`closeCardRefundPaidAnotherWay`), the row's hint (`deadRowSettleHint`) and
+ * procedure A (`planOwedShrink`) all read this, so one state has one route.
+ * With `held` what the row's own charge still holds:
+ * - `fills`: `supersededCloseFillsItsCharge` - Paid another way closes it.
+ * - `charge-short`: the charge holds less than the row's own unsent figure and
+ *   the payment does not hold less than that: procedure A.
+ * - `both-short`: the charge holds less, and the payment as a whole holds less
+ *   than the row's own figure too, but no less than the charge: lowering the
+ *   row to the charge settles both, so procedure A.
+ * - `payment-short`: the payment holds less than the row's own figure and
+ *   less than the charge does, so lowering the row to the charge would not
+ *   settle it: procedure C reports it (#5656).
+ * - `other`: no charge on the row's own payment, nothing of its own unsent, or
+ *   a charge holding more than the row has to send: procedure A says which.
+ */
+export type SupersededCloseShortfall = "fills" | "charge-short" | "both-short" | "payment-short" | "other";
+
+export function supersededCloseShortfall(
+  charge: SupersededCharge | null | undefined,
+  paymentId: string,
+  owed: Pick<DeadCardRefundStillOwed, "ownCents" | "owedCents">,
+): SupersededCloseShortfall {
+  if (supersededCloseFillsItsCharge(charge, paymentId, owed)) return "fills";
+  if (!charge || charge.paymentId !== paymentId || owed.ownCents <= 0) return "other";
+  const heldCents = charge.amountCents - charge.refundedAmountCents;
+  const paymentShort = owed.owedCents < owed.ownCents;
+  if (paymentShort && owed.owedCents < Math.min(heldCents, owed.ownCents)) return "payment-short";
+  if (heldCents < owed.ownCents) return paymentShort ? "both-short" : "charge-short";
+  return "other";
+}
+
+/** The procedure a superseded row's shortfall goes to: C only where the payment, not the charge, is what is short. */
+export function supersededShortfallProcedure(shortfall: SupersededCloseShortfall): "A" | "C" | null {
+  if (shortfall === "fills") return null;
+  return shortfall === "payment-short" ? "C" : "A";
+}
+
+/**
  * Review S1, R1: where "Paid another way" cannot close this row either, say so.
- * The three #4492 refusals stop there. A superseded charge that does not hold
- * exactly what the row owes (`supersededCloseFillsItsCharge`) asks a developer
- * to follow the written repair's procedure A (#5268).
+ * The three #4492 refusals stop there. A superseded row goes where its
+ * shortfall says (`supersededCloseShortfall`): procedure A, or C (#5268).
  */
 export function deadRowSettleHint(
   operation: Pick<ReArmedRow, "type" | "paymentId" | "paymentTransaction">,
@@ -398,15 +437,10 @@ export function deadRowSettleHint(
   bankCloseRefusal: string | null = null,
 ): string {
   if (bankCloseRefusal) return "Paid another way cannot close it either.";
-  const canClose =
-    operation.type !== "REFUND_SUPERSEDED_PAYMENT" ||
-    supersededCloseFillsItsCharge(operation.paymentTransaction, operation.paymentId, owed);
-  if (canClose) return "Settle it with Paid another way.";
-  // Review finding 2(b): only a charge holding less than the row's own unsent figure is procedure A's.
-  const charge = ownCharge(operation);
-  return charge && owed.ownCents > 0 && owed.owedCents !== owed.ownCents && charge.amountCents - charge.refundedAmountCents >= owed.ownCents
-    ? SUPERSEDED_PAYMENT_SHORT_HINT
-    : SUPERSEDED_CHARGE_GAP_HINT;
+  if (operation.type !== "REFUND_SUPERSEDED_PAYMENT") return "Settle it with Paid another way.";
+  const procedure = supersededShortfallProcedure(supersededCloseShortfall(operation.paymentTransaction, operation.paymentId, owed));
+  if (procedure === null) return "Settle it with Paid another way.";
+  return procedure === "C" ? SUPERSEDED_PAYMENT_SHORT_HINT : SUPERSEDED_CHARGE_GAP_HINT;
 }
 
 /** A superseded intent's refund with no stored plan: its runner sizes one request on its charge's ledger (S1). */

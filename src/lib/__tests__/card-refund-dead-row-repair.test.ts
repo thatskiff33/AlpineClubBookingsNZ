@@ -100,7 +100,16 @@ vi.mock("@/lib/prisma", () => {
 
 import { Prisma } from "@prisma/client";
 
-import { DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, DEAD_CARD_REFUND_CLOSED, DeadCardRefundActionError, type DeadCardRefundOperation, type DeadCardRefundPayment } from "@/lib/card-refund-dead-row";
+import {
+  DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING,
+  DEAD_CARD_REFUND_CLOSED,
+  DeadCardRefundActionError,
+  deadCardRefundStillOwed,
+  deadRowSettleHint,
+  supersededCloseShortfall,
+  type DeadCardRefundOperation,
+  type DeadCardRefundPayment,
+} from "@/lib/card-refund-dead-row";
 import { givenUpCardRefundsOfBooking, repairDeadCardRefund } from "@/lib/card-refund-dead-row-repair";
 import {
   loweredRow,
@@ -110,7 +119,7 @@ import {
   stripeAppRefundDifferences,
   type RepairFacts,
 } from "@/lib/card-refund-dead-row-repair-plan";
-import { DEAD_CARD_REFUND_REPAIR_CLOSED_MARKER } from "@/lib/card-refund-repair-copy";
+import { DEAD_CARD_REFUND_REPAIR_CLOSED_MARKER, SUPERSEDED_CHARGE_GAP_HINT } from "@/lib/card-refund-repair-copy";
 import { MAX_PAYMENT_RECOVERY_ATTEMPTS } from "@/lib/payment-recovery-constants";
 import {
   buildGroupSettlementRefundRecoveryIdempotencyKey,
@@ -362,6 +371,38 @@ describe("procedure A, decided: lower a superseded refund to what its charge hol
     expect(reasons).toContain("run procedure C and take its report to the club's owner");
   });
 
+  it("delta review 1: both short - the charge and the payment - is A's: the row's hint names A, A lowers it, and the payment no shorter than the charge lets the close through", () => {
+    // The issue's $65.00 row with $20.00 already back on its charge, and the primary charge refunded in the Stripe
+    // dashboard, so the payment as a whole holds only the $45.00 the charge does.
+    const primaryBack = otherDoor(PRIMARY_CENTS, { stripeRefundId: "re_primary_dashboard", paymentTransactionId: "txn-primary" });
+    const refunds = [otherDoor(), primaryBack];
+    const operation = deadRow();
+    const payment = paymentOf(operation, refunds);
+    const charges = chargesOf().map((charge) => (charge.id === "txn-primary" ? { ...charge, refundedAmountCents: PRIMARY_CENTS } : charge));
+    const listed = new Map([
+      ["pi_primary", [{ id: "re_primary_dashboard", amount: PRIMARY_CENTS, status: "succeeded" }]],
+      ["pi_sup", [{ id: "re_other_door", amount: OTHER_DOOR_CENTS, status: "succeeded" }]],
+    ]);
+    const both: RepairFacts = { operation, payment, charges: repairChargeFacts(payment, charges as never, listed) };
+    const owed = deadCardRefundStillOwed(payment, operation.id);
+    expect(owed).toMatchObject({ ownCents: SUPERSEDED_CENTS, owedCents: 4_500 });
+    const sized = { paymentId: "p-1", amountCents: SUPERSEDED_CENTS, refundedAmountCents: OTHER_DOOR_CENTS };
+    // One classification for the three callers (`INV-SSOT`): the close's refusal reads it as Paid another way's test does.
+    expect(supersededCloseShortfall(sized, "p-1", owed)).toBe("both-short");
+    expect(deadRowSettleHint({ type: operation.type, paymentId: "p-1", paymentTransaction: sized }, owed)).toBe(SUPERSEDED_CHARGE_GAP_HINT);
+    const decision = planOwedShrink(both);
+    expect(decision.kind).toBe("write");
+    if (decision.kind !== "write") return;
+    expect(decision.change).toMatchObject({ toAmountCents: 4_500, gapCents: OTHER_DOOR_CENTS });
+    expect(decision.next).toContain("close the row with Paid another way");
+    // MUTATION: the payment shorter than the charge is C's, in A's own refusal too.
+    const shorter = paymentOf(operation, refunds, { refundedAmountCents: PRIMARY_CENTS + OTHER_DOOR_CENTS + 1_500 });
+    const shorterFacts: RepairFacts = { operation, payment: shorter, charges: repairChargeFacts(shorter, charges as never, listed) };
+    expect(supersededCloseShortfall(sized, "p-1", deadCardRefundStillOwed(shorter, operation.id))).toBe("payment-short");
+    expect(reasonsOf(planOwedShrink(shorterFacts))).toContain("lowering the refund to that would still not let Paid another way close it");
+    expect(reasonsOf(planOwedShrink(shorterFacts))).toContain("issue #5656");
+  });
+
   describe("review finding 3: a gap refund the app gives to another card refund", () => {
     // An edit review's refund row raised after the superseded row, with an exact $20.00 slice on the old charge; its
     // refund went back and closed it. The refund is that row's, so it paid the review's debt, not this one.
@@ -390,16 +431,25 @@ describe("procedure A, decided: lower a superseded refund to what its charge hol
       const reasons = reasonsOf(planOwedShrink(withReviewRow()));
       expect(reasons).toContain("Up to 20.00 of the 20.00 gap went back as refunds the app gives to other card refunds");
       expect(reasons).toContain("Given to other card refunds on this booking: re_review 20.00 (card refund op-review)");
-      expect(reasons).toContain("--acknowledge-other-refunds");
+      expect(reasons).toContain("--acknowledge-other-refunds 2000");
+    });
+
+    it("review item 3: MUTATION: refuses an acknowledgement of any other share than the one read under the locks", () => {
+      for (const cents of [0, OTHER_DOOR_CENTS - 1, OTHER_DOOR_CENTS + 1]) {
+        const reasons = reasonsOf(planOwedShrink(withReviewRow(), { acknowledgeOtherRefundsCents: cents }));
+        expect(reasons).toContain(`--acknowledge-other-refunds says ${cents} cents, and 2000 cents (20.00) of the gap went back`);
+      }
+      // Where no share went to another row, an acknowledgement of anything is a mismatch too.
+      expect(reasonsOf(planOwedShrink(facts(deadRow()), { acknowledgeOtherRefundsCents: OTHER_DOOR_CENTS }))).toContain("Run it without that flag");
     });
 
     it("writes with it, keeping the acknowledged amount on the change, and says so before applying", () => {
-      const decision = planOwedShrink(withReviewRow(), { acknowledgeOtherRefunds: true });
+      const decision = planOwedShrink(withReviewRow(), { acknowledgeOtherRefundsCents: OTHER_DOOR_CENTS });
       expect(decision.kind).toBe("write");
       if (decision.kind !== "write") return;
       expect(decision.change).toMatchObject({ toAmountCents: 4_500, acknowledgedOwedElsewhereCents: OTHER_DOOR_CENTS,
         gapRefunds: [{ stripeRefundId: "re_review", amountCents: OTHER_DOOR_CENTS, attributedToOperationId: "op-review" }] });
-      expect(decision.says.join(" ")).toContain("Acknowledged (--acknowledge-other-refunds): up to 20.00");
+      expect(decision.says.join(" ")).toContain("Acknowledged (--acknowledge-other-refunds 2000): up to 20.00");
     });
   });
 
@@ -572,7 +622,7 @@ describe("the run: arguments, order, claim and audit", () => {
       entityId: "op-1",
     });
     expect(audit.metadata).toMatchObject({ procedure: "A", change: { fromAmountCents: SUPERSEDED_CENTS, toAmountCents: 4_500 },
-      journal: { obligationKey: "refund-obligation|capture-return|pi_sup", loweredCents: OTHER_DOOR_CENTS }, acknowledgeOtherRefunds: false });
+      journal: { obligationKey: "refund-obligation|capture-return|pi_sup", loweredCents: OTHER_DOOR_CENTS }, acknowledgedOtherRefundsCents: null });
   });
 
   it("procedure A apply on a stored plan writes the lowered plan on the claim, guarded on the plan it read", async () => {
@@ -615,6 +665,15 @@ describe("the run: arguments, order, claim and audit", () => {
     expect(claim.where).not.toHaveProperty("amountCents");
     expect(claim.data).toMatchObject({ status: "SUCCEEDED", lastError: DEAD_CARD_REFUND_REPAIR_CLOSED_MARKER, nextRetryAt: null });
     expect(mocks.createAuditLog.mock.calls[0][0]).toMatchObject({ action: "booking-payment.card-refund.developer-repair-closed", actorMemberId: ACTOR, details: NOTE });
+    // Review item 6: B's audit row carries no acknowledgement; the flag is A's.
+    expect((mocks.createAuditLog.mock.calls[0][0] as { metadata: Record<string, unknown> }).metadata).not.toHaveProperty("acknowledgedOtherRefundsCents");
+  });
+
+  it("review item 6: refuses the acknowledgement with B or C, and a figure that is not whole cents, before anything is read", async () => {
+    await expect(run("B", true, { acknowledgeOtherRefundsCents: 0 })).rejects.toThrow("--acknowledge-other-refunds is for procedure A only.");
+    await expect(run("C", false, { acknowledgeOtherRefundsCents: 0 })).rejects.toThrow("--acknowledge-other-refunds is for procedure A only.");
+    await expect(run("A", false, { acknowledgeOtherRefundsCents: -1 })).rejects.toThrow("whole number of cents");
+    expect(calls).toEqual([]);
   });
 
   it("procedure B keeps the row open on a Xero finding that is more than information, or a Xero dry run that could not be read", async () => {

@@ -19,15 +19,24 @@ describe("parseCardRefundRepairArgs", () => {
       apply: false,
       actorMemberId: null,
       note: null,
-      acknowledgeOtherRefunds: false,
+      acknowledgeOtherRefundsCents: null,
       help: false,
     });
   });
 
   it("reads an apply with its actor, note and acknowledgement", () => {
     expect(
-      parseCardRefundRepairArgs(["--operation", "op_1", "--procedure", "a", "--apply", "--actor", "m_1", "--note", "Checked", "--acknowledge-other-refunds"]),
-    ).toMatchObject({ operationId: "op_1", procedure: "A", apply: true, actorMemberId: "m_1", note: "Checked", acknowledgeOtherRefunds: true });
+      parseCardRefundRepairArgs(["--operation", "op_1", "--procedure", "a", "--apply", "--actor", "m_1", "--note", "Checked", "--acknowledge-other-refunds", "2000"]),
+    ).toMatchObject({ operationId: "op_1", procedure: "A", apply: true, actorMemberId: "m_1", note: "Checked", acknowledgeOtherRefundsCents: 2_000 });
+  });
+
+  it("review item 3: the acknowledgement takes the share in whole cents, never a bare yes", () => {
+    expect(parseCardRefundRepairArgs(["--acknowledge-other-refunds", "0"])).toMatchObject({ acknowledgeOtherRefundsCents: 0 });
+    expect(() => parseCardRefundRepairArgs(["--operation", "op_1", "--acknowledge-other-refunds"])).toThrow("--acknowledge-other-refunds needs");
+    expect(() => parseCardRefundRepairArgs(["--acknowledge-other-refunds", "--apply"])).toThrow("--acknowledge-other-refunds needs");
+    for (const value of ["20.00", "-5", "yes", "1e3"]) {
+      expect(() => parseCardRefundRepairArgs(["--acknowledge-other-refunds", value])).toThrow("whole number of cents");
+    }
   });
 
   it.each([
@@ -36,6 +45,7 @@ describe("parseCardRefundRepairArgs", () => {
     ["--actor", ["--operation", "op_1", "--actor", "--note", "why"]],
     ["--booking", ["--booking", "--apply"]],
     ["--procedure", ["--operation", "op_1", "--procedure", "--apply"]],
+    ["--acknowledge-other-refunds", ["--operation", "op_1", "--acknowledge-other-refunds", "--apply"]],
   ])("refuses %s followed by another flag instead of a value", (flag, argv) => {
     expect(() => parseCardRefundRepairArgs(argv)).toThrow(`${flag} needs`);
   });

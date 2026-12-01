@@ -536,9 +536,11 @@ let raisedSeconds = 0;
       await refusal("is not the card payment the refund names");
       await prisma.paymentTransaction.update({ where: { id: SUPERSEDED_TXN }, data: { stripePaymentIntentId: SUPERSEDED_INTENT } });
 
-      // The payment as a whole holds less than the charge does: lowering the row would still not let the close through.
+      // The payment as a whole holds less than the charge does: lowering the row would still not let the close through,
+      // so it is C's (delta review 1: `supersededCloseShortfall`, `payment-short`), as Paid another way's refusal says.
       await prisma.payment.update({ where: { id: PAYMENT_ID }, data: { refundedAmountCents: PRIMARY_CENTS + SUPERSEDED_CENTS - HELD_CENTS + 1_000 } });
-      await refusal("would not leave it owing exactly what its charge holds");
+      await refusal("lowering the refund to that would still not let Paid another way close it");
+      await expect(bankClose(HELD_CENTS - 1_000)).rejects.toMatchObject({ status: 409, message: copy.SUPERSEDED_PAYMENT_GAP_CLOSE_REFUSAL });
       await prisma.payment.update({ where: { id: PAYMENT_ID }, data: { refundedAmountCents: OTHER_DOOR_CENTS } });
 
       // Another refund on the charge failed later and has still to go back to the card.
@@ -631,11 +633,18 @@ let raisedSeconds = 0;
       expect(refused.messages.join(" ")).toContain(`${OTHER_DOOR_REFUND} 20.00 (card refund ${review.id})`);
       await expectUnwritten(before);
 
-      const applied = await repairDeadCardRefund({ operationId, procedure: "A", apply: true, note: NOTE, actorMemberId: MEMBER_ID, acknowledgeOtherRefunds: true,
+      expect(refused.messages.join(" ")).toContain(`--acknowledge-other-refunds ${OTHER_DOOR_CENTS}`);
+      // Review item 3: an acknowledgement of another share than the one read under the locks writes nothing.
+      const wrongShare = await repairDeadCardRefund({ operationId, procedure: "A", apply: true, note: NOTE, actorMemberId: MEMBER_ID, acknowledgeOtherRefundsCents: OTHER_DOOR_CENTS - 1,
+        dependencies: { readXeroFindings: async () => [] } });
+      expect(wrongShare.outcome).toBe("refused");
+      await expectUnwritten(before);
+
+      const applied = await repairDeadCardRefund({ operationId, procedure: "A", apply: true, note: NOTE, actorMemberId: MEMBER_ID, acknowledgeOtherRefundsCents: OTHER_DOOR_CENTS,
         dependencies: { readXeroFindings: async () => [] } });
       expect(applied).toMatchObject({ outcome: "written", change: { toAmountCents: HELD_CENTS, acknowledgedOwedElsewhereCents: OTHER_DOOR_CENTS } });
       const [audit] = await prisma.auditLog.findMany({ where: { entityId: operationId, action: LOWERED }, select: { metadata: true } });
-      expect(audit?.metadata).toMatchObject({ acknowledgeOtherRefunds: true, change: { acknowledgedOwedElsewhereCents: OTHER_DOOR_CENTS } });
+      expect(audit?.metadata).toMatchObject({ acknowledgedOtherRefundsCents: OTHER_DOOR_CENTS, change: { acknowledgedOwedElsewhereCents: OTHER_DOOR_CENTS } });
     });
 
     it("review finding 1: a charge that holds nothing, with the row's debt in the journal: A takes the whole debt with the row, and B then closes it agreeing", async () => {

@@ -106,8 +106,14 @@ describe("the row's hint under Try the card again", () => {
 
   it("MUTATION: a charge that holds what the row has to send while the payment holds less points to procedure C, not A", () => {
     expect(deadRowSettleHint(superseded(0), { ownCents: 10_000, owedCents: 3_000 })).toBe(SUPERSEDED_PAYMENT_SHORT_HINT);
-    // The charge holding less than the row is still A's, whatever the payment reads.
-    expect(deadRowSettleHint(superseded(3_000), { ownCents: 10_000, owedCents: 3_000 })).toBe(SUPERSEDED_CHARGE_GAP_HINT);
+    // The payment holding less than the charge too: lowering the row to the charge would still not settle it.
+    expect(deadRowSettleHint(superseded(3_000), { ownCents: 10_000, owedCents: 3_000 })).toBe(SUPERSEDED_PAYMENT_SHORT_HINT);
+  });
+
+  it("delta review 1: MUTATION: both short, the payment no shorter than the charge, points to procedure A", () => {
+    // The charge holds $70.00 of the row's $100.00, and the payment as a whole $70.00 or more: lowering the row settles both.
+    expect(deadRowSettleHint(superseded(3_000), { ownCents: 10_000, owedCents: 7_000 })).toBe(SUPERSEDED_CHARGE_GAP_HINT);
+    expect(deadRowSettleHint(superseded(3_000), { ownCents: 10_000, owedCents: 8_000 })).toBe(SUPERSEDED_CHARGE_GAP_HINT);
   });
 
   it("one that holds exactly what the row owes is settled on screen, with no developer", () => {

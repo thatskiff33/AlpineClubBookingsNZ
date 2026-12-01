@@ -128,12 +128,15 @@ export interface DeadCardRefundRepairInput {
   /** The member recorded as having applied it; required to apply, a real member, and the audit row's actor. */
   actorMemberId?: string | null;
   /**
-   * Procedure A only: the developer has checked that part of the gap went back
-   * as refunds the app gives to other card refund rows, and that the member
-   * will be refunded that much from the booking in the ordinary way. Without
-   * it, such a gap is refused. Kept on the audit row.
+   * Procedure A only (`--acknowledge-other-refunds <cents>`): the developer has
+   * checked that this share of the gap went back as refunds the app gives to
+   * other card refund rows, and that the member will be refunded that much
+   * from the booking in the ordinary way. It must equal the share the
+   * procedure works out under the locks, as its dry run printed it; any other
+   * figure, or none where there is a share, is refused. Refused with B and C.
+   * Kept on the audit row.
    */
-  acknowledgeOtherRefunds?: boolean;
+  acknowledgeOtherRefundsCents?: number | null;
   dependencies?: {
     /** Stripe's refunds on one card charge; throws where Stripe cannot be read in full. */
     listStripeRefunds?: (paymentIntentId: string) => Promise<RepairStripeRefund[]>;
@@ -267,6 +270,11 @@ export async function repairDeadCardRefund(input: DeadCardRefundRepairInput): Pr
   const apply = input.apply === true;
   const note = input.note?.trim() ?? "";
   if (procedure === "C" && apply) throw new Error("Procedure C only reports. It never writes, so it takes no --apply.");
+  const acknowledgeOtherRefundsCents = input.acknowledgeOtherRefundsCents ?? null;
+  if (acknowledgeOtherRefundsCents !== null && procedure !== "A") throw new Error("--acknowledge-other-refunds is for procedure A only.");
+  if (acknowledgeOtherRefundsCents !== null && !(Number.isSafeInteger(acknowledgeOtherRefundsCents) && acknowledgeOtherRefundsCents >= 0)) {
+    throw new Error("--acknowledge-other-refunds takes a whole number of cents, 0 or more.");
+  }
   if (apply && note === "") throw new Error("Say why this repair is being applied: --note is required with --apply.");
   const actorMemberId = input.actorMemberId?.trim() ?? "";
   if (apply && actorMemberId === "") throw new Error("Say who is applying this repair: --actor <member id> is required with --apply.");
@@ -302,7 +310,7 @@ export async function repairDeadCardRefund(input: DeadCardRefundRepairInput): Pr
       const charges = await tx.paymentTransaction.findMany({ where: { paymentId: payment.id }, select: REPAIR_CHARGE_SELECT, orderBy: [...LEDGER_ROWS_OLDEST_FIRST] });
       const facts = reportFacts(operation, payment, repairChargeFacts(payment, charges, stripe));
       const repairFacts: RepairFacts = { operation, payment, charges: facts.charges };
-      const decision = procedure === "A" ? planOwedShrink(repairFacts, { acknowledgeOtherRefunds: input.acknowledgeOtherRefunds === true }) : planNothingOwedClose(repairFacts, xeroFindings);
+      const decision = procedure === "A" ? planOwedShrink(repairFacts, { acknowledgeOtherRefundsCents }) : planNothingOwedClose(repairFacts, xeroFindings);
       if (decision.kind === "refuse") return refused(decision.reasons, facts);
       if (decision.kind === "nothing") return { ...base, outcome: "nothing-to-do" as const, messages: [decision.reason], next: decision.next, change: null, ...facts };
       const { change } = decision;
@@ -354,7 +362,8 @@ export async function repairDeadCardRefund(input: DeadCardRefundRepairInput): Pr
           metadata: {
             operationId: operation.id, bookingId: operation.bookingId, paymentId: payment.id, operationType: operation.type, procedure, change, owed: facts.owed, charges: facts.charges,
             journal: debt.kind === "lower" ? { obligationKey: debt.obligationKey, eventKey: debt.eventKey, openCents: debt.openCents, loweredCents: debt.cents } : null,
-            acknowledgeOtherRefunds: input.acknowledgeOtherRefunds === true,
+            // Procedure A only (review item 6): the share of the gap the developer acknowledged, as checked under the locks.
+            ...(change.kind === "owed-lowered" ? { acknowledgedOtherRefundsCents: acknowledgeOtherRefundsCents } : {}),
           },
         },
         tx,
