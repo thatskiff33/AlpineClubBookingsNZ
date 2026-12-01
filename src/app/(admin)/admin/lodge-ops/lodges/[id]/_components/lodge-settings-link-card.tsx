@@ -30,7 +30,7 @@ export function LodgeSettingsLinkCard({
   return (
     <Card>
       <CardHeader className="pb-2">
-        <CardTitle className="flex items-center gap-2 text-base">
+        <CardTitle headingLevel={2} className="flex items-center gap-2 text-base">
           <Icon className="h-4 w-4" />
           {title}
         </CardTitle>

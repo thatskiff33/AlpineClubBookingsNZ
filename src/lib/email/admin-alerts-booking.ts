@@ -37,6 +37,7 @@ import { waitlistOfferAlertNote, type WaitlistOfferEmailOutcome } from "@/lib/wa
 import { renderEmailHtml } from "@/lib/email-theme";
 import { emailCalendarDay, emailClubDateTime } from "@/lib/email-templates-club-time";
 import type { ClubFormat } from "@/lib/club-format";
+import { getAppBaseUrl } from "@/lib/app-url";
 
 // N-02: Admin alert - new booking
 export async function sendAdminNewBookingAlert(data: {
@@ -316,7 +317,7 @@ export async function sendAdminBookingChangeRequestAlert(data: {
   reason: string | null;
   requestId: string;
 }) {
-  const reviewUrl = `${process.env.NEXTAUTH_URL || "http://localhost:3000"}${buildBookingRequestsHref(
+  const reviewUrl = `${getAppBaseUrl()}${buildBookingRequestsHref(
     "changes",
     { requestId: data.requestId },
   )}`;
@@ -353,7 +354,7 @@ export async function sendAdminBookingRequestPendingEmail(data: {
   checkOut: Date;
   guestCount: number;
 }) {
-  const baseUrl = process.env.NEXTAUTH_URL || "http://localhost:3000";
+  const baseUrl = getAppBaseUrl();
   const reviewUrl = `${baseUrl}${buildBookingRequestsHref("public", {})}`;
 
   await sendToAdmins({
@@ -383,7 +384,7 @@ export async function sendAdminBookingRequestQuoteAcceptedEmail(data: {
   checkOut: Date;
   guestCount: number;
 }) {
-  const baseUrl = process.env.NEXTAUTH_URL || "http://localhost:3000";
+  const baseUrl = getAppBaseUrl();
   const reviewUrl = `${baseUrl}${buildPublicBookingRequestsHref("ACCEPTED")}`;
   await sendToAdmins({
     subject: `Quote accepted, ready for approval: ${data.requesterName}`,
@@ -404,7 +405,7 @@ export async function sendAdminBookingRequestHoldExpiredEmail(data: {
 },
   format: ClubFormat,
 ) {
-  const baseUrl = process.env.NEXTAUTH_URL || "http://localhost:3000";
+  const baseUrl = getAppBaseUrl();
   const reviewUrl = `${baseUrl}${adminHref("bookings")}`;
 
   await sendToAdmins({
@@ -450,7 +451,7 @@ export async function sendAdminBookingRequestHoldCancelledEmail(data: {
 },
   format: ClubFormat,
 ): Promise<AdminAlertRecipientsResult> {
-  const baseUrl = process.env.NEXTAUTH_URL || "http://localhost:3000";
+  const baseUrl = getAppBaseUrl();
   const reviewUrl = `${baseUrl}${adminHref("bookings")}`;
 
   return sendToAdmins({
@@ -498,7 +499,7 @@ export async function sendAdminSplitSettlementUnpaidAlert(data: {
 },
   format: ClubFormat,
 ) {
-  const baseUrl = process.env.NEXTAUTH_URL || "http://localhost:3000";
+  const baseUrl = getAppBaseUrl();
   const reviewUrl = `${baseUrl}${adminHref("bookings")}`;
 
   await sendToAdmins({
@@ -552,7 +553,7 @@ export async function sendAdminSplitSettlementCancelledAlert(data: {
 },
   format: ClubFormat,
 ): Promise<AdminAlertRecipientsResult> {
-  const baseUrl = process.env.NEXTAUTH_URL || "http://localhost:3000";
+  const baseUrl = getAppBaseUrl();
   const reviewUrl = `${baseUrl}${adminHref("bookings")}`;
 
   return sendToAdmins({
@@ -597,7 +598,7 @@ export async function sendAdminSchoolManualInvoiceEmail(data: {
 },
   format: ClubFormat,
 ) {
-  const baseUrl = process.env.NEXTAUTH_URL || "http://localhost:3000";
+  const baseUrl = getAppBaseUrl();
   const reviewUrl = `${baseUrl}${buildBookingRequestsHref("public", {})}`;
 
   await sendToAdmins({
@@ -658,7 +659,7 @@ export async function sendAdminWholeLodgeManualInvoiceEmail(data: {
 },
   format: ClubFormat,
 ) {
-  const baseUrl = process.env.NEXTAUTH_URL || "http://localhost:3000";
+  const baseUrl = getAppBaseUrl();
   const reviewUrl = `${baseUrl}${buildBookingRequestsHref("public", {})}`;
 
   await sendToAdmins({

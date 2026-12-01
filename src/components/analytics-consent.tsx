@@ -150,20 +150,18 @@ function readLoadedDocumentNonce(): string | undefined {
 }
 
 /**
- * Create `window.dataLayer` and the `gtag` shim if they do not exist yet, and return
- * the shim.
- *
- * This is the inline bootstrap snippet Google documents, moved into the bundle. A
- * push made before `gtag/js` loads is not lost: the library reads the existing array
- * on load and replays it in order, which is the whole reason the documented snippet
- * runs before the loader tag.
+ * Create `window.dataLayer` and the `gtag` shim if missing, and return the shim: the
+ * inline snippet Google documents, moved into the bundle. `gtag/js` replays pushes
+ * made before it loads. It acts only on an `Arguments` entry and silently skips an
+ * array, so a rest-parameter shim sends nothing at all.
  */
 function ensureGtag(): (...args: unknown[]) => void {
   window.dataLayer = window.dataLayer ?? [];
   if (!window.gtag) {
-    window.gtag = function gtag(...args: unknown[]) {
-      window.dataLayer?.push(args);
-    };
+    window.gtag = function gtag() {
+      // eslint-disable-next-line prefer-rest-params -- gtag.js ignores an array; it needs the Arguments object.
+      window.dataLayer?.push(arguments);
+    } as (...args: unknown[]) => void;
   }
   return window.gtag;
 }

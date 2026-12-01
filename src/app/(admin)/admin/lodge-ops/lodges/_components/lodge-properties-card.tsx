@@ -57,7 +57,7 @@ export function LodgePropertiesCard<T extends ListedLodge>({
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="flex items-center gap-2">
+        <CardTitle headingLevel={2} className="flex items-center gap-2">
           <Building2 className="h-5 w-5" />
           Lodge properties
         </CardTitle>

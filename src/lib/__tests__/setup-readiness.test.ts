@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { configuredAppOrigin } from "@/config/app-origin";
 import {
   LEGACY_POSIX_RULE_NAMES,
   runtimeCanonicalName,
@@ -304,6 +305,35 @@ describe("setup-readiness", () => {
       .find((check) => check.id === "database-role")?.status).toBe("warning");
     expect(readiness.status).toBe("warning");
     expect(readiness.summary.blocked).toBe(0);
+  });
+
+  // #5499: readiness and link building must judge NEXTAUTH_URL by one rule. If
+  // they drift, readiness passes while every email link silently falls back to
+  // localhost, or blocks a setting the links would have used.
+  it.each([
+    "https://club.example.org/",
+    "https://club.example.org/bookings/",
+    "not-a-url",
+    "ftp://club.example.org",
+    "javascript:alert(1)",
+    "https://",
+  ])("calls NEXTAUTH_URL %j valid exactly when links get an origin from it", (setting) => {
+    const original = process.env.NEXTAUTH_URL;
+    process.env.NEXTAUTH_URL = setting;
+    try {
+      const readiness = buildSetupReadiness({
+        env: { ...baseEnv, NEXTAUTH_URL: setting },
+        configDir: makeConfigDir(),
+        database: completeDatabase,
+      });
+      const check = readiness.categories.flatMap((category) => category.checks)
+        .find((candidate) => candidate.id === "runtime-env");
+      expect(JSON.stringify(check).includes("NEXTAUTH_URL must be a valid http(s) URL"))
+        .toBe(configuredAppOrigin() === null);
+    } finally {
+      if (original === undefined) delete process.env.NEXTAUTH_URL;
+      else process.env.NEXTAUTH_URL = original;
+    }
   });
 
   it("reminds the wizard about a data key without requiring it to boot", () => {
