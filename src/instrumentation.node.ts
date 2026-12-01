@@ -1458,6 +1458,24 @@ export async function register() {
 
     logger.info({ job: "email-retry" }, "Scheduled email retry (every 30 minutes)");
 
+    // #5517: read the club's bounce mailbox, when one is named, at :10 and :40.
+    let isBounceMailboxRunning = false;
+    cron.default.schedule("10,40 * * * *", async () => {
+      if (isBounceMailboxRunning) return;
+      isBounceMailboxRunning = true;
+      try {
+        const checkInId = Sentry.captureCheckIn({ monitorSlug: "bounce-mailbox", status: "in_progress" }, sentryCronMonitorConfig("10,40 * * * *", { checkinMargin: 10, maxRuntime: 10 }));
+        const { runBounceMailboxJob } = await import("./lib/email/bounce-mailbox-job");
+        const { runRecordedCronTask } = await import("./lib/cron-recorded-task");
+        const outcome = await runRecordedCronTask({ jobName: "bounce-mailbox", work: () => runBounceMailboxJob(), statusFor: (result) => result.status, onFailure: (err, message) => reportCronError({ tag: "bounce-mailbox", err, message }) });
+        Sentry.captureCheckIn({ checkInId, monitorSlug: "bounce-mailbox", status: outcome.ok ? "ok" : "error" });
+      } catch (err) {
+        reportCronError({ tag: "bounce-mailbox", err, message: "Error starting the bounce mailbox check" });
+      } finally {
+        isBounceMailboxRunning = false;
+      }
+    });
+
     // Cron job - Complete bookings. Fires at 01:00 in the CLUB's timezone via
     // the timezone option below; the exact fire time is NOT load-bearing.
     // Transitions PAID bookings to COMPLETED once their check-out date has fully

@@ -78,6 +78,12 @@ permanent bounce, and from the second temporary bounce (a full mailbox, say).
 - **A "not spam" report**, the recipient moving a club email out of their spam
   folder, changes nothing: no block, no alert (owner decision D5).
 
+Where the bounce comes from depends on how the club sends email. Amazon SES
+reports bounces and complaints to the site by itself. Any other mail server
+emails a "delivery failed" message back to a mailbox instead, which the site
+reads only if you name that mailbox (see
+[Read bounces from your mailbox](#read-bounces-from-your-mailbox)).
+
 To lift a block, choose **Clear** on its row under **Active suppressions**, once
 the member asks to receive email again or the address is fixed. Clearing needs
 Support & System edit. Exhausted failures to that address then show whatever
@@ -138,6 +144,61 @@ sending to that address and reports that it declined. The app does not treat
 that as a new bounce or complaint, and the email still shows as sent here. If
 a member is not getting email and is not blocked on this page, check the
 service's own suppression list and clear the address there.
+
+### Read bounces from your mailbox
+
+If the club sends through an ordinary mailbox account or its web host's mail
+server, bounces come back as "delivery failed" emails to a mailbox (usually
+the address the site sends from). Name that mailbox in the **Bounce mailbox**
+card at the bottom of this page, and every 30 minutes the site reads it and
+handles each bounce as described in
+[Blocked addresses](#blocked-addresses-bounces-and-complaints).
+
+1. Choose **Set up** (a Full Admin only, after a recent sign-in: the password
+   is sent to the server you name).
+2. Enter the mail server's IMAP name (such as `mail.example.org`), the
+   encryption (**TLS** on port 993 unless your host says otherwise), the
+   mailbox's user name and password, and the folder bounces arrive in
+   (usually `INBOX`). Then **Save**. The user needs to be allowed to mark
+   messages in that folder as read, which an ordinary mailbox account is; a
+   shared or delegated mailbox may need that permission added.
+3. The card shows when the mailbox was last checked and what happened. If it
+   says it could not reach the server, sign in, or find the folder, check those
+   details with your mail host. It also shows how many messages in the mailbox
+   were not bounce reports.
+
+What the site does with the mailbox, and what it does not:
+
+- It marks each bounce report it has handled as read, so you can see in the
+  mailbox which bounces the site has dealt with. That is the only change it
+  makes: nothing is moved or deleted, and no other message is marked. It also
+  remembers which messages it has read, so marking a report unread again does
+  not make it count twice.
+- It opens only standard delivery-failure reports. Of other mail it reads
+  only the line saying what kind of message it is, leaves it as it was, and
+  counts it. The card shows that count ("14 messages in this mailbox were not
+  bounce reports"), so you can tell when the mailbox is collecting replies or
+  other mail someone should read. Only the number is kept: not who sent a
+  message, its subject or anything in it. The count starts again when you
+  name a different server, user name or folder.
+- A report about an email the site did not send is marked as read and changes
+  nothing else.
+- If the mail server will not let the site mark a message as read, bounces
+  are still handled; the reports just stay unread in the mailbox. Ask your
+  mail host to let that user mark messages as read.
+- It looks only at mail that arrived in the last 30 days, and a bounce counts
+  only for an email the site sent within those 30 days, to the address the
+  report names. A forged "bounce" from someone else cannot block a member.
+- One known limit (owner decision, 30 Nov 2026): a report counts only when it
+  returns the id the site recorded for the email. Rarely, when the site
+  re-sends an email that was stuck and the first attempt has already been
+  settled, it keeps no id for that copy. A bounce of that copy read from the
+  mailbox changes nothing. The address is still blocked by the next bounce of
+  an email the site did record. Amazon SES reports are not affected.
+- Warnings that a server is still trying ("delayed") change nothing. Spam
+  complaints are not reported this way.
+- Changing the server or user name needs the password again. **Turn off
+  bounce reading** removes the password and stops the reading.
 
 ### Deal with an exhausted email failure
 
@@ -257,9 +318,14 @@ from this page.
 
 ## Settings reference
 
-This is a monitoring page; its one setting is the relay service's bounce-report
-secret ([Connect bounce reports from your mail service](#connect-bounce-reports-from-your-mail-service)).
-The figures it shows:
+This is a monitoring page with two settings, both Full Admin only: the relay
+service's bounce-report secret
+([Connect bounce reports from your mail service](#connect-bounce-reports-from-your-mail-service)),
+and the **Bounce mailbox**
+([Read bounces from your mailbox](#read-bounces-from-your-mailbox)): mail
+server, port, encryption (TLS or STARTTLS, never unencrypted), user name,
+password and folder. With no mailbox named, bounces are not read from a
+mailbox. The figures it shows:
 
 | Section | Key figures | Action available |
 | --- | --- | --- |
@@ -288,6 +354,10 @@ The figures it shows:
 | Lots of exhausted failures at once | A provider outage or misconfiguration | Check email delivery config in [`../../CONFIGURATION.md`](../../CONFIGURATION.md#email-delivery); once resolved, try again the rows that offer it and archive the rest |
 | The list says it shows only the newest 200 | More than 200 exhausted failures exist | Work through and archive the newest; **Total exhausted** is the true figure |
 | Figures look stale | The page snapshots on load | Click **Refresh** |
+| Members' addresses that bounce keep being emailed, and the club does not use Amazon SES | No bounce mailbox is named | Name it in the **Bounce mailbox** card |
+| The **Bounce mailbox** card says the last check could not sign in | The password changed, or was stored under an encryption key the site no longer has | Choose **Edit** and enter the password again |
+| The **Bounce mailbox** card says it could not reach the server | Wrong server name or port, the server is down, or the name points at a private network address, which is refused | Check the details with your mail host |
+| A bounce arrived but nothing changed | It was a delay warning, was not a standard delivery-failure report, or was about an email sent more than 30 days ago or to a different address | Nothing to fix; clear or block the address by hand if needed |
 
 ## Related links
 

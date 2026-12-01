@@ -119,7 +119,7 @@ describe("bookingHasAnySupplementaryInvoiceEvidence", () => {
   });
 });
 
-describe("#5528 (INV-PAY-167): the change invoices the booking page's Internet Banking card names", () => {
+describe("#5528 (INV-PAY-169): the change invoices the booking page's Internet Banking card names", () => {
   it("names a raised bank invoice by its linked number, falling back to its Xero id", async () => {
     data.operations = [operation("BookingModification", "mod", "raised"), operation("BookingModification", "mod", "unnumbered", { xeroObjectNumber: null })];
     data.links = [{ ...link("BookingModification", "mod", "raised"), xeroObjectNumber: "INV-0042" }];

@@ -15,7 +15,7 @@ import { InternetBankingPaymentCard } from "../_components/internet-banking-paym
 import { loadBookingDetailChangeInvoices } from "../_lib/booking-detail-change-invoices";
 
 /**
- * #5528 (`INV-PAY-167`, owner decision 27 Nov 2026, "invoice to follow"): the
+ * #5528 (`INV-PAY-169`, owner decision 27 Nov 2026, "invoice to follow"): the
  * member's Internet Banking card. Its amount due is the primary invoice's, so
  * the primary number stays beside it; a change billed on a supplementary
  * invoice is named once Xero has raised it, and said to follow until then, in
@@ -37,7 +37,7 @@ async function render(changeInvoices: BookingChangeInvoices) {
   }));
 }
 
-describe("the booking page's Internet Banking card names a change's own invoice (#5528, INV-PAY-167)", () => {
+describe("the booking page's Internet Banking card names a change's own invoice (#5528, INV-PAY-169)", () => {
   it("before Xero raises it: says it will follow, in the email's wording, and names no change invoice", async () => {
     const html = await render({ invoiceNumbers: [], awaitingInvoice: true });
     expect(html).toContain(CHANGE_INVOICE_FOLLOWS_SENTENCE);

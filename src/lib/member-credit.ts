@@ -30,6 +30,8 @@ import { buildXeroIdempotencyKey, startXeroSyncOperation } from "@/lib/xero-sync
 import { XERO_OUTBOX_APPLIED_CREDIT_DEALLOCATION_TYPE } from "@/lib/xero-operation-outbox-payload";
 import { repairLegacyAppliedCreditNoteAllocationsForBooking } from "@/lib/xero-applied-credit-allocation-repair";
 import { assertNoAppliedCreditDeallocationFence } from "@/lib/xero-applied-credit-operation-serialization";
+import { handBackRestoredCashCredit, markCashSlicesReturning, type CashReturnClearing } from "@/lib/xero-cash-credit-slices";
+import { loadBookingClearingCoverage } from "@/lib/invoice-clearing-amount";
 import {
   assertGrantAccountMatchesAmount,
   assertMatchingIdempotentAdjustmentRequest,
@@ -511,7 +513,7 @@ export async function giveBackAppliedCredit(
   const givenBackCents = Math.max(0, Math.min(appliedCreditCents, await giveBackCentsOf(appliedCreditCents, payment)));
   if (givenBackCents <= 0) return { appliedCreditCents, givenBackCents: 0, payment };
 
-  await tx.memberCredit.create({
+  const givenBack = await tx.memberCredit.create({
     data: {
       memberId,
       amountCents: givenBackCents,
@@ -522,6 +524,7 @@ export async function giveBackAppliedCredit(
     },
   });
   await syncBookingLedgerCredits({ bookingId, store: tx });
+  await markCashSlicesReturning(tx, { bookingId, cents: givenBackCents, creditRowId: givenBack.id, cause: "give-back" }); // #5204
 
   // Never on a CANCELLED booking: its invoice stands as the cancellation left
   // it, and releasing credit allocated against it would reopen it with an
@@ -536,7 +539,8 @@ export async function giveBackAppliedCredit(
       where: { appliedToBookingId: bookingId },
       _sum: { amountCents: true },
     });
-    const targetAppliedCents = appliedCreditCents - givenBackCents;
+    // #5204: overpayment cents still held cover their share; the hand-back above took them first.
+    const targetAppliedCents = appliedCreditCents - givenBackCents - (await loadBookingClearingCoverage(tx, bookingId)).xeroAllocatedCashCreditCents;
     if ((allocated._sum.amountCents ?? 0) > targetAppliedCents) {
       const correlationKey = buildXeroIdempotencyKey(
         "booking", bookingId, "applied-credit-deallocation", targetAppliedCents, "v1"
@@ -607,7 +611,8 @@ export async function applyCreditToBooking(
  * the tiered restore amount so the applied-credit slice is penalised by the same
  * cancellation tier as the card slice. When omitted, the FULL applied total is
  * restored — the payment-reconciliation `capacity_failed` system void relies on
- * this default (a system void must never penalise the member).
+ * this default (a system void must never penalise the member). `cashReturn`
+ * (#5204): set only by a caller that raises its own clearing note afterwards.
  *
  * Idempotency (#1636): the restore row carries `restoredFromBookingId = bookingId`,
  * a nullable-unique key that only this function sets, so at most ONE restore row
@@ -634,7 +639,8 @@ export async function restoreCreditFromBooking(
   memberId: string,
   bookingId: string,
   tx?: Prisma.TransactionClient,
-  restoreAmountCentsOverride?: number
+  restoreAmountCentsOverride?: number,
+  cashReturn?: CashReturnClearing,
 ): Promise<number> {
   const db = tx || prisma;
   // #3792: the member ledger lock, before the read, so the inbound Xero
@@ -697,7 +703,7 @@ export async function restoreCreditFromBooking(
   if (inserted.count === 0) {
     return 0;
   }
-
+  await handBackRestoredCashCredit(tx, bookingId, amount, cashReturn); // #5204: overpayment cents go back with it, same tx
   return amount;
 }
 

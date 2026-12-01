@@ -552,6 +552,12 @@ for recipients, data flows and enablement; they do not keep recipient lists.
   Only the secret of the service `EMAIL_RELAY_SERVICE` declares is ever read
   to check a report. The page lists every stored one, stranded or not, and a
   Full Admin can remove any of them there.
+- `bounce-mailbox` — the password of the mailbox the bounce job reads (#5517).
+  Stranding it stops bounce reading until a Full Admin re-enters it under
+  Admin → System → Email deliverability. The server, user name and folder
+  live in `BounceMailboxSettings`; changing the server or user name requires
+  the password again in the same save, so a stored password is never sent to
+  a server it was not entered for.
 - `stripe` — secret key, publishable key, webhook signing secret (#2082).
 - `google` — OAuth client id and secret, plus a non-secret `verified_at`
   marker (#2087).

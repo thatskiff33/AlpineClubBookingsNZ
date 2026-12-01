@@ -10,6 +10,7 @@ import type { Prisma } from "@prisma/client";
 import { CREDIT_LOT_USE_ORDER, freeCreditLots, type AppliedCreditLot } from "./xero-applied-credit-plan";
 import { creditLotWhere } from "./xero-applied-credit-slice-lookup";
 import { writtenDownCentsByMemberAndNote } from "./xero-credit-note-write-down";
+import { cashCentsDrawnByLot } from "./xero-cash-credit-slices";
 
 /** A member's lots, each with its free credit, and the member's net write-down per note. */
 export interface MemberFreeCreditLots {
@@ -20,11 +21,14 @@ export interface MemberFreeCreditLots {
 /**
  * Per member: every positive lot that is not a convergence row, in
  * `CREDIT_LOT_USE_ORDER` (oldest first, ties by `id`), with its free credit - the
- * amount less the slices other bookings drew from it, less its note's net
- * write-down. `exceptBookingId` sets that booking's own slices aside: the engine's
- * retry re-plans the booking's whole applied amount, so counting its own committed
- * slices would read its lots as consumed (see `gatherAppliedCreditLots`). Three
- * reads, whatever the number of members. A member with no lot maps to empty lists.
+ * amount less the slices other bookings drew from it (credit-note slices, and
+ * #5204's overpayment slices held or on their way back, and the cents a
+ * restoration handed back to one), less its note's net write-down.
+ * `exceptBookingId` sets that booking's own slices aside (its overpayment cents
+ * on their way back stay counted): the engine's retry re-plans the booking's
+ * whole applied amount, so counting its own committed slices would read its
+ * lots as consumed (see `gatherAppliedCreditLots`). Six reads, whatever the
+ * number of members. A member with no lot maps to empty lists.
  */
 export async function loadFreeCreditLots(
   db: Prisma.TransactionClient,
@@ -38,7 +42,8 @@ export async function loadFreeCreditLots(
     // `type` and `openingCreditBatchId` are read for the mint's account mapping
     // (#2717, #4988) — see `mintSliceMappingKey`. Blue/green runtime-prep: name
     // only what is read.
-    select: { id: true, memberId: true, amountCents: true, type: true, xeroCreditNoteId: true, openingCreditBatchId: true },
+    // #5204: `xeroCashCreditId` decides that a lot is spent from its overpayment, never minted.
+    select: { id: true, memberId: true, amountCents: true, type: true, xeroCreditNoteId: true, openingCreditBatchId: true, xeroCashCreditId: true },
     orderBy: [...CREDIT_LOT_USE_ORDER],
   });
 
@@ -51,6 +56,9 @@ export async function loadFreeCreditLots(
     _sum: { amountCents: true },
   });
   const allocatedById = new Map(allocated.map((a) => [a.memberCreditId, a._sum.amountCents ?? 0]));
+  // #5204: and what each row gave to overpayment slices, or handed back to one.
+  const cashDrawn = await cashCentsDrawnByLot(db, positiveLots.map((l) => l.id), options);
+  for (const [id, cents] of cashDrawn) allocatedById.set(id, (allocatedById.get(id) ?? 0) + cents);
 
   // #4219: credit written down because its note was used outside the app is gone.
   const writtenDown = await writtenDownCentsByMemberAndNote(

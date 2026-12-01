@@ -827,9 +827,9 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
   re-allocated, from what its row recorded.
 - **One size**, `unpaidInvoiceClearingAmountCents`: `max(0, finalPrice +
   changeFee − Xero-allocated applied credit)`, never the credit-reduced payment
-  amount (#1597). Only credit allocated to the invoice as a Xero credit note is
-  subtracted; the 100% local restore does not double-count. Gated on an ISSUED
-  invoice.
+  amount (#1597). Only credit allocated to the invoice in Xero is subtracted,
+  through one loader: credit notes, and the overpayment cents still held
+  ([INV-PAY-167]), never those returning. Gated on an ISSUED invoice.
 - **Only an unpaid hold is released**: one with any payment against its
   invoices is kept ([INV-PAY-107]).
 - One note per booking: the enqueue stands down on the booking's active
@@ -4650,7 +4650,7 @@ and what the primary invoice bills), **`INV-PAY-136`** (the edit's claim),
   allocates (`unallocatedAppliedCents`), never one edit's increase. Nothing
   due: no ask, no invoice. The "Booking Modified" email names it as the
   amount now due (`internetBankingAskNote`), with the payment reference;
-  a linked booking's edit keeps "additional" (`INV-PAY-167`). Nothing is minted.
+  a linked booking's edit keeps "additional" (`INV-PAY-169`). Nothing is minted.
 - **The bill.** After commit, the edit queues the primary invoice unemailed
   (`XERO_INVOICE_EMAIL_ASKED_BY_EDIT`: Xero's email precedes the allocation,
   showing the gross; an earlier `PENDING`/`FAILED` create takes it, #5552), then the
@@ -4705,6 +4705,82 @@ and what the primary invoice bills), **`INV-PAY-136`** (the edit's claim),
   `cron-booking-money-census.realdb.test.ts`.
 
 ## INV-PAY-167
+
+**Related:** **`INV-PAY-017`**, **`INV-PAY-019`**, **`INV-PAY-168`**.
+
+- **Credit backed by a Xero overpayment or prepayment is spent as an
+  allocation of that document and handed back when the booking's credit is
+  restored** (#5204; owner, 17 and 18 Nov 2026). It never mints a credit note.
+- **The slice.** One `MemberCreditCashAllocation` per backed lot
+  (`MemberCredit.xeroCashCreditId`) and booking. `heldCents` covers the
+  invoice. `returningCents` is neither cover nor free credit until Xero
+  confirms the removal. `generation` rises on each confirmed change and keys
+  every allocation request (`cashSliceIdempotencyKey`).
+- **The spend**, in the applied-credit allocation or a card booking's
+  invoice operation: read the document, allocate, record it.
+- **The hand-back.** `restoreCreditFromBooking` and the give-back call
+  `markCashSlicesReturning` in the restoring transaction. Held cents move to
+  returning, oldest slice first, up to the cents restored; each is attributed
+  to its restoration row (`MemberCreditCashReturn`) and counted once
+  (`cashCentsDrawnByLot`); one `APPLIED_CREDIT_CASH_RETURN` operation is
+  queued, keyed by that row. Cents the club keeps stay allocated. A zero
+  restore returns nothing; a repeat cancel adds nothing. A captured cancel
+  before the first plan is handed back by that plan.
+- **The return** deletes the allocation in Xero, reads back, clears the
+  returning cents, then re-allocates kept cents under the raised generation.
+  Every step resumes after a crash.
+- **Nothing overtakes it.** While a return on the payment is unfinished, no
+  modification credit note on the booking is built, and no allocation plans a draw only
+  returning cents could fund. A return waits for a running allocation,
+  deallocation, return or card invoice operation on its payment.
+- A return queues a note clearing its cents unless the restore's caller
+  raises one (`callerClearsInvoice`).
+- **Locks.** No new key. Slices are written under `lockMemberCreditLedger`,
+  except the spend's guarded stamp; Xero calls run outside transactions.
+- Pinned by `xero-cash-credit-allocation.test.ts`, `member-credit.test.ts`,
+  `xero-cash-credit-allocation.realdb.test.ts` and
+  `xero-cash-credit-spend-race.realdb.test.ts`.
+
+## INV-PAY-168
+
+**Related:** **`INV-PAY-167`** (the spend and the return), **`INV-PAY-017`**
+(the clearing note), **`INV-INT-025`** (retry authority).
+
+- **An overpayment spend or return Xero would refuse stops for finance and is
+  never worked around** (#5204; owner, 17 and 18 Nov 2026). No credit note is
+  minted in its place, and no clearing note passes a return that has not
+  succeeded.
+- **The refusals**, each a named `lastErrorCode` on a FAILED operation
+  (`xero-cash-credit-refusal.ts`). A spend whose document is on another
+  contact than the invoice (`CASH_CREDIT_CONTACT_MISMATCH`) or no longer holds
+  the cents (`CASH_CREDIT_EXHAUSTED`): both are found by reading the document
+  first, so nothing is pushed. A spend Xero itself refuses
+  (`CASH_CREDIT_SPEND_REFUSED`). A return Xero refuses for a locked or closed
+  period (`CASH_CREDIT_RETURN_PERIOD_LOCKED`) or for any other stated reason
+  (`CASH_CREDIT_RETURN_REFUSED`).
+- **The words.** A locked or closed period reads exactly: "Xero could not
+  return this credit because the accounting period is locked or closed.
+  Finance needs to resolve this in Xero, then retry. The invoice has not been
+  cleared." Any other refusal shows Xero's own reason.
+- **One judgement, two readers.** `cashCreditProblemsForBooking`
+  (`xero-cash-credit-problems.ts`) reads the app's records, never Xero: a
+  return that failed; cents returning with no return left to run; a spend
+  that failed; a document whose later reading is short of the held cents; an
+  allocation still recorded on a returned slice. The finance queue lists each
+  under **Needs attention** and keeps a flagged document listed at a zero
+  balance. The repair check reports `CASH_CREDIT_RETURN_FAILED`,
+  `CASH_CREDIT_SPEND_UNCONFIRMED` and
+  `CASH_CREDIT_XERO_ALLOCATION_UNRESOLVED`.
+- **Retry is an officer's.** The repair check offers the retry of an
+  operation carrying one of these codes but never auto-applies it
+  (`buildRetryAction`), and proposes no clearing note while a return is
+  unfinished or a slice has returning cents.
+- Pinned by `xero-cash-credit-problems.test.ts`,
+  `xero-cash-credit-allocation.test.ts`, `xero-booking-repair.test.ts`,
+  `xero-cash-credits-read.test.ts` and
+  `xero-cash-credit-allocation.realdb.test.ts`.
+
+## INV-PAY-169
 
 **Related:** **`INV-PAY-163`** (the unlinked increase), **`INV-PAY-148`** (the
 organiser's extra invoice), **`INV-LOCKOUT-073`** (the notify choice).

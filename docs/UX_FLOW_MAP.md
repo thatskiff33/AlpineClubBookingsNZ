@@ -759,9 +759,9 @@ Journey: Inspect connection and operations status; open a failed item to follow 
 
 Screen: `/admin/xero/unallocated-payments`.
 
-Shows: Open Xero overpayments and prepayments: date, balance, member or "No member linked", contact link (#5204).
+Shows: Xero overpayments and prepayments: date, balance, member, contact link; failed spends and returns under "Needs attention" (#5204).
 
-Journey: Read the nightly list; finance edit can Refresh from Xero.
+Journey: Read the nightly list; finance edit refreshes from Xero.
 
 [Guide](guides/xero.md#unallocated-payments) · [History](UX_FLOW_HISTORY.md#journey-inventory)
 
@@ -949,7 +949,7 @@ Journey: Export configuration or inspect an import before applying it.
 
 Screen: `/admin/email-deliverability`.
 
-Shows: Email delivery results, retry controls and relay bounce-report secrets.
+Shows: Email delivery results, retry controls, relay bounce-report secrets and the bounce mailbox.
 
 Journey: Filter outcomes and inspect failures before retrying mail. A failed booking confirmation, pre-arrival reminder or guest payment link links to its booking for a fresh copy. Try again warns of possible duplicates.
 

@@ -393,6 +393,7 @@ describe("cash credits", () => {
         totalCents: 12_000,
         remainingCents: 4_500,
         member: { id: "member-7", name: "Aroha Ngata" },
+        problems: [{ kind: "RETURN_FAILED", bookingId: "booking-3", cents: 4_500, message: "Xero refused to return this credit: voided", operationId: "operation-9" }],
       },
     ],
   };

@@ -446,12 +446,14 @@ describe("bed allocation lock topology", () => {
       }
     }
     // The reviewed population: a new caller is a new member-key site.
-    // #3809: the never-captured branch's restore became two calls (tiered
-    // when a reduction refunded the whole card, whole otherwise). Both sit in
-    // the same branch, after its lock(1), lodge key and member key, on the
-    // same `bookingOwner(fresh)` the key was taken for — reviewed, not new.
+    // #3809 split the never-captured branch's restore into two calls (tiered
+    // when a reduction refunded the whole card, whole otherwise). #5204 made
+    // them one again: the one call passes the tier's amount when there is one
+    // (undefined restores whole) and states whether the branch raises its own
+    // clearing note. It still sits after the branch's lock(1), lodge key and
+    // member key, on the same `bookingOwner(fresh)` the key was taken for, so
+    // booking-cancel.ts has five sites — reviewed, not new.
     expect(sites.sort()).toEqual([
-      "src/lib/booking-cancel.ts",
       "src/lib/booking-cancel.ts",
       "src/lib/booking-cancel.ts",
       "src/lib/booking-cancel.ts",
