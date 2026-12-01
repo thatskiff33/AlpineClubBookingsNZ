@@ -2,7 +2,7 @@
 
 import "@testing-library/jest-dom/vitest";
 import { fireEvent, render, screen, waitFor } from "@/lib/__tests__/support/club-time-render";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
  * #5517: the bounce mailbox setup card. What an officer sees with and without
@@ -22,9 +22,13 @@ vi.mock("next-auth/react", () => ({
 
 import { BounceMailboxSection } from "../bounce-mailbox-section";
 
+const REDIRECT_URI = "https://bookings.example.org/api/admin/email-bounce-mailbox/sign-in/callback";
 const CONFIGURED = {
   settings: { host: "mail.club.example.org", port: 993, tls: "IMPLICIT", username: "bounces@club.example.org", folder: "INBOX" },
+  signIn: "PASSWORD",
   password: "set",
+  oauth: null,
+  oauthRedirectUri: REDIRECT_URI,
   lastCheckedAt: "2026-06-30T23:40:00.000Z",
   lastCheckOutcome: "OK",
   lastBouncesApplied: 2,
@@ -32,23 +36,26 @@ const CONFIGURED = {
 };
 const NOT_CONFIGURED = {
   settings: null,
+  signIn: "PASSWORD",
   password: "not-set",
+  oauth: null,
+  oauthRedirectUri: REDIRECT_URI,
   lastCheckedAt: null,
   lastCheckOutcome: null,
   lastBouncesApplied: null,
   nonBounceMessagesSeen: 0,
 };
 
-type Call = { method: string; body: Record<string, unknown> | null };
+type Call = { url: string; method: string; body: Record<string, unknown> | null };
 
 function stubApi(initial: unknown, replies: Array<{ status: number; body: unknown }> = []) {
   const calls: Call[] = [];
   let current = initial;
   vi.stubGlobal(
     "fetch",
-    vi.fn(async (_url: string, init?: RequestInit) => {
+    vi.fn(async (url: string, init?: RequestInit) => {
       const method = init?.method ?? "GET";
-      calls.push({ method, body: init?.body ? JSON.parse(String(init.body)) : null });
+      calls.push({ url, method, body: init?.body ? JSON.parse(String(init.body)) : null });
       const reply = method === "GET" ? { status: 200, body: current } : (replies.shift() ?? { status: 200, body: current });
       if (method !== "GET" && reply.status === 200) current = reply.body;
       return new Response(JSON.stringify(reply.body), { status: reply.status, headers: { "content-type": "application/json" } });
@@ -164,8 +171,100 @@ describe("BounceMailboxSection", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Turn off bounce reading" }));
     expect(calls.some((call) => call.method === "DELETE")).toBe(false);
     fireEvent.click(screen.getByRole("button", { name: "Turn off" }));
-    await screen.findByText("Bounce reading turned off and the password removed.");
+    await screen.findByText("Bounce reading turned off and the saved password or sign-in removed.");
     expect(calls.some((call) => call.method === "DELETE")).toBe(true);
     expect(screen.getByText("No bounce mailbox is set up, so bounces are not read.")).toBeInTheDocument();
   });
 });
+
+/** #5518: a Google Workspace or Gmail, or Microsoft 365 or Outlook, mailbox. */
+describe("BounceMailboxSection with a Google or Microsoft sign-in", () => {
+  const originalLocation = window.location;
+  let assign: ReturnType<typeof vi.fn>;
+
+  const SIGNED_IN = {
+    ...CONFIGURED,
+    settings: { host: "imap.gmail.com", port: 993, tls: "IMPLICIT", username: "bounces@club.example.org", folder: "INBOX" },
+    signIn: "GOOGLE",
+    password: "not-set",
+    oauth: { clientId: "123.apps.googleusercontent.com", tenant: null, access: "set" },
+  };
+
+  beforeEach(() => {
+    assign = vi.fn();
+    Object.defineProperty(window, "location", { configurable: true, value: { ...originalLocation, href: originalLocation.href, assign } });
+  });
+
+  afterEach(() => {
+    Object.defineProperty(window, "location", { configurable: true, value: originalLocation });
+  });
+
+  it("shows the provider, the mailbox and the app, never a secret", async () => {
+    stubApi(SIGNED_IN);
+    renderSection();
+    expect(await screen.findByText("Google Workspace or Gmail")).toBeInTheDocument();
+    expect(screen.getByText("bounces@club.example.org")).toBeInTheDocument();
+    expect(screen.getByText("123.apps.googleusercontent.com")).toBeInTheDocument();
+    expect(screen.getByText("Saved")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Mail server (IMAP)")).not.toBeInTheDocument();
+  });
+
+  it("asks for a new sign-in, not a password, when the access has lapsed", async () => {
+    stubApi({ ...SIGNED_IN, lastCheckOutcome: "SIGN_IN_FAILED" });
+    renderSection();
+    expect(await screen.findByText(/the access was removed or has expired, so sign in again/)).toBeInTheDocument();
+  });
+
+  it("starts a Microsoft sign-in with the club's app, then goes to the provider", async () => {
+    const calls = stubApi(NOT_CONFIGURED, [{ status: 200, body: { authorizationUrl: "https://login.microsoftonline.com/common/oauth2/v2.0/authorize?x=1" } }]);
+    renderSection();
+    fireEvent.click(await screen.findByRole("button", { name: "Set up" }));
+    fireEvent.click(screen.getByLabelText("Microsoft 365 or Outlook"));
+    expect(screen.getByText(REDIRECT_URI)).toBeInTheDocument();
+    const signIn = screen.getByRole("button", { name: "Sign in with Microsoft" });
+    expect(signIn).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("Client id"), { target: { value: "0000-app" } });
+    fireEvent.change(screen.getByLabelText("Client secret"), { target: { value: "app secret" } });
+    fireEvent.change(screen.getByLabelText("Directory (tenant) id or domain"), { target: { value: "club.onmicrosoft.com" } });
+    fireEvent.click(signIn);
+
+    await waitFor(() => expect(assign).toHaveBeenCalledWith("https://login.microsoftonline.com/common/oauth2/v2.0/authorize?x=1"));
+    expect(calls.find((call) => call.method === "POST")).toEqual({
+      url: "/api/admin/email-bounce-mailbox/sign-in",
+      method: "POST",
+      body: { provider: "MICROSOFT", clientId: "0000-app", tenant: "club.onmicrosoft.com", folder: "INBOX", clientSecret: "app secret" },
+    });
+  });
+
+  it("shows the route's reason and stays on the page when the sign-in cannot start", async () => {
+    stubApi(NOT_CONFIGURED, [{ status: 400, body: { error: "Enter the client id of your app registration, without spaces." } }]);
+    renderSection();
+    fireEvent.click(await screen.findByRole("button", { name: "Set up" }));
+    fireEvent.click(screen.getByLabelText("Google Workspace or Gmail"));
+    fireEvent.change(screen.getByLabelText("Client id"), { target: { value: "x" } });
+    fireEvent.click(screen.getByRole("button", { name: "Sign in with Google" }));
+    expect(await screen.findByText("Enter the client id of your app registration, without spaces.")).toBeInTheDocument();
+    expect(assign).not.toHaveBeenCalled();
+  });
+
+  it("shows the callback's result in its own words, and only for a code it knows", async () => {
+    // The real location here: the result is read from the address and taken out of it.
+    Object.defineProperty(window, "location", { configurable: true, value: originalLocation });
+    window.history.replaceState(null, "", "/admin/email-deliverability?bounceMailboxError=token-refused");
+    stubApi(SIGNED_IN);
+    renderSection();
+    expect(
+      await screen.findByText(
+        "The provider would not finish the sign-in. Check the client id, client secret and redirect address in your app registration.",
+      ),
+    ).toBeInTheDocument();
+    expect(window.location.search).toBe("");
+
+    window.history.replaceState(null, "", "/admin/email-deliverability?bounceMailboxError=%3Cb%3Eanything%3C%2Fb%3E");
+    stubApi(SIGNED_IN);
+    renderSection();
+    await screen.findAllByText("Google Workspace or Gmail");
+    expect(screen.queryByText(/anything/)).not.toBeInTheDocument();
+  });
+});
+
