@@ -689,9 +689,12 @@ On a booking, a refund note that Xero says does not exist (one raised in
 another Xero organisation before a reconnect, say) no longer fails the sync: it
 is listed as **Xero has no such note** with a **Retire** button. **Retire**
 opens a dialog naming the connected organisation; tick that it is the club's
-and the note is not in it, then confirm. The app re-checks the connection and
-reads the note once more, then records the link as deleted and recounts the
-refunded total and refund-note cover as for a voided note. Retiring is final.
+and the note is not in it, then confirm (you may be asked to sign in again).
+The app re-checks the connection and reads the note once more, then records
+the link as deleted and recounts the refunded total and refund-note cover as
+for a voided note. Retiring is final. An invoice Xero cannot find is named and
+passed over rather than failing the sync, and a retirement whose recount did
+not finish is listed again with **Finish recount**.
 Opening the dialog and retiring have their own limit of six requests a minute
 ([runbook](../MAINTENANCE.md#find-refund-notes-xero-voided-that-the-app-still-counts-4336), #5233).
 

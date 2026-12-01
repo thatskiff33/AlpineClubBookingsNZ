@@ -1543,20 +1543,21 @@ nothing.
 A refund-note link whose note the connected Xero organisation does not hold
 (a note raised in another organisation before a reconnect) is never retired
 automatically (#5233, owner decision 18 Nov 2026). **Sync from Xero now** on
-the booking lists it instead of failing, and an operator with Finance edit
-access retires it from there after ticking that the named, connected
-organisation is the club's (`retireRefundNoteXeroCannotFind`,
+the booking lists it instead of failing (an invoice Xero cannot find is named
+and passed over, so the list still appears), and an operator with Finance edit
+access retires it from there after a fresh sign-in and ticking that the named,
+connected organisation is the club's (`retireRefundNoteXeroCannotFind`,
 `src/lib/xero-refund-note-not-found.ts`). The retirement refuses unless the
 connection's tenant still matches the one confirmed and one more live read of
-the note answers not found. It then writes the link as DELETED
-(`judgeRefundNoteWrite` always applies it), which on the payment's own role
-releases the pointer as above, marks the note's other links (but not
-account-credit ones, #4347) DELETED as a void reading does, turns off a
-modification note's allocation links as a void does (#5289 A), and recounts
-the payments this lookup finds and those removals decided, as a cancelled reading does. A refund request's note
-(`REFUND_REQUEST_CREDIT_NOTE`) is not one, so its retirement recounts no
-payment, as its void does not. Like a void it is final: a later live reading
-cannot revive the link. `INV-PAY-169`.
+the note answers not found. It then records a DELETED reading through the
+inbound sync's own path: `writeCreditNoteLinks` for the note's links (not
+account-credit ones, #4347), then `recountAfterCreditNoteReading`, which
+`reconcileXeroCreditNote` also calls, so allocations are turned off and every
+payment recounted exactly as after a void. A refund request's note
+(`REFUND_REQUEST_CREDIT_NOTE`) recounts no payment, as its void does not. Like
+a void it is final: a later live reading cannot revive the link, and a later
+sync passes over the retired note (or offers to finish a recount that did not
+finish). `INV-PAY-169`.
 
 A link write that names no Xero status (a retry recording the note as its
 cover, the enqueue's existing-note branch, a repair) can race the void: it

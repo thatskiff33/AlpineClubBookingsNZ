@@ -8842,21 +8842,23 @@ The operator's **Retire** on a note **Sync from Xero now** could not find
 (`retireRefundNoteXeroCannotFind`, `src/lib/xero-refund-note-not-found.ts`,
 `INV-PAY-169`) adds no lock and no lock key (`INV-LOCK-001`, `INV-LOCK-003`
 unchanged). Its connection check and its one live read of the note run before
-any transaction (`INV-INT-003`). It then writes the note's links through
-`upsertXeroObjectLink`, each naming DELETED, one short transaction per link,
-exactly as an inbound reconcile recording a void writes them. The payment's own
-`REFUND_CREDIT_NOTE` link takes the funnel's explicit-void path: the Payment
-row through `lockPaymentForRefundedTotal`, then the link `FOR UPDATE`
-(`keepStoredRefundNoteVoid`), the pointer release in that same transaction
-(`INV-LOCK-002`: Payment, then the link). A `REFUND_REQUEST_CREDIT_NOTE` link,
-and the note's other links (a modification note's, say), lock only their own
-row, as their void does. A modification note's allocation links go off
-through `retireUnlistedCreditNoteAllocations`, the void's own removal (each
-payment's row, then its link). So it races only counterparts a void already races,
-and `judgeRefundNoteWrite` applies DELETED over any stored status. The recount
-after commit is `repairRefundedPaymentBusinessState`, with its own claims, as
-the inbound credit-note sync runs it. A retry after a committed retirement
-repeats the same writes and recount; nothing new is claimed.
+any transaction (`INV-INT-003`). It then records a DELETED reading through the
+inbound sync's own writers, so it races only counterparts a void already
+races. `writeCreditNoteLinks` writes the note's links: the payment's own
+`REFUND_CREDIT_NOTE` link through the funnel's explicit-void path (the Payment
+row through `lockPaymentForRefundedTotal`, then the link `FOR UPDATE`, the
+pointer released in that transaction; `INV-LOCK-002`); a
+`REFUND_REQUEST_CREDIT_NOTE` link on its own row; and a modification note's
+link under the Payment row of every bank-transfer payment its allocations
+name, each total decided again under its row (#5251). Then
+`recountAfterCreditNoteReading`, the same function the inbound sync calls:
+`retireUnlistedCreditNoteAllocations` turns the note's allocation links off
+(each payment's row, then its link; #5289 A), and
+`repairRefundedPaymentBusinessState`, with its own claims, recounts the linked
+payments, those whose mirror the void turned off and those the removal
+decided. `judgeRefundNoteWrite` applies DELETED over any stored status. A retry
+repeats the same writes and recount; nothing new is claimed. Once the recount
+finishes, one more explicit-void write of the same link records it.
 
 ## Retiring a deleted Xero payment's link (#4531)
 

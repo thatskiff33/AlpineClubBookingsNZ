@@ -3182,9 +3182,11 @@ refunded total and refund-note cover until it is retired (#5233):
    anything.
 2. Open the booking the `--list` line names and use **Sync from Xero now**.
    It lists each refund note Xero cannot find, "Xero has no such note", with
-   a **Retire** button.
+   a **Retire** button. An invoice Xero cannot find is named too and passed
+   over.
 3. Choose **Retire**. The dialog names the connected organisation; tick that
-   it is the club's and the note is not in it, then confirm.
+   it is the club's and the note is not in it, then confirm. You may be asked
+   to sign in again first.
 
 The app checks that the connection has not changed and reads the note once
 more. If Xero now has it, nothing is retired: run **Sync from Xero now**
@@ -3193,7 +3195,9 @@ the refund-note cover and the payment's refund-note pointer are recounted as
 for a voided note; on a bank transfer the nightly follow-up then handles it as
 a voided note (#4162). Retiring is final: a later reading cannot bring the
 link back, and an important audit row records who confirmed which
-organisation. It needs Finance edit access.
+organisation. It needs Finance edit access. If the recount could not finish,
+**Sync from Xero now** lists the note again with **Finish recount**; confirm
+it the same way.
 
 **Privacy.** The output names members' payments and refunds by id and amount.
 It goes to your terminal only. Never post it in an issue, a pull request or

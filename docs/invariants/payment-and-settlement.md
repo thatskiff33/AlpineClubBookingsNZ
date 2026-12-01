@@ -4790,25 +4790,25 @@ call in a transaction).
   operator** (#5233, owner decision 18 Nov 2026), never by a sync or a report.
   **Sync from Xero now** on the booking lists such a note (either refund-note
   role on the booking's payment) instead of failing; Finance edit access
-  retires it from there (`retireRefundNoteXeroCannotFind`).
+  retires it from there after a fresh sign-in (`retireRefundNoteXeroCannotFind`).
 - **The operator confirms the organisation.** The dialog names the connected
   Xero organisation; confirm stays off until the operator ticks
   that it is the club's and the note is not in it. The retirement refuses
   unless the connection's tenant still equals the one confirmed, and one more
   live read of the note, pinned to that tenant, answers not found.
-- **It is recorded as a void.** The link funnel marks the link DELETED and
-  inactive, keeping its stored figures and naming the tenant, organisation and
-  actor; the pointer moves to the newest live sibling or clears. The note's
-  other links (a modification note's) are marked DELETED too, as a void marks
-  them; account-credit links are #4347's. No new lock, and no provider call
-  inside a transaction.
-- **The recount is the cancelled reading's**: the payments whose own
-  refund-note mirror records the void, and, for a modification note, those
-  whose allocation links it turns off as a void does (#5289 A); no
-  modification share. A refund request's note recounts none.
-- **It is final**: a later live reading cannot revive the link.
-- Every attempt, success or refusal, writes an important `xero` audit row
-  with the ids, role, counted cents and the totals before and after.
-- Proven by `xero-refund-note-not-found.realdb.test.ts` (both roles, against
-  the void twin), `xero-refund-note-not-found-route.test.ts` and
-  `xero-sync-now.test.ts`.
+- **It is recorded as a void, by the void's own code.** The note's links go
+  through `writeCreditNoteLinks` and `recountAfterCreditNoteReading`, the
+  functions the inbound sync uses for a cancelled reading: each link DELETED
+  (the operator's own inactive, keeping its figures and naming the tenant,
+  organisation and actor), a modification note's allocations off and every
+  payment it reaches decided under its row. Account-credit links are #4347's.
+  No new lock, and no provider call inside a transaction.
+- **It is final**: a later live reading cannot revive the link, and a later
+  sync passes over the note, or offers to finish its recount if that did not
+  finish.
+- Each attempted retirement (a valid, freshly signed-in request within its
+  rate limit) writes an important `xero` audit row: ids, role, counted cents,
+  and each changed payment's totals before and after.
+- Proven by `xero-refund-note-not-found.realdb.test.ts` (both roles and a
+  second payment, against the void twin), `xero-refund-note-not-found-route.test.ts`
+  and `xero-sync-now.test.ts`.
