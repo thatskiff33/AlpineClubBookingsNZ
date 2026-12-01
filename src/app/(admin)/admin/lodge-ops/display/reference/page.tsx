@@ -216,7 +216,7 @@ function TemplateGallery({
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Template gallery</CardTitle>
+        <CardTitle headingLevel={2}>Template gallery</CardTitle>
       </CardHeader>
       <CardContent className="space-y-4">
         <p className="text-muted-foreground text-sm">
@@ -278,7 +278,7 @@ function LayoutTemplateBoardExplainer() {
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Layout vs Template</CardTitle>
+        <CardTitle headingLevel={2}>Layout vs Template</CardTitle>
       </CardHeader>
       <CardContent className="space-y-3">
         <dl className="space-y-3">
@@ -408,7 +408,7 @@ export default function AdminDisplayReferencePage() {
       {/* Modules ------------------------------------------------------------ */}
       <Card>
         <CardHeader>
-          <CardTitle>Modules</CardTitle>
+          <CardTitle headingLevel={2}>Modules</CardTitle>
         </CardHeader>
         <CardContent className="space-y-6">
           <p className="text-muted-foreground text-sm">
@@ -459,7 +459,7 @@ export default function AdminDisplayReferencePage() {
       {/* Conditions -------------------------------------------------------- */}
       <Card>
         <CardHeader>
-          <CardTitle>Conditions</CardTitle>
+          <CardTitle headingLevel={2}>Conditions</CardTitle>
         </CardHeader>
         <CardContent className="space-y-5">
           {lodgeOptionsError ? (
@@ -556,7 +556,7 @@ export default function AdminDisplayReferencePage() {
       {/* CSS tokens -------------------------------------------------------- */}
       <Card>
         <CardHeader>
-          <CardTitle>CSS tokens</CardTitle>
+          <CardTitle headingLevel={2}>CSS tokens</CardTitle>
         </CardHeader>
         <CardContent className="space-y-5">
           <p className="text-muted-foreground text-sm">

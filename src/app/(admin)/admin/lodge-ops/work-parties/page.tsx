@@ -402,7 +402,7 @@ export default function AdminWorkPartiesPage() {
       {lodgeScopeReady && showForm && (
         <Card>
           <CardHeader>
-            <CardTitle>{editingId ? "Edit Event" : "New Event"}</CardTitle>
+            <CardTitle headingLevel={2}>{editingId ? "Edit Event" : "New Event"}</CardTitle>
             <CardDescription>
               Members booking nights within the event window can tick &quot;I am
               attending a working bee&quot; to receive the discount automatically.
@@ -536,7 +536,7 @@ export default function AdminWorkPartiesPage() {
               <CardHeader>
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div>
-                    <CardTitle className="flex items-center gap-2">
+                    <CardTitle headingLevel={2} className="flex items-center gap-2">
                       {event.name}
                       <Badge variant={event.active ? "default" : "secondary"}>
                         {event.active ? "Active" : "Inactive"}

@@ -141,7 +141,7 @@ export function LodgeDisplaySettingsCard({ lodgeId }: { lodgeId: string }) {
       {viewOnlyBanner}
     <Card>
       <CardHeader>
-        <CardTitle className="flex items-center gap-2 text-base">
+        <CardTitle headingLevel={1} className="flex items-center gap-2 text-base">
           <Monitor className="h-4 w-4" />
           Lobby display
         </CardTitle>
