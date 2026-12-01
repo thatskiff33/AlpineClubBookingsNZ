@@ -19,6 +19,8 @@ import {
   type DeadCardRefundOperation,
   type DeadCardRefundPayment,
   deadCardRefundOperationWhere,
+  deadCardRefundRowKind,
+  type DeadCardRefundRowKind,
 } from "@/lib/card-refund-dead-row";
 import { deadRowClaimWhere, lockDeadCardRefundRow, type DeadCardRefundRowRefusals } from "@/lib/card-refund-dead-row-lock";
 import {
@@ -30,10 +32,9 @@ import {
 import { listRefundsOnCardCharge } from "@/lib/card-refund-stripe-refunds";
 import { getClubFormat } from "@/lib/club-format-settings";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
-import { cardRefundsAttributedByOperation, isOwedCardRefundOperation, openCardRefundOwedByOperation } from "@/lib/open-card-refund-owed";
+import { cardRefundsAttributedByOperation, openCardRefundOwedByOperation } from "@/lib/open-card-refund-owed";
 import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
 import { isPaymentRecoveryOperationExhausted } from "@/lib/payment-recovery-constants";
-import { isGroupSettlementRefundRecoveryKey, isOrganiserChildRefundKey } from "@/lib/payment-recovery-keys";
 import { isCapturedTransactionStatus, isRecordedRefundStatus } from "@/lib/payment-transaction-status";
 import { prisma } from "@/lib/prisma";
 import { formatCentsPlain } from "@/lib/utils";
@@ -117,7 +118,7 @@ export interface DeadCardRefundRepairReport {
   row: {
     type: string;
     status: string;
-    kind: "charge-backed" | "organiser-child" | "legacy-group" | "not-a-card-refund";
+    kind: DeadCardRefundRowKind;
     givenUp: boolean;
     bookingId: string;
     paymentId: string;
@@ -141,6 +142,13 @@ export interface DeadCardRefundRepairInput {
   note?: string | null;
   /** The member recorded as having applied it; required to apply, a real member, and the audit row's actor. */
   actorMemberId?: string | null;
+  /**
+   * Procedure A only: the developer has checked that part of the gap went back
+   * as refunds the app gives to other card refund rows, and that the member
+   * will be refunded that much from the booking in the ordinary way. Without
+   * it, such a gap is refused. Kept on the audit row.
+   */
+  acknowledgeOtherRefunds?: boolean;
   dependencies?: {
     /** Stripe's refunds on one card charge; throws where Stripe cannot be read in full. */
     listStripeRefunds?: (paymentIntentId: string) => Promise<RepairStripeRefund[]>;
@@ -435,14 +443,8 @@ async function readStripe(intents: ReadonlyArray<string>, list: (paymentIntentId
   return reading;
 }
 
-function rowKind(operation: Pick<DeadCardRefundOperation, "type" | "idempotencyKey">): NonNullable<DeadCardRefundRepairReport["row"]>["kind"] {
-  if (isOrganiserChildRefundKey(operation.idempotencyKey)) return "organiser-child";
-  if (isGroupSettlementRefundRecoveryKey(operation.idempotencyKey)) return "legacy-group";
-  return isOwedCardRefundOperation(operation) ? "charge-backed" : "not-a-card-refund";
-}
-
 function reportFacts(operation: DeadCardRefundOperation, payment: DeadCardRefundPayment | null, charges: RepairChargeFacts[]) {
-  const kind = rowKind(operation);
+  const kind = deadCardRefundRowKind(operation);
   const owed = payment && kind === "charge-backed" ? deadCardRefundStillOwed(payment, operation.id) : null;
   return {
     row: {

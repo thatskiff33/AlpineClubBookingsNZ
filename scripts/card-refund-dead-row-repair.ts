@@ -8,6 +8,7 @@ import {
 } from "../src/lib/card-refund-repair-copy";
 import { prisma } from "../src/lib/prisma";
 import { formatCentsPlain } from "../src/lib/utils";
+import { isMainModule } from "./lib/is-main-module.mjs";
 
 /**
  * #5268: the developer's repair of a card refund Stuck States cannot settle.
@@ -43,6 +44,12 @@ Follow "${DEAD_CARD_REFUND_REPAIR_SECTION}" in docs/MAINTENANCE.md.
   --actor <id>       Required with --apply: the member recorded as having
                      applied it. Kept on the audit row as who did it.
   --note "<why>"     Required with --apply; kept on the audit row.
+  --acknowledge-other-refunds
+                     Procedure A only. Needed to apply where part of the gap
+                     went back as refunds the app gives to other card refund
+                     rows: you have checked the booking and will refund the
+                     member that much from it in the ordinary way. The dry run
+                     shows the split.
 
 It reads Stripe, and for B the booking's Xero dry run. It never sends money,
 never asks Stripe for a refund and never writes to Xero.`);
@@ -55,11 +62,19 @@ interface Args {
   apply: boolean;
   actorMemberId: string | null;
   note: string | null;
+  acknowledgeOtherRefunds: boolean;
   help: boolean;
 }
 
-function parseArgs(argv: string[]): Args {
-  const args: Args = { bookingId: null, operationId: null, procedure: "C", apply: false, actorMemberId: null, note: null, help: false };
+/** A flag's value: the next argument, never another flag (`--note --apply` must not store "--apply" as the note). */
+function valueOf(argv: readonly string[], index: number, flag: string, what: string): string {
+  const value = argv[index + 1];
+  if (value === undefined || value.trim() === "" || value.startsWith("--")) throw new Error(`${flag} needs ${what}.`);
+  return value;
+}
+
+export function parseCardRefundRepairArgs(argv: readonly string[]): Args {
+  const args: Args = { bookingId: null, operationId: null, procedure: "C", apply: false, actorMemberId: null, note: null, acknowledgeOtherRefunds: false, help: false };
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
     if (arg === "--help" || arg === "-h") {
@@ -68,24 +83,24 @@ function parseArgs(argv: string[]): Args {
       args.apply = true;
     } else if (arg === "--dry-run") {
       args.apply = false;
+    } else if (arg === "--acknowledge-other-refunds") {
+      args.acknowledgeOtherRefunds = true;
     } else if (arg === "--booking") {
-      args.bookingId = argv[index + 1] ?? null;
+      args.bookingId = valueOf(argv, index, arg, "a booking id");
       index += 1;
     } else if (arg === "--operation") {
-      args.operationId = argv[index + 1] ?? null;
+      args.operationId = valueOf(argv, index, arg, "a card refund's id");
       index += 1;
     } else if (arg === "--procedure") {
-      const procedure = (argv[index + 1] ?? "").toUpperCase() as DeadCardRefundRepairProcedure;
+      const procedure = valueOf(argv, index, arg, "A, B or C").toUpperCase() as DeadCardRefundRepairProcedure;
       if (!PROCEDURES.includes(procedure)) throw new Error("--procedure takes A, B or C.");
       args.procedure = procedure;
       index += 1;
     } else if (arg === "--actor") {
-      const value = argv[index + 1];
-      if (!value || value.startsWith("--")) throw new Error("--actor needs a member id.");
-      args.actorMemberId = value;
+      args.actorMemberId = valueOf(argv, index, arg, "a member id");
       index += 1;
     } else if (arg === "--note") {
-      args.note = argv[index + 1] ?? null;
+      args.note = valueOf(argv, index, arg, 'a reason in quotes, such as --note "Checked with the treasurer"');
       index += 1;
     } else {
       throw new Error(`Unknown argument: ${arg}`);
@@ -126,7 +141,7 @@ function printReport(report: DeadCardRefundRepairReport) {
 }
 
 async function main() {
-  const args = parseArgs(process.argv.slice(2));
+  const args = parseCardRefundRepairArgs(process.argv.slice(2));
   if (args.help) {
     printUsage();
     return;
@@ -147,16 +162,19 @@ async function main() {
     apply: args.apply,
     actorMemberId: args.actorMemberId,
     note: args.note,
+    acknowledgeOtherRefunds: args.acknowledgeOtherRefunds,
   });
   printReport(report);
   if (report.outcome === "refused") process.exitCode = 1;
 }
 
-main()
-  .catch((error) => {
-    console.error(error instanceof Error ? error.message : String(error));
-    process.exitCode = 1;
-  })
-  .finally(async () => {
-    await prisma.$disconnect().catch(() => {});
-  });
+if (isMainModule(import.meta.url)) {
+  main()
+    .catch((error) => {
+      console.error(error instanceof Error ? error.message : String(error));
+      process.exitCode = 1;
+    })
+    .finally(async () => {
+      await prisma.$disconnect().catch(() => {});
+    });
+}

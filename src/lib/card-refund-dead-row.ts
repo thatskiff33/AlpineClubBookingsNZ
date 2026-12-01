@@ -5,6 +5,7 @@ import { SUPERSEDED_CHARGE_GAP_HINT } from "@/lib/card-refund-repair-copy";
 import {
   CARD_REFUND_OPERATION_WHERE,
   cardRefundsAttributedByOperation,
+  isOwedCardRefundOperation,
   cardRefundSlicesByOperation,
   carriesCardRefundOperationMetadata,
   type CardRefundAttributionRow,
@@ -14,7 +15,12 @@ import {
 } from "@/lib/open-card-refund-owed";
 import { getNetCollectedCashParts } from "@/lib/payment-net-collected";
 import { PAYMENT_RECOVERY_EXHAUSTED_WHERE } from "@/lib/payment-recovery-constants";
-import { cardRefundFailedLaterRefundId, cardRefundStillOwedCloseRecordId } from "@/lib/payment-recovery-keys";
+import {
+  cardRefundFailedLaterRefundId,
+  cardRefundStillOwedCloseRecordId,
+  isGroupSettlementRefundRecoveryKey,
+  isOrganiserChildRefundKey,
+} from "@/lib/payment-recovery-keys";
 import { isRecordedRefundStatus } from "@/lib/payment-transaction-status";
 import { refundHeadroomIncrementCents } from "@/lib/refund-headroom";
 
@@ -104,6 +110,23 @@ export interface DeadCardRefundStillOwed {
   unsentTransactionIds: string[];
   /** #4516: its unsent slices, what each still had to send, in its plan's order (a still-owed rest's plan). */
   unsent: { paymentTransactionId: string; amountCents: number }[];
+}
+
+/**
+ * #5268 review (`INV-SSOT`): THE ONE CLASSIFICATION OF A DEAD CARD REFUND ROW,
+ * read by the list (`listDeadCardRefunds`), the settlements' lock
+ * (`lockDeadCardRefundRow`) and the developer's repair. An organiser child's
+ * refund out of the organiser's combined card, a pre-#3653 whole-group refund,
+ * a card refund owed on its own payment (`isOwedCardRefundOperation`), or
+ * none of those. The two group keys are tested first: the legacy key is never
+ * an owed card refund, and an organiser child's is settled by its own buttons.
+ */
+export type DeadCardRefundRowKind = "organiser-child" | "legacy-group" | "charge-backed" | "not-a-card-refund";
+
+export function deadCardRefundRowKind(operation: { type: string; idempotencyKey: string }): DeadCardRefundRowKind {
+  if (isOrganiserChildRefundKey(operation.idempotencyKey)) return "organiser-child";
+  if (isGroupSettlementRefundRecoveryKey(operation.idempotencyKey)) return "legacy-group";
+  return isOwedCardRefundOperation(operation) ? "charge-backed" : "not-a-card-refund";
 }
 
 /**

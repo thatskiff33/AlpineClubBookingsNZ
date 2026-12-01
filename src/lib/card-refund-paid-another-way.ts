@@ -39,6 +39,7 @@ import {
   paidAnotherWayRefusal,
   supersededCloseFillsItsCharge,
   tryCardAgainRefusal,
+  deadCardRefundRowKind,
   type LaterStripeRefund,
   DEAD_CARD_REFUND_CLOSED,
 } from "@/lib/card-refund-dead-row";
@@ -51,17 +52,12 @@ import {
   SUPERSEDED_PAYMENT_GAP_CLOSE_REFUSAL,
 } from "@/lib/card-refund-repair-copy";
 import { groupCardRefundXeroPromise } from "@/lib/card-refund-group-paid-another-way-xero";
-import { isOwedCardRefundOperation } from "@/lib/open-card-refund-owed";
 import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
 import { prisma } from "@/lib/prisma";
 import { readSupersededCaptureHeldBack } from "@/lib/superseded-capture-hold-back";
 import { LEGACY_GROUP_CARD_REFUND_TRY_AGAIN_REFUSAL } from "@/lib/card-refund-group-copy";
 import { legacyGroupSettlementRefundUnsentCents } from "@/lib/group-settlement-refund-plan";
-import {
-  groupSettlementIdForRefundRecoveryKey,
-  isGroupSettlementRefundRecoveryKey,
-  isOrganiserChildRefundKey,
-} from "@/lib/payment-recovery-keys";
+import { groupSettlementIdForRefundRecoveryKey } from "@/lib/payment-recovery-keys";
 import {
   applyLocalRefundAllocation,
   RefundAllocationExceedsCapturedError,
@@ -270,7 +266,7 @@ export async function listDeadCardRefunds(): Promise<DeadCardRefundRow[]> {
           orderBy: [...LEDGER_ROWS_OLDEST_FIRST],
         });
   const legacyIds = operations.flatMap((operation) =>
-    isGroupSettlementRefundRecoveryKey(operation.idempotencyKey)
+    deadCardRefundRowKind(operation) === "legacy-group"
       ? [groupSettlementIdForRefundRecoveryKey(operation.idempotencyKey)]
       : [],
   );
@@ -293,10 +289,11 @@ export async function listDeadCardRefunds(): Promise<DeadCardRefundRow[]> {
     | { kind: "legacy-group"; owed: null; refundPlan: Prisma.JsonValue | null }
   );
   const listed = operations.flatMap((operation): ListedDeadCardRefund[] => {
-    if (isOrganiserChildRefundKey(operation.idempotencyKey)) {
+    const rowKind = deadCardRefundRowKind(operation);
+    if (rowKind === "organiser-child") {
       return [{ operation, kind: "organiser-child", owedCents: operation.amountCents, later: [], owed: null }];
     }
-    if (isGroupSettlementRefundRecoveryKey(operation.idempotencyKey)) {
+    if (rowKind === "legacy-group") {
       const settlement = settlementById.get(groupSettlementIdForRefundRecoveryKey(operation.idempotencyKey));
       return [{
         operation,
@@ -307,7 +304,7 @@ export async function listDeadCardRefunds(): Promise<DeadCardRefundRow[]> {
         refundPlan: settlement?.refundPlan ?? null,
       }];
     }
-    if (!isOwedCardRefundOperation(operation)) return [];
+    if (rowKind !== "charge-backed") return [];
     const owed = deadCardRefundStillOwed(operation.payment, operation.id);
     const later = owed.owedCents === 0 ? laterStripeRefundsCovering(operation.payment, operation.id) : [];
     // #4368 review C: with nothing owed and no Stripe refund the attribution gives this row, there is nothing to settle here.
