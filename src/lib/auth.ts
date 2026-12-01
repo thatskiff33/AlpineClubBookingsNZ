@@ -126,8 +126,10 @@ declare module "next-auth" {
        * check closed.
        */
       lastAuthenticatedAt?: number;
-      /** Epoch ms of the last proof with an existing factor; adding a factor reads it (INV-AUTH-008). */
+      /** Epoch ms of the last proof with an app or passkey; adding a factor reads it (INV-AUTH-008). */
       lastFactorProvedAt?: number;
+      /** Epoch ms of an emailed-code sign-in; counts only for a member holding no app or passkey (INV-AUTH-008). */
+      lastEmailCodeProvedAt?: number;
       /** How the sign-in's second step was completed; server-side only (INV-AUTH-008). */
       signInSecondStep?: SignInSecondStep;
       twoFactorRequired: boolean;

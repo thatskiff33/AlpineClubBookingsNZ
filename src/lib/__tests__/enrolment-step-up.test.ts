@@ -103,12 +103,14 @@ const STALE = NOW - RECENT_AUTH_WINDOW_MS - 1000;
 type Factors = { app?: boolean; passkey?: boolean; email?: boolean };
 /**
  * `stampedAt` is the step-up time (a password sign-in or confirmation can
- * write it), `factorAt` the time an existing factor was last proved, and
- * `secondStep` how this sign-in's second step was completed.
+ * write it), `factorAt` the time an app or passkey was last proved,
+ * `emailCodeAt` the time of an emailed-code sign-in, and `secondStep` how
+ * this sign-in's second step was completed.
  */
 type Clock = {
   stampedAt?: number;
   factorAt?: number;
+  emailCodeAt?: number;
   signedInAt?: number;
   secondStep?: SignInSecondStep;
 };
@@ -149,6 +151,7 @@ function session(clock: Clock, gates: Gates = {}) {
       twoFactorSatisfiesOfficer: false,
       lastAuthenticatedAt: clock.stampedAt,
       lastFactorProvedAt: clock.factorAt,
+      lastEmailCodeProvedAt: clock.emailCodeAt,
       sessionIssuedAt: clock.signedInAt ?? STALE,
       signInSecondStep: clock.secondStep,
     },
@@ -267,14 +270,19 @@ describe("enrolmentProofOutcome", () => {
   type Held = { stepUp?: boolean; email?: boolean };
   const cases: Array<[string, Clock, Held, "ok" | "confirm" | "sign-in-again"]> = [
     ["a fresh factor proof, app or passkey held", { factorAt: FRESH }, { stepUp: true }, "ok"],
-    ["a fresh factor proof, emailed code held", { factorAt: FRESH, secondStep: "EMAIL" }, { email: true }, "ok"],
+    ["a fresh emailed-code sign-in, emailed code held", { emailCodeAt: FRESH, secondStep: "EMAIL" }, { email: true }, "ok"],
+    // Lane decision, 2 Dec 2026: once an app or passkey is held, an emailed
+    // code no longer stands in for it.
+    ["a fresh emailed-code sign-in, emailed code and passkey held", { emailCodeAt: FRESH, signedInAt: FRESH, secondStep: "EMAIL" }, { stepUp: true, email: true }, "confirm"],
+    ["a fresh passkey confirmation, emailed code and passkey held", { factorAt: FRESH, emailCodeAt: STALE, secondStep: "EMAIL" }, { stepUp: true, email: true }, "ok"],
+    ["a fresh emailed-code time, no factor (module off)", { emailCodeAt: FRESH, signedInAt: STALE, secondStep: "EMAIL" }, {}, "sign-in-again"],
     ["a fresh factor proof, no factor", { factorAt: FRESH }, {}, "ok"],
     ["a stale factor proof, app held, fresh stamp", { factorAt: STALE, stampedAt: FRESH }, { stepUp: true }, "confirm"],
     // The #4620 decision: a password sign-in stamps, but is not a factor.
     ["a fresh password stamp, app held, fresh sign-in", { stampedAt: FRESH, signedInAt: FRESH }, { stepUp: true }, "confirm"],
     ["no stamp, app held, fresh sign-in", { signedInAt: FRESH }, { stepUp: true }, "confirm"],
     // An emailed-code holder proves with the emailed code at sign-in only.
-    ["a stale emailed-code sign-in, emailed code held", { factorAt: STALE, signedInAt: STALE, secondStep: "EMAIL" }, { email: true }, "sign-in-again"],
+    ["a stale emailed-code sign-in, emailed code held", { emailCodeAt: STALE, signedInAt: STALE, secondStep: "EMAIL" }, { email: true }, "sign-in-again"],
     ["a fresh password confirmation, emailed code held", { stampedAt: FRESH, signedInAt: FRESH }, { email: true }, "sign-in-again"],
     ["a fresh recovery-code sign-in, emailed code held", { signedInAt: FRESH, secondStep: "RECOVERY" }, { email: true }, "sign-in-again"],
     ["a fresh recovery-code sign-in, app held", { signedInAt: FRESH, secondStep: "RECOVERY" }, { stepUp: true }, "confirm"],
@@ -291,6 +299,7 @@ describe("enrolmentProofOutcome", () => {
     expect(
       enrolmentProofOutcome({
         lastFactorProvedAt: clock.factorAt,
+        lastEmailCodeProvedAt: clock.emailCodeAt,
         sessionIssuedAt: clock.signedInAt,
         signInSecondStep: clock.secondStep,
         holdsStepUpFactor: held.stepUp === true,
@@ -303,6 +312,7 @@ describe("enrolmentProofOutcome", () => {
   it("holds the sign-in and the factor proof exactly to the five-minute window", () => {
     const input = {
       lastFactorProvedAt: undefined,
+      lastEmailCodeProvedAt: undefined,
       signInSecondStep: undefined,
       holdsStepUpFactor: false,
       holdsEmailCode: false,
@@ -311,8 +321,8 @@ describe("enrolmentProofOutcome", () => {
     expect(enrolmentProofOutcome({ ...input, sessionIssuedAt: edge, nowMs: NOW })).toBe("ok");
     expect(enrolmentProofOutcome({ ...input, sessionIssuedAt: edge - 1, nowMs: NOW })).toBe("sign-in-again");
     const email = { ...input, holdsEmailCode: true, sessionIssuedAt: edge };
-    expect(enrolmentProofOutcome({ ...email, lastFactorProvedAt: edge, nowMs: NOW })).toBe("ok");
-    expect(enrolmentProofOutcome({ ...email, lastFactorProvedAt: edge - 1, nowMs: NOW })).toBe("sign-in-again");
+    expect(enrolmentProofOutcome({ ...email, lastEmailCodeProvedAt: edge, nowMs: NOW })).toBe("ok");
+    expect(enrolmentProofOutcome({ ...email, lastEmailCodeProvedAt: edge - 1, nowMs: NOW })).toBe("sign-in-again");
   });
 });
 
@@ -422,7 +432,7 @@ describe("adding a factor with officer sign-in on", () => {
     async (_name, _factors, _gates, call) => {
       signedIn(
         EMAIL_ONLY,
-        { factorAt: FRESH, signedInAt: FRESH, secondStep: "EMAIL" },
+        { emailCodeAt: FRESH, signedInAt: FRESH, secondStep: "EMAIL" },
         MODULE_PASSED,
       );
       expect((await call()).status).toBe(200);
@@ -434,7 +444,7 @@ describe("adding a factor with officer sign-in on", () => {
     async (_name, _factors, _gates, call) => {
       signedIn(
         EMAIL_ONLY,
-        { factorAt: STALE, signedInAt: STALE, secondStep: "EMAIL" },
+        { emailCodeAt: STALE, signedInAt: STALE, secondStep: "EMAIL" },
         MODULE_PASSED,
       );
       const response = await call();
@@ -476,6 +486,46 @@ describe("adding a factor with officer sign-in on", () => {
       expect(response.status).toBe(403);
       await expect(response.json()).resolves.toEqual(enrolmentSignInAgainBody(true));
       nothingWritten();
+    },
+  );
+
+  // Lane decision, 2 Dec 2026 (#5585 security re-review): an emailed-code
+  // member who has added an app or passkey still signs in with the emailed
+  // code. That sign-in must not let the inbox holder remove the passkey,
+  // register their own or replace the recovery codes; a confirmation with the
+  // app or passkey must.
+  it.each([
+    ["a passkey", { email: true, passkey: true }],
+    // An app replaces the emailed code as the method, so the code can only be
+    // in play from a sign-in completed before the switch to the app.
+    ["an authenticator app", { app: true }],
+  ] as const)(
+    "refuses an emailed-code sign-in that holds %s the passkey and recovery-code changes, and allows them after a confirmation with it",
+    async (_name, factors) => {
+      // The review's walk: delete the passkey, register one's own, replace
+      // the recovery codes. The app and emailed-code enrolments already
+      // refuse a member who holds an app.
+      const walk = ADD_FACTOR_ROUTES.filter(
+        ([name]) => name.startsWith("passkey") || name === "recovery-code regeneration",
+      );
+      expect(walk).toHaveLength(4);
+      for (const [, , , call] of walk) {
+        vi.clearAllMocks();
+        signedIn(factors, { emailCodeAt: FRESH, signedInAt: FRESH, secondStep: "EMAIL" }, MODULE_PASSED);
+        const refused = await call();
+        expect(refused.status).toBe(403);
+        await expect(refused.json()).resolves.toEqual(recentAuthRefusalBody());
+        nothingWritten();
+      }
+      for (const [, , , call] of walk) {
+        vi.clearAllMocks();
+        signedIn(
+          factors,
+          { emailCodeAt: FRESH, factorAt: FRESH, signedInAt: FRESH, secondStep: "EMAIL" },
+          MODULE_PASSED,
+        );
+        expect((await call()).status).toBe(200);
+      }
     },
   );
 

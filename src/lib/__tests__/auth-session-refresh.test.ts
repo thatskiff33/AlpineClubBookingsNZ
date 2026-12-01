@@ -634,6 +634,22 @@ describe("auth session refresh", () => {
     },
   );
 
+  it.each([
+    ["lastFactorProvedAt", 1_723_456_789_000, 1_723_456_789_000],
+    ["lastEmailCodeProvedAt", 1_723_456_789_000, 1_723_456_789_000],
+    ["lastEmailCodeProvedAt", "1723456789000", undefined],
+    ["lastEmailCodeProvedAt", Number.NaN, undefined],
+  ] as const)(
+    "projects %s only when it is a finite epoch millisecond (INV-AUTH-008)",
+    async (field, stored, projected) => {
+      const session = await authConfig.callbacks.session?.({
+        session: { user: { id: "member-1" } },
+        token: { id: "member-1", [field]: stored },
+      } as never);
+      expect((session?.user as Record<string, unknown> | undefined)?.[field]).toBe(projected);
+    },
+  );
+
   // ---------------------------------------------------------------------------
   // #1367 (F14): definition-backed custom access roles must reach every
   // session.user-based admin check. The enum-only accessRoles claim drops them
@@ -1254,10 +1270,11 @@ describe("auth session refresh", () => {
     expect(finished).not.toHaveProperty("lastAuthenticatedAt");
     // A recovery code never adds a factor or replaces the codes (INV-AUTH-008).
     expect(finished).not.toHaveProperty("lastFactorProvedAt");
+    expect(finished).not.toHaveProperty("lastEmailCodeProvedAt");
     expect(finished?.signInSecondStep).toBe("RECOVERY");
   });
 
-  it("an emailed code does not stamp, does not clear a password stamp, and proves the factor", async () => {
+  it("an emailed code does not stamp, does not clear a password stamp, and writes only its own proof time", async () => {
     signedInMember();
     mockConsumeTwoFactorSessionChallenge.mockResolvedValue(true);
     const token = `EMAIL.${"ab".repeat(32)}`;
@@ -1290,8 +1307,11 @@ describe("auth session refresh", () => {
     } as never);
     expect(fresh?.twoFactorVerified).toBe(true);
     expect(fresh).not.toHaveProperty("lastAuthenticatedAt");
-    // The emailed code is an existing factor for adding one, never a step-up.
-    expect(fresh?.lastFactorProvedAt).toBe(Date.now());
+    // The emailed code is never a step-up, and never stands in for an app or
+    // passkey the member holds: its own time is read only for a member who
+    // holds neither (INV-AUTH-008, lane decision of 2 Dec 2026).
+    expect(fresh).not.toHaveProperty("lastFactorProvedAt");
+    expect(fresh?.lastEmailCodeProvedAt).toBe(Date.now());
     expect(fresh?.signInSecondStep).toBe("EMAIL");
   });
 
@@ -1399,6 +1419,7 @@ describe("auth session refresh", () => {
           user: {
             reauthChallengeToken: factor ? `${factor}.${secret}` : secret,
             lastFactorProvedAt: 9_999_999_999_999,
+            lastEmailCodeProvedAt: 9_999_999_999_999,
             signInSecondStep: "EMAIL",
           },
         },
@@ -1411,6 +1432,7 @@ describe("auth session refresh", () => {
       );
       // How the sign-in was completed is never taken from the client payload.
       expect(stepped).not.toHaveProperty("signInSecondStep");
+      expect(stepped).not.toHaveProperty("lastEmailCodeProvedAt");
     },
   );
 });

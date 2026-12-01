@@ -283,6 +283,12 @@ export function applySessionTokenToUser(user: Session["user"], token: JWT): void
   ) {
     user.lastFactorProvedAt = token.lastFactorProvedAt;
   }
+  if (
+    typeof token.lastEmailCodeProvedAt === "number" &&
+    Number.isFinite(token.lastEmailCodeProvedAt)
+  ) {
+    user.lastEmailCodeProvedAt = token.lastEmailCodeProvedAt;
+  }
   if (isSignInSecondStep(token.signInSecondStep)) {
     user.signInSecondStep = token.signInSecondStep;
   }

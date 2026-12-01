@@ -384,6 +384,7 @@ describe("officer enrolment after a factor reset (#4620 review)", () => {
         expect(
           enrolmentProofOutcome({
             lastFactorProvedAt: undefined,
+            lastEmailCodeProvedAt: undefined,
             sessionIssuedAt: NOW.getTime(),
             signInSecondStep: undefined,
             holdsStepUpFactor: false,
@@ -400,6 +401,7 @@ describe("officer enrolment after a factor reset (#4620 review)", () => {
         expect(
           enrolmentProofOutcome({
             lastFactorProvedAt: undefined,
+            lastEmailCodeProvedAt: undefined,
             sessionIssuedAt: STALE,
             signInSecondStep: undefined,
             holdsStepUpFactor: false,
@@ -440,6 +442,7 @@ describe("officer on an emailed code adding an app (#5585 review)", () => {
     recordSignInSecondStep(token, kind);
     return enrolmentProofOutcome({
       lastFactorProvedAt: token.lastFactorProvedAt,
+      lastEmailCodeProvedAt: token.lastEmailCodeProvedAt,
       sessionIssuedAt: token.sessionIssuedAt,
       signInSecondStep: token.signInSecondStep,
       holdsStepUpFactor: false,

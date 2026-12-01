@@ -80,10 +80,11 @@ export type SignInSecondStep = "TOTP" | "PASSKEY" | "EMAIL" | "RECOVERY";
 /**
  * Record a sign-in challenge consume on the token (INV-AUTH-008). The kind is
  * the hashed token's prefix, never a client field. An app or passkey writes
- * both proof times. An emailed code writes only `lastFactorProvedAt`: it is a
- * proof with an existing factor for adding one, never a step-up. A recovery
- * code writes neither, so it never adds a factor or replaces the codes.
- * Anything else (an enrolment code, an unprefixed token) changes nothing.
+ * both proof times. An emailed code writes only `lastEmailCodeProvedAt`, which
+ * counts for changing factors only while the member holds no app and no
+ * passkey (`enrolmentProofOutcome`), and is never a step-up. A recovery code
+ * writes nothing, so it never adds a factor or replaces the codes. Anything
+ * else (an enrolment code, an unprefixed token) changes nothing.
  */
 export function recordSignInSecondStep(
   token: Record<string, unknown>,
@@ -93,7 +94,7 @@ export function recordSignInSecondStep(
   if (proof === null || !isSignInSecondStep(kind)) return;
   token.signInSecondStep = kind;
   if (recentAuthSignInCounts(proof, false)) stampProofTimes(token, true);
-  else if (proof === "email") token.lastFactorProvedAt = Date.now();
+  else if (proof === "email") token.lastEmailCodeProvedAt = Date.now();
 }
 
 export function isSignInSecondStep(value: unknown): value is SignInSecondStep {
