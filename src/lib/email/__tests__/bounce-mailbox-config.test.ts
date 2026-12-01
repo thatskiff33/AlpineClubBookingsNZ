@@ -10,9 +10,13 @@ vi.mock("server-only", () => ({}));
 
 type Row = Record<string, unknown> | null;
 
+type Credential = { status: string; value?: string; version?: string };
+
 const state = vi.hoisted(() => ({
   row: null as Row,
-  password: { status: "not_configured" } as { status: string; value?: string },
+  password: { status: "not_configured" } as Credential,
+  /** #5518: the OAuth keys, by name; the password is `state.password`. */
+  credentials: {} as Record<string, Credential>,
 }));
 
 const mocks = vi.hoisted(() => ({
@@ -50,11 +54,13 @@ vi.mock("@/lib/prisma", () => ({
 }));
 vi.mock("@/lib/integration-credentials", () => ({
   withCredentialTransaction: async (_providers: unknown, work: (client: typeof tx) => Promise<unknown>) => work(tx),
-  readIntegrationCredentialRow: async () => state.password,
+  readIntegrationCredentialRow: async (_db: unknown, _provider: string, key: string) =>
+    key === "password" ? state.password : (state.credentials[key] ?? { status: "not_configured" }),
   setIntegrationCredentialInTransaction: mocks.setCredential,
   deleteIntegrationCredentialInTransaction: mocks.deleteCredential,
 }));
 vi.mock("@/lib/audit", () => ({ createAuditLog: mocks.createAuditLog }));
+vi.mock("@/lib/app-url", () => ({ getAppBaseUrl: () => "https://bookings.example.org" }));
 
 const {
   BounceMailboxChangedError,
@@ -63,14 +69,18 @@ const {
   recordBounceMailboxCheck,
   resolveBounceMailboxConnection,
   saveBounceMailboxSettings,
+  saveRotatedBounceMailboxRefreshToken,
   turnOffBounceMailbox,
 } = await import("../bounce-mailbox-config");
+const { StaleCredentialWriteError } = await import("@/lib/integration-credential-actor");
 
 const ACTOR = { kind: "admin", memberId: "admin-1" } as const;
+/** #5518: the address a club registers in its Google or Microsoft app, under the site's public address. */
+const REDIRECT_URI = "https://bookings.example.org/api/admin/email-bounce-mailbox/sign-in/callback";
 const DRAFT = { host: "mail.club.example.org", port: 993, tls: "IMPLICIT", username: "bounces@club.example.org", folder: "INBOX" } as const;
 
 function storedMailbox(overrides: Record<string, unknown> = {}) {
-  state.row = { id: "default", ...DRAFT, uidValidity: 7n, lastSeenUid: 42n, lastCheckOutcome: "OK", nonBounceMessagesSeen: 12, ...overrides };
+  state.row = { id: "default", ...DRAFT, signIn: "PASSWORD", uidValidity: 7n, lastSeenUid: 42n, lastCheckOutcome: "OK", nonBounceMessagesSeen: 12, ...overrides };
   state.password = { status: "configured", value: "old password" };
 }
 
@@ -78,6 +88,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   state.row = null;
   state.password = { status: "not_configured" };
+  state.credentials = {};
 });
 
 describe("getBounceMailboxStatus", () => {
@@ -86,11 +97,14 @@ describe("getBounceMailboxStatus", () => {
     const status = await getBounceMailboxStatus();
     expect(status).toEqual({
       settings: DRAFT,
+      signIn: "PASSWORD",
       password: "set",
+      oauth: null,
       lastCheckedAt: "2026-07-01T00:00:00.000Z",
       lastCheckOutcome: "OK",
       lastBouncesApplied: 2,
       nonBounceMessagesSeen: 12,
+      oauthRedirectUri: REDIRECT_URI,
     });
     expect(JSON.stringify(status)).not.toContain("old password");
   });
@@ -98,11 +112,14 @@ describe("getBounceMailboxStatus", () => {
   it("reports no mailbox and no other mail before one is saved", async () => {
     await expect(getBounceMailboxStatus()).resolves.toEqual({
       settings: null,
+      signIn: "PASSWORD",
       password: "not-set",
+      oauth: null,
       lastCheckedAt: null,
       lastCheckOutcome: null,
       lastBouncesApplied: null,
       nonBounceMessagesSeen: 0,
+      oauthRedirectUri: REDIRECT_URI,
     });
   });
 });
@@ -198,6 +215,10 @@ describe("turnOffBounceMailbox", () => {
     storedMailbox();
     await turnOffBounceMailbox({ actor: ACTOR });
     expect(state.row).toBeNull();
+    // #5518: every key, so a Google or Microsoft sign-in, finished or not, goes too.
+    expect(mocks.deleteCredential.mock.calls.map(([params]) => params.key).sort()).toEqual(
+      ["oauth-client-secret", "oauth-pending-sign-in", "oauth-refresh-token", "password"],
+    );
     expect(mocks.deleteCredential).toHaveBeenCalledWith(expect.objectContaining({ provider: "bounce-mailbox", key: "password", tx }));
     expect(mocks.createAuditLog).toHaveBeenCalledWith(expect.objectContaining({ action: "email.bounce_mailbox.turn_off" }), tx);
   });
@@ -214,15 +235,128 @@ describe("resolveBounceMailboxConnection", () => {
   it("says when the stored password cannot be read", async () => {
     storedMailbox();
     state.password = { status: "needs_reentry" };
-    await expect(resolveBounceMailboxConnection()).resolves.toEqual({ state: "password-unreadable", mailbox: DRAFT });
+    await expect(resolveBounceMailboxConnection()).resolves.toEqual({ state: "secret-unreadable", mailbox: DRAFT });
   });
 
   it("hands the job the mailbox, its password and where it got to", async () => {
     storedMailbox();
     await expect(resolveBounceMailboxConnection()).resolves.toEqual({
       state: "ready",
-      connection: { ...DRAFT, password: "old password", uidValidity: 7n, lastSeenUid: 42n },
+      connection: { ...DRAFT, auth: { kind: "password", password: "old password" }, uidValidity: 7n, lastSeenUid: 42n },
     });
+  });
+});
+
+describe("a Google or Microsoft mailbox (#5518)", () => {
+  const GMAIL = { host: "imap.gmail.com", port: 993, tls: "IMPLICIT", username: "bounces@club.example.org", folder: "INBOX" } as const;
+
+  function signedIn(overrides: Record<string, unknown> = {}) {
+    state.row = {
+      id: "default",
+      // A server written by anything else is never where the token is sent.
+      host: "mail.elsewhere.example.net",
+      port: 143,
+      tls: "STARTTLS",
+      username: GMAIL.username,
+      folder: "INBOX",
+      signIn: "GOOGLE",
+      oauthClientId: "client-id",
+      oauthTenant: null,
+      uidValidity: 7n,
+      lastSeenUid: 42n,
+      nonBounceMessagesSeen: 0,
+      ...overrides,
+    };
+    state.credentials = {
+      "oauth-client-secret": { status: "configured", value: "client secret", version: "s1" },
+      "oauth-refresh-token": { status: "configured", value: "refresh token", version: "r1" },
+    };
+  }
+
+  it("shows the provider's server, the account and the app, and whether access is stored, never a secret", async () => {
+    signedIn();
+    const status = await getBounceMailboxStatus();
+    expect(status).toMatchObject({
+      settings: GMAIL,
+      signIn: "GOOGLE",
+      password: "not-set",
+      oauth: { clientId: "client-id", tenant: null, access: "set" },
+    });
+    expect(JSON.stringify(status)).not.toMatch(/client secret|refresh token/);
+  });
+
+  it("asks for a new sign-in when either stored secret cannot be read", async () => {
+    signedIn();
+    state.credentials["oauth-refresh-token"] = { status: "needs_reentry" };
+    await expect(getBounceMailboxStatus()).resolves.toMatchObject({ oauth: { access: "needs-reentry" } });
+    await expect(resolveBounceMailboxConnection()).resolves.toEqual({ state: "secret-unreadable", mailbox: GMAIL });
+  });
+
+  it("hands the job the provider's server, the app, the refresh token and its version", async () => {
+    signedIn();
+    await expect(resolveBounceMailboxConnection()).resolves.toEqual({
+      state: "ready",
+      connection: {
+        ...GMAIL,
+        uidValidity: 7n,
+        lastSeenUid: 42n,
+        auth: {
+          kind: "oauth",
+          provider: "GOOGLE",
+          clientId: "client-id",
+          tenant: null,
+          clientSecret: "client secret",
+          refreshToken: "refresh token",
+          refreshTokenVersion: "r1",
+        },
+      },
+    });
+  });
+
+  it("is not configured while the sign-in has not finished", async () => {
+    signedIn();
+    delete state.credentials["oauth-refresh-token"];
+    await expect(resolveBounceMailboxConnection()).resolves.toEqual({ state: "not-configured" });
+  });
+
+  it("switches to a password mailbox only with a password, and removes the sign-in in the same transaction", async () => {
+    signedIn({ host: GMAIL.host, port: 993, tls: "IMPLICIT" });
+    await expect(saveBounceMailboxSettings({ draft: GMAIL, password: null, actor: ACTOR })).rejects.toBeInstanceOf(
+      BounceMailboxPasswordRequiredError,
+    );
+    await saveBounceMailboxSettings({ draft: GMAIL, password: "app password", actor: ACTOR });
+    expect(state.row).toMatchObject({ signIn: "PASSWORD", oauthClientId: null, oauthTenant: null });
+    expect(mocks.deleteCredential.mock.calls.map(([params]) => params.key).sort()).toEqual(
+      ["oauth-client-secret", "oauth-pending-sign-in", "oauth-refresh-token"],
+    );
+    expect(mocks.deleteCredential).toHaveBeenCalledWith(expect.objectContaining({ tx, cause: { kind: "oauth-disconnect" } }));
+  });
+});
+
+describe("saveRotatedBounceMailboxRefreshToken (#5518)", () => {
+  it("stores the replacement as the job's own write, claimed on the token it spent", async () => {
+    await expect(saveRotatedBounceMailboxRefreshToken({ refreshToken: "refresh-2", expectVersion: "r1" })).resolves.toBe(true);
+    expect(mocks.setCredential).toHaveBeenCalledWith(
+      expect.objectContaining({
+        key: "oauth-refresh-token",
+        value: "refresh-2",
+        actor: { kind: "system", actor: "bounce-mailbox-token-refresh" },
+        expect: { expect: "version", version: "r1" },
+        cause: { kind: "token-refresh" },
+      }),
+    );
+  });
+
+  it("drops the replacement when a new sign-in or a turn-off got there first", async () => {
+    mocks.setCredential.mockRejectedValueOnce(
+      new StaleCredentialWriteError({
+        provider: "bounce-mailbox",
+        key: "oauth-refresh-token",
+        expectation: { expect: "version", version: "r1" },
+        observedVersion: "r9",
+      }),
+    );
+    await expect(saveRotatedBounceMailboxRefreshToken({ refreshToken: "refresh-2", expectVersion: "r1" })).resolves.toBe(false);
   });
 });
 

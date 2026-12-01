@@ -3,7 +3,6 @@
 import { useState } from "react";
 import { useSession } from "next-auth/react";
 
-import { useClubTime } from "@/components/club-time-provider";
 import { fetchWithRecentAuth } from "@/components/confirm-its-you";
 import { FocusedActionError } from "@/components/focused-action-error";
 import { PolicyFeedback } from "@/components/admin/booking-policies/policy-feedback";
@@ -24,70 +23,162 @@ import {
   BOUNCE_MAILBOX_LIMITS,
   BOUNCE_MAILBOX_STANDARD_PORT,
   BOUNCE_MAILBOX_TLS_LABEL,
-  type BounceMailboxDraft,
   type BounceMailboxStatus,
   type BounceMailboxTlsMode,
 } from "@/lib/email/bounce-mailbox-settings-shared";
+import { isBounceMailboxOAuthProvider } from "@/lib/email/bounce-mailbox-oauth-shared";
+
+import {
+  BounceMailboxLastCheck,
+  BounceMailboxMethodChooser,
+  BounceMailboxOAuthFields,
+  BounceMailboxSignedIn,
+  markSignInStarted,
+  useSignInResult,
+  type Draft,
+  type DraftFieldsProps,
+} from "./bounce-mailbox-sign-in-fields";
 
 const ENDPOINT = "/api/admin/email-bounce-mailbox";
 const LOAD_FALLBACK = "Failed to load the bounce mailbox settings";
 const SAVE_FALLBACK = "Failed to save the bounce mailbox";
 const TURN_OFF_FALLBACK = "Failed to turn off bounce reading";
+const SIGN_IN_ENDPOINT = "/api/admin/email-bounce-mailbox/sign-in";
+const SIGN_IN_FALLBACK = "Failed to start the sign-in";
 
-
-/** The form: the stored fields, plus a password typed this edit (never loaded). */
-type Draft = BounceMailboxDraft & { password: string; configured: boolean };
-
-/** One line per outcome the server can record; a new outcome fails to compile until it has one. */
-const CHECK_OUTCOME_TEXT: Record<NonNullable<BounceMailboxStatus["lastCheckOutcome"]>, string> = {
-  OK: "read the mailbox",
-  UNREACHABLE: "could not reach the mail server",
-  SIGN_IN_FAILED: "could not sign in: check the user name and password",
-  FOLDER_NOT_FOUND: "could not find the folder",
-  // Recorded both when the folder could not be opened and when a read stopped part-way.
-  FAILED: "could not finish reading the mailbox, and tries again next time",
+const EMPTY_DRAFT: Draft = {
+  host: "",
+  username: "",
+  ...BOUNCE_MAILBOX_DEFAULTS,
+  password: "",
+  configured: false,
+  method: "PASSWORD",
+  clientId: "",
+  clientSecret: "",
+  tenant: "",
 };
-
-const EMPTY_DRAFT: Draft = { host: "", username: "", ...BOUNCE_MAILBOX_DEFAULTS, password: "", configured: false };
 
 function toDraft(payload: BounceMailboxStatus): Draft {
   return payload.settings
-    ? { ...payload.settings, password: "", configured: true }
+    ? {
+        ...EMPTY_DRAFT,
+        ...payload.settings,
+        configured: true,
+        method: payload.signIn,
+        clientId: payload.oauth?.clientId ?? "",
+        tenant: payload.oauth?.tenant ?? "",
+      }
     : EMPTY_DRAFT;
 }
 
-/**
- * What the last check of a saved mailbox found, and how many messages in it
- * were not bounce reports: a count is all the site keeps of that mail.
- */
-function BounceMailboxLastCheck({ status }: { status: BounceMailboxStatus | null }) {
-  const clubTime = useClubTime();
-  const lastCheck =
-    status?.lastCheckedAt && status.lastCheckOutcome
-      ? `Last checked ${clubTime.instantDateTime(new Date(status.lastCheckedAt))}: ${CHECK_OUTCOME_TEXT[status.lastCheckOutcome]}` +
-        (status.lastCheckOutcome === "OK" && status.lastBouncesApplied !== null
-          ? `, ${status.lastBouncesApplied} ${status.lastBouncesApplied === 1 ? "bounce" : "bounces"} applied.`
-          : ".")
-      : "Not checked yet. The first check runs within 30 minutes.";
-  const otherMail = status?.nonBounceMessagesSeen ?? 0;
-  const otherMailNote =
-    otherMail === 1
-      ? "1 message in this mailbox was not a bounce report. It was left as it was."
-      : otherMail > 1
-        ? `${otherMail} messages in this mailbox were not bounce reports. They were left as they were.`
-        : null;
+/** The password mailbox's own fields (#5517): its server, encryption, user name, folder and password. */
+function BounceMailboxPasswordFields({ draft, setDraft, status, editing }: DraftFieldsProps & { editing: boolean }) {
+  const fieldClass = editing ? "" : "bg-muted text-muted-foreground";
   return (
     <>
-      <p
-        className={
-          status?.lastCheckOutcome && status.lastCheckOutcome !== "OK"
-            ? "rounded-md border border-warning-6 bg-warning-3 px-3 py-2 text-sm text-warning-11"
-            : "text-sm text-muted-foreground"
-        }
-      >
-        {lastCheck}
-      </p>
-      {otherMailNote ? <p className="text-sm text-muted-foreground">{otherMailNote}</p> : null}
+      <div className="grid gap-4 sm:grid-cols-[1fr_8rem]">
+        <div className="space-y-2">
+          <Label htmlFor="bounce-mailbox-host">Mail server (IMAP)</Label>
+          <Input
+            id="bounce-mailbox-host"
+            value={draft.host}
+            maxLength={BOUNCE_MAILBOX_LIMITS.hostMaxLength}
+            placeholder="mail.example.org"
+            onChange={(e) => setDraft({ host: e.target.value })}
+            disabled={!editing}
+            className={fieldClass}
+          />
+        </div>
+        <div className="space-y-2">
+          <Label htmlFor="bounce-mailbox-port">Port</Label>
+          <Input
+            id="bounce-mailbox-port"
+            type="number"
+            min={1}
+            max={65535}
+            value={draft.port}
+            onChange={(e) => {
+              const port = parseInt(e.target.value, 10);
+              setDraft({ port: Number.isNaN(port) ? 0 : port });
+            }}
+            disabled={!editing}
+            className={fieldClass}
+          />
+        </div>
+      </div>
+
+      <fieldset className="space-y-2">
+        <legend className="text-sm font-medium">Encryption</legend>
+        {(Object.keys(BOUNCE_MAILBOX_TLS_LABEL) as BounceMailboxTlsMode[]).map((mode) => (
+          <label key={mode} className="flex items-center gap-2 text-sm">
+            <Radio
+              name="bounce-mailbox-tls"
+              checked={draft.tls === mode}
+              onChange={() => setDraft({ tls: mode, port: BOUNCE_MAILBOX_STANDARD_PORT[mode] })}
+              disabled={!editing}
+            />
+            {BOUNCE_MAILBOX_TLS_LABEL[mode]}
+          </label>
+        ))}
+        <p className="text-xs text-muted-foreground">
+          The connection is always encrypted; a server that offers neither is refused.
+        </p>
+      </fieldset>
+
+      <div className="grid gap-4 sm:grid-cols-2">
+        <div className="space-y-2">
+          <Label htmlFor="bounce-mailbox-username">User name</Label>
+          <Input
+            id="bounce-mailbox-username"
+            value={draft.username}
+            maxLength={BOUNCE_MAILBOX_LIMITS.usernameMaxLength}
+            autoComplete="off"
+            placeholder="bounces@example.org"
+            onChange={(e) => setDraft({ username: e.target.value })}
+            disabled={!editing}
+            className={fieldClass}
+          />
+        </div>
+        <div className="space-y-2">
+          <Label htmlFor="bounce-mailbox-folder">Folder</Label>
+          <Input
+            id="bounce-mailbox-folder"
+            value={draft.folder}
+            maxLength={BOUNCE_MAILBOX_LIMITS.folderMaxLength}
+            onChange={(e) => setDraft({ folder: e.target.value })}
+            disabled={!editing}
+            className={fieldClass}
+          />
+        </div>
+      </div>
+
+      <div className="space-y-2">
+        <Label htmlFor="bounce-mailbox-password">Password</Label>
+        {editing ? (
+          <>
+            <SecretInput
+              id="bounce-mailbox-password"
+              revealable
+              secretNoun="password"
+              autoComplete="new-password"
+              onValueChange={(password) => setDraft({ password })}
+            />
+            <p className="text-xs text-muted-foreground">
+              {status?.password === "set"
+                ? "A password is saved. Leave this empty to keep it; it is needed again if you change the server or user name."
+                : "Needed to save."}
+            </p>
+          </>
+        ) : (
+          <p id="bounce-mailbox-password" className="text-sm text-muted-foreground">
+            {status?.password === "set"
+              ? "Saved"
+              : status?.password === "needs-reentry"
+                ? "Saved, but it can no longer be read: enter it again"
+                : "Not saved"}
+          </p>
+        )}
+      </div>
     </>
   );
 }
@@ -113,6 +204,9 @@ export function BounceMailboxSection() {
   const [confirmingTurnOff, setConfirmingTurnOff] = useState(false);
   const [turningOff, setTurningOff] = useState(false);
   const turnOffFailure = useActionFailure();
+  const [startingSignIn, setStartingSignIn] = useState(false);
+  const signInFailure = useActionFailure();
+  const signInResult = useSignInResult();
 
   const section = useSectionEditState<Draft>({
     initial: EMPTY_DRAFT,
@@ -146,6 +240,7 @@ export function BounceMailboxSection() {
     saveErrorFallback: SAVE_FALLBACK,
     isDirty: (draft, saved) =>
       Boolean(draft.password) ||
+      draft.method !== saved.method ||
       draft.host !== saved.host ||
       draft.port !== saved.port ||
       draft.tls !== saved.tls ||
@@ -161,7 +256,7 @@ export function BounceMailboxSection() {
       if (!res.ok) throw await apiRefusalFromResponse(res, TURN_OFF_FALLBACK);
       setConfirmingTurnOff(false);
       await section.reload();
-      section.setSuccess("Bounce reading turned off and the password removed.");
+      section.setSuccess("Bounce reading turned off and the saved password or sign-in removed.");
     } catch (err) {
       turnOffFailure.fail(refusalMessageOr(err, TURN_OFF_FALLBACK));
     } finally {
@@ -169,8 +264,47 @@ export function BounceMailboxSection() {
     }
   }
 
+  /**
+   * #5518: send the club's app to the server, which keeps it as a pending
+   * sign-in, then go to the provider's sign-in page. The provider sends the
+   * browser back to the callback, which returns here with the result.
+   */
+  async function startSignIn(current: Draft) {
+    if (!isBounceMailboxOAuthProvider(current.method)) return;
+    signInFailure.clear();
+    signInResult.clear();
+    setStartingSignIn(true);
+    try {
+      const res = await fetchWithRecentAuth(SIGN_IN_ENDPOINT, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          provider: current.method,
+          clientId: current.clientId,
+          tenant: current.method === "MICROSOFT" && current.tenant.trim() ? current.tenant : null,
+          folder: current.folder,
+          ...(current.clientSecret ? { clientSecret: current.clientSecret } : {}),
+        }),
+      });
+      if (!res.ok) throw await apiRefusalFromResponse(res, SIGN_IN_FALLBACK);
+      const { authorizationUrl } = (await res.json()) as { authorizationUrl: string };
+      if (new URL(authorizationUrl).protocol !== "https:") throw new Error(SIGN_IN_FALLBACK);
+      markSignInStarted();
+      window.location.assign(authorizationUrl);
+    } catch (err) {
+      signInFailure.fail(refusalMessageOr(err, SIGN_IN_FALLBACK));
+      setStartingSignIn(false);
+    }
+  }
+
   const { draft, editing, saving, dirty, error, success } = section;
-  const fieldClass = editing ? "" : "bg-muted text-muted-foreground";
+  const oauthProvider = isBounceMailboxOAuthProvider(draft?.method) ? draft.method : null;
+  /** The app being signed in with is the one already connected, so its saved secret can be kept. */
+  const sameAppConnected =
+    oauthProvider !== null &&
+    status?.signIn === oauthProvider &&
+    status.oauth?.clientId === draft?.clientId.trim() &&
+    (oauthProvider !== "MICROSOFT" || (status.oauth?.tenant ?? "") === (draft?.tenant.trim().toLowerCase() ?? ""));
 
   const frame = (
     <>
@@ -184,10 +318,21 @@ export function BounceMailboxSection() {
         onClearError={() => section.setError("")}
         onClearSuccess={() => section.setSuccess("")}
       />
+      <PolicyFeedback
+        error={signInResult.error}
+        success={signInResult.success}
+        onClearError={signInResult.clear}
+        onClearSuccess={signInResult.clear}
+      />
       <FocusedActionError
         id="bounce-mailbox-turn-off-error"
         error={turnOffFailure.error}
         attentionKey={turnOffFailure.attentionKey}
+      />
+      <FocusedActionError
+        id="bounce-mailbox-sign-in-error"
+        error={signInFailure.error}
+        attentionKey={signInFailure.attentionKey}
       />
     </>
   );
@@ -212,8 +357,10 @@ export function BounceMailboxSection() {
               If your mail server sends &ldquo;delivery failed&rdquo; messages back to a mailbox, name it here. Every 30
               minutes the site reads it and stops emailing an address that bounces (at once for a permanent failure,
               from the second for a temporary one). It marks each bounce report it has handled as read and changes
-              nothing else: other mail there is left as it was, and only counted. Clubs sending through Amazon SES get
-              bounces from SES and do not need this. Spam complaints are not reported this way.
+              nothing else: other mail there is left as it was, and only counted. A Google Workspace or Gmail, or
+              Microsoft 365 or Outlook, mailbox signs in through your club&rsquo;s own app with that provider instead
+              of a password. Clubs sending through Amazon SES get bounces from SES and do not need this. Spam
+              complaints are not reported this way.
             </CardDescription>
           </div>
           {!editing && (
@@ -232,127 +379,50 @@ export function BounceMailboxSection() {
         <CardContent className="space-y-4">
           {!draft.configured && !editing ? (
             <p className="text-sm text-muted-foreground">No bounce mailbox is set up, so bounces are not read.</p>
+          ) : !editing && oauthProvider ? (
+            <BounceMailboxSignedIn provider={oauthProvider} draft={draft} status={status} />
           ) : (
             <>
-              <div className="grid gap-4 sm:grid-cols-[1fr_8rem]">
-                <div className="space-y-2">
-                  <Label htmlFor="bounce-mailbox-host">Mail server (IMAP)</Label>
-                  <Input
-                    id="bounce-mailbox-host"
-                    value={draft.host}
-                    maxLength={BOUNCE_MAILBOX_LIMITS.hostMaxLength}
-                    placeholder="mail.example.org"
-                    onChange={(e) => section.setDraft({ host: e.target.value })}
-                    disabled={!editing}
-                    className={fieldClass}
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="bounce-mailbox-port">Port</Label>
-                  <Input
-                    id="bounce-mailbox-port"
-                    type="number"
-                    min={1}
-                    max={65535}
-                    value={draft.port}
-                    onChange={(e) => {
-                      const port = parseInt(e.target.value, 10);
-                      section.setDraft({ port: Number.isNaN(port) ? 0 : port });
-                    }}
-                    disabled={!editing}
-                    className={fieldClass}
-                  />
-                </div>
-              </div>
-
-              <fieldset className="space-y-2">
-                <legend className="text-sm font-medium">Encryption</legend>
-                {(Object.keys(BOUNCE_MAILBOX_TLS_LABEL) as BounceMailboxTlsMode[]).map((mode) => (
-                  <label key={mode} className="flex items-center gap-2 text-sm">
-                    <Radio
-                      name="bounce-mailbox-tls"
-                      checked={draft.tls === mode}
-                      onChange={() => section.setDraft({ tls: mode, port: BOUNCE_MAILBOX_STANDARD_PORT[mode] })}
-                      disabled={!editing}
-                    />
-                    {BOUNCE_MAILBOX_TLS_LABEL[mode]}
-                  </label>
-                ))}
-                <p className="text-xs text-muted-foreground">
-                  The connection is always encrypted; a server that offers neither is refused.
-                </p>
-              </fieldset>
-
-              <div className="grid gap-4 sm:grid-cols-2">
-                <div className="space-y-2">
-                  <Label htmlFor="bounce-mailbox-username">User name</Label>
-                  <Input
-                    id="bounce-mailbox-username"
-                    value={draft.username}
-                    maxLength={BOUNCE_MAILBOX_LIMITS.usernameMaxLength}
-                    autoComplete="off"
-                    placeholder="bounces@example.org"
-                    onChange={(e) => section.setDraft({ username: e.target.value })}
-                    disabled={!editing}
-                    className={fieldClass}
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="bounce-mailbox-folder">Folder</Label>
-                  <Input
-                    id="bounce-mailbox-folder"
-                    value={draft.folder}
-                    maxLength={BOUNCE_MAILBOX_LIMITS.folderMaxLength}
-                    onChange={(e) => section.setDraft({ folder: e.target.value })}
-                    disabled={!editing}
-                    className={fieldClass}
-                  />
-                </div>
-              </div>
-
-              <div className="space-y-2">
-                <Label htmlFor="bounce-mailbox-password">Password</Label>
-                {editing ? (
-                  <>
-                    <SecretInput
-                      id="bounce-mailbox-password"
-                      revealable
-                      secretNoun="password"
-                      autoComplete="new-password"
-                      onValueChange={(password) => section.setDraft({ password })}
-                    />
-                    <p className="text-xs text-muted-foreground">
-                      {status?.password === "set"
-                        ? "A password is saved. Leave this empty to keep it; it is needed again if you change the server or user name."
-                        : "Needed to save."}
-                    </p>
-                  </>
-                ) : (
-                  <p id="bounce-mailbox-password" className="text-sm text-muted-foreground">
-                    {status?.password === "set"
-                      ? "Saved"
-                      : status?.password === "needs-reentry"
-                        ? "Saved, but it can no longer be read: enter it again"
-                        : "Not saved"}
-                  </p>
-                )}
-              </div>
-
-              {draft.configured ? <BounceMailboxLastCheck status={status} /> : null}
+              {editing ? <BounceMailboxMethodChooser draft={draft} setDraft={section.setDraft} /> : null}
+              {oauthProvider ? (
+                <BounceMailboxOAuthFields
+                  provider={oauthProvider}
+                  draft={draft}
+                  setDraft={section.setDraft}
+                  status={status}
+                  sameAppConnected={sameAppConnected}
+                />
+              ) : (
+                <BounceMailboxPasswordFields draft={draft} setDraft={section.setDraft} status={status} editing={editing} />
+              )}
+              {draft.configured && !editing ? <BounceMailboxLastCheck status={status} /> : null}
             </>
           )}
 
           {editing && (
             <div className="flex gap-3">
-              <ViewOnlyActionButton
-                canEdit={canEdit}
-                describeReason={false}
-                onClick={() => void section.save()}
-                disabled={!dirty || saving}
-              >
-                {saving ? "Saving..." : "Save"}
-              </ViewOnlyActionButton>
-              <Button variant="outline" onClick={section.cancelEditing} disabled={saving}>
+              {oauthProvider ? (
+                <ViewOnlyActionButton
+                  canEdit={canEdit}
+                  describeReason={false}
+                  onClick={() => void startSignIn(draft)}
+                  disabled={!draft.clientId.trim() || startingSignIn}
+                >
+                  {startingSignIn
+                    ? "Opening the sign-in..."
+                    : `Sign in with ${oauthProvider === "GOOGLE" ? "Google" : "Microsoft"}`}
+                </ViewOnlyActionButton>
+              ) : (
+                <ViewOnlyActionButton
+                  canEdit={canEdit}
+                  describeReason={false}
+                  onClick={() => void section.save()}
+                  disabled={!dirty || saving}
+                >
+                  {saving ? "Saving..." : "Save"}
+                </ViewOnlyActionButton>
+              )}
+              <Button variant="outline" onClick={section.cancelEditing} disabled={saving || startingSignIn}>
                 Cancel
               </Button>
             </div>
@@ -361,7 +431,11 @@ export function BounceMailboxSection() {
           {!editing && draft.configured && canEdit ? (
             confirmingTurnOff ? (
               <div className="flex flex-wrap items-center gap-3 rounded-md border border-border bg-muted px-3 py-2 text-sm">
-                <span>Stop reading bounces and remove the saved password?</span>
+                <span>
+                  {oauthProvider
+                    ? "Stop reading bounces and remove the saved sign-in?"
+                    : "Stop reading bounces and remove the saved password?"}
+                </span>
                 <Button variant="destructive" size="sm" onClick={() => void turnOff()} disabled={turningOff}>
                   {turningOff ? "Turning off..." : "Turn off"}
                 </Button>

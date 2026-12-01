@@ -160,6 +160,8 @@ export const ADMIN_ROUTE_MAP: ReadonlyArray<
 const EDIT_ON_GET_PREFIXES = [
   "/api/admin/xero/callback",
   "/api/admin/xero/connect",
+  // #5518: where Google or Microsoft returns a bounce mailbox sign-in; it stores its secrets.
+  "/api/admin/email-bounce-mailbox/sign-in/callback",
 ] as const;
 
 const SPECIAL_ROUTE_AREA_PATTERNS: Array<{

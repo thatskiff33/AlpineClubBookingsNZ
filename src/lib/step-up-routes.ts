@@ -104,6 +104,9 @@ export const STEP_UP_ROUTES = [
   { method: "PUT", file: "src/app/api/admin/integrations/mirotalk/route.ts" },
   { method: "PUT", file: "src/app/api/admin/email-bounce-mailbox/route.ts" },
   { method: "DELETE", file: "src/app/api/admin/email-bounce-mailbox/route.ts" },
+  // #5518: both halves of a Google or Microsoft bounce mailbox sign-in store a secret.
+  { method: "POST", file: "src/app/api/admin/email-bounce-mailbox/sign-in/route.ts" },
+  { method: "GET", file: "src/app/api/admin/email-bounce-mailbox/sign-in/callback/route.ts" },
   { method: "POST", file: "src/app/api/admin/alpine-server/settings/route.ts" },
   { method: "POST", file: "src/app/api/admin/xero/disconnect/route.ts" },
   { method: "POST", file: "src/app/api/admin/access-roles/route.ts" },

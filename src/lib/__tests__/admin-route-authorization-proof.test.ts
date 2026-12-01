@@ -733,6 +733,11 @@ const SIDE_EFFECTING_GETS: Array<{
     gatedAtEdit: true,
     what: "exchanges the OAuth code and stores tokens; EDIT_ON_GET_PREFIXES forces finance:edit.",
   },
+  {
+    pathname: "/api/admin/email-bounce-mailbox/sign-in/callback",
+    gatedAtEdit: true,
+    what: "finishes a Google or Microsoft bounce mailbox sign-in (#5518) and stores its client secret and refresh token; EDIT_ON_GET_PREFIXES forces support:edit.",
+  },
 ];
 
 // ---------------------------------------------------------------------------

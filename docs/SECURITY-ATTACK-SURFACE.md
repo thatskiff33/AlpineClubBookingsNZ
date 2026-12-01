@@ -557,7 +557,16 @@ for recipients, data flows and enablement; they do not keep recipient lists.
   Admin → System → Email deliverability. The server, user name and folder
   live in `BounceMailboxSettings`; changing the server or user name requires
   the password again in the same save, so a stored password is never sent to
-  a server it was not entered for.
+  a server it was not entered for. For a Google or Microsoft mailbox (#5518,
+  `INV-INT-049`) it holds instead the club's OAuth client secret, the refresh
+  token, and while a sign-in is under way a pending sign-in (the app, its
+  secret, the `state` and PKCE verifier, the admin and a 10-minute expiry).
+  Stranding them stops bounce reading until a Full Admin signs in again. The
+  sign-in's two routes, `POST /api/admin/email-bounce-mailbox/sign-in` and the
+  provider's return to `GET .../sign-in/callback`, both need a recently
+  signed-in Full Admin; the callback also needs the `state` cookie its start
+  set, scoped to that path, and the pending sign-in of the same admin. The
+  token is only ever sent to the provider's fixed IMAP server.
 - `stripe` — secret key, publishable key, webhook signing secret (#2082).
 - `google` — OAuth client id and secret, plus a non-secret `verified_at`
   marker (#2087).
@@ -667,6 +676,10 @@ this page already learnt about once, from the rotation runbook two sections up.
   client spent the refresh token under the shared refresh lease and stored the
   rotated pair (#3454). Connecting, disconnecting and the verify-reset each have
   an administrator behind them and name that person instead.
+- `bounce-mailbox-token-refresh` — the bounce mailbox job refreshed a Microsoft
+  mailbox's access and Microsoft replaced the refresh token, so the job stored
+  the new one, claimed on the version it spent (#5518). A sign-in and a
+  turn-off have an administrator behind them and name that person instead.
 - `e2e-stripe-seed` — the E2E staging stack seeding Stripe test-mode keys.
   Never a real deployment.
 - `data-key-reencrypt` — an operator ran `pnpm run data-keys:reencrypt`

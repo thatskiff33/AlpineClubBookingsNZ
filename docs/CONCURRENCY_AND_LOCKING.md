@@ -992,6 +992,24 @@ no new row-lock statement, `INV-LOCK-003`):
   same messages, the second's claim matches nothing, so it records only that
   it checked and nothing is counted twice. It reads the settings and the
   password in one `RepeatableRead` snapshot.
+- **A Google or Microsoft sign-in** (#5518, `INV-INT-049`) has two writers.
+  The start overwrites one pending-sign-in credential (`any`: a newer start
+  replaces an unfinished one) and touches no settings row. The finish makes
+  its provider call first, outside any transaction, then in one transaction
+  locks the settings row first (the order a save and a turn-off take, so the
+  three cannot deadlock) and claims the pending sign-in by deleting it on the
+  version it read: a second
+  finish, a newer start, a password save or a turn-off removed or replaced
+  it, so the loser matches nothing and changes nothing. Only then does it
+  write the settings row, the client secret and refresh token, and remove the
+  password. A password save removes every OAuth secret in its own
+  transaction, and its settings claim now includes the sign-in method it
+  read.
+- **A replaced refresh token** (Microsoft gives a new one on every refresh)
+  is stored by the job with a compare-and-set on the version of the token it
+  spent, outside any other transaction and after the provider call; if a
+  sign-in or turn-off moved the token first, the job's write loses and
+  changes nothing.
 - **A mailbox bounce** is one short transaction in `applyDeliveryFeedback`
   (`INV-INT-044`): the status-guarded update of the one `EmailLog` row to
   `BOUNCED` is the claim, and the address's `EmailSuppression` row is written
