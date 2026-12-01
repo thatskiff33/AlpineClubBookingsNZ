@@ -29,8 +29,6 @@ import { BOUNCE_MAILBOX_DEFAULTS, BOUNCE_MAILBOX_LIMITS, type BounceMailboxTlsMo
 export type BounceMailboxOAuthProvider = "GOOGLE" | "MICROSOFT";
 export type BounceMailboxSignInMethod = "PASSWORD" | BounceMailboxOAuthProvider;
 
-export const BOUNCE_MAILBOX_OAUTH_PROVIDERS: readonly BounceMailboxOAuthProvider[] = ["GOOGLE", "MICROSOFT"];
-
 export function isBounceMailboxOAuthProvider(value: unknown): value is BounceMailboxOAuthProvider {
   return value === "GOOGLE" || value === "MICROSOFT";
 }
