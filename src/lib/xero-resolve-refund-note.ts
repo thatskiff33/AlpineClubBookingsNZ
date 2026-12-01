@@ -54,6 +54,7 @@ import { countsTowardRefundNoteCoverage, creditNoteCreateRowsRecordingWhere, ref
 import { stampedUnrecordedNoteId } from "@/lib/xero-refund-note-in-flight";
 import { isRefundNoteCreateRow } from "@/lib/xero-resolved-in-xero-fences";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
+import { recountPaymentsSharingNoteAfterCommit } from "@/lib/xero-inbound/shared-note-recount";
 
 /** The fields of an operation row the shape below reads. */
 export type RefundNoteResolveRow = {
@@ -308,7 +309,7 @@ export async function withdrawResolveRecordingRefundNote(input: {
   creditNoteId: string;
   previousXeroObjectType: string | null;
 }): Promise<void> {
-  await prisma.$transaction(
+  const retired = await prisma.$transaction(
     async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
       await lockPaymentForRefundedTotal(tx, input.paymentId);
@@ -323,14 +324,17 @@ export async function withdrawResolveRecordingRefundNote(input: {
           xeroObjectNumber: null,
         },
       });
-      if (withdrawn.count !== 1) return;
-      await tx.xeroObjectLink.updateMany({
+      if (withdrawn.count !== 1) return false;
+      const { count } = await tx.xeroObjectLink.updateMany({
         where: linkThisResolveWrote(input.operationId, input.paymentId, input.creditNoteId),
         data: { active: false },
       });
+      return count > 0;
     },
     LOCK1_HOLDER_TRANSACTION_BUDGET,
   );
+  // #5466: a retired direct link can move an edit's note onto another payment; recount them after the commit.
+  if (retired) await recountPaymentsSharingNoteAfterCommit(input.creditNoteId, { writer: "resolve-withdraw" });
 }
 
 const RESOLVE_ROW_SELECT = {

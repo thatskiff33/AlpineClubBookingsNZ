@@ -15,9 +15,10 @@
  */
 import { PaymentTransactionKind, type PaymentSource, type PaymentStatus, type Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { type CreditNoteAllocationCents, getJsonRecord, getRefundContributionCentsFromCreditNoteMetadata, sumAppliedCentsByCreditNote } from "./amounts";
+import { type CreditNoteAllocationCents, getJsonRecord, sumAppliedCentsByCreditNote } from "./amounts";
 import { isIncludedRefundCreditNoteStatus } from "@/lib/xero-refund-note-status";
-import { COUNTED_NOTE_ROLES } from "@/lib/xero-account-credit-note-reading";
+import { COUNTED_NOTE_ROLES, type CountedNoteRow } from "@/lib/xero-account-credit-note-reading";
+import { countedNoteRowsCents, countsByAllocation, countsDirectly, readNoteOwners } from "./shared-note-owner";
 import { invoiceCorrectionNoteIds, noCashModificationNoteIds } from "./account-credit-modification-notes";
 import { readRefundRequestPaidBackCentsByPaymentId } from "./refund-request-paid-back";
 import { readFailedCardRefundRecountCentsByPayment, readFailedCardRefundRecountCentsIn } from "./failed-card-refund-recount";
@@ -99,11 +100,11 @@ export async function decideLinkedRefundedTotalCents(
         localId: { in: paymentIds },
         xeroObjectType: "CREDIT_NOTE",
         role: { in: [...COUNTED_NOTE_ROLES] },
-        active: true,
       },
-      select: { localId: true, xeroObjectId: true, metadata: true },
+      // #5466: active or not, as `countedNoteRowsCents` reads a payment's rows for a note.
+      select: { localId: true, xeroObjectId: true, role: true, active: true, metadata: true },
       // A fixed order, so two readings of the same rows compare equal (`readFailedCardRefundRecountCentsIn`).
-      orderBy: [{ localId: "asc" }, { xeroObjectId: "asc" }],
+      orderBy: [{ localId: "asc" }, { xeroObjectId: "asc" }, { role: "asc" }],
     });
   // #4215: requests' paid-back cash, read AFTER the payment rows the caller holds.
   const [{ notesCounted: directRefundLinks, centsByPayment: failedCardRefundCentsByPaymentId }, modificationAllocationLinks, refundRequestPaidBackCentsByPaymentId] = await Promise.all([
@@ -170,11 +171,8 @@ export async function decideLinkedRefundedTotalCents(
   ];
   const validModificationCreditNoteIds = new Set<string>();
   const validCorrectionNoteIds = new Set<string>();
-  // #5466: the notes some payment, this one or another, counts by its direct link.
-  const directlyCountedNoteIds = new Set<string>();
 
   if (existingModificationCreditNoteIds.length > 0) {
-    for (const noteId of await directlyCountedCreditNoteIds(existingModificationCreditNoteIds, store)) directlyCountedNoteIds.add(noteId);
     const modificationCreditNotes = await store.xeroObjectLink.findMany({
       where: {
         xeroObjectType: "CREDIT_NOTE",
@@ -215,31 +213,41 @@ export async function decideLinkedRefundedTotalCents(
   );
   const add = (paymentId: string, cents: number) => linkedCents.set(paymentId, (linkedCents.get(paymentId) ?? 0) + cents);
 
-  const directRefundCentsByPaymentId = new Map<string, Map<string, number>>();
-  for (const link of directRefundLinks) {
-    if (link.xeroObjectId === excluded) continue;
-    const contributionCents = getRefundContributionCentsFromCreditNoteMetadata(link.metadata);
-    if (contributionCents === null) continue;
-    const paymentRefunds = directRefundCentsByPaymentId.get(link.localId) ?? new Map<string, number>();
-    paymentRefunds.set(link.xeroObjectId, contributionCents);
-    directRefundCentsByPaymentId.set(link.localId, paymentRefunds);
+  // #5466 (`INV-PAY-126`): each payment's own rows for each note, refund row first, counted by the one test
+  // (`countedNoteRowsCents`), and each note shared with another payment counted only where its owner is
+  // (`readNoteOwners`): an edit's note on its own booking's payment, any other on every payment linking it.
+  const rowsByPaymentNote = new Map<string, { paymentId: string; creditNoteId: string; rows: CountedNoteRow[] }>();
+  for (const role of COUNTED_NOTE_ROLES) {
+    for (const link of directRefundLinks) {
+      if (link.role !== role || link.xeroObjectId === excluded) continue;
+      const key = `${link.localId}|${link.xeroObjectId}`;
+      const entry = rowsByPaymentNote.get(key) ?? { paymentId: link.localId, creditNoteId: link.xeroObjectId, rows: [] };
+      entry.rows.push({ active: link.active, metadata: link.metadata });
+      rowsByPaymentNote.set(key, entry);
+    }
   }
-  for (const [paymentId, refunds] of directRefundCentsByPaymentId) {
-    for (const cents of refunds.values()) add(paymentId, cents);
+  const countedDirectRows = [...rowsByPaymentNote.values()].flatMap((entry) => {
+    const cents = countedNoteRowsCents(entry.rows);
+    return cents === null ? [] : [{ ...entry, cents }];
+  });
+  const owners = await readNoteOwners([...countedDirectRows.map((entry) => entry.creditNoteId), ...existingModificationCreditNoteIds], store);
+  const directRefundCentsByPaymentId = new Map<string, Map<string, number>>();
+  for (const { paymentId, creditNoteId, cents } of countedDirectRows) {
+    if (!countsDirectly(owners.get(creditNoteId), paymentId)) continue;
+    directRefundCentsByPaymentId.set(paymentId, (directRefundCentsByPaymentId.get(paymentId) ?? new Map<string, number>()).set(creditNoteId, cents));
+    add(paymentId, cents);
   }
 
   // #4095 (L1): a note's applications to a payment's invoices (one each, read
   // above), summed per note by the rule the kept settle applies
   // (`sumAppliedCentsByCreditNote`).
   const modificationAllocationsByPaymentId = new Map<string, CreditNoteAllocationCents[]>();
-  // #4444, #5466: a note any payment links as its own refund or account note is
-  // counted there, by its direct link; its allocation, to that payment's invoice
-  // or another's, never adds it again. Only a direct link that was counted (its
-  // amount read) suppresses the allocation. This payment's own links are the
-  // ones read above, in the failed-refund reading's snapshot.
-  for (const refunds of directRefundCentsByPaymentId.values()) for (const creditNoteId of refunds.keys()) directlyCountedNoteIds.add(creditNoteId);
+  // #4444, #5466: a note this payment counts by its own rows (read above, in the failed-refund
+  // reading's snapshot) is never added again by its allocation, and a note shared with another
+  // payment counts by allocation only where its owner allows (`countsByAllocation`).
   for (const { creditNoteId, paymentId, amountCents } of existingModificationAllocations) {
-    if (creditNoteId === excluded || directlyCountedNoteIds.has(creditNoteId)) continue;
+    if (creditNoteId === excluded || directRefundCentsByPaymentId.get(paymentId)?.has(creditNoteId)) continue;
+    if (!countsByAllocation(owners.get(creditNoteId), paymentId)) continue;
     if (
       !validModificationCreditNoteIds.has(creditNoteId) &&
       !(validCorrectionNoteIds.has(creditNoteId) && paymentsCountingCorrections.has(paymentId))
@@ -261,27 +269,4 @@ export async function decideLinkedRefundedTotalCents(
     }
   }
   return new Map(paymentIds.map((paymentId) => [paymentId, { cents: linkedCents.get(paymentId) ?? 0, correctionCents: correctionCents.get(paymentId) ?? 0 }]));
-}
-
-/**
- * #5466 (`INV-PAY-126`): of these notes, those some payment counts by its own
- * refund or account link: active, with an amount read
- * (`getRefundContributionCentsFromCreditNoteMetadata`), whichever payment holds
- * it. A direct link outranks an allocation, so a note one payment links as its
- * refund and Xero also allocated to another payment's invoice is counted once,
- * on the payment it is linked to, never again on the invoice's payment.
- */
-async function directlyCountedCreditNoteIds(creditNoteIds: readonly string[], store: Store): Promise<Set<string>> {
-  if (creditNoteIds.length === 0) return new Set();
-  const links = await store.xeroObjectLink.findMany({
-    where: {
-      localModel: "Payment",
-      xeroObjectType: "CREDIT_NOTE",
-      role: { in: [...COUNTED_NOTE_ROLES] },
-      xeroObjectId: { in: [...creditNoteIds] },
-      active: true,
-    },
-    select: { xeroObjectId: true, metadata: true },
-  });
-  return new Set(links.filter((link) => getRefundContributionCentsFromCreditNoteMetadata(link.metadata) !== null).map((link) => link.xeroObjectId));
 }

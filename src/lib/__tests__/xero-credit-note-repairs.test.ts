@@ -632,7 +632,7 @@ describe("a modification note's allocations are summed per note, each allocation
     const findLinks = mocks.xeroObjectLinkFindMany.getMockImplementation()!;
     mocks.xeroObjectLinkFindMany.mockImplementation(async (args: { where: { role?: { in: string[] } } }) =>
       args.where.role && typeof args.where.role === "object" && args.where.role.in?.includes("REFUND_CREDIT_NOTE")
-        ? [{ localId: "pay-1", xeroObjectId: "cn-refund", metadata }]
+        ? [{ localId: "pay-1", xeroObjectId: "cn-refund", role: "REFUND_CREDIT_NOTE", active: true, metadata }]
         : findLinks(args),
     );
   };
@@ -1588,7 +1588,7 @@ describe("#4370: a card refund Stripe failed later is taken off the recount once
         // The failed refund's own $80 note, still AUTHORISED in Xero, among the payment's refund and account notes
         // (never the current note's own row, read by its id).
         if (where.xeroObjectType === "CREDIT_NOTE" && typeof where.role === "object") {
-          return [{ localId: "pay-1", xeroObjectId: "cn-failed", metadata: { status: "AUTHORISED", total: 80 } }];
+          return [{ localId: "pay-1", xeroObjectId: "cn-failed", role: "REFUND_CREDIT_NOTE", active: true, metadata: { status: "AUTHORISED", total: 80 } }];
         }
         return [];
       },
@@ -1715,8 +1715,9 @@ describe("#4370: a card refund Stripe failed later is taken off the recount once
       run({ ...(client as object), xeroObjectLink: { findMany: txLinkFindMany } }),
     );
     const isCountedNotesRead = (call: unknown[]) => {
-      const where = (call[0] as { where: { xeroObjectType?: string; role?: unknown } }).where;
-      return where.xeroObjectType === "CREDIT_NOTE" && JSON.stringify(where.role) === JSON.stringify({ in: ["REFUND_CREDIT_NOTE", "ACCOUNT_CREDIT_NOTE"] });
+      const where = (call[0] as { where: { xeroObjectType?: string; role?: unknown; localId?: unknown } }).where;
+      // The payment's own notes; #5466's read of every payment's rows for a note (by note id) is not this read.
+      return where.xeroObjectType === "CREDIT_NOTE" && where.localId !== undefined && JSON.stringify(where.role) === JSON.stringify({ in: ["REFUND_CREDIT_NOTE", "ACCOUNT_CREDIT_NOTE"] });
     };
 
     await recount(PaymentSource.STRIPE);
@@ -1776,8 +1777,8 @@ describe("#4449: the extracted refunded-total decision gives the recount's answe
     mocks.xeroObjectLinkFindMany.mockImplementation(async ({ where }: { where: { role?: unknown; xeroObjectType?: string } }) =>
       where.xeroObjectType === "CREDIT_NOTE" && typeof where.role === "object" && where.role !== null && "in" in where.role
         ? [
-            { localId: "pay-1", xeroObjectId: "cn-failed", metadata: { status: "AUTHORISED", total: 80 } },
-            { localId: "pay-1", xeroObjectId: "cn-current", metadata: { status: "AUTHORISED", total: 30 } },
+            { localId: "pay-1", xeroObjectId: "cn-failed", role: "REFUND_CREDIT_NOTE", active: true, metadata: { status: "AUTHORISED", total: 80 } },
+            { localId: "pay-1", xeroObjectId: "cn-current", role: "REFUND_CREDIT_NOTE", active: true, metadata: { status: "AUTHORISED", total: 30 } },
           ]
         : [],
     );
@@ -1846,11 +1847,12 @@ describe("#4449: the extracted refunded-total decision gives the recount's answe
   function tornBetweenReadings(notesByReading: Array<string[]>) {
     let reading = 0;
     const notes = { "cn-failed": 80, "cn-current": 30 } as Record<string, number>;
-    mocks.xeroObjectLinkFindMany.mockImplementation(async ({ where }: { where: { role?: unknown; xeroObjectType?: string } }) => {
-      if (!(where.xeroObjectType === "CREDIT_NOTE" && typeof where.role === "object" && where.role !== null && "in" in where.role)) return [];
+    mocks.xeroObjectLinkFindMany.mockImplementation(async ({ where }: { where: { role?: unknown; xeroObjectType?: string; localId?: unknown } }) => {
+      // The payment's own notes only (by payment id): #5466's read of every payment's rows for a note is not a reading.
+      if (!(where.xeroObjectType === "CREDIT_NOTE" && where.localId !== undefined && typeof where.role === "object" && where.role !== null && "in" in where.role)) return [];
       const ids = notesByReading[Math.min(reading, notesByReading.length - 1)];
       reading += 1;
-      return ids.map((id) => ({ localId: "pay-1", xeroObjectId: id, metadata: { status: "AUTHORISED", total: notes[id] } }));
+      return ids.map((id) => ({ localId: "pay-1", xeroObjectId: id, role: "REFUND_CREDIT_NOTE", active: true, metadata: { status: "AUTHORISED", total: notes[id] } }));
     });
     return () => reading;
   }

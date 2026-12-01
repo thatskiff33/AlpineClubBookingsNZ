@@ -132,6 +132,7 @@ import { recoverRefundCreditNoteLinkAmountCents } from "@/lib/xero-sync";
 import { XERO_REQUEUE_OPERATION_TYPE } from "@/lib/xero-hardening-shared";
 import { paymentCreditNoteOperationWhere } from "@/lib/xero-refund-note-in-flight";
 import { formatCents, formatCentsPlain } from "@/lib/utils";
+import { recountPaymentsSharingNoteAfterCommit } from "@/lib/xero-inbound/shared-note-recount";
 import type { ClubFormat } from "@/lib/club-format";
 
 export type StripeRefundNoteLinkPlannedAction =
@@ -660,7 +661,7 @@ export async function findStripeRefundNoteLinkRepairs(
 
 type ApplyTransactionOutcome =
   | { skipped: string }
-  | { reactivated: number; deactivated: number };
+  | { reactivated: number; deactivated: number; changedNoteIds: string[] };
 
 /**
  * Apply the repairable plans, each payment in its own transaction. The apply
@@ -822,7 +823,9 @@ export async function applyStripeRefundNoteLinkRepairs(
             });
           }
 
-          return { reactivated, deactivated };
+          const changedLinkIds = new Set([...freshPlan.reactivateLinkIds, ...freshPlan.deactivateLinkIds]);
+          const changedNoteIds = [...new Set(freshPlan.links.filter((link) => changedLinkIds.has(link.linkId)).map((link) => link.xeroObjectId))];
+          return { reactivated, deactivated, changedNoteIds };
         }
       );
     } catch (error) {
@@ -848,6 +851,10 @@ export async function applyStripeRefundNoteLinkRepairs(
     appliedPayments += 1;
     reactivatedLinks += outcome.reactivated;
     deactivatedLinks += outcome.deactivated;
+    // #5466: a refund-note link switched on or off can move an edit's note onto or off another payment.
+    for (const creditNoteId of outcome.changedNoteIds) {
+      await recountPaymentsSharingNoteAfterCommit(creditNoteId, { writer: "stripe-refund-note-link-repair" });
+    }
     logger.info(
       {
         paymentId: plan.paymentId,

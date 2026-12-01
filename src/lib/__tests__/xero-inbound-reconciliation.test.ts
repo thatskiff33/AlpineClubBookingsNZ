@@ -7835,10 +7835,15 @@ describe("processStoredXeroInboundEvents", () => {
       .mockResolvedValueOnce([{
         localId: "pay_credit_source_1",
         xeroObjectId: "cn_credit_delete_alloc",
+        role: "ACCOUNT_CREDIT_NOTE",
+        active: true,
         metadata: { total: 97, status: "AUTHORISED" },
       }])
       .mockResolvedValueOnce([])
       // #4288: the recount's own read of the note's refund-note rows (none: an account-credit note).
+      .mockResolvedValueOnce([])
+      // #5466: which payment the note counts on - every payment's rows for it, then its edit anchors (none: not shared).
+      .mockResolvedValueOnce([])
       .mockResolvedValueOnce([])
       // #4347: and of its account-credit rows (none here, so the reading counts).
       .mockResolvedValueOnce([])

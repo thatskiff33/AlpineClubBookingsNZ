@@ -8,7 +8,7 @@ import { prisma } from "@/lib/prisma";
 import { lockPaymentForRefundedTotal, PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS } from "@/lib/payment-transactions";
 import logger from "@/lib/logger";
 import { type AccountCreditAllocationRepairResult, type AccountCreditAllocationTarget, type RefundedPaymentBusinessStateRepairResult } from "./types";
-import { getCreditNoteAmountCents, getJsonRecord, getRefundContributionCentsFromCreditNoteMetadata } from "./amounts";
+import { getCreditNoteAmountCents, getJsonRecord } from "./amounts";
 import { isIncludedRefundCreditNoteStatus } from "@/lib/xero-refund-note-status";
 import { accountCreditNoteReadingIsCurrent, type CountedNoteRow, countedNoteRowsCount, readCountedNoteRows } from "@/lib/xero-account-credit-note-reading";
 import { findActiveXeroObjectLinks } from "./object-links";
@@ -26,6 +26,7 @@ import { getClubFormat } from "@/lib/club-format-settings";
 import { formatCents } from "@/lib/utils";
 import { decideLinkedRefundedTotalCents } from "./linked-refunded-total";
 import { invoiceCorrectionNoteIds } from "./account-credit-modification-notes";
+import { countedNoteRowsCents, countsByAllocation, readNoteOwners } from "./shared-note-owner";
 
 /** #3792: the operator alert, and the audit action, for a refused change. */
 const RESTORED_BOOKING_ALLOCATION_CHANGE_ERROR_TYPE =
@@ -191,7 +192,7 @@ export async function repairRefundedPaymentBusinessState(input: {
   // read AFTER the payment rows, so a request paid back in between (#4215, `INV-PAY-118`) loses the claim below.
   // #4288: the note's own refund-note row too; its void may move no Payment column, so `repairOne` re-reads it locked.
   // #4347: and its account-credit row, the same way.
-  const [linkedRefundedCentsByPaymentId, currentNoteRows, currentNoteIsCorrection] = await Promise.all([
+  const [linkedRefundedCentsByPaymentId, currentNoteRows, currentNoteIsCorrection, currentNoteOwner] = await Promise.all([
     decideLinkedRefundedTotalCents(prisma, payments, { excludeCreditNoteId: input.creditNoteId }),
     // #5466: the direct payments' rows too, on a retry that leaves them out.
     input.creditNoteId === null ? new Map<string, CountedNoteRow[]>() : readCountedNoteRows(input.creditNoteId, [...new Set([...paymentIds, ...directPaymentIds])], prisma),
@@ -199,6 +200,8 @@ export async function repairRefundedPaymentBusinessState(input: {
     input.creditNoteId !== null && input.modificationRefundAmountsByPaymentId.size > 0
       ? invoiceCorrectionNoteIds([input.creditNoteId]).then((ids) => ids.has(input.creditNoteId!))
       : false,
+    // #5466: which payment the note counts on when another payment shares it (`readNoteOwners`).
+    input.creditNoteId === null ? undefined : readNoteOwners([input.creditNoteId], prisma).then((owners) => owners.get(input.creditNoteId!)),
   ]);
 
   // #4288, #4347: each payment's current note as its own refund-note and account-credit rows hold it NOW (read above, after
@@ -206,14 +209,18 @@ export async function repairRefundedPaymentBusinessState(input: {
   // no row, the reading; no note being synced (#4095), nothing.
   const includesCurrentCreditNoteContribution = (paymentId: string, rows = currentNoteRows.get(paymentId)) =>
     input.creditNoteId !== null && (countedNoteRowsCount(rows) ?? isIncludedRefundCreditNoteStatus(input.creditNote.status));
-  const currentCreditNoteAmountCents = (paymentId: string, row = currentNoteRows.get(paymentId)?.[0]) =>
-    !includesCurrentCreditNoteContribution(paymentId) ? null : row ? getRefundContributionCentsFromCreditNoteMetadata(row.metadata) : getCreditNoteAmountCents(input.creditNote);
+  const currentCreditNoteAmountCents = (paymentId: string, rows = currentNoteRows.get(paymentId)) =>
+    !includesCurrentCreditNoteContribution(paymentId, rows) ? null : rows ? countedNoteRowsCents(rows) : getCreditNoteAmountCents(input.creditNote);
   const currentDirectRefundPaymentId = directPaymentIds.length === 1 ? directPaymentIds[0] : null;
-  // #4444, #5466 (`INV-PAY-126`): a direct link outranks an allocation. A note counted as its one direct payment's own, or by a
-  // payment's own counting row (as `decideLinkedRefundedTotalCents` reads it later), is added by no allocation, on any invoice.
-  const currentNoteCountedDirectly = directPaymentIds.some((id) => (id === currentDirectRefundPaymentId || currentNoteRows.has(id)) && currentCreditNoteAmountCents(id) !== null);
+  // #4444, #5466 (`INV-PAY-126`, `shared-note-owner.ts`): an edit's note another payment shares counts directly only on its own
+  // booking's payment; any other note, on its one direct payment. Counted directly, it is added by no allocation; otherwise
+  // an allocation adds it only where its owner allows (`countsByAllocation`), as `decideLinkedRefundedTotalCents` reads it later.
+  const anchored = currentNoteOwner?.anchorPaymentId !== undefined;
+  const countsCurrentNoteDirectly = (paymentId: string) =>
+    anchored ? currentNoteOwner?.anchorPaymentId === paymentId && directPaymentIds.includes(paymentId) : paymentId === currentDirectRefundPaymentId;
+  const currentNoteCountedDirectly = directPaymentIds.some((id) => countsCurrentNoteDirectly(id) && currentCreditNoteAmountCents(id) !== null);
 
-  if (directPaymentIds.length > 1 && directPaymentIds.some((paymentId) => currentCreditNoteAmountCents(paymentId) !== null)) {
+  if (!anchored && directPaymentIds.length > 1 && directPaymentIds.some((paymentId) => currentCreditNoteAmountCents(paymentId) !== null)) {
     logger.warn(
       {
         creditNoteId: input.creditNoteId,
@@ -230,10 +237,9 @@ export async function repairRefundedPaymentBusinessState(input: {
 
   type RepairedPayment = (typeof payments)[number];
   const repairOne = async (payment: RepairedPayment): Promise<"updated" | "unchanged" | "lost" | "recount"> => {
-    const countedDirectRefundCents = currentDirectRefundPaymentId === payment.id ? currentCreditNoteAmountCents(payment.id) : null;
-    const currentDirectRefundContributionCents = countedDirectRefundCents ?? 0;
-    const currentModificationRefundContributionCents = // #4444, #5466: a note counted as a payment's own is not counted again by an allocation
-      includesCurrentCreditNoteContribution(payment.id) && !currentNoteCountedDirectly
+    const currentDirectRefundContributionCents = (countsCurrentNoteDirectly(payment.id) ? currentCreditNoteAmountCents(payment.id) : null) ?? 0;
+    const currentModificationRefundContributionCents = // #4444, #5466: a note counted directly is not counted again by an allocation
+      includesCurrentCreditNoteContribution(payment.id) && !currentNoteCountedDirectly && countsByAllocation(currentNoteOwner, payment.id)
         ? input.modificationRefundAmountsByPaymentId.get(payment.id) ?? 0
         : 0;
 

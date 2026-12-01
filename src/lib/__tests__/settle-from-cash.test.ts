@@ -335,7 +335,7 @@ describe("decideInternetBankingReceiptFigure: a keep's whole refunded total (#44
   const at = new Date("2026-06-01T00:00:00.000Z");
   function linkFindMany({ where }: { where: { xeroObjectType?: string; role?: unknown; localModel?: string } }) {
     if (where.xeroObjectType === "CREDIT_NOTE" && typeof where.role === "object" && where.role !== null) {
-      return [{ localId: "pay-1", xeroObjectId: "cn-refund", metadata: { status: "AUTHORISED", total: 50 } }];
+      return [{ localId: "pay-1", xeroObjectId: "cn-refund", role: "REFUND_CREDIT_NOTE", active: true, metadata: { status: "AUTHORISED", total: 50 } }];
     }
     if (where.xeroObjectType === "CREDIT_NOTE" && where.role === "MODIFICATION_CREDIT_NOTE") {
       return [{ xeroObjectId: "cn-correction", metadata: { status: "AUTHORISED" } }];
