@@ -201,7 +201,7 @@ function isIssuedFromBooking(row: BookingLedgerCensusRow, credit: Credit): boole
 }
 
 /**
- * Credit applied to the booking that no Xero note allocates, floored at zero:
+ * Credit applied to the booking that no Xero note or (#5204) overpayment allocates, floored at zero:
  * #1620's figure on an internet-banking payment, and the applied slice #1641's
  * card fingerprint reads. One sum for both.
  */
@@ -209,7 +209,7 @@ export function unallocatedAppliedCreditCents(row: BookingLedgerCensusRow): numb
   return Math.max(
     0,
     -row.credits
-      .filter((credit) => isCreditAppliedToBooking(credit, row.booking.id) && credit.xeroCreditNoteId === null)
+      .filter((credit) => isCreditAppliedToBooking(credit, row.booking.id) && credit.xeroCreditNoteId === null && credit.xeroCashCreditId === null)
       .reduce((sum, credit) => sum + credit.amountCents, 0),
   );
 }

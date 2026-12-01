@@ -136,6 +136,7 @@ export function sesNotificationToDeliveryFeedback(payload: unknown): DeliveryFee
     // Lower-cased as the send path stores it (`provider-message-id.ts`).
     providerMessageId: notification.mail?.messageId?.trim().toLowerCase() || null,
     sentMessageIds: sesSentMessageIds(notification.mail),
+    emailLogId: null,
     reportId: (complaint ? notification.complaint?.feedbackId : notification.bounce?.feedbackId)?.trim() || null,
     providerDetail: {
       bounceType: notification.bounce?.bounceType ?? null,

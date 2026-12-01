@@ -554,6 +554,28 @@ describe("Xero operation admin retry routes", () => {
     });
   });
 
+  it("MUTATION: refuses to mark an overpayment return non-replayable, as the booking's clearing notes wait for its retry (#5204)", async () => {
+    for (const operation of [
+      { queueType: "APPLIED_CREDIT_CASH_RETURN", requestPayload: {} },
+      // An older row carries its queue type only in the payload.
+      { queueType: null, requestPayload: { queueType: "APPLIED_CREDIT_CASH_RETURN" } },
+    ]) {
+      mocks.xeroOperationFindUnique.mockResolvedValueOnce({ id: "op_return", status: "FAILED", replayable: true, ...operation });
+
+      const response = await markNonReplayableOperation(
+        new NextRequest("http://localhost", { method: "POST", body: JSON.stringify({ reason: "Gave up on it." }) }),
+        { params: Promise.resolve({ id: "op_return" }) }
+      );
+
+      expect(response.status).toBe(409);
+      await expect(response.json()).resolves.toEqual({
+        error: "An overpayment return cannot be marked non-replayable: the booking's clearing notes wait for it. Resolve the cause in Xero, then retry it.",
+      });
+    }
+    expect(mocks.xeroOperationUpdateMany).not.toHaveBeenCalled();
+    expect(mocks.createAuditLog).not.toHaveBeenCalled();
+  });
+
   it("MUTATION: answers 409 and audits nothing when a retry claimed the row after the route read it (#4256)", async () => {
     // The route read FAILED; a retry's claim then moved it to RUNNING, so the
     // status-guarded write matches nothing.
@@ -643,8 +665,8 @@ describe("Xero operation admin retry routes", () => {
       body: JSON.stringify({ reason: "Credit note raised by hand in Xero." }),
     });
 
-  it("refuses to resolve an applied-credit allocation or deallocation, and says to retry it (#3635)", async () => {
-    for (const queueType of ["APPLIED_CREDIT_ALLOCATION", "APPLIED_CREDIT_DEALLOCATION"]) {
+  it("refuses to resolve an applied-credit allocation, deallocation or overpayment return, and says to retry it (#3635, #5204)", async () => {
+    for (const queueType of ["APPLIED_CREDIT_ALLOCATION", "APPLIED_CREDIT_DEALLOCATION", "APPLIED_CREDIT_CASH_RETURN"]) {
       mocks.xeroOperationUpdateMany.mockClear();
       mocks.xeroOperationFindUnique.mockResolvedValueOnce({
         id: "op_credit",

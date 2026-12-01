@@ -4531,8 +4531,10 @@ write after the claim (a replay's SENT or FAILED) is guarded on the row as the c
 left it, and every write before the claim (a blocked address, "No emails", a booking
 email with no booking) on the row as the job read it. A late SENT that matches nothing
 is only logged, as the email went out. It stores no mail-server id on the row, so a
-bounce report about that copy matches no row; the address is still blocked, and the id
-is in the log. A slow re-send that overlaps an officer's Try again can still reach the
+bounce report about that copy matches no row, and the id is in the log. A report from
+SES still blocks the address. One read from the club's bounce mailbox (#5517,
+`INV-INT-048`) blocks an address only through the row it matches, so it changes
+nothing. A slow re-send that overlaps an officer's Try again can still reach the
 member twice, and the queue warns the officer of that before Try again.
 
 Before it selects, each run takes up to 50 rows `QUEUED` for more than 30 minutes (or
@@ -4652,6 +4654,38 @@ is documented to be).
 - A crash between the suppression write and the alert's store, when SNS's
   redeliveries end before the webhook's processing lease expires, loses the
   alert; the block itself stands.
+
+Bounces read from the club's bounce mailbox (#5517, `INV-INT-048`). A club on
+any other mail server names, on Admin → System → Email deliverability, the
+mailbox its server sends "delivery failed" messages to. The `bounce-mailbox`
+job reads it every 30 minutes, and the mailbox adapter
+(`email/mailbox-bounce-feedback.ts`) turns each standard delivery status
+notification into the same neutral bounce event, for one row only: a `QUEUED`,
+`SENT` or `FAILED` row created within 30 days whose `messageId` the report
+returns and whose `to` is the report's failed recipient. That row moves to
+`BOUNCED` by the rule above, and its address's suppression is recorded by the
+same threshold (`5.x.x` permanent, `4.x.x` temporary). A delay warning, a
+report returning no Message-ID, one naming an id the app never issued or
+another address, and any other mail change nothing. A report read again finds
+its row already `BOUNCED` and changes nothing. The job lists only mail that
+arrived within the same 30 days. **Stated limits:** a bounce that is not a
+standard report (plain text only) is not read, nor is one whose
+human-readable part runs past the first 256 KiB the job reads. For a
+mailbox bounce the rule marks the row and writes the suppression in one
+transaction, the suppression only when its own mark moved the row: a run that
+dies part-way leaves neither and the next read does both, and of two runs
+reading one report at once only the one whose mark landed counts it.
+
+In the mailbox itself the job changes one thing (owner decisions, 29 Nov
+2026): each bounce report it has handled, whether or not it named an email the
+app sent, is marked as read (`\Seen`), after its database work and before the
+read position moves past it. Every fetch is a peek, so no other message is
+flagged. Mail that is not a bounce report is counted, and only the count is
+stored (`BounceMailboxSettings.nonBounceMessagesSeen`), written with the read
+position so a message is counted once; it starts again when the mailbox or the
+folder's UIDVALIDITY changes. A server that refuses the flag does not fail the
+run: the bounce still counts and the run logs how many reports it could not
+mark.
 
 ```text
 email queued -> send attempted -> sent
@@ -5593,6 +5627,37 @@ A change capture's receipt is pinned by `additional-capture-xero-receipt.test.ts
 capture's decision by `late-capture-kept-xero.test.ts`,
 `xero-kept-late-capture-ledger.test.ts` and, against real PostgreSQL,
 `kept-change-capture-record.realdb.test.ts` (#4324).
+
+### Overpayment-backed credit: the slice and its return (#5204)
+
+A `MemberCreditCashAllocation` slice has no status column. Its state is read
+from its cents, its Xero allocation id and its `generation` (`INV-PAY-167`).
+
+| State | Row | Leaves by |
+| --- | --- | --- |
+| Planned | `heldCents > 0`, no allocation id | the spend allocates the document to the invoice in Xero and stamps the id: **Held** |
+| Held | `heldCents > 0`, allocation id set | a restore of applied credit moves some or all cents to returning, in the restoring transaction: **Returning** |
+| Returning | `returningCents > 0` | the return removes the allocation in Xero, allocates again what the club keeps, clears the returning cents and adds one to `generation`: **Held** (cents kept) or **Returned** |
+| Returned | both zero, no allocation id | a later spend of the same lot on the same booking plans the slice again under the new generation |
+
+A slice with cents returning is never spent: the spend leaves it to the return.
+
+The return is an outbox operation (`ALLOCATION` / `DELETE`, queue type
+`APPLIED_CREDIT_CASH_RETURN`), one per restored credit row.
+
+| From | To | When |
+| --- | --- | --- |
+| PENDING | RUNNING | the outbox claims it |
+| RUNNING | PENDING | another applied-credit operation, or a card booking's invoice operation, is RUNNING on the payment; Xero still lists a removed allocation; the slice changed mid-run |
+| RUNNING | SUCCEEDED | every slice the restore took cents from is cleared |
+| RUNNING | FAILED | Xero refused (`CASH_CREDIT_RETURN_PERIOD_LOCKED`, `CASH_CREDIT_RETURN_REFUSED`); no automatic retry (`INV-PAY-168`). Or Xero no longer returns the document, so nothing can be confirmed returned |
+| FAILED | PENDING | an officer retries it from Xero operations |
+
+While a return on a payment is PENDING or RUNNING, a modification credit note
+on that payment goes back to PENDING; while one is FAILED or PARTIAL, the note
+fails as held with the return's reason. Pinned by
+`xero-cash-credit-allocation.test.ts`, `xero-modification-credit-notes.test.ts`
+and, against real PostgreSQL, `xero-cash-credit-allocation.realdb.test.ts`.
 
 ### GST-override pause (#5208)
 

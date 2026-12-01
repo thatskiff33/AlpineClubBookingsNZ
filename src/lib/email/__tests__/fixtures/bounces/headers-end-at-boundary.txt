@@ -1,0 +1,33 @@
+Return-Path: <>
+From: Mail Delivery Subsystem <postmaster@mail.club.example.org>
+To: bookings@club.example.org
+Subject: Delivery Status Notification (Failure)
+Auto-Submitted: auto-replied
+MIME-Version: 1.0
+Content-Type: multipart/report; report-type=delivery-status;
+	boundary="=_closed_at_boundary_9f31"
+Message-ID: <dsn-closed-at-boundary@mail.club.example.org>
+Date: Sat, 28 Nov 2026 10:02:11 +1300
+
+--=_closed_at_boundary_9f31
+Content-Type: text/plain; charset=us-ascii
+
+Your message could not be delivered to member@example.com.
+--=_closed_at_boundary_9f31
+Content-Type: message/delivery-status
+
+Reporting-MTA: dns; mail.club.example.org
+
+Final-Recipient: rfc822; member@example.com
+Action: failed
+Status: 5.1.1
+Diagnostic-Code: smtp; 550 5.1.1 User unknown
+--=_closed_at_boundary_9f31
+Content-Type: text/rfc822-headers
+
+From: Example Alpine Club <bookings@club.example.org>
+To: member@example.com
+Subject: Your booking is confirmed
+Date: Fri, 27 Nov 2026 21:02:10 +0000
+Message-ID: <a4c81d07-closed-at-boundary-sample@club.example.org>
+--=_closed_at_boundary_9f31--

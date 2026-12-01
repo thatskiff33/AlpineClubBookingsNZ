@@ -283,11 +283,14 @@ describe("listXeroCashCreditQueue with a stubbed database (#5204)", () => {
     documentDate, totalCents: 20_000, remainingCents: 12_345, syncedAt: READ_AT,
   });
 
-  function queueDb(rows: unknown[], cursor: unknown, members: unknown[]) {
+  function queueDb(rows: unknown[], cursor: unknown, members: unknown[], unsettled: { slices?: unknown[]; bookings?: unknown[]; operations?: unknown[] } = {}) {
     return {
       xeroCashCredit: { findMany: vi.fn(async () => rows) },
       xeroSyncCursor: { findUnique: vi.fn(async () => cursor) },
       member: { findMany: vi.fn(async () => members) },
+      memberCreditCashAllocation: { findMany: vi.fn(async () => unsettled.slices ?? []) },
+      booking: { findMany: vi.fn(async () => unsettled.bookings ?? []) },
+      xeroSyncOperation: { findMany: vi.fn(async () => unsettled.operations ?? []) },
     };
   }
 
@@ -311,7 +314,35 @@ describe("listXeroCashCreditQueue with a stubbed database (#5204)", () => {
       ["op-2", null, { id: "m1", name: "Aroha Ngata" }],
       ["op-3", null, null],
     ]);
-    expect(queue.rows[0]).toMatchObject({ id: "row-op-1", kind: "OVERPAYMENT", currencyCode: "NZD", totalCents: 20_000, remainingCents: 12_345 });
+    expect(queue.rows[0]).toMatchObject({ id: "row-op-1", kind: "OVERPAYMENT", currencyCode: "NZD", totalCents: 20_000, remainingCents: 12_345, problems: [] });
+  });
+
+  it("flags a document whose return failed, in the stored words, even when Xero shows it fully used", async () => {
+    const lockedPeriod =
+      "Xero could not return this credit because the accounting period is locked or closed. Finance needs to resolve this in Xero, then retry. The invoice has not been cleared.";
+    const returning = (id: string, returningCents: number) => ({
+      id, appliedToBookingId: "booking-1", xeroCashCreditId: "row-op-1", heldCents: 0, returningCents, xeroAllocationId: `allocation-${id}`,
+      updatedAt: READ_AT, xeroCashCredit: { kind: "OVERPAYMENT", remainingCents: 0, syncedAt: READ_AT },
+    });
+    const stub = queueDb(
+      [{ ...row("op-1", "contact-1", null), remainingCents: 0 }],
+      { lastSuccessfulSyncAt: READ_AT },
+      [],
+      {
+        // Two lots backed by the one document, both spent on the booking: one line for finance, not two.
+        slices: [returning("slice-1", 4_000), returning("slice-2", 1_000)],
+        bookings: [{ id: "booking-1", payment: { id: "payment-1" } }],
+        operations: [{ id: "operation-1", localId: "payment-1", status: "FAILED", queueType: "APPLIED_CREDIT_CASH_RETURN", lastErrorCode: "CASH_CREDIT_RETURN_PERIOD_LOCKED", lastErrorMessage: lockedPeriod, manuallyResolvedAt: null }],
+      },
+    );
+
+    const queue = await listXeroCashCreditQueue(stub as never);
+
+    expect(stub.xeroCashCredit.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { OR: [{ remainingCents: { gt: 0 } }, { id: { in: ["row-op-1"] } }] } }),
+    );
+    expect(queue.rows).toHaveLength(1);
+    expect(queue.rows[0]!.problems).toEqual([{ kind: "RETURN_FAILED", bookingId: "booking-1", cents: 5_000, message: lockedPeriod, operationId: "operation-1" }]);
   });
 
   it("before any refresh shows an empty queue without looking up members", async () => {

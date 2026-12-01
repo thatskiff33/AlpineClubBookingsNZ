@@ -17,6 +17,7 @@ import {
   PaymentStatus,
 } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { UNSTAMPED_APPLIED_CREDIT } from "@/lib/xero-applied-credit-ledger-state";
 import { formatCents } from "@/lib/utils";
 import type { ClubFormat } from "@/lib/club-format";
 import {
@@ -107,8 +108,8 @@ export async function auditCardAppliedCreditDoublePays(options?: {
         type: CreditType.BOOKING_APPLIED,
         // Only UN-allocated applied credit is a strand; a #1641-fixed card booking
         // has its BOOKING_APPLIED rows stamped with the allocated note id and drops
-        // out here.
-        xeroCreditNoteId: null,
+        // out here. #5204: as does one stamped with the overpayment that covered it.
+        ...UNSTAMPED_APPLIED_CREDIT,
       },
       _sum: { amountCents: true },
     });

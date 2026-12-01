@@ -14,12 +14,14 @@ const mocks = vi.hoisted(() => ({
   getInvoice: vi.fn(),
   getAuthenticatedXeroClient: vi.fn(),
   findBookingSupplementaryInvoiceIds: vi.fn(),
+  cashSliceFindMany: vi.fn(),
 }));
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     xeroObjectLink: { findMany: mocks.linkFindMany },
     bookingModification: { findMany: mocks.modificationFindMany },
+    memberCreditCashAllocation: { findMany: mocks.cashSliceFindMany },
   },
 }));
 
@@ -67,6 +69,7 @@ beforeEach(() => {
   mocks.linkFindMany.mockResolvedValue([]);
   mocks.modificationFindMany.mockResolvedValue([]);
   mocks.findBookingSupplementaryInvoiceIds.mockResolvedValue([]);
+  mocks.cashSliceFindMany.mockResolvedValue([]);
   mocks.getAuthenticatedXeroClient.mockResolvedValue({
     xero: { accountingApi: { getInvoice: mocks.getInvoice } },
     tenantId: "tenant_1",
@@ -114,6 +117,84 @@ describe("readHoldPaymentEvidence (#3643)", () => {
     const evidence = await readHoldPaymentEvidence(HOLD);
 
     expect(evidence).toMatchObject({ kind: "paid", paidCents: 10000 });
+  });
+
+  // #5204: overpayment-backed credit the member spent sits on the invoice as
+  // an overpayment allocation too. It is not a payment towards the invoice.
+  const slice = (heldCents: number, returningCents = 0, xeroDocumentId = "overpayment_1") => ({
+    heldCents,
+    returningCents,
+    xeroCashCredit: { xeroDocumentId },
+  });
+
+  it("does not call the app's own overpayment allocation money paid", async () => {
+    mocks.cashSliceFindMany.mockResolvedValue([slice(10000)]);
+    mocks.getInvoice.mockResolvedValue(
+      invoiceResponse({ amountPaid: 0, amountDue: 200, overpayments: [{ overpaymentID: "overpayment_1", appliedAmount: 100 }] }),
+    );
+
+    const evidence = await readHoldPaymentEvidence(HOLD);
+
+    expect(evidence).toMatchObject({ kind: "unpaid" });
+    expect(mocks.cashSliceFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { appliedToBookingId: { in: ["booking_1"] } } }),
+    );
+    // Read before Xero is: a return that finishes in between must not leave the listed allocation looking like cash.
+    expect(mocks.cashSliceFindMany.mock.invocationCallOrder[0]).toBeLessThan(mocks.getInvoice.mock.invocationCallOrder[0]!);
+  });
+
+  it("counts a transfer beside the app's own allocation at the transfer alone, cents still returning included", async () => {
+    mocks.cashSliceFindMany.mockResolvedValue([slice(2000, 4000)]);
+    mocks.getInvoice.mockResolvedValue(
+      invoiceResponse({ amountPaid: 150, amountDue: 90, overpayments: [{ overpaymentID: "overpayment_1", appliedAmount: 60 }] }),
+    );
+
+    const evidence = await readHoldPaymentEvidence(HOLD);
+
+    expect(evidence).toMatchObject({ kind: "paid", paidCents: 15000, cashComplete: true, amountDueCents: 9000 });
+  });
+
+  it("still counts what an operator applied beyond the app's own cents, and any other document", async () => {
+    mocks.cashSliceFindMany.mockResolvedValue([slice(6000)]);
+    mocks.getInvoice.mockResolvedValue(
+      invoiceResponse({
+        amountPaid: 0,
+        amountDue: 100,
+        overpayments: [{ overpaymentID: "overpayment_1", appliedAmount: 100 }],
+        prepayments: [{ prepaymentID: "prepayment_9", appliedAmount: 25 }],
+      }),
+    );
+
+    const evidence = await readHoldPaymentEvidence(HOLD);
+
+    expect(evidence).toMatchObject({ kind: "paid", paidCents: 4000 + 2500, cashComplete: true });
+  });
+
+  it("takes a listed document with no id for the app's own, so spent credit is never doubled as cash", async () => {
+    mocks.cashSliceFindMany.mockResolvedValue([slice(6000)]);
+    mocks.getInvoice.mockResolvedValue(
+      invoiceResponse({ amountPaid: 0, amountDue: 240, overpayments: [{ appliedAmount: 60 }] }),
+    );
+
+    expect(await readHoldPaymentEvidence(HOLD)).toMatchObject({ kind: "unpaid" });
+  });
+
+  it("leaves a supplementary invoice's overpayment as money: the app spends credit on the primary only", async () => {
+    mocks.cashSliceFindMany.mockResolvedValue([slice(6000)]);
+    mocks.findBookingSupplementaryInvoiceIds.mockResolvedValue(["inv_supp"]);
+    mocks.getInvoice.mockImplementation(async (_tenant: string, invoiceId: string) =>
+      invoiceId === "inv_supp"
+        ? invoiceResponse({ invoiceNumber: "INV-002", amountPaid: 0, amountDue: 0, overpayments: [{ overpaymentID: "overpayment_1", appliedAmount: 50 }] })
+        : invoiceResponse({ amountPaid: 0, amountDue: 240, overpayments: [{ overpaymentID: "overpayment_1", appliedAmount: 60 }] }),
+    );
+
+    expect(await readHoldPaymentEvidence(HOLD)).toMatchObject({ kind: "paid", paidCents: 5000 });
+  });
+
+  it("is unreadable, never unpaid, when the app's own allocations cannot be read", async () => {
+    mocks.cashSliceFindMany.mockRejectedValue(new Error("database unavailable"));
+
+    expect(await readHoldPaymentEvidence(HOLD)).toMatchObject({ kind: "unreadable" });
   });
 
   it("reads the supplementary invoices too: money on one keeps the hold", async () => {
