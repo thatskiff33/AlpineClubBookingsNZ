@@ -78,6 +78,12 @@ and uploading it again leaves it sideways. Upload the original file from the
 phone or camera instead: the app now keeps the rotation setting, and the photo
 shows upright.
 
+A photo turned by its rotation setting shows at its turned size in galleries
+and their full-screen view (#5360). The image library also records each
+image's width and height; for such a photo uploaded to it before #5360 that
+record holds the sides before turning. No page reads the record, and the photo
+itself still shows upright.
+
 **Uploading again does not reach copies made earlier.** An image from the
 picker is not replaced: the older one stays stored, and served at its old link,
 until you delete it. A browser that has already shown the older image can keep

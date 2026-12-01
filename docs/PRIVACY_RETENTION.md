@@ -130,7 +130,7 @@ the Image Manager, member photos, the club logo and a configuration restore
 | JPEG, PNG, WebP | Everything not needed to draw the picture: EXIF (GPS, camera, owner, dates), XMP, IPTC, Content Credentials, comments, text chunks, embedded thumbnails, extra pictures appended after the main one | The picture, its colour profile, any animation, and the EXIF rotation alone so portraits stay upright |
 | GIF | Comments, plain-text blocks, XMP and every other application block, anything after the end of the file | The frames, their timing and transparency, and the looping setting |
 | AVIF (still) | EXIF and XMP items, every property and box not needed to draw the picture, the handler name, data-reference paths, unknown brand names | The picture and its colour information (`colr`, which can hold a colour profile); removed parts are blanked in place so the picture's bytes are unchanged |
-| SVG | Metadata, comments, `title` and `desc`, editor attributes and file paths, scripts, event handlers, outside links, any text outside the drawing's text elements | The drawing: shapes, gradients, clips, masks, patterns, filters, styles, drawn text, and embedded photos cleaned the same way |
+| SVG | Metadata, comments, the DOCTYPE, `title` and `desc`, editor attributes and file paths, scripts, event handlers, outside links, any text outside the drawing's text elements | The drawing: shapes, gradients, clips, masks, patterns, filters, styles, drawn text, and embedded photos cleaned the same way |
 
 Two limits remain, because removing them would mean decoding or redrawing the
 picture:
@@ -146,7 +146,10 @@ An upload is **refused**, with a plain message asking for a fresh copy from an
 image editor, when the app cannot confirm it is clean: a damaged or truncated
 file, an animated AVIF, a file that opens like an SVG but is not an SVG drawing
 (for example, its root is not in the SVG namespace), or an
-SVG that reaches outside itself (an `@import` or an outside `url()`). Nothing is stored in that case. A configuration restore
+SVG that reaches outside itself (an `@import` or an outside `url()`). An SVG
+whose DOCTYPE declares its own entities (in square brackets) is refused before
+cleaning; a plain DOCTYPE, as drawing editors write it, is accepted and removed
+(#5360). Nothing is stored in that case. A configuration restore
 stops at its dry run and names the file.
 
 **Images uploaded before this release are not altered** (owner decision,

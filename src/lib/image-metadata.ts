@@ -404,7 +404,7 @@ function readOrientation(
  * WebP keeps it after the picture data). A caller reading part of a file reads
  * more then; on a whole file, an unreached Orientation counts as upright.
  */
-export type ImageStartMeasurement = {
+type ImageStartMeasurement = {
   dimensions: ImageDimensions | null;
   complete: boolean;
 };
