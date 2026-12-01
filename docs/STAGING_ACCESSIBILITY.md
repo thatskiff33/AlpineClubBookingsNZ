@@ -834,3 +834,56 @@ Stated limits:
   link, so its h2 is part of the link's name, as the card was built.
 - These are DOM-level checks of roles and levels. A real screen-reader
   walkthrough stays a human manual-QA task.
+
+## #5216 Lodge card titles as headings (2026-12-02)
+
+Static fix, the sixth of the seven card-title sweeps. Every card title on the
+admin Lodge hub (`/admin/lodge-ops`), Lobby Display included, now says whether
+it is a heading. Nothing looks different.
+
+- **Swept.** 59 card titles. Level 2 under the page's h1: Lodges' form and
+  Lodge properties; a lodge's page's Identity, Capacity, school hut leaders,
+  Lobby display, Member roster, Central lodge and area cards; each setup
+  wizard step and its finish card; Rooms & Beds' three and Allocation
+  preferences; Chores' form and each time-of-day group; the Chore Roster's two;
+  Hut Leaders' new-assignment form and unassigned nights; Work Parties' form
+  and each event; Lockers' three; each Lodge Kiosk account and Add a kiosk
+  account; each Lodge Instructions document; the four Lodge Maintenance tabs'
+  cards and the newly made sign; the Lobby Display hub's guided-setup card
+  and Devices', Layouts', Templates', Reference's and the builder's cards. One
+  title is not a heading: the Other lodges list's card, which repeats the
+  "Other lodges" h2 just above it.
+- **Page title.** A lodge's Central lodge, Member roster and Lobby display
+  settings pages are each one card, so its title is the h1.
+- **Missing h1.** A lodge's page and its setup wizard while they load or when
+  the lodge cannot be read, and the Central lodge and Member roster pages while
+  they load or fail, had no h1. Each now has a visually hidden one: the
+  registry names "Lodge" and "Lodge Setup", and the card's own title.
+- **Misplaced level.** Lodge Maintenance's empty queue ("Nothing to deal with")
+  moves from h2 to h3, inside the Reported faults card. Hut Leaders' form step
+  h3s were under the page's h1 and now sit under the form's h2.
+- **Census.** `UNCLASSIFIED_BASELINE` falls from 81 to 22. An unclassified
+  title is now refused under `src/app/(admin)/admin/lodge-ops/`, the Lodge
+  hub's page folders from before the admin hubs move (checked both ways against
+  the hub registry), and in the eight shared files the census lists.
+
+Pinned by three `heading-outline.test.tsx` files in
+`src/app/(admin)/admin/lodge-ops/__tests__/`: Lodges (the list loading, loaded,
+failed and with its form open; a lodge's page; the setup wizard step by step
+with and without bed allocation, and loading and failed; the three settings
+pages in every state), operations (Rooms & Beds, Chores, the Chore Roster, Hut
+Leaders, Work Parties, Lockers, the Lodge Kiosk and Lodge Instructions loading,
+loaded and failed; each Lodge Maintenance tab) and Lobby Display (the hub with
+and without the lead card; Devices, Layouts, Templates, Reference and the
+builder loading, loaded and failed).
+
+Stated limits:
+
+- Dialogs and the builder's zone drawer are not outline-tested, as in the
+  earlier sweeps.
+- Food Orders, Calendar, Display Setup, Display Preview, Print Roster and the
+  Display Settings redirect hold no card title and gain no outline test here.
+- The Rooms & Beds page is tested through its manager, which owns the page's
+  h1; the server page around it only reads the officer's permissions.
+- These are DOM-level checks of roles and levels. A real screen-reader
+  walkthrough stays a human manual-QA task.

@@ -521,7 +521,7 @@ export function OtherLodgesPanel({
 
       <Card>
         <CardHeader>
-          <CardTitle className="flex items-center gap-2">
+          <CardTitle headingLevel="none" className="flex items-center gap-2">
             <Building className="h-5 w-5" />
             Other lodges
           </CardTitle>

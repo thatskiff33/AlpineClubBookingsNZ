@@ -9,6 +9,7 @@ import {
   type BookingMoneyCensusClassSummary,
 } from "@/lib/booking-money-census-summary";
 import { renderEmailHtml } from "@/lib/email-theme";
+import { getAppBaseUrl } from "@/lib/app-url";
 
 /**
  * #4910 (`INV-PAY-166`): the nightly booking money check found something it
@@ -23,7 +24,7 @@ export async function sendAdminBookingMoneyCensusAlert(data: {
   newFindings: number;
   classes: readonly BookingMoneyCensusClassSummary[];
 }): Promise<AdminAlertRecipientsResult> {
-  const baseUrl = process.env.NEXTAUTH_URL || "http://localhost:3000";
+  const baseUrl = getAppBaseUrl();
   const reviewUrl = `${baseUrl}${adminHref("stuck-states")}`;
   return sendToAdmins({
     subject: `Booking money check: ${data.newFindings} new`,

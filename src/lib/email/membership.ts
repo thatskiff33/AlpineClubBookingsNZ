@@ -26,6 +26,7 @@ import { buildTokenLink } from "@/lib/email-token-links";
 import { renderEmailHtml } from "@/lib/email-theme";
 import { emailClubDate, emailClubDateTime } from "@/lib/email-templates-club-time";
 import type { ClubFormat } from "@/lib/club-format";
+import { getAppBaseUrl } from "@/lib/app-url";
 
 export async function sendNominationRequestEmail(params: {
   email: string;
@@ -122,7 +123,7 @@ export async function sendInductionSignOffRequestEmail(params: {
   inducteeName: string;
   signerRoleLabel: string;
 }) {
-  const baseUrl = process.env.NEXTAUTH_URL || "http://localhost:3000";
+  const baseUrl = getAppBaseUrl();
   const inductionUrl = `${baseUrl}/induction`;
 
   await sendEmail({
@@ -212,7 +213,7 @@ export async function sendMembershipCancellationSubmittedEmail(params: {
   participantSummary: string;
   reason?: string | null;
 }) {
-  const baseUrl = process.env.NEXTAUTH_URL || "http://localhost:3000";
+  const baseUrl = getAppBaseUrl();
   const reviewUrl = `${baseUrl}/profile`;
 
   await sendEmail({

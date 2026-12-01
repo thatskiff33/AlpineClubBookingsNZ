@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { AdminHubInput } from "@/lib/admin-hubs/define";
 import { BOOKINGS_HUB } from "@/lib/admin-hubs/hubs/bookings";
 import { FINANCE_HUB } from "@/lib/admin-hubs/hubs/finance";
+import { LODGE_OPS_HUB } from "@/lib/admin-hubs/hubs/lodge-ops";
 import { MEMBERS_HUB } from "@/lib/admin-hubs/hubs/members";
 import { MESSAGES_HUB } from "@/lib/admin-hubs/hubs/messages";
 import { RULES_HUB } from "@/lib/admin-hubs/hubs/rules";
@@ -76,12 +77,16 @@ const SWEPT_ROOTS = [
   "src/app/(admin)/admin/messages/",
   "src/app/(admin)/admin/system/",
   "src/app/(admin)/admin/dashboard/",
+  // #5216 PR 6, the Lodge area: every page of the Lodge hub (`/admin/lodge-ops`),
+  // Lobby Display and Lodges among them since #5177 and #4808 moved them there.
+  "src/app/(admin)/admin/lodge-ops/",
 ];
 
 /**
  * Where the swept hubs' pages lived before the admin hubs epic (#4468) moved
  * them under `admin/finance/`, `admin/booking-desk/`, `admin/rules/`,
- * `admin/membership/`, `admin/website/`, `admin/messages/` and `admin/system/`. None holds a file today; they are forbidden too, so a
+ * `admin/membership/`, `admin/website/`, `admin/messages/`, `admin/system/` and
+ * `admin/lodge-ops/`. None holds a file today; they are forbidden too, so a
  * branch cut before the move, or a move undone, cannot bring an unclassified
  * title back by path.
  */
@@ -151,6 +156,21 @@ const LEGACY_SWEPT_ROOTS = [
   "src/app/(admin)/admin/ai-connections/",
   "src/app/(admin)/admin/backups/",
   "src/app/(admin)/admin/testing/",
+  // Lodge hub (#5216 PR 6). `lodge/` is the kiosk page's old home; the trailing
+  // slash keeps it from matching `lodges/` or `lodge-ops/`.
+  "src/app/(admin)/admin/lodges/",
+  "src/app/(admin)/admin/lodge/",
+  "src/app/(admin)/admin/rooms-beds/",
+  "src/app/(admin)/admin/hut-leaders/",
+  "src/app/(admin)/admin/roster/",
+  "src/app/(admin)/admin/chores/",
+  "src/app/(admin)/admin/work-parties/",
+  "src/app/(admin)/admin/lodge-instructions/",
+  "src/app/(admin)/admin/maintenance-reports/",
+  "src/app/(admin)/admin/food-orders/",
+  "src/app/(admin)/admin/display/",
+  "src/app/(admin)/admin/lockers/",
+  "src/app/(admin)/admin/calendar/",
 ];
 
 /** Every root where an unclassified `CardTitle` is never allowed. */
@@ -256,6 +276,24 @@ const WEBSITE_MESSAGES_SYSTEM_SHARED_FILES = [
   "src/components/admin/site-content-panel.tsx",
 ];
 
+/**
+ * Shared components the Lodge sweep (#5216 PR 6) classified that live outside
+ * its root: the Rooms & Beds manager (the page's h1 and its cards) with the
+ * allocation-preferences card it draws, the Lodge Instructions documents, the
+ * four Lodge Maintenance tabs, and the school hut-leader card on a lodge's
+ * page.
+ */
+const LODGE_SHARED_FILES = [
+  "src/components/admin/allocation-preferences-section.tsx",
+  "src/components/admin/lodge-instructions-panel.tsx",
+  "src/components/admin/maintenance/maintenance-qr-section.tsx",
+  "src/components/admin/maintenance/maintenance-questions-section.tsx",
+  "src/components/admin/maintenance/maintenance-queue-section.tsx",
+  "src/components/admin/maintenance/maintenance-settings-section.tsx",
+  "src/components/admin/rooms-beds-manager.tsx",
+  "src/components/admin/school-hut-leader-kinds-card.tsx",
+];
+
 /** Every single file where an unclassified `CardTitle` is never allowed. */
 const FORBIDDEN_FILES = [
   ...MEMBER_FACING_SHARED_FILES,
@@ -263,13 +301,14 @@ const FORBIDDEN_FILES = [
   ...BOOKINGS_SHARED_FILES,
   ...MEMBERSHIP_SHARED_FILES,
   ...WEBSITE_MESSAGES_SYSTEM_SHARED_FILES,
+  ...LODGE_SHARED_FILES,
 ];
 
 /**
  * The number of production `CardTitle`s that still omit `headingLevel`. Only
  * ever lower it: a sweep that classifies titles sets it to the new count.
  */
-const UNCLASSIFIED_BASELINE = 81;
+const UNCLASSIFIED_BASELINE = 22;
 
 function isForbidden(file: string) {
   return (
@@ -344,6 +383,7 @@ describe("every CardTitle declares a heading level or \"none\" (#4951)", () => {
       WEBSITE_HUB,
       MESSAGES_HUB,
       SYSTEM_HUB,
+      LODGE_OPS_HUB,
     ];
     const movedFrom = sweptHubs
       .flatMap((hub) => hub.pages)

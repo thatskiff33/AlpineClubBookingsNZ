@@ -3,6 +3,7 @@ import { BackLink } from "@/components/admin/back-link";
 import { detectLegacyProviderEnv } from "@/lib/xero-config";
 import { GOOGLE_PROVIDER } from "@/lib/google-config";
 import { GoogleSetupWizard } from "./google-setup-wizard";
+import { configuredAppOrigin } from "@/config/app-origin";
 
 export const metadata: Metadata = {
   title: "Google sign-in setup",
@@ -18,13 +19,8 @@ const GOOGLE_CALLBACK_PATH = "/api/auth/callback/google";
  * deployment or, worse, be pasted into Google Cloud.
  */
 function getGoogleRedirectUri(): string {
-  const nextAuthUrl = process.env.NEXTAUTH_URL?.trim();
-  if (!nextAuthUrl) return "";
-  try {
-    return `${new URL(nextAuthUrl).origin}${GOOGLE_CALLBACK_PATH}`;
-  } catch {
-    return "";
-  }
+  const origin = configuredAppOrigin();
+  return origin ? `${origin}${GOOGLE_CALLBACK_PATH}` : "";
 }
 
 // Server component: resolves the server-derived setup config (the redirect URI,
