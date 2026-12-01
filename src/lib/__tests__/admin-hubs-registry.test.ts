@@ -2717,8 +2717,6 @@ describe("the registry is inert", () => {
       "C12 part 1 (#4809): the Google sign-in setup links are adminHref",
     "src/app/(admin)/admin/lodge-ops/lodges/_components/other-lodges-panel.tsx":
       "C12 part 1 (#4809): the Alpine Central Server setup link is adminHref",
-    "src/config/club.ts":
-      "C12 part 1 (#4809): the missing-config warning names Setup's adminHref",
     "src/app/api/admin/setup/finance-report-mappings/backfill/route.ts":
       "C12 part 1 (#4809): the backfill's stored initiatedFrom label is Finance Setup's registry old path",
   };
