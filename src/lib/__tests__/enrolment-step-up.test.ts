@@ -465,21 +465,25 @@ describe("adding a factor with officer sign-in on", () => {
     },
   );
 
-  // The review's walk: password plus one recovery code, not the inbox. A
-  // recovery-code sign-in never writes a factor time, so every factor change
-  // is refused, recovery-code regeneration included.
+  // A recovery-code sign-in writes no factor time. These members hold an app
+  // or passkey, so it is the held-factor rule that refuses (asking them to
+  // confirm), whatever the recovery rule says; the recovery rule alone is
+  // tested further down.
   it.each(ADD_FACTOR_ROUTES)(
-    "refuses %s after a fresh recovery-code sign-in",
+    "asks an app or passkey holder to confirm before %s after a fresh recovery-code sign-in",
     async (_name, factors, gates, call) => {
       signedIn(factors, { signedInAt: FRESH, secondStep: "RECOVERY" }, gates);
       const response = await call();
       expect(response.status).toBe(403);
+      await expect(response.json()).resolves.toEqual(recentAuthRefusalBody());
       nothingWritten();
     },
   );
 
+  // Here the emailed code the module asks for decides: no emailed-code
+  // sign-in time is on the session.
   it.each(EMAIL_MEMBER_ROUTES)(
-    "refuses an emailed-code member %s after a fresh recovery-code sign-in",
+    "tells an emailed-code member to sign in again before %s after a fresh recovery-code sign-in",
     async (_name, _factors, _gates, call) => {
       signedIn(EMAIL_ONLY, { signedInAt: FRESH, secondStep: "RECOVERY" }, MODULE_PASSED);
       const response = await call();
@@ -526,6 +530,25 @@ describe("adding a factor with officer sign-in on", () => {
         );
         expect((await call()).status).toBe(200);
       }
+    },
+  );
+
+  // The review's walk, where only the recovery rule decides: the member signed
+  // in with password and recovery code, then the club turned the module off,
+  // so the emailed code no longer counts as held and no app or passkey is.
+  // Without the recovery rule the fresh sign-in would pass.
+  it.each(EMAIL_MEMBER_ROUTES)(
+    "refuses %s after a fresh recovery-code sign-in once the module is off, on the recovery rule alone",
+    async (_name, _factors, _gates, call) => {
+      signedIn(EMAIL_ONLY, { signedInAt: FRESH, secondStep: "RECOVERY" }, { officerRequired: true });
+      const refused = await call();
+      expect(refused.status).toBe(403);
+      await expect(refused.json()).resolves.toEqual(enrolmentSignInAgainBody(false));
+      nothingWritten();
+
+      // The same session with any other second step passes.
+      signedIn(EMAIL_ONLY, { signedInAt: FRESH }, { officerRequired: true });
+      expect((await call()).status).toBe(200);
     },
   );
 
