@@ -4883,8 +4883,11 @@ the member is sent nothing whether the route or the Stripe webhook settled
 first. With "notify" on, the member is sent one confirmation, by whichever
 settled; before #5470 a webhook that settled first sent its own, ignoring the
 officer's choice, and the route then sent a second. A later run that settles
-the same attempt (the confirm-pending job asking about it) reads the same
-choice. After its commit each door runs the one
+the same attempt while the claim stands (the Stripe webhook finishing a
+promotion the route could not) reads the same choice. The choice holds only while the officer's claim does: a claim released
+because Stripe did not capture (or recovered by the confirm-pending job)
+withdraws it (`releaseSavedCardChargeClaim`), so a later capture of that intent,
+or the member's own payment, is confirmed as usual. After its commit each door runs the one
 sequence `queueInvoiceAndDeliverPaidConfirmation`, as does the confirm-pending
 job's zero-balance confirmation (below): it queues the booking's Xero invoice
 first and then delivers the marker (the invoice queue is one outbox row, then

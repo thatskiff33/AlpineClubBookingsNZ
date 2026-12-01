@@ -29,7 +29,8 @@
  * query (`INV-INT-003`); `ON CONFLICT DO NOTHING`, so no unique-key error can
  * abort the settle. The choice's stamp is one update by primary key inside the
  * officer's claim transaction, under its lock(1) and lodge key, which the
- * settle's lock(1) orders it against.
+ * settle's lock(1) orders it against; a released claim withdraws it in the
+ * release's own transaction, under the same two keys.
  */
 import type { Prisma } from "@prisma/client";
 
@@ -53,6 +54,17 @@ export async function recordPaidConfirmationChoice(
   { attemptRowId, notifyMember }: { attemptRowId: string; notifyMember: boolean },
 ): Promise<void> {
   await tx.paymentTransaction.update({ where: { id: attemptRowId }, data: { paidConfirmationWithheld: !notifyMember } });
+}
+
+/**
+ * #5470: withdraw every "do not notify" on the booking's payment rows, when
+ * the officer's claim it was given for is released (`releaseSavedCardChargeClaim`,
+ * in the same transaction under its lock(1) and lodge key). A PENDING booking
+ * never carries one, so a settle after the release (a replayed intent that
+ * captures later, or the member's own payment) sends the confirmation.
+ */
+export async function withdrawPaidConfirmationChoices(tx: Pick<Prisma.TransactionClient, "paymentTransaction">, bookingId: string): Promise<void> {
+  await tx.paymentTransaction.updateMany({ where: { payment: { bookingId }, paidConfirmationWithheld: true }, data: { paidConfirmationWithheld: false } });
 }
 
 /** True when the row of the intent being settled carries an officer's "do not notify" (#5470). */

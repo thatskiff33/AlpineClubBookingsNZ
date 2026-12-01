@@ -6629,7 +6629,11 @@ above, the settle reads that column from the row of the intent it settles (one
 read by the unique intent id, under the same keys) and on true writes no marker.
 The claim and the settle both hold `lock(1)`, so a settle reads either the
 choice or a booking that is no longer PENDING, whose claim then fails and
-charges nothing. No advisory key, order, provider call or other write changes.
+charges nothing. A released claim withdraws the choice in the release's own
+transaction (`releaseSavedCardChargeClaim`: one `updateMany` on the booking's
+payment rows, after the guarded CONFIRMED -> PENDING claim, under the same
+`lock(1)` and lodge key), so no PENDING booking carries one. No advisory key,
+order, provider call or other write changes.
 
 The rest of `resolveHoldWindowUnderLock` records its notices the same way
 (#5433 PR 4), each as the last write of the branch that commits the change,

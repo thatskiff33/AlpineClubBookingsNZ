@@ -72,6 +72,7 @@ const CASES = {
   notifyWebhookFirst: caseIds("nwf", new Date("2034-05-05T00:00:00.000Z")),
   silentRouteFirst: caseIds("srf", new Date("2034-05-09T00:00:00.000Z")),
   silentWebhookFirst: caseIds("swf", new Date("2034-05-13T00:00:00.000Z")),
+  silentReleased: caseIds("srl", new Date("2034-05-17T00:00:00.000Z")),
 };
 
 let prisma: PrismaClient;
@@ -164,13 +165,13 @@ async function seedBooking(ids: CaseIds) {
 }
 
 /** The intent Stripe answers the charge with: captured, carrying the metadata the route sent (the attempt row's id). */
-function capturedIntent(ids: CaseIds, metadata: Record<string, string>) {
+function capturedIntent(ids: CaseIds, metadata: Record<string, string>, status: "succeeded" | "processing" = "succeeded") {
   return {
     id: ids.intentId,
     object: "payment_intent",
     amount: PRICE_CENTS,
     currency: "nzd",
-    status: "succeeded",
+    status,
     created: Math.floor(Date.now() / 1000),
     payment_method: `pm_race_5470_${ids.tag}`,
     latest_charge: `ch_race_5470_${ids.tag}`,
@@ -329,6 +330,39 @@ async function money(ids: CaseIds) {
       expect(await notices(ids)).toEqual(after);
       expect(await money(ids)).toEqual(settled);
       settledMoney[name] = settled;
+    });
+
+    // Review F1: the choice holds only while the officer's claim does. A charge
+    // Stripe leaves processing releases the claim; when it captures later, the
+    // confirm the officer chose silence for never happened, so the member is told.
+    it("a released claim withdraws the officer's \"do not notify\": the charge that captures later is confirmed to the member once", async () => {
+      const ids = CASES.silentReleased;
+      await seedBooking(ids);
+      raceSession.current = { user: { id: OFFICER_ID, role: "ADMIN", accessRoles: [{ role: "ADMIN" }], canLogin: true } };
+      let metadata: Record<string, string> = {};
+      stripeRaceHooks.charge = async (args) => {
+        metadata = { ...(args.metadata ?? {}) };
+        return capturedIntent(ids, metadata, "processing");
+      };
+
+      const response = await confirmGuestsRoute.POST(
+        new Request(`http://localhost/api/admin/bookings/${ids.bookingId}/confirm-pending-guests`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ notifyMember: false }),
+        }) as never,
+        { params: Promise.resolve({ id: ids.bookingId }) },
+      );
+      expect(response.status).toBe(409);
+      expect((await prisma.booking.findUniqueOrThrow({ where: { id: ids.bookingId } })).status).toBe("PENDING");
+      expect(await prisma.paymentTransaction.count({ where: { paymentId: ids.paymentId, paidConfirmationWithheld: true } })).toBe(0);
+
+      await deliverWebhook(ids, capturedIntent(ids, metadata));
+      expect((await prisma.booking.findUniqueOrThrow({ where: { id: ids.bookingId } })).status).toBe("PAID");
+      const after = await notices(ids);
+      expect(after.markers).toBe(0);
+      expect(after.confirmations).toHaveLength(1);
+      expect(after.confirmations[0]!.id).toMatch(new RegExp(`^email:booking-confirmed:${ids.bookingId}:\\d+$`));
     });
 
     it("no money row differs between the two choices or the two orders", () => {

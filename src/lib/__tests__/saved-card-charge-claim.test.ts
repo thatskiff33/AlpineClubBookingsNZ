@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const db = vi.hoisted(() => ({
   booking: { findMany: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn() },
+  // #5470: a released claim withdraws an officer's "do not notify" from the payment rows.
+  paymentTransaction: { updateMany: vi.fn() },
   $executeRaw: vi.fn(),
   $transaction: vi.fn(),
 }));
@@ -35,6 +37,20 @@ beforeEach(() => {
 });
 
 describe("saved-card claim recovery", () => {
+  // #5470: the confirm the officer's "do not notify" was given for did not happen, so a later settle sends the confirmation.
+  it("withdraws an officer's \"do not notify\" from the booking's payment rows when, and only when, it releases the claim", async () => {
+    await runSavedCardClaimRelease((tx) => releaseSavedCardChargeClaim(tx, { bookingId: "booking", restoreHoldUntil: null, previousRange: range }), context);
+    expect(db.paymentTransaction.updateMany).toHaveBeenCalledWith({
+      where: { payment: { bookingId: "booking" }, paidConfirmationWithheld: true },
+      data: { paidConfirmationWithheld: false },
+    });
+
+    vi.clearAllMocks();
+    db.booking.findUnique.mockResolvedValue(booking({ status: "PAID" }));
+    await runSavedCardClaimRelease((tx) => releaseSavedCardChargeClaim(tx, { bookingId: "booking", restoreHoldUntil: null, previousRange: range }), context);
+    expect(db.paymentTransaction.updateMany).not.toHaveBeenCalled();
+  });
+
   it("releases a stranded claim with its marker as the elapsed hold and leaves the attempt ledger alone", async () => {
     expect(await recoverStaleSavedCardClaims(now)).toEqual({ recoveredBookingIds: ["booking"], failedBookingIds: [] });
     expect(db.booking.updateMany).toHaveBeenCalledWith({

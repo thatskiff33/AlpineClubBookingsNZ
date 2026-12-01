@@ -7,8 +7,11 @@
   with the charge before the card is charged, so whichever finishes the booking
   sends exactly what the officer chose: one confirmation, or none. A
   confirmation the app could not send at the time is now sent later by the
-  same retry as the other card payments. Nothing about what is charged,
-  recorded or sent to Xero changes.
+  same retry as the other card payments, and it is the same email the other
+  card payments send (it also names the lodge and any amount still owing). If
+  the charge does not go through when the officer clicks, the "do not notify"
+  is dropped, so a payment that completes later is confirmed as usual. Nothing
+  about what is charged, recorded or sent to Xero changes.
 
   This release adds one column to payment records, false for every existing
   row.

@@ -111,6 +111,7 @@ export async function POST(
   }
   const allowOverbook = parsedBody.data.allowOverbook ?? false;
   const notifyMember = parsedBody.data.notifyMember;
+  const notifies = notifyMember !== false; // #5470: one reading of the choice
   // The club's format (#3565), resolved once, before any transaction or
   // lock below — never per amount and never inside a transaction.
   const format = await clubFormatValues();
@@ -328,7 +329,7 @@ export async function POST(
       await settleHostingCoverageAfterCommit({ bookingId });
       await queueXeroInvoice();
       await audit("paid_zero", false);
-      if (notifyMember !== false) {
+      if (notifies) {
         sendBookingConfirmedEmail(
           { bookingId: booking.id, recipientMemberId: bookingOwner(booking).memberId },
           bookingOwner(booking).member.email,
@@ -533,7 +534,7 @@ export async function POST(
         reason: SAVED_CARD_CHARGE_REASON.adminConfirmPendingGuests,
       });
       // #5470: on the attempt before Stripe is called, so a webhook settle that wins the race reads the same choice.
-      await recordPaidConfirmationChoice(tx, { attemptRowId: attempt.attemptRowId, notifyMember: notifyMember !== false });
+      await recordPaidConfirmationChoice(tx, { attemptRowId: attempt.attemptRowId, notifyMember: notifies });
       return {
         ok: true as const,
         paymentId: payment.id,
@@ -774,7 +775,8 @@ export async function POST(
         paymentIntentId: paymentIntent.id,
         amountCents: paymentIntent.amount,
         paymentMethodId,
-        owesPaidConfirmation: notifyMember !== false, // #5470: and the settle reads the choice off the attempt
+        // #5470: asked here too, not left to the attempt's flag alone: a failed pre-record leaves the settle a row without it.
+        owesPaidConfirmation: notifies,
       });
     } catch (reconcileErr) {
       // Money is captured but the promotion failed (transient DB error, or a
@@ -895,7 +897,7 @@ export async function POST(
     }
 
     // #5470: one keyed confirmation, from whichever settle marked the booking paid (the webhook's on "already paid").
-    if (notifyMember !== false) await queueInvoiceAndDeliverPaidConfirmation(reconciliation, { bookingId, format, job: "admin-confirm-pending-guests", queueInvoice: queueXeroInvoice });
+    if (notifies) await queueInvoiceAndDeliverPaidConfirmation(reconciliation, { bookingId, format, job: "admin-confirm-pending-guests", queueInvoice: queueXeroInvoice });
     else await queueXeroInvoice();
     await audit("paid_charged", true);
     return NextResponse.json({ success: true, status: "PAID", charged: true });
