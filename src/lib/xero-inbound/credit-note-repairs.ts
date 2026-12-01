@@ -215,7 +215,7 @@ export async function repairRefundedPaymentBusinessState(input: {
   // that payment's invoice nor another payment's. A refund note on one payment that Xero also allocated to another
   // payment's invoice counts once, on the payment it is linked to.
   const currentNoteCountedDirectly =
-    (currentDirectRefundPaymentId !== null && currentCreditNoteAmountCents(currentDirectRefundPaymentId) !== null) ||
+    (currentDirectRefundPaymentId != null && currentCreditNoteAmountCents(currentDirectRefundPaymentId) !== null) ||
     directPaymentIds.some((paymentId) => currentNoteRows.has(paymentId) && currentCreditNoteAmountCents(paymentId) !== null);
 
   if (directPaymentIds.length > 1 && directPaymentIds.some((paymentId) => currentCreditNoteAmountCents(paymentId) !== null)) {
