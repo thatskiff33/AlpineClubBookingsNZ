@@ -28,7 +28,7 @@ vi.mock("@/lib/audit", () => ({
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 // The real cookie name and options, so a cookie the callback is never sent fails here.
 vi.mock("@/lib/email/bounce-mailbox-sign-in", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/email/bounce-mailbox-sign-in")>()),
+  ...((await importOriginal()) as typeof import("@/lib/email/bounce-mailbox-sign-in")),
   startBounceMailboxSignIn: mocks.start,
   completeBounceMailboxSignIn: mocks.complete,
 }));
