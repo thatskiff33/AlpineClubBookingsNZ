@@ -566,6 +566,25 @@ describe("adding a factor with officer sign-in on", () => {
     expect(mocks.markTwoFactorSessionVerified).toHaveBeenCalledWith("TOTP_ENROLMENT");
   });
 
+  it("enrols an emailed code without starting the clock, so a passkey then needs a fresh sign-in", async () => {
+    // Lane decision, 2 Dec 2026: as for an app, the enrolment finishes sign-in
+    // under a kind that writes no proof time and no second step.
+    signedIn({}, { signedInAt: FRESH }, { moduleRequired: true, moduleVerified: true });
+    const enrolled = await enrollEmail(
+      request("/api/auth/2fa/enroll/email", "POST", { code: "123456" }),
+    );
+    expect(enrolled.status).toBe(200);
+    expect(mocks.markTwoFactorSessionVerified).toHaveBeenCalledWith("EMAIL_ENROLMENT");
+
+    // The same session, now holding the emailed code it never signed in with.
+    vi.clearAllMocks();
+    signedIn({ email: true }, { signedInAt: FRESH }, { moduleRequired: true, moduleVerified: true });
+    const refused = await passkeyRegisterOptions(request("/api/auth/2fa/webauthn/register/options"));
+    expect(refused.status).toBe(403);
+    await expect(refused.json()).resolves.toEqual(enrolmentSignInAgainBody(true));
+    nothingWritten();
+  });
+
   it("lets the same flows through while officer sign-in is off", async () => {
     mocks.switchOn.value = false;
     for (const [, factors, gates, call] of ADD_FACTOR_ROUTES) {

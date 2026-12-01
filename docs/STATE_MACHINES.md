@@ -6418,9 +6418,9 @@ password sign-in, no authenticator factor still owed -> lastAuthenticatedAt = no
   an email factor does not count as owed
   jwt sign-in branch, after the member reload, credentials provider only
 authenticator-app or passkey challenge consumed -> lastAuthenticatedAt = now
-authenticator-app enrolment (challenge kind TOTP_ENROLMENT) -> sign-in finished, stamp unchanged
+authenticator-app or emailed-code enrolment (challenge kind TOTP_ENROLMENT or EMAIL_ENROLMENT) -> sign-in finished, no proof time, no second step
 emailed link, Google, recovery code, or emailed code -> stamp unchanged
-emailed-code sign-in challenge -> lastFactorProvedAt = now, stamp unchanged
+emailed-code sign-in challenge -> lastEmailCodeProvedAt = now, stamp unchanged
 every sign-in challenge (app, passkey, emailed code, recovery code) -> signInSecondStep = its kind, from the hashed prefix
 a challenge with no proof prefix -> stamp unchanged
 session.update carrying lastAuthenticatedAt or a proof kind -> ignored
@@ -6438,8 +6438,9 @@ wrong password proofs -> the existing per-account password throttle
 requireRecentAuth -> pass while the stamp is at most 5 minutes old; otherwise 403 REAUTH_REQUIRED
 add an app, passkey or emailed-code factor, remove a passkey, or regenerate recovery codes -> requireEnrolmentProof
   lastFactorProvedAt at most 5 minutes old -> pass
-  app or passkey held, otherwise -> 403 REAUTH_REQUIRED; the dialog offers that factor (#4620 decision)
-  emailed code held and asked at sign-in (club-wide module), otherwise -> 403 SIGN_IN_AGAIN_REQUIRED
+  app or passkey held, otherwise -> 403 REAUTH_REQUIRED; the dialog offers that factor (#4620 decision), even after an emailed-code sign-in
+  emailed code held and asked at sign-in (club-wide module), no app or passkey, lastEmailCodeProvedAt at most 5 minutes old -> pass
+  emailed code held and asked at sign-in, otherwise -> 403 SIGN_IN_AGAIN_REQUIRED
   signInSecondStep RECOVERY -> 403 SIGN_IN_AGAIN_REQUIRED, never a pass
   no factor held, sign-in at most 5 minutes old -> pass; a password confirmation alone -> 403 SIGN_IN_AGAIN_REQUIRED
   signed in with a recovery code -> refused until a proof with a factor; otherwise the way back is the factor reset
@@ -6452,7 +6453,7 @@ refusal, and an emailed-link session with no stamp), `auth-session-refresh.test.
 (a client-supplied stamp is ignored; a password or authenticator app writes it;
 an emailed link, Google, a recovery code, an emailed code, and an app
 enrolment do not; a consumed reauthentication challenge refreshes it; an
-emailed code writes only the factor time),
+emailed code writes only its own proof time, and an emailed-code enrolment none),
 `enrolment-step-up.test.ts` (changing a factor without a recent proof is
 refused, including after a recovery-code sign-in or, for an emailed-code
 member, a password confirmation), `factor-change-proof-census.test.ts` (every

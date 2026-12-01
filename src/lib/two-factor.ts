@@ -389,11 +389,19 @@ export async function verifyTwoFactorEmailCode(memberId: string, code: string) {
 }
 
 /**
- * Prefixed into the hashed session challenge before the secret. `TOTP_ENROLMENT`
- * is the code that sets up a new app: it finishes sign-in but never starts the
- * recent-proof clock (INV-AUTH-008), so a factor just added is not step-up.
+ * Prefixed into the hashed session challenge before the secret.
+ * `TOTP_ENROLMENT` and `EMAIL_ENROLMENT` are the codes that set up a new app
+ * or emailed code: they finish sign-in but write no proof time and no
+ * second step (INV-AUTH-008), so a factor just added proves nothing.
  */
-const TWO_FACTOR_CHALLENGE_PROOFS = ["TOTP", "TOTP_ENROLMENT", "EMAIL", "RECOVERY", "PASSKEY"] as const;
+const TWO_FACTOR_CHALLENGE_PROOFS = [
+  "TOTP",
+  "TOTP_ENROLMENT",
+  "EMAIL",
+  "EMAIL_ENROLMENT",
+  "RECOVERY",
+  "PASSKEY",
+] as const;
 
 export type TwoFactorChallengeProof = (typeof TWO_FACTOR_CHALLENGE_PROOFS)[number];
 

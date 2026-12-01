@@ -101,7 +101,8 @@ export async function POST(request: NextRequest) {
     if (reset) return reset;
     throw error;
   }
-  await markTwoFactorSessionVerified("EMAIL");
+  // Adding a factor never starts the clock (INV-AUTH-008), as for an app.
+  await markTwoFactorSessionVerified("EMAIL_ENROLMENT");
 
   return NextResponse.json({ ok: true, recoveryCodes });
 }

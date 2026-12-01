@@ -631,14 +631,14 @@ dialog then sends the original request once more, with the same body.
 **What is stored.** The session token carries `lastAuthenticatedAt`. A password
 sign-in writes it only when no authenticator factor is still owed (an email
 factor does not count as owed). An authenticator-app code or a passkey at
-sign-in writes it; the code that enrols a new app does not. An emailed link,
+sign-in writes it; the code that enrols a new app or emailed code does not. An emailed link,
 Google, a recovery code, and an emailed code do not, and none of them clears a
 stamp already there.
 Consuming a single-use `SessionReauthChallenge` still writes it. That
 reauthentication challenge is a keyed hash bound to that member, with a
 two-minute life. Separately, the two-factor session challenge is stored as a
 keyed hash of a token whose prefix is the kind (`TOTP`, `TOTP_ENROLMENT`,
-`PASSKEY`, `EMAIL`, or `RECOVERY`), so the browser cannot set the time or the
+`PASSKEY`, `EMAIL`, `EMAIL_ENROLMENT` or `RECOVERY`), so the browser cannot set the time or the
 kind. The five minutes
 is a security floor, not a club setting (`INV-AUTH-008`).
 
@@ -658,10 +658,14 @@ free guessing oracle.
   authenticator app, a passkey or an emailed-code factor, removing a passkey,
   or regenerating recovery codes needs a proof from the last five minutes,
   made with a factor the member already holds. For an app or a passkey that
-  is "Confirm it's you" with it. For an emailed code that the club-wide
-  two-factor module asks for at sign-in, it is a sign-in completed with that
-  code; the dialog cannot take an emailed code, so the member is told to sign
-  in again. A password confirmation never stands in for a factor. A member
+  is "Confirm it's you" with it, however the member signed in: a member who
+  holds a passkey but still signs in with an emailed code confirms with the
+  passkey before removing it or adding another. For an emailed code that the
+  club-wide two-factor module asks for at sign-in, held with no app and no
+  passkey, it is a sign-in completed with that code; the dialog cannot take
+  an emailed code, so the member is told to sign in again. Enrolling an
+  emailed code, like enrolling an app, is not that sign-in, so a member who
+  has just enrolled one signs in again before adding a passkey. A password confirmation never stands in for a factor. A member
   with no factor may instead use a sign-in from the last five minutes, so an
   officer whose factors were reset can enrol straight after signing in, by
   password, Google or emailed link; once that sign-in is older, they are told

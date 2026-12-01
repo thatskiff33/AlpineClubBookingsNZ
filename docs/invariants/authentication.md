@@ -188,7 +188,8 @@ This file holds only the rules.
 - **The five minutes is a security floor, not a club setting.**
 - **A password proof writes the stamp only when no authenticator factor is
   still owed.** An email factor is not owed. An authenticator-app or passkey
-  sign-in writes it. Enrolment (challenge kind `TOTP_ENROLMENT`) never does.
+  sign-in writes it. Enrolment (`TOTP_ENROLMENT`, `EMAIL_ENROLMENT`) writes
+  no proof time.
   An emailed link, Google, a recovery code and an emailed code do not; none
   clears an existing stamp. The `jwt` callback in
   [`auth.ts`](../../src/lib/auth.ts) decides from server-side facts only,
@@ -198,11 +199,12 @@ This file holds only the rules.
   hash and bound to one member; the reauthentication challenge is consumed by
   one status-guarded claim.
 - **Changing a factor needs a recent proof with an existing factor**
-  (`requireEnrolmentProof`): adding an app, passkey or emailed code, removing
-  a passkey, replacing recovery codes. An app or passkey proof, or an
-  emailed-code sign-in the module asked for, writes `lastFactorProvedAt`; a
-  recovery code or password never does. Holding no factor, a non-recovery
-  sign-in from the last five minutes passes.
+  (`requireEnrolmentProof`): adding one, removing a passkey, replacing
+  recovery codes. An app or passkey holder proves with it
+  (`lastFactorProvedAt`). Otherwise an emailed-code sign-in the module asked
+  for counts (`lastEmailCodeProvedAt`). A recovery code or password never
+  does. Holding no factor, a non-recovery sign-in from the last five minutes
+  passes.
 - **The confirm dialog accepts an authenticator-app code, a passkey once one
   exists (`INV-AUTH-009`), or the password only when the person has neither.**
   Never an emailed or recovery code. A failed proof counts toward the

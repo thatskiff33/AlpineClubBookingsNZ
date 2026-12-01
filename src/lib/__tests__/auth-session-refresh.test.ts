@@ -622,6 +622,7 @@ describe("auth session refresh", () => {
     ["EMAIL", "EMAIL"],
     ["RECOVERY", "RECOVERY"],
     ["TOTP_ENROLMENT", undefined],
+    ["EMAIL_ENROLMENT", undefined],
     [42, undefined],
   ] as const)(
     "projects the sign-in's second step %s only when it is a known kind (INV-AUTH-008)",
@@ -1245,6 +1246,26 @@ describe("auth session refresh", () => {
       }),
     );
     expect(enrolled).not.toHaveProperty("lastFactorProvedAt");
+    expect(enrolled).not.toHaveProperty("signInSecondStep");
+  });
+
+  it("finishes sign-in on an emailed-code enrolment but writes no proof time and no second step", async () => {
+    // Lane decision, 2 Dec 2026 (#5585 re-review): enrolling an emailed code
+    // must not start the five-minute clock for changing factors.
+    signedInMember();
+    mockConsumeTwoFactorSessionChallenge.mockResolvedValue(true);
+    const enrolled = await authConfig.callbacks.jwt?.({
+      token: { id: "member-1", sessionIssuedAt: Date.now(), lastAuthenticatedAt: 1_000 },
+      trigger: "update",
+      session: {
+        user: { twoFactorChallengeToken: `EMAIL_ENROLMENT.${"ab".repeat(32)}` },
+      },
+    } as never);
+    expect(enrolled).toEqual(
+      expect.objectContaining({ lastAuthenticatedAt: 1_000, twoFactorVerified: true }),
+    );
+    expect(enrolled).not.toHaveProperty("lastFactorProvedAt");
+    expect(enrolled).not.toHaveProperty("lastEmailCodeProvedAt");
     expect(enrolled).not.toHaveProperty("signInSecondStep");
   });
 

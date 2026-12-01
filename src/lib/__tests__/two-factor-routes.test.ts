@@ -211,7 +211,9 @@ describe("two-factor auth routes", () => {
       request: expect.any(Object),
       sessionIssuedAt: null,
     });
-    expect(mocks.markTwoFactorSessionVerified).toHaveBeenCalledWith("EMAIL");
+    // Enrolling an emailed code finishes sign-in but never starts the clock
+    // (INV-AUTH-008), exactly as enrolling an app.
+    expect(mocks.markTwoFactorSessionVerified).toHaveBeenCalledWith("EMAIL_ENROLMENT");
   });
 
   it("enrolls an authenticator app and records it as an enrolment, not a step-up proof", async () => {

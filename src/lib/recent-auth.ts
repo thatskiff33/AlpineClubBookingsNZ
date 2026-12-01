@@ -192,8 +192,9 @@ export function passwordSignInOwesStrongerFactor(input: {
 /**
  * The verify-route method prefixed into a two-factor challenge, as a sign-in
  * proof. Anything else, including a token minted with no prefix, is not one.
- * `TOTP_ENROLMENT` (the code that sets up a new app) is deliberately not one:
- * adding a factor never starts the clock (INV-AUTH-008).
+ * `TOTP_ENROLMENT` and `EMAIL_ENROLMENT` (the codes that set up a new app or
+ * emailed code) are deliberately not one: adding a factor never starts the
+ * clock (INV-AUTH-008).
  */
 export function recentAuthSignInProofFromChallengeKind(
   kind: string | null,
