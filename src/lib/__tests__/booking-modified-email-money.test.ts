@@ -107,7 +107,7 @@ describe("the settlement note", () => {
   });
 
   it("with the club's Xero switched off, asks by the reference alone and promises no invoice (#5528 review)", async () => {
-    // The outbox raises nothing while Xero is off, so "will follow" would not come true.
+    // While Xero is off the invoice is not promised (INV-PAY-169).
     setXeroInvoicingEnabled(false);
     const overrides = {
       additionalAmountCents: 4500,

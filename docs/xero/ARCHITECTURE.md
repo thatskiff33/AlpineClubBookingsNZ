@@ -5151,8 +5151,11 @@ completes. It is not sent for an organiser's place (that is
 `group-organiser-extra-invoice` above), an invoice that records a card payment,
 or a change asked of a card (`changeCardAsksWhere`; a released-credit card
 request is not a change's ask). Xero does not email this invoice. While the
-Xero module is off the outbox raises nothing, so the edit's email and the
-booking card make no "will follow" promise (`isXeroInvoicingEnabled`).
+Xero module is off, the edit's email and the booking card make no "will follow"
+promise (`isXeroInvoicingEnabled`). The edit still queues the invoice, and its
+immediate outbox kick checks only that Xero is connected, so a club that is
+still connected gets it raised and the member sent its number, with the note
+that an early payer need not pay again.
 
 ## Unallocated overpayments and prepayments (#5204)
 

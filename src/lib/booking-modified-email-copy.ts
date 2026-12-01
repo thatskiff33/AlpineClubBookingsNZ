@@ -128,8 +128,10 @@ export const CHANGE_INVOICES_BILLED_SEPARATELY_SENTENCE =
  * invoice number: the primary invoice's number, which it used to quote, is
  * usually already paid. `sendBookingChangeInvoiceEmail` sends the new number
  * once Xero has it. The bank reference stays the booking's. While the club
- * has Xero switched off (`isXeroInvoicingEnabled`) the outbox raises nothing,
- * so nothing is promised: the email asks by the reference alone.
+ * has Xero switched off (`isXeroInvoicingEnabled`) the invoice is not
+ * promised and the email asks by the reference alone: it is raised only if the
+ * club is still connected to Xero, and its notice then says an early payer
+ * need not pay again (`CHANGE_INVOICE_ALREADY_PAID_SENTENCE`).
  */
 export function internetBankingAskNote(params: {
   amount: string;

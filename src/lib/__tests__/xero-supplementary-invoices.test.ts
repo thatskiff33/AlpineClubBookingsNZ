@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { setXeroInvoicingEnabled } from "./helpers/xero-invoicing-guard-mock";
 
 const mocks = vi.hoisted(() => ({
   bookingFindUnique: vi.fn(),
@@ -122,6 +123,8 @@ vi.mock("@/lib/xero-sync", async (importOriginal) => {
   };
 });
 
+// #5528 review: the club's Xero module setting, which this path does not consult.
+vi.mock("@/lib/xero-invoicing-guard", () => import("@/lib/__tests__/helpers/xero-invoicing-guard-mock"));
 vi.mock("@/lib/xero-api-client", () => ({
   getAuthenticatedXeroClient: mocks.getAuthenticatedXeroClient,
   callXeroApi: mocks.callXeroApi,
@@ -1323,6 +1326,20 @@ describe("an Internet Banking change's invoice number goes to the member (#5528,
     }, CLUB_FORMAT_TEST);
     expect(mocks.sendChangeInvoiceEmail.mock.invocationCallOrder[0]).toBeLessThan(mocks.completeXeroSyncOperation.mock.invocationCallOrder[0]!);
     expect(createPayments).not.toHaveBeenCalled();
+  });
+
+  it("with Xero switched off but still connected, a raised invoice's number is still sent (INV-PAY-169)", async () => {
+    // The edit's email promised nothing (booking-modified-email-money.test.ts),
+    // but the edit still queued this invoice and its kick checks only the
+    // connection. The notice goes, and it tells an early payer not to pay
+    // again (booking-change-invoice-email.test.ts).
+    setXeroInvoicingEnabled(false);
+    try {
+      expect(await create()).toBe("supplementary");
+      expect(mocks.sendChangeInvoiceEmail).toHaveBeenCalledWith(expect.objectContaining({ invoiceNumber: "INV-SUPP" }), CLUB_FORMAT_TEST);
+    } finally {
+      setXeroInvoicingEnabled(true);
+    }
   });
 
   it("a notice that cannot be queued fails the row, so its retry sends it", async () => {

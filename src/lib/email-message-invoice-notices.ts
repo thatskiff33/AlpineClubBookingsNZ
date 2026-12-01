@@ -25,7 +25,7 @@ export const INVOICE_NOTICE_TRIGGERS = {
     triggerSummary:
       "A change raised what an Internet Banking booking costs and Xero has created the supplementary invoice billing it; the member is sent its number (#5528)",
     frequency:
-      "Once per supplementary invoice, after the Booking Modified email said it would follow; not withheld by the officer's notify choice, as it is the member's payment instruction",
+      "Once per supplementary invoice, usually after the Booking Modified email said it would follow (not while Xero is switched off); not withheld by the officer's notify choice, as it is the member's payment instruction",
   },
 };
 

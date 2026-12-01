@@ -153,8 +153,10 @@ payment reference; any other amount still to pay is named without a method
 (#4052). The change is billed on its own Xero invoice, raised after the edit is
 saved, so this message names no invoice number and `{{xeroInvoiceNumber}}` is
 always empty on it; **Invoice for Your Booking Change** sends the number. While
-the club has Xero switched off, nothing is raised, so the "will follow"
-sentence is left out and the member pays by the reference alone (#5528). On a
+the club has Xero switched off, the "will follow" sentence is left out and the
+member pays by the reference alone (#5528). If the club is still connected to
+Xero, the invoice may be raised anyway; its notice then tells a member who has
+already paid by the reference not to pay again. On a
 booking paid with account credit whose Xero invoice is not linked yet, the
 change raises that invoice, and the sentence reads "The amount now due on this
 booking is $X by Internet Banking. This replaces any earlier amount we asked

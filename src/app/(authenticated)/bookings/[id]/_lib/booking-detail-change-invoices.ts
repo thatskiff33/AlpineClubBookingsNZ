@@ -29,8 +29,8 @@ export async function loadBookingDetailChangeInvoices({
   if (!ib?.xeroInvoiceId || access.isDeleted || !viewer.canManageBooking) return null;
   if (booking.organiserSettled || !isBookingOwnAmountOwed(booking)) return null;
   const read = await readBookingChangeInvoices(booking.id);
-  // #5528 review: while the club has Xero off the outbox raises nothing, so a
-  // queued change invoice is not promised (the email's own rule).
+  // #5528 review: while the club has Xero off a queued change invoice is not
+  // promised (the email's own rule); it is raised only if Xero is still connected.
   const invoices = read.awaitingInvoice && !(await isXeroInvoicingEnabled()) ? { ...read, awaitingInvoice: false } : read;
   return invoices.invoices.length > 0 || invoices.awaitingInvoice ? invoices : null;
 }

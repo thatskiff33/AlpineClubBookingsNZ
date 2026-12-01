@@ -4791,7 +4791,7 @@ organiser's extra invoice), **`INV-LOCKOUT-073`** (the notify choice).
 - **The edit's email** asks for the addition with the booking's reference and
   says a separate invoice will follow (`internetBankingAskNote`, HTML and
   editable body), naming no number; `{{xeroInvoiceNumber}}` is empty. With
-  Xero switched off nothing is raised, so nothing is promised.
+  Xero switched off it is not promised; if still connected, its notice follows.
 - **The number.** Once Xero has the invoice, `createXeroSupplementaryInvoice`
   queues `booking-change-invoice` to the owner: number (`xeroInvoiceDisplayName`),
   amount, reference, and that an early payer need not pay again. Keyed on the
