@@ -398,7 +398,10 @@ could pay the member more than they are owed:
 Where **Paid another way** cannot close the refund for a different reason - a
 refund that replaces a superseded payment whose charge no longer holds exactly
 what it owes - the row says to ask a developer to follow procedure A of
-[the written repair](#card-refunds-that-ask-for-a-developer).
+[the written repair](#card-refunds-that-ask-for-a-developer). Where instead the
+charge holds enough but the payment as a whole holds less, because money owed
+back another way on the booking is counted first, the row names procedure C:
+the two may be the same money, so do not pay it until that is decided.
 
 If the list changes while the dialog is open, for example someone else
 settles the refund, the request is refused and the list refreshes.

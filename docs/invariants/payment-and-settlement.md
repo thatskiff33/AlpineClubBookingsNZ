@@ -4297,36 +4297,35 @@ Proven by `cancellation-credit-event.realdb.test.ts` and `member-credit.test.ts`
 ## INV-PAY-169
 
 **Related: `INV-PAY-149`**, **`INV-PAY-153`**, **`INV-PAY-122`**,
-**`INV-PAY-145`**.
+**`INV-PAY-166`**.
 
-- **A dead card refund no Stuck States button can settle is repaired by one
-  written, tested developer procedure that moves no money and writes nothing
-  to Xero** (#5268). `repairDeadCardRefund` (`card-refund-dead-row-repair.ts`;
-  `pnpm run card-refund:dead-row-repair`) only repairs the record so an
-  existing button settles it, or closes a row on proof nothing is owed. Every
-  sentence sending someone to a developer names its procedure
-  (`card-refund-repair-copy.ts`).
-- **A, owed lowered.** A superseded payment's refund with no stored plan,
-  whose charge holds less than it owes, is lowered to what the charge holds.
-  Only where Stripe's counted refunds on the charge are exactly the app's,
-  they add up to the charge's refunded total, the row asks no more than the
-  charge took, no failed-later refund on it is unpaid, and afterwards "Paid
-  another way" would accept it with no other row's owed figure moved. That
-  close then records the money and Xero.
-- **B, closed.** A row owing nothing, with no Stripe refund matched to it,
-  closes to `SUCCEEDED`. Refused while anything is owed, the $0 comes only
-  from hand-backs counted first, Stripe and the app differ on any charge of
-  the payment, or the booking's Xero dry run has a finding above information.
-- **C reports**, never writes: organiser-card rows (an unmatched refund is
-  #4361 stage 3's), a legacy whole-group plan (#5631's), a stored plan (the
-  owner's), a row on another booking (unreachable:
-  `card-refund-other-booking-census.test.ts`).
+- **A dead card refund no Stuck States button settles gets one written,
+  tested developer repair that moves no money and writes nothing to Xero**
+  (#5268): `repairDeadCardRefund` (`pnpm run card-refund:dead-row-repair`).
+  It repairs the record so a button settles it, or closes a row owing
+  nothing. Each sentence sending someone to a developer names its procedure.
+- **The journal moves with the row.** Where the row's refund debt is live in
+  the member-money journal, the cents the row stops owing leave that debt
+  (part withdrawal, no cash), so the nightly money check reads the same.
+  Refused while the debt holds a reservation or already disagrees.
+- **A, owed lowered.** A superseded refund whose charge holds less than it
+  owes, with no plan or one unsent slice on that charge, drops to what the
+  charge holds. Only where Stripe's refunds on the charge are the app's and
+  total its refunded figure, no failed-later refund is unpaid, and "Paid
+  another way" would then accept it. A gap
+  refund another row owns needs `--acknowledge-other-refunds`.
+- **B, closed.** A row owing nothing, with no Stripe refund matched, closes
+  to `SUCCEEDED` only where Stripe and the app agree on every charge and the
+  Xero dry run finds nothing above information.
+- **C reports**, never writes: organiser-card rows (#4361 stage 3), a legacy
+  whole-group plan (#5631), a payment short while its charge is not (the
+  owner's), a row on another booking (unreachable).
 - **Dry run unless `--apply`**, which needs a note and a member as actor,
   both audited (`payment`). Stripe and Xero are read outside the transaction;
   the write takes `lockDeadCardRefundRow` and `deadRowClaimWhere` (A also on
   the amount read). No new lock key. Re-applying writes nothing.
 - Proven by `card-refund-dead-row-repair.realdb.test.ts`,
-  `card-refund-repair-copy.test.ts` and
+  `card-refund-dead-row-repair.test.ts` and
   `card-refund-developer-census.test.ts`. Procedures:
   [`MAINTENANCE.md`](../MAINTENANCE.md#repair-a-card-refund-stuck-states-cannot-settle-5268).
 

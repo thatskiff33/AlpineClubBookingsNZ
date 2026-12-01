@@ -6031,16 +6031,21 @@ DEAD -> SUCCEEDED     (#5268 developer repair, procedure B
                        Stripe's refunds on every card charge of the payment are
                        the app's, and the booking's Xero dry run finds nothing
                        to fix; the same status-guarded claim; lastError is the
-                       developer-repair marker; no money, journal, Stripe or
-                       Xero change; audited under `payment`; INV-PAY-169)
-DEAD -> DEAD          (#5268 developer repair, procedure A: a plan-less
-                       superseded refund's amountCents lowered to what its
-                       charge holds, where the rest already went back to the
-                       card on that charge; the same locks and claim, also on
-                       the amount read; status, attempts and plan unchanged, so
-                       "Paid another way" then closes it; no money, journal,
+                       developer-repair marker; where the row's debt is live
+                       in the member-money journal, what it still had to send
+                       leaves that debt (part withdrawal, no cash); no money,
                        Stripe or Xero change; audited under `payment`;
                        INV-PAY-169)
+DEAD -> DEAD          (#5268 developer repair, procedure A: a superseded
+                       refund's amountCents, and a stored plan's one unsent
+                       slice on its charge, lowered to what its charge holds,
+                       where the rest already went back to the card on that
+                       charge; gap refunds another row owns need
+                       --acknowledge-other-refunds; the same locks and claim,
+                       also on the amount read; status and attempts unchanged,
+                       so "Paid another way" then closes it; the same amount
+                       leaves the row's live journal debt; no money, Stripe or
+                       Xero change; audited under `payment`; INV-PAY-169)
 ```
 
 The three settlements of a dead row - "Paid another way", "Nothing left

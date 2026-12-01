@@ -8208,7 +8208,12 @@ and its charges under the keys, and decides on that read. Procedure A's claim
 also names the amount it read, which the new amount is worked out from, so an
 amount that moved while it waited for the Payment row is never written over.
 It makes no
-provider write, posts nothing to the journal and touches no refunded total.
+provider write and touches no refunded total. Its one journal write (review
+finding 1) is `planDeadCardRefundDebtLowering`: decided under the same keys
+before the claim (the claim changes the rows it compares), posted after it in
+the same transaction, so a lost claim posts nothing. It takes the Payment row
+again (`lockMemberMoneyPayment`, already held) and reads the debtor plainly, so
+no booking row is taken after the Payment row (`INV-LOCK-002`).
 Procedure C reads without a lock and writes nothing. No advisory key, order or
 registered site is added (`INV-LOCK-001` to `INV-LOCK-003`).
 
