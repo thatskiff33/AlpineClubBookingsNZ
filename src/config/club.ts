@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { adminHref } from "@/lib/admin-hubs";
 import logger from "@/lib/logger";
 import { clubConfigSchema, type ClubConfig } from "./schema";
 import { SAFE_DEFAULT_CONFIG } from "./safe-default-config";
@@ -163,7 +164,7 @@ export function loadClubConfigWithSource(
   warnClubConfig(
     `No club config found (looked for ${primaryPath} and ${examplePath}); ` +
       `using SAFE_DEFAULT_CONFIG. Run \`pnpm run setup:wizard\` or configure via ` +
-      `/admin/setup.`,
+      `${adminHref("setup")}.`,
     { path: primaryPath, cause: "absent" },
   );
   return { config: SAFE_DEFAULT_CONFIG, source: "safe-default" };

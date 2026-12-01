@@ -44,6 +44,8 @@ const ALLOWED: Record<string, { literals: readonly string[]; why: string }> = {
       '"/admin/waitlist"',
       '"/admin/bed-allocation"',
       '"/admin/members"',
+      '"/admin/setup"',
+      '"/admin/setup/finance"',
     ],
     why:
       "a diagnostics row is matched against the help widget's canonicalAdminPathname, " +
