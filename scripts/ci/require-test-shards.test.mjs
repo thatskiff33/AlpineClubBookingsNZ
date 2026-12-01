@@ -16,7 +16,7 @@ import {
   RUN_END_GRACE_MINUTES,
   requireTestShards,
   retryTransientApiFailure,
-  shardGatePollIntervalMs,
+  waitingGatePollIntervalMs,
   shardGateWaitMs,
 } from "./require-test-shards.mjs";
 
@@ -510,15 +510,35 @@ describe("the gate rides out transient Actions API failures, and only those (#53
     expect(late.state.sleeps).toEqual([]);
   });
 
+  it("restarts a paginated read from page 1 after a failed page, never merging pages from two reads", async () => {
+    // 101 jobs over two pages; page 2 fails once. A merge of the failed read's
+    // page 1 with the retry's pages would count 201 jobs, or a stale job.
+    const pages = [];
+    let page2Calls = 0;
+    const fetchImpl = async (url) => {
+      const page = Number(url.searchParams.get("page"));
+      pages.push(page);
+      if (page === 2 && (page2Calls += 1) === 1) return failed(502);
+      const jobs = page === 1 ? Array.from({ length: 100 }, (_, i) => ({ name: `other ${i}`, status: "completed", conclusion: "success" })) : [shard(1)];
+      return { ok: true, status: 200, headers: headers(), json: async () => ({ total_count: 101, jobs }) };
+    };
+    const jobs = await retryTransientApiFailure(() => getAttemptJobs({ ...context, fetchImpl }), {
+      now: () => 0, sleep: async () => {}, deadline: 60_000, onRetry: () => {},
+    });
+    expect(pages).toEqual([1, 2, 1, 2]);
+    expect(jobs).toHaveLength(101);
+    expect(new Set(jobs.map((job) => job.name)).size).toBe(101);
+  });
+
   it("refuses to retry without the gate's deadline, rather than retrying unbounded by the wait", async () => {
     await expect(retryTransientApiFailure(async () => "jobs", { now: () => 0, sleep: async () => {} }))
       .rejects.toThrow(/needs the gate's deadline/);
   });
 
   it("polls every 15 seconds for five minutes, then every minute, and lands its last poll on the wait's end", async () => {
-    expect(shardGatePollIntervalMs(0)).toBe(15_000);
-    expect(shardGatePollIntervalMs(5 * 60_000 - 1)).toBe(15_000);
-    expect(shardGatePollIntervalMs(5 * 60_000)).toBe(60_000);
+    expect(waitingGatePollIntervalMs(0)).toBe(15_000);
+    expect(waitingGatePollIntervalMs(5 * 60_000 - 1)).toBe(15_000);
+    expect(waitingGatePollIntervalMs(5 * 60_000)).toBe(60_000);
     // Each read takes 7 s of the injected clock, so polls fall off the minute.
     const { state, promise } = gate((s) => { s.clock += 7_000; return ok(passed().slice(1)); });
     await expect(promise).rejects.toThrow(/Timed out/);

@@ -5,6 +5,7 @@ import {
   assertUpstreamSucceeded,
   getAttemptJobs,
   getRunApiJson,
+  nextPollDelayMs,
   parseMaxWaitMinutes,
   retryTransientApiFailure,
 } from "./require-test-shards.mjs";
@@ -19,9 +20,9 @@ import { isMainModule } from "../lib/is-main-module.mjs";
 // job ends in anything but success, or when the wait times out. Doing their
 // own shard of the suite afterwards, instead of a separate idle gate job,
 // halved the runner-minutes a pull request holds (run 40248216639 queued its
-// runners 25 minutes behind two polling gates). It keeps a flat 15-second
-// poll: the job's own work waits on it, and its wait is short (#5362).
-const POLL_INTERVAL_MS = 15_000;
+// runners 25 minutes behind two polling gates). It polls on the shard gate's
+// schedule (`waitingGatePollIntervalMs`, #5362): each e2e run has two of these
+// waits, and each poll can make two calls against the shared token budget.
 const DEFAULT_MAX_WAIT_MS = 45 * 60_000;
 
 /** `--artifact <name>` and `--upstream <job name>` (both repeatable), `--max-wait-minutes <n>`. */
@@ -60,6 +61,18 @@ export function classifyArtifactWait({ artifacts, jobs, wanted, upstream }) {
   return { missing, upstreamDone };
 }
 
+/**
+ * #5362: whether this run can hold a wanted artifact yet. The named upstream
+ * jobs are the ones that upload them (the workflow tests pin that), and none
+ * can upload before it starts, so while every one is still queued or not yet
+ * listed the artifacts read cannot change the outcome and is skipped. With no
+ * upstream named, nothing is known, so the read always happens.
+ */
+export function artifactsCanExist(jobs, upstream) {
+  if (upstream.length === 0) return true;
+  return upstream.some((name) => ["in_progress", "completed"].includes(jobs.find((item) => item?.name === name)?.status));
+}
+
 async function getRunArtifacts(context) {
   const payload = await getRunApiJson(context, "artifacts", { per_page: 100 }, "artifacts");
   if (!Array.isArray(payload?.artifacts)) throw new Error("GitHub artifacts API returned no artifacts array");
@@ -74,7 +87,7 @@ export async function waitForRunArtifacts({
   maxWaitMs = DEFAULT_MAX_WAIT_MS,
   now = () => performance.now(),
   sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-  intervalMs = POLL_INTERVAL_MS,
+  pollIntervalMs,
   onRetry,
 }) {
   const start = now();
@@ -85,13 +98,14 @@ export async function waitForRunArtifacts({
     // Jobs first: an artifact uploaded before its job finished is then
     // listed by the time the artifacts are read.
     const jobs = await retryTransientApiFailure(loadJobs, retry);
-    const artifacts = await retryTransientApiFailure(loadArtifacts, retry);
+    if (!Array.isArray(jobs)) throw new Error("GitHub returned no jobs array");
+    const artifacts = artifactsCanExist(jobs, upstream) ? await retryTransientApiFailure(loadArtifacts, retry) : [];
     const { missing, upstreamDone } = classifyArtifactWait({ artifacts, jobs, wanted, upstream });
     if (missing.length === 0) return;
     missingAfterUpstreamDone = upstreamDone ? missingAfterUpstreamDone + 1 : 0;
     if (missingAfterUpstreamDone >= 2) throw new Error(`Every upstream job finished but ${missing.join(", ")} never appeared`);
     if (now() - start >= maxWaitMs) throw new Error(`Timed out waiting for artifacts: ${missing.join(", ")}`);
-    await sleep(intervalMs);
+    await sleep(nextPollDelayMs({ elapsedMs: now() - start, remainingMs: start + maxWaitMs - now(), pollIntervalMs }));
   }
 }
 

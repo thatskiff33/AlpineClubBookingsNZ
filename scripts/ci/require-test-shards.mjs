@@ -14,18 +14,26 @@ import { isMainModule } from "../lib/is-main-module.mjs";
 export const EXPECTED_SHARD_COUNT = 4;
 export const DEFAULT_SHARD_LABEL = "Test shard";
 /**
- * #5362: the gate polls every 15 seconds for its first five minutes, when a
- * fast run is about to finish, then once a minute. A 110-minute wait makes
- * about 125 calls instead of 440, against the repository's shared
- * `GITHUB_TOKEN` budget (1,000 requests an hour).
+ * #5362: both waiting gates poll every `FAST_POLL_INTERVAL_MS` for their first
+ * `FAST_POLL_MINUTES`, when a fast run is about to finish, then every
+ * `SLOW_POLL_INTERVAL_MS`, so a long wait spends little of the repository's
+ * shared `GITHUB_TOKEN` request budget (1,000 an hour per repository:
+ * https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api#primary-rate-limit-for-github_token-in-github-actions).
+ * The cost: a job that ends after the first minutes is seen up to one slow
+ * interval later.
  */
 const FAST_POLL_INTERVAL_MS = 15_000;
 const FAST_POLL_MINUTES = 5;
 const SLOW_POLL_INTERVAL_MS = 60_000;
 
-/** How long the shard gate sleeps before its next poll, `elapsedMs` into its wait. */
-export function shardGatePollIntervalMs(elapsedMs) {
+/** How long a waiting gate sleeps before its next poll, `elapsedMs` into its wait. */
+export function waitingGatePollIntervalMs(elapsedMs) {
   return elapsedMs < FAST_POLL_MINUTES * 60_000 ? FAST_POLL_INTERVAL_MS : SLOW_POLL_INTERVAL_MS;
+}
+
+/** The next poll's sleep, never past the wait's end: the last poll lands on it. */
+export function nextPollDelayMs({ elapsedMs, remainingMs, pollIntervalMs = waitingGatePollIntervalMs }) {
+  return Math.min(pollIntervalMs(elapsedMs), Math.max(0, remainingMs));
 }
 
 /**
@@ -140,6 +148,9 @@ export function classifyTestShardJobs(jobs, count = EXPECTED_SHARD_COUNT, label 
   return pending;
 }
 
+/** How long one Actions API request may take, body included, before it counts as a transient failure. */
+const FETCH_TIMEOUT_MS = 10_000;
+
 /**
  * #5362: an Actions API failure that a later try can get past: HTTP 5xx, 429,
  * a 403 that is a rate-limit refusal, or a request that timed out or never
@@ -183,7 +194,7 @@ export async function getActionsApiJson({ apiUrl, repository, token, fetchImpl =
   let response;
   try {
     response = await fetchImpl(url, {
-      signal: AbortSignal.timeout(10_000),
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
       headers: {
         Accept: "application/vnd.github+json",
         Authorization: `Bearer ${token}`,
@@ -282,7 +293,7 @@ export async function requireTestShards({
   sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   maxQueueMinutes,
   maxRunMinutes,
-  pollIntervalMs = shardGatePollIntervalMs,
+  pollIntervalMs = waitingGatePollIntervalMs,
   onRetry,
 }) {
   const maxWaitMs = shardGateWaitMs({ maxQueueMinutes, maxRunMinutes });
@@ -299,8 +310,7 @@ export async function requireTestShards({
         + ` waiting for ${label} jobs: ${pending.join(", ")}`,
       );
     }
-    // Never sleep past the wait: the last poll lands on its end.
-    await sleep(Math.min(pollIntervalMs(now() - start), Math.max(0, deadline - now())));
+    await sleep(nextPollDelayMs({ elapsedMs: now() - start, remainingMs: deadline - now(), pollIntervalMs }));
   }
 }
 
