@@ -27,6 +27,7 @@ import {
 import { ApiRefusalError } from "@/lib/api-error-message";
 import {
   ForbiddenSaveError,
+  loadRefusalFromResponse,
   saveRefusalFromResponse,
   useSectionEditState,
 } from "../use-section-edit-state";
@@ -937,5 +938,43 @@ describe("saveRefusalFromResponse (ALP-749)", () => {
     );
     expect(err).toBeInstanceOf(ApiRefusalError);
     expect(err.message).toBe("Settings store unavailable");
+  });
+});
+
+describe("loadRefusalFromResponse (#5347)", () => {
+  const VIEW_FORBIDDEN = "Your admin role cannot view these settings.";
+  const htmlPage = (status: number) =>
+    new Response("<!DOCTYPE html><html><body>Forbidden</body></html>", {
+      status,
+      headers: { "Content-Type": "text/html" },
+    });
+
+  it("reads the bare word Forbidden as the card's view-forbidden sentence", async () => {
+    const err = await loadRefusalFromResponse(
+      Response.json({ error: "Forbidden" }, { status: 403 }),
+      LOAD_FALLBACK,
+      VIEW_FORBIDDEN,
+    );
+    expect(err).toBeInstanceOf(ApiRefusalError);
+    expect(err.message).toBe(VIEW_FORBIDDEN);
+  });
+
+  it("reads an HTML 403 as the card's view-forbidden sentence", async () => {
+    const err = await loadRefusalFromResponse(htmlPage(403), LOAD_FALLBACK, VIEW_FORBIDDEN);
+    expect(err.message).toBe(VIEW_FORBIDDEN);
+  });
+
+  it("keeps a worded JSON 403's own sentence", async () => {
+    const err = await loadRefusalFromResponse(
+      Response.json({ error: "Two-factor verification required" }, { status: 403 }),
+      LOAD_FALLBACK,
+      VIEW_FORBIDDEN,
+    );
+    expect(err.message).toBe("Two-factor verification required");
+  });
+
+  it("reads an HTML 5xx as the load fallback", async () => {
+    const err = await loadRefusalFromResponse(htmlPage(502), LOAD_FALLBACK, VIEW_FORBIDDEN);
+    expect(err.message).toBe(LOAD_FALLBACK);
   });
 });

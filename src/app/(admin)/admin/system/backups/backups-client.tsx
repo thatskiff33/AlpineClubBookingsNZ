@@ -24,19 +24,21 @@ import {
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
 import { useActionFailure } from "@/hooks/use-action-failure";
 import {
+  loadRefusalFromResponse,
+  saveRefusalFromResponse,
   useSectionEditState,
-  ForbiddenSaveError,
 } from "@/hooks/use-section-edit-state";
 import { useClubTime } from "@/components/club-time-provider";
 import { requireInstant, type BoundClubTime } from "@/lib/club-time";
 import { LocalBackupCard } from "@/app/(admin)/admin/system/backups/local-backup-card";
-import { apiErrorMessageFromResponse, apiRefusalFromResponse } from "@/lib/api-error-message";
+import { apiErrorMessageFromResponse } from "@/lib/api-error-message";
 import { adminHref } from "@/lib/admin-hubs";
 import {
   CONFIG_URL,
   RUN_URL,
   STATUS_LOAD_FALLBACK,
   STATUS_URL,
+  STATUS_VIEW_FORBIDDEN_REASON,
   type BackupRunSummary,
   type BackupStatus,
 } from "@/app/(admin)/admin/system/backups/backup-status";
@@ -107,7 +109,12 @@ export function BackupsClient() {
     try {
       const res = await fetch(STATUS_URL, { cache: "no-store" });
       if (!res.ok) {
-        setStatusError(await apiErrorMessageFromResponse(res, "Could not load backup status."));
+        const refusal = await loadRefusalFromResponse(
+          res,
+          "Could not load backup status.",
+          STATUS_VIEW_FORBIDDEN_REASON,
+        );
+        setStatusError(refusal.message);
         return null;
       }
       const data = (await res.json()) as BackupStatus;
@@ -416,7 +423,9 @@ function S3BackupCard({
     },
     load: async () => {
       const res = await fetch(STATUS_URL, { cache: "no-store" });
-      if (!res.ok) throw await apiRefusalFromResponse(res, STATUS_LOAD_FALLBACK);
+      if (!res.ok) {
+        throw await loadRefusalFromResponse(res, STATUS_LOAD_FALLBACK, STATUS_VIEW_FORBIDDEN_REASON);
+      }
       const data = (await res.json()) as BackupStatus;
       return {
         enabled: data.enabled,
@@ -439,10 +448,7 @@ function S3BackupCard({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
-      if (res.status === 403) throw new ForbiddenSaveError();
-      if (!res.ok) {
-        throw await apiRefusalFromResponse(res, SAVE_FALLBACK);
-      }
+      if (!res.ok) throw await saveRefusalFromResponse(res, SAVE_FALLBACK);
       await onSaved();
       // Re-seed from the freshly persisted values.
       return {

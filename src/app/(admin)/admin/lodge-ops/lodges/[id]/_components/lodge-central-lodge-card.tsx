@@ -18,10 +18,9 @@ import {
 } from "@/components/admin/view-only-action";
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
 import {
-  ForbiddenSaveError,
+  saveRefusalFromResponse,
   useSectionEditState,
 } from "@/hooks/use-section-edit-state";
-import { apiRefusalFromResponse } from "@/lib/api-error-message";
 
 const LOAD_FALLBACK = "The central lodge link could not be read.";
 const SAVE_FALLBACK = "The link could not be saved.";
@@ -109,10 +108,7 @@ export function LodgeCentralLodgeCard({ lodgeId }: { lodgeId: string }) {
         // Only the field this card owns; the rest are server facts.
         body: JSON.stringify({ centralLodgeId: draft.centralLodgeId }),
       });
-      if (!response.ok) {
-        if (response.status === 403) throw new ForbiddenSaveError();
-        throw await apiRefusalFromResponse(response, SAVE_FALLBACK);
-      }
+      if (!response.ok) throw await saveRefusalFromResponse(response, SAVE_FALLBACK);
       return toDraft((await response.json()) as CentralLodgeResponse);
     },
     successMessage: "Central lodge link saved.",

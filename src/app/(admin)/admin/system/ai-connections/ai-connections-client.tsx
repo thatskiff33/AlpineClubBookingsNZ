@@ -32,7 +32,7 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import { useActionFailure } from "@/hooks/use-action-failure";
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
-import { ForbiddenSaveError, useSectionEditState } from "@/hooks/use-section-edit-state";
+import { saveRefusalFromResponse, useSectionEditState } from "@/hooks/use-section-edit-state";
 import { apiRefusalFromResponse, refusalMessageOr } from "@/lib/api-error-message";
 import { requireInstant } from "@/lib/club-time";
 import type { McpAdminConnectionListItem } from "@/lib/mcp/grants";
@@ -127,10 +127,7 @@ function SettingsSection({
         // A request that never got an answer: the screen's words, not the browser's.
         throw new Error(SAVE_FAILED);
       }
-      if (!response.ok) {
-        if (response.status === 403) throw new ForbiddenSaveError();
-        throw await apiRefusalFromResponse(response, SAVE_FAILED);
-      }
+      if (!response.ok) throw await saveRefusalFromResponse(response, SAVE_FAILED);
       return toDraft((await response.json()) as McpSettingsValues);
     },
     successMessage: "AI app settings saved.",

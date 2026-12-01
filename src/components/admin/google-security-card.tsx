@@ -19,7 +19,7 @@ import {
 } from "@/components/admin/view-only-action";
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
 import {
-  ForbiddenSaveError,
+  saveRefusalFromResponse,
   useSectionEditState,
 } from "@/hooks/use-section-edit-state";
 import type { ModuleSettingsValues } from "@/config/modules";
@@ -78,7 +78,9 @@ export function GoogleSecurityCard({
         credentials: "same-origin",
       });
       if (!freshRes.ok) {
-        if (freshRes.status === 403) throw new ForbiddenSaveError();
+        if (freshRes.status === 403) {
+          throw await saveRefusalFromResponse(freshRes, TOGGLE_FAIL_MESSAGE);
+        }
         throw new Error(TOGGLE_FAIL_MESSAGE);
       }
       const fresh = (await freshRes.json()) as { settings: ModuleSettingsValues };
@@ -90,10 +92,7 @@ export function GoogleSecurityCard({
           settings: { ...fresh.settings, googleLogin: draft.enabled },
         }),
       });
-      if (!putRes.ok) {
-        if (putRes.status === 403) throw new ForbiddenSaveError();
-        throw new Error(TOGGLE_FAIL_MESSAGE);
-      }
+      if (!putRes.ok) throw await saveRefusalFromResponse(putRes, TOGGLE_FAIL_MESSAGE);
       return { enabled: draft.enabled };
     },
     // The confirmation depends on which way the toggle went, so it is computed

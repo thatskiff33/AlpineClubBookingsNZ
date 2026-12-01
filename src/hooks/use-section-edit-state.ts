@@ -88,8 +88,9 @@ import {
  */
 
 /**
- * Throw this from a `save` callback when the write was rejected with 403. The
- * hook maps it to the shared {@link ADMIN_FORBIDDEN_SAVE_REASON} copy, which is
+ * What a bare or unreadable 403 on a save becomes. A `save` callback gets it
+ * from {@link saveRefusalFromResponse} rather than throwing it on a status
+ * test, so a worded 403 keeps its own sentence (#5347). The hook maps it to the shared {@link ADMIN_FORBIDDEN_SAVE_REASON} copy, which is
  * the defence-in-depth case behind the UI gating (#1927): a stale tab still
  * showing live editors because the actor's permissions were narrowed after the
  * page loaded.
@@ -108,9 +109,42 @@ export async function saveRefusalFromResponse(
   response: Response,
   fallback: string,
 ): Promise<Error> {
+  return refusalFromResponse(response, fallback, () => new ForbiddenSaveError());
+}
+
+/**
+ * Read a refused load into the error a `load` callback throws: the same rule
+ * as {@link saveRefusalFromResponse}, except that a 403 carrying nothing
+ * better than the bare word "Forbidden" (or an unreadable page) shows
+ * `viewForbiddenReason`, the card's own sentence about viewing it. The shared
+ * save reason ("this change was not saved") is the wrong tense for a read, and
+ * the bare word is no sentence at all (#5347).
+ */
+export async function loadRefusalFromResponse(
+  response: Response,
+  fallback: string,
+  viewForbiddenReason: string,
+): Promise<ApiRefusalError> {
+  return refusalFromResponse(
+    response,
+    fallback,
+    () => new ApiRefusalError(viewForbiddenReason),
+  );
+}
+
+/**
+ * The one reading of a failed reply both helpers share, parsing the body once:
+ * a worded 403 keeps its sentence, a bare or unreadable 403 becomes
+ * `bareForbidden()`, and any other status the route's sentence or `fallback`.
+ */
+async function refusalFromResponse<E extends Error>(
+  response: Response,
+  fallback: string,
+  bareForbidden: () => E,
+): Promise<E | ApiRefusalError> {
   const body = await readApiErrorBody(response);
   if (response.status === 403) {
-    return wordedForbiddenRefusal(body) ?? new ForbiddenSaveError();
+    return wordedForbiddenRefusal(body) ?? bareForbidden();
   }
   return new ApiRefusalError(apiErrorMessageFromBody(body, fallback));
 }
@@ -162,9 +196,10 @@ export type UseSectionEditStateOptions<T extends object> = LoadOptions<T> & {
    * Persist `draft` and return the AUTHORITATIVE value to re-seed both the
    * draft and the snapshot from — the parsed server response wherever the write
    * returns one. `saved` is the current snapshot, so a callback can skip an
-   * endpoint whose slice of the draft did not change. Throw
-   * {@link ForbiddenSaveError} for a 403 and an `ApiRefusalError` for a
-   * sentence the officer should read; anything else shows `saveErrorFallback`.
+   * endpoint whose slice of the draft did not change. Throw what
+   * {@link saveRefusalFromResponse} returns for a refused reply, and an
+   * `ApiRefusalError` for any other sentence the officer should read; anything
+   * else shows `saveErrorFallback`.
    */
   save: (draft: T, saved: T | null) => Promise<T>;
   /** Success message, or a function of the saved value when it is conditional. */
