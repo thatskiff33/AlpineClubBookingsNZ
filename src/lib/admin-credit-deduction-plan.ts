@@ -48,7 +48,8 @@ export const MIXED_NOTED_AND_CASH_DEDUCTION_MESSAGE =
 
 /**
  * Net balance, rather than positive noteless lots, proves unbacked availability:
- * those lots otherwise still include old deductions and credit promised to bookings.
+ * those lots still include credit promised to bookings. (Earlier noteless
+ * deductions are written off them, `admin-credit-noteless-deductions.ts`.)
  * Credit is taken noteless first, then from credit notes (corrected in Xero),
  * then from overpayment- or prepayment-backed lots, oldest first (#5204, owner
  * decision 3 of 17 Nov 2026). A backed deduction sends nothing to Xero; the
