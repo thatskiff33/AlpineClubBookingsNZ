@@ -2367,12 +2367,15 @@ unapplied and has no debt to close out, so it is not listed.
 nothing, or one withdrawn whole whose debts do not all net 0: before #5438, a
 whole withdrawal after a member merge left the merged-away member owing minus
 what was carried to the survivor, and the survivor owing it. It is listed once
-per booking. `--repair-refund-families` closes each such debt on the surviving
-member, one booking per transaction; it changes the journal only (nobody is
-paid or charged) and a second run posts nothing. Its JSON gives `posted` and
-the findings left after it. A live debt owing less than nothing is listed but
-never repaired: report it as a defect. Open reservations and unbalanced
-refund debts give exit status 2.
+per debt, with `nets` (each of its entries: the obligation key, the member id
+and the cents) and `repairable`. `--repair-refund-families` closes each
+repairable debt on the surviving member, one booking per transaction; it
+changes the journal only (nobody is paid or charged) and a second run posts
+nothing. Its JSON gives `posted`, `closed` (each booking's closes and their
+legs), `refused` (each booking the journal refused, with its problems; the run
+carries on past it and exits 1) and the findings left after it. A row with
+`repairable: false` is never repaired: report it as a defect. Open
+reservations and unbalanced refund debts give exit status 2.
 No provider call; nothing is matched by amount or time.
 
 Since Ledger M4d (#5185) it also lists each booking's bank and cash hand-back

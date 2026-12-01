@@ -65,7 +65,7 @@ export type RefundCensusClass = "STRANDED_RESERVATION" | "ANSWERABLE_RESERVATION
   | "RESERVATION_SKIPPED_NO_RECEIPT" | "UNAPPLIED_CARD_REFUND" | "PAID_ANOTHER_WAY_WITHOUT_EVENT" | "KEPT_REST_WITHOUT_CLOSE_OUT"
   | "REFUND_PAYABLE_UNBALANCED" | HandBackCensusClass;
 /** One member of a refund family and its net refund-payable (credits less debits). Ids only, never a name. */
-export interface RefundFamilyNet { obligationKey: string; memberId: string | null; cents: number }
+interface RefundFamilyNet { obligationKey: string; memberId: string | null; cents: number }
 export interface RefundCensusFinding {
   bookingId: string; identity: string; kind: RefundCensusClass; cents: number;
   /** `REFUND_PAYABLE_UNBALANCED` only: whether the repair closes this family, and each member's net, root first. */

@@ -1118,15 +1118,18 @@ After a merge, everything belongs to the survivor (owner decision, 27 Nov 2026,
 When a refund family's D4 successor was posted before that whole reversal, the
 reversal of the root R05 would leave the merged-away member owing minus what
 was carried on and the survivor's successor owing it. So the whole reversal
-then closes the family on its tip: Dr refund payable on the tip (the
-survivor's), Cr refund payable on the root, for the tip's net, under
-`refund-successor-close|<reversal>|<tip>`. Every member of the family nets 0
-and the merged-away member carries nothing; refund payable moves only between
+then closes the family on the survivor in one transfer under
+`refund-successor-close|<reversal>|<tip>`: Dr refund payable on every
+successor still owing above 0 (usually the tip alone, but a refund answered on
+a middle successor and later failed leaves part of it there), Cr refund payable
+on the root for their total. Every member of the family nets 0 and the
+merged-away members carry nothing; refund payable moves only between
 the family's own obligations, so no member is paid or charged. With no
 successor, the reversal alone nets 0 and nothing is closed. The refund census
-lists a family left unbalanced before #5438 (`REFUND_PAYABLE_UNBALANCED`), and
-the owner-run `member-money:refund-reservations --repair-refund-families`
-closes it the same way, one booking per transaction, idempotently.
+lists a family left unbalanced before #5438 (`REFUND_PAYABLE_UNBALANCED`, one
+row per family with each member's net and whether it is `repairable`), and the
+owner-run `member-money:refund-reservations --repair-refund-families` closes
+each repairable one the same way, one booking per transaction, idempotently.
 
 A successor is only ever posted for the current owner, from the chain's one
 live tip, with the face the chain still has to collect: the live charge less
