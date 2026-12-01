@@ -19,6 +19,7 @@ import { prisma } from "@/lib/prisma";
 import { bookingOwner } from "@/lib/booking-owner";
 import type { ClubFormat } from "@/lib/club-format";
 import { changeCaptureArms, unattributedCapturesWhere } from "@/lib/additional-capture-receipt-link";
+import { CREDIT_RELEASE_ASK_REASON } from "@/lib/credit-release-ask-keys";
 import { sendBookingChangeInvoiceEmail } from "@/lib/email/booking-change-invoice";
 import { sendGroupOrganiserExtraInvoiceEmail } from "@/lib/email/groups";
 import logger from "@/lib/logger";
@@ -105,17 +106,31 @@ export async function sendSupplementaryInvoiceNotices(input: {
  * captures were stamped with their change (`unattributedCapturesWhere`) names
  * none, so one taken since this change was made counts as this change's: the
  * doubt is settled toward not asking for money a card may have paid.
+ *
+ * #5528 review: a released-credit card request (`CREDIT_RELEASE_ASK_REASON`,
+ * #4253) is never a change's ask, yet is unstamped: it can be raised on an
+ * Internet Banking booking whose primary was paid and whose applied credit
+ * note was spent in Xero (nothing in `credit-release-ask.ts` gates on the
+ * payment's source). It is left out, so it cannot withhold the number. Where
+ * it merged this change's unpaid ask (#4491), that ask's own stamped row
+ * still counts through `changeCaptureArms`.
  */
+export function changeCardAsksWhere(bookingId: string, bookingModificationId: string, changedAt: Date | null): Prisma.PaymentTransactionWhereInput {
+  return {
+    kind: "ADDITIONAL",
+    source: "STRIPE",
+    OR: [
+      ...changeCaptureArms(bookingModificationId),
+      {
+        ...unattributedCapturesWhere(bookingId),
+        ...(changedAt ? { createdAt: { gte: changedAt } } : {}),
+        // Null-safe: a bare NOT on a nullable column would drop the null-reason asks too.
+        AND: [{ OR: [{ reason: null }, { NOT: { reason: CREDIT_RELEASE_ASK_REASON } }] }],
+      },
+    ],
+  };
+}
+
 async function changeWasAskedOfCard(bookingId: string, bookingModificationId: string, changedAt: Date | null): Promise<boolean> {
-  const asks = await prisma.paymentTransaction.count({
-    where: {
-      kind: "ADDITIONAL",
-      source: "STRIPE",
-      OR: [
-        ...changeCaptureArms(bookingModificationId),
-        { ...unattributedCapturesWhere(bookingId), ...(changedAt ? { createdAt: { gte: changedAt } } : {}) },
-      ],
-    },
-  });
-  return asks > 0;
+  return (await prisma.paymentTransaction.count({ where: changeCardAsksWhere(bookingId, bookingModificationId, changedAt) })) > 0;
 }

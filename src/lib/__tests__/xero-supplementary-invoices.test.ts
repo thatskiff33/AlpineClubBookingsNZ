@@ -158,6 +158,8 @@ import { xeroClaim } from "@/lib/__tests__/helpers/xero-claim";
 import { resolveXeroTaxRendering } from "@/lib/xero-tax-anchors";
 import type { XeroTaxRendering } from "@/lib/xero-tax-rendering";
 import { LineAmountTypes } from "xero-node";
+import { changeCardAsksWhere } from "@/lib/xero-supplementary-invoice-notices";
+import { CREDIT_RELEASE_ASK_REASON } from "@/lib/credit-release-ask-keys";
 
 describe("createXeroSupplementaryInvoice idempotency-key discriminator (#1234, L2)", () => {
   beforeEach(() => {
@@ -1365,6 +1367,46 @@ describe("an Internet Banking change's invoice number goes to the member (#5528,
     expect(await create()).toBe("supplementary");
     expect(mocks.sendChangeInvoiceEmail).not.toHaveBeenCalled();
     expect(mocks.completeXeroSyncOperation).toHaveBeenCalled();
+  });
+
+  /**
+   * A tiny reader of the Prisma filter shapes `changeCardAsksWhere` uses
+   * (equality, null, OR, AND, NOT, `gte`, `startsWith`, a nested relation), with
+   * SQL's NULL rule for NOT: a comparison with a null column is never true.
+   */
+  type Row = Record<string, unknown>;
+  const matches = (row: Row, where: Record<string, unknown>): boolean => Object.entries(where).every(([key, cond]) => {
+    if (key === "OR") return (cond as Record<string, unknown>[]).some((arm) => matches(row, arm));
+    if (key === "AND") return (cond as Record<string, unknown>[]).every((arm) => matches(row, arm));
+    if (key === "NOT") return Object.entries(cond as Record<string, unknown>).every(([k, v]) => row[k] != null && !matches(row, { [k]: v }));
+    const value = row[key];
+    if (cond === null) return value == null;
+    if (cond instanceof Date || typeof cond !== "object") return value === cond;
+    const ops = cond as Record<string, unknown>;
+    if ("gte" in ops) return value instanceof Date && value >= (ops.gte as Date);
+    if ("startsWith" in ops) return typeof value === "string" && value.startsWith(ops.startsWith as string);
+    if ("equals" in ops) return value === ops.equals;
+    return matches((value ?? {}) as Row, ops);
+  });
+  const ask = (overrides: Row): Row => ({ kind: "ADDITIONAL", source: "STRIPE", bookingModificationId: null, reason: null,
+    createdAt: new Date("2026-07-02T00:00:00.000Z"), payment: { bookingId: "bk1" }, ...overrides });
+  const where = changeCardAsksWhere("bk1", "change", new Date("2026-07-01T00:00:00.000Z")) as Record<string, unknown>;
+
+  it("MUTATION (#5528 review): a released-credit card request since the change is not this change's ask, so the number is sent", async () => {
+    // #4253: unstamped, and possible on an Internet Banking booking whose credit note was spent in Xero.
+    const release = ask({ reason: CREDIT_RELEASE_ASK_REASON });
+    expect(matches(release, where)).toBe(false);
+    mocks.paymentTransactionCount.mockImplementation(async (args: { where: Record<string, unknown> }) => (matches(release, args.where) ? 1 : 0));
+    expect(await create()).toBe("supplementary");
+    expect(mocks.sendChangeInvoiceEmail).toHaveBeenCalledOnce();
+  });
+
+  it("the exclusion keeps every other card ask: an older unstamped one, and this change's own stamped one", () => {
+    // Null-safe: a bare NOT on the reason would have dropped the null-reason ask too.
+    expect(matches(ask({}), where)).toBe(true);
+    expect(matches(ask({ reason: "edit_price_increase" }), where)).toBe(true);
+    expect(matches(ask({ reason: CREDIT_RELEASE_ASK_REASON, bookingModificationId: "change" }), where)).toBe(true);
+    expect(matches(ask({ createdAt: new Date("2026-06-30T00:00:00.000Z") }), where)).toBe(false);
   });
 
   it("MUTATION: a booking cancelled while its invoice was queued is not asked to pay it", async () => {
