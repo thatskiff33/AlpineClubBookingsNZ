@@ -6618,6 +6618,19 @@ the sweep are the bump's, above, with the member's event key
 (`queueInvoiceAndDeliverPaidConfirmation`), which runs after the settle has
 returned and takes no lock or transaction of its own.
 
+The officer's confirm-pending-guests charge asks for it too, when the officer
+chose to notify (#5470). Its "do not notify" has to reach the Stripe webhook,
+which may settle the same charge first, so the route stamps the choice on the
+attempt row (`PaymentTransaction.paidConfirmationWithheld`,
+`recordPaidConfirmationChoice`): one update by primary key inside its claim
+transaction, after `beginSavedCardChargeAttempt` and before Stripe is called,
+under the `lock(1)` and lodge key the claim already holds. Before the insert
+above, the settle reads that column from the row of the intent it settles (one
+read by the unique intent id, under the same keys) and on true writes no marker.
+The claim and the settle both hold `lock(1)`, so a settle reads either the
+choice or a booking that is no longer PENDING, whose claim then fails and
+charges nothing. No advisory key, order, provider call or other write changes.
+
 The rest of `resolveHoldWindowUnderLock` records its notices the same way
 (#5433 PR 4), each as the last write of the branch that commits the change,
 after its status-guarded claim and every write the branch already made, under

@@ -4874,8 +4874,17 @@ they sent before #5433; for the three card recovery doors it is new, as they
 sent nothing before. A caller that did not ask gets no `paidConfirmation` at
 all, and the after-commit sequence then logs an error and sends nothing, so a
 door that forgets the flag never sends a confirmation the sweep cannot see. An
-officer's confirm-pending-guests sends one only on the officer's choice and
-records none, as before (#5470). After its commit each door runs the one
+officer's confirm-pending-guests charge asks for it when the officer chose to
+notify the member (#5470). The choice is stamped on the saved-card charge
+attempt before the card is charged (`PaymentTransaction.paidConfirmationWithheld`),
+and the settle reads it from the row of the intent it settles: on "do not
+notify" it records nothing and hands back `paidConfirmation: "withheld"`, so
+the member is sent nothing whether the route or the Stripe webhook settled
+first. With "notify" on, the member is sent one confirmation, by whichever
+settled; before #5470 a webhook that settled first sent its own, ignoring the
+officer's choice, and the route then sent a second. A later run that settles
+the same attempt (the confirm-pending job asking about it) reads the same
+choice. After its commit each door runs the one
 sequence `queueInvoiceAndDeliverPaidConfirmation`, as does the confirm-pending
 job's zero-balance confirmation (below): it queues the booking's Xero invoice
 first and then delivers the marker (the invoice queue is one outbox row, then
