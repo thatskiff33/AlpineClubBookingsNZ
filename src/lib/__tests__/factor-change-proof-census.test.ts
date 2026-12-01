@@ -6,10 +6,11 @@
  * recovery codes, because each of those can later pass "Confirm it's you" or
  * an officer's sign-in challenge. Recovery-code regeneration slipped through
  * once because nothing listed the callers; this census does. Any file under
- * `src/` that calls one of the factor writers below must call
- * `requireEnrolmentProof` (directly, or through the passkey guard's
- * `registrationAllowed`) before the writer. The scanner's discrimination is
- * proved against synthetic sources at the bottom.
+ * `src/` that calls one of the factor writers below, under any imported
+ * name, must call `requireEnrolmentProof` (directly, or through the passkey
+ * guard's `registrationAllowed`) at the handler's top level before the
+ * writer, keep its result, and return the refusal in the next statement. The
+ * scanner's discrimination is proved against synthetic sources at the bottom.
  */
 
 import { readdirSync, readFileSync, statSync } from "node:fs";
@@ -27,8 +28,15 @@ const FACTOR_WRITERS = [
   "deletePasskey",
 ] as const;
 
-/** Calls that carry the proof check. `registrationAllowed` is pinned below to call it. */
-const PROOF_CALLS = ["requireEnrolmentProof", "registrationAllowed"] as const;
+/**
+ * Calls that carry the proof check, and the refusal each must be followed by.
+ * `registrationAllowed` is pinned below to call `requireEnrolmentProof` and
+ * hand back its refusal.
+ */
+const PROOF_CALLS = {
+  requireEnrolmentProof: (v: string) => `if (!${v}.ok) return ${v}.response;`,
+  registrationAllowed: (v: string) => `if (${v}) return ${v};`,
+} as const;
 
 /** The modules that define the writers; they are the writers, not callers. */
 const DEFINING_MODULES = new Set(["src/lib/two-factor.ts", "src/lib/webauthn.ts"]);
@@ -44,16 +52,68 @@ const EXPECTED_CALLERS = [
 
 const GUARD = "src/app/api/auth/2fa/webauthn/guard.ts";
 
-function firstCallIndex(source: string, names: readonly string[]): number {
+const escape = (name: string) => name.replace(/[.$]/g, "\\$&");
+
+/**
+ * The names a file can call each of `names` by: the name itself, any local
+ * alias from an import or a destructured dynamic import (`a as b`, `a: b`),
+ * and `ns.name` for a namespace import or a whole-module dynamic import.
+ * Resolution is by name, whatever the module, so a rename never hides a call.
+ */
+function callableNames(source: string, names: readonly string[]): Map<string, string[]> {
+  const byName = new Map(names.map((name) => [name, [name]]));
+  const lists = [
+    ...source.matchAll(/\bimport\s+(?:type\s+)?(?:\w+\s*,\s*)?\{([^}]*)\}\s*from\b/g),
+    ...source.matchAll(/\{([^}]*)\}\s*=\s*(?:await\s+)?import\s*\(/g),
+  ];
+  for (const list of lists) {
+    for (const spec of list[1].split(",")) {
+      const parts = spec.trim().replace(/^type\s+/, "").split(/\s+as\s+|\s*:\s*/);
+      if (parts.length === 2 && byName.has(parts[0])) byName.get(parts[0])?.push(parts[1].trim());
+    }
+  }
+  const namespaces = [
+    ...source.matchAll(/\bimport\s+\*\s+as\s+(\w+)/g),
+    ...source.matchAll(/\b(?:const|let|var)\s+(\w+)\s*=\s*(?:await\s+)?import\s*\(/g),
+  ].map((match) => match[1]);
+  for (const [name, locals] of byName) {
+    for (const ns of namespaces) locals.push(`${ns}.${name}`);
+  }
+  return byName;
+}
+
+function firstCallIndex(source: string, locals: readonly string[]): number {
   let first = -1;
-  for (const name of names) {
-    const match = new RegExp(`\\b${name}\\s*\\(`).exec(source);
+  for (const local of locals) {
+    const match = new RegExp(`(?<![\\w$])${escape(local)}\\s*\\(`).exec(source);
     if (match && (first === -1 || match.index < first)) first = match.index;
   }
   return first;
 }
 
-/** Callers of a factor writer, and those whose first writer call has no proof call before it. */
+/**
+ * Whether a proof call is made before `writerAt` at the handler's top level
+ * (two-space indent, so not inside a branch that may not run), its result is
+ * kept, and the very next statement returns its refusal.
+ */
+function provedBefore(source: string, writerAt: number, proofNames: Map<string, string[]>): boolean {
+  for (const [name, locals] of proofNames) {
+    const check = PROOF_CALLS[name as keyof typeof PROOF_CALLS];
+    for (const local of locals) {
+      const call = new RegExp(`^  const (\\w+) = await ${escape(local)}\\s*\\(`, "gm");
+      for (const match of source.matchAll(call)) {
+        if (match.index === undefined || match.index > writerAt) continue;
+        const end = source.indexOf(";\n", match.index);
+        if (end === -1 || end > writerAt) continue;
+        const next = source.slice(end + 2).split("\n").find((line) => line.trim() !== "");
+        if (next === `  ${check(match[1])}`) return true;
+      }
+    }
+  }
+  return false;
+}
+
+/** Callers of a factor writer, and those that do not refuse on the proof before the first writer call. */
 function scanFactorChangeProof(files: Map<string, string>) {
   const callers: string[] = [];
   const unproved: string[] = [];
@@ -61,11 +121,14 @@ function scanFactorChangeProof(files: Map<string, string>) {
     if (DEFINING_MODULES.has(file)) continue;
     // A call named only in a comment is not a call.
     const source = stripComments(text);
-    const writerAt = firstCallIndex(source, FACTOR_WRITERS);
-    if (writerAt === -1) continue;
+    const writers = [...callableNames(source, FACTOR_WRITERS).values()].flat();
+    const writerAt = firstCallIndex(source, writers);
+    // Re-exporting a writer under any name hands it on unchecked.
+    const reExports = new RegExp(`\\bexport\\s*\\{[^}]*\\b(?:${FACTOR_WRITERS.join("|")})\\b[^}]*\\}`).test(source);
+    if (writerAt === -1 && !reExports) continue;
     callers.push(file);
-    const proofAt = firstCallIndex(source, PROOF_CALLS);
-    if (proofAt === -1 || proofAt > writerAt) unproved.push(file);
+    const proofs = callableNames(source, Object.keys(PROOF_CALLS));
+    if (reExports || !provedBefore(source, writerAt, proofs)) unproved.push(file);
   }
   return { callers: callers.sort(), unproved: unproved.sort() };
 }
@@ -94,42 +157,74 @@ describe("factor change proof census (#5585 review)", { timeout: CENSUS_TIMEOUT_
     expect(result.unproved).toEqual([]);
   });
 
-  it("pins the passkey guard's registrationAllowed to call requireEnrolmentProof", () => {
+  it("pins the passkey guard's registrationAllowed to call requireEnrolmentProof and return its refusal", () => {
     const source = stripComments(readFileSync(join(process.cwd(), GUARD), "utf8"));
     const body = source.slice(source.indexOf("export async function registrationAllowed"));
     const end = body.indexOf("\n}\n");
-    expect(body.slice(0, end)).toMatch(/\brequireEnrolmentProof\s*\(/);
+    const fn = body.slice(0, end);
+    expect(fn).toMatch(/^  const proof = await requireEnrolmentProof\s*\(/m);
+    expect(fn).toMatch(/^  return proof\.ok \? null : proof\.response;$/m);
   });
 
-  it("flags a caller with no proof call, one made after the writer, or one only in a comment", () => {
+  const PROVED = "  const proof = await requireEnrolmentProof(session, member);\n  if (!proof.ok) return proof.response;\n";
+
+  it.each([
+    ["no proof call", "  await replaceRecoveryCodes({});\n"],
+    ["a proof call after the writer", `  await enrollTwoFactor({});\n${PROVED}`],
+    ["a proof call only in a comment", "  // await requireEnrolmentProof(session, member);\n  await enrollTwoFactor({});\n"],
+    ["a proof whose result is never checked", "  const proof = await requireEnrolmentProof(session, member);\n  await enrollTwoFactor({});\n"],
+    ["a proof call not awaited into a result", "  await requireEnrolmentProof(session, member);\n  await enrollTwoFactor({});\n"],
+    [
+      "a proof checked only after other work",
+      "  const proof = await requireEnrolmentProof(session, member);\n  await log();\n  if (!proof.ok) return proof.response;\n  await enrollTwoFactor({});\n",
+    ],
+    [
+      "a proof inside a branch",
+      "  if (flag) {\n    const proof = await requireEnrolmentProof(session, member);\n    if (!proof.ok) return proof.response;\n  }\n  await enrollTwoFactor({});\n",
+    ],
+    [
+      "a passkey refusal that is not returned",
+      "  const refused = await registrationAllowed(guard);\n  await deletePasskey({});\n",
+    ],
+    [
+      "a writer imported under another name",
+      `import { enrollTwoFactor as enrol } from "@/lib/two-factor";\n  await enrol({});\n`,
+    ],
+    [
+      "a writer from a dynamic import under another name",
+      `  const { replaceRecoveryCodes: mint } = await import("@/lib/two-factor");\n  await mint({});\n`,
+    ],
+    [
+      "a writer through a namespace import",
+      `import * as tf from "@/lib/two-factor";\n  await tf.enrollTwoFactor({});\n`,
+    ],
+    ["a writer re-exported under another name", `export { deletePasskey as drop } from "@/lib/webauthn";\n`],
+  ])("flags %s", (_name, body) => {
+    const result = scanFactorChangeProof(new Map([["src/app/api/probe/route.ts", body]]));
+    expect(result.callers).toEqual(["src/app/api/probe/route.ts"]);
+    expect(result.unproved).toEqual(["src/app/api/probe/route.ts"]);
+  });
+
+  it.each([
+    ["a checked proof", `${PROVED}  await enrollTwoFactor({});\n`],
+    [
+      "a checked passkey refusal",
+      "  const refused = await registrationAllowed(guard);\n  if (refused) return refused;\n\n  await deletePasskey({});\n",
+    ],
+    [
+      "a checked proof imported under another name, before a renamed writer",
+      `import { requireEnrolmentProof as prove } from "@/lib/require-recent-auth";\nimport { enrollTwoFactor as enrol } from "@/lib/two-factor";\n  const proof = await prove(session, member);\n  if (!proof.ok) return proof.response;\n  await enrol({});\n`,
+    ],
+  ])("accepts %s", (_name, body) => {
+    const result = scanFactorChangeProof(new Map([["src/app/api/probe/route.ts", body]]));
+    expect(result.callers).toEqual(["src/app/api/probe/route.ts"]);
+    expect(result.unproved).toEqual([]);
+  });
+
+  it("leaves the defining modules out", () => {
     const result = scanFactorChangeProof(
-      new Map([
-        ["src/app/api/probe/none/route.ts", "await replaceRecoveryCodes({});"],
-        [
-          "src/app/api/probe/late/route.ts",
-          "await enrollTwoFactor({});\nawait requireEnrolmentProof(session, member);",
-        ],
-        [
-          "src/app/api/probe/ok/route.ts",
-          "await registrationAllowed(guard);\nawait deletePasskey({});",
-        ],
-        [
-          "src/app/api/probe/commented/route.ts",
-          "// await requireEnrolmentProof(session, member);\nawait enrollTwoFactor({});",
-        ],
-        ["src/lib/two-factor.ts", "export async function enrollTwoFactor() {}\nenrollTwoFactor();"],
-      ]),
+      new Map([["src/lib/two-factor.ts", "export async function enrollTwoFactor() {}\nenrollTwoFactor();"]]),
     );
-    expect(result.callers).toEqual([
-      "src/app/api/probe/commented/route.ts",
-      "src/app/api/probe/late/route.ts",
-      "src/app/api/probe/none/route.ts",
-      "src/app/api/probe/ok/route.ts",
-    ]);
-    expect(result.unproved).toEqual([
-      "src/app/api/probe/commented/route.ts",
-      "src/app/api/probe/late/route.ts",
-      "src/app/api/probe/none/route.ts",
-    ]);
+    expect(result.callers).toEqual([]);
   });
 });
