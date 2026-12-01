@@ -26,6 +26,9 @@ import { decisionInvoiceIdsOf } from "./bank-transfer-payment-of-invoice";
 
 type Store = Prisma.TransactionClient;
 
+/** A payment's own credit-note links, each counted by its amount (the direct links). */
+const DIRECT_REFUND_NOTE_ROLES = ["REFUND_CREDIT_NOTE", "ACCOUNT_CREDIT_NOTE"] as const;
+
 /** A payment's rows as `receiptCountsInvoiceCorrections` reads them. */
 export type ReceiptRow = { kind: PaymentTransactionKind; source: PaymentSource; status: PaymentStatus; reason: string | null };
 
@@ -97,7 +100,7 @@ export async function decideLinkedRefundedTotalCents(
         localModel: "Payment",
         localId: { in: paymentIds },
         xeroObjectType: "CREDIT_NOTE",
-        role: { in: ["REFUND_CREDIT_NOTE", "ACCOUNT_CREDIT_NOTE"] },
+        role: { in: [...DIRECT_REFUND_NOTE_ROLES] },
         active: true,
       },
       select: { localId: true, xeroObjectId: true, metadata: true },
@@ -169,8 +172,11 @@ export async function decideLinkedRefundedTotalCents(
   ];
   const validModificationCreditNoteIds = new Set<string>();
   const validCorrectionNoteIds = new Set<string>();
+  // #5466: the notes some payment, this one or another, counts by its direct link.
+  const directlyCountedNoteIds = new Set<string>();
 
   if (existingModificationCreditNoteIds.length > 0) {
+    for (const noteId of await directlyCountedCreditNoteIds(existingModificationCreditNoteIds, store)) directlyCountedNoteIds.add(noteId);
     const modificationCreditNotes = await store.xeroObjectLink.findMany({
       where: {
         xeroObjectType: "CREDIT_NOTE",
@@ -228,16 +234,14 @@ export async function decideLinkedRefundedTotalCents(
   // above), summed per note by the rule the kept settle applies
   // (`sumAppliedCentsByCreditNote`).
   const modificationAllocationsByPaymentId = new Map<string, CreditNoteAllocationCents[]>();
-  // #4444: a note the payment also links as its own refund or account note is
-  // counted there, by its direct link; its allocation never adds it again. Only
-  // a direct link that was counted (its amount read) suppresses the allocation.
-  const directNoteKeys = new Set(
-    [...directRefundCentsByPaymentId].flatMap(([paymentId, refunds]) =>
-      [...refunds.keys()].map((creditNoteId) => `${paymentId}|${creditNoteId}`),
-    ),
-  );
+  // #4444, #5466: a note any payment links as its own refund or account note is
+  // counted there, by its direct link; its allocation, to that payment's invoice
+  // or another's, never adds it again. Only a direct link that was counted (its
+  // amount read) suppresses the allocation. This payment's own links are the
+  // ones read above, in the failed-refund reading's snapshot.
+  for (const refunds of directRefundCentsByPaymentId.values()) for (const creditNoteId of refunds.keys()) directlyCountedNoteIds.add(creditNoteId);
   for (const { creditNoteId, paymentId, amountCents } of existingModificationAllocations) {
-    if (creditNoteId === excluded || directNoteKeys.has(`${paymentId}|${creditNoteId}`)) continue;
+    if (creditNoteId === excluded || directlyCountedNoteIds.has(creditNoteId)) continue;
     if (
       !validModificationCreditNoteIds.has(creditNoteId) &&
       !(validCorrectionNoteIds.has(creditNoteId) && paymentsCountingCorrections.has(paymentId))
@@ -259,4 +263,27 @@ export async function decideLinkedRefundedTotalCents(
     }
   }
   return new Map(paymentIds.map((paymentId) => [paymentId, { cents: linkedCents.get(paymentId) ?? 0, correctionCents: correctionCents.get(paymentId) ?? 0 }]));
+}
+
+/**
+ * #5466 (`INV-PAY-126`): of these notes, those some payment counts by its own
+ * refund or account link: active, with an amount read
+ * (`getRefundContributionCentsFromCreditNoteMetadata`), whichever payment holds
+ * it. A direct link outranks an allocation, so a note one payment links as its
+ * refund and Xero also allocated to another payment's invoice is counted once,
+ * on the payment it is linked to, never again on the invoice's payment.
+ */
+async function directlyCountedCreditNoteIds(creditNoteIds: readonly string[], store: Store = prisma): Promise<Set<string>> {
+  if (creditNoteIds.length === 0) return new Set();
+  const links = await store.xeroObjectLink.findMany({
+    where: {
+      localModel: "Payment",
+      xeroObjectType: "CREDIT_NOTE",
+      role: { in: [...DIRECT_REFUND_NOTE_ROLES] },
+      xeroObjectId: { in: [...creditNoteIds] },
+      active: true,
+    },
+    select: { xeroObjectId: true, metadata: true },
+  });
+  return new Set(links.filter((link) => getRefundContributionCentsFromCreditNoteMetadata(link.metadata) !== null).map((link) => link.xeroObjectId));
 }

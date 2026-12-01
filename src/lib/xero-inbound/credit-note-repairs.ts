@@ -191,7 +191,10 @@ export async function repairRefundedPaymentBusinessState(input: {
   // #4347: and its account-credit row, the same way.
   const [linkedRefundedCentsByPaymentId, currentNoteRows, currentNoteIsCorrection] = await Promise.all([
     decideLinkedRefundedTotalCents(prisma, payments, { excludeCreditNoteId: input.creditNoteId }),
-    input.creditNoteId === null ? new Map<string, CountedNoteRow[]>() : readCountedNoteRows(input.creditNoteId, paymentIds, prisma),
+    // #5466: the direct payments' rows too on a retry that leaves them out, so whether they count the note is read the same way.
+    input.creditNoteId === null
+      ? new Map<string, CountedNoteRow[]>()
+      : readCountedNoteRows(input.creditNoteId, [...new Set([...paymentIds, ...directPaymentIds])], prisma),
     // #5289 D: whether the note being synced is an invoice correction, whose contribution the floor adds to the detail.
     input.creditNoteId !== null && input.modificationRefundAmountsByPaymentId.size > 0
       ? invoiceCorrectionNoteIds([input.creditNoteId]).then((ids) => ids.has(input.creditNoteId!))
@@ -206,6 +209,14 @@ export async function repairRefundedPaymentBusinessState(input: {
   const currentCreditNoteAmountCents = (paymentId: string, row = currentNoteRows.get(paymentId)?.[0]) =>
     !includesCurrentCreditNoteContribution(paymentId) ? null : row ? getRefundContributionCentsFromCreditNoteMetadata(row.metadata) : getCreditNoteAmountCents(input.creditNote);
   const currentDirectRefundPaymentId = directPaymentIds.length === 1 ? directPaymentIds[0] : null;
+  // #4444, #5466 (`INV-PAY-126`): a direct link outranks an allocation. Where this recount counts the note as its one
+  // direct payment's own, or a payment's own refund or account row counts it (amount read, as the links' decision
+  // `decideLinkedRefundedTotalCents` reads it at every later recount), no payment counts it by an allocation: neither
+  // that payment's invoice nor another payment's. A refund note on one payment that Xero also allocated to another
+  // payment's invoice counts once, on the payment it is linked to.
+  const currentNoteCountedDirectly =
+    (currentDirectRefundPaymentId !== null && currentCreditNoteAmountCents(currentDirectRefundPaymentId) !== null) ||
+    directPaymentIds.some((paymentId) => currentNoteRows.has(paymentId) && currentCreditNoteAmountCents(paymentId) !== null);
 
   if (directPaymentIds.length > 1 && directPaymentIds.some((paymentId) => currentCreditNoteAmountCents(paymentId) !== null)) {
     logger.warn(
@@ -226,8 +237,8 @@ export async function repairRefundedPaymentBusinessState(input: {
   const repairOne = async (payment: RepairedPayment): Promise<"updated" | "unchanged" | "lost" | "recount"> => {
     const countedDirectRefundCents = currentDirectRefundPaymentId === payment.id ? currentCreditNoteAmountCents(payment.id) : null;
     const currentDirectRefundContributionCents = countedDirectRefundCents ?? 0;
-    const currentModificationRefundContributionCents = // #4444: a note counted above as the payment's own (amount read) is not counted again by its allocation
-      includesCurrentCreditNoteContribution(payment.id) && countedDirectRefundCents === null
+    const currentModificationRefundContributionCents = // #4444, #5466: a note counted as a payment's own is not counted again by an allocation
+      includesCurrentCreditNoteContribution(payment.id) && !currentNoteCountedDirectly
         ? input.modificationRefundAmountsByPaymentId.get(payment.id) ?? 0
         : 0;
 
