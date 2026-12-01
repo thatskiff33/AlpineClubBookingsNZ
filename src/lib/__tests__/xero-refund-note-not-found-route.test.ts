@@ -4,14 +4,17 @@ import { evaluateRequireAdminMock } from "./helpers/require-admin-mock";
 const h = vi.hoisted(() => {
   class XeroSyncNowError extends Error { constructor(message: string, readonly status: number) { super(message); } }
   class RefundNoteRetirementError extends Error { constructor(readonly original: unknown, readonly audit: Record<string, unknown>) { super("did not finish"); } }
-  return { auth: vi.fn(), guard: vi.fn(), rate: vi.fn(), audit: vi.fn(), organisation: vi.fn(), retire: vi.fn(), XeroSyncNowError, RefundNoteRetirementError };
+  return { auth: vi.fn(), guard: vi.fn(), rate: vi.fn(), audit: vi.fn(), organisation: vi.fn(), retire: vi.fn(), recent: vi.fn(), XeroSyncNowError, RefundNoteRetirementError };
 });
 vi.mock("@/lib/auth", () => ({ auth: h.auth }));
 vi.mock("@/lib/session-guards", () => ({ requireAdmin: h.guard, requireActiveSessionUser: async () => null }));
 vi.mock("@/lib/rate-limit", () => ({ checkRateLimit: h.rate, rateLimitedResponse: () => new Response("Too many requests", { status: 429 }) }));
 vi.mock("@/lib/audit", () => ({ createAuditLog: h.audit }));
-vi.mock("@/lib/xero-api-errors", () => ({ getXeroApiErrorInfo: () => ({ handled: false, clientMessage: "Could not finish" }) }));
-vi.mock("@/lib/xero-sync-now", () => ({ XeroSyncNowError: h.XeroSyncNowError, XERO_SYNC_NOW_RATE_LIMIT: { id: "xero-sync-now", limit: 3, windowSeconds: 60 } }));
+vi.mock("@/lib/require-recent-auth", () => ({ requireRecentAuth: h.recent }));
+vi.mock("@/lib/xero-sync-now", () => ({
+  XERO_SYNC_NOW_RATE_LIMIT: { id: "xero-sync-now", limit: 3, windowSeconds: 60 },
+  xeroSyncNowRefusal: (error: unknown, fallback: string) => error instanceof h.XeroSyncNowError ? { message: error.message, status: error.status } : { message: fallback, status: 500 },
+}));
 vi.mock("@/lib/xero-refund-note-not-found", () => ({
   missingRefundNoteOrganisation: h.organisation, retireRefundNoteXeroCannotFind: h.retire, RefundNoteRetirementError: h.RefundNoteRetirementError,
 }));
@@ -25,6 +28,8 @@ describe("retire-not-found route (#5233)", () => {
     h.auth.mockResolvedValue({ user: { ...financeAdminSession.user, id: "officer" } });
     h.guard.mockImplementation(evaluateRequireAdminMock);
     h.rate.mockResolvedValue({ success: true });
+    h.recent.mockResolvedValue({ ok: true });
+    h.audit.mockResolvedValue(undefined);
     h.organisation.mockResolvedValue({ organisationName: "Test Alpine Club", tenantId: "tenant" });
     h.retire.mockResolvedValue({ message: "Refund-note link retired.", before: { refundedAmountCents: 5000 }, after: { refundedAmountCents: 2500 } });
   });
@@ -39,6 +44,17 @@ describe("retire-not-found route (#5233)", () => {
     expect((await GET()).status).toBe(429); expect((await POST(request(body))).status).toBe(429);
     expect(h.rate).toHaveBeenCalledWith({ id: "xero-refund-note-retire", limit: 6, windowSeconds: 60 }, "officer");
     expect(h.retire).not.toHaveBeenCalled();
+  });
+  it("asks for a fresh sign-in before retiring, as an irreversible change (#5233)", async () => {
+    h.recent.mockResolvedValue({ ok: false, response: new Response("{}", { status: 403 }) });
+    expect((await POST(request(body))).status).toBe(403);
+    expect(h.retire).not.toHaveBeenCalled(); expect(h.rate).not.toHaveBeenCalled();
+  });
+  it("reports a committed retirement as done even when its audit row cannot be written", async () => {
+    h.audit.mockRejectedValue(new Error("audit store down"));
+    const response = await POST(request(body));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ message: "Refund-note link retired." });
   });
   it("returns the connected organisation the dialog names", async () => {
     expect(await (await GET()).json()).toEqual({ organisationName: "Test Alpine Club", tenantId: "tenant" });
