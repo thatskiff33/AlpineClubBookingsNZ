@@ -488,7 +488,7 @@ export default function LockersPage() {
       />
       <Card>
         <CardHeader>
-          <CardTitle>{editingLockerId ? "Edit Locker" : "New Locker"}</CardTitle>
+          <CardTitle headingLevel={2}>{editingLockerId ? "Edit Locker" : "New Locker"}</CardTitle>
           <CardDescription>
             {editingLockerId
               ? "Update the locker name or member allocation."
@@ -589,7 +589,7 @@ export default function LockersPage() {
 
       <Card>
         <CardHeader>
-          <CardTitle>Quick Add Lockers</CardTitle>
+          <CardTitle headingLevel={2}>Quick Add Lockers</CardTitle>
           <CardDescription>
             Seed several unallocated lockers at once, then rename or allocate
             them individually.
@@ -654,7 +654,7 @@ export default function LockersPage() {
         <CardHeader>
           <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
             <div>
-              <CardTitle>Locker List</CardTitle>
+              <CardTitle headingLevel={2}>Locker List</CardTitle>
               <CardDescription>
                 Sort by locker name or allocated member.
               </CardDescription>

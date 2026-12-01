@@ -1087,6 +1087,7 @@ ten pre-split domain headings the index keeps verbatim.
 | `INV-SSOT-009` | A charge's dedup key and display name share one builder only |
 | `INV-SSOT-010` | An admin page's heading is its registry label; a census holds it |
 | `INV-SSOT-011` | Officer work queues: one registry, one counter, both admin surfaces |
+| `INV-SSOT-012` | The site address is read from `NEXTAUTH_URL` in one module |
 
 ## Authentication
 
