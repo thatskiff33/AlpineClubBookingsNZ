@@ -1,4 +1,7 @@
-import type { RefundNoteLinkRole } from "@/lib/xero-refund-note-status";
+import type { REFUND_NOTE_LINK_ROLES } from "@/lib/xero-refund-note-status";
+
+/** Either refund-note role a Payment's credit-note link can hold (the report's, the sync's and the retirement's). */
+export type RefundNoteLinkRole = (typeof REFUND_NOTE_LINK_ROLES)[number];
 
 /** The booking sync's refund link whose note Xero cannot find, also shown in its confirmation dialog. */
 export interface MissingRefundNote {

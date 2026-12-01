@@ -7,7 +7,7 @@ import { requireConnection, XeroSyncNowError } from "@/lib/xero-sync-now";
 import { createXeroCreditNoteReader, XERO_CONNECTION_CHANGED_MESSAGE, XeroCreditNoteReaderTenantChangedError } from "@/lib/xero-revived-refund-note-reader";
 import { RevivedReportStop } from "@/lib/xero-revived-refund-note-report";
 import { type XeroObjectLinkInput, upsertXeroObjectLink } from "@/lib/xero-sync";
-import { isRefundNoteLinkOf, type RefundNoteLinkRole, xeroCreditNoteSnapshotMetadata } from "@/lib/xero-refund-note-status";
+import { isRefundNoteLinkOf, xeroCreditNoteSnapshotMetadata } from "@/lib/xero-refund-note-status";
 import { getRefundContributionCentsFromCreditNoteMetadata } from "@/lib/xero-inbound/amounts";
 import { bankTransferPaymentsOfNoteAllocations } from "@/lib/xero-inbound/bank-transfer-payment-of-invoice";
 import { writeCreditNoteLinks } from "@/lib/xero-inbound/modification-note-status-write";
@@ -17,7 +17,7 @@ import type { BankTransferFloorAlert } from "@/lib/xero-inbound/credit-note-bank
 import { ACCOUNT_CREDIT_NOTE_ROLE, MODIFICATION_CREDIT_NOTE_ROLE } from "@/lib/xero-booking-credit-note-link-roles";
 import { readResolvedRefundCreditNoteCoverage, sumRefundCreditNoteCoverageCents } from "@/lib/xero-resolved-in-xero-fences";
 import { asRecord } from "@/lib/xero-json";
-import { RETIRED_NOT_FOUND_IN_XERO_KEY, readRetiredNotFoundInXero, type RetiredNotFoundInXero } from "@/lib/xero-missing-refund-note";
+import { RETIRED_NOT_FOUND_IN_XERO_KEY, readRetiredNotFoundInXero, type RefundNoteLinkRole, type RetiredNotFoundInXero } from "@/lib/xero-missing-refund-note";
 
 /** The usage meter's name for the retirement's one read of the note. */
 const RETIRE_READ_WORKFLOW = "xeroRefundNoteRetireNotFound";

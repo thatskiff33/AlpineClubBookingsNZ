@@ -45,8 +45,8 @@ import {
   readRefundCreditNoteLinkStatus,
   REFUND_CREDIT_NOTE_LINK_WHERE,
   REFUND_NOTE_LINK_ROLES,
-  type RefundNoteLinkRole,
 } from "@/lib/xero-refund-note-status";
+import type { RefundNoteLinkRole } from "@/lib/xero-missing-refund-note";
 
 /** One active refund-note link, joined to its payment. */
 export interface ActiveRefundNoteLink {
