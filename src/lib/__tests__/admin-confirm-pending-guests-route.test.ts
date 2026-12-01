@@ -40,6 +40,8 @@ const mocks = vi.hoisted(() => ({
   enqueueXero: vi.fn(),
   kickXero: vi.fn(),
   sendConfirmedEmail: vi.fn(),
+  // #5470: the charged path's confirmation goes through the shared card-door sequence.
+  deliverPaidConfirmation: vi.fn(),
   sendPaymentFailureAlert: vi.fn(),
   upsertPaymentIntentTransaction: vi.fn(),
   createStructuredAuditLog: vi.fn(),
@@ -70,6 +72,14 @@ vi.mock("@/lib/superseded-paid-intent", async (importOriginal) => ({
 }));
 
 vi.mock("@/lib/session-guards", () => ({ requireAdmin: mocks.requireAdmin }));
+// #5470: the shared after-commit sequence, its invoice queue run for real so the
+// Xero assertions below still see it; its delivery is the double.
+vi.mock("@/lib/paid-booking-confirmation-after-commit", () => ({
+  queueInvoiceAndDeliverPaidConfirmation: async (result: unknown, options: { queueInvoice: () => Promise<unknown> }) => {
+    await options.queueInvoice();
+    await mocks.deliverPaidConfirmation(result, options);
+  },
+}));
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
@@ -1349,21 +1359,39 @@ describe("POST /api/admin/bookings/[id]/confirm-pending-guests", () => {
     }
   });
 
-  it("#4357: the confirmation email after a charge quotes the worth charged", async () => {
+  // #5470: the confirmation after a charge is the owed, keyed one every card door
+  // sends, rendered from the booking as it stands (so it quotes the worth the
+  // settle recorded), never a second unkeyed send by this route.
+  it("#5470: a charge asks the settle to owe the confirmation and hands its result to the shared card-door sequence", async () => {
     const booking = makeBooking();
     mocks.bookingFindUnique.mockResolvedValue({ ...booking, payment: { ...booking.payment, changeFeeCents: 2500 } });
     mocks.chargePaymentMethod.mockResolvedValue({ id: "pi_1", status: "succeeded", amount: 12500, payment_method: "pm_1" });
-    mocks.markBookingPaymentSucceeded.mockResolvedValue({ outcome: "paid" });
+    const settled = { outcome: "paid", paidConfirmation: { id: "booking-confirmed:b1:1" } };
+    mocks.markBookingPaymentSucceeded.mockResolvedValue(settled);
 
     const res = await POST(makeRequest(), { params });
 
     expect(res.status).toBe(200);
-    expect(mocks.sendConfirmedEmail).toHaveBeenCalledWith(
-      expect.anything(), expect.anything(), expect.anything(), expect.anything(), expect.anything(), expect.anything(),
-      12500,
-      CLUB_FORMAT_TEST,
-      expect.anything(),
-    );
+    expect(mocks.paymentTransactionUpdate).toHaveBeenCalledWith({ where: { id: ATTEMPT_ROW_ID }, data: { paidConfirmationWithheld: false } });
+    expect(mocks.markBookingPaymentSucceeded).toHaveBeenCalledWith(expect.objectContaining({ amountCents: 12500, owesPaidConfirmation: true }));
+    expect(mocks.deliverPaidConfirmation).toHaveBeenCalledTimes(1);
+    expect(mocks.deliverPaidConfirmation).toHaveBeenCalledWith(settled, expect.objectContaining({ bookingId: "b1", format: CLUB_FORMAT_TEST, job: "admin-confirm-pending-guests" }));
+    expect(mocks.sendConfirmedEmail).not.toHaveBeenCalled();
+  });
+
+  // #5470: the webhook settled this charge first. Before, the route sent its own
+  // confirmation on "already paid" too, a second email.
+  it("#5470: an already-paid settle (the webhook won the race) is handed to the sequence, which sends nothing; the route sends nothing itself", async () => {
+    mocks.bookingFindUnique.mockResolvedValue(makeBooking());
+    mocks.chargePaymentMethod.mockResolvedValue({ id: "pi_1", status: "succeeded", amount: 10000, payment_method: "pm_1" });
+    mocks.markBookingPaymentSucceeded.mockResolvedValue({ outcome: "already_paid" });
+
+    const res = await POST(makeRequest(), { params });
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ status: "PAID", charged: true });
+    expect(mocks.deliverPaidConfirmation).toHaveBeenCalledWith({ outcome: "already_paid" }, expect.anything());
+    expect(mocks.sendConfirmedEmail).not.toHaveBeenCalled();
   });
 
   it("#4357: a $0 price carrying a recorded change fee charges the fee, never confirms at no charge", async () => {
@@ -1652,6 +1680,15 @@ describe("POST /api/admin/bookings/[id]/confirm-pending-guests", () => {
 
       expect(res.status).toBe(200);
       expect(mocks.sendConfirmedEmail).not.toHaveBeenCalled();
+      // #5470: the choice is on the attempt before the charge, so the webhook's
+      // settle reads it too; this route's settle is not asked to owe one, and
+      // the invoice is still queued.
+      expect(mocks.paymentTransactionUpdate).toHaveBeenCalledWith({ where: { id: ATTEMPT_ROW_ID }, data: { paidConfirmationWithheld: true } });
+      const choiceCall = mocks.paymentTransactionUpdate.mock.calls.findIndex(([args]) => args?.data?.paidConfirmationWithheld === true);
+      expect(mocks.paymentTransactionUpdate.mock.invocationCallOrder[choiceCall]).toBeLessThan(mocks.chargePaymentMethod.mock.invocationCallOrder[0]!);
+      expect(mocks.markBookingPaymentSucceeded).toHaveBeenCalledWith(expect.objectContaining({ owesPaidConfirmation: false }));
+      expect(mocks.deliverPaidConfirmation).not.toHaveBeenCalled();
+      expect(mocks.enqueueXero).toHaveBeenCalledTimes(1);
       const chargedCall = mocks.createStructuredAuditLog.mock.calls.find(
         (call) => call[0].metadata?.outcome === "paid_charged"
       );

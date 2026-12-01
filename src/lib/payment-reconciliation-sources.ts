@@ -2,12 +2,27 @@
  * The settlement-source and result types of `payment-reconciliation.ts`, moved
  * here verbatim so that module stays within its size ceiling (#5005). The one
  * settlement body and every door that calls it remain in
- * `payment-reconciliation.ts`; nothing here runs.
+ * `payment-reconciliation.ts`; nothing here runs but one constant (#5470).
  */
 import type { CapacityCancellationRefund } from "@/lib/booking-card-refund-copy";
 import type { ClubFormat } from "@/lib/club-format";
 import type { CalendarDate } from "@/lib/club-time";
 import type { OwedNoticeMarker } from "@/lib/owed-notice/store";
+
+/**
+ * #5470: what a fresh card PAID hands back in `paidConfirmation` when the
+ * officer who started the charge chose not to email the member: nothing was
+ * recorded, and nothing is to be sent. Here, with the result type, so the
+ * after-commit sequence reads it without the marker store.
+ */
+export const PAID_CONFIRMATION_WITHHELD = "withheld" as const;
+
+/**
+ * What the settle hands back for the caller's delivery after the commit
+ * (`paid-booking-confirmation-owed.ts`): the marker; null when owed but the
+ * booking cannot key one; `"withheld"` on an officer's "do not notify".
+ */
+export type PaidConfirmationOwed = OwedNoticeMarker | null | typeof PAID_CONFIRMATION_WITHHELD;
 
 export type MarkBookingPaymentSucceededResult = {
   outcome:
@@ -43,9 +58,11 @@ export type MarkBookingPaymentSucceededResult = {
    * marker (the caller then sends it once, unkeyed); absent on every other
    * outcome, and on "paid" for a caller that did not ask, so the after-commit
    * sequence never takes "not asked" for "cannot be keyed" (#5433, the card
-   * recovery doors, fix round 1).
+   * recovery doors, fix round 1). `"withheld"` (#5470): the settled intent's
+   * attempt row carries an officer's "do not notify", so nothing was recorded
+   * and nothing is sent, whichever caller settled.
    */
-  paidConfirmation?: OwedNoticeMarker | null;
+  paidConfirmation?: PaidConfirmationOwed;
 };
 
 /** The card settle door's input (`markBookingPaymentSucceeded`), here with the other settlement types (#5005, #5433). */
@@ -82,9 +99,10 @@ export type StripeSettlementSource = {
    * transaction. Set by every card door that confirms a booking by itself:
    * the Stripe webhook, the confirm-payment route, the confirm-pending job's
    * saved-card charge, the create-payment-intent and payment-link recoveries
-   * and the charge-saved-method route (`paid-booking-confirmation-after-commit.ts`).
-   * An officer's confirm-pending-guests sends only on the officer's choice and
-   * writes no marker.
+   * and the charge-saved-method route (`paid-booking-confirmation-after-commit.ts`),
+   * and (#5470) an officer's confirm-pending-guests when the officer chose to
+   * notify. A settle of an intent whose attempt row carries an officer's "do
+   * not notify" records none, whoever asked (`paidConfirmationWithheld`).
    */
   owesPaidConfirmation?: boolean;
 };

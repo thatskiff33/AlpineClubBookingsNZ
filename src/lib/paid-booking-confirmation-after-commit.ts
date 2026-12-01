@@ -11,7 +11,9 @@
  * confirmation as owed (`owesPaidConfirmation: true`) and then calls
  * `queueInvoiceAndDeliverPaidConfirmation` where it queues the booking's Xero
  * invoice. The confirm-pending job's zero-balance confirmation, which records
- * the same marker at its own PENDING to PAID claim, calls it too. The rules for
+ * the same marker at its own PENDING to PAID claim, calls it too, and (#5470)
+ * so does an officer's confirm-pending-guests charge when the officer chose to
+ * notify the member. The rules for
  * the owed notice, its sweep and its cut-off are
  * `paid-booking-confirmation-notice.ts`.
  *
@@ -25,7 +27,7 @@
 import type { ClubFormat } from "@/lib/club-format";
 import logger from "@/lib/logger";
 import { deliverPaidBookingConfirmation, sendUnrecordedPaidBookingConfirmation } from "@/lib/paid-booking-confirmation-notice";
-import type { MarkBookingPaymentSucceededResult } from "@/lib/payment-reconciliation-sources";
+import { PAID_CONFIRMATION_WITHHELD, type MarkBookingPaymentSucceededResult } from "@/lib/payment-reconciliation-sources";
 
 /** What a door hands over after its commit: the settle's result, or null when it settled nothing. */
 export type CardSettleConfirmationResult = Pick<MarkBookingPaymentSucceededResult, "outcome" | "paidConfirmation">;
@@ -47,7 +49,10 @@ export type CardSettleConfirmationResult = Pick<MarkBookingPaymentSucceededResul
  *    asked to owe it (a door that forgot `owesPaidConfirmation: true`): an
  *    error log and nothing sent, never an unkeyed send the sweep cannot see
  *    (fix round 1, item 3);
- * 5. any other outcome (already paid, a duplicate capture, or `null` when this
+ * 5. a fresh PAID whose intent's attempt row carries an officer's "do not
+ *    notify" (`paidConfirmation: "withheld"`, #5470) sends nothing: the
+ *    officer's choice holds whether their route or the webhook settled;
+ * 6. any other outcome (already paid, a duplicate capture, or `null` when this
  *    door settled nothing) sends nothing: the settle that marked the booking
  *    paid owns its confirmation.
  *
@@ -61,6 +66,10 @@ export async function queueInvoiceAndDeliverPaidConfirmation(
 ): Promise<void> {
   await queueInvoice();
   if (result?.outcome !== "paid") return;
+  if (result.paidConfirmation === PAID_CONFIRMATION_WITHHELD) {
+    logger.info({ bookingId, job }, "The officer who charged the saved card chose not to notify the member; no confirmation is sent");
+    return;
+  }
   if (result.paidConfirmation) await deliverPaidBookingConfirmation(result.paidConfirmation, format, job);
   else if (result.paidConfirmation === null) await sendUnrecordedPaidBookingConfirmation(bookingId, format, job);
   else logger.error({ bookingId, job }, "A fresh card payment reached the confirmation sequence without the settle being asked to owe it; no confirmation was sent");

@@ -15,20 +15,51 @@
  * Its own small module, so the settlement imports the marker write alone and
  * none of the email code that delivers it.
  *
- * Locks (`INV-LOCK-001`): one insert by primary key under the locks the settle
- * already holds (lock(1), the lodge key, the member credit key; the
- * zero-balance confirmation's lock(1) and lodge key), with no read,
- * provider call or settings query (`INV-INT-003`); `ON CONFLICT DO NOTHING`, so
- * no unique-key error can abort the settle.
+ * #5470: an officer who confirms pending guests may choose not to email the
+ * member. That choice is stamped on the saved-card charge attempt row before
+ * the card is charged (`recordPaidConfirmationChoice`), and the settle reads it
+ * from the row of the intent it settles, so the officer's route and the Stripe
+ * webhook, whichever settles first, record the same answer: no marker, and
+ * `paidConfirmation: "withheld"` back to the caller.
+ *
+ * Locks (`INV-LOCK-001`): one read of the settled intent's row by its unique
+ * intent id and one insert by primary key, under the locks the settle already
+ * holds (lock(1), the lodge key, the member credit key; the zero-balance
+ * confirmation's lock(1) and lodge key), with no provider call or settings
+ * query (`INV-INT-003`); `ON CONFLICT DO NOTHING`, so no unique-key error can
+ * abort the settle. The choice's stamp is one update by primary key inside the
+ * officer's claim transaction, under its lock(1) and lodge key, which the
+ * settle's lock(1) orders it against.
  */
 import type { Prisma } from "@prisma/client";
 
 import type { OwedNoticeKind } from "@/lib/owed-notice/kinds";
 import { recordOwedNotices, recordOwedNoticesIfKeyable, type OwedNoticeInput, type OwedNoticeMarker } from "@/lib/owed-notice/store";
-import type { BookingSettlementSource } from "@/lib/payment-reconciliation-sources";
+import { PAID_CONFIRMATION_WITHHELD, type BookingSettlementSource, type PaidConfirmationOwed } from "@/lib/payment-reconciliation-sources";
 
 /** The owed confirmation's kind. Named for the email, not the payment, so the zero-balance and bank-transfer confirmations can join it. */
 export const BOOKING_CONFIRMED_KIND: OwedNoticeKind = "booking-confirmed";
+
+/**
+ * #5470: stamp the officer's choice on the saved-card charge attempt the
+ * officer's route is about to charge (or ask about, on a replay), inside its
+ * claim transaction and before Stripe is called, so the settle that marks the
+ * booking paid with this attempt's intent reads it whichever caller runs it.
+ * Written on every attempt the route charges, so the latest officer's choice
+ * replaces an earlier one on a replayed row.
+ */
+export async function recordPaidConfirmationChoice(
+  tx: Pick<Prisma.TransactionClient, "paymentTransaction">,
+  { attemptRowId, notifyMember }: { attemptRowId: string; notifyMember: boolean },
+): Promise<void> {
+  await tx.paymentTransaction.update({ where: { id: attemptRowId }, data: { paidConfirmationWithheld: !notifyMember } });
+}
+
+/** True when the row of the intent being settled carries an officer's "do not notify" (#5470). */
+async function paidConfirmationWithheldFor(tx: Pick<Prisma.TransactionClient, "paymentTransaction">, paymentIntentId: string): Promise<boolean> {
+  const row = await tx.paymentTransaction.findUnique({ where: { stripePaymentIntentId: paymentIntentId }, select: { paidConfirmationWithheld: true } });
+  return row?.paidConfirmationWithheld === true;
+}
 
 /** The marker's input for one payment: one definition for the write and its pre-check. */
 function paidConfirmationInput(bookingId: string, paidAt: Date): OwedNoticeInput {
@@ -55,19 +86,21 @@ export async function recordPaidBookingConfirmationOwed(
  * for it (`owesPaidConfirmation`); otherwise write nothing. The result goes back
  * for the caller's delivery after the commit with `paidConfirmation`: the
  * marker; null when it was owed but the booking cannot key one (so the caller
- * sends it unkeyed); absent when none was owed, a caller that did not ask or an
- * outcome that is not a fresh "paid" (#5433 card recovery doors, fix round 1,
- * item 3: "not asked" and "cannot be keyed" are told apart, so a door that
- * forgets the flag never sends an unkeyed confirmation the sweep cannot see).
+ * sends it unkeyed); `"withheld"`, with nothing written, when the settled
+ * intent's attempt row carries an officer's "do not notify" (#5470); absent
+ * when none was owed, a caller that did not ask or an outcome that is not a
+ * fresh "paid" (#5433 card recovery doors, fix round 1, item 3: "not asked"
+ * and "cannot be keyed" are told apart, so a door that forgets the flag never
+ * sends an unkeyed confirmation the sweep cannot see).
  */
 export async function owePaidConfirmationAfterFreshClaim<R extends { outcome: string }>(
-  tx: Pick<Prisma.TransactionClient, "owedNotice">,
+  tx: Pick<Prisma.TransactionClient, "owedNotice" | "paymentTransaction">,
   bookingId: string,
   settlement: BookingSettlementSource,
   result: R,
-): Promise<R & { paidConfirmation?: OwedNoticeMarker | null }> {
-  const owed = result.outcome === "paid" && settlement.kind === "stripe" && settlement.owesPaidConfirmation === true;
-  if (!owed) return result;
+): Promise<R & { paidConfirmation?: PaidConfirmationOwed }> {
+  if (result.outcome !== "paid" || settlement.kind !== "stripe" || settlement.owesPaidConfirmation !== true) return result;
+  if (await paidConfirmationWithheldFor(tx, settlement.paymentIntentId)) return { ...result, paidConfirmation: PAID_CONFIRMATION_WITHHELD };
   return { ...result, paidConfirmation: await recordPaidConfirmationOwedUnlessUnkeyable(tx, bookingId) };
 }
 

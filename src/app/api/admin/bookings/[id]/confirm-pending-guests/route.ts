@@ -17,6 +17,8 @@ import { prisma } from "@/lib/prisma";
 import { stripeReferenceId } from "@/lib/stripe-references";
 import { readStripeErrorFields } from "@/lib/stripe-errors";
 import { markBookingPaymentSucceeded } from "@/lib/payment-reconciliation";
+import { queueInvoiceAndDeliverPaidConfirmation } from "@/lib/paid-booking-confirmation-after-commit";
+import { recordPaidConfirmationChoice } from "@/lib/paid-booking-confirmation-owed";
 import { settledByAnotherCapture } from "@/lib/duplicate-capture-outcome";
 import {
   beginSavedCardChargeAttempt,
@@ -530,6 +532,13 @@ export async function POST(
         card: lockedCard,
         reason: SAVED_CARD_CHARGE_REASON.adminConfirmPendingGuests,
       });
+      // #5470: the officer's notify choice goes on the attempt before Stripe is
+      // called, so the Stripe webhook's settle, if it wins the race with this
+      // route's own, reads the same answer and owes no confirmation either.
+      await recordPaidConfirmationChoice(tx, {
+        attemptRowId: attempt.attemptRowId,
+        notifyMember: notifyMember !== false,
+      });
       return {
         ok: true as const,
         paymentId: payment.id,
@@ -770,6 +779,10 @@ export async function POST(
         paymentIntentId: paymentIntent.id,
         amountCents: paymentIntent.amount,
         paymentMethodId,
+        // #5433/#5470: a fresh PAID records the confirmation as owed in this
+        // settle's transaction, as every other card door does, unless the
+        // officer chose not to notify (asked here, and read from the attempt).
+        owesPaidConfirmation: notifyMember !== false,
       });
     } catch (reconcileErr) {
       // Money is captured but the promotion failed (transient DB error, or a
@@ -889,23 +902,21 @@ export async function POST(
       );
     }
 
-    await queueXeroInvoice();
-    await audit("paid_charged", true);
+    // #5470: one keyed confirmation, sent by whichever settle marked the
+    // booking paid. An "already paid" here means the webhook settled this
+    // charge first and owns the confirmation (or, on "do not notify", sent
+    // none); a stop before the send leaves the owed marker to the sweep.
     if (notifyMember !== false) {
-      sendBookingConfirmedEmail(
-        { bookingId: booking.id, recipientMemberId: bookingOwner(booking).memberId },
-        bookingOwner(booking).member.email,
-        bookingOwner(booking).member.firstName,
-        booking.checkIn,
-        booking.checkOut,
-        booking.guests.length,
-        claim.amountCents,
+      await queueInvoiceAndDeliverPaidConfirmation(reconciliation, {
+        bookingId,
         format,
-        promoEmailOptions
-      ).catch((err) =>
-        logger.error({ err, bookingId }, "Failed to send confirmation email")
-      );
+        job: "admin-confirm-pending-guests",
+        queueInvoice: queueXeroInvoice,
+      });
+    } else {
+      await queueXeroInvoice();
     }
+    await audit("paid_charged", true);
     return NextResponse.json({ success: true, status: "PAID", charged: true });
   } catch (err) {
     // The $0 confirm or the charge claim rolled back before any charge; a
