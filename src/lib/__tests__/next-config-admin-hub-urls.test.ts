@@ -747,9 +747,10 @@ describe("next.config.ts over Club settings' setup pages and wizards (C12 part 1
     const { status, location: actual } = await location(config, "/admin/setup/integrations");
     expect(status).toBe(307);
     expect(actual).toBe("https://example.org/admin/health#integration-readiness");
-    const { beforeFiles } = await config.rewrites();
+    const rewrites = await config.rewrites();
+    const beforeFiles = Array.isArray(rewrites) ? rewrites : (rewrites.beforeFiles ?? []);
     for (const name of ["booking-rules", "cancellation", "integrations"]) {
-      expect(beforeFiles.map(({ destination }) => destination)).not.toContain(`/admin/settings/setup/${name}`);
+      expect(beforeFiles.map((rule) => rule.destination)).not.toContain(`/admin/settings/setup/${name}`);
     }
   });
 
