@@ -72,7 +72,7 @@ import {
   refFromArgs,
   withRateLimitRetries,
 } from "./fragility-lib.mjs";
-import { isRateLimited } from "../lib/github-rate-limit.mjs";
+import { isRateLimited, requestedWaitMs } from "../lib/github-rate-limit.mjs";
 
 const execFileAsync = promisify(execFile);
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -292,9 +292,10 @@ async function collectViaIntegrations(commits) {
 }
 
 async function waitForReset(response) {
-  const reset = Number(response.headers.get("x-ratelimit-reset")) * 1000;
-  const retryAfter = Number(response.headers.get("retry-after")) * 1000;
-  const wait = Math.max(retryAfter || 0, reset ? reset - Date.now() + 2000 : 60_000, 1000);
+  // GitHub's own requested wait, read by the shared module (#5362), with a
+  // 2 s margin; a minute when the answer does not say.
+  const asked = requestedWaitMs(response.headers);
+  const wait = Math.max(asked === undefined ? 60_000 : asked + 2000, 1000);
   console.error(`GitHub rate limit: waiting ${Math.ceil(wait / 1000)}s`);
   await new Promise((resolve) => setTimeout(resolve, wait));
 }
