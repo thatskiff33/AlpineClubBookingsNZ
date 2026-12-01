@@ -30,6 +30,8 @@ export { restoreHandBackObligation } from "./internal/hand-backs";
 export { reserveCardRefundSlice, type CardRefundObligationRef, type CardRefundReservationOutcome, type CardRefundSliceReservation } from "./internal/refund-reservations";
 export { postCardRefundCash } from "./internal/refund-cash";
 export { postPaidAnotherWayClose, type PaidAnotherWayJournalClose, type PaidAnotherWayRest } from "./internal/refund-closes";
+// #5268 review: a dead card refund row's debt lowered with the row by the developer's repair (`INV-PAY-169`).
+export { planDeadCardRefundDebtLowering, type CardRefundRepairDebtLowering } from "./internal/card-refund-repair-debt";
 export { cardRefundObligationOfRecoveryKey, resolveCardRefundObligation, type CardRefundRecoveryRow } from "./internal/refund-obligation-map";
 export { MemberMoneyReservationRefused } from "./internal/store";
 

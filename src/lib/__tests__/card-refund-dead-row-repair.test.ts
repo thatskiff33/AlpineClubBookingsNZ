@@ -23,6 +23,8 @@ const mocks = vi.hoisted(() => ({
   createAuditLog: vi.fn(),
   listRefundsOnCardCharge: vi.fn(),
   runBookingXeroRepair: vi.fn(),
+  planDebt: vi.fn(),
+  postDebt: vi.fn(),
 }));
 
 vi.mock("server-only", () => ({}));
@@ -53,6 +55,18 @@ vi.mock("@/lib/xero-booking-repair", () => ({
   },
 }));
 vi.mock("@/lib/club-format-settings", () => ({ getClubFormat: async () => ({ timeZone: "Pacific/Auckland" }) }));
+vi.mock("@/lib/club-time-zone-runtime", () => ({ readClubTimeZoneOutsideRequest: async () => "Pacific/Auckland" }));
+// Review finding 1: the journal step, decided before the claim and posted after it (its own suite: the real-database one).
+vi.mock("@/lib/member-money/doors", () => ({
+  resolveBookingMoneyPostingContext: async () => {
+    calls.push("journal-context");
+    return { journal: "context" };
+  },
+  planDeadCardRefundDebtLowering: (...args: unknown[]) => {
+    calls.push("journal-plan");
+    return mocks.planDebt(...args);
+  },
+}));
 vi.mock("@/lib/prisma", () => {
   const tx = {
     paymentTransaction: { findMany: (...args: unknown[]) => mocks.lockedCharges(...args) },
@@ -84,9 +98,12 @@ vi.mock("@/lib/prisma", () => {
   };
 });
 
+import { Prisma } from "@prisma/client";
+
 import { DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, DEAD_CARD_REFUND_CLOSED, DeadCardRefundActionError, type DeadCardRefundOperation, type DeadCardRefundPayment } from "@/lib/card-refund-dead-row";
 import {
   givenUpCardRefundsOfBooking,
+  loweredRow,
   planNothingOwedClose,
   planOwedShrink,
   repairChargeFacts,
@@ -253,10 +270,25 @@ describe("procedure A, decided: lower a superseded refund to what its charge hol
     const decision = planOwedShrink(facts());
     expect(decision.kind).toBe("write");
     if (decision.kind !== "write") return;
-    expect(decision.change).toEqual({ kind: "owed-lowered", fromAmountCents: SUPERSEDED_CENTS, toAmountCents: 4_500, gapCents: OTHER_DOOR_CENTS, explainedByStripeRefundIds: ["re_other_door"] });
-    expect(decision.says).toContain("No money moves and Xero is not written.");
+    expect(decision.change).toEqual({
+      kind: "owed-lowered",
+      fromAmountCents: SUPERSEDED_CENTS,
+      toAmountCents: 4_500,
+      gapCents: OTHER_DOOR_CENTS,
+      fromAllocationPlan: null,
+      toAllocationPlan: null,
+      explainedByStripeRefundIds: ["re_other_door"],
+      gapRefunds: [{ stripeRefundId: "re_other_door", amountCents: OTHER_DOOR_CENTS, attributedToOperationId: null }],
+      acknowledgedOwedElsewhereCents: 0,
+      journalCents: OTHER_DOOR_CENTS,
+    });
+    const says = decision.says.join(" ");
+    expect(says).toContain("No money moves and Xero is not written.");
+    // Review finding 3: the split, and the check to make, are said in the dry run, before anything is applied.
+    expect(says).toContain("Given to other card refunds on this booking: none.");
+    expect(says).toContain("Given to no card refund (a Stripe dashboard refund, or one older than the refund records): re_other_door 20.00");
+    expect(says).toContain("Before applying, check the 20.00");
     expect(decision.next).toContain("Paid another way");
-    expect(decision.next).toContain("still owed");
   });
 
   it("where the charge holds nothing, lowers the refund to nothing and points at procedure B", () => {
@@ -277,15 +309,99 @@ describe("procedure A, decided: lower a superseded refund to what its charge hol
 
   it.each([
     ["another kind of refund", () => facts(deadRow({ type: "REFUND_BOOKING_MODIFICATION" })), "only for a superseded payment's refund"],
-    ["a stored plan", () => facts(deadRow({ allocationPlan: [{ paymentTransactionId: "txn-sup", amountCents: SUPERSEDED_CENTS }] })), "stored plan"],
+    [
+      "a stored plan with two unsent slices",
+      () => facts(deadRow({ allocationPlan: [{ paymentTransactionId: "txn-sup", amountCents: 4_000 }, { paymentTransactionId: "txn-sup", amountCents: 2_500, stripeKeySuffix: "refused1" }] })),
+      "not one unsent slice on its own charge",
+    ],
+    [
+      "a stored plan whose unsent slice is on another charge",
+      () => facts(deadRow({ allocationPlan: [{ paymentTransactionId: "txn-primary", amountCents: SUPERSEDED_CENTS }] })),
+      "not one unsent slice on its own charge",
+    ],
+    [
+      "a stored plan whose unsent slice failed later",
+      () => facts(deadRow({ allocationPlan: [{ paymentTransactionId: "txn-sup", amountCents: SUPERSEDED_CENTS, failedRefundIds: ["re_failed"] }] })),
+      "not one unsent slice on its own charge",
+    ],
     ["a charge on no payment of its own", () => facts(deadRow({ paymentTransactionId: "txn-elsewhere" })), "not on its own payment"],
     ["a charge of another intent", () => facts(deadRow({ paymentIntentId: "pi_elsewhere" })), "not on its own payment"],
   ])("refuses %s", (_label, build, says) => {
     expect(reasonsOf(planOwedShrink(build()))).toContain(says);
   });
 
-  it("refuses where the charge holds more than the refund owes: the charge is not what stops Paid another way", () => {
-    expect(reasonsOf(planOwedShrink(facts(deadRow({ amountCents: 4_000 }))))).toContain("the charge is not what stops Paid another way");
+  it("review finding 2(a): lowers a stored plan's one unsent slice with the row, so a later refund of another amount no longer strands it", () => {
+    // Stripe refused the row once and its plan was stored; $20.00 then went back in the Stripe dashboard, which fills no slice.
+    const plan = [{ paymentTransactionId: "txn-sup", amountCents: SUPERSEDED_CENTS, stripeKeySuffix: "refused1" }];
+    const later = otherDoor(OTHER_DOOR_CENTS, { createdAt: new Date("2026-06-25T00:00:00.000Z"), stripeCreatedAt: new Date("2026-06-25T00:00:00.000Z") });
+    const decision = planOwedShrink(facts(deadRow({ allocationPlan: plan }), [later]));
+    expect(decision.kind).toBe("write");
+    if (decision.kind !== "write") return;
+    expect(decision.change).toMatchObject({
+      toAmountCents: 4_500,
+      fromAllocationPlan: plan,
+      toAllocationPlan: [{ paymentTransactionId: "txn-sup", amountCents: 4_500, stripeKeySuffix: "refused1" }],
+      journalCents: OTHER_DOOR_CENTS,
+    });
+  });
+
+  it("loweredRow drops a stored plan's slice lowered to nothing, keeps its made slices, and reads a plan-less row by its amount", () => {
+    const made = { paymentTransactionId: "txn-sup", amountCents: 1_000, madeRefundId: "re_made" };
+    expect(loweredRow(deadRow({ amountCents: 3_000, allocationPlan: [made, { paymentTransactionId: "txn-sup", amountCents: 2_000 }] }), 2_000)).toEqual({ amountCents: 1_000, allocationPlan: [made] });
+    expect(loweredRow(deadRow({ amountCents: 2_000, allocationPlan: [{ paymentTransactionId: "txn-sup", amountCents: 2_000 }] }), 2_000)).toEqual({ amountCents: 0, allocationPlan: null });
+    expect(loweredRow(deadRow(), 2_000)).toEqual({ amountCents: 4_500, allocationPlan: null });
+    expect(loweredRow(deadRow({ allocationPlan: [{ paymentTransactionId: "txn-sup", amountCents: 1_000 }] }), 2_000)).toBeNull();
+  });
+
+  it("review finding 2(b): where the payment, not the charge, holds less, refuses and sends the report to procedure C", () => {
+    const operation = deadRow({ amountCents: 4_000 });
+    // $150.00 owed back by hand on the booking is counted first, so only part of the row reads as owed.
+    const handBack = { kind: "CANCELLED_BOOKING_HAND_BACK", status: "OPEN", amountCents: 15_000, partPaymentReviewPaymentId: null, occurrenceKey: null, reason: "Cancelled" };
+    const payment = paymentOf(operation, [otherDoor()], { booking: { deletedAt: null, status: "CANCELLED", organiserSettled: false, parentBookingId: null, creditsApplied: [], creditsFromCancellation: [], manualRefundTasks: [handBack] } });
+    const reasons = reasonsOf(planOwedShrink({ operation, payment, charges: repairChargeFacts(payment, chargesOf() as never, stripeAgrees([otherDoor()])) }));
+    expect(reasons).toContain("the charge is not what stops Paid another way");
+    expect(reasons).toContain("run procedure C and take its report to the club's owner");
+  });
+
+  describe("review finding 3: a gap refund the app gives to another card refund", () => {
+    // An edit review's refund row raised after the superseded row, with an exact $20.00 slice on the old charge; its
+    // refund went back and closed it. The refund is that row's, so it paid the review's debt, not this one.
+    function withReviewRow(): RepairFacts {
+      const operation = deadRow({ createdAt: EARLIER });
+      const refund = otherDoor(OTHER_DOOR_CENTS, { stripeRefundId: "re_review", createdAt: RAISED, stripeCreatedAt: RAISED });
+      const payment = paymentOf(operation, [refund]);
+      const review = {
+        id: "op-review",
+        type: "REFUND_BOOKING_MODIFICATION",
+        status: "SUCCEEDED",
+        idempotencyKey: "edit_financial_review_refund_task-1",
+        amountCents: OTHER_DOOR_CENTS,
+        allocationPlan: [{ paymentTransactionId: "txn-sup", amountCents: OTHER_DOOR_CENTS }],
+        paymentTransactionId: "txn-sup",
+        createdAt: new Date("2026-06-19T12:00:00.000Z"),
+        succeededAt: new Date("2026-06-21T00:00:00.000Z"),
+        lastError: null,
+        paymentIntentId: "pi_sup",
+      };
+      const withReview = { ...payment, recoveryOperations: [...payment.recoveryOperations, review] } as unknown as DeadCardRefundPayment;
+      return { operation, payment: withReview, charges: repairChargeFacts(withReview, chargesOf() as never, stripeAgrees([refund])) };
+    }
+
+    it("refuses without --acknowledge-other-refunds, showing the split", () => {
+      const reasons = reasonsOf(planOwedShrink(withReviewRow()));
+      expect(reasons).toContain("Up to 20.00 of the 20.00 gap went back as refunds the app gives to other card refunds");
+      expect(reasons).toContain("Given to other card refunds on this booking: re_review 20.00 (card refund op-review)");
+      expect(reasons).toContain("--acknowledge-other-refunds");
+    });
+
+    it("writes with it, keeping the acknowledged amount on the change, and says so before applying", () => {
+      const decision = planOwedShrink(withReviewRow(), { acknowledgeOtherRefunds: true });
+      expect(decision.kind).toBe("write");
+      if (decision.kind !== "write") return;
+      expect(decision.change).toMatchObject({ toAmountCents: 4_500, acknowledgedOwedElsewhereCents: OTHER_DOOR_CENTS,
+        gapRefunds: [{ stripeRefundId: "re_review", amountCents: OTHER_DOOR_CENTS, attributedToOperationId: "op-review" }] });
+      expect(decision.says.join(" ")).toContain("Acknowledged (--acknowledge-other-refunds): up to 20.00");
+    });
   });
 
   it("refuses a gap Stripe and the app do not both explain", () => {
@@ -334,7 +450,7 @@ describe("procedure B, decided: close a row owing nothing with no Stripe refund 
   it("closes it where Stripe, the app and the Xero dry run all agree", () => {
     const decision = planNothingOwedClose(nothingOwed(), []);
     expect(decision).toMatchObject({ kind: "write", change: { kind: "closed" } });
-    if (decision.kind === "write") expect(decision.says).toContain("No money moves and Xero is not written.");
+    if (decision.kind === "write") expect(decision.says.join(" ")).toContain("No money moves and Xero is not written.");
   });
 
   it("refuses while money is owed, and sends a superseded refund to procedure A", () => {
@@ -397,6 +513,10 @@ describe("the run: arguments, order, claim and audit", () => {
     mocks.createAuditLog.mockResolvedValue(undefined);
     mocks.recordedRefunds.mockResolvedValue([]);
     mocks.runBookingXeroRepair.mockResolvedValue({ passes: [] });
+    mocks.postDebt.mockImplementation(async () => {
+      calls.push("journal-post");
+    });
+    mocks.planDebt.mockResolvedValue({ kind: "lower", obligationKey: "refund-obligation|capture-return|pi_sup", openCents: SUPERSEDED_CENTS, cents: OTHER_DOOR_CENTS, eventKey: "card-refund-repair-lowered:op-1|re_other_door", post: mocks.postDebt });
     seed();
   });
 
@@ -424,8 +544,11 @@ describe("the run: arguments, order, claim and audit", () => {
   it("procedure A dry run: reads Stripe on every card charge before the transaction, decides under the lock, and writes nothing", async () => {
     const report = await run("A");
     expect(report).toMatchObject({ outcome: "would-write", mode: "dry-run", change: { kind: "owed-lowered", toAmountCents: 4_500 } });
-    expect(calls).toEqual(["stripe:pi_primary", "stripe:pi_sup", "transaction", "lock"]);
+    expect(calls).toEqual(["stripe:pi_primary", "stripe:pi_sup", "journal-context", "transaction", "lock", "journal-plan"]);
     expect(mocks.runBookingXeroRepair).not.toHaveBeenCalled();
+    expect(mocks.postDebt).not.toHaveBeenCalled();
+    expect(report.messages.join(" ")).toContain("Member-money journal: the refund's debt (refund-obligation|capture-return|pi_sup) has 65.00 open and loses 20.00 with the row");
+    expect(mocks.planDebt.mock.calls[0][2]).toMatchObject({ explainedBy: ["re_other_door"], cents: OTHER_DOOR_CENTS });
     expect(report.row).toMatchObject({ kind: "charge-backed", givenUp: true, hasStoredPlan: false });
     expect(report.payment).toEqual({ amountCents: PRIMARY_CENTS + SUPERSEDED_CENTS, refundedAmountCents: OTHER_DOOR_CENTS, holdsCents: PRIMARY_CENTS + SUPERSEDED_CENTS - OTHER_DOOR_CENTS });
   });
@@ -433,10 +556,11 @@ describe("the run: arguments, order, claim and audit", () => {
   it("procedure A apply: claims the dead row on the amount it read, then writes one critical payment audit row naming the actor and the note", async () => {
     const report = await run("A", true);
     expect(report).toMatchObject({ outcome: "written", mode: "apply" });
-    expect(calls).toEqual(["stripe:pi_primary", "stripe:pi_sup", "transaction", "lock", "claim", "audit"]);
+    // Review finding 1: the journal's lowering is decided before the claim and posted after it.
+    expect(calls).toEqual(["stripe:pi_primary", "stripe:pi_sup", "journal-context", "transaction", "lock", "journal-plan", "claim", "journal-post", "audit"]);
     const [claim] = mocks.claim.mock.calls[0] as [{ where: Record<string, unknown>; data: Record<string, unknown> }];
     expect(claim.where).toMatchObject({ id: "op-1", amountCents: SUPERSEDED_CENTS });
-    expect(claim.data).toEqual({ amountCents: 4_500 });
+    expect(claim.data).toEqual({ amountCents: 4_500, allocationPlan: Prisma.DbNull });
     const [audit] = mocks.createAuditLog.mock.calls[0] as [Record<string, unknown>];
     expect(audit).toMatchObject({
       action: "booking-payment.card-refund.developer-repair-owed-lowered",
@@ -448,7 +572,35 @@ describe("the run: arguments, order, claim and audit", () => {
       details: NOTE,
       entityId: "op-1",
     });
-    expect(audit.metadata).toMatchObject({ procedure: "A", change: { fromAmountCents: SUPERSEDED_CENTS, toAmountCents: 4_500 } });
+    expect(audit.metadata).toMatchObject({ procedure: "A", change: { fromAmountCents: SUPERSEDED_CENTS, toAmountCents: 4_500 },
+      journal: { obligationKey: "refund-obligation|capture-return|pi_sup", loweredCents: OTHER_DOOR_CENTS }, acknowledgeOtherRefunds: false });
+  });
+
+  it("procedure A apply on a stored plan writes the lowered plan on the claim, guarded on the plan it read", async () => {
+    const plan = [{ paymentTransactionId: "txn-sup", amountCents: SUPERSEDED_CENTS, stripeKeySuffix: "refused1" }];
+    const later = otherDoor(OTHER_DOOR_CENTS, { createdAt: new Date("2026-06-25T00:00:00.000Z"), stripeCreatedAt: new Date("2026-06-25T00:00:00.000Z") });
+    seed(deadRow({ allocationPlan: plan }), [later]);
+    expect((await run("A", true)).outcome).toBe("written");
+    const [claim] = mocks.claim.mock.calls[0] as [{ where: Record<string, unknown>; data: Record<string, unknown> }];
+    expect(claim.where).toMatchObject({ id: "op-1", amountCents: SUPERSEDED_CENTS, allocationPlan: { equals: plan } });
+    expect(claim.data).toEqual({ amountCents: 4_500, allocationPlan: [{ paymentTransactionId: "txn-sup", amountCents: 4_500, stripeKeySuffix: "refused1" }] });
+  });
+
+  it("review finding 1: a journal refusal is reported before any claim, and a debt not in the journal posts nothing", async () => {
+    mocks.planDebt.mockResolvedValueOnce({ kind: "refuse", reason: "the journal already disagrees" });
+    expect(await run("A", true)).toMatchObject({ outcome: "refused", messages: ["the journal already disagrees"] });
+    expect(mocks.claim).not.toHaveBeenCalled();
+    mocks.planDebt.mockResolvedValueOnce({ kind: "not-in-journal" });
+    const report = await run("A", true);
+    expect(report.outcome).toBe("written");
+    expect(report.messages.join(" ")).toContain("this refund's debt is not in the journal, so nothing is posted there");
+    expect(mocks.postDebt).not.toHaveBeenCalled();
+  });
+
+  it("MUTATION: a lost claim posts nothing in the journal", async () => {
+    mocks.claim.mockResolvedValue({ count: 0 });
+    await run("A", true);
+    expect(mocks.postDebt).not.toHaveBeenCalled();
   });
 
   it("procedure B apply: reads the Xero dry run before the transaction, closes on the dead row's claim with the repair's marker, and audits", async () => {
@@ -458,7 +610,8 @@ describe("the run: arguments, order, claim and audit", () => {
     });
     const report = await run("B", true);
     expect(report).toMatchObject({ outcome: "written", change: { kind: "closed" } });
-    expect(calls).toEqual(["stripe:pi_primary", "stripe:pi_sup", "xero-dry-run", "transaction", "lock", "claim", "audit"]);
+    expect(calls).toEqual(["stripe:pi_primary", "stripe:pi_sup", "journal-context", "xero-dry-run", "transaction", "lock", "journal-plan", "claim", "journal-post", "audit"]);
+    expect(mocks.planDebt.mock.calls[0][2]).toMatchObject({ explainedBy: ["closed"], cents: 0 });
     const [claim] = mocks.claim.mock.calls[0] as [{ where: Record<string, unknown>; data: Record<string, unknown> }];
     expect(claim.where).not.toHaveProperty("amountCents");
     expect(claim.data).toMatchObject({ status: "SUCCEEDED", lastError: DEAD_CARD_REFUND_REPAIR_CLOSED_MARKER, nextRetryAt: null });

@@ -1,6 +1,6 @@
 import "server-only";
 
-import { PaymentRecoveryOperationStatus, PaymentSource, type Prisma } from "@prisma/client";
+import { PaymentRecoveryOperationStatus, PaymentSource, Prisma } from "@prisma/client";
 
 import { createAuditLog } from "@/lib/audit";
 import { bookingOwner } from "@/lib/booking-owner";
@@ -12,12 +12,12 @@ import {
   DEAD_CARD_REFUND_PAYMENT_SELECT,
   DeadCardRefundActionError,
   deadCardRefundStillOwed,
-  isSizedOnLedger,
   laterStripeRefundsCovering,
   paidAnotherWayRefusal,
   supersededCloseFillsItsCharge,
   type DeadCardRefundOperation,
   type DeadCardRefundPayment,
+  type DeadCardRefundStillOwed,
   deadCardRefundOperationWhere,
   deadCardRefundRowKind,
   type DeadCardRefundRowKind,
@@ -31,11 +31,19 @@ import {
 } from "@/lib/card-refund-repair-copy";
 import { listRefundsOnCardCharge } from "@/lib/card-refund-stripe-refunds";
 import { getClubFormat } from "@/lib/club-format-settings";
+import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
-import { cardRefundsAttributedByOperation, openCardRefundOwedByOperation } from "@/lib/open-card-refund-owed";
+import { planDeadCardRefundDebtLowering, resolveBookingMoneyPostingContext, type CardRefundRepairDebtLowering } from "@/lib/member-money/doors";
+import {
+  cardRefundOperationUnmadeCents,
+  cardRefundsAttributedByOperation,
+  openCardRefundOwedByOperation,
+  parseRefundAllocationPlan,
+} from "@/lib/open-card-refund-owed";
 import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
 import { isPaymentRecoveryOperationExhausted } from "@/lib/payment-recovery-constants";
 import { isCapturedTransactionStatus, isRecordedRefundStatus } from "@/lib/payment-transaction-status";
+import type { RefundAllocationSlice } from "@/lib/payment-transactions";
 import { prisma } from "@/lib/prisma";
 import { formatCentsPlain } from "@/lib/utils";
 import { runBookingXeroRepair } from "@/lib/xero-booking-repair";
@@ -49,11 +57,16 @@ import { runBookingXeroRepair } from "@/lib/xero-booking-repair";
  * request but a read, posts nothing to the booking ledger, and touches no
  * refunded total. It only corrects the row so a button that already exists can
  * settle it, or closes a row on proof that nothing is owed. Money and Xero stay
- * with the buttons.
+ * with the buttons. The one other write (review finding 1): where the row's
+ * refund debt is in the member-money journal, the same cents the row stops
+ * owing leave that debt (`planDeadCardRefundDebtLowering`: refund payable to
+ * member receivable, no cash), so the journal still matches the row and the
+ * nightly money check (`INV-PAY-166`) reads the same before and after.
  *
  * - **A** (`planOwedShrink`): a superseded payment's refund whose charge holds
  *   less than the row still has to send, because other refunds already went
- *   back on that charge. The row's amount is lowered by exactly that gap, so it
+ *   back on that charge. The row's amount (and a stored plan's one unsent
+ *   slice, `loweredRow`) is lowered by exactly that gap, so it
  *   owes what its charge still holds and "Paid another way" can close it
  *   (`supersededCloseFillsItsCharge`), recording the bank payment and its Xero
  *   entries as any close does. Allowed only where every cent of the gap is a
@@ -102,8 +115,23 @@ export interface RepairChargeFacts {
 export type DeadCardRefundRepairOutcome = "report-only" | "would-write" | "written" | "nothing-to-do" | "refused";
 
 export type DeadCardRefundRepairChange =
-  | { kind: "owed-lowered"; fromAmountCents: number; toAmountCents: number; gapCents: number; explainedByStripeRefundIds: string[] }
-  | { kind: "closed" };
+  | {
+      kind: "owed-lowered";
+      fromAmountCents: number;
+      toAmountCents: number;
+      gapCents: number;
+      /** The stored plan before and after (`loweredRow`); null for a row with none. */
+      fromAllocationPlan: RefundAllocationSlice[] | null;
+      toAllocationPlan: RefundAllocationSlice[] | null;
+      explainedByStripeRefundIds: string[];
+      /** The gap's refunds, with the card refund the app gives each to (review finding 3). */
+      gapRefunds: GapRefund[];
+      /** Up to how much of the gap paid other card refunds, acknowledged with `--acknowledge-other-refunds`; 0 for none. */
+      acknowledgedOwedElsewhereCents: number;
+      /** How much less the row has to make: what leaves its debt in the member-money journal, where the debt is there. */
+      journalCents: number;
+    }
+  | { kind: "closed"; journalCents: number };
 
 export interface DeadCardRefundRepairReport {
   operationId: string;
@@ -254,7 +282,7 @@ export function repairChargeFacts(
 export type RepairDecision =
   | { kind: "refuse"; reasons: string[] }
   | { kind: "nothing"; reason: string; next: string | null }
-  | { kind: "write"; change: DeadCardRefundRepairChange; says: string; next: string };
+  | { kind: "write"; change: DeadCardRefundRepairChange; says: string[]; next: string };
 
 const refuse = (...reasons: string[]): RepairDecision => ({ kind: "refuse", reasons });
 const OWNER = "The repair writes nothing for it: run procedure C and take its report to the club's owner.";
@@ -266,33 +294,69 @@ export interface RepairFacts {
   charges: RepairChargeFacts[];
 }
 
+/** A refund already on the superseded charge that is not the row's own, and the row the app gives it to, if any. */
+export interface GapRefund {
+  stripeRefundId: string;
+  amountCents: number;
+  /** The other card refund row the attribution gives it to (`cardRefundsAttributedByOperation`); null for none. */
+  attributedToOperationId: string | null;
+}
+
+/** Options a procedure decides with. */
+export interface RepairOptions {
+  /** `--acknowledge-other-refunds`: see `DeadCardRefundRepairInput.acknowledgeOtherRefunds`. */
+  acknowledgeOtherRefunds?: boolean;
+}
+
+/**
+ * The row with its owed amount lowered by `gapCents`, as procedure A writes it.
+ * A row with no stored plan has only its amount lowered. A stored plan is
+ * lowered only where it has exactly one unsent slice, on the row's own charge,
+ * that never failed later: that slice is lowered by the gap too (and dropped
+ * at nothing), so its unsent figure falls by exactly the gap. Null where the
+ * plan is any other shape. Pure.
+ */
+export function loweredRow(operation: Pick<DeadCardRefundOperation, "amountCents" | "allocationPlan" | "paymentTransactionId">, gapCents: number): { amountCents: number; allocationPlan: RefundAllocationSlice[] | null } | null {
+  const plan = parseRefundAllocationPlan(operation.allocationPlan);
+  if (!plan) return { amountCents: operation.amountCents - gapCents, allocationPlan: null };
+  const unsent = plan.filter((slice) => !slice.madeRefundId);
+  const [slice] = unsent;
+  if (unsent.length !== 1 || !slice || slice.paymentTransactionId !== operation.paymentTransactionId || (slice.failedRefundIds?.length ?? 0) > 0 || slice.amountCents < gapCents) return null;
+  const lowered = plan.flatMap((each) => (each !== slice ? [each] : each.amountCents === gapCents ? [] : [{ ...each, amountCents: each.amountCents - gapCents }]));
+  return { amountCents: operation.amountCents - gapCents, allocationPlan: lowered.length > 0 ? lowered : null };
+}
+
 /**
  * PROCEDURE A, decided. Pure: no read, no write.
  *
  * The gap is what the row still has to send less what its charge still holds.
  * It is repaired only where it is fully explained and nothing else is odd:
- * - a superseded payment's refund with no stored plan (a stored plan's Stripe
- *   keys are built from its slice amounts, so its amounts are never edited);
+ * - a superseded payment's refund, with no stored plan or a plan `loweredRow`
+ *   can lower exactly (one unsent slice on its own charge);
  * - its charge is on its own payment and is the intent the row names;
+ * - the charge, not only the payment, holds less than the row has to send
+ *   (where only the payment does, money owed back another way is counted
+ *   first, and only a person can tell which debt is the same money: C reports);
  * - the app's card refunds on that charge are exactly Stripe's, and add up to
  *   the charge's refunded total, so every cent missing from the charge went
  *   back to the member's card and nothing went back another way;
- * - the row asks for no more than its charge took, so the gap is no more than
- *   the refunds on the charge that are not this row's own;
+ * - the row asks for no more than its charge took;
  * - no refund on the charge failed later and is still to go back
  *   (`paidAnotherWayRefusal`);
  * - afterwards the row owes exactly what its charge holds
  *   (`supersededCloseFillsItsCharge`), or nothing where the charge holds
- *   nothing, and no other row's owed figure moves.
+ *   nothing, and no refund moves to another row and no other row's owed
+ *   figure moves;
+ * - (review finding 3) no refund in the gap is one the app gives to another
+ *   card refund row, unless the developer acknowledges it
+ *   (`acknowledgeOtherRefunds`): such a refund paid that row's debt, not this
+ *   one, so the member is still owed up to that much from the booking.
  * So card refunds on the charge plus a later bank close can never add up to
  * more than the charge took.
  */
-export function planOwedShrink({ operation, payment, charges }: RepairFacts): RepairDecision {
+export function planOwedShrink({ operation, payment, charges }: RepairFacts, options: RepairOptions = {}): RepairDecision {
   if (operation.type !== "REFUND_SUPERSEDED_PAYMENT") {
     return refuse("Procedure A is only for a superseded payment's refund, and this is not one. Its row's buttons settle it, or procedure B where nothing is owed.");
-  }
-  if (!isSizedOnLedger(operation)) {
-    return refuse(`This refund keeps a stored plan of what it sends, and its Stripe keys are built from that plan's amounts, so its amount is never changed. ${OWNER}`);
   }
   const charge = charges.find((each) => each.paymentTransactionId === operation.paymentTransactionId);
   if (!charge || charge.paymentIntentId !== operation.paymentIntentId) {
@@ -307,10 +371,10 @@ export function planOwedShrink({ operation, payment, charges }: RepairFacts): Re
     return { kind: "nothing", reason: "Nothing to lower: this refund has nothing of its own left to send.", next: nothingOwedNext(payment, operation) };
   }
   const gapCents = owed.ownCents - charge.heldCents;
-  if (gapCents <= 0) {
-    return refuse(
-      `This refund has ${money(owed.ownCents)} left to send and its charge still holds ${money(charge.heldCents)}, so the charge is not what stops Paid another way: the payment as a whole holds less than the refund would send (${money(owed.owedCents)} reads as owed). ${OWNER}`,
-    );
+  if (gapCents <= 0) return refuse(paymentShortReport(owed, charge.heldCents));
+  const lowered = loweredRow(operation, gapCents);
+  if (!lowered) {
+    return refuse(`This refund keeps a stored plan that is not one unsent slice on its own charge, so the repair cannot lower it exactly. ${OWNER}`);
   }
   const bankCloseRefusal = paidAnotherWayRefusal(payment, operation, owed, charges.map((each) => ({ id: each.paymentTransactionId, amountCents: each.amountCents, refundedAmountCents: each.refundedAmountCents })));
   if (bankCloseRefusal) return refuse(bankCloseRefusal);
@@ -326,38 +390,107 @@ export function planOwedShrink({ operation, payment, charges }: RepairFacts): Re
   if (operation.amountCents > charge.amountCents) {
     return refuse(`This refund asks for ${money(operation.amountCents)}, more than the ${money(charge.amountCents)} its charge took. ${OWNER}`);
   }
-  const own = new Set((cardRefundsAttributedByOperation(payment).get(operation.id) ?? []).map((refund) => refund.stripeRefundId));
-  const others = charge.appRefunds.filter((refund) => !own.has(refund.stripeRefundId));
-  const toAmountCents = operation.amountCents - gapCents;
-  const after = { ...payment, recoveryOperations: payment.recoveryOperations.map((row) => (row.id === operation.id ? { ...row, amountCents: toAmountCents } : row)) };
+  const attributed = refundAttribution(payment);
+  const gapRefunds: GapRefund[] = charge.appRefunds
+    .filter((refund) => attributed.get(refund.stripeRefundId) !== operation.id)
+    .map((refund) => ({ ...refund, attributedToOperationId: attributed.get(refund.stripeRefundId) ?? null }));
+  const asWritten = { amountCents: lowered.amountCents, allocationPlan: lowered.allocationPlan as unknown as Prisma.JsonValue };
+  const after = { ...payment, recoveryOperations: payment.recoveryOperations.map((row) => (row.id === operation.id ? { ...row, ...asWritten } : row)) };
   const owedAfter = deadCardRefundStillOwed(after, operation.id);
   const closes = charge.heldCents === 0 ? owedAfter.ownCents === 0 : supersededCloseFillsItsCharge(sized, payment.id, owedAfter);
   const before = openCardRefundOwedByOperation(payment);
   const othersMoved = [...openCardRefundOwedByOperation(after)].some(([id, cents]) => id !== operation.id && before.get(id) !== cents);
-  if (toAmountCents < 0 || !closes || othersMoved) {
-    return refuse(`Lowering this refund to ${money(toAmountCents)} would not leave it owing exactly what its charge holds, or would move another refund's owed figure. ${OWNER}`);
+  const attributionMoved = !sameAttribution(attributed, refundAttribution(after));
+  if (lowered.amountCents < 0 || !closes || othersMoved || attributionMoved) {
+    return refuse(`Lowering this refund to ${money(lowered.amountCents)} would not leave it owing exactly what its charge holds, or would move a refund or another refund's owed figure. ${OWNER}`);
+  }
+  const split = gapSplit(gapRefunds);
+  const otherRowCents = sum(gapRefunds.filter((refund) => refund.attributedToOperationId !== null));
+  const owedElsewhereCents = Math.min(gapCents, otherRowCents);
+  if (owedElsewhereCents > 0 && !options.acknowledgeOtherRefunds) {
+    return refuse(
+      `Up to ${money(owedElsewhereCents)} of the ${money(gapCents)} gap went back as refunds the app gives to other card refunds on this booking, so it paid those, not this one, and the member may still be owed it.`,
+      ...split,
+      `Check the booking: compare what its payment still holds with its price. If the member is owed it, refund that much from the booking in the ordinary way, then run procedure A again with --acknowledge-other-refunds. Otherwise run it with --acknowledge-other-refunds once you have confirmed nothing more is owed.`,
+    );
   }
   return {
     kind: "write",
-    change: { kind: "owed-lowered", fromAmountCents: operation.amountCents, toAmountCents, gapCents, explainedByStripeRefundIds: others.map((refund) => refund.stripeRefundId) },
-    says: `Lower this refund from ${money(operation.amountCents)} to ${money(toAmountCents)}: ${money(gapCents)} of it already went back to the card on its charge (${others.map((refund) => `${refund.stripeRefundId} ${money(refund.amountCents)}`).join(", ")}), and the charge still holds ${money(charge.heldCents)}. No money moves and Xero is not written.`,
-    next: `${
-      charge.heldCents === 0
-        ? `Nothing is left to pay back on this charge. ${nothingOwedNext(after, operation)}`
-        : `Pay the member ${money(charge.heldCents)} if they have not been paid, then close the row with Paid another way in Stuck States. That close records the payment and its Xero entries.`
-    } ${gapMayStillBeOwed(gapCents)}`,
+    change: {
+      kind: "owed-lowered",
+      fromAmountCents: operation.amountCents,
+      toAmountCents: lowered.amountCents,
+      gapCents,
+      fromAllocationPlan: parseRefundAllocationPlan(operation.allocationPlan),
+      toAllocationPlan: lowered.allocationPlan,
+      explainedByStripeRefundIds: gapRefunds.map((refund) => refund.stripeRefundId),
+      gapRefunds,
+      acknowledgedOwedElsewhereCents: owedElsewhereCents,
+      journalCents: cardRefundOperationUnmadeCents(operation) - cardRefundOperationUnmadeCents(lowered),
+    },
+    says: [
+      `Lower this refund from ${money(operation.amountCents)} to ${money(lowered.amountCents)}: ${money(gapCents)} of it already went back to the card on its charge, and the charge still holds ${money(charge.heldCents)}. No money moves and Xero is not written.`,
+      ...split,
+      gapCheck(gapCents, owedElsewhereCents),
+    ],
+    next: charge.heldCents === 0
+      ? `Nothing is left to pay back on this charge. ${nothingOwedNext(after, operation)}`
+      : `Pay the member ${money(charge.heldCents)} if they have not been paid, then close the row with Paid another way in Stuck States. That close records the payment and its Xero entries.`,
   };
 }
 
+/** Each recorded card refund on the payment, to the row the attribution gives it to. */
+function refundAttribution(payment: DeadCardRefundPayment): Map<string, string> {
+  const byRefund = new Map<string, string>();
+  for (const [operationId, refunds] of cardRefundsAttributedByOperation(payment)) for (const refund of refunds) byRefund.set(refund.stripeRefundId, operationId);
+  return byRefund;
+}
+
+function sameAttribution(left: ReadonlyMap<string, string>, right: ReadonlyMap<string, string>): boolean {
+  return left.size === right.size && [...left].every(([refund, operationId]) => right.get(refund) === operationId);
+}
+
+/** The gap's refunds, a sentence each: which the app gives to another card refund, and which to none. */
+function gapSplit(gapRefunds: ReadonlyArray<GapRefund>): string[] {
+  const other = gapRefunds.filter((refund) => refund.attributedToOperationId !== null);
+  const none = gapRefunds.filter((refund) => refund.attributedToOperationId === null);
+  const list = (rows: ReadonlyArray<GapRefund>) => rows.map((refund) => `${refund.stripeRefundId} ${money(refund.amountCents)}${refund.attributedToOperationId ? ` (card refund ${refund.attributedToOperationId})` : ""}`).join(", ");
+  return [
+    other.length > 0 ? `Given to other card refunds on this booking: ${list(other)}, ${money(sum(other))} in all.` : "Given to other card refunds on this booking: none.",
+    none.length > 0 ? `Given to no card refund (a Stripe dashboard refund, or one older than the refund records): ${list(none)}, ${money(sum(none))} in all.` : "Given to no card refund: none.",
+  ];
+}
+
 /**
- * What procedure A cannot decide. Lowering the row counts the refunds already
- * on its charge as part of this refund. Where one of them was sent for another
- * debt (an edit's price decrease before #4879 kept other doors off a superseded
- * charge), the member is still owed that much out of the booking's other card
- * payment, and only a person comparing the booking with its price can tell.
+ * What procedure A cannot decide, said in the dry run before anything is
+ * written. Lowering the row counts the refunds already on its charge as part
+ * of this refund. Where one was sent for another debt (an edit's price
+ * decrease before #4879 kept other doors off a superseded charge), the member
+ * is still owed that much out of the booking's other card payment, and only a
+ * person comparing the booking with its price can tell.
  */
-function gapMayStillBeOwed(gapCents: number): string {
-  return `Then check the ${money(gapCents)} that had already gone back: if it was sent for something else the member was owed (a price decrease after an edit, for example), the member is still owed that much. Compare what the booking's payment still holds with the booking's price, and refund any difference from the booking in the ordinary way.`;
+function gapCheck(gapCents: number, owedElsewhereCents: number): string {
+  return owedElsewhereCents > 0
+    ? `Acknowledged (--acknowledge-other-refunds): up to ${money(owedElsewhereCents)} of the gap paid other card refunds, and the member is refunded that much from the booking in the ordinary way if it is owed.`
+    : `Before applying, check the ${money(gapCents)} that had already gone back: if it was sent for something else the member was owed (a price decrease after an edit, for example), the member is still owed that much. Compare what the booking's payment still holds with the booking's price, and refund any difference from the booking in the ordinary way.`;
+}
+
+/**
+ * Review finding 2(b): the payment as a whole holds less than the row's own
+ * unsent amount while its charge does not. Money owed back another way on the
+ * booking (a hand-back, or another card refund on the payment) is counted
+ * first, and the figures cannot say whether it is the same money as this
+ * refund or which debt is too large. No procedure writes that; C reports it.
+ */
+function paymentShortReport(owed: Pick<DeadCardRefundStillOwed, "ownCents" | "owedCents">, heldCents: number): string {
+  return `This refund has ${money(owed.ownCents)} left to send and its charge still holds ${money(heldCents)}, so the charge is not what stops Paid another way: the payment as a whole holds less, so only ${money(owed.owedCents)} reads as owed. Money owed back another way on this booking (a hand-back, or another card refund on the payment) is counted first, and only a person can tell whether it is the same money as this refund. No procedure writes this: run procedure C and take its report to the club's owner.`;
+}
+
+/** What the repair does in the member-money journal, in a sentence (review finding 1). */
+function journalSentence(debt: Exclude<CardRefundRepairDebtLowering, { kind: "refuse" }>): string {
+  return debt.kind === "lower"
+    ? `Member-money journal: the refund's debt (${debt.obligationKey}) has ${money(debt.openCents)} open and loses ${money(debt.cents)} with the row (refund payable to member receivable), so it still matches what the row has to send.`
+    : "Member-money journal: this refund's debt is not in the journal, so nothing is posted there.";
 }
 
 /** Where a row with nothing of its own unsent goes next: its button, or procedure B. */
@@ -418,8 +551,8 @@ export function planNothingOwedClose({ operation, payment, charges }: RepairFact
   if (reasons.length > 0) return refuse("Stripe, the app and Xero do not all agree on this payment, so the row stays open:", ...reasons);
   return {
     kind: "write",
-    change: { kind: "closed" },
-    says: `Close this card refund: nothing is owed on it, no Stripe refund is matched to it, Stripe holds exactly the refunds the app counts on its payment (${money(sum(charges.flatMap((charge) => charge.appRefunds)))}), and the Xero dry run has nothing to fix. No money moves and Xero is not written.`,
+    change: { kind: "closed", journalCents: cardRefundOperationUnmadeCents(operation) },
+    says: [`Close this card refund: nothing is owed on it, no Stripe refund is matched to it, Stripe holds exactly the refunds the app counts on its payment (${money(sum(charges.flatMap((charge) => charge.appRefunds)))}), and the Xero dry run has nothing to fix. No money moves and Xero is not written.`],
     next: "Nothing. The row leaves the Exhausted recovery operations count.",
   };
 }
@@ -485,7 +618,7 @@ function describeForReport(facts: RepairFacts, report: ReturnType<typeof reportF
     lines.push("Not a card refund Stuck States lists.");
   } else if (row.givenUp) {
     const describe = (name: string, decision: RepairDecision) =>
-      decision.kind === "write" ? `Procedure ${name} would: ${decision.says}` : decision.kind === "nothing" ? `Procedure ${name}: ${decision.reason}` : `Procedure ${name} would refuse: ${decision.reasons.join(" ")}`;
+      decision.kind === "write" ? `Procedure ${name} would: ${decision.says.join(" ")}` : decision.kind === "nothing" ? `Procedure ${name}: ${decision.reason}` : `Procedure ${name} would refuse: ${decision.reasons.join(" ")}`;
     lines.push(describe("A", planOwedShrink(facts)), describe("B (before its Xero dry run)", planNothingOwedClose(facts, [])));
   }
   for (const charge of report.charges) for (const difference of charge.differences) lines.push(`Charge ${charge.paymentTransactionId}: ${difference}`);
@@ -555,6 +688,8 @@ export async function repairDeadCardRefund(input: DeadCardRefundRepairInput): Pr
     input.dependencies?.listStripeRefunds ?? (async (intent) => listRefundsOnCardCharge(intent)),
   );
   if (procedure === "C") return reportOnly(row, stripe, base);
+  // `INV-LOCK-004`: the journal's posting context is read before the transaction, as "Paid another way" reads it.
+  const journal = await resolveBookingMoneyPostingContext({ zone: await readClubTimeZoneOutsideRequest() });
   const xeroFindings = procedure === "B"
     ? await (input.dependencies?.readXeroFindings ?? readXeroDryRunFindings)(row.bookingId).catch((error: unknown) => [`The Xero dry run could not be read (${error instanceof Error ? error.message : String(error)}).`])
     : [];
@@ -565,23 +700,39 @@ export async function repairDeadCardRefund(input: DeadCardRefundRepairInput): Pr
       const charges = await tx.paymentTransaction.findMany({ where: { paymentId: payment.id }, select: REPAIR_CHARGE_SELECT, orderBy: [...LEDGER_ROWS_OLDEST_FIRST] });
       const facts = reportFacts(operation, payment, repairChargeFacts(payment, charges, stripe));
       const repairFacts: RepairFacts = { operation, payment, charges: facts.charges };
-      const decision = procedure === "A" ? planOwedShrink(repairFacts) : planNothingOwedClose(repairFacts, xeroFindings);
+      const decision = procedure === "A" ? planOwedShrink(repairFacts, { acknowledgeOtherRefunds: input.acknowledgeOtherRefunds === true }) : planNothingOwedClose(repairFacts, xeroFindings);
       if (decision.kind === "refuse") return refused(decision.reasons, facts);
       if (decision.kind === "nothing") return { ...base, outcome: "nothing-to-do" as const, messages: [decision.reason], next: decision.next, change: null, ...facts };
-      const written = { ...base, messages: [decision.says], next: decision.next, change: decision.change, ...facts };
+      const { change } = decision;
+      // Review finding 1: the row's debt in the member-money journal loses what the row does, decided here before any write.
+      const debt = await planDeadCardRefundDebtLowering(tx, journal, {
+        row: operation,
+        explainedBy: change.kind === "owed-lowered" ? change.explainedByStripeRefundIds : ["closed"],
+        cents: change.journalCents,
+        actorMemberId,
+        reason: change.kind === "owed-lowered"
+          ? "Developer's repair (#5268): a dead card refund lowered to what its charge holds; the rest already went back to the card"
+          : "Developer's repair (#5268): a dead card refund closed with nothing owed",
+      });
+      if (debt.kind === "refuse") return refused([debt.reason], facts);
+      const written = { ...base, messages: [...decision.says, journalSentence(debt)], next: decision.next, change, ...facts };
       if (!apply) return { ...written, outcome: "would-write" as const };
 
-      const { change } = decision;
       // The dead row's one claim (`deadRowClaimWhere`); A also on the amount it read, which its new amount is worked out from, so one that moved since is never written over.
       const claim: Prisma.PaymentRecoveryOperationUpdateManyArgs =
         change.kind === "owed-lowered"
-          ? { where: { ...deadRowClaimWhere(operation), amountCents: change.fromAmountCents }, data: { amountCents: change.toAmountCents } }
+          ? {
+              where: { ...deadRowClaimWhere(operation), amountCents: change.fromAmountCents },
+              data: { amountCents: change.toAmountCents, allocationPlan: change.toAllocationPlan ? (change.toAllocationPlan as unknown as Prisma.InputJsonValue) : Prisma.DbNull },
+            }
           : {
               where: deadRowClaimWhere(operation),
               data: { status: PaymentRecoveryOperationStatus.SUCCEEDED, succeededAt: new Date(), nextRetryAt: null, processingStartedAt: null, lastError: DEAD_CARD_REFUND_REPAIR_CLOSED_MARKER },
             };
       const claimed = await tx.paymentRecoveryOperation.updateMany(claim);
       if (claimed.count === 0) throw new DeadCardRefundActionError(DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, 409);
+      // After the claim, under the same locks it was decided under: a lost claim posts nothing.
+      if (debt.kind === "lower") await debt.post();
       await createAuditLog(
         {
           action: change.kind === "owed-lowered" ? "booking-payment.card-refund.developer-repair-owed-lowered" : "booking-payment.card-refund.developer-repair-closed",
@@ -598,7 +749,11 @@ export async function repairDeadCardRefund(input: DeadCardRefundRepairInput): Pr
             ? `A developer's repair lowered a card refund Stripe gave up on from ${money(change.fromAmountCents)} to ${money(change.toAmountCents)}: the rest already went back to the card. No money moved.`
             : "A developer's repair closed a card refund Stripe gave up on: nothing was owed and Stripe agreed with the app. No money moved.",
           details: note,
-          metadata: { operationId: operation.id, bookingId: operation.bookingId, paymentId: payment.id, operationType: operation.type, procedure, change, owed: facts.owed, charges: facts.charges },
+          metadata: {
+            operationId: operation.id, bookingId: operation.bookingId, paymentId: payment.id, operationType: operation.type, procedure, change, owed: facts.owed, charges: facts.charges,
+            journal: debt.kind === "lower" ? { obligationKey: debt.obligationKey, eventKey: debt.eventKey, openCents: debt.openCents, loweredCents: debt.cents } : null,
+            acknowledgeOtherRefunds: input.acknowledgeOtherRefunds === true,
+          },
         },
         tx,
       );

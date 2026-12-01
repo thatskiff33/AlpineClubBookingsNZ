@@ -20,7 +20,10 @@ export const DEAD_CARD_REFUND_REPAIR_COMMAND = "pnpm run card-refund:dead-row-re
 /**
  * A: a superseded payment's refund whose charge holds less than the row owes.
  * B: nothing owed on the payment and no Stripe refund matched to the row.
- * C: report only, for a row neither A nor B may write.
+ * C: report only, for a row neither A nor B may write: an old whole-group
+ *    refund (#5631), an unmatched refund on an organiser's card (#4361
+ *    stage 3), and a superseded refund whose payment, not its charge, holds
+ *    less than it owes (no procedure yet; the report goes to the owner).
  */
 export type DeadCardRefundRepairProcedure = "A" | "B" | "C";
 
@@ -35,11 +38,19 @@ const askDeveloper = (procedure: DeadCardRefundRepairProcedure) =>
 /** "Paid another way" on a superseded payment's refund whose charge does not hold exactly what the row owes. */
 export const SUPERSEDED_CHARGE_GAP_CLOSE_REFUSAL = `This superseded payment's refund no longer matches what its charge still holds, so it cannot be closed here. Part of it may already have gone back to the member, so check before paying. ${askDeveloper("A")}`;
 
-/** The same close where the payment, not the charge, holds less than the row's own unsent amount. */
-export const SUPERSEDED_PAYMENT_GAP_CLOSE_REFUSAL = `This superseded payment's refund no longer matches what its payment still holds, so it cannot be closed here. Part of it may already have gone back to the member, so check before paying. ${askDeveloper("A")}`;
+/**
+ * The same close where the payment, not the charge, holds less than the row's
+ * own unsent amount (review finding 2(b)): money owed back another way on the
+ * booking is counted first. Procedure A cannot lower that, and only a person
+ * can tell whether the two are the same money, so the row is reported (C).
+ */
+export const SUPERSEDED_PAYMENT_GAP_CLOSE_REFUSAL = `This superseded payment's refund asks for more than its payment still holds, because money owed back another way on this booking is counted first, so it cannot be closed here. Do not pay it yet: the two may be the same money. ${askDeveloper("C")}`;
 
-/** What "Try the card again" adds to its refusal where "Paid another way" cannot close the row either. */
+/** What "Try the card again" adds to its refusal where "Paid another way" cannot close the row either: the charge holds less than the row owes. */
 export const SUPERSEDED_CHARGE_GAP_HINT = `Paid another way cannot close it either, so ask a developer to follow ${deadCardRefundRepairPointer("A")}.`;
+
+/** The same, where the payment as a whole holds less and the charge does not (`SUPERSEDED_PAYMENT_GAP_CLOSE_REFUSAL`). */
+export const SUPERSEDED_PAYMENT_SHORT_HINT = `Paid another way cannot close it either, because money owed back another way on this booking is counted first. Ask a developer to follow ${deadCardRefundRepairPointer("C")}.`;
 
 /** "Nothing left owed" where nothing is owed and no Stripe refund is matched to the row. */
 export const NOTHING_OWED_NO_REFUND_MATCHED_REFUSAL = `No Stripe refund on this payment is matched to this card refund, so it cannot be closed here. ${askDeveloper("B")}`;

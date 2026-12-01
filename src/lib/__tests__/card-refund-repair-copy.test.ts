@@ -18,6 +18,7 @@ import {
   SUPERSEDED_CHARGE_GAP_CLOSE_REFUSAL,
   SUPERSEDED_CHARGE_GAP_HINT,
   SUPERSEDED_PAYMENT_GAP_CLOSE_REFUSAL,
+  SUPERSEDED_PAYMENT_SHORT_HINT,
   deadCardRefundRepairPointer,
 } from "@/lib/card-refund-repair-copy";
 
@@ -43,8 +44,10 @@ describe("the pointer to the written repair", () => {
 describe("a sentence that asks for a developer names its procedure", () => {
   it.each([
     ["Paid another way, superseded charge gap", SUPERSEDED_CHARGE_GAP_CLOSE_REFUSAL, "A"],
-    ["Paid another way, superseded payment gap", SUPERSEDED_PAYMENT_GAP_CLOSE_REFUSAL, "A"],
+    // Review finding 2(b): the payment, not the charge, holds less; only a person can tell whether it is the same money.
+    ["Paid another way, superseded payment gap", SUPERSEDED_PAYMENT_GAP_CLOSE_REFUSAL, "C"],
     ["Try the card again, where Paid another way cannot close it either", SUPERSEDED_CHARGE_GAP_HINT, "A"],
+    ["Try the card again, where the payment as a whole holds less", SUPERSEDED_PAYMENT_SHORT_HINT, "C"],
     ["Nothing left owed, no Stripe refund matched", NOTHING_OWED_NO_REFUND_MATCHED_REFUSAL, "B"],
     ["a held row's note, nothing left owed", HELD_ROW_NOTHING_LEFT_OWED_ADVICE, "B"],
     ["an Exhausted row the settle list leaves out", EXHAUSTED_CARD_REFUND_NOT_LISTED_HINT, "B"],
@@ -99,6 +102,12 @@ describe("the row's hint under Try the card again", () => {
   it("MUTATION: a superseded charge that no longer holds what the row owes points to procedure A", () => {
     expect(deadRowSettleHint(superseded(3_000), owed)).toBe(SUPERSEDED_CHARGE_GAP_HINT);
     expect(deadRowSettleHint(superseded(3_000), owed)).toContain(pointer("A"));
+  });
+
+  it("MUTATION: a charge that holds what the row has to send while the payment holds less points to procedure C, not A", () => {
+    expect(deadRowSettleHint(superseded(0), { ownCents: 10_000, owedCents: 3_000 })).toBe(SUPERSEDED_PAYMENT_SHORT_HINT);
+    // The charge holding less than the row is still A's, whatever the payment reads.
+    expect(deadRowSettleHint(superseded(3_000), { ownCents: 10_000, owedCents: 3_000 })).toBe(SUPERSEDED_CHARGE_GAP_HINT);
   });
 
   it("one that holds exactly what the row owes is settled on screen, with no developer", () => {

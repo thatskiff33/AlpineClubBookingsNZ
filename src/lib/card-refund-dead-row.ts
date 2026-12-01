@@ -1,7 +1,7 @@
 import type { Prisma } from "@prisma/client";
 
 import { netCollectedPaymentSelect } from "@/lib/additional-ledger-gap";
-import { SUPERSEDED_CHARGE_GAP_HINT } from "@/lib/card-refund-repair-copy";
+import { SUPERSEDED_CHARGE_GAP_HINT, SUPERSEDED_PAYMENT_SHORT_HINT } from "@/lib/card-refund-repair-copy";
 import {
   CARD_REFUND_OPERATION_WHERE,
   cardRefundsAttributedByOperation,
@@ -401,7 +401,12 @@ export function deadRowSettleHint(
   const canClose =
     operation.type !== "REFUND_SUPERSEDED_PAYMENT" ||
     supersededCloseFillsItsCharge(operation.paymentTransaction, operation.paymentId, owed);
-  return canClose ? "Settle it with Paid another way." : SUPERSEDED_CHARGE_GAP_HINT;
+  if (canClose) return "Settle it with Paid another way.";
+  // Review finding 2(b): only a charge holding less than the row's own unsent figure is procedure A's.
+  const charge = ownCharge(operation);
+  return charge && owed.ownCents > 0 && owed.owedCents !== owed.ownCents && charge.amountCents - charge.refundedAmountCents >= owed.ownCents
+    ? SUPERSEDED_PAYMENT_SHORT_HINT
+    : SUPERSEDED_CHARGE_GAP_HINT;
 }
 
 /** A superseded intent's refund with no stored plan: its runner sizes one request on its charge's ledger (S1). */
