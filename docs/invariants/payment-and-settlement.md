@@ -4787,19 +4787,23 @@ edit's by-hand refund).
   record of by Mark paid back, and the refund shows once in each record**
   (#5290, owner decision of 22 Nov 2026).
 - **The payment.** The refund allocator places the refund on the payment's
-  captured rows. A payment with none first gets one captured PRIMARY card row
-  naming no intent, from its own figures (`unevidencedCardCaptureRow`), under
-  the Payment lock the allocator holds. `reconcilePaymentAggregates` derives
-  `refundedAmountCents` from rows, so a recount keeps the refund.
+  captured rows. For a hand-back, a payment with none first gets one captured
+  PRIMARY card row naming no intent, from its own figures
+  (`unevidencedCardCaptureRow`, `seedUnevidencedCardRow`), under the Payment
+  lock the allocator holds; never a joiner's mirror of an organiser's card
+  payment. `reconcilePaymentAggregates` derives `refundedAmountCents` from
+  rows, so a recount keeps the refund. Other allocations still refuse such a
+  payment.
 - **The booking ledger.** The completion posts one `BANK_REFUND` line
   (`handBackHasNoCardRefund`): no card refund row will ever post that money.
 - **The journal.** A card receipt whose row names no intent is keyed by its row
   (`bookingReceiptEventKey`) and booked to Stripe clearing, so the clearing
-  report shows it as money to match. The completion catches the receipt up,
-  then funds R14 from it, paying the hand-back's R05.
+  report shows it as money to match. The completion posts that receipt,
+  collecting what the charge still owes, then funds R14 from the rest, paying
+  the hand-back's R05.
 - **An edit financial review** on such a payment is paid back by hand
-  (`local-allocation`): `editReviewRefundGoesBackOnCard` is true only for a card
-  payment Stripe holds a record of.
+  (`local-allocation`): the route asks the edit's own test,
+  `editRefundHasCardToReturnTo`.
 - No new lock, key or order (`INV-LOCK-001` through `INV-LOCK-003`).
 - Proven by `edit-hand-back-no-stripe-record.test.ts`,
   `member-money-receipts.test.ts`, `booking-payment-state.test.ts` and

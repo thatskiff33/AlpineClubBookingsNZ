@@ -48,9 +48,8 @@ import type { RefundMethod } from "@/lib/xero-refund-method";
 /**
  * `noCardRefundWillPost` for a task (`INV-SSOT`): a cancellation's card refund
  * shortfall (#4097), or a card payment Stripe holds no record of (#5290), so
- * no Stripe refund can ever carry its money. The completion and the back-post
- * both ask this, after any allocation (a row the allocator writes for such a
- * payment names no intent either).
+ * no Stripe refund can ever carry its money. The completion (before its
+ * allocation, as its route was chosen) and the back-post both ask this.
  */
 export async function handBackHasNoCardRefund(
   store: Pick<Prisma.TransactionClient, "payment">,

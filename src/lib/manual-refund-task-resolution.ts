@@ -390,6 +390,7 @@ export async function resolveManualRefundTask(
       // before the club handed anything back, which is the whole reason the task
       // exists.
       let heldBack: Awaited<ReturnType<typeof readSupersededCaptureHeldBack>> | null = null; // #4872: also names a refusal
+      const noCardRefundWillPost = isBankTransferHandBackRoute(settlementRoute) && await handBackHasNoCardRefund(tx, task); // #4097, #5290: before any backfill, as the route read it
       try {
         if (settlementRoute.kind === "local-allocation" && settlementRoute.refundCents > 0) {
           // #4872: after the credit give-back (member ledger first); also covers a card-shortfall check part's fall-through.
@@ -399,7 +400,7 @@ export async function resolveManualRefundTask(
             paymentId: settlementRoute.paymentId,
             amountCents: settlementRoute.refundCents,
             store: tx, preferTransactionIds: settlementRoute.cardShortfall?.preferTransactionIds, onlyTransactionIds: settlementRoute.cardShortfall?.onlyTransactionIds, // #4097, #4154
-            heldBackByTransaction: heldBack.byTransaction,
+            heldBackByTransaction: heldBack.byTransaction, ...(noCardRefundWillPost ? { seedUnevidencedCardRow: true } : {}), // #5290: its receipt posts with R14
           })).map((placed) => placed.transactionId);
         }
         // `account-credit` is written by the closure's re-price below, once the
@@ -453,10 +454,9 @@ export async function resolveManualRefundTask(
         await postHandBackLedgerLine({
           bookingId: task.bookingId,
           lodgeId: task.booking.lodgeId,
-          manualRefundTaskId: task.id,
-          amountCents: settlementRoute.refundCents,
+          manualRefundTaskId: task.id, amountCents: settlementRoute.refundCents,
           refundMethod: refundMethodForEditReviewRoute(settlementRoute),
-          paymentSource: task.payment?.source ?? null, noCardRefundWillPost: await handBackHasNoCardRefund(tx, task), // #4097, #5290
+          paymentSource: task.payment?.source ?? null, noCardRefundWillPost,
           officerMemberId: actingMemberId,
           store: tx,
         });

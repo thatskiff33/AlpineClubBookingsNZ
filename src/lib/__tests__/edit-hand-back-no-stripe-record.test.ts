@@ -16,6 +16,7 @@ import { handBackHasNoCardRefund } from "@/lib/booking-ledger-hand-back";
 import { CANCEL_CARD_SHORTFALL_KEY_PREFIX } from "@/lib/manual-refund-task-settlement-rules";
 
 type LoadedPayment = Parameters<typeof unevidencedCardCaptureRow>[0];
+const OWN_BOOKING = { organiserSettled: false, parentBookingId: null };
 
 /** A succeeded $200 card payment with no intent and no ledger rows: the shape the allocator writes a row for. */
 function payment(overrides: Partial<LoadedPayment> = {}): LoadedPayment {
@@ -28,11 +29,11 @@ function payment(overrides: Partial<LoadedPayment> = {}): LoadedPayment {
 
 describe("unevidencedCardCaptureRow (#5290)", () => {
   it("is one captured PRIMARY card row naming no intent, carrying the payment's own figures", () => {
-    expect(unevidencedCardCaptureRow(payment({ refundedAmountCents: 5_000, status: PaymentStatus.PARTIALLY_REFUNDED }))).toEqual({
+    expect(unevidencedCardCaptureRow(payment({ refundedAmountCents: 5_000, status: PaymentStatus.PARTIALLY_REFUNDED }), OWN_BOOKING)).toEqual({
       paymentId: "payment-1", kind: "PRIMARY", source: "STRIPE", amountCents: 20_000, refundedAmountCents: 5_000,
       status: "PARTIALLY_REFUNDED", paymentMethodId: undefined, reason: UNEVIDENCED_CARD_CAPTURE_REASON,
     });
-    expect(unevidencedCardCaptureRow(payment())).toMatchObject({ status: "SUCCEEDED", refundedAmountCents: 0 });
+    expect(unevidencedCardCaptureRow(payment(), OWN_BOOKING)).toMatchObject({ status: "SUCCEEDED", refundedAmountCents: 0 });
   });
 
   // Each guard on its own: dropping any one of them lets the allocator invent a row it must not.
@@ -45,7 +46,13 @@ describe("unevidencedCardCaptureRow (#5290)", () => {
     ["a payment that already has ledger rows", { transactions: [{ id: "t1" }] }],
     ["a $0 payment", { amountCents: 0 }],
   ] as const)("is null for %s", (_label, overrides) => {
-    expect(unevidencedCardCaptureRow(payment(overrides as Partial<LoadedPayment>))).toBeNull();
+    expect(unevidencedCardCaptureRow(payment(overrides as Partial<LoadedPayment>), OWN_BOOKING)).toBeNull();
+  });
+
+  // A joiner the organiser paid for by card: its mirror has no intent and no rows, but the organiser's payment holds the money.
+  it("is null for a joiner's mirror of an organiser's card payment, or a payment with no booking", () => {
+    expect(unevidencedCardCaptureRow(payment(), { organiserSettled: true, parentBookingId: "organiser-booking" })).toBeNull();
+    expect(unevidencedCardCaptureRow(payment(), null)).toBeNull();
   });
 });
 

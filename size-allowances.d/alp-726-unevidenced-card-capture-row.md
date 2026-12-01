@@ -8,5 +8,5 @@ payment type; the allocator writes it under the Payment lock it already holds.
 A separate module would have to import both back from here, a cycle.
 
 file: src/lib/payment-transactions.ts
-lines: 1914
-reason: the pure `unevidencedCardCaptureRow` beside `legacyBackfillRows`, and the five lines in `applyLocalRefundAllocation` that write it under the Payment lock (#5290).
+lines: 1920
+reason: the pure `unevidencedCardCaptureRow` beside `legacyBackfillRows`, the hand-back opt-in, and the lines in `applyLocalRefundAllocation` that write it under the Payment lock (#5290).

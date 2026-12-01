@@ -115,11 +115,12 @@ export async function editReductionDisputeHold(
  * `editReductionRefundsToCard`. A joiner the
  * organiser paid for by card is answered by the organiser's combined payment,
  * which holds the intent; the joiner's mirror never has one of its own. Read
- * under the door's locks, beside the dispute hold.
+ * under the door's locks, beside the dispute hold. An edit financial review's
+ * route asks it too (#5290, `chooseEditReviewSettlementRoute`).
  */
 export async function editRefundHasCardToReturnTo(
   db: Pick<Prisma.TransactionClient, "payment">,
-  booking: Pick<LoadedBookingForModify, "payment" | "organiserSettled" | "parentBookingId">,
+  booking: { organiserSettled: boolean; parentBookingId: string | null; payment: { id: string; source: string; stripePaymentIntentId: string | null } | null },
 ): Promise<boolean> {
   // Defensive: the only production caller, `editReductionRefundsToCard`, already
   // gates on `hasSettledCardPayment`, which requires a Stripe payment.

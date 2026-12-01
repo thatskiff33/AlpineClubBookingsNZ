@@ -285,6 +285,7 @@ async function journalCleared(taskId: string, cents = 10_000): Promise<void> {
   const r05 = money.memberMoneyEventKeys.refundObligation("hand-back", taskId);
   expect(applicationState.memberMoneyApplicationTotals(state).families.get(r05)).toMatchObject({ funded: cents, paid: cents });
   expect(applicationState.memberMoneyConservationProblems(state)).toEqual([]);
+  expect(await prisma.$transaction((tx) => money.readBookingReceiptCensus(tx, PAYMENT))).toEqual([]);
   // The owner decision (22 Nov 2026): card money Stripe has no record of is a receipt in Stripe clearing, to be matched.
   const [row] = await prisma.paymentTransaction.findMany({ where: { paymentId: PAYMENT } });
   expect(row).toMatchObject({ source: "STRIPE", stripePaymentIntentId: null });
@@ -510,6 +511,15 @@ async function journalCleared(taskId: string, cents = 10_000): Promise<void> {
       else expect(await prisma.memberMoneyLine.count({ where: { bookingId: BOOKING } })).toBe(0);
     });
 
+    // Only a hand-back's completion, which posts the row's receipt with R14, may write the row (review of #5290).
+    it("an allocation that does not ask for the row refuses a payment with no ledger rows, writing none", async () => {
+      await seed("NO_STRIPE_RECORD");
+      // MUTATION: defaulting `seedUnevidencedCardRow` to true writes the row here, with no journal receipt behind it.
+      await expect(ledgerRows.applyLocalRefundAllocation({ paymentId: PAYMENT, amountCents: 10_000 }))
+        .rejects.toBeInstanceOf(ledgerRows.RefundAllocationExceedsCapturedError);
+      expect(await prisma.paymentTransaction.count({ where: { paymentId: PAYMENT } })).toBe(0);
+    });
+
     it("an edit financial review on it is paid back by hand, not sent to the card", async () => {
       await seed("NO_STRIPE_RECORD");
       const modification = await prisma.bookingModification.create({ data: {
@@ -529,16 +539,6 @@ async function journalCleared(taskId: string, cents = 10_000): Promise<void> {
       } });
       // MUTATION: reading only `source === STRIPE` in `editReviewRefundGoesBackOnCard` sends this to the card, which refuses.
       await paidBackOnce(await markPaidBack({ note: "Two nights at the season rate", confirmedAmountCents: 10_000 }));
-    });
-
-    it("account credit on it, with no ledger rows, is held once against the payment", async () => {
-      await seed("NO_STRIPE_RECORD", { journaled: true });
-      const result = await remove("credit");
-      expect(result).toMatchObject({ pendingRefundAmountCents: 0, accountCreditAmountCents: 10_000 });
-      expect(await prisma.manualRefundTask.count({ where: { bookingId: BOOKING } })).toBe(0);
-      await ledgerRows.reconcilePaymentAggregates({ paymentId: PAYMENT });
-      expect((await prisma.payment.findUniqueOrThrow({ where: { id: PAYMENT } })).refundedAmountCents).toBe(10_000);
-      expect(await expectJournalAndDebtsAgree()).toEqual([]);
     });
   });
 

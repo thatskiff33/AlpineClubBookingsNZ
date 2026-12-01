@@ -350,10 +350,10 @@ export async function postHandBackCompletion(tx: Prisma.TransactionClient, journ
     await postRefundObligation(tx, journal, { bookingId: task.bookingId, scope: "review", id: task.id, amountCents: route.refundCents,
       origin: "OFFICER", actorMemberId: input.actingMemberId, debtorRead: "booking-row", reason: "Refund owed, paid back by hand" });
   }
-  // #5290: a receipt the journal has not bridged yet (card money Stripe has no record of, whose ledger row the
-  // completion's allocation may just have written) is caught up first, so R14 is funded from it. Idempotent, under
-  // the same Payment lock R14 takes.
-  await postBookingReceipts(tx, journal, { paymentId: task.paymentId });
+  // #5290: a receipt the journal has not bridged yet on a row this completion consumed (card money Stripe has no
+  // record of, whose row the allocation may just have written) posts first, collecting what the charge still owes,
+  // so R14 is funded from the rest. A receipt already posted is left as it is. Under the Payment lock R14 takes.
+  await postBookingReceipts(tx, journal, { paymentId: task.paymentId, decision: { transactionIds: input.fundingTransactionIds, collect: true } });
   await postHandBackPayment(tx, journal, { bookingId: task.bookingId, taskId: task.id, cents: route.refundCents,
     account: input.inCash ? "CASH" : "BANK", fundingTransactionIds: input.fundingTransactionIds,
     actorMemberId: input.actingMemberId, debtorRead: "booking-row" });
