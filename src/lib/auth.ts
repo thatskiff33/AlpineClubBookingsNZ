@@ -39,9 +39,9 @@ import {
 import { isSecondFactorEnrolled } from "./second-factor-enrolment";
 import {
   reauthChallengeUsedFactor,
-  recentAuthSignInCounts,
-  recentAuthSignInProofFromChallengeKind,
+  recordSignInSecondStep,
   stampProofTimes,
+  type SignInSecondStep,
 } from "./recent-auth";
 import { consumeSessionReauthChallenge } from "./session-reauth";
 import { applySessionTokenToUser, refreshSessionToken } from "./session-refresh";
@@ -126,8 +126,10 @@ declare module "next-auth" {
        * check closed.
        */
       lastAuthenticatedAt?: number;
-      /** Epoch ms of the last app or passkey proof; adding a factor reads it (INV-AUTH-008). */
+      /** Epoch ms of the last proof with an existing factor; adding a factor reads it (INV-AUTH-008). */
       lastFactorProvedAt?: number;
+      /** How the sign-in's second step was completed; server-side only (INV-AUTH-008). */
+      signInSecondStep?: SignInSecondStep;
       twoFactorRequired: boolean;
       twoFactorVerified: boolean;
       twoFactorEnrolled: boolean;
@@ -620,14 +622,8 @@ export const authConfig = {
           token.twoFactorVerified = true;
           token.twoFactorVerifiedByChallenge = true;
           // The kind is the prefix of the hashed token, not a session field.
-          // An authenticator app or a passkey starts the clock. A miss never
-          // clears a stamp that is already there.
-          const proof = recentAuthSignInProofFromChallengeKind(
-            twoFactorChallengeProofKind(challengeToken),
-          );
-          if (proof !== null && recentAuthSignInCounts(proof, false)) {
-            stampProofTimes(token, true); // only an app or a passkey counts here
-          }
+          // It decides which proof times are written (INV-AUTH-008).
+          recordSignInSecondStep(token, twoFactorChallengeProofKind(challengeToken));
         }
       }
 

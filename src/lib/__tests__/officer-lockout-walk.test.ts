@@ -79,13 +79,15 @@ import {
   signInChallengeOwed,
 } from "@/lib/officer-two-factor-claims";
 import {
-  passwordSignInOwesStrongerFactor,
   RECENT_AUTH_WINDOW_MS,
   REAUTH_ROUTE_PATH,
-  recentAuthSignInCounts,
+  recordSignInSecondStep,
   type RecentAuthSignInProof,
 } from "@/lib/recent-auth";
-import { enrolmentProofSatisfied } from "@/lib/require-recent-auth";
+import {
+  enrolmentProofOutcome,
+  holdsEmailCodeFactor,
+} from "@/lib/require-recent-auth";
 import {
   authenticatorEnrolmentBlock,
   isSecondFactorEnrolled,
@@ -349,10 +351,11 @@ describe("officer lock-out walk (#4620)", () => {
 });
 
 /**
- * Adding a factor needs a recent proof (INV-AUTH-008). After a reset the
- * officer holds no factor and every session has ended, so the next sign-in
- * must be able to enrol whatever it was proved with, and a session that has
- * since gone stale must be able to confirm and then enrol.
+ * Adding a factor needs a recent proof with an existing factor
+ * (INV-AUTH-008). After a reset the officer holds no factor and every session
+ * has ended, so the next sign-in must be able to enrol whatever it was proved
+ * with. A session that has since gone stale is told to sign in again, which
+ * is always open to them, so nobody is locked out.
  */
 describe("officer enrolment after a factor reset (#4620 review)", () => {
   const reset = STATES.find((entry) => entry.name.startsWith("just reset"));
@@ -377,36 +380,33 @@ describe("officer enrolment after a factor reset (#4620 review)", () => {
         expect(claims.twoFactorSatisfiesOfficer).toBe(false);
       });
 
-      it.each(SIGN_INS)("may enrol straight after a %s sign-in", (proof) => {
-        const owes = passwordSignInOwesStrongerFactor({
-          moduleRequired: phase.on,
-          officerRequired: claims.officerTwoFactorRequired,
-          twoFactorEnabled: reset.twoFactorEnabled,
-          twoFactorMethod: reset.twoFactorMethod,
-          hasPasskey: reset.hasPasskey,
-        });
-        const stamped = recentAuthSignInCounts(proof, owes);
+      it.each(SIGN_INS)("may enrol straight after a %s sign-in", () => {
         expect(
-          enrolmentProofSatisfied({
+          enrolmentProofOutcome({
             lastFactorProvedAt: undefined,
-            lastAuthenticatedAt: stamped ? NOW.getTime() : undefined,
             sessionIssuedAt: NOW.getTime(),
+            signInSecondStep: undefined,
             holdsStepUpFactor: false,
+            holdsEmailCode: holdsEmailCodeFactor(
+              { twoFactorEnabled: false, twoFactorMethod: null },
+              phase.on,
+            ),
             nowMs: NOW.getTime(),
           }),
-        ).toBe(true);
+        ).toBe("ok");
       });
 
-      it("is refused once stale, may reach step-up, and may enrol after it", () => {
+      it("is told to sign in again once stale, and may still reach step-up", () => {
         expect(
-          enrolmentProofSatisfied({
+          enrolmentProofOutcome({
             lastFactorProvedAt: undefined,
-            lastAuthenticatedAt: undefined,
             sessionIssuedAt: STALE,
+            signInSecondStep: undefined,
             holdsStepUpFactor: false,
+            holdsEmailCode: false,
             nowMs: NOW.getTime(),
           }),
-        ).toBe(false);
+        ).toBe("sign-in-again");
         for (const method of ["GET", "POST"]) {
           expect(
             factorGateRedirect({
@@ -418,19 +418,48 @@ describe("officer enrolment after a factor reset (#4620 review)", () => {
             }),
           ).toBeNull();
         }
-        // With no factor the step-up proof is the password; it writes the stamp.
-        expect(
-          enrolmentProofSatisfied({
-            lastFactorProvedAt: undefined,
-            lastAuthenticatedAt: NOW.getTime(),
-            sessionIssuedAt: STALE,
-            holdsStepUpFactor: false,
-            nowMs: NOW.getTime(),
-          }),
-        ).toBe(true);
       });
     });
   }
+});
+
+/**
+ * An officer whose only factor is an emailed code (lane decision, 2 Dec
+ * 2026). Under the module the code is asked at sign-in and is their factor:
+ * an emailed-code sign-in lets them replace it with an app, and a recovery
+ * code never does. With the module off sign-in never asks for it, so they
+ * enrol as an officer with no factor. Either way a fresh sign-in reaches it.
+ */
+describe("officer on an emailed code adding an app (#5585 review)", () => {
+  const emailOnly = STATES.find((entry) => entry.name === "emailed code only");
+  if (!emailOnly) throw new Error("the emailed-code state is missing from STATES");
+  const factor = { twoFactorEnabled: true, twoFactorMethod: "EMAIL" };
+
+  function afterSignIn(kind: string | null, moduleOn: boolean) {
+    const token: Record<string, unknown> = { sessionIssuedAt: NOW.getTime() };
+    recordSignInSecondStep(token, kind);
+    return enrolmentProofOutcome({
+      lastFactorProvedAt: token.lastFactorProvedAt,
+      sessionIssuedAt: token.sessionIssuedAt,
+      signInSecondStep: token.signInSecondStep,
+      holdsStepUpFactor: false,
+      holdsEmailCode: holdsEmailCodeFactor(factor, moduleOn),
+      nowMs: NOW.getTime(),
+    });
+  }
+
+  for (const phase of PHASES) {
+    it(`${phase.label}: may replace it with an app after the sign-in the module asks for`, () => {
+      const { claims } = fullAdminSession(emailOnly, phase);
+      expect(claims.officerTwoFactorRequired).toBe(true);
+      expect(afterSignIn(phase.on ? "EMAIL" : null, phase.on)).toBe("ok");
+    });
+  }
+
+  it("module on: a password-only or recovery-code sign-in never adds a factor", () => {
+    expect(afterSignIn(null, true)).toBe("sign-in-again");
+    expect(afterSignIn("RECOVERY", true)).toBe("sign-in-again");
+  });
 });
 
 /**

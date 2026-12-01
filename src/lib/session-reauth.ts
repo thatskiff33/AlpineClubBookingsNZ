@@ -7,7 +7,9 @@ import { prisma } from "@/lib/prisma";
 import { memberHasStoredPasskey, verifyPasskeyAssertion } from "@/lib/webauthn";
 import {
   isReauthFactor,
+  STEP_UP_FACTORS,
   type ReauthFactor,
+  type StepUpFactor,
 } from "@/lib/recent-auth";
 import { claimPasswordAttempt, clearPasswordAttempts } from "@/lib/login-throttle";
 import { LOGIN_THROTTLED_CODE } from "@/lib/login-throttle-policy";
@@ -86,10 +88,31 @@ export function memberHasAuthenticatorApp(member: {
 }
 
 /**
- * What may refresh this person's proof.
- *
- * An authenticator app when they have one, a passkey when they have one, and
- * the password only when they have neither. An emailed code is never a factor.
+ * The step-up factors this member holds, from `STEP_UP_FACTORS` (INV-SSOT).
+ * The one answer to "holds a step-up factor", read by the confirm dialog's
+ * factor list and by the check before adding a factor. An emailed code is
+ * never one.
+ */
+export async function stepUpFactorsHeld(member: {
+  id: string;
+  twoFactorEnabled: boolean;
+  twoFactorMethod: string | null;
+  totpSecret: string | null;
+}): Promise<StepUpFactor[]> {
+  const held: Record<StepUpFactor, () => boolean | Promise<boolean>> = {
+    TOTP: () => memberHasAuthenticatorApp(member),
+    PASSKEY: () => memberHasPasskey(member.id),
+  };
+  const factors: StepUpFactor[] = [];
+  for (const factor of STEP_UP_FACTORS) {
+    if (await held[factor]()) factors.push(factor);
+  }
+  return factors;
+}
+
+/**
+ * What may refresh this person's proof: their step-up factors, and the
+ * password only when they hold none.
  */
 export async function reauthFactorsFor(member: {
   id: string;
@@ -97,9 +120,7 @@ export async function reauthFactorsFor(member: {
   twoFactorMethod: string | null;
   totpSecret: string | null;
 }): Promise<ReauthFactor[]> {
-  const factors: ReauthFactor[] = [];
-  if (memberHasAuthenticatorApp(member)) factors.push("TOTP");
-  if (await memberHasPasskey(member.id)) factors.push("PASSKEY");
+  const factors: ReauthFactor[] = await stepUpFactorsHeld(member);
   if (factors.length === 0) factors.push("PASSWORD");
   return factors;
 }

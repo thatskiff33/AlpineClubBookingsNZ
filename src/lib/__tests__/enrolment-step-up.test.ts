@@ -1,17 +1,25 @@
 /**
- * Adding a factor needs a recent proof (#4620 review, INV-AUTH-008).
+ * Adding a factor needs a recent proof with an existing factor (#4620 owner
+ * decision of 1 Dec 2026, lane decision of 2 Dec 2026, INV-AUTH-008).
  *
  * Without it, whoever holds a session left open could add their own passkey or
- * authenticator app and then pass "Confirm it's you" with it. A member with no
- * step-up factor may instead use a sign-in from the last five minutes, so an
- * officer whose factors were reset, or a passwordless member, can still enrol.
+ * authenticator app and then pass "Confirm it's you" with it. An emailed code
+ * the sign-in asked for is a factor; a recovery code or a password
+ * confirmation never stands in for one. A member with no factor may instead
+ * use a sign-in from the last five minutes, so an officer whose factors were
+ * reset, or a passwordless member, can still enrol.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest, NextResponse } from "next/server";
 
 import { frozenTestNow } from "@/lib/__tests__/helpers/clock";
-import { RECENT_AUTH_WINDOW_MS, recentAuthRefusalBody } from "@/lib/recent-auth";
+import {
+  enrolmentSignInAgainBody,
+  RECENT_AUTH_WINDOW_MS,
+  recentAuthRefusalBody,
+  type SignInSecondStep,
+} from "@/lib/recent-auth";
 
 const mocks = vi.hoisted(() => ({
   switchOn: { value: true },
@@ -83,7 +91,7 @@ import { POST as enrollEmail } from "@/app/api/auth/2fa/enroll/email/route";
 import { POST as regenerateRecoveryCodes } from "@/app/api/auth/2fa/recovery/regenerate/route";
 import { GET as setupTotp } from "@/app/api/auth/2fa/totp/setup/route";
 import {
-  enrolmentProofSatisfied,
+  enrolmentProofOutcome,
   requireEnrolmentProof,
 } from "@/lib/require-recent-auth";
 
@@ -91,12 +99,19 @@ const NOW = frozenTestNow().getTime();
 const FRESH = NOW - 60_000;
 const STALE = NOW - RECENT_AUTH_WINDOW_MS - 1000;
 
-type Factors = { app?: boolean; passkey?: boolean };
+/** `email`: the member's two-factor method is an emailed code. */
+type Factors = { app?: boolean; passkey?: boolean; email?: boolean };
 /**
- * `stampedAt` is the step-up time (a password sign-in can write it),
- * `factorAt` the time an existing app or passkey was last proved.
+ * `stampedAt` is the step-up time (a password sign-in or confirmation can
+ * write it), `factorAt` the time an existing factor was last proved, and
+ * `secondStep` how this sign-in's second step was completed.
  */
-type Clock = { stampedAt?: number; factorAt?: number; signedInAt?: number };
+type Clock = {
+  stampedAt?: number;
+  factorAt?: number;
+  signedInAt?: number;
+  secondStep?: SignInSecondStep;
+};
 /** What the session says about the club-wide module and the officer rule. */
 type Gates = {
   moduleRequired?: boolean;
@@ -112,8 +127,12 @@ function member(factors: Factors) {
     lastName: "Example",
     active: true,
     forcePasswordChange: false,
-    twoFactorEnabled: factors.app === true,
-    twoFactorMethod: factors.app ? ("TOTP" as const) : null,
+    twoFactorEnabled: factors.app === true || factors.email === true,
+    twoFactorMethod: factors.app
+      ? ("TOTP" as const)
+      : factors.email
+        ? ("EMAIL" as const)
+        : null,
     totpSecret: factors.app ? "encrypted-secret" : null,
     twoFactorFailedAttempts: 0,
     twoFactorLockedUntil: null,
@@ -131,6 +150,7 @@ function session(clock: Clock, gates: Gates = {}) {
       lastAuthenticatedAt: clock.stampedAt,
       lastFactorProvedAt: clock.factorAt,
       sessionIssuedAt: clock.signedInAt ?? STALE,
+      signInSecondStep: clock.secondStep,
     },
   };
 }
@@ -243,44 +263,56 @@ afterEach(() => {
   mocks.switchOn.value = true;
 });
 
-describe("enrolmentProofSatisfied", () => {
-  const cases: Array<[string, Clock, boolean, boolean]> = [
-    ["a fresh factor proof, factor held", { factorAt: FRESH }, true, true],
-    ["a fresh factor proof, no factor", { factorAt: FRESH }, false, true],
-    ["a stale factor proof, factor held, fresh stamp", { factorAt: STALE, stampedAt: FRESH }, true, false],
+describe("enrolmentProofOutcome", () => {
+  type Held = { stepUp?: boolean; email?: boolean };
+  const cases: Array<[string, Clock, Held, "ok" | "confirm" | "sign-in-again"]> = [
+    ["a fresh factor proof, app or passkey held", { factorAt: FRESH }, { stepUp: true }, "ok"],
+    ["a fresh factor proof, emailed code held", { factorAt: FRESH, secondStep: "EMAIL" }, { email: true }, "ok"],
+    ["a fresh factor proof, no factor", { factorAt: FRESH }, {}, "ok"],
+    ["a stale factor proof, app held, fresh stamp", { factorAt: STALE, stampedAt: FRESH }, { stepUp: true }, "confirm"],
     // The #4620 decision: a password sign-in stamps, but is not a factor.
-    ["a fresh password stamp, factor held, fresh sign-in", { stampedAt: FRESH, signedInAt: FRESH }, true, false],
-    ["a fresh stamp, no factor", { stampedAt: FRESH }, false, true],
-    ["a stale stamp, factor held, fresh sign-in", { stampedAt: STALE, signedInAt: FRESH }, true, false],
-    ["no stamp, factor held, fresh sign-in", { signedInAt: FRESH }, true, false],
-    ["no stamp, no factor, fresh sign-in", { signedInAt: FRESH }, false, true],
-    ["a stale stamp, no factor, fresh sign-in", { stampedAt: STALE, signedInAt: FRESH }, false, true],
-    ["no stamp, no factor, stale sign-in", { signedInAt: STALE }, false, false],
-    ["a stale stamp, no factor, stale sign-in", { stampedAt: STALE, signedInAt: STALE }, false, false],
-    ["no stamp, no factor, no sign-in time", {}, false, false],
+    ["a fresh password stamp, app held, fresh sign-in", { stampedAt: FRESH, signedInAt: FRESH }, { stepUp: true }, "confirm"],
+    ["no stamp, app held, fresh sign-in", { signedInAt: FRESH }, { stepUp: true }, "confirm"],
+    // An emailed-code holder proves with the emailed code at sign-in only.
+    ["a stale emailed-code sign-in, emailed code held", { factorAt: STALE, signedInAt: STALE, secondStep: "EMAIL" }, { email: true }, "sign-in-again"],
+    ["a fresh password confirmation, emailed code held", { stampedAt: FRESH, signedInAt: FRESH }, { email: true }, "sign-in-again"],
+    ["a fresh recovery-code sign-in, emailed code held", { signedInAt: FRESH, secondStep: "RECOVERY" }, { email: true }, "sign-in-again"],
+    ["a fresh recovery-code sign-in, app held", { signedInAt: FRESH, secondStep: "RECOVERY" }, { stepUp: true }, "confirm"],
+    ["a fresh recovery-code sign-in, no factor", { signedInAt: FRESH, secondStep: "RECOVERY" }, {}, "sign-in-again"],
+    // A member with no factor: a sign-in from the last five minutes, nothing else.
+    ["no stamp, no factor, fresh sign-in", { signedInAt: FRESH }, {}, "ok"],
+    ["a stale stamp, no factor, fresh sign-in", { stampedAt: STALE, signedInAt: FRESH }, {}, "ok"],
+    ["a fresh password confirmation, no factor, stale sign-in", { stampedAt: FRESH, signedInAt: STALE }, {}, "sign-in-again"],
+    ["no stamp, no factor, stale sign-in", { signedInAt: STALE }, {}, "sign-in-again"],
+    ["no stamp, no factor, no sign-in time", {}, {}, "sign-in-again"],
   ];
 
-  it.each(cases)("%s", (_name, clock, holdsStepUpFactor, expected) => {
+  it.each(cases)("%s", (_name, clock, held, expected) => {
     expect(
-      enrolmentProofSatisfied({
+      enrolmentProofOutcome({
         lastFactorProvedAt: clock.factorAt,
-        lastAuthenticatedAt: clock.stampedAt,
         sessionIssuedAt: clock.signedInAt,
-        holdsStepUpFactor,
+        signInSecondStep: clock.secondStep,
+        holdsStepUpFactor: held.stepUp === true,
+        holdsEmailCode: held.email === true,
         nowMs: NOW,
       }),
     ).toBe(expected);
   });
 
-  it("holds the sign-in exactly to the five-minute window", () => {
+  it("holds the sign-in and the factor proof exactly to the five-minute window", () => {
     const input = {
       lastFactorProvedAt: undefined,
-      lastAuthenticatedAt: undefined,
+      signInSecondStep: undefined,
       holdsStepUpFactor: false,
+      holdsEmailCode: false,
     };
     const edge = NOW - RECENT_AUTH_WINDOW_MS;
-    expect(enrolmentProofSatisfied({ ...input, sessionIssuedAt: edge, nowMs: NOW })).toBe(true);
-    expect(enrolmentProofSatisfied({ ...input, sessionIssuedAt: edge - 1, nowMs: NOW })).toBe(false);
+    expect(enrolmentProofOutcome({ ...input, sessionIssuedAt: edge, nowMs: NOW })).toBe("ok");
+    expect(enrolmentProofOutcome({ ...input, sessionIssuedAt: edge - 1, nowMs: NOW })).toBe("sign-in-again");
+    const email = { ...input, holdsEmailCode: true, sessionIssuedAt: edge };
+    expect(enrolmentProofOutcome({ ...email, lastFactorProvedAt: edge, nowMs: NOW })).toBe("ok");
+    expect(enrolmentProofOutcome({ ...email, lastFactorProvedAt: edge - 1, nowMs: NOW })).toBe("sign-in-again");
   });
 });
 
@@ -361,11 +393,105 @@ describe("adding a factor with officer sign-in on", () => {
     nothingWritten();
   });
 
-  it("refuses a member with no factor once their sign-in is older than five minutes", async () => {
-    signedIn({}, { signedInAt: STALE });
+  it("tells a member with no factor to sign in again once their sign-in is older than five minutes", async () => {
+    // A password confirmation is not a sign-in (the owner decision of 1 Dec 2026).
+    signedIn({}, { stampedAt: FRESH, signedInAt: STALE });
     const response = await passkeyRegisterOptions(request("/api/auth/2fa/webauthn/register/options"));
     expect(response.status).toBe(403);
-    await expect(response.json()).resolves.toEqual(recentAuthRefusalBody());
+    await expect(response.json()).resolves.toEqual(enrolmentSignInAgainBody(false));
+    nothingWritten();
+  });
+
+  // Lane decision, 2 Dec 2026: an emailed code that sign-in asks for (the
+  // club-wide module) is a factor. Its proof is an emailed-code sign-in inside
+  // the window; a password confirmation or a recovery code is not.
+  // A required officer on an emailed code may replace it with an app
+  // (`officerMayEnrolAuthenticatorApp`), so every add route is reachable.
+  const EMAIL_ONLY: Factors = { email: true };
+  const MODULE_PASSED: Gates = {
+    moduleRequired: true,
+    moduleVerified: true,
+    officerRequired: true,
+  };
+  const EMAIL_MEMBER_ROUTES = ADD_FACTOR_ROUTES.filter(
+    ([name]) => name !== "emailed-code enrolment" && name !== "passkey removal",
+  );
+
+  it.each(EMAIL_MEMBER_ROUTES)(
+    "lets an emailed-code member reach %s after an emailed-code sign-in inside the window",
+    async (_name, _factors, _gates, call) => {
+      signedIn(
+        EMAIL_ONLY,
+        { factorAt: FRESH, signedInAt: FRESH, secondStep: "EMAIL" },
+        MODULE_PASSED,
+      );
+      expect((await call()).status).toBe(200);
+    },
+  );
+
+  it.each(EMAIL_MEMBER_ROUTES)(
+    "refuses an emailed-code member %s once the emailed-code sign-in is outside the window",
+    async (_name, _factors, _gates, call) => {
+      signedIn(
+        EMAIL_ONLY,
+        { factorAt: STALE, signedInAt: STALE, secondStep: "EMAIL" },
+        MODULE_PASSED,
+      );
+      const response = await call();
+      expect(response.status).toBe(403);
+      await expect(response.json()).resolves.toEqual(enrolmentSignInAgainBody(true));
+      nothingWritten();
+    },
+  );
+
+  it.each(EMAIL_MEMBER_ROUTES)(
+    "refuses an emailed-code member %s after a password-only confirmation",
+    async (_name, _factors, _gates, call) => {
+      signedIn(EMAIL_ONLY, { stampedAt: FRESH, signedInAt: FRESH }, MODULE_PASSED);
+      const response = await call();
+      expect(response.status).toBe(403);
+      await expect(response.json()).resolves.toEqual(enrolmentSignInAgainBody(true));
+      nothingWritten();
+    },
+  );
+
+  // The review's walk: password plus one recovery code, not the inbox. A
+  // recovery-code sign-in never writes a factor time, so every factor change
+  // is refused, recovery-code regeneration included.
+  it.each(ADD_FACTOR_ROUTES)(
+    "refuses %s after a fresh recovery-code sign-in",
+    async (_name, factors, gates, call) => {
+      signedIn(factors, { signedInAt: FRESH, secondStep: "RECOVERY" }, gates);
+      const response = await call();
+      expect(response.status).toBe(403);
+      nothingWritten();
+    },
+  );
+
+  it.each(EMAIL_MEMBER_ROUTES)(
+    "refuses an emailed-code member %s after a fresh recovery-code sign-in",
+    async (_name, _factors, _gates, call) => {
+      signedIn(EMAIL_ONLY, { signedInAt: FRESH, secondStep: "RECOVERY" }, MODULE_PASSED);
+      const response = await call();
+      expect(response.status).toBe(403);
+      await expect(response.json()).resolves.toEqual(enrolmentSignInAgainBody(true));
+      nothingWritten();
+    },
+  );
+
+  it("treats an emailed code as no factor while the module does not ask for it", async () => {
+    // With the module off sign-in never asks for the code, so the member
+    // proves as one with no factor: a sign-in from the last five minutes.
+    signedIn(EMAIL_ONLY, { signedInAt: FRESH });
+    expect(
+      (await passkeyRegisterOptions(request("/api/auth/2fa/webauthn/register/options"))).status,
+    ).toBe(200);
+    vi.clearAllMocks();
+    signedIn(EMAIL_ONLY, { stampedAt: FRESH, signedInAt: STALE });
+    const refused = await passkeyRegisterOptions(request("/api/auth/2fa/webauthn/register/options"));
+    expect(refused.status).toBe(403);
+    await expect(refused.json()).resolves.toEqual(enrolmentSignInAgainBody(false));
+    nothingWritten();
   });
 
   it("lets a member who just confirmed with their app add a passkey", async () => {

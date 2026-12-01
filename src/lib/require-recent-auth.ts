@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 
 import { OFFICER_SIGN_IN_ENFORCED } from "@/lib/officer-sign-in-switch";
 import {
+  enrolmentSignInAgainBody,
   isWithinRecentAuthWindow,
   recentAuthRefusalBody,
 } from "@/lib/recent-auth";
@@ -49,45 +50,62 @@ export async function requireRecentAuth(
 }
 
 /**
- * Whether a session may add a second factor (#4620 owner decision, 1 Dec
- * 2026, INV-AUTH-008).
+ * What adding or removing a factor needs from this session (#4620 owner
+ * decision of 1 Dec 2026, lane decision of 2 Dec 2026, INV-AUTH-008).
  *
- * A recent proof with an existing app or passkey always passes. A member who
- * already holds one must give that proof: a password sign-in or an open
- * session never adds a factor. A member who holds no step-up factor may
- * instead use a step-up stamp or a sign-in from the last five minutes, so a
- * passwordless account and an officer whose factors were reset can enrol.
+ * A recent proof with an existing factor always passes: an app, a passkey,
+ * or the emailed code that completed this sign-in. A member who holds an app
+ * or passkey is otherwise asked to confirm with it. A member whose factor is
+ * an emailed code that sign-in asks for (the club-wide module) must sign in
+ * again with it. A member who holds no factor may use a sign-in from the last
+ * five minutes, unless that sign-in's second step was a recovery code. A
+ * password confirmation or a recovery code never adds a factor for a holder.
  */
-export function enrolmentProofSatisfied(input: {
+export function enrolmentProofOutcome(input: {
   lastFactorProvedAt: unknown;
-  lastAuthenticatedAt: unknown;
   sessionIssuedAt: unknown;
+  signInSecondStep: unknown;
   holdsStepUpFactor: boolean;
+  holdsEmailCode: boolean;
   nowMs: number;
-}): boolean {
-  if (isWithinRecentAuthWindow(input.lastFactorProvedAt, input.nowMs)) return true;
-  if (input.holdsStepUpFactor) return false;
-  return (
-    isWithinRecentAuthWindow(input.lastAuthenticatedAt, input.nowMs) ||
-    isWithinRecentAuthWindow(input.sessionIssuedAt, input.nowMs)
-  );
+}): "ok" | "confirm" | "sign-in-again" {
+  if (isWithinRecentAuthWindow(input.lastFactorProvedAt, input.nowMs)) return "ok";
+  if (input.holdsStepUpFactor) return "confirm";
+  if (input.holdsEmailCode || input.signInSecondStep === "RECOVERY") {
+    return "sign-in-again";
+  }
+  return isWithinRecentAuthWindow(input.sessionIssuedAt, input.nowMs)
+    ? "ok"
+    : "sign-in-again";
+}
+
+/**
+ * An emailed code counts as a held factor when sign-in asks for it, which
+ * is under the club-wide two-factor module. With the module off it guards
+ * nothing at sign-in, so the member adds a factor as one who holds none.
+ */
+export function holdsEmailCodeFactor(
+  member: { twoFactorEnabled: boolean; twoFactorMethod: string | null },
+  moduleRequired: boolean,
+): boolean {
+  return moduleRequired && member.twoFactorEnabled && member.twoFactorMethod === "EMAIL";
 }
 
 /**
  * The check every route that adds or removes a factor calls, after its own
  * guard and before the body. Off, like `requireRecentAuth`, while officer
- * sign-in is off. The refusal is the same typed 403, so the confirm dialog
- * opens and the request is sent once more. The factor lookup is loaded only
- * when no recent factor proof is on the session, and only when the switch is
- * on.
+ * sign-in is off. A member the confirm dialog can help gets the typed 403 it
+ * recognises; anyone else is told to sign in again. The factor lookup is
+ * loaded only when no recent factor proof is on the session.
  */
 export async function requireEnrolmentProof(
   session: {
     user?: {
       id?: string | null;
-      lastAuthenticatedAt?: number | null;
       lastFactorProvedAt?: number | null;
       sessionIssuedAt?: number | null;
+      signInSecondStep?: string | null;
+      twoFactorRequired?: boolean | null;
     } | null;
   } | null,
   member: {
@@ -108,29 +126,32 @@ export async function requireEnrolmentProof(
   }
 
   const nowMs = Date.now();
-  const { lastAuthenticatedAt, lastFactorProvedAt, sessionIssuedAt } = session.user;
+  const { lastFactorProvedAt, sessionIssuedAt, signInSecondStep } = session.user;
   if (isWithinRecentAuthWindow(lastFactorProvedAt, nowMs)) {
     return { ok: true };
   }
 
-  const { memberHasAuthenticatorApp, memberHasPasskey } = await import(
-    "@/lib/session-reauth"
+  const { stepUpFactorsHeld } = await import("@/lib/session-reauth");
+  const holdsEmailCode = holdsEmailCodeFactor(
+    member,
+    session.user.twoFactorRequired === true,
   );
-  const holdsStepUpFactor =
-    memberHasAuthenticatorApp(member) || (await memberHasPasskey(member.id));
-  if (
-    enrolmentProofSatisfied({
-      lastFactorProvedAt,
-      lastAuthenticatedAt,
-      sessionIssuedAt,
-      holdsStepUpFactor,
-      nowMs,
-    })
-  ) {
-    return { ok: true };
-  }
+  const outcome = enrolmentProofOutcome({
+    lastFactorProvedAt,
+    sessionIssuedAt,
+    signInSecondStep,
+    holdsStepUpFactor: (await stepUpFactorsHeld(member)).length > 0,
+    holdsEmailCode,
+    nowMs,
+  });
+  if (outcome === "ok") return { ok: true };
   return {
     ok: false,
-    response: NextResponse.json(recentAuthRefusalBody(), { status: 403 }),
+    response: NextResponse.json(
+      outcome === "confirm"
+        ? recentAuthRefusalBody()
+        : enrolmentSignInAgainBody(holdsEmailCode),
+      { status: 403 },
+    ),
   };
 }

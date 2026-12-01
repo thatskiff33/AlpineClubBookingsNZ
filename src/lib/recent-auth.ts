@@ -21,10 +21,23 @@ export const REAUTH_FACTORS = ["TOTP", "PASSKEY", "PASSWORD"] as const;
 
 export type ReauthFactor = (typeof REAUTH_FACTORS)[number];
 
+/**
+ * The step-up factors a member can hold: an authenticator app and a passkey
+ * (INV-SSOT, INV-AUTH-008). The one list behind "holds a step-up factor"
+ * (`stepUpFactorsHeld`) and "this proof used an existing factor"
+ * (`reauthChallengeUsedFactor`). The password is offered only to a member
+ * who holds neither.
+ */
+export const STEP_UP_FACTORS = ["TOTP", "PASSKEY"] as const satisfies readonly ReauthFactor[];
+
+export type StepUpFactor = (typeof STEP_UP_FACTORS)[number];
+
 export function isReauthFactor(value: unknown): value is ReauthFactor {
-  return (
-    value === "TOTP" || value === "PASSKEY" || value === "PASSWORD"
-  );
+  return (REAUTH_FACTORS as readonly unknown[]).includes(value);
+}
+
+export function isStepUpFactor(value: unknown): value is StepUpFactor {
+  return (STEP_UP_FACTORS as readonly unknown[]).includes(value);
 }
 
 /**
@@ -42,12 +55,10 @@ export function sessionReauthChallengeFactor(token: string): ReauthFactor | null
 /**
  * Whether a step-up token was minted for an app or passkey proof, so it also
  * writes the factor-proof time that adding a factor reads (#4620 owner
- * decision, INV-AUTH-008). The password is offered only to a member with no
- * factor, so it never satisfies a factor holder.
+ * decision, INV-AUTH-008). A password step-up never satisfies a factor holder.
  */
 export function reauthChallengeUsedFactor(token: string): boolean {
-  const factor = sessionReauthChallengeFactor(token);
-  return factor === "TOTP" || factor === "PASSKEY";
+  return isStepUpFactor(sessionReauthChallengeFactor(token));
 }
 
 /**
@@ -61,6 +72,48 @@ export function stampProofTimes(
   const provedAt = Date.now();
   token.lastAuthenticatedAt = provedAt;
   if (usedFactor) token.lastFactorProvedAt = provedAt;
+}
+
+/** How a sign-in's second step was completed, kept on the session token. */
+export type SignInSecondStep = "TOTP" | "PASSKEY" | "EMAIL" | "RECOVERY";
+
+/**
+ * Record a sign-in challenge consume on the token (INV-AUTH-008). The kind is
+ * the hashed token's prefix, never a client field. An app or passkey writes
+ * both proof times. An emailed code writes only `lastFactorProvedAt`: it is a
+ * proof with an existing factor for adding one, never a step-up. A recovery
+ * code writes neither, so it never adds a factor or replaces the codes.
+ * Anything else (an enrolment code, an unprefixed token) changes nothing.
+ */
+export function recordSignInSecondStep(
+  token: Record<string, unknown>,
+  kind: string | null,
+): void {
+  const proof = recentAuthSignInProofFromChallengeKind(kind);
+  if (proof === null || !isSignInSecondStep(kind)) return;
+  token.signInSecondStep = kind;
+  if (recentAuthSignInCounts(proof, false)) stampProofTimes(token, true);
+  else if (proof === "email") token.lastFactorProvedAt = Date.now();
+}
+
+export function isSignInSecondStep(value: unknown): value is SignInSecondStep {
+  return value === "TOTP" || value === "PASSKEY" || value === "EMAIL" || value === "RECOVERY";
+}
+
+/** Adding a factor was refused and the confirm dialog cannot help: sign in again. */
+export const SIGN_IN_AGAIN_REQUIRED_CODE = "SIGN_IN_AGAIN_REQUIRED";
+
+/**
+ * The refusal for a member the confirm dialog cannot help (INV-AUTH-008): one
+ * who holds no factor, or whose only factor is an emailed code.
+ */
+export function enrolmentSignInAgainBody(holdsEmailCode: boolean) {
+  return {
+    code: SIGN_IN_AGAIN_REQUIRED_CODE,
+    error: holdsEmailCode
+      ? "To change your sign-in factors, sign out and sign in again with your emailed code, then do it within five minutes. If you can't, ask a club administrator to reset your factors."
+      : "To add a sign-in factor, sign out and sign in again, then add it within five minutes.",
+  } as const;
 }
 
 export function recentAuthRefusalBody() {

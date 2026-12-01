@@ -46,6 +46,7 @@ import { isKioskSessionMember } from "./session-idle-expiry";
 import { isSecondFactorEnrolled } from "./second-factor-enrolment";
 import {
   passwordSignInOwesStrongerFactor,
+  isSignInSecondStep,
   recentAuthSignInCounts,
 } from "./recent-auth";
 
@@ -281,6 +282,9 @@ export function applySessionTokenToUser(user: Session["user"], token: JWT): void
     Number.isFinite(token.lastFactorProvedAt)
   ) {
     user.lastFactorProvedAt = token.lastFactorProvedAt;
+  }
+  if (isSignInSecondStep(token.signInSecondStep)) {
+    user.signInSecondStep = token.signInSecondStep;
   }
   user.twoFactorRequired = Boolean(token.twoFactorRequired);
   user.officerTwoFactorRequired = token.officerTwoFactorRequired === true;
