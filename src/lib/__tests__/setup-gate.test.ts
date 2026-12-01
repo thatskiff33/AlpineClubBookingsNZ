@@ -47,7 +47,6 @@ import {
   resetSetupGateCache,
   SETUP_STATE_READ_TIMEOUT_MS,
   SETUP_STATE_TTL_MS,
-  SETUP_STATE_UNANSWERED_TTL_MS,
 } from "@/lib/setup-gate";
 import {
   buildSetupInProgressDocument,
@@ -592,8 +591,13 @@ describe("a cold start the database did not answer is retried within a second (#
     expect(response?.status).toBe(503);
   }
 
+  // "Within a few seconds" is the promise, so the clock moves a fixed two
+  // seconds rather than the constant's own value: stretching the short life
+  // back towards the full TTL fails these cases.
+  const RETRIED_WITHIN_MS = 2_000;
+
   function pastUnansweredTtl() {
-    vi.setSystemTime(Date.now() + SETUP_STATE_UNANSWERED_TTL_MS + 1);
+    vi.setSystemTime(Date.now() + RETRIED_WITHIN_MS);
   }
 
   it("retries a thrown cold-start read, stays closed meanwhile, and opens on a real answer", async () => {
