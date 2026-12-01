@@ -199,14 +199,14 @@ This file holds only the rules.
   one status-guarded claim.
 - **Changing a factor needs a recent proof with an existing factor**
   (`requireEnrolmentProof`): adding an app, passkey or emailed code, removing
-  a passkey, replacing recovery codes. Only an app or passkey proof writes
-  `lastFactorProvedAt`. Holding neither, a stamp or sign-in from the last five
-  minutes also passes. A session held for enrolment may still open the
-  confirm route.
+  a passkey, replacing recovery codes. An app or passkey proof, or an
+  emailed-code sign-in the module asked for, writes `lastFactorProvedAt`; a
+  recovery code or password never does. Holding no factor, a non-recovery
+  sign-in from the last five minutes passes.
 - **The confirm dialog accepts an authenticator-app code, a passkey once one
   exists (`INV-AUTH-009`), or the password only when the person has neither.**
   Never an emailed or recovery code. A failed proof counts toward the
-  two-factor lockout, or the password throttle for a password.
+  two-factor lockout or the password throttle.
 - **The confirm dialog replays the refused request once, body unchanged.**
 
 ## INV-AUTH-009

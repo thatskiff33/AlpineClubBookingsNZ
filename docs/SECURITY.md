@@ -656,18 +656,23 @@ free guessing oracle.
   #4620 turns the check on, none of them asks.
 - **Changing a factor asks for a fresh proof first (#4620 review).** Adding an
   authenticator app, a passkey or an emailed-code factor, removing a passkey,
-  or regenerating recovery codes needs a confirmation from the last five
-  minutes, made with a factor the member already holds. A
-  member with no app or passkey may instead use a sign-in from the last five
-  minutes, so an officer whose factors were reset can enrol straight after
-  signing in, by password, Google or emailed link. After that, they confirm
-  with their password; a member with no password signs out and back in. An
-  officer past grace can still open the dialog from the enrolment pages.
+  or regenerating recovery codes needs a proof from the last five minutes,
+  made with a factor the member already holds. For an app or a passkey that
+  is "Confirm it's you" with it. For an emailed code that the club-wide
+  two-factor module asks for at sign-in, it is a sign-in completed with that
+  code; the dialog cannot take an emailed code, so the member is told to sign
+  in again. A password confirmation never stands in for a factor. A member
+  with no factor may instead use a sign-in from the last five minutes, so an
+  officer whose factors were reset can enrol straight after signing in, by
+  password, Google or emailed link; once that sign-in is older, they are told
+  to sign in again. An emailed code that sign-in never asks for (module off)
+  guards nothing, so its holder enrols as a member with no factor.
   `factor-change-proof-census.test.ts` lists every route that changes a factor
-  and fails when one does not ask.
+  and fails when one does not ask, or does not return the refusal.
 - **A recovery code signs a member in but does not let them change their
-  factors.** It writes no stamp, and the dialog accepts only the app or a
-  passkey from someone who holds one. So an officer who lost their
+  factors.** It writes no stamp and no factor time, the session records that
+  its sign-in used one, and the dialog accepts only the app or a passkey from
+  someone who holds one. So an officer who lost their
   authenticator app and signed in with a recovery code cannot add a passkey
   or regenerate their codes themselves. The way back is the factor reset
   under [Officer two-factor](#officer-two-factor-4618): another Full Admin's

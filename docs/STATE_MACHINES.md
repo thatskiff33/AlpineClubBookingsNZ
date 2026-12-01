@@ -6420,6 +6420,8 @@ password sign-in, no authenticator factor still owed -> lastAuthenticatedAt = no
 authenticator-app or passkey challenge consumed -> lastAuthenticatedAt = now
 authenticator-app enrolment (challenge kind TOTP_ENROLMENT) -> sign-in finished, stamp unchanged
 emailed link, Google, recovery code, or emailed code -> stamp unchanged
+emailed-code sign-in challenge -> lastFactorProvedAt = now, stamp unchanged
+every sign-in challenge (app, passkey, emailed code, recovery code) -> signInSecondStep = its kind, from the hashed prefix
 a challenge with no proof prefix -> stamp unchanged
 session.update carrying lastAuthenticatedAt or a proof kind -> ignored
 step-up proof accepted -> server mints SessionReauthChallenge (keyed hash, two minutes, one member)
@@ -6436,10 +6438,12 @@ wrong password proofs -> the existing per-account password throttle
 requireRecentAuth -> pass while the stamp is at most 5 minutes old; otherwise 403 REAUTH_REQUIRED
 add an app, passkey or emailed-code factor, remove a passkey, or regenerate recovery codes -> requireEnrolmentProof
   lastFactorProvedAt at most 5 minutes old -> pass
-  app or passkey held, only a password stamp or a fresh sign-in -> 403 REAUTH_REQUIRED (#4620 decision)
-  no app and no passkey held, stamp or sign-in at most 5 minutes old -> pass
-  otherwise -> 403 REAUTH_REQUIRED; the enrolment pages may still reach /api/auth/reauth
-  signed in with a recovery code, app or passkey still stored -> no stamp, so 403; the way back is the factor reset
+  app or passkey held, otherwise -> 403 REAUTH_REQUIRED; the dialog offers that factor (#4620 decision)
+  emailed code held and asked at sign-in (club-wide module), otherwise -> 403 SIGN_IN_AGAIN_REQUIRED
+  signInSecondStep RECOVERY -> 403 SIGN_IN_AGAIN_REQUIRED, never a pass
+  no factor held, sign-in at most 5 minutes old -> pass; a password confirmation alone -> 403 SIGN_IN_AGAIN_REQUIRED
+  signed in with a recovery code -> refused until a proof with a factor; otherwise the way back is the factor reset
+  the enrolment pages may still reach /api/auth/reauth
 the dialog replays the refused request once, body unchanged; a second refusal is not replayed
 ```
 
@@ -6447,10 +6451,12 @@ To verify: `recent-auth.test.ts` (the window on the frozen clock, the typed
 refusal, and an emailed-link session with no stamp), `auth-session-refresh.test.ts`
 (a client-supplied stamp is ignored; a password or authenticator app writes it;
 an emailed link, Google, a recovery code, an emailed code, and an app
-enrolment do not; a consumed reauthentication challenge refreshes it),
+enrolment do not; a consumed reauthentication challenge refreshes it; an
+emailed code writes only the factor time),
 `enrolment-step-up.test.ts` (changing a factor without a recent proof is
-refused), `factor-change-proof-census.test.ts` (every route that changes a
-factor asks), `session-reauth.test.ts` (an emailed code is
+refused, including after a recovery-code sign-in or, for an emailed-code
+member, a password confirmation), `factor-change-proof-census.test.ts` (every
+route that changes a factor asks and returns the refusal), `session-reauth.test.ts` (an emailed code is
 refused and a failed proof counts), `session-reauth.realdb.test.ts` (two
 concurrent consumes, one success), `confirm-its-you-dialog.test.tsx` (the
 replay is once, body unchanged), and `webauthn.realdb.test.ts` (one of two
@@ -6477,7 +6483,7 @@ enrolled -> reset: another Full Admin after step-up, or `auth:reset-factors`
 reset -> gated: the next sign-in of a required officer; no new grace period
 reset -> in grace: a member reset before the rule reached them, on first exposure
 reset -> enrolled: enrolment from a session issued after the reset; an older session gets 409
-  enrolling also needs a recent proof (INV-AUTH-008): a sign-in from the last 5 minutes, or a password confirmation
+  enrolling also needs a recent proof (INV-AUTH-008): with no factor held, a sign-in from the last 5 minutes
 required -> not required: the role or policy goes, or the member can no longer sign in
 enrolled, any sign-in -> challenge owed until an app code, a passkey or a recovery code passes (ALP-810)
 challenge owed, a factor held -> no new factor enrolled until it passes; nothing held -> enrolment open (ALP-810)
