@@ -35,6 +35,15 @@ export async function accountCreditNoteReadingIsCurrent(creditNoteId: string, re
 export type CountedNoteRow = { active: boolean; metadata: unknown };
 
 /**
+ * #5466 (`INV-SSOT`): the roles of a payment's own links through which it counts
+ * a note directly - its refund note, then its account-credit note. The recount
+ * reads the note being synced through them, and the links' decision
+ * (`decideLinkedRefundedTotalCents`) its earlier notes; a note counted through
+ * one is added by no allocation.
+ */
+export const COUNTED_NOTE_ROLES = [REFUND_CREDIT_NOTE_LINK_WHERE.role, ACCOUNT_CREDIT_NOTE_ROLE] as const;
+
+/**
  * #4288, #4347: whether a payment's rows for the note still count it, or null
  * when it has none (the caller falls back to the reading). The first row - the
  * refund-note row when there is one - must be active, and no row may record
@@ -55,7 +64,7 @@ export function countedNoteRowsCount(rows: readonly CountedNoteRow[] = []): bool
  */
 export async function readCountedNoteRows(creditNoteId: string, paymentIds: readonly string[], db: LinkReader) {
   const byPayment = new Map<string, CountedNoteRow[]>();
-  for (const role of [REFUND_CREDIT_NOTE_LINK_WHERE.role, ACCOUNT_CREDIT_NOTE_ROLE] as const) {
+  for (const role of COUNTED_NOTE_ROLES) {
     for (const [paymentId, row] of await readRefundNoteRowsByPayment(creditNoteId, paymentIds, db, role)) byPayment.set(paymentId, [...(byPayment.get(paymentId) ?? []), row]);
   }
   return byPayment;

@@ -2206,11 +2206,10 @@ through `decideLinkedRefundedTotalCents`) finds every payment's modification
 notes by its Xero invoice, whatever its source. The inbound sync links an
 edit's note and its allocation to the edit, not the payment, so before #4444 a
 later note's recount dropped a card payment's earlier edit notes and raised a
-false refund-ledger-divergence alert. Each note id counts once across
-payments: a note any payment links as its own refund or account note, with an
-amount the recount could read, is not added again by an allocation, to that
-payment's invoice or another's (#5466). A direct link outranks an allocation,
-so the note counts on the payment it is linked to.
+false refund-ledger-divergence alert. A direct link outranks an allocation
+(#5466): a note any payment links as its own refund or account note, with an
+amount the recount could read, is added by no allocation, to that payment's
+invoice or another's, so it counts on the payment it is linked to.
 
 **The cap (owner decision, 23 Nov 2026, on
 [#4444](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/4444)).** A
@@ -2241,6 +2240,13 @@ payment and allocated to another payment's invoice counted on both, which for
 a bank transfer could overstate the second payment's refunded total up to its
 amount paid. A direct link whose amount cannot be read counts nothing, so the
 allocation still counts the note once.
+
+Stated limits. A note linked directly to two payments still counts on each, as
+before #5466; its own sync counts it on neither (the recount's long-standing
+"multiple local payments" skip) and, since #5466, not by an allocation either.
+And a writer that turns a payment's direct link on or off (a refund-note
+repair, a withdrawn resolve) recounts only that payment: another payment whose
+invoice carries the note's allocation takes the change at its next recount.
 
 Pinned by `xero-credit-note-repairs.test.ts`,
 `card-recount-earlier-edit-note.realdb.test.ts`,

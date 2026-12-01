@@ -17,6 +17,7 @@ import { PaymentTransactionKind, type PaymentSource, type PaymentStatus, type Pr
 import { prisma } from "@/lib/prisma";
 import { type CreditNoteAllocationCents, getJsonRecord, getRefundContributionCentsFromCreditNoteMetadata, sumAppliedCentsByCreditNote } from "./amounts";
 import { isIncludedRefundCreditNoteStatus } from "@/lib/xero-refund-note-status";
+import { COUNTED_NOTE_ROLES } from "@/lib/xero-account-credit-note-reading";
 import { invoiceCorrectionNoteIds, noCashModificationNoteIds } from "./account-credit-modification-notes";
 import { readRefundRequestPaidBackCentsByPaymentId } from "./refund-request-paid-back";
 import { readFailedCardRefundRecountCentsByPayment, readFailedCardRefundRecountCentsIn } from "./failed-card-refund-recount";
@@ -25,9 +26,6 @@ import { CLEARING_ALLOCATION_LINK_WHERE, distinctClearingAllocations, NOTE_ALLOC
 import { decisionInvoiceIdsOf } from "./bank-transfer-payment-of-invoice";
 
 type Store = Prisma.TransactionClient;
-
-/** A payment's own credit-note links, each counted by its amount (the direct links). */
-const DIRECT_REFUND_NOTE_ROLES = ["REFUND_CREDIT_NOTE", "ACCOUNT_CREDIT_NOTE"] as const;
 
 /** A payment's rows as `receiptCountsInvoiceCorrections` reads them. */
 export type ReceiptRow = { kind: PaymentTransactionKind; source: PaymentSource; status: PaymentStatus; reason: string | null };
@@ -100,7 +98,7 @@ export async function decideLinkedRefundedTotalCents(
         localModel: "Payment",
         localId: { in: paymentIds },
         xeroObjectType: "CREDIT_NOTE",
-        role: { in: [...DIRECT_REFUND_NOTE_ROLES] },
+        role: { in: [...COUNTED_NOTE_ROLES] },
         active: true,
       },
       select: { localId: true, xeroObjectId: true, metadata: true },
@@ -279,7 +277,7 @@ async function directlyCountedCreditNoteIds(creditNoteIds: readonly string[], st
     where: {
       localModel: "Payment",
       xeroObjectType: "CREDIT_NOTE",
-      role: { in: [...DIRECT_REFUND_NOTE_ROLES] },
+      role: { in: [...COUNTED_NOTE_ROLES] },
       xeroObjectId: { in: [...creditNoteIds] },
       active: true,
     },
