@@ -3129,9 +3129,10 @@ never writes:
   less than both the row and its charge.** **Paid another way** says "reads as
   holding less than both this refund and its charge" and the row's note names
   procedure C. Lowering the row to its charge (A) would not settle it, and the
-  figures do not say which of them is wrong. The tests reach it two ways: an
-  open hand-back on the booking counted first, and a payment's refunded total
-  read above its charges' refunds. Settling it is #5656. Until that ships, no
+  figures do not say which of them is wrong. The tests reach it only by setting
+  the figures directly, two ways: an open hand-back on the booking counted
+  first, and a payment's refunded total read above its charges' refunds.
+  Whether the app itself can produce it, and settling it, are #5656. Until that ships, no
   procedure writes it: take the report to the club's owner, and pay nothing
   until that is decided.
 - **A group refund that names a card payment other than the organiser's**, or

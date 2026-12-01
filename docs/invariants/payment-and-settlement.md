@@ -4308,7 +4308,7 @@ Proven by `cancellation-credit-event.realdb.test.ts` and `member-credit.test.ts`
   the cents the row stops owing leave it (part withdrawal, no cash), so the
   nightly money check agrees. Refused on a reservation or prior disagreement.
 - **A, owed lowered.** A superseded refund whose charge holds less than it
-  owes (its payment no less), with no plan or one unsent slice there, drops
+  owes (payment not below charge), with no plan or one unsent slice there, drops
   to what the charge holds; `supersededCloseShortfall` routes the close, the
   hint and A. Only where Stripe's refunds on the charge are the app's and
   total its refunded figure, no failed-later refund is unpaid, and "Paid

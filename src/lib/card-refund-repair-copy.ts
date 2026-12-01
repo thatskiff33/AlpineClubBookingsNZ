@@ -43,9 +43,10 @@ export const SUPERSEDED_CHARGE_GAP_CLOSE_REFUSAL = `This superseded payment's re
  * the row's own unsent amount and its charge (`supersededCloseShortfall`:
  * `payment-short`). Lowering the row to its charge (A) would not settle it,
  * and the figures do not say which of them is wrong, so the row is reported
- * (C) and settling it is #5656. Only what the figures show is said: the one
- * cause a test reaches on a real database is a payment's refunded total read
- * above its charges' refunds.
+ * (C) and settling it is #5656. Only what the figures show is said: the tests
+ * reach the state only by setting the figures directly (an open hand-back
+ * counted first, or a payment's refunded total read above its charges'
+ * refunds), so no cause is named to the officer.
  */
 export const SUPERSEDED_PAYMENT_GAP_CLOSE_REFUSAL = `This superseded payment's refund cannot be closed here: its payment as a whole reads as holding less than both this refund and its charge, and the figures do not say which is wrong. Do not pay it yet (issue #5656). ${askDeveloper("C")}`;
 
