@@ -287,10 +287,16 @@ the original card (#5303). So does the **Return method** choice when moving a
 linked booking, and the offer's own sentence about where the money goes; where
 that one choice covers a card booking and a bank-transfer booking, it names
 both.
-Pay it and mark it paid back as above (#5290), then record the refund in Xero
-against the change's credit note. In the club's books the money the member
-first paid shows in Stripe clearing with no Stripe payment to match it, so the
-clearing report lists it for the treasurer to match by hand.
+Pay it and mark it paid back as above (#5290), noting the bank payment on the
+task, then record the refund in Xero against the change's credit note. In the
+club's books the money the member first paid shows in Stripe clearing with no
+Stripe payment to match it, so the clearing report lists it for the treasurer
+to match by hand.
+
+**A task raised before this release may already have been paid.** Until now
+this guide said to pay such a task and leave it open. Check the task's note,
+Xero and the bank first; if it was paid, just mark it paid back without paying
+again, and note the bank payment (date and reference) on the task.
 
 While such a task is open, its amount counts as already promised back. A later
 change or a cancellation of the same booking refunds only what is left of the

@@ -403,7 +403,7 @@ export async function chooseEditReviewSettlementRoute({
    * not exist.
    */
   // #3536 (`INV-SSOT`): this payment and the card-or-by-hand test are shared with
-  // `editReviewRefundIsPaidBackByHand`, which decides whether the settle queue asks cash-or-bank.
+  // `editReviewRefundIsPaidBackByHand`, the complement a screen asking cash-or-bank must use.
   const settlementPayment = editReviewRefundSettlementPayment(task);
   const settlementPaymentId = settlementPayment?.id ?? null;
 

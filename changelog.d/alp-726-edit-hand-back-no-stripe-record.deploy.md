@@ -1,0 +1,11 @@
+## Who
+
+officer
+
+## What to do
+
+After the deploy, the treasurer reviews every open bank-transfer refund task raised before this release on a card booking Stripe has no record of, since until now the guide said to pay such a task and leave it open. For each one, check the task's note, Xero and the club's bank account for a refund already sent; if it was paid, mark it paid back without paying again and note the bank payment (date and reference) on the task; if not, pay it, then mark it paid back.
+
+## How to check it worked
+
+No refund task raised before this release for such a booking is still open after the member was paid, and each one closed this way names its bank payment in its note.

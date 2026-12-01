@@ -589,7 +589,8 @@ export function editReviewRefundGoesBackOnCard(payment: { source: string | null;
  * #3536: a refund on this review would be paid back by hand - the
  * `local-allocation` route - because the money behind it did not go out on a
  * card. Only the officer knows whether that hand-back was cash or a bank
- * transfer, so this is where the screen asks.
+ * transfer. No screen calls it today (the settle queue sends the officer's
+ * answer and the route decides); it pins the complement a screen must ask.
  */
 export function editReviewRefundIsPaidBackByHand(
   task: Parameters<typeof editReviewRefundSettlementPayment>[0],

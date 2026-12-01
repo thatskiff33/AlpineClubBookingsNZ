@@ -4783,28 +4783,27 @@ and what the primary invoice bills), **`INV-PAY-136`** (the edit's claim),
 **Related: `INV-PAY-160`** (the hand-back it closes), **`INV-PAY-117`** (the
 edit's by-hand refund).
 
-- **The treasurer closes an edit's hand-back on a card payment Stripe has no
-  record of by Mark paid back, and the refund shows once in each record**
-  (#5290, owner decision of 22 Nov 2026).
-- **The payment.** The refund allocator places the refund on the payment's
-  captured rows. For a hand-back, a payment with none first gets one captured
-  PRIMARY card row naming no intent, from its own figures
-  (`unevidencedCardCaptureRow`, `seedUnevidencedCardRow`), under the Payment
-  lock the allocator holds; never a joiner's mirror of an organiser's card
-  payment. `reconcilePaymentAggregates` derives `refundedAmountCents` from
-  rows, so a recount keeps the refund. Other allocations still refuse such a
-  payment.
+- **A by-hand refund on a card payment with no card to refund closes by Mark
+  paid back, and shows once in each record** (#5290, owner decision of 22 Nov
+  2026). That covers an edit's hand-back, a cancellation's hand-back and an
+  edit's account credit. One rule says there is no card:
+  `bookingHasCardToRefund` (a joiner paid by the organiser's card has one).
+- **The payment.** An allocation given a journal first writes, for a succeeded
+  card payment with no captured rows (an unpaid ask does not count), one
+  captured card row naming no intent from its own figures
+  (`unevidencedCardCaptureRow`), under the Payment lock it holds. A recount
+  derives the refund from rows, so it keeps it. Without a journal, such a
+  payment is refused, as a cancellation as account credit still is.
+- **The journal.** That row's receipt posts in the same transaction, keyed by
+  its row, in Stripe clearing for the clearing report to match. Whoever posts
+  such a receipt first collects what the charge still owes; R14 is funded from
+  the rest.
 - **The booking ledger.** The completion posts one `BANK_REFUND` line
-  (`handBackHasNoCardRefund`): no card refund row will ever post that money.
-- **The journal.** A card receipt whose row names no intent is keyed by its row
-  (`bookingReceiptEventKey`) and booked to Stripe clearing, so the clearing
-  report shows it as money to match. The completion posts that receipt,
-  collecting what the charge still owes, then funds R14 from the rest, paying
-  the hand-back's R05.
-- **An edit financial review** on such a payment is paid back by hand
-  (`local-allocation`): the route asks the edit's own test,
-  `editRefundHasCardToReturnTo`.
+  (`handBackHasNoCardRefund`). An edit's hand-back on a card payment counts as
+  raised, so a later card capture does not change it.
+- **Limit.** The receipt is dated when the row is written, not when the member
+  paid.
 - No new lock, key or order (`INV-LOCK-001` through `INV-LOCK-003`).
 - Proven by `edit-hand-back-no-stripe-record.test.ts`,
-  `member-money-receipts.test.ts`, `booking-payment-state.test.ts` and
-  `modification-refund-prepersist.realdb.test.ts`.
+  `member-money-receipts.test.ts`, `member-money-capture-writer-census.test.ts`
+  and `modification-refund-prepersist.realdb.test.ts`.
