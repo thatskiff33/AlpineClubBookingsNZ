@@ -106,7 +106,7 @@ function zeroDollarBooking(overrides: {
 }
 
 const adjust = (booking: LoadedBookingForModify, priceDiffCents: number, changeFeeCents = 0) =>
-  applyPaymentAdjustments(tx, { reduction: noReductionAgainstUnpaidAsk((priceDiffCents) + (changeFeeCents)),
+  applyPaymentAdjustments(tx, { settlementOptions: null, reduction: noReductionAgainstUnpaidAsk((priceDiffCents) + (changeFeeCents)),
     booking,
     priceDiffCents,
     changeFeeCents,

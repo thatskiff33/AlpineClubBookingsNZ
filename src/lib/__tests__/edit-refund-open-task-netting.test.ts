@@ -128,7 +128,7 @@ describe("a later edit sizes its refund net of an open task (scenario B: $300 ->
   });
 
   it("applyPaymentAdjustments' untiered arm refunds $100, not $200", async () => {
-    const result = await applyPaymentAdjustments(store(20000) as never, { reduction: noReductionAgainstUnpaidAsk(-20000),
+    const result = await applyPaymentAdjustments(store(20000) as never, { settlementOptions: null, reduction: noReductionAgainstUnpaidAsk(-20000),
       booking: paidBooking(25000) as never,
       priceDiffCents: -20000,
       changeFeeCents: 0,

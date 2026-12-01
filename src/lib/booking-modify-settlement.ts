@@ -129,6 +129,31 @@ export type PaymentAdjustmentResult = {
 } & UnpaidAskSettlement; // #3954: what the reduction did to the unpaid ask
 
 /**
+ * PR #5634 review (`INV-MOD-064`): how the applied-credit give-back is sized.
+ * Wherever #3809's give-back runs, the caller hands over its settlement options
+ * (null where nothing captured comes back), so the give-back's card basis is
+ * the options' own (`reductionCardBasisCents`), the one the preview bound; no
+ * caller can leave it to a second basis rule. Only a caller that returns the
+ * applied credit itself may omit them.
+ */
+type PaymentAdjustmentGiveBackSizing =
+  | {
+      settlementOptions: BookingModificationSettlementOptions | null;
+      appliedCreditReturnedByCaller?: false;
+    }
+  | {
+      settlementOptions?: BookingModificationSettlementOptions | null;
+      /**
+       * #3827 (owner decision D-3813-5): the caller returns the applied credit
+       * itself, in full and untiered - a guest's acceptance re-price, which is not
+       * a cancellation - so #3809's tiered give-back below must not also run, or
+       * the credit would come back twice (or tiered, against the decision).
+       * Every ordinary edit door omits it and keeps #3809's give-back.
+       */
+      appliedCreditReturnedByCaller: true;
+    };
+
+/**
  * #3653 (`INV-PAY-114`): the refusal an edit that raises the price of a booking
  * the organiser paid for by card meets, or null. One predicate for the save
  * (`applyPaymentAdjustments`) and the quote that previews it, so the quote
@@ -199,20 +224,11 @@ export async function applyPaymentAdjustments(
     changeFeeCents: number;
     /** #3954: the caller's ONE read of the unpaid ask, which its options were sized on. */
     reduction: ReductionAgainstUnpaidAsk;
-    settlementOptions?: BookingModificationSettlementOptions | null;
     settlementMethod?: BookingModificationSettlementMethod;
     /** #3809: the club's day, the tier boundary of a credit-paid booking's give-back. */
     todayAtClub: CalendarDate;
     /** #3809: resolved before the transaction, for the give-back's ledger lock. */
     format: ClubFormat;
-    /**
-     * #3827 (owner decision D-3813-5): the caller returns the applied credit
-     * itself, in full and untiered - a guest's acceptance re-price, which is not
-     * a cancellation - so #3809's tiered give-back below must not also run, or
-     * the credit would come back twice (or tiered, against the decision).
-     * Every ordinary edit door omits it and keeps #3809's give-back.
-     */
-    appliedCreditReturnedByCaller?: boolean;
     /**
      * #3750 (F2 on #3955): the caller already charged the cancellation tier in
      * its change fee (a finished-stay correction), so the applied-credit
@@ -223,7 +239,7 @@ export async function applyPaymentAdjustments(
     /** #3954 x #3750: the caller records the fee on the amount owed (`recordFinishedStayFeeOwed`). */
     changeFeeRecordedByCaller?: boolean;
     primaryInvoiceRaisedMessage?: string; // #3980: the claim's refusal, in the caller's words
-  },
+  } & PaymentAdjustmentGiveBackSizing,
 ): Promise<PaymentAdjustmentResult> {
   // #3949 review round 5: the one place a price change is refused mid group cancel (every door settles through here).
   await refuseOrganiserBankChildPriceChangeInGroupCancel(tx, booking, { priceDiffCents, changeFeeCents });
@@ -278,7 +294,7 @@ export async function applyPaymentAdjustments(
       ? await giveBackPaidReductionCredit(tx, {
           booking,
           reductionCents: -netAmountCents,
-          cardBasisCents: reductionCardBasisCents(settlementOptions, { booking, netChargeCents: netAmountCents, refundableCashCents: remainingRefundableCents }),
+          cardBasisCents: reductionCardBasisCents(settlementOptions),
           todayAtClub,
           format,
           untiered: reductionUntiered,
