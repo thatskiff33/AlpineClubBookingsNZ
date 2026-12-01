@@ -218,7 +218,7 @@ export function SiteContentPanel() {
       {SECTIONS.map((section) => (
         <Card key={section.key}>
           <CardHeader>
-            <CardTitle>{section.title}</CardTitle>
+            <CardTitle headingLevel={2}>{section.title}</CardTitle>
             <CardDescription>
               {section.description} Last saved:{" "}
               {formatUpdatedAt(updatedAt[section.key])}

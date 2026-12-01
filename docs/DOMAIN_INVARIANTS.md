@@ -395,6 +395,9 @@ Prefix `INV-PAY`.
 | `INV-PAY-163` | An unlinked Internet Banking increase is asked, billed on the primary invoice |
 | `INV-PAY-164` | A batch reversal takes back only imported bookings nobody touched |
 | `INV-PAY-165` | An imported booking's refund may be given as credit, by an officer |
+| `INV-PAY-166` | The booking money censuses run nightly, read-only; each disagreement alerts once |
+| `INV-PAY-167` | Overpayment-backed credit is allocated at spend, handed back at restore |
+| `INV-PAY-168` | A refused overpayment spend or return stops for finance, flagged |
 | `INV-PAY-031` | Organiser-pays settlement applies only if payment matches the settleable children |
 | `INV-PAY-032` | Group children confirmed before payment have a reaper releasing beds and notifying |
 | `INV-PAY-033` | Reverted group children end terminally: a second reap window cancels once |
@@ -791,6 +794,7 @@ Prefix `INV-ADDPAY`.
 | `INV-ADDPAY-050` | Earlier credit releases are asked for in audited, switchable batches |
 | `INV-ADDPAY-051` | An unchaseable released-credit request fails closed to the officers |
 | `INV-ADDPAY-052` | A release on an unpaid edit request merges into one request |
+| `INV-ADDPAY-053` | A booking settled by a deposit owes one dated balance request |
 
 ## Analytics And Privacy
 
@@ -995,6 +999,7 @@ File: [`invariants/integrations.md`](invariants/integrations.md). Prefix
 | `INV-INT-045` | A deduction of noted credit corrects its Xero note once |
 | `INV-INT-046` | An owed alert the database refuses is spooled, then sent once |
 | `INV-INT-047` | A relay service report acts only when declared, connected and authenticated |
+| `INV-INT-048` | A mailbox bounce acts only for an email sent to that address |
 
 ## Operations
 
@@ -1108,6 +1113,7 @@ headings the index keeps verbatim.
 | `INV-AUTH-012` | Officers use an app or passkey after grace |
 | `INV-AUTH-013` | Password work off the event loop; unusable placeholders; proof-time upgrade; refusal top-up |
 | `INV-AUTH-014` | An authenticator code is accepted once, by one guarded claim |
+| `INV-AUTH-015` | Email single-use links built on configured origin; templates place them alone |
 
 ## AI App Connections
 

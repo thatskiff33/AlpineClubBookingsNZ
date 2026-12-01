@@ -1,0 +1,10 @@
+From: Member <member@example.com>
+To: bookings@club.example.org
+Subject: Automatic reply: Your booking is confirmed
+Auto-Submitted: auto-replied
+In-Reply-To: <0f6b2a1c-postfix-sample@club.example.org>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+
+I am away until Monday. Status: 5.1.1 Action: failed
+Message-ID: <0f6b2a1c-postfix-sample@club.example.org>

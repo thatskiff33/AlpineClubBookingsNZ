@@ -12,8 +12,10 @@ on:
       - "scripts/sync-user-guide-wiki.mjs"
       - ".github/workflows/wiki-sync.yml"
 
+# Read-only by default (#5613). Only `sync`, which pushes to the wiki, is
+# granted write.
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: wiki-sync
@@ -23,6 +25,12 @@ jobs:
   sync:
     runs-on: ubuntu-26.04
     timeout-minutes: 10
+    # The wiki clone and push below authenticate with this job's GITHUB_TOKEN
+    # (no deploy key or personal token), and pushing needs `contents: write`:
+    # the same grant the whole workflow held before #5613. The job runs only
+    # `main`'s own sync script.
+    permissions:
+      contents: write
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7

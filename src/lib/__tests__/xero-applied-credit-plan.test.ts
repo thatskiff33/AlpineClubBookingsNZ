@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import {
+  AppliedCreditReplanDivergedError,
+  assertPlanKeepsCommittedSlices,
   fillLotsInOrder,
   freeCreditLots,
   planAppliedCreditAllocation,
@@ -14,7 +16,7 @@ type CreditLotRow = Parameters<typeof freeCreditLots>[0][number];
  * function the engine and the early warning share (`INV-SSOT`).
  */
 
-const lot = (id: string, amountCents: number, xeroCreditNoteId: string | null = null): CreditLotRow => ({ id, amountCents, type: "CANCELLATION_REFUND", xeroCreditNoteId, openingCreditBatchId: null });
+const lot = (id: string, amountCents: number, xeroCreditNoteId: string | null = null): CreditLotRow => ({ id, amountCents, type: "CANCELLATION_REFUND", xeroCreditNoteId, openingCreditBatchId: null, xeroCashCreditId: null });
 
 describe("freeCreditLots (#4220)", () => {
   it("takes each lot's slices and its note's write-down, the write-down once per note, oldest lot first", () => {
@@ -25,13 +27,13 @@ describe("freeCreditLots (#4220)", () => {
     );
     // a: 5,000 - 1,000 slices = 4,000, all of it written down; b: the other 2,000 of N's write-down.
     expect(free).toEqual([
-      { memberCreditId: "b", creditType: "CANCELLATION_REFUND", openingCredit: false, xeroCreditNoteId: "N", remainingCents: 2_000 },
-      { memberCreditId: "c", creditType: "CANCELLATION_REFUND", openingCredit: false, xeroCreditNoteId: null, remainingCents: 3_000 },
+      { memberCreditId: "b", creditType: "CANCELLATION_REFUND", openingCredit: false, xeroCreditNoteId: "N", xeroCashCreditId: null, remainingCents: 2_000 },
+      { memberCreditId: "c", creditType: "CANCELLATION_REFUND", openingCredit: false, xeroCreditNoteId: null, xeroCashCreditId: null, remainingCents: 3_000 },
     ]);
   });
 
   it("flags a lot an opening-credit batch posted, and no other (#4988)", () => {
-    const opening: CreditLotRow = { id: "o", amountCents: 1_000, type: "ADMIN_ADJUSTMENT", xeroCreditNoteId: null, openingCreditBatchId: "batch" };
+    const opening: CreditLotRow = { id: "o", amountCents: 1_000, type: "ADMIN_ADJUSTMENT", xeroCreditNoteId: null, openingCreditBatchId: "batch", xeroCashCreditId: null };
     const free = freeCreditLots([opening, lot("c", 500)], new Map(), new Map());
     expect(free.map((l) => [l.memberCreditId, l.openingCredit])).toEqual([["o", true], ["c", false]]);
   });
@@ -61,6 +63,8 @@ describe("the planner is its fill, refused on a shortfall (#4220)", () => {
       creditType: types[next(1)]!,
       openingCredit: next(3) === 0,
       xeroCreditNoteId: next(2) === 0 ? null : `note_${index}`,
+      // #5204: some lots backed by an overpayment or prepayment.
+      xeroCashCreditId: next(3) === 0 ? `cash_${index}` : null,
       // Zero and negative free credit too: the fill skips them, as the planner always did.
       remainingCents: next(10_000) - 500,
     }));
@@ -82,20 +86,48 @@ describe("the planner is its fill, refused on a shortfall (#4220)", () => {
       return;
     }
     const plan = planAppliedCreditAllocation(lots, applied, CLUB_FORMAT_TEST);
+    // #5204: a backed lot's share is allocated from its document, never a note and never minted.
+    expect(plan.cashSlices).toEqual(
+      slices.filter((s) => s.lot.xeroCashCreditId).map((s) => ({ memberCreditId: s.lot.memberCreditId, xeroCashCreditId: s.lot.xeroCashCreditId, amountCents: s.amountCents })),
+    );
     expect(plan.noteAllocations).toEqual(
-      slices.filter((s) => s.lot.xeroCreditNoteId).map((s) => ({ memberCreditId: s.lot.memberCreditId, xeroCreditNoteId: s.lot.xeroCreditNoteId, amountCents: s.amountCents })),
+      slices.filter((s) => !s.lot.xeroCashCreditId && s.lot.xeroCreditNoteId).map((s) => ({ memberCreditId: s.lot.memberCreditId, xeroCreditNoteId: s.lot.xeroCreditNoteId, amountCents: s.amountCents })),
     );
     expect(plan.mintSlices).toEqual(
-      slices.filter((s) => !s.lot.xeroCreditNoteId).map((s) => ({ memberCreditId: s.lot.memberCreditId, creditType: s.lot.creditType, openingCredit: s.lot.openingCredit, amountCents: s.amountCents })),
+      slices.filter((s) => !s.lot.xeroCashCreditId && !s.lot.xeroCreditNoteId).map((s) => ({ memberCreditId: s.lot.memberCreditId, creditType: s.lot.creditType, openingCredit: s.lot.openingCredit, amountCents: s.amountCents })),
     );
+    expect(plan.mintTotalCents).toBe(plan.mintSlices.reduce((sum, m) => sum + m.amountCents, 0));
     expect(plan.coveredCents).toBe(applied);
   });
 
   it("reports a shortfall as outstanding where the planner refuses, with the same message as before", () => {
-    const lots: AppliedCreditLot[] = [{ memberCreditId: "a", creditType: "CANCELLATION_REFUND", openingCredit: false, xeroCreditNoteId: "NA", remainingCents: 4_000 }];
+    const lots: AppliedCreditLot[] = [{ memberCreditId: "a", creditType: "CANCELLATION_REFUND", openingCredit: false, xeroCreditNoteId: "NA", xeroCashCreditId: null, remainingCents: 4_000 }];
     expect(fillLotsInOrder(lots, 5_000)).toEqual({ slices: [{ lot: lots[0], amountCents: 4_000 }], outstanding: 1_000 });
     expect(() => planAppliedCreditAllocation(lots, 5_000, CLUB_FORMAT_TEST)).toThrow(
       "Applied credit $50.00 exceeds available credit-lot remaining by $10.00 — member-credit ledger inconsistency",
     );
+  });
+});
+
+describe("overpayment-backed lots (#5204)", () => {
+  const backed = (id: string, amountCents: number): CreditLotRow => ({ ...lot(id, amountCents), type: "ADMIN_ADJUSTMENT", xeroCashCreditId: `cash_${id}` });
+
+  it("carries a lot's backing through its free credit, so the plan spends it from its own document", () => {
+    const free = freeCreditLots([backed("x", 6_000), lot("c", 3_000)], new Map([["x", 2_500]]), new Map());
+    expect(free[0]).toMatchObject({ memberCreditId: "x", xeroCashCreditId: "cash_x", remainingCents: 3_500 });
+    const plan = planAppliedCreditAllocation(free, 5_000, CLUB_FORMAT_TEST);
+    expect(plan.cashSlices).toEqual([{ memberCreditId: "x", xeroCashCreditId: "cash_x", amountCents: 3_500 }]);
+    expect(plan.mintSlices).toEqual([{ memberCreditId: "c", creditType: "CANCELLATION_REFUND", openingCredit: false, amountCents: 1_500 }]);
+    expect(plan.mintTotalCents).toBe(1_500);
+  });
+
+  it("refuses a retry that would move cents a committed overpayment slice holds", () => {
+    const plan = planAppliedCreditAllocation(freeCreditLots([backed("x", 6_000)], new Map(), new Map()), 4_000, CLUB_FORMAT_TEST);
+    expect(() =>
+      assertPlanKeepsCommittedSlices("b1", [{ memberCreditId: "x", xeroCreditNoteId: "cash_x", amountCents: 4_000 }], plan, CLUB_FORMAT_TEST),
+    ).not.toThrow();
+    expect(() =>
+      assertPlanKeepsCommittedSlices("b1", [{ memberCreditId: "x", xeroCreditNoteId: "cash_x", amountCents: 3_000 }], plan, CLUB_FORMAT_TEST),
+    ).toThrow(AppliedCreditReplanDivergedError);
   });
 });

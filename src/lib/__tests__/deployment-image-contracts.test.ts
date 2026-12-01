@@ -152,6 +152,39 @@ describe("deployment image contracts", () => {
     }
   });
 
+  // OpenSSF Scorecard's Token-Permissions check (#5613): every workflow's
+  // top-level token is read-only, and write is granted on the job that needs
+  // it. A job-level `contents: write` can commit to the repository, so each one
+  // is named here with its reason and a new one has to be added deliberately.
+  it("keeps every workflow's top-level token read-only and names each job that may write contents", () => {
+    const contentsWriters: Record<string, string> = {
+      ".github/workflows/epic-branch-sync.yml#sync": "merges census-passed main -> epic sync pull requests",
+      ".github/workflows/wiki-sync.yml#sync": "pushes the user guide to the wiki with GITHUB_TOKEN",
+    };
+    const found: string[] = [];
+    for (const file of filesUnder(".github/workflows", [".yml", ".yaml"])) {
+      const workflow = parseWorkflowYaml(readRepoFile(file)) as {
+        permissions?: unknown;
+        jobs?: Record<string, { permissions?: unknown }>;
+      };
+      const top = workflow.permissions;
+      expect(top, `${file} declares no top-level permissions`).toBeDefined();
+      if (top !== "{}" && top !== "read-all") {
+        expect(typeof top, `${file}: unexpected top-level permissions ${JSON.stringify(top)}`).toBe("object");
+        for (const [scope, access] of Object.entries(top as Record<string, string>)) {
+          expect(["read", "none"], `${file} grants ${scope}: ${access} to every job`).toContain(access);
+        }
+      }
+      for (const [job, { permissions }] of Object.entries(workflow.jobs ?? {})) {
+        expect(permissions, `${file}#${job} grants write-all`).not.toBe("write-all");
+        if (permissions && typeof permissions === "object" && (permissions as Record<string, string>).contents === "write") {
+          found.push(`${file}#${job}`);
+        }
+      }
+    }
+    expect(found.sort()).toEqual(Object.keys(contentsWriters).sort());
+  });
+
   it("mounts scanner source checkouts read-only", () => {
     const workflow = readRepoFile(".github/workflows/ci.yml");
 

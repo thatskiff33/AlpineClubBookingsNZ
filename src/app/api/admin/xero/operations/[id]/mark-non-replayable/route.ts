@@ -7,6 +7,8 @@ import { XERO_OPERATION_MARKED_CONNECTION_SHAPE } from "@/lib/connection-shapes/
 import { connectionJson } from "@/lib/mcp-connection-request";
 import { requireAdmin } from "@/lib/session-guards";
 import { getXeroOperationRetryMeta } from "@/lib/xero-operation-retry";
+import { readAppliedCreditLedgerQueueType } from "@/lib/xero-applied-credit-operation-serialization";
+import { XERO_OUTBOX_APPLIED_CREDIT_CASH_RETURN_TYPE } from "@/lib/xero-cash-credit-return-payload";
 import logger from "@/lib/logger";
 
 export async function POST(
@@ -42,6 +44,15 @@ export async function POST(
     if (operation.status !== "FAILED" && operation.status !== "PARTIAL") {
       return NextResponse.json(
         { error: "Only failed or partially-completed Xero operations can be marked non-replayable." },
+        { status: 409 }
+      );
+    }
+
+    // #5204: every clearing note on the booking waits for this return, and only
+    // a retry finishes it; a return that can never be retried holds them for good.
+    if (readAppliedCreditLedgerQueueType(operation) === XERO_OUTBOX_APPLIED_CREDIT_CASH_RETURN_TYPE) {
+      return NextResponse.json(
+        { error: "An overpayment return cannot be marked non-replayable: the booking's clearing notes wait for it. Resolve the cause in Xero, then retry it." },
         { status: 409 }
       );
     }

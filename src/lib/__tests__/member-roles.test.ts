@@ -13,7 +13,13 @@ import {
   isMembershipHolderRecord,
   isNonMemberRole,
 } from "@/lib/member-roles";
-import { effectiveSubscriptionBehavior } from "@/lib/membership-types";
+import {
+  effectiveSubscriptionBehavior,
+  roleDefaultSubscriptionBehaviors,
+} from "@/lib/membership-types";
+
+// A club that kept the seeded subscription behaviour on every built-in type.
+const SEEDED_ROLE_DEFAULTS = roleDefaultSubscriptionBehaviors([]);
 
 function onboardingProfile(role: string): MemberOnboardingProfile {
   const accessRoles = ["USER", "ADMIN", "LODGE"].includes(role)
@@ -67,9 +73,9 @@ describe("member role categories", () => {
     // #2149: role carries no exemption of its own — operational accounts are
     // exempt only because they resolve to a NOT_REQUIRED built-in type, while
     // USER resolves to FULL (REQUIRED).
-    expect(effectiveSubscriptionBehavior(null, "ADMIN")).toBe("NOT_REQUIRED");
-    expect(effectiveSubscriptionBehavior(null, "LODGE")).toBe("NOT_REQUIRED");
-    expect(effectiveSubscriptionBehavior(null, "USER")).toBe("REQUIRED");
+    expect(effectiveSubscriptionBehavior(null, "ADMIN", SEEDED_ROLE_DEFAULTS)).toBe("NOT_REQUIRED");
+    expect(effectiveSubscriptionBehavior(null, "LODGE", SEEDED_ROLE_DEFAULTS)).toBe("NOT_REQUIRED");
+    expect(effectiveSubscriptionBehavior(null, "USER", SEEDED_ROLE_DEFAULTS)).toBe("REQUIRED");
   });
 
   it("runs onboarding for users but not membership type category strings", () => {
@@ -105,10 +111,10 @@ describe("non-member booking-request roles", () => {
   it("exempts them from membership subscriptions via their default type", () => {
     // #2149: exemption flows from the NON_MEMBER/SCHOOL built-in NOT_REQUIRED
     // types, not from the login role.
-    expect(effectiveSubscriptionBehavior(null, "NON_MEMBER")).toBe(
+    expect(effectiveSubscriptionBehavior(null, "NON_MEMBER", SEEDED_ROLE_DEFAULTS)).toBe(
       "NOT_REQUIRED",
     );
-    expect(effectiveSubscriptionBehavior(null, "SCHOOL")).toBe("NOT_REQUIRED");
+    expect(effectiveSubscriptionBehavior(null, "SCHOOL", SEEDED_ROLE_DEFAULTS)).toBe("NOT_REQUIRED");
   });
 });
 

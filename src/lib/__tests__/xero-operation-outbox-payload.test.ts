@@ -308,6 +308,7 @@ describe("xero operation outbox payload parsing", () => {
       "ADMIN_GRANT_CREDIT_NOTE",
       "ADMIN_CREDIT_DEDUCTION_CORRECTION",
       "ORGANISATION_CONTACT_DETAILS",
+      "APPLIED_CREDIT_CASH_RETURN",
       "AGE_UP_CREDIT",
     ]);
     expect(new Set(XERO_OUTBOX_QUEUE_TYPES).size).toBe(
@@ -454,6 +455,7 @@ describe("xero operation outbox payload parsing", () => {
       ["ADMIN_GRANT_CREDIT_NOTE", "CREDIT_NOTE"],
       ["ADMIN_CREDIT_DEDUCTION_CORRECTION", "CREDIT_NOTE"],
       ["ORGANISATION_CONTACT_DETAILS", "CONTACT"],
+      ["APPLIED_CREDIT_CASH_RETURN", "ALLOCATION"],
       ["AGE_UP_CREDIT", "CREDIT_NOTE"],
     ]);
     for (const queueType of XERO_OUTBOX_QUEUE_TYPES) {

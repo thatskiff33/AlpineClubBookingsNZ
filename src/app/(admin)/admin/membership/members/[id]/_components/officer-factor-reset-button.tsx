@@ -2,18 +2,20 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { useSession } from "next-auth/react";
 
 import { fetchWithRecentAuth } from "@/components/confirm-its-you";
 import { FocusedActionError } from "@/components/focused-action-error";
 import { Button } from "@/components/ui/button";
 import { isKioskSessionMember } from "@/lib/member-roles";
-import { OFFICER_SIGN_IN_ENFORCED } from "@/lib/officer-sign-in-switch";
+import { factorResetAvailable } from "@/lib/factor-reset-availability";
 import { REAUTH_REQUIRED_CODE } from "@/lib/recent-auth";
 
 /**
- * The reset button where it may be offered: the officer sign-in release is
- * on, the viewer is a Full Admin, it is not their own account, and the member
- * is not the lodge kiosk. Otherwise nothing.
+ * The reset button where it may be offered: the club-wide two-factor module
+ * is on or officer sign-in is switched on (`factorResetAvailable`, the rule
+ * the route answers by), the viewer is a Full Admin, it is not their own
+ * account, and the member is not the lodge kiosk. Otherwise nothing.
  */
 export function OfficerFactorResetSlot({
   member,
@@ -24,7 +26,9 @@ export function OfficerFactorResetSlot({
   isSelf: boolean;
   actorIsFullAdmin: boolean;
 }) {
-  if (!OFFICER_SIGN_IN_ENFORCED || !actorIsFullAdmin || isSelf) return null;
+  // The viewer's `twoFactorRequired` session claim is the club-wide module.
+  const twoFactorModuleOn = useSession().data?.user?.twoFactorRequired === true;
+  if (!factorResetAvailable(twoFactorModuleOn) || !actorIsFullAdmin || isSelf) return null;
   if (isKioskSessionMember(member)) return null;
   return <OfficerFactorResetButton memberId={member.id} />;
 }

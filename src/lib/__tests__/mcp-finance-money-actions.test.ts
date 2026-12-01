@@ -52,6 +52,8 @@ const h = vi.hoisted(() => ({
   backfillFinanceMonthlyFacts: vi.fn(),
   getLatestFinanceSyncRun: vi.fn(),
   prisma: {
+    // #5451: the stored role-default types the lists fall back to; none here.
+    membershipType: { findMany: async () => [] },
     membershipSubscriptionCharge: { findMany: vi.fn(), count: vi.fn() },
     membershipBillingException: { findMany: vi.fn() },
     membershipSubscriptionBillingSettings: { findUnique: vi.fn() },

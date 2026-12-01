@@ -1,0 +1,41 @@
+Return-Path: <>
+From: Mail Delivery System <MAILER-DAEMON@mail.club.example.org>
+To: bookings@club.example.org
+Subject: Undelivered Mail Returned to Sender
+Auto-Submitted: auto-replied
+MIME-Version: 1.0
+Content-Type: multipart/report; report-type=delivery-status;
+	boundary="=_epilogue_7c42"
+Message-ID: <dsn-epilogue@mail.club.example.org>
+Date: Sat, 28 Nov 2026 11:15:02 +1300
+
+This is a MIME-encapsulated message.
+
+--=_epilogue_7c42
+Content-Type: text/plain; charset=us-ascii
+
+Your message could not be delivered to member@example.com.
+
+--=_epilogue_7c42
+Content-Type: text/rfc822-headers
+
+From: Example Alpine Club <bookings@club.example.org>
+To: member@example.com
+Subject: Your booking is confirmed
+Date: Fri, 27 Nov 2026 22:15:01 +0000
+Message-ID: <6d3e9b10-epilogue-sample@club.example.org>
+
+--=_epilogue_7c42
+Content-Type: message/delivery-status
+
+Reporting-MTA: dns; mail.club.example.org
+
+Final-Recipient: rfc822; member@example.com
+Action: failed
+Status: 5.1.1
+Diagnostic-Code: smtp; 550 5.1.1 User unknown
+--=_epilogue_7c42-- end of report
+
+Final-Recipient: rfc822; epilogue-only@example.net
+Action: failed
+Status: 5.1.1

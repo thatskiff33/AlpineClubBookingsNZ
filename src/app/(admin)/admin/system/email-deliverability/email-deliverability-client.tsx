@@ -9,6 +9,7 @@ import { EmailDeliverabilitySection } from "../health/_components/email-delivera
 import { adminLink } from "@/lib/admin-hubs";
 import type { MailFeedbackSetup } from "@/lib/email/mail-feedback/setup";
 import { MailFeedbackCard } from "./mail-feedback-card";
+import { BounceMailboxSection } from "./_components/bounce-mailbox-section";
 
 export function EmailDeliverabilityClient({ feedback }: { feedback: MailFeedbackSetup }) {
   // `lastRefresh` is a real INSTANT — the moment the health payload was
@@ -36,7 +37,7 @@ export function EmailDeliverabilityClient({ feedback }: { feedback: MailFeedback
           </div>
         </div>
         <p className="mt-1 text-sm text-muted-foreground">
-          Recipient suppressions and exhausted send failures.
+          Recipient suppressions, exhausted send failures, and the mailbox bounces are read from.
         </p>
       </div>
 
@@ -69,6 +70,9 @@ export function EmailDeliverabilityClient({ feedback }: { feedback: MailFeedback
           />
         </>
       ) : null}
+
+      {/* Loads on its own, so a health-data failure never hides the setup. */}
+      <BounceMailboxSection />
     </div>
   );
 }

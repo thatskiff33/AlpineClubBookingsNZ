@@ -88,7 +88,7 @@ export async function loadPublicBookingMessages(): Promise<EffectiveBookingMessa
  */
 export async function buildBookingMessageGlobalData(): Promise<BookingMessageClubTokens> {
   const settings = await loadEmailMessageSettings();
-  const emailData = buildEmailTemplateGlobalData(settings);
+  const emailData = buildEmailTemplateGlobalData(settings, { rewriteOrigin: true });
 
   return {
     CLUB_NAME: emailData.CLUB_NAME,

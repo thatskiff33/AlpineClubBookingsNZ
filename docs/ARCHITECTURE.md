@@ -769,12 +769,16 @@ the Finance area (`src/app/(admin)/admin/finance`, `src/app/(finance)`,
 `src/components/finance`), the Bookings area (`src/app/(admin)/admin/booking-desk`,
 `src/app/(admin)/admin/rules`, `src/components/admin/booking-policies`,
 `src/components/admin/booking-requests`), the Membership area
-(`src/app/(admin)/admin/membership`, `src/components/admin/family-groups`),
+(`src/app/(admin)/admin/membership`, `src/components/admin/family-groups`), the
+Website, Messages and System areas and the admin home
+(`src/app/(admin)/admin/website`, `src/app/(admin)/admin/messages`,
+`src/app/(admin)/admin/system`, `src/app/(admin)/admin/dashboard`),
 those hubs' page folders from before the admin hubs move (#4468), or in the
 shared cards it lists omits `headingLevel`, and holds the count of unclassified
 titles everywhere else at exactly `UNCLASSIFIED_BASELINE` (253 when #4951
 landed, 231 after the member sweep, 198 after the Finance sweep, 164 after the
-Bookings sweep, 128 after the Membership sweep, #5216). It fails both ways: a new unclassified title
+Bookings sweep, 128 after the Membership sweep, 81 after the Website,
+Messages and System sweep, #5216). It fails both ways: a new unclassified title
 must be classified rather than raise the number, and a sweep that classifies
 titles lowers the constant in the same change and adds what it swept to the
 census's forbidden roots or shared-file list, so it cannot regress. The member
@@ -787,7 +791,11 @@ Bookings and Fees & booking rules hubs, the booking-policy sections and
 booking-request queues they draw, and the member-guest policy card. The
 Membership sweep covered the Members hub's screens, the member page's cards,
 and the committee, family-group, induction and subscription-lockout cards they
-draw. The remaining admin and lodge screens are swept by area. When the baseline
+draw. The Website, Messages and System sweep covered those hubs and the admin
+home, the website editors, notice editor, message-board retention, Stuck States
+refund and dashboard handover cards they draw, and the hub card grid
+(`AdminHubSectionCards`), whose caller passes its cards' level. The remaining
+admin and lodge screens are swept by area. When the baseline
 reaches zero, `headingLevel` becomes required by the type and the census
 retires.
 
@@ -1183,6 +1191,14 @@ passes `viewerCanViewFinance`. Each row set is read with the count's own
 `where` and capped at `STUCK_STATE_DETAIL_ROW_CAP`; the page says how many more
 there are (`INV-PAY-156`). The payment counts, their row reads and the shared
 row shape live in `src/lib/stuck-state-payment-signals.ts`.
+The nightly booking money check and the two credit faults (#4910,
+`INV-PAY-166`) live in `src/lib/stuck-state-money-signals.ts`: what the
+`booking-money-census` job's latest good `CronJobRun` summary found (drift
+critical, known classes info), a warning when that job failed or went stale
+(the cron-health classifier's answer, from its rows alone), members with a
+negative credit balance and cancelled bookings still holding applied credit.
+Their rows name bookings and members under `viewerCanViewMembership` alone;
+a credit amount also needs `viewerCanViewFinance`.
 The page also lists the card refunds Stripe gave up on (#3372), each with its
 "Paid another way" close: the list names bookings and money still owed, so the
 page loads it only for `{ area: "finance", level: "view" }`, and the close
@@ -2072,7 +2088,9 @@ Both writes go through `fetchWithRecentAuth` and are in `STEP_UP_ROUTES`. The
 rule lives in `second-factor-enrolment.ts`; the session claims in
 `officer-two-factor-claims.ts`; the gate in `two-factor-gate.ts`; the reset in
 `officer-factor-reset.ts`. All of it is inert while `OFFICER_SIGN_IN_ENFORCED`
-is false.
+is false, except the reset button and its route, which follow
+`factorResetAvailable` (`factor-reset-availability.ts`): the club-wide
+two-factor module on, or the switch on.
 
 Browser-facing API routes treat an unexpected exception as operator-only
 diagnostic data: the complete error is sent to the structured logger, while the
@@ -3702,9 +3720,9 @@ reference):
 flowchart TD
     Leader["app cron-leader<br/>(CRON_ENABLED=true)"]
     Leader --> Q15["Every 15 min<br/>once-ever-alert-sweep, payment-recovery,<br/>internet-banking-hold-release, xero-waiting-invoice-reaper,<br/>late-capture-held-alert, credit-release-asks,<br/>duplicate-capture-kept-alert, combined-invoice-cover-release,<br/>xero-outbox, xero-operation-replay, xero-inbound-reconcile,<br/>xero-credit-note-outside-spend-mirror"]
-    Leader --> Q30["Every 30 min<br/>waitlist-processor, email-retry"]
+    Leader --> Q30["Every 30 min<br/>waitlist-processor, email-retry, bounce-mailbox"]
     Leader --> Q3h["Every 3 h<br/>additional-payment-reminders, confirm-pending,<br/>placeholder-guest-name-reminders, pre-arrival-reminders,<br/>purge-booking-requests, quote-expiry-reminders,<br/>school-attendee-confirmations, group-settlement-reaper,<br/>policy-exception-hold-reaper, hosting-coverage-reevaluation"]
-    Leader --> Daily["Daily<br/>complete-bookings, data-pruning, draft-cleanup,<br/>age-up, email-inheritance-reconcile,<br/>capacity-warnings, admin-digest,<br/>credit-reconciliation, hut-leader-auto-assign,<br/>checkin-reminders, pending-deadline-alerts,<br/>member-guest-consent-expiry,<br/>nomination-reminders, finance-daily-sync,<br/>xero-membership-refresh, xero-link-backfill,<br/>xero-link-cleanup, xero-bank-refund-void-follow-up,<br/>xero-reconciliation-report,<br/>xero-credit-sync-check, xero-cash-credit-refresh"]
+    Leader --> Daily["Daily<br/>complete-bookings, data-pruning, draft-cleanup,<br/>age-up, email-inheritance-reconcile,<br/>capacity-warnings, admin-digest,<br/>credit-reconciliation, booking-money-census,<br/>hut-leader-auto-assign,<br/>checkin-reminders, pending-deadline-alerts,<br/>member-guest-consent-expiry,<br/>nomination-reminders, finance-daily-sync,<br/>xero-membership-refresh, xero-link-backfill,<br/>xero-link-cleanup, xero-bank-refund-void-follow-up,<br/>xero-reconciliation-report,<br/>xero-credit-sync-check, xero-cash-credit-refresh"]
     Leader --> Cfg["Configurable<br/>backup"]
 ```
 
@@ -3730,6 +3748,7 @@ flowchart TD
 | `combined-invoice-cover-release` | Every 15 minutes | Release a combined group invoice's ledger export cover once its VOID operation has finished with the invoice void or not in Xero, never one carrying money, through the one release writer, which then turns the group's replacement invoice's `ALREADY_COVERED` conflict into cover (#4525). Heals a void whose release no handler wrote (an old-colour handler while it drains, or a crash between a VOID and its release) within one cycle. A task of the payments cycle; newest manifests first, at most 5,000 invoices a run, a warning when capped; changes nothing in Xero |
 | `waitlist-processor` | Every 30 minutes | Expire offers and advance waitlist |
 | `email-retry` | Every 30 minutes | Sweep the owed notices (capped per run, #5433), then retry failed email sends |
+| `bounce-mailbox` | Every 30 minutes (:10 and :40) | Read the club's bounce mailbox, when one is named, over IMAP and TLS, apply each standard delivery status notification about an email the app sent to that address, mark each bounce report it handled as read, and count other mail without opening it (#5517, `INV-INT-048`); SKIPPED with no mailbox |
 | `xero-outbox` | Every 15 minutes | Process queued Xero outbox operations |
 | `xero-operation-replay` | Every 15 minutes | Replay queued Xero retries |
 | `xero-inbound-reconcile` | Every 15 minutes | Process inbound Xero events |
@@ -3747,7 +3766,8 @@ flowchart TD
 | `draft-cleanup` | Daily | Delete expired draft bookings; leave out and report any that financial history names (`INV-MONEY-043`) |
 | `member-guest-consent-expiry` | Daily at 04:30 NZT when the member-guests module is enabled | Expire lapsed member-guest consent requests, release the bed, and settle the reduction as account credit to the booking owner; rows the shared removal path refuses are counted separately for the admin exception list |
 | `pending-deadline-alerts` | Daily | Alert admins about pending bookings approaching deadline |
-| `credit-reconciliation` | Daily | Reconcile account-credit ledger state and alert on refunded Stripe payments missing Xero credit notes |
+| `credit-reconciliation` | Daily | Check the app's own account-credit records (no Xero comparison): report negative balances and cancelled bookings still holding applied credit to Sentry, and re-queue refunded card payments' missing Xero credit notes |
+| `booking-money-census` | Daily 05:30 club time | Run the booking-ledger and booking-money reconciliation censuses read-only, record a bounded summary for Stuck States, and email admins once per new disagreement, never for a known class (#4910, `INV-PAY-166`); takes no lock, repairs nothing |
 | `hut-leader-auto-assign` | Daily | Suggest hut leaders |
 | `age-up` | Daily | Process age-tier/member transitions |
 | `email-inheritance-reconcile` | Daily 06:45 NZT | Converge every family email-inheritance pointer onto the one-hop rule (#2716); runs just after `age-up` because ageing a member in or out of ADULT changes who may be a source |

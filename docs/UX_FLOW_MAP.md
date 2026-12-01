@@ -759,9 +759,9 @@ Journey: Inspect connection and operations status; open a failed item to follow 
 
 Screen: `/admin/xero/unallocated-payments`.
 
-Shows: Open Xero overpayments and prepayments: date, balance, member or "No member linked", contact link (#5204).
+Shows: Xero overpayments and prepayments: date, balance, member, contact link; failed spends and returns under "Needs attention" (#5204).
 
-Journey: Read the nightly list; finance edit can Refresh from Xero.
+Journey: Read the nightly list; finance edit refreshes from Xero.
 
 [Guide](guides/xero.md#unallocated-payments) · [History](UX_FLOW_HISTORY.md#journey-inventory)
 
@@ -949,7 +949,7 @@ Journey: Export configuration or inspect an import before applying it.
 
 Screen: `/admin/email-deliverability`.
 
-Shows: Email delivery results, retry controls and relay bounce-report secrets.
+Shows: Email delivery results, retry controls, relay bounce-report secrets and the bounce mailbox.
 
 Journey: Filter outcomes and inspect failures before retrying mail. A failed booking confirmation, pre-arrival reminder or guest payment link links to its booking for a fresh copy. Try again warns of possible duplicates.
 
@@ -1069,11 +1069,12 @@ Screen: `/admin/stuck-states`.
 
 Shows: Operational incidents and guided repair actions.
 
-Journey: Inspect flagged records and use the documented recovery for the selected state.
+Journey: Inspect flagged records and follow each one's documented recovery.
 A signal over particular bookings lists them under it (at most 50, then "and N
 more"), each linking to the booking; its **Open** link goes to that list, or to
-Background Jobs for operations still retrying (#4959). Payment lists need
-Finance view and Membership view; the unnamed-guest list needs Membership view.
+Background Jobs for operations still retrying (#4959). Payment and money check
+(#4910) lists need Finance and Membership view; unnamed-guest lists, Membership
+view.
 A card refund Stripe gave up on is settled on its row, never with a new Stripe
 dashboard refund (#4368): **Paid another way**, or **Try the card again** after a
 confirm dialog; a row a later Stripe refund covers reads "nothing left owed" and

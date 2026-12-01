@@ -39,6 +39,7 @@ import { loadEffectiveModuleFlags } from "./module-settings";
 import { loadLoginSecurityRefresh } from "./login-security-settings";
 import { OFFICER_SIGN_IN_ENFORCED } from "./officer-sign-in-switch";
 import { resolveOfficerTwoFactorClaims } from "./officer-two-factor";
+import { signInChallengeOwed } from "./officer-two-factor-claims";
 import { clubTimeZone } from "./club-time/server";
 import { isSessionPastMaxAge } from "./session-max-age";
 import { isKioskSessionMember } from "./session-idle-expiry";
@@ -182,6 +183,14 @@ export async function refreshSessionToken(
       token.officerTwoFactorRequired = officerClaims.officerTwoFactorRequired;
       token.twoFactorSatisfiesOfficer = officerClaims.twoFactorSatisfiesOfficer;
       token.officerTwoFactorGraceEndsAt = officerClaims.officerTwoFactorGraceEndsAt;
+      token.officerSignInChallenge = officerClaims.officerSignInChallenge;
+      // ALP-810 (INV-AUTH-012): the module, or a required officer's app or
+      // passkey. While officer sign-in is switched off the officer claim is
+      // false and this is the module alone.
+      const challengeOwed = signInChallengeOwed({
+        twoFactorRequired,
+        officerSignInChallenge: officerClaims.officerSignInChallenge,
+      });
       const enrolled = isSecondFactorEnrolled({
         twoFactorEnabled: member.twoFactorEnabled,
         hasPasskey: member.hasPasskey,
@@ -190,7 +199,7 @@ export async function refreshSessionToken(
       token.hasPasskey = member.hasPasskey === true;
       token.twoFactorEnrolled = enrolled;
       token.twoFactorMethod = member.twoFactorMethod ?? null;
-      if (!twoFactorRequired) {
+      if (!challengeOwed) {
         token.twoFactorVerified = true;
       } else if (!enrolled) {
         token.twoFactorVerified = false;
@@ -223,6 +232,7 @@ export async function refreshSessionToken(
       token.officerTwoFactorRequired = false;
       token.twoFactorSatisfiesOfficer = false;
       token.officerTwoFactorGraceEndsAt = null;
+      token.officerSignInChallenge = false;
     }
   }
 }
@@ -273,6 +283,7 @@ export function applySessionTokenToUser(user: Session["user"], token: JWT): void
     typeof token.officerTwoFactorGraceEndsAt === "number"
       ? token.officerTwoFactorGraceEndsAt
       : null;
+  user.officerSignInChallenge = token.officerSignInChallenge === true;
   user.twoFactorVerified = Boolean(token.twoFactorVerified);
   user.twoFactorEnrolled = Boolean(token.twoFactorEnrolled);
   user.hasPasskey = token.hasPasskey === true;

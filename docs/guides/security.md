@@ -18,18 +18,37 @@ configure the `magicLink` and `googleLogin` modules you enable on
 Destructive admin actions — restore, credentials, roles, erasure, refunds, the
 member export, and the others listed with them — call the same fresh-proof
 check. It is off, so this page has nothing new to configure, and the five
-minutes is not a setting.
+minutes is not a setting. The one action that already asks is resetting a
+member's lost second factor, described next.
 See [Confirm it's you](../SECURITY.md#confirm-its-you-4616).
+
+**A lost second factor.** Whenever two-factor sign-in is on for the club (the
+`twoFactor` module on [Modules](modules.md)), or officer sign-in is switched
+on, a Full Admin can reset another person's second factor: open their account
+under **Members**, choose **Reset two-factor**, and confirm it's you. It
+clears their authenticator app, emailed codes and passkeys, emails them and
+ends their sessions. The next time they sign in, they must set one up again
+if two-factor sign-in is on for the club or they are an officer who must hold
+one; anyone else signs in with their password and can add one later. This
+is the way back for a member who holds only a passkey and loses it: they
+cannot finish signing in, and nobody can add a second factor before finishing
+sign-in. A Full Admin cannot reset their own. A club with one Full Admin runs
+`pnpm run auth:reset-factors -- --member <email>` on the server instead. With
+two-factor sign-in off and officer sign-in off, neither is available.
 
 When officer sign-in is switched on (#4620), the same page also has an
 **Officer two-factor** card. A Full Admin can require an authenticator app or a
 passkey for Full Admins and for officers whose role can edit Finance or
 Support & System, and can set a grace period of 0 to 60 days (14 by default).
 Anyone else who can open the page sees that card but cannot change it. The
-same Full Admin sees who has not set one up yet. Resetting a lost factor is a
-button on the other person's account, after the Full Admin has confirmed it is
-them. It emails that person and ends their sessions. A club with one Full
-Admin uses `pnpm run auth:reset-factors -- --member <email>` instead.
+same Full Admin sees who has not set one up yet. An officer who loses their
+app or passkey is reset the same way as any member, above. A reset made
+while officer sign-in is switched on gives them no new grace period; a reset
+made before it is switched on records nothing, so they still get their first
+grace period once officer sign-in applies to them.
+Once an officer has an app or a passkey, they are asked for it every time they
+sign in, even if two-factor sign-in is off for the rest of the club. An emailed
+code does not count for them; a recovery code still gets them in.
 
 Suspected exposure or account compromise? Follow the [privacy-incident
 procedure](privacy-incidents.md) for containment, evidence and notification.

@@ -1,4 +1,5 @@
 import { isCreditNoteSpentOutsideAppError } from "@/lib/xero-credit-note-spent-outside-app";
+import { isXeroCashCreditRefusalError } from "@/lib/xero-cash-credit-refusal";
 import { getXeroErrorStatusCode } from "@/lib/xero-error-shape";
 import { redactSensitiveText } from "@/lib/redact-sensitive-json";
 
@@ -18,9 +19,12 @@ export function xeroSyncErrorText(error: unknown): string {
  * #4218: the `lastErrorCode` an error names for itself, in place of an HTTP
  * status. Null for every other error. The operation stays replayable: a retry
  * sends the allocation again, so it goes through once the credit is restored.
+ * #5204: an overpayment spend or return that stopped for finance names its
+ * reason the same way.
  */
 export function namedXeroErrorCode(error: unknown): string | null {
-  return isCreditNoteSpentOutsideAppError(error) ? error.code : null;
+  if (isCreditNoteSpentOutsideAppError(error)) return error.code;
+  return isXeroCashCreditRefusalError(error) ? error.code : null;
 }
 
 /**

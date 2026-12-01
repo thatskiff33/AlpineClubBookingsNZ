@@ -241,6 +241,13 @@ export const MODEL_LEVEL_EXCLUSIONS: Record<string, string> = {
     "target's own settings, and a target with none falls back to its own " +
     "environment or to the derived meet.<domain> (fail-closed: no address it did " +
     "not choose) — instance-local",
+  BounceMailboxSettings:
+    "this install's own bounce mailbox (#5517): a server, user name and folder " +
+    "paired with a password that lives in the encrypted credential store and never " +
+    "travels, plus the job's read position and its count of other mail in THAT mailbox. Importing it would point " +
+    "a target club's job at the source club's mailbox with no password for it, or " +
+    "hand it a foreign read position; a fresh import keeps the target's own " +
+    "mailbox, and a target with none reads nothing (fail-closed) — instance-local",
 };
 
 /**

@@ -1,7 +1,9 @@
 import { layout, plainTextEmailTemplate } from "@/lib/email-templates/layout";
 import {
+  emailBodyHtmlToValidationText,
   renderEmailBodyHtml,
   renderHtmlTemplateString,
+  sanitiseEmailBodyHtml,
 } from "@/lib/email-body-html";
 import {
   applyEmailMessageSettingsToHtml,
@@ -10,13 +12,22 @@ import {
   loadEmailMessageSettings,
   loadEmailMessageSettingsForLodge,
   type EmailMessageSettings,
+  type EmailMessageSettingsPass,
 } from "@/lib/email-message-settings";
+import {
+  findGluedTokenLinks,
+  isTokenLinkTemplate,
+  tokenLinkOverrideProblems,
+  upgradeTemplateOverride,
+} from "@/lib/email-token-links";
+import logger from "@/lib/logger";
 import {
   APPROVED_EMAIL_TEMPLATE_TOKEN_SET,
   getEmailTemplateDefinition,
 } from "@/lib/email-message-registry";
 import { getSensitiveEmailSubjectTokens } from "@/lib/email-sensitive-subject-tokens";
 import { findBracketAnnotations } from "@/lib/email-message-token-contract";
+import { findUnsafeTemplateLinks } from "@/lib/email-template-link-scan";
 import { randomUUID } from "crypto";
 import { prisma } from "@/lib/prisma";
 import { emailPalette, renderEmailHtml } from "@/lib/email-theme";
@@ -101,6 +112,7 @@ interface EmailTemplateValidationIssue {
     | "subject_line_break"
     | "raw_html"
     | "unsafe_link"
+    | "token_link_not_alone"
     | "bracket_annotation";
   field?: "subject" | "bodyText";
   message: string;
@@ -123,6 +135,7 @@ export interface EmailTemplateValidationResult {
   signPrefixedTokens: string[];
   sensitiveSubjectTokens: string[];
   unsafeLinks: string[];
+  tokenLinksNotAlone: string[];
   bracketAnnotations: string[];
 }
 
@@ -247,39 +260,6 @@ function findRawHtmlFields({
     rawHtmlPattern.test(subject) ? "subject" : null,
     rawHtmlPattern.test(bodyText) ? "bodyText" : null,
   ].filter((field): field is "subject" | "bodyText" => field !== null);
-}
-
-function normalizeLinkCandidate(value: string): string {
-  return value.replace(/[.;]+$/g, "");
-}
-
-function findUnsafeTemplateLinks(values: string[]): string[] {
-  const unsafe = new Set<string>();
-  const linkPattern =
-    /(?:[a-z][a-z0-9+.-]*:\/\/[^\s<>"']+|mailto:[^\s<>"']+|javascript:[^\s<>"']+|data:[^\s<>"']+|vbscript:[^\s<>"']+|www\.[^\s<>"']+)/gi;
-
-  for (const value of values) {
-    const sampleRendered = value.replace(/\{\{[^{}]+\}\}/g, "sample");
-    for (const match of sampleRendered.matchAll(linkPattern)) {
-      const link = normalizeLinkCandidate(match[0]);
-      const lower = link.toLowerCase();
-      if (lower.startsWith("http://") || lower.startsWith("https://")) {
-        try {
-          new URL(link);
-          continue;
-        } catch {
-          unsafe.add(link);
-          continue;
-        }
-      }
-      if (lower.startsWith("mailto:")) {
-        if (!/[\r\n]/.test(link)) continue;
-      }
-      unsafe.add(link);
-    }
-  }
-
-  return Array.from(unsafe);
 }
 
 export function validateEmailTemplateContent({
@@ -493,6 +473,18 @@ export function validateEmailTemplateContent({
     });
   }
 
+  // INV-AUTH-015: text touching a single-use link could join it to another address.
+  const tokenLinksNotAlone = findGluedTokenLinks(bodyText, templateName);
+  if (tokenLinksNotAlone.length > 0) {
+    issues.push({
+      code: "token_link_not_alone",
+      field: "bodyText",
+      message:
+        "Put the sign-in, reset, invitation or payment link on its own, with a space or a new line on each side. It is a complete address the club builds, so nothing may be typed against it",
+      links: tokenLinksNotAlone,
+    });
+  }
+
   // #2268 review (MED-1): the sweep cleaned the SHIPPED defaults of the
   // "[only when …]" authoring notes, but an override a club saved from the old
   // editor text still carries them and would keep sending them to recipients as
@@ -530,6 +522,7 @@ export function validateEmailTemplateContent({
     signPrefixedTokens,
     sensitiveSubjectTokens,
     unsafeLinks,
+    tokenLinksNotAlone,
     bracketAnnotations,
   };
 }
@@ -813,12 +806,55 @@ async function loadTemplateOverride(
 
 function buildEmailTemplateData(
   settings: EmailMessageSettings,
+  pass: EmailMessageSettingsPass,
   templateData?: EmailTemplateData,
 ): EmailTemplateData {
   return {
-    ...buildEmailTemplateGlobalData(settings),
+    ...buildEmailTemplateGlobalData(settings, pass),
     ...(templateData ?? {}),
   };
+}
+
+/** A token-link email keeps every address on the configured origin (`INV-AUTH-015`). */
+function settingsPassFor(templateName: string): EmailMessageSettingsPass {
+  return { rewriteOrigin: !isTokenLinkTemplate(templateName) };
+}
+
+/**
+ * Why a saved override for a token-link email is set aside (`INV-AUTH-015`),
+ * read the same way by the send path and the editor: upgraded from the old
+ * link form, then checked on its rich body's text when it has one. The rich
+ * body is sanitised first, as the renderer does, so stored HTML that never
+ * went through the editor is judged by what will actually be sent.
+ */
+export function savedOverrideTokenLinkProblems(
+  override: Pick<EmailTemplateOverrideRecord, "templateName" | "subject" | "bodyText" | "bodyHtml">,
+): string[] {
+  if (!isTokenLinkTemplate(override.templateName)) return [];
+  const upgraded = upgradeTemplateOverride(override);
+  const richBody = upgraded.bodyHtml?.trim();
+  return tokenLinkOverrideProblems(
+    upgraded.templateName,
+    validateEmailTemplateContent({
+      templateName: upgraded.templateName,
+      subject: upgraded.subject ?? "",
+      bodyText: richBody ? emailBodyHtmlToValidationText(sanitiseEmailBodyHtml(richBody)) : (upgraded.bodyText ?? ""),
+    }),
+  );
+}
+
+/** A stored override as the send path uses it: upgraded, or set aside while it has a problem above. */
+function usableTemplateOverride(
+  override: EmailTemplateOverrideRecord | null,
+): EmailTemplateOverrideRecord | null {
+  if (!override || !isTokenLinkTemplate(override.templateName)) return override;
+  const problems = savedOverrideTokenLinkProblems(override);
+  if (problems.length === 0) return upgradeTemplateOverride(override);
+  logger.warn(
+    { templateName: override.templateName, problems },
+    "Saved email template set aside: its single-use link was not placed safely, so the built-in wording was sent",
+  );
+  return null;
 }
 
 export async function prepareEmailMessage({
@@ -838,9 +874,10 @@ export async function prepareEmailMessage({
 }): Promise<PreparedEmailMessage> {
   const settings = await loadEmailMessageSettingsForLodge(lodgeId);
   const override = getEmailTemplateDefinition(templateName)
-    ? await loadTemplateOverride(templateName)
+    ? usableTemplateOverride(await loadTemplateOverride(templateName))
     : null;
-  const data = buildEmailTemplateData(settings, templateData);
+  const pass = settingsPassFor(templateName);
+  const data = buildEmailTemplateData(settings, pass, templateData);
 
   let nextSubject = subject;
   let nextHtml = html;
@@ -897,8 +934,9 @@ export async function prepareEmailMessage({
     subject: applyEmailMessageSettingsToSubject(
       neutraliseSensitiveSubjectContent(nextSubject, data, templateName),
       settings,
+      pass,
     ),
-    html: applyEmailMessageSettingsToHtml(nextHtml, settings),
+    html: applyEmailMessageSettingsToHtml(nextHtml, settings, pass),
     settings,
     overrideApplied,
     bodyOverrideApplied,
@@ -922,7 +960,8 @@ export async function renderEmailTemplatePreview({
   templateData?: EmailTemplateData;
 }) {
   const settings = await loadEmailMessageSettings();
-  const data = buildEmailTemplateData(settings, templateData);
+  const pass = settingsPassFor(templateName);
+  const data = buildEmailTemplateData(settings, pass, templateData);
   // Preview subjects render with the same sensitive-token stripping as real
   // sends so the admin preview matches delivered mail.
   const renderedSubject = applyEmailMessageSettingsToSubject(
@@ -935,6 +974,7 @@ export async function renderEmailTemplatePreview({
       templateName,
     ),
     settings,
+    pass,
   );
   const trimmedBodyHtml = bodyHtml?.trim();
   const icalSwap = withIcalSentinel(data);
@@ -955,6 +995,7 @@ export async function renderEmailTemplatePreview({
       ),
     ),
     settings,
+    pass,
   );
 
   return {

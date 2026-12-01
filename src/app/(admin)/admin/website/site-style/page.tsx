@@ -26,7 +26,7 @@ export default async function SiteStylePage() {
 
       <Card>
         <CardHeader>
-          <CardTitle>Club Identity</CardTitle>
+          <CardTitle headingLevel={2}>Club Identity</CardTitle>
           <CardDescription>
             Visual branding is managed here. Club name, public URL, email names,
             and message wording stay with the existing configuration settings.

@@ -1,14 +1,43 @@
 // A paid Xero invoice's cash evidence and its quantification in cents, moved
-// verbatim from `invoice-paid-effects.ts` (#4926: that file is past its hard
-// ceiling and may only stay or shrink). Pure functions of the invoice payload:
-// no database, no lock, no provider call. `invoice-paid-effects.ts` re-exports
-// both functions, so every existing import keeps its path.
+// from `invoice-paid-effects.ts` (#4926: that file is past its hard ceiling
+// and may only stay or shrink). Pure functions of the invoice payload and the
+// app's own overpayment allocations the caller read: no database, no lock, no
+// provider call. `invoice-paid-effects.ts` re-exports both functions, so every
+// existing import keeps its path.
 import { type Invoice } from "xero-node";
 import { providerAmountToCents } from "@/lib/money-provider-amount";
 import { isDeletedXeroPaymentStatus } from "@/lib/xero-inbound/object-links";
 import { sumListedXeroPaymentCents } from "@/lib/xero-inbound/amounts";
 
 type XeroInvoiceCashEvidence = "cash" | "none" | "indeterminate";
+
+/**
+ * #5204: the cents the app itself has allocated to an invoice from each Xero
+ * overpayment or prepayment, by that document's Xero id. Spent member credit,
+ * not money paid towards the invoice. A booking's own invoice reads it with
+ * `invoice-app-cash-allocations.ts`; an invoice the app never spends credit on
+ * passes {@link NO_APP_CASH_ALLOCATIONS}.
+ */
+export type AppCashAllocations = ReadonlyMap<string, number>;
+
+export const NO_APP_CASH_ALLOCATIONS: AppCashAllocations = new Map();
+
+/**
+ * The overpayments and prepayments the invoice lists as applied, each with the
+ * app's own cents on it. A listed document that carries no id cannot be told
+ * from the app's, so it answers for all of them.
+ */
+function listedCashDocuments(invoice: Invoice, appAllocated: AppCashAllocations) {
+  const everyAppCent = [...appAllocated.values()].reduce((sum, cents) => sum + Math.max(0, cents), 0);
+  return [
+    ...(invoice.overpayments ?? []).map((allocation) => ({ allocation, id: allocation.overpaymentID })),
+    ...(invoice.prepayments ?? []).map((allocation) => ({ allocation, id: allocation.prepaymentID })),
+  ].map(({ allocation, id }) => ({
+    appliedCents: providerAmountToCents(allocation.appliedAmount),
+    totalCents: providerAmountToCents(allocation.total),
+    appCents: id ? Math.max(0, appAllocated.get(id) ?? 0) : everyAppCent,
+  }));
+}
 
 // A PAID invoice event alone is not cash (#1357/#1435): Xero also reports
 // PAID when a credit note is ALLOCATED against the invoice — allocations
@@ -20,9 +49,10 @@ type XeroInvoiceCashEvidence = "cash" | "none" | "indeterminate";
 //  1. Overpayment/prepayment allocations count as cash: they are real member
 //     money sitting on the Xero contact that an operator deliberately applied
 //     (a standard bank-rec flow for transfers with mangled references). Xero
-//     books them under amountCredited, but the app itself only ever produces
-//     CREDIT-NOTE allocations, so these can never be the clearing-note echo
-//     this gate exists to stop.
+//     books them under amountCredited. The exception (#5204) is the app's own
+//     allocation of overpayment-backed member credit: that is credit the
+//     member spent, the same zero-cash echo as a clearing note, so a listed
+//     document counts only for what it applies beyond the app's own cents.
 //  2. `amountPaid` is authoritative when present as a finite number — an
 //     explicit 0 means Xero says no cash arrived, and the payments fallback
 //     must NOT override it (stale entries could linger there).
@@ -34,12 +64,13 @@ type XeroInvoiceCashEvidence = "cash" | "none" | "indeterminate";
 //     the cash fields, so this arm only guards degraded payload shapes; the
 //     hold-expiry check treats it as unreadable, never as unpaid.
 export function classifyXeroInvoiceCashEvidence(
-  invoice: Invoice
+  invoice: Invoice,
+  appAllocated: AppCashAllocations
 ): XeroInvoiceCashEvidence {
-  if (
-    (invoice.overpayments?.length ?? 0) > 0 ||
-    (invoice.prepayments?.length ?? 0) > 0
-  ) {
+  const beyondTheAppsOwn = listedCashDocuments(invoice, appAllocated).some(
+    (document) => document.appCents === 0 || (document.appliedCents !== null && document.appliedCents > document.appCents)
+  );
+  if (beyondTheAppsOwn) {
     return "cash";
   }
   const amountPaidCents = providerAmountToCents(invoice.amountPaid);
@@ -70,7 +101,9 @@ export type XeroInvoiceCashQuantification = {
 // because Xero accrues those to `amountCredited`, never `amountPaid`. An
 // allocation without a usable `appliedAmount` contributes its `total`
 // instead — an upper bound (the overpayment may be partly applied
-// elsewhere), so it also marks the result incomplete. Any present-but-
+// elsewhere), so it also marks the result incomplete. The app's own cents on
+// a document (#5204) come off what it applies; with no usable `appliedAmount`
+// such a document contributes nothing and marks the result incomplete. Any present-but-
 // unreadable component marks the result incomplete without discarding the
 // components that did quantify: the known floor stays usable. Both callers
 // (this module and #3643's hold payment check) quantify a fresh getInvoice,
@@ -78,7 +111,8 @@ export type XeroInvoiceCashQuantification = {
 // from degraded payload shapes; #3643 refuses to record an incomplete figure
 // as captured money.
 export function quantifyXeroInvoiceCashCents(
-  invoice: Invoice
+  invoice: Invoice,
+  appAllocated: AppCashAllocations
 ): XeroInvoiceCashQuantification {
   let knownCents = 0;
   let complete = true;
@@ -98,15 +132,10 @@ export function quantifyXeroInvoiceCashCents(
     }
   }
 
-  for (const allocation of [
-    ...(invoice.overpayments ?? []),
-    ...(invoice.prepayments ?? []),
-  ]) {
-    const appliedCents = providerAmountToCents(allocation.appliedAmount);
-    const totalCents = providerAmountToCents(allocation.total);
+  for (const { appliedCents, totalCents, appCents } of listedCashDocuments(invoice, appAllocated)) {
     if (appliedCents !== null) {
-      knownCents += appliedCents;
-    } else if (totalCents !== null) {
+      knownCents += Math.max(0, appliedCents - appCents);
+    } else if (totalCents !== null && appCents === 0) {
       knownCents += totalCents;
       complete = false;
     } else {

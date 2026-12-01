@@ -678,7 +678,7 @@ verified aggregate) and **`INV-MOD-058`** (an edit's stored lines).
 
 - **Until the reads move, every booking's ledger is proved against its money
   columns, and the cut-over waits on that proof** (#3583, design
-  `booking-ledger.md` §6, §7). `pnpm run booking-ledger:census` reads one
+  `booking-ledger.md` §6, §7). `pnpm run booking-ledger:census`, also nightly (`INV-PAY-166`), reads one
   `RepeatableRead`, `READ ONLY` snapshot, writes nothing, and checks seven
   identities per booking: `finalPriceCents` is Σ `GUEST_NIGHT`, `PROMOTION`
   and `GROUP_DISCOUNT` plus `adjusted(b)` less agreed give-backs, or, once
@@ -704,8 +704,7 @@ verified aggregate) and **`INV-MOD-058`** (an edit's stored lines).
   the gate until the owner's `--acknowledged` file, kept outside the
   repository, names its instance to the cent — `KNOWN_DEFECT_HISTORY` too —
   except `GROUP_SETTLEMENT_OFF_LEDGER` (#3583, while #3854's lines agree) and
-  `REFUND_APPEAL_PAID` (#4075), listed only. A moved figure is stale and still holds. `booking-ledger-projection-census.realdb.test.ts` proves it
-  on real-writer bookings.
+  `REFUND_APPEAL_PAID` (#4075), listed only. A moved figure is stale and still holds. `booking-ledger-projection-census.realdb.test.ts` proves it.
 
 ## INV-MONEY-006
 
@@ -858,16 +857,15 @@ check the others.
   and `SCHOOL`/`NON_MEMBER` to their NOT_REQUIRED built-ins; `USER` falls back to
   `FULL` (REQUIRED). A real fee-paying human who holds the admin permission is
   assigned a normal REQUIRED/BASED_ON_AGE_TIER type and owes a subscription like
-  anyone else — showing their real Paid/Unpaid status on every surface. Those
-  two built-in operational types are DB-seeded by a real idempotent migration
+  anyone else. Those two built-in operational types are DB-seeded by a real idempotent migration
   because the annual-billing preview resolves fallback types from the database.
   `Member.lifeMemberDate` is **informational only** and is never read by any
   subscription derivation — the Life exemption is the `LIFE` membership type
   (subscriptionBehavior `NOT_REQUIRED`).
 
 - **Archived stored role-default types govern unassigned members (#3685).**
-  Booking and billing resolve the stored row by role-default key regardless of
-  active status. Billing uses its `subscriptionBehavior` and effective fee. A
+  Booking, billing and the admin lists and export (#5451) resolve the stored row
+  by role-default key regardless of active status. Billing uses its `subscriptionBehavior` and effective fee. A
   legacy family holder's `PER_MEMBER` basis can lift suppression. Explicit
   season assignments take precedence. Missing rows, or missing fees when
   billing is required, produce exceptions; booking's synthetic fallback cannot bill.

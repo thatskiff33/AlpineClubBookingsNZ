@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Disposable, loopback-only PostgreSQL proof for #4324, #3403, #4930, #4069, #5239, #5298, #5297 and #5391 in Sekreton.
+# Disposable, loopback-only PostgreSQL proof for #4324, #3403, #4930, #4069, #5239, #5298, #5297, #5391, #4910, #5419, #5517 and #5204 in Sekreton.
 set -euo pipefail
 
 # The cluster start lives in one sourced helper (INV-SSOT); it sets pg_dir,
@@ -42,6 +42,8 @@ files=(
   src/lib/__tests__/booking-ledger-group-settlement.realdb.test.ts
   # #5255: the once-ever alert sweep's give-back against the alert's email row.
   src/lib/__tests__/admin-alert-once-sweep.realdb.test.ts
+  # #4910: the nightly booking money check names drift and writes only its alert claims.
+  src/lib/__tests__/cron-booking-money-census.realdb.test.ts
   # #5297: an alert raised while the database refuses every call, spooled to
   # disk and sent once by the sweep when it answers.
   src/lib/__tests__/admin-alert-db-outage.realdb.test.ts
@@ -53,6 +55,16 @@ files=(
   src/lib/__tests__/email-failure-requeue.realdb.test.ts
   # #5239: the Group Trip cover-freshness trigger and its evaluation races.
   src/lib/__tests__/kiosk-group-trip-freshness.realdb.test.ts
+  # #5204: overpayment-backed credit spent, returned and raced over the Xero fake.
+  src/lib/__tests__/xero-cash-credit-allocation.realdb.test.ts
+  src/lib/__tests__/xero-cash-credit-spend-race.realdb.test.ts
+  # #5419: an officer's Retry of a released joining fee invoice row sends the queued amount.
+  src/lib/__tests__/xero-stuck-queued-request.realdb.test.ts
+  # #5008: the deposit settle through the manual arm of the settlement body.
+  src/lib/__tests__/deposit-settle.realdb.test.ts
+  # #5517: a bounce read from the club's mailbox, through the real job, rule,
+  # settings and credential store, with the IMAP connection faked.
+  src/lib/email/__tests__/bounce-mailbox.realdb.test.ts
 )
 # An explicit report plus the existing validator rejects green describe.skip.
 pnpm exec vitest run --maxWorkers=1 --reporter=json --outputFile="$race_dir/report.json" "${files[@]}"

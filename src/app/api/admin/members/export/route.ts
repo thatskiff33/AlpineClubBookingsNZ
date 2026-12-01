@@ -22,6 +22,7 @@ import {
 import {
   effectiveSubscriptionBehavior,
   isSubscriptionNotRequiredForMembershipType,
+  loadRoleDefaultSubscriptionBehaviors,
 } from "@/lib/membership-types";
 import { UNASSIGNED_MEMBERSHIP_TYPE_VALUE } from "@/lib/membership-type-filter";
 import { subscriptionCategoryFilterWhere } from "@/lib/subscription-category-filter";
@@ -75,9 +76,11 @@ export async function GET(req: NextRequest) {
   // container's month (CT-4, #2870). `now` is pinned so the whole export is one
   // moment's answer.
   const currentSeasonYear = await clubCurrentSeasonYear(club.zone, fixedClubClock(now));
-  const [ageTierSettings, lockoutSettings] = await Promise.all([
+  const [ageTierSettings, lockoutSettings, roleDefaults] = await Promise.all([
     getAgeTierSettings(),
     loadMembershipLockoutSettings(),
+    // #5451: an unassigned member's stored role-default type, as billing reads it.
+    loadRoleDefaultSubscriptionBehaviors(prisma),
   ]);
   // #2149/#5190: mirror the members-list filter exactly — the shared liability
   // rule on the billing side until the club chooses (Q2), from the same settings
@@ -90,6 +93,7 @@ export async function GET(req: NextRequest) {
     today,
     ageTierSettings,
     liabilitySettings: lockoutSettings,
+    roleDefaults,
   });
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -317,6 +321,7 @@ export async function GET(req: NextRequest) {
         (m.seasonalMembershipAssignments ?? [])[0]?.membershipType
           .subscriptionBehavior,
         m.role,
+        roleDefaults,
       ),
       member: m,
       seasonYear: currentSeasonYear,

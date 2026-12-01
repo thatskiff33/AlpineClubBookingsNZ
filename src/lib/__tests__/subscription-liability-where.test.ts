@@ -8,9 +8,12 @@ import { describe, expect, it } from "vitest";
 
 import { requireCalendarDate } from "@/lib/club-time";
 import { matchesWhere } from "@/lib/__tests__/support/prisma-where";
+import { ROLE_VALUES } from "@/lib/member-roles";
 import {
   effectiveSubscriptionBehavior,
   isSubscriptionNotRequiredForMembershipType,
+  roleDefaultSubscriptionBehaviors,
+  type RoleDefaultSubscriptionBehaviors,
 } from "@/lib/membership-types";
 import type { AgeTierSettingData } from "@/lib/policies/age-tier";
 import type { SubscriptionLiabilitySettings } from "@/lib/policies/subscription";
@@ -63,8 +66,43 @@ const DATES_OF_BIRTH: Array<Date | null> = [
   new Date("1980-01-01T00:00:00.000Z"), // ADULT
 ];
 
+// #5451: a member with no assignment falls back to the club's STORED
+// role-default type, which a club can edit, so the SQL must follow the stored
+// behaviour for every role, including a role default that is now
+// BASED_ON_AGE_TIER.
+const ROLE_DEFAULTS: Array<{ club: string; roleDefaults: RoleDefaultSubscriptionBehaviors }> = [
+  { club: "seeded", roleDefaults: roleDefaultSubscriptionBehaviors([]) },
+  {
+    club: "admins owe, members by age tier",
+    roleDefaults: roleDefaultSubscriptionBehaviors([
+      { key: "ADMIN", subscriptionBehavior: "REQUIRED" },
+      { key: "FULL", subscriptionBehavior: "BASED_ON_AGE_TIER" },
+    ]),
+  },
+  {
+    club: "members exempt, admins by age tier",
+    roleDefaults: roleDefaultSubscriptionBehaviors([
+      { key: "ADMIN", subscriptionBehavior: "BASED_ON_AGE_TIER" },
+      { key: "FULL", subscriptionBehavior: "NOT_REQUIRED" },
+    ]),
+  },
+  {
+    club: "schools and non-members owe, the kiosk by age tier",
+    roleDefaults: roleDefaultSubscriptionBehaviors([
+      { key: "SCHOOL", subscriptionBehavior: "REQUIRED" },
+      { key: "NON_MEMBER", subscriptionBehavior: "REQUIRED" },
+      { key: "LODGE", subscriptionBehavior: "BASED_ON_AGE_TIER" },
+    ]),
+  },
+];
+const SEEDED = ROLE_DEFAULTS[0]!.roleDefaults;
+const CASES = SETTINGS.flatMap((liabilitySettings) =>
+  ROLE_DEFAULTS.map(({ club, roleDefaults }) => ({ liabilitySettings, club, roleDefaults })),
+);
+
 const STORED_TIERS: AgeTier[] = ["CHILD", "YOUTH", "ADULT", "NOT_APPLICABLE"];
-const ROLES: Role[] = ["USER", "ADMIN"];
+// Every role, so each role's own default key is exercised (#5451).
+const ROLES: readonly Role[] = ROLE_VALUES;
 const ASSIGNMENTS: Array<MembershipTypeSubscriptionBehavior | null> = [
   null,
   "REQUIRED",
@@ -108,10 +146,11 @@ function ruleSaysNotRequired(
   member: FakeMember,
   liabilitySettings: SubscriptionLiabilitySettings,
   seasonRowStatus: SubscriptionStatus | null,
+  roleDefaults: RoleDefaultSubscriptionBehaviors = SEEDED,
   ageTierSettings: AgeTierSettingData[] = AGE_TIER_SETTINGS,
 ) {
   return isSubscriptionNotRequiredForMembershipType({
-    subscriptionBehavior: effectiveSubscriptionBehavior(member.assignment, member.role),
+    subscriptionBehavior: effectiveSubscriptionBehavior(member.assignment, member.role, roleDefaults),
     member,
     seasonRowStatus,
     seasonYear: SEASON,
@@ -122,20 +161,21 @@ function ruleSaysNotRequired(
 }
 
 describe("subscriptionNotRequiredMemberConditions matches the shared liability rule", () => {
-  it.each(SETTINGS)(
-    "agrees member for member under %o",
-    (liabilitySettings) => {
+  it.each(CASES)(
+    "agrees member for member under $liabilitySettings.requiredTypeAgeRule/$liabilitySettings.liabilityAgeSource for a $club club",
+    ({ liabilitySettings, roleDefaults }) => {
       const where = {
         OR: subscriptionNotRequiredMemberConditions({
           seasonYear: SEASON,
           today,
           ageTierSettings: AGE_TIER_SETTINGS,
           liabilitySettings,
+          roleDefaults,
         }),
       };
       let exempt = 0;
       for (const member of members()) {
-        const expected = ruleSaysNotRequired(member, liabilitySettings, member.rowStatus);
+        const expected = ruleSaysNotRequired(member, liabilitySettings, member.rowStatus, roleDefaults);
         if (expected) exempt += 1;
         expect(matchesWhere(asRow(member), where), JSON.stringify(member)).toBe(expected);
       }
@@ -145,21 +185,22 @@ describe("subscriptionNotRequiredMemberConditions matches the shared liability r
     },
   );
 
-  it.each(SETTINGS)(
-    "without the season-row clause, agrees with the rule judging no row, under %o",
-    (liabilitySettings) => {
+  it.each(CASES)(
+    "without the season-row clause, agrees with the rule judging no row, under $liabilitySettings.requiredTypeAgeRule/$liabilitySettings.liabilityAgeSource for a $club club",
+    ({ liabilitySettings, roleDefaults }) => {
       const where = {
         OR: subscriptionNotRequiredMemberConditions({
           seasonYear: SEASON,
           today,
           ageTierSettings: AGE_TIER_SETTINGS,
           liabilitySettings,
+          roleDefaults,
           includeSeasonRowExemption: false,
         }),
       };
       for (const member of members()) {
         expect(matchesWhere(asRow(member), where), JSON.stringify(member)).toBe(
-          ruleSaysNotRequired(member, liabilitySettings, null),
+          ruleSaysNotRequired(member, liabilitySettings, null, roleDefaults),
         );
       }
     },
@@ -184,6 +225,7 @@ describe("subscriptionNotRequiredMemberConditions matches the shared liability r
           today,
           ageTierSettings: AGE_TIER_SETTINGS,
           liabilitySettings,
+          roleDefaults: SEEDED,
         }),
       });
       expect(sql).toBe(ruleSaysNotRequired(organisation, liabilitySettings, null));
@@ -199,9 +241,9 @@ describe("subscriptionNotRequiredMemberConditions matches the shared liability r
   // A NULL comparison inside that negation is unknown in PostgreSQL and drops
   // the row from BOTH filters, so a member with no date of birth must meet
   // only two-valued clauses (the evaluator throws on an unknown under NOT).
-  it.each(SETTINGS)(
-    "negated, still places every member (no date of birth included) under %o",
-    (liabilitySettings) => {
+  it.each(CASES)(
+    "negated, still places every member (no date of birth included) under $liabilitySettings.requiredTypeAgeRule/$liabilitySettings.liabilityAgeSource for a $club club",
+    ({ liabilitySettings, roleDefaults }) => {
       const where = {
         NOT: {
           OR: subscriptionNotRequiredMemberConditions({
@@ -209,12 +251,13 @@ describe("subscriptionNotRequiredMemberConditions matches the shared liability r
             today,
             ageTierSettings: AGE_TIER_SETTINGS,
             liabilitySettings,
+            roleDefaults,
           }),
         },
       };
       for (const member of members()) {
         expect(matchesWhere(asRow(member), where), JSON.stringify(member)).toBe(
-          !ruleSaysNotRequired(member, liabilitySettings, member.rowStatus),
+          !ruleSaysNotRequired(member, liabilitySettings, member.rowStatus, roleDefaults),
         );
       }
     },
@@ -241,40 +284,51 @@ describe("a member who aged into a free tier this season is not listed as not re
   };
   // 18 before the season started: free all season.
   const freeAllSeason: FakeMember = { ...agedOut, dateOfBirth: new Date("2008-03-31T00:00:00.000Z") };
-  const conditions = (liabilitySettings: SubscriptionLiabilitySettings) => ({
+  const conditions = (
+    liabilitySettings: SubscriptionLiabilitySettings,
+    roleDefaults: RoleDefaultSubscriptionBehaviors = SEEDED,
+  ) => ({
     OR: subscriptionNotRequiredMemberConditions({
       seasonYear: SEASON,
       today,
       ageTierSettings: FREE_ADULT_TIERS,
       liabilitySettings,
+      roleDefaults,
     }),
   });
+  // #5451: the two-date tier clause under each club's stored role defaults.
+  const AGE_TODAY_CASES = AGE_TODAY.flatMap((liabilitySettings) =>
+    ROLE_DEFAULTS.map(({ club, roleDefaults }) => ({ liabilitySettings, club, roleDefaults })),
+  );
 
-  it.each(AGE_TODAY)("agrees member for member under %o", (liabilitySettings) => {
-    const where = conditions(liabilitySettings);
-    const negated = { NOT: where };
-    for (const base of members()) {
-      for (const dateOfBirth of [base.dateOfBirth, agedOut.dateOfBirth, freeAllSeason.dateOfBirth]) {
-        const member = { ...base, dateOfBirth };
-        const expected = ruleSaysNotRequired(member, liabilitySettings, member.rowStatus, FREE_ADULT_TIERS);
-        expect(matchesWhere(asRow(member), where), JSON.stringify(member)).toBe(expected);
-        expect(matchesWhere(asRow(member), negated), JSON.stringify(member)).toBe(!expected);
+  it.each(AGE_TODAY_CASES)(
+    "agrees member for member under $liabilitySettings.requiredTypeAgeRule/$liabilitySettings.liabilityAgeSource for a $club club",
+    ({ liabilitySettings, roleDefaults }) => {
+      const where = conditions(liabilitySettings, roleDefaults);
+      const negated = { NOT: where };
+      for (const base of members()) {
+        for (const dateOfBirth of [base.dateOfBirth, agedOut.dateOfBirth, freeAllSeason.dateOfBirth]) {
+          const member = { ...base, dateOfBirth };
+          const expected = ruleSaysNotRequired(member, liabilitySettings, member.rowStatus, roleDefaults, FREE_ADULT_TIERS);
+          expect(matchesWhere(asRow(member), where), JSON.stringify(member)).toBe(expected);
+          expect(matchesWhere(asRow(member), negated), JSON.stringify(member)).toBe(!expected);
+        }
       }
-    }
-  });
+    },
+  );
 
   it("keeps them out of the not-required filter, and lets a member free all season in", () => {
     const ageTierExempts = { requiredTypeAgeRule: "AGE_TIER_EXEMPTS", liabilityAgeSource: "CURRENT_AGE" } as const;
     for (const rowStatus of [null, "UNPAID", "PAID"] as const) {
       const member = { ...agedOut, rowStatus };
-      expect(ruleSaysNotRequired(member, ageTierExempts, rowStatus, FREE_ADULT_TIERS), String(rowStatus)).toBe(false);
+      expect(ruleSaysNotRequired(member, ageTierExempts, rowStatus, SEEDED, FREE_ADULT_TIERS), String(rowStatus)).toBe(false);
       expect(matchesWhere(asRow(member), conditions(ageTierExempts)), String(rowStatus)).toBe(false);
     }
-    expect(ruleSaysNotRequired(freeAllSeason, ageTierExempts, null, FREE_ADULT_TIERS)).toBe(true);
+    expect(ruleSaysNotRequired(freeAllSeason, ageTierExempts, null, SEEDED, FREE_ADULT_TIERS)).toBe(true);
     expect(matchesWhere(asRow(freeAllSeason), conditions(ageTierExempts))).toBe(true);
     // Every other rule reads one age, so nothing changes for it.
     const seasonEnd = { requiredTypeAgeRule: "AGE_TIER_EXEMPTS", liabilityAgeSource: "SEASON_END" } as const;
-    expect(ruleSaysNotRequired(agedOut, seasonEnd, null, FREE_ADULT_TIERS)).toBe(true);
+    expect(ruleSaysNotRequired(agedOut, seasonEnd, null, SEEDED, FREE_ADULT_TIERS)).toBe(true);
     expect(matchesWhere(asRow(agedOut), conditions(seasonEnd))).toBe(true);
   });
 });
@@ -321,7 +375,11 @@ describe("memberListSubscriptionFilterConditions matches the displayed status", 
     };
   }
 
-  function displayed(member: ListMember, liabilitySettings: SubscriptionLiabilitySettings) {
+  function displayed(
+    member: ListMember,
+    liabilitySettings: SubscriptionLiabilitySettings,
+    roleDefaults: RoleDefaultSubscriptionBehaviors = SEEDED,
+  ) {
     const seasonRow = member.row
       ? {
           status: member.row.status,
@@ -331,7 +389,7 @@ describe("memberListSubscriptionFilterConditions matches the displayed status", 
         }
       : null;
     const facts = {
-      subscriptionBehavior: effectiveSubscriptionBehavior(member.assignment, member.role),
+      subscriptionBehavior: effectiveSubscriptionBehavior(member.assignment, member.role, roleDefaults),
       member: { ...member, archivedAt: null },
       seasonYear: SEASON,
       today,
@@ -350,16 +408,17 @@ describe("memberListSubscriptionFilterConditions matches the displayed status", 
     );
   }
 
-  it.each(SETTINGS)("places every member under the filter its row shows, under %o", (liabilitySettings) => {
+  it.each(CASES)("places every member under the filter its row shows, under $liabilitySettings.requiredTypeAgeRule/$liabilitySettings.liabilityAgeSource for a $club club", ({ liabilitySettings, roleDefaults }) => {
     const notRequiredConditions = subscriptionNotRequiredMemberConditions({
       seasonYear: SEASON,
       today,
       ageTierSettings: AGE_TIER_SETTINGS,
       liabilitySettings,
+      roleDefaults,
     });
     let noted = 0;
     for (const member of listMembers()) {
-      const shown = displayed(member, liabilitySettings);
+      const shown = displayed(member, liabilitySettings, roleDefaults);
       if (member.row?.status === "NOT_REQUIRED" && shown === "NOT_INVOICED") noted += 1;
       const matched = FILTERS.filter((filter) =>
         matchesWhere(dbRow(member), {
@@ -391,6 +450,7 @@ describe("memberListSubscriptionFilterConditions matches the displayed status", 
       today,
       ageTierSettings: AGE_TIER_SETTINGS,
       liabilitySettings,
+      roleDefaults: SEEDED,
     });
     for (const filter of FILTERS) {
       expect(

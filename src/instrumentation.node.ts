@@ -1458,6 +1458,24 @@ export async function register() {
 
     logger.info({ job: "email-retry" }, "Scheduled email retry (every 30 minutes)");
 
+    // #5517: read the club's bounce mailbox, when one is named, at :10 and :40.
+    let isBounceMailboxRunning = false;
+    cron.default.schedule("10,40 * * * *", async () => {
+      if (isBounceMailboxRunning) return;
+      isBounceMailboxRunning = true;
+      try {
+        const checkInId = Sentry.captureCheckIn({ monitorSlug: "bounce-mailbox", status: "in_progress" }, sentryCronMonitorConfig("10,40 * * * *", { checkinMargin: 10, maxRuntime: 10 }));
+        const { runBounceMailboxJob } = await import("./lib/email/bounce-mailbox-job");
+        const { runRecordedCronTask } = await import("./lib/cron-recorded-task");
+        const outcome = await runRecordedCronTask({ jobName: "bounce-mailbox", work: () => runBounceMailboxJob(), statusFor: (result) => result.status, onFailure: (err, message) => reportCronError({ tag: "bounce-mailbox", err, message }) });
+        Sentry.captureCheckIn({ checkInId, monitorSlug: "bounce-mailbox", status: outcome.ok ? "ok" : "error" });
+      } catch (err) {
+        reportCronError({ tag: "bounce-mailbox", err, message: "Error starting the bounce mailbox check" });
+      } finally {
+        isBounceMailboxRunning = false;
+      }
+    });
+
     // Cron job - Complete bookings. Fires at 01:00 in the CLUB's timezone via
     // the timezone option below; the exact fire time is NOT load-bearing.
     // Transitions PAID bookings to COMPLETED once their check-out date has fully
@@ -1635,6 +1653,44 @@ export async function register() {
     }, { timezone: cronTimeZone() });
 
     logger.info({ job: "credit-reconciliation" }, `Scheduled credit reconciliation (daily at 5:00 AM ${cronTimeZone()})`);
+
+    // Booking money check (#4910, INV-PAY-166): daily at 5:30 AM club time.
+    // Read-only: both censuses, a bounded summary, an alert for anything new.
+    const { BOOKING_MONEY_CENSUS_JOB_NAME, BOOKING_MONEY_CENSUS_CRON_SCHEDULE } = await import(
+      "./lib/booking-money-census-job"
+    );
+    let isBookingMoneyCensusRunning = false;
+    cron.default.schedule(BOOKING_MONEY_CENSUS_CRON_SCHEDULE, async () => {
+      if (isBookingMoneyCensusRunning) {
+        logger.info({ job: BOOKING_MONEY_CENSUS_JOB_NAME }, "Already running, skipping");
+        return;
+      }
+      isBookingMoneyCensusRunning = true;
+      const startedAt = new Date();
+      const checkInId = Sentry.captureCheckIn(
+        { monitorSlug: BOOKING_MONEY_CENSUS_JOB_NAME, status: "in_progress" },
+        sentryCronMonitorConfig(BOOKING_MONEY_CENSUS_CRON_SCHEDULE, { checkinMargin: 10, maxRuntime: 30 })
+      );
+      logger.info({ job: BOOKING_MONEY_CENSUS_JOB_NAME }, "Starting booking money check");
+      try {
+        const { runBookingMoneyCensus } = await import("./lib/cron-booking-money-census");
+        const result = await runBookingMoneyCensus();
+        logger.info(
+          { job: BOOKING_MONEY_CENSUS_JOB_NAME, verdict: result.verdict, findings: result.findings, alert: result.alert },
+          "Booking money check complete"
+        );
+        await recordCronRun(BOOKING_MONEY_CENSUS_JOB_NAME, startedAt, "SUCCESS", result);
+        Sentry.captureCheckIn({ checkInId, monitorSlug: BOOKING_MONEY_CENSUS_JOB_NAME, status: "ok" });
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        reportCronError({ tag: BOOKING_MONEY_CENSUS_JOB_NAME, err, message: "Error in booking money check" });
+        await recordCronRun(BOOKING_MONEY_CENSUS_JOB_NAME, startedAt, "FAILURE", undefined, message);
+        Sentry.captureCheckIn({ checkInId, monitorSlug: BOOKING_MONEY_CENSUS_JOB_NAME, status: "error" });
+      } finally {
+        isBookingMoneyCensusRunning = false;
+      }
+    }, { timezone: cronTimeZone() });
+    logger.info({ job: BOOKING_MONEY_CENSUS_JOB_NAME }, `Scheduled booking money check (daily at 5:30 AM ${cronTimeZone()})`);
 
     // Waitlist processor (every 30 minutes)
     cron.default.schedule("*/30 * * * *", async () => {

@@ -1,0 +1,66 @@
+Return-Path: <>
+Received: by mail.club.example.org (Postfix) id 4XyZ1k2Lmnz9sT; Sat, 28 Nov 2026 09:12:44 +1300 (NZDT)
+Date: Sat, 28 Nov 2026 09:12:44 +1300 (NZDT)
+From: MAILER-DAEMON@mail.club.example.org (Mail Delivery System)
+Subject: Undelivered Mail Returned to Sender
+To: bookings@club.example.org
+Auto-Submitted: auto-replied
+MIME-Version: 1.0
+Content-Type: multipart/report; report-type=delivery-status;
+	boundary="4XyZ1k2Lmnz9sT.1764274364/mail.club.example.org"
+Content-Transfer-Encoding: 8bit
+Message-Id: <20261127201244.4XyZ1k2Lmnz9sT@mail.club.example.org>
+
+This is a MIME-encapsulated message.
+
+--4XyZ1k2Lmnz9sT.1764274364/mail.club.example.org
+Content-Description: Notification
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+This is the mail system at host mail.club.example.org.
+
+I'm sorry to have to inform you that your message could not
+be delivered to one or more recipients. It's attached below.
+
+<member@example.com>: host mx.example.com[192.0.2.25] said: 550 5.1.1
+    <member@example.com>: Recipient address rejected: User unknown in virtual
+    mailbox table (in reply to RCPT TO command)
+
+--4XyZ1k2Lmnz9sT.1764274364/mail.club.example.org
+Content-Description: Delivery report
+Content-Type: message/delivery-status
+
+Reporting-MTA: dns; mail.club.example.org
+X-Postfix-Queue-ID: 4XyZ1k2Lmnz9sT
+X-Postfix-Sender: rfc822; bookings@club.example.org
+Arrival-Date: Sat, 28 Nov 2026 09:12:43 +1300 (NZDT)
+
+Final-Recipient: rfc822; member@example.com
+Original-Recipient: rfc822;member@example.com
+Action: failed
+Status: 5.1.1
+Remote-MTA: dns; mx.example.com
+Diagnostic-Code: smtp; 550 5.1.1 <member@example.com>: Recipient address
+    rejected: User unknown in virtual mailbox table
+
+--4XyZ1k2Lmnz9sT.1764274364/mail.club.example.org
+Content-Description: Undelivered Message
+Content-Type: message/rfc822
+Content-Transfer-Encoding: 8bit
+
+Return-Path: <bookings@club.example.org>
+Received: from app (app.club.example.org [192.0.2.10])
+	by mail.club.example.org (Postfix) with ESMTPSA id 4XyZ1k2Lmnz9sT
+	for <member@example.com>; Sat, 28 Nov 2026 09:12:43 +1300 (NZDT)
+From: Example Alpine Club <bookings@club.example.org>
+To: member@example.com
+Subject: Your booking is confirmed
+Message-ID: <0f6b2a1c-postfix-sample@club.example.org>
+Date: Fri, 27 Nov 2026 20:12:43 +0000
+MIME-Version: 1.0
+Content-Type: text/html; charset=utf-8
+
+<p>Your booking is confirmed.</p>
+
+--4XyZ1k2Lmnz9sT.1764274364/mail.club.example.org--
