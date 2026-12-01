@@ -427,3 +427,29 @@ the sidebar's Needs Attention section render that list and nothing else. #4962.
 - **One read per page.** When a page already reads a queue's rows, it hands the
   count to `getAdminPendingCounts` as `supplied` rather than scanning twice. The
   dashboard does this for uncovered hut-leader nights.
+
+## INV-SSOT-012
+
+The site's own address is read from `NEXTAUTH_URL` in one place,
+`configuredAppOrigin()` (`src/config/app-origin.ts`), which returns a bare
+http(s) origin or `null`. `getAppBaseUrl()` (`src/lib/app-url.ts`) builds on it
+and falls back to localhost. Every server-side link, redirect and callback
+address starts from one of the two. #5499.
+
+- **Why.** Thirty-three files read the setting directly, mostly email builders.
+  A setting with a trailing slash or a path gave `//` or a stray path in some
+  links and not others.
+- **Which to call.** `getAppBaseUrl()` where a link must always be built.
+  `configuredAppOrigin()` where an unset setting must give no address: a
+  provider callback the setup wizard shows, or the bootstrap identity's safe
+  default.
+- **The guard.** A `no-restricted-syntax` arm on the mandatory set refuses a
+  direct read: dotted, bracket, template or destructured, or the name passed to
+  a call such as `readEnv("NEXTAUTH_URL")`. The modules exempt from it, each
+  with its reason, are `APP_ORIGIN_ENV_READERS` in `eslint.config.mjs`: the
+  origin reader, the passkey relying party (`INV-AUTH-009`), the sign-in session
+  configuration and the two checks that report the raw setting.
+- **The census.** `app-origin-env-read-guard.test.ts` walks `src/`, `scripts/`
+  and `prisma/` for the setting read in code, an alias included, and expects
+  exactly that list.
+- **Out of scope.** What the browser builds from its own address.
