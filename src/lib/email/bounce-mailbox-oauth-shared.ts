@@ -1,0 +1,162 @@
+import { BOUNCE_MAILBOX_DEFAULTS, BOUNCE_MAILBOX_LIMITS, type BounceMailboxTlsMode } from "./bounce-mailbox-settings-shared";
+
+/**
+ * #5518: SIGNING IN TO A GOOGLE OR MICROSOFT BOUNCE MAILBOX, as the admin
+ * screen and the server both read it. Server-free, so the screen can import
+ * it.
+ *
+ * Google Workspace or Gmail and Microsoft 365 or Outlook do not let an outside
+ * app read a mailbox with the account's password, so the club signs in with
+ * OAuth through its OWN app registration (a Google Cloud OAuth client, or a
+ * Microsoft Entra app registration), whose client id and secret it enters
+ * here. No app is shared between clubs (`INV-CONFIG-001`). The job then reads
+ * the provider's own IMAP server over TLS, signing in with a short-lived
+ * access token (SASL XOAUTH2). What each provider documents:
+ *
+ * - Google: "The scope for IMAP, POP, and SMTP access is
+ *   `https://mail.google.com/`" (developers.google.com/workspace/gmail/imap/xoauth2-protocol);
+ *   the narrower Gmail API scopes do not open a mailbox over IMAP.
+ * - Microsoft: the delegated scope `https://outlook.office.com/IMAP.AccessAsUser.All`
+ *   with `offline_access` for a refresh token, for Microsoft 365 and
+ *   Outlook.com alike (learn.microsoft.com, "Authenticate an IMAP, POP or SMTP
+ *   connection using OAuth").
+ *
+ * `openid email` (and `profile` for Microsoft, whose work accounts may carry
+ * the address only as `preferred_username`) name the account that signed in,
+ * which is the mailbox the job reads.
+ */
+
+export type BounceMailboxOAuthProvider = "GOOGLE" | "MICROSOFT";
+export type BounceMailboxSignInMethod = "PASSWORD" | BounceMailboxOAuthProvider;
+
+export const BOUNCE_MAILBOX_OAUTH_PROVIDERS: readonly BounceMailboxOAuthProvider[] = ["GOOGLE", "MICROSOFT"];
+
+export function isBounceMailboxOAuthProvider(value: unknown): value is BounceMailboxOAuthProvider {
+  return value === "GOOGLE" || value === "MICROSOFT";
+}
+
+/** How the screen names each provider, in the issue's words. */
+export const BOUNCE_MAILBOX_PROVIDER_LABEL: Readonly<Record<BounceMailboxOAuthProvider, string>> = {
+  GOOGLE: "Google Workspace or Gmail",
+  MICROSOFT: "Microsoft 365 or Outlook",
+};
+
+/** Each provider's IMAP server. Fixed: the club names the account, never the server. */
+export const BOUNCE_MAILBOX_OAUTH_IMAP: Readonly<
+  Record<BounceMailboxOAuthProvider, { host: string; port: number; tls: BounceMailboxTlsMode }>
+> = {
+  GOOGLE: { host: "imap.gmail.com", port: 993, tls: "IMPLICIT" },
+  MICROSOFT: { host: "outlook.office365.com", port: 993, tls: "IMPLICIT" },
+};
+
+/** The scopes each sign-in asks for: reading the mailbox over IMAP, staying signed in, and the account's address. */
+export const BOUNCE_MAILBOX_OAUTH_SCOPES: Readonly<Record<BounceMailboxOAuthProvider, readonly string[]>> = {
+  GOOGLE: ["https://mail.google.com/", "openid", "email"],
+  MICROSOFT: ["https://outlook.office.com/IMAP.AccessAsUser.All", "offline_access", "openid", "email", "profile"],
+};
+
+/**
+ * The Microsoft directory a sign-in goes through when the club names none:
+ * `common` admits a work account and a personal Outlook.com one. An app
+ * registered for one organisation only needs that organisation's tenant id
+ * or domain instead.
+ */
+export const BOUNCE_MAILBOX_MICROSOFT_DEFAULT_TENANT = "common";
+
+/** Where the provider sends the browser back to, under the app's public address. */
+export const BOUNCE_MAILBOX_OAUTH_CALLBACK_PATH = "/api/admin/email-bounce-mailbox/sign-in/callback";
+
+export const BOUNCE_MAILBOX_OAUTH_LIMITS = {
+  clientIdMaxLength: 255,
+  tenantMaxLength: 100,
+  clientSecretMaxLength: 1024,
+} as const;
+
+/** The fields an administrator enters to sign in; the secret is never read back. */
+export type BounceMailboxOAuthDraft = {
+  provider: BounceMailboxOAuthProvider;
+  clientId: string;
+  /** Microsoft only; null means `common`. */
+  tenant: string | null;
+  folder: string;
+};
+
+// A client id is printable ASCII with no spaces: Google's ends in
+// `.apps.googleusercontent.com`, Microsoft's is a GUID.
+const CLIENT_ID = /^[\x21-\x7e]+$/;
+// A tenant is a GUID, a domain name, or one of Microsoft's named audiences;
+// it becomes a path segment of the sign-in address, so nothing else passes.
+const TENANT = /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+|common|organizations|consumers)$/;
+const CONTROL_CHARACTER = /[\u0000-\u001f\u007f]/;
+
+export type BounceMailboxOAuthValidation =
+  | { ok: true; value: BounceMailboxOAuthDraft }
+  | { ok: false; reason: string };
+
+/** The sign-in draft as it will be used, or the reason it cannot be. */
+export function validateBounceMailboxOAuthDraft(draft: {
+  provider: BounceMailboxOAuthProvider;
+  clientId: string;
+  tenant?: string | null;
+  folder?: string | null;
+}): BounceMailboxOAuthValidation {
+  const clientId = draft.clientId.trim();
+  if (!clientId || clientId.length > BOUNCE_MAILBOX_OAUTH_LIMITS.clientIdMaxLength || !CLIENT_ID.test(clientId)) {
+    return { ok: false, reason: "Enter the client id of your app registration, without spaces." };
+  }
+  let tenant: string | null = null;
+  if (draft.provider === "MICROSOFT") {
+    const entered = (draft.tenant ?? "").trim().toLowerCase();
+    if (entered) {
+      if (entered.length > BOUNCE_MAILBOX_OAUTH_LIMITS.tenantMaxLength || !TENANT.test(entered)) {
+        return {
+          ok: false,
+          reason: "Enter the directory (tenant) id, or your organisation's domain such as example.onmicrosoft.com, or leave it empty.",
+        };
+      }
+      tenant = entered;
+    }
+  }
+  const folder = (draft.folder ?? "").trim() || BOUNCE_MAILBOX_DEFAULTS.folder;
+  if (folder.length > BOUNCE_MAILBOX_LIMITS.folderMaxLength || CONTROL_CHARACTER.test(folder)) {
+    return { ok: false, reason: "Enter the folder bounces arrive in, usually INBOX." };
+  }
+  return { ok: true, value: { provider: draft.provider, clientId, tenant, folder } };
+}
+
+/** The reason a client secret cannot be stored, or null. Never trimmed. */
+export function bounceMailboxClientSecretProblem(secret: string): string | null {
+  if (!secret) return "Enter the client secret of your app registration.";
+  if (secret.length > BOUNCE_MAILBOX_OAUTH_LIMITS.clientSecretMaxLength || CONTROL_CHARACTER.test(secret)) {
+    return "That client secret cannot be used: copy it again from your app registration.";
+  }
+  return null;
+}
+
+/**
+ * Why a sign-in did not finish, as the callback tells the screen. A closed
+ * list: the screen shows its own sentence for each and never text from the
+ * address bar, which anyone can write.
+ */
+export const BOUNCE_MAILBOX_SIGN_IN_ERRORS = {
+  "not-started": "That sign-in was not started from this page, or it took longer than 10 minutes. Start it again.",
+  "cancelled": "The sign-in was cancelled or refused at the provider. Nothing was changed.",
+  "confirm-again": "Your own sign-in to this site needs confirming again. Start the connection again.",
+  "token-refused":
+    "The provider would not finish the sign-in. Check the client id, client secret and redirect address in your app registration.",
+  "unreachable": "The provider could not be reached. Try again in a few minutes.",
+  "no-address": "The provider did not say which mailbox signed in. Check the app registration asks for the account's email address.",
+  "no-refresh-token":
+    "The provider did not grant lasting access. Remove this app's access from the account, then sign in again.",
+  "changed": "Someone else changed the bounce mailbox at the same time. Reload the page and try again.",
+  "not-allowed": "Only a Full Admin can connect the bounce mailbox.",
+} as const;
+
+export type BounceMailboxSignInError = keyof typeof BOUNCE_MAILBOX_SIGN_IN_ERRORS;
+
+export function isBounceMailboxSignInError(value: unknown): value is BounceMailboxSignInError {
+  return typeof value === "string" && Object.hasOwn(BOUNCE_MAILBOX_SIGN_IN_ERRORS, value);
+}
+
+/** The query parameters the callback adds to the deliverability page. */
+export const BOUNCE_MAILBOX_SIGN_IN_QUERY = { connected: "bounceMailboxConnected", error: "bounceMailboxError" } as const;

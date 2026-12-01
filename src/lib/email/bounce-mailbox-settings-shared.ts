@@ -2,6 +2,7 @@ import type { BounceMailboxCheckOutcome } from "@prisma/client";
 
 import type { IntegrationCredentialNamespace } from "@/lib/integration-credential-namespaces";
 import { isBlockedDestinationHost, normaliseDestinationHost } from "@/lib/private-destination-hosts";
+import type { BounceMailboxSignInMethod } from "./bounce-mailbox-oauth-shared";
 
 /**
  * #5517: THE BOUNCE MAILBOX'S SETTINGS, as the admin screen and its route both
@@ -16,6 +17,18 @@ import { isBlockedDestinationHost, normaliseDestinationHost } from "@/lib/privat
 
 export const BOUNCE_MAILBOX_PROVIDER = "bounce-mailbox" satisfies IntegrationCredentialNamespace;
 export const BOUNCE_MAILBOX_PASSWORD_KEY = "password";
+/** #5518: a Google or Microsoft mailbox's OAuth client secret and refresh token, written and removed together. */
+export const BOUNCE_MAILBOX_CLIENT_SECRET_KEY = "oauth-client-secret";
+export const BOUNCE_MAILBOX_REFRESH_TOKEN_KEY = "oauth-refresh-token";
+/** #5518: a sign-in started and not yet finished: the app, its secret, the state and PKCE verifier, who and until when. */
+export const BOUNCE_MAILBOX_PENDING_SIGN_IN_KEY = "oauth-pending-sign-in";
+/** Every key the bounce mailbox stores, so a turn-off removes them all. */
+export const BOUNCE_MAILBOX_CREDENTIAL_KEYS = [
+  BOUNCE_MAILBOX_PASSWORD_KEY,
+  BOUNCE_MAILBOX_CLIENT_SECRET_KEY,
+  BOUNCE_MAILBOX_REFRESH_TOKEN_KEY,
+  BOUNCE_MAILBOX_PENDING_SIGN_IN_KEY,
+] as const;
 export const BOUNCE_MAILBOX_SETTINGS_ID = "default";
 
 export type BounceMailboxTlsMode = "IMPLICIT" | "STARTTLS";
@@ -46,10 +59,17 @@ export type BounceMailboxDraft = {
   folder: string;
 };
 
-/** What the admin route answers and the screen shows; never the password. */
+/** Whether a stored secret can be used: saved, never saved, or saved under a key that changed. */
+export type BounceMailboxSecretState = "set" | "not-set" | "needs-reentry";
+
+/** What the admin route answers and the screen shows; never the password, client secret or token. */
 export type BounceMailboxStatus = {
   settings: BounceMailboxDraft | null;
-  password: "set" | "not-set" | "needs-reentry";
+  /** #5518: how the job signs in. For GOOGLE and MICROSOFT, `settings` holds the provider's server and the account that signed in. */
+  signIn: BounceMailboxSignInMethod;
+  password: BounceMailboxSecretState;
+  /** #5518: the club's OAuth app and whether its access is stored, or null for a password mailbox. */
+  oauth: { clientId: string | null; tenant: string | null; access: BounceMailboxSecretState } | null;
   lastCheckedAt: string | null;
   lastCheckOutcome: BounceMailboxCheckOutcome | null;
   lastBouncesApplied: number | null;
