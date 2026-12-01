@@ -681,7 +681,9 @@ free guessing oracle.
   or regenerate their codes themselves. The way back is the factor reset
   under [Officer two-factor](#officer-two-factor-4618): another Full Admin's
   reset button, or `pnpm run auth:reset-factors` on the server. They then
-  enrol afresh at their next sign-in.
+  enrol afresh at their next sign-in. Whenever the dialog asks for an app or
+  a passkey it says so: "Lost your authenticator app or passkey? Ask a club
+  administrator to reset your factors".
 - **A passkey confirms the same way it signs in (`INV-AUTH-009`).** The dialog
   offers it only for a passkey this member has saved. The public key is not
   in the session or the audit row.

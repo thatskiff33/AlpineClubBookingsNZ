@@ -19,6 +19,7 @@ import { useActionFailure } from "@/hooks/use-action-failure";
 import {
   isReauthFactor,
   isReauthRequiredPayload,
+  LOST_FACTOR_HELP,
   REAUTH_ROUTE_PATH,
   type ReauthFactor,
 } from "@/lib/recent-auth";
@@ -306,6 +307,9 @@ function ConfirmItsYouDialog({ onDone }: { onDone: (proved: boolean) => void }) 
             <p className="text-sm text-muted-foreground">
               {"Use your passkey to confirm it's you."}
             </p>
+          ) : null}
+          {hasTotp || hasPasskey ? (
+            <p className="text-sm text-muted-foreground">{LOST_FACTOR_HELP}</p>
           ) : null}
           <p className={progress ? "text-sm text-muted-foreground" : "sr-only"} role="status">
             {progress}

@@ -117,6 +117,15 @@ export function enrolmentSignInAgainBody(holdsEmailCode: boolean) {
   } as const;
 }
 
+/**
+ * The way back for someone who cannot use the app or passkey the confirm
+ * dialog asks for, such as an officer who signed in with a recovery code
+ * after losing their app (INV-AUTH-008, #5585 review). Shown in the dialog
+ * whenever it offers an app or a passkey.
+ */
+export const LOST_FACTOR_HELP =
+  "Lost your authenticator app or passkey? Ask a club administrator to reset your factors, then set them up again at your next sign-in.";
+
 export function recentAuthRefusalBody() {
   return {
     code: REAUTH_REQUIRED_CODE,
