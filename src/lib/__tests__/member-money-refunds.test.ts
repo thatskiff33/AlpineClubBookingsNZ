@@ -23,9 +23,10 @@ import {
   type CardRefundObligationRef,
 } from "@/lib/member-money/doors";
 import { memberMoneyApplicationTotals, memberMoneyConservationProblems } from "@/lib/member-money/internal/application-state";
-import { isRefundReservationOpen, readBookingRefundCensus, reconcileMadeRefundReservations, releaseReservationByOperator } from "@/lib/member-money/internal/refund-census";
+import { isRefundReservationOpen, readBookingRefundCensus, reconcileMadeRefundReservations, releaseReservationByOperator, repairBookingRefundFamilies } from "@/lib/member-money/internal/refund-census";
 import { isMemberMoneyCapProblem, MEMBER_MONEY_CAP_PROBLEMS } from "@/lib/member-money/internal/cap-problems";
-import { reservationGenerationKey, stripeKeyOfReservation } from "@/lib/member-money/internal/refund-family";
+import { refundFamilyTip, reservationGenerationKey, stripeKeyOfReservation } from "@/lib/member-money/internal/refund-family";
+import { reverseMemberMoneyJournal } from "@/lib/member-money/internal/post";
 import { buildLateCaptureRefundStripeKeyPrefix, isStripeKeyOfSenderPrefix, refundSliceStripeIdempotencyKey } from "@/lib/payment-recovery-keys";
 import { refundDoorOfObligationKey } from "@/lib/member-money/internal/refund-obligation-map";
 import { MemberMoneyPlanError } from "@/lib/member-money/internal/plan";
@@ -611,6 +612,33 @@ describe("which debt a recovery row pays", () => {
 });
 
 describe("the refund census and the rollback rules", () => {
+  it("#5438: lists a family withdrawn whole after a merge that does not net 0, once per booking, and the repair closes it on the survivor once", async () => {
+    const t = await cancelled();
+    // The owner merged A into B, then D4 carried the debt on to B; the R05 then reversed with no close, as before #5438.
+    t.db.rows("booking", { id: t.id })[0]!.memberId = B;
+    await refundFamilyTip(t.db.tx, context, { bookingId: t.id, lodgeId: LODGE }, t.root, { kind: "MEMBER", memberId: B });
+    const r05 = t.journalOf(t.root)!;
+    await reverseMemberMoneyJournal(t.db.tx, context, { reversesJournalId: r05.id as string, origin: "OFFICER", source: { kind: "BOOKING", id: t.id, version: "legacy" }, reason: "legacy withdrawal" });
+    expect(await t.census()).toEqual([{ bookingId: t.id, identity: t.root, kind: "REFUND_PAYABLE_UNBALANCED", cents: 8_000 }]);
+    t.db.globalLockHeld = false;
+    expect(await repairBookingRefundFamilies(t.db.tx, INACTIVE, t.id)).toBe(0);
+    expect(t.db.globalLockHeld).toBe(false);
+    expect(await repairBookingRefundFamilies(t.db.tx, context, t.id)).toBe(1);
+    const close = keys.refundSuccessorClose(keys.reversal(r05.id as string), `${t.root}|for|MEMBER|${B}`);
+    expect(t.event(close)).not.toBeNull();
+    expect(await t.census()).toEqual([]);
+    expect(await repairBookingRefundFamilies(t.db.tx, context, t.id)).toBe(0);
+    expect(t.db.rows("memberMoneyEvent").filter((e) => String(e.eventKey).startsWith("refund-successor-close|"))).toHaveLength(1);
+  });
+
+  it("#5438: a live family owing less than nothing is listed but never repaired", async () => {
+    const t = await cancelled();
+    const debt = t.db.rows("memberMoneyLine", { account: "REFUND_PAYABLE" })[0]!;
+    t.db.seed("memberMoneyLine", { ...debt, id: "stray-debit", side: "DEBIT", amountCents: 9_000 });
+    expect(await t.census()).toEqual([{ bookingId: t.id, identity: t.root, kind: "REFUND_PAYABLE_UNBALANCED", cents: 1_000 }]);
+    expect(await repairBookingRefundFamilies(t.db.tx, context, t.id)).toBe(0);
+  });
+
   it("lists a stranded reservation, answers one a recovery row marks made, and releases another only by the OPERATOR", async () => {
     const t = await cancelled();
     await t.reserve(t.row, { scope: "cancellation", id: t.id }, t.key, 8_000);

@@ -10,7 +10,10 @@ import { memberMoneyEventKeys } from "./keys";
 import { MemberMoneyPlanError } from "./plan";
 import { releaseMemberMoneyRefundReservation } from "./post";
 import { postCardRefundCash } from "./refund-cash";
-import { cardReceiptLine, reservationGenerationsWhere, stripeKeyOfReservation } from "./refund-family";
+import { cardReceiptLine, closeReversedFamilyOnTip, refundPayableOpenCents, reservationGenerationsWhere, stripeKeyOfReservation } from "./refund-family";
+import { refundFamilyKey } from "./application-state";
+import { lockedRefundBooking } from "./refund-obligations";
+import { compareOrdinal } from "../../ordinal-order";
 import { classifyHandBacks, readBookingHandBackJournal } from "./hand-back-census";
 import { eventPosted } from "./booking-journal-read";
 
@@ -31,6 +34,10 @@ import { eventPosted } from "./booking-journal-read";
  * - `KEPT_REST_WITHOUT_CLOSE_OUT`: a part close whose record says the club kept the rest, whose R14 posted
  *   applied to its debt, and whose rest has no close-out (`refund-close-out:<record>`). An R14 posted unapplied
  *   (its debt was never in the journal) has no debt to close out, so it is not listed (round-2 review E).
+ * - `REFUND_PAYABLE_UNBALANCED` (#5438): a refund debt that owes less than nothing, or a debt withdrawn whole (its root
+ *   R05 reversed) whose family does not net 0 on every member. Before #5438 a whole withdrawal after a merge left the
+ *   merged-away member at minus what D4 carried on and the survivor's successor at plus it. Listed once per booking;
+ *   `--repair-refund-families` closes such a family on its tip (`repairBookingRefundFamilies`).
  *
  * #5185 (M4d): and the booking's bank and cash hand-backs, the classes `HAND_BACK_CENSUS_CLASSES` names
  * (`hand-back-census.ts` reads and classifies them).
@@ -53,7 +60,7 @@ export const HAND_BACK_CENSUS_CLASSES = [
 export type HandBackCensusClass = (typeof HAND_BACK_CENSUS_CLASSES)[number];
 export type RefundCensusClass = "STRANDED_RESERVATION" | "ANSWERABLE_RESERVATION" | "CARD_REFUND_WITHOUT_EVENT"
   | "RESERVATION_SKIPPED_NO_RECEIPT" | "UNAPPLIED_CARD_REFUND" | "PAID_ANOTHER_WAY_WITHOUT_EVENT" | "KEPT_REST_WITHOUT_CLOSE_OUT"
-  | HandBackCensusClass;
+  | "REFUND_PAYABLE_UNBALANCED" | HandBackCensusClass;
 export interface RefundCensusFinding { bookingId: string; identity: string; kind: RefundCensusClass; cents: number }
 
 /** Each refund a payment's recovery rows mark made, by the exact attempt key of the slice it made. */
@@ -113,6 +120,13 @@ export async function readBookingRefundCensus(tx: Db, paymentId: string): Promis
       add("KEPT_REST_WITHOUT_CLOSE_OUT", close.id, keptCents);
     }
   }
+  const unbalanced = await readUnbalancedRefundFamilies(tx, payment.bookingId);
+  if (unbalanced.length > 0) {
+    // Its cents: what the families' members owe out of balance, counted once (owed above 0 or below it, the larger).
+    const nets = unbalanced.flatMap((f) => f.nets.map((o) => o.cents));
+    add("REFUND_PAYABLE_UNBALANCED", unbalanced.map((f) => f.rootKey).join(", "),
+      Math.max(nets.reduce((n, c) => n + Math.max(0, c), 0), nets.reduce((n, c) => n + Math.max(0, -c), 0)));
+  }
   // #5185: only a booking whose R01 is in the journal posts a hand-back event.
   if (!(await eventPosted(tx, memberMoneyEventKeys.bookingCharge(payment.bookingId)))) return findings;
   const handBacks = (await readBookingHandBackJournal(tx, [payment.bookingId])).get(payment.bookingId)!;
@@ -149,4 +163,67 @@ export async function releaseReservationByOperator(tx: Db, context: BookingJourn
 /** Whether a Stripe key holds an open reservation, of any generation: a request made and never answered. */
 export async function isRefundReservationOpen(db: Pick<Db, "memberMoneyRefundReservation">, stripeKey: string): Promise<boolean> {
   return (await db.memberMoneyRefundReservation.count({ where: { ...reservationGenerationsWhere(stripeKey), release: { is: null } } })) > 0;
+}
+
+/** A refund family of one booking whose refund-payable does not balance (`REFUND_PAYABLE_UNBALANCED`, #5438). */
+export interface UnbalancedRefundFamily {
+  rootKey: string;
+  /** The root R05's journal when an exact reversal withdrew it whole; null for a live family owing less than nothing. */
+  reversedR05JournalId: string | null;
+  /** Each member's net refund-payable (credits less debits), root first. */
+  nets: { obligationKey: string; memberId: string | null; cents: number }[];
+}
+
+/**
+ * The booking's unbalanced refund families: one whose member owes less than nothing, or one withdrawn whole (its
+ * root R05 reversed) with any member not at 0. Read-only, in the caller's snapshot or under its locks.
+ */
+export async function readUnbalancedRefundFamilies(tx: Db, bookingId: string): Promise<UnbalancedRefundFamily[]> {
+  // Every refund-payable leg names its booking (R05, D4's successor, a payment, a withdrawal, a close).
+  const lines = await tx.memberMoneyLine.findMany({ where: { bookingId, account: "REFUND_PAYABLE" }, select: { obligationId: true, side: true, amountCents: true } });
+  const ids = [...new Set(lines.flatMap((l) => (l.obligationId ? [l.obligationId] : [])))];
+  if (ids.length === 0) return [];
+  const obligations = (await tx.memberMoneyObligation.findMany({ where: { id: { in: ids }, kind: "REFUND" },
+    select: { id: true, obligationKey: true, memberId: true, journalId: true } }))
+    .map((o) => ({ ...o, lines: lines.filter((l) => l.obligationId === o.id) }));
+  const reversed = new Set((await tx.memberMoneyJournal.findMany({ where: { id: { in: obligations.map((o) => o.journalId) } },
+    select: { id: true, reversedBy: { select: { id: true } } } })).filter((j) => j.reversedBy !== null).map((j) => j.id));
+  const families = new Map<string, typeof obligations>();
+  for (const o of obligations) {
+    const root = refundFamilyKey(o.obligationKey);
+    families.set(root, [...(families.get(root) ?? []), o]);
+  }
+  const found: UnbalancedRefundFamily[] = [];
+  for (const [rootKey, members] of [...families].sort(([a], [b]) => compareOrdinal(a, b))) {
+    const root = members.find((o) => o.obligationKey === rootKey);
+    const reversedR05JournalId = root && reversed.has(root.journalId) ? root.journalId : null;
+    const nets = members.sort((a, b) => a.obligationKey.length - b.obligationKey.length || compareOrdinal(a.obligationKey, b.obligationKey))
+      .map((o) => ({ obligationKey: o.obligationKey, memberId: o.memberId, cents: refundPayableOpenCents(o.lines) }));
+    if (nets.some((o) => o.cents < 0) || (reversedR05JournalId !== null && nets.some((o) => o.cents !== 0))) {
+      found.push({ rootKey, reversedR05JournalId, nets });
+    }
+  }
+  return found;
+}
+
+/**
+ * #5438 REPAIR, owner-run (`member-money:refund-reservations --repair-refund-families`): close each family of the
+ * booking that was withdrawn whole after a merge on its tip (`closeReversedFamilyOnTip`), under the R05's exact
+ * reversal, so every member nets 0. Journal-only: refund-payable moves between the family's own debts; no member is
+ * paid or charged. Its own transaction per booking, taking the withdrawal doors' order (`INV-LOCK-002`): `lock(1)`,
+ * the booking row, then the Payment row; everything is re-read under them. Idempotent by event key: a second run, or
+ * a family the doors already closed, posts nothing. A live family owing less than nothing is listed, never repaired.
+ * Returns the closes posted.
+ */
+export async function repairBookingRefundFamilies(tx: Db, context: BookingJournalContext, bookingId: string): Promise<number> {
+  if (isBookingJournalInactive(context)) return 0;
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+  const booking = await lockedRefundBooking(tx, bookingId);
+  await lockMemberMoneyPayment(tx, bookingId);
+  let posted = 0;
+  for (const family of await readUnbalancedRefundFamilies(tx, bookingId)) {
+    if (family.reversedR05JournalId === null) continue;
+    if (await closeReversedFamilyOnTip(tx, context, booking, family.rootKey, memberMoneyEventKeys.reversal(family.reversedR05JournalId))) posted++;
+  }
+  return posted;
 }

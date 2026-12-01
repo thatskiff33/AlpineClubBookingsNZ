@@ -193,7 +193,7 @@ async function withdrawRefundObligationPart(tx: Db, context: MemberMoneyPostingC
  * at the completion's start), so taking it here again is a no-op, never a booking row after the Payment row. Under
  * it a member merge's owner move has committed or waits, so the owner read is the one the residue move follows to.
  */
-async function lockedRefundBooking(tx: Db, bookingId: string): Promise<OwnedRefundBooking> {
+export async function lockedRefundBooking(tx: Db, bookingId: string): Promise<OwnedRefundBooking> {
   const owner = await refundDebtor(tx, bookingId, "booking-row");
   const { lodgeId } = await tx.booking.findUniqueOrThrow({ where: { id: bookingId }, select: { lodgeId: true } });
   return { bookingId, lodgeId, owner };
