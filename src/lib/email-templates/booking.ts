@@ -453,6 +453,8 @@ export function bookingModifiedTemplate(params: {
   billedToOrganiserCents?: number; // #4299: invoiced to the group organiser instead (see `sendBookingModifiedEmail`)
   unpaidAskCancelled: boolean; // #3954: the drop cancelled the unpaid additional payment; required
   additionalPaymentMethod?: "STRIPE" | "INTERNET_BANKING"; asksAmountNowDue?: boolean; // #5288: see `internetBankingAskNote`
+  /** #5528 review: the club has Xero switched off, so no change invoice is promised (`internetBankingAskNote`). Absent: on. */
+  xeroInvoicingOff?: boolean;
   // #5528: the bank reference only; the email names no invoice number (`internetBankingAskNote`).
   paymentReference?: string | null;
   // #2390: see bookingModificationSummaryRows — it renders as one more change
@@ -542,6 +544,7 @@ export function bookingModifiedTemplate(params: {
           amount: formatCents(additionalAmountCents, format),
           asksAmountNowDue: params.asksAmountNowDue === true,
           paymentReference,
+          changeInvoiceFollows: params.xeroInvoicingOff !== true,
         })),
         "warning"
       );

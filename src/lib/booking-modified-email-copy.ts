@@ -115,16 +115,21 @@ export const CHANGE_INVOICE_LABEL = "Invoice for this change";
  * after commit). The email says a separate invoice will follow and names no
  * invoice number: the primary invoice's number, which it used to quote, is
  * usually already paid. `sendBookingChangeInvoiceEmail` sends the new number
- * once Xero has it. The bank reference stays the booking's.
+ * once Xero has it. The bank reference stays the booking's. While the club
+ * has Xero switched off (`isXeroInvoicingEnabled`) the outbox raises nothing,
+ * so nothing is promised: the email asks by the reference alone.
  */
 export function internetBankingAskNote(params: {
   amount: string;
   asksAmountNowDue: boolean;
   paymentReference?: string | null;
+  /** Xero is on, so the change's own invoice will be raised and sent (#5528 review). */
+  changeInvoiceFollows: boolean;
 }): string {
+  const addition = `An additional Internet Banking payment of ${params.amount} is required.`;
   const ask = params.asksAmountNowDue
     ? `The amount now due on this booking is ${params.amount} by Internet Banking. This replaces any earlier amount we asked for. A Xero invoice and payment reference will be used for payment.`
-    : `An additional Internet Banking payment of ${params.amount} is required. ${CHANGE_INVOICE_FOLLOWS_SENTENCE}`;
+    : params.changeInvoiceFollows ? `${addition} ${CHANGE_INVOICE_FOLLOWS_SENTENCE}` : addition;
   const reference = params.paymentReference ? ` Payment reference: ${params.paymentReference}.` : "";
   return `${ask}${reference} Xero reconciliation confirms the payment before it is treated as paid.`;
 }

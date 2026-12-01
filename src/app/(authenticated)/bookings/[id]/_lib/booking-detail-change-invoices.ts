@@ -1,4 +1,5 @@
 import { isBookingOwnAmountOwed } from "@/lib/booking-status";
+import { isXeroInvoicingEnabled } from "@/lib/xero-invoicing-guard";
 import { readBookingChangeInvoices, type BookingChangeInvoices } from "@/lib/booking-supplementary-invoice-identities";
 import type { BookingDetailRecord } from "./load-booking-detail";
 import type { BookingDetailViewer } from "./booking-detail-viewer";
@@ -27,6 +28,9 @@ export async function loadBookingDetailChangeInvoices({
   const ib = payment.internetBankingPayment;
   if (!ib?.xeroInvoiceId || access.isDeleted || !viewer.canManageBooking) return null;
   if (booking.organiserSettled || !isBookingOwnAmountOwed(booking)) return null;
-  const invoices = await readBookingChangeInvoices(booking.id);
+  const read = await readBookingChangeInvoices(booking.id);
+  // #5528 review: while the club has Xero off the outbox raises nothing, so a
+  // queued change invoice is not promised (the email's own rule).
+  const invoices = read.awaitingInvoice && !(await isXeroInvoicingEnabled()) ? { ...read, awaitingInvoice: false } : read;
   return invoices.invoiceNumbers.length > 0 || invoices.awaitingInvoice ? invoices : null;
 }

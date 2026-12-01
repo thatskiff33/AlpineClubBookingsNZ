@@ -18,6 +18,8 @@ const { sendEmailMock, loadLodgeSettingsMock, loadAppliedCreditMock } =
 vi.mock("@/lib/email/core", () => ({
   sendEmail: sendEmailMock,
 }));
+// #5528 review: the Booking Modified sender reads whether Xero is on (Xero on here).
+vi.mock("@/lib/xero-invoicing-guard", () => import("@/lib/__tests__/helpers/xero-invoicing-guard-mock"));
 
 // #2328: the sender reads the booking's applied account credit itself, from the
 // ledger, rather than trusting a caller to thread it in. Stubbed here so each

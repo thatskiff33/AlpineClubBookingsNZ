@@ -70,6 +70,7 @@ import { supersededRefundOwingSentence } from "@/lib/superseded-additional-refun
 import { formatCents as formatMoneyCents } from "@/lib/utils";
 import { loadEmailMessageSettingsForLodge } from "@/lib/email-message-settings";
 import { loadEffectiveModuleFlags } from "@/lib/module-settings";
+import { isXeroInvoicingEnabled } from "@/lib/xero-invoicing-guard";
 import { sendEmail, type EmailSendOutcome } from "./core";
 import { BOOKING_CONFIRMED_TEMPLATE_NAME } from "./booking-confirmed-template";
 import { SAVED_CARD_CHARGE_FAILED_TEMPLATE, SPLIT_GUEST_PORTION_CANCELLED_TEMPLATE } from "./owed-notice-templates";
@@ -1513,6 +1514,12 @@ export async function sendBookingModifiedEmail(params: {
   const changeSummary = bookingModificationSummaryRows(params, format)
     .map((row) => `${row.label}: ${row.value}\n`)
     .join("");
+  // #5528 review (`INV-PAY-169`): a linked Internet Banking addition says its
+  // own invoice will follow only while Xero is on; the outbox raises nothing
+  // while it is off. Read only where that sentence could be said.
+  const xeroInvoicingOff =
+    params.additionalAmountCents > 0 && params.additionalPaymentMethod === "INTERNET_BANKING" &&
+    params.asksAmountNowDue !== true && !(await isXeroInvoicingEnabled());
   // #3827: the refund sentence is the template's own (D-3813-6), and a split
   // payment's credit share follows it (D-3813-5).
   const settlementNote =
@@ -1532,7 +1539,8 @@ export async function sendBookingModifiedEmail(params: {
         : params.additionalAmountCents > 0
           ? params.additionalPaymentMethod === "INTERNET_BANKING"
             ? internetBankingAskNote({ amount: formatMoneyCents(params.additionalAmountCents, format),
-                asksAmountNowDue: params.asksAmountNowDue === true, paymentReference: params.paymentReference })
+                asksAmountNowDue: params.asksAmountNowDue === true, paymentReference: params.paymentReference,
+                changeInvoiceFollows: !xeroInvoicingOff })
             : `An additional payment of ${formatMoneyCents(params.additionalAmountCents, format)} is required.`
           : (params.billedToOrganiserCents ?? 0) > 0
             ? organiserBilledSentence(formatMoneyCents(params.billedToOrganiserCents!, format))
@@ -1553,7 +1561,7 @@ export async function sendBookingModifiedEmail(params: {
     to: params.email,
     subject: `Booking Modified - ${EMAIL_DEFAULT_LODGE_NAME}`,
     html: await renderEmailHtml(() =>
-      bookingModifiedTemplate({ ...params, calendarUpdateNote: calendarNote }, format),
+      bookingModifiedTemplate({ ...params, xeroInvoicingOff, calendarUpdateNote: calendarNote }, format),
     ),
     bookingContext: bookingOwnerEmailContext(params.bookingId, params.recipientMemberId),
     templateName: "booking-modified",

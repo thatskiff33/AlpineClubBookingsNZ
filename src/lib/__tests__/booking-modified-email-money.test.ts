@@ -12,12 +12,14 @@ import { describe, expect, it, vi, beforeEach } from "vitest";
 const sendEmail = vi.hoisted(() => vi.fn(async () => ({ delivered: true })));
 
 vi.mock("@/lib/email/core", () => ({ sendEmail }));
+vi.mock("@/lib/xero-invoicing-guard", () => import("@/lib/__tests__/helpers/xero-invoicing-guard-mock"));
 
 import { bookingModifiedTemplate } from "@/lib/email-templates/booking";
 import { alertBox } from "@/lib/email-templates/layout";
 import { bookingModifiedRefundSentence, organiserCardRefundPendingSentence } from "@/lib/booking-modified-email-copy";
 import { sendBookingModifiedEmail } from "@/lib/email/booking";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
+import { setXeroInvoicingEnabled } from "./helpers/xero-invoicing-guard-mock";
 
 const OLD_CHECK_IN = new Date("2026-08-01T00:00:00.000Z");
 const OLD_CHECK_OUT = new Date("2026-08-05T00:00:00.000Z");
@@ -69,6 +71,7 @@ async function paymentNoteFromSender(overrides: Record<string, unknown> = {}) {
 
 beforeEach(() => {
   sendEmail.mockClear();
+  setXeroInvoicingEnabled(true);
 });
 
 describe("the settlement note", () => {
@@ -101,6 +104,24 @@ describe("the settlement note", () => {
     // The flat body and the HTML are composed from the same note.
     const html = bookingModifiedTemplate(params(overrides), CLUB_FORMAT_TEST);
     expect(html).toContain(note);
+  });
+
+  it("with the club's Xero switched off, asks by the reference alone and promises no invoice (#5528 review)", async () => {
+    // The outbox raises nothing while Xero is off, so "will follow" would not come true.
+    setXeroInvoicingEnabled(false);
+    const overrides = {
+      additionalAmountCents: 4500,
+      additionalPaymentMethod: "INTERNET_BANKING",
+      paymentReference: "TAC-1234",
+    };
+    const note = await paymentNoteFromSender(overrides);
+    expect(note).toBe(
+      "An additional Internet Banking payment of $45.00 is required. Payment reference: TAC-1234. Xero reconciliation confirms the payment before it is treated as paid.",
+    );
+    const [call] = sendEmail.mock.calls as unknown as [[{ html: string }]];
+    expect(call[0].html).toContain(note);
+    expect(call[0].html).not.toContain("will follow");
+    expect(bookingModifiedTemplate(params({ ...overrides, xeroInvoicingOff: true }), CLUB_FORMAT_TEST)).toContain(note);
   });
 });
 
