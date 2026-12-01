@@ -44,7 +44,9 @@
  * 10. PR #5634 review: a card payment's dispute opened between the preview and
  *     the save moves no amount, but hands the money to the treasurer and mints
  *     no account credit; both writers refuse the preview's figures on its
- *     bound `refundRoute` and write nothing.
+ *     bound `refundRoute` and write nothing. A dispute that commits after the
+ *     door's options read, seen only by the settlement's own hold read, is
+ *     refused there too (`settledAsQuoted`).
  *
  * Every refusal also shows that no Stripe client was ever asked for.
  *
@@ -319,6 +321,12 @@ async function everythingASaveTouches() {
     xeroOutbox: await prisma.xeroSyncOperation.findMany({ where: { localId: { in: localIds } }, orderBy: { id: "asc" } }),
     emails: await prisma.emailLog.findMany({ where: { bookingId: BOOKING_ID }, orderBy: { id: "asc" } }),
     allocations: await prisma.bedAllocation.findMany({ where: { bookingId: BOOKING_ID }, orderBy: { id: "asc" } }),
+    // What a reduction held for a dispute writes: the treasurer's task (`INV-PAY-154`).
+    manualRefundTasks: await prisma.manualRefundTask.findMany({ where: { bookingId: BOOKING_ID }, orderBy: { id: "asc" } }),
+    auditRows: await prisma.auditLog.findMany({
+      where: { OR: [{ targetId: BOOKING_ID }, { entityId: { in: localIds } }, { subjectMemberId: OWNER_ID }] },
+      orderBy: { id: "asc" },
+    }),
   };
 }
 
@@ -889,9 +897,9 @@ async function theEdit() {
     });
 
     /** The chargeback webhook records an OPEN dispute on the card payment, as `INV-PAY-154` reads it. */
-    async function disputeOpens() {
+    async function disputeOpens(db: Pick<PrismaClient, "stripeDispute"> = prisma) {
       const opened = new Date("2026-06-30T22:00:00.000Z");
-      await prisma.stripeDispute.create({
+      await db.stripeDispute.create({
         data: {
           stripeDisputeId: DISPUTE_ID,
           stripeChargeId: "ch_race_4924",
@@ -943,6 +951,64 @@ async function theEdit() {
         input: { ...SHORTENED_FOR_CREDIT, quotedFigures: previewed },
         ipAddress: "127.0.0.1",
       })).rejects.toMatchObject({ code: "EDIT_PRICE_CHANGED", figures: FRESH_HELD });
+      expect(await everythingASaveTouches()).toEqual(before);
+      expect(stripeClient).not.toHaveBeenCalled();
+    });
+
+    /**
+     * PR #5634 review, second round: the dispute webhook's insert takes no lock
+     * the edit holds, so one that commits after the door's options read is seen
+     * only by the settlement's own hold read (`editReductionDisputeHold`). Written
+     * on the edit's own transaction, at that read, so it lands in exactly that
+     * window; the refusal rolls it back with everything else.
+     */
+    async function disputeLandsBeforeTheSettlementsHoldRead() {
+      const options = await import("@/lib/booking-modify-settlement-options");
+      const read = options.editReductionDisputeHold;
+      return vi.spyOn(options, "editReductionDisputeHold").mockImplementationOnce(async (db, booking) => {
+        await disputeOpens(db as unknown as Pick<PrismaClient, "stripeDispute">);
+        return read(db, booking);
+      });
+    }
+
+    it("the batch writer refuses a dispute that lands after its options read, at the settlement's own read, and nothing is written", async () => {
+      const previewed = await previewThroughRoute(SHORTENED);
+      const before = await everythingASaveTouches();
+      const lands = await disputeLandsBeforeTheSettlementsHoldRead();
+      try {
+        const refusal = await save(SAVE_DAY, previewed, SHORTENED_FOR_CREDIT).then(
+          () => null,
+          (error: unknown) => error,
+        );
+
+        expect(lands).toHaveBeenCalledTimes(1);
+        expect(refusal).toBeInstanceOf(quotedFigures.EditPriceChangedError);
+        expect((refusal as InstanceType<typeof quotedFigures.EditPriceChangedError>).figures).toEqual(FRESH_HELD);
+      } finally {
+        lands.mockRestore();
+      }
+      expect(await prisma.stripeDispute.count({ where: { stripeDisputeId: DISPUTE_ID } })).toBe(0);
+      expect(await everythingASaveTouches()).toEqual(before);
+      expect(stripeClient).not.toHaveBeenCalled();
+    });
+
+    it("the date-only writer refuses the same late dispute at the settlement's own read, and nothing is written", async () => {
+      const previewed = await previewThroughRoute(SHORTENED);
+      const before = await everythingASaveTouches();
+      const lands = await disputeLandsBeforeTheSettlementsHoldRead();
+      const { modifyBookingDates } = await import("@/lib/booking-date-modification-service");
+      try {
+        await expect(modifyBookingDates({
+          bookingId: BOOKING_ID,
+          actor: { id: OFFICER_ID, role: Role.ADMIN },
+          input: { ...SHORTENED_FOR_CREDIT, quotedFigures: previewed },
+          ipAddress: "127.0.0.1",
+        })).rejects.toMatchObject({ code: "EDIT_PRICE_CHANGED", figures: FRESH_HELD });
+        expect(lands).toHaveBeenCalledTimes(1);
+      } finally {
+        lands.mockRestore();
+      }
+      expect(await prisma.stripeDispute.count({ where: { stripeDisputeId: DISPUTE_ID } })).toBe(0);
       expect(await everythingASaveTouches()).toEqual(before);
       expect(stripeClient).not.toHaveBeenCalled();
     });

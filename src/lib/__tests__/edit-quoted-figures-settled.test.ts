@@ -22,20 +22,35 @@ const bound = {
 
 describe("settledAsQuoted (#5516, INV-MOD-064)", () => {
   it("passes a settlement whose give-back matches the bound figure", () => {
-    const settled = { appliedCreditGivenBackCents: 1500 };
+    const settled = { appliedCreditGivenBackCents: 1500, refundHeldForDispute: false };
     expect(settledAsQuoted(bound, settled)).toBe(settled);
   });
 
   it("refuses a give-back that moved under the ledger key, reporting the settled figure", () => {
-    const moved = { appliedCreditGivenBackCents: 1499 };
+    const moved = { appliedCreditGivenBackCents: 1499, refundHeldForDispute: false };
     expect(() => settledAsQuoted(bound, moved)).toThrow(EditPriceChangedError);
     try { settledAsQuoted(bound, moved); } catch (error) {
       expect(error).toMatchObject({ figures: { ...bound, appliedCreditGiveBackCents: 1499 } });
     }
   });
 
+  it("refuses a dispute hold the settlement's own read found after the options read (PR #5634 review)", () => {
+    const held = { appliedCreditGivenBackCents: 1500, refundHeldForDispute: true };
+    expect(() => settledAsQuoted(bound, held)).toThrow(EditPriceChangedError);
+    try { settledAsQuoted(bound, held); } catch (error) {
+      expect(error).toMatchObject({ figures: { ...bound, refundRoute: "HELD_FOR_DISPUTE" } });
+    }
+  });
+
+  it("passes a hold the preview already showed, and refuses one that went away", () => {
+    const heldBound = { ...bound, refundRoute: "HELD_FOR_DISPUTE" as const };
+    const held = { appliedCreditGivenBackCents: 1500, refundHeldForDispute: true };
+    expect(settledAsQuoted(heldBound, held)).toBe(held);
+    expect(() => settledAsQuoted(heldBound, { ...held, refundHeldForDispute: false })).toThrow(EditPriceChangedError);
+  });
+
   it("does not compare with no quote", () => {
-    const moved = { appliedCreditGivenBackCents: 0 };
+    const moved = { appliedCreditGivenBackCents: 0, refundHeldForDispute: true };
     expect(settledAsQuoted(undefined, moved)).toBe(moved);
   });
 });

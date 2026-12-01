@@ -58,21 +58,33 @@ export async function readEditQuotedFigures(
 
 /**
  * #5516 (`INV-MOD-064`): an edit's settlement (`applyPaymentAdjustments`), held to the
- * bound figures' give-back. The give-back is settled on the member
- * credit-ledger key's own re-read (`giveBackPaidReductionCredit`), which a
+ * bound figures' give-back and dispute hold. The give-back is settled on the
+ * member credit-ledger key's own re-read (`giveBackPaidReductionCredit`), which a
  * Xero applied-credit repair writes under alone, so the door's `lock(1)` read
- * can be stale. Refused inside the writer's transaction, so the give-back's
- * writes roll back, and before anything leaves it. `bound` is absent with no
- * quote. A quote never meets an untiered give-back: the only edits that settle
- * one (a finished-stay or work-party correction) refuse quoted figures at entry
- * (`assertFinishedStayCorrectionCall`, `assertOfficerWorkPartyCorrectionCall`).
+ * can be stale. The dispute hold is the settlement's own second read
+ * (`editReductionDisputeHold`, `INV-PAY-154`): the dispute webhook's insert takes
+ * no lock the edit holds, so a dispute committed after the options read is seen
+ * only there (PR #5634 review), and a card refund the member was shown would be
+ * held for the treasurer. Either is refused inside the writer's transaction, so
+ * the settlement's writes roll back, and before anything leaves it. `bound` is
+ * absent with no quote. A quote never meets an untiered give-back: the only
+ * edits that settle one (a finished-stay or work-party correction) refuse quoted
+ * figures at entry (`assertFinishedStayCorrectionCall`,
+ * `assertOfficerWorkPartyCorrectionCall`).
  */
-export function settledAsQuoted<T extends { appliedCreditGivenBackCents: number }>(
+export function settledAsQuoted<T extends { appliedCreditGivenBackCents: number; refundHeldForDispute: boolean }>(
   bound: EditQuotedFigures | undefined,
   settled: T,
 ): T {
-  if (bound && settled.appliedCreditGivenBackCents !== bound.appliedCreditGiveBackCents) {
-    throw new EditPriceChangedError({ ...bound, appliedCreditGiveBackCents: settled.appliedCreditGivenBackCents });
+  if (!bound) return settled;
+  const boundHeld = bound.refundRoute === "HELD_FOR_DISPUTE";
+  if (settled.appliedCreditGivenBackCents !== bound.appliedCreditGiveBackCents || settled.refundHeldForDispute !== boundHeld) {
+    throw new EditPriceChangedError({
+      ...bound,
+      appliedCreditGiveBackCents: settled.appliedCreditGivenBackCents,
+      // Only a card refund is ever held (`editQuotedRefundRoute`), so a hold that came or went moves it between these two.
+      refundRoute: settled.refundHeldForDispute === boundHeld ? bound.refundRoute : boundHeld ? "CARD" : "HELD_FOR_DISPUTE",
+    });
   }
   return settled;
 }
