@@ -1567,7 +1567,7 @@ export function classifyBookingContext(
   ) {
     const clearingAmountCents = getUnpaidCancellationClearingAmountCents(
       booking,
-      context.xeroAllocatedAppliedCreditCents
+      context.clearingCoverage
     );
     if (clearingAmountCents > 0 && !waitForAppliedCreditWorkBeforeClearing(findings, actionMap, context)) {
       const cancellationCreditNote = resolveObjectFromCandidates({

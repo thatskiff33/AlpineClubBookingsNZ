@@ -8,6 +8,7 @@ import {
   isProductionFile,
   isRatchetExcludedTestFile,
 } from "../../../scripts/lib/file-size-budget";
+import { AST_CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
 
 /**
  * `pnpm run typecheck` runs three projects: `tsconfig.json` (the app),
@@ -471,6 +472,8 @@ describe("typecheck project coverage", () => {
     }
   });
 
+  // A whole TypeScript program over every production root: 29s alone under
+  // `--coverage` on a 2-CPU sandbox, and over 30s on main's coverage shards.
   it("keeps ratchet-excluded test paths out of the production source graph", () => {
     const productionRoots = tracked
       .filter(isProductionFile)
@@ -505,7 +508,7 @@ describe("typecheck project coverage", () => {
       importedTestPaths,
       "production app roots import these test-path modules, but the file-size ratchet excludes them from production debt",
     ).toEqual([]);
-  }, 30_000);
+  }, AST_CENSUS_TIMEOUT_MS);
 
   it("names every JavaScript Vitest test, and keeps each out of every project", () => {
     const javaScriptTests = vitestTests

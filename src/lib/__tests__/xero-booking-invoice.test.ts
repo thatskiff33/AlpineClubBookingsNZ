@@ -1034,7 +1034,8 @@ describe("createXeroInvoiceForBooking", () => {
       await expect(createXeroInvoiceForBooking("booking_1")).resolves.toBe("inv_1");
       expect(mocks.prisma.memberCredit.groupBy).toHaveBeenCalledWith({
         by: ["appliedToBookingId"],
-        where: { appliedToBookingId: { in: ["booking_1"] }, type: "BOOKING_APPLIED", xeroCreditNoteId: null },
+        // #5204: a row stamped as covered by an overpayment is allocated too.
+        where: { appliedToBookingId: { in: ["booking_1"] }, type: "BOOKING_APPLIED", xeroCreditNoteId: null, xeroCashCreditId: null },
         _sum: { amountCents: true },
       });
       expect(mocks.xeroClientInstance.accountingApi.createPayment).toHaveBeenCalledWith(

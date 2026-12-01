@@ -20,6 +20,7 @@ import {
   XERO_OUTBOX_REFUND_CREDIT_NOTE_TYPE,
   XERO_OUTBOX_SUPPLEMENTARY_INVOICE_TYPE,
 } from "@/lib/xero-operation-outbox-payload";
+import { XERO_OUTBOX_APPLIED_CREDIT_CASH_RETURN_TYPE } from "@/lib/xero-cash-credit-return-payload";
 import { XERO_OUTBOX_CARD_REFUND_REVERSAL_INVOICE_TYPE } from "@/lib/xero-card-refund-reversal-outbox";
 import {
   cardRefundReversalInvoiceRequeuePayload,
@@ -47,8 +48,9 @@ import {
   RESOLVED_IN_XERO_RETRY_REASON,
 } from "@/lib/xero-operation-resolution";
 import {
+  appliedCreditRequeueType,
+  appliedCreditRetryMessage,
   isAppliedCreditLedgerOperation,
-  readAppliedCreditLedgerQueueType,
 } from "@/lib/xero-applied-credit-operation-serialization";
 import { asArray, asRecord, readNumber, readString } from "@/lib/xero-json";
 import {
@@ -436,27 +438,6 @@ function isAdminGrantCreditNoteRetry(
     operation.operationType === "CREATE" &&
     operation.localModel === "MemberCredit"
   );
-}
-
-function appliedCreditRequeueType(
-  operation: Pick<RetryableOperation, "entityType" | "localModel" | "operationType" | "requestPayload"> & {
-    queueType?: string | null;
-  },
-) {
-  if (operation.entityType !== "ALLOCATION" || operation.localModel !== "Payment") {
-    return null;
-  }
-  const queueType = readAppliedCreditLedgerQueueType({
-    queueType: operation.queueType ?? null,
-    requestPayload: operation.requestPayload,
-  });
-  if (queueType === XERO_OUTBOX_APPLIED_CREDIT_ALLOCATION_TYPE && operation.operationType === "ALLOCATE") {
-    return queueType;
-  }
-  if (queueType === XERO_OUTBOX_APPLIED_CREDIT_DEALLOCATION_TYPE && operation.operationType === "UPDATE") {
-    return queueType;
-  }
-  return null;
 }
 
 function readAppliedCreditAllocationChildContext(payload: unknown): {
@@ -1260,6 +1241,12 @@ export function getXeroOperationRetryMeta(operation: RetryableOperation): XeroOp
       ? { supported: true, reason: null }
       : { supported: false, reason: "Stored applied-credit deallocation payload is incomplete." };
   }
+  if (operation.entityType === "ALLOCATION" && operation.operationType === "DELETE") {
+    // #5204: retried through the outbox, like the other applied-credit ledger rows.
+    return readQueuedOutboxPayload(operation.requestPayload)?.queueType === XERO_OUTBOX_APPLIED_CREDIT_CASH_RETURN_TYPE
+      ? { supported: true, reason: null }
+      : { supported: false, reason: "Stored overpayment return payload is incomplete." };
+  }
 
   if (
     operation.entityType === "SUBSCRIPTION" &&
@@ -1389,13 +1376,7 @@ export async function retryXeroSyncOperation(
         "This applied-credit operation was already queued or claimed by another retry.",
       );
     }
-    return {
-      message:
-        appliedCreditType ===
-        XERO_OUTBOX_APPLIED_CREDIT_ALLOCATION_TYPE
-          ? "Queued applied-credit allocation retry."
-          : "Queued applied-credit deallocation retry.",
-    };
+    return { message: appliedCreditRetryMessage(appliedCreditType) };
   }
 
   // #5245: a school's contact details row goes back to the outbox too, which reads the details fresh.
