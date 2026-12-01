@@ -271,7 +271,7 @@ export async function decideLinkedRefundedTotalCents(
  * refund and Xero also allocated to another payment's invoice is counted once,
  * on the payment it is linked to, never again on the invoice's payment.
  */
-async function directlyCountedCreditNoteIds(creditNoteIds: readonly string[], store: Store = prisma): Promise<Set<string>> {
+async function directlyCountedCreditNoteIds(creditNoteIds: readonly string[], store: Store): Promise<Set<string>> {
   if (creditNoteIds.length === 0) return new Set();
   const links = await store.xeroObjectLink.findMany({
     where: {
