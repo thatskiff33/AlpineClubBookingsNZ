@@ -7,10 +7,13 @@
  * an officer's sign-in challenge. Recovery-code regeneration slipped through
  * once because nothing listed the callers; this census does. Any file under
  * `src/` that calls one of the factor writers below, under any imported
- * name, must call `requireEnrolmentProof` (directly, or through the passkey
- * guard's `registrationAllowed`) at the handler's top level before the
- * writer, keep its result, and return the refusal in the next statement. The
- * scanner's discrimination is proved against synthetic sources at the bottom.
+ * name or local alias, must make every writer call inside an exported
+ * handler that calls `requireEnrolmentProof` (directly, or through the
+ * passkey guard's `registrationAllowed`) at its own top level before that
+ * call, keeps the result, and returns the refusal in the next statement. A
+ * writer called outside an exported handler (a module-level helper) is
+ * flagged, since nothing ties it to a proof. The scanner's discrimination is
+ * proved against synthetic sources at the bottom.
  */
 
 import { readdirSync, readFileSync, statSync } from "node:fs";
@@ -64,7 +67,7 @@ function callableNames(source: string, names: readonly string[]): Map<string, st
   const byName = new Map(names.map((name) => [name, [name]]));
   const lists = [
     ...source.matchAll(/\bimport\s+(?:type\s+)?(?:\w+\s*,\s*)?\{([^}]*)\}\s*from\b/g),
-    ...source.matchAll(/\{([^}]*)\}\s*=\s*(?:await\s+)?import\s*\(/g),
+    ...source.matchAll(/\{([^{}]*)\}\s*=\s*(?:await\s+)?import\s*\(/g),
   ];
   for (const list of lists) {
     for (const spec of list[1].split(",")) {
@@ -78,17 +81,52 @@ function callableNames(source: string, names: readonly string[]): Map<string, st
   ].map((match) => match[1]);
   for (const [name, locals] of byName) {
     for (const ns of namespaces) locals.push(`${ns}.${name}`);
+    addAssignedAliases(source, locals);
   }
   return byName;
 }
 
-function firstCallIndex(source: string, locals: readonly string[]): number {
-  let first = -1;
-  for (const local of locals) {
-    const match = new RegExp(`(?<![\\w$])${escape(local)}\\s*\\(`).exec(source);
-    if (match && (first === -1 || match.index < first)) first = match.index;
+/**
+ * Adds every local a name is assigned to (`const mint = replaceRecoveryCodes;`,
+ * `fn = mint;`), repeatedly, so a chain of assignments is followed too.
+ */
+function addAssignedAliases(source: string, locals: string[]): void {
+  for (let i = 0; i < locals.length; i += 1) {
+    const assigned = new RegExp(
+      `(?<![\\w$.])([A-Za-z_$][\\w$]*)\\s*(?::[^=;]+)?=\\s*${escape(locals[i])}\\s*[;,\\n)]`,
+      "g",
+    );
+    for (const match of source.matchAll(assigned)) {
+      if (!locals.includes(match[1])) locals.push(match[1]);
+    }
   }
-  return first;
+}
+
+/** Where every call to any of `locals` starts. */
+function callIndexes(source: string, locals: readonly string[]): number[] {
+  const at: number[] = [];
+  for (const local of locals) {
+    for (const match of source.matchAll(new RegExp(`(?<![\\w$])${escape(local)}\\s*\\(`, "g"))) {
+      if (match.index !== undefined) at.push(match.index);
+    }
+  }
+  return at.sort((a, b) => a - b);
+}
+
+/**
+ * The exported handlers' bodies, from the `export` line to the closing brace
+ * at column 0: `export async function POST(…) {` and
+ * `export const POST = async (…) => {`.
+ */
+function exportedHandlers(source: string): Array<{ start: number; end: number }> {
+  const handlers: Array<{ start: number; end: number }> = [];
+  const heads = /^export\s+(?:(?:async\s+)?function\s+\w+|const\s+\w+\s*=\s*(?:async\b)?)/gm;
+  for (const head of source.matchAll(heads)) {
+    if (head.index === undefined) continue;
+    const close = source.indexOf("\n}", head.index);
+    handlers.push({ start: head.index, end: close === -1 ? source.length : close + 2 });
+  }
+  return handlers;
 }
 
 /**
@@ -113,7 +151,10 @@ function provedBefore(source: string, writerAt: number, proofNames: Map<string, 
   return false;
 }
 
-/** Callers of a factor writer, and those that do not refuse on the proof before the first writer call. */
+/**
+ * Callers of a factor writer, and those with any writer call that is not
+ * inside an exported handler refusing on the proof before it.
+ */
 function scanFactorChangeProof(files: Map<string, string>) {
   const callers: string[] = [];
   const unproved: string[] = [];
@@ -122,13 +163,19 @@ function scanFactorChangeProof(files: Map<string, string>) {
     // A call named only in a comment is not a call.
     const source = stripComments(text);
     const writers = [...callableNames(source, FACTOR_WRITERS).values()].flat();
-    const writerAt = firstCallIndex(source, writers);
+    const writerCalls = callIndexes(source, writers);
     // Re-exporting a writer under any name hands it on unchecked.
     const reExports = new RegExp(`\\bexport\\s*\\{[^}]*\\b(?:${FACTOR_WRITERS.join("|")})\\b[^}]*\\}`).test(source);
-    if (writerAt === -1 && !reExports) continue;
+    if (writerCalls.length === 0 && !reExports) continue;
     callers.push(file);
     const proofs = callableNames(source, Object.keys(PROOF_CALLS));
-    if (reExports || !provedBefore(source, writerAt, proofs)) unproved.push(file);
+    const handlers = exportedHandlers(source);
+    const everyCallProved = writerCalls.every((at) => {
+      const handler = handlers.find((h) => h.start <= at && at < h.end);
+      if (!handler) return false;
+      return provedBefore(source.slice(handler.start, handler.end), at - handler.start, proofs);
+    });
+    if (reExports || !everyCallProved) unproved.push(file);
   }
   return { callers: callers.sort(), unproved: unproved.sort() };
 }
@@ -168,6 +215,17 @@ describe("factor change proof census (#5585 review)", { timeout: CENSUS_TIMEOUT_
 
   const PROVED = "  const proof = await requireEnrolmentProof(session, member);\n  if (!proof.ok) return proof.response;\n";
 
+  /**
+   * A route file whose one exported handler runs `body`. Import and export
+   * lines in `body` go to the top of the file; `extra` follows the handler.
+   */
+  function route(body: string, extra = ""): string {
+    const lines = body.split("\n");
+    const top = lines.filter((line) => /^(?:import|export) /.test(line));
+    const inner = lines.filter((line) => !/^(?:import|export) /.test(line)).join("\n");
+    return `${top.join("\n")}\nexport async function POST() {\n${inner}}\n${extra}`;
+  }
+
   it.each([
     ["no proof call", "  await replaceRecoveryCodes({});\n"],
     ["a proof call after the writer", `  await enrollTwoFactor({});\n${PROVED}`],
@@ -199,8 +257,16 @@ describe("factor change proof census (#5585 review)", { timeout: CENSUS_TIMEOUT_
       `import * as tf from "@/lib/two-factor";\n  await tf.enrollTwoFactor({});\n`,
     ],
     ["a writer re-exported under another name", `export { deletePasskey as drop } from "@/lib/webauthn";\n`],
+    [
+      "a writer aliased by assignment",
+      "  const mint = replaceRecoveryCodes;\n  await mint({});\n",
+    ],
+    [
+      "a writer aliased through a chain of assignments",
+      "  const a = deletePasskey;\n  let b;\n  b = a;\n  await b({});\n",
+    ],
   ])("flags %s", (_name, body) => {
-    const result = scanFactorChangeProof(new Map([["src/app/api/probe/route.ts", body]]));
+    const result = scanFactorChangeProof(new Map([["src/app/api/probe/route.ts", route(body)]]));
     expect(result.callers).toEqual(["src/app/api/probe/route.ts"]);
     expect(result.unproved).toEqual(["src/app/api/probe/route.ts"]);
   });
@@ -215,9 +281,47 @@ describe("factor change proof census (#5585 review)", { timeout: CENSUS_TIMEOUT_
       "a checked proof imported under another name, before a renamed writer",
       `import { requireEnrolmentProof as prove } from "@/lib/require-recent-auth";\nimport { enrollTwoFactor as enrol } from "@/lib/two-factor";\n  const proof = await prove(session, member);\n  if (!proof.ok) return proof.response;\n  await enrol({});\n`,
     ],
+    [
+      "a checked proof before a writer aliased by assignment",
+      `${PROVED}  const mint = replaceRecoveryCodes;\n  await mint({});\n`,
+    ],
   ])("accepts %s", (_name, body) => {
-    const result = scanFactorChangeProof(new Map([["src/app/api/probe/route.ts", body]]));
+    const result = scanFactorChangeProof(new Map([["src/app/api/probe/route.ts", route(body)]]));
     expect(result.callers).toEqual(["src/app/api/probe/route.ts"]);
+    expect(result.unproved).toEqual([]);
+  });
+
+  // #5585 re-review: the proof must be in the same exported handler as each
+  // writer call, not merely somewhere earlier in the file.
+  it.each([
+    [
+      "a second handler with no proof beside a proved one",
+      route(`${PROVED}  await deletePasskey({});\n`, "export async function PATCH() {\n  await deletePasskey({});\n}\n"),
+    ],
+    [
+      "a proof only inside a module-level helper the handler never calls",
+      `async function helper() {\n${PROVED}}\n${route("  await enrollTwoFactor({});\n")}`,
+    ],
+    [
+      "a writer called only from a module-level helper",
+      `async function mint() {\n  return replaceRecoveryCodes({});\n}\n${route(`${PROVED}  await mint();\n`)}`,
+    ],
+    [
+      "a proved handler followed by a second writer call in an unproved arrow handler",
+      route(`${PROVED}  await enrollTwoFactor({});\n`, "export const PUT = async () => {\n  await enrollTwoFactor({});\n};\n"),
+    ],
+  ])("flags %s", (_name, source) => {
+    const result = scanFactorChangeProof(new Map([["src/app/api/probe/route.ts", source]]));
+    expect(result.callers).toEqual(["src/app/api/probe/route.ts"]);
+    expect(result.unproved).toEqual(["src/app/api/probe/route.ts"]);
+  });
+
+  it("accepts two handlers that each refuse on their own proof", () => {
+    const source = route(
+      `${PROVED}  await deletePasskey({});\n`,
+      `export async function PATCH() {\n${PROVED}  await deletePasskey({});\n}\n`,
+    );
+    const result = scanFactorChangeProof(new Map([["src/app/api/probe/route.ts", source]]));
     expect(result.unproved).toEqual([]);
   });
 
