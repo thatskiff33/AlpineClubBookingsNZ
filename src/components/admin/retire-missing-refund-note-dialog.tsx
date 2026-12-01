@@ -8,6 +8,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { useClubFormat } from "@/components/club-format-provider";
 import { formatCents } from "@/lib/utils";
 import { saveErrorMessage, saveRefusalFromResponse } from "@/hooks/use-section-edit-state";
+import { fetchWithRecentAuth } from "@/components/confirm-its-you";
 import type { MissingRefundNote } from "@/lib/xero-missing-refund-note";
 
 const endpoint = "/api/admin/xero/refund-notes/retire-not-found";
@@ -40,7 +41,8 @@ export function RetireMissingRefundNoteDialog({ bookingId, note, onClose, onReti
     if (!confirmed || !organisation || inFlight.current) return;
     inFlight.current = true; setBusy(true); setError("");
     try {
-      const response = await fetch(endpoint, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({
+      // Retiring asks for a fresh sign-in; the confirm dialog proves it and the request is sent again.
+      const response = await fetchWithRecentAuth(endpoint, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({
         bookingId, paymentId: note.paymentId, creditNoteId: note.creditNoteId, role: note.role, confirmed: true, confirmedTenantId: organisation.tenantId,
       }) });
       if (!response.ok) throw await saveRefusalFromResponse(response, "Retirement could not finish. Retry to finish the recount.");
@@ -53,11 +55,13 @@ export function RetireMissingRefundNoteDialog({ bookingId, note, onClose, onReti
   return <Dialog open onOpenChange={(open) => { if (!open && !inFlight.current) onClose(); }}>
     <DialogContent className="max-w-md" showCloseButton={false}>
       <DialogHeader>
-        <DialogTitle>Retire missing refund note?</DialogTitle>
+        <DialogTitle>{note.recountOwed ? "Finish retiring this refund note?" : "Retire missing refund note?"}</DialogTitle>
         <DialogDescription>
           {note.number ?? note.creditNoteId} — {note.role === "REFUND_CREDIT_NOTE" ? "Payment refund note" : "Refund request note"}.
           {" "}Counted amount: {note.countedCents === null ? "not recorded" : formatCents(note.countedCents, format)}.
-          {" "}This permanently retires the app&apos;s link and recounts the refunded total and refund-note cover as for a voided note. A later sync cannot restore the link.
+          {note.recountOwed
+            ? " This link is already retired, but its recount did not finish. Confirming reads the note from Xero once more and finishes the recount."
+            : " This permanently retires the app's link and recounts the refunded total and refund-note cover as for a voided note. A later sync cannot restore the link."}
         </DialogDescription>
       </DialogHeader>
       <div role="alert" className="text-sm text-destructive">{error}</div>
@@ -67,7 +71,7 @@ export function RetireMissingRefundNoteDialog({ bookingId, note, onClose, onReti
       </div> : <p className="text-sm">{error ? "The organisation must be read before you can confirm." : "Reading the connected Xero organisation…"}</p>}
       <DialogFooter>
         <Button variant="outline" disabled={busy} onClick={onClose}>Cancel</Button>
-        <Button disabled={!confirmed || !organisation || busy} onClick={() => void retire()}>{busy ? "Retiring…" : "Retire link"}</Button>
+        <Button disabled={!confirmed || !organisation || busy} onClick={() => void retire()}>{busy ? "Retiring…" : note.recountOwed ? "Finish recount" : "Retire link"}</Button>
       </DialogFooter>
     </DialogContent>
   </Dialog>;

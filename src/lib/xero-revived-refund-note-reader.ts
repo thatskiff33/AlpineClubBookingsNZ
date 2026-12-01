@@ -109,12 +109,14 @@ export class XeroCreditNoteReaderTenantChangedError extends Error {
 /**
  * The live reader. `budgetAllows` defaults to the app's deferrable-call budget
  * check, which leaves the last share of Xero's daily limit to the outbox and the
- * inbound sync. `expectedTenantId` (#5233) refuses a session for another tenant.
+ * inbound sync. `expectedTenantId` (#5233) refuses a session for another tenant;
+ * `workflow` names another caller on the usage meter (the report's by default).
  */
 export function createXeroCreditNoteReader(
-  deps: { budgetAllows?: () => Promise<boolean>; expectedTenantId?: string } = {},
+  deps: { budgetAllows?: () => Promise<boolean>; expectedTenantId?: string; workflow?: string } = {},
 ): CreditNoteReader {
   const budgetAllows = deps.budgetAllows ?? xeroDailyBudgetAllowsDeferrableCall;
+  const workflow = deps.workflow ?? REVIVED_REFUND_NOTE_REPORT_WORKFLOW;
   return async (creditNoteId) => {
     try {
       if (!(await budgetAllows())) {
@@ -125,8 +127,8 @@ export function createXeroCreditNoteReader(
       const response = await callXeroApi(() => xero.accountingApi.getCreditNote(tenantId, creditNoteId), {
         operation: "getCreditNote",
         resourceType: "CREDIT_NOTE",
-        workflow: REVIVED_REFUND_NOTE_REPORT_WORKFLOW,
-        context: `${REVIVED_REFUND_NOTE_REPORT_WORKFLOW}(${creditNoteId})`,
+        workflow,
+        context: `${workflow}(${creditNoteId})`,
         ...REVIVED_REPORT_READ_OPTIONS,
       });
       const note = response.body.creditNotes?.[0];

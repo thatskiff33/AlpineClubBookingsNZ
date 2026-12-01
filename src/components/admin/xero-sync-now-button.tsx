@@ -49,8 +49,8 @@ export function XeroSyncNowButton({ target, onSynced, renderViewOnlyBanner = tru
     </ViewOnlyActionButton>
     {target.scope === "booking" && missing.length > 0 && <ul className="space-y-2">
       {missing.map((note) => <li key={`${note.paymentId}:${note.creditNoteId}:${note.role}`} className="flex items-center gap-3 text-sm">
-        <span>{note.number ?? note.creditNoteId}: Xero has no such note.</span>
-        {canEdit === true && <Button variant="outline" disabled={busy} onClick={() => setRetiring(note)}>Retire</Button>}
+        <span>{note.number ?? note.creditNoteId}: {note.recountOwed ? "retired, but its recount did not finish." : "Xero has no such note."}</span>
+        {canEdit === true && <Button variant="outline" disabled={busy} onClick={() => setRetiring(note)}>{note.recountOwed ? "Finish recount" : "Retire"}</Button>}
       </li>)}
     </ul>}
     {target.scope === "booking" && retiring && canEdit === true && <RetireMissingRefundNoteDialog
