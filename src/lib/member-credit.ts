@@ -238,8 +238,7 @@ export async function createBookingModificationCredit(
   xeroCreditNoteId?: string,
   tx?: Prisma.TransactionClient,
   paymentId?: string,
-  /** #5290: the edit's journal context; present, a card payment with no card to refund can still hold the credit. */
-  journal?: BookingJournalContext,
+  journal?: BookingJournalContext, // #5290: present, a card payment with no card to refund can hold the credit
 ): Promise<void> {
   // #4872: the credit, its ledger lines and the payment allocation commit together.
   // A root-client caller gets its own transaction; a caller that already holds one
@@ -303,8 +302,7 @@ export async function createBookingModificationCredit(
         paymentId,
         amountCents,
         store: db,
-        heldBackByTransaction: heldBack.byTransaction,
-        journal,
+        heldBackByTransaction: heldBack.byTransaction, journal,
       });
     }
   });
