@@ -532,13 +532,8 @@ export async function POST(
         card: lockedCard,
         reason: SAVED_CARD_CHARGE_REASON.adminConfirmPendingGuests,
       });
-      // #5470: the officer's notify choice goes on the attempt before Stripe is
-      // called, so the Stripe webhook's settle, if it wins the race with this
-      // route's own, reads the same answer and owes no confirmation either.
-      await recordPaidConfirmationChoice(tx, {
-        attemptRowId: attempt.attemptRowId,
-        notifyMember: notifyMember !== false,
-      });
+      // #5470: on the attempt before Stripe is called, so a webhook settle that wins the race reads the same choice.
+      await recordPaidConfirmationChoice(tx, { attemptRowId: attempt.attemptRowId, notifyMember: notifyMember !== false });
       return {
         ok: true as const,
         paymentId: payment.id,
@@ -779,10 +774,7 @@ export async function POST(
         paymentIntentId: paymentIntent.id,
         amountCents: paymentIntent.amount,
         paymentMethodId,
-        // #5433/#5470: a fresh PAID records the confirmation as owed in this
-        // settle's transaction, as every other card door does, unless the
-        // officer chose not to notify (asked here, and read from the attempt).
-        owesPaidConfirmation: notifyMember !== false,
+        owesPaidConfirmation: notifyMember !== false, // #5470: and the settle reads the choice off the attempt
       });
     } catch (reconcileErr) {
       // Money is captured but the promotion failed (transient DB error, or a
@@ -902,20 +894,9 @@ export async function POST(
       );
     }
 
-    // #5470: one keyed confirmation, sent by whichever settle marked the
-    // booking paid. An "already paid" here means the webhook settled this
-    // charge first and owns the confirmation (or, on "do not notify", sent
-    // none); a stop before the send leaves the owed marker to the sweep.
-    if (notifyMember !== false) {
-      await queueInvoiceAndDeliverPaidConfirmation(reconciliation, {
-        bookingId,
-        format,
-        job: "admin-confirm-pending-guests",
-        queueInvoice: queueXeroInvoice,
-      });
-    } else {
-      await queueXeroInvoice();
-    }
+    // #5470: one keyed confirmation, from whichever settle marked the booking paid (the webhook's on "already paid").
+    if (notifyMember !== false) await queueInvoiceAndDeliverPaidConfirmation(reconciliation, { bookingId, format, job: "admin-confirm-pending-guests", queueInvoice: queueXeroInvoice });
+    else await queueXeroInvoice();
     await audit("paid_charged", true);
     return NextResponse.json({ success: true, status: "PAID", charged: true });
   } catch (err) {
