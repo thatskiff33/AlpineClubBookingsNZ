@@ -14,11 +14,9 @@ import {
   requireEditQuotedFigures,
 } from "@/lib/edit-quoted-figures";
 
+const price = { newFinalPriceCents: 10000, priceDiffCents: -12000, changeFeeCents: 0, netChargeCents: -12000 };
 const figures = {
-  newFinalPriceCents: 10000,
-  priceDiffCents: -12000,
-  changeFeeCents: 0,
-  netChargeCents: -12000,
+  ...price,
   unpaidAskOffsetCents: 2000,
   refundOfferCents: 5000,
   creditOfferCents: 8000,
@@ -69,7 +67,7 @@ describe("booking edit approval (#4924)", () => {
   });
 
   it("reads the split off the edit's one ask read, its options and its give-back (#5516)", () => {
-    const { unpaidAskOffsetCents, refundOfferCents, creditOfferCents, appliedCreditGiveBackCents, refundRoute: _route, ...price } = figures;
+    const { unpaidAskOffsetCents, refundOfferCents, creditOfferCents, appliedCreditGiveBackCents } = figures;
     const settlementOptions = { ...CARD_OPTIONS, cardRefundAmountCents: refundOfferCents, accountCreditAmountCents: creditOfferCents };
     expect(
       editQuotedFigures(price, { reduction: { offsetCents: unpaidAskOffsetCents }, settlementOptions, appliedCreditGiveBackCents }),
@@ -92,7 +90,6 @@ describe("booking edit approval (#4924)", () => {
       "ORGANISER_BANK_TRANSFER",
     );
     // A dispute opening between preview and save moves no amount, yet refuses the save.
-    const { refundRoute: _route, unpaidAskOffsetCents: _offset, refundOfferCents: _refund, creditOfferCents: _credit, appliedCreditGiveBackCents: _given, ...price } = figures;
     const held = editQuotedFigures(price, {
       reduction: { offsetCents: 2000 },
       settlementOptions: { ...CARD_OPTIONS, cardRefundAmountCents: 5000, accountCreditAmountCents: 8000, refundHeldForDispute: true },

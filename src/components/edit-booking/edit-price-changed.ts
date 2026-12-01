@@ -44,7 +44,7 @@ const REFUND_ROUTE_PHRASE: Record<EditQuotedRefundRoute, string> = {
  * the applied credit given back, and (PR #5634 review) where the money goes.
  */
 function describeSettlementChange(previewed: EditQuotedFigures, fresh: EditQuotedFigures, format: ClubFormat): string | null {
-  const moved = (label: string, key: keyof EditQuotedFigures) =>
+  const moved = (label: string, key: Exclude<keyof EditQuotedFigures, "refundRoute">) =>
     previewed[key] === fresh[key] ? null : `${label} of ${formatCents(previewed[key], format)} is now ${formatCents(fresh[key], format)}`;
   const changes = [
     moved("the amount set against what you still owe", "unpaidAskOffsetCents"),
