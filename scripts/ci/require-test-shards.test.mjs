@@ -919,4 +919,17 @@ describe("the CONTRIBUTING.md gate-limits table matches the workflows (#5362)", 
     }
     expect(checked).toBeGreaterThanOrEqual(3);
   });
+
+  it("names the retry and poll constants by name, each declared in the gate's module, never restating a value", () => {
+    const start = contributing.indexOf("**A waiting gate rides out a brief Actions API outage");
+    expect(start, "the retry paragraph").toBeGreaterThan(-1);
+    const section = contributing.slice(start, contributing.indexOf("**The PR-body gates read", start));
+    // `GITHUB_TOKEN` is the token's name, not a constant.
+    const named = [...new Set([...section.matchAll(/`([A-Z][A-Z0-9_]+)`/g)].map((match) => match[1]))].filter((name) => name !== "GITHUB_TOKEN");
+    expect(named.length).toBeGreaterThanOrEqual(7);
+    const source = readFileSync(path.join(root, "scripts", "ci", "require-test-shards.mjs"), "utf8");
+    for (const name of named) expect(source, name).toMatch(new RegExp(`^(?:export )?const ${name} = `, "m"));
+    // A figure in seconds or tries would drift from the constants silently.
+    expect(section).not.toMatch(/\b\d+ (?:seconds?|tries|calls|minutes)\b/);
+  });
 });
