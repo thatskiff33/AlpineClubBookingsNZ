@@ -72,13 +72,19 @@ vi.mock("@/lib/member-money/doors", async (importOriginal) => {
  * close has read its tip's net under the caller's locks and before it posts; "repairLocked:<booking>" after the repair
  * holds `lock(1)` and the booking row (it is the only caller of the exported `lockedRefundBooking`).
  */
+/** Bookings whose close the journal is made to refuse (review item 2: the repair run carries on past one). */
+const closeRefusals = vi.hoisted(() => new Set<string>());
 vi.mock("@/lib/member-money/internal/post", async (importOriginal) => {
   const real = (await importOriginal()) as typeof import("@/lib/member-money/internal/post");
   const { pauseIn } = await import("./support/member-merge-race");
+  const { MemberMoneyPlanError } = await import("@/lib/member-money/internal/plan");
   return {
     ...real,
     postMemberMoneyEvent: async (...args: Parameters<typeof real.postMemberMoneyEvent>) => {
-      if (String(args[2].eventKey).startsWith("refund-successor-close|")) await pauseIn(`closePost:${args[2].source.id}`, args[0]);
+      if (String(args[2].eventKey).startsWith("refund-successor-close|")) {
+        if (closeRefusals.has(args[2].source.id)) throw new MemberMoneyPlanError([`close of ${args[2].source.id} refused (test)`]);
+        await pauseIn(`closePost:${args[2].source.id}`, args[0]);
+      }
       return real.postMemberMoneyEvent(...args);
     },
   };
@@ -459,7 +465,7 @@ async function conservationHolds(bookingId: string) {
       // A replay of the keep, and of the close itself under the same reversal, posts nothing.
       const events = await prisma.memberMoneyEvent.count({ where: { sourceIdentity: f.id } });
       expect(await keepNow(f)).toBe(false);
-      await closeAgain(f.id, `refund-obligation|capture-return|${f.intent}`);
+      expect(await closeAgain(f.id, `refund-obligation|capture-return|${f.intent}`)).toBeNull();
       expect(await prisma.memberMoneyEvent.count({ where: { sourceIdentity: f.id } })).toBe(events);
       await expectEveryFamilyMemberAtZero(f.id);
     });
@@ -514,6 +520,54 @@ async function conservationHolds(bookingId: string) {
       await conservationHolds(f.id);
     });
 
+    /**
+     * Review item 1 (#5438): a middle member left owing. Refund payable shown as A/B/C. R05 3000 on A (3000/0/0); merge
+     * A into B and D4 carries it (0/3000/0); a card refund of 1000 from a capture made after the merge (its receipt is
+     * B's) is answered on B (0/2000/0); merge B into C and D4 carries B's 2000 (0/0/2000); Stripe then fails that refund
+     * and R13 credits B back (0/1000/2000). The keep's reversal leaves -3000/1000/2000; the close debits B 1000 and C
+     * 2000 and credits A 3000 in one TRANSFER. MUTATION: a close of the tip alone leaves -1000/1000/0, its final check
+     * refuses, and the keep rolls back.
+     */
+    it("a middle member left owing (A→B→C, a refund on B failed later): the keep closes every successor, and every member nets 0", async () => {
+      const f = await lateCaptureOnDuplicate("5438-middle");
+      const third = `${MERGE_MEMBERS}third-5438-middle`;
+      await createRaceMember(prisma, third);
+      await merge(f.master, f.loser);
+      await reservationStep(f);
+      expect(await memberRefundPayable(f.id, f.master)).toBe(LATE);
+      // A capture after the merge: its receipt is the survivor's, so it funds B's successor.
+      const { syncBookingLedgerSettlements } = await import("@/lib/booking-ledger-settlement-sync");
+      const { postBookingReceipts, reserveCardRefundSlice } = await import("@/lib/member-money/doors");
+      const { buildLateCaptureRefundStripeKeyPrefix, refundSliceStripeIdempotencyKey } = await import("@/lib/payment-recovery-keys");
+      const { recordStripeRefundsAgainstTransaction } = await import("@/lib/payment-transactions");
+      const intent = `${f.id}-later`;
+      const later = await prisma.paymentTransaction.create({ data: { paymentId: `${f.id}-payment`, source: "STRIPE", kind: "ADDITIONAL", status: "SUCCEEDED", amountCents: 1_000, stripePaymentIntentId: intent } });
+      await prisma.$transaction((tx) => syncBookingLedgerSettlements({ paymentId: `${f.id}-payment`, store: tx }));
+      await prisma.$transaction((tx) => postBookingReceipts(tx, context, { paymentId: `${f.id}-payment`, decision: { paymentIntentId: intent, collect: false } }));
+      const prefix = buildLateCaptureRefundStripeKeyPrefix(f.id, f.intent);
+      const key = refundSliceStripeIdempotencyKey(prefix, { paymentTransactionId: later.id, amountCents: 1_000 });
+      expect(await prisma.$transaction((tx) => reserveCardRefundSlice(tx, context, { paymentId: `${f.id}-payment`,
+        obligation: { scope: "capture-return", id: f.intent }, attemptKey: key, senderKeyPrefix: prefix, paymentTransactionId: later.id,
+        amountCents: 1_000, planAttemptKeys: [key] }))).toMatchObject({ outcome: "reserved" });
+      const refund = (status: string) => recordStripeRefundsAgainstTransaction({ paymentId: `${f.id}-payment`, paymentTransactionId: later.id, journal: context,
+        attemptKeys: new Map([[`re_${f.id}-paid`, key]]),
+        refunds: [{ id: `re_${f.id}-paid`, amount: 1_000, currency: "nzd", status, created: 1_782_864_000, payment_intent: intent, metadata: { refundSliceKey: key } }] });
+      await refund("succeeded");
+      expect(await memberRefundPayable(f.id, f.master)).toBe(LATE - 1_000);
+      await merge(third, f.master);
+      const main = await reservationStep(f);
+      expect(await memberRefundPayable(f.id, third)).toBe(LATE - 1_000);
+      await refund("failed");
+      expect([await memberRefundPayable(f.id, f.loser), await memberRefundPayable(f.id, f.master), await memberRefundPayable(f.id, third)])
+        .toEqual([0, 1_000, LATE - 1_000]);
+      await refusal(f, main, "refused");
+      expect(await keepNow(f)).toBe(true);
+      await expectEveryFamilyMemberAtZero(f.id);
+      for (const member of [f.loser, f.master, third]) expect(await memberRefundPayable(f.id, member)).toBe(0);
+      expect(await closes(f.id)).toBe(1);
+      await conservationHolds(f.id);
+    });
+
     /** The state rows posted before #5438 left: R05, merge, successor, refusal, then the R05 reversed with no close. */
     async function legacyUnbalanced(tag: string) {
       const f = await lateCaptureOnDuplicate(tag);
@@ -539,17 +593,20 @@ async function conservationHolds(bookingId: string) {
         return readBookingRefundCensus(tx, `${bookingId}-payment`);
       }, { isolationLevel: P.TransactionIsolationLevel.RepeatableRead });
     }
+    /** One booking's repair, in its own transaction; resolves to how many closes it posted. */
     async function repair(bookingId: string) {
       const { repairBookingRefundFamilies } = await import("@/lib/member-money");
-      return prisma.$transaction((tx) => repairBookingRefundFamilies(tx, context, bookingId));
+      return (await prisma.$transaction((tx) => repairBookingRefundFamilies(tx, context, bookingId))).length;
     }
     const journalRows = async () => Promise.all([prisma.memberMoneyEvent.count(), prisma.memberMoneyJournal.count(), prisma.memberMoneyLine.count(), prisma.memberMoneyApplication.count()]);
 
     it("the repair: the dry run lists the family and writes nothing; apply zeroes every member; a second apply posts 0", async () => {
       const f = await legacyUnbalanced("5438-repair");
       const before = await journalRows();
+      const root = `refund-obligation|capture-return|${f.intent}`;
       expect((await dryRun(f.id)).filter((x) => x.kind === "REFUND_PAYABLE_UNBALANCED"))
-        .toEqual([{ bookingId: f.id, identity: `refund-obligation|capture-return|${f.intent}`, kind: "REFUND_PAYABLE_UNBALANCED", cents: LATE }]);
+        .toEqual([{ bookingId: f.id, identity: root, kind: "REFUND_PAYABLE_UNBALANCED", cents: LATE, repairable: true,
+          nets: [{ obligationKey: root, memberId: f.loser, cents: -LATE }, { obligationKey: `${root}|for|MEMBER|${f.master}`, memberId: f.master, cents: LATE }] }]);
       expect(await journalRows()).toEqual(before);
       expect(await repair(f.id)).toBe(1);
       await expectEveryFamilyMemberAtZero(f.id);
@@ -562,11 +619,35 @@ async function conservationHolds(bookingId: string) {
       await conservationHolds(f.id);
     });
 
+    it("the repair run: a booking the journal refuses rolls back alone and is recorded; the bookings either side of it are repaired", async () => {
+      const fs = [await legacyUnbalanced("5438-run-a"), await legacyUnbalanced("5438-run-b"), await legacyUnbalanced("5438-run-c")];
+      const { repairRefundFamilies } = await import("@/lib/refund-family-repair");
+      closeRefusals.add(fs[1]!.id);
+      try {
+        const run = await repairRefundFamilies(context, fs.map((f) => f.id).reverse());
+        expect(run.posted).toBe(2);
+        expect(run.closed.map((c) => c.bookingId)).toEqual([fs[0]!.id, fs[2]!.id]);
+        expect(run.closed[0]!.closes[0]!.legs).toEqual([
+          { obligationKey: `refund-obligation|capture-return|${fs[0]!.intent}|for|MEMBER|${fs[0]!.master}`, memberId: fs[0]!.master, side: "DEBIT", cents: LATE },
+          { obligationKey: `refund-obligation|capture-return|${fs[0]!.intent}`, memberId: fs[0]!.loser, side: "CREDIT", cents: LATE }]);
+        expect(run.refused).toEqual([{ bookingId: fs[1]!.id, problems: [`close of ${fs[1]!.id} refused (test)`] }]);
+      } finally {
+        closeRefusals.delete(fs[1]!.id);
+      }
+      for (const f of [fs[0]!, fs[2]!]) await expectEveryFamilyMemberAtZero(f.id);
+      expect(await memberRefundPayable(fs[1]!.id, fs[1]!.loser)).toBe(-LATE);
+      expect(await closes(fs[1]!.id)).toBe(0);
+      // The next run repairs it, and only it.
+      const again = await repairRefundFamilies(context, fs.map((f) => f.id));
+      expect([again.posted, again.refused]).toEqual([1, []]);
+      await expectEveryFamilyMemberAtZero(fs[1]!.id);
+    });
+
     /**
      * Forced interleavings, every wait matched to the backend it waits on. Two repairs: the first pauses after reading
-     * the tip's net and before posting its close, holding `lock(1)`; the second queues behind it and then finds the
-     * family closed. MUTATION (recorded on #5438): drop the repair's `lock(1)` and the close refuses (INV-LOCK-001), so
-     * the first never reaches its pause.
+     * the family's nets and before posting its close, holding `lock(1)`; the second queues behind it and then finds the
+     * family closed. MUTATION: drop the repair's `lock(1)` and the close refuses (INV-LOCK-001), so the first never
+     * reaches its pause (probe record to be posted on #5438 by the lane).
      */
     it("two repairs racing on one family: exactly one close is posted", async () => {
       const f = await legacyUnbalanced("5438-race-repairs");
@@ -588,6 +669,13 @@ async function conservationHolds(bookingId: string) {
       await conservationHolds(f.id);
     });
 
+    /**
+     * The repair first: it holds `lock(1)` and the booking row while the keep waits, finds the debt still live (not
+     * withdrawn, so not repairable) and posts nothing; the keep then withdraws and closes it. This order proves no
+     * locking: the repair posts nothing here with or without `lock(1)`. It shows only that a repair reading a live debt
+     * leaves it to its door. Exactly one close in every order rests on the close's unique event key and the Payment row
+     * lock, and the keep-first order above is the one that exercises the wait.
+     */
     it("the repair racing the keep, the repair first: it finds the debt live and posts nothing; the keep then closes it", async () => {
       const f = await lateCaptureOnDuplicate("5438-race-repair-first");
       await merge(f.master, f.loser);
