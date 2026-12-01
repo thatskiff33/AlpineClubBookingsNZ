@@ -54,6 +54,7 @@ import {
 import { bookingPaymentDueNote, type BookingPaymentDueInstruction } from "@/lib/email-payment-due-note";
 import { emailCalendarDay, emailClubDateTime } from "@/lib/email-templates-club-time";
 import type { ClubFormat } from "@/lib/club-format";
+import { getAppBaseUrl } from "@/lib/app-url";
 
 /**
  * The "how to get to the lodge" block: travel note, and the door code when the
@@ -585,7 +586,7 @@ export function setupIntentFailedTemplate(data: { firstName: string; checkIn: Da
     ${paragraph("Hi " + escapeHtml(data.firstName) + ",")}
     ${alertBox("We were unable to save your card details for your upcoming booking (" + dates + "). Your booking is still held, but we won't be able to charge you automatically when it's confirmed.", "warning")}
     ${paragraph("Please log in and update your payment method to avoid your booking being cancelled.")}
-    ${button("Update Payment Method", (process.env.NEXTAUTH_URL || "http://localhost:3000") + "/bookings")}
+    ${button("Update Payment Method", getAppBaseUrl() + "/bookings")}
     ${supportContactSentence("If you need help, contact the club at ")}
   `);
 }

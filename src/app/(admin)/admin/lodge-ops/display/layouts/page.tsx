@@ -536,7 +536,7 @@ export default function AdminDisplayLayoutsPage() {
 
       <Card>
         <CardHeader>
-          <CardTitle>Layouts</CardTitle>
+          <CardTitle headingLevel={2}>Layouts</CardTitle>
         </CardHeader>
         <CardContent>
           {loading && <p className="text-muted-foreground text-sm">Loading…</p>}
@@ -597,7 +597,7 @@ export default function AdminDisplayLayoutsPage() {
 
       <Card>
         <CardHeader>
-          <CardTitle>
+          <CardTitle headingLevel={2}>
             {draft.id ? `Edit layout — ${draft.name || draft.key}` : "New layout"}
           </CardTitle>
         </CardHeader>
