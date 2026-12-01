@@ -68,9 +68,8 @@ export {
   NON_WEBSITE_ROOT_SEGMENTS,
 } from "@/lib/public-website-paths";
 
-type SetupGateState =
-  | { isComplete: true }
-  | { isComplete: false; document: string };
+type ClosedSetupGateState = { isComplete: false; document: string };
+type SetupGateState = { isComplete: true } | ClosedSetupGateState;
 
 /**
  * How long the resolved setup state (and, while incomplete, the rendered
@@ -103,7 +102,30 @@ export const SETUP_STATE_TTL_MS = 15_000;
  */
 export const SETUP_STATE_READ_TIMEOUT_MS = 5_000;
 
-let cachedState: { expiresAt: number; state: SetupGateState } | null = null;
+/**
+ * How long an answer the database did NOT give is treated as fresh: the
+ * config-derived screen after a cold start's read threw or timed out, or the
+ * holding screen built when a cold start's reads all failed (#5352). It is
+ * still a closed answer — the site stays on the 503 — but it says nothing about
+ * the club, so it must not sit in the memo for the full
+ * {@link SETUP_STATE_TTL_MS}: a live club whose first read after a deploy was
+ * merely slow would otherwise show "Site setup in progress" for 15 seconds or
+ * more. After this short life the next request is still answered closed at once
+ * and starts the single background retry (see `getSetupGateState`).
+ */
+export const SETUP_STATE_UNANSWERED_TTL_MS = 1_000;
+
+/**
+ * A resolved state, and whether it rests on a database answer — this read's or,
+ * when this read failed, an earlier one's. Only an answered state earns the full
+ * TTL, and only an answered state is kept when a later read fails.
+ */
+type GateAnswer =
+  | { state: SetupGateState; answered: true }
+  // Never "complete": an answer the database did not give is always closed.
+  | { state: ClosedSetupGateState; answered: false };
+
+let cachedState: (GateAnswer & { expiresAt: number }) | null = null;
 let inFlight: Promise<SetupGateState> | null = null;
 
 function withReadTimeout<T>(read: Promise<T>): Promise<T> {
@@ -124,7 +146,7 @@ function withReadTimeout<T>(read: Promise<T>): Promise<T> {
  * Config-derived only, so it needs nothing but the club file. Answering 503 with
  * a readable screen beats the 500 an unhandled throw in the proxy would produce.
  */
-function fallbackSetupGateState(): SetupGateState {
+function fallbackSetupGateState(): ClosedSetupGateState {
   return {
     isComplete: false,
     document: buildSetupInProgressDocument({
@@ -136,31 +158,43 @@ function fallbackSetupGateState(): SetupGateState {
 }
 
 /**
- * One read of the setup state. `readFailed` is true only when the database did
- * not answer: the state is then the holding screen, which is right for a cold
- * start but must not replace a known "complete" (see `refreshSetupGateState`).
+ * One read of the setup state. `known` is the last answered state, if any.
+ *
+ * A failed `completedAt` read with a known "complete" ends there (#5352): the
+ * refresh would keep "complete" whatever else it loaded, so building the holding
+ * screen (theme, identity and contact address, hundreds of milliseconds of CPU)
+ * on every TTL of a database outage would be pure waste.
  */
-async function loadSetupGateState(): Promise<{
-  state: SetupGateState;
-  readFailed: boolean;
-}> {
+async function loadSetupGateState(
+  known: SetupGateState | null,
+): Promise<GateAnswer> {
   const completion = await readSetupCompletion();
 
   if (!completion.readFailed && completion.isComplete) {
-    return { state: { isComplete: true }, readFailed: false };
+    return { state: { isComplete: true }, answered: true };
   }
 
   if (completion.readFailed) {
-    return loadHoldingScreen(completion);
+    // A database that did not answer never replaces a known "complete".
+    if (known?.isComplete) {
+      return { state: known, answered: true };
+    }
+    // Right for a cold start, which has nothing better; a known "not complete"
+    // stays closed either way.
+    const { state, readFailed } = await loadHoldingScreen(completion);
+    if (known || !readFailed || state.isComplete) {
+      return { state, answered: true };
+    }
+    return { state, answered: false };
   }
 
   // The database positively said "not complete". That is a real answer, so a
   // throw while building the screen must not fall into the refresh's rejection
   // arm, which would keep a stale "complete": close with the config screen.
   try {
-    return await loadHoldingScreen(completion);
+    return { state: (await loadHoldingScreen(completion)).state, answered: true };
   } catch {
-    return { state: fallbackSetupGateState(), readFailed: false };
+    return { state: fallbackSetupGateState(), answered: true };
   }
 }
 
@@ -201,33 +235,45 @@ async function loadHoldingScreen(
 }
 
 /**
- * Reads the state and memoises it, keeping the previous answer when the read
- * fails. A thrown load keeps whatever was there, or falls back to the
- * config-derived screen on a cold start. A database that did not answer keeps a
- * known "complete": closing a live club's website because of a blip would be
- * the same launch-state lie `getWebsiteThemeRenderState()`'s `readFailed`
- * exists to prevent. Either way the result is stamped fresh, so a failing
- * database is retried once per TTL rather than on every request.
+ * Reads the state and memoises it, keeping the last answered state when the
+ * read fails. A known "complete" survives a database that does not answer:
+ * closing a live club's website because of a blip would be the same
+ * launch-state lie `getWebsiteThemeRenderState()`'s `readFailed` exists to
+ * prevent. A thrown load keeps the last answered state too, or falls back to
+ * the config-derived screen when there is none.
+ *
+ * An answered state is stamped with {@link SETUP_STATE_TTL_MS}, so a failing
+ * database is retried once per TTL rather than on every request. An unanswered
+ * one — a cold start that never reached the database — gets only
+ * {@link SETUP_STATE_UNANSWERED_TTL_MS}, so it is retried within a second or so
+ * while staying closed meanwhile.
  *
  * A read that neither answers nor fails within
  * {@link SETUP_STATE_READ_TIMEOUT_MS} counts as thrown (see `withReadTimeout`).
  */
 function refreshSetupGateState(): Promise<SetupGateState> {
-  inFlight ??= withReadTimeout(loadSetupGateState())
-    .then(
-      ({ state, readFailed }) =>
-        readFailed && cachedState?.state.isComplete ? cachedState.state : state,
-      () => cachedState?.state ?? fallbackSetupGateState(),
+  inFlight ??= startRefresh();
+  return inFlight;
+}
+
+function startRefresh(): Promise<SetupGateState> {
+  const known = cachedState?.answered ? cachedState.state : null;
+
+  return withReadTimeout(loadSetupGateState(known))
+    .catch(
+      (): GateAnswer =>
+        known
+          ? { state: known, answered: true }
+          : { state: fallbackSetupGateState(), answered: false },
     )
-    .then((state) => {
-      cachedState = { expiresAt: Date.now() + SETUP_STATE_TTL_MS, state };
+    .then(({ state, answered }) => {
+      const ttl = answered ? SETUP_STATE_TTL_MS : SETUP_STATE_UNANSWERED_TTL_MS;
+      cachedState = { expiresAt: Date.now() + ttl, state, answered };
       return state;
     })
     .finally(() => {
       inFlight = null;
     });
-
-  return inFlight;
 }
 
 /**
@@ -244,7 +290,10 @@ function refreshSetupGateState(): Promise<SetupGateState> {
  *
  * Fails CLOSED. A cold start whose read fails, or throws, answers with the
  * holding screen, which is both what the layout does and what 503 literally
- * means. Failing open would put the site back to answering 200 for every
+ * means. That answer lives only {@link SETUP_STATE_UNANSWERED_TTL_MS}; once it
+ * expires it is still served, closed, while the one shared retry runs, so a
+ * slow database sees one read at a time per process however many requests
+ * arrive. Failing open would put the site back to answering 200 for every
  * address, which is the defect this gate exists to fix.
  */
 export async function getSetupGateState(): Promise<SetupGateState> {
