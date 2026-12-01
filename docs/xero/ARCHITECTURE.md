@@ -1555,7 +1555,7 @@ account-credit ones, #4347) DELETED as a void reading does, and recounts
 exactly the payments this lookup finds, as a cancelled reading does. A refund request's note
 (`REFUND_REQUEST_CREDIT_NOTE`) is not one, so its retirement recounts no
 payment, as its void does not. Like a void it is final: a later live reading
-cannot revive the link. `INV-PAY-163`.
+cannot revive the link. `INV-PAY-169`.
 
 A link write that names no Xero status (a retry recording the note as its
 cover, the enqueue's existing-note branch, a repair) can race the void: it

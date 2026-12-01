@@ -8840,7 +8840,7 @@ defers the heal instead of waiting on it.
 
 The operator's **Retire** on a note **Sync from Xero now** could not find
 (`retireRefundNoteXeroCannotFind`, `src/lib/xero-refund-note-not-found.ts`,
-`INV-PAY-163`) adds no lock and no lock key (`INV-LOCK-001`, `INV-LOCK-003`
+`INV-PAY-169`) adds no lock and no lock key (`INV-LOCK-001`, `INV-LOCK-003`
 unchanged). Its connection check and its one live read of the note run before
 any transaction (`INV-INT-003`). It then writes the note's links through
 `upsertXeroObjectLink`, each naming DELETED, one short transaction per link,

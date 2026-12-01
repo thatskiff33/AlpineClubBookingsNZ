@@ -4780,7 +4780,7 @@ and what the primary invoice bills), **`INV-PAY-136`** (the edit's claim),
   `xero-cash-credits-read.test.ts` and
   `xero-cash-credit-allocation.realdb.test.ts`.
 
-## INV-PAY-163
+## INV-PAY-169
 
 **Related:** **`INV-ADDPAY-041`** (a void is terminal; `judgeRefundNoteWrite`),
 **`INV-LOCK-002`** (Payment, then the link), **`INV-INT-003`** (no provider
