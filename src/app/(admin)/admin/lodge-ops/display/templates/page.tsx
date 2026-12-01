@@ -604,7 +604,7 @@ export default function AdminDisplayTemplatesPage() {
 
       <Card>
         <CardHeader>
-          <CardTitle>Templates</CardTitle>
+          <CardTitle headingLevel={2}>Templates</CardTitle>
         </CardHeader>
         <CardContent>
           {loading && <p className="text-muted-foreground text-sm">Loading…</p>}
@@ -721,7 +721,7 @@ export default function AdminDisplayTemplatesPage() {
 
       <Card>
         <CardHeader>
-          <CardTitle>
+          <CardTitle headingLevel={2}>
             {draft.id ? `Edit template — ${draft.name || draft.key}` : "New template"}
           </CardTitle>
         </CardHeader>

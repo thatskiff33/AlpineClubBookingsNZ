@@ -104,7 +104,7 @@ export function SchoolHutLeaderKindsCard({
     <Card {...section.sectionRegionProps}>
       <CardHeader className="flex flex-row items-start justify-between gap-3">
         <div>
-          <CardTitle {...section.titleProps} className="flex items-center gap-2 text-base">
+          <CardTitle headingLevel={2} {...section.titleProps} className="flex items-center gap-2 text-base">
             <GraduationCap className="h-4 w-4" />
             Who can be hut leader for school bookings
           </CardTitle>

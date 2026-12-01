@@ -141,6 +141,9 @@ export function LodgeCentralLodgeCard({ lodgeId }: { lodgeId: string }) {
     return (
       <div>
         {viewOnlyBanner}
+        {/* The card is this page's only content and its title the page's h1,
+            so the page keeps that h1 while there is no card to carry it (#5216). */}
+        <h1 className="sr-only">Central lodge</h1>
         {feedback}
         {section.loading ? (
           <p className="text-muted-foreground text-sm">Reading the central lodge link...</p>
@@ -210,7 +213,7 @@ export function LodgeCentralLodgeCard({ lodgeId }: { lodgeId: string }) {
       <Card {...section.sectionRegionProps}>
         <CardHeader className="flex flex-row items-start justify-between gap-3">
           <div>
-            <CardTitle {...section.titleProps} className="flex items-center gap-2 text-base">
+            <CardTitle headingLevel={1} {...section.titleProps} className="flex items-center gap-2 text-base">
               <Link2 className="h-4 w-4" />
               Central lodge
             </CardTitle>

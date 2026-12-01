@@ -16,6 +16,7 @@
 import type { IntegrationCredentialNamespace } from "@/lib/integration-credential-namespaces";
 import { getIntegrationCredentialValue } from "@/lib/integration-credentials";
 import { readEnvironmentRoleDeclaration } from "@/lib/environment-role-declaration";
+import { configuredAppOrigin } from "@/config/app-origin";
 
 function readEnv(name: string): string | undefined {
   const value = process.env[name]?.trim();
@@ -80,13 +81,8 @@ function getXeroHttpTimeoutMs(): number {
  * deployment).
  */
 export function getOperationalXeroRedirectUri(): string {
-  const nextAuthUrl = readEnv("NEXTAUTH_URL");
-  if (!nextAuthUrl) return "";
-  try {
-    return `${new URL(nextAuthUrl).origin}${XERO_CALLBACK_PATH}`;
-  } catch {
-    return "";
-  }
+  const origin = configuredAppOrigin();
+  return origin ? `${origin}${XERO_CALLBACK_PATH}` : "";
 }
 
 /**
