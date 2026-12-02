@@ -308,8 +308,12 @@ describe("deployment image contracts", () => {
       //
       // The PR range is the precise signal, and it carries the merge flag too
       // because a PR that merges `main` into itself to resolve a conflict would
-      // otherwise have that resolution scanned by nothing.
-      expect(workflow).toContain(
+      // otherwise have that resolution scanned by nothing. Since #5673 the
+      // range is worked out, and refused when unusable, in its own script,
+      // because on a pull request it is the only history scan;
+      // `scripts/ci/gitleaks-pr-range.test.ts` proves its fail-closed branches.
+      expect(workflow).toContain("run: bash scripts/ci/gitleaks-pr-range.sh");
+      expect(directivesOnly(readRepoFile("scripts/ci/gitleaks-pr-range.sh"))).toContain(
         'GITLEAKS_LOG_OPTS="--diff-merges=first-parent ${PR_BASE_SHA}..${PR_HEAD_SHA}"',
       );
       // The history scan is scoped to a RESOLVED ref, never `--all`.

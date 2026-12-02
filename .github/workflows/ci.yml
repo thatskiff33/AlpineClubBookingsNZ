@@ -371,6 +371,23 @@ jobs:
   # gate as skipped, i.e. as satisfied.) Keep every condition in this job at STEP
   # level, where a skip leaves the job — and so the required context — a real
   # pass or a real failure.
+  #
+  # #5673: WHICH git scope runs now depends on the event, and the two
+  # conditions are exact complements, so every event runs exactly one of them.
+  # On a pull request the job scans the commits the pull request ADDS and not
+  # the history of `main`: that history is identical for every pull request,
+  # it is scanned on every push to `main` by this same job, and weekly with
+  # every other branch by `gitleaks-scheduled.yml`, so re-reading it cost 6.7
+  # of the job's 7.6 minutes on every pull request (median of 7 runs, 2 Dec
+  # 2026) and found nothing a pull request could cause. On every other event
+  # (today, a push) the history of `main` is scanned exactly as before; a new
+  # trigger added later gets the full scan too, because its condition is
+  # `!= 'pull_request'`. With the history step gone from a pull request, the
+  # range is all a pull request's run reads from history, so working it out
+  # moved into `scripts/ci/gitleaks-pr-range.sh`, which fails closed (or falls
+  # back to the head's whole history) on every unusable range and is tested
+  # in `scripts/ci/gitleaks-pr-range.test.ts`. The tree scan still runs on
+  # every event. Still step-level conditions only, for the reason above.
   secret-scan:
     name: Secret scan (gitleaks)
     runs-on: ubuntu-26.04
@@ -405,10 +422,14 @@ jobs:
       - name: Prove the secret scanner still fails on a planted secret
         run: bash scripts/ci/gitleaks-selftest.sh
 
-      # Runs first of the real scans because it is the precise signal: a finding
-      # here was introduced by THIS pull request, which is a different
-      # conversation from a finding somewhere in five thousand commits of
-      # history.
+      # On a pull request this is the ONLY history scan (#5673): a finding here
+      # was introduced by THIS pull request. The range is `base..head`, every
+      # commit the pull request adds on every parent path, each patch scanned
+      # on its own, so a secret added and later removed is still caught.
+      # `gitleaks-pr-range.sh` works the range out and refuses to pass on an
+      # unusable one: a missing or malformed SHA, a shallow clone or a missing
+      # head fails; a missing base, unrelated histories or an empty range
+      # falls back to the head's whole history. Its header has the table.
       #
       # The two SHAs go through `env:` rather than straight into the script.
       # `${{ }}` interpolated into a `run:` block is substituted before bash sees
@@ -426,12 +447,14 @@ jobs:
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           GITLEAKS_SCAN_LABEL: this pull request's own commits
-        run: |
-          GITLEAKS_LOG_OPTS="--diff-merges=first-parent ${PR_BASE_SHA}..${PR_HEAD_SHA}" \
-            bash scripts/ci/gitleaks-scan.sh git
+        run: bash scripts/ci/gitleaks-pr-range.sh
 
       # The history scan is scoped to `main`, and the scope is resolved here so
       # a missing ref fails loudly instead of silently scanning nothing.
+      #
+      # Skipped on a pull request since #5673 (see the job's header): every
+      # push to `main` still runs it over the whole history. The condition is
+      # the exact complement of the range step's, so no event runs neither.
       #
       # It used to be `--log-opts=--all`, which was wrong in a way that only
       # bites once the check is REQUIRED. `actions/checkout` with
@@ -447,6 +470,7 @@ jobs:
       # but it belongs in a scheduled non-blocking job where red is a task rather
       # than a merge freeze — see docs/MAINTENANCE.md.
       - name: Resolve the history scan scope
+        if: github.event_name != 'pull_request'
         run: |
           scope="$(git rev-parse --verify --quiet refs/remotes/origin/${GITHUB_BASE_REF:-main} || true)"
           if [ -z "$scope" ]; then
@@ -481,16 +505,19 @@ jobs:
       # 77.47 MB before, 7,335 commits / 333.65 MB after, which is 1.8x the wall
       # clock (184s -> 338s on the reference machine; ~75s -> ~140s expected on a
       # runner). It stays far inside the ~21m `Playwright E2E` gate, so it adds
-      # nothing to time-to-merge.
+      # nothing to time-to-merge. (By 2 Dec 2026 it measured 6.7 minutes on a
+      # runner, which is why #5673 took it off pull requests.)
       - name: Scan the history of main
+        if: github.event_name != 'pull_request'
         env:
           GITLEAKS_SCAN_LABEL: the history of main
         run: |
           GITLEAKS_LOG_OPTS="--diff-merges=first-parent ${HISTORY_SCAN_SCOPE}" \
             bash scripts/ci/gitleaks-scan.sh git
 
-      # Present-tense content, independent of commit topology. The two scans
-      # above read PATCHES, so what they see depends on how history was shaped;
+      # Present-tense content, independent of commit topology. The patch scans
+      # above (the range on a pull request, the history of `main` on any other
+      # event) read PATCHES, so what they see depends on how history was shaped;
       # this one reads the checked-out FILES, so whatever is in the tree right
       # now is covered however it got there. It is also the only scope that
       # covers the pull request's merge PREVIEW — the tree `actions/checkout`

@@ -275,9 +275,122 @@ if [ "$failures" -ne 0 ]; then
   printf '%s\n' "$gate_log" | sed "s/${merge_secret}/<PLANTED-VALUE>/g" >&2
 fi
 
+# ---------------------------------------------------------------------------
+# 5. The pull-request range must catch what a pull request ADDS (#5673).
+# ---------------------------------------------------------------------------
+# Since #5673 a pull request's run scans only its own commits, through
+# `gitleaks-pr-range.sh`, and no longer the history of `main`. So the range is
+# everything a pull request's run reads from history, and this proves, with the
+# pinned scanner and the gate's own scripts, the cases the issue names: a secret
+# added and then removed inside the range, a secret written while resolving a
+# merge conflict inside the range, a clean range passing without re-reading
+# `main`, and an unusable range scanning everything rather than nothing.
+# `gitleaks-pr-range.test.ts` covers every fail-closed branch with a stub
+# scanner; this is the half that needs the real one.
+echo "5. the pull-request range must catch what a pull request adds"
+
+# A throwaway repository on `main` with one placeholder commit.
+range_repo() {
+  mkdir -p "$1"
+  git -C "$1" init --quiet -b main
+  git -C "$1" config user.email "selftest@invalid"
+  git -C "$1" config user.name "gitleaks selftest"
+  git -C "$1" config commit.gpgsign false
+  printf 'value = placeholder\n' >"$1/conf.env"
+  git -C "$1" add -A && git -C "$1" commit --quiet -m "base"
+}
+# $1 repo, $2 file, $3 content, $4 message.
+range_commit() {
+  printf '%s\n' "$3" >"$1/$2"
+  git -C "$1" add -A && git -C "$1" commit --quiet -m "$4"
+}
+# $1 repo, $2 base SHA, $3 head SHA. Sets range_exit and range_log. The rule
+# set goes in untracked as the scan root's `.gitleaks.toml`, as in section 4.
+range_scan() {
+  cp "$CONFIG" "$1/.gitleaks.toml"
+  range_exit=0
+  range_log="$(
+    GITLEAKS_SCAN_ROOT="$1" PR_BASE_SHA="$2" PR_HEAD_SHA="$3" \
+      bash "${SCRIPT_DIR}/gitleaks-pr-range.sh" 2>&1
+  )" || range_exit=$?
+}
+# $1 what was expected, $2 the planted value to mask. The scan log is redacted;
+# the mask is a second guard on a public log.
+range_show() {
+  echo "--- gitleaks-pr-range.sh output for: $1 (planted value masked) ---" >&2
+  printf '%s\n' "$range_log" | sed "s/$2/<PLANTED-VALUE>/g" >&2
+}
+
+# 5a. Added in one commit, removed in the next, and `main` has moved on, so
+#     the base is not an ancestor of the head. The head's tree is clean.
+added_secret="$(rand 24 'A-Za-z0-9')"
+range_repo "${WORK}/pr-add-remove"
+git -C "${WORK}/pr-add-remove" checkout --quiet -b pr
+range_commit "${WORK}/pr-add-remove" conf.env "$(printf 'STRIPE_SECRET_KEY=sk_%s_%s' 'live' "${added_secret}")" "add"
+range_commit "${WORK}/pr-add-remove" conf.env 'value = placeholder' "remove"
+add_head="$(git -C "${WORK}/pr-add-remove" rev-parse HEAD)"
+git -C "${WORK}/pr-add-remove" checkout --quiet main
+range_commit "${WORK}/pr-add-remove" other.txt 'unrelated' "main moves on"
+add_base="$(git -C "${WORK}/pr-add-remove" rev-parse HEAD)"
+range_scan "${WORK}/pr-add-remove" "${add_base}" "${add_head}"
+if [ "$range_exit" -eq 1 ] && printf '%s\n' "$range_log" | grep -q "gitleaks reported findings in this pull request's own commits"; then
+  pass "a secret added and then removed inside the range was reported"
+else
+  fail "a secret added and then removed inside a pull request's range was NOT reported (exit ${range_exit})."
+  range_show "added then removed" "${added_secret}"
+fi
+
+# 5b. Written while resolving a conflict, in a merge of `main` INTO the pull
+#     request branch: the value exists only in that merge commit.
+resolved_secret="$(rand 24 'A-Za-z0-9')"
+range_repo "${WORK}/pr-merge"
+git -C "${WORK}/pr-merge" checkout --quiet -b pr
+range_commit "${WORK}/pr-merge" conf.env 'value = side' "pr edits"
+git -C "${WORK}/pr-merge" checkout --quiet main
+range_commit "${WORK}/pr-merge" conf.env 'value = main' "main edits the same line"
+resolve_base="$(git -C "${WORK}/pr-merge" rev-parse HEAD)"
+git -C "${WORK}/pr-merge" checkout --quiet pr
+git -C "${WORK}/pr-merge" merge --no-commit main >/dev/null 2>&1 || true
+range_commit "${WORK}/pr-merge" conf.env "$(printf 'STRIPE_SECRET_KEY=sk_%s_%s' 'live' "${resolved_secret}")" "resolve"
+resolve_head="$(git -C "${WORK}/pr-merge" rev-parse HEAD)"
+range_scan "${WORK}/pr-merge" "${resolve_base}" "${resolve_head}"
+if [ "$range_exit" -eq 1 ] && printf '%s\n' "$range_log" | grep -q "gitleaks reported findings in this pull request's own commits"; then
+  pass "a secret written while resolving a merge conflict inside the range was reported"
+else
+  fail "a secret written while resolving a merge conflict inside a pull request's range was NOT reported (exit ${range_exit})."
+  range_show "merge resolution" "${resolved_secret}"
+fi
+
+# 5c. A secret already on `main` before the fork is not the pull request's: a
+#     clean range passes without re-reading it. Then the same pull request
+#     with a base commit that is not in the checkout must fall back to the
+#     head's whole history and find it, never pass on nothing.
+old_secret="$(rand 24 'A-Za-z0-9')"
+range_repo "${WORK}/pr-narrow"
+range_commit "${WORK}/pr-narrow" old.env "$(printf 'STRIPE_SECRET_KEY=sk_%s_%s' 'live' "${old_secret}")" "old main commit"
+git -C "${WORK}/pr-narrow" checkout --quiet -b pr
+range_commit "${WORK}/pr-narrow" feature.txt 'feature' "pr work"
+narrow_head="$(git -C "${WORK}/pr-narrow" rev-parse HEAD)"
+narrow_base="$(git -C "${WORK}/pr-narrow" rev-parse main)"
+range_scan "${WORK}/pr-narrow" "${narrow_base}" "${narrow_head}"
+if [ "$range_exit" -eq 0 ] && printf '%s\n' "$range_log" | grep -q "gitleaks found nothing in this pull request's own commits"; then
+  pass "a clean range passed without re-reading main's history"
+else
+  fail "a clean pull request range did not pass (exit ${range_exit}); the range is reading more than the pull request adds."
+  range_show "clean range" "${old_secret}"
+fi
+missing_base="$(rand 40 'a-f0-9')"
+range_scan "${WORK}/pr-narrow" "${missing_base}" "${narrow_head}"
+if [ "$range_exit" -eq 1 ] && printf '%s\n' "$range_log" | grep -q "gitleaks reported findings in the whole history of"; then
+  pass "an unusable range fell back to the head's whole history and found what it holds"
+else
+  fail "a pull request range with a missing base did not fall back to the whole history (exit ${range_exit})."
+  range_show "missing base" "${old_secret}"
+fi
+
 echo
 if [ "$failures" -ne 0 ]; then
   echo "gitleaks self-test FAILED with ${failures} problem(s). The required secret-scanning gate is not enforcing what it claims." >&2
   exit 1
 fi
-echo "gitleaks self-test passed: the gate can fail, it is not noise, it can see merge commits, and its log locates a finding without printing it."
+echo "gitleaks self-test passed: the gate can fail, it is not noise, it can see merge commits, its log locates a finding without printing it, and a pull request's range catches what the pull request adds."

@@ -5,8 +5,9 @@
 # WHY THIS FILE EXISTS. Two workflows scan this repository for secrets:
 #
 #   * `.github/workflows/ci.yml` -> `secret-scan`, the REQUIRED
-#     `Secret scan (gitleaks)` gate, over three scopes (this pull request's own
-#     commits, the history of `main`, the checked-out tree);
+#     `Secret scan (gitleaks)` gate: on a pull request, the pull request's own
+#     commits (worked out by `gitleaks-pr-range.sh`, #5673) and the checked-out
+#     tree; on a push, the history of `main` and the checked-out tree;
 #   * `.github/workflows/gitleaks-scheduled.yml`, the advisory weekly sweep, over
 #     EVERY branch's history plus the tree.
 #
