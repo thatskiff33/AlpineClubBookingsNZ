@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const db = vi.hoisted(() => ({
   booking: { findMany: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn() },
-  // #5470: a released claim withdraws an officer's "do not notify" from the payment rows.
+  // #5470: present so a write to the payment rows would be seen; a release makes none.
   paymentTransaction: { updateMany: vi.fn() },
   $executeRaw: vi.fn(),
   $transaction: vi.fn(),
@@ -37,17 +37,13 @@ beforeEach(() => {
 });
 
 describe("saved-card claim recovery", () => {
-  // #5470: the confirm the officer's "do not notify" was given for did not happen, so a later settle sends the confirmation.
-  it("withdraws an officer's \"do not notify\" from the booking's payment rows when, and only when, it releases the claim", async () => {
+  // #5470 (lane decision, 2 Dec 2026): an officer's "do not notify" holds for
+  // the charge they started across a release, by their route or by recovery;
+  // only `handPaidConfirmationToMember` clears it.
+  it("#5470: neither a release nor a stale-claim recovery touches an officer's \"do not notify\"", async () => {
     await runSavedCardClaimRelease((tx) => releaseSavedCardChargeClaim(tx, { bookingId: "booking", restoreHoldUntil: null, previousRange: range }), context);
-    expect(db.paymentTransaction.updateMany).toHaveBeenCalledWith({
-      where: { payment: { bookingId: "booking" }, paidConfirmationWithheld: true },
-      data: { paidConfirmationWithheld: false },
-    });
-
-    vi.clearAllMocks();
-    db.booking.findUnique.mockResolvedValue(booking({ status: "PAID" }));
-    await runSavedCardClaimRelease((tx) => releaseSavedCardChargeClaim(tx, { bookingId: "booking", restoreHoldUntil: null, previousRange: range }), context);
+    expect(db.booking.updateMany).toHaveBeenCalled();
+    expect(await recoverStaleSavedCardClaims(now)).toEqual({ recoveredBookingIds: ["booking"], failedBookingIds: [] });
     expect(db.paymentTransaction.updateMany).not.toHaveBeenCalled();
   });
 

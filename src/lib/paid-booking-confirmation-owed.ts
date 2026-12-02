@@ -20,7 +20,10 @@
  * the card is charged (`recordPaidConfirmationChoice`), and the settle reads it
  * from the row of the intent it settles, so the officer's route and the Stripe
  * webhook, whichever settles first, record the same answer: no marker, and
- * `paidConfirmation: "withheld"` back to the caller.
+ * `paidConfirmation: "withheld"` back to the caller. It stays on that charge
+ * whatever happens to the officer's claim (a release, a timed-out call, a
+ * recovery replay), and is cleared only when the payment passes to the member
+ * (`handPaidConfirmationToMember`; lane decision on #5470, 2 Dec 2026).
  *
  * Locks (`INV-LOCK-001`): one read of the settled intent's row by its unique
  * intent id and one insert by primary key, under the locks the settle already
@@ -29,14 +32,19 @@
  * query (`INV-INT-003`); `ON CONFLICT DO NOTHING`, so no unique-key error can
  * abort the settle. The choice's stamp is one update by primary key inside the
  * officer's claim transaction, under its lock(1) and lodge key, which the
- * settle's lock(1) orders it against; a released claim withdraws it in the
- * release's own transaction, under the same two keys.
+ * settle's lock(1) orders it against. Its clear (`handPaidConfirmationToMember`)
+ * is one guarded update of one row, by primary key or unique intent id, inside
+ * the write that hands the payment to the member: the saved-card answer's
+ * record (under the Payment row lock, and the caller's lock(1) and lodge key on
+ * a release), or, at a member's pay door, alone, as the only write that door
+ * makes when it hands an intent back.
  */
 import type { Prisma } from "@prisma/client";
 
 import type { OwedNoticeKind } from "@/lib/owed-notice/kinds";
 import { recordOwedNotices, recordOwedNoticesIfKeyable, type OwedNoticeInput, type OwedNoticeMarker } from "@/lib/owed-notice/store";
 import { PAID_CONFIRMATION_WITHHELD, type BookingSettlementSource, type PaidConfirmationOwed } from "@/lib/payment-reconciliation-sources";
+import { staleIntentAction } from "@/lib/stale-intent-action";
 
 /** The owed confirmation's kind. Named for the email, not the payment, so the zero-balance and bank-transfer confirmations can join it. */
 export const BOOKING_CONFIRMED_KIND: OwedNoticeKind = "booking-confirmed";
@@ -57,14 +65,37 @@ export async function recordPaidConfirmationChoice(
 }
 
 /**
- * #5470: withdraw every "do not notify" on the booking's payment rows, when
- * the officer's claim it was given for is released (`releaseSavedCardChargeClaim`,
- * in the same transaction under its lock(1) and lodge key). A PENDING booking
- * never carries one, so a settle after the release (a replayed intent that
- * captures later, or the member's own payment) sends the confirmation.
+ * #5470 (lane decision, 2 Dec 2026): the ONE writer that clears an officer's
+ * "do not notify", so the member is sent their confirmation as usual. It holds
+ * for the charge the officer started through a released claim, a timed-out
+ * call and a recovery replay, none of which needs the member, and is cleared
+ * only when the payment passes to the member, inside the write that does so:
+ *
+ * (a) the officer's intent now waits on the member (`intentAwaitsMember`: the
+ *     card needs the member's authentication, or another card), recorded by
+ *     `settleSavedCardChargeAttempt`;
+ * (b) the member's own pay door (`create-payment-intent`, `payment-link-intent`)
+ *     hands that intent to the member to complete.
+ *
+ * A guarded update of the one row named, so a row without the choice is not
+ * written.
  */
-export async function withdrawPaidConfirmationChoices(tx: Pick<Prisma.TransactionClient, "paymentTransaction">, bookingId: string): Promise<void> {
-  await tx.paymentTransaction.updateMany({ where: { payment: { bookingId }, paidConfirmationWithheld: true }, data: { paidConfirmationWithheld: false } });
+export async function handPaidConfirmationToMember(
+  tx: Pick<Prisma.TransactionClient, "paymentTransaction">,
+  row: { id: string } | { stripePaymentIntentId: string },
+): Promise<void> {
+  await tx.paymentTransaction.updateMany({ where: { ...row, paidConfirmationWithheld: true }, data: { paidConfirmationWithheld: false } });
+}
+
+/**
+ * #5470: the intent cannot capture until the member acts (`requires_action`,
+ * `requires_payment_method`, `requires_confirmation`): the one reading of
+ * case (a) and of the pay doors' case (b) above, on `staleIntentAction`'s
+ * unpaid list. `processing` and `succeeded` need nothing from the member, so
+ * an officer's "do not notify" holds on them.
+ */
+export function intentAwaitsMember(intent: { status: string }): boolean {
+  return staleIntentAction(intent) === "reissue";
 }
 
 /** True when the row of the intent being settled carries an officer's "do not notify" (#5470). */

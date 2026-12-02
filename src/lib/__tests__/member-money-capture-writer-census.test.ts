@@ -32,6 +32,8 @@ const REVIEWED: Record<string, string> = {
   "src/lib/organiser-extra-receipt.ts|syncOrganiserExtraInvoiceCash|create|computed|1": "organiser cash belongs to M6",
   "src/lib/organiser-extra-receipt.ts|syncOrganiserExtraInvoiceCash|update|\"FAILED\"|1": "organiser cash belongs to M6",
   "src/lib/payment-intent-ledger-row-write.ts|updateOurs|updateMany|computed|2": "generic intent writer: captures arrive through the classified W1/W4 upsert calls",
+  "src/lib/paid-booking-confirmation-owed.ts|handPaidConfirmationToMember|updateMany|dynamic-or-no-status|1": "#5470: clears an officer's notify choice only; never changes status or amount",
+  "src/lib/paid-booking-confirmation-owed.ts|recordPaidConfirmationChoice|update|dynamic-or-no-status|1": "#5470: stamps an officer's notify choice only; never changes status or amount",
   "src/lib/payment-intent-ledger-row-write.ts|writePaymentIntentTransaction|createMany|dynamic-or-no-status|1": "generic intent writer: capturing callers W1/W4 are classified separately",
   "src/lib/payment-reconciliation.ts|reverseManualBookingPayment|updateMany|PaymentStatus.FAILED|1": "R08: exact reversal hook after settlement convergence; other writes retire unpaid asks",
   "src/lib/payment-reconciliation.ts|reverseManualBookingPayment|updateMany|PaymentStatus.FAILED,PaymentStatus.SUCCEEDED|2": "R08: exact reversal hook after settlement convergence; other writes retire unpaid asks",

@@ -6,7 +6,6 @@ import { reconcileBedAllocationsForBookingWithGlobalLockHeld } from "@/lib/bed-a
 import { acquireLodgeCapacityLock } from "@/lib/capacity";
 import { getDefaultLodgeId } from "@/lib/lodges";
 import logger from "@/lib/logger";
-import { withdrawPaidConfirmationChoices } from "@/lib/paid-booking-confirmation-owed";
 import { isCapturedTransactionStatus } from "@/lib/payment-transaction-status";
 import { prisma } from "@/lib/prisma";
 import { isTransactionContention } from "@/lib/prisma-errors";
@@ -64,10 +63,9 @@ type ClaimLockContext = { bookingId: string; lodgeId: string | null };
  * lodge (`runSavedCardClaimRelease`). A booking no longer CONFIRMED — settled
  * PAID by the webhook, or cancelled — is reported, not touched. `expectedMarker`
  * narrows the guard to one claim, so recovery cannot release a newer one.
- * #5470: a released claim also withdraws an officer's "do not notify" from the
- * booking's payment rows: the confirm it was given for did not happen, so a
- * later settle of a replayed intent (the member's own /pay payment, or the
- * officer's charge that captured after the release) sends the confirmation.
+ * #5470: a release leaves an officer's "do not notify" on the charge attempt:
+ * a charge that captures after it still needed nothing from the member
+ * (`handPaidConfirmationToMember` names the only cases that clear it).
  */
 export async function releaseSavedCardChargeClaim(
   tx: Prisma.TransactionClient,
@@ -97,7 +95,6 @@ export async function releaseSavedCardChargeClaim(
     },
   });
   if (changed.count === 0) return { released: false, statusFound };
-  await withdrawPaidConfirmationChoices(tx, input.bookingId);
   await reconcileBedAllocationsForBookingWithGlobalLockHeld({
     bookingId: input.bookingId,
     db: tx,
