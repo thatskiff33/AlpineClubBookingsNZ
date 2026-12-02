@@ -972,9 +972,11 @@ async function batchRefusal(params: {
       appliedCreditGivenBackCents: 0,
       refundedExcessCreditCents: 0,
       additionalAmountCents: 0,
+      unpaidAskOffsetCents: 0,
       billedToOrganiserCents: 0,
       refundAmountCents: 0,
       settlementMethod: "credit",
+      quotedRefundRoute: "NONE",
     });
     const result = await apply(figures);
     expect(result, JSON.stringify(result)).toMatchObject({ outcome: "applied", figures });
@@ -1022,9 +1024,11 @@ async function batchRefusal(params: {
       appliedCreditGivenBackCents: 0,
       refundedExcessCreditCents: 0,
       additionalAmountCents: 0,
+      unpaidAskOffsetCents: 0,
       billedToOrganiserCents: 0,
       refundAmountCents: 0,
       settlementMethod: "credit",
+      quotedRefundRoute: "CARD",
     });
     const result = await apply(figures);
     expect(result, JSON.stringify(result)).toMatchObject({ outcome: "applied", figures });
@@ -1104,9 +1108,11 @@ async function batchRefusal(params: {
       appliedCreditGivenBackCents: 0,
       refundedExcessCreditCents: 0,
       additionalAmountCents: 0,
+      unpaidAskOffsetCents: ASK_CENTS, // #5516: shown, and bound
       billedToOrganiserCents: 0,
       refundAmountCents: 0,
       settlementMethod: "credit",
+      quotedRefundRoute: "CARD",
     });
     const result = await apply(figures);
     expect(result, JSON.stringify(result)).toMatchObject({ outcome: "applied", figures });
@@ -1234,9 +1240,11 @@ async function batchRefusal(params: {
       appliedCreditGivenBackCents: DISCOUNT_CENTS,
       refundedExcessCreditCents: 0,
       additionalAmountCents: 0,
+      unpaidAskOffsetCents: 0,
       billedToOrganiserCents: 0,
       refundAmountCents: 0,
       settlementMethod: "credit",
+      quotedRefundRoute: "NONE",
     });
     const result = await apply(figures);
     // What was saved is exactly what was quoted.
@@ -1289,9 +1297,11 @@ async function batchRefusal(params: {
     appliedCreditGivenBackCents: 0,
     refundedExcessCreditCents: 0,
     additionalAmountCents: 0,
+    unpaidAskOffsetCents: 0,
     billedToOrganiserCents: 0,
     refundAmountCents: 0,
     settlementMethod: "credit",
+    quotedRefundRoute: "CARD",
   });
 
   it("triyder/AlpineClubBookingsNZ#129 card-paid, Refund to card: the whole reduction is the pipeline's own card refund, untiered, with no credit", async () => {
@@ -1348,6 +1358,25 @@ async function batchRefusal(params: {
     ).toBeGreaterThan(0);
   }, 60_000);
 
+  it("PR #5634 review (INV-MOD-064): a card refund that would now go by bank transfer is refused, though no amount or method moved", async () => {
+    await seed("paid");
+    const figures = await quote({ settlementMethod: "card" });
+    expect(figures).toMatchObject({ refundAmountCents: DISCOUNT_CENTS, settlementMethod: "card", quotedRefundRoute: "CARD" });
+    // Since the dry run, the payment lost the card intent a refund goes back to
+    // (`editReductionRefundsToCard`), so the edit would hand it back by bank transfer.
+    await prisma.paymentTransaction.updateMany({ where: { paymentId: PAYMENT_ID }, data: { stripePaymentIntentId: null } });
+    await prisma.payment.update({ where: { id: PAYMENT_ID }, data: { stripePaymentIntentId: null } });
+    const before = await snapshot();
+    const refused = await apply(figures, { settlementMethod: "card" }).then(() => null, (error: unknown) => error);
+    expect(refused).toBeInstanceOf(correction.WorkPartyCorrectionFiguresChangedError);
+    expect((refused as InstanceType<typeof correction.WorkPartyCorrectionFiguresChangedError>).actual).toEqual({
+      ...figures,
+      quotedRefundRoute: "BANK_TRANSFER",
+    });
+    expect(await snapshot()).toEqual(before);
+    expect(await prisma.bookingModification.count({ where: { bookingId: BOOKING_ID } })).toBe(0);
+  }, 60_000);
+
   it("triyder/AlpineClubBookingsNZ#129 card-paid, Club credit chosen: as the default, the whole reduction as credit and no refund", async () => {
     await seed("paid");
     stripeRefundsFail();
@@ -1371,7 +1400,7 @@ async function batchRefusal(params: {
     const offered = await quoted();
     expect(offered.settlementOptions).toEqual({ methods: ["credit", "card"], paidByOrganiser: false, refundTo: "bank" });
     // Credit is still the default.
-    expect(offered.figures).toEqual(paidCreditFigures());
+    expect(offered.figures).toEqual({ ...paidCreditFigures(), quotedRefundRoute: "BANK_TRANSFER" });
 
     const figures = await quote({ settlementMethod: "card" });
     expect(figures).toEqual({
@@ -1380,6 +1409,7 @@ async function batchRefusal(params: {
       // The whole reduction: the 50% tier the stay sits in does not touch it.
       refundAmountCents: DISCOUNT_CENTS,
       settlementMethod: "card",
+      quotedRefundRoute: "BANK_TRANSFER",
     });
     const result = await apply(figures, { settlementMethod: "card" });
     expect(result, JSON.stringify(result)).toMatchObject({ outcome: "applied", figures });
@@ -1401,7 +1431,7 @@ async function batchRefusal(params: {
   it("triyder/AlpineClubBookingsNZ#129 paid by Internet Banking, Club credit: as the default, the whole reduction as credit, no hand-back", async () => {
     await seed("bank-paid");
     const figures = await quote({ settlementMethod: "credit" });
-    expect(figures).toEqual(paidCreditFigures());
+    expect(figures).toEqual({ ...paidCreditFigures(), quotedRefundRoute: "BANK_TRANSFER" });
     const result = await apply(figures, { settlementMethod: "credit" });
     expect(result, JSON.stringify(result)).toMatchObject({ outcome: "applied", figures });
     expect(await memberCredit.getMemberCreditBalance(OWNER_ID)).toBe(DISCOUNT_CENTS);
@@ -1421,6 +1451,7 @@ async function batchRefusal(params: {
       accountCreditAmountCents: 0,
       refundAmountCents: DISCOUNT_CENTS,
       settlementMethod: "card",
+      quotedRefundRoute: "ORGANISER_CARD",
     });
     // The joiner's credit is not an option for the organiser's money.
     expect(await correctionRefusal(EVENT_ID, { settlementMethod: "credit" })).toEqual({
@@ -1469,9 +1500,11 @@ async function batchRefusal(params: {
       appliedCreditGivenBackCents: 0,
       refundedExcessCreditCents: 0,
       additionalAmountCents: 0,
+      unpaidAskOffsetCents: 0,
       billedToOrganiserCents: 0,
       refundAmountCents: 0,
       settlementMethod: "credit",
+      quotedRefundRoute: "NONE",
     };
     expect(await applyRefusal(apply(shown))).toEqual(ownBooking());
     expect(await snapshot()).toEqual(before);
@@ -1491,9 +1524,11 @@ async function batchRefusal(params: {
       appliedCreditGivenBackCents: 0,
       refundedExcessCreditCents: FREED_CREDIT_CENTS,
       additionalAmountCents: 0,
+      unpaidAskOffsetCents: 0,
       billedToOrganiserCents: 0,
       refundAmountCents: 0,
       settlementMethod: "credit",
+      quotedRefundRoute: "NONE",
     });
     // A save shown without it is refused, and writes nothing.
     const before = await snapshot();
@@ -1766,7 +1801,7 @@ async function batchRefusal(params: {
   it("#5149 started stay, paid by Internet Banking, Refund to bank account: the edit's hand-back, in full", async () => {
     await seed("bank-paid", STARTED_STAY);
     const figures = await quote({ settlementMethod: "card" }, STARTED_EVENT_ID);
-    expect(figures).toEqual({ ...paidCreditFigures(), accountCreditAmountCents: 0, refundAmountCents: DISCOUNT_CENTS, settlementMethod: "card" });
+    expect(figures).toEqual({ ...paidCreditFigures(), accountCreditAmountCents: 0, refundAmountCents: DISCOUNT_CENTS, settlementMethod: "card", quotedRefundRoute: "BANK_TRANSFER" });
     const result = await apply(figures, { settlementMethod: "card" }, STARTED_EVENT_ID);
     expect(result, JSON.stringify(result)).toMatchObject({ outcome: "applied", figures });
     expect(
@@ -1860,9 +1895,11 @@ async function batchRefusal(params: {
       refundedExcessCreditCents: 0,
       // Asked of the member's card, as any edit that raises a paid booking's price.
       additionalAmountCents: DISCOUNT_CENTS,
+      unpaidAskOffsetCents: 0,
       billedToOrganiserCents: 0,
       refundAmountCents: 0,
       settlementMethod: null,
+      quotedRefundRoute: "NONE",
     });
     const result = await removalApply(figures);
     expect(result, JSON.stringify(result)).toMatchObject({ outcome: "applied", figures });

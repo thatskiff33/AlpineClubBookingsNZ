@@ -141,6 +141,11 @@ describe("POST /api/bookings/[id]/modify-quote shift preview (issue #1668)", () 
       priceDiffCents: 0,
       changeFeeCents: 0,
       netChargeCents: 0,
+      unpaidAskOffsetCents: 0,
+      refundOfferCents: 0,
+      creditOfferCents: 0,
+      appliedCreditGiveBackCents: 0,
+      quotedRefundRoute: "NONE" as const,
     });
     expect(body.capacityAvailable).toBe(true);
     expect(body.itemizedChanges).toEqual([
