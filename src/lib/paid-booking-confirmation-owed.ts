@@ -45,6 +45,7 @@
 import type { Prisma } from "@prisma/client";
 
 import type { OwedNoticeKind } from "@/lib/owed-notice/kinds";
+import type { SavedCardChargeAttempt } from "@/lib/saved-card-charge-attempt";
 import { recordOwedNotices, recordOwedNoticesIfKeyable, type OwedNoticeInput, type OwedNoticeMarker } from "@/lib/owed-notice/store";
 import { PAID_CONFIRMATION_WITHHELD, type BookingSettlementSource, type PaidConfirmationOwed } from "@/lib/payment-reconciliation-sources";
 import { staleIntentAction } from "@/lib/stale-intent-action";
@@ -53,41 +54,65 @@ import { staleIntentAction } from "@/lib/stale-intent-action";
 export const BOOKING_CONFIRMED_KIND: OwedNoticeKind = "booking-confirmed";
 
 /**
- * #5470: record the officer's choice on the saved-card charge attempt the
- * officer's route is about to charge (or ask about, on a replay), inside its
- * claim transaction and before Stripe is called, so the settle that marks the
- * booking paid with this attempt's intent reads it whichever caller runs it.
- *
- * "Do not notify" is SET only on a fresh attempt, the row this click created.
- * A replayed row is an earlier charge this click did not start: an earlier
- * officer's or the job's attempt, a member's own /pay intent on the same card,
- * or an attempt the member's pay door already handed back to them. Setting it
- * there would withhold the confirmation of a payment the member made
- * themselves (PR #5649 review). So on a replay "do not notify" writes nothing,
- * and the route's own settle defers to the row (`savedCardChargeOwesConfirmation`).
- * "Notify" clears the flag on either kind: a later officer who asks for the
- * member to be told overrides an earlier officer's "do not notify" on the same
- * charge, the one overwrite of the choice besides `handPaidConfirmationToMember`.
+ * #5470: what the officer's route knows of its saved-card charge attempt
+ * (`SavedCardChargeAttempt`), narrowed to what the choice reads.
  */
-export async function recordPaidConfirmationChoice(
-  tx: Pick<Prisma.TransactionClient, "paymentTransaction">,
-  { attempt, notifyMember }: { attempt: { kind: "fresh" | "replay"; attemptRowId: string }; notifyMember: boolean },
-): Promise<void> {
-  if (notifyMember) await clearPaidConfirmationWithheld(tx, { id: attempt.attemptRowId });
-  else if (attempt.kind === "fresh") await tx.paymentTransaction.update({ where: { id: attempt.attemptRowId }, data: { paidConfirmationWithheld: true } });
+export type OfficerChoiceAttempt = Pick<SavedCardChargeAttempt, "kind" | "attemptRowId" | "staleIntentIdsToCancel"> &
+  Partial<Pick<Extract<SavedCardChargeAttempt, { kind: "replay" }>, "paymentIntentId">>;
+
+/** #5470: what the route knows once Stripe has answered: the intent it settles, and whether that answer's pre-record landed. */
+export type OfficerChoiceSettle = { paymentIntentId: string; preRecorded: boolean };
+
+/**
+ * #5470: the ONE rule for whether an officer's "do not notify" governs, read
+ * twice so the two uses cannot drift (PR #5649 review):
+ *
+ * - before Stripe is called (no `settle`): true means this click's choice is
+ *   stamped on the attempt (`recordPaidConfirmationChoice`);
+ * - at the route's own settle (`settle` given): true means the route asks its
+ *   settle for no confirmation; false means it asks, and the settled intent's
+ *   row decides, exactly as it does for the Stripe webhook, so the outcome is
+ *   the same whichever of the two settles first.
+ *
+ * It governs only a charge this click started: a fresh attempt settled with its
+ * own intent. A replayed row is an earlier charge this click did not start (an
+ * earlier officer's or the job's attempt, a member's own /pay or link intent on
+ * the same card, or an attempt already handed to the member), and an intent the
+ * claim ended and the charge step then adopted (`staleIntentIdsToCancel`: still
+ * processing, or already captured) is an earlier attempt; on either, that row's
+ * own flag stands. The one exception: a replay whose attempt had no intent yet,
+ * when the pre-record of Stripe's answer failed, leaves the settle a new row
+ * without the flag (`writePaymentIntentTransaction`), so the officer's own
+ * choice decides that settle.
+ */
+export function officerWithholdsConfirmation(attempt: OfficerChoiceAttempt, notifyMember: boolean, settle?: OfficerChoiceSettle): boolean {
+  if (notifyMember) return false;
+  if (settle && attempt.staleIntentIdsToCancel.includes(settle.paymentIntentId)) return false;
+  if (attempt.kind === "fresh") return true;
+  return settle !== undefined && !settle.preRecorded && attempt.paymentIntentId === null;
 }
 
 /**
- * #5470: whether the officer's route asks its own settle to owe the member's
- * confirmation. Yes when the officer chose to notify; and on a replay whatever
- * the officer chose, because "do not notify" holds only for a charge this click
- * started (`recordPaidConfirmationChoice`): the replayed row's own flag then
- * decides, exactly as it does for the webhook, so both settle orders agree.
- * On a fresh attempt with "do not notify" the route asks for none, which also
- * covers a settle that cannot read the flag (a failed pre-record).
+ * #5470: record the officer's choice inside the claim transaction, after
+ * `beginSavedCardChargeAttempt` and before Stripe is called, so the settle that
+ * marks the booking paid reads it whichever caller runs it. "Do not notify" is
+ * stamped only where `officerWithholdsConfirmation` says it governs (the fresh
+ * attempt this click created). "Notify" clears the flag, guarded, on the attempt
+ * and on every row the claim ended whose intent the charge step may adopt: a
+ * later officer who asks for the member to be told overrides an earlier
+ * officer's "do not notify" on that charge, whichever row ends up settling it.
+ * A clear can only restore the usual confirmation, never withhold one.
  */
-export function savedCardChargeOwesConfirmation(attempt: { kind: "fresh" | "replay" }, notifyMember: boolean): boolean {
-  return notifyMember || attempt.kind === "replay";
+export async function recordPaidConfirmationChoice(
+  tx: Pick<Prisma.TransactionClient, "paymentTransaction">,
+  { attempt, notifyMember }: { attempt: OfficerChoiceAttempt; notifyMember: boolean },
+): Promise<void> {
+  if (officerWithholdsConfirmation(attempt, notifyMember)) {
+    await tx.paymentTransaction.update({ where: { id: attempt.attemptRowId }, data: { paidConfirmationWithheld: true } });
+  } else if (notifyMember) {
+    await clearPaidConfirmationWithheld(tx, { id: attempt.attemptRowId });
+    for (const stripePaymentIntentId of attempt.staleIntentIdsToCancel) await clearPaidConfirmationWithheld(tx, { stripePaymentIntentId });
+  }
 }
 
 /** The one guarded clear of the choice on one row, by primary key or unique intent id; a row without it is not written. */
@@ -132,8 +157,12 @@ export function intentAwaitsMember(intent: { status: string }): boolean {
   return staleIntentAction(intent) === "reissue";
 }
 
-/** True when the row of the intent being settled carries an officer's "do not notify" (#5470). */
-async function paidConfirmationWithheldFor(tx: Pick<Prisma.TransactionClient, "paymentTransaction">, paymentIntentId: string): Promise<boolean> {
+/**
+ * True when the row of the intent being settled carries an officer's "do not
+ * notify" (#5470): read under the settle's locks, and by the officer's route
+ * after a settle it did not win, to tell the officer what the winner read.
+ */
+export async function paidConfirmationWithheldFor(tx: Pick<Prisma.TransactionClient, "paymentTransaction">, paymentIntentId: string): Promise<boolean> {
   const row = await tx.paymentTransaction.findUnique({ where: { stripePaymentIntentId: paymentIntentId }, select: { paidConfirmationWithheld: true } });
   return row?.paidConfirmationWithheld === true;
 }

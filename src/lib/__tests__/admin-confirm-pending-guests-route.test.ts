@@ -7,6 +7,7 @@ import {
   TRANSACTION_CONTENDED_STATUS_CHECK_MESSAGE,
 } from "@/lib/transaction-contended-response";
 import { SAVED_CARD_CLAIM_RELEASE_DEFERRED_NOTICE } from "@/lib/saved-card-charge-claim";
+import { mintedSavedCardChargeKey } from "@/lib/saved-card-charge-key";
 
 const mocks = vi.hoisted(() => ({
   requireAdmin: vi.fn(),
@@ -1412,6 +1413,108 @@ describe("POST /api/admin/bookings/[id]/confirm-pending-guests", () => {
       const res = await POST(makeRequest({ notifyMember: true }), { params });
       expect(res.status).toBe(200);
       expect(choiceWrites()).toEqual([[{ where: { id: "txn_member", paidConfirmationWithheld: true }, data: { paidConfirmationWithheld: false } }]]);
+      expect(await res.json()).not.toHaveProperty("notifyChoiceHeld");
+    });
+
+    // Item B: the response and the audit say whether "do not notify" governed.
+    const chargedAudit = () => mocks.createStructuredAuditLog.mock.calls.find((call) => call[0].metadata?.outcome === "paid_charged")?.[0].metadata;
+
+    it("after \"do not notify\" on someone else's charge, says the choice did not hold and records no suppression", async () => {
+      replayed();
+      const res = await POST(makeRequest({ notifyMember: false }), { params });
+      expect(await res.json()).toEqual({ success: true, status: "PAID", charged: true, notifyChoiceHeld: false });
+      expect(chargedAudit()).not.toHaveProperty("notifyMember");
+    });
+
+    it("after \"do not notify\" on a replayed charge whose row carries the choice (an officer's earlier processing charge), says it held and records it", async () => {
+      replayed();
+      mocks.markBookingPaymentSucceeded.mockResolvedValue({ outcome: "paid", paidConfirmation: "withheld" });
+      const res = await POST(makeRequest({ notifyMember: false }), { params });
+      expect(await res.json()).toEqual({ success: true, status: "PAID", charged: true, notifyChoiceHeld: true });
+      expect(chargedAudit()).toMatchObject({ notifyMember: false });
+      expect(mocks.deliverPaidConfirmation).toHaveBeenCalledTimes(1); // handed over; the sequence sends nothing for "withheld"
+    });
+
+    it("after the webhook settled first, tells the officer what the row it read carried", async () => {
+      replayed();
+      mocks.markBookingPaymentSucceeded.mockResolvedValue({ outcome: "already_paid" });
+      mocks.paymentTransactionFindUnique.mockImplementation(async (args: { where: { stripePaymentIntentId?: string }; select?: { paidConfirmationWithheld?: boolean } }) =>
+        args.select?.paidConfirmationWithheld && args.where.stripePaymentIntentId === "pi_member" ? { paidConfirmationWithheld: true } : null);
+      const res = await POST(makeRequest({ notifyMember: false }), { params });
+      expect(await res.json()).toMatchObject({ notifyChoiceHeld: true });
+    });
+  });
+
+  // PR #5649 review, item A: a fresh click whose claim ended an earlier attempt
+  // (the card was replaced) and whose charge step then adopted that attempt's
+  // already-captured intent settles a charge this click did not start: the
+  // route asks for the confirmation and the earlier row's flag decides, as for
+  // the webhook. Item D: "notify" clears that earlier row's flag too, in the
+  // claim transaction before Stripe is called.
+  describe("#5470: a fresh click that adopts an earlier attempt's captured intent", () => {
+    const earlier = { id: "txn_earlier", status: "PROCESSING", amountCents: 10000, refundedAmountCents: 0, paymentMethodId: "pm_old", stripePaymentIntentId: "pi_earlier", reference: mintedSavedCardChargeKey("b1", "txn_earlier"), reason: "pending_hold_auto_charge", createdAt: new Date(), updatedAt: new Date() };
+    const adopted = () => {
+      mocks.bookingFindUnique.mockResolvedValue(makeBooking());
+      mocks.paymentTransactionFindMany.mockResolvedValue([earlier]);
+      mocks.cancelPaymentIntentIfCancellableWithResult.mockResolvedValue({ canceled: false, paymentIntent: { id: "pi_earlier", status: "succeeded", amount: 10000, payment_method: "pm_old" } });
+      const settled = { outcome: "paid", paidConfirmation: { id: "booking-confirmed:b1:1" } };
+      mocks.markBookingPaymentSucceeded.mockResolvedValue(settled);
+      return settled;
+    };
+
+    // MUTATION: drop the `staleIntentIdsToCancel` line from `officerWithholdsConfirmation` and this fails (the route asks for none).
+    it("with \"do not notify\" stamps its own fresh row, then asks the settle for the confirmation and says the choice did not hold", async () => {
+      const settled = adopted();
+      const res = await POST(makeRequest({ notifyMember: false }), { params });
+      expect(res.status).toBe(200);
+      expect(mocks.chargePaymentMethod).not.toHaveBeenCalled();
+      expect(mocks.paymentTransactionUpdate).toHaveBeenCalledWith({ where: { id: ATTEMPT_ROW_ID }, data: { paidConfirmationWithheld: true } });
+      expect(mocks.markBookingPaymentSucceeded).toHaveBeenCalledWith(expect.objectContaining({ paymentIntentId: "pi_earlier", owesPaidConfirmation: true }));
+      expect(mocks.deliverPaidConfirmation).toHaveBeenCalledWith(settled, expect.anything());
+      expect(await res.json()).toMatchObject({ notifyChoiceHeld: false });
+    });
+
+    // MUTATION: clear only the attempt row in `recordPaidConfirmationChoice` and this fails (no clear of the earlier row).
+    it("with \"notify\" clears the earlier row's flag by its intent, before Stripe is called", async () => {
+      adopted();
+      const res = await POST(makeRequest({ notifyMember: true }), { params });
+      expect(res.status).toBe(200);
+      const clearEarlier = { where: { stripePaymentIntentId: "pi_earlier", paidConfirmationWithheld: true }, data: { paidConfirmationWithheld: false } };
+      expect(mocks.paymentTransactionUpdateMany).toHaveBeenCalledWith(clearEarlier);
+      const at = mocks.paymentTransactionUpdateMany.mock.calls.findIndex(([args]) => JSON.stringify(args) === JSON.stringify(clearEarlier));
+      expect(mocks.paymentTransactionUpdateMany.mock.invocationCallOrder[at]).toBeLessThan(mocks.cancelPaymentIntentIfCancellableWithResult.mock.invocationCallOrder[0]!);
+    });
+  });
+
+  // PR #5649 review, item C: a replay of an attempt that had no intent yet (its
+  // first call timed out) whose pre-record of Stripe's answer fails leaves the
+  // settle a new row without the flag, so the officer's own choice decides.
+  // MUTATION: drop the `!settle.preRecorded` exception from
+  // `officerWithholdsConfirmation` and the failed case fails (the route asks).
+  describe("#5470: a replay of an attempt with no intent yet", () => {
+    const timedOut = { id: "txn_timeout", status: "PENDING", amountCents: 10000, refundedAmountCents: 0, paymentMethodId: "pm_1", stripePaymentIntentId: null, reference: mintedSavedCardChargeKey("b1", "txn_timeout"), reason: "admin_confirm_pending_guests_charge", createdAt: new Date(), updatedAt: new Date() };
+    const replayedKey = () => {
+      mocks.bookingFindUnique.mockResolvedValue(makeBooking());
+      mocks.paymentTransactionFindMany.mockResolvedValue([timedOut]);
+      mocks.chargePaymentMethod.mockResolvedValue({ id: "pi_1", status: "succeeded", amount: 10000, payment_method: "pm_1" });
+      mocks.markBookingPaymentSucceeded.mockResolvedValue({ outcome: "paid", paidConfirmation: { id: "booking-confirmed:b1:1" } });
+    };
+
+    it("with \"do not notify\" and a failed pre-record, falls back to the officer's choice: no confirmation is asked for", async () => {
+      replayedKey();
+      mocks.reconcilePaymentAggregates.mockRejectedValueOnce(new Error("transient database error"));
+      const res = await POST(makeRequest({ notifyMember: false }), { params });
+      expect(res.status).toBe(200);
+      expect(mocks.chargePaymentMethod).toHaveBeenCalledTimes(1);
+      expect(mocks.markBookingPaymentSucceeded).toHaveBeenCalledWith(expect.objectContaining({ paymentIntentId: "pi_1", owesPaidConfirmation: false }));
+      expect(mocks.deliverPaidConfirmation).not.toHaveBeenCalled();
+      expect(await res.json()).toMatchObject({ notifyChoiceHeld: true });
+    });
+
+    it("with \"do not notify\" and the pre-record landed, the replayed row's flag decides as usual", async () => {
+      replayedKey();
+      await POST(makeRequest({ notifyMember: false }), { params });
+      expect(mocks.markBookingPaymentSucceeded).toHaveBeenCalledWith(expect.objectContaining({ paymentIntentId: "pi_1", owesPaidConfirmation: true }));
     });
   });
 
