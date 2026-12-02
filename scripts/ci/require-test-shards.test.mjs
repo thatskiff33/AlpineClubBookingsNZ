@@ -481,6 +481,9 @@ describe("the gate for another matrix (--label/--count)", () => {
     }
     // A job still named for the old three-shard layout is refused, not ignored.
     expect(() => classifyTestShardJobs([e4(2), e4(3), e4(4), e2e(3)], 4, "E2E shard", [], 2)).toThrow(/Unexpected E2E shard job name: E2E shard \(3\/3\)/);
+    // Nor is a matrix name GitHub never expanded, seen on a cancelled matrix job.
+    const unexpanded = { name: "E2E shard (${{ matrix.shard }}/4)", status: "completed", conclusion: "cancelled" };
+    expect(() => classifyTestShardJobs([e4(2), e4(3), e4(4), unexpanded], 4, "E2E shard", [], 2)).toThrow(/Unexpected E2E shard job name/);
   });
 
   it("names the matrix in a timeout", async () => {

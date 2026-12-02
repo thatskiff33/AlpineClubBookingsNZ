@@ -52,8 +52,15 @@ function browserRuns(): BrowserRun[] {
   const workflow = parseWorkflowYaml(readFileSync(path.join(ROOT, ".github", "workflows", "e2e.yml"), "utf8"));
   const runs: BrowserRun[] = [];
   for (const [id, job] of Object.entries(workflow.jobs)) {
-    const step = job.steps?.find((item) => item.uses === RUN_ACTION);
-    if (!step) continue;
+    const actionSteps = (job.steps ?? []).filter((item) => item.uses === RUN_ACTION);
+    // A browser run this census cannot see would run specs it never counts.
+    const direct = (job.steps ?? []).find((item) => /e2e-stack\.sh\s+run\b|\bplaywright\s+test\b/.test(String(item.run ?? "")));
+    if (direct) throw new Error(`${id}: runs Playwright without ${RUN_ACTION}, which the census does not read`);
+    if (actionSteps.length === 0) continue;
+    if (actionSteps.length > 1) throw new Error(`${id}: the census reads one ${RUN_ACTION} step per job, not ${actionSteps.length}`);
+    // The config drops any spec this names; a job that set it would run fewer specs than the census counts.
+    if (job.env?.E2E_EXCLUDE_SPECS !== undefined) throw new Error(`${id}: the census does not read a job's E2E_EXCLUDE_SPECS`);
+    const step = actionSteps[0];
     const matrix = (job.strategy as { matrix?: Record<string, unknown> } | undefined)?.matrix ?? {};
     const extraKeys = Object.keys(matrix).filter((key) => key !== "shard");
     if (extraKeys.length > 0) throw new Error(`${id}: the census reads only a \`shard\` matrix, not ${extraKeys.join(", ")}`);
@@ -92,6 +99,10 @@ async function loadConfig(run: BrowserRun): Promise<PlaywrightTestConfig> {
   // Top-level patterns would apply to every project; this census does not model them.
   if (config.testMatch !== undefined || config.testIgnore !== undefined) throw new Error(`${run.label}: the census does not read a top-level testMatch/testIgnore`);
   if (path.resolve(config.testDir ?? "") !== path.resolve(E2E_DIR)) throw new Error(`${run.label}: the config's testDir is not e2e/`);
+  // Each of these changes which tests run without changing which files match.
+  for (const key of ["grep", "grepInvert", "shard"] as const) {
+    if (config[key] !== undefined && config[key] !== null) throw new Error(`${run.label}: the census does not read a top-level ${key}`);
+  }
   return config;
 }
 
@@ -125,6 +136,11 @@ function regexps(value: Project["testMatch"] | Project["testIgnore"], fallback: 
 function projectFiles(project: Project, files: string[], label: string): string[] {
   const what = `${label} [${project.name}]`;
   if (project.testDir !== undefined) throw new Error(`${what}: the census does not read a project's own testDir`);
+  // A filter or a repeat inside a project changes what runs while its files still match; a
+  // teardown project would run outside the dependency chain this census follows.
+  for (const key of ["grep", "grepInvert", "repeatEach", "teardown"] as const) {
+    if (project[key] !== undefined) throw new Error(`${what}: the census does not read a project's ${key}`);
+  }
   const match = regexps(project.testMatch, [PLAYWRIGHT_TEST_FILE], what);
   const ignore = regexps(project.testIgnore, [], what);
   return files.filter((file) => match.some((re) => re.test(file)) && !ignore.some((re) => re.test(file)));

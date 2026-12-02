@@ -510,7 +510,8 @@ spec files itself instead, applied as the project's `testMatch`: longest first,
 each to the shard with the least time so far, using the measured seconds in
 `scripts/ci/e2e-spec-durations.mjs` (shard 1 starts charged for `pre-setup`;
 the recorder skips `mobile` lines, so their time lands in the `pre-setup`
-figure and shard 1 is charged for its phone pass too). A
+figure and, once the file is next refreshed, shard 1 is charged for its phone
+pass too). A
 spec with no measurement is dealt as the median, so a new spec needs no entry.
 `scripts/ci/e2e-spec-census.test.ts` loads this config with each browser
 job's env and arguments from `e2e.yml` and proves every spec under `e2e/` runs
