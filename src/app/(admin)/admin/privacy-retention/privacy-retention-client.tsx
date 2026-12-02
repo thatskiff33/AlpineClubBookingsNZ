@@ -15,7 +15,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
-import { ForbiddenSaveError, useSectionEditState } from "@/hooks/use-section-edit-state";
+import { saveRefusalFromResponse, useSectionEditState } from "@/hooks/use-section-edit-state";
 import { BOOKING_RETENTION_FIELDS, DEFAULT_PRIVACY_RETENTION_SETTINGS, MEMBERSHIP_RETENTION_FIELDS, privacyRetentionSettingsSchema, type PrivacyRetentionSettingsValues } from "@/lib/privacy-retention-shared";
 import { formatClubInstantDate, formatStayDateOrNull, parseInstant } from "@/lib/club-time";
 
@@ -89,8 +89,7 @@ export function PrivacyRetentionClient({ page, memberCursors = [] }: { page: num
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(draft),
       });
-      if (response.status === 403) throw new ForbiddenSaveError();
-      if (!response.ok) throw new Error(SAVE_FALLBACK);
+      if (!response.ok) throw await saveRefusalFromResponse(response, SAVE_FALLBACK);
       const saved = await response.json() as { settings: PrivacyRetentionSettingsValues };
       window.dispatchEvent(new Event(SENTRY_REPLAY_POLICY_CHANGED));
       setPayload(null);
@@ -142,7 +141,7 @@ export function PrivacyRetentionClient({ page, memberCursors = [] }: { page: num
         <PolicyFeedback error={section.error} success={section.success} onClearError={() => section.setError("")} onClearSuccess={() => section.setSuccess("")} />
         <Card {...section.sectionRegionProps}>
           <CardHeader className="flex flex-row items-center justify-between gap-3">
-            <CardTitle {...section.titleProps}>Retention settings</CardTitle>
+            <CardTitle headingLevel={2} {...section.titleProps}>Retention settings</CardTitle>
             {!section.editing && <ViewOnlyActionButton {...section.editTriggerProps} canEdit={canEdit} describeReason={false} disabled={!draft || section.loading} onClick={section.startEditing}>Edit</ViewOnlyActionButton>}
           </CardHeader>
           <CardContent className="space-y-5">
@@ -185,7 +184,7 @@ export function PrivacyRetentionClient({ page, memberCursors = [] }: { page: num
             const group = payload.preview[key];
             if (!group) return null;
             return <Card key={key}>
-              <CardHeader><CardTitle className="text-lg">{title} ({group.count}{key === "formerMembers" || key === "blockedMembers" ? " on this page" : ""})</CardTitle></CardHeader>
+              <CardHeader><CardTitle headingLevel={3} className="text-lg">{title} ({group.count}{key === "formerMembers" || key === "blockedMembers" ? " on this page" : ""})</CardTitle></CardHeader>
               <CardContent>
                 {group.rows.length === 0 ? <p className="text-sm text-muted-foreground">{group.count === 0 ? "No matching records." : "No records on this page."}</p> : <Table>
                   <TableHeader><TableRow><TableHead>Record ID</TableHead><TableHead>{dateLabel}</TableHead>{key === "blockedMembers" && <TableHead>Why it is blocked</TableHead>}</TableRow></TableHeader>

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { applyRateLimit, rateLimiters } from "@/lib/rate-limit";
 import { getAuditRequestContext } from "@/lib/audit";
+import { requireEnrolmentProof } from "@/lib/require-recent-auth";
 import { replaceRecoveryCodes } from "@/lib/two-factor";
 import { signInChallengeOwed } from "@/lib/officer-two-factor-claims";
 import {
@@ -37,6 +38,12 @@ export async function POST(request: NextRequest) {
       { status: 409 },
     );
   }
+
+  // New codes void the old ones and, for an officer, pass the sign-in
+  // challenge, so a session left open must prove a held factor first
+  // (INV-AUTH-008).
+  const proof = await requireEnrolmentProof(guard.session, guard.member);
+  if (!proof.ok) return proof.response;
 
   let recoveryCodes: string[];
   try {

@@ -20,7 +20,11 @@ vi.mock("next-auth/react", () => ({
   useSession: () => ({ data: { user: { id: "admin-1", accessRoles: access.roles } } }),
 }));
 
-import { BounceMailboxSection } from "../bounce-mailbox-section";
+import { itWordsABareForbiddenLoad } from "@/lib/__tests__/support/failed-write-cases";
+import {
+  BOUNCE_MAILBOX_VIEW_FORBIDDEN_REASON,
+  BounceMailboxSection,
+} from "../bounce-mailbox-section";
 
 const CONFIGURED = {
   settings: { host: "mail.club.example.org", port: 993, tls: "IMPLICIT", username: "bounces@club.example.org", folder: "INBOX" },
@@ -167,5 +171,15 @@ describe("BounceMailboxSection", () => {
     await screen.findByText("Bounce reading turned off and the password removed.");
     expect(calls.some((call) => call.method === "DELETE")).toBe(true);
     expect(screen.getByText("No bounce mailbox is set up, so bounces are not read.")).toBeInTheDocument();
+  });
+});
+
+describe("BounceMailboxSection: a refused load (#5347)", () => {
+  itWordsABareForbiddenLoad({
+    submit: async (answer) => {
+      vi.stubGlobal("fetch", vi.fn(async () => answer()));
+      renderSection();
+    },
+    viewForbidden: BOUNCE_MAILBOX_VIEW_FORBIDDEN_REASON,
   });
 });

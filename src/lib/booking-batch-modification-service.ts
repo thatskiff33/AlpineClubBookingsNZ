@@ -2002,7 +2002,6 @@ export async function modifyBookingBatch({
       paymentStatus: booking.payment?.status ?? null,
       paymentSource: booking.payment?.source ?? null,
       paymentReference: booking.payment?.reference ?? null,
-      xeroInvoiceNumber: booking.payment?.xeroInvoiceNumber ?? null,
       zeroDollarAutoPaid: lifecycle.zeroDollarAutoPaid, primaryInvoiceBillsIncrease: payments.primaryInvoiceBillsIncrease, // #5288
       supersededPrimaryPaymentIntents: lifecycle.supersededPrimaryPaymentIntents,
       xeroAdditionalAmountCents: payments.xeroAdditionalAmountCents,
@@ -2464,7 +2463,6 @@ async function dispatchBatchPostTransactionSideEffects({
     billedToOrganiserCents: result.billedToOrganiserCents, // #4299
     unpaidAskCancelled: result.unpaidAskCancelled,
     paymentReference: result.paymentReference,
-    xeroInvoiceNumber: result.xeroInvoiceNumber,
     // #2390: if a usage cap stopped the promotion reaching somebody this edit
     // added, the email says so in the same words the member saw on screen.
     promoCoverageNote: result.promoCoverage?.message ?? null,
