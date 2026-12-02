@@ -221,6 +221,8 @@ describe("PUT /api/admin/refund-requests/[id]", () => {
           updateMany: mocks.refundRequestUpdateMany,
         },
         memberCredit: { aggregate: mocks.memberCreditAggregate },
+        // #5290 (PR #5650 review): the bank part's raise records whether no card could carry it.
+        booking: { findUniqueOrThrow: vi.fn(async () => ({ organiserSettled: false, parentBookingId: null, payment: { id: "payment_1", source: "INTERNET_BANKING", stripePaymentIntentId: null } })) },
         payment: {
           findUnique: mocks.paymentFindUnique,
           update: mocks.paymentUpdate,
@@ -802,6 +804,8 @@ describe("PUT /api/admin/refund-requests/[id]", () => {
           },
           refundRequest: { findUnique: mocks.lockedRefundRequestFindUnique, updateMany: mocks.refundRequestUpdateMany },
           memberCredit: { aggregate: mocks.memberCreditAggregate },
+          // #5290 (PR #5650 review): the bank part's raise records whether no card could carry it.
+          booking: { findUniqueOrThrow: vi.fn(async () => ({ organiserSettled: false, parentBookingId: null, payment: { id: "payment_1", source: "INTERNET_BANKING", stripePaymentIntentId: null } })) },
           payment: { findUnique: mocks.paymentFindUnique, update: mocks.paymentUpdate },
         }).catch((err: unknown) => {
           transactionRejected = true;

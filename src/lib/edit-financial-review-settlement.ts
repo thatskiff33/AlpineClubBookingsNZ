@@ -33,6 +33,7 @@ import { parseEditFinancialReviewContext } from "@/lib/edit-financial-review-con
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
 import { executeEditReviewCardRefund } from "@/lib/edit-financial-review-card-refund";
 import type { RefundAllocationSlice } from "@/lib/payment-transactions";
+import { bookingHasCardToRefund } from "@/lib/refundable-card-intent";
 import { planEditReviewCardRefund } from "@/lib/edit-financial-review-card-plan";
 import { dispatchEditReviewXeroSettlement, type EditReviewHandBackXeroFacts } from "@/lib/edit-financial-review-xero-leg";
 import {
@@ -402,7 +403,7 @@ export async function chooseEditReviewSettlementRoute({
    * not exist.
    */
   // #3536 (`INV-SSOT`): this payment and the card-or-by-hand test are shared with
-  // `editReviewRefundIsPaidBackByHand`, which decides whether the settle queue asks cash-or-bank.
+  // `editReviewRefundIsPaidBackByHand`, the complement a screen asking cash-or-bank must use.
   const settlementPayment = editReviewRefundSettlementPayment(task);
   const settlementPaymentId = settlementPayment?.id ?? null;
 
@@ -422,7 +423,11 @@ export async function chooseEditReviewSettlementRoute({
     const reviewMirror = await chooseReviewGroupSettlementMirrorRoute({ task, paymentId: settlementPayment.id, amountCents: (await owed()).captureCents, store });
     if (reviewMirror) return reviewMirror;
   }
-  if (settlementPayment !== null && editReviewRefundGoesBackOnCard(settlementPayment)) {
+  // #5290 (`INV-SSOT`): the edit's own test of a card to return to; a card payment Stripe has no record of is paid back by hand.
+  const hasStripeRecord = settlementPayment !== null && await bookingHasCardToRefund(store, {
+    ...task.booking, payment: settlementPayment.source === null ? null : { id: settlementPayment.id, source: settlementPayment.source, stripePaymentIntentId: null },
+  });
+  if (settlementPayment !== null && editReviewRefundGoesBackOnCard({ ...settlementPayment, hasStripeRecord })) {
     if (!bookingModificationId) {
       throw new ManualBookingPaymentError(
         REVIEW_SETTLEMENT_ANCHOR_MISSING_MESSAGE,

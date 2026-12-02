@@ -443,6 +443,34 @@ waiting gates take runner slots the jobs they wait for could use, and can
 lengthen the queue. That cost arises only in a run that would once have timed out; a run
 whose jobs start promptly releases the gate as soon as they finish.
 
+**A waiting gate rides out a brief Actions API outage, and nothing else**
+(#5362). Both waiting gates (`require-test-shards.mjs` and
+`wait-for-run-artifacts.mjs`) read the API through `getActionsApiJson`. An
+HTTP 5xx, a 429, a 403 that is a rate-limit refusal (`x-ratelimit-remaining: 0`
+or a `Retry-After`, read by `scripts/lib/github-rate-limit.mjs`), and a request
+that takes longer than `FETCH_TIMEOUT_MS`, never reaches GitHub or has its
+answer cut off are tried again: up to `MAX_API_ATTEMPTS` tries, with a wait
+that starts at `FIRST_RETRY_DELAY_MS` and doubles up to `MAX_BACKOFF_MS`, or
+longer if GitHub asks. A retry that would pass the gate's total wait is not
+made: the gate fails there. Any other 4xx, a body that is not JSON and a
+payload in the wrong shape fail the gate at once. The constants live in
+`scripts/ci/require-test-shards.mjs`, whose tests pin the behaviour.
+
+Both gates poll every `FAST_POLL_INTERVAL_MS` for their first
+`FAST_POLL_MINUTES`, then every `SLOW_POLL_INTERVAL_MS`, and the artifact wait
+skips its artifacts read until a job that uploads them has started. Every
+waiting gate in every concurrent run shares the repository's `GITHUB_TOKEN`
+budget ([GitHub: 1,000 requests an hour per repository](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api#primary-rate-limit-for-github_token-in-github-actions)),
+so this lowers the chance of a rate-limit refusal on a backlog day, but does
+not rule it out. Three costs were accepted: a job that ends after the first
+minutes is seen up to one slow interval later, which adds up to a minute to
+`verify`'s finish; `Playwright E2E` and `E2E multi-lodge` wait for their image
+and database artifacts on the same schedule
+(`.github/actions/e2e-run/action.yml`), so each can start its suite up to one
+slow interval after the artifacts appear, holding its runner meanwhile; and
+when GitHub asks for a long wait the gate sleeps it in one go, so a job that
+fails meanwhile is reported only when the sleep ends.
+
 **The PR-body gates read the description from a file, never an environment
 variable** (#4053). `verify` writes `.pull_request.body` from
 `$GITHUB_EVENT_PATH` to `$RUNNER_TEMP/pr-body.md` and the gates open it

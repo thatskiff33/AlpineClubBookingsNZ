@@ -1366,6 +1366,15 @@ stack started under that clock. The whole VM moves, so the app container, the
 database seed and the Playwright process stay on one clock; that is why it cannot
 be a `libfaketime` job like the unit canary.
 
+**The clock is checked at both ends of the run** (#5362). Straight after the
+shift, a step proves Node sees the parked date. After the suite, before the
+clock is restored, `scripts/ci/check-parked-clock.mjs` proves it is still there:
+the wall clock must read the parked instant plus the time since, measured on
+`/proc/uptime`, within two minutes. The lines that stop time syncing end in
+`|| true`, so on an image that keeps time some other way a time service could
+put the clock back mid-suite; without the end check the run would then pass
+without proving anything.
+
 It runs **weekly (Sundays, 15:20 UTC), plus once on the 27th of each month**, and
 can be dispatched by hand at any time (owner decision, 2 September 2026, #3238).
 It was dispatch-only until then, while it was unproven; it now has clean runs
