@@ -72,8 +72,10 @@ vi.mock("@/lib/member-money/doors", async (importOriginal) => {
  * close has read its tip's net under the caller's locks and before it posts; "repairLocked:<booking>" after the repair
  * holds `lock(1)` and the booking row (it is the only caller of the exported `lockedRefundBooking`).
  */
-/** Bookings whose close the journal is made to refuse (review item 2: the repair run carries on past one). */
+/** Bookings whose close the journal is made to refuse (the repair run carries on past one). */
 const closeRefusals = vi.hoisted(() => new Set<string>());
+/** Bookings whose close meets a fault that is not a refusal, as a timeout would (the repair run stops there). */
+const closeFaults = vi.hoisted(() => new Set<string>());
 vi.mock("@/lib/member-money/internal/post", async (importOriginal) => {
   const real = (await importOriginal()) as typeof import("@/lib/member-money/internal/post");
   const { pauseIn } = await import("./support/member-merge-race");
@@ -83,6 +85,7 @@ vi.mock("@/lib/member-money/internal/post", async (importOriginal) => {
     postMemberMoneyEvent: async (...args: Parameters<typeof real.postMemberMoneyEvent>) => {
       if (String(args[2].eventKey).startsWith("refund-successor-close|")) {
         if (closeRefusals.has(args[2].source.id)) throw new MemberMoneyPlanError([`close of ${args[2].source.id} refused (test)`]);
+        if (closeFaults.has(args[2].source.id)) throw new Error(`close of ${args[2].source.id} timed out (test)`);
         await pauseIn(`closePost:${args[2].source.id}`, args[0]);
       }
       return real.postMemberMoneyEvent(...args);
@@ -462,6 +465,9 @@ async function conservationHolds(bookingId: string) {
       expect(await memberRefundPayable(f.id, f.loser)).toBe(0);
       expect(await memberRefundPayable(f.id, f.master)).toBe(0);
       expect(await closes(f.id)).toBe(1);
+      // A door's close is the app's own, told apart from the owner's repair by its origin and reason.
+      expect(await prisma.memberMoneyEvent.findFirstOrThrow({ where: { eventKey: { startsWith: "refund-successor-close|" }, sourceIdentity: f.id },
+        select: { origin: true, reason: true } })).toEqual({ origin: "APP", reason: "Refund debt withdrawn after a member merge: closed on the survivor" });
       await conservationHolds(f.id);
       // A replay of the keep, and of the close itself under the same reversal, posts nothing.
       const events = await prisma.memberMoneyEvent.count({ where: { sourceIdentity: f.id } });
@@ -632,9 +638,19 @@ async function conservationHolds(bookingId: string) {
           { obligationKey: `refund-obligation|capture-return|${fs[0]!.intent}|for|MEMBER|${fs[0]!.master}`, memberId: fs[0]!.master, side: "DEBIT", cents: LATE },
           { obligationKey: `refund-obligation|capture-return|${fs[0]!.intent}`, memberId: fs[0]!.loser, side: "CREDIT", cents: LATE }]);
         expect(run.refused).toEqual([{ bookingId: fs[1]!.id, problems: [`close of ${fs[1]!.id} refused (test)`] }]);
+        expect(run.failed).toBeNull();
       } finally {
         closeRefusals.delete(fs[1]!.id);
       }
+      // The owner's repair posts as the officer, under its own reason, and audits each booking it closed in the same
+      // transaction (`payment`, as the OPERATOR release does); the refused booking has neither.
+      expect(await prisma.memberMoneyEvent.findFirstOrThrow({ where: { eventKey: { startsWith: "refund-successor-close|" }, sourceIdentity: fs[0]!.id },
+        select: { origin: true, reason: true } })).toEqual({ origin: "OFFICER", reason: "Owner repair (#5438): a refund debt withdrawn whole after a member merge, closed on the survivor" });
+      const audits = await prisma.auditLog.findMany({ where: { action: "booking-payment.refund-family.closed-by-operator", targetId: { in: fs.map((f) => f.id) } },
+        select: { targetId: true, category: true, severity: true, metadata: true } });
+      expect(audits.map((a) => a.targetId).sort()).toEqual([fs[0]!.id, fs[2]!.id].sort());
+      expect(audits.find((a) => a.targetId === fs[0]!.id)).toMatchObject({ category: "payment", severity: "critical",
+        metadata: { closes: [{ rootKey: `refund-obligation|capture-return|${fs[0]!.intent}`, amountCents: LATE }] } });
       for (const f of [fs[0]!, fs[2]!]) await expectEveryFamilyMemberAtZero(f.id);
       expect(await memberRefundPayable(fs[1]!.id, fs[1]!.loser)).toBe(-LATE);
       expect(await closes(fs[1]!.id)).toBe(0);
@@ -642,6 +658,26 @@ async function conservationHolds(bookingId: string) {
       const again = await repairRefundFamilies(context, fs.map((f) => f.id));
       expect([again.posted, again.refused]).toEqual([1, []]);
       await expectEveryFamilyMemberAtZero(fs[1]!.id);
+    });
+
+    it("the repair run: a fault that is not a refusal stops the run at that booking, and returns what the bookings before it committed", async () => {
+      const fs = [await legacyUnbalanced("5438-fault-a"), await legacyUnbalanced("5438-fault-b"), await legacyUnbalanced("5438-fault-c")];
+      const { repairRefundFamilies } = await import("@/lib/refund-family-repair");
+      closeFaults.add(fs[1]!.id);
+      try {
+        const run = await repairRefundFamilies(context, fs.map((f) => f.id));
+        expect([run.posted, run.closed.map((c) => c.bookingId), run.refused]).toEqual([1, [fs[0]!.id], []]);
+        expect(run.failed).toEqual({ bookingId: fs[1]!.id, error: `close of ${fs[1]!.id} timed out (test)` });
+      } finally {
+        closeFaults.delete(fs[1]!.id);
+      }
+      await expectEveryFamilyMemberAtZero(fs[0]!.id);
+      // The faulted booking rolled back whole (no close, no audit row), and the one after it was never reached.
+      for (const f of [fs[1]!, fs[2]!]) {
+        expect(await closes(f.id)).toBe(0);
+        expect(await memberRefundPayable(f.id, f.loser)).toBe(-LATE);
+        expect(await prisma.auditLog.count({ where: { action: "booking-payment.refund-family.closed-by-operator", targetId: f.id } })).toBe(0);
+      }
     });
 
     /**

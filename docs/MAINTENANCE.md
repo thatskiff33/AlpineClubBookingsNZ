@@ -2371,9 +2371,14 @@ per debt, with `nets` (each of its entries: the obligation key, the member id
 and the cents) and `repairable`. `--repair-refund-families` closes each
 repairable debt on the surviving member, one booking per transaction; it
 changes the journal only (nobody is paid or charged) and a second run posts
-nothing. Its JSON gives `posted`, `closed` (each booking's closes and their
-legs), `refused` (each booking the journal refused, with its problems; the run
-carries on past it and exits 1) and the findings left after it. A row with
+nothing. Each close is posted as the officer's, under a reason naming #5438, and
+each booking it closes writes a `payment` audit row
+(`booking-payment.refund-family.closed-by-operator`) in the same transaction.
+Its JSON gives `posted`, `closed` (each booking's closes and their legs),
+`refused` (each booking the journal refused, with its problems; the run carries
+on past it and exits 1), `failed` (the booking any other error, such as a
+timeout, stopped the run at; everything before it is committed and printed, and
+it exits 1) and the findings left after it. A row with
 `repairable: false` is never repaired: report it as a defect. Open
 reservations and unbalanced refund debts give exit status 2.
 No provider call; nothing is matched by amount or time.

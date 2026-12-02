@@ -6,8 +6,9 @@
  * answer (OPERATOR), with its funding, audited (`card-refund-reservation-operator.ts`). `--repair-refund-families`
  * (#5438) closes each refund debt withdrawn whole after a member merge on the survivor, for every booking the census
  * lists with a `repairable` `REFUND_PAYABLE_UNBALANCED` family, one transaction per booking (`repairRefundFamilies`);
- * journal-only, and a second run posts nothing. It prints each booking's closes, each booking the journal refused (the
- * run carries on past it, then exits 1), and the findings left. No provider call; nothing is matched by amount or time.
+ * journal-only, and a second run posts nothing. It prints each booking's closes (each closed booking audited), each
+ * booking the journal refused (the run carries on past it, then exits 1), the booking a fault stopped the run at
+ * (`failed`, with every booking before it committed and printed; exits 1), and the findings left. No provider call; nothing is matched by amount or time.
  */
 import { Prisma } from "@prisma/client";
 import { releaseCardRefundReservationByOperator } from "../src/lib/card-refund-reservation-operator";
@@ -58,18 +59,29 @@ async function main() {
   if (reconcile) for (const paymentId of paymentIds) {
     posted += await prisma.$transaction((tx) => reconcileMadeRefundReservations(tx, context, paymentId), { timeout: 30_000 });
   }
-  let repaired: Pick<RefundFamilyRepairRun, "closed" | "refused"> | undefined;
+  let repaired: Omit<RefundFamilyRepairRun, "posted"> | undefined;
   if (repair) {
     // #5438: only the bookings the read-only census lists as repairable; each re-read under its own locks before anything posts.
     const listed = (await census(paymentIds)).filter((f) => f.kind === "REFUND_PAYABLE_UNBALANCED" && f.repairable).map((f) => f.bookingId);
     const run = await repairRefundFamilies(context, listed);
     posted += run.posted;
-    repaired = { closed: run.closed, refused: run.refused };
+    repaired = { closed: run.closed, refused: run.refused, failed: run.failed };
   }
-  const findings = await census(paymentIds);
-  console.log(JSON.stringify({ mode: reconcile ? "reconcile" : repair ? "repair-refund-families" : "dry-run", payments: paymentIds.length, posted, ...repaired, findings }, null, 2));
+  const mode = reconcile ? "reconcile" : repair ? "repair-refund-families" : "dry-run";
+  let findings: Awaited<ReturnType<typeof census>>;
+  try {
+    findings = await census(paymentIds);
+  } catch (error) {
+    // A repair's committed closes are printed even when the census after it fails, so the owner can record them.
+    if (!repaired) throw error;
+    console.log(JSON.stringify({ mode, payments: paymentIds.length, posted, ...repaired, findings: null,
+      censusError: error instanceof Error ? error.message : String(error) }, null, 2));
+    process.exitCode = 1;
+    return;
+  }
+  console.log(JSON.stringify({ mode, payments: paymentIds.length, posted, ...repaired, findings }, null, 2));
   if (findings.some((f) => f.kind === "STRANDED_RESERVATION" || f.kind === "ANSWERABLE_RESERVATION" || f.kind === "REFUND_PAYABLE_UNBALANCED")) process.exitCode = 2;
-  if ((repaired?.refused.length ?? 0) > 0) process.exitCode = 1;
+  if ((repaired?.refused.length ?? 0) > 0 || repaired?.failed) process.exitCode = 1;
 }
 main().catch((error: unknown) => {
   console.error(error instanceof Error ? error.message : "Refund reservations command failed");
