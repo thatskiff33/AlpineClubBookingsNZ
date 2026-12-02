@@ -22,13 +22,11 @@ import {
 } from "@/components/admin/view-only-action";
 import { useAdminAccessToAll } from "@/hooks/use-admin-area-edit-access";
 import {
+  loadRefusalFromResponse,
   saveRefusalFromResponse,
   useSectionEditState,
 } from "@/hooks/use-section-edit-state";
-import {
-  apiErrorMessageFromResponse,
-  apiRefusalFromResponse,
-} from "@/lib/api-error-message";
+import { apiErrorMessageFromResponse } from "@/lib/api-error-message";
 import {
   hasChosenLiabilityRule,
   LIABILITY_RULE_CHOICE_PERMISSIONS,
@@ -63,6 +61,9 @@ const ENDPOINT = "/api/admin/membership-lockout-settings";
 const IMPACT_ENDPOINT = "/api/admin/membership-lockout-settings/liability-impact";
 const LOAD_FALLBACK = "Failed to load the subscription liability rule";
 const SAVE_FALLBACK = "Failed to save the subscription liability rule";
+// A bare 403 on the load: a sentence about viewing, not the raw word (#5347).
+export const SUBSCRIPTION_LIABILITY_VIEW_FORBIDDEN_REASON =
+  "Your admin role cannot view the subscription liability rule. Membership view access is required. Refresh the page to see the latest permissions.";
 const PREVIEW_FALLBACK = "Could not work out who this rule would change. Try again.";
 
 type ChoosableRequiredTypeAgeRule = Exclude<SubscriptionRequiredTypeAgeRule, "NOT_CHOSEN">;
@@ -162,7 +163,13 @@ export function SubscriptionLiabilityRuleSection() {
   const section = useSectionEditState<SubscriptionLiabilitySettings>({
     load: async (signal) => {
       const res = await fetch(ENDPOINT, { signal, credentials: "same-origin" });
-      if (!res.ok) throw await apiRefusalFromResponse(res, LOAD_FALLBACK);
+      if (!res.ok) {
+        throw await loadRefusalFromResponse(
+          res,
+          LOAD_FALLBACK,
+          SUBSCRIPTION_LIABILITY_VIEW_FORBIDDEN_REASON,
+        );
+      }
       const body = (await res.json()) as { settings: SubscriptionLiabilitySettings };
       return toPair(body.settings);
     },

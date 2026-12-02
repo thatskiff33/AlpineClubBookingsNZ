@@ -927,3 +927,50 @@ Limits: a display layout's authored body HTML is sanitised without a heading
 placement, so an H1 an admin writes there still adds a second level-1 heading
 to the wall. The display's loading, pairing and preview-denied screens have no
 heading at all.
+
+## #5216 Club settings and setup card titles as headings (2026-12-02)
+
+Static fix, the last of the seven card-title sweeps. Every remaining card title,
+on the Club settings and setup screens, now says whether it is a heading, and
+`CardTitle` no longer compiles without one. Nothing looks different.
+
+- **Swept.** 22 card titles. Level 2 under the page's h1: Access Roles'
+  Editable Roles and Protected System Roles; Export & Import's Export and
+  Import; each Modules card; Privacy & Retention's Retention settings; Login &
+  Security's Password policy, Email sign-in link, Google sign-in and officer
+  two-factor cards; the Integrations hub's Google Analytics card; Setup's
+  Lodge settings card; Finance Setup's link cards; the Alpine Central Server
+  setup's Connection and Shared data; video meetings setup's Meeting server
+  and Host sign-in; and the integration wizard's card, which every setup
+  wizard draws. Level 3: Privacy & Retention's dry-run preview groups under
+  their h2, and Setup's hub cards and readiness checks under theirs. One
+  title is not a heading: the Finance Report Mappings panel's, which repeats
+  the accordion heading that opens it.
+- **Missing h1.** Modules, Membership types and Subscription categories while
+  they load, Export & Import for an officer who is not a Full Admin, and the
+  induction print sheet while it loads or fails, had no h1. Each now has a
+  visually hidden one with the page's name. This closes the three Membership
+  screens the Membership sweep's review left open.
+- **Census.** The unclassified count falls from 22 to zero, so
+  `UNCLASSIFIED_BASELINE` and the census's lists of swept folders and shared
+  files are gone: `headingLevel` is required by the type, and the census fails
+  any title, anywhere, that omits it.
+
+Pinned by a `heading-outline.test.tsx` beside each page: Access Roles,
+Modules, Privacy & Retention, Login & Security, Setup and Membership types and
+Subscription categories loading, loaded and failed; Export & Import for a Full
+Admin and for an officer who is not one; Integrations with analytics off and
+its card loading, loaded and failed; Finance Setup with the mappings closed,
+open and loading or failed, and without finance access; the Alpine Central
+Server and video meetings setup pages in each state they render; Google sign-in
+setup loading, loaded, failed and verified; and the induction print sheet
+loading, failed and loaded (`print-heading-outline.test.tsx`).
+
+Stated limits:
+
+- Dialogs are not outline-tested, as in the earlier sweeps.
+- The Google sign-in wizard stands for the integration wizard shell; the
+  Stripe, Xero, backups and Lobby Display wizards draw the same card and are
+  not outline-tested separately.
+- These are DOM-level checks of roles and levels. A real screen-reader
+  walkthrough stays a human manual-QA task.

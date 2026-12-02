@@ -145,6 +145,19 @@ describe("requireActiveSessionUser", () => {
       expect(response?.status).toBe(403);
     });
 
+    // Enrolment needs a recent proof (INV-AUTH-008); the step-up route states
+    // its own path, so the officer can confirm before enrolling.
+    it("may confirm it's them on the step-up route, which names its own path", async () => {
+      mockFindUnique.mockResolvedValue({ active: true, forcePasswordChange: false });
+
+      const response = await requireActiveSessionUser("member-1", {
+        sessionUser: gatedOfficer,
+        gateRoute: { pathname: "/api/auth/reauth", method: "POST" },
+      });
+
+      expect(response).toBeNull();
+    });
+
     it("is let through once they have a qualifying factor", async () => {
       mockFindUnique.mockResolvedValue({ active: true, forcePasswordChange: false });
 

@@ -7,6 +7,7 @@ import { SendGuestPaymentLinkButton } from "@/components/send-guest-payment-link
 import { BookingAdditionalPaymentPanelMount } from "@/components/admin/booking-additional-payment-panel-mount";
 import { BookingAdditionalPaymentPanel } from "@/components/admin/booking-additional-payment-panel";
 import { additionalPaymentEpisodeStartedAt } from "@/lib/additional-payment-chase";
+import { InternetBankingPaymentCard } from "./internet-banking-payment-card";
 import { ConfirmDraftButton } from "@/components/confirm-draft-button";
 import { WaitlistOfferCard } from "@/components/waitlist-offer-card";
 import { getBookingPaymentMode } from "@/lib/booking-payment-flow";
@@ -197,45 +198,7 @@ export function BookingPaymentCards({
         canManageBooking &&
         internetBankingPayment &&
         isBookingOwnAmountOwed(booking) && (
-          <Card className="border-warning-6 bg-warning-3">
-            <CardHeader>
-              <CardTitle headingLevel={2} className="text-warning-11">Internet Banking Payment</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-3 text-sm text-warning-11">
-              <p>
-                {internetBankingPendingDescription}
-              </p>
-              <div className="grid gap-2 sm:grid-cols-2">
-                <div>
-                  <span className="text-warning-11">Amount due:</span>{" "}
-                  <span className="font-medium">
-                    {money.cents(internetBankingPayment.amountCents)}
-                  </span>
-                </div>
-                {internetBankingPayment.reference ? (
-                  <div>
-                    <span className="text-warning-11">Reference:</span>{" "}
-                    <span className="font-medium">{internetBankingPayment.reference}</span>
-                  </div>
-                ) : null}
-                {internetBankingPayment.xeroInvoiceNumber ? (
-                  <div>
-                    <span className="text-warning-11">Xero invoice:</span>{" "}
-                    <span className="font-medium">
-                      {internetBankingPayment.xeroInvoiceNumber}
-                    </span>
-                  </div>
-                ) : internetBankingPayment.xeroInvoiceId ? (
-                  <div>
-                    <span className="text-warning-11">Xero invoice:</span>{" "}
-                    <span className="font-medium">
-                      {internetBankingPayment.xeroInvoiceId.slice(0, 8)}
-                    </span>
-                  </div>
-                ) : null}
-              </div>
-            </CardContent>
-          </Card>
+          <InternetBankingPaymentCard booking={booking} viewer={viewer} access={access} payment={payment} money={money} description={internetBankingPendingDescription} />
         )}
 
       {/* #1967: parent settled by Internet Banking with a genuine split child
