@@ -70,15 +70,12 @@ export function xeroCashCreditMismatches(
   // Mid-return, or on a refresh older than the last allocation change, either side may be short only because it moved.
   const settled = fresh && room.limitedBy !== "RETURNING";
   const deductedOpenCents = settled ? Math.min(backing.deductedCents, room.unconvertedCents) : 0;
-  // An earlier grant may be the same money as the balance never converted (the hold-back), or, past that, as the
-  // converted credit Xero still backs. A deduction of converted credit is counted first against that excess: it is
-  // how an officer removes a duplicate, so those cents join the hold-back instead of reading as money to convert
-  // again, and only the rest is the app holding less. That rest never exceeds `conversionRoom`'s cents, so its
-  // "convert it again" can always be done; the room itself is unchanged, so a deduction never frees a grant's cents.
-  const grantCents = settled ? backing.earlierOwnMoneyGrantCents : 0;
-  const neverConvertedCents = Math.max(0, room.unconvertedCents - deductedOpenCents);
-  const deductedAgainstGrantCents = Math.min(deductedOpenCents, Math.max(0, grantCents - neverConvertedCents));
-  const appHoldsLessCents = deductedOpenCents - deductedAgainstGrantCents;
+  // Read from the room, so the flags cannot drift from the cap (`INV-SSOT`). What the cap holds back for an earlier
+  // grant is the hold-back the grant's flag covers. A deduction is counted first against the grant's excess (it is
+  // how an officer removes a duplicate): only what the room would let be converted again reads as the app holding
+  // less, so its "convert it again" can always be done, and a deduction never frees a grant's cents.
+  const coveredCents = settled ? room.unconvertedCents - room.cents : 0;
+  const appHoldsLessCents = Math.min(deductedOpenCents, room.cents);
   if (appHoldsLessCents > 0) {
     mismatches.push({
       kind: "APP_HOLDS_LESS",
@@ -107,10 +104,10 @@ export function xeroCashCreditMismatches(
       message: `Credit backed by this ${word} now belongs to a member whose Xero contact is not the ${word}'s, for example after a member merge. Xero will not apply it to that member's invoices; finance needs to resolve the contact in Xero.`,
     });
   }
-  // Two parts, resolved differently, so the officer is never told to deduct credit the hold-back already accounts for.
-  const heldBackCents = neverConvertedCents + deductedAgainstGrantCents;
-  const coveredCents = Math.min(grantCents, heldBackCents);
-  const duplicateCents = Math.min(appCents, Math.max(0, grantCents - heldBackCents));
+  // Past the hold-back, a grant may be the same money as the converted credit Xero still backs: a second part,
+  // resolved differently, so the officer is never told to deduct credit the hold-back already accounts for.
+  const grantCents = settled ? backing.earlierOwnMoneyGrantCents : 0;
+  const duplicateCents = Math.min(appCents, Math.max(0, grantCents - room.unconvertedCents));
   if (coveredCents + duplicateCents > 0) {
     const pendingCents = Math.min(grantCents, backing.earlierPendingOwnMoneyGrantCents);
     mismatches.push(earlierGrantMismatch(word, splitByPending(coveredCents, duplicateCents, pendingCents)));
@@ -151,7 +148,7 @@ function earlierGrantMismatch(word: string, split: EarlierGrantSplit): XeroCashC
   };
   add(
     split.coveredApproved,
-    `Held back from conversion to cover an approved grant. If the grant was for this ${word}, the member already has this money: do not convert it, and resolve this part of the ${word} in Xero. If the grant was for other money, apply this part of the ${word} by hand in Xero; the app cannot convert it.`,
+    `Held back from conversion to cover an approved grant. If the grant was for this ${word}, the member already has this money: do not convert it, and resolve this part of the ${word} in Xero. Once it is resolved there, this entry reads as more than the hold-back covers: do not deduct for it (#5682). If the grant was for other money, apply this part of the ${word} by hand in Xero; the app cannot convert it.`,
   );
   add(
     split.coveredPending,
@@ -159,7 +156,7 @@ function earlierGrantMismatch(word: string, split: EarlierGrantSplit): XeroCashC
   );
   add(
     split.duplicateApproved,
-    `More than the hold-back covers, from an approved grant, while this much credit converted from this ${word} is also in the app, so the same money may be credited twice. If the grant was for this ${word}, deduct this amount from the member's credit (after a re-link or merge, from the member who holds the converted credit). If the grant was for other money, nothing needs changing here; this stays listed while the converted credit lasts.`,
+    `More than the hold-back covers, from an approved grant, while this much credit converted from this ${word} is also in the app, so the same money may be credited twice. If the grant was for this ${word}, deduct this amount once (after a re-link or merge, from the member who holds the converted credit). A deduction takes other credit first and converted credit last: while the member still holds credit from that grant, it removes the duplicate but this stays listed, because the grant still counts in full; it clears only when converted credit itself is deducted (#5682). If finance already deducted it, or already resolved the held-back part of this ${word} in Xero, check the member's credit history and do not deduct again. If the grant was for other money, nothing needs changing; this stays listed while the converted credit lasts.`,
   );
   add(
     split.duplicatePending,
