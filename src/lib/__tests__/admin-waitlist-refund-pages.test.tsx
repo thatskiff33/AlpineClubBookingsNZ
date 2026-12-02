@@ -1568,6 +1568,28 @@ describe("refund appeal paging (#4960)", () => {
     expect(screen.getByText("Showing 1–25 of 100")).toBeInTheDocument();
   });
 
+  it("#5361: a failed second-page read drops page 1's appeals and range", async () => {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), "http://localhost");
+      if (url.pathname === "/api/admin/credit-approvals") {
+        return { ok: true, json: async () => [] };
+      }
+      const page = Number(url.searchParams.get("page"));
+      if (page === 2) return { ok: false, json: async () => ({}) };
+      const row = { ...appeal, member: { ...appeal.member, firstName: "Page1" } };
+      return { ok: true, json: async () => ({ data: [row], page, pageSize: 25, total: 100, totalPages: 4 }) };
+    });
+    render(<RefundRequestsPage />);
+    expect(await screen.findByText(/Page1 Doe/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+
+    expect(await screen.findByText("Failed to load review queue")).toBeInTheDocument();
+    expect(screen.queryByText(/Page1 Doe/)).not.toBeInTheDocument();
+    expect(screen.getByText("Page 2 of 4")).toBeInTheDocument();
+    expect(screen.queryByText(/^Showing /)).not.toBeInTheDocument();
+  });
+
   it("never lets a slower failed read for a page left show its error", async () => {
     const slow = serveSlowSecondPage("failure");
     render(<RefundRequestsPage />);
