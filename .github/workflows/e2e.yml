@@ -83,15 +83,17 @@ jobs:
         id: scope
         run: node scripts/ci/e2e-scope.mjs
 
-      # #5675: `cleanup: false` skips the builder's teardown in the post step.
-      # The matrix shards `needs:` this job, so they start only when it ends,
-      # and removing a builder on a runner that is about to be discarded held
-      # them back most of a minute after the image was already uploaded.
+      # #5675: on a hosted runner `cleanup` is false, which skips the builder's
+      # teardown in the post step. The matrix shards `needs:` this job, so they
+      # start only when it ends, and removing a builder on a runner that is
+      # about to be discarded held them back most of a minute after the image
+      # was already uploaded. A self-hosted runner is kept between jobs, so
+      # there the teardown still runs and no builder is left behind.
       - name: Set up Docker Buildx
         if: steps.scope.outputs.needed != 'false'
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
         with:
-          cleanup: false
+          cleanup: ${{ runner.environment != 'github-hosted' }}
 
       # A hosted runner's ~14 GB no longer fits this image comfortably
       # (#3424); the script explains what it removes and why nothing it does
@@ -174,7 +176,11 @@ jobs:
       # shards, which `needs:` this job, waited 3.7 to 3.8 minutes for it on
       # 2 Dec 2026 and about 8 on a slow day. A push to `main` writes the
       # scope every pull request reads. The cost: a pull request that changes
-      # the lockfile reinstalls dependencies on each of its pushes.
+      # an input of the Dockerfile's dependency stage (`package.json`, the
+      # lockfile, the workspace file, `patches/`, `prisma/` or
+      # `prisma.config.ts`; 72 of the 322 merges between 15 Nov and 3 Dec 2026)
+      # reinstalls dependencies on each of its pushes, not only the first:
+      # 23 and 31 seconds in two uncached runs on 2 Dec 2026.
       # This rebuild is all cache hits on the same builder; it only exports the
       # layer cache. Its build args must match the build above exactly,
       # NODE_OPTIONS included, or the `next build` layer misses and runs again.

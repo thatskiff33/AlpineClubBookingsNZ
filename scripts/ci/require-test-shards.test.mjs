@@ -666,12 +666,13 @@ describe("e2e.yml's required jobs, their shards and the run action", () => {
     expect(steps.indexOf(exportCache)).toBeGreaterThan(steps.indexOf(upload));
     // It is all cache hits only while its build args are the build's own.
     expect(exportCache.with["build-args"]).toBe(build.with["build-args"]);
-    // No builder teardown after the upload either.
-    expect(named("Set up Docker Buildx").with?.cleanup).toBe("false");
-    // Every later step is push-only or runs regardless of the build, so nothing else follows the upload on a pull request.
-    for (const step of steps.slice(steps.indexOf(upload) + 1)) {
-      expect(String(step.if ?? ""), step.name).toMatch(/github\.event_name == 'push'|always\(\)/);
-    }
+    // No builder teardown after the upload on a hosted runner; a self-hosted one, kept between jobs, still tears down.
+    expect(named("Set up Docker Buildx").with?.cleanup).toBe("${{ runner.environment != 'github-hosted' }}");
+    // Every later step carries the export's own condition, so no step follows the upload on a pull request.
+    // MUTATION: a step after the upload with `if: always()`, or one that runs on a pull request, fails here.
+    const later = steps.slice(steps.indexOf(upload) + 1);
+    expect(later.length).toBeGreaterThan(0);
+    for (const step of later) expect(step.if, step.name).toBe(exportCache.if);
   });
 
   it("Playwright E2E gates exactly shards 2 to 4, failing at once on an upstream failure", () => {
