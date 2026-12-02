@@ -258,7 +258,7 @@ export function legacyBackfillRows(
 }
 
 /**
- * #5290 (`INV-PAY-169`): the row a refund allocation writes for a succeeded
+ * #5290 (`INV-PAY-170`): the row a refund allocation writes for a succeeded
  * card payment with no captured rows, else null: captured, PRIMARY, no intent,
  * the payment's own figures. Uncaptured rows (an unpaid ask, a failed attempt)
  * do not stop it. The backfill runs first, so a captured legacy charge already
@@ -295,7 +295,7 @@ export function holdsIntentlessCardCapture(
 }
 
 /**
- * #5290 (`INV-PAY-169`, PR #5650 review): write a card payment's intentless captured row
+ * #5290 (`INV-PAY-170`, PR #5650 review): write a card payment's intentless captured row
  * (`unevidencedCardCaptureRow`) and post its receipt, in the caller's transaction, under the Payment row lock;
  * returns the row's id, or null where none is written. Only where the booking has no card to refund
  * (`bookingHasCardToRefund`) and the payment has no captured row yet. The ONE writer of that row: a hand-back's
@@ -1904,7 +1904,7 @@ export async function applyLocalRefundAllocation({
   /** #4154: placed on these charges and no other; short of headroom there, it throws as any shortfall does. */ onlyTransactionIds?: readonly string[];
   heldBackByTransaction?: ReadonlyMap<string, number>; // #4866: a cancellation's (`readSupersededCaptureHeldBack`)
   /**
-   * #5290 (`INV-PAY-169`): present, a payment whose booking has no card to refund and no captured rows first gets
+   * #5290 (`INV-PAY-170`): present, a payment whose booking has no card to refund and no captured rows first gets
    * its intentless row with its receipt (`seedUnevidencedCardCapture`; a task raised before this release), and a
    * payment already holding such a row has its receipts caught up. Absent, such a payment is refused as before.
    */

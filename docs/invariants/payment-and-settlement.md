@@ -4525,7 +4525,7 @@ edit's card refund debt).
   reduction taken as account credit is still credit. A price increase is not
   read.
 - Entries posted before this rule are not rewritten.
-- Marking that task paid back: `INV-PAY-169`.
+- Marking that task paid back: `INV-PAY-170`.
 - No new lock, key or order (`INV-LOCK-001` through `INV-LOCK-003`).
 - Proven by `edit-refund-no-stripe-record.test.ts`,
   `organiser-child-refund-edit.test.ts`,
@@ -4813,7 +4813,7 @@ and what the primary invoice bills), **`INV-PAY-136`** (the edit's claim),
   `xero-cash-credits-read.test.ts` and
   `xero-cash-credit-allocation.realdb.test.ts`.
 
-## INV-PAY-169
+## INV-PAY-170
 
 **Related: `INV-PAY-160`** (the hand-back it closes), **`INV-PAY-117`** (the
 edit's by-hand refund).

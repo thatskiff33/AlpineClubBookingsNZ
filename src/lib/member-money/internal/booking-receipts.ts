@@ -52,7 +52,7 @@ export function bookingReceiptRow<R extends { id: string; reason: string | null 
 
 /**
  * Stable identities shared with the census; never amount, timing or array position. A card capture is keyed by
- * its Stripe intent. #5290 (`INV-PAY-169`): card money Stripe has no record of (a row naming no intent) is keyed by
+ * its Stripe intent. #5290 (`INV-PAY-170`): card money Stripe has no record of (a row naming no intent) is keyed by
  * its row like any other receipt, and still books to Stripe clearing (`CAPTURE_KIND_RECEIPTS.CARD_CAPTURE`), so
  * the clearing report shows it as money to match (owner decision, 22 Nov 2026).
  */
@@ -295,7 +295,7 @@ export async function postBookingReceipts(tx: Db, context: BookingJournalContext
   let posted = 0;
   for (const { line, row, kind, selected, reversal } of receipts) {
     const eventKey = bookingReceiptEventKey(row, line);
-    // #5290 (`INV-PAY-169`): card money Stripe has no record of has no capture event to decide later whether it is
+    // #5290 (`INV-PAY-170`): card money Stripe has no record of has no capture event to decide later whether it is
     // collected, so whichever call posts its receipt first collects what the charge still owes.
     const collect = selected ? decision!.collect : kind === "CARD_CAPTURE" && !row.stripePaymentIntentId;
     const at = selected && decision?.effectiveDate ? new Date(startOfClubDay(decision.effectiveDate, context.zone))

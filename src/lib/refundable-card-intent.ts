@@ -56,7 +56,7 @@ export async function paymentHasRefundableCardIntent(
 }
 
 /**
- * #5212 (`INV-PAY-160`), #5290 (`INV-PAY-169`): THE answer to "does a refund
+ * #5212 (`INV-PAY-160`), #5290 (`INV-PAY-170`): THE answer to "does a refund
  * on this booking have a card to go back to?" (`INV-SSOT`). Only where it was
  * paid through Stripe and Stripe holds a record of the payment; otherwise the
  * refund is the treasurer's to send by bank transfer and no card refund is
