@@ -274,6 +274,7 @@ describe("own or family booking: never, whatever the money does (owner decision 
     billedToOrganiserCents: 0,
     refundAmountCents: 0,
     settlementMethod: "credit",
+    quotedRefundRoute: "CARD",
   };
   const OWN = { status: 409, message: WORK_PARTY_OWN_BOOKING_MESSAGE };
 
