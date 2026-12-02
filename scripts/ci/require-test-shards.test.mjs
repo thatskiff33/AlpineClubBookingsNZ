@@ -9,6 +9,10 @@ import { parseArtifactWaitArgs } from "./wait-for-run-artifacts.mjs";
 import {
   EXPECTED_SHARD_COUNT,
   classifyRequiredJobs,
+  findJob,
+  jobsNamed,
+  PENDING_STATUSES,
+  STARTED_STATUSES,
   classifyTestShardJobs,
   getAttemptJobs,
   MAX_API_ATTEMPTS,
@@ -217,6 +221,11 @@ describe("verify's typecheck, lint and build jobs (#4425)", () => {
     const names = ["Typecheck", "Lint"];
     expect(classifyRequiredJobs([job("Typecheck"), job("Lint"), job("Other", "completed", "failure")], names)).toEqual([]);
     expect(classifyRequiredJobs([job("Typecheck", "in_progress", null)], names)).toEqual(['"Typecheck" in_progress', 'missing "Lint"']);
+    // A name is matched whole: a longer-named neighbour neither satisfies nor duplicates it.
+    expect(classifyRequiredJobs([job("Typecheck 2"), job("Lint"), job("Lint (strict)")], names)).toEqual(['missing "Typecheck"']);
+    expect(jobsNamed([job("E2E app image"), job("E2E app image 2")], "E2E app image")).toHaveLength(1);
+    expect(findJob([job("E2E app image 2")], "E2E app image")).toBeUndefined();
+    expect(Object.isFrozen(STARTED_STATUSES) && Object.isFrozen(PENDING_STATUSES)).toBe(true);
     for (const conclusion of ["failure", "cancelled", "skipped", "neutral", "timed_out", null]) {
       expect(() => classifyRequiredJobs([job("Typecheck", "completed", conclusion), job("Lint")], names)).toThrow(/Required job "Typecheck" completed as/);
     }
@@ -492,6 +501,14 @@ describe("the gate rides out transient Actions API failures, and only those (#53
     const asked = gate((s) => (s.calls === 1 ? failed(429, { "retry-after": "90" }) : ok()));
     await expect(asked.promise).resolves.toBeUndefined();
     expect(asked.state.sleeps).toEqual([90_000]);
+  });
+
+  it("falls back to the first backoff step when the asked wait is malformed", async () => {
+    for (const value of ["1.5", "-5", "soon"]) {
+      const { state, promise } = gate((s) => (s.calls === 1 ? failed(429, { "retry-after": value }) : ok()));
+      await expect(promise, value).resolves.toBeUndefined();
+      expect(state.sleeps, value).toEqual([5_000]);
+    }
   });
 
   it("never retries past the gate's overall wait", async () => {

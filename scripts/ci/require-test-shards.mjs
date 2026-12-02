@@ -49,15 +49,22 @@ export const RUN_END_GRACE_MINUTES = 5;
 
 /** GitHub's job `status` vocabulary, named once for both waiting gates (#5362, INV-SSOT). */
 export const JOB_COMPLETED = "completed";
+/** The one `conclusion` that passes a gate. */
+const JOB_SUCCESS = "success";
 const JOB_IN_PROGRESS = "in_progress";
 /** A job that is running or done: one that has started. */
-export const STARTED_STATUSES = [JOB_IN_PROGRESS, JOB_COMPLETED];
+export const STARTED_STATUSES = Object.freeze([JOB_IN_PROGRESS, JOB_COMPLETED]);
 /** Not done yet; any status outside these and `JOB_COMPLETED` fails the gate. */
-export const PENDING_STATUSES = ["queued", JOB_IN_PROGRESS, "waiting", "pending", "requested"];
+export const PENDING_STATUSES = Object.freeze(["queued", JOB_IN_PROGRESS, "waiting", "pending", "requested"]);
+
+/** Every job named exactly `name`: equality, never a prefix, so "E2E app image 2" is not "E2E app image". */
+export function jobsNamed(jobs, name) {
+  return jobs.filter((item) => item?.name === name);
+}
 
 /** The job named exactly `name`, if the listing has one. */
 export function findJob(jobs, name) {
-  return jobs.find((item) => item?.name === name);
+  return jobsNamed(jobs, name)[0];
 }
 
 /**
@@ -88,7 +95,7 @@ export function shardGateWaitMs({ maxQueueMinutes, maxRunMinutes }) {
 export function assertUpstreamSucceeded(jobs, upstream) {
   for (const name of upstream) {
     const job = findJob(jobs, name);
-    if (job?.status === JOB_COMPLETED && job.conclusion !== "success") {
+    if (job?.status === JOB_COMPLETED && job.conclusion !== JOB_SUCCESS) {
       throw new Error(`Upstream job "${name}" completed as ${job.conclusion ?? "unknown"}`);
     }
   }
@@ -103,7 +110,7 @@ export function classifyRequiredJobs(jobs, required = []) {
   if (!Array.isArray(jobs)) throw new Error("GitHub returned no jobs array");
   const pending = [];
   for (const name of required) {
-    const matches = jobs.filter((job) => job?.name === name);
+    const matches = jobsNamed(jobs, name);
     if (matches.length > 1) throw new Error(`Duplicate required job: ${name}`);
     const [job] = matches;
     if (!job) {
@@ -118,7 +125,7 @@ export function classifyRequiredJobs(jobs, required = []) {
 /** One job's state: true once it succeeded, false while it is still pending; any other conclusion or status throws. */
 function jobSucceeded(job, what) {
   if (job.status === JOB_COMPLETED) {
-    if (job.conclusion !== "success") throw new Error(`${what} completed as ${job.conclusion ?? "unknown"}`);
+    if (job.conclusion !== JOB_SUCCESS) throw new Error(`${what} completed as ${job.conclusion ?? "unknown"}`);
     return true;
   }
   if (PENDING_STATUSES.includes(job.status)) return false;

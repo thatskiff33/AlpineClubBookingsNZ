@@ -106,6 +106,10 @@ describe("waiting for this run's artifacts in a required job (#4397)", () => {
     expect(artifactsCanExist([job(upstream[0], "queued"), job(upstream[1], "waiting")], upstream)).toBe(false);
     expect(artifactsCanExist([job(upstream[0], "queued"), job(upstream[1], "in_progress")], upstream)).toBe(true);
     expect(artifactsCanExist([job(upstream[0], "completed", "success")], upstream)).toBe(true);
+    // A status GitHub has not named is neither started nor done, and a longer-named job is not the uploader.
+    expect(artifactsCanExist([job(upstream[0], "stalled"), job(upstream[1], "stalled")], upstream)).toBe(false);
+    expect(artifactsCanExist([job(`${upstream[0]} 2`, "in_progress")], upstream)).toBe(false);
+    expect(classifyArtifactWait({ artifacts: [], jobs: [job(upstream[0], "stalled"), job(upstream[1], "stalled")], wanted, upstream }).upstreamDone).toBe(false);
     // Nothing named: nothing is known, so it always reads.
     expect(artifactsCanExist([], [])).toBe(true);
   });

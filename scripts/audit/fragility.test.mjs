@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -25,6 +25,7 @@ import {
   revertedCommit,
   keepRateLimitMargin,
   limitedWaitMs,
+  RATE_LIMIT_MAX_WAIT_MS,
   withRateLimitRetries,
 } from "./fragility-lib.mjs";
 import { AREAS, areasForPair } from "./fragility-areas.mjs";
@@ -239,6 +240,27 @@ describe("GitHub rate-limit waits (#5362 review)", () => {
     const sleeps = [];
     await keepRateLimitMargin(new Headers({ "x-ratelimit-remaining": "3" }), 20, async (ms) => { sleeps.push(ms); });
     expect(sleeps).toEqual([60_000]);
+  });
+
+  it("never sleeps longer than the hour the primary limit resets within", async () => {
+    const far = String(Date.parse(sent) / 1000 + 6 * 60 * 60);
+    const absurd = "9".repeat(400);
+    for (const value of [far, absurd]) {
+      const sleeps = [];
+      const headers = new Headers({ "x-ratelimit-remaining": "3", "x-ratelimit-reset": value, date: sent });
+      expect(await keepRateLimitMargin(headers, 20, async (ms) => { sleeps.push(ms); })).toBe(RATE_LIMIT_MAX_WAIT_MS);
+      expect(sleeps).toEqual([RATE_LIMIT_MAX_WAIT_MS]);
+    }
+    expect(RATE_LIMIT_MAX_WAIT_MS).toBe(60 * 60_000 + 2000);
+    expect(limitedWaitMs(new Headers({ "retry-after": String(24 * 60 * 60) }))).toBe(RATE_LIMIT_MAX_WAIT_MS);
+  });
+
+  it("is what the collector calls for both waits, with the answer's headers", () => {
+    // The collector's page loop is not driven here; this pins its two call
+    // sites, so neither wait can be dropped or handed the wrong arguments unseen.
+    const source = readFileSync(new URL("./fragility-collect.mjs", import.meta.url), "utf8");
+    expect(source).toContain("(_attempt, limited) => pause(limitedWaitMs(limited.headers))");
+    expect(source).toContain("await keepRateLimitMargin(response.headers, reserve, pause);");
   });
 
   it("waits what a limited answer asks for, with the margin", () => {

@@ -216,8 +216,19 @@ export async function withRateLimitRetries(attempt, isLimited, wait, maxWaits = 
 /** The collector's margin over GitHub's requested wait, and its wait when an answer does not say. */
 const RATE_LIMIT_MARGIN_MS = 2000;
 const RATE_LIMIT_FALLBACK_MS = 60_000;
+/**
+ * The longest the collector ever sleeps: GitHub's primary limit resets within
+ * the hour, so a longer wait is a bad header, not a real one. Without a cap an
+ * absurd reset gave Infinity, which `setTimeout` runs after 1 ms, and a far one
+ * slept for hours (#5362 review).
+ */
+export const RATE_LIMIT_MAX_WAIT_MS = 60 * 60_000 + RATE_LIMIT_MARGIN_MS;
 
-const pauseFor = (askedMs) => Math.max(askedMs === undefined ? RATE_LIMIT_FALLBACK_MS : askedMs + RATE_LIMIT_MARGIN_MS, 1000);
+const pauseFor = (askedMs) => {
+  const wanted = askedMs === undefined ? RATE_LIMIT_FALLBACK_MS : askedMs + RATE_LIMIT_MARGIN_MS;
+  if (!Number.isFinite(wanted)) return RATE_LIMIT_MAX_WAIT_MS;
+  return Math.min(Math.max(wanted, 1000), RATE_LIMIT_MAX_WAIT_MS);
+};
 
 /** How long to wait after a rate-limited answer: what it asks for (#5362), with the margin. */
 export function limitedWaitMs(headers) {
