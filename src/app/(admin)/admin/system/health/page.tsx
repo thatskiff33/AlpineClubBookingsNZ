@@ -1,5 +1,5 @@
 import { loadEffectiveModuleFlags } from "@/lib/module-settings";
-import { loadAdminSetupPermissionMatrix } from "@/app/(admin)/admin/setup/permission-matrix";
+import { loadAdminSetupPermissionMatrix } from "@/app/(admin)/admin/settings/setup/permission-matrix";
 import { AdminHealthDashboard } from "./_components/health-dashboard";
 import { IntegrationReadinessSection } from "./_components/integration-readiness-section";
 

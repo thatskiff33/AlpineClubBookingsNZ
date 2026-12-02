@@ -22,13 +22,13 @@ import { expectRecoveryAlertToHoldFocus } from "@/lib/__tests__/helpers/focus";
 import {
   CredentialsStep as StripeCredentialsStep,
   WebhookStep as StripeWebhookStep,
-} from "../stripe/setup/stripe-wizard-steps";
-import type { StripeWizardContext } from "../stripe/setup/use-stripe-wizard-context";
+} from "../settings/stripe/setup/stripe-wizard-steps";
+import type { StripeWizardContext } from "../settings/stripe/setup/use-stripe-wizard-context";
 import {
   CredentialsStep as GoogleCredentialsStep,
   VerifyStep as GoogleVerifyStep,
-} from "../google/setup/google-wizard-steps";
-import type { GoogleWizardContext } from "../google/setup/use-google-wizard-context";
+} from "../settings/google/setup/google-wizard-steps";
+import type { GoogleWizardContext } from "../settings/google/setup/use-google-wizard-context";
 import {
   ConnectStep as XeroConnectStep,
   CredentialsStep as XeroCredentialsStep,

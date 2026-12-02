@@ -183,8 +183,9 @@ describe("admin finance report mappings route", () => {
       })
     );
     expect(mockRevalidatePath).toHaveBeenCalledWith("/finance");
-    expect(mockRevalidatePath).toHaveBeenCalledWith("/admin/setup");
-    expect(mockRevalidatePath).toHaveBeenCalledWith("/admin/setup/finance");
+    // Moved under Club settings (C12 part 1 #4809): revalidated at the file's path.
+    expect(mockRevalidatePath).toHaveBeenCalledWith("/admin/settings/setup");
+    expect(mockRevalidatePath).toHaveBeenCalledWith("/admin/settings/setup/finance");
     await expect(response.json()).resolves.toEqual(mappingState);
   });
 });
