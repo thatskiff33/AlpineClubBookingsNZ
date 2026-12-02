@@ -1,5 +1,7 @@
 import { getSafeInternalReturnPath } from "@/lib/internal-return-path";
 import { officerClaimsAreGated, signInChallengeOwed } from "@/lib/officer-two-factor-claims";
+import { OFFICER_SIGN_IN_ENFORCED } from "@/lib/officer-sign-in-switch";
+import { REAUTH_ROUTE_PATH } from "@/lib/recent-auth";
 import { isSecondFactorEnrolled } from "@/lib/second-factor-enrolment";
 
 export type TwoFactorSessionUser = {
@@ -64,6 +66,38 @@ export function buildTwoFactorGatePath(params: {
 }
 
 /**
+ * The step-up route ("Confirm it's you") answers GET and POST. Enrolment needs
+ * a recent proof (INV-AUTH-008), so a session that may enrol may confirm too.
+ */
+function isStepUpMethod(method: string | null | undefined): boolean {
+  const verb = (method ?? "").toUpperCase();
+  return verb === "GET" || verb === "POST";
+}
+
+/**
+ * A session the club-wide module sends to enrol (it holds no factor yet) may
+ * still confirm with its password before enrolling. One that owes the
+ * challenge for a factor it holds is not: it finishes signing in first.
+ * Only while officer sign-in is on: with it off, enrolment asks for no proof,
+ * so the gate keeps its old answer.
+ */
+function isModuleEnrolmentStepUp(params: {
+  sessionUser?: TwoFactorSessionUser | null;
+  member?: TwoFactorGateMember | null;
+  pathname?: string | null;
+  method?: string | null;
+}): boolean {
+  if (!OFFICER_SIGN_IN_ENFORCED) return false;
+  const path = params.pathname?.split("?")[0];
+  if (path !== REAUTH_ROUTE_PATH || !isStepUpMethod(params.method)) return false;
+  return !isSecondFactorEnrolled({
+    twoFactorEnabled: params.member?.twoFactorEnabled,
+    hasPasskey: params.sessionUser?.hasPasskey,
+    sessionEnrolled: params.sessionUser?.twoFactorEnrolled,
+  });
+}
+
+/**
  * Pages and routes a required officer can still open after grace (#4618).
  * Sign-in assertion routes are not on this list. A sign-in challenge (the
  * module's or an officer's) is a separate gate and is not waived by being
@@ -81,6 +115,7 @@ export function isOfficerEnrolmentPathAllowed(
   if (path === "/api/auth/signout") {
     return (method ?? "POST").toUpperCase() === "POST";
   }
+  if (path === REAUTH_ROUTE_PATH) return isStepUpMethod(method);
   if (path.startsWith("/api/auth/2fa/enroll/")) return true;
   if (path === "/api/auth/2fa/totp/setup" || path === "/api/auth/2fa/status") {
     return true;
@@ -150,7 +185,8 @@ export function isOfficerEnrolmentSessionBlocked(params: {
  * One answer for every caller of the sign-in challenge: the existing
  * enrol-or-verify redirect, then the officer enrolment gate. Null means the
  * request proceeds. Allowlisted paths proceed through the officer gate; they
- * do not skip a sign-in challenge that is still owed.
+ * do not skip a sign-in challenge that is still owed, except the step-up
+ * route for a session that is owed an enrolment.
  */
 export function factorGateRedirect(params: {
   sessionUser?: TwoFactorSessionUser | null;
@@ -161,7 +197,7 @@ export function factorGateRedirect(params: {
   allowForcePasswordChange?: boolean;
   now?: Date;
 }): string | null {
-  if (isTwoFactorSessionBlocked(params)) {
+  if (isTwoFactorSessionBlocked(params) && !isModuleEnrolmentStepUp(params)) {
     return buildTwoFactorGatePath(params);
   }
   if (

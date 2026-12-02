@@ -6,10 +6,10 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Label } from "@/components/ui/label"
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access"
 import {
-  ForbiddenSaveError,
+  saveRefusalFromResponse,
   useSectionEditState,
 } from "@/hooks/use-section-edit-state"
-import { ApiRefusalError, apiRefusalFromResponse } from "@/lib/api-error-message"
+import { ApiRefusalError } from "@/lib/api-error-message"
 import { AdminViewOnlySectionBanner, ViewOnlyActionButton } from "@/components/admin/view-only-action"
 import { PolicyFeedback } from "./policy-feedback"
 
@@ -179,9 +179,11 @@ const FAILURE_FALLBACKS = { loadErrorFallback: LOAD_FAILED, saveErrorFallback: S
  * fresh read every card takes immediately before it writes.
  *
  * `asSaveStep` says which. A save's fresh read is part of the WRITE, so a 403
- * on it means the actor was narrowed since page load and belongs in the shared
- * "this change was not saved" copy — the same mapping `google-security-card.tsx`
- * applies to its own fresh read of `/api/admin/modules`. The mount-time load is
+ * on it reads through `saveRefusalFromResponse`: a worded refusal keeps its
+ * sentence, and a bare one means the actor was narrowed since page load and
+ * belongs in the shared "this change was not saved" copy — the same mapping
+ * `google-security-card.tsx` applies to its own fresh read of
+ * `/api/admin/modules`. The mount-time load is
  * an ordinary GET on `bookings:view`, so the same status there is a genuine read
  * failure and keeps the generic message.
  *
@@ -197,7 +199,7 @@ async function fetchSettings(
   const res = await fetch(ENDPOINT)
   if (!res.ok) {
     if (options.asSaveStep) {
-      if (res.status === 403) throw new ForbiddenSaveError()
+      if (res.status === 403) throw await saveRefusalFromResponse(res, SAVE_STEP_READ_FAILED)
       // Any other failure of the save's fresh read means the PUT never went out.
       // The message lands in the error region the admin is watching after
       // clicking Save, so read-flavoured copy there would report a failure they
@@ -218,8 +220,8 @@ async function fetchSettings(
  * field on the wire is what is STORED right now: the four a card does not own,
  * and any it owns but the admin left alone.
  *
- * Throws {@link ForbiddenSaveError} for a 403 so all three cards map it to the
- * same shared copy through the hook.
+ * Throws what `saveRefusalFromResponse` returns for a refusal, so all three
+ * cards word a 403 the same way through the hook.
  */
 async function putSettings(
   body: BookingRequestSettings,
@@ -229,10 +231,7 @@ async function putSettings(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   })
-  if (!res.ok) {
-    if (res.status === 403) throw new ForbiddenSaveError()
-    throw await apiRefusalFromResponse(res, SAVE_FAILED)
-  }
+  if (!res.ok) throw await saveRefusalFromResponse(res, SAVE_FAILED)
   return (await res.json()) as BookingRequestSettings
 }
 

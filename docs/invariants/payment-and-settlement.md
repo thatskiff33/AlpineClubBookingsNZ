@@ -4117,7 +4117,7 @@ the `organiser-extra-*` suites and `xero-booking-repair-organiser-billing.test.t
 - **Nothing left owed.** A dead row owing nothing, nothing of its own unsent, is
   listed while refunds attributed to it exist, and closes to `SUCCEEDED` naming
   them; it moves no money and makes no Stripe or Xero call. A $0 off the
-  payment's cap alone is a developer's. Re-checked under the locks against what
+  payment's cap alone is `INV-PAY-169`'s. Re-checked under the locks against what
   the treasurer saw.
 - **Try the card again** re-arms it (`rearmedPaymentRecoveryOperationData`); the
   runner's preflight reads Stripe first. Outside Stripe's key window, unless a
@@ -4128,7 +4128,7 @@ the `organiser-extra-*` suites and `xero-booking-repair-organiser-billing.test.t
   any failed-later row on the payment, open or paid (#4492); a counted,
   unstamped, unmarked refund Stripe lists from this booking's same door
   (unreadable refuses); or a moved owed figure or plan. Where that close is
-  refused, #4492 says so; only the charge-fill rule asks a developer.
+  refused, #4492 says so; only the charge-fill rule needs `INV-PAY-169`.
 - **One row, one winner.** All, with `INV-PAY-153`, share `lockDeadCardRefundRow`
   (`lock(1)`, row, Payment row) and its claim: dead, on the plan read. A closed
   row is never re-armed, nor a re-armed one closed until given up again. Each is
@@ -4293,6 +4293,40 @@ Proven by `cancellation-credit-event.realdb.test.ts` and `member-credit.test.ts`
   these rows are not on the paid-back-twice list.
 - Proven by `card-refund-group-settle.test.ts`, its `.realdb` suite and
   `dead-card-refunds-panel.test.tsx`.
+
+## INV-PAY-169
+
+**Related: `INV-PAY-149`**, **`INV-PAY-153`**, **`INV-PAY-122`**,
+**`INV-PAY-166`**, **`INV-PAY-145`** (Stripe read first).
+
+- **A dead card refund no Stuck States button settles gets one written,
+  tested developer repair that moves no money and writes nothing to Xero**
+  (#5268): `repairDeadCardRefund` (`pnpm run card-refund:dead-row-repair`).
+  It repairs the record so a button settles it, or closes a row owing
+  nothing. Each developer pointer names its procedure.
+- **The journal moves with the row.** Where the row's refund debt is live,
+  the cents the row stops owing leave it (part withdrawal, no cash), so the
+  nightly money check agrees. Refused on a reservation or prior disagreement.
+- **A, owed lowered.** A superseded refund whose charge holds less than it
+  owes (payment not below charge), with no plan or one unsent slice there, drops
+  to what the charge holds; `supersededCloseShortfall` routes the close, the
+  hint and A. Only where Stripe's refunds on the charge are the app's and
+  total its refunded figure, no failed-later refund is unpaid, and "Paid
+  another way" would accept it. A gap refund another row owns needs
+  `--acknowledge-other-refunds <cents>` equal to that share.
+- **B, closed.** A row owing nothing, with no Stripe refund matched, closes
+  to `SUCCEEDED` only where Stripe and the app agree on every charge and the
+  Xero dry run finds nothing above information.
+- **C reports**, never writes: organiser-card rows (#4361 stage 3), a legacy
+  whole-group plan (#5631), a payment short of both row and charge (#5656),
+  a row on another booking (unreachable).
+- **Dry run unless `--apply`**, which needs a note and a member as actor,
+  both audited. Stripe and Xero are read outside the transaction; the write
+  takes `lockDeadCardRefundRow` and `deadRowClaimWhere` (A also on
+  the amount read). No new lock key. Re-applying writes nothing.
+- Proven by `card-refund-dead-row-repair.realdb.test.ts`, its unit test and
+  `card-refund-developer-census.test.ts`. Procedures:
+  [`MAINTENANCE.md`](../MAINTENANCE.md#repair-a-card-refund-stuck-states-cannot-settle-5268).
 
 ## INV-PAY-154
 
@@ -4649,8 +4683,8 @@ and what the primary invoice bills), **`INV-PAY-136`** (the edit's claim),
   price plus every recorded fee less the applied credit the allocation engine
   allocates (`unallocatedAppliedCents`), never one edit's increase. Nothing
   due: no ask, no invoice. The "Booking Modified" email names it as the
-  amount now due (`internetBankingAskSentence`), with the payment reference;
-  a linked booking's edit keeps "additional". Nothing is minted.
+  amount now due (`internetBankingAskNote`), with the payment reference;
+  a linked booking's edit keeps "additional" (`INV-PAY-170`). Nothing is minted.
 - **The bill.** After commit, the edit queues the primary invoice unemailed
   (`XERO_INVOICE_EMAIL_ASKED_BY_EDIT`: Xero's email precedes the allocation,
   showing the gross; an earlier `PENDING`/`FAILED` create takes it, #5552), then the
@@ -4779,3 +4813,36 @@ and what the primary invoice bills), **`INV-PAY-136`** (the edit's claim),
   `xero-cash-credit-allocation.test.ts`, `xero-booking-repair.test.ts`,
   `xero-cash-credits-read.test.ts` and
   `xero-cash-credit-allocation.realdb.test.ts`.
+
+## INV-PAY-170
+
+**Related:** **`INV-PAY-163`** (the unlinked increase), **`INV-PAY-148`** (the
+organiser's extra invoice), **`INV-LOCKOUT-073`** (the notify choice).
+
+- **A linked Internet Banking increase's invoice is said to follow, and its
+  number is sent** (#5528; owner, 27 Nov 2026, "invoice to follow"). It is
+  billed on a supplementary invoice the outbox raises after commit.
+- **The edit's email** asks for the addition with the booking's reference and
+  says a separate invoice will follow (`internetBankingAskNote`, HTML and
+  editable body), naming no number; `{{xeroInvoiceNumber}}` is empty. With
+  Xero switched off it is not promised; if still connected, its notice follows.
+- **The number.** Once Xero has the invoice, `createXeroSupplementaryInvoice`
+  queues `booking-change-invoice` to the owner: number (`xeroInvoiceDisplayName`),
+  amount, reference, and that an early payer need not pay again. Keyed on the
+  Xero invoice id and queued before the row completes, so a replay sends
+  nothing more and a failure's retry sends it.
+- **Who.** An invoice raised unpaid on an Internet Banking booking, not an
+  organiser's place, for a change never asked of a card
+  (`changeCardAsksWhere`: an unstamped card ask since the change counts, a
+  released-credit request does not). Not a gap invoice the #4494 overlap
+  downgraded, nor one on a booking cancelled while queued.
+- **Always sent**, as a payment instruction, outside the notify choice; the
+  "No emails" switch still withholds it.
+- **The booking page's** Internet Banking card names each change invoice with
+  its amount, billed apart from "Amount due" (`readBookingChangeInvoices`), or
+  says one will follow while Xero is on (`CHANGE_INVOICE_FOLLOWS_SENTENCE`).
+- **Unchanged:** the unlinked increase (`INV-PAY-163`).
+- Pinned by `ib-unlinked-fee-ask.realdb.test.ts`,
+  `booking-change-invoice-email.test.ts`, `xero-supplementary-invoices.test.ts`,
+  `booking-modified-email-money.test.ts`, `booking-ib-change-invoice-card.test.tsx`
+  and `booking-supplementary-invoice-identities.test.ts`.

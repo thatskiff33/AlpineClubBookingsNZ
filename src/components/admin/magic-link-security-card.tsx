@@ -20,7 +20,7 @@ import {
 } from "@/components/admin/view-only-action";
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
 import {
-  ForbiddenSaveError,
+  saveRefusalFromResponse,
   useSectionEditState,
 } from "@/hooks/use-section-edit-state";
 import { ApiRefusalError } from "@/lib/api-error-message";
@@ -88,7 +88,9 @@ async function putJson(url: string, body: unknown, failMessage: string) {
     throw new ApiRefusalError(failMessage);
   }
   if (!res.ok) {
-    if (res.status === 403) throw new ForbiddenSaveError();
+    // A 403 reads through the shared helper; any other refusal keeps this
+    // step's own sentence, so the officer knows which write failed.
+    if (res.status === 403) throw await saveRefusalFromResponse(res, failMessage);
     throw new ApiRefusalError(failMessage);
   }
   return res;
@@ -124,7 +126,9 @@ export function MagicLinkSecurityCard({
           credentials: "same-origin",
         });
         if (!freshRes.ok) {
-          if (freshRes.status === 403) throw new ForbiddenSaveError();
+          if (freshRes.status === 403) {
+            throw await saveRefusalFromResponse(freshRes, TOGGLE_FAIL_MESSAGE);
+          }
           throw new Error(TOGGLE_FAIL_MESSAGE);
         }
         const fresh = (await freshRes.json()) as {
@@ -203,7 +207,7 @@ export function MagicLinkSecurityCard({
     <Card {...section.sectionRegionProps}>
       <CardHeader className="flex flex-row items-start justify-between gap-3">
         <div className="min-w-0 flex-1">
-          <CardTitle {...section.titleProps}>Email sign-in link</CardTitle>
+          <CardTitle headingLevel={2} {...section.titleProps}>Email sign-in link</CardTitle>
           <CardDescription>
             Let members request a single-use email link to sign in without typing
             their password. This is additive to password login — it never replaces

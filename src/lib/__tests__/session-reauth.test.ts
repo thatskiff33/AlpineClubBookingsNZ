@@ -52,6 +52,7 @@ vi.mock("@/lib/password-hashing", async (importOriginal) => {
 });
 
 import { LOGIN_THROTTLED_CODE } from "@/lib/login-throttle-policy";
+import { sessionReauthChallengeFactor } from "@/lib/recent-auth";
 import {
   hashTwoFactorCode,
   TWO_FACTOR_MAX_FAILED_ATTEMPTS,
@@ -109,9 +110,10 @@ describe("session reauthentication (#4616)", () => {
   });
 
   it("stores the challenge hashed, and claims it once", async () => {
-    const token = await createSessionReauthChallenge("member-1");
+    const token = await createSessionReauthChallenge("member-1", "PASSKEY");
     const created = mockPrisma.sessionReauthChallenge.create.mock.calls[0]?.[0];
-    expect(token).toMatch(/^[0-9a-f]{64}$/);
+    expect(token).toMatch(/^PASSKEY\.[0-9a-f]{64}$/);
+    expect(sessionReauthChallengeFactor(token)).toBe("PASSKEY");
     expect(created.data.tokenHash).toBe(hashTwoFactorCode(token));
     expect(created.data.tokenHash).not.toBe(token);
     expect(created.data.memberId).toBe("member-1");

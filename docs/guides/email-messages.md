@@ -147,8 +147,16 @@ payment we asked for has been cancelled, so you no longer need to pay it."
 (#3954). An amount still to pay is named by one rule at every edit: on a
 booking the club asks by card it reads "An additional payment of $X is
 required.", also while the card request waits to be retried; on a booking paid
-by internet banking it names an Internet Banking payment against the Xero
-invoice; any other amount still to pay is named without a method (#4052). On a
+by internet banking it reads "An additional Internet Banking payment of $X is
+required. A separate invoice for this change will follow.", with the booking's
+payment reference; any other amount still to pay is named without a method
+(#4052). The change is billed on its own Xero invoice, raised after the edit is
+saved, so this message names no invoice number and `{{xeroInvoiceNumber}}` is
+always empty on it; **Invoice for Your Booking Change** sends the number. While
+the club has Xero switched off, the "will follow" sentence is left out and the
+member pays by the reference alone (#5528). If the club is still connected to
+Xero, the invoice may be raised anyway; its notice then tells a member who has
+already paid by the reference not to pay again. On a
 booking paid with account credit whose Xero invoice is not linked yet, the
 change raises that invoice, and the sentence reads "The amount now due on this
 booking is $X by Internet Banking. This replaces any earlier amount we asked
@@ -210,6 +218,20 @@ and is not sent when nothing is. The joiner's own **Booking Modified** message
 reads "The extra $X for this change has been invoiced to the group organiser,
 because the group organiser paid for this booking. There is nothing for you to
 pay." instead of asking them for a payment.
+
+**Invoice for Your Booking Change** (`booking-change-invoice`, #5528) goes to
+the member once Xero has created the separate invoice a **Booking Modified**
+message said would follow: a change that raised what a booking paid by
+internet banking costs, after its first invoice was linked.
+`{{xeroInvoiceNumber}}` is the invoice's number (its Xero id if Xero gave none),
+`{{additionalAmount}}` what it bills and `{{paymentReference}}` the booking's
+bank reference. It also tells a member who already paid that amount using the
+reference that they do not need to pay again. It is sent once per invoice. As
+the member's payment instruction it is sent whatever the officer chose about
+emailing the member for the edit; the booking's **No emails** switch still
+withholds it. It is not sent for a change asked of a card, a group joiner's
+place the organiser pays for (they get **Group Organiser Extra Invoice**), or a
+booking cancelled before the invoice was raised.
 
 **Payment Refunded** (`superseded-payment-refunded`, #3340) tells a member that
 a charge on a payment request the club had already replaced was refunded, with

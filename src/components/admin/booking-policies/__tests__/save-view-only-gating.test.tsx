@@ -679,7 +679,7 @@ describe("open-editor save failures reach the section feedback (#2142)", () => {
   }
 
   it("surfaces a failed period save above the list, with the form still open", async () => {
-    stubSaveOutcome(500, { error: "Overlapping period" });
+    stubSaveOutcome(400, { error: "Overlapping period" });
     await createPeriod();
 
     await waitFor(() =>
@@ -704,7 +704,7 @@ describe("open-editor save failures reach the section feedback (#2142)", () => {
   });
 
   it("surfaces a failed minimum-stay save above the list", async () => {
-    stubSaveOutcome(500, { error: "Overlapping policy" });
+    stubSaveOutcome(400, { error: "Overlapping policy" });
     await createMinStay();
 
     await waitFor(() =>
@@ -807,7 +807,7 @@ describe("open-editor save failures reach the section feedback (#2142)", () => {
   // up must go with it — the child clears its own error on unmount but the
   // parent's copy is one-way, so it used to outlive the form that caused it.
   it("clears the mirrored error when the editor is cancelled", async () => {
-    stubSaveOutcome(500, { error: "Overlapping period" });
+    stubSaveOutcome(400, { error: "Overlapping period" });
     await createPeriod();
     await waitFor(() =>
       expect(screen.getByText("Overlapping period")).toBeTruthy(),
@@ -2414,7 +2414,7 @@ describe("PolicyFeedback announces save outcomes (#2142)", () => {
   }
 
   it("announces a failed save assertively", async () => {
-    stubSaveOutcome(500, { error: "Overlapping period" });
+    stubSaveOutcome(400, { error: "Overlapping period" });
     render(<BookingPeriodsSection />);
     await fillNewPeriod();
     fireEvent.click(screen.getByRole("button", { name: "Create Period" }));

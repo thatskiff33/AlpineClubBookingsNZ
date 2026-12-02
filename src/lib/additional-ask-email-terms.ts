@@ -39,7 +39,7 @@ export function asksMemberCard(edit: CardAskFacts): boolean {
 export type AdditionalAskEmailTerms = {
   additionalAmountCents: number;
   additionalPaymentMethod: "STRIPE" | "INTERNET_BANKING" | undefined;
-  /** #5288 (`INV-PAY-163`): the figure is the amount now due on the primary invoice, not an addition (`internetBankingAskSentence`). */
+  /** #5288 (`INV-PAY-163`): the figure is the amount now due on the primary invoice, not an addition (`internetBankingAskNote`). */
   asksAmountNowDue: boolean;
 };
 

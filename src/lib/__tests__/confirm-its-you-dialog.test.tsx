@@ -10,7 +10,7 @@ import {
   fetchWithRecentAuth,
 } from "@/components/confirm-its-you";
 import { expectRecoveryAlertToHoldFocus } from "@/lib/__tests__/helpers/focus";
-import { recentAuthRefusalBody } from "@/lib/recent-auth";
+import { LOST_FACTOR_HELP, recentAuthRefusalBody } from "@/lib/recent-auth";
 
 const RESTORE_BODY = JSON.stringify({ filename: "nightly.sql", confirm: "RESTORE" });
 
@@ -193,6 +193,39 @@ describe("confirm it's you dialog (#4616)", () => {
       expect(screen.getByRole("status")).toHaveTextContent("");
       password.focus();
       expect(password).toHaveFocus();
+    }
+  });
+
+  // #5585 re-review: an officer who lost their app and signed in with a
+  // recovery code is asked for the app or a passkey; the dialog names the
+  // factor reset, which is their way back.
+  it.each([
+    [["TOTP"], true],
+    [["PASSKEY"], true],
+    [["TOTP", "PASSKEY"], true],
+    [["PASSWORD"], false],
+  ])("names the factor reset when it offers %j: %s", async (factors, shown) => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url.includes("/api/auth/reauth") && init?.method !== "POST") {
+          return jsonResponse({ factors });
+        }
+        return jsonResponse(recentAuthRefusalBody(), 403);
+      }),
+    );
+    render(<Harness />);
+    fireEvent.click(screen.getByRole("button", { name: "Restore" }));
+    await screen.findByRole("button", { name: "Cancel" });
+    await waitFor(() => {
+      expect(screen.getByRole("status")).not.toHaveTextContent("Checking how you can confirm");
+    });
+    if (shown) {
+      expect(screen.getByText(LOST_FACTOR_HELP)).toBeInTheDocument();
+      expect(LOST_FACTOR_HELP).toMatch(/reset your factors/);
+    } else {
+      expect(screen.queryByText(LOST_FACTOR_HELP)).not.toBeInTheDocument();
     }
   });
 
