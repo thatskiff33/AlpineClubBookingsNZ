@@ -44,7 +44,6 @@ function params(addedGuests: ReadonlyArray<typeof ARI & { consentStatus?: string
     additionalAmountCents: 9500,
     additionalPaymentMethod: "INTERNET_BANKING" as const,
     paymentReference: "BANK-REF-4030",
-    xeroInvoiceNumber: "INV-4030",
     addedGuests,
     appliedCreditGivenBackCents: 0,
     unpaidAskCancelled: false,

@@ -21,6 +21,7 @@ export const BOOKING_URL_TEMPLATE_NAMES: ReadonlySet<string> = new Set([
   "additional-payment-reminder",
   "credit-released-payment-request",
   "booking-modified",
+  "booking-change-invoice",
   "setup-intent-failed",
   // #3268: the auto-charge cron's "your saved card was unusable" notice.
   // Booking-scoped and registered like setup-intent-failed, so the same optional

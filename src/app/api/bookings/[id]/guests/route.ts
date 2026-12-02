@@ -1143,7 +1143,6 @@ export async function POST(
         paymentStatus: booking.payment?.status ?? null,
         paymentSource: booking.payment?.source ?? null,
         paymentReference: booking.payment?.reference ?? null,
-        xeroInvoiceNumber: booking.payment?.xeroInvoiceNumber ?? null,
         paymentId: booking.payment?.id ?? null,
         paymentCustomerId: booking.payment?.stripeCustomerId ?? null,
         memberEmail: bookingOwner(booking).member.email,
@@ -1325,7 +1324,6 @@ export async function POST(
         // A guest add only raises a price.
         unpaidAskCancelled: false,
         paymentReference: result.paymentReference,
-        xeroInvoiceNumber: result.xeroInvoiceNumber,
         // #2390: same words as the edit preview and the booking history.
         promoCoverageNote: result.promoCoverage?.message ?? null,
         addedGuests: result.addedGuests, // #4030: named in the change rows
