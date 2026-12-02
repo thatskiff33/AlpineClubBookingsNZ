@@ -246,7 +246,17 @@ function batchResult(
   const changeFeeCents = waiveChangeFee ? 0 : money.changeFeeCents;
   const waived = money.changeFeeCents - changeFeeCents;
   return {
-    quotedFigures: { newFinalPriceCents: 10000 + money.priceDiffCents, priceDiffCents: money.priceDiffCents, changeFeeCents, netChargeCents: money.priceDiffCents + changeFeeCents },
+    quotedFigures: {
+      newFinalPriceCents: 10000 + money.priceDiffCents,
+      priceDiffCents: money.priceDiffCents,
+      changeFeeCents,
+      netChargeCents: money.priceDiffCents + changeFeeCents,
+      unpaidAskOffsetCents: 0,
+      refundOfferCents: 0,
+      creditOfferCents: 0,
+      appliedCreditGiveBackCents: 0,
+      quotedRefundRoute: "NONE" as const,
+    },
     booking: { id: bookingId, checkIn: range.checkIn, checkOut: range.checkOut },
     priceDiffCents: money.priceDiffCents,
     changeFeeCents,

@@ -7363,8 +7363,8 @@ steps below are its steps too (its eligibility rule is
    service re-enters all three keys and takes the member keys after them. Any
    refusal throws and rolls everything back.
 5. A preview throws a sentinel after the edit and so rolls it back; an apply
-   hands the edit the preview's figures for its own check (`INV-MOD-062`) and
-   refuses if any money figure differs from the preview's, then commits and runs
+   refuses, rolling back the same way, if any money figure, the method or the
+   route the money goes by (`quotedRefundRoute`, #5516) differs from the preview's (in place of the edit's own check, `INV-MOD-062`), then commits and runs
    the service's `deferredPostCommit` (Stripe, Xero, email, audit) outside every
    lock.
 
@@ -8198,6 +8198,24 @@ and `tryOrganiserChildCardRefundAgain` take this same helper and this same
 claim (`accept` `either-group` and `organiser-child`). The order is unchanged
 and no advisory key is added. Stripe is read before the transaction. Registered
 as `lockDeadCardRefundRow#1`.
+
+#5268 (`INV-PAY-169`): the developer repair `repairDeadCardRefund`
+(`src/lib/card-refund-dead-row-repair.ts`, run by
+`pnpm run card-refund:dead-row-repair`) is one more caller of this helper and
+this claim, for procedures A and B, dry run included. It reads Stripe and the
+booking's Xero dry run before the transaction, re-reads the row, the payment
+and its charges under the keys, and decides on that read. Procedure A's claim
+also names the amount it read, which the new amount is worked out from, so an
+amount that moved while it waited for the Payment row is never written over.
+It makes no
+provider write and touches no refunded total. Its one journal write (review
+finding 1) is `planDeadCardRefundDebtLowering`: decided under the same keys
+before the claim (the claim changes the rows it compares), posted after it in
+the same transaction, so a lost claim posts nothing. It takes the Payment row
+again (`lockMemberMoneyPayment`, already held) and reads the debtor plainly, so
+no booking row is taken after the Payment row (`INV-LOCK-002`).
+Procedure C reads without a lock and writes nothing. No advisory key, order or
+registered site is added (`INV-LOCK-001` to `INV-LOCK-003`).
 
 The re-arm sends nothing itself. The runner claims the row as any other, and
 its preflight (`INV-PAY-145`, below) reads Stripe outside every transaction
