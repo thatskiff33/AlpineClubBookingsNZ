@@ -73,7 +73,7 @@ const CHARGE_B_CENTS = 10_000;
 const LEDGER_MIGRATION = "20260509090000_enrich_payment_refund_ledger";
 const CUTOFF_MIGRATION = "20261115010000_card_refund_failed_later_cutoff";
 const LOCK_POLL_TIMEOUT_MS = 5_000;
-const HELD = /failed after the card refund that made it was closed "Paid another way"\. .*check its record before paying\. .*settle it with "Paid another way", never with a new refund in the Stripe dashboard\. .*ask a developer to reconcile it\.$/;
+const HELD = /failed after the card refund that made it was closed "Paid another way"\. .*check its record before paying\. .*settle it with "Paid another way", never with a new refund in the Stripe dashboard\. .*ask a developer to follow procedure B of "Repair a card refund Stuck States cannot settle" in docs\/MAINTENANCE\.md\.$/;
 
 let prisma: (typeof import("@/lib/prisma"))["prisma"];
 let closeCardRefundPaidAnotherWay: (typeof import("@/lib/card-refund-paid-another-way"))["closeCardRefundPaidAnotherWay"];

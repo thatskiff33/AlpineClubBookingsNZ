@@ -398,6 +398,7 @@ Prefix `INV-PAY`.
 | `INV-PAY-166` | The booking money censuses run nightly, read-only; each disagreement alerts once |
 | `INV-PAY-167` | Overpayment-backed credit is allocated at spend, handed back at restore |
 | `INV-PAY-168` | A refused overpayment spend or return stops for finance, flagged |
+| `INV-PAY-169` | A dead card refund no button settles gets a written developer repair |
 | `INV-PAY-031` | Organiser-pays settlement applies only if payment matches the settleable children |
 | `INV-PAY-032` | Group children confirmed before payment have a reaper releasing beds and notifying |
 | `INV-PAY-033` | Reverted group children end terminally: a second reap window cancels once |
@@ -519,6 +520,7 @@ Prefix `INV-MOD`.
 | `INV-MOD-061` | An edit's card refund and its replay send one Stripe request |
 | `INV-MOD-062` | An edit settles only the figures its preview showed |
 | `INV-MOD-063` | An officer's work-party correction prices a started stay whole |
+| `INV-MOD-064` | A reduction settles only the refund and credit split previewed |
 
 ### Adult-member hosting
 

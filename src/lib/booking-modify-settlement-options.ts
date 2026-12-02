@@ -321,6 +321,25 @@ function settlementBasisCents(
 }
 
 /**
+ * #5516 review (`INV-SSOT`, `INV-MOD-064`): the card basis a paid reduction's
+ * applied-credit give-back leaves to the cash arm (#3809) - the basis the
+ * options were sized on, 0 with none. The quote's bound give-back
+ * (`readEditQuotedFigures`) and the settled one (`applyPaymentAdjustments`)
+ * both read it here, so they cannot drift into a permanent refusal. Only a
+ * direct caller that passes no options at all (none in production) is sized
+ * from `unsized`, by the options' own basis rule.
+ */
+export function reductionCardBasisCents(
+  options: Pick<BookingModificationSettlementOptions, "basisAmountCents"> | null | undefined,
+  unsized?: { booking: Pick<LoadedBookingForModify, "status" | "payment">; netChargeCents: number; refundableCashCents: number },
+): number {
+  if (options === undefined && unsized) {
+    return settlementBasisCents(unsized.booking, unsized.netChargeCents, unsized.refundableCashCents) ?? 0;
+  }
+  return options?.basisAmountCents ?? 0;
+}
+
+/**
  * The settlement options for a reduction that is NOT a cancellation, so no
  * cancellation-policy tier applies: the whole basis comes back, by either arm
  * (#3827, owner decision D-3813-5 — a guest's acceptance re-pricing the
