@@ -4857,23 +4857,24 @@ edit's by-hand refund).
   change's or batch edit's account credit. `bookingHasCardToRefund` alone says
   there is no card.
 - **The payment.** `seedUnevidencedCardCapture`, the one writer, records a
-  succeeded card payment with no captured rows as one captured intentless card
-  row, under the Payment lock. An edit hand-back's raise calls it, so a later
+  succeeded card payment with no captured rows as one captured intentless row,
+  under the Payment lock. An edit hand-back's raise calls it, so a later
   card capture counts beside it; the close takes the refund off non-card rows
-  first. An allocation given a journal calls it for older tasks, an edit taken
-  as account credit and a cancellation's part to check, whose dismissal records
-  no money; without one such a payment is refused.
+  first. An allocation given a journal context (every hand-back close passes
+  one) calls it for older tasks, an edit taken as account credit and a
+  cancellation's part to check, whose dismissal records no money; a caller
+  passing none is refused.
 - **The journal.** Its receipt posts with it, keyed by the row, in Stripe
   clearing for matching. Its first poster collects what the charge still owes;
-  R14 is funded from the rest. An allocation catches receipts up only on a
-  payment holding such a row.
+  R14 is funded from the rest. An allocation catches receipts up only where
+  such a row exists.
 - **The booking ledger.** The completion posts one `BANK_REFUND` line where
   the raise recorded no card (`readNoCardRefundAtRaise`), whatever was
   captured since. A dispute-held hand-back recorded a card: none. Older tasks
   read the live rule.
 - **Limits.** The receipt is dated when the row is written. A card captured
   before a hand-back's raise, or a rowless task's close (older, part to
-  check), still drops the unrecorded money from the recount (#5665). Account
+  check), drops that money from the recount (#5665). Account
   credit refuses there for a cancellation (#5661) and an edit review.
 - No new lock, key or order (`INV-LOCK-001` through `INV-LOCK-003`).
 - Proven by `edit-hand-back-no-stripe-record.test.ts`,

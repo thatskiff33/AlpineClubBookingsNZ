@@ -609,7 +609,7 @@ async function paymentTotals(): Promise<{ amountCents: number; refundedAmountCen
 
     // PR #5650 review: a part to check dismissed records no money. Its raise wrote no row and no receipt, so the
     // journal is left as it was before the raise. It is the one journal hand-back an officer may dismiss
-    // (`journalHandBackDismissal`, owner decision of 14 Nov 2026).
+    // (`journalHandBackDismissal`, owner decision of 15 Nov 2026).
     it("a paid cancel's part to check dismissed records no payment row, no receipt and no refund", async () => {
       await seed("NO_STRIPE_RECORD", { journaled: true });
       await cancel();
@@ -705,6 +705,8 @@ async function paymentTotals(): Promise<{ amountCents: number; refundedAmountCen
       } else {
         // PR #5650 review: a part to check gets its row only at its close, so a card captured before the close drops the
         // $200 from the recount and the close lands on that card (`INV-PAY-171` Limits, #5665), as for an older task.
+        // This fixture's raw captured row stands for a capture nothing holds back. A capture that races a real cancel
+        // is held back for its own refund (`readSupersededCaptureHeldBack`), and Mark paid back is then refused.
         expect(await paymentTotals()).toEqual({ amountCents: 25_000, refundedAmountCents: refundCents });
         expect((await prisma.paymentTransaction.findUniqueOrThrow({ where: { id: ADDITIONAL } })).refundedAmountCents).toBe(refundCents);
       }

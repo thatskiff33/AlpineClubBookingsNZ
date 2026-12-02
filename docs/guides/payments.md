@@ -294,9 +294,9 @@ Stripe payment to match it, so the clearing report lists it for the treasurer
 to match by hand.
 Once a change's refund task has been raised on such a booking, a later card
 payment is counted beside the first one, and marking the task paid back still
-works. A cancellation's refund task on such a booking is one to check before
-paying: the money is recorded only when it is marked paid back, so dismissing
-it records nothing.
+works. Where no change's refund task came first, a cancellation's refund task
+on such a booking is one to check before paying: the money is recorded only
+when it is marked paid back, so dismissing it records nothing.
 Three limits remain:
 
 - A refund task raised before this release, and a cancellation's task to
