@@ -59,7 +59,18 @@ async function readXeroCreditNote(creditNoteId: string) {
 export async function reconcileXeroCreditNote(creditNoteId: string) {
   const { xero, tenantId, creditNote } = await readXeroCreditNote(creditNoteId);
 
-  const canonicalAccountCreditPayments = await resolveAccountCreditPaymentsFromMemberCredits(creditNote.creditNoteID);
+  // #5233: the one rule shared with the operator's retirement of a note Xero cannot find.
+  // #4288: each stamped with its UpdatedDateUTC; F4 (#1354): merged over the outbound inputs.
+  let canonicalAccountCreditPayments: Awaited<ReturnType<typeof resolveAccountCreditPaymentsFromMemberCredits>> = [];
+  const creditNoteLinks = await creditNoteReadingLinks({
+    creditNoteId: creditNote.creditNoteID,
+    creditNoteNumber: creditNote.creditNoteNumber ?? null,
+    snapshotFor: () => xeroCreditNoteSnapshotMetadata(creditNote),
+    readAccountCreditPaymentIds: async () => {
+      canonicalAccountCreditPayments = await resolveAccountCreditPaymentsFromMemberCredits(creditNote.creditNoteID);
+      return canonicalAccountCreditPayments.map((payment) => payment.id);
+    },
+  });
   // #1925: applied-credit notes without CANCELLATION_REFUND provenance (e.g. an
   // admin-adjustment-minted remainder note) resolve to no account-credit payment
   // above. Fall back to unambiguous LOCAL provenance (precise slices + active
@@ -78,15 +89,6 @@ export async function reconcileXeroCreditNote(creditNoteId: string) {
       : await resolveAppliedCreditPaymentsFromLocalProvenance(
           creditNote.creditNoteID
         );
-  // #5233: the one rule shared with the operator's retirement of a note Xero cannot find.
-  // #4288: each stamped with its UpdatedDateUTC; F4 (#1354): merged over the outbound inputs.
-  const creditNoteLinks = await creditNoteReadingLinks({
-    creditNoteId: creditNote.creditNoteID,
-    creditNoteNumber: creditNote.creditNoteNumber ?? null,
-    snapshotFor: () => xeroCreditNoteSnapshotMetadata(creditNote),
-    accountCreditPaymentIds: canonicalAccountCreditPayments.map((payment) => payment.id),
-  });
-
   // #4447: snapshots as stored, before this event's writes replace a modification
   // note's. The retire below refuses a reading one of these already beat.
   const priorCreditNoteSnapshots = await readStoredCreditNoteSnapshots(creditNote.creditNoteID!);

@@ -129,7 +129,7 @@ async function deletedReadingLinks(input: { creditNoteId: string; paymentId: str
   });
   const own = { localModel: "Payment", localId: input.paymentId, xeroObjectType: "CREDIT_NOTE", role: input.role };
   const links = await creditNoteReadingLinks({
-    creditNoteId: input.creditNoteId, creditNoteNumber: input.number, snapshotFor, accountCreditPaymentIds: [], withoutAccountCredit: true,
+    creditNoteId: input.creditNoteId, creditNoteNumber: input.number, snapshotFor, readAccountCreditPaymentIds: async () => [], withoutAccountCredit: true,
   });
   const ownLink: XeroObjectLinkInput = {
     localModel: "Payment", localId: input.paymentId, xeroObjectType: "CREDIT_NOTE", xeroObjectId: input.creditNoteId, xeroObjectNumber: input.number,

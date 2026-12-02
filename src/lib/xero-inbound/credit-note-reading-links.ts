@@ -17,14 +17,16 @@ export async function creditNoteReadingLinks(input: {
   creditNoteId: string;
   creditNoteNumber: string | null;
   snapshotFor: (link: ResolvedXeroObjectLink) => Record<string, unknown>;
-  accountCreditPaymentIds: readonly string[];
+  /** Read beside the note's links; the retirement answers none. */
+  readAccountCreditPaymentIds: () => Promise<readonly string[]>;
   withoutAccountCredit?: boolean;
 }): Promise<XeroObjectLinkInput[]> {
   const { creditNoteId } = input;
-  const [existing, recovered, pointing] = await Promise.all([
+  const [existing, recovered, pointing, accountCreditPaymentIdsRead] = await Promise.all([
     findActiveXeroObjectLinks("CREDIT_NOTE", creditNoteId),
     recoverBookingScopedLinksFromOutboundOperations("CREDIT_NOTE", creditNoteId),
     prisma.payment.findMany({ where: { xeroRefundCreditNoteId: creditNoteId }, select: { id: true } }),
+    input.readAccountCreditPaymentIds(),
   ]);
   const related = dedupeResolvedXeroObjectLinks([...existing, ...recovered]).filter((link) => !input.withoutAccountCredit || link.role !== ACCOUNT_CREDIT_NOTE_ROLE);
   const refundPaymentIds = new Set(related.filter((link) => isRefundNoteLinkOf(link)).map((link) => link.localId));
@@ -37,7 +39,7 @@ export async function creditNoteReadingLinks(input: {
   return dedupeXeroObjectLinks([
     ...related.map(write),
     ...pointing.filter((payment) => !refundPaymentIds.has(payment.id)).map((payment) => write(paymentLink(payment.id, "REFUND_CREDIT_NOTE"))),
-    ...(input.withoutAccountCredit ? [] : input.accountCreditPaymentIds)
+    ...(input.withoutAccountCredit ? [] : accountCreditPaymentIdsRead)
       .filter((paymentId) => !accountCreditPaymentIds.has(paymentId))
       .map((paymentId) => write(paymentLink(paymentId, ACCOUNT_CREDIT_NOTE_ROLE))),
   ]);
