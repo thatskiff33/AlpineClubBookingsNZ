@@ -2588,7 +2588,9 @@ address — real page, typo, and bot probe alike — which is the configuration 
   bare boolean, each refresh reads `completedAt` alone (`readSetupCompletion`),
   and the theme, club identity and contact address are never read, not even
   when that read fails during an outage (#5352: the refresh keeps "complete"
-  without building a holding screen it would discard). An
+  without building a holding screen it would discard). The same holds while
+  setup is known incomplete: a refresh whose read fails keeps the club's themed
+  screen it already has and reads nothing else. An
   expired answer is served while one background refresh runs, so no visitor
   waits for the read (#5264: the refresh used to load the whole theme and build
   its CSS, stalling a page every 15 seconds); only a cold start waits.
@@ -2598,19 +2600,27 @@ address — real page, typo, and bot probe alike — which is the configuration 
   seconds rather than instantly.
 - **Fails CLOSED.** A cold start whose `ClubTheme` read fails or throws answers
   with the holding screen and a 503 — which is what 503 literally means. That
-  answer is not the database's, so it lives one second
+  answer is not the database's, so it first lives one second
   (`SETUP_STATE_UNANSWERED_TTL_MS`, #5352), not 15: after it the next request
   is still answered closed at once and starts the single shared retry, so a slow
-  first read on a live club does not hold the site shut for 15 seconds and a
-  slow database sees one read at a time per process. A retry whose read fails
-  again keeps the closed screen it has rather than rebuilding it each second.
+  first read on a live club does not hold the site shut for 15 seconds. Each
+  further retry the database does not answer doubles that life (1, 2, 4, 8
+  seconds, then 15), and any answer resets it. Only one read is in flight per
+  process at a time, but a hung read abandoned at the 5-second timeout can still
+  hold a database connection, so the backoff spaces those out to the normal one
+  per 15 seconds rather than one every 6. A retry whose read reports a failure
+  keeps the closed screen it has rather than rebuilding it; one that throws or
+  times out replaces it with the config-only screen (club name and contact
+  address from the club file, no theme). Either way it stays closed.
   Failing open would restore the 200-for-every-address defect under exactly the
   conditions that make it hardest to notice. **One deliberate exception
   (#5264):** once the gate has seen setup complete, a refresh whose read fails,
   throws or times out (5 seconds, `SETUP_STATE_READ_TIMEOUT_MS`) keeps serving
   the stale "complete" answer, by design, rather than closing a live club's
   website for a database blip — the same launch-state reasoning as finding F4. A refresh that
-  reads a POSITIVE "not complete" still closes the site. Note the
+  reads a POSITIVE "not complete" still closes the site, and a known "not
+  complete" whose refresh fails, throws or times out stays closed with the
+  screen it has, for the full 15 seconds. Note the
   deliberate asymmetry with the render-time fallback in
   `src/components/website/website-chrome.tsx` — `(website)/layout.tsx` until the D1
   narrowing extracted it, and now the one copy shared by both public route groups —
