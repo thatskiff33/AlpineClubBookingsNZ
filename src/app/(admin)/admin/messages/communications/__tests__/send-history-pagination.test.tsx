@@ -138,6 +138,29 @@ describe("SendHistoryCard paging", () => {
     expect(pages).toEqual(["1", "2", "2"]);
   });
 
+  it("a failed refresh after a send drops the rows it can no longer vouch for", async () => {
+    let failing = false;
+    installFetch((page) =>
+      failing
+        ? new Response(JSON.stringify({ error: "The history is unavailable." }), {
+            status: 503,
+            headers: { "Content-Type": "application/json" },
+          })
+        : envelope([send(page)], page, 40),
+    );
+    const { rerender } = render(<SendHistoryCard refreshVersion={0} />);
+    expect(await screen.findByText("Newsletter 1")).toBeInTheDocument();
+
+    failing = true;
+    rerender(<SendHistoryCard refreshVersion={1} />);
+
+    expect(await screen.findByTestId("communications-history-load-error")).toHaveTextContent(
+      "The history is unavailable.",
+    );
+    expect(screen.queryByText("Newsletter 1")).not.toBeInTheDocument();
+    expect(screen.getByText("Page 1 of 2")).toBeInTheDocument();
+  });
+
   it("never lets a slower read for a page it has left replace the list shown", async () => {
     const slow: { release?: () => void } = {};
     installFetch(async (page) => {
