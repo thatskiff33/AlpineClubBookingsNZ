@@ -44,10 +44,8 @@ function isPage(read: QueuePageState | null, filterKey: string, page: number): b
  * keys and steps back a page when a decision emptied the last one. `beginLoad`
  * marks a list read and answers whether it is still the newest, so a slower
  * response for a page or filter the officer has left never replaces the one
- * now shown: every screen that pages through this hook, bar the policy
- * exceptions panel (which guards its own reads by request id), calls it at the
- * top of its list read and checks it before each state write, error and
- * loading end.
+ * now shown: every screen that pages through this hook calls it at the top of
+ * its list read and checks it before each state write, error and loading end.
  *
  * The hook owns which page is on screen (#5361). A screen renders its rows
  * only through `rowsFor(rows)`, which hands them back only once the page now
