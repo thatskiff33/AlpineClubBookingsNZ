@@ -280,7 +280,13 @@ const refundPayable = async (bookingId: string) => (await db.memberMoneyLine.fin
       const bankRefunds = () => db.bookingLedgerLine.count({ where: { bookingId: id, kind: "BANK_REFUND" } });
       expect(await bankRefunds()).toBe(0);
       // MUTATION: answering every edit hand-back on a card payment as "no card" (the PR's first fix) posts one here.
-      await runBookingLedgerBackPost({ client: db, apply: true, bookingIds: [id] });
+      const run = await runBookingLedgerBackPost({ client: db, apply: true, bookingIds: [id] });
+      // PR #5650 review (5c): the back-post visited this booking and planned its lines. The plan holds no bank refund
+      // line, so the money the payment shows refunded stays uncovered (Stripe's side of it is not in this fixture),
+      // and it posts nothing: not a skip.
+      expect(run.outcomes).toEqual([expect.objectContaining({
+        bookingId: id, kind: "CANNOT_POST", reason: "CENSUS_WOULD_NOT_PASS", coverage: ["UNPOSTED_LEGACY_REFUND"],
+      })]);
       expect(await bankRefunds()).toBe(0);
     },
   );

@@ -4475,12 +4475,13 @@ edit's card refund debt).
   refund them by bank transfer. No card refund is promised: the journal's only
   refund payable (R05) is the task's own, no recovery row is written and
   Stripe is not asked. Xero records a refund not made through Stripe.
-- **One read decides it.** `readRefundableCardIntentId`
+- **One rule decides it.** `bookingHasCardToRefund`
   (`src/lib/refundable-card-intent.ts`) answers the settlement
   (`editReductionRefundsToCard`, in `applyPaymentAdjustments` under the
-  door's locks, and the quote's `refundByBankTransfer` label) and the debt's
-  writer (`enqueueLedgerRefundRecovery`), so they cannot disagree about a
-  payment none has changed.
+  door's locks, and the quote's `refundByBankTransfer` label). The debt's
+  writer (`enqueueLedgerRefundRecovery`) reads the intent that rule is built
+  on (`readRefundableCardIntentId`), so they cannot disagree about a payment
+  none has changed.
 - **A reserve that cannot write its debt rolls the edit back.**
   `reserveBookingModificationCardRefund` lets no edit stand on
   `NoRefundPaymentIntentError`: a refund payable is posted only with its
