@@ -292,6 +292,10 @@ task, then record the refund in Xero against the change's credit note. In the
 club's books the money the member first paid shows in Stripe clearing with no
 Stripe payment to match it, so the clearing report lists it for the treasurer
 to match by hand.
+One limit remains: if such a booking later takes another payment (a card
+payment, or a credit release paid in Xero), the app counts only that later
+payment as paid, so it offers too small a refund on a later change. Check any
+refund on such a booking against Xero before paying it.
 
 **A task raised before this release may already have been paid.** Until now
 this guide said to pay such a task and leave it open. Check the task's note,
