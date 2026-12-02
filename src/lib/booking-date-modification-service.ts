@@ -1286,7 +1286,6 @@ export async function modifyBookingDates({
       paymentStatus: booking.payment?.status ?? null,
       paymentSource: booking.payment?.source ?? null,
       paymentReference: booking.payment?.reference ?? null,
-      xeroInvoiceNumber: booking.payment?.xeroInvoiceNumber ?? null,
       xeroRefundAmountCents,
       appliedCreditGivenBackCents: payments.appliedCreditGivenBackCents,
       xeroAdditionalAmountCents,
@@ -1531,7 +1530,6 @@ async function dispatchDatePostTransactionSideEffects({
       billedToOrganiserCents: result.billedToOrganiserCents, // #4299
       unpaidAskCancelled: result.unpaidAskCancelled,
       paymentReference: result.paymentReference,
-      xeroInvoiceNumber: result.xeroInvoiceNumber,
       // #2390: same words as the edit preview and the booking history.
       promoCoverageNote: result.promoCoverage?.message ?? null,
       refundDestination,
@@ -2004,7 +2002,6 @@ export async function adminShiftBookingDates({
       guestCount: booking.guests.length,
       finalPriceCents: booking.finalPriceCents,
       paymentReference: booking.payment?.reference ?? null,
-      xeroInvoiceNumber: booking.payment?.xeroInvoiceNumber ?? null,
       paymentSource: booking.payment?.source ?? null,
       lodgeId: booking.lodgeId,
     };
@@ -2073,7 +2070,6 @@ export async function adminShiftBookingDates({
       unpaidAskCancelled: false,
       additionalPaymentMethod: undefined,
       paymentReference: result.paymentReference,
-      xeroInvoiceNumber: result.xeroInvoiceNumber,
       refundDestination: "own",
       // A shift keeps the price, so nothing is refunded.
       refundByBankTransfer: null,

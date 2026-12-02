@@ -23,19 +23,27 @@ import {
 import { useActionAttention } from "@/hooks/use-scroll-to-feedback";
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
 import {
-  ForbiddenSaveError,
+  loadRefusalFromResponse,
+  saveRefusalFromResponse,
   useSectionEditState,
 } from "@/hooks/use-section-edit-state";
 import {
   AdminViewOnlySectionBanner,
   ViewOnlyActionButton,
 } from "@/components/admin/view-only-action";
-import { apiErrorMessageFromBody, ApiRefusalError } from "@/lib/api-error-message";
+import {
+  apiErrorMessageFromBody,
+  ApiRefusalError,
+  readApiObjectOrNull,
+} from "@/lib/api-error-message";
 
 import { adminLink } from "@/lib/admin-hubs";
 
 const LOAD_FALLBACK = "Failed to load settings";
 const SAVE_FALLBACK = "Failed to save settings";
+// A bare 403 on the load: a sentence about viewing, not the raw word (#5347).
+const VIEW_FORBIDDEN_REASON =
+  "Your admin role cannot view member field settings. Membership view access is required. Refresh the page to see the latest permissions.";
 
 interface FieldsResponse {
   settings: MemberFieldsSettingsValues;
@@ -44,6 +52,17 @@ interface FieldsResponse {
 }
 
 const ENDPOINT = "/api/admin/member-fields";
+
+// The stored settings out of a 2xx reply. A body that is not the promised
+// shape shows its own sentence or `fallback`, never a parse error.
+async function settingsFrom(
+  response: Response,
+  fallback: string,
+): Promise<MemberFieldsSettingsValues> {
+  const body = (await readApiObjectOrNull(response)) as Partial<FieldsResponse> | null;
+  if (!body?.settings) throw new ApiRefusalError(apiErrorMessageFromBody(body, fallback));
+  return toDraft(body.settings);
+}
 
 /**
  * Every key the route knows, taken from the response and never from a draft
@@ -90,13 +109,10 @@ export default function AdminMemberFieldsPage() {
         credentials: "same-origin",
         signal,
       });
-      const body = (await response.json().catch(() => ({}))) as
-        | FieldsResponse
-        | { error?: string };
-      if (!response.ok || !("settings" in body)) {
-        throw new ApiRefusalError(apiErrorMessageFromBody(body, LOAD_FALLBACK));
+      if (!response.ok) {
+        throw await loadRefusalFromResponse(response, LOAD_FALLBACK, VIEW_FORBIDDEN_REASON);
       }
-      return toDraft(body.settings);
+      return settingsFrom(response, LOAD_FALLBACK);
     },
     save: async (draft) => {
       const response = await fetch(ENDPOINT, {
@@ -105,16 +121,10 @@ export default function AdminMemberFieldsPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ settings: toDraft(draft) }),
       });
-      const body = (await response.json().catch(() => ({}))) as
-        | FieldsResponse
-        | { error?: string };
-      if (!response.ok || !("settings" in body)) {
-        // A stale tab or narrowed permission maps to the shared forbidden-save
-        // copy (#1940), shown in the focused failure below.
-        if (response.status === 403) throw new ForbiddenSaveError();
-        throw new ApiRefusalError(apiErrorMessageFromBody(body, SAVE_FALLBACK));
-      }
-      return toDraft(body.settings);
+      // A bare 403 (a stale tab or narrowed permission) maps to the shared
+      // forbidden-save copy (#1940), shown in the focused failure below.
+      if (!response.ok) throw await saveRefusalFromResponse(response, SAVE_FALLBACK);
+      return settingsFrom(response, SAVE_FALLBACK);
     },
     successMessage: "Member field settings saved.",
     loadErrorFallback: LOAD_FALLBACK,

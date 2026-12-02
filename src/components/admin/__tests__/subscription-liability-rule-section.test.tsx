@@ -33,7 +33,11 @@ vi.mock("next-auth/react", () => ({
   }),
 }));
 
-import { SubscriptionLiabilityRuleSection } from "@/components/admin/subscription-liability-rule-section";
+import {
+  SUBSCRIPTION_LIABILITY_VIEW_FORBIDDEN_REASON,
+  SubscriptionLiabilityRuleSection,
+} from "@/components/admin/subscription-liability-rule-section";
+import { itWordsABareForbiddenLoad } from "@/lib/__tests__/support/failed-write-cases";
 
 /**
  * The subscription-liability section on Admin -> Subscription lockout (#5190).
@@ -448,5 +452,20 @@ describe("SubscriptionLiabilityRuleSection: age today (#5190 PR 3)", () => {
       requiredTypeAgeRule: "AGE_TIER_EXEMPTS",
       liabilityAgeSource: "CURRENT_AGE",
     });
+  });
+});
+
+describe("SubscriptionLiabilityRuleSection: a refused load (#5347)", () => {
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  itWordsABareForbiddenLoad({
+    submit: async (answer) => {
+      vi.stubGlobal("fetch", vi.fn(async () => answer()));
+      render(<SubscriptionLiabilityRuleSection />);
+    },
+    viewForbidden: SUBSCRIPTION_LIABILITY_VIEW_FORBIDDEN_REASON,
   });
 });

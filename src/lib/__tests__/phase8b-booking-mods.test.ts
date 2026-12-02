@@ -3520,7 +3520,6 @@ describe("bookingModifiedTemplate", () => {
       additionalAmountCents: 5000,
       additionalPaymentMethod: "INTERNET_BANKING",
       paymentReference: "BOOKING-IB-1",
-      xeroInvoiceNumber: "INV-1001",
       refundByBankTransfer: null,
       appliedCreditGivenBackCents: 0,
       unpaidAskCancelled: false,
@@ -3528,7 +3527,7 @@ describe("bookingModifiedTemplate", () => {
     }, CLUB_FORMAT_TEST);
 
     expect(html).toContain("additional Internet Banking payment");
-    expect(html).toContain("INV-1001");
+    expect(html).toContain("A separate invoice for this change will follow.");
     expect(html).toContain("BOOKING-IB-1");
     expect(html).toContain("Xero reconciliation confirms");
   });

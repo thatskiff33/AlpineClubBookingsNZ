@@ -54,3 +54,28 @@ export function itShowsEveryRefusal({ submit, fallback }: FailedWriteCase): void
     expect(screen.queryByText("Failed to fetch")).not.toBeInTheDocument();
   });
 }
+
+/** The reply `requireAdmin` gives a plain permission refusal: the bare word. */
+export function bareForbiddenReply(): Response {
+  return Response.json({ error: "Forbidden" }, { status: 403 });
+}
+
+/**
+ * A bare 403 on a card's LOAD shows the card's own sentence about viewing it,
+ * never the raw word "Forbidden" (#5347). `submit` renders the card with
+ * `answer` standing in for the load's reply.
+ */
+export function itWordsABareForbiddenLoad({
+  submit,
+  viewForbidden,
+}: {
+  submit: FailedWriteCase["submit"];
+  viewForbidden: string;
+}): void {
+  it("shows the card's own sentence for a bare 403 on the load, never the raw word", async () => {
+    await submit(bareForbiddenReply);
+
+    expect(await screen.findAllByText(viewForbidden)).not.toHaveLength(0);
+    expect(screen.queryByText("Forbidden")).not.toBeInTheDocument();
+  });
+}

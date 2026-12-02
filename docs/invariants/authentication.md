@@ -182,30 +182,34 @@ This file holds only the rules.
   `requireRecentAuth` in
   [`require-recent-auth.ts`](../../src/lib/require-recent-auth.ts) is the one
   check (`INV-SSOT`). Listed routes call it (`INV-AUTH-010`). While the
-  officer sign-in switch is off, the check does not read the session, and a
-  missing stamp still passes. While the switch is on, it passes only when
-  `lastAuthenticatedAt` is a finite epoch millisecond and is not older than
-  five minutes, and a missing stamp fails closed.
+  officer sign-in switch is off it passes without reading the session. While
+  on, it passes only when `lastAuthenticatedAt` is a finite epoch millisecond
+  no older than five minutes; a missing stamp fails closed.
 - **The five minutes is a security floor, not a club setting.**
 - **A password proof writes the stamp only when no authenticator factor is
-  still owed.** An email factor does not count as owed, so that password step
-  writes it and the later emailed code does not. An authenticator-app consume
-  writes it, including enrolment, and so does a passkey sign-in. An emailed
-  link, Google, a recovery code, and an emailed code do not, and none of them
-  clears a stamp already there.
-  The `jwt` callback in [`auth.ts`](../../src/lib/auth.ts) decides this from
-  server-side facts: the credentials provider, the member row after reload,
-  and the kind prefixed into the hashed two-factor challenge. A
-  reauthentication challenge still writes it. A `session.update()` payload
-  that carries the time, or a proof kind, is ignored. Each challenge is
-  server-minted, stored as a keyed hash, and bound to one member. The
-  reauthentication challenge is consumed by one status-guarded claim.
+  still owed.** An email factor is not owed. An authenticator-app or passkey
+  sign-in writes it. Enrolment (`TOTP_ENROLMENT`, `EMAIL_ENROLMENT`) writes
+  no proof time.
+  An emailed link, Google, a recovery code and an emailed code do not; none
+  clears an existing stamp. The `jwt` callback in
+  [`auth.ts`](../../src/lib/auth.ts) decides from server-side facts only,
+  including the kind prefixed into the hashed challenge. A reauthentication
+  challenge writes it. A `session.update()` payload carrying the time or a
+  proof kind is ignored. Each challenge is server-minted, stored as a keyed
+  hash and bound to one member; the reauthentication challenge is consumed by
+  one status-guarded claim.
+- **Changing a factor needs a recent proof with an existing factor**
+  (`requireEnrolmentProof`): adding one, removing a passkey, replacing
+  recovery codes. An app or passkey holder proves with it
+  (`lastFactorProvedAt`). Otherwise an emailed-code sign-in the module asked
+  for counts (`lastEmailCodeProvedAt`). A recovery code or password never
+  does. Holding no factor, a non-recovery sign-in from the last five minutes
+  passes.
 - **The confirm dialog accepts an authenticator-app code, a passkey once one
   exists (`INV-AUTH-009`), or the password only when the person has neither.**
-  An emailed code and a recovery code are never accepted there. A failed proof
-  counts toward the two-factor lockout, or the per-account password throttle
-  when the proof is the password.
-- **The confirm dialog replays the refused request once, with the same body.**
+  Never an emailed or recovery code. A failed proof counts toward the
+  two-factor lockout or the password throttle.
+- **The confirm dialog replays the refused request once, body unchanged.**
 
 ## INV-AUTH-009
 
@@ -273,31 +277,33 @@ This file holds only the rules.
 
 - **The officer requirement is recomputed on every session refresh.**
   `isOfficerTwoFactorRequired` is the only "must enrol" check. It is true only
-  when `OFFICER_SIGN_IN_ENFORCED` is on, the club policy is on, the member is not the
-  lodge kiosk, they can still sign in, and they are a Full Admin or hold a role
-  that requires it. Full Admin stays required whatever a role definition says.
-  Not required drops only that role. `twoFactorRequired` stays the club-wide
-  module and is not this rule.
-- **Only an authenticator app or a passkey satisfies it.** That check is
-  `satisfiesOfficerSecondFactor` (`INV-AUTH-009`). An emailed code does not.
+  when `OFFICER_SIGN_IN_ENFORCED` and the club policy are on, and the member is
+  a Full Admin or holds a role requiring it, is not the lodge kiosk, and can
+  still sign in. Full Admin stays required whatever a role definition says.
+  Not required drops only that role. `twoFactorRequired` is the club-wide
+  module, not this rule.
+- **Only an authenticator app or a passkey satisfies it**
+  (`satisfiesOfficerSecondFactor`, `INV-AUTH-009`); an emailed code does not.
 - **Grace starts once, on first exposure, and a reset does not start another.**
-  Resetting a required officer closes their grace. A member reset before the
-  rule reached them still gets their first grace period. The deadline is a
+  Resetting a required officer closes their grace; a member reset before the
+  rule reached them still gets their first. The deadline is a
   club civil date (`INV-DATE`). After it, only the enrolment pages, the
-  profile security card, and sign-out stay open, and a forced password
-  change, which enrolment waits for. While the release constant is off, nobody
-  is required and nothing is stamped, by a reset included. #4620 turns the
-  constant on.
+  profile security card, the confirm route (`INV-AUTH-008`) and sign-out stay
+  open, and a forced password change enrolment waits for. While the
+  release constant is off (#4620 turns it on), nobody is required and nothing
+  is stamped, not even by a reset.
 - **A required officer's app or passkey is owed at every sign-in,** module on
   or off (`signInChallengeOwed`). Only that factor or a recovery code completes
-  it; no new factor is enrolled while it is owed. The password does not write the recent-proof stamp (`INV-AUTH-008`).
+  it; nothing is enrolled while it is owed. The password writes no
+  recent-proof stamp (`INV-AUTH-008`).
 - **A required officer cannot remove their last satisfying factor.**
-  `assertLastFactorRemovable` refuses that delete. A member the rule does not
+  `assertLastFactorRemovable` refuses that delete. Anyone the rule does not
   require can still remove a passkey.
 - **A lost factor has a way back** while the club-wide module or the release
   constant is on (`factorResetAvailable`). Another Full Admin resets it after
-  their own step-up, never themselves; the member is emailed and their
-  sessions end. The operator command serves a sole Full Admin.
+  their own step-up, never their own. The member is emailed and their
+  sessions end. The operator command serves a sole Full Admin. A recovery-code
+  sign-in cannot add a factor or replace the codes (`INV-AUTH-008`).
 
 ## INV-AUTH-013
 

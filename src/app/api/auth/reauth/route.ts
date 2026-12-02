@@ -12,6 +12,7 @@ import {
 } from "@/lib/session-reauth";
 import { createPasskeyAuthenticationOptions } from "@/lib/webauthn";
 import { parseJsonRequestBody } from "@/lib/api-json";
+import { REAUTH_ROUTE_PATH } from "@/lib/recent-auth";
 
 const MEMBER_SELECT = {
   id: true,
@@ -68,7 +69,9 @@ export async function GET(request: NextRequest) {
   if (!session?.user?.id) {
     return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
   }
-  const inactiveResponse = await requireActiveSessionUser(session.user.id);
+  const inactiveResponse = await requireActiveSessionUser(session.user.id, {
+    gateRoute: { pathname: REAUTH_ROUTE_PATH, method: "GET" },
+  });
   if (inactiveResponse) {
     return inactiveResponse;
   }
@@ -93,7 +96,9 @@ export async function POST(request: NextRequest) {
   if (!session?.user?.id) {
     return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
   }
-  const inactiveResponse = await requireActiveSessionUser(session.user.id);
+  const inactiveResponse = await requireActiveSessionUser(session.user.id, {
+    gateRoute: { pathname: REAUTH_ROUTE_PATH, method: "POST" },
+  });
   if (inactiveResponse) {
     return inactiveResponse;
   }

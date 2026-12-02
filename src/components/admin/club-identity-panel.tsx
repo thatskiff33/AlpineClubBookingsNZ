@@ -13,7 +13,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { storedPostalAddress } from "@/lib/postal-address-lines";
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
 import {
-  ForbiddenSaveError,
+  saveRefusalFromResponse,
   useSectionEditState,
 } from "@/hooks/use-section-edit-state";
 import {
@@ -167,8 +167,7 @@ export function ClubIdentityPanel() {
           postalAddress: draft.postalAddress,
         }),
       });
-      if (response.status === 403) throw new ForbiddenSaveError();
-      if (!response.ok) throw new Error(SAVE_ERROR);
+      if (!response.ok) throw await saveRefusalFromResponse(response, SAVE_ERROR);
       // Re-seeded from what the SERVER stored (trimmed, blanks cleared), never
       // from the local draft.
       return toDraft((await response.json()).settings);
