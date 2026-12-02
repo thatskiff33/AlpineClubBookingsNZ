@@ -1,10 +1,19 @@
 import { must } from "@/lib/indexed-access";
 import { stripAvifMetadata } from "@/lib/image-metadata-avif";
 import { stripGifMetadata } from "@/lib/image-metadata-gif";
-import { stripJpegMetadata } from "@/lib/image-metadata-jpeg";
-import { stripPngMetadata } from "@/lib/image-metadata-png";
+import {
+  orientationSwapsSides,
+  type OrientationReading,
+} from "@/lib/image-metadata-exif";
+import { readJpegOrientation, stripJpegMetadata } from "@/lib/image-metadata-jpeg";
+import { readPngOrientation, stripPngMetadata } from "@/lib/image-metadata-png";
 import { stripSvgMetadata } from "@/lib/image-metadata-svg";
-import { stripWebpMetadata } from "@/lib/image-metadata-webp";
+import { isSvgPrefix } from "@/lib/image-metadata-svg-prefix";
+import {
+  readWebpOrientation,
+  readWebpOrientationFrom,
+  stripWebpMetadata,
+} from "@/lib/image-metadata-webp";
 
 /**
  * Shared constants and helpers for the database-backed image library
@@ -36,67 +45,6 @@ export type AllowedMediaImageContentType =
 
 const MAX_MEDIA_IMAGE_FILENAME_LENGTH = 200;
 export const MAX_MEDIA_IMAGE_ALT_TEXT_LENGTH = 280;
-
-const BOM = "﻿";
-
-function startsWithCaseInsensitive(
-  text: string,
-  search: string,
-  index: number,
-): boolean {
-  return (
-    text.slice(index, index + search.length).toLowerCase() ===
-    search.toLowerCase()
-  );
-}
-
-function skipWhitespace(text: string, index: number): number {
-  let next = index;
-  while (next < text.length && /\s/.test(must(text[next], "skipWhitespace: index within text.length"))) {
-    next += 1;
-  }
-  return next;
-}
-
-/**
- * Check whether `head` is the start of an SVG document: optionally
- * preceded by a BOM, an XML prolog, and/or comments, followed by a
- * `<svg` root element. Written as a manual scanner (rather than a single
- * regex) to avoid catastrophic backtracking on adversarial input such as
- * many repeated, unterminated `<!--` sequences.
- */
-function isSvgPrefix(head: string): boolean {
-  let index = 0;
-  if (head.startsWith(BOM, index)) {
-    index += 1;
-  }
-  index = skipWhitespace(head, index);
-
-  if (startsWithCaseInsensitive(head, "<?xml", index)) {
-    const end = head.indexOf("?>", index + 5);
-    if (end === -1) {
-      return false;
-    }
-    index = skipWhitespace(head, end + 2);
-  }
-
-  for (;;) {
-    if (!head.startsWith("<!--", index)) {
-      break;
-    }
-    const end = head.indexOf("-->", index + 4);
-    if (end === -1) {
-      return false;
-    }
-    index = skipWhitespace(head, end + 3);
-  }
-
-  if (!startsWithCaseInsensitive(head, "<svg", index)) {
-    return false;
-  }
-  const afterTag = head[index + 4];
-  return afterTag === undefined ? false : /[\s>]/.test(afterTag);
-}
 
 /**
  * Sniff the real image type from file bytes, ignoring the declared
@@ -157,8 +105,8 @@ export function detectImageContentType(
   }
 
   // SVG is text, not a binary signature: look for an <svg> root element
-  // (optionally preceded by a BOM, XML prolog, and/or comments) within the
-  // first slice of the file.
+  // (optionally preceded by a BOM, XML prolog, comments and a plain DOCTYPE)
+  // within the first slice of the file.
   const head = bytes.subarray(0, 2048).toString("utf8");
   if (isSvgPrefix(head)) {
     return "image/svg+xml";
@@ -314,33 +262,134 @@ function extractSvgDimensions(bytes: Buffer): ImageDimensions | null {
   return null;
 }
 
+function extractStoredDimensions(
+  bytes: Buffer,
+  contentType: AllowedMediaImageContentType,
+): ImageDimensions | null {
+  switch (contentType) {
+    case "image/png":
+      return extractPngDimensions(bytes);
+    case "image/gif":
+      return extractGifDimensions(bytes);
+    case "image/jpeg":
+      return extractJpegDimensions(bytes);
+    case "image/webp":
+      return extractWebpDimensions(bytes);
+    case "image/svg+xml":
+      return extractSvgDimensions(bytes);
+    default:
+      return null;
+  }
+}
+
+/** The EXIF Orientation the image is drawn with: only JPEG, PNG and WebP keep one. */
+function readOrientation(
+  bytes: Buffer,
+  contentType: AllowedMediaImageContentType,
+): OrientationReading {
+  switch (contentType) {
+    case "image/jpeg":
+      return readJpegOrientation(bytes);
+    case "image/png":
+      return readPngOrientation(bytes);
+    case "image/webp":
+      return readWebpOrientation(bytes);
+    default:
+      return null;
+  }
+}
+
 /**
- * Best-effort dimension extraction for formats where it is cheap to do
- * without an image-processing dependency. Returns null when the format
- * isn't supported (AVIF) or the bytes can't be parsed.
+ * An image's size measured from the first bytes of its file. `complete` is
+ * false when what decides the DISPLAYED size may lie past the end of `bytes`:
+ * a JPEG frame header not yet found, or an EXIF Orientation not yet reached (a
+ * WebP keeps it after the picture data). A caller reading part of a file reads
+ * more then; on a whole file, an unreached Orientation counts as upright.
+ */
+type ImageStartMeasurement = {
+  dimensions: ImageDimensions | null;
+  complete: boolean;
+};
+
+/**
+ * The size an image DISPLAYS at, from the first bytes of its file (or all of
+ * them): the stored width and height, swapped when the EXIF Orientation the
+ * cleaner keeps turns the picture a quarter turn (#5360). Browsers apply that
+ * Orientation, so the stored sides would stretch a phone portrait wherever the
+ * size is given ahead of the picture (the gallery lightbox, `<img>` width and
+ * height).
+ */
+export function measureImageStart(
+  bytes: Buffer,
+  contentType: AllowedMediaImageContentType,
+): ImageStartMeasurement {
+  let stored: ImageDimensions | null;
+  try {
+    stored = extractStoredDimensions(bytes, contentType);
+  } catch {
+    return { dimensions: null, complete: contentType !== "image/jpeg" };
+  }
+  // No try here: the Orientation readers check every bound before they read
+  // and `readExifOrientation` catches its own, so no input makes one throw
+  // (pinned by a test over every truncation and corrupted byte).
+  const orientation = readOrientation(bytes, contentType);
+  const reached = orientation !== "not-reached";
+  return {
+    dimensions: orientation === "not-reached" ? stored : displayedDimensions(stored, orientation),
+    complete: reached && (stored !== null || contentType !== "image/jpeg"),
+  };
+}
+
+/** `stored` as drawn under `orientation`: swapped by a quarter turn (#5360). */
+function displayedDimensions(
+  stored: ImageDimensions | null,
+  orientation: number | null,
+): ImageDimensions | null {
+  return stored && orientationSwapsSides(orientation)
+    ? { width: stored.height, height: stored.width }
+    : stored;
+}
+
+/**
+ * The DISPLAYED size of a WebP file of `fileLength` bytes whose start
+ * `measureImageStart` could not finish: the stored size from `start`, turned
+ * by the Orientation a chunk walk through `read` finds
+ * (`readWebpOrientationFrom`), which reads each chunk's header rather than the
+ * picture data ahead of the EXIF chunk, for at most `MAX_WEBP_CHUNK_HOPS`
+ * chunks. `read` returns fewer bytes than asked for at the end of the file; a
+ * file cut short, a walk past the cap, or a read that fails counts as upright.
+ */
+export async function measureWebpFile(
+  start: Buffer,
+  fileLength: number,
+  read: (offset: number, length: number) => Promise<Buffer>,
+): Promise<ImageDimensions | null> {
+  let stored: ImageDimensions | null;
+  try {
+    stored = extractWebpDimensions(start);
+  } catch {
+    return null;
+  }
+  let orientation: OrientationReading;
+  try {
+    orientation = await readWebpOrientationFrom(fileLength, read);
+  } catch {
+    orientation = null; // the file could not be read
+  }
+  return displayedDimensions(stored, orientation === "not-reached" ? null : orientation);
+}
+
+/**
+ * Best-effort DISPLAYED dimensions of a whole image file (see
+ * `measureImageStart`), for formats where it is cheap to do without an
+ * image-processing dependency. Returns null when the format isn't supported
+ * (AVIF) or the bytes can't be parsed.
  */
 export function extractImageDimensions(
   bytes: Buffer,
   contentType: AllowedMediaImageContentType,
 ): ImageDimensions | null {
-  try {
-    switch (contentType) {
-      case "image/png":
-        return extractPngDimensions(bytes);
-      case "image/gif":
-        return extractGifDimensions(bytes);
-      case "image/jpeg":
-        return extractJpegDimensions(bytes);
-      case "image/webp":
-        return extractWebpDimensions(bytes);
-      case "image/svg+xml":
-        return extractSvgDimensions(bytes);
-      default:
-        return null;
-    }
-  } catch {
-    return null;
-  }
+  return measureImageStart(bytes, contentType).dimensions;
 }
 
 /**

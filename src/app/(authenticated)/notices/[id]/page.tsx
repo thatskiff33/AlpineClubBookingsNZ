@@ -51,7 +51,7 @@ export default async function NoticeDetailPage({
   // so a bypass in the save path can never reach the browser as live markup.
   // The notice title above is this page's h1, so an H1 an author put in the
   // body is rendered as an h2 rather than a second level-1 heading (#4951).
-  const safeHtml = sanitizePageContentHtml(notice.bodyHtml, { underPageHeading: true });
+  const safeHtml = sanitizePageContentHtml(notice.bodyHtml, { headingPlacement: "underPageTitle" });
 
   // `publishedAt` is a real INSTANT (a nullable `DateTime`, serialised to ISO by
   // `getNoticeForMember`), so the civil day it reads as comes from the club's

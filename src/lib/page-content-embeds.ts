@@ -23,7 +23,7 @@ import { getPrivacyRetentionSettings } from "@/lib/privacy-retention-settings";
 import { describeEmailLogRetention } from "@/lib/privacy-retention-shared";
 import logger from "@/lib/logger";
 import { deriveAltFromImageSrc } from "@/lib/image-alt";
-import { extractImageDimensions } from "@/lib/media-image";
+import { measureImageStart, measureWebpFile } from "@/lib/media-image";
 import {
   embedTokenNames,
   legacySingleBraceTokenNames,
@@ -56,6 +56,11 @@ export type PhotoGalleryImageCopy = {
 export type PhotoGalleryImage = {
   src: string;
   alt: string;
+  /**
+   * The size the photo DISPLAYS at — turned by any EXIF Orientation it keeps
+   * (#5360) — as are its copies'. The lightbox sizes itself from these before
+   * the picture loads, so stored sides would stretch a phone portrait.
+   */
   width: number | null;
   height: number | null;
   /**
@@ -431,12 +436,19 @@ function normaliseGalleryDirectoryInput(value: string): string {
 // Every format's dimensions sit in its header: a JPEG's frame header follows
 // its metadata segments, at most a few tens of KB into a stripped file. This
 // bounds what a gallery render reads per photo (#4935), where it used to read
-// every original whole. Only a JPEG can push its frame header later — one
-// uploaded before metadata stripping, whose EXIF segment alone may approach
-// 64 KB — so a JPEG not resolved in the first read gets one wider read.
+// every original whole. A file not resolved in the first read reads on: a
+// JPEG uploaded before metadata stripping, whose EXIF segment alone may
+// approach 64 KB, gets one read of up to 1 MB; a WebP keeps its EXIF
+// Orientation after the picture data (#5360), so its chunk headers are walked
+// to it, a few bytes per chunk, for at most `MAX_WEBP_CHUNK_HOPS` (1,024)
+// chunks — so at most 1,026 small reads after the first, and fewer than ten
+// for a real photo. Website-sized copies never carry an Orientation (sharp
+// rotates them upright), so only an original turned by one reads past the
+// first 64 KB that way.
 const IMAGE_HEADER_READ_BYTES = 64 * 1024;
-const JPEG_HEADER_RETRY_READ_BYTES = 1024 * 1024;
+const HEADER_RETRY_READ_BYTES = 1024 * 1024;
 
+/** The size a gallery photo DISPLAYS at (`measureImageStart`), or null. */
 async function readImageFileDimensions(absPath: string) {
   const contentType = imageContentTypeForExt(
     path.extname(absPath).toLowerCase(),
@@ -446,22 +458,22 @@ async function readImageFileDimensions(absPath: string) {
   try {
     const opened = await fs.open(absPath, "r");
     handle = opened;
-    const readHeader = async (length: number) => {
-      const buffer = Buffer.alloc(length);
-      const { bytesRead } = await opened.read(buffer, 0, length, 0);
-      return {
-        dimensions: extractImageDimensions(
-          buffer.subarray(0, bytesRead),
-          contentType,
-        ),
-        filled: bytesRead === length,
-      };
+    const { size } = await opened.stat();
+    // Never more than the file holds: a WebP's chunk sizes are the file's own
+    // word, and the chunk walk asks for whole chunks.
+    const readAt = async (offset: number, length: number) => {
+      const buffer = Buffer.alloc(Math.max(0, Math.min(length, size - offset)));
+      const { bytesRead } = await opened.read(buffer, 0, buffer.length, offset);
+      return buffer.subarray(0, bytesRead);
     };
-    const first = await readHeader(IMAGE_HEADER_READ_BYTES);
-    if (first.dimensions || !first.filled || contentType !== "image/jpeg") {
+    const start = await readAt(0, IMAGE_HEADER_READ_BYTES);
+    const first = measureImageStart(start, contentType);
+    if (first.complete || start.length < IMAGE_HEADER_READ_BYTES) {
       return first.dimensions;
     }
-    return (await readHeader(JPEG_HEADER_RETRY_READ_BYTES)).dimensions;
+    if (contentType === "image/webp") return await measureWebpFile(start, size, readAt);
+    const wider = await readAt(0, HEADER_RETRY_READ_BYTES);
+    return measureImageStart(wider, contentType).dimensions;
   } catch {
     return null;
   } finally {

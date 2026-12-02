@@ -6,7 +6,8 @@ import { isMainModule } from "../lib/is-main-module.mjs";
 // #3431: this is the sole required-check bridge for independent jobs.
 // `verify` runs it with the unit-test shard defaults and, since #4425, names
 // its typecheck, lint and build jobs with `--job` (and, since #4907, the
-// real-PostgreSQL job), so one poll gates all of them; `e2e.yml`'s required
+// real-PostgreSQL job; since #5670 its four shards, with `--matrix`), so one
+// poll gates all of them; `e2e.yml`'s required
 // jobs run it with `--label`/`--count` for their matrix (#4397). The workflow
 // contract tests (require-test-shards.test.mjs) check that these names match
 // the jobs in both workflows.
@@ -26,10 +27,14 @@ export const RUN_END_GRACE_MINUTES = 5;
 
 const PENDING_STATUSES = ["queued", "in_progress", "waiting", "pending", "requested"];
 
+/** A matrix's job-name prefix, as `--label` and `--matrix` accept it: no parentheses. */
+const SHARD_LABEL = /^[A-Za-z][\w -]*$/;
+
 /**
  * A GitHub job name as `--upstream` and `--job` accept it. Parentheses are
- * allowed for `Real-PostgreSQL suites (all)` (#4907); a name is only ever
- * compared as an exact string, never built into a pattern or a command.
+ * allowed (a matrix job's name carries them; #4907 first needed them); a name
+ * is only ever compared as an exact string, never built into a pattern or a
+ * command.
  */
 export const UPSTREAM_JOB_NAME = /^[A-Za-z][\w ()-]*$/;
 
@@ -89,6 +94,17 @@ function jobSucceeded(job, what) {
   }
   if (PENDING_STATUSES.includes(job.status)) return false;
   throw new Error(`${what} has unknown status ${job.status ?? "missing"}`);
+}
+
+/**
+ * #5670: every further matrix a gate requires (`--matrix <label>`), each of
+ * `count` shards named `<label> (<i>/<count>)`, held to the same rule as the
+ * main one: every shard present once and successful; a missing or still
+ * running shard is pending, and any other conclusion, or a shard number or
+ * count that does not belong, fails at once. Pending entries carry the label.
+ */
+export function classifyMatrixJobs(jobs, matrices = [], count = EXPECTED_SHARD_COUNT) {
+  return matrices.flatMap((label) => classifyTestShardJobs(jobs, count, label).map((entry) => `${label} ${entry}`));
 }
 
 export function classifyTestShardJobs(jobs, count = EXPECTED_SHARD_COUNT, label = DEFAULT_SHARD_LABEL, upstream = [], from = 1) {
@@ -178,6 +194,7 @@ export async function requireTestShards({
   upstream = [],
   from = 1,
   required = [],
+  matrices = [],
   now = () => performance.now(),
   sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   maxQueueMinutes,
@@ -189,7 +206,11 @@ export async function requireTestShards({
   const start = now();
   while (true) {
     const jobs = await loadJobs();
-    const pending = [...classifyTestShardJobs(jobs, count, label, upstream, from), ...classifyRequiredJobs(jobs, required)];
+    const pending = [
+      ...classifyTestShardJobs(jobs, count, label, upstream, from),
+      ...classifyMatrixJobs(jobs, matrices, count),
+      ...classifyRequiredJobs(jobs, required),
+    ];
     if (pending.length === 0) return;
     if (now() - start >= maxWaitMs) {
       throw new Error(
@@ -204,19 +225,24 @@ export async function requireTestShards({
 /**
  * `--max-queue-minutes <n>` and `--max-run-minutes <n>` (required, #5222),
  * `--label <job name prefix>`, `--count <n>`, `--from <n>`, and repeatable
- * `--upstream <job name>` and `--job <job name>`; label and count default to
- * the unit-test matrix.
+ * `--upstream <job name>`, `--job <job name>` and `--matrix <job name
+ * prefix>` (#5670: another matrix of `--count` shards, all required); label
+ * and count default to the unit-test matrix.
  */
 export function parseShardGateArgs(argv) {
-  const options = { label: DEFAULT_SHARD_LABEL, count: EXPECTED_SHARD_COUNT, upstream: [], from: 1, required: [] };
+  const options = { label: DEFAULT_SHARD_LABEL, count: EXPECTED_SHARD_COUNT, upstream: [], from: 1, required: [], matrices: [] };
   for (let i = 0; i < argv.length; i += 1) {
     const flag = argv[i];
     const value = argv[i + 1];
     if (value === undefined) throw new Error(`${flag} needs a value`);
     i += 1;
     if (flag === "--label") {
-      if (!/^[A-Za-z][\w -]*$/.test(value)) throw new Error(`Invalid --label: ${value}`);
+      if (!SHARD_LABEL.test(value)) throw new Error(`Invalid --label: ${value}`);
       options.label = value;
+    } else if (flag === "--matrix") {
+      if (!SHARD_LABEL.test(value)) throw new Error(`Invalid --matrix: ${value}`);
+      if (options.matrices.includes(value)) throw new Error(`Duplicate --matrix: ${value}`);
+      options.matrices.push(value);
     } else if (flag === "--count") {
       if (!/^[1-9]\d?$/.test(value)) throw new Error(`Invalid --count: ${value}`);
       options.count = Number(value);
@@ -237,6 +263,9 @@ export function parseShardGateArgs(argv) {
     }
   }
   if (options.from > options.count) throw new Error(`--from ${options.from} is past --count ${options.count}: nothing would be checked`);
+  // A label holds no parentheses, so two labels' job names overlap only when
+  // the labels are equal: each matrix owns its jobs alone.
+  if (options.matrices.includes(options.label)) throw new Error(`--matrix ${options.label} repeats --label`);
   for (const [key, flag] of [["maxQueueMinutes", "--max-queue-minutes"], ["maxRunMinutes", "--max-run-minutes"]]) {
     if (options[key] === undefined) throw new Error(`${flag} is required`);
   }
@@ -258,8 +287,9 @@ if (isMainModule(import.meta.url)) {
         token: process.env.GITHUB_TOKEN,
       }),
     });
+    const matrices = options.matrices.map((name) => `, all ${options.count} "${name}" jobs`).join("");
     const also = options.required.length > 0 ? `, and ${options.required.map((name) => `"${name}"`).join(", ")},` : "";
-    console.log(`All ${options.count - options.from + 1} "${label}" jobs${also} passed in this run attempt.`);
+    console.log(`All ${options.count - options.from + 1} "${label}" jobs${matrices}${also} passed in this run attempt.`);
   } catch (error) {
     console.error(`::error::Shard gate for "${label}" failed: ${error.message}`);
     process.exitCode = 1;

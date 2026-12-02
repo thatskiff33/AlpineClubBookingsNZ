@@ -353,7 +353,7 @@ forms and compares them â€” and the convention lives in `docs/ARCHITECTURE.md` â
 under the page's single `<h1>`, so there is no skipped level, and the two cards
 are mutually exclusive (`DRAFT` is not a payment-owed status) so only one such
 heading is ever present. No visual change: an actual `<h2>` would have been
-picked up by `.app-theme-scope :is(h1, h2, h3, h4)` in `globals.css` and
+picked up by `.app-theme-scope :is(h1, h2, h3, h4, h5, h6)` in `globals.css` and
 restyled onto `--font-heading`, making this one card title look unlike every
 other card title on the page.
 
@@ -542,10 +542,11 @@ Not done here, and still true after it:
 Static fix, finishing the instructions item #4951 left open. An H1 an admin
 writes in the lodge instructions is now rendered as an H2, as a notice body's
 already is, on `/lodge-instructions`, `/hut-leader-instructions`, the lodge
-kiosk's instructions section and the lobby display's rules card. Each of those
-screens keeps its own one level-1 heading. That heading is drawn at heading-2
-size; nothing else changes. The stored instructions and the admin editor keep
-the H1 as written. Pinned by
+kiosk's instructions section and the lobby display's rules card, so none of
+them gains a second level-1 heading. The demoted heading is drawn at heading-2
+size; nothing else changes. Correction: the lobby display had no level-1
+heading at all until #5345 gave it one; the other screens each keep their own.
+The stored instructions and the admin editor keep the H1 as written. Pinned by
 `src/app/__tests__/instruction-screen-headings.test.tsx`, which renders each
 screen from a stored document holding an H1. Since #5345 each source those
 screens read is pinned too: the three instruction routes
@@ -553,8 +554,8 @@ screens read is pinned too: the three instruction routes
 `/api/lodge/instructions/preview`) and the lobby display state each have a
 test that the same stored H1 comes back with no level-1 heading, in
 `lodge-instructions.test.ts`, `lodge-instructions-preview-route.test.ts` and
-`lodge-display-state.test.ts` under `src/lib/__tests__/`. Those tests do not
-pin the level it lands on.
+`lodge-display-state.test.ts` under `src/lib/__tests__/`. Superseded by #5345
+below, which nests the headings one level lower and pins the levels.
 
 ## #5216 Member card titles as headings (2026-11-22)
 
@@ -887,6 +888,45 @@ Stated limits:
   h1; the server page around it only reads the officer's permissions.
 - These are DOM-level checks of roles and levels. A real screen-reader
   walkthrough stays a human manual-QA task.
+
+## #5345 Nested Instruction Headings and the Lobby Display's Heading (2026-12-02)
+
+Static fix, the owner's three decisions of 22 Nov 2026 on #5345.
+
+- **Lodge instructions.** Each screen shows a document under a level-2 section
+  title, so an author's headings now nest below it: the shallowest heading the
+  document uses renders as level 3 and deeper ones follow in step, clamped at
+  level 6. A document that starts at Heading 2 skips no level, and a gap the
+  author wrote (Heading 1 then Heading 3) stays one gap. The screens are
+  `/lodge-instructions`, `/hut-leader-instructions`, the lodge kiosk and the
+  lobby display's rules card. The kiosk's "Lodge Instructions" title, before
+  only a styled button, is now a level-2 heading with the toggle inside it. The
+  reader passes `headingPlacement: "underSectionTitle"` to the shared
+  sanitiser; a notice body keeps `"underPageTitle"`, where only an H1 moves (to
+  H2). The stored instructions and the admin editor keep what the author wrote.
+- **Lobby display.** The lodge name in the header is the wall's one level-1
+  heading, on every template and layout, and the rules and chores card titles
+  are level 2 beneath it.
+- **`/join/apply`.** "Household Members" and "Nominators" are level 3 under the
+  "Enter your details" card title, and each "Household Member N" is level 4.
+
+Pinned by `src/app/__tests__/instruction-screen-headings.test.tsx` (one test per
+instructions screen; the reader pages' whole outline, and the kiosk and rules
+card components' outlines below their section title),
+`src/app/(lodge)/lodge/kiosk/__tests__/kiosk-instructions-heading.test.tsx` (the
+kiosk page's h1 above the "Lodge Instructions" h2),
+`src/app/display/__tests__/display-screen.test.tsx` (one h1, card titles and
+instructions under it, for a template and for a layout) and
+`src/app/__tests__/join-apply-state-headings.test.tsx`. The three instruction
+routes and the lobby display state assert the level-3 and level-4 headings
+through `src/lib/__tests__/support/stored-heading-one.ts`, and
+`src/lib/__tests__/instruction-heading-styles-census.test.ts` checks that the
+three instruction stylesheets style every level the sanitiser emits.
+
+Limits: a display layout's authored body HTML is sanitised without a heading
+placement, so an H1 an admin writes there still adds a second level-1 heading
+to the wall. The display's loading, pairing and preview-denied screens have no
+heading at all.
 
 ## #5216 Club settings and setup card titles as headings (2026-12-02)
 

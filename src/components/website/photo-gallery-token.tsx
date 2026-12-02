@@ -247,6 +247,8 @@ export function PhotoGalleryToken({
         <a
           key={`${image.src}-${image.alt}-${index}`}
           href={sources.full.src}
+          // Displayed sizes (#5360): PhotoSwipe fits the picture to these
+          // before it loads, so they must already account for its rotation.
           data-pswp-width={sources.full.width ?? undefined}
           data-pswp-height={sources.full.height ?? undefined}
           className={cardClassName}

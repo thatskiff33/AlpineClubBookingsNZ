@@ -19,6 +19,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { useClubTime } from "@/components/club-time-provider";
+import { INSTRUCTION_HTML_CLASSES } from "@/components/instruction-html-classes";
 
 type InstructionDocument = {
   key: "OPEN" | "CLOSE" | "DAY_TO_DAY";
@@ -28,10 +29,6 @@ type InstructionDocument = {
   updatedAt: string | null;
 };
 
-// Shared typography for the sanitised instruction HTML (parity with the
-// login/kiosk instruction surfaces). contentHtml is sanitised server-side.
-const INSTRUCTION_HTML_CLASSES =
-  "text-base leading-7 text-foreground [&_a]:text-info-11 [&_a]:underline [&_h1]:mt-4 [&_h1]:mb-2 [&_h1]:text-2xl [&_h1]:font-bold [&_h2]:mt-4 [&_h2]:mb-2 [&_h2]:text-xl [&_h2]:font-semibold [&_h3]:mt-3 [&_h3]:mb-2 [&_h3]:text-lg [&_h3]:font-semibold [&_hr]:my-4 [&_li]:my-1 [&_ol]:my-3 [&_ol]:list-decimal [&_ol]:pl-6 [&_p]:my-2 [&_table]:my-3 [&_table]:w-full [&_table]:border-collapse [&_td]:border [&_td]:border-border [&_td]:p-2 [&_th]:border [&_th]:border-border [&_th]:bg-muted [&_th]:p-2 [&_ul]:my-3 [&_ul]:list-disc [&_ul]:pl-6";
 
 /**
  * The instructions' "last updated" stamp, projected through the club's PERSISTED
