@@ -7022,10 +7022,18 @@ by mock call order only.
 
 #### The PostgreSQL race harness: CI wiring and its probes (#1881)
 
-The opt-in PostgreSQL race harness is wired into the migration-drift job against
-its own `postgres:16-alpine` service on loopback port `55442`, database
+The opt-in PostgreSQL race harness is wired into its own CI job, `advisory-lock-races`
+("Advisory-lock race protocol", #5672), against its own `postgres:16-alpine`
+service on a loopback high port (Docker picks one from 55442 to 65535), database
 `concurrency_race_1881`. Its dedicated-URL, loopback, high-port, and name-marker
 guards remain mandatory; ordinary application databases are never valid targets.
+The job runs `concurrency-lock-races.realdb.test.ts` and nothing else, in parallel
+with `migration-drift`, which keeps the other race suites on a race service of its
+own. It blocks a merge through `verify`'s same-attempt poll (`--job`), not as a
+status context of its own, so it has no job-level `if:`, `needs:` or
+`continue-on-error`; `race-protocol-ci-job.test.ts` pins that. The move changed
+no lock, key, order or test body. The same file also runs in the real-PostgreSQL
+shards (#5670), which report later.
 Alongside scratch-table lock/CAS probes, the harness seeds the migrated
 application schema and races the real group-settlement failure writer against a
 locked PaymentIntent re-point, proving a stale webhook cannot fail the new

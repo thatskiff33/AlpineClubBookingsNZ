@@ -306,14 +306,20 @@ does **not** apply sharding in this version, so comparing four `list` outputs
 would falsely suggest every file runs four times.
 
 The required `Migration drift check` also runs the opt-in PostgreSQL race
-proofs. Its dedicated service binds only to loopback, and Docker selects an
-available host port from 55442–65535 rather than requiring port 55442 to be
-free. The workflow validates the resolved URL with the existing race-database
-guard before migration, then shares it through `CONCURRENCY_RACE_DATABASE_URL`;
-the seeded ledger-history database derives its URL from that same endpoint.
-Missing or unsafe endpoint metadata fails the job. Port-range exhaustion or
-service startup failure also stays a failure; neither skips nor passes the
-real database checks.
+proofs, except the advisory-lock race protocol itself
+(`concurrency-lock-races.realdb.test.ts`), which has the job `Advisory-lock race
+protocol` (`advisory-lock-races`, #5672) so it runs in parallel with the drift
+job. That job blocks a merge through `verify`'s poll (`--job`), never a status
+context of its own; `race-protocol-ci-job.test.ts` fails when it is skipped,
+conditional, advisory, not named by `verify`, or without its own race service.
+Each of the two jobs has a dedicated service that binds only to loopback, and
+Docker selects an available host port from 55442–65535 rather than requiring
+port 55442 to be free. The workflow validates the resolved URL with the existing
+race-database guard before migration, then shares it through
+`CONCURRENCY_RACE_DATABASE_URL`; the seeded ledger-history database derives its
+URL from that same endpoint. Missing or unsafe endpoint metadata fails the job.
+Port-range exhaustion or service startup failure also stays a failure; neither
+skips nor passes the real database checks.
 
 ## Coverage and mutation testing of the money modules
 
@@ -2297,7 +2303,8 @@ and fails when a file on that shard's list is missing from it, passed no test,
 or skipped any: a suite whose gate is unset skips green otherwise. The seed suite
 (`booking-ledger-history-seed`) is quarantined because
 `scripts/booking-ledger-seed-gate.sh` runs it against a database of its own. The
-per-file steps in `migration-drift` and `data-migration-verification` stay: they
+per-file steps in `migration-drift` and `data-migration-verification` stay, and
+so does the protocol job's run of `concurrency-lock-races.realdb.test.ts`: they
 report sooner, inside their own required checks. A flaky suite now blocks every
 pull request, so quarantine it with its issue rather than loosening the no-skip
 check.
