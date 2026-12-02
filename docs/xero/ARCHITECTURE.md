@@ -2280,7 +2280,12 @@ before deploy; #5466).**
   refunds more in total than it was paid. Example: card A's $50 edit note
   paid $50 of bank B's $400 invoice, and Stripe refunded nothing on A. A
   reads $0, B reads $50. Both cancelled: A's $400 card refund and B's $350
-  bank refund are the $750 paid. **The cost:** B cancelled alone reads $50
+  bank refund are the $750 paid. The same holds for a bank-transfer anchor
+  already refunded in full (the third lane decision, 2 Dec 2026): bank A paid
+  $400 and was refunded $400 under its refund note, and its $50 edit note paid
+  $50 of B's invoice; A's links read $450, its clamp keeps $400, and B reads
+  $50. A partial cap splits the note: Stripe refunded $20 of card A's $50
+  note, so A reads $20 and B $30. **The cost:** B cancelled alone reads $50
   refunded, so its member is paid $350, not $400, and the treasurer returns
   the other $50 by hand.
 - **Any other note** (not an edit's, or one whose anchors name two bookings or

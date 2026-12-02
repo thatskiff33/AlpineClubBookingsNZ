@@ -3533,8 +3533,11 @@ pnpm run xero:shared-note-owner-report --json # the same, machine-readable
    and the credit notes that made it a candidate. The output names members'
    payments, so never post it publicly.
 2. **Check each in Xero.** An edit's note belongs to the booking its edit was
-   raised for; where that booking was paid by card and Stripe never refunded
-   the note, it counts on the booking whose invoice it paid. A booking
+   raised for. The part that booking's payment cannot show counts on the
+   booking whose invoice the note paid: a card payment Stripe never refunded
+   the note on, or a bank transfer already refunded in full (booking A, $400
+   by bank, refunded in full, its $50 note on booking B's invoice: A stays at
+   $400 and B shows $50). A booking
    cancelled at the old figure may have been refunded too much or too little.
 3. **Decide with the owner.** The report corrects nothing, and there is no
    repair: each stored total moves at its payment's next recount. Any refund

@@ -10,8 +10,12 @@ It lists each payment whose refunded total or status the new rule changes,
 with its figure under the old rule, under the new rule and as stored now, and
 the credit notes involved. The new rule counts a Xero credit note that reaches
 two bookings' payments once: a booking edit's note on the payment of the
-booking it was raised for, and, where that booking was paid by card and Stripe
-never refunded the note, on the booking whose invoice it paid. The report can
+booking it was raised for, and the part that payment cannot show on the booking
+whose invoice the note paid. A payment cannot show it when it was paid by card
+and Stripe never refunded the note, or paid by bank transfer and already
+refunded in full. Bank example: booking A ($400, bank transfer) was refunded in
+full, and its $50 edit note paid $50 of booking B's invoice; A stays at $400
+refunded and B now shows $50 refunded. The report can
 be run any time after the deploy: a payment a Xero sync has already moved is
 still listed. Review the list with the treasurer, checking each payment in
 Xero. Correct nothing automatically: the report changes nothing, each stored

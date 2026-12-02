@@ -563,6 +563,26 @@ let refundCreatedSeconds = 0;
       await inbound(SHARED_NOTE, SHARED_CENTS, [[B.invoice, SHARED_CENTS]]);
     }
 
+    it("MUTATION D2 for a bank payment refunded in full (the third decision): A stays at $400 and B shows the $50 A's clamp leaves out", async () => {
+      await seedBankClampOnA();
+      // MUTATION: give the spill only to a card anchor (skip `spilledNoteCents` when the anchor is a bank transfer) and B reads 0.
+      expect(await refunded()).toEqual({ A: PAID_CENTS, B: SHARED_CENTS });
+      expect(await linkedCents()).toEqual({ A: PAID_CENTS + SHARED_CENTS, B: SHARED_CENTS });
+      // B cancelled: the $350 its member paid goes back, so B reads $400 and the club pays out $750 against $750 taken.
+      await cancelB();
+      expect(await refunded()).toEqual({ A: PAID_CENTS, B: PAID_CENTS });
+    });
+
+    it("MUTATION D2 with a partial card cap: Stripe refunded $20 of card A's $50 note, so A reads $20 and B the other $30", async () => {
+      await seedPayments({ A: "STRIPE", B: "INTERNET_BANKING" });
+      await stripeRefunded(A, [["re_race_5466_a_part", PART_CENTS]]);
+      await linkAsEditNote(EDIT_A, SHARED_NOTE, SHARED_CENTS);
+      await inbound(SHARED_NOTE, SHARED_CENTS, [[B.invoice, SHARED_CENTS]]);
+      // MUTATION: spill the note's whole amount instead of what the cap left out (`spilledNoteCents`) and B reads 5000.
+      expect(await refunded()).toEqual({ A: PART_CENTS, B: SHARED_CENTS - PART_CENTS });
+      expect(await linkedCents()).toEqual({ A: SHARED_CENTS, B: SHARED_CENTS - PART_CENTS });
+    });
+
     it("MUTATION (the follow-on reaches a note counted at $0): A's edit note cancelled with its allocation left on takes the spill off bank B at A's next recount", async () => {
       await seedBankClampOnA();
       expect(await refunded()).toEqual({ A: PAID_CENTS, B: SHARED_CENTS });
