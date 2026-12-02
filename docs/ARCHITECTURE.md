@@ -770,8 +770,8 @@ baseline, from 253 unclassified titles to none. At zero, `headingLevel` became
 required by `CardTitle`'s type, and
 `src/components/ui/__tests__/card-title-classification-census.test.ts` now
 fails any title in production code that omits it, naming the line, so the
-rule holds even if the type were loosened. There is no baseline to raise: a new card title says its level, or `"none"`, when it is
-written.
+rule holds even if the type were loosened. There is no baseline to raise: a
+new card title says its level, or `"none"`, when it is written.
 
 A screen's heading test asserts its outline with
 `src/lib/__tests__/support/heading-outline.ts`: exactly one named level-1
