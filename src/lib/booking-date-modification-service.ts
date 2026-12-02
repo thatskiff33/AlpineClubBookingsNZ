@@ -1,4 +1,5 @@
 import { assertEditQuotedFigures, unchangedPriceQuotedFigures, type EditQuotedFigures } from "@/lib/edit-quoted-figures";
+import { readEditQuotedFigures, settledAsQuoted } from "@/lib/edit-quoted-figures-read";
 import { queueOrganiserExtraForChange } from "@/lib/organiser-extra-invoice-queue";
 import { paidByOrganiserInternetBanking } from "@/lib/group-organiser-paid";
 import { postStoredBookingConfirmationLedgerLines } from "@/lib/booking-ledger-confirmation-sync";
@@ -728,15 +729,13 @@ export async function modifyBookingDates({
       });
     }
 
-    // Settle the date change through the same policy-based machinery the batch
-    // modify path uses (#1024). netCharge folds the change fee into the price
-    // delta, so the cancellation-policy tier is applied to the fee-adjusted
-    // reduction and the member must choose card vs credit. Previously this
-    // path refunded the full Math.abs(netAmount) with no policy tier, letting a
-    // member shorten a booking inside the cancellation window and recover more
-    // than cancelling or removing guests for the same nights would return.
+    // Settle the date change through the same policy-based machinery the batch modify path
+    // uses (#1024). netCharge folds the change fee into the price delta, so the cancellation-
+    // policy tier is applied to the fee-adjusted reduction and the member must choose card vs
+    // credit. Previously this path refunded the full Math.abs(netAmount) with no policy tier,
+    // letting a member shorten a booking inside the cancellation window and recover more than
+    // cancelling or removing guests for the same nights would return.
     const netChargeCents = priceDiffCents + changeFeeCents;
-    assertEditQuotedFigures(input.quotedFigures, { newFinalPriceCents, priceDiffCents, changeFeeCents, netChargeCents });
     // #3954: the unpaid ask, read ONCE for this edit and handed to both the
     // options and the save, so a capture between two reads cannot split them.
     const reduction = await readReductionAgainstUnpaidAsk(tx, booking, netChargeCents);
@@ -747,13 +746,14 @@ export async function modifyBookingDates({
       db: tx, // locked transaction; see `CancellationPolicyDb`
       todayAtClub,
     });
+    const boundFigures = input.quotedFigures && await readEditQuotedFigures(tx, { booking, price: { newFinalPriceCents, priceDiffCents, changeFeeCents, netChargeCents }, reduction, settlementOptions, todayAtClub, quoted: input.quotedFigures }); // `INV-MOD-062`, `-064`: price and split, before any settlement; read only with a quote
     if (settlementOptions?.requiresSettlementMethod && !settlementMethod) {
       throw new ApiError(
         "Choose a refund or account credit before saving",
         400,
       );
     }
-    const payments = await applyPaymentAdjustments(tx, {
+    const payments = settledAsQuoted(boundFigures, await applyPaymentAdjustments(tx, {
       booking,
       priceDiffCents,
       changeFeeCents,
@@ -762,7 +762,7 @@ export async function modifyBookingDates({
       settlementMethod,
       todayAtClub,
       format,
-    });
+    }));
     const {
       refundAmountCents,
       accountCreditAmountCents,

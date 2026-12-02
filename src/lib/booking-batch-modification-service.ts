@@ -1,4 +1,5 @@
-import { assertEditQuotedFigures, type EditQuotedFigures } from "@/lib/edit-quoted-figures";
+import type { EditQuotedFigures } from "@/lib/edit-quoted-figures";
+import { readEditQuotedFigures, settledAsQuoted } from "@/lib/edit-quoted-figures-read";
 import { queueOrganiserExtraForChange } from "@/lib/organiser-extra-invoice-queue";
 import { paidByOrganiserInternetBanking } from "@/lib/group-organiser-paid";
 import { isUnpaidConfirmedWholeLodge } from "@/lib/booking-payment-flow";
@@ -662,7 +663,7 @@ export async function modifyBookingBatch({
     assertFinishedStayCorrectionCall({
       hasCallerTransaction: Boolean(callerTx && preTransaction),
       actorRole: actor.role,
-      adminOverride: Boolean(input.adminOverride),
+      adminOverride: Boolean(input.adminOverride), quotedFigures: input.quotedFigures !== undefined, // #5516 review: none on a correction
     });
   }
   if (callerTx && !preTransaction) {
@@ -1393,13 +1394,11 @@ export async function modifyBookingBatch({
       db: tx,
       todayAtClub: moneyTierDay,
     });
-    // #4924 (`INV-MOD-062`): the save settles only the figures the member was
-    // shown. Compared on the post-lock re-read, after every figure is final and
-    // before anything leaves the transaction: the promo writes above roll back
+    // #4924, #5516 (`INV-MOD-062`, `INV-MOD-064`): the save settles only the figures the
+    // member was shown, price and split. Compared on the post-lock re-read, after every figure
+    // is final and before anything leaves the transaction: the promo writes above roll back
     // with the refusal, and nothing durable or external has run yet.
-    // `netChargeCents` is the pre-offset figure the preview reports.
-    const quotedFigures = { newFinalPriceCents, priceDiffCents, changeFeeCents, netChargeCents };
-    assertEditQuotedFigures(input.quotedFigures, quotedFigures);
+    const quotedFigures = await readEditQuotedFigures(tx, { booking, price: { newFinalPriceCents, priceDiffCents, changeFeeCents, netChargeCents }, reduction, settlementOptions, todayAtClub: moneyTierDay, quoted: input.quotedFigures });
     if (settlementOptions?.requiresSettlementMethod && !input.settlementMethod) {
       throw new BookingModificationSettlementMethodRequiredError();
     }
@@ -1478,7 +1477,8 @@ export async function modifyBookingBatch({
       rosterDatesAlreadyLocked: true,
     });
 
-    const payments = await applyPaymentAdjustments(tx, {
+    // #5516 (`INV-MOD-064`): the give-back's own locked re-read is held to the bound figure too.
+    const payments = settledAsQuoted(input.quotedFigures && quotedFigures, await applyPaymentAdjustments(tx, {
       booking,
       priceDiffCents,
       changeFeeCents,
@@ -1495,7 +1495,7 @@ export async function modifyBookingBatch({
       changeFeeRecordedByCaller: feeAddedToAmountOwed,
       // #3980: an officer approves a correction again rather than retrying it.
       ...(finishedStayCorrection ? { primaryInvoiceRaisedMessage: FINISHED_STAY_INVOICE_RAISED_MESSAGE } : {}),
-    });
+    }));
     if (feeAddedToAmountOwed) {
       // Owner decision (7 Oct 2026, "Add fee to amount owed"): recorded where
       // the pay steps read it, claimed against the invoice link this edit read
