@@ -147,7 +147,11 @@ describe("#3949 review round 4: no refund to the organiser is raised while the g
   function groupTx(childStatus: string, groupStatus: string) {
     return {
       ...tx(),
-      booking: { findUnique: vi.fn(async () => ({ status: childStatus, parentBookingId: "organiser-1" })) },
+      booking: {
+        findUnique: vi.fn(async () => ({ status: childStatus, parentBookingId: "organiser-1" })),
+        // #5290 review: an appeal's raise records whether a card could carry it (`bookingNoCardRefundAtRaiseContext`).
+        findUniqueOrThrow: vi.fn(async () => ({ ...ORGANISER_PAID, payment: { id: "pay-1", source: "INTERNET_BANKING", stripePaymentIntentId: null } })),
+      },
       groupBooking: { findUnique: vi.fn(async () => ({ status: groupStatus })) },
     };
   }

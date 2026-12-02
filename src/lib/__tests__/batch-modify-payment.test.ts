@@ -4231,6 +4231,8 @@ describe("PUT /api/bookings/[id]/modify", () => {
       store: tx,
       // #4872: no live superseded capture here, so nothing is held back.
       heldBackByTransaction: new Map(),
+      // #5290: the edit's journal, for an intentless card row's receipt.
+      journal: expect.objectContaining({ currency: "NZD" }),
     });
 
     await Promise.resolve();
