@@ -1461,39 +1461,19 @@ describe("tracked citation source extensions", () => {
     // number. Misleading a grep by one — which density then catches — is the
     // smallest lie this test can tell. See this file's fixture rule above.
     //
-    // THEREFORE THIS NUMBER MOVES UP WHENEVER AN INV-MOD INVARIANT SHIPS, and
-    // whoever ships one has to move it. Being one above the maximum is the whole
-    // fixture: the moment the planted id becomes a real invariant it RESOLVES,
-    // the audit reports nothing, and this case fails with a bare "expected 1,
-    // got 0" that says nothing about why. The assertion below turns that into a
-    // readable failure, and it was earned — INV-MOD-027 shipped and this case
-    // went red on a branch whose author had no reason to look here. It went red
-    // a second time when #2789 split INV-MOD-027 and INV-MOD-028 into
-    // INV-MOD-029..054, which is the same lesson at scale: a split mints a
-    // whole range, so re-read this number after one.
-    // Moved up by the fourth `main`-into-epic sync: `main`'s #3219/#3257
-    // settle-time re-price rule arrived stacked inside INV-MOD-038 and was given
-    // its own id, INV-MOD-055, so the planted id had been taken. Stage 3 then
-    // allocated INV-MOD-056 for stored build-up selection. One above the
-    // maximum, and no further, exactly as the note above requires.
-    // Moved up again by #3497, which shipped INV-MOD-057: cancellable statuses
-    // have one home and the member-facing doors read a named subset of it.
-    // Moved up again by #3530 (2a), which shipped INV-MOD-058: an edit stores
-    // its delta as lines and every reader reads those rows.
-    // Moved up again by #3029, which shipped INV-MOD-059: a booking guest's
-    // dietary/allergy value is a snapshot seeded once and carried by identity.
-    // Moved up again by #4036, which shipped INV-MOD-060: an ordinary price
-    // ask's door and its recovery replay send one Stripe request.
-    // Moved up again by #4101, which shipped INV-MOD-061: an edit's card refund
-    // and its recovery replay send one Stripe request.
-    // Moved up again by #4924, which shipped INV-MOD-062: an edit settles only
-    // the figures its preview showed the member.
-    // Moved up again by fork triyder/AlpineClubBookingsNZ#133, which shipped INV-MOD-063: an officer's
-    // work-party correction on a started stay, and its Remove.
-    const planted = "INV-MOD-064";
-    // The precondition the fixture rests on. When this fails, `planted` has been
-    // taken by a real invariant: move it up one, and no further.
-    expect(files.get("docs/DOMAIN_INVARIANTS.md")).not.toContain(planted);
+    // Derived from the index, not pinned: one above the real INV-MOD maximum.
+    // A pinned number had to move up by hand whenever an INV-MOD invariant
+    // shipped, and went red on branches whose author had no reason to look here
+    // (INV-MOD-027, the #2789 split into INV-MOD-029..054, and every id up to
+    // #5516's INV-MOD-064). Deriving it keeps the fixture "one above, no further"
+    // without anyone having to remember it.
+    const index = files.get("docs/DOMAIN_INVARIANTS.md");
+    const maxMod = Math.max(
+      ...[...index.matchAll(/INV-MOD-(\d{3})/g)].map((m) => Number(m[1])),
+    );
+    const planted = `INV-MOD-${String(maxMod + 1).padStart(3, "0")}`;
+    // The precondition the fixture rests on: the derived id is unused.
+    expect(index).not.toContain(planted);
     files.set(ledger, files.get(ledger).replace("INV-MOD-026", planted));
 
     // Derived, not pinned: any row inserted above it by an unrelated PR would

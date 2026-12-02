@@ -48,6 +48,7 @@ vi.mock("@/lib/cancellation", async (importOriginal) => ({
 const { applyPaymentAdjustments, calculateModificationSettlementOptions } = await import("@/lib/booking-modify-settlement");
 const { noReductionAgainstUnpaidAsk } = await import("@/lib/additional-ask-reduction");
 const { calculateDualRefundAmounts } = await import("@/lib/cancellation");
+const { reductionCardBasisCents } = await import("@/lib/booking-modify-settlement-options");
 const { previewPaidReductionCreditGiveBackCents } = await import("@/lib/booking-modify-credit-give-back");
 const { calculateCancellationPreview } = await import("@/lib/policies/booking-route-decisions");
 const { cancelAppliedCreditBaseCents } = await import("@/lib/booking-payment-state");
@@ -348,6 +349,27 @@ describe("#3809: a booking paid by card AND credit gets back what an all-card on
     expect(cardRefundAmountCents).toBe(allCardCents);
     // The member key and the mirror come before the Payment row's other writes.
     expect(paymentUpdate).toHaveBeenCalledWith({ where: { id: "payment_1" }, data: { creditAppliedCents: 10_000 - givenBackCents } });
+  });
+
+  it("MUTATION (#5516 review, INV-SSOT): the settled give-back reads the options' card basis, as the bound preview figure does", async () => {
+    credit.policy = TIERS["100%"];
+    credit.applied = 10_000;
+    const booking = creditPaidBooking({ payment: MIXED });
+    const sized = await calculateModificationSettlementOptions({ reduction: noReductionAgainstUnpaidAsk(-15_000),
+      booking, netChargeCents: -15_000, db: NO_HAND_BACKS as never, todayAtClub: TODAY,
+    });
+    // Options sized on a smaller basis than the cash: the settlement must not re-derive its own.
+    const settlementOptions = { ...sized!, basisAmountCents: 8_000, cardRefundAmountCents: 8_000, accountCreditAmountCents: 8_000 };
+    const result = await applyPaymentAdjustments(tx, { reduction: noReductionAgainstUnpaidAsk(-15_000),
+      booking, priceDiffCents: -15_000, changeFeeCents: 0, settlementOptions, settlementMethod: "card", todayAtClub: TODAY, format: CLUB_FORMAT_TEST,
+    });
+    const previewed = await previewPaidReductionCreditGiveBackCents({
+      booking, ownerMemberId: "member_1", reductionCents: 15_000,
+      cardBasisCents: reductionCardBasisCents(settlementOptions), todayAtClub: TODAY, db: NO_HAND_BACKS as never,
+    });
+
+    expect(result.appliedCreditGivenBackCents).toBe(7_000);
+    expect(result.appliedCreditGivenBackCents).toBe(previewed);
   });
 
   it("MUTATION: Xero, card election: the card refund's note and an allocated account-credit note of its own - one note names one method", async () => {
