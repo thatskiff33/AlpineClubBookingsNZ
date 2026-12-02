@@ -18,7 +18,8 @@ import { PLAYWRIGHT_TEST_FILE, parseE2eShard } from "./e2e-spec-shard.mjs";
 
   The census reads only what it understands: a matrix key other than `shard`,
   an unexpanded `${{ }}`, a `playwright-args` other than `--project=<name>`,
-  or a string (glob) pattern in the config fails instead of being guessed at.
+  a string (glob) pattern, a project with its own `testDir`, or a top-level
+  `testMatch`/`testIgnore` in the config fails instead of being guessed at.
 */
 
 const ROOT = path.resolve(__dirname, "..", "..");
@@ -88,6 +89,9 @@ async function loadConfig(run: BrowserRun): Promise<PlaywrightTestConfig> {
   vi.stubEnv("E2E_MULTI_LODGE", run.multiLodge);
   vi.stubEnv("E2E_EXCLUDE_SPECS", "");
   const { default: config } = await import("../../playwright.config");
+  // Top-level patterns would apply to every project; this census does not model them.
+  if (config.testMatch !== undefined || config.testIgnore !== undefined) throw new Error(`${run.label}: the census does not read a top-level testMatch/testIgnore`);
+  if (path.resolve(config.testDir ?? "") !== path.resolve(E2E_DIR)) throw new Error(`${run.label}: the config's testDir is not e2e/`);
   return config;
 }
 
@@ -120,6 +124,7 @@ function regexps(value: Project["testMatch"] | Project["testIgnore"], fallback: 
 /** The spec files one project picks up: Playwright tests both patterns against the absolute path. */
 function projectFiles(project: Project, files: string[], label: string): string[] {
   const what = `${label} [${project.name}]`;
+  if (project.testDir !== undefined) throw new Error(`${what}: the census does not read a project's own testDir`);
   const match = regexps(project.testMatch, [PLAYWRIGHT_TEST_FILE], what);
   const ignore = regexps(project.testIgnore, [], what);
   return files.filter((file) => match.some((re) => re.test(file)) && !ignore.some((re) => re.test(file)));
