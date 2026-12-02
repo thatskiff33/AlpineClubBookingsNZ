@@ -338,7 +338,7 @@ const buildAdminNavSections = (clubToday: CalendarDate): NavSection[] => [
   {
     label: "Setup & Configuration",
     items: [
-      { href: "/admin/setup", label: "Setup", icon: ListChecks },
+      { ...adminLink("setup"), icon: ListChecks },
       { href: "/admin/modules", label: "Modules", icon: Puzzle },
       {
         href: "/admin/security",

@@ -69,6 +69,13 @@ export declare const RETIRED_FORMAT_CONSTANT_ARMS: readonly string[];
 export declare const ENVIRONMENT_FORMAT_ARMS: readonly string[];
 /** #5399: the caller-IP header-read arm, as bare selectors. */
 export declare const CLIENT_IP_HEADER_ARMS: readonly string[];
+/** #5499: the NEXTAUTH_URL direct-read arm, as bare selectors. */
+export declare const APP_ORIGIN_ENV_ARMS: readonly string[];
+/** #5499: the modules allowed to read NEXTAUTH_URL itself, each with its reason. */
+export declare const APP_ORIGIN_ENV_READERS: ReadonlyArray<{
+  readonly file: string;
+  readonly reason: string;
+}>;
 export declare const CLUB_FORMAT_GUARD_ARMS: {
   readonly requiredParameter: readonly string[];
 };

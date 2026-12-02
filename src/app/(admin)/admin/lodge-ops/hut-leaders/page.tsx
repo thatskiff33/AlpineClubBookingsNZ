@@ -980,7 +980,7 @@ export default function HutLeadersPage() {
       {lodgeScopeReady && !unassignedLoadError && unassignedDates.length > 0 && (
         <Card className="border-warning/20 bg-warning-muted">
           <CardHeader className="pb-2">
-            <CardTitle className="flex items-center gap-2 text-base text-warning">
+            <CardTitle headingLevel={2} className="flex items-center gap-2 text-base text-warning">
               <CalendarDays className="h-5 w-5" />
               Upcoming nights with no {hutLeaderLabel.toLowerCase()} staying ({unassignedDates.length})
             </CardTitle>

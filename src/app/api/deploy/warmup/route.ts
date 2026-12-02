@@ -21,6 +21,7 @@ import {
   type WarmupGateReport,
 } from "@/lib/deploy/warmup-report";
 import { runWarmup } from "@/lib/deploy/warmup-run";
+import { configuredAppOrigin } from "@/config/app-origin";
 
 /**
  * The pre-cutover warm-up gate (#2566, owner decision Option 4).
@@ -180,22 +181,16 @@ function readExpectedRelease(
  * domain.
  */
 function resolvePublicHost(): { host: string } | { problem: string } {
-  const raw = process.env.NEXTAUTH_URL?.trim();
+  const origin = configuredAppOrigin();
 
-  if (!raw) {
+  if (!origin) {
     return {
       problem:
-        "NEXTAUTH_URL is not set in this container, so the warm-up cannot render pages for the production host.",
+        "NEXTAUTH_URL is not set in this container, or is not a usable http(s) URL, so the warm-up cannot render pages for the production host.",
     };
   }
 
-  try {
-    return { host: new URL(raw).host };
-  } catch {
-    return {
-      problem: `NEXTAUTH_URL ("${raw}") is not a usable URL, so the warm-up cannot render pages for the production host.`,
-    };
-  }
+  return { host: new URL(origin).host };
 }
 
 /**

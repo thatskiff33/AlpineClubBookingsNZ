@@ -106,7 +106,7 @@ function readinessMessage(params: {
   // enabled until a real OAuth verify passes (the enable-gate in
   // PUT /api/admin/modules), so an ENABLED googleLogin is already configured +
   // verified — there is no env var to check here. Setup + verification live on
-  // the in-app wizard (/admin/google/setup).
+  // the in-app Google sign-in setup wizard.
 
   // Google Analytics configuration is DB-only since #2573 (measurement ID, consent
   // banner mode and message), and `NEXT_PUBLIC_GA_MEASUREMENT_ID` was removed from
