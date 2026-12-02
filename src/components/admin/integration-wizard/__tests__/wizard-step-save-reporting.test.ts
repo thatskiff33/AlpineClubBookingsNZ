@@ -55,9 +55,9 @@ describe("every wizard step reports its save to the shell (#4410)", { timeout: C
     expect(users.sort()).toEqual([
       "src/app/(admin)/admin/finance/xero/setup/xero-completion-steps.tsx",
       "src/app/(admin)/admin/finance/xero/setup/xero-wizard-steps.tsx",
-      "src/app/(admin)/admin/google/setup/google-wizard-steps.tsx",
       "src/app/(admin)/admin/lodge-ops/display/setup/display-wizard-steps.tsx",
-      "src/app/(admin)/admin/stripe/setup/stripe-wizard-steps.tsx",
+      "src/app/(admin)/admin/settings/google/setup/google-wizard-steps.tsx",
+      "src/app/(admin)/admin/settings/stripe/setup/stripe-wizard-steps.tsx",
       "src/app/(admin)/admin/system/backups/setup/backup-wizard-steps.tsx",
     ]);
   });

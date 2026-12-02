@@ -84,7 +84,7 @@ export interface FinanceSyncHealthSourceData {
 }
 
 const XERO_ADMIN_HREF = adminHref("xero");
-const MAPPINGS_HREF = "/admin/setup/finance";
+const MAPPINGS_HREF = adminHref("setup-finance");
 
 const STATEMENT_KIND_LABELS: Record<FinanceMonthlyStatementKind, string> = {
   PROFIT_AND_LOSS: "Profit and loss",

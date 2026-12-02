@@ -453,7 +453,7 @@ const EMAIL_AUDIT_DEFAULTS_BASE = {
   },
   "admin-server-version-paused": {
     "defaultSubject": "Alpine Central Server version differs - syncing is paused",
-    "defaultBody": "Central Server Version\n\nA daily notice while syncing with the Alpine Central Server is paused.\n\n{{serverVersionNote}}\n\nThis site is built for server version {{serverVersionExpected}}; the server reports {{serverVersionActual}}.\n\nOpen Alpine Central Server setup: {{BASE_URL}}/admin/alpine-server/setup"
+    "defaultBody": "Central Server Version\n\nA daily notice while syncing with the Alpine Central Server is paused.\n\n{{serverVersionNote}}\n\nThis site is built for server version {{serverVersionExpected}}; the server reports {{serverVersionActual}}.\n\nOpen Alpine Central Server setup: {{BASE_URL}}" + adminHref("alpine-server-setup")
   },
   "admin-maintenance-report": {
     "defaultSubject": "Maintenance report: {{lodgeName}}",
