@@ -179,9 +179,10 @@ second ask for the same money. Not recorded means not raised.
   that save gets the `EDIT_FIGURES_REQUIRED` reload refusal.
 - A finished-stay correction (untiered give-back) refuses figures at entry.
 - A work-party correction (`INV-MOD-063`) hands the edit no figures. It binds
-  the offset and what actually settles (the method, refund, credit and
-  give-back) after the edit, in the same transaction, so a refusal rolls the
-  settlement back.
+  the offset, the edit's `quotedRefundRoute` and what actually settles (the
+  method, refund, credit and give-back) after the edit, in the same
+  transaction, so a refusal rolls the settlement back. A dispute hold refuses
+  it outright.
 - Enforced by `booking-modify-quoted-figures.test.ts`, the
   `modify-quoted-figures` route suite, `work-party-booking-correction-guards.test.ts`,
   the panel's `edit-booking-panel-price-changed` suite, and
