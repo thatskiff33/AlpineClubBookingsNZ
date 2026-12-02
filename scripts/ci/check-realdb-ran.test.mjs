@@ -5,7 +5,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { unexercisedRealdbFiles } from "./check-realdb-ran.mjs";
-import { realdbFilesToRun } from "./realdb-files.mjs";
+import { realdbFilesForShard, realdbFilesToRun } from "./realdb-files.mjs";
 import { CENSUS_TIMEOUT_MS } from "../../src/test/census-timeout.ts";
 
 const root = path.resolve(import.meta.dirname, "..", "..");
@@ -16,7 +16,7 @@ const result = (file, ...statuses) => ({
   assertionResults: statuses.map((status) => ({ status })),
 });
 
-describe("the realdb-all job's did-it-really-run check (#4458)", () => {
+describe("the realdb-all shards' did-it-really-run check (#4458)", () => {
   it("accepts files whose tests all ran", () => {
     const report = { testResults: [result(A, "passed", "passed"), result(B, "passed")] };
     expect(unexercisedRealdbFiles(report, [A, B], root)).toEqual([]);
@@ -81,5 +81,33 @@ describe("the realdb-all job's did-it-really-run check (#4458)", () => {
     expect(bad.status).toBe(1);
     expect(bad.stderr).toContain(`${files[0]}: no test passed`);
     expect(run().status).toBe(2);
+  }, CENSUS_TIMEOUT_MS);
+
+  it("with --shard, checks that shard's own list and fails a report from another shard (#5670)", () => {
+    const share = (index) => realdbFilesForShard({ index, total: 4 });
+    const dir = mkdtempSync(path.join(tmpdir(), "realdb-ran-shard-"));
+    const write = (name, files) => {
+      const report = path.join(dir, name);
+      writeFileSync(report, JSON.stringify({ testResults: files.map((file) => result(file, "passed")) }));
+      return report;
+    };
+    const run = (...args) =>
+      spawnSync(process.execPath, [path.join(import.meta.dirname, "check-realdb-ran.mjs"), ...args], {
+        encoding: "utf8",
+      });
+    const second = write("shard-2.json", share(2));
+    const ok = run(second, "--shard", "2/4");
+    expect(ok.status).toBe(0);
+    expect(ok.stdout).toContain(`All ${share(2).length} real-PostgreSQL files (--shard 2/4) ran`);
+    // Shard 3 checked against shard 2's report: every one of its files is missing.
+    const crossed = run(second, "--shard", "3/4");
+    expect(crossed.status).toBe(1);
+    expect(crossed.stderr).toContain(`${share(3)[0]}: not in the Vitest report`);
+    // A shard's report checked against the whole list fails on the other shards' files.
+    expect(run(second).status).toBe(1);
+    // A bad shard, or a flag where the report belongs, is a usage error, never a pass.
+    for (const args of [[second, "--shard", "5/4"], [second, "--shard"], [second, "--bogus"], ["--shard", "2/4"]]) {
+      expect(run(...args).status, args.join(" ")).toBe(2);
+    }
   }, CENSUS_TIMEOUT_MS);
 });

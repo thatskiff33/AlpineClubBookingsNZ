@@ -470,9 +470,9 @@ export function JoinApplyPageClient({
                 <div className="space-y-4 rounded-xl border border-brand-ridge/20 bg-brand-snow/70 p-4">
                   <div className="flex items-center justify-between gap-4">
                     <div>
-                      <h2 className="font-heading text-xl font-semibold text-brand-charcoal">
+                      <h3 className="font-heading text-xl font-semibold text-brand-charcoal">
                         Household Members
-                      </h2>
+                      </h3>
                       <p className="text-sm text-brand-deep/70">
                         Add any household members included in this application.
                       </p>
@@ -498,9 +498,9 @@ export function JoinApplyPageClient({
                           className="space-y-4 rounded-lg border border-brand-ridge/20 bg-card p-4"
                         >
                           <div className="flex items-center justify-between gap-4">
-                            <h3 className="font-medium text-brand-charcoal">
+                            <h4 className="font-medium text-brand-charcoal">
                               Household Member {index + 1}
-                            </h3>
+                            </h4>
                             <Button
                               type="button"
                               variant="ghost"
@@ -650,9 +650,9 @@ export function JoinApplyPageClient({
 
                 <div className="space-y-4 rounded-xl border border-brand-ridge/20 bg-brand-snow/70 p-4">
                   <div>
-                    <h2 className="font-heading text-xl font-semibold text-brand-charcoal">
+                    <h3 className="font-heading text-xl font-semibold text-brand-charcoal">
                       Nominators
-                    </h2>
+                    </h3>
                     <p className="text-sm text-brand-deep/70">
                       Enter the email addresses of two active, paid-up{" "}
                       {club.name}

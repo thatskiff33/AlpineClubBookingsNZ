@@ -7,7 +7,7 @@ import { PLAYWRIGHT_RESULTS_FILE } from "./playwright-results-file.mjs";
 afterEach(() => { vi.unstubAllEnvs(); vi.resetModules(); });
 
 it("runs only the member, booking and payment specs on a phone before the setup gate", async () => {
-  vi.stubEnv("E2E_SHARD", "1/3");
+  vi.stubEnv("E2E_SHARD", "1/4");
   const { default: config } = await import("../../playwright.config");
   const mobile = config.projects?.find((project) => project.name === "mobile");
   expect(mobile?.use?.isMobile).toBe(true);
@@ -22,8 +22,8 @@ it("runs only the member, booking and payment specs on a phone before the setup 
   expect(config.projects?.find((project) => project.name === "pre-setup")?.dependencies).toContain("mobile");
 });
 
-it("does not repeat mobile on another shard", async () => {
-  vi.stubEnv("E2E_SHARD", "2/3");
+it.each(["2/4", "3/4", "4/4"])("does not repeat mobile on shard %s", async (shard) => {
+  vi.stubEnv("E2E_SHARD", shard);
   const { default: config } = await import("../../playwright.config");
   expect(config.projects?.some((project) => project.name === "mobile")).toBe(false);
 });

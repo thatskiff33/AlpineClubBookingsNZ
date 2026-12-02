@@ -520,7 +520,7 @@
   color: #f6f8f7;
 }
 
-.website-theme :is(h1, h2, h3, h4, [data-website-heading="true"]) {
+.website-theme :is(h1, h2, h3, h4, h5, h6, [data-website-heading="true"]) {
   font-family: var(--website-heading-font);
   letter-spacing: -0.035em;
 }
@@ -1127,7 +1127,7 @@
    (0,1,1); the earlier .website-theme heading rule is (0,2,0), so a website-themed
    subtree nested in an app scope (e.g. the site-style preview) keeps its own
    heading font regardless of source order. */
-.app-theme-scope :is(h1, h2, h3, h4) {
+.app-theme-scope :is(h1, h2, h3, h4, h5, h6) {
   font-family: var(--font-heading);
 }
 

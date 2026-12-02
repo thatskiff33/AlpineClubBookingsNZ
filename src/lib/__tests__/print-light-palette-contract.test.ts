@@ -609,7 +609,7 @@ function listComponentFiles(path: string): string[] {
 //                              above. `ui/card.tsx` is where #2146 actually
 //                              originated, so this root is not optional.
 //
-// The last two entries are individual shared components that render on a
+// The last three entries are individual shared modules that render on a
 // printable page without living in one of the trees above. They are NOT
 // equivalent to each other:
 //
@@ -638,9 +638,13 @@ function listComponentFiles(path: string): string[] {
 //   picker. So no print root renders it *today* — but it is a shared picker one
 //   report screen away from doing so, and the cost of listing it is nil.)
 //
+// - `instruction-html-classes.ts` — LOAD-BEARING (#5345). The class string for
+//   the printed lodge-instructions HTML moved here from the two instruction
+//   roots above, which both import it, so it is scanned with them.
+//
 // Listing them here rather than leaning on the census is deliberate: the
-// census's only remedy is `NON_PRINTABLE_DARK_UTILITY_FILES`, and adding either
-// of these two to that list would be a false claim — each renders visible markup
+// census's only remedy is `NON_PRINTABLE_DARK_UTILITY_FILES`, and adding any
+// of these three to that list would be a false claim — each renders visible markup
 // on a page an operator can print.
 const PRINTABLE_SURFACE_ROOTS = [
   "src/app/(finance)",
@@ -653,6 +657,7 @@ const PRINTABLE_SURFACE_ROOTS = [
   "src/components/ui",
   "src/components/admin/date-range-controls.tsx",
   "src/components/lodge-select.tsx",
+  "src/components/instruction-html-classes.ts",
 ];
 
 // Intentionally EMPTY, like `THEMED_NEUTRAL_ALLOWLIST` in
