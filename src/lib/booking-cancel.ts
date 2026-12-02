@@ -60,6 +60,7 @@ import {
   refundPaymentTransactions,
   PartialRefundError,
   type RefundAllocationSlice,
+  seedUnevidencedCardCapture,
 } from "@/lib/payment-transactions";
 import {
   buildBookingCancellationRefundMetadata,
@@ -1960,6 +1961,10 @@ async function performBookingCancellation(
       await postRefundObligation(tx, journal, { bookingId, scope: "cancellation", id: bookingId, amountCents: plannedCardRefundCents,
         origin: "APP", actorMemberId: sessionUserId, debtorRead: "booking-row" });
     }
+    // #5290 (PR #5650 review): a hand-back raised on card money Stripe has no record of (in practice the card
+    // shortfall's) records that money as a captured row with its receipt now, as an edit's raise does, so a card
+    // captured before the close is counted beside it. Writes nothing on any other payment.
+    if (manualRefundTaskId !== null || cardShortfall !== null) await seedUnevidencedCardCapture(tx, journal, payment.id);
 
     // #2576 §6. Cancellation is the first change class the owner names, and it
     // is the one that removes attendance outright: cancelling the booking a

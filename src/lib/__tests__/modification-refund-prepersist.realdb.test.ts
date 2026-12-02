@@ -37,6 +37,7 @@ const ADDITIONAL = "race-4992-additional";
 const STAYING = "race-4992-staying";
 const LEAVING = "race-4992-leaving";
 const PROMO = "race-4992-promo";
+const LATE_INTENT = "pi_race_5290_late_capture";
 const TODAY = new Date("2026-07-01T00:00:00.000Z");
 const N1 = new Date("2026-09-01T00:00:00.000Z");
 const N2 = new Date("2026-09-02T00:00:00.000Z");
@@ -292,7 +293,7 @@ async function paidBackOnce(taskId: string, cents = 10_000): Promise<void> {
 }
 
 /** #5290: in the journal, the hand-back's refund payable is paid in full from the card receipt, booked to Stripe clearing. */
-async function journalCleared(taskId: string, cents = 10_000): Promise<void> {
+async function journalCleared(taskId: string, cents = 10_000, clearingReceipts: readonly number[] = [20_000]): Promise<void> {
   const signed = (lines: Array<{ side: string; amountCents: number }>) => lines.reduce((sum, line) => sum + (line.side === "DEBIT" ? line.amountCents : -line.amountCents), 0);
   expect(signed(await prisma.memberMoneyLine.findMany({ where: { bookingId: BOOKING, account: "REFUND_PAYABLE" }, select: { side: true, amountCents: true } }))).toBe(0);
   const state = await prisma.$transaction((tx) => application.readMemberMoneyApplicationState(tx, BOOKING));
@@ -302,8 +303,21 @@ async function journalCleared(taskId: string, cents = 10_000): Promise<void> {
   expect(await prisma.$transaction((tx) => money.readBookingReceiptCensus(tx, PAYMENT))).toEqual([]);
   // The owner decision (22 Nov 2026): card money Stripe has no record of is a receipt in Stripe clearing, to be matched.
   expect(await prisma.paymentTransaction.count({ where: { paymentId: PAYMENT, source: "STRIPE", stripePaymentIntentId: null, status: { in: ["SUCCEEDED", "PARTIALLY_REFUNDED", "REFUNDED"] } } })).toBe(1);
-  const receipt = await prisma.memberMoneyLine.findMany({ where: { bookingId: BOOKING, account: "STRIPE_CLEARING", side: "DEBIT" }, select: { amountCents: true } });
-  expect(receipt).toEqual([{ amountCents: 20_000 }]);
+  const receipts = await prisma.memberMoneyLine.findMany({ where: { bookingId: BOOKING, account: "STRIPE_CLEARING", side: "DEBIT" }, select: { amountCents: true } });
+  expect(receipts.map((line) => line.amountCents).sort((a, b) => a - b)).toEqual([...clearingReceipts].sort((a, b) => a - b));
+}
+
+/** PR #5650 review: a card top-up captured through Stripe with its own intent, by the real capture writer and its receipt. */
+async function captureLateCard(cents: number): Promise<void> {
+  await prisma.paymentTransaction.create({ data: {
+    id: ADDITIONAL, paymentId: PAYMENT, kind: "ADDITIONAL", source: "STRIPE", amountCents: cents, status: "PENDING", stripePaymentIntentId: LATE_INTENT,
+  } });
+  await ledgerRows.markPaymentIntentTransactionSucceeded({ paymentIntentId: LATE_INTENT, amountCents: cents, journal: JOURNAL });
+}
+
+/** The payment's total taken and refunded. */
+async function paymentTotals(): Promise<{ amountCents: number; refundedAmountCents: number }> {
+  return prisma.payment.findUniqueOrThrow({ where: { id: PAYMENT }, select: { amountCents: true, refundedAmountCents: true } });
 }
 
 (RUN ? describe : describe.skip)("#4992 edit refund debt survives the post-commit crash window — real PostgreSQL", { timeout: 60_000 }, () => {
@@ -520,6 +534,7 @@ async function journalCleared(taskId: string, cents = 10_000): Promise<void> {
       await handedBackWithNoCardDebt();
       const taskId = await markPaidBack();
       await paidBackOnce(taskId);
+      expect(await paymentTotals()).toEqual({ amountCents: 20_000, refundedAmountCents: 10_000 });
       if (shape.journaled) await journalCleared(taskId);
       else expect(await prisma.memberMoneyLine.count({ where: { bookingId: BOOKING } })).toBe(0);
     });
@@ -610,6 +625,36 @@ async function journalCleared(taskId: string, cents = 10_000): Promise<void> {
       expect(await prisma.manualRefundTask.findUniqueOrThrow({ where: { id: taskId } })).toMatchObject({ status: "COMPLETED" });
       expect(await prisma.bookingLedgerLine.findMany({ where: { bookingId: BOOKING, kind: "BANK_REFUND" }, select: { amountCents: true } }))
         .toEqual([{ amountCents: -refundCents }]);
+      // PR #5650 review (item 1): the raise (the cancel's too) recorded the $200, so the capture is counted beside it.
+      expect(await paymentTotals()).toEqual({ amountCents: 45_000, refundedAmountCents: refundCents });
+      expect((await prisma.paymentTransaction.findUniqueOrThrow({ where: { id: ADDITIONAL } })).refundedAmountCents).toBe(0);
+    });
+
+    /*
+     * PR #5650 review (item 1): the raise writes the intentless row for the $200 Stripe has no record of, with its
+     * receipt, so a card top-up captured before the close is counted beside it, never instead of it (the recount
+     * derives the amount from captured rows). The close takes the $100 off that row, so the top-up's own card refund
+     * is never capped by it. A top-up smaller than the task, larger, and none.
+     */
+    it.each([0, 5_000, 25_000])("a %i-cent card capture after the raise: Mark paid back closes it, and the capture keeps its own refund", async (captureCents) => {
+      await seed("NO_STRIPE_RECORD", { journaled: true });
+      await remove("card");
+      // MUTATION: not seeding at the raise leaves no row here; a smaller top-up then makes the close refuse.
+      expect(await prisma.paymentTransaction.count({ where: { paymentId: PAYMENT, source: "STRIPE", stripePaymentIntentId: null, status: "SUCCEEDED" } })).toBe(1);
+      if (captureCents > 0) await captureLateCard(captureCents);
+      expect(await paymentTotals()).toEqual({ amountCents: 20_000 + captureCents, refundedAmountCents: 0 });
+      const taskId = await markPaidBack();
+      expect(await paymentTotals()).toEqual({ amountCents: 20_000 + captureCents, refundedAmountCents: 10_000 });
+      await paidBackOnce(taskId);
+      await journalCleared(taskId, 10_000, captureCents > 0 ? [20_000, captureCents] : [20_000]);
+      if (captureCents === 0) return;
+      // MUTATION: allocating the close newest first puts the $100 on the top-up, and this refund is capped short of it.
+      await prisma.$transaction((tx) => ledgerRows.recordStripeRefundsAgainstTransaction({
+        paymentId: PAYMENT, paymentTransactionId: ADDITIONAL, store: tx,
+        refunds: [{ id: "re_race_5290_late", amount: captureCents, currency: "nzd", status: "succeeded", payment_intent: LATE_INTENT }],
+      }));
+      expect((await prisma.paymentTransaction.findUniqueOrThrow({ where: { id: ADDITIONAL } })).refundedAmountCents).toBe(captureCents);
+      expect(await paymentTotals()).toEqual({ amountCents: 20_000 + captureCents, refundedAmountCents: 10_000 + captureCents });
     });
 
     // Review of #5290 (item 9): account credit is the member's other choice, and the same row holds it.

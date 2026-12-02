@@ -25,6 +25,7 @@ import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
 import { enqueueEditFinancialReviewRefundRecovery } from "@/lib/payment-recovery";
 import { applyLocalRefundAllocation, lockPaymentForRefundedTotal } from "@/lib/payment-transactions";
 import { readSupersededCaptureHeldBack } from "@/lib/superseded-capture-hold-back";
+import { nonCardCapturedCharges } from "@/lib/cancel-card-refund-shortfall-settle";
 import { readCapacityRaceStripeRefundedForTask } from "@/lib/capacity-race-refunded-total-correction";
 // A settlement write's refusal, as the operator reads it (#3827 split it out).
 import { settlementWriteRefusal } from "@/lib/manual-refund-task-settlement-refusal";
@@ -396,10 +397,14 @@ export async function resolveManualRefundTask(
           // #4872: after the credit give-back (member ledger first); also covers a card-shortfall check part's fall-through.
           await lockPaymentForRefundedTotal(tx, settlementRoute.paymentId);
           heldBack = await readSupersededCaptureHeldBack(tx, settlementRoute.paymentId);
+          // #5290 (PR #5650 review): money that went back by bank comes first off the charges no card refund can carry
+          // (the intentless row its raise wrote), never off a card captured since, whose own refund it would cap.
+          const preferTransactionIds = settlementRoute.cardShortfall?.preferTransactionIds
+            ?? (noCardRefundWillPost ? (await nonCardCapturedCharges(tx, settlementRoute.paymentId)).map((row) => row.id) : undefined);
           handBackFunding = (await applyLocalRefundAllocation({ // #4516 (M4d): the receipts it consumed fund the R14
             paymentId: settlementRoute.paymentId,
             amountCents: settlementRoute.refundCents,
-            store: tx, preferTransactionIds: settlementRoute.cardShortfall?.preferTransactionIds, onlyTransactionIds: settlementRoute.cardShortfall?.onlyTransactionIds, // #4097, #4154
+            store: tx, preferTransactionIds, onlyTransactionIds: settlementRoute.cardShortfall?.onlyTransactionIds, // #4097, #4154
             heldBackByTransaction: heldBack.byTransaction, journal, // #5290: an intentless row's receipt posts before R14
           })).map((placed) => placed.transactionId);
         }

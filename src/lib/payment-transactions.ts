@@ -262,10 +262,8 @@ export function legacyBackfillRows(
  * card payment with no captured rows, else null: captured, PRIMARY, no intent,
  * the payment's own figures. Uncaptured rows (an unpaid ask, a failed attempt)
  * do not stop it. The backfill runs first, so a captured legacy charge already
- * has its row and the payment's amount is all primary money. The allocator
- * writes it only where the booking has no card to refund
- * (`bookingHasCardToRefund`), under the Payment lock, and posts its receipt in
- * the same transaction; never a reconcile.
+ * has its row and the payment's amount is all primary money. Written only by
+ * `seedUnevidencedCardCapture`, with its receipt; never a reconcile.
  */
 export function unevidencedCardCaptureRow(
   payment: NonNullable<Awaited<ReturnType<typeof loadPaymentWithTransactions>>>,
@@ -283,6 +281,44 @@ export function unevidencedCardCaptureRow(
     paymentMethodId: payment.stripePaymentMethodId ?? undefined,
     reason: UNEVIDENCED_CARD_CAPTURE_REASON,
   };
+}
+
+/**
+ * #5290 (PR #5650 review): does the payment hold card money Stripe has no record of, as a captured row naming no
+ * intent (`unevidencedCardCaptureRow`'s, or one written before it)? Only then does an allocation with a journal catch
+ * the payment's receipts up: an ordinary card payment's receipts are its capture writers' to post.
+ */
+export function holdsIntentlessCardCapture(
+  payment: { transactions: ReadonlyArray<{ source: PaymentSource; stripePaymentIntentId: string | null; status: Parameters<typeof isCapturedTransactionStatus>[0] }> },
+): boolean {
+  return payment.transactions.some((row) => row.source === PaymentSource.STRIPE && !row.stripePaymentIntentId && isCapturedTransactionStatus(row.status));
+}
+
+/**
+ * #5290 (`INV-PAY-169`, PR #5650 review): write a card payment's intentless captured row
+ * (`unevidencedCardCaptureRow`) and post its receipt, in the caller's transaction, under the Payment row lock;
+ * returns the row's id, or null where none is written. Only where the booking has no card to refund
+ * (`bookingHasCardToRefund`) and the payment has no captured row yet. The ONE writer of that row: a hand-back's
+ * raise calls it, so a card captured before the close lands beside the money it records instead of replacing it in
+ * the recount (`reconcilePaymentAggregates` derives the amount from captured rows); the allocator calls it for a
+ * task raised before this. The receipt books in Stripe clearing and collects what the charge still owes.
+ */
+export async function seedUnevidencedCardCapture(
+  db: Prisma.TransactionClient,
+  journal: BookingJournalContext,
+  paymentId: string,
+): Promise<string | null> {
+  await lockPaymentForRefundedTotal(db, paymentId);
+  const payment = await ensurePaymentTransactionsBackfilled(db, paymentId);
+  const row = payment ? unevidencedCardCaptureRow(payment) : null;
+  if (!payment || !row) return null;
+  const booking = await db.booking.findUniqueOrThrow({ where: { id: payment.bookingId }, select: { organiserSettled: true, parentBookingId: true } });
+  if (await bookingHasCardToRefund(db, { ...booking, payment })) return null;
+  const { id } = await db.paymentTransaction.create({ data: row, select: { id: true } });
+  // The recount writes the row's booking-ledger capture line, which the receipt is posted from.
+  await reconcilePaymentAggregatesUnderLock(db, paymentId);
+  await postBookingReceipts(db, journal, { paymentId, decision: { transactionIds: [id], collect: true } });
+  return id;
 }
 
 export async function ensurePaymentTransactionsBackfilled(
@@ -1863,24 +1899,17 @@ export async function applyLocalRefundAllocation({
   heldBackByTransaction?: ReadonlyMap<string, number>; // #4866: a cancellation's (`readSupersededCaptureHeldBack`)
   /**
    * #5290 (`INV-PAY-169`): present, a payment whose booking has no card to refund and no captured rows first gets
-   * its intentless row (`unevidencedCardCaptureRow`), and every receipt on the payment is caught up here, that row's
-   * collected. Absent, such a payment is refused as before.
+   * its intentless row with its receipt (`seedUnevidencedCardCapture`; a task raised before this release), and a
+   * payment already holding such a row has its receipts caught up. Absent, such a payment is refused as before.
    */
   journal?: BookingJournalContext;
   store?: PaymentStore;
 }): Promise<ReadonlyArray<{ transactionId: string; cents: number }>> {
   return withStoreTransaction(store, async (db) => {
     await lockPaymentForRefundedTotal(db, paymentId);
-    let payment = await ensurePaymentTransactionsBackfilled(db, paymentId);
+    const seededId = journal ? await seedUnevidencedCardCapture(db, journal, paymentId) : null;
+    const payment = await ensurePaymentTransactionsBackfilled(db, paymentId);
     if (!payment) throw new Error("Payment not found");
-    const unevidenced = journal ? unevidencedCardCaptureRow(payment) : null;
-    let seededId: string | null = null;
-    if (unevidenced && !(await bookingHasCardToRefund(db, {
-      ...(await db.booking.findUniqueOrThrow({ where: { id: payment.bookingId }, select: { organiserSettled: true, parentBookingId: true } })), payment,
-    }))) {
-      seededId = (await db.paymentTransaction.create({ data: unevidenced, select: { id: true } })).id;
-      payment = (await loadPaymentWithTransactions(db, paymentId))!;
-    }
 
     const preferredRank = (id: string) =>
       preferTransactionIds.includes(id) ? preferTransactionIds.indexOf(id) : preferTransactionIds.length;
@@ -1918,11 +1947,9 @@ export async function applyLocalRefundAllocation({
     }
 
     await reconcilePaymentAggregates({ paymentId, store: db });
-    // #5290: the seeded row's receipt books in Stripe clearing and collects what the charge still owes, in this
-    // transaction, so no row exists without its receipt; any other unbridged receipt on the payment catches up.
-    if (journal) {
-      await postBookingReceipts(db, journal, { paymentId, ...(seededId ? { decision: { transactionIds: [seededId], collect: true } } : {}) });
-    }
+    // #5290: a row seeded here posted its receipt with it. On a payment that already held card money Stripe has no
+    // record of, its receipt catches up here (the first poster collects); no other payment's receipts are posted here.
+    if (journal && !seededId && holdsIntentlessCardCapture(payment)) await postBookingReceipts(db, journal, { paymentId });
     return consumed;
   });
 }

@@ -283,6 +283,8 @@ vi.mock("@/lib/payment-transactions", async (importOriginal) => ({
   reconcilePaymentAggregates: mocks.reconcilePaymentAggregates,
   recordInternetBankingPaymentTransaction:
     mocks.recordInternetBankingPaymentTransaction,
+  // #5290 (PR #5650 review): the raise's intentless-row writer; the realdb suites prove what it writes.
+  seedUnevidencedCardCapture: vi.fn(async () => null),
 }));
 
 vi.mock("@/lib/internet-banking-hold-payment-evidence", () => ({

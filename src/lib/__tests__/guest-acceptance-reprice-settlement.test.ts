@@ -61,6 +61,8 @@ vi.mock("@/lib/payment-transactions", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/payment-transactions")),
   planStripeRefundAllocation: mockPlanStripeRefundAllocation,
   refundPaymentTransactions: h.refundPaymentTransactions,
+  // #5290 (PR #5650 review): the raise's intentless-row writer; the realdb suites prove what it writes.
+  seedUnevidencedCardCapture: vi.fn(async () => null),
 }));
 // #4516 (M4d): the hand-back's R05 is the journal's (`member-money-refunds.realdb.test.ts` proves R05); here, that the raise asks for it.
 vi.mock("@/lib/member-money/doors", async (importOriginal) => ({

@@ -28,6 +28,7 @@ import { GroupCancelInProgressError, groupCancelInProgress } from "@/lib/group-c
 import { disputedEditRefundHandBackReason, editRefundHandBackReason, refundRequestHandBackReason } from "@/lib/manual-refund-task-copy";
 import { paymentDisputedCaptureCents, type HoldingDispute } from "@/lib/stripe-dispute-hold";
 import { noCardRefundAtRaiseContext } from "@/lib/hand-back-no-card-refund-at-raise";
+import { seedUnevidencedCardCapture } from "@/lib/payment-transactions";
 
 /**
  * #3827 (owner decision D-3813-6, `INV-PAY-117`): AN EDIT'S REFUND THAT THE
@@ -165,6 +166,9 @@ export async function raiseEditRefundHandBackIfOwed(
   if (params.journal && task.amountCents) {
     await postHandBackObligation(tx, params.journal, { bookingId, taskId: task.id, amountCents: task.amountCents, origin: "APP", actorMemberId: params.actorMemberId ?? null, debtorRead: "booking-row" });
   }
+  // #5290 (PR #5650 review): raised because no card could carry it, the card money Stripe has no record of gets its
+  // captured row and receipt now, so a card captured before the close is counted beside it, never instead of it.
+  if (params.journal && payee === "member" && !adjusted.refundHeldForDispute) await seedUnevidencedCardCapture(tx, params.journal, paymentId);
   return true;
 }
 
