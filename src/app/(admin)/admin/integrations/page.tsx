@@ -15,7 +15,7 @@ import { AnalyticsIntegrationCard } from "@/components/admin/analytics-integrati
 import { canViewAdminHrefWithMatrix } from "@/lib/admin-permissions";
 import { loadEffectiveModuleFlags } from "@/lib/module-settings";
 import { getIntegrationsNeedingReentry } from "@/lib/integration-credentials";
-import { loadAdminSetupPermissionMatrix } from "@/app/(admin)/admin/setup/permission-matrix";
+import { loadAdminSetupPermissionMatrix } from "@/app/(admin)/admin/settings/setup/permission-matrix";
 import { adminHref, getAdminPage } from "@/lib/admin-hubs";
 
 // Each card is titled with its setup page's registry label, the name the

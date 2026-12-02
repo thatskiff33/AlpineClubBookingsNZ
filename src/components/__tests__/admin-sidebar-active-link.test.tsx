@@ -83,11 +83,11 @@ describe("the sidebar's active link over a moved hub", () => {
     stubPendingCounts();
   });
 
-  it("PREMISE: the Finance, Website, Rules, Help & system, Messages & email, Bookings, Members and Lodge hubs have moved, and nothing else has", () => {
+  it("PREMISE: the Finance, Website, Rules, Help & system, Messages & email, Bookings, Members and Lodge hubs and Club settings' setup pages and wizards have moved, and nothing else has", () => {
     const moved = ADMIN_PAGES.filter((page) => page.moved);
     expect(moved.length).toBeGreaterThan(0);
     expect(new Set(moved.map((page) => page.hub))).toEqual(
-      new Set(["finance", "website", "rules", "system", "messages", "bookings", "members", "lodge-ops"]),
+      new Set(["finance", "website", "rules", "system", "messages", "bookings", "members", "lodge-ops", "settings"]),
     );
     expect(moved.find((page) => page.id === "payments")?.hubPath).toBe(
       "/admin/finance/payments",
@@ -143,6 +143,11 @@ describe("the sidebar's active link over a moved hub", () => {
     ["Hut Leaders' hub URL", "/admin/lodge-ops/hut-leaders", ["Hut Leaders"]],
     ["the roster print sheet's hub URL", "/admin/lodge-ops/roster/2026-07-01/print", ["Chore Roster"]],
     ["Lodge Maintenance's hub URL", "/admin/lodge-ops/maintenance-reports", ["Lodge Maintenance"]],
+    // C12 part 1 (#4809): Setup, and Finance Setup beneath it, which has no menu
+    // entry of its own.
+    ["Setup's old URL", "/admin/setup", ["Setup"]],
+    ["Setup's hub URL", "/admin/settings/setup", ["Setup"]],
+    ["Finance Setup's hub URL", "/admin/settings/setup/finance", ["Setup"]],
   ])("highlights the same link at %s (%s)", async (_label, pathname, expected) => {
     await expect(activeLabels(pathname)).resolves.toEqual([...expected].sort());
   });

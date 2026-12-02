@@ -44,10 +44,18 @@ const ALLOWED: Record<string, { literals: readonly string[]; why: string }> = {
       '"/admin/waitlist"',
       '"/admin/bed-allocation"',
       '"/admin/members"',
+      '"/admin/setup"',
+      '"/admin/setup/finance"',
     ],
     why:
       "a diagnostics row is matched against the help widget's canonicalAdminPathname, " +
       "which is a moved page's OLD path in either switch state",
+  },
+  "src/app/api/admin/setup/finance-report-mappings/backfill/route.ts": {
+    literals: ['"/admin/setup/finance"'],
+    why:
+      "the finance sync run's stored initiatedFrom label, not a link: rows written before and " +
+      "after the switch must carry the same value (C12 part 1 #4809)",
   },
 };
 
