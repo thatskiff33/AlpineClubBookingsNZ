@@ -459,6 +459,9 @@ conversion, and the page lists it under **Out of step with the app**.
 
 - If the grant was for this payment, the member already has the credit: do
   not convert the document, and resolve it in Xero.
+- If it is a request still waiting for approval, the member does not have
+  that money yet. If it is for this payment, reject the request, then convert
+  the part it held back.
 - If the grant was for other money, the app cannot release the hold: apply
   the document by hand in Xero, as before.
 
@@ -468,10 +471,13 @@ approved for a member who holds credit converted from a Xero overpayment or
 prepayment (including credit a member merge moved to them), or whose linked
 contact has a document with converted credit. The document's date does not
 matter. The refusal lasts after that credit is fully spent or deducted;
-nothing in the app lifts it.
+nothing in the app lifts it. It says whether this member holds the converted
+credit or another member on their Xero contact does, naming the document, not
+the other member.
 
-- If the grant was for that payment, the member already has the money:
-  reject the request.
+- If the grant is for that payment, reject the request: the credit converted
+  from it is already in the app. Any part of that payment the request was
+  holding back can then be converted from **Unallocated Payments**.
 - If it is for other money that Xero holds as an overpayment or prepayment,
   convert that document instead.
 - For other money of the member's that is not in Xero as an overpayment or
@@ -485,6 +491,13 @@ who holds no converted credit and is not linked to the document's contact: such
 a grant is not held back from a conversion, and a conversion does not refuse
 it.
 
+A grant approved while a member merge is still saving can miss converted
+credit the merge is moving to that member. The same money can then be
+credited twice, and no flag counts it: the page shows only that the credit is
+on another contact. After merging members, check the surviving member's
+credit against the overpayment or prepayment the merged member's credit came
+from, and deduct any duplicate.
+
 **Out of step with the app.** Above the table the page lists each document
 whose credit in the app no longer matches Xero:
 
@@ -497,14 +510,18 @@ whose credit in the app no longer matches Xero:
   after merging two members: Xero will not apply it to that member's invoices;
 - an **earlier ordinary grant may be the same money** (above), in up to two
   parts, each with its own amount:
-  - the part **held back from conversion**: if the grant was for this
+  - the part **held back from conversion**: if an approved grant was for this
     document, the member already has that money, so do not convert it and
-    resolve it in Xero; if it was for other money, apply that part by hand in
-    Xero;
+    resolve it in Xero; a request **still waiting for approval** is not their
+    money yet, so if it is for this document, reject it, then convert that
+    part; for other money, apply that part by hand in Xero;
   - any part of the grant **beyond the hold-back**, up to the credit the member
-    holds converted from the document: if the grant was for this document, the
-    member may have it twice, so deduct that amount from their credit; if it
-    was for other money, nothing needs changing there.
+    holds converted from the document: if an approved grant was for this
+    document, the member may have it twice, so deduct that amount from their
+    credit; a waiting request cannot be approved while they hold that credit,
+    so reject it; for other money, nothing needs changing there.
+  Approved grants and waiting requests are listed as separate parts, each with
+  its own amount.
   After a part-conversion the hold-back alone may cover the grant; the page
   then gives no advice to deduct.
 

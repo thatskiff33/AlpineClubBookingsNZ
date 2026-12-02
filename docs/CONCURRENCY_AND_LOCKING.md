@@ -7974,7 +7974,13 @@ with the merged member, or the member is on another contact. The refusal then
 still finds the lot through the member who holds it, read under that member's
 key. A merge itself takes the member-lifecycle keys, not the credit-ledger key,
 so a grant approved while a merge is committing reads the lot where it was
-before; one approved after the merge commits sees it. No new key, no new order,
+before; one approved after the merge commits sees it. That window is a stated
+limit: the same money can be credited twice (a member granted $300 as the
+merge moves a $300 lot to them holds $600), and no flag counts it, as the queue
+sees only credit on another contact. Closing it needs the merge to take both
+members' credit-ledger keys, a lock change with its own writer-index and
+inventory review. Finance checks a merged member's credit against the document
+after a merge ([Xero guide](guides/xero.md)). No new key, no new order,
 no new participant. Proved by `xero-cash-credit-own-money-grant.realdb.test.ts`,
 including both approvals started together behind a held member key and the
 requests' rows, with the grant asked for before the document's date so only

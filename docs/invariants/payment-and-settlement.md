@@ -4865,20 +4865,22 @@ organiser's extra invoice), **`INV-LOCKOUT-073`** (the notify choice).
   document's (`lockXeroCashCreditDocument`), it refuses more than
   `conversionRoom`: Xero's balance, less converted credit Xero still holds,
   less earlier own-money grants; none while credit is returning. It writes one
-  backed lot and queues nothing.
+  backed lot, queuing nothing.
 - **Earlier grants** (`xero-cash-credit-earlier-grants.ts`): every approved or
   pending "Member's own money" or account-less grant to the contact's member
   on or after the document's date counts in full. No override: other money is
   applied by hand in Xero. Under the member's key, an own-money grant is
   neither requested nor approved while the member or their contact holds
-  converted credit, any date, even spent (until #5527).
+  converted credit, any date, even spent (until #5527); a concurrent merge
+  slips past unflagged (stated limit).
 - **A deduction may take backed credit** (owner decision 3): last, as a row
   stamped with the document; nothing goes to Xero. Returning cents are not
   deductible; one request never both corrects a note and takes backed credit.
 - **Out of step is shown, never fixed** (`xero-cash-credit-mismatches.ts`,
   from `conversionRoom`): app less than Xero after a deduction; Xero less
   than the app, zero included; credit on another contact after a merge; an
-  earlier grant, split into hold-back and possible-duplicate parts.
+  earlier grant, in hold-back and possible-duplicate parts, pending worded
+  apart.
 - **No expiry, no pay-out**: backed credit leaves only by spend, deduction or
   merge.
 - Pinned by `member-credit.test.ts`, `admin-credit-deduction-plan.test.ts`,
