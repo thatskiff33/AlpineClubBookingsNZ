@@ -2,6 +2,7 @@
 import { fetchWithRecentAuth } from "@/components/confirm-its-you";
 
 import { adminHref } from "@/lib/admin-hubs";
+import { bankRefundVoidNoteEnded } from "@/lib/bank-refund-void-follow-up-copy";
 import { useId, useState } from "react";
 import Link from "next/link";
 import { Landmark } from "lucide-react";
@@ -48,6 +49,8 @@ export interface BankRefundVoidToAnswerRow {
   remainingCents: number | null;
   /** When the app found the note voided - not Xero's own void time. */
   foundVoidedAt: string;
+  /** #5233: an operator retired the note because Xero does not hold it; Xero never voided it. */
+  retiredNotFoundInXero?: boolean;
   /** Why it is here: unmatched (a reason), or `deferred` too long. */
   reason: string;
   /** The payment's live bank refunds a person may pick as one the note recorded; `matchesNote` when it is exactly what is left. */
@@ -202,7 +205,7 @@ export function BankRefundVoidsToAnswerPanel({
                     {amountOf(row.amountCents)}
                   </div>
                   <div className="text-xs text-muted-foreground">
-                    Credit note {row.creditNoteNumber ?? "(no number)"} found voided {foundOn(row)}
+                    Credit note {row.creditNoteNumber ?? "(no number)"} {bankRefundVoidNoteEnded(row.retiredNotFoundInXero === true, foundOn(row))}
                   </div>
                   {deferred ? (
                     <div className="text-xs text-muted-foreground">
@@ -262,7 +265,7 @@ export function BankRefundVoidsToAnswerPanel({
               </DialogTitle>
               <DialogDescription>
                 {target
-                  ? `Booking ${target.row.bookingReference}: Xero credit note ${target.row.creditNoteNumber ?? "(no number)"} for ${amountOf(target.row.amountCents)} was found voided ${foundOn(target.row)}.`
+                  ? `Booking ${target.row.bookingReference}: Xero credit note ${target.row.creditNoteNumber ?? "(no number)"} for ${amountOf(target.row.amountCents)} ${bankRefundVoidNoteEnded(target.row.retiredNotFoundInXero === true, foundOn(target.row))}.`
                   : null}
               </DialogDescription>
             </DialogHeader>

@@ -3,6 +3,7 @@ import { Prisma } from "@prisma/client";
 import { createAuditLog } from "@/lib/audit";
 import {
   bankRefundVoidFollowUpReviewContext,
+  bankRefundVoidNoteEnded,
 } from "@/lib/bank-refund-void-follow-up-copy";
 import {
   BANK_REFUND_VOID_MARKER_KEY,
@@ -190,20 +191,23 @@ export async function writeBankRefundVoidMarker(
   return true;
 }
 
+/** #5233 (`INV-PAY-169`): whether an operator retired this link's note because Xero does not hold it, rather than Xero voiding it. */
+function retiredNotFoundInXero(link: { metadata: unknown }): boolean {
+  return readRetiredNotFoundInXero(link.metadata) !== null;
+}
+
 /** The follow-up's reason line, as the refund list and the old app version show it. */
-function followUpReason(bookingId: string, creditNoteNumber: string | null): string {
-  return `Refund to re-confirm: Xero credit note ${creditNoteNumber ?? "(no number)"} for booking ${formatBookingReference(bookingId)} was found voided, so this bank refund is back on the list. Check whether the money went to the member (#4162).`.slice(
+function followUpReason(bookingId: string, creditNoteNumber: string | null, retired: boolean): string {
+  return `Refund to re-confirm: Xero credit note ${creditNoteNumber ?? "(no number)"} for booking ${formatBookingReference(bookingId)} ${bankRefundVoidNoteEnded(retired)}, so this bank refund is back on the list. Check whether the money went to the member (#4162).`.slice(
     0,
     MANUAL_REFUND_TASK_REASON_MAX,
   );
 }
 
-/** #5233: a link an operator retired because Xero does not hold its note was never voided in Xero; its audit says which. */
-function voidedNoteSentence(link: { xeroObjectId: string; xeroObjectNumber: string | null; metadata: unknown }, bookingId: string): string {
-  const name = link.xeroObjectNumber ?? link.xeroObjectId;
-  return readRetiredNotFoundInXero(link.metadata)
-    ? `The refund credit note ${name} on booking ${formatBookingReference(bookingId)} was retired because Xero does not hold it`
-    : `Xero voided the refund credit note ${name} on booking ${formatBookingReference(bookingId)}`;
+/** The opening of an audit summary about the note, which names it by number and never by its Xero id. */
+function voidedNoteSentence(link: { xeroObjectNumber: string | null; metadata: unknown }, bookingId: string): string {
+  const name = link.xeroObjectNumber ? `The refund credit note ${link.xeroObjectNumber}` : "A refund credit note with no number";
+  return `${name} on booking ${formatBookingReference(bookingId)} ${bankRefundVoidNoteEnded(retiredNotFoundInXero(link))}`;
 }
 
 /** A refusal of a person's action, with the status the route answers. Thrown inside the transaction, so nothing commits. */
@@ -248,13 +252,14 @@ async function undoUnderLocks(
         raisedAmountCents: undo.amountCents,
         kind: "CANCELLED_BOOKING_HAND_BACK",
         occurrenceKey,
-        reason: followUpReason(bookingId, note.link.xeroObjectNumber ?? null),
+        reason: followUpReason(bookingId, note.link.xeroObjectNumber ?? null, retiredNotFoundInXero(note.link)),
         reviewContext: bankRefundVoidFollowUpReviewContext({
           voidedCreditNoteId: note.link.xeroObjectId,
           voidedCreditNoteNumber: note.link.xeroObjectNumber ?? null,
           voidedAt: note.link.updatedAt.toISOString(),
           originalTaskId: undo.taskId,
           reversedLineId: undo.line.id,
+          retiredNotFoundInXero: retiredNotFoundInXero(note.link),
         }),
       },
     ],
@@ -481,7 +486,7 @@ export async function markUnmatchedBankRefundVoidAnswered(input: {
         category: "payment",
         severity: "important",
         outcome: "success",
-        summary: `Voided refund credit note ${note.link.xeroObjectNumber ?? note.link.xeroObjectId} on booking ${formatBookingReference(note.bookingId)} answered by a person; nothing in the club's records moved`,
+        summary: `${voidedNoteSentence(note.link, note.bookingId)}; answered by a person, and nothing in the club's records moved`,
         details: input.note,
         metadata: { paymentId: note.paymentId, voidedCreditNoteId: note.link.xeroObjectId, reason: c.reason },
       },
@@ -506,6 +511,7 @@ export async function listBankRefundVoidsToAnswerRows() {
     amountCents: item.amountCents,
     remainingCents: item.remainingCents,
     foundVoidedAt: item.foundVoidedAt,
+    retiredNotFoundInXero: item.retiredNotFoundInXero,
     reason: item.reason,
     pickableLines: item.pickableLines.map((line) => ({
       lineId: line.lineId,

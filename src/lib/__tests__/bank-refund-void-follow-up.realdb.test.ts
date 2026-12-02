@@ -385,7 +385,11 @@ let CLUB_FORMAT_TEST: (typeof import("@/lib/__tests__/support/club-format-fixtur
       expect(item).toMatchObject({ outcome: "undone" });
       const audit = await prisma.auditLog.findFirstOrThrow({ where: { action: "booking-payment.bank-refund.void-undone", entityId: item!.followUpTaskId! }, select: { summary: true } });
       expect(audit.summary).toMatch(/^The refund credit note .+ on booking .+ was retired because Xero does not hold it; /);
-      expect(audit.summary).not.toContain("Xero voided");
+      expect(audit.summary).not.toContain("voided");
+      // The refund list's reason and stored context say so too, so the treasurer's question does.
+      const task = await prisma.manualRefundTask.findUniqueOrThrow({ where: { id: item!.followUpTaskId! }, select: { reason: true, reviewContext: true } });
+      expect(task.reason).toContain("was retired because Xero does not hold it");
+      expect(task.reviewContext).toMatchObject({ bankRefundVoidFollowUp: { retiredNotFoundInXero: true } });
     });
 
     it("the undo: allocation, line, total and one new follow-up agree; no booking event; the census explains the owed money", async () => {
@@ -420,7 +424,7 @@ let CLUB_FORMAT_TEST: (typeof import("@/lib/__tests__/support/club-format-fixtur
       expect(await prisma.bookingEvent.count({ where: { bookingId: BOOKING_ID } })).toBe(eventsBefore);
       expect(await prisma.auditLog.count({ where: { action: "booking-payment.bank-refund.void-undone", entityId: item!.followUpTaskId!, category: "payment" } })).toBe(1);
       expect((await prisma.auditLog.findFirstOrThrow({ where: { action: "booking-payment.bank-refund.void-undone", entityId: item!.followUpTaskId! }, select: { summary: true } })).summary)
-        .toMatch(/^Xero voided the refund credit note /);
+        .toMatch(/^The refund credit note .+ on booking .+ was found voided; /);
       // Nothing raised in Xero.
       expect(await prisma.xeroSyncOperation.count({ where: { localId: PAYMENT_ID, status: "PENDING" } })).toBe(0);
 

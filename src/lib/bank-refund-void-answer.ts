@@ -3,7 +3,7 @@ import { z } from "zod";
 
 import {
   BANK_REFUND_VOID_ANSWER_NOT_ASKED_MESSAGE,
-  BANK_REFUND_VOID_ANSWER_REQUIRED_MESSAGE,
+  bankRefundVoidAnswerRequiredMessage,
   bankRefundVoidCompletionMessage,
   EXAMPLE_CREDIT_NOTE_NUMBER,
   HAND_MADE_CREDIT_NOTE_NUMBER_MAX,
@@ -484,14 +484,17 @@ export async function reconcileHandMadeNoteAfterRecording(
  *   tracked refund-note link; nothing is queued.
  */
 export async function recordBankRefundVoidAnswerInTransaction(input: {
-  task: { id: string; kind: ManualRefundTaskKind | null; occurrenceKey: string | null; booking: { payment: { xeroInvoiceId: string | null } | null } };
+  task: { id: string; kind: ManualRefundTaskKind | null; occurrenceKey: string | null; reviewContext: unknown; booking: { payment: { xeroInvoiceId: string | null } | null } };
   route: { kind: string; paymentId?: string | null; refundCents?: number } | null;
   answer: ResolvedBankRefundVoidAnswer | null;
   actingMemberId: string;
   store: Prisma.TransactionClient;
 }): Promise<void> {
   const followUp = isBankRefundVoidFollowUpTask(input.task);
-  if (followUp && !input.answer) throw new ManualBookingPaymentError(BANK_REFUND_VOID_ANSWER_REQUIRED_MESSAGE, 400);
+  if (followUp && !input.answer) {
+    const retired = readBankRefundVoidFollowUpContext(input.task.reviewContext)?.retiredNotFoundInXero ?? false;
+    throw new ManualBookingPaymentError(bankRefundVoidAnswerRequiredMessage(retired), 400);
+  }
   if (!followUp && input.answer) throw new ManualBookingPaymentError(BANK_REFUND_VOID_ANSWER_NOT_ASKED_MESSAGE, 400);
   const { answer, route } = input;
   if (!answer || route?.kind !== "local-allocation" || !route.paymentId || !route.refundCents || route.refundCents <= 0) return;

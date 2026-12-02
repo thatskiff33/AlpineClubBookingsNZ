@@ -896,7 +896,7 @@ export function ManualRefundTaskQueue() {
                             amount: formatCents(task.amountCents, format),
                             memberName: task.memberName,
                             creditNoteNumber: task.bankRefundVoidFollowUp.voidedCreditNoteNumber,
-                            voidedOn: clubTime.instantDate(new Date(task.bankRefundVoidFollowUp.voidedAt)),
+                            voidedOn: clubTime.instantDate(new Date(task.bankRefundVoidFollowUp.voidedAt)), retiredNotFoundInXero: task.bankRefundVoidFollowUp.retiredNotFoundInXero,
                           })}
                         </p>
                       ) : null}

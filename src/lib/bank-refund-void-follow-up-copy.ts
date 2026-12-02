@@ -22,13 +22,25 @@ export interface BankRefundVoidFollowUpContext {
   originalTaskId: string;
   /** That hand-back's `BANK_REFUND` line, which the undo reversed. */
   reversedLineId: string;
+  /** #5233 (`INV-PAY-169`): an operator retired the note because Xero does not hold it; Xero never voided it. */
+  retiredNotFoundInXero: boolean;
 }
 
 /** The context as the task stores it. */
 export function bankRefundVoidFollowUpReviewContext(
   context: BankRefundVoidFollowUpContext,
-): Record<typeof BANK_REFUND_VOID_FOLLOW_UP_CONTEXT_KEY, Record<string, string | null>> {
+): Record<typeof BANK_REFUND_VOID_FOLLOW_UP_CONTEXT_KEY, Record<string, string | boolean | null>> {
   return { [BANK_REFUND_VOID_FOLLOW_UP_CONTEXT_KEY]: { ...context } };
+}
+
+/**
+ * #5233: THE words for how a follow-up's note stopped counting, in every sentence about it (the task's reason, the
+ * treasurer's question, the answer-required refusal, the audit rows and the Stuck States list): Xero voided it, or an
+ * operator retired it because Xero does not hold it (`INV-PAY-169`), which must never read as a void.
+ */
+export function bankRefundVoidNoteEnded(retiredNotFoundInXero: boolean, on?: string): string {
+  const when = on ? ` on ${on}` : "";
+  return retiredNotFoundInXero ? `was retired${when} because Xero does not hold it` : `was found voided${when}`;
 }
 
 function readString(value: unknown): string | null {
@@ -52,6 +64,8 @@ export function readBankRefundVoidFollowUpContext(reviewContext: unknown): BankR
     voidedAt,
     originalTaskId,
     reversedLineId,
+    // A follow-up written before #5233 holds no flag: its note was voided in Xero.
+    retiredNotFoundInXero: record.retiredNotFoundInXero === true,
   };
 }
 
@@ -86,9 +100,10 @@ export function bankRefundVoidQuestion(parts: {
   memberName: string;
   creditNoteNumber: string | null;
   voidedOn: string;
+  retiredNotFoundInXero: boolean;
 }): string {
   const note = parts.creditNoteNumber ? `Its Xero credit note ${parts.creditNoteNumber}` : "Its Xero credit note";
-  return `Booking ${parts.bookingReference}: ${parts.amount} to ${parts.memberName}. ${note} was found voided on ${parts.voidedOn}, so it's back on this list. Has the ${parts.amount} gone to the member?`;
+  return `Booking ${parts.bookingReference}: ${parts.amount} to ${parts.memberName}. ${note} ${bankRefundVoidNoteEnded(parts.retiredNotFoundInXero, parts.voidedOn)}, so it's back on this list. Has the ${parts.amount} gone to the member?`;
 }
 
 /** Each answer as the dialog offers it. */
@@ -104,8 +119,9 @@ export const BANK_REFUND_VOID_ANSWER_COPY: Record<BankRefundVoidAnswer, { label:
 };
 
 /** The refusal when a follow-up is completed without one of the two answers (an older screen). */
-export const BANK_REFUND_VOID_ANSWER_REQUIRED_MESSAGE =
-  "This refund is back on the list because its Xero credit note was voided. Say whether to raise a fresh credit note or which note you made in Xero by hand - refresh the page and answer the question.";
+export function bankRefundVoidAnswerRequiredMessage(retiredNotFoundInXero: boolean): string {
+  return `This refund is back on the list because its Xero credit note ${bankRefundVoidNoteEnded(retiredNotFoundInXero)}. Say whether to raise a fresh credit note or which note you made in Xero by hand - refresh the page and answer the question.`;
+}
 
 /** The refusal when an answer is sent for a task that is not a follow-up. */
 export const BANK_REFUND_VOID_ANSWER_NOT_ASKED_MESSAGE =

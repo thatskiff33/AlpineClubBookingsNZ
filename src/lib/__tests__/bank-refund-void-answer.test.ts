@@ -264,16 +264,29 @@ describe("the follow-up's copy (#4162)", () => {
   it("round-trips the context it stores, and refuses a partial one", () => {
     const context = {
       voidedCreditNoteId: "cn-1", voidedCreditNoteNumber: null, voidedAt: "2026-06-30T00:00:00.000Z", originalTaskId: "t", reversedLineId: "l",
+      retiredNotFoundInXero: true,
     };
     expect(copy.readBankRefundVoidFollowUpContext(copy.bankRefundVoidFollowUpReviewContext(context))).toEqual(context);
+    // A follow-up stored before #5233 has no flag: its note was voided in Xero.
+    const { retiredNotFoundInXero: _flag, ...older } = context;
+    expect(copy.readBankRefundVoidFollowUpContext({ bankRefundVoidFollowUp: older })).toMatchObject({ retiredNotFoundInXero: false });
     expect(copy.readBankRefundVoidFollowUpContext({ bankRefundVoidFollowUp: { voidedCreditNoteId: "cn-1" } })).toBeNull();
     expect(copy.readBankRefundVoidFollowUpContext(null)).toBeNull();
   });
 
   it("asks the owner's one question", () => {
-    expect(
-      copy.bankRefundVoidQuestion({ bookingReference: "B-123", amount: "$200.00", memberName: "Sam Lee", creditNoteNumber: "CN-0456", voidedOn: "14 Oct 2026" }),
-    ).toBe("Booking B-123: $200.00 to Sam Lee. Its Xero credit note CN-0456 was found voided on 14 Oct 2026, so it's back on this list. Has the $200.00 gone to the member?");
+    const parts = { bookingReference: "B-123", amount: "$200.00", memberName: "Sam Lee", creditNoteNumber: "CN-0456", voidedOn: "14 Oct 2026" };
+    expect(copy.bankRefundVoidQuestion({ ...parts, retiredNotFoundInXero: false }))
+      .toBe("Booking B-123: $200.00 to Sam Lee. Its Xero credit note CN-0456 was found voided on 14 Oct 2026, so it's back on this list. Has the $200.00 gone to the member?");
+  });
+
+  it("#5233: never calls a note an operator retired because Xero does not hold it voided", () => {
+    const parts = { bookingReference: "B-123", amount: "$200.00", memberName: "Sam Lee", creditNoteNumber: "CN-0456", voidedOn: "14 Oct 2026" };
+    expect(copy.bankRefundVoidQuestion({ ...parts, retiredNotFoundInXero: true }))
+      .toBe("Booking B-123: $200.00 to Sam Lee. Its Xero credit note CN-0456 was retired on 14 Oct 2026 because Xero does not hold it, so it's back on this list. Has the $200.00 gone to the member?");
+    expect(copy.bankRefundVoidAnswerRequiredMessage(true)).toContain("its Xero credit note was retired because Xero does not hold it.");
+    expect(copy.bankRefundVoidAnswerRequiredMessage(true)).not.toContain("voided");
+    expect(copy.bankRefundVoidAnswerRequiredMessage(false)).toContain("its Xero credit note was found voided.");
   });
 });
 
@@ -287,6 +300,7 @@ describe("the refund list's payload marks a bank refund to re-confirm (#4162)", 
       occurrenceKey: "bank-refund-void:pay-1:cn-1",
       reviewContext: copy.bankRefundVoidFollowUpReviewContext({
         voidedCreditNoteId: "cn-1", voidedCreditNoteNumber: "CN-0456", voidedAt: "2026-06-30T00:00:00.000Z", originalTaskId: "t", reversedLineId: "l",
+        retiredNotFoundInXero: true,
       }),
       reason: "r", createdAt: new Date("2026-07-01T00:00:00.000Z"),
       booking: {
@@ -295,7 +309,7 @@ describe("the refund list's payload marks a bank refund to re-confirm (#4162)", 
       },
     };
     expect(toOpenManualRefundTaskPayload(row as never, null)).toMatchObject({
-      bankRefundVoidFollowUp: { voidedCreditNoteNumber: "CN-0456", voidedAt: "2026-06-30T00:00:00.000Z" },
+      bankRefundVoidFollowUp: { voidedCreditNoteNumber: "CN-0456", voidedAt: "2026-06-30T00:00:00.000Z", retiredNotFoundInXero: true },
       editRefundHandBack: false,
     });
     expect(toOpenManualRefundTaskPayload({ ...row, occurrenceKey: "edit-refund-hand-back:m", reviewContext: null } as never, null).bankRefundVoidFollowUp).toBeNull();

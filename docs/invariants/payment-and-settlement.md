@@ -4801,8 +4801,10 @@ call in a transaction).
   recovered modification links; not #4347's account-credit links),
   `writeCreditNoteLinks` writes them DELETED, then
   `recountAfterCreditNoteReading`. Each carries `retiredNotFoundInXero`
-  (tenant, organisation, actor), so the #4162 follow-up says "retired", not
-  "voided". No new lock key.
+  (tenant, organisation, actor). Every #4162 sentence about such a note (task
+  reason, question, answer refusal, audit rows, Stuck States) says it was
+  retired because Xero does not hold it, never voided
+  (`bankRefundVoidNoteEnded`). No new lock key.
 - **It is final**: a later live reading leaves a marked refund-note or
   modification link retired; the app has no undo, so a note found in the
   connected organisation after all goes to a maintainer. A sync passes over
