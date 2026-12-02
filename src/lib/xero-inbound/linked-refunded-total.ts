@@ -14,7 +14,7 @@
  * returns, and the recount caps a card payment's at Stripe's refunds (#4444).
  * #5466: a note two payments reach counts once (`shared-note-owner.ts`).
  */
-import { PaymentTransactionKind, type PaymentSource, type PaymentStatus, type Prisma } from "@prisma/client";
+import { type PaymentSource, type Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { type CreditNoteAllocationCents, getJsonRecord, getRefundContributionCentsFromCreditNoteMetadata, sumAppliedCentsByCreditNote } from "./amounts";
 import { isIncludedRefundCreditNoteStatus } from "@/lib/xero-refund-note-status";
@@ -36,40 +36,11 @@ import { decideXeroRefundedColumns } from "./xero-refunded-columns";
 import { invoiceCorrectionNoteIds, noCashModificationNoteIds } from "./account-credit-modification-notes";
 import { readRefundRequestPaidBackCentsByPaymentId } from "./refund-request-paid-back";
 import { readFailedCardRefundRecountCentsByPayment, readFailedCardRefundRecountCentsIn } from "./failed-card-refund-recount";
-import { receiptCountsInvoiceCorrections } from "./ib-receipt-reasons";
+import { paymentsCountingInvoiceCorrections, type ReceiptRow } from "./invoice-correction-payments";
 import { CLEARING_ALLOCATION_LINK_WHERE, distinctClearingAllocations, NOTE_ALLOCATION_ROLE } from "@/lib/xero-clearing-allocations";
 import { bankTransferPaymentIdsOfInvoices, decisionInvoiceIdsOf } from "./bank-transfer-payment-of-invoice";
 
 type Store = Prisma.TransactionClient;
-
-/** A payment's rows as `receiptCountsInvoiceCorrections` reads them. */
-export type ReceiptRow = { kind: PaymentTransactionKind; source: PaymentSource; status: PaymentStatus; reason: string | null };
-
-/**
- * #3979 (`INV-PAY-126`): of these payments, those an invoice correction still
- * counts against (`receiptCountsInvoiceCorrections`). `rowsOverride` stands in
- * for a payment's rows as a writer is about to leave them (the kept settle's
- * receipt, captured later in its transaction).
- */
-export async function paymentsCountingInvoiceCorrections(
-  paymentIds: string[],
-  store: Store = prisma,
-  rowsOverride?: ReadonlyMap<string, readonly ReceiptRow[]>,
-): Promise<Set<string>> {
-  const readIds = paymentIds.filter((paymentId) => !rowsOverride?.has(paymentId));
-  const rows =
-    readIds.length === 0
-      ? []
-      : await store.paymentTransaction.findMany({
-          where: { paymentId: { in: readIds }, kind: PaymentTransactionKind.PRIMARY },
-          select: { paymentId: true, kind: true, source: true, status: true, reason: true },
-        });
-  return new Set(
-    paymentIds.filter((paymentId) =>
-      receiptCountsInvoiceCorrections(rowsOverride?.get(paymentId) ?? rows.filter((row) => row.paymentId === paymentId)),
-    ),
-  );
-}
 
 /**
  * #5289 D: a payment's refunded total as its links record it (`cents`), and

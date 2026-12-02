@@ -12,7 +12,7 @@ import { isCapturedTransactionStatus, latestTransactionOfKind } from "@/lib/paym
 import { type AccountCreditAllocationTarget } from "./types";
 import { getNextRefundedPaymentStatus } from "./amounts";
 import { invoiceCorrectionNoteIds, noCashModificationNoteIds } from "./account-credit-modification-notes";
-import { paymentsCountingInvoiceCorrections } from "./linked-refunded-total";
+import { paymentsCountingInvoiceCorrections } from "./invoice-correction-payments";
 import { NOT_CARD_REFUND_REVERSAL_INVOICE_LINK } from "@/lib/xero-card-refund-reversal-outbox";
 import { decisionInvoiceIdsOf } from "./bank-transfer-payment-of-invoice";
 
