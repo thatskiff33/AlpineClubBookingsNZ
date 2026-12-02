@@ -38,7 +38,7 @@ import { readRefundRequestPaidBackCentsByPaymentId } from "./refund-request-paid
 import { readFailedCardRefundRecountCentsByPayment, readFailedCardRefundRecountCentsIn } from "./failed-card-refund-recount";
 import { paymentsCountingInvoiceCorrections, type ReceiptRow } from "./invoice-correction-payments";
 import { CLEARING_ALLOCATION_LINK_WHERE, distinctClearingAllocations, NOTE_ALLOCATION_ROLE } from "@/lib/xero-clearing-allocations";
-import { bankTransferPaymentIdsOfInvoices, decisionInvoiceIdsOf } from "./bank-transfer-payment-of-invoice";
+import { decisionInvoiceIdsOf, paymentsOfInvoices } from "./bank-transfer-payment-of-invoice";
 
 type Store = Prisma.TransactionClient;
 
@@ -177,19 +177,11 @@ async function decideLinked(store: Store, payments: ReadonlyArray<DecidedPayment
     }));
     // Each anchored note's allocations wherever they landed: its anchor counts them (D1) and its spill follows them (D2).
     const anchoredAllocationLinks = await readNoteAllocationLinks(owners.filter((owner) => owner.anchorPaymentId !== null).map((owner) => owner.creditNoteId), db);
-    // The payment each of those invoices names, if any: a payment stamped with it, else the one bank transfer the settle
-    // matches it to, kept only where that invoice is the transfer's own decision invoice (`decisionInvoiceIdsOf`), the
-    // one its recount reads a spill on. An invoice that names no payment so (an older invoice, #5289 C) counts nowhere.
+    // The payment each of those invoices names (`paymentsOfInvoices`), kept only where that invoice is the payment's own
+    // decision invoice, the one its recount reads a spill on. An invoice that names no payment so (an older invoice,
+    // #5289 C) counts nowhere.
     const anchoredInvoiceIds = [...new Set(anchoredAllocationLinks.flatMap((link) => readString(asRecord(link.metadata)?.invoiceId) ?? []))].sort();
-    const stamped = anchoredInvoiceIds.length === 0 ? [] : await db.payment.findMany({ where: { xeroInvoiceId: { in: anchoredInvoiceIds } }, select: { id: true, xeroInvoiceId: true }, orderBy: { id: "asc" } });
-    const bankTransfers = await bankTransferPaymentIdsOfInvoices(anchoredInvoiceIds.filter((invoiceId) => !stamped.some((payment) => payment.xeroInvoiceId === invoiceId)), db);
-    const transferIds = [...new Set(bankTransfers.values())].sort();
-    const transfers = transferIds.length === 0 ? [] : await db.payment.findMany({ where: { id: { in: transferIds } }, select: { id: true, source: true, xeroInvoiceId: true }, orderBy: { id: "asc" } });
-    const transferInvoices = await decisionInvoiceIdsOf(transfers, db);
-    const invoicePayments = [
-      ...stamped.flatMap((payment) => (payment.xeroInvoiceId ? [[payment.xeroInvoiceId, payment.id] as [string, string]] : [])),
-      ...[...bankTransfers].filter(([invoiceId, paymentId]) => transferInvoices.get(paymentId) === invoiceId).sort(([a], [b]) => a.localeCompare(b)),
-    ];
+    const invoicePayments = [...(await paymentsOfInvoices(anchoredInvoiceIds, db, { decisionInvoiceOnly: true }))];
     return { directRows, paymentAllocationLinks, decisionInvoices, invoiceAllocationLinks, owners, anchoredAllocationLinks, invoicePayments };
   };
   // #4215: requests' paid-back cash, read AFTER the payment rows the caller holds.
@@ -201,6 +193,9 @@ async function decideLinked(store: Store, payments: ReadonlyArray<DecidedPayment
     links.owners.map((owner) => [owner.creditNoteId, { anchorPaymentId: owner.anchorPaymentId ?? undefined, directPaymentIds: new Set(owner.directPaymentIds) }]),
   );
   const invoiceOfPayment = new Map(links.decisionInvoices);
+  // The payments being decided by the invoice each decides with, as the caller holds them (a keep passes the invoice it
+  // settles as `xeroInvoiceId`): `decisionInvoiceIdsOf` inverted, not a read of which payment an invoice names. On stored
+  // rows it is `paymentsOfInvoices` with `decisionInvoiceOnly`, restricted to these payments.
   const invoicePaymentIds = new Map(links.decisionInvoices.map(([paymentId, invoiceId]) => [invoiceId, paymentId] as const));
   /** #5466: the payment an anchored note's allocated invoice names, if any. */
   const paymentOfAnchoredInvoice = new Map(links.invoicePayments);

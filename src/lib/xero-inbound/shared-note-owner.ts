@@ -45,7 +45,7 @@ import { MODIFICATION_CREDIT_NOTE_ROLE } from "@/lib/xero-booking-credit-note-li
 import { CLEARING_ALLOCATION_LINK_WHERE } from "@/lib/xero-clearing-allocations";
 import { asRecord, readString } from "@/lib/xero-json";
 import { getRefundContributionCentsFromCreditNoteMetadata } from "./amounts";
-import { bankTransferPaymentIdsOfInvoices } from "./bank-transfer-payment-of-invoice";
+import { paymentsOfInvoices } from "./bank-transfer-payment-of-invoice";
 
 type Store = Pick<Prisma.TransactionClient, "xeroObjectLink" | "bookingModification" | "payment">;
 
@@ -220,8 +220,9 @@ export async function readNoteAllocationLinks(creditNoteIds: readonly string[], 
 
 /**
  * The payments a note reaches: its anchor, each payment with a row for it
- * (counting or not), and the payment each invoice it is allocated to names (a
- * card payment by its own invoice id, a bank transfer by the settle's rule).
+ * (counting or not), and the payment each invoice it is allocated to names
+ * (`paymentsOfInvoices`: an older invoice still names its transfer, so this
+ * is the wider set, never missing one a recount could move).
  * `recipientPaymentIds` are the last alone. Read on the root client.
  */
 export async function readPaymentsReachedByNotes(creditNoteIds: readonly string[]): Promise<{ anchorPaymentIds: string[]; directPaymentIds: string[]; recipientPaymentIds: string[] }> {
@@ -233,12 +234,11 @@ export async function readPaymentsReachedByNotes(creditNoteIds: readonly string[
     select: { localId: true },
   });
   const allocations = await readNoteAllocationLinks(noteIds, prisma);
-  const invoiceIds = [...new Set(allocations.map((link) => readString(asRecord(link.metadata)?.invoiceId)).filter((id): id is string => Boolean(id)))];
-  const bankPaymentIds = await bankTransferPaymentIdsOfInvoices(invoiceIds);
-  const stamped = invoiceIds.length === 0 ? [] : await prisma.payment.findMany({ where: { xeroInvoiceId: { in: invoiceIds } }, select: { id: true } });
+  const invoiceIds = allocations.flatMap((link) => readString(asRecord(link.metadata)?.invoiceId) ?? []);
+  const named = await paymentsOfInvoices(invoiceIds, prisma, { decisionInvoiceOnly: false });
   return {
     anchorPaymentIds: [...new Set([...owners.values()].flatMap((owner) => (owner.anchorPaymentId ? [owner.anchorPaymentId] : [])))],
     directPaymentIds: [...new Set(directRows.map((row) => row.localId))],
-    recipientPaymentIds: [...new Set([...bankPaymentIds.values(), ...stamped.map((payment) => payment.id)])],
+    recipientPaymentIds: [...new Set(named.values())],
   };
 }

@@ -34,7 +34,7 @@ import { asRecord, readString } from "@/lib/xero-json";
 import { prisma } from "@/lib/prisma";
 import { getClubFormat } from "@/lib/club-format-settings";
 import { formatCents } from "@/lib/utils";
-import { bankTransferPaymentIdsOfInvoices } from "@/lib/xero-inbound/bank-transfer-payment-of-invoice";
+import { paymentsOfInvoices } from "@/lib/xero-inbound/bank-transfer-payment-of-invoice";
 import { decideLinkedRefundedTotalCents } from "@/lib/xero-inbound/linked-refunded-total";
 import { readNoteAllocationLinks, readNoteOwners } from "@/lib/xero-inbound/shared-note-owner";
 import { decideXeroRefundedColumns } from "@/lib/xero-inbound/xero-refunded-columns";
@@ -95,11 +95,8 @@ async function candidatePayments(): Promise<Map<string, Set<string>>> {
       const creditNoteId = readString(metadata?.creditNoteId);
       return invoiceId && creditNoteId ? [{ invoiceId, creditNoteId }] : [];
     });
-    const invoiceIds = [...new Set(allocations.map((entry) => entry.invoiceId))];
-    const [bankPayments, stamped] = await Promise.all([
-      bankTransferPaymentIdsOfInvoices(invoiceIds),
-      invoiceIds.length === 0 ? [] : prisma.payment.findMany({ where: { xeroInvoiceId: { in: invoiceIds } }, select: { id: true, xeroInvoiceId: true } }),
-    ]);
+    // The payment each invoice names, an older invoice's transfer included: the wider set, so no changed payment is missed.
+    const named = await paymentsOfInvoices(allocations.map((entry) => entry.invoiceId), prisma, { decisionInvoiceOnly: false });
     for (const creditNoteId of noteIds) {
       const anchor = owners.get(creditNoteId)?.anchorPaymentId;
       const reached = new Set<string>([
@@ -107,8 +104,7 @@ async function candidatePayments(): Promise<Map<string, Set<string>>> {
         ...directRows.filter((row) => row.xeroObjectId === creditNoteId).map((row) => row.localId),
         ...allocations
           .filter((entry) => entry.creditNoteId === creditNoteId)
-          .flatMap((entry) => [bankPayments.get(entry.invoiceId), ...stamped.filter((payment) => payment.xeroInvoiceId === entry.invoiceId).map((payment) => payment.id)])
-          .filter((id): id is string => Boolean(id)),
+          .flatMap((entry) => named.get(entry.invoiceId) ?? []),
       ]);
       if (reached.size > 1 || (reached.size === 1 && !reached.has(anchor ?? ""))) for (const paymentId of reached) add(paymentId, creditNoteId);
     }
