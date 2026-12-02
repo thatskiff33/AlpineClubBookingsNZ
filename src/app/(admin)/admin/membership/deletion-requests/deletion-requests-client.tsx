@@ -136,6 +136,9 @@ interface LifecycleApiResponse {
   totalPages: number;
 }
 
+const DELETION_REQUESTS_LOAD_ERROR = "Failed to load deletion requests.";
+const ADMIN_INITIATED_LOAD_ERROR = "Failed to load admin-initiated deletion requests.";
+
 export default function DeletionRequestsClient({
   sessionMemberId,
 }: {
@@ -160,7 +163,7 @@ export default function DeletionRequestsClient({
   // returns both to page 1 and a slower read for a page left behind never
   // replaces the one shown. The page stays in memory, as the filter does.
   const requestsPage = useAdminQueuePage({ filterKey: statusFilter });
-  const { page, setPage, receive, beginLoad } = requestsPage;
+  const { page, setPage, receive, fail, beginLoad } = requestsPage;
   const adminInitiatedPage = useAdminQueuePage({ filterKey: statusFilter });
   const [data, setData] = useState<ApiResponse | null>(null);
   const [loading, setLoading] = useState(false);
@@ -205,12 +208,13 @@ export default function DeletionRequestsClient({
       return true;
     } catch {
       if (!isCurrent()) return true;
-      setError("Failed to load deletion requests.");
+      setError(DELETION_REQUESTS_LOAD_ERROR);
+      fail(DELETION_REQUESTS_LOAD_ERROR);
       return false;
     } finally {
       if (isCurrent()) setLoading(false);
     }
-  }, [beginLoad, receive, statusFilter, page]);
+  }, [beginLoad, fail, receive, statusFilter, page]);
 
   useEffect(() => {
     fetchRequests();
@@ -618,6 +622,9 @@ export default function DeletionRequestsClient({
     </AdminViewOnlySectionBanner>
   );
 
+  // The list shows only once the page asked for is in (#5361).
+  const shownData = requestsPage.rowsFor(data);
+
   return (
     <div>
       {viewOnlyBanner}
@@ -735,15 +742,15 @@ export default function DeletionRequestsClient({
           {loading && (
             <p className="text-sm text-muted-foreground py-4">Loading...</p>
           )}
-          {!loading && requestsPage.showsPage && data && data.requests.length === 0 && (
+          {!loading && shownData && shownData.requests.length === 0 && (
             <p className="text-sm text-muted-foreground py-4">
               No {statusFilter === "ALL" ? "" : statusFilter.toLowerCase()}{" "}
               deletion requests.
             </p>
           )}
-          {!loading && requestsPage.showsPage && data && data.requests.length > 0 && (
+          {!loading && shownData && shownData.requests.length > 0 && (
             <div className="divide-y">
-              {data.requests.map((req) => {
+              {shownData.requests.map((req) => {
                 // #2627: a request whose started approval was released is
                 // PENDING again, but it is NOT an ordinary pending request — an
                 // approval may already have cancelled the member's future
@@ -1120,7 +1127,7 @@ function AdminInitiatedDeletionSection({
   /** Owned by the parent, whose status filter and Reset drive it. */
   queuePage: ReturnType<typeof useAdminQueuePage>;
 }) {
-  const { page, receive, beginLoad } = queuePage;
+  const { page, receive, fail, beginLoad } = queuePage;
   const clubTime = useClubTime();
   const canEdit = useAdminAreaEditAccess("membership");
   const [data, setData] = useState<LifecycleApiResponse | null>(null);
@@ -1159,11 +1166,12 @@ function AdminInitiatedDeletionSection({
       receive(body, Array.isArray(body?.requests) ? body.requests.length : 0);
     } catch {
       if (!isCurrent()) return;
-      setError("Failed to load admin-initiated deletion requests.");
+      setError(ADMIN_INITIATED_LOAD_ERROR);
+      fail(ADMIN_INITIATED_LOAD_ERROR);
     } finally {
       if (isCurrent()) setLoading(false);
     }
-  }, [beginLoad, receive, statusFilter, page]);
+  }, [beginLoad, fail, receive, statusFilter, page]);
 
   useEffect(() => {
     fetchRequests();
@@ -1243,6 +1251,9 @@ function AdminInitiatedDeletionSection({
   const renderStatus = (status: string) =>
     statusBadge(status === "REQUESTED" ? "PENDING" : status);
 
+  // The list shows only once the page asked for is in (#5361).
+  const shownData = queuePage.rowsFor(data);
+
   return (
     <Card>
       <CardHeader>
@@ -1273,15 +1284,15 @@ function AdminInitiatedDeletionSection({
           }
         />
         {loading && <p className="text-sm text-muted-foreground py-4">Loading...</p>}
-        {!loading && queuePage.showsPage && data && data.requests.length === 0 && (
+        {!loading && shownData && shownData.requests.length === 0 && (
           <p className="text-sm text-muted-foreground py-4">
             No {statusFilter === "ALL" ? "" : statusFilter.toLowerCase()}{" "}
             admin-initiated deletion requests.
           </p>
         )}
-        {!loading && queuePage.showsPage && data && data.requests.length > 0 && (
+        {!loading && shownData && shownData.requests.length > 0 && (
           <div className="divide-y">
-            {data.requests.map((req) => {
+            {shownData.requests.map((req) => {
               const isOwnRequest =
                 req.requestedByMemberId === sessionMemberId;
               const isUnconfirmed = unconfirmedRequestId === req.id;

@@ -49,18 +49,22 @@ function isPage(read: QueuePageState | null, filterKey: string, page: number): b
  * top of its list read and checks it before each state write, error and
  * loading end.
  *
- * The hook owns which page is on screen (#5361). `showsPage` is true only once
- * the page now asked for has been received and has not since failed; a screen
- * renders its rows only then, so the previous page's rows never sit under the
- * next page's pager. The pager's range line ("26–50 of 60") follows the same
- * rule, falling back to "Page 2 of 3" while that page is loading or failed;
- * its buttons stay, so the officer can retry or move. `fail` records the
- * failed read's sentence against its filter and page; `loadError` answers it
- * only while that page is the one asked for, so the error goes as soon as the
- * officer moves to another page or filter, stays through a retry of the same
- * page (an `AdminLoadError` must stay mounted through its retry), and clears
- * when the page is received. A screen's Retry re-runs its own read, which
- * reads the page asked for. `pagination` is the props for the shared
+ * The hook owns which page is on screen (#5361). A screen renders its rows
+ * only through `rowsFor(rows)`, which hands them back only once the page now
+ * asked for has been received and has not since failed, and answers null
+ * otherwise (loading, failed, or another page's rows still in state), so the
+ * previous page's rows never sit under the next page's pager. Every failed
+ * list read is reported with `fail`, a refresh of the page already shown
+ * included, so after any failed read the screen shows its error and no rows.
+ * The pager's range line ("26–50 of 60") follows the same rule, falling back
+ * to "Page 2 of 3" while that page is loading or failed; its buttons stay, so
+ * the officer can retry or move. `fail` records the failed read's sentence
+ * against its filter and page; `loadError` answers it only while that page is
+ * the one asked for, so the error goes as soon as the officer moves to another
+ * page or filter, stays through a retry of the same page (an `AdminLoadError`
+ * must stay mounted through its retry), and clears when the page is received.
+ * A screen's Retry re-runs its own read, which reads the page asked for.
+ * `pagination` is the props for the shared
  * `Pagination`, with the total line shown even on a single page. A screen
  * renders it outside its loading branch, so the pager is the same element,
  * with focus, through a page change.
@@ -134,6 +138,9 @@ export function useAdminQueuePage({
   const loadError = failed && isPage(failed, filterKey, page) ? failed.message : null
   const showsPage = isPage(shown, filterKey, page) && loadError === null
 
+  /** The screen's rows for the page asked for, or null until that page is in. */
+  const rowsFor = useCallback(<Rows>(rows: Rows): Rows | null => (showsPage ? rows : null), [showsPage])
+
   const pagination = useMemo<PaginationProps | null>(() => {
     if (!current) return null
     const { totalPages } = adminListPage({
@@ -164,7 +171,7 @@ export function useAdminQueuePage({
     receive,
     fail,
     beginLoad,
-    showsPage,
+    rowsFor,
     loadError,
     total: current?.total ?? null,
     pagination,

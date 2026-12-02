@@ -41,7 +41,7 @@ export function SendHistoryCard({ refreshVersion }: { refreshVersion: number }) 
   const clubTime = useClubTime();
 
   const historyPage = useAdminQueuePage({ filterKey: "send-history" });
-  const { page, setPage, receive, fail, beginLoad, loadError, showsPage } = historyPage;
+  const { page, setPage, receive, fail, beginLoad, loadError, rowsFor } = historyPage;
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -84,6 +84,8 @@ export function SendHistoryCard({ refreshVersion }: { refreshVersion: number }) 
     void fetchHistory();
   }, [fetchHistory, refreshVersion]);
 
+  const shownHistory = rowsFor(history);
+
   return (
     <Card>
       <CardHeader>
@@ -102,9 +104,9 @@ export function SendHistoryCard({ refreshVersion }: { refreshVersion: number }) 
             onRetry={() => fetchHistory()}
             data-testid="communications-history-load-error"
           />
-        ) : loading || !showsPage ? (
+        ) : loading || shownHistory === null ? (
           <p className="text-sm text-muted-foreground">Loading...</p>
-        ) : history.length === 0 ? (
+        ) : shownHistory.length === 0 ? (
           <p className="text-sm text-muted-foreground">
             No bulk communications sent yet.
           </p>
@@ -121,7 +123,7 @@ export function SendHistoryCard({ refreshVersion }: { refreshVersion: number }) 
                 </tr>
               </thead>
               <tbody>
-                {history.map((entry) => (
+                {shownHistory.map((entry) => (
                   <tr key={entry.id} className="border-b">
                     <td className="py-2 pr-4 text-muted-foreground">
                       {clubTime.instantDate(requireInstant(entry.sentAt))}

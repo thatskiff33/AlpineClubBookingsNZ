@@ -143,7 +143,7 @@ export function BookingApprovalsPanel({
     filterKey: filter,
     initialPage: parseAdminListPageParam(searchParams.get("page")),
   });
-  const { page, setPage, receive, beginLoad } = queuePage;
+  const { page, setPage, receive, fail, beginLoad } = queuePage;
   // INV-OPS-020: a deep-linked booking that is not on the loaded page is read
   // by id and pinned above it, so the link always lands on its booking.
   const [pinnedBooking, setPinnedBooking] = useState<BookingReviewData | null>(null);
@@ -197,14 +197,16 @@ export function BookingApprovalsPanel({
       return true;
     } catch (err) {
       if (!isCurrent()) return true;
-      setError(refusalMessageOr(err, LOAD_FALLBACK));
+      const message = refusalMessageOr(err, LOAD_FALLBACK);
+      setError(message);
+      fail(message);
       return false;
     } finally {
       if (isCurrent()) setLoading(false);
     }
     // setState functions are referentially stable; they are listed so the
     // manual dependencies match what the React Compiler infers.
-  }, [beginLoad, filter, page, receive, focusedBookingId, setBookings, setError, setLoading, setPinnedBooking]);
+  }, [beginLoad, fail, filter, page, receive, focusedBookingId, setBookings, setError, setLoading, setPinnedBooking]);
 
   useEffect(() => {
     fetchBookings();
@@ -365,6 +367,7 @@ export function BookingApprovalsPanel({
     stack so the empty wrapper an edit-capable admin gets costs no layout.
   */
   const shownBookings = pinnedBooking ? [pinnedBooking, ...bookings] : bookings;
+  const listedBookings = queuePage.rowsFor(shownBookings);
 
   const viewOnlyBanner = (
     <AdminViewOnlySectionBanner canEdit={canEdit} className="mb-6">
@@ -448,13 +451,13 @@ export function BookingApprovalsPanel({
 
       {loading ? (
         <div className="py-8 text-center">Loading...</div>
-      ) : !queuePage.showsPage ? null : shownBookings.length === 0 ? (
+      ) : listedBookings === null ? null : listedBookings.length === 0 ? (
         <div className="py-8 text-center text-muted-foreground">
           No {filter === "ALL" ? "" : filter.toLowerCase() + " "}booking reviews found.
         </div>
       ) : (
         <div className="space-y-4">
-          {shownBookings.map((booking) => {
+          {listedBookings.map((booking) => {
             const decided = booking.adminReviewStatus !== "PENDING";
             const highlighted = booking.id === focusedBookingId;
             const pinned = booking === pinnedBooking;

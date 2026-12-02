@@ -170,6 +170,8 @@ function replacementKey(applicationId: string, slot: NominatorSlot) {
   return `${applicationId}:${slot}`;
 }
 
+const APPLICATIONS_LOAD_ERROR = "Could not load member applications.";
+
 export default function MemberApplicationsPage() {
   const clubTime = useClubTime();
   // Approve/decline/refresh/replace all write membership-area routes; a
@@ -185,7 +187,7 @@ export default function MemberApplicationsPage() {
     filterKey: filter,
     initialPage: parseAdminListPageParam(searchParams.get("page")),
   });
-  const { page, setPage, receive, beginLoad } = queuePage;
+  const { page, setPage, receive, fail, beginLoad } = queuePage;
   const [applications, setApplications] = useState<ApplicationRecord[]>([]);
   const [pendingCount, setPendingCount] = useState(0);
   const [notes, setNotes] = useState<Record<string, string>>({});
@@ -243,9 +245,10 @@ export default function MemberApplicationsPage() {
       const response = await fetch(`/api/admin/member-applications?${params.toString()}`);
       if (!response.ok) {
         // Read the refusal safely, then drop it if the officer has moved on.
-        const refusal = await apiErrorMessageFromResponse(response, "Could not load member applications.");
+        const refusal = await apiErrorMessageFromResponse(response, APPLICATIONS_LOAD_ERROR);
         if (!isCurrent()) return;
         setLoadError(refusal);
+        fail(refusal);
         return;
       }
 
@@ -266,7 +269,10 @@ export default function MemberApplicationsPage() {
         return next;
       });
     } catch {
-      if (isCurrent()) setLoadError("Could not load member applications.");
+      if (isCurrent()) {
+        setLoadError(APPLICATIONS_LOAD_ERROR);
+        fail(APPLICATIONS_LOAD_ERROR);
+      }
     } finally {
       if (isCurrent()) setLoading(false);
     }
@@ -601,6 +607,8 @@ export default function MemberApplicationsPage() {
     </AdminViewOnlySectionBanner>
   );
 
+  const listedApplications = queuePage.rowsFor(applications);
+
   return (
     <div>
       {viewOnlyBanner}
@@ -664,7 +672,7 @@ export default function MemberApplicationsPage() {
             Loading applications...
           </CardContent>
         </Card>
-      ) : !queuePage.showsPage ? null : applications.length === 0 ? (
+      ) : listedApplications === null ? null : listedApplications.length === 0 ? (
         <Card>
           <CardContent className="pt-6 text-sm text-muted-foreground">
             No applications match this filter.
@@ -672,7 +680,7 @@ export default function MemberApplicationsPage() {
         </Card>
       ) : (
         <div className="space-y-4">
-          {applications.map((application) => (
+          {listedApplications.map((application) => (
             <Card key={application.id}>
               <CardHeader className="space-y-4">
                 <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">

@@ -304,6 +304,8 @@ function SettingsSection({
 // Connections
 // ---------------------------------------------------------------------------
 
+const CONNECTIONS_LOAD_ERROR = "The connections could not be read. Reload the page to try again.";
+
 function ConnectionsSection({ canEdit }: { canEdit: boolean | undefined }) {
   const club = useClubTime();
   const [connections, setConnections] = useState<McpAdminConnectionListItem[] | null>(null);
@@ -313,7 +315,7 @@ function ConnectionsSection({ canEdit }: { canEdit: boolean | undefined }) {
   const failure = useActionFailure();
   const [refreshVersion, setRefreshVersion] = useState(0);
   const queuePage = useAdminQueuePage({ filterKey: "connections" });
-  const { page, receive, beginLoad } = queuePage;
+  const { page, receive, fail, beginLoad } = queuePage;
 
   const load = useCallback(async (signal?: AbortSignal) => {
     const isCurrent = beginLoad();
@@ -321,7 +323,8 @@ function ConnectionsSection({ canEdit }: { canEdit: boolean | undefined }) {
       const response = await fetch(`${GRANTS_URL}?page=${page}`, { signal, cache: "no-store" });
       if (!isCurrent() || signal?.aborted) return;
       if (!response.ok) {
-        setLoadError("The connections could not be read. Reload the page to try again.");
+        setLoadError(CONNECTIONS_LOAD_ERROR);
+        fail(CONNECTIONS_LOAD_ERROR);
         return;
       }
       const body = (await response.json()) as { connections: McpAdminConnectionListItem[] };
@@ -331,9 +334,10 @@ function ConnectionsSection({ canEdit }: { canEdit: boolean | undefined }) {
       setLoadError("");
     } catch {
       if (!isCurrent() || signal?.aborted) return;
-      setLoadError("The connections could not be read. Reload the page to try again.");
+      setLoadError(CONNECTIONS_LOAD_ERROR);
+      fail(CONNECTIONS_LOAD_ERROR);
     }
-  }, [beginLoad, page, receive]);
+  }, [beginLoad, fail, page, receive]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -363,6 +367,9 @@ function ConnectionsSection({ canEdit }: { canEdit: boolean | undefined }) {
     }
   }
 
+  // The list shows only once the page asked for is in (#5361).
+  const shownConnections = queuePage.rowsFor(connections);
+
   return (
     <Card>
       <CardHeader>
@@ -388,15 +395,15 @@ function ConnectionsSection({ canEdit }: { canEdit: boolean | undefined }) {
         {queuePage.pagination ? (
           <Pagination {...queuePage.pagination} aria-label="AI app connection pages" />
         ) : null}
-        {connections === null || !queuePage.showsPage ? (
+        {shownConnections === null ? (
           loadError ? null : (
             <p className="text-muted-foreground">Reading the connections...</p>
           )
-        ) : connections.length === 0 ? (
+        ) : shownConnections.length === 0 ? (
           <p className="text-muted-foreground">No AI apps are connected.</p>
         ) : (
           <ul className="divide-y">
-            {connections.map((row) => (
+            {shownConnections.map((row) => (
               <li key={row.id} className="flex items-center justify-between gap-3 py-3">
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">

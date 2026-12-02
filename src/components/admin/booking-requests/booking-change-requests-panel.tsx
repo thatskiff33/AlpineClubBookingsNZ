@@ -131,7 +131,7 @@ export function BookingChangeRequestsPanel({
     isRequestFilter(initialFilter) ? initialFilter : defaultFilter
   );
   const pageParam = parseAdminListPageParam(searchParams.get("page"));
-  const { page, setPage, receive, beginLoad, showsPage, pagination } = useAdminQueuePage({ filterKey: filter, initialPage: pageParam });
+  const { page, setPage, receive, fail, beginLoad, rowsFor, pagination } = useAdminQueuePage({ filterKey: filter, initialPage: pageParam });
   // INV-OPS-020: a deep-linked request off the loaded page is pinned above it.
   const [pinnedRequest, setPinnedRequest] = useState<BookingChangeRequestData | null>(null);
   const shownRequests = pinnedRequest ? [pinnedRequest, ...requests] : requests;
@@ -186,13 +186,15 @@ export function BookingChangeRequestsPanel({
       setMemberGuestFind(data?.memberGuestFind ?? null);
     } catch (err) {
       if (!isCurrent()) return;
-      setError(refusalMessageOr(err, LOAD_FALLBACK));
+      const message = refusalMessageOr(err, LOAD_FALLBACK);
+      setError(message);
+      fail(message);
     } finally {
       if (isCurrent()) setLoading(false);
     }
     // setState functions are referentially stable; they are listed so the
     // manual dependencies match what the React Compiler infers.
-  }, [beginLoad, filter, page, receive, requestId, setError, setLoading, setRequests, setMemberGuestFind, setPinnedRequest]);
+  }, [beginLoad, fail, filter, page, receive, requestId, setError, setLoading, setRequests, setMemberGuestFind, setPinnedRequest]);
 
   useEffect(() => {
     fetchRequests();
@@ -309,6 +311,9 @@ export function BookingChangeRequestsPanel({
     </AdminViewOnlySectionBanner>
   );
 
+  // The list shows only once the page asked for is in (#5361).
+  const listedRequests = rowsFor(shownRequests);
+
   return (
     <div>
       {viewOnlyBanner}
@@ -358,13 +363,13 @@ export function BookingChangeRequestsPanel({
 
       {loading ? (
         <div className="py-8 text-center">Loading...</div>
-      ) : !showsPage ? null : shownRequests.length === 0 ? (
+      ) : listedRequests === null ? null : listedRequests.length === 0 ? (
         <div className="py-8 text-center text-muted-foreground">
           No {filter === "ALL" ? "" : filter.toLowerCase() + " "}booking change requests found.
         </div>
       ) : (
         <div className="space-y-4">
-          {shownRequests.map((request) => {
+          {listedRequests.map((request) => {
             const summary =
               request.requestedChanges?.requested?.summary ||
               "Locked-period booking change";

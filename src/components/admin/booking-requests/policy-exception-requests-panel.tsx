@@ -247,16 +247,11 @@ export function PolicyExceptionRequestsPanel({
   const clubTime = useClubTime();
   const [items, setItems] = useState<QueueItem[]>([]);
   const { filter, setFilter, queuePage, currentPath } = usePolicyExceptionQueueAddress(basePath);
-  const [loadedFilter, setLoadedFilter] = useState<ExceptionQueueStatusFilter | null>(null);
-  const { page, receive } = queuePage;
+  const { page, receive, fail, beginLoad } = queuePage;
   const [loading, setLoading] = useState(true);
-  const [loadFailed, setLoadFailed] = useState(false);
   const [error, setError] = useState("");
   const errorRef = useRef<HTMLDivElement>(null);
   const activeFilterRef = useRef(filter);
-  // A slower response for the filter the officer just left must never become
-  // authoritative for the filter now shown in the toolbar.
-  const loadRequestIdRef = useRef(0);
   const [openId, setOpenId] = useState<string | null>(null);
   // The MEMBER-FACING decision explanation. Named `notes` since #2526 and kept
   // that way so every existing reference reads the same field; the label beside
@@ -303,14 +298,17 @@ export function PolicyExceptionRequestsPanel({
     return () => clearInterval(timer);
   }, []);
 
+  // `quiet` re-reads without the loading state, for the re-read after a
+  // refused decision; a failure is reported the same way either way (#5361).
   const fetchItems = useCallback(async (
-    { preserveItemsOnFailure = false }: { preserveItemsOnFailure?: boolean } = {},
+    { quiet = false }: { quiet?: boolean } = {},
   ) => {
-    const requestId = ++loadRequestIdRef.current;
-    const isCurrentRequest = () =>
-      requestId === loadRequestIdRef.current && filter === activeFilterRef.current;
-    if (!preserveItemsOnFailure) setLoading(true);
-    setLoadFailed(false);
+    // A slower response for a page or filter the officer just left must never
+    // become authoritative for the one now shown: the hook numbers the reads,
+    // and the filter is checked against the toolbar's synchronously.
+    const isNewest = beginLoad();
+    const isCurrentRequest = () => isNewest() && filter === activeFilterRef.current;
+    if (!quiet) setLoading(true);
     setError("");
     try {
       const response = await fetch(
@@ -322,23 +320,19 @@ export function PolicyExceptionRequestsPanel({
       const rows: QueueItem[] = Array.isArray(data?.data) ? data.data : [];
       setItems(rows);
       receive(data, rows.length);
-      setLoadedFilter(filter);
       return true;
     } catch (err) {
       if (!isCurrentRequest()) return false;
-      if (!preserveItemsOnFailure) {
-        setItems([]);
-        setLoadedFilter(null);
-        setLoadFailed(true);
-      }
-      setError(refusalMessageOr(err, LOAD_FALLBACK));
+      const message = refusalMessageOr(err, LOAD_FALLBACK);
+      fail(message);
+      setError(message);
       return false;
     } finally {
-      if (isCurrentRequest() && !preserveItemsOnFailure) {
+      if (isCurrentRequest() && !quiet) {
         setLoading(false);
       }
     }
-  }, [filter, page, receive]);
+  }, [beginLoad, fail, filter, page, receive]);
 
   useEffect(() => {
     fetchItems();
@@ -464,7 +458,7 @@ export function PolicyExceptionRequestsPanel({
         // third party for their own previous attempt and left the guide's remedy
         // ("approve it again once beds free up") unreachable without a reload.
         if (filter === activeFilterRef.current) {
-          await fetchItems({ preserveItemsOnFailure: true });
+          await fetchItems({ quiet: true });
         }
         // A kept-pending answer is NOT a failure of the officer's intent: the
         // request is still open and can be approved once beds free up. Say that
@@ -512,6 +506,9 @@ export function PolicyExceptionRequestsPanel({
     </AdminViewOnlySectionBanner>
   );
 
+  // The list shows only once the page asked for is in (#5361).
+  const shownItems = queuePage.rowsFor(items);
+
   return (
     <div>
       {viewOnlyBanner}
@@ -551,7 +548,7 @@ export function PolicyExceptionRequestsPanel({
           {error ? (
             <>
               {error}
-              {loadFailed ? (
+              {queuePage.loadError ? (
                 <button
                   type="button"
                   onClick={() => void fetchItems()}
@@ -589,16 +586,16 @@ export function PolicyExceptionRequestsPanel({
           ))}
         </div>
 
-        {loading || (!loadFailed && loadedFilter !== filter) ? (
+        {loading || (shownItems === null && !queuePage.loadError) ? (
           <div className="py-8 text-center">Loading...</div>
-        ) : loadFailed ? null : items.length === 0 ? (
+        ) : shownItems === null ? null : shownItems.length === 0 ? (
           <div className="py-8 text-center text-muted-foreground">
             No {filter === "ALL" ? "" : `${STATUS_FILTER_LABELS[filter].toLowerCase()} `}booking-policy
             exception requests.
           </div>
         ) : (
           <div className="space-y-4">
-            {items.map((item) => {
+            {shownItems.map((item) => {
               const requester = item.requestedBy
                 ? `${item.requestedBy.firstName} ${item.requestedBy.lastName}`
                 : "Unknown member";
@@ -1053,7 +1050,7 @@ export function PolicyExceptionRequestsPanel({
             })}
           </div>
         )}
-        {!loadFailed && loadedFilter === filter && queuePage.pagination ? (
+        {queuePage.pagination ? (
           <Pagination {...queuePage.pagination} aria-label="Policy exception request pages" />
         ) : null}
       </div>

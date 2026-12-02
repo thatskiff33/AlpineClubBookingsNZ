@@ -382,10 +382,11 @@ function MembershipCancellationRequests() {
     filterKey: "REQUESTED",
     initialPage: parseAdminListPageParam(searchParams.get("archivePage")),
   });
-  const { page, setPage, receive, beginLoad } = cancellationPage;
+  const { page, setPage, receive, fail, beginLoad } = cancellationPage;
   const {
     page: archivePageNumber,
     receive: receiveArchive,
+    fail: failArchive,
     beginLoad: beginArchiveLoad,
   } = archivePage;
   const [data, setData] = useState<CancellationResponse | null>(null);
@@ -480,11 +481,12 @@ function MembershipCancellationRequests() {
       const failure =
         refusalMessageOr(err, "Could not load cancellation requests.");
       setError(failure);
+      fail(failure);
       return failure;
     } finally {
       if (isCurrent()) setLoading(false);
     }
-  }, [beginLoad, filter, page, receive]);
+  }, [beginLoad, fail, filter, page, receive]);
 
   const loadArchiveRequests = useCallback(async () => {
     // As for the cancellation queue: only the newest archive read lands.
@@ -510,13 +512,13 @@ function MembershipCancellationRequests() {
       receiveArchive(body, Array.isArray(body?.requests) ? body.requests.length : 0);
     } catch (err) {
       if (!isCurrent()) return;
-      setError(
-        refusalMessageOr(err, "Could not load archive requests."),
-      );
+      const failure = refusalMessageOr(err, "Could not load archive requests.");
+      setError(failure);
+      failArchive(failure);
     } finally {
       if (isCurrent()) setArchiveLoading(false);
     }
-  }, [archivePageNumber, beginArchiveLoad, receiveArchive]);
+  }, [archivePageNumber, beginArchiveLoad, failArchive, receiveArchive]);
 
   const refreshQueues = useCallback(async () => {
     await Promise.all([loadRequests(), loadArchiveRequests()]);
@@ -693,6 +695,10 @@ function MembershipCancellationRequests() {
     </AdminViewOnlySectionBanner>
   );
 
+  // Each list shows only once the page asked for is in (#5361).
+  const shownData = cancellationPage.rowsFor(data);
+  const shownArchive = archivePage.rowsFor(archiveData);
+
   return (
     <div>
       {viewOnlyBanner}
@@ -817,15 +823,15 @@ function MembershipCancellationRequests() {
             </p>
           )}
 
-          {!archiveLoading && archivePage.showsPage && archiveData?.requests.length === 0 && (
+          {!archiveLoading && shownArchive?.requests.length === 0 && (
             <p className="py-6 text-sm text-muted-foreground">
               No archive requests are awaiting review.
             </p>
           )}
 
-          {!archiveLoading && archivePage.showsPage && archiveData && archiveData.requests.length > 0 && (
+          {!archiveLoading && shownArchive && shownArchive.requests.length > 0 && (
             <div className="divide-y">
-              {archiveData.requests.map((request) => {
+              {shownArchive.requests.map((request) => {
                 const requesterIsCurrentAdmin =
                   Boolean(currentAdminId) &&
                   request.requestedBy?.id === currentAdminId;
@@ -963,15 +969,15 @@ function MembershipCancellationRequests() {
             <p className="py-6 text-sm text-muted-foreground">Loading requests...</p>
           )}
 
-          {!loading && cancellationPage.showsPage && data?.requests.length === 0 && (
+          {!loading && shownData?.requests.length === 0 && (
             <p className="py-6 text-sm text-muted-foreground">
               No membership cancellation requests match this filter.
             </p>
           )}
 
-          {!loading && cancellationPage.showsPage && data && data.requests.length > 0 && (
+          {!loading && shownData && shownData.requests.length > 0 && (
             <div className="divide-y">
-              {data.requests.map((request) => {
+              {shownData.requests.map((request) => {
                 // #2402: the explanation is a fact about the VIEWER, identical
                 // for every affected row, so it is said once per request card
                 // and each affected row carries a one-line marker instead.

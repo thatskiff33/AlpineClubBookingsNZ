@@ -427,7 +427,7 @@ export function PublicBookingRequestsPanel({
     filterKey: filter,
     initialPage: parseAdminListPageParam(searchParams.get("page")),
   });
-  const { page, setPage, receive, beginLoad } = queuePage;
+  const { page, setPage, receive, fail, beginLoad } = queuePage;
   // INV-OPS-020: a deep-linked request that is not on the loaded page is read
   // by id and pinned above it, so the link always lands on its request.
   const [pinnedRequest, setPinnedRequest] = useState<PublicBookingRequestData | null>(null);
@@ -552,7 +552,9 @@ export function PublicBookingRequestsPanel({
       return true;
     } catch (err) {
       if (!isCurrent()) return true;
-      setError(refusalMessageOr(err, LOAD_FALLBACK));
+      const message = refusalMessageOr(err, LOAD_FALLBACK);
+      setError(message);
+      fail(message);
       return false;
     } finally {
       if (isCurrent()) setLoading(false);
@@ -561,6 +563,7 @@ export function PublicBookingRequestsPanel({
     // manual dependencies match what the React Compiler infers.
   }, [
     beginLoad,
+    fail,
     filter,
     page,
     receive,
@@ -1458,6 +1461,9 @@ export function PublicBookingRequestsPanel({
     </AdminViewOnlySectionBanner>
   );
 
+  // The list shows only once the page asked for is in (#5361).
+  const listedRequests = queuePage.rowsFor(shownRequests);
+
   return (
     <div>
       {viewOnlyBanner}
@@ -1524,13 +1530,13 @@ export function PublicBookingRequestsPanel({
 
       {loading ? (
         <div className="py-8 text-center">Loading...</div>
-      ) : !queuePage.showsPage ? null : shownRequests.length === 0 ? (
+      ) : listedRequests === null ? null : listedRequests.length === 0 ? (
         <div className="py-8 text-center text-muted-foreground">
           No booking requests found for this filter.
         </div>
       ) : (
         <div className="space-y-4">
-          {shownRequests.map((request) => {
+          {listedRequests.map((request) => {
             const isActioning = actioningId === request.id;
             // #2263: a member whole-lodge request has ONE admin lifecycle —
             // approve directly with a priced headcount, or decline. The quote,

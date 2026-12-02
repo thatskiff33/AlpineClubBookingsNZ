@@ -327,7 +327,7 @@ export function MaintenanceQueueSection() {
     }
   }
 
-  const reports = payload?.reports ?? [];
+  const reports = queuePage.rowsFor(payload?.reports ?? []);
 
   return (
     <div>
@@ -420,7 +420,7 @@ export function MaintenanceQueueSection() {
               onRetry={() => load()}
               data-testid="maintenance-queue-load-error"
             />
-          ) : loading || !queuePage.showsPage ? (
+          ) : loading || reports === null ? (
             <div className="py-8 text-center"><Spinner /></div>
           ) : reports.length === 0 ? (
             <EmptyState

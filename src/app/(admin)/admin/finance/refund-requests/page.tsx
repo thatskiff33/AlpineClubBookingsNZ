@@ -56,6 +56,7 @@ import { notifyAdminQueueChanged } from "@/lib/admin-queue-events"
 
 /** Where this page is served under the switch: its own address, as officers see it. */
 const REFUND_REQUESTS_HREF = adminHref("refund-requests")
+const REVIEW_QUEUE_LOAD_ERROR = "Failed to load review queue"
 
 type ReviewFilter = "PENDING" | "APPROVED" | "REJECTED" | "ALL"
 const reviewFilters = new Set<ReviewFilter>(["PENDING", "APPROVED", "REJECTED", "ALL"])
@@ -190,7 +191,7 @@ export default function RefundRequestsPage() {
     filterKey: filter,
     initialPage: parseAdminListPageParam(searchParams.get("page")),
   })
-  const { page, setPage, receive, beginLoad } = refundPage
+  const { page, setPage, receive, fail, beginLoad } = refundPage
   const [reviewingRefundId, setReviewingRefundId] = useState<string | null>(null)
   const [reviewingCreditId, setReviewingCreditId] = useState<string | null>(null)
   const [adminNotes, setAdminNotes] = useState("")
@@ -257,13 +258,16 @@ export default function RefundRequestsPage() {
       receive(refundData, refundRows.length)
       setCreditApprovals(Array.isArray(creditData) ? creditData : [])
     } catch {
-      if (isCurrent()) setLoadError("Failed to load review queue")
+      if (isCurrent()) {
+        setLoadError(REVIEW_QUEUE_LOAD_ERROR)
+        fail(REVIEW_QUEUE_LOAD_ERROR)
+      }
     } finally {
       if (isCurrent()) setLoading(false)
     }
     // setState functions are referentially stable; they are listed so the
     // manual dependencies match what the React Compiler infers.
-  }, [beginLoad, clearActionFailure, filter, page, receive, setCreditApprovals, setLoadError, setLoading, setRefundRequests])
+  }, [beginLoad, clearActionFailure, fail, filter, page, receive, setCreditApprovals, setLoadError, setLoading, setRefundRequests])
 
   useEffect(() => {
     fetchRequests()
@@ -447,7 +451,9 @@ export default function RefundRequestsPage() {
     setApprovedAmount(max > 0 ? formatCentsPlain(Math.min(requested || max, max)) : "")
   }
 
-  const totalItems = refundRequests.length + creditApprovals.length
+  // Both lists come from one read, so both show only once its page is in.
+  const queue = refundPage.rowsFor({ refundRequests, creditApprovals })
+  const totalItems = queue ? queue.refundRequests.length + queue.creditApprovals.length : 0
 
   /*
     #2160: the view-only explanation lives here, once, at the top of the section —
@@ -532,21 +538,21 @@ export default function RefundRequestsPage() {
       <div className="space-y-8">
         {loading ? (
           <div className="text-center py-8">Loading...</div>
-        ) : !refundPage.showsPage ? null : totalItems === 0 ? (
+        ) : queue === null ? null : totalItems === 0 ? (
           <div className="text-center py-8 text-muted-foreground">
             No {filter === "ALL" ? "" : filter.toLowerCase() + " "}refund appeals or credit approvals found.
           </div>
         ) : null}
 
-        {!loading && refundPage.showsPage && refundRequests.length > 0 && (
+        {!loading && queue && queue.refundRequests.length > 0 && (
           <section className="space-y-4">
             <div className="flex items-center gap-2">
               <h2 className="text-xl font-semibold">Refund Appeals</h2>
-              <Badge variant="secondary">{refundPage.total ?? refundRequests.length}</Badge>
+              <Badge variant="secondary">{refundPage.total ?? queue.refundRequests.length}</Badge>
             </div>
 
             <div className="space-y-4">
-              {refundRequests.map((req) => {
+              {queue.refundRequests.map((req) => {
                 const payment = req.booking.payment
                 const settlement = payment
                   ? getCancellationSettlementBreakdown(
@@ -779,15 +785,15 @@ export default function RefundRequestsPage() {
           <Pagination {...refundPage.pagination} aria-label="Refund appeal pages" />
         ) : null}
 
-        {!loading && refundPage.showsPage && creditApprovals.length > 0 && (
+        {!loading && queue && queue.creditApprovals.length > 0 && (
           <section className="space-y-4">
             <div className="flex items-center gap-2">
               <h2 className="text-xl font-semibold">Manual Credit Approvals</h2>
-              <Badge variant="secondary">{creditApprovals.length}</Badge>
+              <Badge variant="secondary">{queue.creditApprovals.length}</Badge>
             </div>
 
             <div className="space-y-4">
-              {creditApprovals.map((request) => {
+              {queue.creditApprovals.map((request) => {
                 const isOwnRequest = session?.user?.id === request.requestedBy.id
                 const isReviewing = reviewingCreditId === request.id
                 const accountMissing = request.amountCents > 0 && !request.grantAccount
