@@ -180,14 +180,20 @@ function fallbackSetupGateState(): ClosedSetupGateState {
 /**
  * One read of the setup state. `cached` is the memo this read will replace.
  *
- * A failed `completedAt` read with a known "complete" ends there (#5352): the
- * refresh would keep "complete" whatever else it loaded, so building the holding
- * screen (theme, identity and contact address, hundreds of milliseconds of CPU)
- * on every TTL of a database outage would be pure waste. A failed read after an
- * unanswered cold start ends there too, keeping the closed screen it already
- * has: that state is retried every {@link SETUP_STATE_UNANSWERED_TTL_MS}, and a
- * failed theme read's stylesheets are not memoised, so rebuilding the screen on
- * each retry would block the server's only thread every second of an outage.
+ * A failed `completedAt` read with anything in the memo ends there (#5352),
+ * keeping the memo's state as it is:
+ * - a known "complete" stays open, and building the holding screen (theme,
+ *   identity and contact address, hundreds of milliseconds of CPU) on every TTL
+ *   of a database outage only to discard it would be pure waste;
+ * - a known "not complete" keeps the club's themed closed screen, rather than
+ *   swapping it for a default-styled one rebuilt from reads that also fail, and
+ *   stays "answered" because it rests on the earlier answer, not this read;
+ * - an unanswered cold start keeps the closed screen it already has: it is
+ *   retried every few seconds, and a failed theme read's stylesheets are not
+ *   memoised, so rebuilding the screen on each retry would block the server's
+ *   only thread through an outage.
+ * Only a cold start, which has nothing better, builds the holding screen after
+ * a failed read.
  */
 async function loadSetupGateState(
   cached: GateAnswer | null,
@@ -199,18 +205,18 @@ async function loadSetupGateState(
   }
 
   if (completion.readFailed) {
-    // A database that did not answer never replaces a known "complete".
-    if (cached?.answered && cached.state.isComplete) {
-      return { state: cached.state, answered: true };
+    // A database that did not answer never replaces what the memo holds: a
+    // known "complete", a known "not complete" with its themed screen, or an
+    // unanswered cold start's closed screen. Each keeps its own `answered`.
+    if (cached) {
+      return cached.answered
+        ? { state: cached.state, answered: true }
+        : { state: cached.state, answered: false };
     }
-    // Nor rebuilds the closed screen an unanswered cold start already has.
-    if (cached && !cached.answered) {
-      return { state: cached.state, answered: false };
-    }
-    // Right for a cold start, which has nothing better; a known "not complete"
-    // stays closed either way.
+    // A cold start has nothing better. Answered only if the theme read got
+    // through where the completion read did not.
     const { state, readFailed } = await loadHoldingScreen(completion);
-    if (cached || !readFailed || state.isComplete) {
+    if (!readFailed || state.isComplete) {
       return { state, answered: true };
     }
     return { state, answered: false };

@@ -935,6 +935,32 @@ describe("an expired 'not complete' stays closed when its refresh does not answe
     });
   });
 
+  it("keeps the club's themed screen and reads nothing else when the database does not answer", async () => {
+    // Before this, a failed refresh rebuilt the screen from reads that also
+    // failed, every TTL of the outage, and swapped the club's themed screen for
+    // a default-styled one.
+    setupIncomplete();
+    await expectClosed();
+    mocks.completion.mockResolvedValue({ readFailed: true });
+    mocks.themeState.mockResolvedValue({
+      isComplete: false,
+      readFailed: true,
+      css: "",
+    });
+
+    await afterTtl(async () => {
+      await getSetupGateState();
+      await settle();
+      const body = await (await getSetupInProgressResponse(request("/")))!.text();
+      expect(body).toContain("--brand-gold:#c8a227");
+    });
+    // The cold start's reads only: the refresh read completedAt and nothing else.
+    expect(mocks.completion).toHaveBeenCalledTimes(2);
+    expect(mocks.themeState).toHaveBeenCalledTimes(1);
+    expect(mocks.clubIdentity).toHaveBeenCalledTimes(1);
+    expect(mocks.emailSettings).toHaveBeenCalledTimes(1);
+  });
+
   it("stays closed when the refresh throws", async () => {
     setupIncomplete();
     await expectClosed();
