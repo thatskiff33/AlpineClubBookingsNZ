@@ -26,6 +26,11 @@ deliberate, ratified browser-coverage gaps (cron-driven waitlist offer/expiry,
 webhook signature classes) are listed in `E2E_PLAYWRIGHT.md`. Email-code 2FA is
 covered by `e2e/two-factor-email.spec.ts`.
 
+In CI the single-lodge specs run in four shards and the two-lodge specs in the
+`E2E multi-lodge` job; every spec runs exactly once per run, which
+`scripts/ci/e2e-spec-census.test.ts` proves against the workflow and the
+Playwright config ([how a run is laid out](E2E_PLAYWRIGHT.md#how-a-run-is-laid-out-4397)).
+
 Concurrency-under-load coverage (the "stable at 100+ concurrent users"
 target) lives outside this matrix in the k6 harness under `load/` — public
 browse, login, member-dashboard reads, and the booking-hold contention
