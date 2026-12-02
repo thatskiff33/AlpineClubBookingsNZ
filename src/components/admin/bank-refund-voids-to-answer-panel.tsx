@@ -2,7 +2,7 @@
 import { fetchWithRecentAuth } from "@/components/confirm-its-you";
 
 import { adminHref } from "@/lib/admin-hubs";
-import { bankRefundVoidNoteEnded } from "@/lib/bank-refund-void-follow-up-copy";
+import { BANK_REFUND_VOID_NOTES_ENDED, bankRefundVoidNoteEnded } from "@/lib/bank-refund-void-follow-up-copy";
 import { useId, useState } from "react";
 import Link from "next/link";
 import { Landmark } from "lucide-react";
@@ -176,9 +176,9 @@ export function BankRefundVoidsToAnswerPanel({
       </CardHeader>
       <CardContent className="space-y-3">
         <AdminViewOnlySectionBanner canEdit={canEdit} />
-        <p className="text-sm text-muted-foreground">
-          Xero voided the credit note that recorded each of these bank refunds, and the app could not tell which refund
-          it was for. Pick the refund the note recorded: the app takes it back out of the payment&apos;s records and puts
+        <p className="text-sm text-muted-foreground" data-testid="bank-refund-voids-intro">
+          The credit note that recorded each of these bank refunds {BANK_REFUND_VOID_NOTES_ENDED}, and the app could
+          not tell which refund it was for. Pick the refund the note recorded: the app takes it back out of the payment&apos;s records and puts
           it on Money to settle, where you answer whether the money went to the member.
         </p>
         {writesEnabled ? null : (
