@@ -93,6 +93,11 @@ export function supportContactSentence(prefix: string): string {
   return muted(`${prefix}${supportEmailLink()}.`);
 }
 
+/** Closes every email that asks for an invoice to be paid by internet banking. */
+export function invoiceQueryContactSentence(): string {
+  return supportContactSentence("If you need the club's bank details or think this invoice is wrong, contact the club at ");
+}
+
 export function button(
   text: string,
   url: string,

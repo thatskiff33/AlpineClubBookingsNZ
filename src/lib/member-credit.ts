@@ -972,7 +972,7 @@ export async function createAdminAdjustmentRequest(
 
       await validateNegativeAdjustmentBalance(memberId, amountCents, format, tx);
       if (xeroCashCreditId) await assertConversionRequestable(tx, { memberId, xeroCashCreditId, amountCents }, format);
-      // #5204 review: an own-money grant after a conversion may be the same money (`INV-PAY-169`).
+      // #5204 review: an own-money grant after a conversion may be the same money (`INV-PAY-173`).
       await assertOwnMoneyGrantNotConverted(tx, { memberId, amountCents, grantAccount: storedGrantAccount, xeroCashCreditId });
 
       await createAuditLog(

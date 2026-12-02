@@ -132,8 +132,12 @@ const DOORS: Record<string, string> = {
   "src/lib/manual-refund-task-hand-back-journal.ts": "R14 for a hand-back paid by hand (and a by-hand review's R05); an allowed dismissal (a part to check, a disputed hand-back once lost) withdraws its R05, and a reduction withdraws part of it; a dispute-loss hand-back's reopen restores it (#5197)",
   "src/lib/late-capture-refund-approval.ts": "R05 for a treasurer-approved late capture's return",
   "src/lib/card-refund-paid-another-way-rest.ts": "R14 for a paid-another-way close, its reservations closed, a kept rest's close-out",
+  // #5268 review: a dead card refund row's debt lowered with the row by the developer's repair, after its claim.
+  "src/lib/card-refund-dead-row-repair.ts": "the developer's repair: a dead card refund row's debt lowered (part withdrawal) by what the row stops owing",
   "scripts/member-money-refund-reservations.ts": "dry-run-first refund census; exact reconciliation of reservations",
   "src/lib/card-refund-reservation-operator.ts": "the owner's audited OPERATOR release of a reservation nothing can answer",
+  // #5438: the owner-run repair closing each refund family withdrawn whole after a member merge, one booking per transaction.
+  "src/lib/refund-family-repair.ts": "the owner's audited close (posted as OFFICER) of a refund family a whole withdrawal left unbalanced after a merge",
   // #4516 review L1: a superseded intent's first request, answered to its open reservation by the one cash writer.
   "src/lib/superseded-first-request-answer.ts": "the one cash writer answering a superseded row's first request to its open reservation",
 
@@ -223,7 +227,7 @@ const WRITER = "src/lib/member-money/internal/store.ts";
 /** The command's entry points: nothing outside the boundary calls them; M3b's doors go through `./doors`. */
 const POSTING_COMMAND = /\b(postMemberMoneyEvent|reverseMemberMoneyJournal|writeMemberMoneyBatch)\b/;
 /** M3b's door entry points (#4627), M3c's pending charge (#4628), M4's hand-back and kept capture (#4516), and M13's invoice, edit credit note, refund-note, capture-receipt, failed-later reversal and combined group invoice manifests (#4525). */
-const DOOR_COMMAND = /\b(postBookingLedgerJournal|postMemberMergeTransfer|postPendingBookingJournal|postBookingReceipts|postRefundObligation|withdrawRefundObligation|reserveCardRefundSlice|postCardRefundCash|postPaidAnotherWayClose|reconcileMadeRefundReservations|releaseReservationByOperator|closeKeptCaptureReturn|postHandBackObligation|postHandBackPayment|postKeptCapture|reverseKeptCapture|planPrimaryInvoiceManifest|recordPrimaryInvoiceManifest|recordPrimaryInvoiceUpdateManifest|recordSupplementaryInvoiceManifest|recordModificationCreditNoteManifest|recordRefundNoteManifest|recordRefundNotePaymentManifest|recordCaptureReceiptManifest|recordFailedLaterRefundReversalManifest|recordCombinedGroupInvoiceManifest|releaseCombinedGroupInvoiceManifest|sweepVoidedCombinedGroupInvoiceCover)\b/;
+const DOOR_COMMAND = /\b(postBookingLedgerJournal|postMemberMergeTransfer|postPendingBookingJournal|postBookingReceipts|postRefundObligation|withdrawRefundObligation|reserveCardRefundSlice|postCardRefundCash|postPaidAnotherWayClose|planDeadCardRefundDebtLowering|reconcileMadeRefundReservations|releaseReservationByOperator|repairBookingRefundFamilies|closeKeptCaptureReturn|postHandBackObligation|postHandBackPayment|postKeptCapture|reverseKeptCapture|planPrimaryInvoiceManifest|recordPrimaryInvoiceManifest|recordPrimaryInvoiceUpdateManifest|recordSupplementaryInvoiceManifest|recordModificationCreditNoteManifest|recordRefundNoteManifest|recordRefundNotePaymentManifest|recordCaptureReceiptManifest|recordFailedLaterRefundReversalManifest|recordCombinedGroupInvoiceManifest|releaseCombinedGroupInvoiceManifest|sweepVoidedCombinedGroupInvoiceCover)\b/;
 const DELEGATE_WRITE = /\.memberMoney\w*\s*\.\s*(create|update|upsert|delete)/;
 /**
  * Every name that reaches a journal row through Prisma: each relation's

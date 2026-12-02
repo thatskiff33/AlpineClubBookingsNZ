@@ -13,9 +13,9 @@ import {
 import { FieldHint, useFieldHint } from "@/components/ui/field-hint"
 import { Label } from "@/components/ui/label"
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access"
-import { apiErrorMessageFromResponse, ApiRefusalError } from "@/lib/api-error-message"
+import { ApiRefusalError } from "@/lib/api-error-message"
 import {
-  ForbiddenSaveError,
+  saveRefusalFromResponse,
   useSectionEditState,
 } from "@/hooks/use-section-edit-state"
 import {
@@ -290,8 +290,7 @@ export function AdultMemberHostingSection() {
         }),
       })
       if (!res.ok) {
-        if (res.status === 403) throw new ForbiddenSaveError()
-        const message = await apiErrorMessageFromResponse(res, SAVE_FALLBACK)
+        const refusal = await saveRefusalFromResponse(res, SAVE_FALLBACK)
         if (res.status === 409) {
           // Somebody else moved the row. Drop this scope back to UNKNOWN so no
           // further write can be sent from a stale token, then pull the current
@@ -299,7 +298,7 @@ export function AdultMemberHostingSection() {
           setLoadedScope(UNLOADED_SCOPE)
           await reloadRef.current()
         }
-        throw new ApiRefusalError(message)
+        throw refusal
       }
       const policy = parsePolicy(await res.json().catch(() => null))
       if (!policy) throw new ApiRefusalError("Saved, but the response could not be read")

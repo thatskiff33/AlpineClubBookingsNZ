@@ -1025,7 +1025,7 @@ are the literal `1`.
 | **Per-trip hosting coverage** | `hashtext("hosting-coverage-group"), hashtext(<GroupBooking.id>)` | `lockHostingCoverageGroup` / `lockHostingCoverageGroups`, with `tryLockHostingCoverageGroup(s)` tried first (`adult-member-hosting-coverage-lock.ts`) | cross-account | Serialises `SAME_GROUP_TRIP` coverage (#3039, epic #2943). The owner key cannot do this job: it is `Booking.memberId`, the DEPENDENT's own account, while every Group Trip source belongs to somebody else — so two writers changing two bookings in one trip hold two DIFFERENT owner keys and are not serialised at all. Not the lodge key either: one lodge holds many unrelated trips. Taken immediately BEFORE the sorted owner keys, because the trip's membership is what decides which owners the reconciliation fan-out will name. Several trips are taken in sorted order, and EVERY acquisition is tried with `pg_try_advisory_xact_lock` before the blocking form — one transaction can discover two trip keys (a booking in one trip whose same-owner dependent sits in another), so sorting within a call cannot order keys discovered in two, and a conflict rolls the whole outer transaction back with the stable `HOSTING_COVERAGE_PARTICIPANT_RETRY` 409 rather than waiting inside a booking transaction. Taken only where the lodge has `SAME_GROUP_TRIP` enabled AND the booking is in a trip. |
 | **Per-owner hosting coverage** | `hashtext("hosting-coverage-owner"), hashtext(<Booking.memberId>)` | `lockHostingCoverageOwner` / `lockHostingCoverageOwners` (`adult-member-hosting-coverage-lock.ts`) | cross-booking | Serialises `SAME_BOOKING_OWNER` coverage (#2576 §9): one booking's compliance depends on another booking of the SAME owner, so the key remains authoritative even though #2600 made allocation-participating confirmation and cancellation compose global → lodge. Taken LAST among the application lock families a caller composes, EXCEPT that since #3039 the per-TRIP hosting coverage key above sits immediately before it — so it is the second of the last two rather than the last. Roster-aware modification paths take global → lodge → roster-date → any applicable member keys → sorted queue-participant `Member FOR KEY SHARE NOWAIT` rows → coverage-group → coverage-owner; queued incident reconciliation takes hosting policy-set → sorted claimed member-lifecycle keys → sorted claimed `Member FOR KEY SHARE` rows → coverage-group (only where the reconciled booking is in a Group Trip at a lodge with `SAME_GROUP_TRIP` on; the evaluator takes it fail-fast before it reads a sibling as cover) → coverage-owner. Paths that do not use roster or member keys omit those tiers. Ordinary producers try sorted owner keys before re-entering the blocking helper, while merge takes its sorted owner keys only after it holds its participant rows `FOR UPDATE` (taken all at once, never holding one while waiting for another, #4855). The key is taken only when the lodge actually has the scope enabled. |
 | **Per-member credit ledger** | `hashtext("member-credit-ledger"), hashtext(<memberId>)` | `lockMemberCreditLedger(memberId, tx)` (`member-credit.ts`) | — | A member's credit-ledger balance operations (spend, negative-adjustment validation, orphan-restore repair, every applied-credit restore (`restoreCreditFromBooking`, taken inside the caller's transaction after its `lock(1)` and lodge locks, #3792), the Xero inbound applied-credit repair, and the F20 pre-payment-reduction applied-credit clamp `clampAppliedCreditToBookingPrice`, taken inside the modification transaction only when the booking carries applied credit, through its give-back `giveBackAppliedCredit`, which a credit-paid booking's review share also goes through (#3791), taken inside an `EDIT_FINANCIAL_REVIEW` completion after its `lock(1)`, its claim and its re-price, only on the account-credit route with no captured payment, and by a paid booking's price reduction (#3809, `giveBackPaidReductionCredit`), taken inside the batch, date-change and guest-removal transactions (the consent decline and expiry included) in `applyPaymentAdjustments`, after `lock(1)`, the lodge key and any roster-date keys and before any `Payment` row write, only on a PAID or COMPLETED booking with credit applied and a reduction the captured money's basis cannot return, and the #2265 stored-election consumption `consumeStoredCreditElection`, taken inside the `create-payment-intent` pay transaction and the Internet Banking switch transaction only when the booking carries an outstanding election)., and the member whole-lodge approval's credit application (`approveMemberWholeLodgeRequest`, #4019: `applyCreditToBooking` under this lock inside the approval transaction after its `lock(1)` and lodge key and BEFORE the adult-member-hosting reconcile that may take Member rows and the coverage keys), and the opening-credit batch's post and reversal (#4988, `INV-PAY-162`: every member's key, sorted, inside the batch transaction: the post before the batch row's claim, so it counts the members' deductions under the keys, the reversal before its `reversedAt` claim, so it reads the lots and re-checks spend under the keys; no global or lodge key), and an officer's credit deduction and its Xero correction (#5241, `INV-INT-045`: the approval reserves the cents under this key after the request's status-guarded `updateMany` (`reserveNotedCreditDeduction`); the outbox handler takes it, outside any Xero call, to set its "a write may have landed" fence, to record each corrected line, and for the guarded RESERVED -> COMPLETED claim; the cancel takes it for the operation's PENDING/FAILED -> CANCELLED claim and the guarded RESERVED -> CANCELLED claim before writing the restore rows; the outside-spend mirror and the spent-outside converge skip a note while its correction is RESERVED; no global or lodge key), and overpayment-backed credit (#5204, `INV-PAY-167`: the plan and the hand-back write a slice under the key their transaction already holds; the return's guarded clear takes this key alone, after its Xero calls). |
-| **Per-document cash credit** | `hashtext("xero-cash-credit-document"), hashtext(<XeroCashCredit.id>)` | `lockXeroCashCreditDocument(tx, id)` (`xero-cash-credit-conversion.ts`) | — | #5204, `INV-PAY-169`: the approval of a conversion of one Xero overpayment or prepayment into credit, so two approvals cannot both fit under one balance. Taken last, after `lockMemberCreditLedger(memberId)`; nothing else takes it. [Section](#converting-an-overpayment-into-credit-the-member-key-then-the-documents-key-5204). |
+| **Per-document cash credit** | `hashtext("xero-cash-credit-document"), hashtext(<XeroCashCredit.id>)` | `lockXeroCashCreditDocument(tx, id)` (`xero-cash-credit-conversion.ts`) | — | #5204, `INV-PAY-173`: the approval of a conversion of one Xero overpayment or prepayment into credit, so two approvals cannot both fit under one balance. Taken last, after `lockMemberCreditLedger(memberId)`; nothing else takes it. [Section](#converting-an-overpayment-into-credit-the-member-key-then-the-documents-key-5204). |
 | **Member lifecycle** | `hashtext("member-lifecycle:<memberId>")` | inline (`member-lifecycle-actions.ts`, `app/api/admin/deletion-requests/[id]/route.ts`, `nomination.ts` approval mapping, `admin-family-group-requests-service.ts`, `member-merge.ts`, `adult-member-hosting-coverage-drain.ts`); `member-unarchive.ts` through `acquireMemberLifecycleLocks` | — | Archive/delete of one member; a Full Admin's unarchive of one member (#5540: this key alone, then a re-read and a claim guarded on `archivedAt`, so it serialises with archive approval and with merge and account deletion of the same member); account-deletion approval (the #1756 partner-share prefix — global cohort `lock(1)` + every affected lodge, sorted — and only then member lifecycle → shared standing-subject `Member FOR UPDATE NOWAIT` → exact queue-participant `Member FOR KEY SHARE NOWAIT` rows → coverage-owner before deactivation and guest unlink); overwrite of one member by application-approval mapping (E10, #1936); linking/removing one member into/from a family group on admin request review; **member merge** (dual-lock on master + loser, E11 #1937, see below — merge takes the merge-only partner-share prefix, so every affected lodge key is held BEFORE this tier while the global cohort key is deliberately NOT taken at all, and the two `member-partner-link:` keys immediately AFTER it, #2595); and the queue-drain handshake that prevents a claimed hosting item from using identities while merge re-points them. |
 | **Membership application** | `hashtext(<application key>)` | `membershipApplicationLockKey` (`nomination.ts`) | — | State transitions of one membership application. |
 | **Membership applicant** | `hashtext(<applicant-email key>)` | `membershipApplicationApplicantLockKey` (`nomination.ts`) | — | Per-email applicant dedup at submit time. |
@@ -7365,8 +7365,8 @@ steps below are its steps too (its eligibility rule is
    service re-enters all three keys and takes the member keys after them. Any
    refusal throws and rolls everything back.
 5. A preview throws a sentinel after the edit and so rolls it back; an apply
-   hands the edit the preview's figures for its own check (`INV-MOD-062`) and
-   refuses if any money figure differs from the preview's, then commits and runs
+   refuses, rolling back the same way, if any money figure, the method or the
+   route the money goes by (`quotedRefundRoute`, #5516) differs from the preview's (in place of the edit's own check, `INV-MOD-062`), then commits and runs
    the service's `deferredPostCommit` (Stripe, Xero, email, audit) outside every
    lock.
 
@@ -7702,10 +7702,33 @@ writers (`INV-LOCK-001`–`003`). Each mutation and its tiers:
   moved, under the Payment row, sized from the tip's remaining refund-payable
   balance, as M4b posts CHARGE successors. A reservation made before a merge is
   answered on the survivor's successor; the family caps count both.
+- **A whole withdrawal after a successor (#5438)** closes the family on the
+  survivor, debiting every successor still owing above 0 and crediting the root
+  (`closeWithdrawnRefundFamily`, `refund-successor-close|<reversal>|<tip>`) in the
+  withdrawing door's own transaction, right after the R05's reversal: global →
+  booking row → Payment, the order every such door already takes (an appeal's
+  `release_claim`, the late-capture keep, a hand-back's dismissal). No new key
+  or tier (`INV-LOCK-001`); the close asserts `lock(1)` before it posts, and
+  reads the family's refund-payable only under all three. A family closed
+  already nets 0 on every successor and posts nothing; the store replays the key.
 - **The owner's command** (`member-money:refund-reservations`): `--reconcile`
   runs the cash writer for one payment per transaction under its Payment row;
   an OPERATOR release takes only the Payment row and audits in the same
-  transaction. The census is a read-only repeatable-read snapshot.
+  transaction. `--repair-refund-families` (#5438) runs
+  `repairBookingRefundFamilies` through `repairRefundFamilies`
+  (`src/lib/refund-family-repair.ts`) for each booking the census lists with a
+  repairable `REFUND_PAYABLE_UNBALANCED` family, one transaction each on the
+  `lock(1)` budget (`INV-LOCK-006`, which the budget census now checks through
+  the `@/lib/member-money` barrel), in the withdrawal doors' order
+  (`INV-LOCK-002`): `lock(1)`, the booking row, then the Payment row,
+  re-reading under them. A booking the journal refuses rolls back alone and
+  the run carries on. Exactly one close per family rests on the close's unique
+  event key and the Payment row lock; `lock(1)` keeps the repair in the
+  doors' cohort. Two repairs, and the keep first, are forced in
+  `member-money-refund-appeal-merge.realdb.test.ts`; the repair-first order
+  proves no locking (a live debt is not repairable). Its `lock(1)`
+  site is registered (`INV-LOCK-003`, `repairBookingRefundFamilies#1`). The
+  census is a read-only repeatable-read snapshot.
 
 New edges, and why they cannot deadlock: booking row → Payment only under
 `lock(1)` (the edit doors, the review and now the appeal), and Payment → booking
@@ -7907,7 +7930,7 @@ once: the member key orders their plans, and the lot is never drawn twice).
 
 ## Converting an overpayment into credit: the member key, then the document's key (#5204)
 
-Approving a conversion (`INV-PAY-169`) caps the new credit at the document's
+Approving a conversion (`INV-PAY-173`) caps the new credit at the document's
 balance in Xero less the credit already converted from it that Xero still
 holds. The member's credit-ledger key is not enough on its own: a member merge
 can leave one document's credit with two members, whose approvals would each
@@ -8253,6 +8276,24 @@ and `tryOrganiserChildCardRefundAgain` take this same helper and this same
 claim (`accept` `either-group` and `organiser-child`). The order is unchanged
 and no advisory key is added. Stripe is read before the transaction. Registered
 as `lockDeadCardRefundRow#1`.
+
+#5268 (`INV-PAY-169`): the developer repair `repairDeadCardRefund`
+(`src/lib/card-refund-dead-row-repair.ts`, run by
+`pnpm run card-refund:dead-row-repair`) is one more caller of this helper and
+this claim, for procedures A and B, dry run included. It reads Stripe and the
+booking's Xero dry run before the transaction, re-reads the row, the payment
+and its charges under the keys, and decides on that read. Procedure A's claim
+also names the amount it read, which the new amount is worked out from, so an
+amount that moved while it waited for the Payment row is never written over.
+It makes no
+provider write and touches no refunded total. Its one journal write (review
+finding 1) is `planDeadCardRefundDebtLowering`: decided under the same keys
+before the claim (the claim changes the rows it compares), posted after it in
+the same transaction, so a lost claim posts nothing. It takes the Payment row
+again (`lockMemberMoneyPayment`, already held) and reads the debtor plainly, so
+no booking row is taken after the Payment row (`INV-LOCK-002`).
+Procedure C reads without a lock and writes nothing. No advisory key, order or
+registered site is added (`INV-LOCK-001` to `INV-LOCK-003`).
 
 The re-arm sends nothing itself. The runner claims the row as any other, and
 its preflight (`INV-PAY-145`, below) reads Stripe outside every transaction

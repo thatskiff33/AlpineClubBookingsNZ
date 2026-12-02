@@ -258,7 +258,7 @@ export function AccessRoleManager({
 
       <Card>
         <CardHeader className="flex flex-row items-center justify-between">
-          <CardTitle>Editable Roles</CardTitle>
+          <CardTitle headingLevel={2}>Editable Roles</CardTitle>
           <Button onClick={openCreate} disabled={!actorIsFullAdmin} size="sm">
             <Plus className="mr-1 h-4 w-4" /> New Role
           </Button>
@@ -334,7 +334,7 @@ export function AccessRoleManager({
 
       <Card>
         <CardHeader>
-          <CardTitle className="flex items-center gap-2">
+          <CardTitle headingLevel={2} className="flex items-center gap-2">
             <Lock className="h-4 w-4" /> Protected System Roles
           </CardTitle>
         </CardHeader>

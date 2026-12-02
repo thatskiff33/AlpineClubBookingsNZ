@@ -470,7 +470,7 @@ export function FinanceReportMappingsPanel() {
       <CardHeader>
         <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
           <div>
-            <CardTitle>Finance Report Mappings</CardTitle>
+            <CardTitle headingLevel="none">Finance Report Mappings</CardTitle>
             <CardDescription>
               Build the report groups that organise the finance dashboard. Each
               group has a name, an optional subtype sub-heading, and the Xero

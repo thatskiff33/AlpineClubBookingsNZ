@@ -88,6 +88,8 @@ export class MemberMoneyMemoryDb {
       ...delegates,
       $executeRaw: async (sql: TemplateStringsArray) => {
         const text = sql.join("?");
+        // #5438: the owner-run repair takes `lock(1)` itself; held, `assertGlobalLockHeld` reads it.
+        if (text.includes("pg_advisory_xact_lock(1)")) { this.globalLockHeld = true; return 1; }
         // #4516: a door's debtor read locks its booking row; one lock call names a row, so it answers 1.
         if (!text.includes(`FROM "Payment"`) && !text.includes(`FROM "Booking"`)) throw new Error(`memory db: unmodelled $executeRaw ${text}`);
         return 1;

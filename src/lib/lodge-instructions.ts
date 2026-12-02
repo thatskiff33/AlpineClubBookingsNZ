@@ -81,10 +81,12 @@ export async function canReadLodgeInstructions(
  * dangerouslySetInnerHTML, so sanitise again on read (defence in depth,
  * matching getSanitizedPageContentByPath).
  *
- * Every caller renders the documents under a heading of its own — the reader
- * page's, the kiosk's, a lobby-display card's — so an author's `<h1>` comes
- * out as `<h2>` (`underPageHeading`, `INV-PUB-006`). The stored row keeps the
- * `<h1>`, and the admin editor reads it through its own route, as written.
+ * Every caller renders each document under a level-2 section title of its own
+ * — the reader pages' section, the kiosk's "Lodge Instructions", a
+ * lobby-display card's — so an author's headings nest one level below it: the
+ * shallowest heading comes out as `<h3>` and deeper ones follow in step
+ * (`underSectionTitle`, `INV-PUB-006`, #5345). The stored row keeps what the author wrote, and the
+ * admin editor reads it through its own route, as written.
  *
  * Lodge scoping (docs/multi-lodge/lodge-scoping-contract.md): rows with a
  * null lodgeId are the club-wide documents; a row for [lodgeId, key]
@@ -144,7 +146,9 @@ export async function getSanitizedLodgeInstructions(
     LODGE_INSTRUCTION_KEYS.map(async (key) => {
       const record = byKey.get(key);
       let contentHtml = record
-        ? sanitizePageContentHtml(record.contentHtml, { underPageHeading: true })
+        ? sanitizePageContentHtml(record.contentHtml, {
+            headingPlacement: "underSectionTitle",
+          })
         : "";
       if (format && contentHtml) {
         contentHtml = await resolveTextTokens(contentHtml, format);

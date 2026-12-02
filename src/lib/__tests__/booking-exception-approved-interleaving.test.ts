@@ -68,6 +68,8 @@ vi.mock("@/lib/session-guards", () => ({
   requireAdmin: async () => ({ ok: true, session: { user: { id: "officer-1", accessRoles: [{ role: "ADMIN" }] } } }),
 }));
 vi.mock("@/lib/module-settings", () => ({ loadEffectiveModuleFlags: async () => ({ xeroIntegration: true, internetBankingPayments: true }) }));
+// #5528: the Booking Modified email reads the club's Xero setting through this guard.
+vi.mock("@/lib/xero-invoicing-guard", () => import("@/lib/__tests__/helpers/xero-invoicing-guard-mock"));
 vi.mock("@/lib/bed-allocation-lifecycle", () => ({
   MAX_AUDITED_PRUNED_ALLOCATIONS: 50,
   reconcileBedAllocationsForBookingWithLodgeLockHeld: vi.fn(),

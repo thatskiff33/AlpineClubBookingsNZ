@@ -119,7 +119,7 @@ export function ModuleCard({
           />
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
-              <CardTitle className="text-base">
+              <CardTitle headingLevel={2} className="text-base">
                 <label htmlFor={checkboxId}>{module.label}</label>
               </CardTitle>
               <Badge variant={module.adminEnabled ? "success" : "secondary"}>

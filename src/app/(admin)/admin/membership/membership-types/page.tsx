@@ -1589,6 +1589,7 @@ export default function AdminMembershipTypesPage() {
         {viewOnlyBanner}
         <div className="space-y-6">
           <BackLink {...adminLink("membership-setup")} />
+          <h1 className="sr-only">Membership types</h1>
           <div className="flex min-h-[320px] items-center justify-center">
             <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
           </div>
@@ -1609,9 +1610,7 @@ export default function AdminMembershipTypesPage() {
       <BackLink {...adminLink("membership-setup")} />
       <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
         <div>
-          <h1 className="text-2xl font-bold text-foreground">
-            Membership types
-          </h1>
+          <h1 className="text-2xl font-bold text-foreground">Membership types</h1>
           <p className="mt-1 max-w-3xl text-sm text-muted-foreground">
             Manage seasonal membership policy labels and future booking and
             subscription behavior. Access roles stay separate.

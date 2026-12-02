@@ -90,6 +90,17 @@ export const memberMoneyEventKeys = {
   },
   /** The rest of a hand-back's debt, withdrawn when a reduced hand-back is dismissed (its debt is no longer whole). */
   handBackRestWithdrawn: (taskId: string) => key(`hand-back-rest-withdrawn:${part(taskId, "task")}`),
+  /**
+   * #5268 review: a dead card refund row's debt lowered by the developer's repair, named by the row and what explains
+   * the lowering, sorted: procedure A names the Stripe refunds already on its charge, procedure B "closed". A further
+   * lowering of one row needs a further refund, so each names a different set, and a replay finds its batch.
+   */
+  cardRefundRepairLowered: (operationId: string, explainedBy: readonly string[]) => {
+    if (explainedBy.length === 0) throw new Error("A card refund repair's lowering names what explains it.");
+    const ids = [...explainedBy].map((id) => part(id, "explanation")).sort();
+    if (ids.some((id) => id.includes(","))) throw new Error("An explanation in a card refund repair key must contain no ','.");
+    return key(`card-refund-repair-lowered:${part(operationId, "operation")}|${ids.join(",")}`);
+  },
   /** #4516 review M1: one close-out per close record, so two kept rests of one debt each post their own. */
   refundCloseOut: (recordId: string) => key(`refund-close-out:${part(recordId, "close record")}`),
   keptCapture: (id: string) => key(`kept-capture:${part(id, "capture")}`),
@@ -100,6 +111,17 @@ export const memberMoneyEventKeys = {
    * owner that now collects it as a zero-net stand-in, so its application keeps the obligation's debtor.
    */
   mergeFollow: (event: MemberMoneyEventKey, to: string) => key(`merge-follow|${event}|${nestedPart(to)}`),
+  /**
+   * #5438 (owner decision, 27 Nov 2026): a refund family withdrawn whole after a merge closes on the survivor. Named by
+   * the R05's exact reversal and the family's tip, so a replay of the withdrawal, or the repair, finds the one close.
+   * The reversal key holds no '|'; the tip, an obligation key, follows it verbatim.
+   */
+  refundSuccessorClose: (reversal: MemberMoneyEventKey, tipKey: string) => {
+    if (reversal.includes("|") || typeof tipKey !== "string" || tipKey.length === 0 || tipKey.trim() !== tipKey) {
+      throw new Error("A refund successor close names an exact reversal key and a non-empty tip obligation key.");
+    }
+    return key(`refund-successor-close|${reversal}|${tipKey}`);
+  },
   /** An exact whole-batch reversal: the database allows one per journal, so the journal names it. */
   reversal: (journalId: string) => key(`reversal:${part(journalId, "journal id")}`),
 } as const;

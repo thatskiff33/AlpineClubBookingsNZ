@@ -409,8 +409,8 @@ describe("which key travels with which answer (#3232, INV-HOST-050)", () => {
  * makes, so a member clicks a "Move both" button that can never work.
  */
 describe("the figures an acceptance echoes (#5238, INV-MOD-062)", () => {
-  const PRIMARY = { newFinalPriceCents: 11_000, priceDiffCents: 1000, changeFeeCents: 2500, netChargeCents: 3500 };
-  const LINKED = { newFinalPriceCents: 10_500, priceDiffCents: 500, changeFeeCents: 2500, netChargeCents: 3000 };
+  const PRIMARY = { newFinalPriceCents: 11_000, priceDiffCents: 1000, changeFeeCents: 2500, netChargeCents: 3500, unpaidAskOffsetCents: 0, refundOfferCents: 0, creditOfferCents: 0, appliedCreditGiveBackCents: 0, quotedRefundRoute: "NONE" as const };
+  const LINKED = { newFinalPriceCents: 10_500, priceDiffCents: 500, changeFeeCents: 2500, netChargeCents: 3000, unpaidAskOffsetCents: 0, refundOfferCents: 0, creditOfferCents: 0, appliedCreditGiveBackCents: 0, quotedRefundRoute: "NONE" as const };
   function withFigures(primary: unknown = PRIMARY, linked: unknown = LINKED) {
     const offer = body();
     return {
@@ -472,7 +472,7 @@ describe("the offer a refused save carries (#3232, #5238)", () => {
     const refusal = readLinkedMoveRefusal({
       code: "EDIT_PRICE_CHANGED",
       error: "The price changed since you previewed it. Review and save again.",
-      figures: { newFinalPriceCents: 1, priceDiffCents: 0, changeFeeCents: 0, netChargeCents: 0 },
+      figures: { newFinalPriceCents: 1, priceDiffCents: 0, changeFeeCents: 0, netChargeCents: 0, unpaidAskOffsetCents: 0, refundOfferCents: 0, creditOfferCents: 0, appliedCreditGiveBackCents: 0, quotedRefundRoute: "NONE" as const },
       linkedMove: body({ acceptStateKey: `v1:${"c".repeat(64)}` }),
     });
     expect(refusal?.priceChanged).toBe(true);

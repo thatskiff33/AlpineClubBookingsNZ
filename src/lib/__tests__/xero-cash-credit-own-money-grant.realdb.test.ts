@@ -1,5 +1,5 @@
 /**
- * #5204 (`INV-PAY-169`, the named acceptance item of 22 Nov 2026, delta review
+ * #5204 (`INV-PAY-173`, the named acceptance item of 22 Nov 2026, delta review
  * A): a "Member's own money" grant and a conversion of a Xero overpayment for
  * the same money never both become the member's credit, in either order,
  * against real PostgreSQL and the stateful Xero fake.

@@ -165,7 +165,7 @@ import {
   editReductionRefundsToCard,
   hasSettledCardPayment,
   modificationCardRefundTier,
-  refundableCashForModification,
+  reductionCardBasisCents, refundableCashForModification,
   resolveSelectedSettlementAmount,
   type BookingModificationSettlementOptions,
 } from "@/lib/booking-modify-settlement-options";
@@ -278,7 +278,7 @@ export async function applyPaymentAdjustments(
       ? await giveBackPaidReductionCredit(tx, {
           booking,
           reductionCents: -netAmountCents,
-          cardBasisCents: hasSettledPayment ? Math.min(-netAmountCents, remainingRefundableCents) : 0,
+          cardBasisCents: reductionCardBasisCents(settlementOptions, { booking, netChargeCents: netAmountCents, refundableCashCents: remainingRefundableCents }),
           todayAtClub,
           format,
           untiered: reductionUntiered,

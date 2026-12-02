@@ -15,7 +15,7 @@
  * transaction, then re-checks under the DOCUMENT'S advisory key
  * ({@link lockXeroCashCreditDocument}), so two approvals of conversions of one
  * document, even for two members after a merge, cannot both fit under one
- * balance (`INV-PAY-169`). While credit from the document is on its way back
+ * balance (`INV-PAY-173`). While credit from the document is on its way back
  * after a cancel, the room is none: the return removes the allocation in
  * Xero before it records that, so neither side can be read as settled.
  *

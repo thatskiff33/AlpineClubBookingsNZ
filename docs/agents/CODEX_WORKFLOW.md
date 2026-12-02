@@ -278,8 +278,8 @@ skipped under 6 GiB, heap sized to the runner); PR CI keeps the rest.
 `fast-censuses` (`pnpm run ci:fast-censuses`) and `migrations` first run
 `sekreton-prepare-base.sh`: fetch `origin` (failure fails), or without one use
 local `main`.
-On GitHub, `realdb-all` runs every realdb file with the no-skip check;
-required `verify` fails unless it passed (#4907).
+On GitHub, four `realdb-all` shards run every realdb file with no-skip checks;
+required `verify` fails unless all passed (#4907).
 
 ## Checking `main` after a merge
 

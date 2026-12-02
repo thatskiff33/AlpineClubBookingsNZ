@@ -64,7 +64,7 @@ export interface ConversionRoom {
 }
 
 /**
- * THE ROOM TO CONVERT (`INV-PAY-169`): Xero's balance on the document, less
+ * THE ROOM TO CONVERT (`INV-PAY-173`): Xero's balance on the document, less
  * the credit already converted from it that Xero still holds, less earlier
  * ordinary grants that may be the same money; none at all while credit is on
  * its way back to it, when neither side can be read as settled. The
