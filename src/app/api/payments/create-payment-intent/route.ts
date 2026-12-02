@@ -699,10 +699,7 @@ export async function POST(request: NextRequest) {
       } else if ((reuseRefusal = await supersededIntentReuseRefusal(prisma, existingIntent)) !== null) {
         // #4300 (`INV-PAY-138`): never hand a superseded intent out again; mint fresh, or wait while it is paid.
         if (reuseRefusal === "wait") return NextResponse.json({ ...SUPERSEDED_PAYMENT_PROCESSING_BODY, creditElection }, { status: 409 });
-      } else if (
-        existingIntent.client_secret &&
-        existingIntent.status !== "canceled"
-      ) {
+      } else if (existingIntent.client_secret && existingIntent.status !== "canceled") {
         // #5470 case (b): the member completes this intent themselves, so an officer's "do not notify" no longer holds for it.
         if (intentAwaitsMember(existingIntent)) await handPaidConfirmationToMember(prisma, { stripePaymentIntentId: existingIntent.id });
         return NextResponse.json({
