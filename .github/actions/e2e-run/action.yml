@@ -3,7 +3,7 @@ description: >
   Load this run's app image and seeded database, prepare a stack from them and
   run one slice of the Playwright suite on it (#4397). One definition for the
   three jobs that run browsers: `Playwright E2E` (shard 1), the `E2E shard`
-  matrix (shards 2 and 3) and `E2E multi-lodge`. The job sets E2E_SHARD,
+  matrix (shards 2 to 4) and `E2E multi-lodge`. The job sets E2E_SHARD,
   E2E_MULTI_LODGE, APP_IMAGE and the Stripe test secrets as env; a composite
   action cannot read secrets itself.
 
