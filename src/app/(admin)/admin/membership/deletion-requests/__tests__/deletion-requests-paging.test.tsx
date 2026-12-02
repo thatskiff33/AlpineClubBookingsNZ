@@ -10,6 +10,7 @@
  * back, and a slower read for a page the officer has left never replaces the
  * list now shown.
  */
+import "@testing-library/jest-dom/vitest";
 import { act, fireEvent, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -80,6 +81,8 @@ interface Queue {
   total: number;
   /** Answer a page later than the others, by resolving the returned gate. */
   hold?: (page: number) => Promise<void> | null;
+  /** Answer a page with a server error. */
+  fail?: (page: number) => boolean;
 }
 
 function lifecycleRow(id: string, targetName: string) {
@@ -108,6 +111,7 @@ function installFetch(queues: Record<string, Queue>) {
     const page = Number(url.searchParams.get("page") ?? "1");
     const gate = queue.hold?.(page);
     if (gate) await gate;
+    if (queue.fail?.(page)) return new Response("{}", { status: 503 });
     return new Response(
       JSON.stringify({
         requests: queue.rows(page),
@@ -264,5 +268,33 @@ describe("paging both deletion queues (INV-OPS-020)", () => {
     expect(screen.getByText("Record on page 1")).not.toBeNull();
     expect(screen.queryByText("Record on page 2")).toBeNull();
     expect(screen.getByText("Showing 1–25 of 30")).not.toBeNull();
+  });
+});
+
+describe("a failed read on a deletion queue (#5361)", () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("a failed second-page read drops page 1's rows and range, and leaves the other queue alone", async () => {
+    installFetch({
+      [SELF_SERVICE]: { rows: () => [], total: 60 },
+      [ADMIN_INITIATED]: {
+        rows: (page) => [lifecycleRow(`del-${page}`, `Record on page ${page}`)],
+        total: 30,
+        fail: (page) => page === 2,
+      },
+    });
+    render(<DeletionRequestsClient sessionMemberId="admin-1" />);
+    await screen.findByText("Record on page 1");
+    await screen.findByText("Showing 1–25 of 30");
+
+    fireEvent.click(adminInitiatedPager().getByRole("button", { name: "Next page" }));
+
+    expect(await adminInitiatedPager().findByText("Page 2 of 2")).toBeInTheDocument();
+    expect(screen.queryByText("Record on page 1")).not.toBeInTheDocument();
+    expect(adminInitiatedPager().queryByText(/^Showing /)).not.toBeInTheDocument();
+    expect(screen.getByText("Failed to load admin-initiated deletion requests.")).toBeInTheDocument();
+    expect(selfServicePager().getByText("Showing 1–25 of 60")).toBeInTheDocument();
   });
 });
