@@ -268,7 +268,7 @@ pnpm run test:named src/test/providers/provider-fakes.test.ts src/test/providers
 
 These realdb suites need the race harness's disposable PostgreSQL
 (`RUN_CONCURRENCY_RACE_TESTS=1` and `CONCURRENCY_RACE_DATABASE_URL`) and run in
-the `realdb-all` CI job.
+one of the `realdb-all` CI job's shards.
 
 The fast-check properties use fixed seeds (4460 and 4461) and the shared frozen
 clock. They compare independently imported state with outbound journal totals
@@ -2283,23 +2283,27 @@ on. Expect a batch of realdb files to
 take as long as running them one after another. Inside one file the old rules
 still apply: a suite owns its own fixtures and queued work.
 
-CI runs every one of these files in the `realdb-all` job,
-`Real-PostgreSQL suites (all)` (#4458), in one `vitest run` on one Postgres
-service, with `RUN_CONCURRENCY_RACE_TESTS=1`. It blocks a merge through the
-required `verify` check, whose same-attempt poll fails unless this job succeeded
-(#4907); it is not a branch-protection context of its own.
+CI runs every one of these files in the `realdb-all` job (#4458), split into
+four shards, `Real-PostgreSQL suites (1/4)` to `(4/4)` (#5670). Each shard has
+its own Postgres service and runs its share in one `vitest run`, with
+`RUN_CONCURRENCY_RACE_TESTS=1`. The shards block a merge through the required
+`verify` check, whose same-attempt poll fails unless every shard succeeded
+(#4907); a failed, cancelled, timed-out, skipped or missing shard fails it. No
+shard is a branch-protection context of its own.
 The file list is `scripts/ci/realdb-files.mjs`: every `*.realdb.test.*` file
 under `src/` minus `scripts/ci/realdb-quarantine.txt`, which names a suite that
 is red for a known reason, or cannot share the process, with its issue or PR.
-Add a realdb file and it joins the job with no edit. `realdb-ci-coverage-census.test.ts` fails when a file is
-neither run nor quarantined, when the job stops setting
+`--shard <i>/<n>` prints one shard's share: the sorted list dealt round-robin,
+so every file runs in exactly one shard. Add a realdb file and it joins a shard
+with no edit. `realdb-ci-coverage-census.test.ts` fails when a file is neither
+run by exactly one shard nor quarantined, when the job stops setting
 `RUN_CONCURRENCY_RACE_TESTS=1`, when any job `needs:` it or it gains a
-job-level `if:` or `needs:`, or when anything but `verify`'s poll names it. The
-job points `DATA_MIGRATION_VERIFICATION_DATABASE_URL` at the same race service
+job-level `if:` or `needs:`, or when anything but `verify`'s poll names it. Each
+shard points `DATA_MIGRATION_VERIFICATION_DATABASE_URL` at its race service
 (those three suites create scratch databases of their own), and its last step,
-`scripts/ci/check-realdb-ran.mjs`, reads Vitest's JSON report and fails when a
-listed file is missing from it, passed no test, or skipped any: a suite whose
-gate is unset skips green otherwise. The seed suite
+`scripts/ci/check-realdb-ran.mjs --shard <i>/<n>`, reads Vitest's JSON report
+and fails when a file on that shard's list is missing from it, passed no test,
+or skipped any: a suite whose gate is unset skips green otherwise. The seed suite
 (`booking-ledger-history-seed`) is quarantined because
 `scripts/booking-ledger-seed-gate.sh` runs it against a database of its own. The
 per-file steps in `migration-drift` and `data-migration-verification` stay: they

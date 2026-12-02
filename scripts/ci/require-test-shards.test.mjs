@@ -35,6 +35,15 @@ function shard(index, status = "completed", conclusion = "success") {
 
 const passed = () => Array.from({ length: EXPECTED_SHARD_COUNT }, (_, i) => shard(i + 1));
 
+// #5670: the real-PostgreSQL matrix, by the label its `name:` carries. A name
+// that is not `<label> (${{ matrix.shard }}/<count>)` leaves the label
+// undefined, and the tests that use it fail.
+const MATRIX_NAME_SUFFIX = ` (${"${{ matrix.shard }}"}/${EXPECTED_SHARD_COUNT})`;
+const realdbJob = workflow.jobs["realdb-all"];
+const REALDB_LABEL = realdbJob.name.endsWith(MATRIX_NAME_SUFFIX) ? realdbJob.name.slice(0, -MATRIX_NAME_SUFFIX.length) : undefined;
+const realdbShard = (index, conclusion = "success", status = "completed") => ({ name: `${REALDB_LABEL} (${index}/${EXPECTED_SHARD_COUNT})`, status, conclusion });
+const realdbPassed = () => Array.from({ length: EXPECTED_SHARD_COUNT }, (_, i) => realdbShard(i + 1));
+
 const GATE = "node scripts/ci/require-test-shards.mjs";
 // Any allowances will do where a test is not about the wait itself.
 const ALLOW = { maxQueueMinutes: 60, maxRunMinutes: 45 };
@@ -140,7 +149,9 @@ describe("verify's typecheck, lint and build jobs (#4425)", () => {
 
   it("gates exactly these jobs, by the names GitHub reports them under", () => {
     const options = parseShardGateArgs(splitArgs(verifyGateStep().run.slice(GATE.length)));
-    expect(options.required.toSorted()).toEqual([...SPLIT_JOBS.map(({ id }) => workflow.jobs[id].name), workflow.jobs["realdb-all"].name].toSorted());
+    expect(options.required.toSorted()).toEqual(SPLIT_JOBS.map(({ id }) => workflow.jobs[id].name).toSorted());
+    // #5670: the real-PostgreSQL shards are a matrix, gated by `--matrix`.
+    expect(options.matrices).toEqual([REALDB_LABEL]);
   });
 
   it.each(SPLIT_JOBS)("$id has no needs/if/continue-on-error, verify's env, and runs `$command` unconditionally, not in verify", ({ id, command }) => {
@@ -255,38 +266,87 @@ describe("verify's typecheck, lint and build jobs (#4425)", () => {
 });
 
 // #4907 (owner decision, 11 Nov 2026, option B): every real-PostgreSQL suite
-// reaches the merge gate through `verify`'s poll, by the job's display name.
-// `realdb-ci-coverage-census.test.ts` pins that name and the job's wiring.
-describe("verify's real-database gate (#4907)", () => {
+// reaches the merge gate through `verify`'s poll, by the jobs' display names.
+// #5670 split the job into four shards; the poll requires every one of them.
+// `realdb-ci-coverage-census.test.ts` pins the job's wiring and its file split.
+describe("verify's real-database gate requires every shard (#4907, #5670)", () => {
   const options = () => parseShardGateArgs(splitArgs(verifyGateStep().run.slice(GATE.length)));
-  const name = workflow.jobs["realdb-all"].name;
-  const realdb = (conclusion = "success", status = "completed") => ({ name, status, conclusion });
   const otherJobs = () => [...passed(), ...["typecheck", "lint", "build"].map((id) => ({
     name: workflow.jobs[id].name, status: "completed", conclusion: "success",
   }))];
+  const failAtOnce = async () => { throw new Error("waited instead of failing"); };
 
-  it("polls the real-database job by the name GitHub reports it under", () => {
-    expect(options().required).toContain(name);
+  it("runs the job as a matrix of the gate's shard count, named as the gate requires it", () => {
+    expect(REALDB_LABEL).toBe("Real-PostgreSQL suites");
+    expect(options()).toMatchObject({ count: EXPECTED_SHARD_COUNT, matrices: [REALDB_LABEL] });
+    expect(realdbJob.strategy["fail-fast"]).toBe("false");
+    expect(realdbJob.strategy.matrix.shard.map(Number)).toEqual(Array.from({ length: EXPECTED_SHARD_COUNT }, (_, i) => i + 1));
+    expect(realdbJob.env.REALDB_SHARD).toBe(`${"${{ matrix.shard }}"}/${EXPECTED_SHARD_COUNT}`);
+    expect(realdbJob.needs).toBeUndefined();
+    expect(realdbJob.if).toBeUndefined();
+    expect(realdbJob["continue-on-error"]).toBeUndefined();
   });
 
-  it.each(["failure", "cancelled", "timed_out", "skipped", null])(
-    "fails verify at once when the real-database result is %s",
-    async (conclusion) => {
+  it("passes when all four shards succeed", async () => {
+    await expect(requireTestShards({ ...options(), loadJobs: async () => [...otherJobs(), ...realdbPassed()], sleep: failAtOnce }))
+      .resolves.toBeUndefined();
+  });
+
+  for (const index of [1, 2, 3, 4]) {
+    it.each(["failure", "cancelled", "timed_out", "skipped", "neutral", "action_required", null])(
+      `fails verify at once when shard ${index}/4 is %s`,
+      async (conclusion) => {
+        const jobs = realdbPassed();
+        jobs[index - 1] = realdbShard(index, conclusion);
+        await expect(requireTestShards({ ...options(), loadJobs: async () => [...otherJobs(), ...jobs], sleep: failAtOnce }))
+          .rejects.toThrow(new RegExp(`${escapeRegex(`${REALDB_LABEL} ${index}/4`)} completed as`));
+      },
+    );
+  }
+
+  it.each([1, 2, 3, 4])("fails verify when shard %i/4 is missing, though the other three passed", async (index) => {
+    const jobs = realdbPassed().filter((_, i) => i !== index - 1);
+    expect(jobs).toHaveLength(3);
+    await expect(requireTestShards({
+      ...options(), loadJobs: async () => [...otherJobs(), ...jobs], now: expiredClock(), sleep: async () => {},
+    })).rejects.toThrow(new RegExp(`Timed out.*${escapeRegex(`${REALDB_LABEL} missing ${index}/4`)}`));
+  });
+
+  it("fails verify when this attempt has no real-database shard at all", async () => {
+    await expect(requireTestShards({
+      ...options(), loadJobs: async () => otherJobs(), now: expiredClock(), sleep: async () => {},
+    })).rejects.toThrow(new RegExp(`Timed out.*${escapeRegex(`${REALDB_LABEL} missing 1/4`)}.*${escapeRegex(`${REALDB_LABEL} missing 4/4`)}`));
+  });
+
+  it("fails verify when a shard is still pending past the deadline", async () => {
+    for (const status of ["queued", "in_progress"]) {
+      const jobs = realdbPassed();
+      jobs[1] = realdbShard(2, null, status);
       await expect(requireTestShards({
-        ...options(),
-        loadJobs: async () => [...otherJobs(), realdb(conclusion)],
-        sleep: async () => { throw new Error("waited instead of failing"); },
-      })).rejects.toThrow(new RegExp(`Required job "${escapeRegex(name)}" completed as`));
+        ...options(), loadJobs: async () => [...otherJobs(), ...jobs], now: expiredClock(), sleep: async () => {},
+      })).rejects.toThrow(new RegExp(`Timed out.*${escapeRegex(`${REALDB_LABEL} 2/4 ${status}`)}`));
+    }
+  });
+
+  // The last is a matrix name GitHub never expanded, seen on a cancelled matrix job.
+  it.each(["(5/4)", "(1/40)", "(0/4)", "(1/3)", "(all)", "(4/4 )", "(${{ matrix.shard }}/4)"])(
+    "refuses a job named %s, which satisfies no shard",
+    async (suffix) => {
+      const stray = { name: `${REALDB_LABEL} ${suffix}`, status: "completed", conclusion: "success" };
+      await expect(requireTestShards({ ...options(), loadJobs: async () => [...otherJobs(), ...realdbPassed(), stray], sleep: failAtOnce }))
+        .rejects.toThrow(/Unexpected Real-PostgreSQL suites job name/);
+      // Nor does it stand in for a missing shard.
+      await expect(requireTestShards({ ...options(), loadJobs: async () => [...otherJobs(), ...realdbPassed().slice(1), stray], sleep: failAtOnce }))
+        .rejects.toThrow(/Unexpected Real-PostgreSQL suites job name/);
     },
   );
 
-  it("fails verify when this attempt has no real-database result", async () => {
-    await expect(requireTestShards({
-      ...options(), loadJobs: async () => otherJobs(), now: expiredClock(), sleep: async () => {},
-    })).rejects.toThrow(new RegExp(`Timed out.*missing "${escapeRegex(name)}"`));
+  it("refuses a duplicate shard", async () => {
+    await expect(requireTestShards({ ...options(), loadJobs: async () => [...otherJobs(), ...realdbPassed(), realdbShard(3)], sleep: failAtOnce }))
+      .rejects.toThrow(/Duplicate Real-PostgreSQL suites job/);
   });
 
-  it("cannot reuse a successful real-database result from an earlier attempt", async () => {
+  it("cannot reuse a successful shard result from an earlier attempt", async () => {
     const urls = [];
     await expect(requireTestShards({
       ...options(),
@@ -301,24 +361,38 @@ describe("verify's real-database gate (#4907)", () => {
         fetchImpl: async (url) => {
           urls.push(url.pathname);
           // A run-wide lookup can include the successful first attempt.
-          // Only the second attempt lacks the real-database result.
+          // Only the second attempt lacks shard 3.
           const jobs = url.pathname.includes("/attempts/2/")
-            ? otherJobs() : [...otherJobs(), realdb()];
+            ? [...otherJobs(), ...realdbPassed().filter((_, i) => i !== 2)] : [...otherJobs(), ...realdbPassed()];
           return { ok: true, json: async () => ({ total_count: jobs.length, jobs }) };
         },
       }),
-    })).rejects.toThrow(new RegExp(`Timed out.*missing "${escapeRegex(name)}"`));
+    })).rejects.toThrow(new RegExp(`Timed out.*${escapeRegex(`${REALDB_LABEL} missing 3/4`)}`));
     expect(urls).toEqual(["/repos/club/repo/actions/runs/123/attempts/2/jobs"]);
   });
 
-  it("waits for the real-database job, then accepts its success", async () => {
+  it("waits for the shards, then accepts their success", async () => {
     let calls = 0;
     await expect(requireTestShards({
       ...options(),
-      loadJobs: async () => [...otherJobs(), ++calls === 1 ? realdb(null, "in_progress") : realdb()],
+      loadJobs: async () => {
+        calls += 1;
+        if (calls === 1) return otherJobs();
+        if (calls === 2) return [...otherJobs(), realdbShard(1, null, "in_progress"), ...realdbPassed().slice(1)];
+        return [...otherJobs(), ...realdbPassed()];
+      },
       sleep: async () => {},
     })).resolves.toBeUndefined();
-    expect(calls).toBe(2);
+    expect(calls).toBe(3);
+  });
+
+  it("parses --matrix, refusing a bad, repeated or duplicate label", () => {
+    const allow = ["--max-queue-minutes", "1", "--max-run-minutes", "1"];
+    expect(parseShardGateArgs([...allow, "--matrix", "A b", "--matrix", "C-d"]).matrices).toEqual(["A b", "C-d"]);
+    expect(() => parseShardGateArgs([...allow, "--matrix", "A b", "--matrix", "A b"])).toThrow(/Duplicate --matrix/);
+    expect(() => parseShardGateArgs([...allow, "--matrix", "Test shard"])).toThrow(/repeats --label/);
+    for (const bad of ["Real (all)", "x\"; rm", "", "1abc"]) expect(() => parseShardGateArgs([...allow, "--matrix", bad]), bad).toThrow(/Invalid --matrix/);
+    expect(() => parseShardGateArgs([...allow, "--matrix"])).toThrow(/needs a value/);
   });
 });
 
@@ -329,7 +403,7 @@ describe("verify's real-database gate (#4907)", () => {
 // to the workflow, and `verify`'s own limit outlasts it.
 describe("verify's gate outwaits every job it awaits (#5222)", () => {
   const options = () => parseShardGateArgs(splitArgs(verifyGateStep().run.slice(GATE.length)));
-  const awaited = () => ["test-shard", "typecheck", "lint", "build", "realdb-all"].map((id) => workflow.jobs[id]);
+  const awaited = () => ["test-shard", "realdb-all", "typecheck", "lint", "build"].map((id) => workflow.jobs[id]);
   // The longest runner queue seen before an awaited job started.
   const OBSERVED_QUEUE_MINUTES = 37;
   // Checkout, install and `verify`'s own gates before it starts polling.
@@ -337,8 +411,9 @@ describe("verify's gate outwaits every job it awaits (#5222)", () => {
 
   it("awaits exactly the jobs whose limits it is pinned to", () => {
     const names = awaited().map((job) => job.name);
-    expect(names[0]).toBe(`Test shard (${"${{ matrix.shard }}"}/${EXPECTED_SHARD_COUNT})`);
-    expect(options().required.toSorted()).toEqual(names.slice(1).toSorted());
+    expect(names[0]).toBe(`Test shard${MATRIX_NAME_SUFFIX}`);
+    expect(options().matrices.map((label) => `${label}${MATRIX_NAME_SUFFIX}`)).toEqual([names[1]]);
+    expect(options().required.toSorted()).toEqual(names.slice(2).toSorted());
   });
 
   it("allows the longest awaited job its whole limit after a queue longer than any seen", () => {
@@ -354,9 +429,8 @@ describe("verify's gate outwaits every job it awaits (#5222)", () => {
     expect(Number(workflow.jobs.verify["timeout-minutes"])).toBeGreaterThanOrEqual(PRE_GATE_MINUTES + waitMinutes);
   });
 
-  it("passes when the real-database job queues 37 minutes and runs 24, as in run 43902903981", async () => {
-    const name = workflow.jobs["realdb-all"].name;
-    const others = [...passed(), ...["typecheck", "lint", "build"].map((id) => ({ name: workflow.jobs[id].name, status: "completed", conclusion: "success" }))];
+  it("passes when a real-database shard queues 37 minutes and runs 24, as the one job did in run 43902903981", async () => {
+    const others = [...passed(), ...realdbPassed().slice(1), ...["typecheck", "lint", "build"].map((id) => ({ name: workflow.jobs[id].name, status: "completed", conclusion: "success" }))];
     let clock = 0;
     const minutes = () => clock / 60_000;
     await expect(requireTestShards({
@@ -364,26 +438,23 @@ describe("verify's gate outwaits every job it awaits (#5222)", () => {
       now: () => clock,
       sleep: async (ms) => { clock += ms; },
       loadJobs: async () => {
-        if (minutes() < 37) return [...others, { name, status: "queued", conclusion: null }];
-        if (minutes() < 37 + 24) return [...others, { name, status: "in_progress", conclusion: null }];
-        return [...others, { name, status: "completed", conclusion: "success" }];
+        if (minutes() < 37) return [...others, realdbShard(1, null, "queued")];
+        if (minutes() < 37 + 24) return [...others, realdbShard(1, null, "in_progress")];
+        return [...others, realdbShard(1)];
       },
     })).resolves.toBeUndefined();
     expect(minutes()).toBeGreaterThanOrEqual(61);
   });
 
   it("still fails at once when a job fails late in a long wait", async () => {
-    const name = workflow.jobs["realdb-all"].name;
     let clock = 0;
     await expect(requireTestShards({
       ...options(),
       now: () => clock,
       sleep: async (ms) => { clock += ms; },
-      loadJobs: async () => [...passed(), {
-        name, status: clock < 90 * 60_000 ? "in_progress" : "completed", conclusion: clock < 90 * 60_000 ? null : "cancelled",
-      }],
-      required: [name],
-    })).rejects.toThrow(/completed as cancelled/);
+      loadJobs: async () => [...passed(), ...realdbPassed().slice(0, 3), realdbShard(4, clock < 90 * 60_000 ? null : "cancelled", clock < 90 * 60_000 ? "in_progress" : "completed")],
+      required: [],
+    })).rejects.toThrow(/Real-PostgreSQL suites 4\/4 completed as cancelled/);
     expect(clock).toBe(90 * 60_000);
   });
 });
@@ -586,8 +657,8 @@ describe("the gate for another matrix (--label/--count)", () => {
 
   it("parses its arguments, defaulting to the unit-test matrix, and refuses anything else", () => {
     const allow = ["--max-queue-minutes", "25", "--max-run-minutes", "45"];
-    expect(parseShardGateArgs(allow)).toEqual({ label: "Test shard", count: EXPECTED_SHARD_COUNT, maxQueueMinutes: 25, maxRunMinutes: 45, upstream: [], from: 1, required: [] });
-    expect(parseShardGateArgs(["--label", "E2E shard", "--count", "3", ...allow])).toEqual({ label: "E2E shard", count: 3, maxQueueMinutes: 25, maxRunMinutes: 45, upstream: [], from: 1, required: [] });
+    expect(parseShardGateArgs(allow)).toEqual({ label: "Test shard", count: EXPECTED_SHARD_COUNT, maxQueueMinutes: 25, maxRunMinutes: 45, upstream: [], from: 1, required: [], matrices: [] });
+    expect(parseShardGateArgs(["--label", "E2E shard", "--count", "3", ...allow])).toEqual({ label: "E2E shard", count: 3, maxQueueMinutes: 25, maxRunMinutes: 45, upstream: [], from: 1, required: [], matrices: [] });
     // #5222: no default wait. Each caller states its queue and run allowances.
     expect(() => parseShardGateArgs([])).toThrow(/--max-queue-minutes is required/);
     expect(() => parseShardGateArgs(["--max-queue-minutes", "25"])).toThrow(/--max-run-minutes is required/);
@@ -914,12 +985,17 @@ describe("the CONTRIBUTING.md gate-limits table matches the workflows (#5362)", 
   });
 
   it("names jobs in the longest-limit column whose timeout-minutes are the figures it gives", () => {
-    const jobsByName = (jobs) => Object.values(jobs).map((job) => ({ name: String(job.name ?? ""), minutes: Number(job["timeout-minutes"]) }));
+    // A matrix job's name is written with `n` for its shard number:
+    // `Real-PostgreSQL suites (n/4)` names `Real-PostgreSQL suites (${{ matrix.shard }}/4)`.
+    const jobsByName = (jobs) => Object.values(jobs).map((job) => ({
+      name: String(job.name ?? "").replaceAll("${{ matrix.shard }}", "n"),
+      minutes: Number(job["timeout-minutes"]),
+    }));
     const rows = new Map(tableRows().map((row) => [row.gate, row]));
     let checked = 0;
     for (const step of gateSteps()) {
       const cell = rows.get(step.name).cells[2];
-      // `45 (`Test shard`; `Real-PostgreSQL suites (all)` is 45)`: the first name
+      // `45 (`Test shard`; `Real-PostgreSQL suites (n/4)` is 25)`: the first name
       // carries the leading figure, and any `<name>` is N carries its own.
       const first = cell.match(/^\d+ \(`([^`]+)`/)?.[1];
       expect(first, `${step.where}: the job the longest limit belongs to`).toBeDefined();

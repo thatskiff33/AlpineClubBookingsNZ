@@ -1,13 +1,15 @@
 #!/usr/bin/env node
-// The real-PostgreSQL test files the `realdb-all` CI job runs (#4458).
+// The real-PostgreSQL test files the `realdb-all` CI job runs (#4458), and
+// each shard's share of them (#5670).
 //
 // ONE SOURCE (INV-SSOT): this module is both the job's file list and what
 // `src/lib/__tests__/realdb-ci-coverage-census.test.ts` measures the job
-// against. The job passes the printed paths to one `vitest run`; the census
+// against. Each shard passes its printed paths to one `vitest run`; the census
 // walks the tree on its own and fails when a `*.realdb.test.*` file exists
-// that neither this list nor `realdb-quarantine.txt` accounts for.
+// that neither exactly one shard nor `realdb-quarantine.txt` accounts for.
 //
-// Usage: node scripts/ci/realdb-files.mjs   (one repo-relative path per line)
+// Usage: node scripts/ci/realdb-files.mjs [--shard <i>/<n>]
+//   (one repo-relative path per line; with --shard, only shard i of n)
 
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
@@ -55,6 +57,57 @@ export function realdbFilesToRun(repoRoot = REPO_ROOT) {
   return findRealdbFiles(repoRoot).filter((file) => !quarantined.has(file));
 }
 
+/**
+ * `<i>/<n>` as `{ index, total }`, 1 <= i <= n <= 999. Anything else throws:
+ * a shard value the job got wrong must stop it, never run all files or none.
+ */
+export function parseRealdbShard(value) {
+  const match = /^([1-9]\d{0,2})\/([1-9]\d{0,2})$/.exec(String(value ?? ""));
+  if (!match || Number(match[1]) > Number(match[2])) {
+    throw new Error(`Invalid realdb shard: ${JSON.stringify(value ?? null)} (expected <i>/<n>, 1 <= i <= n)`);
+  }
+  return { index: Number(match[1]), total: Number(match[2]) };
+}
+
+/**
+ * Shard `index` of `total`: the sorted list dealt round-robin, so file k goes
+ * to shard (k mod total) + 1. A pure function of the list, so every shard
+ * computes the same partition: the shares are disjoint and together are the
+ * whole list, for any shard count. It may be empty when there are fewer files
+ * than shards; `realdbFilesForShard` refuses that.
+ */
+export function dealRealdbShard(files, { index, total }) {
+  return [...files].sort().filter((_, position) => position % total === index - 1);
+}
+
+/**
+ * What one shard of the job runs. Throws on an empty share: `vitest run` with
+ * no paths runs the whole unit suite, so a shard must never be handed none.
+ */
+export function realdbFilesForShard(shard, repoRoot = REPO_ROOT) {
+  const files = realdbFilesToRun(repoRoot);
+  const share = dealRealdbShard(files, shard);
+  if (share.length === 0) {
+    throw new Error(`Realdb shard ${shard.index}/${shard.total} has no files (${files.length} to run in all)`);
+  }
+  return share;
+}
+
+/**
+ * The CLI's file list: every file to run with no arguments, one shard's share
+ * with `--shard <i>/<n>`. Any other argument throws.
+ */
+export function realdbFilesForArgs(argv, repoRoot = REPO_ROOT) {
+  if (argv.length === 0) return realdbFilesToRun(repoRoot);
+  if (argv.length === 2 && argv[0] === "--shard") return realdbFilesForShard(parseRealdbShard(argv[1]), repoRoot);
+  throw new Error(`Unexpected arguments: ${argv.join(" ")} (usage: realdb-files.mjs [--shard <i>/<n>])`);
+}
+
 if (isMainModule(import.meta.url)) {
-  process.stdout.write(`${realdbFilesToRun().join("\n")}\n`);
+  try {
+    process.stdout.write(`${realdbFilesForArgs(process.argv.slice(2)).join("\n")}\n`);
+  } catch (error) {
+    console.error(`realdb-files.mjs: ${error.message}`);
+    process.exitCode = 2;
+  }
 }

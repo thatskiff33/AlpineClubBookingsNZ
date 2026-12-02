@@ -38,8 +38,18 @@ const TEXT_ELEMENTS = new Set(["text", "tspan", "textPath"]);
 // unsafe in an XML document, so the element is renamed to this placeholder
 // while sanitising (its text then goes through the escaping path and
 // `textFilter`) and renamed back afterwards. The placeholder cannot occur in
-// the output any other way: every `<` in text and attributes is escaped.
+// the output any other way: an input naming it as a tag is refused
+// (`PLACEHOLDER_TAG`, #5360), and every `<` in text and attributes is escaped.
 const STYLE_PLACEHOLDER = "x-svg-style";
+/**
+ * The placeholder written as a tag in the input — opening or closing, any
+ * case, with or without attributes, even with space after the `<`. Broader
+ * than a parser would read as a tag, never narrower: an input that only
+ * mentions the name in a tag-like way is refused too. ONE quantifier over a
+ * single character class: two adjacent `\s*` around an optional `/` backtrack
+ * in quadratic time on a `<` followed by a long run of whitespace.
+ */
+const PLACEHOLDER_TAG = new RegExp(`<[\\s/]*${STYLE_PLACEHOLDER}`, "i");
 
 const ALLOWED_TAGS = [
   "svg", "g", "defs", "symbol", "use", "switch",
@@ -186,6 +196,9 @@ function decodeUtf8(bytes: Buffer): string {
 
 function rebuildSvg(bytes: Buffer, cleanImage: EmbeddedImageCleaner): Buffer {
   const source = decodeUtf8(bytes);
+  // Refused before sanitising: a placeholder already in the input would come
+  // out renamed to `<style>`, a style element the drawing never declared.
+  if (PLACEHOLDER_TAG.test(source)) throw new UnconfirmedSvg("style placeholder in input");
   // sanitize-html's callbacks cannot abort the parse, so a doubt raised inside
   // one is recorded here and acted on once the rebuild finishes.
   let doubt: unknown = null;
