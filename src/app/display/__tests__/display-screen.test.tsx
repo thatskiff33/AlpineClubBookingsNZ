@@ -989,4 +989,47 @@ describe("DisplayScreen heading outline (#5345, INV-PUB-006)", () => {
       { level: 2, name: "✔Chores" },
     ]);
   });
+
+  it("keeps the lodge name as the one top-level heading on a layout-bound device, with the module card titles under it", async () => {
+    enqueue(isState, {
+      status: 200,
+      body: {
+        ...layoutPayload({
+          bodyHtml: "{{area:rules}}{{area:chores}}",
+          defaultCss: "",
+          cssOverrides: "",
+          areas: [
+            { key: "rules", description: "Rules", kind: "static" },
+            { key: "chores", description: "Chores", kind: "static" },
+          ],
+          slotContent: {
+            rules: { module: "lodge-rules" },
+            chores: { module: "chores-board" },
+          },
+          footerHtml: "",
+        }),
+        capabilities: { bedAllocation: false, chores: true },
+        chores: [{ date: "2026-04-13", title: "Sweep the drying room", assigneeLabels: [] }],
+        rules: [
+          {
+            title: "Opening the Lodge",
+            html: "<h3>Arriving at the lodge</h3><h4>Turning the power on</h4><p>Flip the main switch.</p>",
+          },
+        ],
+      },
+    });
+    render(<DisplayScreen zone={CLUB_ZONE} />);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10);
+    });
+
+    expectSoundOutline("Silverpeak Lodge");
+    expect(headingOutline()).toEqual([
+      { level: 1, name: "Silverpeak Lodge" },
+      { level: 2, name: "›Opening the Lodge" },
+      { level: 3, name: "Arriving at the lodge" },
+      { level: 4, name: "Turning the power on" },
+      { level: 2, name: "✔Chores" },
+    ]);
+  });
 });
