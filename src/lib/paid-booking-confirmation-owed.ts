@@ -20,20 +20,23 @@
  * the card is charged (`recordPaidConfirmationChoice`), and the settle reads it
  * from the row of the intent it settles, so the officer's route and the Stripe
  * webhook, whichever settles first, record the same answer: no marker, and
- * `paidConfirmation: "withheld"` back to the caller. It is set only on a fresh
- * attempt the officer's click created, never on a replayed row. It stays on
- * that charge whatever happens to the officer's claim (a release, a timed-out
- * call, a recovery replay), and is cleared only when the payment passes to the
- * member (`handPaidConfirmationToMember`; lane decision on #5470, 2 Dec 2026)
- * or a later officer click on the same charge asks for the member to be told.
+ * `paidConfirmation: "withheld"` back to the caller. It governs only a charge
+ * the click started (`officerWithholdsConfirmation`): it is set only on the
+ * fresh attempt the click created, and on any other charge the route's settle
+ * asks and that charge's row decides. It stays on that charge whatever happens
+ * to the officer's claim (a release, a timed-out call, a recovery replay), and
+ * is cleared only when the payment passes to the member
+ * (`handPaidConfirmationToMember`; lane decision on #5470, 2 Dec 2026) or a
+ * later officer click asks for the member to be told.
  *
  * Locks (`INV-LOCK-001`): one read of the settled intent's row by its unique
  * intent id and one insert by primary key, under the locks the settle already
  * holds (lock(1), the lodge key, the member credit key; the zero-balance
  * confirmation's lock(1) and lodge key), with no provider call or settings
  * query (`INV-INT-003`); `ON CONFLICT DO NOTHING`, so no unique-key error can
- * abort the settle. The choice's record is at most one update by primary key
- * (the stamp on a fresh attempt, or a guarded clear) inside the officer's claim
+ * abort the settle. The choice's record (the stamp on a fresh attempt by
+ * primary key, or guarded clears of the attempt by primary key and of the rows
+ * the claim ended by unique intent id) is inside the officer's claim
  * transaction, under its lock(1) and lodge key, which the settle's lock(1)
  * orders it against. The hand-over clear (`handPaidConfirmationToMember`)
  * is one guarded update of one row, by primary key or unique intent id, with

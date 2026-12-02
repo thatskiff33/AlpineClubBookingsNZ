@@ -15,10 +15,12 @@
   bank asks them to approve it, or they pay through their own payment link),
   and the member is then confirmed as usual, or when a later officer confirms
   the same charge with "notify" on. An officer's click that only picks up a
-  payment it did not start, such as the member's own payment already in
-  progress on that card, never stops the member's confirmation. One limit:
-  when the click finds an earlier charge still going through and uses it
-  instead of charging again, "do not notify" may not hold for it. Nothing
+  payment it did not start (the member's own payment already in progress on
+  that card, an earlier charge still going through that the click uses instead
+  of charging again, or one an officer started earlier with "notify" on) never
+  stops the member's confirmation: that payment's own choice stands, with the
+  same result whichever finishes the booking, and the officer is told the
+  member still gets their usual confirmation rather than "not emailed". Nothing
   about what is charged, recorded or sent to Xero changes.
 
   This release adds one column to payment records, false for every existing

@@ -6619,16 +6619,22 @@ the sweep are the bump's, above, with the member's event key
 (`queueInvoiceAndDeliverPaidConfirmation`), which runs after the settle has
 returned and takes no lock or transaction of its own.
 
-The officer's confirm-pending-guests charge asks for it too, when the officer
-chose to notify (#5470). Its "do not notify" has to reach the Stripe webhook,
+The officer's confirm-pending-guests charge asks for it too, unless its own
+"do not notify" governs the charge it settles (#5470,
+`officerWithholdsConfirmation`, decided after Stripe answers, with no lock: a
+fresh attempt settled with its own intent, or the failed-pre-record exception).
+Its "do not notify" has to reach the Stripe webhook,
 which may settle the same charge first, so the route stamps the choice on the
 attempt row (`PaymentTransaction.paidConfirmationWithheld`,
 `recordPaidConfirmationChoice`): at most one update by primary key inside its
 claim transaction, after `beginSavedCardChargeAttempt` and before Stripe is
 called, under the `lock(1)` and lodge key the claim already holds. "Do not
 notify" sets the flag only on a fresh attempt; on a replayed row it writes
-nothing. "Notify" is a guarded clear on either kind, so a later officer's
-"notify" overrides an earlier "do not notify" on the same charge. Before the insert
+nothing. "Notify" is a guarded clear of the attempt row by primary key and of
+each row the claim just ended by its unique intent id (rows the same
+transaction already wrote, under the same keys), so a later officer's "notify"
+overrides an earlier "do not notify" whichever of those rows is settled.
+Before the insert
 above, the settle reads that column from the row of the intent it settles (one
 read by the unique intent id, under the same keys) and on true writes no marker.
 The claim and the settle both hold `lock(1)`, so a settle reads either the
@@ -6644,8 +6650,10 @@ under the Payment row lock and, on a locked release, the caller's `lock(1)`
 and lodge key, when the answer recorded needs the member; or alone, by the
 unique intent id, at the member's pay door (`payment-link-intent`,
 `create-payment-intent`) as it hands that intent back, a door that takes no
-advisory lock and writes nothing else there. No advisory key, order, provider
-call or other write changes.
+advisory lock and writes nothing else there. After a settle it did not win,
+the route reads the settled intent's flag once more, with no lock and outside
+any transaction, only to tell the officer whether the choice held. No advisory
+key, order, provider call or other write changes.
 
 The rest of `resolveHoldWindowUnderLock` records its notices the same way
 (#5433 PR 4), each as the last write of the branch that commits the change,

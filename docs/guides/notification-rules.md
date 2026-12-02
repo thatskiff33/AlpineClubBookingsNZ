@@ -75,13 +75,19 @@ and that holds for the charge the officer started even when it finishes after
 the click (the card network still processing it, or a lost reply). It is
 dropped, and the member confirmed as usual, when the member has to complete the
 payment themselves: their bank asks them to approve it, or they pay through
-their own payment link or the booking's payment page. A later officer who confirms the same
-charge with **Confirm and email member** also drops it. A click that only
-picks up a payment it did not start, such as the member's own payment already
-in progress on that card, never stops that member's confirmation. One limit:
-if the click finds an earlier charge on the booking still going through and
-uses it instead of charging again, **Confirm without emailing** may not hold
-for it. These are not delivery rules and are not set on this page.
+their own payment link or the booking's payment page. A later officer who
+confirms with **Confirm and email member** also drops it, including on an
+earlier charge the click picks up. **Confirm without emailing** never stops
+the confirmation of a payment the click did not start: the member's own
+payment already in progress on that card, an earlier charge still going
+through that the click uses instead of charging again, or a charge the same or
+another officer started earlier with **Confirm and email member**. That
+earlier payment's own choice stands, and the result is the same whichever of
+the click and Stripe's payment notice finishes the booking. The officer is
+then told "This payment was not started by your click, so the member gets
+their usual confirmation." instead of "The member was not emailed.", and the
+audit log records no suppression. These are not delivery rules and are not set
+on this page.
 
 ### Bulk email categories
 

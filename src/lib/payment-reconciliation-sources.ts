@@ -100,8 +100,8 @@ export type StripeSettlementSource = {
    * the Stripe webhook, the confirm-payment route, the confirm-pending job's
    * saved-card charge, the create-payment-intent and payment-link recoveries
    * and the charge-saved-method route (`paid-booking-confirmation-after-commit.ts`),
-   * and (#5470) an officer's confirm-pending-guests when the officer chose to
-   * notify. A settle of an intent whose attempt row carries an officer's "do
+   * and (#5470) an officer's confirm-pending-guests unless the officer's own
+   * "do not notify" governs the charge (`officerWithholdsConfirmation`). A settle of an intent whose attempt row carries an officer's "do
    * not notify" records none, whoever asked (`paidConfirmationWithheld`).
    */
   owesPaidConfirmation?: boolean;

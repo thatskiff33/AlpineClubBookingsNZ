@@ -12,8 +12,9 @@
  * `queueInvoiceAndDeliverPaidConfirmation` where it queues the booking's Xero
  * invoice. The confirm-pending job's zero-balance confirmation, which records
  * the same marker at its own PENDING to PAID claim, calls it too, and (#5470)
- * so does an officer's confirm-pending-guests charge when the officer chose to
- * notify the member. The rules for
+ * so does an officer's confirm-pending-guests charge unless the officer's own
+ * "do not notify" governs the charge it settled (`officerWithholdsConfirmation`).
+ * The rules for
  * the owed notice, its sweep and its cut-off are
  * `paid-booking-confirmation-notice.ts`.
  *
