@@ -461,7 +461,9 @@ conversion, and the page lists it under **Out of step with the app**.
   not convert the document, and resolve it in Xero.
 - If it is a request still waiting for approval, the member does not have
   that money yet. If it is for this payment, reject the request, then convert
-  the part it held back.
+  what the page then offers. If it is for other money and the app refuses to
+  approve it, reject it, record that money directly in Xero, then convert what
+  the page then offers.
 - If the grant was for other money, the app cannot release the hold: apply
   the document by hand in Xero, as before.
 
@@ -476,8 +478,8 @@ credit or another member on their Xero contact does, naming the document, not
 the other member.
 
 - If the grant is for that payment, reject the request: the credit converted
-  from it is already in the app. Any part of that payment the request was
-  holding back can then be converted from **Unallocated Payments**.
+  from it is already in the app. Then convert what **Unallocated Payments**
+  offers for that payment, if anything.
 - If it is for other money that Xero holds as an overpayment or prepayment,
   convert that document instead.
 - For other money of the member's that is not in Xero as an overpayment or
@@ -512,18 +514,26 @@ whose credit in the app no longer matches Xero:
   parts, each with its own amount:
   - the part **held back from conversion**: if an approved grant was for this
     document, the member already has that money, so do not convert it and
-    resolve it in Xero; a request **still waiting for approval** is not their
-    money yet, so if it is for this document, reject it, then convert that
-    part; for other money, apply that part by hand in Xero;
-  - any part of the grant **beyond the hold-back**, up to the credit the member
-    holds converted from the document: if an approved grant was for this
-    document, the member may have it twice, so deduct that amount from their
-    credit; a waiting request cannot be approved while they hold that credit,
-    so reject it; for other money, nothing needs changing there.
+    resolve it in Xero; for other money, apply that part by hand in Xero. A
+    request **still waiting for approval** is not their money yet: if it is
+    for this document, reject it, then convert what the page then offers; if
+    it is for other money and the app refuses to approve it, reject it, record
+    that money in Xero, then convert what the page then offers;
+  - any part of the grant **beyond the hold-back**, up to the credit converted
+    from the document that is still in the app: if an approved grant was for
+    this document, the same money may be credited twice, so deduct that amount;
+    a waiting request cannot be approved while that converted credit exists, so
+    reject it; for other money, nothing needs changing there.
   Approved grants and waiting requests are listed as separate parts, each with
-  its own amount.
-  After a part-conversion the hold-back alone may cover the grant; the page
-  then gives no advice to deduct.
+  its own amount. Waiting requests are counted first as the part beyond the
+  hold-back, since they can only be rejected, so the deduct advice never covers
+  money the member paid. After a part-conversion the hold-back alone may cover
+  the grant; the page then gives no advice to deduct.
+  A deduction of converted credit counts first against the part beyond the
+  hold-back: deducting that amount moves it into the held-back part, with no
+  **deducted in the app** entry for it, and the member holds what they paid.
+  Only a deduction beyond it is listed as deducted in the app, and exactly that
+  much can be converted again.
 
 The flags wait while credit is being returned to a document, and after a
 booking's use of it changes until the next refresh.
