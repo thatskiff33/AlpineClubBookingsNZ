@@ -584,6 +584,25 @@ describe("e2e.yml's required jobs, their shards and the run action", () => {
     expect(runStep(e2e.jobs["multi-lodge"]).with["playwright-args"]).toBe("--project=multi-lodge");
   });
 
+  it("the image job ends at the upload on a pull request, so the shards that need it start then (#5675)", () => {
+    const steps = e2e.jobs["e2e-image"].steps;
+    const named = (name) => steps.find((step) => step.name === name);
+    const build = named("Build app image");
+    const upload = steps.find((step) => step.uses?.startsWith("actions/upload-artifact@"));
+    const exportCache = named("Export the layer cache");
+    // The export writes a cache only `main` can share; on a pull request it would only delay the shards.
+    expect(exportCache.if).toBe("steps.scope.outputs.needed != 'false' && github.event_name == 'push'");
+    expect(steps.indexOf(exportCache)).toBeGreaterThan(steps.indexOf(upload));
+    // It is all cache hits only while its build args are the build's own.
+    expect(exportCache.with["build-args"]).toBe(build.with["build-args"]);
+    // No builder teardown after the upload either.
+    expect(named("Set up Docker Buildx").with?.cleanup).toBe("false");
+    // Every later step is push-only or runs regardless of the build, so nothing else follows the upload on a pull request.
+    for (const step of steps.slice(steps.indexOf(upload) + 1)) {
+      expect(String(step.if ?? ""), step.name).toMatch(/github\.event_name == 'push'|always\(\)/);
+    }
+  });
+
   it("Playwright E2E gates exactly shards 2 to 4, failing at once on an upstream failure", () => {
     const gateStep = e2e.jobs.playwright.steps.find((step) => step.run?.startsWith("node scripts/ci/require-test-shards.mjs"));
     expect(gateStep?.if).toBeUndefined();
