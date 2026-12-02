@@ -283,3 +283,75 @@ describe("membership queue paging under a slow read (#4960)", () => {
     expect(screen.getByText(reason(1))).toBeInTheDocument();
   });
 });
+
+/**
+ * #5361: after a failed list read each membership queue shows no rows and no
+ * range of rows it is not holding; its pager stays on the page asked for.
+ */
+describe("membership queues show no rows after a failed read (#5361)", () => {
+  const queues = [
+    {
+      name: "cancellation",
+      path: "/api/admin/membership-cancellation-requests",
+      pager: "Cancellation request pages",
+      reason: (page: number) => new RegExp(`Moving overseas \\(c${page}\\)`),
+    },
+    {
+      name: "archive",
+      path: "/api/admin/member-lifecycle-action-requests",
+      pager: "Archive request pages",
+      reason: (page: number) => new RegExp(`Duplicate record \\(a${page}\\)`),
+    },
+  ];
+
+  /** Both queues answer 100 rows a page; `fails` decides which reads fail. */
+  function serve(fails: (path: string, page: number, read: number) => boolean) {
+    const reads = new Map<string, number>();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = new URL(String(input), "http://localhost");
+        if (init?.method === "PATCH") return { ok: true, json: async () => ({}) };
+        const page = Number(url.searchParams.get("page"));
+        const read = (reads.get(url.pathname) ?? 0) + 1;
+        reads.set(url.pathname, read);
+        if (fails(url.pathname, page, read)) {
+          return { ok: false, json: async () => ({ error: "The queue is unavailable." }) };
+        }
+        const isArchive = url.pathname === "/api/admin/member-lifecycle-action-requests";
+        const row = isArchive ? archiveRequest(`a${page}`) : cancellationRequest(`c${page}`);
+        return { ok: true, json: async () => envelope([row], page, 100, isArchive ? 100 : 0) };
+      }),
+    );
+  }
+
+  it.each(queues)("$name queue: a failed second-page read drops page 1's rows and range", async ({ path, pager, reason }) => {
+    serve((readPath, page) => readPath === path && page === 2);
+    render(<MembershipCancellationsPage />);
+    const nav = await screen.findByRole("navigation", { name: pager });
+    await waitFor(() => expect(within(nav).getByText("Showing 1–25 of 100")).toBeInTheDocument());
+    expect(screen.getByText(reason(1))).toBeInTheDocument();
+
+    fireEvent.click(within(nav).getByRole("button", { name: "Next page" }));
+    const after = screen.getByRole("navigation", { name: pager });
+    expect(await within(after).findByText("Page 2 of 4")).toBeInTheDocument();
+    expect(screen.queryByText(reason(1))).not.toBeInTheDocument();
+    expect(within(after).queryByText(/^Showing /)).not.toBeInTheDocument();
+    expect(screen.getByText("The queue is unavailable.")).toBeInTheDocument();
+  });
+
+  it("archive queue: a failed refresh after a review drops the rows it can no longer vouch for", async () => {
+    serve((readPath, _page, read) => readPath === "/api/admin/member-lifecycle-action-requests" && read > 1);
+    render(<MembershipCancellationsPage />);
+    expect(await screen.findByText(/Duplicate record \(a1\)/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Approve Archive" }));
+
+    expect(await screen.findByText("The queue is unavailable.")).toBeInTheDocument();
+    expect(screen.queryByText(/Duplicate record \(a1\)/)).not.toBeInTheDocument();
+    const nav = screen.getByRole("navigation", { name: "Archive request pages" });
+    expect(within(nav).getByText("Page 1 of 4")).toBeInTheDocument();
+    // The cancellation queue's own page was not touched.
+    expect(screen.getByText(/Moving overseas \(c1\)/)).toBeInTheDocument();
+  });
+});
