@@ -16,7 +16,6 @@ import { bookingOwner } from "@/lib/booking-owner";
 import { formatCents } from "@/lib/utils";
 import type { ClubFormat } from "@/lib/club-format";
 import { isBankRefundVoidFollowUpTask } from "@/lib/bank-refund-void-follow-up-key";
-import { retiredNotFoundInXero } from "@/lib/bank-refund-void-follow-up";
 import { providerAmountToCents } from "@/lib/money-provider-amount";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
 import { prisma } from "@/lib/prisma";
@@ -24,6 +23,7 @@ import { callXeroApi, getAuthenticatedXeroClient, XeroDailyLimitError } from "@/
 import { getXeroErrorStatusCode } from "@/lib/xero-error-shape";
 import { notifyXeroSyncError } from "@/lib/xero-error-alert";
 import { reconcileXeroCreditNote } from "@/lib/xero-inbound/credit-note";
+import { retiredNotFoundInXero } from "@/lib/xero-missing-refund-note";
 import { creditNoteCreateRowsRecordingWhere, isRefundCreditNoteLinkCancelledInXero, judgedRefundNoteReading, xeroCreditNoteSnapshotMetadata } from "@/lib/xero-refund-note-status";
 import { xeroInstant } from "@/lib/xero-provider-dates";
 import { upsertXeroObjectLink } from "@/lib/xero-sync";
@@ -327,16 +327,8 @@ export async function recordHandMadeRefundNoteLink(
   // the Payment row. The write below keeps that void and refuses it.
   const ownVoided = (link: (typeof tracked)[number]) =>
     ownMirror(link) && isRefundCreditNoteLinkCancelledInXero(link.metadata);
-  // #5233 (`INV-PAY-172`, PR #5648 review): this payment's own link, retired by
-  // an operator because Xero did not hold the note, then found in Xero after
-  // all. The write below would keep the retirement and refuse it as voided,
-  // which it never was, and would send the treasurer to make a second note for
-  // the one refund. Refused here instead, before anything is written. A
-  // retirement holds the Payment row before the link, as a void does (#4200),
-  // so one that committed before this transaction took that row is visible.
-  if (tracked.some((link) => ownMirror(link) && retiredNotFoundInXero(link))) {
-    throw new ManualBookingPaymentError(handMadeNoteRetiredMessage(input.note.creditNoteNumber), 409);
-  }
+  // #5233: a note retired on this payment is refused before the already-recorded check.
+  refuseRetiredOwnRefundNote(tracked, { paymentId: input.paymentId, creditNoteNumber: input.note.creditNoteNumber, door: "answer" });
   // #4321 (#4265, `INV-INT-025`): nor a note a credit-note create row records
   // that is resolved by hand in Xero - with no live link, that row counts the
   // note as its own refund's coverage - or that is not SUCCEEDED, so an
@@ -368,6 +360,28 @@ export async function recordHandMadeRefundNoteLink(
       changed: `Credit note ${input.note.creditNoteNumber} changed in Xero while this answer was being recorded, so nothing was recorded. Refresh and try again.`,
     },
   });
+}
+
+/**
+ * #5233 (`INV-PAY-172`, `INV-SSOT`, PR #5648 review): THE pre-check both hand-made-note writers run on the note's
+ * links - the #4162 answer (`recordHandMadeRefundNoteLink`) and "Resolve by hand" (`claimResolveRecordingRefundNote`) -
+ * under their locks and before their "already recorded" check. This payment's own refund-note link, retired by an
+ * operator because Xero did not hold the note, then found in Xero after all (retired against the wrong organisation),
+ * is refused with the door's own sentence before anything is written. Otherwise the answer's link write would keep the
+ * retirement and refuse it as voided, which it never was, and the resolve would call the note another refund's; both
+ * would send the person to make a second note for the one refund. Each caller holds `lock(1)` and then the Payment
+ * row, and a retirement takes the Payment row before the link (as a void does, #4200), so one that committed before
+ * the caller took that row is visible here; a later one waits for the caller's commit. A retired link on another
+ * payment is left to the "already recorded" refusal.
+ */
+export function refuseRetiredOwnRefundNote(
+  links: ReadonlyArray<{ localModel: string; localId: string; role: string; metadata: unknown }>,
+  input: { paymentId: string; creditNoteNumber: string; door: "answer" | "resolve" },
+): void {
+  const retiredHere = links.some(
+    (link) => link.localModel === "Payment" && link.localId === input.paymentId && link.role === "REFUND_CREDIT_NOTE" && retiredNotFoundInXero(link),
+  );
+  if (retiredHere) throw new ManualBookingPaymentError(handMadeNoteRetiredMessage(input.creditNoteNumber, input.door), 409);
 }
 
 /**

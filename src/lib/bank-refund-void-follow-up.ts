@@ -35,7 +35,7 @@ import { unwindLocalRefundAllocation } from "@/lib/refund-allocation-unwind";
 import { isPostgresLockNotAvailable } from "@/lib/prisma-errors";
 import { prisma } from "@/lib/prisma";
 import { asRecord } from "@/lib/xero-json";
-import { readRetiredNotFoundInXero } from "@/lib/xero-missing-refund-note";
+import { retiredNotFoundInXero } from "@/lib/xero-missing-refund-note";
 import { isXeroBankRefundVoidWritesEnabled } from "@/lib/xero-feature-flags";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 
@@ -189,14 +189,6 @@ export async function writeBankRefundVoidMarker(
     data: { metadata: { ...metadata, [BANK_REFUND_VOID_MARKER_KEY]: { ...marker } } as Prisma.InputJsonObject },
   });
   return true;
-}
-
-/**
- * #5233 (`INV-PAY-172`): whether an operator retired this link's note because Xero does not hold it, rather than Xero
- * voiding it. Also read by the "already in Xero" answer (`recordHandMadeRefundNoteLink`).
- */
-export function retiredNotFoundInXero(link: { metadata: unknown }): boolean {
-  return readRetiredNotFoundInXero(link.metadata) !== null;
 }
 
 /** The follow-up's reason line, as the refund list and the old app version show it. */

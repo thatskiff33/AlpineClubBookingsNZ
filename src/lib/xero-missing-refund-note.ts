@@ -43,6 +43,14 @@ export function readRetiredNotFoundInXero(metadata: unknown): RetiredNotFoundInX
 }
 
 /**
+ * #5233 (`INV-PAY-172`): whether an operator retired this link's note because Xero does not hold it, rather than Xero
+ * voiding it. Read by the #4162 follow-up's wording, both hand-made-note writers' refusal and the closing recount write.
+ */
+export function retiredNotFoundInXero(link: { metadata: unknown }): boolean {
+  return readRetiredNotFoundInXero(link.metadata) !== null;
+}
+
+/**
  * #5233 (`INV-PAY-172`): a retirement is final for a modification note's link too. Its role is outside the refund-note
  * rule (`keepStoredRefundNoteVoid` judges Payment rows only), so a live reading of the note (after a reconnect to an
  * organisation that holds it, say) would otherwise turn the link and its allocations back on while the refund-note

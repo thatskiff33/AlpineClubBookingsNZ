@@ -242,12 +242,26 @@ describe("recordHandMadeRefundNoteLink under the link's own row lock (#4288)", (
       [{ localModel: "Payment", localId: "pay-1", role: "REFUND_CREDIT_NOTE", active: false, metadata }],
     );
     const refused = await record(tx).then(() => null, (error: unknown) => error as { status: number; message: string });
-    expect(refused).toMatchObject({ status: 409, message: expect.stringContaining("Credit note CN-0123 was retired because Xero does not hold it, so it cannot record this refund and nothing was recorded.") });
+    expect(refused).toMatchObject({
+      status: 409,
+      message:
+        "Credit note CN-0123 was retired here because Xero did not hold it when it was checked, but Xero holds it now, so it cannot record this refund and nothing was recorded. Do not make a new credit note in Xero or choose a fresh one for this refund: a second note would record the one refund twice. Leave this item open and ask a maintainer (#5678), who can check MAINTENANCE.md for a refund note Xero cannot find.",
+    });
     expect(refused!.message).not.toContain("voided");
     // It never sends the treasurer to make a second note for the one refund.
     expect(refused!.message).not.toMatch(/make a new credit note in Xero and answer|choose a fresh note/);
-    expect(refused!.message).toContain("Do not make a new credit note in Xero or choose a fresh one for this refund");
     expect(refused!.message).not.toContain("cn-hand");
+    expect(upsert).not.toHaveBeenCalled();
+  });
+
+  it("MUTATION (#5233, PR #5648 review): another payment's retired link for the answered note is still already recorded, not the retired refusal", async () => {
+    // Pins the pre-check's own-payment scope (`refuseRetiredOwnRefundNote`): drop it and this reads as retired.
+    const metadata = {
+      status: "DELETED", total: 200, providerUpdatedAt: null,
+      retiredNotFoundInXero: { tenantId: "tenant-other", organisationName: "Another org", actorId: "officer-1", recounted: true },
+    };
+    const { tx, upsert } = fakeTx(null, null, [{ localModel: "Payment", localId: "pay-other", role: "REFUND_CREDIT_NOTE", active: false, metadata }]);
+    await expect(record(tx)).rejects.toMatchObject({ status: 409, message: expect.stringContaining("CN-0123 is already recorded against another refund") });
     expect(upsert).not.toHaveBeenCalled();
   });
 

@@ -19,7 +19,7 @@ import type { BankTransferFloorAlert } from "@/lib/xero-inbound/credit-note-bank
 import { ACCOUNT_CREDIT_NOTE_ROLE, MODIFICATION_CREDIT_NOTE_ROLE } from "@/lib/xero-booking-credit-note-link-roles";
 import { readResolvedRefundCreditNoteCoverage, sumRefundCreditNoteCoverageCents } from "@/lib/xero-resolved-in-xero-fences";
 import { asRecord } from "@/lib/xero-json";
-import { RETIRED_NOT_FOUND_IN_XERO_KEY, readRetiredNotFoundInXero, type RefundNoteLinkRole, type RetiredNotFoundInXero } from "@/lib/xero-missing-refund-note";
+import { RETIRED_NOT_FOUND_IN_XERO_KEY, readRetiredNotFoundInXero, retiredNotFoundInXero, type RefundNoteLinkRole, type RetiredNotFoundInXero } from "@/lib/xero-missing-refund-note";
 
 /** The usage meter's name for the retirement's one read of the note. */
 const RETIRE_READ_WORKFLOW = "xeroRefundNoteRetireNotFound";
@@ -118,10 +118,10 @@ async function paymentIdsTheReadingReaches(creditNoteId: string, links: readonly
 
 /** Each other payment the retirement reached whose figures moved, or whose figures before it no reading named. */
 function changedOtherPayments(before: ReadonlyMap<string, OtherTotals>, after: ReadonlyMap<string, OtherTotals>): OtherPayment[] {
-  return [...after.keys()].sort().flatMap((paymentId) => {
+  // Over `after`'s own entries, so every payment here has figures after; only `before` can lack them.
+  return [...after.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).flatMap(([paymentId, now]) => {
     const was = before.get(paymentId) ?? null;
-    const now = after.get(paymentId) ?? null;
-    const moved = !was || !now || was.refundedAmountCents !== now.refundedAmountCents || was.coverageCents !== now.coverageCents;
+    const moved = !was || was.refundedAmountCents !== now.refundedAmountCents || was.coverageCents !== now.coverageCents;
     return moved ? [{ paymentId, before: was, after: now }] : [];
   });
 }
@@ -160,7 +160,7 @@ async function deletedReadingLinks(input: { creditNoteId: string; paymentId: str
 
 /** The closing write once the recount finished: every row this retirement marked, flagged recounted, so no sync offers to finish it. */
 async function markRecounted(creditNoteId: string, retired: RetiredNotFoundInXero) {
-  const marked = (await storedNoteLinks(creditNoteId)).filter((row) => readRetiredNotFoundInXero(row.metadata) !== null);
+  const marked = (await storedNoteLinks(creditNoteId)).filter(retiredNotFoundInXero);
   const links = marked.map((row): XeroObjectLinkInput => ({
     localModel: row.localModel, localId: row.localId, xeroObjectType: "CREDIT_NOTE", xeroObjectId: creditNoteId, xeroObjectNumber: row.xeroObjectNumber,
     role: row.role, mergeMetadata: true, metadata: { ...deletedSnapshot(row.metadata), [RETIRED_NOT_FOUND_IN_XERO_KEY]: { ...retired, recounted: true } },
