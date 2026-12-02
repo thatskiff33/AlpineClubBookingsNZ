@@ -13,7 +13,7 @@ import {
 import { MemberGuestSettingsCard } from "@/components/admin/member-guest-settings-card";
 import { adminHref, getAdminPage } from "@/lib/admin-hubs";
 import { loadEffectiveModuleFlags } from "@/lib/module-settings";
-import { loadAdminSetupPermissionMatrix } from "@/app/(admin)/admin/setup/permission-matrix";
+import { loadAdminSetupPermissionMatrix } from "@/app/(admin)/admin/settings/setup/permission-matrix";
 
 /**
  * The booking setup pages (S1 #4796): this page's own two cards and the four

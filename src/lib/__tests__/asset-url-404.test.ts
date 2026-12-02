@@ -422,6 +422,7 @@ describe("the shipped next.config.ts, through Next's own pipeline", () => {
         "/admin/membership/members",
         "/admin/membership/members/:id",
         "/admin/finance/xero/records/:localModel/:localId",
+        "/admin/settings/setup",
       ]),
     );
     expect(rewrites).toEqual({

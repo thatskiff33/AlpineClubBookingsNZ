@@ -61,6 +61,7 @@ import {
   type GoogleProfileResult,
 } from "./google-oauth";
 import { getGoogleOAuthConfig, recordGoogleVerified } from "./google-config";
+import { adminHref } from "./admin-hubs";
 import { isDeletedAccountRecord } from "./deleted-account";
 import {
   claimPasswordAttempt,
@@ -462,9 +463,9 @@ export const authConfig = {
           isFullAdmin(session.user)
         ) {
           await recordGoogleVerified();
-          return "/admin/google/setup?googleVerified=1";
+          return `${adminHref("google-setup")}?googleVerified=1`;
         }
-        return "/admin/google/setup?googleVerifyError=1";
+        return `${adminHref("google-setup")}?googleVerifyError=1`;
       }
 
       // Read (and best-effort clear) the link-intent cookie set by the
