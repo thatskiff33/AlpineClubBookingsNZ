@@ -8,7 +8,7 @@ const PINNED = "postgres:16-alpine@sha256:0cefaabd882e42bcb2a2f3dc56d3ce4770560b
 
 // Runs the script against a stand-in `docker` that reports `image` for the
 // service container and a version for anything the shims run.
-function run(image) {
+function run(image: string) {
   const dir = mkdtempSync(path.join(tmpdir(), "pg-client-shim-"));
   try {
     const fakeBin = path.join(dir, "fake-bin");

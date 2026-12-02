@@ -3,7 +3,7 @@ import { isRateLimited, requestedWaitMs, untilResetMs } from "./github-rate-limi
 // #5362: the one reading of GitHub's rate-limit signal. Every reading comes
 // from the answer's own headers, so these need no clock.
 const sent = "Tue, 01 Dec 2026 21:00:00 GMT";
-const at = (seconds) => new Date(Date.parse(sent) + seconds * 1000).toUTCString();
+const at = (seconds: number) => new Date(Date.parse(sent) + seconds * 1000).toUTCString();
 
 describe("GitHub's rate-limit signal (#5362)", () => {
   it("counts a 429, and a 403 only when GitHub says the budget is spent", () => {
