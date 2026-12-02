@@ -17,10 +17,9 @@ import {
  * falling baseline; at zero the prop became required by the type, so leaving
  * it out no longer compiles.
  *
- * This census is the second line: it reads the source, so it also catches a
- * spelling the type lets through (`headingLevel={undefined}` in a file the
- * typecheck does not see) and names the line. It stays at zero; there is no
- * baseline to raise.
+ * This census is the second line: it reads the source rather than the types,
+ * so it names the offending line and still holds if the type were ever
+ * loosened. It stays at zero; there is no baseline to raise.
  */
 
 function unclassifiedCardTitles(): string[] {

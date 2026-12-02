@@ -714,8 +714,8 @@ also keep the selector unambiguous once a second row exists.
 ### Card titles and heading semantics (#2796)
 
 `CardTitle` (`src/components/ui/card.tsx`) renders a `<div>`. It *looks* like a
-heading and every card in the product uses it as one, but until a call site says
-otherwise it carries no `role`, so it does not appear in a screen reader's
+heading and every card in the product uses it as one, but unless its call site
+gives it a level it carries no `role`, so it does not appear in a screen reader's
 heading list — one of the two main ways an assistive-technology user navigates a
 page — and `getByRole("heading", …)` can never match it.
 
@@ -737,8 +737,9 @@ Four rules, and they are all deliberate:
    they navigate by. The owner decided this on #2796 (D1, 13 Aug 2026): no
    default, and every `CardTitle` says whether it is a heading — a level from
    1 to 6, or `headingLevel="none"` when the call site has looked and decided
-   it is not part of the outline. `"none"` renders exactly what an omitted prop
-   renders.
+   it is not part of the outline. `"none"` renders exactly what every title
+   rendered before #2796. Since #5216 the prop is required, so leaving it out
+   does not compile.
 2. **Pick the level from the page's real outline.** Find the page's `<h1>`, do
    not skip a level, and go one deeper for a card rendered inside another card's
    `CardContent`. If the page has no `<h1>` at all, that is a different bug —
@@ -750,7 +751,7 @@ Four rules, and they are all deliberate:
    title and a Tailwind utility could not override it without `!important`. A
    `<div>` carrying the role is identical to look at and identical to assistive
    technology, and it is the pattern `roster-editor.tsx` had already proved
-   here. The prop is therefore purely additive: with no `headingLevel`, the
+   here. The prop is therefore purely additive: with `headingLevel="none"`, the
    emitted markup is byte-identical to what it has always been, pinned by
    `src/components/ui/__tests__/card-title-heading.test.tsx`.
 4. **Do not hand-write `role="heading" aria-level={n}` on a `CardTitle`.** That
@@ -761,48 +762,16 @@ Four rules, and they are all deliberate:
    renders — a positive assertion of that shape can never pass, and a negative
    one (`toHaveCount(0)`) passes *vacuously*, which is worse.
 
-**The census enforces D1 while the sweep finishes** (#4951,
-`INV-PUB-006`). `src/components/ui/__tests__/card-title-classification-census.test.ts`
-fails when any `CardTitle` under `src/app/(public)`, `src/app/(authenticated)`,
-`src/app/(website-dynamic)`, `src/app/(website)`, `src/components/website`,
-the Finance area (`src/app/(admin)/admin/finance`, `src/app/(finance)`,
-`src/components/finance`), the Bookings area (`src/app/(admin)/admin/booking-desk`,
-`src/app/(admin)/admin/rules`, `src/components/admin/booking-policies`,
-`src/components/admin/booking-requests`), the Membership area
-(`src/app/(admin)/admin/membership`, `src/components/admin/family-groups`), the
-Website, Messages and System areas and the admin home
-(`src/app/(admin)/admin/website`, `src/app/(admin)/admin/messages`,
-`src/app/(admin)/admin/system`, `src/app/(admin)/admin/dashboard`), the
-Lodge area (`src/app/(admin)/admin/lodge-ops`), those hubs' page folders from
-before the admin hubs move (#4468), or in the
-shared cards it lists omits `headingLevel`, and holds the count of unclassified
-titles everywhere else at exactly `UNCLASSIFIED_BASELINE` (253 when #4951
-landed, 231 after the member sweep, 198 after the Finance sweep, 164 after the
-Bookings sweep, 128 after the Membership sweep, 81 after the Website,
-Messages and System sweep, 22 after the Lodge sweep, #5216). It fails both
-ways: a new unclassified title
-must be classified rather than raise the number, and a sweep that classifies
-titles lowers the constant in the same change and adds what it swept to the
-census's forbidden roots or shared-file list, so it cannot regress. The member
-sweep covered the components several kinds of page share (the booking editor,
-the edit-booking panel, the guest-consent card, the officer's cards on
-`/bookings/[id]`) and the public website, including the membership application
-page. The Finance sweep covered the Finance hub, the `/finance` workspace and
-the refund and Xero activity cards they draw. The Bookings sweep covered the
-Bookings and Fees & booking rules hubs, the booking-policy sections and
-booking-request queues they draw, and the member-guest policy card. The
-Membership sweep covered the Members hub's screens, the member page's cards,
-and the committee, family-group, induction and subscription-lockout cards they
-draw. The Website, Messages and System sweep covered those hubs and the admin
-home, the website editors, notice editor, message-board retention, Stuck States
-refund and dashboard handover cards they draw, and the hub card grid
-(`AdminHubSectionCards`), whose caller passes its cards' level. The Lodge
-sweep covered the Lodge hub,
-Lobby Display among it, and the Rooms & Beds, allocation-preferences, Lodge
-Instructions, Lodge Maintenance and school hut-leader cards it draws. The
-remaining admin settings and setup screens are swept next. When the baseline
-reaches zero, `headingLevel` becomes required by the type and the census
-retires.
+**The type and a census enforce D1** (#4951, `INV-PUB-006`). The sweep
+(#4951, then #5216 area by area: the member screens and public website, then
+the Finance, Bookings, Membership, Website, Messages and System, Lodge, and
+Club settings and setup areas) classified every title under a falling
+baseline, from 253 unclassified titles to none. At zero, `headingLevel` became
+required by `CardTitle`'s type, and
+`src/components/ui/__tests__/card-title-classification-census.test.ts` now
+fails any title in production code that omits it, naming the line, so the
+rule holds even if the type were loosened. There is no baseline to raise: a new card title says its level, or `"none"`, when it is
+written.
 
 A screen's heading test asserts its outline with
 `src/lib/__tests__/support/heading-outline.ts`: exactly one named level-1
