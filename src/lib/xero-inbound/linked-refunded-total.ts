@@ -38,7 +38,7 @@ import { readRefundRequestPaidBackCentsByPaymentId } from "./refund-request-paid
 import { readFailedCardRefundRecountCentsByPayment, readFailedCardRefundRecountCentsIn } from "./failed-card-refund-recount";
 import { receiptCountsInvoiceCorrections } from "./ib-receipt-reasons";
 import { CLEARING_ALLOCATION_LINK_WHERE, distinctClearingAllocations, NOTE_ALLOCATION_ROLE } from "@/lib/xero-clearing-allocations";
-import { decisionInvoiceIdsOf } from "./bank-transfer-payment-of-invoice";
+import { bankTransferPaymentIdsOfInvoices, decisionInvoiceIdsOf } from "./bank-transfer-payment-of-invoice";
 
 type Store = Prisma.TransactionClient;
 
@@ -188,7 +188,7 @@ async function decideLinked(store: Store, payments: ReadonlyArray<DecidedPayment
             select: { localId: true, xeroObjectId: true, role: true, metadata: true, updatedAt: true },
             orderBy: { id: "asc" },
           });
-    if (!shared) return { directRows, paymentAllocationLinks, decisionInvoices, invoiceAllocationLinks, owners: [], anchoredAllocationLinks: [] };
+    if (!shared) return { directRows, paymentAllocationLinks, decisionInvoices, invoiceAllocationLinks, owners: [], anchoredAllocationLinks: [], invoicePayments: [] };
     // #5466: every note any of these links names, and the edit notes these payments' bookings anchor.
     const noteIdsOf = (links: ReadonlyArray<{ metadata: unknown }>) => links.flatMap((link) => readString(asRecord(link.metadata)?.creditNoteId) ?? []);
     const noteIds = [
@@ -204,7 +204,16 @@ async function decideLinked(store: Store, payments: ReadonlyArray<DecidedPayment
     }));
     // Each anchored note's allocations wherever they landed: its anchor counts them (D1) and its spill follows them (D2).
     const anchoredAllocationLinks = await readNoteAllocationLinks(owners.filter((owner) => owner.anchorPaymentId !== null).map((owner) => owner.creditNoteId), db);
-    return { directRows, paymentAllocationLinks, decisionInvoices, invoiceAllocationLinks, owners, anchoredAllocationLinks };
+    // The payment each of those invoices names, if any: a payment stamped with it, else the one bank transfer the settle
+    // matches it to. An invoice that names no payment (an older invoice of the anchor's own booking, #5289 C) counts nowhere.
+    const anchoredInvoiceIds = [...new Set(anchoredAllocationLinks.flatMap((link) => readString(asRecord(link.metadata)?.invoiceId) ?? []))].sort();
+    const stamped = anchoredInvoiceIds.length === 0 ? [] : await db.payment.findMany({ where: { xeroInvoiceId: { in: anchoredInvoiceIds } }, select: { id: true, xeroInvoiceId: true }, orderBy: { id: "asc" } });
+    const bankTransfers = await bankTransferPaymentIdsOfInvoices(anchoredInvoiceIds.filter((invoiceId) => !stamped.some((payment) => payment.xeroInvoiceId === invoiceId)), db);
+    const invoicePayments = [
+      ...stamped.flatMap((payment) => (payment.xeroInvoiceId ? [[payment.xeroInvoiceId, payment.id] as [string, string]] : [])),
+      ...[...bankTransfers].sort(([a], [b]) => a.localeCompare(b)),
+    ];
+    return { directRows, paymentAllocationLinks, decisionInvoices, invoiceAllocationLinks, owners, anchoredAllocationLinks, invoicePayments };
   };
   // #4215: requests' paid-back cash, read AFTER the payment rows the caller holds.
   const [{ notesCounted: links, centsByPayment: failedCardRefundCentsByPaymentId }, refundRequestPaidBackCentsByPaymentId] = await Promise.all([
@@ -216,6 +225,8 @@ async function decideLinked(store: Store, payments: ReadonlyArray<DecidedPayment
   );
   const invoiceOfPayment = new Map(links.decisionInvoices);
   const invoicePaymentIds = new Map(links.decisionInvoices.map(([paymentId, invoiceId]) => [invoiceId, paymentId] as const));
+  /** #5466: the payment an anchored note's allocated invoice names, if any. */
+  const paymentOfAnchoredInvoice = new Map(links.invoicePayments);
 
   // #4095 (L1), #4786: each payment's links read as what each note applied to
   // each invoice, once (`distinctClearingAllocations`): per note and invoice
@@ -238,8 +249,14 @@ async function decideLinked(store: Store, payments: ReadonlyArray<DecidedPayment
   const existingModificationAllocations = [...linksByPaymentId].flatMap(([paymentId, paymentLinks]) =>
     distinctClearingAllocations(paymentLinks, { requireAmount: true }).map((allocation) => ({ ...allocation, paymentId })),
   );
-  // #5466 D1: each anchored note's allocations, once per invoice, wherever they landed.
-  const anchoredAllocations = distinctClearingAllocations(links.anchoredAllocationLinks, { requireAmount: true });
+  // #5466 D1: each anchored note's allocations, once per invoice: to its anchor's own invoice (the one it decides with,
+  // `decisionInvoiceIdsOf`) or to another payment's. One to an invoice that names no other payment - an older invoice of
+  // the anchor's own booking - counts nowhere, as before (#5289 C: one invoice per payment).
+  const anchoredAllocations = distinctClearingAllocations(links.anchoredAllocationLinks, { requireAmount: true }).filter((allocation) => {
+    const anchorPaymentId = owners.get(allocation.creditNoteId)?.anchorPaymentId;
+    const named = paymentOfAnchoredInvoice.get(allocation.invoiceId);
+    return named !== undefined && (named !== anchorPaymentId || invoiceOfPayment.get(named) === allocation.invoiceId);
+  });
   const candidateNoteIds = [
     ...new Set([...existingModificationAllocations, ...anchoredAllocations].map((allocation) => allocation.creditNoteId).filter((id) => id !== excluded)),
   ];
