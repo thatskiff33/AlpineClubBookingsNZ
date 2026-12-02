@@ -33,6 +33,7 @@ import { useClubTime } from "@/components/club-time-provider";
 import { formatStayDate } from "@/lib/club-time";
 import { formatCents } from "@/lib/utils";
 import { FocusedActionError } from "@/components/focused-action-error";
+import { AdminLoadError } from "@/components/admin/admin-load-error";
 import { buildHrefWithReturnTo } from "@/lib/internal-return-path";
 import { useClubFormat } from "@/components/club-format-provider";
 import { notifyAdminQueueChanged } from "@/lib/admin-queue-events";
@@ -197,7 +198,8 @@ export function BookingApprovalsPanel({
       return true;
     } catch (err) {
       if (!isCurrent()) return true;
-      setError(fail(refusalMessageOr(err, LOAD_FALLBACK), { afterRecordedDecision }));
+      // The hook holds the failed read and `AdminLoadError` says it (#5361).
+      fail(refusalMessageOr(err, LOAD_FALLBACK), { afterRecordedDecision });
       return false;
     } finally {
       if (isCurrent()) setLoading(false);
@@ -446,7 +448,16 @@ export function BookingApprovalsPanel({
         />
       </div>
 
-      {loading ? (
+      {/* #5361: a failed read is said in place of the rows, with a way to read
+          again; the hook drops the error when the officer moves page or filter. */}
+      {queuePage.loadError ? (
+        <AdminLoadError
+          title="Booking approvals could not be loaded"
+          message={queuePage.loadError}
+          onRetry={() => fetchBookings()}
+          data-testid="booking-approvals-load-error"
+        />
+      ) : loading ? (
         <div className="py-8 text-center">Loading...</div>
       ) : listedBookings === null ? null : listedBookings.length === 0 ? (
         <div className="py-8 text-center text-muted-foreground">

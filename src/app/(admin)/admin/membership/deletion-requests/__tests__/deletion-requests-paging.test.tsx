@@ -297,4 +297,73 @@ describe("a failed read on a deletion queue (#5361)", () => {
     expect(screen.getByText("Failed to load admin-initiated deletion requests.")).toBeInTheDocument();
     expect(selfServicePager().getByText("Showing 1–25 of 60")).toBeInTheDocument();
   });
+
+  // PR #5658 review: a failed read is said with the shared "Try again" in
+  // place of the list, so the officer is never left with a blank queue.
+  it("a failed first read of the self-service queue says so, and Try again reads it again", async () => {
+    let reads = 0;
+    installFetch({
+      [SELF_SERVICE]: { rows: () => [], total: 0, fail: () => ++reads === 1 },
+      [ADMIN_INITIATED]: { rows: () => [], total: 0 },
+    });
+    render(<DeletionRequestsClient sessionMemberId="admin-1" />);
+
+    const error = await screen.findByTestId("deletion-requests-load-error");
+    expect(error).toHaveTextContent("Failed to load deletion requests.");
+    expect(screen.queryByRole("button", { name: "Dismiss" })).not.toBeInTheDocument();
+    expect(screen.queryByText("No pending deletion requests.")).not.toBeInTheDocument();
+
+    fireEvent.click(within(error).getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("No pending deletion requests.")).toBeInTheDocument();
+    expect(screen.queryByTestId("deletion-requests-load-error")).not.toBeInTheDocument();
+    expect(reads).toBe(2);
+  });
+
+  it("a failed first read of the admin-initiated queue says so, and Try again shows its rows", async () => {
+    let reads = 0;
+    installFetch({
+      [SELF_SERVICE]: { rows: () => [], total: 0 },
+      [ADMIN_INITIATED]: {
+        rows: (page) => [lifecycleRow(`del-${page}`, `Record on page ${page}`)],
+        total: 30,
+        fail: () => ++reads === 1,
+      },
+    });
+    render(<DeletionRequestsClient sessionMemberId="admin-1" />);
+
+    const error = await screen.findByTestId("admin-initiated-deletion-requests-load-error");
+    expect(error).toHaveTextContent("Failed to load admin-initiated deletion requests.");
+    expect(screen.queryByText("Record on page 1")).not.toBeInTheDocument();
+    expect(screen.queryByText(/No pending admin-initiated deletion requests\./)).not.toBeInTheDocument();
+
+    fireEvent.click(within(error).getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Record on page 1")).toBeInTheDocument();
+    expect(screen.getByText("Showing 1–25 of 30")).toBeInTheDocument();
+    expect(screen.queryByTestId("admin-initiated-deletion-requests-load-error")).not.toBeInTheDocument();
+    expect(reads).toBe(2);
+  });
+
+  it("a failed second page of the admin-initiated queue can be tried again from that page", async () => {
+    let secondPageReads = 0;
+    installFetch({
+      [SELF_SERVICE]: { rows: () => [], total: 0 },
+      [ADMIN_INITIATED]: {
+        rows: (page) => [lifecycleRow(`del-${page}`, `Record on page ${page}`)],
+        total: 30,
+        fail: (page) => page === 2 && ++secondPageReads === 1,
+      },
+    });
+    render(<DeletionRequestsClient sessionMemberId="admin-1" />);
+    await screen.findByText("Record on page 1");
+
+    fireEvent.click(adminInitiatedPager().getByRole("button", { name: "Next page" }));
+    const error = await screen.findByTestId("admin-initiated-deletion-requests-load-error");
+    expect(adminInitiatedPager().getByText("Page 2 of 2")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Dismiss" })).not.toBeInTheDocument();
+
+    fireEvent.click(within(error).getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Record on page 2")).toBeInTheDocument();
+    expect(screen.getByText("Showing 26–30 of 30")).toBeInTheDocument();
+    expect(secondPageReads).toBe(2);
+  });
 });

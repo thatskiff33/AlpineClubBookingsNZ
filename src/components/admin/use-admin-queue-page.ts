@@ -63,13 +63,16 @@ function isPage(read: QueuePageState | null, filterKey: string, page: number): b
  * `fail(message, { afterRecordedDecision: true })`, which leaves the page
  * shown. `fail` answers the message, so a screen can show it in the same line.
  * The pager's range line ("26–50 of 60") follows the same rule, falling back
- * to "Page 2 of 3" while that page is loading or failed; its buttons stay, so
- * the officer can retry or move. `fail` records the failed read's sentence
- * against its filter and page; `loadError` answers it only while that page is
- * the one asked for, so the error goes as soon as the officer moves to another
- * page or filter, stays through a retry of the same page (an `AdminLoadError`
- * must stay mounted through its retry), and clears when the page is received.
- * A screen's Retry re-runs its own read, which reads the page asked for.
+ * to "Page 2 of 3" while that page is loading or failed; its buttons stay on a
+ * failed later page, so the officer can move. A failed first page has no total
+ * yet, so it has no pager. `fail` records the failed read's sentence against
+ * its filter and page; `loadError` answers it only while that page is the one
+ * asked for, so the error goes as soon as the officer moves to another page or
+ * filter, stays through a retry of the same page, and clears when the page is
+ * received. A screen says it with the shared `AdminLoadError` in place of its
+ * rows (its "Try again" re-runs the screen's own read, which reads the page
+ * asked for), so every failed read, a first page included, can be tried again;
+ * the component must stay mounted through its retry, which `loadError` does.
  * `pagination` is the props for the shared
  * `Pagination`, with the total line shown even on a single page. A screen
  * renders it outside its loading branch, so the pager is the same element,

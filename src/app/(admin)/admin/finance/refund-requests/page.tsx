@@ -17,6 +17,7 @@ import { FocusedActionError } from "@/components/focused-action-error"
 import { useActionFailure } from "@/hooks/use-action-failure"
 import { DatasetResetButton } from "@/components/admin/dataset-reset-button"
 import { OpeningCreditBatchesCard } from "@/components/admin/opening-credit-batches-card"
+import { AdminLoadError } from "@/components/admin/admin-load-error"
 import { Pagination } from "@/components/admin/admin-pagination"
 import { useAdminQueuePage } from "@/components/admin/use-admin-queue-page"
 import { parseAdminListPageParam, setAdminListPageParam } from "@/lib/admin-list-page"
@@ -190,16 +191,15 @@ export default function RefundRequestsPage() {
     filterKey: filter,
     initialPage: parseAdminListPageParam(searchParams.get("page")),
   })
-  const { page, setPage, receive, fail, beginLoad } = refundPage
+  const { page, setPage, receive, fail, beginLoad, loadError } = refundPage
   const [reviewingRefundId, setReviewingRefundId] = useState<string | null>(null)
   const [reviewingCreditId, setReviewingCreditId] = useState<string | null>(null)
   const [adminNotes, setAdminNotes] = useState("")
   const [approvedAmount, setApprovedAmount] = useState("")
   const [processingRefund, setProcessingRefund] = useState(false)
-  // A failed queue load stays a passive box. A refused approve, reject or
-  // credit review is the officer's own action, so it takes focus and is
-  // re-announced when the same refusal repeats (#4975).
-  const [loadError, setLoadError] = useState("")
+  // A refused approve, reject or credit review is the officer's own action,
+  // so it takes focus and is re-announced when the same refusal repeats
+  // (#4975). A failed queue load stays a passive box, held by the paging hook.
   const actionFailure = useActionFailure()
   const { fail: failAction, clear: clearActionFailure } = actionFailure
   // #1792: the pending approve/reject action waiting on the admin's notify-or-not
@@ -229,7 +229,6 @@ export default function RefundRequestsPage() {
     // the list now shown, nor its error or loading end (INV-OPS-020).
     const isCurrent = beginLoad()
     setLoading(true)
-    setLoadError("")
     clearActionFailure()
 
     try {
@@ -257,13 +256,13 @@ export default function RefundRequestsPage() {
       receive(refundData, refundRows.length)
       setCreditApprovals(Array.isArray(creditData) ? creditData : [])
     } catch {
-      if (isCurrent()) setLoadError(fail("Failed to load review queue"))
+      if (isCurrent()) fail("Failed to load review queue")
     } finally {
       if (isCurrent()) setLoading(false)
     }
     // setState functions are referentially stable; they are listed so the
     // manual dependencies match what the React Compiler infers.
-  }, [beginLoad, clearActionFailure, fail, filter, page, receive, setCreditApprovals, setLoadError, setLoading, setRefundRequests])
+  }, [beginLoad, clearActionFailure, fail, filter, page, receive, setCreditApprovals, setLoading, setRefundRequests])
 
   useEffect(() => {
     fetchRequests()
@@ -476,22 +475,6 @@ export default function RefundRequestsPage() {
         </p>
       </div>
 
-      {loadError && (
-        <div
-          role="alert"
-          className="bg-destructive/10 text-destructive px-4 py-3 rounded-md"
-        >
-          {loadError}
-          <Button
-            type="button"
-            variant="link"
-            onClick={() => setLoadError("")}
-            className="ml-2 h-auto p-0 text-inherit underline"
-          >
-            Dismiss
-          </Button>
-        </div>
-      )}
       <FocusedActionError
         id="refund-review-action-error"
         error={actionFailure.error}
@@ -530,7 +513,17 @@ export default function RefundRequestsPage() {
           through a load, so a keyboard user's focus survives a page change
           (INV-OPS-020). */}
       <div className="space-y-8">
-        {loading ? (
+        {/* #5361: a failed read is said in place of the rows, with a way to
+            read again; the hook drops the error when the officer moves page or
+            filter. */}
+        {loadError ? (
+          <AdminLoadError
+            title="Refund requests could not be loaded"
+            message={loadError}
+            onRetry={() => fetchRequests()}
+            data-testid="refund-requests-load-error"
+          />
+        ) : loading ? (
           <div className="text-center py-8">Loading...</div>
         ) : queue === null ? null : queue.refundRequests.length + queue.creditApprovals.length === 0 ? (
           <div className="text-center py-8 text-muted-foreground">
@@ -775,7 +768,7 @@ export default function RefundRequestsPage() {
           </section>
         )}
 
-        {refundPage.pagination && refundRequests.length > 0 ? (
+        {refundPage.pagination && (refundPage.total ?? 0) > 0 ? (
           <Pagination {...refundPage.pagination} aria-label="Refund appeal pages" />
         ) : null}
 

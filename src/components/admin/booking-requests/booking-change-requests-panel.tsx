@@ -11,6 +11,7 @@ import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
 import { Button, type ButtonProps } from "@/components/ui/button";
 import { DatasetResetButton } from "@/components/admin/dataset-reset-button";
+import { AdminLoadError } from "@/components/admin/admin-load-error";
 import { Pagination } from "@/components/admin/admin-pagination";
 import { fetchOffPageQueueRecord, useAdminQueuePage } from "@/components/admin/use-admin-queue-page";
 import { PinnedQueueRecordNote } from "@/components/admin/pinned-queue-record-note";
@@ -131,7 +132,7 @@ export function BookingChangeRequestsPanel({
     isRequestFilter(initialFilter) ? initialFilter : defaultFilter
   );
   const pageParam = parseAdminListPageParam(searchParams.get("page"));
-  const { page, setPage, receive, fail, beginLoad, rowsFor, pagination } = useAdminQueuePage({ filterKey: filter, initialPage: pageParam });
+  const { page, setPage, receive, fail, beginLoad, rowsFor, loadError, pagination } = useAdminQueuePage({ filterKey: filter, initialPage: pageParam });
   // INV-OPS-020: a deep-linked request off the loaded page is pinned above it.
   const [pinnedRequest, setPinnedRequest] = useState<BookingChangeRequestData | null>(null);
   const shownRequests = pinnedRequest ? [pinnedRequest, ...requests] : requests;
@@ -186,7 +187,8 @@ export function BookingChangeRequestsPanel({
       setMemberGuestFind(data?.memberGuestFind ?? null);
     } catch (err) {
       if (!isCurrent()) return;
-      setError(fail(refusalMessageOr(err, LOAD_FALLBACK)));
+      // The hook holds the failed read and `AdminLoadError` says it (#5361).
+      fail(refusalMessageOr(err, LOAD_FALLBACK));
     } finally {
       if (isCurrent()) setLoading(false);
     }
@@ -356,7 +358,16 @@ export function BookingChangeRequestsPanel({
         />
       </div>
 
-      {loading ? (
+      {/* #5361: a failed read is said in place of the rows, with a way to read
+          again; the hook drops the error when the officer moves page or filter. */}
+      {loadError ? (
+        <AdminLoadError
+          title="Booking change requests could not be loaded"
+          message={loadError}
+          onRetry={() => fetchRequests()}
+          data-testid="booking-change-requests-load-error"
+        />
+      ) : loading ? (
         <div className="py-8 text-center">Loading...</div>
       ) : listedRequests === null ? null : listedRequests.length === 0 ? (
         <div className="py-8 text-center text-muted-foreground">

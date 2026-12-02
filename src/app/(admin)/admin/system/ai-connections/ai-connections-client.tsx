@@ -7,6 +7,7 @@ import {
   ViewOnlyActionButton,
 } from "@/components/admin/view-only-action";
 import { Pagination } from "@/components/admin/admin-pagination";
+import { AdminLoadError } from "@/components/admin/admin-load-error";
 import { useAdminQueuePage } from "@/components/admin/use-admin-queue-page";
 import { useClubTime } from "@/components/club-time-provider";
 import { fetchWithRecentAuth } from "@/components/confirm-its-you";
@@ -304,12 +305,11 @@ function SettingsSection({
 // Connections
 // ---------------------------------------------------------------------------
 
-const CONNECTIONS_LOAD_ERROR = "The connections could not be read. Reload the page to try again.";
+const CONNECTIONS_LOAD_ERROR = "The connections could not be read.";
 
 function ConnectionsSection({ canEdit }: { canEdit: boolean | undefined }) {
   const club = useClubTime();
   const [connections, setConnections] = useState<McpAdminConnectionListItem[] | null>(null);
-  const [loadError, setLoadError] = useState("");
   const [endingId, setEndingId] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
   const failure = useActionFailure();
@@ -323,7 +323,6 @@ function ConnectionsSection({ canEdit }: { canEdit: boolean | undefined }) {
       const response = await fetch(`${GRANTS_URL}?page=${page}`, { signal, cache: "no-store" });
       if (!isCurrent() || signal?.aborted) return;
       if (!response.ok) {
-        setLoadError(CONNECTIONS_LOAD_ERROR);
         fail(CONNECTIONS_LOAD_ERROR);
         return;
       }
@@ -331,10 +330,8 @@ function ConnectionsSection({ canEdit }: { canEdit: boolean | undefined }) {
       if (!isCurrent() || signal?.aborted) return;
       if (!receive(body, body.connections.length)) return;
       setConnections(body.connections);
-      setLoadError("");
     } catch {
       if (!isCurrent() || signal?.aborted) return;
-      setLoadError(CONNECTIONS_LOAD_ERROR);
       fail(CONNECTIONS_LOAD_ERROR);
     }
   }, [beginLoad, fail, page, receive]);
@@ -381,9 +378,6 @@ function ConnectionsSection({ canEdit }: { canEdit: boolean | undefined }) {
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4 text-sm">
-        <p className="text-destructive" role="alert">
-          {loadError}
-        </p>
         <p className="font-medium" role="status">
           {notice}
         </p>
@@ -395,10 +389,17 @@ function ConnectionsSection({ canEdit }: { canEdit: boolean | undefined }) {
         {queuePage.pagination ? (
           <Pagination {...queuePage.pagination} aria-label="AI app connection pages" />
         ) : null}
-        {shownConnections === null ? (
-          loadError ? null : (
-            <p className="text-muted-foreground">Reading the connections...</p>
-          )
+        {/* #5361: the hook holds the failed page's error, so it goes when the
+            officer moves page and stays through its own retry (AdminLoadError). */}
+        {queuePage.loadError ? (
+          <AdminLoadError
+            title="The AI app connections could not be loaded"
+            message={queuePage.loadError}
+            onRetry={() => load()}
+            data-testid="ai-connections-load-error"
+          />
+        ) : shownConnections === null ? (
+          <p className="text-muted-foreground">Reading the connections...</p>
         ) : shownConnections.length === 0 ? (
           <p className="text-muted-foreground">No AI apps are connected.</p>
         ) : (

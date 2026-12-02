@@ -40,6 +40,7 @@ import type { PolicyExceptionReasonCode } from "@/lib/booking-policy-exceptions"
 import { HostingCoverageOverridePrompt } from "@/components/hosting-coverage-override-prompt";
 import { notifyAdminQueueChanged } from "@/lib/admin-queue-events";
 import { Pagination } from "@/components/admin/admin-pagination";
+import { AdminLoadError } from "@/components/admin/admin-load-error";
 import { useAdminQueuePage } from "@/components/admin/use-admin-queue-page";
 
 /**
@@ -323,7 +324,8 @@ export function PolicyExceptionRequestsPanel({
       return true;
     } catch (err) {
       if (!isCurrentRequest()) return false;
-      setError(fail(refusalMessageOr(err, LOAD_FALLBACK)));
+      // The hook holds the failed read and `AdminLoadError` says it (#5361).
+      fail(refusalMessageOr(err, LOAD_FALLBACK));
       return false;
     } finally {
       if (isCurrentRequest() && !quiet) {
@@ -546,23 +548,13 @@ export function PolicyExceptionRequestsPanel({
           {error ? (
             <>
               {error}
-              {queuePage.loadError ? (
-                <button
-                  type="button"
-                  onClick={() => void fetchItems()}
-                  className="ml-2 underline"
-                >
-                  Try again
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setError("")}
-                  className="ml-2 underline"
-                >
-                  Dismiss
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => setError("")}
+                className="ml-2 underline"
+              >
+                Dismiss
+              </button>
             </>
           ) : null}
         </div>
@@ -584,9 +576,19 @@ export function PolicyExceptionRequestsPanel({
           ))}
         </div>
 
-        {loading || (shownItems === null && !queuePage.loadError) ? (
+        {/* #5361: a failed read is said in place of the rows, with a way to read
+            again; the hook drops the error when the officer moves page or
+            filter. */}
+        {queuePage.loadError ? (
+          <AdminLoadError
+            title="Booking-policy exceptions could not be loaded"
+            message={queuePage.loadError}
+            onRetry={() => fetchItems()}
+            data-testid="policy-exceptions-load-error"
+          />
+        ) : loading || shownItems === null ? (
           <div className="py-8 text-center">Loading...</div>
-        ) : shownItems === null ? null : shownItems.length === 0 ? (
+        ) : shownItems.length === 0 ? (
           <div className="py-8 text-center text-muted-foreground">
             No {filter === "ALL" ? "" : `${STATUS_FILTER_LABELS[filter].toLowerCase()} `}booking-policy
             exception requests.

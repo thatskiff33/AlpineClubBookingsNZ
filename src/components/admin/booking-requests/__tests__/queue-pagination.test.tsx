@@ -703,6 +703,58 @@ describe("every booking queue shows no rows after a failed read", () => {
     expect(screen.getByText(/The queue is unavailable\./)).toBeInTheDocument();
   });
 
+  // #5361 (PR #5658 review): a failed read is said with the shared "Try again",
+  // which reads the page asked for; there is no Dismiss that would leave a
+  // blank screen, and a failed first page has no pager to fall back on.
+  it.each(cases)("%s: a failed first read says so, and Try again reads it again", async (_name, route, panel, row) => {
+    let reads = 0;
+    global.fetch = vi.fn(async (input: unknown) => {
+      const url = new URL(String(input), "http://localhost");
+      if (url.pathname !== route) return jsonResponse({});
+      reads += 1;
+      return reads === 1
+        ? jsonResponse({ error: "The queue is unavailable." }, 503)
+        : jsonResponse(envelope([row], 1, 100));
+    }) as unknown as typeof fetch;
+    render(panel());
+
+    expect(await screen.findByText(/The queue is unavailable\./)).toBeInTheDocument();
+    expect(screen.queryAllByText(rowText)).toHaveLength(0);
+    expect(screen.queryByRole("button", { name: "Dismiss" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Next page" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Showing 1–25 of 100")).toBeInTheDocument();
+    expect(screen.getAllByText(rowText).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/The queue is unavailable\./)).not.toBeInTheDocument();
+    expect(reads).toBe(2);
+  });
+
+  it.each(cases)("%s: a failed later page can be tried again from that page", async (_name, route, panel, row) => {
+    let laterReads = 0;
+    global.fetch = vi.fn(async (input: unknown) => {
+      const url = new URL(String(input), "http://localhost");
+      if (url.pathname !== route) return jsonResponse({});
+      if (pageOf(url) !== "2") return jsonResponse(envelope([row], 1, 100));
+      laterReads += 1;
+      return laterReads === 1
+        ? jsonResponse({ error: "The queue is unavailable." }, 503)
+        : jsonResponse(envelope([row], 2, 100));
+    }) as unknown as typeof fetch;
+    render(panel());
+    await screen.findByText("Showing 1–25 of 100");
+
+    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+    expect(await screen.findByText("Page 2 of 4")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Dismiss" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Showing 26–50 of 100")).toBeInTheDocument();
+    expect(screen.getAllByText(rowText).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/The queue is unavailable\./)).not.toBeInTheDocument();
+    expect(laterReads).toBe(2);
+  });
+
   it("booking approvals: a failed refresh after a decision drops the rows it can no longer vouch for", async () => {
     let reads = 0;
     global.fetch = vi.fn(async (input: unknown, init?: RequestInit) => {
@@ -730,5 +782,36 @@ describe("every booking queue shows no rows after a failed read", () => {
     expect(screen.queryAllByText(rowText)).toHaveLength(0);
     expect(screen.getByText("Page 1 of 4")).toBeInTheDocument();
     expect(reads).toBe(2);
+  });
+
+  it("booking approvals: after a failed refresh following a decision, Try again brings the list back", async () => {
+    let reads = 0;
+    global.fetch = vi.fn(async (input: unknown, init?: RequestInit) => {
+      const url = new URL(String(input), "http://localhost");
+      if (url.pathname === "/api/admin/booking-reviews") {
+        reads += 1;
+        if (reads === 1) return jsonResponse(envelope([booking, { ...booking, id: "booking-2" }], 1, 100));
+        return reads === 2
+          ? jsonResponse({ error: "The queue is unavailable." }, 503)
+          : jsonResponse(envelope([{ ...booking, id: "booking-2" }], 1, 99));
+      }
+      if (url.pathname === "/api/admin/bookings/booking-1/review" && init?.method === "PATCH") {
+        return jsonResponse({ success: true });
+      }
+      return jsonResponse({});
+    }) as unknown as typeof fetch;
+    render(<BookingApprovalsPanel />);
+    await screen.findByText("Showing 1–25 of 100");
+
+    fireEvent.click(screen.getAllByRole("button", { name: "Approve" })[0]);
+    fireEvent.click(await screen.findByRole("button", { name: "Approve and email member" }));
+    expect(await screen.findByText(/The queue is unavailable\./)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Dismiss" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Showing 1–25 of 99")).toBeInTheDocument();
+    expect(screen.getAllByText(rowText)).toHaveLength(1);
+    expect(screen.queryByText(/The queue is unavailable\./)).not.toBeInTheDocument();
+    expect(reads).toBe(3);
   });
 });

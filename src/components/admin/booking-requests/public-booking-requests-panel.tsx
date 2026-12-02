@@ -48,6 +48,7 @@ import { countNightsDateOnly } from "@/lib/date-only";
 import { formatCents, formatCentsPlain } from "@/lib/utils";
 import { parseDecimalDollarsToCents } from "@/lib/money-input";
 import { FocusedActionError } from "@/components/focused-action-error";
+import { AdminLoadError } from "@/components/admin/admin-load-error";
 import { ResolvePendingSchoolAdults } from "@/components/admin/booking-requests/resolve-pending-school-adults";
 import {
   BookingRequestContactPicker,
@@ -552,7 +553,8 @@ export function PublicBookingRequestsPanel({
       return true;
     } catch (err) {
       if (!isCurrent()) return true;
-      setError(fail(refusalMessageOr(err, LOAD_FALLBACK), { afterRecordedDecision }));
+      // The hook holds the failed read and `AdminLoadError` says it (#5361).
+      fail(refusalMessageOr(err, LOAD_FALLBACK), { afterRecordedDecision });
       return false;
     } finally {
       if (isCurrent()) setLoading(false);
@@ -1522,7 +1524,16 @@ export function PublicBookingRequestsPanel({
         />
       </div>
 
-      {loading ? (
+      {/* #5361: a failed read is said in place of the rows, with a way to read
+          again; the hook drops the error when the officer moves page or filter. */}
+      {queuePage.loadError ? (
+        <AdminLoadError
+          title="Booking requests could not be loaded"
+          message={queuePage.loadError}
+          onRetry={() => fetchRequests()}
+          data-testid="public-booking-requests-load-error"
+        />
+      ) : loading ? (
         <div className="py-8 text-center">Loading...</div>
       ) : listedRequests === null ? null : listedRequests.length === 0 ? (
         <div className="py-8 text-center text-muted-foreground">

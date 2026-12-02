@@ -15,6 +15,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DatasetResetButton } from "@/components/admin/dataset-reset-button";
 import { Pagination } from "@/components/admin/admin-pagination";
+import { AdminLoadError } from "@/components/admin/admin-load-error";
 import { useAdminQueuePage } from "@/components/admin/use-admin-queue-page";
 import {
   Dialog,
@@ -205,7 +206,8 @@ export default function DeletionRequestsClient({
       return true;
     } catch {
       if (!isCurrent()) return true;
-      setError(fail("Failed to load deletion requests.", { afterRecordedDecision }));
+      // The hook holds the failed read and `AdminLoadError` says it (#5361).
+      fail("Failed to load deletion requests.", { afterRecordedDecision });
       return false;
     } finally {
       if (isCurrent()) setLoading(false);
@@ -732,16 +734,27 @@ export default function DeletionRequestsClient({
               ) : undefined
             }
           />
-          {loading && (
+          {/* #5361: a failed read is said in place of the rows, with a way to
+              read again; the hook drops the error when the officer moves page
+              or filter. */}
+          {requestsPage.loadError && (
+            <AdminLoadError
+              title="Deletion requests could not be loaded"
+              message={requestsPage.loadError}
+              onRetry={() => fetchRequests()}
+              data-testid="deletion-requests-load-error"
+            />
+          )}
+          {!requestsPage.loadError && loading && (
             <p className="text-sm text-muted-foreground py-4">Loading...</p>
           )}
-          {!loading && shownData && shownData.requests.length === 0 && (
+          {!requestsPage.loadError && !loading && shownData && shownData.requests.length === 0 && (
             <p className="text-sm text-muted-foreground py-4">
               No {statusFilter === "ALL" ? "" : statusFilter.toLowerCase()}{" "}
               deletion requests.
             </p>
           )}
-          {!loading && shownData && shownData.requests.length > 0 && (
+          {!requestsPage.loadError && !loading && shownData && shownData.requests.length > 0 && (
             <div className="divide-y">
               {shownData.requests.map((req) => {
                 // #2627: a request whose started approval was released is
@@ -1159,7 +1172,8 @@ function AdminInitiatedDeletionSection({
       receive(body, Array.isArray(body?.requests) ? body.requests.length : 0);
     } catch {
       if (!isCurrent()) return;
-      setError(fail("Failed to load admin-initiated deletion requests."));
+      // The hook holds the failed read and `AdminLoadError` says it (#5361).
+      fail("Failed to load admin-initiated deletion requests.");
     } finally {
       if (isCurrent()) setLoading(false);
     }
@@ -1272,14 +1286,25 @@ function AdminInitiatedDeletionSection({
             ) : undefined
           }
         />
-        {loading && <p className="text-sm text-muted-foreground py-4">Loading...</p>}
-        {!loading && shownData && shownData.requests.length === 0 && (
+        {/* #5361: as the self-service queue above. */}
+        {queuePage.loadError && (
+          <AdminLoadError
+            title="Admin-initiated deletion requests could not be loaded"
+            message={queuePage.loadError}
+            onRetry={() => fetchRequests()}
+            data-testid="admin-initiated-deletion-requests-load-error"
+          />
+        )}
+        {!queuePage.loadError && loading && (
+          <p className="text-sm text-muted-foreground py-4">Loading...</p>
+        )}
+        {!queuePage.loadError && !loading && shownData && shownData.requests.length === 0 && (
           <p className="text-sm text-muted-foreground py-4">
             No {statusFilter === "ALL" ? "" : statusFilter.toLowerCase()}{" "}
             admin-initiated deletion requests.
           </p>
         )}
-        {!loading && shownData && shownData.requests.length > 0 && (
+        {!queuePage.loadError && !loading && shownData && shownData.requests.length > 0 && (
           <div className="divide-y">
             {shownData.requests.map((req) => {
               const isOwnRequest =
