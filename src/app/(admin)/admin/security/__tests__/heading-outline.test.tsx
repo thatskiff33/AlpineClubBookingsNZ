@@ -89,7 +89,8 @@ function serve(state: State) {
     "fetch",
     vi.fn(async (input: RequestInfo | URL) => {
       if (state === "loading") return new Promise<Response>(() => {});
-      if (state === "failed") return Response.json({ error: "The service is unavailable" }, { status: 500 });
+      // #5347: a refused request (4xx) shows the server's sentence; a 5xx shows the card's own.
+      if (state === "failed") return Response.json({ error: "The service is unavailable" }, { status: 400 });
       const url = String(input);
       if (!(url in READS)) throw new Error(`Unstubbed fetch in test: ${url}`);
       return Response.json(READS[url]);
