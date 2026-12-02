@@ -911,11 +911,17 @@ Static fix, the owner's three decisions of 22 Nov 2026 on #5345.
   "Enter your details" card title, and each "Household Member N" is level 4.
 
 Pinned by `src/app/__tests__/instruction-screen-headings.test.tsx` (one test per
-instructions screen, asserting the whole outline),
+instructions screen; the reader pages' whole outline, and the kiosk and rules
+card components' outlines below their section title),
+`src/app/(lodge)/lodge/kiosk/__tests__/kiosk-instructions-heading.test.tsx` (the
+kiosk page's h1 above the "Lodge Instructions" h2),
 `src/app/display/__tests__/display-screen.test.tsx` (one h1, card titles and
-instructions under it) and `src/app/__tests__/join-apply-state-headings.test.tsx`.
-The three instruction routes and the lobby display state assert the level-3 and
-level-4 headings through `src/lib/__tests__/support/stored-heading-one.ts`.
+instructions under it, for a template and for a layout) and
+`src/app/__tests__/join-apply-state-headings.test.tsx`. The three instruction
+routes and the lobby display state assert the level-3 and level-4 headings
+through `src/lib/__tests__/support/stored-heading-one.ts`, and
+`src/lib/__tests__/instruction-heading-styles-census.test.ts` checks that the
+three instruction stylesheets style every level the sanitiser emits.
 
 Limits: a display layout's authored body HTML is sanitised without a heading
 placement, so an H1 an admin writes there still adds a second level-1 heading
