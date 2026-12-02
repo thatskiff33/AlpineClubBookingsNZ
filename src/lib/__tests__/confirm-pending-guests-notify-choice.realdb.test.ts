@@ -40,6 +40,8 @@ import { Role, type PrismaClient } from "@prisma/client";
 import type Stripe from "stripe";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
+import { mintedSavedCardChargeKey } from "@/lib/saved-card-charge-key";
+
 import { releaseBookingFinancialHistoryForTeardown } from "./support/booking-financial-history-teardown";
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
 import { raceSession } from "./support/race-session-double";
@@ -98,6 +100,11 @@ const CASES = {
   payDoorReclick: caseIds("pdr", new Date("2034-06-26T00:00:00.000Z")),
   // ...and a later officer's "notify" on the same charge clears an earlier "do not notify".
   laterNotifyClears: caseIds("lnc", new Date("2034-06-30T00:00:00.000Z")),
+  // Second review round: a fresh click that adopts an earlier attempt's captured intent (item A), both orders...
+  adoptedRouteFirst: caseIds("arf", new Date("2034-07-04T00:00:00.000Z")),
+  adoptedWebhookFirst: caseIds("awf", new Date("2034-07-08T00:00:00.000Z")),
+  // ...and a later officer's "notify" that adopts an earlier "do not notify" attempt (item D).
+  laterNotifyAdopts: caseIds("lna", new Date("2034-07-12T00:00:00.000Z")),
 };
 const AN_HOUR = 60 * 60 * 1000;
 
@@ -509,7 +516,7 @@ async function money(ids: CaseIds) {
     // MUTATION: make `recordPaidConfirmationChoice` stamp `!notifyMember` on a
     // replay as well as a fresh attempt and both cases fail (the row reads true
     // after the click and no confirmation is sent); make
-    // `savedCardChargeOwesConfirmation` return `notifyMember` alone and the
+    // `officerWithholdsConfirmation` return `!notifyMember` alone and the
     // route case fails (its own settle owes none).
     it.each([
       ["memberOwnWebhook", "webhook"],
@@ -553,15 +560,17 @@ async function money(ids: CaseIds) {
     });
 
     // PR #5649 review, finding 2, second scenario: the officer's charge was
-    // left processing with "do not notify"; when the member opens their payment
-    // link the intent waits on them (the double answers `requires_action`), so
-    // the door hands it over and clears the choice (case (b)). The officer then
-    // clicks again with "do not notify" and finds the member's authentication
-    // complete: the re-click must not re-stamp the row, so the member is told.
+    // left processing with "do not notify", and the card network then declined
+    // it (`requires_payment_method`; its failure notice has not arrived, so the
+    // attempt row is still unresolved). The member opens their payment link,
+    // which hands them that intent and clears the choice (case (b)), and pays it
+    // with another card. The officer then clicks again with "do not notify" and
+    // finds it captured: the re-click must not re-stamp the row, so the member
+    // is told.
     // MUTATION: make `recordPaidConfirmationChoice` stamp `!notifyMember` on a
     // replay and this fails (the row reads true after the re-click and the
     // member's confirmation is withheld); so does making
-    // `savedCardChargeOwesConfirmation` return `notifyMember` alone (the
+    // `officerWithholdsConfirmation` return `!notifyMember` alone (the
     // route's own settle owes none).
     it("payDoorReclick: an officer's re-click after the pay door handed the charge to the member does not re-stamp \"do not notify\"; the member is confirmed once", async () => {
       const ids = CASES.payDoorReclick;
@@ -571,7 +580,7 @@ async function money(ids: CaseIds) {
 
       const { token, tokenHash } = actionTokens.issueActionToken();
       await prisma.paymentLink.create({ data: { bookingId: ids.bookingId, tokenHash, expiresAt: ids.checkOut } });
-      stripeRaceHooks.get = async () => capturedIntent(ids, metadata, "requires_action");
+      stripeRaceHooks.get = async () => capturedIntent(ids, metadata, "requires_payment_method");
       expect(await linkIntent.createPaymentIntentForPaymentLink(token)).toMatchObject({ type: "clientSecret", paymentIntentId: ids.intentId });
       expect(await attemptChoice(ids), "the pay door handed the charge to the member").toBe(false);
 
@@ -607,6 +616,88 @@ async function money(ids: CaseIds) {
       stripeRaceHooks.get = async () => capturedIntent(ids, metadata, "processing");
       expect((await postConfirm(ids, true)).status).toBe(409);
       expect(await attemptChoice(ids), "the later \"notify\" cleared the choice").toBe(false);
+
+      await deliverWebhook(ids, capturedIntent(ids, metadata));
+      expect((await prisma.booking.findUniqueOrThrow({ where: { id: ids.bookingId } })).status).toBe("PAID");
+      const after = await notices(ids);
+      expect(after.markers).toBe(0);
+      expect(after.confirmations).toHaveLength(1);
+      await deliverWebhook(ids, capturedIntent(ids, metadata));
+      expect(await notices(ids)).toEqual(after);
+    });
+
+    // Second review round, item A: the card was replaced, so the officer's
+    // fresh click ends the job's earlier attempt on the old card, and the charge
+    // step finds that attempt's intent already captured and settles with it
+    // instead of charging the new card. That earlier attempt is not a charge
+    // this click started, so its own choice stands (the job's: notify), and the
+    // member is confirmed once whether its (redelivered) webhook lands during
+    // the click or after the route has settled. Before the fix the route asked
+    // for no confirmation on a fresh click, so route-first sent nothing while
+    // webhook-first sent one.
+    // MUTATION: drop the `staleIntentIdsToCancel` line from
+    // `officerWithholdsConfirmation` and route-first fails (the route asks for
+    // none, reports the choice as held, and no confirmation is sent);
+    // webhook-first still passes, which is the order dependence it removes.
+    it.each([
+      ["adoptedRouteFirst", "route-first"],
+      ["adoptedWebhookFirst", "webhook-first"],
+    ] as const)("%s: a \"do not notify\" click that adopts an earlier attempt's captured intent leaves that attempt's own choice standing (%s)", async (name, order) => {
+      const ids = CASES[name];
+      await seedBooking(ids);
+      const earlierRowId = `${PREFIX}earlier-${ids.tag}`;
+      const earlierIntentId = `${ids.intentId}_earlier`;
+      await prisma.paymentTransaction.create({
+        data: { id: earlierRowId, paymentId: ids.paymentId, kind: "PRIMARY", source: "STRIPE", amountCents: PRICE_CENTS, status: "PROCESSING", paymentMethodId: `pm_race_5470_${ids.tag}_old`, stripePaymentIntentId: earlierIntentId, reference: mintedSavedCardChargeKey(ids.bookingId, earlierRowId), reason: "pending_hold_auto_charge" },
+      });
+      const earlierIntent = { ...capturedIntent(ids, { bookingId: ids.bookingId }), id: earlierIntentId, payment_method: `pm_race_5470_${ids.tag}_old` };
+      stripeRaceHooks.cancel = async (id) => {
+        expect(id).toBe(earlierIntentId);
+        if (order === "webhook-first") await deliverWebhook(ids, earlierIntent);
+        return { canceled: false, paymentIntent: earlierIntent };
+      };
+      stripeRaceHooks.charge = async () => {
+        throw new Error("the click must settle with the captured earlier intent, never charge the new card");
+      };
+
+      const { status, body } = await postConfirm(ids, false);
+      expect(status, JSON.stringify(body)).toBe(200);
+      expect(body).toMatchObject({ status: "PAID", notifyChoiceHeld: false });
+      expect((await prisma.booking.findUniqueOrThrow({ where: { id: ids.bookingId } })).status).toBe("PAID");
+      // The officer's fresh row is removed and the earlier row kept, its own choice unchanged.
+      expect(await prisma.paymentTransaction.findMany({ where: { paymentId: ids.paymentId }, select: { id: true, paidConfirmationWithheld: true, status: true } })).toEqual([{ id: earlierRowId, paidConfirmationWithheld: false, status: "SUCCEEDED" }]);
+      const after = await notices(ids);
+      expect(after.markers).toBe(0);
+      expect(after.confirmations).toHaveLength(1);
+      await deliverWebhook(ids, earlierIntent);
+      expect(await notices(ids)).toEqual(after);
+    });
+
+    // Second review round, item D: officer 1 charges with "do not notify" and
+    // the charge is left processing; the member then replaces the card. Officer
+    // 2 clicks with "notify": the claim ends officer 1's attempt and the charge
+    // step waits on its live intent instead of charging the new card. Officer
+    // 2's "notify" clears officer 1's row in the claim transaction, before
+    // Stripe is called, so the member is confirmed once when it captures.
+    // MUTATION: drop the clear of the ended rows from
+    // `recordPaidConfirmationChoice` and this fails (officer 1's row still
+    // reads true and nothing is sent).
+    it("laterNotifyAdopts: a later officer's \"notify\" click that adopts an earlier \"do not notify\" attempt clears it; the member is confirmed once", async () => {
+      const ids = CASES.laterNotifyAdopts;
+      await seedBooking(ids);
+      const metadata = await officerChargeUnsettled(ids, "processing");
+      expect(await attemptChoice(ids)).toBe(true);
+      await prisma.payment.update({ where: { id: ids.paymentId }, data: { stripePaymentMethodId: `pm_race_5470_${ids.tag}_new`, stripeSetupIntentId: `seti_race_5470_${ids.tag}_new` } });
+
+      stripeRaceHooks.cancel = async (id) => {
+        expect(id).toBe(ids.intentId);
+        return { canceled: false, paymentIntent: capturedIntent(ids, metadata, "processing") };
+      };
+      stripeRaceHooks.charge = async () => {
+        throw new Error("the click must wait on the live earlier intent, never charge the new card");
+      };
+      expect((await postConfirm(ids, true)).status).toBe(409);
+      expect(await attemptChoice(ids), "officer 2's \"notify\" cleared officer 1's row").toBe(false);
 
       await deliverWebhook(ids, capturedIntent(ids, metadata));
       expect((await prisma.booking.findUniqueOrThrow({ where: { id: ids.bookingId } })).status).toBe("PAID");
