@@ -18,8 +18,7 @@ import { stripeReferenceId } from "@/lib/stripe-references";
 import { readStripeErrorFields } from "@/lib/stripe-errors";
 import { markBookingPaymentSucceeded } from "@/lib/payment-reconciliation";
 import { queueInvoiceAndDeliverPaidConfirmation } from "@/lib/paid-booking-confirmation-after-commit";
-import { officerWithholdsConfirmation, paidConfirmationWithheldFor, recordPaidConfirmationChoice } from "@/lib/paid-booking-confirmation-owed";
-import { PAID_CONFIRMATION_WITHHELD } from "@/lib/payment-reconciliation-sources";
+import { officerChoiceHeld, officerWithholdsConfirmation, recordPaidConfirmationChoice } from "@/lib/paid-booking-confirmation-owed";
 import { settledByAnotherCapture } from "@/lib/duplicate-capture-outcome";
 import {
   beginSavedCardChargeAttempt,
@@ -183,9 +182,7 @@ export async function POST(
         // #1769b honesty rule: record the notify choice only for the two
         // outcomes that actually send a member email (zero-amount and charged
         // card). The payment-owed and failure outcomes send none, so a
-        // suppression there is not real and no field is recorded. Nor is one
-        // the officer's choice did not govern (#5470: a charge this click did
-        // not start, whose member is confirmed as usual).
+        // suppression there is not real and no field is recorded; nor (#5470) is one the officer's choice did not govern.
         ...((outcome === "paid_zero" || outcome === "paid_charged") &&
         notifyMember === false && notifyChoiceHeld
           ? { notifyMember: false }
@@ -904,14 +901,9 @@ export async function POST(
     }
 
     // #5470: one keyed confirmation, from whichever settle marked the booking paid (the webhook's on "already paid").
-    if (withholds) await queueXeroInvoice();
-    else await queueInvoiceAndDeliverPaidConfirmation(reconciliation, { bookingId, format, job: "admin-confirm-pending-guests", queueInvoice: queueXeroInvoice });
-    // #5470: after "do not notify", whether the member was in fact left unconfirmed by this charge: this settle's answer, or the row the winning settle read.
-    const notifyChoiceHeld = notifies
-      ? undefined
-      : reconciliation.outcome === "paid"
-        ? withholds || reconciliation.paidConfirmation === PAID_CONFIRMATION_WITHHELD
-        : await paidConfirmationWithheldFor(prisma, paymentIntent.id);
+    await (withholds ? queueXeroInvoice() : queueInvoiceAndDeliverPaidConfirmation(reconciliation, { bookingId, format, job: "admin-confirm-pending-guests", queueInvoice: queueXeroInvoice }));
+    // #5470: after "do not notify", whether the member was in fact left unconfirmed by this charge.
+    const notifyChoiceHeld = notifies ? undefined : await officerChoiceHeld(prisma, { withholds, settled: reconciliation, paymentIntentId: paymentIntent.id });
     await audit("paid_charged", true, notifyChoiceHeld !== false);
     return NextResponse.json({ success: true, status: "PAID", charged: true, ...(notifyChoiceHeld === undefined ? {} : { notifyChoiceHeld }) });
   } catch (err) {

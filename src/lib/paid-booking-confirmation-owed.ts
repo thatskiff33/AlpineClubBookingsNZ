@@ -161,11 +161,23 @@ export function intentAwaitsMember(intent: { status: string }): boolean {
 }
 
 /**
- * True when the row of the intent being settled carries an officer's "do not
- * notify" (#5470): read under the settle's locks, and by the officer's route
- * after a settle it did not win, to tell the officer what the winner read.
+ * #5470 (PR #5649 review): after an officer's "do not notify" click settled its
+ * charge, whether the member was in fact left unconfirmed by it, for the
+ * officer's message and the audit: from this click's own settle when it marked
+ * the booking paid (its choice governed, or the row it read withheld), or else
+ * from the row the winning settle read (one read by unique intent id, outside
+ * any transaction and with no lock; it only reports).
  */
-export async function paidConfirmationWithheldFor(tx: Pick<Prisma.TransactionClient, "paymentTransaction">, paymentIntentId: string): Promise<boolean> {
+export async function officerChoiceHeld(
+  db: Pick<Prisma.TransactionClient, "paymentTransaction">,
+  { withholds, settled, paymentIntentId }: { withholds: boolean; settled: { outcome: string; paidConfirmation?: PaidConfirmationOwed }; paymentIntentId: string },
+): Promise<boolean> {
+  if (settled.outcome === "paid") return withholds || settled.paidConfirmation === PAID_CONFIRMATION_WITHHELD;
+  return paidConfirmationWithheldFor(db, paymentIntentId);
+}
+
+/** True when the row of the intent being settled carries an officer's "do not notify" (#5470). */
+async function paidConfirmationWithheldFor(tx: Pick<Prisma.TransactionClient, "paymentTransaction">, paymentIntentId: string): Promise<boolean> {
   const row = await tx.paymentTransaction.findUnique({ where: { stripePaymentIntentId: paymentIntentId }, select: { paidConfirmationWithheld: true } });
   return row?.paidConfirmationWithheld === true;
 }
