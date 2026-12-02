@@ -114,13 +114,11 @@ describe("useAdminQueuePage: a failed page read (#5361)", () => {
     act(() => {
       result.current.beginLoad()
     })
-    let said = ""
     act(() => {
-      said = result.current.fail("The queue could not be refreshed.", { afterRecordedDecision: true })
+      result.current.fail("The queue could not be refreshed.", { afterRecordedDecision: true })
     })
 
     // The screen's recovery warning carries the failure; the rows stay.
-    expect(said).toBe("The queue could not be refreshed.")
     expect(result.current.loadError).toBeNull()
     expect(showsRows(result)).toBe(true)
     expect(result.current.pagination?.summary).toBe("Showing 1–25 of 60")

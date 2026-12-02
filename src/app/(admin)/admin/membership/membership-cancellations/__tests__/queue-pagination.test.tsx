@@ -354,4 +354,91 @@ describe("membership queues show no rows after a failed read (#5361)", () => {
     // The cancellation queue's own page was not touched.
     expect(screen.getByText(/Moving overseas \(c1\)/)).toBeInTheDocument();
   });
+
+  // PR #5658 review: each queue says its own failed read, with its own Try
+  // again, and neither queue's read clears or hides the other's.
+  const errorIds = {
+    cancellation: "cancellation-requests-load-error",
+    archive: "archive-requests-load-error",
+  } as const;
+
+  it.each(queues)("$name queue: a failed first read says so, and Try again reads it again", async ({ name, path, reason }) => {
+    serve((readPath, _page, read) => readPath === path && read === 1);
+    render(<MembershipCancellationsPage />);
+
+    const error = await screen.findByTestId(errorIds[name as keyof typeof errorIds]);
+    expect(error).toHaveTextContent("The queue is unavailable.");
+    expect(screen.queryByText(reason(1))).not.toBeInTheDocument();
+
+    fireEvent.click(within(error).getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText(reason(1))).toBeInTheDocument();
+    expect(screen.queryByTestId(errorIds[name as keyof typeof errorIds])).not.toBeInTheDocument();
+  });
+
+  it.each(queues)("$name queue: a failed second page can be tried again from that page", async ({ name, path, pager, reason }) => {
+    serve((readPath, page, read) => readPath === path && page === 2 && read === 2);
+    render(<MembershipCancellationsPage />);
+    const nav = await screen.findByRole("navigation", { name: pager });
+    await waitFor(() => expect(within(nav).getByText("Showing 1–25 of 100")).toBeInTheDocument());
+
+    fireEvent.click(within(nav).getByRole("button", { name: "Next page" }));
+    const error = await screen.findByTestId(errorIds[name as keyof typeof errorIds]);
+    fireEvent.click(within(error).getByRole("button", { name: "Try again" }));
+
+    expect(await screen.findByText(reason(2))).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("navigation", { name: pager })).getByText("Showing 26–50 of 100"),
+    ).toBeInTheDocument();
+  });
+
+  it("one queue's failed read is not cleared, or hidden, by a read of the other queue", async () => {
+    serve((readPath, page) => readPath === "/api/admin/membership-cancellation-requests" && page === 2);
+    render(<MembershipCancellationsPage />);
+    const cancellationNav = await screen.findByRole("navigation", { name: "Cancellation request pages" });
+    await waitFor(() => expect(within(cancellationNav).getByText("Showing 1–25 of 100")).toBeInTheDocument());
+    fireEvent.click(within(cancellationNav).getByRole("button", { name: "Next page" }));
+    await screen.findByTestId(errorIds.cancellation);
+
+    // The archive queue reads its next page, successfully.
+    const archiveNav = screen.getByRole("navigation", { name: "Archive request pages" });
+    fireEvent.click(within(archiveNav).getByRole("button", { name: "Next page" }));
+    expect(await screen.findByText(/Duplicate record \(a2\)/)).toBeInTheDocument();
+
+    // The cancellation queue still says it could not be read, with its Try again.
+    const error = screen.getByTestId(errorIds.cancellation);
+    expect(within(error).getByRole("button", { name: "Try again" })).toBeInTheDocument();
+    expect(screen.queryByText(/Moving overseas/)).not.toBeInTheDocument();
+  });
+
+  it("the archive queue's failed read is not cleared by a read of the cancellation queue either", async () => {
+    serve((readPath, page) => readPath === "/api/admin/member-lifecycle-action-requests" && page === 2);
+    render(<MembershipCancellationsPage />);
+    const archiveNav = await screen.findByRole("navigation", { name: "Archive request pages" });
+    await waitFor(() => expect(within(archiveNav).getByText("Showing 1–25 of 100")).toBeInTheDocument());
+    fireEvent.click(within(archiveNav).getByRole("button", { name: "Next page" }));
+    await screen.findByTestId(errorIds.archive);
+
+    const cancellationNav = screen.getByRole("navigation", { name: "Cancellation request pages" });
+    fireEvent.click(within(cancellationNav).getByRole("button", { name: "Next page" }));
+    expect(await screen.findByText(/Moving overseas \(c2\)/)).toBeInTheDocument();
+
+    expect(screen.getByTestId(errorIds.archive)).toBeInTheDocument();
+    expect(screen.queryByText(/Duplicate record/)).not.toBeInTheDocument();
+  });
+
+  it("the cancellation card draws no total beside its error, nor the previous filter's total", async () => {
+    serve((readPath, _page, read) => readPath === "/api/admin/membership-cancellation-requests" && read === 2);
+    render(<MembershipCancellationsPage />);
+    expect(await screen.findByText("100 requests")).toBeInTheDocument();
+
+    // The next filter's read fails: the Open filter's total must not stay.
+    fireEvent.change(screen.getByLabelText("Filter requests"), { target: { value: "COMPLETED" } });
+    await screen.findByTestId(errorIds.cancellation);
+    expect(screen.queryByText("100 requests")).not.toBeInTheDocument();
+    expect(screen.queryByText("Loading requests")).not.toBeInTheDocument();
+
+    // Try again succeeds, and the total comes back.
+    fireEvent.click(within(screen.getByTestId(errorIds.cancellation)).getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("100 requests")).toBeInTheDocument();
+  });
 });

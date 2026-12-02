@@ -10,6 +10,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DatasetResetButton } from "@/components/admin/dataset-reset-button";
 import { Pagination } from "@/components/admin/admin-pagination";
+import { AdminLoadError } from "@/components/admin/admin-load-error";
 import { useAdminQueuePage } from "@/components/admin/use-admin-queue-page";
 import { adminTabHref } from "@/lib/admin-hubs";
 import { parseAdminListPageParam, setAdminListPageParam } from "@/lib/admin-list-page";
@@ -479,7 +480,7 @@ function MembershipCancellationRequests() {
       if (!isCurrent()) return null;
       const failure =
         refusalMessageOr(err, "Could not load cancellation requests.");
-      setError(fail(failure));
+      fail(failure);
       return failure;
     } finally {
       if (isCurrent()) setLoading(false);
@@ -510,7 +511,7 @@ function MembershipCancellationRequests() {
       receiveArchive(body, Array.isArray(body?.requests) ? body.requests.length : 0);
     } catch (err) {
       if (!isCurrent()) return;
-      setError(failArchive(refusalMessageOr(err, "Could not load archive requests.")));
+      failArchive(refusalMessageOr(err, "Could not load archive requests."));
     } finally {
       if (isCurrent()) setArchiveLoading(false);
     }
@@ -802,27 +803,34 @@ function MembershipCancellationRequests() {
         <CardHeader>
           <CardTitle headingLevel={3}>Archive Review Queue</CardTitle>
           <CardDescription>
-            {archiveData
-              ? `${archiveData.pendingCount} archive request${
-                  archiveData.pendingCount === 1 ? "" : "s"
-                } awaiting review`
-              : "Loading archive requests"}
+            {archivePage.loadError
+              ? null
+              : archiveData
+                ? `${archiveData.pendingCount} archive request${
+                    archiveData.pendingCount === 1 ? "" : "s"
+                  } awaiting review`
+                : "Loading archive requests"}
           </CardDescription>
         </CardHeader>
         <CardContent>
-          {archiveLoading && (
+          {/* #5361: a failed read is said in place of the rows, with Try again. */}
+          {archivePage.loadError && (
+            <AdminLoadError title="Archive requests could not be loaded" message={archivePage.loadError} onRetry={() => loadArchiveRequests()} data-testid="archive-requests-load-error" />
+          )}
+
+          {!archivePage.loadError && archiveLoading && (
             <p className="py-6 text-sm text-muted-foreground">
               Loading archive requests...
             </p>
           )}
 
-          {!archiveLoading && shownArchive?.requests.length === 0 && (
+          {!archivePage.loadError && !archiveLoading && shownArchive?.requests.length === 0 && (
             <p className="py-6 text-sm text-muted-foreground">
               No archive requests are awaiting review.
             </p>
           )}
 
-          {!archiveLoading && shownArchive && shownArchive.requests.length > 0 && (
+          {!archivePage.loadError && !archiveLoading && shownArchive && shownArchive.requests.length > 0 && (
             <div className="divide-y">
               {shownArchive.requests.map((request) => {
                 const requesterIsCurrentAdmin =
@@ -954,21 +962,30 @@ function MembershipCancellationRequests() {
         <CardHeader>
           <CardTitle headingLevel={3}>Cancellation Review Queue</CardTitle>
           <CardDescription>
-            {data ? `${data.total} request${data.total === 1 ? "" : "s"}` : "Loading requests"}
+            {cancellationPage.loadError
+              ? null
+              : cancellationPage.total === null
+                ? "Loading requests"
+                : `${cancellationPage.total} request${cancellationPage.total === 1 ? "" : "s"}`}
           </CardDescription>
         </CardHeader>
         <CardContent>
-          {loading && (
+          {/* #5361: as the archive queue above. */}
+          {cancellationPage.loadError && (
+            <AdminLoadError title="Cancellation requests could not be loaded" message={cancellationPage.loadError} onRetry={() => loadRequests()} data-testid="cancellation-requests-load-error" />
+          )}
+
+          {!cancellationPage.loadError && loading && (
             <p className="py-6 text-sm text-muted-foreground">Loading requests...</p>
           )}
 
-          {!loading && shownData?.requests.length === 0 && (
+          {!cancellationPage.loadError && !loading && shownData?.requests.length === 0 && (
             <p className="py-6 text-sm text-muted-foreground">
               No membership cancellation requests match this filter.
             </p>
           )}
 
-          {!loading && shownData && shownData.requests.length > 0 && (
+          {!cancellationPage.loadError && !loading && shownData && shownData.requests.length > 0 && (
             <div className="divide-y">
               {shownData.requests.map((request) => {
                 // #2402: the explanation is a fact about the VIEWER, identical

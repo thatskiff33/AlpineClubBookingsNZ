@@ -96,6 +96,20 @@ const SITES: ReadonlyArray<{ file: string; guards: ReadonlyArray<{ gate: string;
     ],
   },
   {
+    // The two queues each say their own failed read, from their own hook.
+    file: "src/app/(admin)/admin/membership/membership-cancellations/page.tsx",
+    guards: [
+      {
+        gate: "!archivePage.loadError && !archiveLoading",
+        empty: "!archivePage.loadError && !archiveLoading && shownArchive?.requests.length === 0",
+      },
+      {
+        gate: "!cancellationPage.loadError && !loading",
+        empty: "!cancellationPage.loadError && !loading && shownData?.requests.length === 0",
+      },
+    ],
+  },
+  {
     file: "src/app/(admin)/admin/system/ai-connections/ai-connections-client.tsx",
     guards: [{ gate: "queuePage.loadError ? (", empty: "No AI apps are connected." }],
   },
@@ -152,7 +166,7 @@ describe("#4961: admin pages that load data render AdminLoadError, never the emp
           expect(gateAt, `${site.file} renders "${empty}" without first checking \`${gate}\``).toBeGreaterThan(-1);
           expect(
             emptyAt - gateAt,
-            `\`${gate}\` sits ${emptyAt - gateAt} characters before "${empty}" in ${site.file}; it is no longer the branch guarding it`,
+            `\`${gate}\` sits ${emptyAt - gateAt} characters before "${empty}" in ${site.file}, past the ${GATE_WINDOW} the census allows for one branch chain. Move the gate closer to the empty state, or shorten what sits between them (the AdminLoadError props on one line, a shorter comment); do not widen the window.`,
           ).toBeLessThanOrEqual(GATE_WINDOW);
         });
       }

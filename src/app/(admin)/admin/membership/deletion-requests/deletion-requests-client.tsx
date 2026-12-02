@@ -420,7 +420,7 @@ export default function DeletionRequestsClient({
             `${String(body.error)}${cancelledCopy}${
               refreshed
                 ? ""
-                : " The deletion queue could not be refreshed, so reload the page before deciding it."
+                : " The deletion queue could not be refreshed, so use Try again or reload the page before deciding it."
             }`,
           );
           return;
@@ -640,7 +640,7 @@ export default function DeletionRequestsClient({
             <div>
               <CardTitle headingLevel={2}>Member self-service requests</CardTitle>
               <CardDescription>
-                {data ? `${data.total} total` : "Loading..."}
+                {requestsPage.loadError ? null : requestsPage.total === null ? "Loading..." : `${requestsPage.total} total`}
               </CardDescription>
             </div>
             <div className="flex items-center gap-2">
@@ -1263,7 +1263,7 @@ function AdminInitiatedDeletionSection({
           Permanent hard-delete requests raised by an admin from a member
           record. A different admin must approve or reject each request.
           Filtered by the status selector above.
-          {data ? ` ${data.total} total` : ""}
+          {queuePage.loadError || queuePage.total === null ? "" : ` ${queuePage.total} total`}
         </CardDescription>
       </CardHeader>
       <CardContent>

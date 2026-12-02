@@ -82,7 +82,7 @@ interface Queue {
   /** Answer a page later than the others, by resolving the returned gate. */
   hold?: (page: number) => Promise<void> | null;
   /** Answer a page with a server error. */
-  fail?: (page: number) => boolean;
+  fail?: (page: number, url: URL) => boolean;
 }
 
 function lifecycleRow(id: string, targetName: string) {
@@ -111,7 +111,7 @@ function installFetch(queues: Record<string, Queue>) {
     const page = Number(url.searchParams.get("page") ?? "1");
     const gate = queue.hold?.(page);
     if (gate) await gate;
-    if (queue.fail?.(page)) return new Response("{}", { status: 503 });
+    if (queue.fail?.(page, url)) return new Response("{}", { status: 503 });
     return new Response(
       JSON.stringify({
         requests: queue.rows(page),
@@ -365,5 +365,33 @@ describe("a failed read on a deletion queue (#5361)", () => {
     expect(await screen.findByText("Record on page 2")).toBeInTheDocument();
     expect(screen.getByText("Showing 26–30 of 30")).toBeInTheDocument();
     expect(secondPageReads).toBe(2);
+  });
+
+  // PR #5658 review: a total belongs to the filter it was read for, so it is
+  // not drawn beside an error, or beside the next filter's read.
+  it("draws no total beside a failed read, nor the previous filter's total", async () => {
+    installFetch({
+      [SELF_SERVICE]: {
+        rows: () => [],
+        total: 60,
+        fail: (_page, url) => url.searchParams.get("status") === "ALL",
+      },
+      [ADMIN_INITIATED]: {
+        rows: (page) => [lifecycleRow(`del-${page}`, `Record on page ${page}`)],
+        total: 30,
+        fail: (_page, url) => url.searchParams.get("status") === "ALL",
+      },
+    });
+    render(<DeletionRequestsClient sessionMemberId="admin-1" />);
+    expect(await screen.findByText("60 total")).toBeInTheDocument();
+    expect(await screen.findByText(/ 30 total/)).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Filter by status"), { target: { value: "ALL" } });
+
+    await screen.findByTestId("deletion-requests-load-error");
+    await screen.findByTestId("admin-initiated-deletion-requests-load-error");
+    expect(screen.queryByText("60 total")).not.toBeInTheDocument();
+    expect(screen.queryByText(/ 30 total/)).not.toBeInTheDocument();
+    expect(screen.queryByText("Loading...")).not.toBeInTheDocument();
   });
 });

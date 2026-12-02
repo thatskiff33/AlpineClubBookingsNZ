@@ -653,12 +653,7 @@ export default function MemberApplicationsPage() {
 
       {/* #5361: a failed read is said in place of the rows, with Try again. */}
       {loadError ? (
-        <AdminLoadError
-          title="Member applications could not be loaded"
-          message={loadError}
-          onRetry={() => loadApplications()}
-          data-testid="applications-load-error"
-        />
+        <AdminLoadError title="Member applications could not be loaded" message={loadError} onRetry={() => loadApplications()} data-testid="applications-load-error" />
       ) : loading ? (
         <Card>
           <CardContent className="pt-6 text-sm text-muted-foreground">
