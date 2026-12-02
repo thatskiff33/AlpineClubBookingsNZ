@@ -31,8 +31,12 @@ import {
 import { isRefundOutsideBookingSettlement } from "@/lib/refund-event-outside-settlement";
 import { refundRequestApprovedRefundSentence } from "@/lib/booking-modified-email-copy";
 
-function tx(count = 1) {
-  return { manualRefundTask: { createMany: vi.fn(async () => ({ count })) } };
+function tx(count = 1, source = "INTERNET_BANKING") {
+  return {
+    manualRefundTask: { createMany: vi.fn(async () => ({ count })) },
+    // #5290 (PR #5650 review): the raise reads the booking's payment to record whether no card could carry it.
+    booking: { findUniqueOrThrow: vi.fn(async () => ({ organiserSettled: false, parentBookingId: null, payment: { id: "pay-1", source, stripePaymentIntentId: null } })) },
+  };
 }
 
 const APPEAL_KEY = "refund-request-hand-back:req-1";
@@ -57,6 +61,8 @@ describe("raising an approved appeal's hand-back (D-3813-7)", () => {
           raisedAmountCents: 10000,
           kind: "CANCELLED_BOOKING_HAND_BACK",
           occurrenceKey: APPEAL_KEY,
+          // #5290 (PR #5650 review): recorded at the raise, so a card captured before the close cannot drop its bank line.
+          reviewContext: { noCardRefundAtRaise: true },
         }),
       ],
       skipDuplicates: true,

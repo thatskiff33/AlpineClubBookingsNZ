@@ -27,7 +27,7 @@ import { bankTransferRefundPayee, type BankTransferRefundPayee } from "@/lib/gro
 import { GroupCancelInProgressError, groupCancelInProgress } from "@/lib/group-cancel-in-progress";
 import { disputedEditRefundHandBackReason, editRefundHandBackReason, refundRequestHandBackReason } from "@/lib/manual-refund-task-copy";
 import { paymentDisputedCaptureCents, type HoldingDispute } from "@/lib/stripe-dispute-hold";
-import { noCardRefundAtRaiseContext } from "@/lib/hand-back-no-card-refund-at-raise";
+import { bookingNoCardRefundAtRaiseContext, noCardRefundAtRaiseContext } from "@/lib/hand-back-no-card-refund-at-raise";
 import { seedUnevidencedCardCapture } from "@/lib/payment-transactions";
 
 /**
@@ -219,6 +219,9 @@ export async function raiseRefundRequestHandBack(
         raisedAmountCents: amountCents,
         kind: ManualRefundTaskKind.CANCELLED_BOOKING_HAND_BACK,
         occurrenceKey: refundRequestHandBackOccurrenceKey(refundRequestId),
+        // #5290 (PR #5650 review): whether no card could carry it, fixed here, so its close's bank refund line never
+        // re-reads a card that appeared since (the same record an edit's and a cancel's hand-back keep).
+        reviewContext: await bookingNoCardRefundAtRaiseContext(tx, bookingId),
         reason: refundRequestHandBackReason({ bookingId, payee }).slice(0, MANUAL_REFUND_TASK_REASON_MAX),
       },
     ],
