@@ -10,6 +10,7 @@ import {
   formatCents,
   heading,
   infoTable,
+  invoiceQueryContactSentence,
   layout,
   paragraph,
   supportContactSentence,
@@ -196,6 +197,6 @@ export function groupOrganiserExtraInvoiceTemplate(data: {
         { label: "Invoice reference", value: escapeHtml(data.xeroInvoiceNumber) },
       ])}
       ${paragraph("Please pay this extra invoice by internet banking, quoting the invoice reference above.")}
-      ${supportContactSentence("If you need the club's bank details or think this invoice is wrong, contact the club at ")}
+      ${invoiceQueryContactSentence()}
     `);
 }

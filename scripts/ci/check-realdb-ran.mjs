@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Fails the `realdb-all` job when a real-PostgreSQL file it lists did not
-// really run (#4458).
+// Fails a `realdb-all` shard when a real-PostgreSQL file it lists did not
+// really run (#4458; shards #5670).
 //
 // A realdb suite skips itself with `describe.skip` when its gate (an env var, a
 // database URL) is unset, and Vitest reports that as a green file. Vitest also
@@ -10,14 +10,16 @@
 // must be in the report, have at least one passing test, and have no skipped,
 // pending or todo test.
 //
-// Usage: node scripts/ci/check-realdb-ran.mjs <vitest-json-report>
-//   (the file list is `scripts/ci/realdb-files.mjs`, the one the job ran)
+// Usage: node scripts/ci/check-realdb-ran.mjs <vitest-json-report> [--shard <i>/<n>]
+//   (the file list is `scripts/ci/realdb-files.mjs` with the same arguments,
+//   the one the shard ran; a shard checked against another shard's list, or
+//   against the whole list, fails on the files its run never collected)
 
 import { readFileSync } from "node:fs";
 import { dirname, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { realdbFilesToRun } from "./realdb-files.mjs";
+import { realdbFilesForArgs } from "./realdb-files.mjs";
 import { isMainModule } from "../lib/is-main-module.mjs";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -53,24 +55,31 @@ export function unexercisedRealdbFiles(report, files, repoRoot = REPO_ROOT) {
   return problems;
 }
 
-function main(reportPath) {
-  if (!reportPath) {
-    console.error("usage: node scripts/ci/check-realdb-ran.mjs <vitest-json-report>");
+function main(reportPath, listArgs) {
+  if (!reportPath || reportPath.startsWith("--")) {
+    console.error("usage: node scripts/ci/check-realdb-ran.mjs <vitest-json-report> [--shard <i>/<n>]");
     return 2;
   }
-  const files = realdbFilesToRun();
+  let files;
+  try {
+    files = realdbFilesForArgs(listArgs);
+  } catch (error) {
+    console.error(`check-realdb-ran.mjs: ${error.message}`);
+    return 2;
+  }
+  const scope = listArgs.length > 0 ? ` (${listArgs.join(" ")})` : "";
   const problems = unexercisedRealdbFiles(JSON.parse(readFileSync(reportPath, "utf8")), files);
   if (problems.length > 0) {
     console.error(
-      `${problems.length} of ${files.length} real-PostgreSQL files did not really run. A suite that skips itself reads as green and proves nothing; wire what it needs in the realdb-all job (.github/workflows/ci.yml), or quarantine it in scripts/ci/realdb-quarantine.txt with its issue.`,
+      `${problems.length} of ${files.length} real-PostgreSQL files${scope} did not really run. A suite that skips itself reads as green and proves nothing; wire what it needs in the realdb-all job (.github/workflows/ci.yml), or quarantine it in scripts/ci/realdb-quarantine.txt with its issue.`,
     );
     for (const problem of problems) console.error(`  ${problem}`);
     return 1;
   }
-  console.log(`All ${files.length} real-PostgreSQL files ran: each has passing tests and none skipped.`);
+  console.log(`All ${files.length} real-PostgreSQL files${scope} ran: each has passing tests and none skipped.`);
   return 0;
 }
 
 if (isMainModule(import.meta.url)) {
-  process.exitCode = main(process.argv[2]);
+  process.exitCode = main(process.argv[2], process.argv.slice(3));
 }

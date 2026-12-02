@@ -11,7 +11,7 @@ export async function DELETE(
 ) {
   const guard = await guardPasskeyRequest(request);
   if (!guard.ok) return guard.response;
-  const refused = registrationAllowed(guard);
+  const refused = await registrationAllowed(guard);
   if (refused) return refused;
 
   const { id } = await params;

@@ -30,10 +30,9 @@ import {
 } from "@/components/admin/view-only-action";
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
 import {
-  ForbiddenSaveError,
+  saveRefusalFromResponse,
   useSectionEditState,
 } from "@/hooks/use-section-edit-state";
-import { ApiRefusalError, apiErrorMessageFromBody } from "@/lib/api-error-message";
 // `analytics-settings-shared`, never `analytics-settings`: the latter is
 // `server-only`, and importing a VALUE from it here fails `pnpm run build` with
 // "'server-only' cannot be imported from a Client Component module" — and fails
@@ -198,12 +197,8 @@ export function AnalyticsIntegrationCard() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(draft),
       });
-      if (response.status === 403) throw new ForbiddenSaveError();
-      const payload: unknown = await response.json().catch(() => null);
-      if (!response.ok) {
-        throw new ApiRefusalError(apiErrorMessageFromBody(payload, SAVE_FALLBACK));
-      }
-      const saved = payload as AnalyticsSettingsPayload;
+      if (!response.ok) throw await saveRefusalFromResponse(response, SAVE_FALLBACK);
+      const saved = (await response.json()) as AnalyticsSettingsPayload;
       applyPayload(saved);
       // Re-seed from the SERVER's values, never the draft: the route trims the
       // measurement ID, collapses whitespace in the message, and substitutes the
@@ -277,7 +272,7 @@ export function AnalyticsIntegrationCard() {
         <CardHeader>
           <div className="flex items-center gap-2">
             <BarChart3 className="h-5 w-5 shrink-0 text-foreground" />
-            <CardTitle {...section.titleProps}>Google Analytics</CardTitle>
+            <CardTitle headingLevel={2} {...section.titleProps}>Google Analytics</CardTitle>
           </div>
           <CardDescription>
             Configure your GA4 measurement ID, the visitor consent banner and the

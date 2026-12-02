@@ -122,7 +122,7 @@ import { getSanitizedLodgeInstructions } from "@/lib/lodge-instructions";
 import { addDaysDateOnly, getTodayDateOnly } from "@/lib/date-only";
 import { hutLeaderAssignmentTemplate } from "@/lib/email-templates/chores";
 import {
-  expectStoredHeadingOneDemoted,
+  expectStoredHeadingsNested,
   storedInstructionWithH1,
 } from "./support/stored-heading-one";
 
@@ -484,13 +484,13 @@ describe("sanitiser round-trip", () => {
     const documents = await getSanitizedLodgeInstructions();
     expect(documents).toHaveLength(3);
     expect(documents[0].key).toBe("OPEN");
-    expect(documents[0].contentHtml).toBe("<h2>Open</h2><p>Shutters</p>");
+    expect(documents[0].contentHtml).toBe("<h3>Open</h3><p>Shutters</p>");
     // Missing rows still produce empty documents for the other keys.
     expect(documents[1].contentHtml).toBe("");
     expect(documents[2].contentHtml).toBe("");
   });
 
-  it("renders an author's h1 as an h2 for readers but keeps it for the editor (#5218)", async () => {
+  it("nests an author's h1 under the section title for readers but keeps it for the editor (#5218, #5345)", async () => {
     mocks.auth.mockResolvedValue(adminSession);
     const stored = "<h1>Opening</h1><p>Shutters</p>";
     mocks.lodgeInstructionFindMany.mockResolvedValue([
@@ -498,7 +498,7 @@ describe("sanitiser round-trip", () => {
     ]);
 
     const documents = await getSanitizedLodgeInstructions();
-    expect(documents[0].contentHtml).toBe("<h2>Opening</h2><p>Shutters</p>");
+    expect(documents[0].contentHtml).toBe("<h3>Opening</h3><p>Shutters</p>");
 
     const response = await adminGET(
       new NextRequest("http://localhost/api/admin/lodge-instructions"),
@@ -511,19 +511,19 @@ describe("sanitiser round-trip", () => {
 
   // #5345: the case above proves the reader. These two prove that each route
   // still answers through it, so neither can start serving the stored HTML.
-  it("the member reader route returns an author's h1 demoted (#5345)", async () => {
+  it("the member reader route returns an author's h1 and h2 nested under the section title (#5345)", async () => {
     mocks.auth.mockResolvedValue(adminSession);
     mocks.lodgeInstructionFindMany.mockResolvedValue([storedInstructionWithH1()]);
 
     const response = await readerGET(readerRequest());
     expect(response.status).toBe(200);
     const body = (await response.json()) as { documents: { key: string; contentHtml: string }[] };
-    expectStoredHeadingOneDemoted(
+    expectStoredHeadingsNested(
       body.documents.find((doc) => doc.key === "OPEN")?.contentHtml ?? "",
     );
   });
 
-  it("the kiosk route returns an author's h1 demoted (#5345)", async () => {
+  it("the kiosk route returns an author's h1 and h2 nested under the section title (#5345)", async () => {
     mocks.checkLodgeAuth.mockResolvedValue({
       session: adminSession,
       tier: "admin",
@@ -537,7 +537,7 @@ describe("sanitiser round-trip", () => {
     );
     expect(response.status).toBe(200);
     const body = (await response.json()) as { documents: { key: string; contentHtml: string }[] };
-    expectStoredHeadingOneDemoted(
+    expectStoredHeadingsNested(
       body.documents.find((doc) => doc.key === "OPEN")?.contentHtml ?? "",
     );
   });
@@ -587,7 +587,9 @@ describe("sanitiser round-trip", () => {
       },
     );
 
-    const safeHtml = "<h2>Opening</h2><ul><li>Unlock the door</li></ul>";
+    // No heading: the reader nests headings on purpose (#5345), which the
+    // cases above pin. This one is about everything else coming back as saved.
+    const safeHtml = "<p><strong>Opening</strong></p><ul><li>Unlock the door</li></ul>";
     const response = await adminPUT(
       new NextRequest("http://localhost/api/admin/lodge-instructions", {
         method: "PUT",

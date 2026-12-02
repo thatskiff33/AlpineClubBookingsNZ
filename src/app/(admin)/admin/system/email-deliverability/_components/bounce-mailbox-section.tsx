@@ -16,9 +16,13 @@ import { Radio } from "@/components/ui/radio";
 import { SecretInput } from "@/components/ui/secret-input";
 import { useActionFailure } from "@/hooks/use-action-failure";
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
-import { saveRefusalFromResponse, useSectionEditState } from "@/hooks/use-section-edit-state";
+import {
+  loadRefusalFromResponse,
+  saveErrorMessage,
+  saveRefusalFromResponse,
+  useSectionEditState,
+} from "@/hooks/use-section-edit-state";
 import { isFullAdmin } from "@/lib/access-roles";
-import { apiRefusalFromResponse, refusalMessageOr } from "@/lib/api-error-message";
 import {
   BOUNCE_MAILBOX_DEFAULTS,
   BOUNCE_MAILBOX_LIMITS,
@@ -33,6 +37,9 @@ const ENDPOINT = "/api/admin/email-bounce-mailbox";
 const LOAD_FALLBACK = "Failed to load the bounce mailbox settings";
 const SAVE_FALLBACK = "Failed to save the bounce mailbox";
 const TURN_OFF_FALLBACK = "Failed to turn off bounce reading";
+// A bare 403 on the load: a sentence about viewing, not the raw word (#5347).
+export const BOUNCE_MAILBOX_VIEW_FORBIDDEN_REASON =
+  "Your admin role cannot view the bounce mailbox settings. Support view access is required. Refresh the page to see the latest permissions.";
 
 
 /** The form: the stored fields, plus a password typed this edit (never loaded). */
@@ -118,7 +125,9 @@ export function BounceMailboxSection() {
     initial: EMPTY_DRAFT,
     load: async (signal) => {
       const res = await fetch(ENDPOINT, { signal });
-      if (!res.ok) throw await apiRefusalFromResponse(res, LOAD_FALLBACK);
+      if (!res.ok) {
+        throw await loadRefusalFromResponse(res, LOAD_FALLBACK, BOUNCE_MAILBOX_VIEW_FORBIDDEN_REASON);
+      }
       const payload = (await res.json()) as BounceMailboxStatus;
       setStatus(payload);
       return toDraft(payload);
@@ -158,12 +167,12 @@ export function BounceMailboxSection() {
     setTurningOff(true);
     try {
       const res = await fetchWithRecentAuth(ENDPOINT, { method: "DELETE" });
-      if (!res.ok) throw await apiRefusalFromResponse(res, TURN_OFF_FALLBACK);
+      if (!res.ok) throw await saveRefusalFromResponse(res, TURN_OFF_FALLBACK);
       setConfirmingTurnOff(false);
       await section.reload();
       section.setSuccess("Bounce reading turned off and the password removed.");
     } catch (err) {
-      turnOffFailure.fail(refusalMessageOr(err, TURN_OFF_FALLBACK));
+      turnOffFailure.fail(saveErrorMessage(err, TURN_OFF_FALLBACK));
     } finally {
       setTurningOff(false);
     }

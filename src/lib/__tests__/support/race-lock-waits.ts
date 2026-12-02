@@ -1,8 +1,9 @@
 /**
  * Lock-wait helpers for the member-merge race suites (#4823, #4840).
  *
- * `realdb-all` runs every real-PostgreSQL file in one process against one
- * database, so "some backend is waiting on a lock" can be another suite's wait.
+ * Each `realdb-all` shard runs its share of the real-PostgreSQL files in one
+ * process against one database (#5670), so "some backend is waiting on a lock"
+ * can be another suite's wait.
  * These helpers wait for a SPECIFIC wait instead: a backend blocked by a known
  * backend id, read through `pg_blocking_pids`.
  *

@@ -809,12 +809,13 @@ describe("deployment image contracts", () => {
       // #3431 moves the suite itself to independent shard jobs, and #4425 does
       // the same for lint, typecheck and build; each keeps its fail-closed
       // bridge as a step in this required job, which names every one of them
-      // (and, since #4907, the real-PostgreSQL job too).
+      // (and, since #4907, the real-PostgreSQL job too; since #5670 its four
+      // shards, by `--matrix`).
       for (const step of [
         "run: node scripts/ci/run-budget-gate.mjs",
         "run: pnpm run db:generate",
         "run: pnpm exec knip",
-        'run: node scripts/ci/require-test-shards.mjs --max-queue-minutes 60 --max-run-minutes 45 --job Typecheck --job Lint --job "Production build" --job "Real-PostgreSQL suites (all)"',
+        'run: node scripts/ci/require-test-shards.mjs --max-queue-minutes 60 --max-run-minutes 45 --matrix "Real-PostgreSQL suites" --job Typecheck --job Lint --job "Production build"',
       ]) {
         expect(verify, `verify no longer runs \`${step}\``).toContain(step);
       }
@@ -899,7 +900,8 @@ describe("deployment image contracts", () => {
 
     it("releases only behind verify, which waits for the real-PostgreSQL suites (#4907)", () => {
       // Since #4907 a red, cancelled or timed-out `realdb-all` run fails
-      // `verify`, and through it stops the release image. The verify half is
+      // `verify`, and through it stops the release image; since #5670 that is
+      // any one of its four shards (or a missing one). The verify half is
       // pinned with verify's other steps above; this pins the release half,
       // read from the parsed `needs:` so either YAML spelling counts.
       const jobs = parseWorkflowYaml(readRepoFile(".github/workflows/ci.yml")).jobs;

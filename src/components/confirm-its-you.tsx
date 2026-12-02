@@ -19,6 +19,8 @@ import { useActionFailure } from "@/hooks/use-action-failure";
 import {
   isReauthFactor,
   isReauthRequiredPayload,
+  LOST_FACTOR_HELP,
+  REAUTH_ROUTE_PATH,
   type ReauthFactor,
 } from "@/lib/recent-auth";
 
@@ -155,7 +157,7 @@ function ConfirmItsYouDialog({ onDone }: { onDone: (proved: boolean) => void }) 
     let cancelled = false;
     void (async () => {
       try {
-        const response = await fetch("/api/auth/reauth");
+        const response = await fetch(REAUTH_ROUTE_PATH);
         const body: unknown = await response.json();
         const listed =
           typeof body === "object" &&
@@ -211,7 +213,7 @@ function ConfirmItsYouDialog({ onDone }: { onDone: (proved: boolean) => void }) 
           : factor === "PASSKEY"
             ? { factor, assertion: await buildPasskeyAssertion(passkeyOptions) }
             : { factor, code: secret };
-      const response = await fetch("/api/auth/reauth", {
+      const response = await fetch(REAUTH_ROUTE_PATH, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
@@ -305,6 +307,9 @@ function ConfirmItsYouDialog({ onDone }: { onDone: (proved: boolean) => void }) 
             <p className="text-sm text-muted-foreground">
               {"Use your passkey to confirm it's you."}
             </p>
+          ) : null}
+          {hasTotp || hasPasskey ? (
+            <p className="text-sm text-muted-foreground">{LOST_FACTOR_HELP}</p>
           ) : null}
           <p className={progress ? "text-sm text-muted-foreground" : "sr-only"} role="status">
             {progress}

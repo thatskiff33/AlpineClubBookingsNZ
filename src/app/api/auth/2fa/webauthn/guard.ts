@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 
 import { applyRateLimit, rateLimiters } from "@/lib/rate-limit";
 import { signInChallengeOwed } from "@/lib/officer-two-factor-claims";
+import { requireEnrolmentProof } from "@/lib/require-recent-auth";
 import {
   passwordChangeRequiredResponse,
   requireTwoFactorApiSession,
@@ -34,14 +35,20 @@ export function passkeyJsonError(status: number, error: string) {
   return NextResponse.json({ error }, { status });
 }
 
-export function registrationAllowed(guard: Extract<PasskeyGuard, { ok: true }>) {
+/**
+ * Adding or removing a passkey. A held factor must be proved first, or a
+ * session left open could add its own passkey and pass step-up with it
+ * (INV-AUTH-008).
+ */
+export async function registrationAllowed(guard: Extract<PasskeyGuard, { ok: true }>) {
   if (guard.member.forcePasswordChange) return passwordChangeRequiredResponse();
   const required = signInChallengeOwed(guard.session.user);
   const verified = guard.session.user.twoFactorVerified === true;
   if (required && !verified) {
     return passkeyJsonError(403, "Finish signing in before adding a passkey.");
   }
-  return null;
+  const proof = await requireEnrolmentProof(guard.session, guard.member);
+  return proof.ok ? null : proof.response;
 }
 
 export function authenticationAllowed(guard: Extract<PasskeyGuard, { ok: true }>) {

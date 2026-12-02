@@ -286,7 +286,7 @@ export function IntegrationWizard<Ctx>({
         <CardHeader>
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
-              <CardTitle>{title}</CardTitle>
+              <CardTitle headingLevel={2}>{title}</CardTitle>
               {description ? (
                 <CardDescription>{description}</CardDescription>
               ) : null}

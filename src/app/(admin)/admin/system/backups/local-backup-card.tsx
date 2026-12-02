@@ -15,8 +15,9 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ViewOnlyActionButton } from "@/components/admin/view-only-action";
 import {
+  loadRefusalFromResponse,
+  saveRefusalFromResponse,
   useSectionEditState,
-  ForbiddenSaveError,
 } from "@/hooks/use-section-edit-state";
 import { useClubTime } from "@/components/club-time-provider";
 import { requireInstant } from "@/lib/club-time";
@@ -25,9 +26,10 @@ import {
   RUN_URL,
   STATUS_LOAD_FALLBACK,
   STATUS_URL,
+  STATUS_VIEW_FORBIDDEN_REASON,
   type BackupStatus,
 } from "@/app/(admin)/admin/system/backups/backup-status";
-import { apiErrorMessageFromResponse, apiRefusalFromResponse } from "@/lib/api-error-message";
+import { apiErrorMessageFromResponse } from "@/lib/api-error-message";
 
 const SAVE_FALLBACK = "Could not save local backup settings.";
 
@@ -134,7 +136,7 @@ export function LocalBackupCard({
     },
     load: async () => {
       const res = await fetch(STATUS_URL, { cache: "no-store" });
-      if (!res.ok) throw await apiRefusalFromResponse(res, STATUS_LOAD_FALLBACK);
+      if (!res.ok) throw await loadRefusalFromResponse(res, STATUS_LOAD_FALLBACK, STATUS_VIEW_FORBIDDEN_REASON);
       const data = (await res.json()) as BackupStatus;
       return {
         localEnabled: data.localEnabled,
@@ -154,10 +156,7 @@ export function LocalBackupCard({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
-      if (res.status === 403) throw new ForbiddenSaveError();
-      if (!res.ok) {
-        throw await apiRefusalFromResponse(res, SAVE_FALLBACK);
-      }
+      if (!res.ok) throw await saveRefusalFromResponse(res, SAVE_FALLBACK);
       await onSaved();
       return { localEnabled: draft.localEnabled, localPath: draft.localPath };
     },

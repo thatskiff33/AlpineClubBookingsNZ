@@ -59,7 +59,9 @@ function LodgeHeader({ state }: DisplayModuleProps) {
           <img className="display-header-logo" src={logoSrc} alt="" />
         )}
         <div>
-          <div className="display-lodge-name">{state.lodge.name}</div>
+          {/* The wall's one top-level heading (#5345): every template and
+              layout renders this header, and the cards' titles are h2s. */}
+          <h1 className="display-lodge-name">{state.lodge.name}</h1>
           {state.club.name && (
             <div className="display-club-name">{state.club.name}</div>
           )}
