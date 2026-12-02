@@ -144,7 +144,7 @@ export function AdminHubSectionCards({
   headingLevel,
 }: {
   sections: AdminHubSection[];
-  headingLevel: NonNullable<ComponentProps<typeof CardTitle>["headingLevel"]>;
+  headingLevel: ComponentProps<typeof CardTitle>["headingLevel"];
   features: FeatureFlags;
   permissionMatrix?: AdminPermissionMatrix;
   extraCards?: ReactNode;

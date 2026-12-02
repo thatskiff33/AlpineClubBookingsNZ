@@ -2638,6 +2638,24 @@ describe("the registry is inert", () => {
     "src/app/(admin)/admin/settings/alpine-server/setup/page.tsx": "#4968: its heading is the registry label",
     "src/app/(admin)/admin/lodge-ops/chores/page.tsx": "#4968: its heading is the registry label",
     "src/app/(admin)/admin/config-transfer/page.tsx": "#4968: its heading is the registry label",
+    "src/app/(admin)/admin/config-transfer/__tests__/heading-outline.test.tsx":
+      "#5216: the h1 the outline test expects is the page's registry label",
+    "src/app/(admin)/admin/integrations/__tests__/heading-outline.test.tsx":
+      "#5216: the level-2 card titles the outline test expects are the setup pages' registry labels",
+    "src/app/(admin)/admin/membership/subscription-categories/__tests__/heading-outline.test.tsx":
+      "#5216: the h1 the outline test expects is the page's registry label",
+    "src/app/(admin)/admin/modules/__tests__/heading-outline.test.tsx":
+      "#5216: the h1 the outline test expects is the page's registry label",
+    "src/app/(admin)/admin/settings/alpine-server/setup/__tests__/heading-outline.test.tsx":
+      "#5216: the h1 the outline test expects is the page's registry label",
+    "src/app/(admin)/admin/settings/setup/__tests__/heading-outline.test.tsx":
+      "#5216: the h1 the outline test expects is the page's registry label",
+    "src/app/(admin)/admin/settings/setup/finance/__tests__/heading-outline.test.tsx":
+      "#5216: the h1 the outline test expects is the page's registry label",
+    "src/app/(admin)/admin/settings/video-meetings/setup/__tests__/heading-outline.test.tsx":
+      "#5216: the h1 the outline test expects is the page's registry label",
+    "src/app/(admin)/admin/modules/page.tsx":
+      "#5216: its h1, visible or hidden while the modules load, is the registry label",
     "src/app/(admin)/admin/lodge-ops/roster/page.tsx":
       "#4968: its heading is the registry label; C11 (#4808): the print link is adminHref",
     "src/app/(admin)/admin/lodge-ops/roster/[date]/print/page.tsx": "C11 (#4808): its back link is adminHref",
@@ -2710,8 +2728,6 @@ describe("the registry is inert", () => {
       "C11 part 1 (#4808): pins the Display Settings stub's redirect to Display Devices' adminHref",
     "src/lib/csp.ts":
       "C11 part 1 (#4808): the preview and builder CSP allowlists hold each page's old path and hub path",
-    "src/components/ui/__tests__/card-title-classification-census.test.ts":
-      "#5216: each forbidden pre-move Finance, Bookings, Fees & booking rules, Members, Website, Messages or System folder is a moved page's old path",
     "src/lib/auth.ts":
       "C12 part 1 (#4809): the Google verify callback returns to Google Sign-in Setup's adminHref, a relative same-origin path",
     "src/app/(admin)/admin/settings/google/setup/google-wizard-steps.tsx":
