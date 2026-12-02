@@ -1410,8 +1410,10 @@ Verified controls already present and intentionally preserved:
   repository's own rules (`.semgrep/rules/`) alongside the four registry packs;
   gitleaks runs the container pinned in `scripts/ci/gitleaks-image.sh`, through
   the one invocation in `scripts/ci/gitleaks-scan.sh`, over the pull-request
-  commit range, the history of `main` and the checked-out tree in the required
-  gate's single job, and over every branch's history in the advisory scheduled
+  commit range (pull requests; worked out fail-closed by
+  `scripts/ci/gitleaks-pr-range.sh`, #5673), the history of `main` (pushes) and
+  the checked-out tree (both) in the required gate's single job, and over every
+  branch's history in the advisory scheduled
   sweep (#2852); and the Dockerfile uses `node:24.15-alpine`. The version
   literal is deliberately not repeated here — a copy of it is a second home a
   bump can miss.
