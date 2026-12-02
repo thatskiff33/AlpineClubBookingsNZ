@@ -8,8 +8,10 @@
 import type { PaymentRecoveryOperationType, Prisma } from "@prisma/client";
 import { BOOKING_OWNER_NAME_SELECT, bookingOwnerName } from "@/lib/booking-owner-name";
 import { formatBookingReference } from "@/lib/booking-reference";
+import { EXHAUSTED_CARD_REFUND_NOT_LISTED_HINT } from "@/lib/card-refund-repair-copy";
 import { groupSettlementReapDeadline } from "@/lib/cron-group-settlement-reaper";
 import { NOT_A_SETTLEMENT_MARKER_WHERE } from "@/lib/manual-settlement-reversal-event";
+import { CARD_REFUND_RECOVERY_OPERATION_TYPES } from "@/lib/open-card-refund-owed";
 import { MAX_PAYMENT_RECOVERY_ATTEMPTS, PAYMENT_RECOVERY_EXHAUSTED_WHERE } from "@/lib/payment-recovery-constants";
 
 export const PAYMENT_PROCESSING_STALE_MINUTES = 30;
@@ -342,7 +344,10 @@ export async function getPaymentSignals(
           operation,
           deadCardRefunds.has(operation.id)
             ? 'Settle it under "Card refunds Stripe gave up on" on this page.'
-            : undefined,
+            : // #5268: a given-up card refund the list leaves out owes nothing and has no button; say whose it is.
+              (CARD_REFUND_RECOVERY_OPERATION_TYPES as readonly string[]).includes(operation.type)
+              ? EXHAUSTED_CARD_REFUND_NOT_LISTED_HINT
+              : undefined,
         ),
       ),
       staleProcessing: staleRows.map((operation) => recoveryDetail(operation)),

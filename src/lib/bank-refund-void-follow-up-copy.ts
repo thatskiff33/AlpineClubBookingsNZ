@@ -22,7 +22,7 @@ export interface BankRefundVoidFollowUpContext {
   originalTaskId: string;
   /** That hand-back's `BANK_REFUND` line, which the undo reversed. */
   reversedLineId: string;
-  /** #5233 (`INV-PAY-169`): an operator retired the note because Xero does not hold it; Xero never voided it. */
+  /** #5233 (`INV-PAY-170`): an operator retired the note because Xero does not hold it; Xero never voided it. */
   retiredNotFoundInXero: boolean;
 }
 
@@ -36,7 +36,7 @@ export function bankRefundVoidFollowUpReviewContext(
 /**
  * #5233: THE words for how a follow-up's note stopped counting, in every sentence about it (the task's reason, the
  * treasurer's question, the answer-required refusal, the audit rows and the Stuck States list): Xero voided it, or an
- * operator retired it because Xero does not hold it (`INV-PAY-169`), which must never read as a void.
+ * operator retired it because Xero does not hold it (`INV-PAY-170`), which must never read as a void.
  */
 export function bankRefundVoidNoteEnded(retiredNotFoundInXero: boolean, on?: string): string {
   const when = on ? ` on ${on}` : "";

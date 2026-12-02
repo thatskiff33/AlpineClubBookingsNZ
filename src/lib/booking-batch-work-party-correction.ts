@@ -35,15 +35,15 @@ const OFFICER_WORK_PARTY_MONEY_RULE = {
 } as const;
 
 /**
- * The only request fields a work-party correction may carry. `quotedFigures`
- * is the save's figures check (`INV-MOD-062`), built by the correction from
- * the figures its preview showed (#5149, maintainers' comment D).
+ * The only request fields a work-party correction may carry. Not
+ * `quotedFigures`: the correction binds every figure it showed itself, after
+ * the edit and inside its transaction (`FIGURE_KEYS` in
+ * `work-party-booking-correction.ts`; #5149 maintainers' comment D, #5516).
  */
 const OFFICER_WORK_PARTY_INPUT_KEYS: ReadonlySet<string> = new Set([
   "promoCodes",
   "settlementMethod",
   "notifyMember",
-  "quotedFigures",
 ]);
 
 /**

@@ -139,7 +139,7 @@ const linkKey = (link: { localModel: string; localId: string; role: string }) =>
 /**
  * The note's links as a DELETED reading writes them, by the void's own rule (`creditNoteReadingLinks`, account-credit
  * rows left out): each keeps its own stored figures (the operator's link's for a row not yet stored) and carries the
- * retirement's record, so no reader takes it for a void Xero recorded (#4162's follow-up, `INV-PAY-169`). The
+ * retirement's record, so no reader takes it for a void Xero recorded (#4162's follow-up, `INV-PAY-170`). The
  * operator's own link is written even when a retry finds it already inactive.
  */
 async function deletedReadingLinks(input: { creditNoteId: string; paymentId: string; role: RefundNoteLinkRole; number: string | null; ownMetadata: unknown; retired: RetiredNotFoundInXero }) {
@@ -202,7 +202,7 @@ export async function retireRefundNoteXeroCannotFind(input: {
     if (organisation.tenantId !== input.confirmedTenantId) throw new XeroSyncNowError(XERO_CONNECTION_CHANGED_MESSAGE, 409);
     if (await readNote(input.creditNoteId, input.confirmedTenantId)) throw new XeroSyncNowError("Xero has this note; use Sync from Xero now.", 409);
     await assertTenant(input.confirmedTenantId);
-    // Recorded as a DELETED reading through the inbound sync's own path (`INV-PAY-169`), so the recount is a void's:
+    // Recorded as a DELETED reading through the inbound sync's own path (`INV-PAY-170`), so the recount is a void's:
     // the note's links through `writeCreditNoteLinks` (a modification note's under the Payment rows it is counted on,
     // #5251; the payment's own role through the funnel's explicit-void path), then `recountAfterCreditNoteReading`.
     const retired: RetiredNotFoundInXero = earlier ?? { tenantId: input.confirmedTenantId, organisationName: organisation.organisationName, actorId: input.actorId, recounted: false };

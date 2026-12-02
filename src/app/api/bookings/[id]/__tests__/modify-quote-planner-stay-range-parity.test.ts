@@ -205,6 +205,7 @@ vi.mock("@/lib/logger", () => ({
 }));
 
 import { POST } from "@/app/api/bookings/[id]/modify-quote/route";
+import { editQuotedRefundRoute } from "@/lib/edit-quoted-figures";
 import { prepareGuestPlan } from "@/lib/booking-modify-plan";
 import { resolveTargetDates } from "@/lib/booking-modify-validation";
 import { buildModificationProposalParties } from "@/lib/booking-exception-request-service";
@@ -1440,6 +1441,13 @@ describe("#4197 re-rates, fees and rate recalculations add up too", () => {
       priceDiffCents: route.body.priceDiffCents,
       changeFeeCents: 1_500,
       netChargeCents: route.body.netChargeCents,
+      // #5516: and the split of a reduction, as the fields shown report it.
+      unpaidAskOffsetCents: route.body.unpaidAskOffsetCents,
+      refundOfferCents: (route.body.settlementOptions as { cardRefundAmountCents?: number } | null)?.cardRefundAmountCents ?? 0,
+      creditOfferCents: (route.body.settlementOptions as { accountCreditAmountCents?: number } | null)?.accountCreditAmountCents ?? 0,
+      appliedCreditGiveBackCents: route.body.appliedCreditGiveBackCents,
+      // PR #5634 review: and where it goes, read off the same options.
+      quotedRefundRoute: editQuotedRefundRoute(route.body.settlementOptions as Parameters<typeof editQuotedRefundRoute>[0]),
     });
   });
 

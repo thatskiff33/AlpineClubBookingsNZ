@@ -1563,7 +1563,7 @@ to word its audit ("retired", not "voided"). It is final: a later live reading
 cannot revive the refund-note link (`judgeRefundNoteWrite`) or a marked
 modification link (`keepRetiredModificationNote`), and a later sync passes
 over the retired note (or offers to finish a recount that did not finish).
-`INV-PAY-169`.
+`INV-PAY-170`.
 
 A link write that names no Xero status (a retry recording the note as its
 cover, the enqueue's existing-note branch, a repair) can race the void: it

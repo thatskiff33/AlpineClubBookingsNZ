@@ -676,7 +676,7 @@ async function normalizePaymentRefundLinkWithClient(
   client: Prisma.TransactionClient,
   link: XeroObjectLinkInput
 ): Promise<XeroObjectLinkInput> {
-  // #5233 (`INV-PAY-169`): a modification note's link an operator retired stays retired.
+  // #5233 (`INV-PAY-170`): a modification note's link an operator retired stays retired.
   if (link.localModel !== "Payment") return keepRetiredModificationNote(client, link);
 
   // #4347 (`INV-ADDPAY-041`): an account-credit note is judged by the same rule,

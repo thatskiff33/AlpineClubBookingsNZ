@@ -90,6 +90,17 @@ export const memberMoneyEventKeys = {
   },
   /** The rest of a hand-back's debt, withdrawn when a reduced hand-back is dismissed (its debt is no longer whole). */
   handBackRestWithdrawn: (taskId: string) => key(`hand-back-rest-withdrawn:${part(taskId, "task")}`),
+  /**
+   * #5268 review: a dead card refund row's debt lowered by the developer's repair, named by the row and what explains
+   * the lowering, sorted: procedure A names the Stripe refunds already on its charge, procedure B "closed". A further
+   * lowering of one row needs a further refund, so each names a different set, and a replay finds its batch.
+   */
+  cardRefundRepairLowered: (operationId: string, explainedBy: readonly string[]) => {
+    if (explainedBy.length === 0) throw new Error("A card refund repair's lowering names what explains it.");
+    const ids = [...explainedBy].map((id) => part(id, "explanation")).sort();
+    if (ids.some((id) => id.includes(","))) throw new Error("An explanation in a card refund repair key must contain no ','.");
+    return key(`card-refund-repair-lowered:${part(operationId, "operation")}|${ids.join(",")}`);
+  },
   /** #4516 review M1: one close-out per close record, so two kept rests of one debt each post their own. */
   refundCloseOut: (recordId: string) => key(`refund-close-out:${part(recordId, "close record")}`),
   keptCapture: (id: string) => key(`kept-capture:${part(id, "capture")}`),

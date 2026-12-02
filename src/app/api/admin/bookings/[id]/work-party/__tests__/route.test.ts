@@ -81,9 +81,11 @@ const figures = {
   appliedCreditGivenBackCents: 0,
   refundedExcessCreditCents: 0,
   additionalAmountCents: 0,
+  unpaidAskOffsetCents: 0,
   billedToOrganiserCents: 0,
   refundAmountCents: 0,
   settlementMethod: "credit" as const,
+  quotedRefundRoute: "CARD" as const,
 };
 
 function post(body: unknown) {
@@ -158,6 +160,18 @@ describe("POST", () => {
     expect(h.addBookingToWorkParty).toHaveBeenCalledWith(
       expect.objectContaining({ dryRun: false, expectedFigures: figures, notifyMember: false }),
     );
+  });
+
+  it("reads a route missing from a dialog served before PR #5634's review as none, which the service compares", async () => {
+    h.addBookingToWorkParty.mockResolvedValue({ outcome: "applied", figures, bookingModificationId: "m-1" });
+    const oldDialog: Record<string, unknown> = { ...figures };
+    delete oldDialog.quotedRefundRoute;
+    expect((await post({ mode: "apply", workPartyEventId: "wp-1", expectedFigures: oldDialog })).status).toBe(200);
+    expect(h.addBookingToWorkParty).toHaveBeenCalledWith(
+      expect.objectContaining({ expectedFigures: { ...figures, quotedRefundRoute: "NONE" } }),
+    );
+    const bad = { ...figures, quotedRefundRoute: "SOMEWHERE" };
+    expect((await post({ mode: "apply", workPartyEventId: "wp-1", expectedFigures: bad })).status).toBe(400);
   });
 
   it("returns the new figures when they moved", async () => {
@@ -242,8 +256,10 @@ describe("POST action remove (fork triyder/AlpineClubBookingsNZ#130)", () => {
     changeFeeCents: 0,
     accountCreditAmountCents: 0,
     additionalAmountCents: 5_000,
+    unpaidAskOffsetCents: 0,
     billedToOrganiserCents: 0,
     settlementMethod: null,
+    quotedRefundRoute: "NONE" as const,
   };
 
   it("previews and applies through the removal, never the add", async () => {
