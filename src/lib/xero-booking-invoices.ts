@@ -104,7 +104,7 @@ import { readBookingForPrimaryInvoice } from "@/lib/xero-primary-invoice-read";
 import { planPrimaryInvoiceManifest, recordPrimaryInvoiceManifest, recordPrimaryInvoiceUpdateManifest } from "@/lib/member-money/doors";
 import { readXeroTaxOverridePause, recordXeroTaxOverrideMismatch } from "@/lib/xero-tax-override-safeguard";
 import { primaryInvoicePaymentKey, readStoredPrimaryInvoicePayment, recordPrimaryInvoicePaymentReceipt, recordStoredPrimaryInvoicePaymentReceipt } from "@/lib/capture-receipt-senders";
-import type { XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
+import { ownRunningClaim, type XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
 
 export interface CreateXeroBookingInvoiceOptions
   extends FindOrCreateXeroContactOptions {
@@ -270,6 +270,42 @@ async function readEarlierPrimaryInvoiceRequests(idempotencyKey: string): Promis
   }
 }
 
+/** Marks a row's response as the outcome of a run that raised the invoice, then handed itself back to wait. */
+const WAITING_OUTCOME_KEY = "allocationWaiting";
+
+/**
+ * #5204 review C: before a queued run hands itself back to the outbox because
+ * its card allocation must wait, keep what it did (the invoice, the payment
+ * Xero recorded, the email outcome) on its own RUNNING row. Only this claim's
+ * row is written. A failed write is logged and the wait goes ahead: the
+ * replay then completes as before, and the capture receipt was recorded.
+ */
+async function keepWaitingInvoiceOutcome(claim: XeroOperationClaim, outcome: Record<string, unknown>): Promise<void> {
+  try {
+    await prisma.xeroSyncOperation.updateMany({
+      where: { id: claim.id, ...ownRunningClaim(claim) },
+      data: { responsePayload: sanitizeForJson({ ...outcome, [WAITING_OUTCOME_KEY]: true }) },
+    });
+  } catch (error) {
+    logger.error({ err: error, syncOperationId: claim.id }, "Could not keep a waiting invoice run's outcome");
+  }
+}
+
+/** The outcome {@link keepWaitingInvoiceOutcome} kept, without its marker, or null. */
+async function readWaitingInvoiceOutcome(syncOperationId: string): Promise<Record<string, unknown> | null> {
+  try {
+    const operation = await prisma.xeroSyncOperation.findUnique({ where: { id: syncOperationId }, select: { responsePayload: true } });
+    const stored = asRecord(operation?.responsePayload);
+    if (stored?.[WAITING_OUTCOME_KEY] !== true) return null;
+    const outcome = { ...stored };
+    delete outcome[WAITING_OUTCOME_KEY];
+    return outcome;
+  } catch (error) {
+    logger.error({ err: error, syncOperationId }, "Could not read a waiting invoice run's outcome");
+    return null;
+  }
+}
+
 export async function createXeroInvoiceForBooking(
   bookingId: string,
   options?: CreateXeroBookingInvoiceOptions
@@ -333,13 +369,16 @@ export async function createXeroInvoiceForBooking(
     // not be stranded RUNNING when the invoice already exists: close it
     // SUCCEEDED against the existing invoice so the ops panel reads true.
     if (options?.syncOperation) {
+      // #5204 review C: a run that raised the invoice and handed itself back while its allocation
+      // waited left its own outcome on the row; that, not "skipped", is what this run completes.
+      const waited = await readWaitingInvoiceOutcome(options.syncOperation.id);
       await completeXeroSyncOperation(options.syncOperation, {
         status: "SUCCEEDED",
-        responsePayload: storedPayment === undefined ? undefined : {
+        responsePayload: waited ?? (storedPayment === undefined ? undefined : {
           payment: storedPayment,
           skipped: true,
           reason: "Invoice already exists for this payment; link re-asserted.",
-        },
+        }),
         xeroObjectType: "INVOICE",
         xeroObjectId: booking.payment.xeroInvoiceId,
         xeroObjectNumber: booking.payment.xeroInvoiceNumber ?? null,
@@ -1161,21 +1200,8 @@ export async function createXeroInvoiceForBooking(
     // this payment is unfinished) goes back to the outbox's queue rather than
     // failing, when nothing else this run did needs an officer: the next run
     // replays against the linked invoice and allocates once the return is done.
-    try {
-      await settleCardAppliedCreditAllocation(
-        booking.payment,
-        bookingId,
-        options?.createdByMemberId
-      );
-    } catch (error) {
-      allocationWaits = Boolean(options?.allocationWaitReturnsToQueue) &&
-        isXeroAppliedCreditOperationBusyError(error) && !paymentWriteError && !invoiceEmailError;
-      throw error;
-    }
-
-    await completeXeroSyncOperation(operationClaim!, {
-      status: paymentWriteError || invoiceEmailError ? "PARTIAL" : "SUCCEEDED",
-      responsePayload: {
+    // This run's outcome, kept on the row when the allocation below only has to wait (#5204 review C).
+    const firstRunOutcome = {
         invoice: response.body,
         payment: paymentResponseBody,
         paymentError: paymentWriteError,
@@ -1205,7 +1231,24 @@ export async function createXeroInvoiceForBooking(
           // email the invoice; nothing failed and nobody asked for silence.
           withheldForEnvironment: invoiceEmailWithheldForEnvironment,
         }),
-      },
+      };
+    try {
+      await settleCardAppliedCreditAllocation(
+        booking.payment,
+        bookingId,
+        options?.createdByMemberId
+      );
+    } catch (error) {
+      allocationWaits = Boolean(options?.allocationWaitReturnsToQueue) &&
+        isXeroAppliedCreditOperationBusyError(error) && !paymentWriteError && !invoiceEmailError;
+      // The replay that follows completes with this run's outcome, not "skipped" (#5204 review C).
+      if (allocationWaits) await keepWaitingInvoiceOutcome(operationClaim!, firstRunOutcome);
+      throw error;
+    }
+
+    await completeXeroSyncOperation(operationClaim!, {
+      status: paymentWriteError || invoiceEmailError ? "PARTIAL" : "SUCCEEDED",
+      responsePayload: firstRunOutcome,
       xeroObjectType: "INVOICE",
       xeroObjectId: createdInvoice.invoiceID,
       xeroObjectNumber: createdInvoice.invoiceNumber ?? null,

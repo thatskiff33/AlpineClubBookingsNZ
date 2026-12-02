@@ -1014,6 +1014,47 @@ describe("createXeroInvoiceForBooking", () => {
       expect(mocks.failXeroSyncOperation).toHaveBeenCalledWith(expect.anything(), waiting, expect.anything());
     });
 
+    // #5204 delta review C: the run handed back keeps its own record, and the outbox's next pass
+    // completes through the replay with it: one invoice, one payment, one email.
+    it("keeps a waiting run's outcome on its row, and the next pass completes with it, raising nothing twice", async () => {
+      const { XeroAppliedCreditOperationBusyError } = (await vi.importActual("@/lib/xero-applied-credit-operation-serialization")) as typeof import("@/lib/xero-applied-credit-operation-serialization");
+      const claim = xeroClaim("op_queued");
+      // The operation row as the database holds it; the outbox's hand-back keeps its response.
+      const row: { status: string; responsePayload: unknown } = { status: "RUNNING", responsePayload: null };
+      const store = mocks.prisma.xeroSyncOperation as unknown as Record<string, unknown>;
+      store.updateMany = vi.fn(async ({ data }: { data: { responsePayload?: unknown } }) => {
+        if ("responsePayload" in data) row.responsePayload = data.responsePayload;
+        return { count: 1 };
+      });
+      mocks.prisma.xeroSyncOperation.findUnique.mockImplementation(async (args: { select?: Record<string, boolean> }) =>
+        (args?.select?.responsePayload ? { responsePayload: row.responsePayload } : { invoiceEmailDelivery: null }));
+      mocks.prisma.booking.findUnique.mockResolvedValue(cardCreditBooking());
+      mocks.xeroClientInstance.accountingApi.createPayment.mockResolvedValue({ body: { payments: [{ paymentID: "xpay_1", amount: 70 }] } });
+      mocks.allocateAppliedCreditForBooking.mockRejectedValueOnce(new XeroAppliedCreditOperationBusyError("waits for a return"));
+      try {
+        await expect(createXeroInvoiceForBooking("booking_1", { syncOperation: claim, allocationWaitReturnsToQueue: true })).rejects.toThrow("waits for a return");
+        expect(row.responsePayload).toMatchObject({ allocationWaiting: true, payment: expect.objectContaining({ paymentID: "xpay_1" }), invoice: expect.anything() });
+        expect(mocks.failXeroSyncOperation).not.toHaveBeenCalled();
+
+        // The outbox gave the row back to PENDING; its next pass finds the invoice linked and replays.
+        row.status = "PENDING";
+        mocks.prisma.booking.findUnique.mockResolvedValue(cardCreditBooking({ xeroInvoiceId: "inv_1", xeroInvoiceNumber: "INV-1" }));
+        await expect(createXeroInvoiceForBooking("booking_1", { syncOperation: claim, allocationWaitReturnsToQueue: true })).resolves.toBe("inv_1");
+      } finally {
+        delete store.updateMany;
+        mocks.prisma.xeroSyncOperation.findUnique.mockResolvedValue({ invoiceEmailDelivery: null });
+      }
+      const completed = mocks.completeXeroSyncOperation.mock.calls.at(-1)![1] as { status: string; responsePayload: Record<string, unknown> };
+      expect(completed.status).toBe("SUCCEEDED");
+      expect(completed.responsePayload).toMatchObject({ payment: expect.objectContaining({ paymentID: "xpay_1" }), invoice: expect.anything() });
+      expect(completed.responsePayload).not.toHaveProperty("skipped");
+      expect(completed.responsePayload).not.toHaveProperty("allocationWaiting");
+      expect(mocks.xeroClientInstance.accountingApi.createInvoices).toHaveBeenCalledTimes(1);
+      expect(mocks.xeroClientInstance.accountingApi.createPayment).toHaveBeenCalledTimes(1);
+      expect(mocks.xeroClientInstance.accountingApi.emailInvoice.mock.calls.length).toBeLessThanOrEqual(1);
+      expect(mocks.allocateAppliedCreditForBooking).toHaveBeenCalledTimes(2);
+    });
+
     it("still fails a queued run whose card allocation failed for good, or whose invoice email failed", async () => {
       mocks.prisma.booking.findUnique.mockResolvedValue(cardCreditBooking());
       const refused = new Error("Xero refused the allocation");
