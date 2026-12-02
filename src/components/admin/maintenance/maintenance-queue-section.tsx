@@ -6,8 +6,7 @@ import { Camera, CheckCircle2, Trash2, Wrench } from "lucide-react";
 import { AdminLoadError } from "@/components/admin/admin-load-error";
 import { Pagination } from "@/components/admin/admin-pagination";
 import { useAdminQueuePage } from "@/components/admin/use-admin-queue-page";
-import { ADMIN_LOAD_FAILED_ERROR, ADMIN_LOAD_NETWORK_ERROR } from "@/lib/admin-query-error";
-import { apiErrorMessageFromResponse } from "@/lib/api-error-message";
+import { ADMIN_LOAD_NETWORK_ERROR, adminLoadErrorMessage } from "@/lib/admin-query-error";
 import {
   AdminViewOnlySectionBanner,
   ViewOnlyActionButton,
@@ -226,9 +225,6 @@ function useMaintenanceQueueList(
 
   const [payload, setPayload] = useState<ListPayload | null>(null);
   const [loading, setLoading] = useState(true);
-  // #4961, #5361: a failed list read is said in place of the rows, so the
-  // previous page's rows never sit under the pager of the page that failed.
-  const [listError, setListError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     const isCurrent = beginLoad();
@@ -240,21 +236,18 @@ function useMaintenanceQueueList(
       const res = await fetch(`/api/admin/maintenance-reports?${params.toString()}`);
       if (!isCurrent()) return; // a newer read owns the list
       if (!res.ok) {
-        const message = await apiErrorMessageFromResponse(res, ADMIN_LOAD_FAILED_ERROR);
+        const message = await adminLoadErrorMessage(res);
         if (!isCurrent()) return;
-        setListError(message);
-        fail();
+        fail(message);
         return;
       }
       const body = (await res.json()) as ListPayload;
       if (!isCurrent()) return;
       setPayload(body);
-      setListError(null);
       receive(body, Array.isArray(body?.reports) ? body.reports.length : 0);
     } catch {
       if (!isCurrent()) return;
-      setListError(ADMIN_LOAD_NETWORK_ERROR);
-      fail();
+      fail(ADMIN_LOAD_NETWORK_ERROR);
     } finally {
       if (isCurrent()) setLoading(false);
     }
@@ -264,7 +257,7 @@ function useMaintenanceQueueList(
     void load();
   }, [load]);
 
-  return { queuePage, payload, loading, listError, load };
+  return { queuePage, payload, loading, load };
 }
 
 export function MaintenanceQueueSection() {
@@ -276,7 +269,7 @@ export function MaintenanceQueueSection() {
   const [source, setSource] = useState<QueueReport["source"] | "ALL">("ALL");
 
   const [error, setError] = useState("");
-  const { queuePage, payload, loading, listError, load } = useMaintenanceQueueList(
+  const { queuePage, payload, loading, load } = useMaintenanceQueueList(
     { status, lodgeId, source },
     setError,
   );
@@ -417,15 +410,17 @@ export function MaintenanceQueueSection() {
             </div>
           </div>
 
-          {/* The error stays mounted through its own retry (AdminLoadError). */}
-          {listError ? (
+          {/* #4961, #5361: the hook holds the failed page's error, so it goes
+              when the officer moves page and stays through its own retry
+              (AdminLoadError); rows show only once the page asked for is in. */}
+          {queuePage.loadError ? (
             <AdminLoadError
               title="The maintenance queue could not be loaded"
-              message={listError}
+              message={queuePage.loadError}
               onRetry={() => load()}
               data-testid="maintenance-queue-load-error"
             />
-          ) : loading ? (
+          ) : loading || !queuePage.showsPage ? (
             <div className="py-8 text-center"><Spinner /></div>
           ) : reports.length === 0 ? (
             <EmptyState

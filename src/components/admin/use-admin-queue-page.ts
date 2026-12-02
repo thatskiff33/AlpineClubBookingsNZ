@@ -14,15 +14,23 @@ interface QueuePageState {
   page: number
 }
 
-type FailedRead = QueuePageState
-
-interface ReceivedPage {
+/** The page whose rows the screen last received, with the route's paging keys. */
+interface ShownPage extends QueuePageState {
   pageSize: number
   total: number
 }
 
+/** The page whose read failed, and the sentence the screen shows for it. */
+interface FailedRead extends QueuePageState {
+  message: string
+}
+
 function readNumber(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null
+}
+
+function isPage(read: QueuePageState | null, filterKey: string, page: number): boolean {
+  return read !== null && read.filterKey === filterKey && read.page === page
 }
 
 /**
@@ -32,21 +40,30 @@ function readNumber(value: unknown): number | null {
  * is 1 straight away, so the list's fetch effect runs once with the reset page
  * rather than once stale and once reset, and the stored page is reset during
  * that render, so returning to an earlier filter starts on page 1 as well.
- * `receive` records the total from the route's `adminListPage` keys and steps
- * back a page when a decision emptied the last one. `beginLoad` marks a list
- * read and answers whether it is still the newest, so a slower response for a
- * page or filter the officer has left never replaces the one now shown: every
- * screen that pages through this hook, bar the policy exceptions panel (which
- * guards its own reads by request id), calls it at the top of its list read and
- * checks it before each state write, error and loading end. `fail` records
- * that the read for the page now asked for failed: until that page is read
- * again successfully the pager keeps its buttons, so the officer can retry or
- * move, but its line says only "Page 2 of 3" rather than a range of rows the
- * screen is not showing (#5361). A screen that calls it shows its load error in
- * place of the rows, never the previous page's rows. `pagination` is the props
- * for the shared `Pagination`, with the total line shown even on a single page.
- * A screen renders it outside its loading branch, so the pager is the same
- * element, with focus, through a page change.
+ * `receive` records the rows' page and total from the route's `adminListPage`
+ * keys and steps back a page when a decision emptied the last one. `beginLoad`
+ * marks a list read and answers whether it is still the newest, so a slower
+ * response for a page or filter the officer has left never replaces the one
+ * now shown: every screen that pages through this hook, bar the policy
+ * exceptions panel (which guards its own reads by request id), calls it at the
+ * top of its list read and checks it before each state write, error and
+ * loading end.
+ *
+ * The hook owns which page is on screen (#5361). `showsPage` is true only once
+ * the page now asked for has been received and has not since failed; a screen
+ * renders its rows only then, so the previous page's rows never sit under the
+ * next page's pager. The pager's range line ("26–50 of 60") follows the same
+ * rule, falling back to "Page 2 of 3" while that page is loading or failed;
+ * its buttons stay, so the officer can retry or move. `fail` records the
+ * failed read's sentence against its filter and page; `loadError` answers it
+ * only while that page is the one asked for, so the error goes as soon as the
+ * officer moves to another page or filter, stays through a retry of the same
+ * page (an `AdminLoadError` must stay mounted through its retry), and clears
+ * when the page is received. A screen's Retry re-runs its own read, which
+ * reads the page asked for. `pagination` is the props for the shared
+ * `Pagination`, with the total line shown even on a single page. A screen
+ * renders it outside its loading branch, so the pager is the same element,
+ * with focus, through a page change.
  */
 export function useAdminQueuePage({
   filterKey,
@@ -59,7 +76,7 @@ export function useAdminQueuePage({
     filterKey,
     page: initialPage,
   }))
-  const [received, setReceived] = useState<(ReceivedPage & { filterKey: string }) | null>(null)
+  const [shown, setShown] = useState<ShownPage | null>(null)
   const [failed, setFailed] = useState<FailedRead | null>(null)
 
   if (state.filterKey !== filterKey) setState({ filterKey, page: 1 })
@@ -82,7 +99,7 @@ export function useAdminQueuePage({
       const record = (body ?? {}) as Record<string, unknown>
       const pageSize = readNumber(record.pageSize) ?? ADMIN_LIST_DEFAULT_PAGE_SIZE
       const total = readNumber(record.total) ?? (page - 1) * pageSize + rowCount
-      setReceived({ filterKey, pageSize, total })
+      setShown({ filterKey, page, pageSize, total })
       setFailed(null)
       if (rowCount === 0 && page > 1) {
         const lastPage = Math.max(1, adminListPage({ page, pageSize, total }).totalPages)
@@ -96,19 +113,26 @@ export function useAdminQueuePage({
     [filterKey, page],
   )
 
-  /** Record that the read for the current filter and page failed. */
-  const fail = useCallback(() => {
-    setFailed({ filterKey, page })
-  }, [filterKey, page])
+  /** Record that the read for the current filter and page failed, and why. */
+  const fail = useCallback(
+    (message: string) => {
+      setFailed({ filterKey, page, message })
+    },
+    [filterKey, page],
+  )
 
   const loadSeqRef = useRef(0)
   const beginLoad = useCallback(() => {
     const seq = ++loadSeqRef.current
+    // A read for another page or filter ends the old failure; a retry of the
+    // failed page keeps it until that page is received.
+    setFailed((previous) => (isPage(previous, filterKey, page) ? previous : null))
     return () => seq === loadSeqRef.current
-  }, [])
+  }, [filterKey, page])
 
-  const current = received && received.filterKey === filterKey ? received : null
-  const readFailed = failed !== null && failed.filterKey === filterKey && failed.page === page
+  const current = shown && shown.filterKey === filterKey ? shown : null
+  const loadError = failed && isPage(failed, filterKey, page) ? failed.message : null
+  const showsPage = isPage(shown, filterKey, page) && loadError === null
 
   const pagination = useMemo<PaginationProps | null>(() => {
     if (!current) return null
@@ -121,17 +145,18 @@ export function useAdminQueuePage({
       page,
       totalPages,
       onPageChange: setPage,
-      // Left unset after a failed read, so the line falls back to "Page N of M".
-      summary: readFailed
-        ? undefined
-        : formatAdminListRange({
+      // Left unset until this page's rows are shown, so the line falls back
+      // to "Page N of M" rather than a range of rows the screen is not showing.
+      summary: showsPage
+        ? formatAdminListRange({
             page,
             pageSize: current.pageSize,
             total: current.total,
-          }),
+          })
+        : undefined,
       showSummaryOnSinglePage: true,
     }
-  }, [current, page, readFailed, setPage])
+  }, [current, page, showsPage, setPage])
 
   return {
     page,
@@ -139,6 +164,8 @@ export function useAdminQueuePage({
     receive,
     fail,
     beginLoad,
+    showsPage,
+    loadError,
     total: current?.total ?? null,
     pagination,
   }

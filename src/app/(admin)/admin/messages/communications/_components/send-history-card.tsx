@@ -13,8 +13,7 @@ import { AdminLoadError } from "@/components/admin/admin-load-error";
 import { Pagination } from "@/components/admin/admin-pagination";
 import { useAdminQueuePage } from "@/components/admin/use-admin-queue-page";
 import { useClubTime } from "@/components/club-time-provider";
-import { ADMIN_LOAD_FAILED_ERROR, ADMIN_LOAD_NETWORK_ERROR } from "@/lib/admin-query-error";
-import { apiErrorMessageFromResponse } from "@/lib/api-error-message";
+import { ADMIN_LOAD_NETWORK_ERROR, adminLoadErrorMessage } from "@/lib/admin-query-error";
 import { requireInstant } from "@/lib/club-time";
 
 /** One row of the send history, as `/api/admin/communications/history` returns it. */
@@ -42,12 +41,9 @@ export function SendHistoryCard({ refreshVersion }: { refreshVersion: number }) 
   const clubTime = useClubTime();
 
   const historyPage = useAdminQueuePage({ filterKey: "send-history" });
-  const { page, setPage, receive, fail, beginLoad } = historyPage;
+  const { page, setPage, receive, fail, beginLoad, loadError, showsPage } = historyPage;
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [loading, setLoading] = useState(true);
-  // #4961: a failed history read is said, never shown as "No bulk
-  // communications sent yet."
-  const [loadError, setLoadError] = useState<string | null>(null);
 
   // A send lands on page 1, so a refresh from a later page goes back there.
   // Adjusted during render, so the read below runs once, for page 1.
@@ -69,20 +65,15 @@ export function SendHistoryCard({ refreshVersion }: { refreshVersion: number }) 
         if (!isCurrent()) return;
         const rows = Array.isArray(body?.history) ? body.history : [];
         setHistory(rows);
-        setLoadError(null);
         receive(body, rows.length);
       } else {
-        const message = await apiErrorMessageFromResponse(res, ADMIN_LOAD_FAILED_ERROR);
+        const message = await adminLoadErrorMessage(res);
         if (!isCurrent()) return;
-        setHistory([]);
-        setLoadError(message);
-        fail();
+        fail(message);
       }
     } catch {
       if (!isCurrent()) return;
-      setHistory([]);
-      setLoadError(ADMIN_LOAD_NETWORK_ERROR);
-      fail();
+      fail(ADMIN_LOAD_NETWORK_ERROR);
     } finally {
       if (isCurrent()) setLoading(false);
     }
@@ -100,7 +91,10 @@ export function SendHistoryCard({ refreshVersion }: { refreshVersion: number }) 
         <CardDescription>Previous bulk communications</CardDescription>
       </CardHeader>
       <CardContent>
-        {/* The error stays mounted through its own retry (AdminLoadError). */}
+        {/* #4961, #5361: a failed read is said, never shown as "No bulk
+            communications sent yet." or as another page's rows. The hook
+            holds the error, so it goes when the officer moves page and stays
+            through its own retry (AdminLoadError). */}
         {loadError ? (
           <AdminLoadError
             title="Send history could not be loaded"
@@ -108,7 +102,7 @@ export function SendHistoryCard({ refreshVersion }: { refreshVersion: number }) 
             onRetry={() => fetchHistory()}
             data-testid="communications-history-load-error"
           />
-        ) : loading ? (
+        ) : loading || !showsPage ? (
           <p className="text-sm text-muted-foreground">Loading...</p>
         ) : history.length === 0 ? (
           <p className="text-sm text-muted-foreground">

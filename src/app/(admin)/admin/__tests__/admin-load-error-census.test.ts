@@ -52,7 +52,7 @@ const SITES: ReadonlyArray<{ file: string; guards: ReadonlyArray<{ gate: string;
   {
     // #5361: a failed page read is said in place of the rows.
     file: "src/components/admin/maintenance/maintenance-queue-section.tsx",
-    guards: [{ gate: "listError ? (", empty: 'title="Nothing to deal with"' }],
+    guards: [{ gate: "queuePage.loadError ? (", empty: 'title="Nothing to deal with"' }],
   },
 ];
 
