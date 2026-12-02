@@ -103,8 +103,16 @@ describe("headings in stored lodge instructions", () => {
     // page's date is the one h1 above it.
     expect(headingOutline()).toEqual([{ level: 2, name: "Lodge Instructions" }]);
 
-    fireEvent.click(screen.getByRole("button", { name: /lodge instructions/i }));
-    fireEvent.click(await screen.findByRole("button", { name: /opening/i }));
+    // Both disclosure buttons report their state (aria-expanded).
+    const sectionToggle = screen.getByRole("button", { name: /lodge instructions/i });
+    expect(sectionToggle).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(sectionToggle);
+    expect(sectionToggle).toHaveAttribute("aria-expanded", "true");
+
+    const documentToggle = await screen.findByRole("button", { name: /opening/i });
+    expect(documentToggle).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(documentToggle);
+    expect(documentToggle).toHaveAttribute("aria-expanded", "true");
 
     await screen.findByRole("heading", { name: STORED_H1_TEXT });
     expect(headingOutline()).toEqual([

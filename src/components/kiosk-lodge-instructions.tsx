@@ -76,6 +76,7 @@ export function KioskLodgeInstructions({ date }: { date: string }) {
         <button
           type="button"
           onClick={() => setExpanded((current) => !current)}
+          aria-expanded={expanded}
           className="flex w-full items-center justify-between gap-3 text-left min-h-[44px]"
         >
           <span className="flex items-center gap-2 text-lg font-semibold text-kiosk-fg">
@@ -106,6 +107,7 @@ export function KioskLodgeInstructions({ date }: { date: string }) {
                 onClick={() =>
                   setOpenKey((current) => (current === doc.key ? null : doc.key))
                 }
+                aria-expanded={openKey === doc.key}
                 className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left min-h-[48px]"
               >
                 <span className="text-base font-medium text-kiosk-fg">
