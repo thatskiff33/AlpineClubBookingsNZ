@@ -288,6 +288,8 @@ vi.mock("@/lib/payment-transactions", async (importActual) => ({
     mockRefundPaymentTransactions(...args),
   findPaymentTransactionByIntentId: (...args: unknown[]) =>
     mockFindPaymentTransactionByIntentId(...args),
+  // #5290 (PR #5650 review): the raise's intentless-row writer; the realdb suites prove what it writes.
+  seedUnevidencedCardCapture: vi.fn(async () => null),
   markPaymentIntentTransactionSucceeded: (...args: unknown[]) =>
     mockMarkPaymentIntentTransactionSucceeded(...args),
   markPaymentIntentTransactionFailed: (...args: unknown[]) =>

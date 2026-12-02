@@ -1000,7 +1000,7 @@ export async function removeBookingGuestInTransaction({
       bookingModification.id,
       undefined,
       tx,
-      booking.payment?.id,
+      booking.payment?.id, journal, // #5290: the journal an intentless card row's receipt posts to
     );
   }
   // #3653, #4992: the card refund this edit owes (an organiser's, or the member's

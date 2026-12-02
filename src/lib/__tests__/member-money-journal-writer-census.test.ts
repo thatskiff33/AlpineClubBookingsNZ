@@ -114,7 +114,7 @@ const READERS: Record<string, { reason: string; importOnly: boolean }> = {
  */
 const DOORS: Record<string, string> = {
   "src/lib/payment-reconciliation.ts": "R06 and R08 beside settle and reversal",
-  "src/lib/payment-transactions.ts": "R06 additional capture with explicit collect or hold",
+  "src/lib/payment-transactions.ts": "R06 additional capture with explicit collect or hold; #5290 the receipt of card money Stripe has no record of, collected",
   "src/lib/payment-recovery.ts": "R06 superseded captures held",
   "src/lib/saved-card-charge-settle.ts": "R06 newly captured attempts held",
   "src/lib/stripe-webhook-service.ts": "R06 cancelled-primary capture held",
@@ -183,6 +183,8 @@ const CONTEXT_RESOLVERS: readonly string[] = [
   "src/lib/booking-batch-modification-service.ts",
   "src/lib/booking-date-modification-service.ts",
   "src/lib/booking-guest-removal-service.ts",
+  // #5290: an edit's account credit passes the edit's context to the refund allocator, for an intentless row's receipt.
+  "src/lib/member-credit.ts",
   "src/lib/cron-confirm-pending.ts",
   "src/app/api/payments/charge-saved-method/route.ts",
   "src/lib/group-cancel.ts",
