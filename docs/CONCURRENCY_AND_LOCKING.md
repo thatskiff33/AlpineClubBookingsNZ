@@ -8857,7 +8857,10 @@ Who recounts what, after its own commit:
   recounts the payment itself.
 - **Writers that change A without a recount** (a Stripe refund, a refund note
   recorded or its status written, a link backfill, the booking repair's link
-  writes) leave B at its figure until A's next recount, as they leave A.
+  writes) leave B at its figure until A's next recount, as they leave A: the
+  Xero sync of a credit note that names A, or one of the recounts above. After
+  a late Stripe refund of a note A spilled, card A and bank B both show that
+  $50 until then.
 
 Each recount is `repairRefundedPaymentBusinessState` with no note being synced:
 reads outside any transaction, writes through its claim on each payment's row

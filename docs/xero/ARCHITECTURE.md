@@ -2341,8 +2341,13 @@ leave the anchor. See `docs/CONCURRENCY_AND_LOCKING.md`.
   same recount (its claim lost to the cancellation, then its re-run) puts A's
   stored figure right; refunded cash is not taken back. See
   [the locking guide](../CONCURRENCY_AND_LOCKING.md#a-shared-edit-notes-recount-after-a-direct-row-changes-lock-free-5466).
-- An edit's note spilled from a card anchor stays on B until A's next recount
-  after Stripe refunds the $50 on A.
+- **A late Stripe refund of a spilled note.** Card A's $50 edit note spilled
+  to bank B; Stripe then refunds the $50 on A. The Stripe refund writer
+  (`syncRefundsFromStripeCharge`, from the `charge.refunded` webhook) records
+  the refund on A and recounts no Xero figure, so card A and bank B both show
+  the same $50 until A's next recount: the Xero sync of a credit note that
+  names A (a note linked to A, or an edit note allocated to A's invoice), or a
+  writer's recount listed above. That recount takes the $50 off B (pinned).
 - Stored totals the rule changes move at each payment's next recount;
   `scripts/xero-shared-note-owner-report.ts` lists them with the old and new
   figure, before or after that
