@@ -227,6 +227,7 @@ const BOOKING_SELECT = {
       paymentId: true,
       lateCaptureApprovalIntentId: true,
       completedByMemberId: true,
+      reviewContext: true, // #5290: what the raise recorded (`handBackHasNoCardRefund`)
       payment: { select: { source: true } },
     },
   },

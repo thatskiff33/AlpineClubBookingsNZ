@@ -61,6 +61,8 @@ describe("raising the edit's refund hand-back", () => {
         raisedAmountCents: 6000,
         kind: "CANCELLED_BOOKING_HAND_BACK",
         occurrenceKey: "edit-refund-hand-back:mod-1",
+        // #5290: raised because no card could carry it, recorded for its close's bank refund line.
+        reviewContext: { noCardRefundAtRaise: true },
       }),
     ]);
     expect(String(data[0]!.reason).length).toBeLessThanOrEqual(500);
@@ -130,7 +132,8 @@ describe("#5061 follow-up: a disputed card refund is handed back by hand", () =>
     expect(raised).toBe(true);
     expect(store.stripeDispute.findMany).toHaveBeenCalledTimes(1);
     const [{ data }] = store.manualRefundTask.createMany.mock.calls[0] as unknown as [{ data: Array<Record<string, unknown>> }];
-    expect(data).toEqual([expect.objectContaining({ amountCents: 6000, occurrenceKey: "edit-refund-hand-back:mod-1" })]);
+    // Review of PR #5650 (N1): a dispute holds a card refund, so its close posts no bank refund line, as on main.
+    expect(data).toEqual([expect.objectContaining({ amountCents: 6000, occurrenceKey: "edit-refund-hand-back:mod-1", reviewContext: { noCardRefundAtRaise: false } })]);
     expect(String(data[0]!.reason)).toBe(
       disputedEditRefundHandBackReason({ bookingId: "booking-1", editLabel: "date change", disputes: [{ stripeDisputeId: "dp_1", status: "LOST" as never }] }),
     );

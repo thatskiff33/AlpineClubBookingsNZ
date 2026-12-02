@@ -14,6 +14,7 @@ import { unevidencedCardCaptureRow } from "@/lib/payment-transactions";
 import { UNEVIDENCED_CARD_CAPTURE_REASON } from "@/lib/payment-transaction-status";
 import { handBackHasNoCardRefund } from "@/lib/booking-ledger-hand-back";
 import { CANCEL_CARD_SHORTFALL_KEY_PREFIX } from "@/lib/manual-refund-task-settlement-rules";
+import { noCardRefundAtRaiseContext, readNoCardRefundAtRaise } from "@/lib/hand-back-no-card-refund-at-raise";
 
 type LoadedPayment = Parameters<typeof unevidencedCardCaptureRow>[0];
 
@@ -62,8 +63,10 @@ describe("handBackHasNoCardRefund (#4097, #5290)", () => {
       id: "payment-1", source, stripePaymentIntentId, transactions, booking: { organiserSettled, parentBookingId },
     }) },
   }) as unknown as Parameters<typeof handBackHasNoCardRefund>[0];
-  const cancellationHandBack = { kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: null };
-  const editHandBack = { kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: "edit-refund-hand-back:m1" };
+  // Raised before #5290's review: nothing recorded, so the live rule answers.
+  const cancellationHandBack = { kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: null, reviewContext: null };
+  const editHandBack = { kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: "edit-refund-hand-back:m1", reviewContext: null };
+  const recorded = (task: typeof editHandBack, noCardRefund: boolean) => ({ ...task, reviewContext: noCardRefundAtRaiseContext(noCardRefund) });
 
   it("is true for a card payment Stripe holds no record of, even with a ledger row that names no intent", async () => {
     expect(await handBackHasNoCardRefund(store(), cancellationHandBack, "payment-1")).toBe(true);
@@ -80,20 +83,43 @@ describe("handBackHasNoCardRefund (#4097, #5290)", () => {
     expect(await handBackHasNoCardRefund(store({ organiserSettled: true, parentBookingId: "organiser" }), cancellationHandBack, "payment-1")).toBe(false);
   });
 
-  // Review of #5290: a later card-paid increase gives the payment an intent, but the edit's hand-back still went by bank.
-  it("is true for an edit's hand-back on a card payment, as it was raised, even once Stripe holds a record", async () => {
-    expect(await handBackHasNoCardRefund(store({ stripePaymentIntentId: "pi_later" }), editHandBack, "payment-1")).toBe(true);
+  // Review of PR #5650 (N2): a later card capture gives the payment an intent, but a hand-back raised with no card
+  // to refund still went by bank, edit or cancellation. MUTATION: answering from the live rule alone answers false here.
+  it("is true for a hand-back raised with no card to refund, even once Stripe holds a record", async () => {
+    for (const task of [editHandBack, cancellationHandBack]) {
+      expect(await handBackHasNoCardRefund(store({ stripePaymentIntentId: "pi_later" }), recorded(task, true), "payment-1")).toBe(true);
+    }
+  });
+
+  // Review of PR #5650 (N1): a dispute-held edit hand-back (#5151) had a card; it posts nothing, as on main.
+  it("is false for a hand-back raised while a dispute held a card refund", async () => {
+    for (const task of [editHandBack, cancellationHandBack]) {
+      expect(await handBackHasNoCardRefund(store({ stripePaymentIntentId: "pi_1" }), recorded(task, false), "payment-1")).toBe(false);
+    }
+  });
+
+  // A disputed edit hand-back raised before the record existed: the live rule finds the card the dispute is on.
+  it("is false for an unrecorded edit hand-back on a card payment Stripe knows", async () => {
+    expect(await handBackHasNoCardRefund(store({ stripePaymentIntentId: "pi_1" }), editHandBack, "payment-1")).toBe(false);
+  });
+
+  it("reads only a recorded true or false", () => {
+    expect(readNoCardRefundAtRaise(noCardRefundAtRaiseContext(true))).toBe(true);
+    expect(readNoCardRefundAtRaise(noCardRefundAtRaiseContext(false))).toBe(false);
+    for (const context of [null, [], "x", {}, { noCardRefundAtRaise: "yes" }, { bankRefundVoidFollowUp: {} }]) {
+      expect(readNoCardRefundAtRaise(context)).toBeNull();
+    }
   });
 
   it("is true for a cancellation's card shortfall, without reading the payment", async () => {
     const reader = store({ stripePaymentIntentId: "pi_1" });
-    const shortfall = { kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: `${CANCEL_CARD_SHORTFALL_KEY_PREFIX}b1:bank` };
+    const shortfall = { kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: `${CANCEL_CARD_SHORTFALL_KEY_PREFIX}b1:bank`, reviewContext: null };
     expect(await handBackHasNoCardRefund(reader, shortfall, "payment-1")).toBe(true);
     expect(reader.payment.findUnique).not.toHaveBeenCalled();
   });
 
   it("is false off a card payment, where the poster posts anyway", async () => {
-    expect(await handBackHasNoCardRefund(store({ source: "INTERNET_BANKING" }), editHandBack, "payment-1")).toBe(false);
+    expect(await handBackHasNoCardRefund(store({ source: "INTERNET_BANKING" }), recorded(editHandBack, true), "payment-1")).toBe(false);
     expect(await handBackHasNoCardRefund(store(), editHandBack, null)).toBe(false);
   });
 });

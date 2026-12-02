@@ -29,8 +29,8 @@
  * is `noCardRefundWillPost`: money no card refund carries, so no refund row
  * will ever post it, and it posts here on a card payment too. That is a
  * cancellation's card refund shortfall (#4097, `INV-PAY-129`), and a card
- * payment Stripe holds no record of (#5290, `readRefundableCardIntentId`),
- * whose hand-back the treasurer paid by bank transfer.
+ * payment Stripe holds no record of (#5290, `bookingHasCardToRefund`),
+ * whose hand-back the treasurer paid by bank transfer (`handBackHasNoCardRefund`).
  *
  * Build in pure code, caught and logged; write unwrapped (#3590's review). The
  * key is the task id, and a task completes at most once, so a replay of the
@@ -41,23 +41,27 @@ import type { PaymentSource, Prisma } from "@prisma/client";
 import { planHandBackLine } from "@/lib/booking-ledger-credit-posting";
 import { buildBookingLedgerRows, writeBookingLedgerRows } from "@/lib/booking-ledger-write";
 import logger from "@/lib/logger";
-import { isCancelCardShortfallTask, isEditRefundHandBackTask } from "@/lib/manual-refund-task-settlement-rules";
+import { readNoCardRefundAtRaise } from "@/lib/hand-back-no-card-refund-at-raise";
+import { isCancelCardShortfallTask } from "@/lib/manual-refund-task-settlement-rules";
 import { bookingHasCardToRefund } from "@/lib/refundable-card-intent";
 import type { RefundMethod } from "@/lib/xero-refund-method";
 
 /**
  * `noCardRefundWillPost` for a task (`INV-SSOT`): no Stripe refund can ever
  * carry its money, so its completion posts its own bank refund line. That is a
- * cancellation's card refund shortfall (#4097); an edit's hand-back on a card
- * payment, which the edit raised only because no card refund could carry it
- * (#5212: no Stripe record; #5151: a dispute holds it), fixed at the raise as
- * the shortfall's part is; or a card payment with no card to refund
- * (`bookingHasCardToRefund`, #5290). The completion (on its route's payment,
+ * cancellation's card refund shortfall (#4097), or a hand-back on a card
+ * payment raised because the booking had no card to refund (#5212, #5290),
+ * both fixed when the task was raised: the shortfall by its key, the rest by
+ * what the raise recorded (`readNoCardRefundAtRaise`). A dispute-held
+ * hand-back (#5151, #4911) recorded that it had a card: Stripe knows that
+ * payment, so it posts nothing, as before. A task raised before that record
+ * existed is read from the live rule (`bookingHasCardToRefund`), which can
+ * only err toward posting nothing. The completion (on its route's payment,
  * before its allocation) and the back-post both ask this.
  */
 export async function handBackHasNoCardRefund(
   store: Pick<Prisma.TransactionClient, "payment">,
-  task: Parameters<typeof isCancelCardShortfallTask>[0],
+  task: Parameters<typeof isCancelCardShortfallTask>[0] & { reviewContext: unknown },
   paymentId: string | null,
 ): Promise<boolean> {
   if (isCancelCardShortfallTask(task)) return true;
@@ -65,7 +69,7 @@ export async function handBackHasNoCardRefund(
   const payment = await store.payment.findUnique({ where: { id: paymentId },
     select: { id: true, source: true, stripePaymentIntentId: true, booking: { select: { organiserSettled: true, parentBookingId: true } } } });
   if (payment?.source !== "STRIPE") return false;
-  return isEditRefundHandBackTask(task) || !(await bookingHasCardToRefund(store, { ...payment.booking, payment }));
+  return readNoCardRefundAtRaise(task.reviewContext) ?? !(await bookingHasCardToRefund(store, { ...payment.booking, payment }));
 }
 
 export async function postHandBackLedgerLine({

@@ -135,6 +135,7 @@ import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import { CANCEL_REFUND_REFUSED_MESSAGE, CancelRefundRefusedError } from "@/lib/booking-cancel-refund-refusal";
 import { appendReturnedCreditSentence } from "@/lib/booking-cancel-credit-sentence";
 import type { CancelBookingResult } from "@/lib/booking-cancel-result";
+import { bookingNoCardRefundAtRaiseContext } from "@/lib/hand-back-no-card-refund-at-raise";
 
 // The no-payment / holding statuses the shared cancel path may flip straight to
 // CANCELLED with no refund and no external-provider (Stripe/Xero) work. A strict
@@ -1876,6 +1877,7 @@ async function performBookingCancellation(
           // this task's amount is not admin-amendable — it was fixed at creation.
           kind: ManualRefundTaskKind.CANCELLED_BOOKING_HAND_BACK,
           raisedAmountCents: refundAmountCents,
+          reviewContext: await bookingNoCardRefundAtRaiseContext(tx, bookingId), // #5290: no card to refund, fixed at the raise
           reason: (disputed && !organiserByHand
             ? disputedCancellationHandBackReason({ bookingId, refundPercentage, disputes: disputeHold.disputes })
             : cancellationHandBackReason({ bookingId, refundPercentage, payee: organiserByHand ? "organiser" : "member", organiserName })).slice(0, MANUAL_REFUND_TASK_REASON_MAX),

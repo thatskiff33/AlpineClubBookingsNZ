@@ -27,6 +27,7 @@ import { bankTransferRefundPayee, type BankTransferRefundPayee } from "@/lib/gro
 import { GroupCancelInProgressError, groupCancelInProgress } from "@/lib/group-cancel-in-progress";
 import { disputedEditRefundHandBackReason, editRefundHandBackReason, refundRequestHandBackReason } from "@/lib/manual-refund-task-copy";
 import { paymentDisputedCaptureCents, type HoldingDispute } from "@/lib/stripe-dispute-hold";
+import { noCardRefundAtRaiseContext } from "@/lib/hand-back-no-card-refund-at-raise";
 
 /**
  * #3827 (owner decision D-3813-6, `INV-PAY-117`): AN EDIT'S REFUND THAT THE
@@ -147,6 +148,8 @@ export async function raiseEditRefundHandBackIfOwed(
         raisedAmountCents: adjusted.refundAmountCents,
         kind: ManualRefundTaskKind.CANCELLED_BOOKING_HAND_BACK,
         occurrenceKey: editRefundHandBackOccurrenceKey(bookingModificationId),
+        // #5290: raised because no card could carry it, unless a dispute holds a card refund; its close's bank line reads it.
+        reviewContext: noCardRefundAtRaiseContext(!adjusted.refundHeldForDispute),
         reason: (adjusted.refundHeldForDispute
           ? disputedEditRefundHandBackReason({ bookingId, editLabel, disputes: await editRefundHoldingDisputes(tx, paymentId) })
           : editRefundHandBackReason({ bookingId, editLabel, payee })).slice(0, MANUAL_REFUND_TASK_REASON_MAX),
