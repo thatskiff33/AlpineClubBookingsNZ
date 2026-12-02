@@ -36,6 +36,7 @@ const figures = (change: Record<string, unknown> = {}) => ({
   billedToOrganiserCents: 0,
   refundAmountCents: 0,
   settlementMethod: "credit",
+  quotedRefundRoute: "CARD",
   ...change,
 });
 

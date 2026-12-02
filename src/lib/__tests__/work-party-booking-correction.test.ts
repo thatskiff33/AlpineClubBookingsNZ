@@ -425,6 +425,7 @@ describe("every cent that comes back is counted once (Remove's guard, the absorb
     billedToOrganiserCents: 0,
     refundAmountCents: 0,
     settlementMethod: "credit",
+    quotedRefundRoute: "NONE",
   };
 
   it("counts every way money comes back: refund, credit, applied credit given back, and an unpaid booking's freed credit", () => {
