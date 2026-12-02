@@ -104,6 +104,7 @@ merge, so it is scoped to what a merge can affect.
 | Event | History it scans | Also |
 | --- | --- | --- |
 | Pull request | every commit the pull request adds (`base..head`, merge commits included) | the checked-out tree (the merge preview) |
+| Pull request whose base branch is changed | nothing new: changing the base starts no run, and a plain re-run reuses the old base and head | **needs a fresh run before it merges** (push a commit, or close and reopen); anything missed is found later by the push run on `main` and the weekly sweep |
 | Push (to `main` or `epic/**`) | the whole history of `main`, merge commits included | the checked-out tree |
 | Weekly sweep | every branch's whole history (`--all`) | the checked-out tree |
 
@@ -152,13 +153,14 @@ sees less in a diff hunk than in a whole file. A pull request's CI run does
 scopes 2 and 3; a push does 1 and 3.
 
 ```bash
-# 1. The history of main, as every push scans it. `--diff-merges=first-parent`
-#    is not optional: git log emits no patch for a merge commit, and about a
-#    third of this repository's commits are merges, so without it the scan
-#    silently skips them, including any secret written while resolving a
+# 1. The history of main, as every push scans it. The script adds
+#    `--diff-merges=first-parent` itself and refuses a caller option that would
+#    change merge handling: git log emits no patch for a merge commit, and
+#    about a third of this repository's commits are merges, so without it the
+#    scan silently skips them, including any secret written while resolving a
 #    conflict.
 GITLEAKS_SCAN_LABEL="the history of main" \
-GITLEAKS_LOG_OPTS="--diff-merges=first-parent origin/main" \
+GITLEAKS_LOG_OPTS="origin/main" \
   bash scripts/ci/gitleaks-scan.sh git
 
 # 2. Your own branch's commits, exactly as the pull-request step scans them:

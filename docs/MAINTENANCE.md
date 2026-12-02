@@ -801,7 +801,7 @@ Run the sweep yourself, exactly as the scheduled job does:
 
 ```bash
 GITLEAKS_SCAN_LABEL="every branch's history" \
-GITLEAKS_LOG_OPTS="--diff-merges=first-parent --all" \
+GITLEAKS_LOG_OPTS="--all" \
   bash scripts/ci/gitleaks-scan.sh git
 ```
 
