@@ -2588,9 +2588,9 @@ address — real page, typo, and bot probe alike — which is the configuration 
   bare boolean, each refresh reads `completedAt` alone (`readSetupCompletion`),
   and the theme, club identity and contact address are never read, not even
   when that read fails during an outage (#5352: the refresh keeps "complete"
-  without building a holding screen it would discard). The same holds while
-  setup is known incomplete: a refresh whose read fails keeps the club's themed
-  screen it already has and reads nothing else. An
+  without building a holding screen it would discard). While setup is known
+  incomplete, a refresh whose read fails keeps the club's themed screen it
+  already has and reads nothing else. An
   expired answer is served while one background refresh runs, so no visitor
   waits for the read (#5264: the refresh used to load the whole theme and build
   its CSS, stalling a page every 15 seconds); only a cold start waits.
@@ -2605,10 +2605,15 @@ address — real page, typo, and bot probe alike — which is the configuration 
   is still answered closed at once and starts the single shared retry, so a slow
   first read on a live club does not hold the site shut for 15 seconds. Each
   further retry the database does not answer doubles that life (1, 2, 4, 8
-  seconds, then 15), and any answer resets it. Only one read is in flight per
+  seconds, then 15), and any answer resets it. The cost is on recovery: after
+  four unanswered reads in a row, a club whose setup is complete can stay
+  closed for up to about 15 seconds after the database answers again (about 20
+  if a read was hanging), where a blip of a few seconds still clears in one or
+  two. Only one read is in flight per
   process at a time, but a hung read abandoned at the 5-second timeout can still
   hold a database connection, so the backoff spaces those out to the normal one
-  per 15 seconds rather than one every 6. A retry whose read reports a failure
+  per 20 seconds (the 15-second life plus the timeout) rather than one every 6.
+  A retry whose read reports a failure
   keeps the closed screen it has rather than rebuilding it; one that throws or
   times out replaces it with the config-only screen (club name and contact
   address from the club file, no theme). Either way it stays closed.

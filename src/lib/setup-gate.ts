@@ -189,7 +189,7 @@ function fallbackSetupGateState(): ClosedSetupGateState {
  *   swapping it for a default-styled one rebuilt from reads that also fail, and
  *   stays "answered" because it rests on the earlier answer, not this read;
  * - an unanswered cold start keeps the closed screen it already has: it is
- *   retried every few seconds, and a failed theme read's stylesheets are not
+ *   retried on the backoff above, and a failed theme read's stylesheets are not
  *   memoised, so rebuilding the screen on each retry would block the server's
  *   only thread through an outage.
  * Only a cold start, which has nothing better, builds the holding screen after

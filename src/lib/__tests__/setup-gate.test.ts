@@ -638,7 +638,7 @@ describe("a cold start the database did not answer is retried within a second (#
       pastUnansweredTtl();
       await expectClosed();
       await settle();
-      // The retry failed too: still closed, and retried again a second later.
+      // The retry failed too: still closed, and retried again after the next, longer life.
       await expectClosed();
       expect(mocks.completion).toHaveBeenCalledTimes(2);
       pastUnansweredTtl();
@@ -975,6 +975,12 @@ describe("an expired 'not complete' stays closed when its refresh does not answe
       await settle();
       const body = await (await getSetupInProgressResponse(request("/")))!.text();
       expect(body).toContain("--brand-gold:#c8a227");
+      // The kept state rests on the earlier answer, so it lives the full TTL:
+      // two seconds on nothing is read again, where an unanswered life would
+      // have retried by now.
+      vi.setSystemTime(Date.now() + 2_000);
+      await getSetupGateState();
+      await settle();
     });
     // The cold start's reads only: the refresh read completedAt and nothing else.
     expect(mocks.completion).toHaveBeenCalledTimes(2);
