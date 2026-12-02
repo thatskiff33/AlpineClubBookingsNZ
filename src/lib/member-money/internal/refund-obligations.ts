@@ -9,7 +9,7 @@ import { memberMoneyApplicationKeys, memberMoneyEventKeys, type MemberMoneyEvent
 import { MemberMoneyPlanError, type MemberMoneyDebtor, type MemberMoneyEvidence, type MemberMoneyLegPlan, type MemberMoneyPostingContext } from "./plan";
 import { postMemberMoneyEvent, releaseMemberMoneyRefundReservation, reverseMemberMoneyJournal } from "./post";
 import { isStripeKeyOfSenderPrefix } from "../../payment-recovery-keys";
-import { closeReversedFamilyOnTip, memberMoneyChainTip, refundFamily, refundFamilyOpenCents, refundFamilyTip, refundObligationChain, stripeKeyOfReservation, type RefundBooking } from "./refund-family";
+import { closeWithdrawnRefundFamily, memberMoneyChainTip, refundFamily, refundFamilyOpenCents, refundFamilyTip, refundObligationChain, stripeKeyOfReservation, type RefundBooking } from "./refund-family";
 import { lineDebtor, moveMergedDebtorResidue } from "./booking-receipts";
 
 /**
@@ -208,7 +208,7 @@ type OwnedRefundBooking = RefundBooking & { owner: MemberMoneyDebtor };
  * snapshot instead, and with no merge nothing moves.
  *
  * #5438: when D4 had carried the debt on to a successor (the survivor's), the reversal leaves the root owing minus
- * that and the successors owing it, so the family is then closed on the survivor (`closeReversedFamilyOnTip`):
+ * that and the successors owing it, so the family is then closed on the survivor (`closeWithdrawnRefundFamily`):
  * every member nets 0, and the merged-away members carry nothing. Refund-payable only; nobody is paid or charged.
  */
 async function reverseRefundObligation(tx: Db, context: MemberMoneyPostingContext, input: {
@@ -223,7 +223,8 @@ async function reverseRefundObligation(tx: Db, context: MemberMoneyPostingContex
   const reversal = memberMoneyEventKeys.reversal(r05.journal!.id);
   await reverseMemberMoneyJournal(tx, context, { reversesJournalId: r05.journal!.id, origin: "OFFICER", actorMemberId: input.actorMemberId,
     source: { kind: "BOOKING", id: bookingId, version: reversal }, reason: input.reason });
-  await closeReversedFamilyOnTip(tx, context, { bookingId, lodgeId }, input.live, reversal);
+  await closeWithdrawnRefundFamily(tx, context, { bookingId, lodgeId }, input.live, reversal,
+    { origin: "APP", reason: "Refund debt withdrawn after a member merge: closed on the survivor" });
   await moveMergedDebtorResidue(tx, context, { bookingId, lodgeId }, owner, reversal);
 }
 

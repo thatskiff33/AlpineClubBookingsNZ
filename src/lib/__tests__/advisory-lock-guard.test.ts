@@ -120,7 +120,7 @@ const GLOBAL_LOCK_SITE_REGISTRY: readonly RegisteredGlobalLockSite[] = [
   },
   {
     site: "repairBookingRefundFamilies#1", tier: "GLOBAL", invariant: "INV-LOCK-001",
-    reason: "#5438: the owner-run repair closes a refund debt withdrawn whole after a merge on the survivor's tip. It joins the withdrawal doors' cohort (an appeal's release_claim, the late-capture keep, a hand-back's dismissal) in their order, global, the booking row, then the Payment row, and re-reads the family under them, so a door's own close and the repair's never both post. One booking per transaction; journal-only, no provider call.",
+    reason: "#5438: the owner-run repair closes a refund debt withdrawn whole after a merge on the survivor, debiting every later debt in the family that still owes and crediting the original. It joins the withdrawal doors' cohort (an appeal's release_claim, the late-capture keep, a hand-back's dismissal) in their order, global, the booking row, then the Payment row, and re-reads the family under them, so a door's own close and the repair's never both post. One booking per transaction; journal-only, no provider call.",
   },
   {
     site: "writeOneBooking#1", tier: "GLOBAL", invariant: "INV-LOCK-002",

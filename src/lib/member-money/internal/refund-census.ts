@@ -10,7 +10,7 @@ import { memberMoneyEventKeys } from "./keys";
 import { MemberMoneyPlanError } from "./plan";
 import { releaseMemberMoneyRefundReservation } from "./post";
 import { postCardRefundCash } from "./refund-cash";
-import { cardReceiptLine, closeReversedFamilyOnTip, familyRefundPayable, refundFamily, reservationGenerationsWhere, stripeKeyOfReservation,
+import { cardReceiptLine, closeWithdrawnRefundFamily, familyRefundPayable, planRefundFamilyClose, refundFamily, reservationGenerationsWhere, stripeKeyOfReservation,
   type RefundFamilyClose } from "./refund-family";
 import { refundFamilyKey, type ApplicationState } from "./application-state";
 import { lockedRefundBooking } from "./refund-obligations";
@@ -186,8 +186,8 @@ interface UnbalancedRefundFamily {
  * The booking's unbalanced refund families: one with a member owing less than nothing, or one withdrawn whole (its
  * root R05 reversed) with any member not at 0. What a family is, and each member's net, are the writers' own
  * (`refundFamily`, `familyRefundPayable`), so the census, the close and the repair cannot disagree. Repairable (its
- * `reversedR05JournalId` set) is exactly what `closeReversedFamilyOnTip` closes: the root reversed, every successor
- * owing 0 or more with one above, and the family summing to 0. Read-only, in the caller's snapshot or under its locks.
+ * `reversedR05JournalId` set) is the root reversed and `planRefundFamilyClose` planning a close: the one rule
+ * `closeWithdrawnRefundFamily` posts by, so what is listed repairable is what the repair closes. Read-only, in the caller's snapshot or under its locks.
  */
 async function readUnbalancedRefundFamilies(tx: Db, state: ApplicationState): Promise<UnbalancedRefundFamily[]> {
   const refunds = state.obligations.filter((o) => o.kind === "REFUND");
@@ -207,9 +207,7 @@ async function readUnbalancedRefundFamilies(tx: Db, state: ApplicationState): Pr
     const familyNets = members.map((o) => ({ obligationKey: o.key, memberId: o.memberId, cents: nets.get(o.id)! }));
     const withdrawn = root ? reversed.get(root.id) ?? null : null;
     if (!familyNets.some((o) => o.cents < 0) && (withdrawn === null || familyNets.every((o) => o.cents === 0))) continue;
-    const successors = familyNets.filter((o) => o.obligationKey !== rootKey);
-    const repairable = withdrawn !== null && successors.some((o) => o.cents > 0) && successors.every((o) => o.cents >= 0)
-      && familyNets.reduce((n, o) => n + o.cents, 0) === 0;
+    const repairable = withdrawn !== null && planRefundFamilyClose(rootKey, members, nets).kind === "close";
     found.push({ rootKey, reversedR05JournalId: repairable ? withdrawn : null, nets: familyNets });
   }
   return found;
@@ -218,12 +216,15 @@ async function readUnbalancedRefundFamilies(tx: Db, state: ApplicationState): Pr
 /**
  * #5438 REPAIR, owner-run (`member-money:refund-reservations --repair-refund-families`, through
  * `repairRefundFamilies`): close each family of the booking that was withdrawn whole after a merge on the survivor
- * (`closeReversedFamilyOnTip`), under the R05's exact reversal, so every member nets 0. Journal-only: refund-payable
+ * (`closeWithdrawnRefundFamily`), under the R05's exact reversal, so every member nets 0. Journal-only: refund-payable
  * moves between the family's own debts; no member is paid or charged. Its own transaction per booking, taking the
  * withdrawal doors' order (`INV-LOCK-002`): `lock(1)`, the booking row, then the Payment row; everything is re-read
  * under them. Idempotent by event key: a second run, or a family the doors already closed, posts nothing. A family
  * the census lists as not repairable is never touched. Returns the closes posted.
  */
+/** The reason on every close the owner's repair posts, so the journal tells it from a withdrawal door's own close. */
+const REPAIR_REASON = "Owner repair (#5438): a refund debt withdrawn whole after a member merge, closed on the survivor";
+
 export async function repairBookingRefundFamilies(tx: Db, context: BookingJournalContext, bookingId: string): Promise<RefundFamilyClose[]> {
   if (isBookingJournalInactive(context)) return [];
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
@@ -232,7 +233,8 @@ export async function repairBookingRefundFamilies(tx: Db, context: BookingJourna
   const closes: RefundFamilyClose[] = [];
   for (const family of await readUnbalancedRefundFamilies(tx, await readMemberMoneyApplicationState(tx, bookingId))) {
     if (family.reversedR05JournalId === null) continue;
-    const close = await closeReversedFamilyOnTip(tx, context, booking, family.rootKey, memberMoneyEventKeys.reversal(family.reversedR05JournalId));
+    const close = await closeWithdrawnRefundFamily(tx, context, booking, family.rootKey, memberMoneyEventKeys.reversal(family.reversedR05JournalId),
+      { origin: "OFFICER", reason: REPAIR_REASON });
     if (close) closes.push(close);
   }
   return closes;

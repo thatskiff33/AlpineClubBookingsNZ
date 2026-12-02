@@ -94,7 +94,7 @@ export async function refundFamilyTip(tx: Db, context: MemberMoneyPostingContext
 
 /**
  * Each family member's net refund-payable (credits less debits), by obligation id: the one line read every refund-family
- * writer and the census share (`refundFamilyTip`, `closeReversedFamilyOnTip`, `readUnbalancedRefundFamilies`, #5438).
+ * writer and the census share (`refundFamilyTip`, `closeWithdrawnRefundFamily`, `readUnbalancedRefundFamilies`, #5438).
  */
 export async function familyRefundPayable(tx: Pick<Db, "memberMoneyLine">, members: readonly Pick<ApplicationObligation, "id">[]): Promise<Map<string, number>> {
   const lines = await tx.memberMoneyLine.findMany({ where: { obligationId: { in: members.map((o) => o.id) }, account: "REFUND_PAYABLE" },
@@ -110,50 +110,73 @@ export interface RefundFamilyClose {
 }
 
 /**
+ * WHAT A WITHDRAWN FAMILY'S CLOSE POSTS (#5438): the one rule, pure, that the close (`closeWithdrawnRefundFamily`)
+ * posts and the census (`REFUND_PAYABLE_UNBALANCED`'s `repairable`) reports, so the two cannot disagree. From the
+ * family's members and each one's net refund-payable (`familyRefundPayable`):
+ *
+ * - `nothing`: no root, or no member but the root owing anything (no successor, or closed already: a replay).
+ * - `refused`: a successor owes less than nothing, or the family does not sum to 0, so no close can bring every
+ *   member to 0. Nothing posts; the close's caller rolls back.
+ * - `close`: Dr RP on every non-root member owing above 0 (shortest key first, then by key), Cr RP on the root for
+ *   their total. Afterwards every member nets 0.
+ */
+export type RefundFamilyClosePlan =
+  | { kind: "nothing" }
+  | { kind: "refused"; problem: string }
+  | { kind: "close"; legs: { obligation: ApplicationObligation; side: "DEBIT" | "CREDIT"; cents: number }[] };
+
+export function planRefundFamilyClose(rootKey: string, members: readonly ApplicationObligation[], nets: ReadonlyMap<string, number>): RefundFamilyClosePlan {
+  const net = (o: ApplicationObligation) => nets.get(o.id) ?? 0;
+  const root = members.find((o) => o.key === rootKey);
+  const carried = members.filter((o) => o !== root && net(o) !== 0).sort((a, b) => a.key.length - b.key.length || compareOrdinal(a.key, b.key));
+  if (!root || carried.length === 0) return { kind: "nothing" };
+  const owingLess = carried.filter((o) => net(o) < 0);
+  if (owingLess.length > 0) {
+    return { kind: "refused", problem: `refund family ${rootKey} has ${owingLess.map((o) => `${o.key} at ${net(o)}`).join(", ")} below 0, so it cannot close on the survivor` };
+  }
+  const total = members.reduce((n, o) => n + net(o), 0);
+  if (total !== 0) {
+    return { kind: "refused", problem: `refund family ${rootKey} nets ${total} across its members, so no close brings every member to 0` };
+  }
+  const cents = carried.reduce((n, o) => n + net(o), 0);
+  return { kind: "close", legs: [...carried.map((o) => ({ obligation: o, side: "DEBIT" as const, cents: net(o) })), { obligation: root, side: "CREDIT" as const, cents }] };
+}
+
+/**
  * #5438 (owner decision, 27 Nov 2026, comment 7201132011): after a merge, everything belongs to the survivor. A family
  * withdrawn whole (its root R05 reversed exactly, `reversal`) after D4 posted a successor leaves the root owing minus
- * what was carried on, and the successors owing it between them: usually all on the tip, but a refund answered on a
- * middle member and later failed (R13) leaves part of it there. This closes the family in one TRANSFER under
- * `refundSuccessorClose`: Dr RP on every non-root member owing above 0, Cr RP on the root for their total, so every
- * member of the family nets 0 and the merged-away members carry nothing. Refund-payable only: no receivable moves and
- * nobody is paid or charged.
+ * what was carried on, and the successors owing it between them: usually all on the latest one, but a refund answered
+ * on a middle member and later failed (R13) leaves part of it there. This posts `planRefundFamilyClose`'s close in one
+ * TRANSFER under `refundSuccessorClose`, so every member of the family nets 0 and the merged-away members carry
+ * nothing. Refund-payable only: no receivable moves and nobody is paid or charged.
  *
- * A family with no successor, or whose successors all net 0 (closed already, so a replay), posts nothing and returns
- * null. A successor owing less than nothing is refused, and anything but 0 on every member afterwards throws, rolling
- * the caller back. The caller holds `lock(1)` (asserted), then the booking row, then the Payment row, and reads nothing
- * before them: the withdrawal doors (`reverseRefundObligation`) and the repair (`repairBookingRefundFamilies`).
+ * `nothing` posts nothing and returns null; `refused` throws, rolling the caller back; and anything but 0 on every
+ * member afterwards throws too. `by` is the caller's: a withdrawal door's close is the app's, the owner's repair is
+ * the officer's with its own reason. The caller holds `lock(1)` (asserted), then the booking row, then the Payment
+ * row, and reads nothing before them: the withdrawal doors (`reverseRefundObligation`) and the repair
+ * (`repairBookingRefundFamilies`).
  */
-export async function closeReversedFamilyOnTip(tx: Db, context: MemberMoneyPostingContext, booking: RefundBooking, rootKey: string,
-  reversal: MemberMoneyEventKey): Promise<RefundFamilyClose | null> {
+export async function closeWithdrawnRefundFamily(tx: Db, context: MemberMoneyPostingContext, booking: RefundBooking, rootKey: string,
+  reversal: MemberMoneyEventKey, by: { origin: "APP" | "OFFICER"; reason: string }): Promise<RefundFamilyClose | null> {
   const { members, tip } = refundFamily(await readMemberMoneyApplicationState(tx, booking.bookingId), rootKey);
-  const root = members.find((o) => o.key === rootKey);
-  if (!root || !tip || tip.key === rootKey) return null;
-  const nets = await familyRefundPayable(tx, members);
-  const carried = members.filter((o) => o.id !== root.id && nets.get(o.id)! !== 0);
-  if (carried.length === 0) return null;
-  const eventKey = memberMoneyEventKeys.refundSuccessorClose(reversal, tip.key);
+  const plan = planRefundFamilyClose(rootKey, members, await familyRefundPayable(tx, members));
+  if (plan.kind === "nothing" || !tip) return null;
   // INV-LOCK-001: closing a withdrawn debt changes settlement money the cancel, capture and refund writers read under
   // `lock(1)`; every caller already holds it, so its absence is a caller bug, refused before anything posts.
-  await assertGlobalLockHeld(tx, "Closing a withdrawn refund family on its tip (#5438)");
-  const owingLess = carried.filter((o) => nets.get(o.id)! < 0);
-  if (owingLess.length > 0) {
-    throw new MemberMoneyPlanError([`refund family ${rootKey} has ${owingLess.map((o) => `${o.key} at ${nets.get(o.id)}`).join(", ")}, so it cannot close on the survivor`]);
-  }
-  // No separate "already posted" read: a family closed nets 0 on every successor and returned above, and an identical
-  // replay of the key is the store's own (`writeMemberMoneyBatch`), so a second close can never post.
-  const cents = carried.reduce((n, o) => n + nets.get(o.id)!, 0);
+  await assertGlobalLockHeld(tx, "Closing a withdrawn refund family on the survivor (#5438)");
+  if (plan.kind === "refused") throw new MemberMoneyPlanError([plan.problem]);
+  // No separate "already posted" read: a family closed nets 0 on every successor and plans `nothing` above, and an
+  // identical replay of the key is the store's own (`writeMemberMoneyBatch`), so a second close can never post.
+  const eventKey = memberMoneyEventKeys.refundSuccessorClose(reversal, tip.key);
   const leg = { type: "amount" as const, account: "REFUND_PAYABLE" as const, booking, evidence: { closesFamily: rootKey, reversal } };
-  const legs = [...carried.map((o) => ({ ...leg, amountCents: nets.get(o.id)!, side: "DEBIT" as const, debtor: lineDebtor(o), obligationKey: o.key })),
-    { ...leg, amountCents: cents, side: "CREDIT" as const, debtor: lineDebtor(root), obligationKey: root.key }];
-  await postMemberMoneyEvent(tx, context, { kind: "TRANSFER", eventKey, origin: "APP",
-    source: { kind: "BOOKING", id: booking.bookingId, version: eventKey }, reason: "Refund debt withdrawn after a member merge: closed on the survivor",
-    legs });
+  await postMemberMoneyEvent(tx, context, { kind: "TRANSFER", eventKey, origin: by.origin,
+    source: { kind: "BOOKING", id: booking.bookingId, version: eventKey }, reason: by.reason,
+    legs: plan.legs.map((l) => ({ ...leg, amountCents: l.cents, side: l.side, debtor: lineDebtor(l.obligation), obligationKey: l.obligation.key })) });
   const left = [...(await familyRefundPayable(tx, members))].filter(([, net]) => net !== 0);
   if (left.length > 0) {
     throw new MemberMoneyPlanError([`refund family ${rootKey} withdrawn whole still nets ${left.map(([id, net]) => `${net} on ${id}`).join(", ")}`]);
   }
-  return { rootKey, eventKey, legs: [...carried.map((o) => ({ obligationKey: o.key, memberId: o.memberId, side: "DEBIT" as const, cents: nets.get(o.id)! })),
-    { obligationKey: root.key, memberId: root.memberId, side: "CREDIT" as const, cents }] };
+  return { rootKey, eventKey, legs: plan.legs.map((l) => ({ obligationKey: l.obligation.key, memberId: l.obligation.memberId, side: l.side, cents: l.cents })) };
 }
 
 /** What refund-payable lines leave owed: their credits less their debits. The one reading of a debt's balance from its lines. */

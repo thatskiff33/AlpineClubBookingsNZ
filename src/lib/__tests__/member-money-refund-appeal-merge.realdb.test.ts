@@ -359,7 +359,7 @@ async function conservationHolds(bookingId: string) {
    * #5438 (owner decision, 27 Nov 2026, comment 7201132011): after a merge everything belongs to the survivor. A refund
    * debt raised on the duplicate, a merge, then a reservation step that posts D4's successor on the survivor (and skips,
    * `merged-debtor`, because the receipt stayed on the duplicate): a whole withdrawal after that reverses the root R05
-   * on the duplicate. Without closing the family on the survivor's tip, the duplicate is left owing −X refund-payable
+   * on the duplicate. Without closing the family on the survivor, the duplicate is left owing −X refund-payable
    * and the survivor +X for a debt nobody owes any more.
    */
   describe("a whole withdrawal after a merge and a D4 successor (#5438)", () => {
@@ -387,12 +387,13 @@ async function conservationHolds(bookingId: string) {
     const closes = (bookingId: string) => prisma.memberMoneyEvent.count({ where: { eventKey: { startsWith: "refund-successor-close|" }, sourceIdentity: bookingId } });
     /** The close again, as the repair would call it, under the R05's own reversal. */
     async function closeAgain(bookingId: string, r05Key: string) {
-      const { closeReversedFamilyOnTip } = await import("@/lib/member-money/internal/refund-family");
+      const { closeWithdrawnRefundFamily } = await import("@/lib/member-money/internal/refund-family");
       const r05 = await prisma.memberMoneyEvent.findUniqueOrThrow({ where: { eventKey: r05Key }, select: { journal: { select: { id: true } } } });
       const { lodgeId } = await prisma.booking.findUniqueOrThrow({ where: { id: bookingId }, select: { lodgeId: true } });
       return prisma.$transaction(async (tx) => {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
-        return closeReversedFamilyOnTip(tx, context, { bookingId, lodgeId }, r05Key, memberMoneyEventKeys.reversal(r05.journal!.id));
+        return closeWithdrawnRefundFamily(tx, context, { bookingId, lodgeId }, r05Key, memberMoneyEventKeys.reversal(r05.journal!.id),
+          { origin: "OFFICER", reason: "the repair's close again" });
       });
     }
 

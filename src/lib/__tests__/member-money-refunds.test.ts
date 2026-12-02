@@ -22,10 +22,10 @@ import {
   withdrawRefundObligation,
   type CardRefundObligationRef,
 } from "@/lib/member-money/doors";
-import { memberMoneyApplicationTotals, memberMoneyConservationProblems } from "@/lib/member-money/internal/application-state";
+import { memberMoneyApplicationTotals, memberMoneyConservationProblems, type ApplicationObligation } from "@/lib/member-money/internal/application-state";
 import { isRefundReservationOpen, readBookingRefundCensus, reconcileMadeRefundReservations, releaseReservationByOperator, repairBookingRefundFamilies } from "@/lib/member-money/internal/refund-census";
 import { isMemberMoneyCapProblem, MEMBER_MONEY_CAP_PROBLEMS } from "@/lib/member-money/internal/cap-problems";
-import { closeReversedFamilyOnTip, refundFamilyTip, reservationGenerationKey, stripeKeyOfReservation } from "@/lib/member-money/internal/refund-family";
+import { closeWithdrawnRefundFamily, planRefundFamilyClose, refundFamilyTip, reservationGenerationKey, stripeKeyOfReservation } from "@/lib/member-money/internal/refund-family";
 import { reverseMemberMoneyJournal } from "@/lib/member-money/internal/post";
 import { buildLateCaptureRefundStripeKeyPrefix, isStripeKeyOfSenderPrefix, refundSliceStripeIdempotencyKey } from "@/lib/payment-recovery-keys";
 import { refundDoorOfObligationKey } from "@/lib/member-money/internal/refund-obligation-map";
@@ -634,6 +634,24 @@ describe("the refund census and the rollback rules", () => {
     expect(t.db.rows("memberMoneyEvent").filter((e) => String(e.eventKey).startsWith("refund-successor-close|"))).toHaveLength(1);
   });
 
+  it("MUTATION (#5438): planRefundFamilyClose, the one rule the close posts by and the census reports: nothing, refused, or a close", () => {
+    const o = (id: string, key: string, memberId: string) => ({ id, key, memberId }) as ApplicationObligation;
+    const [root, b, c] = [o("o-a", "r05", A), o("o-b", "r05|for|MEMBER|b", B), o("o-c", "r05|for|MEMBER|b|for|MEMBER|c", "member-c")];
+    const nets = (a: number, bb: number, cc: number) => new Map([["o-a", a], ["o-b", bb], ["o-c", cc]]);
+    // No successor owing anything: a family with no successor, or one closed already (a replay).
+    expect(planRefundFamilyClose("r05", [root], nets(0, 0, 0))).toEqual({ kind: "nothing" });
+    expect(planRefundFamilyClose("r05", [root, b, c], nets(0, 0, 0))).toEqual({ kind: "nothing" });
+    // A middle member left owing: one close debits B and C and credits A their total.
+    expect(planRefundFamilyClose("r05", [c, root, b], nets(-3_000, 1_000, 2_000))).toEqual({ kind: "close", legs: [
+      { obligation: b, side: "DEBIT", cents: 1_000 }, { obligation: c, side: "DEBIT", cents: 2_000 }, { obligation: root, side: "CREDIT", cents: 3_000 }] });
+    // A successor owing less than nothing is refused by name, before the sum is looked at.
+    expect(planRefundFamilyClose("r05", [root, b, c], nets(-1_000, -500, 1_500))).toEqual({ kind: "refused",
+      problem: "refund family r05 has r05|for|MEMBER|b at -500 below 0, so it cannot close on the survivor" });
+    // A family that does not sum to 0 cannot close to 0 on every member.
+    expect(planRefundFamilyClose("r05", [root, b, c], nets(-3_000, 1_000, 1_000))).toEqual({ kind: "refused",
+      problem: "refund family r05 nets -1000 across its members, so no close brings every member to 0" });
+  });
+
   it("MUTATION (#5438): a family that does not sum to 0 is listed as not repairable, and a close of it refuses, so its caller rolls back", async () => {
     const t = await cancelled();
     t.db.rows("booking", { id: t.id })[0]!.memberId = B;
@@ -644,10 +662,13 @@ describe("the refund census and the rollback rules", () => {
     t.db.seed("memberMoneyLine", { ...debt, id: "stray-credit", amountCents: 1_000 });
     expect((await t.census()).map((f) => [f.identity, f.repairable])).toEqual([[t.root, false]]);
     expect(await repairBookingRefundFamilies(t.db.tx, context, t.id)).toEqual([]);
-    // The close's own final check, reached directly: it would leave the root at +1000.
+    // The close, reached directly: its plan refuses (the root would be left at +1000), and nothing posts.
     await t.db.tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
-    await expect(closeReversedFamilyOnTip(t.db.tx, context, { bookingId: t.id, lodgeId: LODGE }, t.root, keys.reversal(r05.id as string)))
-      .rejects.toBeInstanceOf(MemberMoneyPlanError);
+    const refused = closeWithdrawnRefundFamily(t.db.tx, context, { bookingId: t.id, lodgeId: LODGE }, t.root, keys.reversal(r05.id as string),
+      { origin: "OFFICER", reason: "repair" });
+    await expect(refused).rejects.toBeInstanceOf(MemberMoneyPlanError);
+    await expect(refused).rejects.toThrow(`refund family ${t.root} nets 1000 across its members, so no close brings every member to 0`);
+    expect(t.db.rows("memberMoneyEvent").filter((e) => String(e.eventKey).startsWith("refund-successor-close|"))).toHaveLength(0);
   });
 
   it("#5438: a live family owing less than nothing is listed, not repairable, and never repaired", async () => {

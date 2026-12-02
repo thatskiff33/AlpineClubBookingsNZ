@@ -7702,7 +7702,7 @@ writers (`INV-LOCK-001`–`003`). Each mutation and its tiers:
   answered on the survivor's successor; the family caps count both.
 - **A whole withdrawal after a successor (#5438)** closes the family on the
   survivor, debiting every successor still owing above 0 and crediting the root
-  (`closeReversedFamilyOnTip`, `refund-successor-close|<reversal>|<tip>`) in the
+  (`closeWithdrawnRefundFamily`, `refund-successor-close|<reversal>|<tip>`) in the
   withdrawing door's own transaction, right after the R05's reversal: global →
   booking row → Payment, the order every such door already takes (an appeal's
   `release_claim`, the late-capture keep, a hand-back's dismissal). No new key
