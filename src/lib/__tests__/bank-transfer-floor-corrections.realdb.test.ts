@@ -72,6 +72,7 @@ const LINKED_TOTAL_PARTS = [
   { part: "a refund request paid back", writer: "manual-refund-task-resolution.ts: applyLocalRefundAllocation", inRefundDetail: true },
   { part: "an invoice correction counted against the receipt", writer: "none: no cash moved", inRefundDetail: false },
   { part: "a failed-later card refund taken off", writer: "card payments only", inRefundDetail: null },
+  { part: "another booking's edit note its anchor's cap or clamp left out (#5466 D2)", writer: "none: no refund on this payment moved it", inRefundDetail: false },
 ] as const;
 
 (RUN ? describe : describe.skip)(
@@ -216,9 +217,10 @@ const LINKED_TOTAL_PARTS = [
       });
     }
 
-    it("THE PARTS OF THE LINKED TOTAL: only an invoice correction is outside the refund detail, so the floor adds only corrections", () => {
+    it("THE PARTS OF THE LINKED TOTAL: only an invoice correction and another booking's spilled edit note are outside the refund detail, so the floor adds only those (`correctionCents`)", () => {
       expect(LINKED_TOTAL_PARTS.filter((entry) => entry.inRefundDetail === false).map((entry) => entry.part)).toEqual([
         "an invoice correction counted against the receipt",
+        "another booking's edit note its anchor's cap or clamp left out (#5466 D2)",
       ]);
       // Every part a bank transfer's cash moves through is recorded by the one local allocation.
       for (const entry of LINKED_TOTAL_PARTS.filter((candidate) => candidate.inRefundDetail === true)) {

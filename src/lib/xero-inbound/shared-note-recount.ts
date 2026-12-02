@@ -12,14 +12,17 @@
  * census of 2 Dec 2026), a row still outranks an allocation.
  *
  * So the writers that turn such a row on or off and do not recount the anchor
- * themselves call this after their commit: the resolve withdrawal, the Stripe
- * refund-note link repair and the nightly canonical-link cleanup. It recounts
- * the payments the note reaches - its anchor, each payment with a row for it,
- * and the payment each invoice it is allocated to names; the anchor's recount
- * then reaches the payments its other edit notes spill into
- * (`repairRefundedPaymentBusinessState`). The #4712 account-note repair
- * recounts the payment itself, which is all it needs: it retires a row on a
- * payment the note was not raised for, never on an anchor.
+ * themselves call this after their commit: the resolve withdrawal and the
+ * nightly canonical-link cleanup. It recounts the payments the note reaches -
+ * its anchor, each payment with a row for it, and the payment each invoice it
+ * is allocated to names; the anchor's recount then reaches the payments its
+ * other edit notes spill into (`repairRefundedPaymentBusinessState`). Two
+ * writers need none: the #4712 account-note repair recounts the payment itself
+ * (which reaches its spills), and the Stripe refund-note link repair switches
+ * a card payment's row back on only while its notes stay within the total it
+ * records, where its card floor and cap keep the same figure either way and
+ * leave nothing over to spill (pinned in
+ * `xero-shared-note-counted-once.realdb.test.ts`).
  *
  * Writers that change an anchor's figure without any recount (a Stripe refund,
  * a refund note recorded or its status written, a link backfill, the booking

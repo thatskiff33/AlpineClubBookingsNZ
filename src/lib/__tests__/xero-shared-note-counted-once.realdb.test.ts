@@ -1,22 +1,22 @@
 /**
- * Real-PostgreSQL proof of #5466 (`INV-PAY-126`, `shared-note-owner.ts`): an
- * edit's credit note that two payments reach - a direct refund or
- * account-credit row on payment A, and an allocation to payment B's invoice -
- * counts once, on the payment of the booking the edit was raised for.
+ * Real-PostgreSQL proof of #5466 (`INV-PAY-126`, `shared-note-owner.ts`): a
+ * credit note two payments reach counts once. An edit's note counts on the
+ * payment of the booking it was raised for - by its own row, else wherever it
+ * is allocated - whatever rows other payments hold (D1); the cents that
+ * payment's clamp or card cap leaves out count on the payment whose invoice
+ * the note paid (D2), so the club never refunds more in total than it was paid.
  *
  * The bug: the recount counted a note once per payment, not once across
- * payments, so both A and B counted it. A card payment was bounded by the cap
- * at Stripe's refunds (#4444); a bank transfer only by its amount paid. One
- * payment per booking, so A and B are two bookings, and no current writer
- * gives another booking's payment a direct row for an edit's note: such a row
- * is one written before #4712 or by hand. The edit's own booking is what says
- * whose refund the note was.
+ * payments, so a note with a row on payment A and an allocation to payment
+ * B's invoice counted on both. One payment per booking, so A and B are two
+ * bookings: the edit's own booking says whose refund the note was.
  *
- * Both paths are pinned: the note's own sync (the recount's note being
- * synced, and for a bank transfer the allocation write under the Payment row)
- * and a later note's recount, which reads the note from the links
- * (`decideLinkedRefundedTotalCents`); and the recount a direct-link writer
- * runs after its commit (`recountPaymentsSharingNote`).
+ * Pinned: the note's own sync (the inbound reconcile, and for a bank transfer
+ * the allocation write under its Payment row), a later recount from the links
+ * (`decideLinkedRefundedTotalCents`), the recount after each writer that turns
+ * a row on or off outside the sync (the resolve withdrawal, the Stripe
+ * refund-note link repair, the nightly canonical-link cleanup), the follow-on
+ * recount of the payments an anchor's notes spill into, and the report.
  *
  * Ordinary Vitest runs skip the whole file; CI's `realdb-all` job and
  * Sekreton's `kept-change-realdb` run it against a disposable loopback
@@ -30,6 +30,7 @@ import { releaseBookingJournalForTeardown } from "./support/booking-financial-hi
 
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
 import { resetStripeRaceHooks } from "./support/stripe-race-double";
+import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 
 /** The one shared double: the LAST file to register a factory wins, so every realdb file registers this same one. */
 vi.mock("@/lib/stripe", async (importOriginal) =>
@@ -45,34 +46,46 @@ const LODGE_ID = `${P}-lodge`;
 const NIGHT = new Date("2026-08-01T00:00:00.000Z");
 const CHECK_OUT = new Date("2026-08-03T00:00:00.000Z");
 
-/** Two bookings, one payment each, $400 invoiced. Which of them an edit's note belongs to varies by case. */
-const A = { booking: `${P}-booking-a`, payment: `${P}-payment-a`, invoice: `${P}-inv-a`, intent: "pi_race_5466_a", charge: "ch_race_5466_a" };
-const B = { booking: `${P}-booking-b`, payment: `${P}-payment-b`, invoice: `${P}-inv-b`, intent: "pi_race_5466_b", charge: "ch_race_5466_b" };
+/** Three bookings, one payment each, $400 invoiced. Which of them an edit's note belongs to varies by case. */
+const side = (key: string) => ({
+  booking: `${P}-booking-${key}`, payment: `${P}-payment-${key}`, invoice: `${P}-inv-${key}`, intent: `pi_race_5466_${key}`, charge: `ch_race_5466_${key}`,
+});
+const A = side("a");
+const B = side("b");
+const C = side("c");
 const EDIT_A = `${P}-edit-a`;
 const EDIT_B = `${P}-edit-b`;
 const LATER_EDIT_B = `${P}-edit-b-later`;
-const BOOKINGS = [A.booking, B.booking];
-const PAYMENTS = [A.payment, B.payment];
+const BOOKINGS = [A.booking, B.booking, C.booking];
+const PAYMENTS = [A.payment, B.payment, C.payment];
 const EDITS = [EDIT_A, EDIT_B, LATER_EDIT_B];
+const OPERATION = `${P}-op-resolve`;
 
 const PAID_CENTS = 40_000;
 const SHARED_CENTS = 5_000;
 const LATER_CENTS = 3_000;
+const PART_CENTS = 2_000;
 const SHARED_NOTE = `${P}-cn-shared`;
 const LATER_NOTE = `${P}-cn-later`;
+const UNSHARED_NOTE = `${P}-cn-unshared`;
+const CANCEL_NOTE_A = `${P}-cn-cancel-a`;
+const CANCEL_NOTE_B = `${P}-cn-cancel-b`;
 
 const LEDGER_MIGRATION = "20260509090000_enrich_payment_refund_ledger";
 const CUTOFF_MIGRATION = "20261115010000_card_refund_failed_later_cutoff";
+
+type Source = "STRIPE" | "INTERNET_BANKING";
 
 let prisma: (typeof import("@/lib/prisma"))["prisma"];
 let syncRefundsFromStripeCharge: (typeof import("@/lib/payment-transactions"))["syncRefundsFromStripeCharge"];
 let decideLinkedRefundedTotalCents: (typeof import("@/lib/xero-inbound/linked-refunded-total"))["decideLinkedRefundedTotalCents"];
 let recountPaymentsSharingNote: (typeof import("@/lib/xero-inbound/shared-note-recount"))["recountPaymentsSharingNote"];
+let repairRefundedPaymentBusinessState: (typeof import("@/lib/xero-inbound/credit-note-repairs"))["repairRefundedPaymentBusinessState"];
 /** When a refund was made: after both migrations its writers read finished on this database. */
 let refundCreatedSeconds = 0;
 
 (RUN ? describe : describe.skip)(
-  "an edit's credit note two payments reach counts once, on its own booking's payment - real PostgreSQL (#5466)",
+  "a credit note two payments reach counts once: an edit's note on its own booking's payment, what its cap leaves out on the invoice it paid - real PostgreSQL (#5466)",
   { timeout: 60_000 },
   () => {
     let alerts: Array<{ errorType: string; errorMessage: string }> = [];
@@ -83,7 +96,7 @@ let refundCreatedSeconds = 0;
       const localIds = [...PAYMENTS, ...BOOKINGS, ...EDITS];
       await prisma.auditLog.deleteMany({ where: { OR: [{ targetId: { in: BOOKINGS } }, { entityId: { startsWith: P } }] } });
       await prisma.bookingEvent.deleteMany({ where: { bookingId: { in: BOOKINGS } } });
-      await prisma.xeroSyncOperation.deleteMany({ where: { OR: [{ localId: { in: localIds } }, { xeroObjectId: { startsWith: P } }] } });
+      await prisma.xeroSyncOperation.deleteMany({ where: { OR: [{ id: OPERATION }, { localId: { in: localIds } }, { xeroObjectId: { startsWith: P } }] } });
       await prisma.xeroObjectLink.deleteMany({ where: { OR: [{ localId: { in: localIds } }, { xeroObjectId: { startsWith: P } }] } });
       // #4627: the doors post journal batches bridged to these lines; release them first.
       await releaseBookingJournalForTeardown(prisma, BOOKINGS);
@@ -108,6 +121,7 @@ let refundCreatedSeconds = 0;
       ({ syncRefundsFromStripeCharge } = await import("@/lib/payment-transactions"));
       ({ decideLinkedRefundedTotalCents } = await import("@/lib/xero-inbound/linked-refunded-total"));
       ({ recountPaymentsSharingNote } = await import("@/lib/xero-inbound/shared-note-recount"));
+      ({ repairRefundedPaymentBusinessState } = await import("@/lib/xero-inbound/credit-note-repairs"));
 
       // Refunds made on this install since the refund ledger and the failed-later cutoff arrived. Read, never rewritten.
       const rows = await prisma.$queryRaw<Array<{ finished_at: Date | null }>>`
@@ -155,19 +169,24 @@ let refundCreatedSeconds = 0;
 
     // ---------------------------------------------------------------- fixtures
 
-    /** Both payments, $400 each and invoiced in Xero, each paid its own way; the edits that lowered A's and B's prices. */
-    async function seedPayments(sources: { A: "STRIPE" | "INTERNET_BANKING"; B: "STRIPE" | "INTERNET_BANKING" }) {
-      for (const [side, source] of [[A, sources.A], [B, sources.B]] as const) {
+    /**
+     * The payments, $400 each and invoiced in Xero, each paid its own way, and the edits that lowered A's and B's
+     * prices. A payment's `amountCents` is its invoice: where a note of A's paid $50 of B's invoice, B's member paid
+     * $350 in cash for B's $400.
+     */
+    async function seedPayments(sources: { A: Source; B: Source; C?: Source }) {
+      for (const [entry, source] of [[A, sources.A], [B, sources.B], [C, sources.C]] as const) {
+        if (!source) continue;
         await prisma.payment.create({
           data: {
-            id: side.payment, bookingId: side.booking, amountCents: PAID_CENTS, source, status: "SUCCEEDED", xeroInvoiceId: side.invoice,
-            ...(source === "STRIPE" ? { stripePaymentIntentId: side.intent } : {}),
+            id: entry.payment, bookingId: entry.booking, amountCents: PAID_CENTS, source, status: "SUCCEEDED", xeroInvoiceId: entry.invoice,
+            ...(source === "STRIPE" ? { stripePaymentIntentId: entry.intent } : {}),
           },
         });
         await prisma.paymentTransaction.create({
           data: {
-            id: `${side.payment}-txn`, paymentId: side.payment, kind: "PRIMARY", source, amountCents: PAID_CENTS, status: "SUCCEEDED",
-            createdAt: new Date(Date.UTC(2026, 4, 1)), ...(source === "STRIPE" ? { stripePaymentIntentId: side.intent } : {}),
+            id: `${entry.payment}-txn`, paymentId: entry.payment, kind: "PRIMARY", source, amountCents: PAID_CENTS, status: "SUCCEEDED",
+            createdAt: new Date(Date.UTC(2026, 4, 1)), ...(source === "STRIPE" ? { stripePaymentIntentId: entry.intent } : {}),
           },
         });
       }
@@ -179,45 +198,60 @@ let refundCreatedSeconds = 0;
     }
 
     /** A Stripe refund on a payment's charge, recorded through the `charge.refunded` sync (every refund on the charge). */
-    const stripeRefunded = (side: typeof A, refunds: Array<[string, number]>) =>
+    const stripeRefunded = (entry: typeof A, refunds: Array<[string, number]>) =>
       syncRefundsFromStripeCharge({
-        paymentIntentId: side.intent,
-        stripeChargeId: side.charge,
+        paymentIntentId: entry.intent,
+        stripeChargeId: entry.charge,
         refundedAmountCents: refunds.reduce((sum, [, cents]) => sum + cents, 0),
         refunds: refunds.map(([id, cents]) => ({
           id, object: "refund", amount: cents, currency: "nzd", status: "succeeded", reason: "requested_by_customer",
-          created: refundCreatedSeconds, charge: side.charge, payment_intent: side.intent, metadata: {},
+          created: refundCreatedSeconds, charge: entry.charge, payment_intent: entry.intent, metadata: {},
         })) as unknown as Stripe.Refund[] as never,
       });
 
-    /** An edit's credit note as the outbound writer links it, on the edit (its own booking's). */
+    /** An edit's credit note as the outbound writer links it, on the edit (its own booking's), as a reading leaves it. */
     const linkAsEditNote = (editId: string, noteId: string, cents: number) =>
       prisma.xeroObjectLink.create({
         data: {
           localModel: "BookingModification", localId: editId, xeroObjectType: "CREDIT_NOTE", xeroObjectId: noteId,
           xeroObjectNumber: `CN-${noteId}`, role: "MODIFICATION_CREDIT_NOTE", active: true,
-          metadata: { amountCents: cents },
+          metadata: { amountCents: cents, status: "AUTHORISED", total: cents / 100 },
+        },
+      });
+
+    /** An edit note's allocation to an invoice, as the inbound sync links it on the edit. */
+    const allocateEditNote = (editId: string, noteId: string, invoiceId: string, cents: number) =>
+      prisma.xeroObjectLink.create({
+        data: {
+          localModel: "BookingModification", localId: editId, xeroObjectType: "ALLOCATION", xeroObjectId: `${noteId}-alloc-${invoiceId}`,
+          role: "MODIFICATION_CREDIT_NOTE_ALLOCATION", active: true, metadata: { creditNoteId: noteId, invoiceId, amountCents: cents },
         },
       });
 
     /** A payment's own row for a note, with the note's amount and status as an inbound reading records them. */
-    const linkOnPayment = (paymentId: string, noteId: string, role: "REFUND_CREDIT_NOTE" | "ACCOUNT_CREDIT_NOTE", options: { active?: boolean; metadata?: object } = {}) =>
+    const linkOnPayment = (
+      paymentId: string,
+      noteId: string,
+      role: "REFUND_CREDIT_NOTE" | "ACCOUNT_CREDIT_NOTE",
+      options: { active?: boolean; cents?: number; metadata?: object } = {},
+    ) =>
       prisma.xeroObjectLink.create({
         data: {
           localModel: "Payment", localId: paymentId, xeroObjectType: "CREDIT_NOTE", xeroObjectId: noteId,
           xeroObjectNumber: `CN-${noteId}`, role, active: options.active ?? true,
-          metadata: options.metadata ?? { amountCents: SHARED_CENTS, status: "AUTHORISED", total: SHARED_CENTS / 100 },
+          metadata: options.metadata ?? { amountCents: options.cents ?? SHARED_CENTS, status: "AUTHORISED", total: (options.cents ?? SHARED_CENTS) / 100 },
         },
       });
 
-    /** The inbound reconcile of a note allocated in full to `invoiceId`, read from a fake Xero (no provider call). */
-    async function inbound(noteId: string, cents: number, invoiceId: string) {
+    /** The inbound reconcile of a note allocated to these invoices, read from a fake Xero (no provider call). */
+    async function inbound(noteId: string, cents: number, allocations: Array<[string, number]>) {
       xeroClock += 1;
+      const applied = allocations.reduce((sum, [, amount]) => sum + amount, 0);
       const note = {
         creditNoteID: noteId, creditNoteNumber: `CN-${noteId}`, status: "AUTHORISED", total: cents / 100,
-        appliedAmount: cents / 100, remainingCredit: 0,
+        appliedAmount: applied / 100, remainingCredit: (cents - applied) / 100,
         updatedDateUTC: new Date(Date.UTC(2026, 5, 1, 0, xeroClock)).toISOString(),
-        allocations: [{ invoice: { invoiceID: invoiceId }, amount: cents / 100 }],
+        allocations: allocations.map(([invoiceId, amount]) => ({ invoice: { invoiceID: invoiceId }, amount: amount / 100 })),
         payments: [],
       };
       const xero = { accountingApi: { getCreditNote: async () => ({ body: { creditNotes: [note] } }) } };
@@ -234,10 +268,17 @@ let refundCreatedSeconds = 0;
       }
     }
 
+    /** The recount with no note being synced, as a later note's event or a writer's recount runs it. */
+    const recount = async (paymentIds: string[]) =>
+      repairRefundedPaymentBusinessState({ creditNoteId: null, creditNote: {}, directPaymentIds: paymentIds, modificationRefundAmountsByPaymentId: new Map() });
+
+    const label = (id: string) => (id === A.payment ? "A" : id === B.payment ? "B" : "C");
+
+    /** Each seeded payment's stored refunded total. */
     const refunded = async () =>
       Object.fromEntries(
-        (await prisma.payment.findMany({ where: { id: { in: PAYMENTS } }, select: { id: true, refundedAmountCents: true } })).map((row) => [
-          row.id === A.payment ? "A" : "B",
+        (await prisma.payment.findMany({ where: { id: { in: PAYMENTS } }, select: { id: true, refundedAmountCents: true }, orderBy: { id: "asc" } })).map((row) => [
+          label(row.id),
           row.refundedAmountCents,
         ]),
       );
@@ -247,33 +288,34 @@ let refundCreatedSeconds = 0;
       const payments = await prisma.payment.findMany({
         where: { id: { in: PAYMENTS } },
         select: { id: true, bookingId: true, refundedAmountCents: true, source: true, xeroInvoiceId: true },
+        orderBy: { id: "asc" },
       });
       const decided = await decideLinkedRefundedTotalCents(prisma, payments);
-      return { A: decided.get(A.payment)?.cents, B: decided.get(B.payment)?.cents };
+      return Object.fromEntries(payments.map((payment) => [label(payment.id), decided.get(payment.id)?.cents]));
     }
 
-    // ---------------------------------------------------------------- proofs
+    // ---------------------------------------------------------------- D1: an edit's note counts on its own booking's payment
 
     it("MUTATION bank transfer: B's own edit note counts on B, never on A, whose stray refund row also names it", async () => {
       await seedPayments({ A: "INTERNET_BANKING", B: "INTERNET_BANKING" });
-      // N is B's edit note, allocated to B's invoice. A's row for it is one no current writer makes (before #4712, or by hand).
+      // N is B's edit note, allocated to B's invoice. A's row for it is one no current writer makes (a hand edit).
       await linkAsEditNote(EDIT_B, SHARED_NOTE, SHARED_CENTS);
       await linkOnPayment(A.payment, SHARED_NOTE, "REFUND_CREDIT_NOTE");
 
       // The note's own sync: the allocation write decides B under its Payment row, then the recount decides both.
-      await inbound(SHARED_NOTE, SHARED_CENTS, B.invoice);
+      await inbound(SHARED_NOTE, SHARED_CENTS, [[B.invoice, SHARED_CENTS]]);
       // main: { A: 5000, B: 5000 }; "a direct link outranks an allocation": { A: 5000, B: 0 }.
       expect(await refunded()).toEqual({ A: 0, B: SHARED_CENTS });
       expect(await linkedCents()).toEqual({ A: 0, B: SHARED_CENTS });
 
       // A later note of B's: B's recount reads N from the links, and A still never counts it.
       await linkAsEditNote(LATER_EDIT_B, LATER_NOTE, LATER_CENTS);
-      await inbound(LATER_NOTE, LATER_CENTS, B.invoice);
+      await inbound(LATER_NOTE, LATER_CENTS, [[B.invoice, LATER_CENTS]]);
       expect(await refunded()).toEqual({ A: 0, B: SHARED_CENTS + LATER_CENTS });
       expect(await linkedCents()).toEqual({ A: 0, B: SHARED_CENTS + LATER_CENTS });
 
       // N synced again changes nothing, and nothing alerted: no total fell below a refund recorded on it.
-      await inbound(SHARED_NOTE, SHARED_CENTS, B.invoice);
+      await inbound(SHARED_NOTE, SHARED_CENTS, [[B.invoice, SHARED_CENTS]]);
       expect(await refunded()).toEqual({ A: 0, B: SHARED_CENTS + LATER_CENTS });
       expect(alerts).toEqual([]);
     });
@@ -284,10 +326,10 @@ let refundCreatedSeconds = 0;
       await stripeRefunded(B, [["re_race_5466_b1", SHARED_CENTS]]);
       await linkAsEditNote(EDIT_B, SHARED_NOTE, SHARED_CENTS);
       await linkOnPayment(A.payment, SHARED_NOTE, "REFUND_CREDIT_NOTE");
-      await inbound(SHARED_NOTE, SHARED_CENTS, B.invoice);
+      await inbound(SHARED_NOTE, SHARED_CENTS, [[B.invoice, SHARED_CENTS]]);
       await stripeRefunded(B, [["re_race_5466_b1", SHARED_CENTS], ["re_race_5466_b2", LATER_CENTS]]);
       await linkAsEditNote(LATER_EDIT_B, LATER_NOTE, LATER_CENTS);
-      await inbound(LATER_NOTE, LATER_CENTS, B.invoice);
+      await inbound(LATER_NOTE, LATER_CENTS, [[B.invoice, LATER_CENTS]]);
 
       // main and "a direct link outranks an allocation" both read A's stray $50; the cap at Stripe's $0 hid it in the column.
       expect(await linkedCents()).toEqual({ A: 0, B: SHARED_CENTS + LATER_CENTS });
@@ -295,68 +337,48 @@ let refundCreatedSeconds = 0;
       expect(alerts.filter((alert) => alert.errorType === "refund-ledger-divergence")).toEqual([]);
     });
 
-    it("MUTATION card A and bank B: A's own edit note, allocated by hand to B's invoice, is A's; B never takes what A's cap leaves", async () => {
-      await seedPayments({ A: "STRIPE", B: "INTERNET_BANKING" });
-      // N is A's edit note, linked as A's refund note (the pre-#3993 shape), and Stripe recorded no refund on A.
-      // A treasurer allocated N to B's invoice in Xero: it paid part of what B's invoice owed, never refunded B.
-      await linkAsEditNote(EDIT_A, SHARED_NOTE, SHARED_CENTS);
-      await linkOnPayment(A.payment, SHARED_NOTE, "REFUND_CREDIT_NOTE");
-      await inbound(SHARED_NOTE, SHARED_CENTS, B.invoice);
-
-      // A's links read $50, held at the $0 Stripe recorded (#4444); B's read nothing. main: B $50.
-      expect(await linkedCents()).toEqual({ A: SHARED_CENTS, B: 0 });
-      expect(await refunded()).toEqual({ A: 0, B: 0 });
-    });
-
-    it("MUTATION card A and bank B: B's own edit note stays B's beside A's stray card refund row", async () => {
-      await seedPayments({ A: "STRIPE", B: "INTERNET_BANKING" });
-      await linkAsEditNote(EDIT_B, SHARED_NOTE, SHARED_CENTS);
-      await linkOnPayment(A.payment, SHARED_NOTE, "REFUND_CREDIT_NOTE");
-      await inbound(SHARED_NOTE, SHARED_CENTS, B.invoice);
-
-      // "A direct link outranks an allocation" gave B $0 and A's capped $0: the note counted nowhere.
-      expect(await linkedCents()).toEqual({ A: 0, B: SHARED_CENTS });
-      expect(await refunded()).toEqual({ A: 0, B: SHARED_CENTS });
-    });
-
-    it("MUTATION: B counts A's note by allocation until A's own row appears, then the direct-link writer's recount moves it to A", async () => {
+    it("MUTATION D1: A's edit note allocated by hand to B's invoice is A's, and a row on A turning on or off never moves it", async () => {
       await seedPayments({ A: "INTERNET_BANKING", B: "INTERNET_BANKING" });
-      // A's edit note, allocated by hand to B's invoice; no payment links it directly, so its allocation counts, as before #5466.
+      // No payment links it directly. Before D1, B counted it by its allocation until a row on A appeared.
       await linkAsEditNote(EDIT_A, SHARED_NOTE, SHARED_CENTS);
-      await inbound(SHARED_NOTE, SHARED_CENTS, B.invoice);
-      expect(await refunded()).toEqual({ A: 0, B: SHARED_CENTS });
+      await inbound(SHARED_NOTE, SHARED_CENTS, [[B.invoice, SHARED_CENTS]]);
+      expect(await refunded()).toEqual({ A: SHARED_CENTS, B: 0 });
+      expect(await linkedCents()).toEqual({ A: SHARED_CENTS, B: 0 });
 
-      // A's own row for it is switched on (as a refund-note link repair does), and the writer recounts after its commit.
+      // A's own row for it is switched on (as a pointer backfill or the Stripe repair does), and recounted: nothing moves.
       const row = await linkOnPayment(A.payment, SHARED_NOTE, "REFUND_CREDIT_NOTE");
       expect((await recountPaymentsSharingNote(SHARED_NOTE)).unsettledPaymentIds).toEqual([]);
       expect(await refunded()).toEqual({ A: SHARED_CENTS, B: 0 });
 
-      // And switched off again: the note is no payment's own row's, so its allocation counts on B once more.
+      // And off again (as the nightly cleanup does): still A's.
       await prisma.xeroObjectLink.update({ where: { id: row.id }, data: { active: false } });
       await recountPaymentsSharingNote(SHARED_NOTE);
-      expect(await refunded()).toEqual({ A: 0, B: SHARED_CENTS });
+      expect(await refunded()).toEqual({ A: SHARED_CENTS, B: 0 });
+      expect(alerts).toEqual([]);
+    });
+
+    it("MUTATION D1: a stray row on an unrelated payment C neither takes A's edit note nor stops A counting it", async () => {
+      await seedPayments({ A: "INTERNET_BANKING", B: "INTERNET_BANKING", C: "INTERNET_BANKING" });
+      // A's edit note, allocated by hand to B's invoice, with a stray row on C. Before D1 it counted on nobody.
+      await linkAsEditNote(EDIT_A, SHARED_NOTE, SHARED_CENTS);
+      await linkOnPayment(C.payment, SHARED_NOTE, "REFUND_CREDIT_NOTE");
+      await inbound(SHARED_NOTE, SHARED_CENTS, [[B.invoice, SHARED_CENTS]]);
+      expect(await refunded()).toEqual({ A: SHARED_CENTS, B: 0, C: 0 });
+      expect(await linkedCents()).toEqual({ A: SHARED_CENTS, B: 0, C: 0 });
     });
 
     it("MUTATION (one test of a counting row): a refund row turned off beside an active account-credit row counts nothing, in the note's sync and in a later recount alike", async () => {
       await seedPayments({ A: "INTERNET_BANKING", B: "INTERNET_BANKING" });
       // A's edit note, allocated by hand to B's invoice, as the inbound sync leaves its links. A's refund row was turned
-      // off by a repair (not a void); its account-credit row is still active. The refund row decides (#4288, #4347).
-      await prisma.xeroObjectLink.create({
-        data: {
-          localModel: "BookingModification", localId: EDIT_A, xeroObjectType: "CREDIT_NOTE", xeroObjectId: SHARED_NOTE,
-          role: "MODIFICATION_CREDIT_NOTE", active: true, metadata: { status: "AUTHORISED", total: SHARED_CENTS / 100 },
-        },
-      });
-      await prisma.xeroObjectLink.create({
-        data: {
-          localModel: "BookingModification", localId: EDIT_A, xeroObjectType: "ALLOCATION", xeroObjectId: `${SHARED_NOTE}-alloc-b`,
-          role: "MODIFICATION_CREDIT_NOTE_ALLOCATION", active: true,
-          metadata: { creditNoteId: SHARED_NOTE, invoiceId: B.invoice, amountCents: SHARED_CENTS },
-        },
-      });
+      // off by a repair (not a void); its account-credit row is still active. The refund row decides (#4288, #4347), so A's
+      // rows count nothing and A counts the note by its allocation, wherever it landed (D1).
+      await linkAsEditNote(EDIT_A, SHARED_NOTE, SHARED_CENTS);
+      await allocateEditNote(EDIT_A, SHARED_NOTE, B.invoice, SHARED_CENTS);
       await linkOnPayment(A.payment, SHARED_NOTE, "REFUND_CREDIT_NOTE", { active: false });
       await linkOnPayment(A.payment, SHARED_NOTE, "ACCOUNT_CREDIT_NOTE");
-      const { repairRefundedPaymentBusinessState } = await import("@/lib/xero-inbound/credit-note-repairs");
+      // And a note no edit raised, with the same two rows on A: it counts nothing, as #4347 reads the note being synced.
+      await linkOnPayment(A.payment, UNSHARED_NOTE, "REFUND_CREDIT_NOTE", { active: false, cents: LATER_CENTS });
+      await linkOnPayment(A.payment, UNSHARED_NOTE, "ACCOUNT_CREDIT_NOTE", { cents: LATER_CENTS });
 
       // The note's own sync's recount: A linked directly, B by its allocation.
       await repairRefundedPaymentBusinessState({
@@ -365,46 +387,210 @@ let refundCreatedSeconds = 0;
         directPaymentIds: [A.payment],
         modificationRefundAmountsByPaymentId: new Map([[B.payment, SHARED_CENTS]]),
       });
-      expect(await refunded()).toEqual({ A: 0, B: SHARED_CENTS });
-      // A later recount reads the note from the links. Before one test decided both: A $50, B $0.
-      await repairRefundedPaymentBusinessState({ creditNoteId: null, creditNote: {}, directPaymentIds: PAYMENTS, modificationRefundAmountsByPaymentId: new Map() });
-      expect(await refunded()).toEqual({ A: 0, B: SHARED_CENTS });
-      expect(await linkedCents()).toEqual({ A: 0, B: SHARED_CENTS });
+      expect(await refunded()).toEqual({ A: SHARED_CENTS, B: 0 });
+      // A later recount reads every note from the links: the same, and the unshared note's account row adds nothing (main: $30).
+      await recount(PAYMENTS.slice(0, 2));
+      expect(await refunded()).toEqual({ A: SHARED_CENTS, B: 0 });
+      expect(await linkedCents()).toEqual({ A: SHARED_CENTS, B: 0 });
     });
 
-    it("the read-only report lists the stored totals the rule would change, and changes none", async () => {
-      await seedPayments({ A: "INTERNET_BANKING", B: "INTERNET_BANKING" });
-      await linkAsEditNote(EDIT_B, SHARED_NOTE, SHARED_CENTS);
-      await linkOnPayment(A.payment, SHARED_NOTE, "REFUND_CREDIT_NOTE");
-      await inbound(SHARED_NOTE, SHARED_CENTS, B.invoice);
-      // The totals as the rule before #5466 left them: N's $50 on both.
-      await prisma.payment.update({ where: { id: A.payment }, data: { refundedAmountCents: SHARED_CENTS, status: "PARTIALLY_REFUNDED" } });
-
-      const { findSharedNoteOwnerChanges } = await import("@/lib/xero-shared-note-owner-report");
-      const report = await findSharedNoteOwnerChanges();
-      // B's $50 is its own; A's comes down to nothing at its next recount.
-      expect(report.changes.filter((change) => PAYMENTS.includes(change.paymentId))).toEqual([
-        {
-          paymentId: A.payment, bookingId: A.booking, source: "INTERNET_BANKING",
-          storedRefundedCents: SHARED_CENTS, decidedRefundedCents: 0, storedStatus: "PARTIALLY_REFUNDED", decidedStatus: "SUCCEEDED",
-          creditNoteIds: [SHARED_NOTE],
-        },
-      ]);
-      expect(await refunded()).toEqual({ A: SHARED_CENTS, B: SHARED_CENTS });
-      expect(alerts).toEqual([]);
-    });
-
-    it("a direct row whose amount can't be read counts nothing, so the allocation still counts the note once, on its own booking's B", async () => {
+    it("a direct row whose amount can't be read counts nothing, so B's own note still counts once, on B", async () => {
       await seedPayments({ A: "INTERNET_BANKING", B: "INTERNET_BANKING" });
       await linkAsEditNote(EDIT_B, SHARED_NOTE, SHARED_CENTS);
       await linkAsEditNote(LATER_EDIT_B, LATER_NOTE, LATER_CENTS);
-      await inbound(SHARED_NOTE, SHARED_CENTS, B.invoice);
-      await inbound(LATER_NOTE, LATER_CENTS, B.invoice);
+      await inbound(SHARED_NOTE, SHARED_CENTS, [[B.invoice, SHARED_CENTS]]);
+      await inbound(LATER_NOTE, LATER_CENTS, [[B.invoice, LATER_CENTS]]);
       expect(await linkedCents()).toEqual({ A: 0, B: SHARED_CENTS + LATER_CENTS });
 
       // A links it with no status or amount (a hand-resolved note): A counts nothing for it, and B keeps it.
       await linkOnPayment(A.payment, SHARED_NOTE, "REFUND_CREDIT_NOTE", { metadata: {} });
       expect(await linkedCents()).toEqual({ A: 0, B: SHARED_CENTS + LATER_CENTS });
+    });
+
+    // ---------------------------------------------------------------- D2: what a card anchor's cap leaves out
+
+    /**
+     * Card A's edit note N, linked as A's refund note, allocated by hand to bank B's invoice; Stripe refunded nothing
+     * on A, so A's cap keeps $0 of it and B counts the $50. Two orders of readings: A's row before N's sync, or N's
+     * sync first and A's row switched on later (as a pointer backfill does, recounting after it).
+     */
+    const D2_ORDERS = {
+      "A's row first": async () => {
+        await linkAsEditNote(EDIT_A, SHARED_NOTE, SHARED_CENTS);
+        await linkOnPayment(A.payment, SHARED_NOTE, "REFUND_CREDIT_NOTE");
+        await inbound(SHARED_NOTE, SHARED_CENTS, [[B.invoice, SHARED_CENTS]]);
+      },
+      "N's sync first": async () => {
+        await linkAsEditNote(EDIT_A, SHARED_NOTE, SHARED_CENTS);
+        await inbound(SHARED_NOTE, SHARED_CENTS, [[B.invoice, SHARED_CENTS]]);
+        expect(await refunded()).toEqual({ A: 0, B: SHARED_CENTS });
+        await linkOnPayment(A.payment, SHARED_NOTE, "REFUND_CREDIT_NOTE");
+        expect((await recountPaymentsSharingNote(SHARED_NOTE)).unsettledPaymentIds).toEqual([]);
+      },
+    } as const;
+
+    /** A's cancellation: Stripe refunds its $400 and its refund note is linked; A is recounted (and, after it, B). */
+    async function cancelA() {
+      await stripeRefunded(A, [["re_race_5466_a_cancel", PAID_CENTS]]);
+      await linkOnPayment(A.payment, CANCEL_NOTE_A, "REFUND_CREDIT_NOTE", { cents: PAID_CENTS });
+      expect((await recount([A.payment])).unsettledPaymentIds).toBeUndefined();
+    }
+
+    /** B's cancellation: the $350 its member paid in cash goes back by bank, under its refund note. */
+    async function cancelB() {
+      await linkOnPayment(B.payment, CANCEL_NOTE_B, "REFUND_CREDIT_NOTE", { cents: PAID_CENTS - SHARED_CENTS });
+      expect((await recount([B.payment])).unsettledPaymentIds).toBeUndefined();
+    }
+
+    /** Cash back: A's card refunds and B's bank refund, never the $50 note that only moved between invoices. */
+    const cashBack = async () =>
+      ((await prisma.paymentRefund.aggregate({ where: { paymentId: A.payment }, _sum: { amountCents: true } }))._sum.amountCents ?? 0) +
+      ((await prisma.xeroObjectLink.count({ where: { localId: B.payment, xeroObjectId: CANCEL_NOTE_B } })) > 0 ? PAID_CENTS - SHARED_CENTS : 0);
+
+    for (const [order, seed] of Object.entries(D2_ORDERS)) {
+      describe(`D2, card A and bank B, ${order}`, () => {
+        beforeEach(async () => {
+          await seedPayments({ A: "STRIPE", B: "INTERNET_BANKING" });
+          await seed();
+        });
+
+        it("MUTATION: A's links read the $50, its cap keeps none, and B counts it - never both, never neither", async () => {
+          expect(await linkedCents()).toEqual({ A: SHARED_CENTS, B: SHARED_CENTS });
+          expect(await refunded()).toEqual({ A: 0, B: SHARED_CENTS });
+        });
+
+        for (const [cancelled, cancel] of [
+          ["A then B", async () => { await cancelA(); await cancelB(); }],
+          ["B then A", async () => { await cancelB(); await cancelA(); }],
+        ] as const) {
+          it(`both cancelled (${cancelled}): the refunded totals equal the totals paid, and the cash back equals the $750 cash in`, async () => {
+            await cancel();
+            expect(await refunded()).toEqual({ A: PAID_CENTS, B: PAID_CENTS });
+            expect(await cashBack()).toBe(PAID_CENTS + PAID_CENTS - SHARED_CENTS);
+          });
+        }
+
+        it("B alone cancelled: B reads $50 refunded and its member gets back the $350 paid; A's $50 is the treasurer's to return by hand", async () => {
+          await cancelB();
+          expect(await refunded()).toEqual({ A: 0, B: PAID_CENTS });
+          expect(await cashBack()).toBe(PAID_CENTS - SHARED_CENTS);
+        });
+
+        it("A alone cancelled: A's card refund takes A to $400 and B keeps the $50 A's figure still cannot", async () => {
+          await cancelA();
+          expect(await refunded()).toEqual({ A: PAID_CENTS, B: SHARED_CENTS });
+        });
+      });
+    }
+
+    it("MUTATION (the follow-on recount): a card refund of the note recorded on A later takes it off B at A's next recount", async () => {
+      await seedPayments({ A: "STRIPE", B: "INTERNET_BANKING" });
+      await D2_ORDERS["A's row first"]();
+      expect(await refunded()).toEqual({ A: 0, B: SHARED_CENTS });
+      // The treasurer refunds A's $50 by card after all: A keeps the note now, so nothing is left over for B.
+      await stripeRefunded(A, [["re_race_5466_a_note", SHARED_CENTS]]);
+      // Only A is recounted; B follows it (`followSpills`), or B would keep $50 that A now holds too.
+      await recount([A.payment]);
+      expect(await refunded()).toEqual({ A: SHARED_CENTS, B: 0 });
+    });
+
+    // ---------------------------------------------------------------- the writers that turn a row on or off
+
+    /** Bank A's edit note, $50, $20 of it allocated to B's invoice (the rest held as credit), with A's own row for it. */
+    async function seedPartlyAllocatedNoteOnA(row: { metadata?: object } = {}) {
+      await seedPayments({ A: "INTERNET_BANKING", B: "INTERNET_BANKING" });
+      await linkAsEditNote(EDIT_A, SHARED_NOTE, SHARED_CENTS);
+      await allocateEditNote(EDIT_A, SHARED_NOTE, B.invoice, PART_CENTS);
+      await linkOnPayment(A.payment, SHARED_NOTE, "REFUND_CREDIT_NOTE", row);
+      await recount(PAYMENTS.slice(0, 2));
+      // By its row, A counts the whole $50; B, not its anchor, nothing.
+      expect(await refunded()).toEqual({ A: SHARED_CENTS, B: 0 });
+    }
+
+    it("MUTATION (writer: resolve withdrawal): a withdrawn hand-recorded row is recounted at once - A drops to the $20 the note paid", async () => {
+      const resolvedAt = new Date("2026-06-20T00:00:00.000Z");
+      await prisma.xeroSyncOperation.create({
+        data: {
+          id: OPERATION, direction: "OUTBOUND", entityType: "CREDIT_NOTE", operationType: "CREATE", status: "FAILED",
+          localModel: "Payment", localId: A.payment, manuallyResolvedAt: resolvedAt, xeroObjectType: "CREDIT_NOTE", xeroObjectId: SHARED_NOTE,
+        },
+      });
+      await seedPartlyAllocatedNoteOnA({ metadata: { amountCents: SHARED_CENTS, status: "AUTHORISED", total: SHARED_CENTS / 100, resolvedOperationId: OPERATION } });
+
+      const { withdrawResolveRecordingRefundNote } = await import("@/lib/xero-resolve-refund-note");
+      await expect(
+        withdrawResolveRecordingRefundNote({ operationId: OPERATION, paymentId: A.payment, resolvedAt, creditNoteId: SHARED_NOTE, previousXeroObjectType: null }),
+      ).resolves.toEqual({ sharedNoteRecountProblem: null });
+      // Without the withdrawal's recount A would keep the $50 until its next credit-note event.
+      expect(await refunded()).toEqual({ A: PART_CENTS, B: 0 });
+    });
+
+    it("MUTATION (writer: nightly canonical-link cleanup): a refund row it turns off is recounted at once", async () => {
+      await seedPartlyAllocatedNoteOnA();
+      const { cleanupStaleCanonicalXeroObjectLinks } = await import("@/lib/xero-hardening-canonical-links");
+      const result = await cleanupStaleCanonicalXeroObjectLinks();
+      expect(result.sharedNoteRecountProblems.filter((problem) => problem.creditNoteId.startsWith(P))).toEqual([]);
+      expect(await prisma.xeroObjectLink.count({ where: { localId: A.payment, xeroObjectId: SHARED_NOTE, active: true } })).toBe(0);
+      expect(await refunded()).toEqual({ A: PART_CENTS, B: 0 });
+    });
+
+    it("the Stripe refund-note link repair needs no recount: a row it switches back on moves no payment's figure", async () => {
+      // Card A's edit note, its row on A left off, the note paying $50 of bank B's invoice; Stripe refunded A's $50.
+      // The repair switches a row on only while A's notes stay within what Stripe refunded and A's total records, so A's
+      // card floor and cap keep the same figure either way and leave nothing over for B (D2). It recounts no one.
+      await seedPayments({ A: "STRIPE", B: "INTERNET_BANKING" });
+      await stripeRefunded(A, [["re_race_5466_a_edit", SHARED_CENTS]]);
+      await linkAsEditNote(EDIT_A, SHARED_NOTE, SHARED_CENTS);
+      await linkOnPayment(A.payment, SHARED_NOTE, "REFUND_CREDIT_NOTE", { active: false });
+      await inbound(SHARED_NOTE, SHARED_CENTS, [[B.invoice, SHARED_CENTS]]);
+      expect(await refunded()).toEqual({ A: SHARED_CENTS, B: 0 });
+
+      const { applyStripeRefundNoteLinkRepairs } = await import("@/lib/xero-refund-note-link-repair");
+      expect(await applyStripeRefundNoteLinkRepairs(CLUB_FORMAT_TEST, { paymentIds: [A.payment] })).toMatchObject({ appliedPayments: 1, reactivatedLinks: 1 });
+      expect(await prisma.xeroObjectLink.count({ where: { localId: A.payment, xeroObjectId: SHARED_NOTE, active: true } })).toBe(1);
+      // What any later recount decides is what is stored already.
+      await recount(PAYMENTS.slice(0, 2));
+      expect(await refunded()).toEqual({ A: SHARED_CENTS, B: 0 });
+      expect(await linkedCents()).toEqual({ A: SHARED_CENTS, B: 0 });
+    });
+
+    // ---------------------------------------------------------------- the report
+
+    it("the read-only report, run after the new figures were written, still lists each payment the rule changed with both figures", async () => {
+      await seedPayments({ A: "INTERNET_BANKING", B: "INTERNET_BANKING" });
+      // B's edit note with a stray row on A (main counted it on both) - synced after the deploy, so A already reads $0.
+      await linkAsEditNote(EDIT_B, SHARED_NOTE, SHARED_CENTS);
+      await linkOnPayment(A.payment, SHARED_NOTE, "REFUND_CREDIT_NOTE");
+      await inbound(SHARED_NOTE, SHARED_CENTS, [[B.invoice, SHARED_CENTS]]);
+      const before = await refunded();
+      expect(before).toEqual({ A: 0, B: SHARED_CENTS });
+
+      const { findSharedNoteOwnerChanges } = await import("@/lib/xero-shared-note-owner-report");
+      const report = await findSharedNoteOwnerChanges();
+      expect(report.changes.filter((change) => PAYMENTS.includes(change.paymentId))).toEqual([
+        {
+          paymentId: A.payment, bookingId: A.booking, source: "INTERNET_BANKING",
+          storedRefundedCents: 0, oldRuleRefundedCents: SHARED_CENTS, newRuleRefundedCents: 0,
+          storedStatus: "SUCCEEDED", oldRuleStatus: "PARTIALLY_REFUNDED", newRuleStatus: "SUCCEEDED",
+          creditNoteIds: [SHARED_NOTE],
+        },
+      ]);
+      // Read-only: nothing written, nothing alerted.
+      expect(await refunded()).toEqual(before);
+      expect(alerts).toEqual([]);
+    });
+
+    it("the report lists both sides of a hand allocation D1 moves: B loses A's note and A gains it", async () => {
+      await seedPayments({ A: "INTERNET_BANKING", B: "INTERNET_BANKING" });
+      await linkAsEditNote(EDIT_A, SHARED_NOTE, SHARED_CENTS);
+      await inbound(SHARED_NOTE, SHARED_CENTS, [[B.invoice, SHARED_CENTS]]);
+
+      const { findSharedNoteOwnerChanges } = await import("@/lib/xero-shared-note-owner-report");
+      const changes = (await findSharedNoteOwnerChanges()).changes.filter((change) => PAYMENTS.includes(change.paymentId));
+      expect(changes.map((change) => [label(change.paymentId), change.oldRuleRefundedCents, change.newRuleRefundedCents])).toEqual([
+        ["A", 0, SHARED_CENTS],
+        ["B", SHARED_CENTS, 0],
+      ]);
     });
   },
 );
