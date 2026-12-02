@@ -241,6 +241,42 @@ describe("AiConnectionsClient: the club's connections", () => {
     expect(screen.getByText("Ana Reid")).toBeTruthy();
   });
 
+  it("#5361: a failed second-page read drops page 1's connections and range", async () => {
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === "/api/admin/mcp/settings") return Response.json(SETTINGS);
+      const page = new URL(url, "https://club.example.test").searchParams.get("page");
+      if (page === "2") return Response.json({ error: "Unavailable" }, { status: 503 });
+      return Response.json({ connections: [CONNECTIONS[0]], page: 1, pageSize: 1, total: 2 });
+    });
+    await renderPage();
+    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+
+    expect(await screen.findByText("The connections could not be read. Reload the page to try again.")).toBeTruthy();
+    expect(screen.queryByText("Ana Reid")).toBeNull();
+    expect(screen.getByText("Page 2 of 2")).toBeTruthy();
+    expect(screen.queryByText(/^Showing /)).toBeNull();
+  });
+
+  it("#5361: a failed refresh after a disconnect drops the rows it can no longer vouch for", async () => {
+    let disconnected = false;
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url === "/api/admin/mcp/settings") return Response.json(SETTINGS);
+      if (init?.method === "DELETE") {
+        disconnected = true;
+        return Response.json({ ok: true });
+      }
+      if (disconnected) return Response.json({ error: "Unavailable" }, { status: 503 });
+      return Response.json({ connections: CONNECTIONS, page: 1, pageSize: 25, total: 2 });
+    });
+    await renderPage();
+    fireEvent.click(disconnect("Desk Helper for Ben Hale"));
+
+    expect(await screen.findByText("The connections could not be read. Reload the page to try again.")).toBeTruthy();
+    expect(screen.queryByText("Ana Reid")).toBeNull();
+    expect(screen.queryByText("Ben Hale")).toBeNull();
+    expect(screen.getByText("Page 1 of 1")).toBeTruthy();
+  });
+
   it("treats a connection that had already ended as gone", async () => {
     deleteStatus = 404;
     await renderPage();
