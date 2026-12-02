@@ -5,8 +5,8 @@
  * late capture with its own intent). An edit's hand-back records the edit's
  * own answer: raised for a dispute hold (#5151) it had a card, otherwise the
  * edit found no card to refund (`bookingHasCardToRefund`, #5212). A paid
- * cancel's own hand-back records `bookingHasCardToRefund`, the one rule, read
- * under the cancel's locks; a disputed one (#4911) has a card. A hand-back that
+ * cancel's own hand-back and an approved appeal's record `bookingHasCardToRefund`,
+ * the one rule, read under their locks; a disputed one (#4911) has a card. A hand-back that
  * had a card posts no bank refund line at its close, as before: Stripe knows
  * that payment.
  *

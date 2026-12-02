@@ -64,8 +64,8 @@ export async function paymentHasRefundableCardIntent(
  * organiser's combined payment, which holds the intent; the joiner's mirror
  * never has one of its own. An edit's settlement and quote label
  * (`editReductionRefundsToCard`), an edit financial review's route, a
- * hand-back's bank refund line (`handBackHasNoCardRefund`) and the refund
- * allocator's intentless row (`applyLocalRefundAllocation`) all ask it.
+ * hand-back's bank refund line (`handBackHasNoCardRefund`) and the one
+ * writer of the intentless row (`seedUnevidencedCardCapture`) all ask it.
  */
 export async function bookingHasCardToRefund(
   store: RefundableCardIntentReader,
