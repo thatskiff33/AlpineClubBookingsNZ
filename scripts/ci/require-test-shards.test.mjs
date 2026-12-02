@@ -702,6 +702,22 @@ describe("the gate for another matrix (--label/--count)", () => {
     expect(parseShardGateArgs(["--max-queue-minutes", "1", "--max-run-minutes", "1", "--upstream", "E2E app image", "--upstream", "E2E seeded database"]).upstream).toEqual(["E2E app image", "E2E seeded database"]);
   });
 
+  it("with four shards (#5671), passes only when shards 2, 3 and 4 all succeeded", () => {
+    const e4 = (index, status = "completed", conclusion = "success") => ({ name: `E2E shard (${index}/4)`, status, conclusion });
+    expect(classifyTestShardJobs([e4(2), e4(3), e4(4)], 4, "E2E shard", [], 2)).toEqual([]);
+    // Shard 1 green in the gate job plus 2 and 3 green is three of four: still waiting, never a pass.
+    expect(classifyTestShardJobs([e4(2), e4(3)], 4, "E2E shard", [], 2)).toEqual(["missing 4/4"]);
+    expect(classifyTestShardJobs([e4(2), e4(3), e4(4, "in_progress", null)], 4, "E2E shard", [], 2)).toEqual(["4/4 in_progress"]);
+    for (const conclusion of ["failure", "cancelled", "skipped", "timed_out"]) {
+      expect(() => classifyTestShardJobs([e4(2), e4(3), e4(4, "completed", conclusion)], 4, "E2E shard", [], 2)).toThrow(new RegExp(`4/4 completed as ${conclusion}`));
+    }
+    // A job still named for the old three-shard layout is refused, not ignored.
+    expect(() => classifyTestShardJobs([e4(2), e4(3), e4(4), e2e(3)], 4, "E2E shard", [], 2)).toThrow(/Unexpected E2E shard job name: E2E shard \(3\/3\)/);
+    // Nor is a matrix name GitHub never expanded, seen on a cancelled matrix job.
+    const unexpanded = { name: "E2E shard (${{ matrix.shard }}/4)", status: "completed", conclusion: "cancelled" };
+    expect(() => classifyTestShardJobs([e4(2), e4(3), e4(4), unexpanded], 4, "E2E shard", [], 2)).toThrow(/Unexpected E2E shard job name/);
+  });
+
   it("names the matrix in a timeout", async () => {
     let clock = 0;
     await expect(requireTestShards({
@@ -758,7 +774,7 @@ describe("Vitest shard partition on the actual repository", () => {
 
 // #4397: e2e.yml's two required checks run browsers themselves (shard 1, and
 // the multi-lodge project), wait for their inputs in a step rather than a
-// `needs:`, and `Playwright E2E` also gates shards 2 and 3. Pinned the way
+// `needs:`, and `Playwright E2E` also gates shards 2 to 4 (#5671). Pinned the way
 // `verify` is above: a change that lets one go green without its tests
 // passing must fail here, not on a merged pull request.
 describe("e2e.yml's required jobs, their shards and the run action", () => {
@@ -792,7 +808,7 @@ describe("e2e.yml's required jobs, their shards and the run action", () => {
   });
 
   it("runs shard 1 and the multi-lodge project with exactly their own settings", () => {
-    expect(e2e.jobs.playwright.env.E2E_SHARD).toBe("1/3");
+    expect(e2e.jobs.playwright.env.E2E_SHARD).toBe("1/4");
     expect(e2e.jobs.playwright.env.E2E_MULTI_LODGE).toBeUndefined();
     expect(runStep(e2e.jobs.playwright).with["playwright-args"]).toBeUndefined();
     expect(e2e.jobs["multi-lodge"].env.E2E_MULTI_LODGE).toBe("1");
@@ -800,17 +816,22 @@ describe("e2e.yml's required jobs, their shards and the run action", () => {
     expect(runStep(e2e.jobs["multi-lodge"]).with["playwright-args"]).toBe("--project=multi-lodge");
   });
 
-  it("Playwright E2E gates exactly shards 2 and 3, failing at once on an upstream failure", () => {
+  it("Playwright E2E gates exactly shards 2 to 4, failing at once on an upstream failure", () => {
     const gateStep = e2e.jobs.playwright.steps.find((step) => step.run?.startsWith("node scripts/ci/require-test-shards.mjs"));
     expect(gateStep?.if).toBeUndefined();
     expect(gateStep?.["continue-on-error"]).toBeUndefined();
     expect(e2e.jobs.playwright.steps.indexOf(gateStep)).toBeGreaterThan(e2e.jobs.playwright.steps.indexOf(runStep(e2e.jobs.playwright)));
     const options = parseShardGateArgs(gateStep.run.replace("node scripts/ci/require-test-shards.mjs", "").match(/"[^"]*"|\S+/g).map((arg) => arg.replace(/^"|"$/g, "")));
-    expect(options).toMatchObject({ label: "E2E shard", count: 3, from: 2 });
+    // #5671: four shards. Every place that names the count says the same
+    // one, so the gate waits for exactly the matrix jobs that exist, and the
+    // jobs together run every shard from 1 to the count once.
+    expect(options).toMatchObject({ label: "E2E shard", count: 4, from: 2 });
+    const { count } = options;
     expect(options.upstream).toEqual(upstreamNames);
-    expect(shards.name).toBe("E2E shard (${{ matrix.shard }}/3)");
-    expect(shards.strategy.matrix.shard.map(Number)).toEqual([2, 3]);
-    expect(shards.env.E2E_SHARD).toBe("${{ matrix.shard }}/3");
+    expect(e2e.jobs.playwright.env.E2E_SHARD).toBe(`1/${count}`);
+    expect(shards.name).toBe(`E2E shard (${"${{ matrix.shard }}"}/${count})`);
+    expect(shards.strategy.matrix.shard.map(Number)).toEqual(Array.from({ length: count - 1 }, (_, i) => i + 2));
+    expect(shards.env.E2E_SHARD).toBe(`${"${{ matrix.shard }}"}/${count}`);
     expect(shards.if).toBeUndefined();
     expect(shards["continue-on-error"]).toBeUndefined();
     expect(shards.strategy["fail-fast"]).toBe("false");

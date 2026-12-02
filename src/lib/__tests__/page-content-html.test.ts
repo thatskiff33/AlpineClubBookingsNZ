@@ -273,18 +273,18 @@ describe("sanitizePageContentHtml — display img-src restriction (issue #161)",
   });
 });
 
-describe("sanitizePageContentHtml — underPageHeading (#4951)", () => {
+describe("sanitizePageContentHtml — headingPlacement underPageTitle (#4951)", () => {
   it("renders an author's h1 as an h2 and leaves every other heading alone", () => {
     expect(
       sanitizePageContentHtml("<h1>Big</h1><h2>Two</h2><h3>Three</h3>", {
-        underPageHeading: true,
+        headingPlacement: "underPageTitle",
       }),
     ).toBe("<h2>Big</h2><h2>Two</h2><h3>Three</h3>");
   });
 
   it("keeps the class an author gave the heading", () => {
     expect(
-      sanitizePageContentHtml('<h1 class="lead">Big</h1>', { underPageHeading: true }),
+      sanitizePageContentHtml('<h1 class="lead">Big</h1>', { headingPlacement: "underPageTitle" }),
     ).toBe('<h2 class="lead">Big</h2>');
   });
 
@@ -295,12 +295,88 @@ describe("sanitizePageContentHtml — underPageHeading (#4951)", () => {
   it("keeps the link and image rewrites, and still strips scripts", () => {
     const html = sanitizePageContentHtml(
       '<h1>Hi</h1><a href="https://example.test">x</a><img src="https://example.test/a.png"><script>alert(1)</script>',
-      { underPageHeading: true },
+      { headingPlacement: "underPageTitle" },
     );
     expect(html).toContain("<h2>Hi</h2>");
     expect(html).toContain('rel="noopener noreferrer"');
     expect(html).toContain('alt="a"');
     expect(html).not.toContain("script");
+  });
+});
+
+describe("sanitizePageContentHtml — headingPlacement underSectionTitle (#5345)", () => {
+  const underSection = (html: string) =>
+    sanitizePageContentHtml(html, { headingPlacement: "underSectionTitle" });
+
+  it("puts a document that starts at Heading 1 at h3, deeper levels in step", () => {
+    expect(underSection("<h1>One</h1><h2>Two</h2><h3>Three</h3>")).toBe(
+      "<h3>One</h3><h4>Two</h4><h5>Three</h5>",
+    );
+  });
+
+  it("puts a document that starts at Heading 2 at h3, so no level is skipped", () => {
+    expect(underSection("<h2>Sub</h2><h3>Below</h3><h2>Next</h2>")).toBe(
+      "<h3>Sub</h3><h4>Below</h4><h3>Next</h3>",
+    );
+  });
+
+  it("leaves a document that starts at Heading 3 where it is", () => {
+    expect(underSection("<h3>Third</h3><h4>Fourth</h4>")).toBe(
+      "<h3>Third</h3><h4>Fourth</h4>",
+    );
+  });
+
+  it("keeps the gap an author wrote as one gap, not two", () => {
+    expect(underSection("<h1>Top</h1><p>x</p><h3>Deep</h3>")).toBe(
+      "<h3>Top</h3><p>x</p><h5>Deep</h5>",
+    );
+  });
+
+  it("reads the shallowest heading of a very large document without overflowing the stack", () => {
+    // 130,000 headings: spreading one argument per heading into Math.min throws
+    // a RangeError at this size, which would fail every read of that document.
+    const html = "<h2>x</h2>".repeat(130_000);
+    const out = underSection(html);
+    expect(out.startsWith("<h3>x</h3>")).toBe(true);
+    expect(out).not.toContain("<h2>");
+  }, 60_000);
+
+  it("clamps every heading deeper than h6 at h6", () => {
+    expect(
+      underSection(
+        "<h1>One</h1><h2>Two</h2><h3>Three</h3><h4>Four</h4><h5>Five</h5><h6>Six</h6>",
+      ),
+    ).toBe(
+      "<h3>One</h3><h4>Two</h4><h5>Three</h5><h6>Four</h6><h6>Five</h6><h6>Six</h6>",
+    );
+  });
+
+  it("leaves a document with no headings unchanged", () => {
+    expect(underSection("<p>Just text</p>")).toBe("<p>Just text</p>");
+  });
+
+  it("keeps the class an author gave the heading and still strips scripts", () => {
+    expect(underSection('<h2 class="lead">Sub</h2><script>alert(1)</script>')).toBe(
+      '<h3 class="lead">Sub</h3>',
+    );
+  });
+
+  it("strips handlers and styles from an upper-case heading and drops an unknown h7", () => {
+    expect(underSection('<H1 onclick="x" style="y">A</H1><h7>B</h7>')).toBe(
+      "<h3>A</h3>B",
+    );
+  });
+
+  it("drops a namespaced heading tag but keeps its text", () => {
+    expect(underSection("<svg:h1>N</svg:h1><h2>Real</h2>")).toBe("N<h3>Real</h3>");
+  });
+
+  it("never reads heading-shaped text or attribute values as a heading", () => {
+    expect(
+      underSection('<p>&lt;h1&gt; text</p><img src="https://example.test/a.png" alt="<h1>"><h2>Real</h2>'),
+    ).toBe(
+      '<p>&lt;h1&gt; text</p><img src="https://example.test/a.png" alt="&lt;h1&gt;" /><h3>Real</h3>',
+    );
   });
 });
 

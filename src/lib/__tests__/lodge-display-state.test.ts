@@ -110,7 +110,7 @@ import { parseDateOnly } from "@/lib/date-only";
 import { lodgeNullTolerantScope } from "@/lib/lodges";
 
 import {
-  expectStoredHeadingOneDemoted,
+  expectStoredHeadingsNested,
   storedInstructionWithH1,
 } from "./support/stored-heading-one";
 import { stripComments } from "./support/strip-comments";
@@ -1069,7 +1069,7 @@ describe("buildDisplayState privacy matrix", () => {
 });
 
 describe("buildDisplayState rules (#5345, INV-PUB-006)", () => {
-  it("hands the wall an author's h1 demoted, through the real instructions reader", async () => {
+  it("hands the wall an author's h1 and h2 nested under the card title, through the real instructions reader", async () => {
     // The rules card draws this HTML as it arrives, so the state must carry
     // the reader's HTML and never the stored HTML.
     const reader = (await vi.importActual(
@@ -1082,7 +1082,7 @@ describe("buildDisplayState rules (#5345, INV-PUB-006)", () => {
     const state = await buildDisplayState("lodge-a");
 
     expect(state?.rules).toHaveLength(3);
-    expectStoredHeadingOneDemoted(state?.rules?.[0]?.html ?? "");
+    expectStoredHeadingsNested(state?.rules?.[0]?.html ?? "");
   });
 });
 
