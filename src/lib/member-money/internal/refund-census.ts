@@ -14,7 +14,7 @@ import { cardReceiptLine, closeWithdrawnRefundFamily, familyRefundPayable, planR
   type RefundFamilyClose } from "./refund-family";
 import { refundFamilyKey, type ApplicationState } from "./application-state";
 import { lockedRefundBooking } from "./refund-obligations";
-import { compareOrdinal } from "../../ordinal-order";
+import { compareOrdinal } from "@/lib/ordinal-order";
 import { classifyHandBacks, readBookingHandBackJournal } from "./hand-back-census";
 import { eventPosted } from "./booking-journal-read";
 
@@ -213,6 +213,9 @@ async function readUnbalancedRefundFamilies(tx: Db, state: ApplicationState): Pr
   return found;
 }
 
+/** The reason on every close the owner's repair posts, so the journal tells it from a withdrawal door's own close. */
+const REPAIR_REASON = "Owner repair (#5438): a refund debt withdrawn whole after a member merge, closed on the survivor";
+
 /**
  * #5438 REPAIR, owner-run (`member-money:refund-reservations --repair-refund-families`, through
  * `repairRefundFamilies`): close each family of the booking that was withdrawn whole after a merge on the survivor
@@ -222,9 +225,6 @@ async function readUnbalancedRefundFamilies(tx: Db, state: ApplicationState): Pr
  * under them. Idempotent by event key: a second run, or a family the doors already closed, posts nothing. A family
  * the census lists as not repairable is never touched. Returns the closes posted.
  */
-/** The reason on every close the owner's repair posts, so the journal tells it from a withdrawal door's own close. */
-const REPAIR_REASON = "Owner repair (#5438): a refund debt withdrawn whole after a member merge, closed on the survivor";
-
 export async function repairBookingRefundFamilies(tx: Db, context: BookingJournalContext, bookingId: string): Promise<RefundFamilyClose[]> {
   if (isBookingJournalInactive(context)) return [];
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;

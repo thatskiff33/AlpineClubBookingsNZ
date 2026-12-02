@@ -137,7 +137,7 @@ const DOORS: Record<string, string> = {
   "scripts/member-money-refund-reservations.ts": "dry-run-first refund census; exact reconciliation of reservations",
   "src/lib/card-refund-reservation-operator.ts": "the owner's audited OPERATOR release of a reservation nothing can answer",
   // #5438: the owner-run repair closing each refund family withdrawn whole after a member merge, one booking per transaction.
-  "src/lib/refund-family-repair.ts": "the owner's audited OPERATOR close of a refund family a whole withdrawal left unbalanced after a merge",
+  "src/lib/refund-family-repair.ts": "the owner's audited close (posted as OFFICER) of a refund family a whole withdrawal left unbalanced after a merge",
   // #4516 review L1: a superseded intent's first request, answered to its open reservation by the one cash writer.
   "src/lib/superseded-first-request-answer.ts": "the one cash writer answering a superseded row's first request to its open reservation",
 

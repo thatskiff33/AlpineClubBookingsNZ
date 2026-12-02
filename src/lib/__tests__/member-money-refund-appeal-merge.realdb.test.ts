@@ -69,7 +69,7 @@ vi.mock("@/lib/member-money/doors", async (importOriginal) => {
 
 /**
  * #5438: pauses for the repair races, pass-throughs unless a case arms them. "closePost:<booking>" sits after a family's
- * close has read its tip's net under the caller's locks and before it posts; "repairLocked:<booking>" after the repair
+ * close has read every member's net under the caller's locks and before it posts; "repairLocked:<booking>" after the repair
  * holds `lock(1)` and the booking row (it is the only caller of the exported `lockedRefundBooking`).
  */
 /** Bookings whose close the journal is made to refuse (the repair run carries on past one). */
