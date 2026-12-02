@@ -3125,6 +3125,7 @@ straight after one.
 | Variable                | Description                                              |
 | ----------------------- | -------------------------------------------------------- |
 | `STAGING_HTTP_PORT`     | Host port for the staging app.                           |
+| `STAGING_HTTP_BIND`     | Host address the staging app port listens on. Default `127.0.0.1` (this machine only); set `0.0.0.0` or one interface's address to reach staging from another computer. |
 | `STAGING_POSTGRES_PORT` | Host port for the staging PostgreSQL service.            |
 | `STAGING_APP_URL`       | Base URL for staging checks.                             |
 | `STAGING_CADDY_SITE`    | Caddy site address for local staging.                    |
