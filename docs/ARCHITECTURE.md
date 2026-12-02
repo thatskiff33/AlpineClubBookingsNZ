@@ -2053,16 +2053,20 @@ today: pending filters (the maintenance queue's are Open and In progress) read o
 wherever the screen keeps its filter there (not the deletion-request queues,
 the policy exceptions tab, the maintenance queue or the send history, which keep
 it in memory), a slower read for a page
-the officer has left never replaces the list, rows and the range line show
-only once the page asked for is received (`showsPage`), so a failed read never
-leaves another page's rows (#5361), the pager stays mounted through a
+the officer has left never replaces the list, rows render only through the
+hook's `rowsFor` and the range line shows only once the page asked for is
+received, and every failed list read is reported with `fail`, so a failed read
+or refresh never leaves rows the screen could not read (#5361; the one
+exception, a refresh straight after a recorded decision, is stated on the
+hook), the pager stays mounted through a
 read so keyboard focus survives a page change, and a focused `bookingId=` /
 `requestId=` link pins its record when it is off the page (approvals, change
 requests and public requests, the queues that read a record by id). The
 policy exceptions queue merges two tables, so it counts each and reads each only
 to the end of the page asked for: its total is exact.
 `admin-queue-pagination-census.test.ts` fails a client file that reads a capped
-queue route without the hook and the pager. The other paged admin lists
+queue route without the hook and the pager, or that renders rows other than
+through `rowsFor`. The other paged admin lists
 (bookings, members, payments, subscriptions, waitlist, audit log, Xero inbound
 events and operations, promo redemptions) page through their own state rather
 than the hook, show the range line once the list has more than one page, and
