@@ -399,7 +399,7 @@ Prefix `INV-PAY`.
 | `INV-PAY-167` | Overpayment-backed credit is allocated at spend, handed back at restore |
 | `INV-PAY-168` | A refused overpayment spend or return stops for finance, flagged |
 | `INV-PAY-169` | A dead card refund no button settles gets a written developer repair |
-| `INV-PAY-170` | An edit hand-back with no Stripe record closes by Mark paid back |
+| `INV-PAY-171` | An edit hand-back with no Stripe record closes by Mark paid back |
 | `INV-PAY-031` | Organiser-pays settlement applies only if payment matches the settleable children |
 | `INV-PAY-032` | Group children confirmed before payment have a reaper releasing beds and notifying |
 | `INV-PAY-033` | Reverted group children end terminally: a second reap window cancels once |

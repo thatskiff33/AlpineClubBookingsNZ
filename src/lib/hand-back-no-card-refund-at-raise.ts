@@ -1,5 +1,5 @@
 /**
- * #5290 (`INV-PAY-170`, review of PR #5650): WHETHER A HAND-BACK WAS RAISED
+ * #5290 (`INV-PAY-171`, review of PR #5650): WHETHER A HAND-BACK WAS RAISED
  * BECAUSE NO CARD REFUND COULD CARRY ITS MONEY, written on the task when it is
  * raised so its close does not re-read a card that may have appeared since (a
  * late capture with its own intent). An edit's hand-back records the edit's
