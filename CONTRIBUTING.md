@@ -461,10 +461,14 @@ skips its artifacts read until a job that uploads them has started. Every
 waiting gate in every concurrent run shares the repository's `GITHUB_TOKEN`
 budget ([GitHub: 1,000 requests an hour per repository](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api#primary-rate-limit-for-github_token-in-github-actions)),
 so this lowers the chance of a rate-limit refusal on a backlog day, but does
-not rule it out. Two costs were accepted: a job that ends after the first
+not rule it out. Three costs were accepted: a job that ends after the first
 minutes is seen up to one slow interval later, which adds up to a minute to
-`verify`'s finish; and when GitHub asks for a long wait the gate sleeps it in
-one go, so a job that fails meanwhile is reported only when the sleep ends.
+`verify`'s finish; `Playwright E2E` and `E2E multi-lodge` wait for their image
+and database artifacts on the same schedule
+(`.github/actions/e2e-run/action.yml`), so each can start its suite up to one
+slow interval after the artifacts appear, holding its runner meanwhile; and
+when GitHub asks for a long wait the gate sleeps it in one go, so a job that
+fails meanwhile is reported only when the sleep ends.
 
 **The PR-body gates read the description from a file, never an environment
 variable** (#4053). `verify` writes `.pull_request.body` from
