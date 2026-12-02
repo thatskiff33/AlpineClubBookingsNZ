@@ -67,6 +67,22 @@ templates here. Each tells officers that an email a member was owed did not
 reach them and will not be sent automatically. Set one to *Do not email* and
 that email is still dropped, but nobody is told.
 
+**Confirm pending guests now** asks whether to email the member (#5470). When
+the booking's saved card is charged, **Confirm and email member** sends the
+member one booking confirmation, whether the officer's click or Stripe's
+payment notice finishes the booking. **Confirm without emailing** sends none,
+and that holds for the charge the officer started even when it finishes after
+the click (the card network still processing it, or a lost reply). It is
+dropped, and the member confirmed as usual, when the member has to complete the
+payment themselves: their bank asks them to approve it, or they pay through
+their own payment link or the booking's payment page. A later officer who confirms the same
+charge with **Confirm and email member** also drops it. A click that only
+picks up a payment it did not start, such as the member's own payment already
+in progress on that card, never stops that member's confirmation. One limit:
+if the click finds an earlier charge on the booking still going through and
+uses it instead of charging again, **Confirm without emailing** may not hold
+for it. These are not delivery rules and are not set on this page.
+
 ### Bulk email categories
 
 Delivery rules govern automated emails. Bulk email that an admin sends —

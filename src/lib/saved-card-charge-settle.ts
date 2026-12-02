@@ -372,6 +372,15 @@ async function keepExistingRow(
     },
   });
   // Only an attempt row that never got its intent is ours to remove.
+  // #5470 stated limit: an officer's "do not notify" on the removed attempt row
+  // is not carried onto the kept row, so the settle of the kept intent reads
+  // that row's own flag (false unless an earlier officer set it). It is not
+  // copied because the kept row may be a charge the member completed
+  // themselves after it was handed to them (a 3DS approval through their pay
+  // door), which leaves no trace on the row, and the decision on #5470 says
+  // the member is then confirmed. With "do not notify" the member is emailed
+  // if the webhook settles the kept intent first, not if the officer's route
+  // does (docs/STATE_MACHINES.md, Email Retry Lifecycle).
   await store.paymentTransaction.deleteMany({
     where: { id: attemptRowId, stripePaymentIntentId: null },
   });

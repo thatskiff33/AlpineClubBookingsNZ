@@ -4889,13 +4889,30 @@ charge the officer started whatever happens to their claim: Stripe answering
 `processing`, a timed-out call that did charge the card, or a stopped request
 the confirm-pending job's recovery hands back each releases the claim, and a
 later capture of that charge, by the webhook or a replay of the same attempt,
-still sends nothing. It is cleared only when the payment passes to the member,
-by one writer (`handPaidConfirmationToMember`), in the same transaction as the
-write that does so: the attempt's answer recorded as needing the member
-(`requires_action`, `requires_payment_method`, `requires_confirmation`), or the
-member's own pay door (their payment link, or `/pay`) handing them that intent.
-The member's payment is then confirmed as usual (lane decision on #5470,
-2 Dec 2026). After its commit each door runs the one
+still sends nothing. "Do not notify" is set only on a fresh attempt the
+officer's click created. A click that replays an earlier charge (another
+officer's or the job's attempt, the member's own `/pay` or link intent on the
+same card, or an attempt already handed to the member) never sets it, and the
+route's own settle then lets that row's flag decide, as the webhook's does, so a
+member who paid themselves is confirmed whichever settles. The choice is
+cleared in two ways. When the payment passes to the member
+(`handPaidConfirmationToMember`): the attempt's answer recorded as needing the
+member (`requires_action`, `requires_payment_method`, `requires_confirmation`),
+in the transaction that records it; or the member's own pay door (their
+payment link, or `/pay`) handing them that intent, a write on its own. The
+member's payment is then confirmed as usual (lane decision on #5470,
+2 Dec 2026). And when a later officer clicks on the same charge with "notify"
+on (`recordPaidConfirmationChoice`): the later officer's "notify" overrides an
+earlier "do not notify"; a later "do not notify" never overrides an earlier
+"notify". One stated limit: when the officer's click finds that an earlier
+attempt it ended is still processing or has captured, it settles with that
+earlier intent and removes its own attempt row, so the choice is not carried
+(`keepExistingRow`). With "do not notify", the member is then emailed if the
+webhook settles that intent first and not if the officer's route does. The
+choice is not copied onto the earlier row because the app cannot tell whether
+the member completed that earlier charge themselves (for example by approving
+it with their bank after the pay door handed it to them), which the decision
+says earns them a confirmation. After its commit each door runs the one
 sequence `queueInvoiceAndDeliverPaidConfirmation`, as does the confirm-pending
 job's zero-balance confirmation (below): it queues the booking's Xero invoice
 first and then delivers the marker (the invoice queue is one outbox row, then

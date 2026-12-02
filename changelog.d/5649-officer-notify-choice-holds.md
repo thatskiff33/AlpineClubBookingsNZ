@@ -13,7 +13,12 @@
   click, for example when the card network is still processing it. It is
   dropped only when the member has to complete the payment themselves (their
   bank asks them to approve it, or they pay through their own payment link),
-  and the member is then confirmed as usual. Nothing
+  and the member is then confirmed as usual, or when a later officer confirms
+  the same charge with "notify" on. An officer's click that only picks up a
+  payment it did not start, such as the member's own payment already in
+  progress on that card, never stops the member's confirmation. One limit:
+  when the click finds an earlier charge still going through and uses it
+  instead of charging again, "do not notify" may not hold for it. Nothing
   about what is charged, recorded or sent to Xero changes.
 
   This release adds one column to payment records, false for every existing

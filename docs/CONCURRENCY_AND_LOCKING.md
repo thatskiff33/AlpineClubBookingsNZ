@@ -6623,17 +6623,22 @@ The officer's confirm-pending-guests charge asks for it too, when the officer
 chose to notify (#5470). Its "do not notify" has to reach the Stripe webhook,
 which may settle the same charge first, so the route stamps the choice on the
 attempt row (`PaymentTransaction.paidConfirmationWithheld`,
-`recordPaidConfirmationChoice`): one update by primary key inside its claim
-transaction, after `beginSavedCardChargeAttempt` and before Stripe is called,
-under the `lock(1)` and lodge key the claim already holds. Before the insert
+`recordPaidConfirmationChoice`): at most one update by primary key inside its
+claim transaction, after `beginSavedCardChargeAttempt` and before Stripe is
+called, under the `lock(1)` and lodge key the claim already holds. "Do not
+notify" sets the flag only on a fresh attempt; on a replayed row it writes
+nothing. "Notify" is a guarded clear on either kind, so a later officer's
+"notify" overrides an earlier "do not notify" on the same charge. Before the insert
 above, the settle reads that column from the row of the intent it settles (one
 read by the unique intent id, under the same keys) and on true writes no marker.
 The claim and the settle both hold `lock(1)`, so a settle reads either the
 choice or a booking that is no longer PENDING, whose claim then fails and
 charges nothing. A released or recovered claim leaves the choice on the
-attempt (`releaseSavedCardChargeClaim` writes no payment row). Its one clear,
-`handPaidConfirmationToMember`, is a guarded `updateMany` of a single row
-(`paidConfirmationWithheld: true` in the `WHERE`), in the write that hands the
+attempt (`releaseSavedCardChargeClaim` writes no payment row). It has two
+clears, both the same guarded `updateMany` of a single row
+(`paidConfirmationWithheld: true` in the `WHERE`): the later officer's
+"notify" above, inside the claim transaction; and
+`handPaidConfirmationToMember`, with the write that hands the
 payment to the member: inside `settleSavedCardChargeAttempt`'s transaction,
 under the Payment row lock and, on a locked release, the caller's `lock(1)`
 and lodge key, when the answer recorded needs the member; or alone, by the
