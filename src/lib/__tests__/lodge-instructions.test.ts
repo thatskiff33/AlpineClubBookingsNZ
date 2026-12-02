@@ -484,7 +484,7 @@ describe("sanitiser round-trip", () => {
     const documents = await getSanitizedLodgeInstructions();
     expect(documents).toHaveLength(3);
     expect(documents[0].key).toBe("OPEN");
-    expect(documents[0].contentHtml).toBe("<h4>Open</h4><p>Shutters</p>");
+    expect(documents[0].contentHtml).toBe("<h3>Open</h3><p>Shutters</p>");
     // Missing rows still produce empty documents for the other keys.
     expect(documents[1].contentHtml).toBe("");
     expect(documents[2].contentHtml).toBe("");

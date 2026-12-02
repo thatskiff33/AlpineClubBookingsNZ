@@ -894,8 +894,10 @@ Stated limits:
 Static fix, the owner's three decisions of 22 Nov 2026 on #5345.
 
 - **Lodge instructions.** Each screen shows a document under a level-2 section
-  title, so an author's headings now nest below it: Heading 1 renders as a
-  level-3 heading, Heading 2 as level 4, and so on to level 6. The screens are
+  title, so an author's headings now nest below it: the shallowest heading the
+  document uses renders as level 3 and deeper ones follow in step, clamped at
+  level 6. A document that starts at Heading 2 skips no level, and a gap the
+  author wrote (Heading 1 then Heading 3) stays one gap. The screens are
   `/lodge-instructions`, `/hut-leader-instructions`, the lodge kiosk and the
   lobby display's rules card. The kiosk's "Lodge Instructions" title, before
   only a styled button, is now a level-2 heading with the toggle inside it. The

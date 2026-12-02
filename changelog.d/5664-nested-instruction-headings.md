@@ -3,7 +3,8 @@
   the lodge instructions now shows one level below the section title it belongs
   to ("Opening the Lodge" and the others), and a Heading 2 one level below that,
   so a screen reader announces them as part of that section rather than beside
-  it. This applies on the lodge instructions page, the hut-leader instructions
+  it. A document that starts at Heading 2 has its Heading 2s one level below the
+  section title, so no level is skipped. This applies on the lodge instructions page, the hut-leader instructions
   page, the lodge kiosk and the lobby display's rules card. The headings look a
   little smaller, and the saved instructions and the admin editor are
   unchanged. Notices keep showing a Heading 1 as a Heading 2.

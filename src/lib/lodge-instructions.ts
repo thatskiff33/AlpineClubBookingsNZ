@@ -83,9 +83,9 @@ export async function canReadLodgeInstructions(
  *
  * Every caller renders each document under a level-2 section title of its own
  * — the reader pages' section, the kiosk's "Lodge Instructions", a
- * lobby-display card's — so an author's headings nest one level below it:
- * Heading 1 comes out as `<h3>`, Heading 2 as `<h4>` (`underSectionTitle`,
- * `INV-PUB-006`, #5345). The stored row keeps what the author wrote, and the
+ * lobby-display card's — so an author's headings nest one level below it: the
+ * shallowest heading comes out as `<h3>` and deeper ones follow in step
+ * (`underSectionTitle`, `INV-PUB-006`, #5345). The stored row keeps what the author wrote, and the
  * admin editor reads it through its own route, as written.
  *
  * Lodge scoping (docs/multi-lodge/lodge-scoping-contract.md): rows with a

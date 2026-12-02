@@ -5,7 +5,7 @@
  *
  * Each document sits under an h2 section title and the reader nests the
  * author's headings below it (`underSectionTitle`, #5345), so the HTML only
- * ever carries h3 to h6: Heading 1 is the h3, Heading 2 the h4. Each level
+ * ever carries h3 to h6: the shallowest heading is the h3. Each level
  * reads smaller than the one above it and than the section title.
  */
 export const INSTRUCTION_HTML_CLASSES =

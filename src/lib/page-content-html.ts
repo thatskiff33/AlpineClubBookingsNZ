@@ -204,18 +204,57 @@ export interface SanitizePageContentHtmlOptions {
    *   title, #4951). An author's `<h1>` comes out as `<h2>`; every other
    *   heading is left alone.
    * - `"underSectionTitle"`: inside a section whose own title is an h2 (the
-   *   lodge instructions, #5345). Every author heading moves two levels down,
-   *   so Heading 1 lands one level below the section title, clamped at `<h6>`.
+   *   lodge instructions, #5345). The shallowest heading the document uses
+   *   becomes `<h3>`, one level below the section title, and deeper headings
+   *   keep their distance from it, clamped at `<h6>`. A document that starts
+   *   at Heading 2 skips no level, and a gap the author wrote stays one gap.
    */
   headingPlacement?: HeadingPlacement;
 }
 
 type HeadingPlacement = "underPageTitle" | "underSectionTitle";
 
-const HEADING_TRANSFORMS: Record<HeadingPlacement, Record<string, string>> = {
-  underPageTitle: { h1: "h2" },
-  underSectionTitle: { h1: "h3", h2: "h4", h3: "h5", h4: "h6", h5: "h6" },
-};
+/** The level the shallowest author heading takes under a section's h2. */
+const SECTION_FIRST_HEADING_LEVEL = 3;
+const DEEPEST_HEADING_LEVEL = 6;
+
+/**
+ * Matches the opening tag of a heading in sanitiser OUTPUT only. That output
+ * holds allow-listed, lower-cased tags and escapes every `<` in text and
+ * attribute values, so a `<h1`-shaped match is always a real tag there. Never
+ * run it over raw author HTML.
+ */
+const SANITISED_HEADING_OPEN_TAG = /<h([1-6])[\s>]/g;
+
+/**
+ * The tag renames for one placement: tag names only, applied inside the same
+ * allow-list (`INV-PUB-006`). `underSectionTitle` depends on the document, so
+ * it reads the shallowest heading in the already-sanitised HTML.
+ */
+function headingTransforms(
+  placement: HeadingPlacement,
+  sanitisedHtml: string,
+): Record<string, string> {
+  if (placement === "underPageTitle") {
+    return { h1: "h2" };
+  }
+  const levels = Array.from(
+    sanitisedHtml.matchAll(SANITISED_HEADING_OPEN_TAG),
+    (match) => Number(match[1]),
+  );
+  if (levels.length === 0) {
+    return {};
+  }
+  const shift = SECTION_FIRST_HEADING_LEVEL - Math.min(...levels);
+  const transforms: Record<string, string> = {};
+  for (let level = 1; level <= DEEPEST_HEADING_LEVEL; level += 1) {
+    const target = Math.min(level + shift, DEEPEST_HEADING_LEVEL);
+    if (target !== level) {
+      transforms[`h${level}`] = `h${target}`;
+    }
+  }
+  return transforms;
+}
 
 export function sanitizePageContentHtml(
   contentHtml: string,
@@ -233,16 +272,36 @@ export function sanitizePageContentHtml(
         allowedSchemesByTag: { img: ["data"] },
       }
     : SANITIZE_OPTIONS;
-  const sanitizeOptions: sanitizeHtml.IOptions = options.headingPlacement
-    ? {
-        ...base,
-        transformTags: {
-          ...base.transformTags,
-          ...HEADING_TRANSFORMS[options.headingPlacement],
-        },
-      }
-    : base;
-  return sanitizeHtml(contentHtml, sanitizeOptions).trim();
+  if (options.headingPlacement === "underSectionTitle") {
+    // Two passes through the same allow-list: the first gives clean HTML to
+    // read the shallowest heading from, the second renames headings only.
+    // Sanitising sanitised HTML changes nothing else (it is idempotent).
+    const sanitised = sanitizeHtml(contentHtml, base);
+    return sanitizeWithHeadingTransforms(
+      sanitised,
+      base,
+      headingTransforms("underSectionTitle", sanitised),
+    ).trim();
+  }
+  if (options.headingPlacement === "underPageTitle") {
+    return sanitizeWithHeadingTransforms(
+      contentHtml,
+      base,
+      headingTransforms("underPageTitle", ""),
+    ).trim();
+  }
+  return sanitizeHtml(contentHtml, base).trim();
+}
+
+function sanitizeWithHeadingTransforms(
+  html: string,
+  base: sanitizeHtml.IOptions,
+  transforms: Record<string, string>,
+): string {
+  return sanitizeHtml(html, {
+    ...base,
+    transformTags: { ...base.transformTags, ...transforms },
+  });
 }
 
 /**
