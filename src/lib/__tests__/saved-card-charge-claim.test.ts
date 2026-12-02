@@ -39,7 +39,7 @@ beforeEach(() => {
 describe("saved-card claim recovery", () => {
   // #5470 (lane decision, 2 Dec 2026): an officer's "do not notify" holds for
   // the charge they started across a release, by their route or by recovery;
-  // only `handPaidConfirmationToMember` clears it.
+  // only `handPaidConfirmationToMember` or a later officer's "notify" clears it.
   it("#5470: neither a release nor a stale-claim recovery touches an officer's \"do not notify\"", async () => {
     await runSavedCardClaimRelease((tx) => releaseSavedCardChargeClaim(tx, { bookingId: "booking", restoreHoldUntil: null, previousRange: range }), context);
     expect(db.booking.updateMany).toHaveBeenCalled();

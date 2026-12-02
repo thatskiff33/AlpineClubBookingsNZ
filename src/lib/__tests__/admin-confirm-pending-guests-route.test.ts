@@ -1372,11 +1372,47 @@ describe("POST /api/admin/bookings/[id]/confirm-pending-guests", () => {
     const res = await POST(makeRequest(), { params });
 
     expect(res.status).toBe(200);
-    expect(mocks.paymentTransactionUpdate).toHaveBeenCalledWith({ where: { id: ATTEMPT_ROW_ID }, data: { paidConfirmationWithheld: false } });
+    // "Notify" is a guarded clear: it never stamps the flag (PR #5649 review).
+    expect(mocks.paymentTransactionUpdateMany).toHaveBeenCalledWith({ where: { id: ATTEMPT_ROW_ID, paidConfirmationWithheld: true }, data: { paidConfirmationWithheld: false } });
+    expect(mocks.paymentTransactionUpdate).not.toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ paidConfirmationWithheld: expect.anything() }) }));
     expect(mocks.markBookingPaymentSucceeded).toHaveBeenCalledWith(expect.objectContaining({ amountCents: 12500, owesPaidConfirmation: true }));
     expect(mocks.deliverPaidConfirmation).toHaveBeenCalledTimes(1);
     expect(mocks.deliverPaidConfirmation).toHaveBeenCalledWith(settled, expect.objectContaining({ bookingId: "b1", format: CLUB_FORMAT_TEST, job: "admin-confirm-pending-guests" }));
     expect(mocks.sendConfirmedEmail).not.toHaveBeenCalled();
+  });
+
+  // PR #5649 review: a replayed row is a charge this click did not start (here
+  // the member's own /pay intent on the same card), so "do not notify" is never
+  // stamped on it and the route's own settle lets that row's flag decide, as the
+  // webhook's does; "notify" may still clear it.
+  describe("#5470: an officer's click that replays an earlier charge", () => {
+    const memberRow = { id: "txn_member", status: "PROCESSING", amountCents: 10000, refundedAmountCents: 0, paymentMethodId: "pm_1", stripePaymentIntentId: "pi_member", reference: null, reason: null, createdAt: new Date(), updatedAt: new Date() };
+    const replayed = () => {
+      mocks.bookingFindUnique.mockResolvedValue(makeBooking());
+      mocks.paymentTransactionFindMany.mockResolvedValue([memberRow]);
+      mocks.getPaymentIntent.mockResolvedValue({ id: "pi_member", status: "succeeded", amount: 10000, payment_method: "pm_1" });
+      const settled = { outcome: "paid", paidConfirmation: { id: "booking-confirmed:b1:1" } };
+      mocks.markBookingPaymentSucceeded.mockResolvedValue(settled);
+      return settled;
+    };
+    const choiceWrites = () => [...mocks.paymentTransactionUpdate.mock.calls, ...mocks.paymentTransactionUpdateMany.mock.calls].filter(([args]) => args?.data?.paidConfirmationWithheld !== undefined);
+
+    it("with \"do not notify\" writes no choice, and the settle is asked to owe the confirmation so the row's flag decides", async () => {
+      const settled = replayed();
+      const res = await POST(makeRequest({ notifyMember: false }), { params });
+      expect(res.status).toBe(200);
+      expect(mocks.chargePaymentMethod).not.toHaveBeenCalled();
+      expect(choiceWrites()).toEqual([]);
+      expect(mocks.markBookingPaymentSucceeded).toHaveBeenCalledWith(expect.objectContaining({ paymentIntentId: "pi_member", owesPaidConfirmation: true }));
+      expect(mocks.deliverPaidConfirmation).toHaveBeenCalledWith(settled, expect.objectContaining({ bookingId: "b1", job: "admin-confirm-pending-guests" }));
+    });
+
+    it("with \"notify\" clears the replayed row's flag, never sets it", async () => {
+      replayed();
+      const res = await POST(makeRequest({ notifyMember: true }), { params });
+      expect(res.status).toBe(200);
+      expect(choiceWrites()).toEqual([[{ where: { id: "txn_member", paidConfirmationWithheld: true }, data: { paidConfirmationWithheld: false } }]]);
+    });
   });
 
   // #5470: the webhook settled this charge first. Before, the route sent its own

@@ -18,7 +18,7 @@ import { stripeReferenceId } from "@/lib/stripe-references";
 import { readStripeErrorFields } from "@/lib/stripe-errors";
 import { markBookingPaymentSucceeded } from "@/lib/payment-reconciliation";
 import { queueInvoiceAndDeliverPaidConfirmation } from "@/lib/paid-booking-confirmation-after-commit";
-import { recordPaidConfirmationChoice } from "@/lib/paid-booking-confirmation-owed";
+import { recordPaidConfirmationChoice, savedCardChargeOwesConfirmation } from "@/lib/paid-booking-confirmation-owed";
 import { settledByAnotherCapture } from "@/lib/duplicate-capture-outcome";
 import {
   beginSavedCardChargeAttempt,
@@ -533,8 +533,8 @@ export async function POST(
         card: lockedCard,
         reason: SAVED_CARD_CHARGE_REASON.adminConfirmPendingGuests,
       });
-      // #5470: on the attempt before Stripe is called, so a webhook settle that wins the race reads the same choice.
-      await recordPaidConfirmationChoice(tx, { attemptRowId: attempt.attemptRowId, notifyMember: notifies });
+      // #5470: on the attempt before Stripe is called, so a webhook settle that wins the race reads the same choice ("do not notify" only on a fresh attempt).
+      await recordPaidConfirmationChoice(tx, { attempt, notifyMember: notifies });
       return {
         ok: true as const,
         paymentId: payment.id,
@@ -589,6 +589,8 @@ export async function POST(
     if ("error" in claim) {
       return NextResponse.json(lockedClaimRefusalBody(claim), { status: claim.status });
     }
+    // #5470: on a replay the replayed row's own flag decides, as it does for the webhook ("do not notify" holds only for a charge this click started).
+    const owesConfirmation = savedCardChargeOwesConfirmation(claim.attempt, notifies);
 
     // #2576 §9: drain what the claim recorded, now that it has committed.
     await settleHostingCoverageAfterCommit({ bookingId });
@@ -776,7 +778,7 @@ export async function POST(
         amountCents: paymentIntent.amount,
         paymentMethodId,
         // #5470: asked here too, not left to the attempt's flag alone: a failed pre-record leaves the settle a row without it.
-        owesPaidConfirmation: notifies,
+        owesPaidConfirmation: owesConfirmation,
       });
     } catch (reconcileErr) {
       // Money is captured but the promotion failed (transient DB error, or a
@@ -897,7 +899,7 @@ export async function POST(
     }
 
     // #5470: one keyed confirmation, from whichever settle marked the booking paid (the webhook's on "already paid").
-    if (notifies) await queueInvoiceAndDeliverPaidConfirmation(reconciliation, { bookingId, format, job: "admin-confirm-pending-guests", queueInvoice: queueXeroInvoice });
+    if (owesConfirmation) await queueInvoiceAndDeliverPaidConfirmation(reconciliation, { bookingId, format, job: "admin-confirm-pending-guests", queueInvoice: queueXeroInvoice });
     else await queueXeroInvoice();
     await audit("paid_charged", true);
     return NextResponse.json({ success: true, status: "PAID", charged: true });

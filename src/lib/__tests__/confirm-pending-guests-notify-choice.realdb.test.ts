@@ -92,6 +92,12 @@ const CASES = {
   // ...and the two ways the payment passes to the member.
   memberAuthenticates: caseIds("ama", new Date("2034-06-10T00:00:00.000Z")),
   memberPayDoor: caseIds("bmd", new Date("2034-06-14T00:00:00.000Z")),
+  // PR #5649 review: a click that replays a charge it did not start never sets "do not notify"...
+  memberOwnWebhook: caseIds("mow", new Date("2034-06-18T00:00:00.000Z")),
+  memberOwnRoute: caseIds("mor", new Date("2034-06-22T00:00:00.000Z")),
+  payDoorReclick: caseIds("pdr", new Date("2034-06-26T00:00:00.000Z")),
+  // ...and a later officer's "notify" on the same charge clears an earlier "do not notify".
+  laterNotifyClears: caseIds("lnc", new Date("2034-06-30T00:00:00.000Z")),
 };
 const AN_HOUR = 60 * 60 * 1000;
 
@@ -485,6 +491,122 @@ async function money(ids: CaseIds) {
       stripeRaceHooks.get = async () => capturedIntent(ids, metadata, "requires_payment_method");
       expect(await linkIntent.createPaymentIntentForPaymentLink(token)).toMatchObject({ type: "clientSecret", paymentIntentId: ids.intentId });
       expect(await attemptChoice(ids)).toBe(false);
+
+      await deliverWebhook(ids, capturedIntent(ids, metadata));
+      expect((await prisma.booking.findUniqueOrThrow({ where: { id: ids.bookingId } })).status).toBe("PAID");
+      const after = await notices(ids);
+      expect(after.markers).toBe(0);
+      expect(after.confirmations).toHaveLength(1);
+      await deliverWebhook(ids, capturedIntent(ids, metadata));
+      expect(await notices(ids)).toEqual(after);
+    });
+
+    // PR #5649 review, finding 2: the member is paying through their own link
+    // with the saved card, and that intent is still processing, when an officer
+    // clicks confirm with "do not notify". The click replays the member's
+    // payment (never a second charge beside it) and must not stamp its row: the
+    // member paid themselves, so they are confirmed whichever settles it.
+    // MUTATION: make `recordPaidConfirmationChoice` stamp `!notifyMember` on a
+    // replay as well as a fresh attempt and both cases fail (the row reads true
+    // after the click and no confirmation is sent); make
+    // `savedCardChargeOwesConfirmation` return `notifyMember` alone and the
+    // route case fails (its own settle owes none).
+    it.each([
+      ["memberOwnWebhook", "webhook"],
+      ["memberOwnRoute", "route"],
+    ] as const)("%s: an officer's \"do not notify\" click that replays the member's own processing payment leaves it unstamped; the member is confirmed once when the %s settles it", async (name, settler) => {
+      const ids = CASES[name];
+      await seedBooking(ids);
+      const memberMetadata = { bookingId: ids.bookingId, paymentLinkId: `link_race_5470_${ids.tag}` };
+      // The member's payment-link intent, on the booking's saved card, as the link door records it.
+      await prisma.paymentTransaction.create({
+        data: { paymentId: ids.paymentId, kind: "PRIMARY", source: "STRIPE", amountCents: PRICE_CENTS, status: "PROCESSING", paymentMethodId: `pm_race_5470_${ids.tag}`, stripePaymentIntentId: ids.intentId },
+      });
+      await prisma.payment.update({ where: { id: ids.paymentId }, data: { stripePaymentIntentId: ids.intentId } });
+
+      stripeRaceHooks.get = async () => capturedIntent(ids, memberMetadata, "processing");
+      stripeRaceHooks.charge = async () => {
+        throw new Error("the officer's click must replay the member's payment, never charge beside it");
+      };
+      expect((await postConfirm(ids, false)).status).toBe(409);
+      expect((await prisma.booking.findUniqueOrThrow({ where: { id: ids.bookingId } })).status).toBe("PENDING");
+      expect(await attemptChoice(ids), "a replayed row is never stamped \"do not notify\"").toBe(false);
+
+      if (settler === "webhook") {
+        await deliverWebhook(ids, capturedIntent(ids, memberMetadata));
+      } else {
+        // The officer clicks again after the member's payment captured and before its webhook arrived.
+        stripeRaceHooks.get = async () => capturedIntent(ids, memberMetadata);
+        const { status, body } = await postConfirm(ids, false);
+        expect(status, JSON.stringify(body)).toBe(200);
+        expect(body).toMatchObject({ status: "PAID" });
+      }
+
+      expect((await prisma.booking.findUniqueOrThrow({ where: { id: ids.bookingId } })).status).toBe("PAID");
+      expect(await attemptChoice(ids)).toBe(false);
+      const after = await notices(ids);
+      expect(after.markers).toBe(0);
+      expect(after.confirmations).toHaveLength(1);
+      expect(after.confirmations[0]!.id).toMatch(new RegExp(`^email:booking-confirmed:${ids.bookingId}:\\d+$`));
+      await deliverWebhook(ids, capturedIntent(ids, memberMetadata));
+      expect(await notices(ids)).toEqual(after);
+    });
+
+    // PR #5649 review, finding 2, second scenario: the officer's charge was
+    // left processing with "do not notify"; when the member opens their payment
+    // link the intent waits on them (the double answers `requires_action`), so
+    // the door hands it over and clears the choice (case (b)). The officer then
+    // clicks again with "do not notify" and finds the member's authentication
+    // complete: the re-click must not re-stamp the row, so the member is told.
+    // MUTATION: make `recordPaidConfirmationChoice` stamp `!notifyMember` on a
+    // replay and this fails (the row reads true after the re-click and the
+    // member's confirmation is withheld); so does making
+    // `savedCardChargeOwesConfirmation` return `notifyMember` alone (the
+    // route's own settle owes none).
+    it("payDoorReclick: an officer's re-click after the pay door handed the charge to the member does not re-stamp \"do not notify\"; the member is confirmed once", async () => {
+      const ids = CASES.payDoorReclick;
+      await seedBooking(ids);
+      const metadata = await officerChargeUnsettled(ids, "processing");
+      expect(await attemptChoice(ids)).toBe(true);
+
+      const { token, tokenHash } = actionTokens.issueActionToken();
+      await prisma.paymentLink.create({ data: { bookingId: ids.bookingId, tokenHash, expiresAt: ids.checkOut } });
+      stripeRaceHooks.get = async () => capturedIntent(ids, metadata, "requires_action");
+      expect(await linkIntent.createPaymentIntentForPaymentLink(token)).toMatchObject({ type: "clientSecret", paymentIntentId: ids.intentId });
+      expect(await attemptChoice(ids), "the pay door handed the charge to the member").toBe(false);
+
+      stripeRaceHooks.get = async () => capturedIntent(ids, metadata);
+      stripeRaceHooks.charge = async () => {
+        throw new Error("the re-click must replay the officer's attempt, never charge again");
+      };
+      const { status, body } = await postConfirm(ids, false);
+      expect(status, JSON.stringify(body)).toBe(200);
+      expect(body).toMatchObject({ status: "PAID" });
+
+      expect(await attemptChoice(ids), "the re-click did not re-stamp the handed-over charge").toBe(false);
+      const after = await notices(ids);
+      expect(after.markers).toBe(0);
+      expect(after.confirmations).toHaveLength(1);
+      await deliverWebhook(ids, capturedIntent(ids, metadata));
+      expect(await notices(ids)).toEqual(after);
+    });
+
+    // PR #5649 review, finding 4: the one remaining overwrite of the choice by
+    // an officer. The first officer's charge is left processing with "do not
+    // notify"; a later click on the same charge with "notify" clears it, and
+    // the member is confirmed once when the webhook settles.
+    // MUTATION: skip the clear on a replay in `recordPaidConfirmationChoice`
+    // (clear only when `attempt.kind === "fresh"`) and this fails (the row
+    // still reads true after the second click and nothing is sent).
+    it("laterNotifyClears: a later officer's \"notify\" click on the same charge clears an earlier \"do not notify\"; the member is confirmed once", async () => {
+      const ids = CASES.laterNotifyClears;
+      await seedBooking(ids);
+      const metadata = await officerChargeUnsettled(ids, "processing");
+      expect(await attemptChoice(ids)).toBe(true);
+
+      stripeRaceHooks.get = async () => capturedIntent(ids, metadata, "processing");
+      expect((await postConfirm(ids, true)).status).toBe(409);
+      expect(await attemptChoice(ids), "the later \"notify\" cleared the choice").toBe(false);
 
       await deliverWebhook(ids, capturedIntent(ids, metadata));
       expect((await prisma.booking.findUniqueOrThrow({ where: { id: ids.bookingId } })).status).toBe("PAID");
