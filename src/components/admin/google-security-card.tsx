@@ -4,6 +4,7 @@ import { fetchWithRecentAuth } from "@/components/confirm-its-you";
 import Link from "next/link";
 import { ArrowRight, Loader2, Save } from "lucide-react";
 import { Alert } from "@/components/ui/alert";
+import { adminHref } from "@/lib/admin-hubs";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -177,7 +178,7 @@ export function GoogleSecurityCard({
             key changed). Re-enter your Client ID and Client secret and verify
             again on the{" "}
             <Link
-              href="/admin/google/setup"
+              href={adminHref("google-setup")}
               className="font-medium underline underline-offset-4"
             >
               Google sign-in setup page
@@ -195,7 +196,7 @@ export function GoogleSecurityCard({
               : "Enter your Google Cloud OAuth credentials and complete a verification round-trip"}{" "}
             on the{" "}
             <Link
-              href="/admin/google/setup"
+              href={adminHref("google-setup")}
               className="inline-flex items-center gap-1 font-medium underline underline-offset-4"
             >
               Google sign-in setup page
