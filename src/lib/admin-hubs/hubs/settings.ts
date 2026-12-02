@@ -2,8 +2,12 @@ import { defineHub } from "../define";
 
 /**
  * Club settings. The four setup wizards (`stripe`, `google`, `alpine-server`,
- * `video-meetings`) sit beside Integrations on the plan's recommendation,
- * pending the owner's answer on #4480.
+ * `video-meetings`) sit beside Integrations: the owner placed them here on
+ * 11 Nov 2026 (decision pop-up in the independent review session, recorded on
+ * #4468), and put the AI help assistant in Help & system.
+ *
+ * C12 part 1 (#4809) moved `setup` (with `finance` and `foundations`) and the
+ * four wizards under `/admin/settings`; the other nine pages follow in part 2.
  *
  * `setup` holds only this hub's pages since S1 (#4796) retired the three that
  * belonged to other hubs (`setup/booking-rules`, `setup/cancellation`,
@@ -21,14 +25,14 @@ export const SETTINGS_HUB = defineHub({
       keywords: ["setup wizard", "setup checklist"],
       oldPath: "/admin/setup",
       area: "support",
-      moved: false,
+      moved: true,
     },
     {
       id: "setup-finance",
       label: "Finance Setup",
       oldPath: "/admin/setup/finance",
       area: "finance",
-      moved: false,
+      moved: true,
     },
     {
       id: "setup-foundations",
@@ -36,7 +40,7 @@ export const SETTINGS_HUB = defineHub({
       keywords: ["initial setup"],
       oldPath: "/admin/setup/foundations",
       area: "support",
-      moved: false,
+      moved: true,
     },
     {
       id: "modules",
@@ -134,7 +138,7 @@ export const SETTINGS_HUB = defineHub({
       label: "Stripe Setup",
       oldPath: "/admin/stripe/setup",
       area: "finance",
-      moved: false,
+      moved: true,
     },
     {
       // On the Integrations hub (finance), like Xero and Stripe (#2087). NOT
@@ -143,7 +147,7 @@ export const SETTINGS_HUB = defineHub({
       label: "Google Sign-in Setup",
       oldPath: "/admin/google/setup",
       area: "finance",
-      moved: false,
+      moved: true,
     },
     {
       id: "alpine-server-setup",
@@ -151,7 +155,7 @@ export const SETTINGS_HUB = defineHub({
       oldPath: "/admin/alpine-server/setup",
       area: "finance",
       flags: ["alpineCentralServer"],
-      moved: false,
+      moved: true,
     },
     {
       // MiroTalk setup (#2940), finance like the other integrations; its API is
@@ -161,7 +165,7 @@ export const SETTINGS_HUB = defineHub({
       label: "Video Meetings Setup",
       oldPath: "/admin/video-meetings/setup",
       area: "finance",
-      moved: false,
+      moved: true,
     },
   ],
 });
