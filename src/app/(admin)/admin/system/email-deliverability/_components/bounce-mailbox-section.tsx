@@ -18,11 +18,11 @@ import { useActionFailure } from "@/hooks/use-action-failure";
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
 import {
   loadRefusalFromResponse,
+  saveErrorMessage,
   saveRefusalFromResponse,
   useSectionEditState,
 } from "@/hooks/use-section-edit-state";
 import { isFullAdmin } from "@/lib/access-roles";
-import { apiRefusalFromResponse, refusalMessageOr } from "@/lib/api-error-message";
 import {
   BOUNCE_MAILBOX_DEFAULTS,
   BOUNCE_MAILBOX_LIMITS,
@@ -167,12 +167,12 @@ export function BounceMailboxSection() {
     setTurningOff(true);
     try {
       const res = await fetchWithRecentAuth(ENDPOINT, { method: "DELETE" });
-      if (!res.ok) throw await apiRefusalFromResponse(res, TURN_OFF_FALLBACK);
+      if (!res.ok) throw await saveRefusalFromResponse(res, TURN_OFF_FALLBACK);
       setConfirmingTurnOff(false);
       await section.reload();
       section.setSuccess("Bounce reading turned off and the password removed.");
     } catch (err) {
-      turnOffFailure.fail(refusalMessageOr(err, TURN_OFF_FALLBACK));
+      turnOffFailure.fail(saveErrorMessage(err, TURN_OFF_FALLBACK));
     } finally {
       setTurningOff(false);
     }

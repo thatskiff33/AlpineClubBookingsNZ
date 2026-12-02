@@ -32,8 +32,11 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import { useActionFailure } from "@/hooks/use-action-failure";
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
-import { saveRefusalFromResponse, useSectionEditState } from "@/hooks/use-section-edit-state";
-import { apiRefusalFromResponse, refusalMessageOr } from "@/lib/api-error-message";
+import {
+  saveErrorMessage,
+  saveRefusalFromResponse,
+  useSectionEditState,
+} from "@/hooks/use-section-edit-state";
 import { requireInstant } from "@/lib/club-time";
 import type { McpAdminConnectionListItem } from "@/lib/mcp/grants";
 import { MCP_SCOPE_LABELS } from "@/lib/mcp/scope-labels";
@@ -349,12 +352,12 @@ function ConnectionsSection({ canEdit }: { canEdit: boolean | undefined }) {
       });
       // 404 is a connection that has already ended: it is gone either way.
       if (!response.ok && response.status !== 404) {
-        throw await apiRefusalFromResponse(response, `${who} could not be disconnected.`);
+        throw await saveRefusalFromResponse(response, `${who} could not be disconnected.`);
       }
       setRefreshVersion((version) => version + 1);
       setNotice(`Disconnected ${who}.`);
     } catch (err) {
-      failure.fail(refusalMessageOr(err, `${who} could not be disconnected. Please try again.`));
+      failure.fail(saveErrorMessage(err, `${who} could not be disconnected. Please try again.`));
     } finally {
       setEndingId(null);
     }

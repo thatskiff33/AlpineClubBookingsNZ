@@ -88,65 +88,93 @@ import {
  */
 
 /**
- * What a bare or unreadable 403 on a save becomes. A `save` callback gets it
- * from {@link saveRefusalFromResponse} rather than throwing it on a status
- * test, so a worded 403 keeps its own sentence (#5347). The hook maps it to
- * the shared {@link ADMIN_FORBIDDEN_SAVE_REASON} copy, which is
- * the defence-in-depth case behind the UI gating (#1927): a stale tab still
+ * What a bare or unreadable 403 on a save becomes. NOT EXPORTED, on purpose
+ * (#5347): a card cannot test for a 403 and throw it itself, which is how a
+ * worded 403 ("Confirm it's you before continuing.") used to be overwritten by
+ * the shared copy. A `save` callback gets one only from
+ * {@link saveRefusalFromResponse} or {@link saveRefusalFromBody}, and the hook
+ * maps it to the shared {@link ADMIN_FORBIDDEN_SAVE_REASON} copy, which is the
+ * defence-in-depth case behind the UI gating (#1927): a stale tab still
  * showing live editors because the actor's permissions were narrowed after the
- * page loaded.
+ * page loaded. `section-edit-refusal-census.test.ts` holds the cards to it.
  */
-export class ForbiddenSaveError extends Error {}
+class ForbiddenSaveError extends Error {}
 
 /**
  * Read a refused save into the error a `save` callback throws, parsing the
- * body once and never as text (ALP-749). A 403 keeps the route's own worded
- * refusal ("Two-factor verification required") and otherwise — the bare word
- * "Forbidden", or an HTML page from the proxy in front of the app — becomes a
- * {@link ForbiddenSaveError}. Any other status throws the route's sentence, or
- * `fallback` when the body carries none.
+ * body once and never as text (ALP-749). See {@link saveRefusalFromBody} for
+ * the rule.
  */
 export async function saveRefusalFromResponse(
   response: Response,
   fallback: string,
 ): Promise<Error> {
-  return refusalFromResponse(response, fallback, () => new ForbiddenSaveError());
+  return saveRefusalFromBody(response.status, await readApiErrorBody(response), fallback);
 }
 
 /**
- * Read a refused load into the error a `load` callback throws: the same rule
- * as {@link saveRefusalFromResponse}, except that a 403 carrying nothing
- * better than the bare word "Forbidden" (or an unreadable page) shows
- * `viewForbiddenReason`, the card's own sentence about viewing it. The shared
- * save reason ("this change was not saved") is the wrong tense for a read, and
- * the bare word is no sentence at all (#5347).
+ * Read a refused load into the error a `load` callback throws. See
+ * {@link loadRefusalFromBody} for the rule.
  */
 export async function loadRefusalFromResponse(
   response: Response,
   fallback: string,
   viewForbiddenReason: string,
 ): Promise<ApiRefusalError> {
-  return refusalFromResponse(
-    response,
+  return loadRefusalFromBody(
+    response.status,
+    await readApiErrorBody(response),
     fallback,
-    () => new ApiRefusalError(viewForbiddenReason),
+    viewForbiddenReason,
   );
 }
 
 /**
- * The one reading of a failed reply both helpers share, parsing the body once:
- * a worded 403 keeps its sentence, a bare or unreadable 403 becomes
- * `bareForbidden()`, and any other status the route's sentence or `fallback`.
+ * {@link saveRefusalFromResponse} for a body the card has already parsed,
+ * because it reads its own codes out of it first. A 403 keeps the route's own
+ * worded refusal ("Two-factor verification required"), and otherwise — the
+ * bare word "Forbidden", or an HTML page from the proxy in front of the app —
+ * becomes the shared permission refusal. Any other status follows
+ * {@link otherRefusal}.
  */
-async function refusalFromResponse<E extends Error>(
-  response: Response,
+export function saveRefusalFromBody(
+  status: number,
+  body: unknown,
   fallback: string,
-  bareForbidden: () => E,
-): Promise<E | ApiRefusalError> {
-  const body = await readApiErrorBody(response);
-  if (response.status === 403) {
-    return wordedForbiddenRefusal(body) ?? bareForbidden();
+): Error {
+  if (status === 403) return wordedForbiddenRefusal(body) ?? new ForbiddenSaveError();
+  return otherRefusal(status, body, fallback);
+}
+
+/**
+ * {@link loadRefusalFromResponse} for an already-parsed body: the same rule as
+ * {@link saveRefusalFromBody}, except that a 403 carrying nothing better than
+ * the bare word "Forbidden" (or an unreadable page) shows
+ * `viewForbiddenReason`, the card's own sentence about viewing it. The shared
+ * save reason ("this change was not saved") is the wrong tense for a read, and
+ * the bare word is no sentence at all (#5347).
+ */
+export function loadRefusalFromBody(
+  status: number,
+  body: unknown,
+  fallback: string,
+  viewForbiddenReason: string,
+): ApiRefusalError {
+  if (status === 403) {
+    return wordedForbiddenRefusal(body) ?? new ApiRefusalError(viewForbiddenReason);
   }
+  return otherRefusal(status, body, fallback);
+}
+
+/**
+ * A refusal that is not a 403, the same on every card (#5347): a 4xx shows the
+ * route's own JSON `error` sentence ("Name is required"), because a refused
+ * request is something the officer can act on; a 5xx, or any reply with no
+ * readable sentence (an HTML error page), shows the card's `fallback`, because
+ * a server fault's text is internal detail and not a sentence for an officer.
+ */
+function otherRefusal(status: number, body: unknown, fallback: string): ApiRefusalError {
+  if (status >= 500) return new ApiRefusalError(fallback);
   return new ApiRefusalError(apiErrorMessageFromBody(body, fallback));
 }
 
