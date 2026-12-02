@@ -62,7 +62,8 @@ const EXPECTED_CALLERS = [
 
 const GUARD = "src/app/api/auth/2fa/webauthn/guard.ts";
 
-const escape = (name: string) => name.replace(/[.$]/g, "\\$&");
+/** Every regular-expression metacharacter, the backslash included, so a name is matched literally. */
+const escape = (name: string) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /**
  * The names a file can call each of `names` by: the name itself, any local

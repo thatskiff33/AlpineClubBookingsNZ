@@ -647,7 +647,7 @@ describe("auth session refresh", () => {
         session: { user: { id: "member-1" } },
         token: { id: "member-1", [field]: stored },
       } as never);
-      expect((session?.user as Record<string, unknown> | undefined)?.[field]).toBe(projected);
+      expect((session?.user as unknown as Record<string, unknown> | undefined)?.[field]).toBe(projected);
     },
   );
 
