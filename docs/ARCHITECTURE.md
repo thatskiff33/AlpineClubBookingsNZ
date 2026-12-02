@@ -2030,10 +2030,12 @@ the policy exceptions tab, the maintenance queue or the send history, which keep
 it in memory), a slower read for a page
 the officer has left never replaces the list, rows render only through the
 hook's `rowsFor` and the range line shows only once the page asked for is
-received, and every failed list read is reported with `fail`, so a failed read
-or refresh never leaves rows the screen could not read (#5361; the one
-exception, a refresh straight after a recorded decision, is stated on the
-hook), the pager stays mounted through a
+received, and every failed list read is reported with `fail` and said in place
+of the rows by the shared `AdminLoadError` with a Try again, so a failed read
+or refresh never leaves rows the screen could not read, or the officer without
+a way to read again (#5361; the one exception, a refresh straight after a
+recorded decision, is stated on the hook; membership cancellations keeps its
+Refresh button in place of Try again), the pager stays mounted through a
 read so keyboard focus survives a page change, and a focused `bookingId=` /
 `requestId=` link pins its record when it is off the page (approvals, change
 requests and public requests, the queues that read a record by id). The

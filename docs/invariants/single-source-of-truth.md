@@ -315,8 +315,9 @@ clears the previous query's rows and totals, and offers **Try again**. #4961.
   imports the component without being listed, or a listed empty state is no
   longer behind its load-error gate. `admin-list-load-failure.test.tsx` proves
   each page. The census is disk-scanning: run it with `pnpm run test:named`.
-- **Not every page is covered yet.** The four pages from #4961 are; others
-  join the census when they adopt the component. Its stated limits are in
+- **Not every page is covered yet.** The four pages from #4961 and the paged
+  officer queues (#5361) are; others join the census when they adopt the
+  component. Its stated limits are in
   [`UX_FLOW_MAP.md`](../UX_FLOW_MAP.md#a-list-or-total-that-fails-to-load-4961).
 
 ## INV-SSOT-008
