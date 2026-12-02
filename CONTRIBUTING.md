@@ -391,7 +391,7 @@ the owner's checklist for rebuilding it.
 | `Migration drift check` | applied | `ci.yml` → `migration-drift` | migrations reproduce `schema.prisma`; real-Postgres lock harnesses. On a pull request that changes nothing in `CHANGE_SCOPES.migrations` (`scripts/ci/change-scope.mjs`), its migration-only steps skip (drift, partial indexes, two migration tests; a step-level skip, #4425). Every real-Postgres proof that imports app code still runs |
 | `Data migration verification` | applied | `ci.yml` → `data-migration-verification` | data-rewriting migrations against realistic pre-state; its two migration-only proofs skip like `Migration drift check`, and the school naming races always run (#4425) |
 | `Static analysis gate` | applied | `ci.yml` → `static-analysis` | Semgrep: four registry packs **plus** `.semgrep/rules/**` and their fixtures |
-| `Playwright E2E` | applied | `e2e.yml` → `playwright` | the browser suite: runs shard 1 and fails closed unless `E2E shard (2/3)`/`(3/3)` pass (#4397) |
+| `Playwright E2E` | applied | `e2e.yml` → `playwright` | the browser suite: runs shard 1 and fails closed unless `E2E shard (2/4)`, `(3/4)` and `(4/4)` pass (#4397; four shards since #5671) |
 | `E2E multi-lodge` | applied | `e2e.yml` → `multi-lodge` | the multi-lodge browser suite (#4397: waits for the run's image and database in a step, never `needs:`) |
 | `Secret scan (gitleaks)` | applied | `ci.yml` → `secret-scan` | the PR's own commits, `main`'s history including merge commits, and the checked-out tree (#2686) |
 | `Image security gate (Trivy CRITICAL)` | applied | `ci.yml` → `docker-image-security` | CRITICAL image vulnerabilities. HIGH stays advisory (#2686). On a pull request it builds and scans only when dependencies, `patches/`, the Dockerfile, a compose file, `.dockerignore`, `.trivyignore` or the workflow changed; every push scans (#4425, owner decision). The same job checks that the browser bundle carries the version and not the nonce seed, so a change to `next.config.ts`, `src/instrumentation-client.ts`, `src/lib/app-version.ts` or the release-nonce modules also builds it on a pull request (#5262). The full list is `CHANGE_SCOPES.image` in `scripts/ci/change-scope.mjs` |
@@ -427,7 +427,7 @@ gets a runner.
 | Gate | Runner queue | Longest job limit | Total wait | Gate job's limit |
 | --- | --- | --- | --- | --- |
 | `verify` | 60 | 45 (`Test shard`; `Real-PostgreSQL suites (n/4)` is 25) | 110 | 130 |
-| `Playwright E2E`, shards 2-3 | 25 | 45 (`E2E shard`) | 75 | 165 |
+| `Playwright E2E`, shards 2-4 | 25 | 45 (`E2E shard`) | 75 | 165 |
 
 The numbers are set in the workflows. `scripts/ci/require-test-shards.test.mjs`
 fails if a run allowance stops matching its jobs' `timeout-minutes`, a gate
