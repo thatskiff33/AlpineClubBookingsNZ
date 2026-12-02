@@ -120,6 +120,7 @@ describe("verifyHandMadeRefundNote (#4162)", () => {
       booking: { member: { xeroContactId: "contact-sam" }, organisation: null },
       reviewContext: copy.bankRefundVoidFollowUpReviewContext({
         voidedCreditNoteId: "cn-1", voidedCreditNoteNumber: "CN-1", voidedAt: "2026-06-30T00:00:00.000Z", originalTaskId: "t", reversedLineId: "l",
+        retiredNotFoundInXero: false,
       }),
     });
     findUnique.mockResolvedValue(followUp("inv-1"));
@@ -268,7 +269,7 @@ describe("the follow-up's copy (#4162)", () => {
     };
     expect(copy.readBankRefundVoidFollowUpContext(copy.bankRefundVoidFollowUpReviewContext(context))).toEqual(context);
     // A follow-up stored before #5233 has no flag: its note was voided in Xero.
-    const { retiredNotFoundInXero: _flag, ...older } = context;
+    const older = { voidedCreditNoteId: "cn-1", voidedAt: "2026-06-30T00:00:00.000Z", originalTaskId: "t", reversedLineId: "l" };
     expect(copy.readBankRefundVoidFollowUpContext({ bankRefundVoidFollowUp: older })).toMatchObject({ retiredNotFoundInXero: false });
     expect(copy.readBankRefundVoidFollowUpContext({ bankRefundVoidFollowUp: { voidedCreditNoteId: "cn-1" } })).toBeNull();
     expect(copy.readBankRefundVoidFollowUpContext(null)).toBeNull();

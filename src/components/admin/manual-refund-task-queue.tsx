@@ -99,7 +99,7 @@ interface ManualRefundTask {
   cardShortfallHandBack?: boolean;
   cardShortfallCheck?: boolean;
   /** #4162: a bank refund back on the list because Xero voided its credit note. Optional, as above. */
-  bankRefundVoidFollowUp?: { voidedCreditNoteNumber: string | null; voidedAt: string } | null;
+  bankRefundVoidFollowUp?: { voidedCreditNoteNumber: string | null; voidedAt: string; retiredNotFoundInXero?: boolean } | null;
   /**
    * #3643 (`INV-PAY-108`): Xero reported the review's invoice paid after the
    * cancel, and the invoice's cash then. Optional, as above.
@@ -896,7 +896,7 @@ export function ManualRefundTaskQueue() {
                             amount: formatCents(task.amountCents, format),
                             memberName: task.memberName,
                             creditNoteNumber: task.bankRefundVoidFollowUp.voidedCreditNoteNumber,
-                            voidedOn: clubTime.instantDate(new Date(task.bankRefundVoidFollowUp.voidedAt)), retiredNotFoundInXero: task.bankRefundVoidFollowUp.retiredNotFoundInXero,
+                            voidedOn: clubTime.instantDate(new Date(task.bankRefundVoidFollowUp.voidedAt)), retiredNotFoundInXero: task.bankRefundVoidFollowUp.retiredNotFoundInXero === true,
                           })}
                         </p>
                       ) : null}
