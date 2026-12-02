@@ -7,8 +7,9 @@
  * registry — each written out by hand and each one a place the rule could drift.
  * They were byte-for-byte the same in behaviour: parse with `URL`, accept the two
  * schemes, treat anything unparseable as not a URL. Every caller now imports
- * this. `src/lib/app-url.ts` keeps its own `URL`-typed predicate, because it
- * already holds a parsed `URL` and parsing again would be the wrong shape.
+ * this. A caller already holding a parsed `URL` (`src/lib/app-url.ts`,
+ * `src/config/app-origin.ts`) asks `hasHttpProtocol` below, the same rule
+ * without the parse.
  *
  * No imports and no `server-only`: it is called from a client component (the
  * Other lodges panel renders a site URL as a link only when this says so) as
@@ -21,11 +22,15 @@
 export function isHttpUrl(value: string | null | undefined): boolean {
   if (!value) return false;
   try {
-    const url = new URL(value);
-    return url.protocol === "http:" || url.protocol === "https:";
+    return hasHttpProtocol(new URL(value));
   } catch {
     return false;
   }
+}
+
+/** The scheme half of `isHttpUrl`, for a caller that has already parsed. */
+export function hasHttpProtocol(url: URL): boolean {
+  return url.protocol === "http:" || url.protocol === "https:";
 }
 
 /**
@@ -50,11 +55,7 @@ export function isSafeHttpUrl(value: string | null | undefined): boolean {
   if (/[\s\u0000-\u001F\u007F\\]/.test(value)) return false;
   try {
     const url = new URL(value);
-    return (
-      (url.protocol === "http:" || url.protocol === "https:") &&
-      url.username === "" &&
-      url.password === ""
-    );
+    return hasHttpProtocol(url) && url.username === "" && url.password === "";
   } catch {
     return false;
   }

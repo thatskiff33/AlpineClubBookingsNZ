@@ -10,6 +10,9 @@ const h = vi.hoisted(() => {
   // #3792: the restore-row read of the sync guard.
   const memberCreditFindUnique = vi.fn();
   const allocationAggregate = vi.fn();
+  // #5204: the booking's overpayment slices, and the cents a cancel's restore handed back from them.
+  const cashSliceFindMany = vi.fn();
+  const cashReturnAggregate = vi.fn();
   const paymentFindUnique = vi.fn();
   const paymentUpdate = vi.fn();
   const operationFindMany = vi.fn();
@@ -32,6 +35,8 @@ const h = vi.hoisted(() => {
       findUnique: memberCreditFindUnique,
     },
     memberCreditNoteAllocation: { aggregate: allocationAggregate },
+    memberCreditCashAllocation: { findMany: cashSliceFindMany },
+    memberCreditCashReturn: { aggregate: cashReturnAggregate },
     payment: { findUnique: paymentFindUnique, update: paymentUpdate },
     xeroSyncOperation: { findMany: operationFindMany },
   };
@@ -52,6 +57,8 @@ const h = vi.hoisted(() => {
     memberCreditAggregate,
     memberCreditFindUnique,
     allocationAggregate,
+    cashSliceFindMany,
+    cashReturnAggregate,
     paymentFindUnique,
     paymentUpdate,
     operationFindMany,
@@ -115,6 +122,8 @@ describe("provider-aware inbound applied-credit repair", () => {
     h.memberCreditFindUnique.mockResolvedValue(null);
     h.auditLogFindFirst.mockResolvedValue(null);
     h.createAuditLog.mockResolvedValue(undefined);
+    h.cashSliceFindMany.mockResolvedValue([]);
+    h.cashReturnAggregate.mockResolvedValue({ _sum: { amountCents: null } });
   });
 
   it.each([
@@ -382,6 +391,23 @@ describe("provider-aware inbound applied-credit repair", () => {
     expect(h.memberCreditCreate).toHaveBeenCalledWith({
       data: expect.objectContaining({ amountCents: -1000 }),
     });
+  });
+
+  it("counts the cents an overpayment covers as applied, so a booking paid with both hands nothing back (#5204)", async () => {
+    // 100.00 applied: 40.00 allocated from the note, 60.00 from the member's overpayment.
+    h.allocationAggregate.mockResolvedValue({ _sum: { amountCents: 4000 } });
+    h.cashSliceFindMany.mockResolvedValue([{ id: "cash-1", heldCents: 6000 }]);
+    h.memberCreditAggregate
+      .mockResolvedValueOnce({ _sum: { amountCents: 0 } })
+      .mockResolvedValue({ _sum: { amountCents: -10000 } });
+    h.paymentFindUnique.mockResolvedValue({ creditAppliedCents: 10000 });
+
+    await repairAccountCreditAllocationBusinessState("cn-1", [{ invoiceId: "invoice-1", amountCents: 4000 }]);
+
+    // Without the overpayment's share the reconcile read 60.00 as released by Xero and credited it back.
+    expect(h.memberCreditCreate).not.toHaveBeenCalled();
+    // A row stamped with the overpayment is settled, not unallocated: both stamps must be empty.
+    expect(h.memberCreditAggregate.mock.calls[0]![0].where).toMatchObject({ xeroCreditNoteId: null, xeroCashCreditId: null });
   });
 
   it("is a no-op on replay: deleted-final-allocation reconciliation run twice appends no second offset row (#1887)", async () => {

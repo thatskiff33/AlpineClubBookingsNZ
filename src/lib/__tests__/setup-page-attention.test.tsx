@@ -2,7 +2,7 @@
 import "@testing-library/jest-dom/vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { SetupPageClient } from "@/app/(admin)/admin/setup/setup-page-client";
+import { SetupPageClient } from "@/app/(admin)/admin/settings/setup/setup-page-client";
 import { emptyAdminPermissionMatrix } from "@/lib/admin-permissions";
 import type { FeatureFlags } from "@/config/schema";
 import {

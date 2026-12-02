@@ -14,13 +14,11 @@ import {
   completeXeroSyncOperation,
   sanitizeForJson,
 } from "./xero-sync";
-import {
-  XERO_OUTBOX_APPLIED_CREDIT_ALLOCATION_TYPE,
-  XERO_OUTBOX_APPLIED_CREDIT_DEALLOCATION_TYPE,
-} from "./xero-operation-outbox-payload";
+import { XERO_OUTBOX_APPLIED_CREDIT_DEALLOCATION_TYPE } from "./xero-operation-outbox-payload";
 import { busyWhileCardAllocationUnfinished } from "./xero-card-allocation-busy";
 import {
   assertNoAppliedCreditDeallocationFence,
+  XERO_APPLIED_CREDIT_LEDGER_QUEUE_TYPES,
   XeroAppliedCreditDeallocationEventualConsistencyError,
   XeroAppliedCreditOperationBusyError,
 } from "./xero-applied-credit-operation-serialization";
@@ -707,12 +705,8 @@ export async function deallocateExcessAppliedCreditForBooking(
       id: { not: options.syncOperation.id },
       localModel: "Payment",
       localId: booking.payment.id,
-      queueType: {
-        in: [
-          XERO_OUTBOX_APPLIED_CREDIT_ALLOCATION_TYPE,
-          XERO_OUTBOX_APPLIED_CREDIT_DEALLOCATION_TYPE,
-        ],
-      },
+      // #5204: with the overpayment return, which changes the same invoice's allocations.
+      queueType: { in: [...XERO_APPLIED_CREDIT_LEDGER_QUEUE_TYPES] },
       status: "RUNNING",
     },
     select: { id: true },

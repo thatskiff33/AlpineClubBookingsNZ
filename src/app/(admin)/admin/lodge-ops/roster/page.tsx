@@ -461,7 +461,7 @@ export default function RosterPage() {
         >{error}</div>
 
         <Card>
-          <CardHeader><CardTitle>Select Date</CardTitle></CardHeader>
+          <CardHeader><CardTitle headingLevel={2}>Select Date</CardTitle></CardHeader>
           <CardContent>
             <div className="flex flex-wrap items-end gap-4">
               <div className="space-y-2">
@@ -530,7 +530,7 @@ export default function RosterPage() {
               <CardHeader>
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div>
-                    <CardTitle>Roster for {formatRosterDay(selectedDate, clubTime.format)}</CardTitle>
+                    <CardTitle headingLevel={2}>Roster for {formatRosterDay(selectedDate, clubTime.format)}</CardTitle>
                     {/* #2622: the count is everyone in the lodge on this
                         operational day, which includes the people checking out
                         this morning — not just tonight's sleepers. */}

@@ -5640,6 +5640,37 @@ capture's decision by `late-capture-kept-xero.test.ts`,
 `xero-kept-late-capture-ledger.test.ts` and, against real PostgreSQL,
 `kept-change-capture-record.realdb.test.ts` (#4324).
 
+### Overpayment-backed credit: the slice and its return (#5204)
+
+A `MemberCreditCashAllocation` slice has no status column. Its state is read
+from its cents, its Xero allocation id and its `generation` (`INV-PAY-167`).
+
+| State | Row | Leaves by |
+| --- | --- | --- |
+| Planned | `heldCents > 0`, no allocation id | the spend allocates the document to the invoice in Xero and stamps the id: **Held** |
+| Held | `heldCents > 0`, allocation id set | a restore of applied credit moves some or all cents to returning, in the restoring transaction: **Returning** |
+| Returning | `returningCents > 0` | the return removes the allocation in Xero, allocates again what the club keeps, clears the returning cents and adds one to `generation`: **Held** (cents kept) or **Returned** |
+| Returned | both zero, no allocation id | a later spend of the same lot on the same booking plans the slice again under the new generation |
+
+A slice with cents returning is never spent: the spend leaves it to the return.
+
+The return is an outbox operation (`ALLOCATION` / `DELETE`, queue type
+`APPLIED_CREDIT_CASH_RETURN`), one per restored credit row.
+
+| From | To | When |
+| --- | --- | --- |
+| PENDING | RUNNING | the outbox claims it |
+| RUNNING | PENDING | another applied-credit operation, or a card booking's invoice operation, is RUNNING on the payment; Xero still lists a removed allocation; the slice changed mid-run |
+| RUNNING | SUCCEEDED | every slice the restore took cents from is cleared |
+| RUNNING | FAILED | Xero refused (`CASH_CREDIT_RETURN_PERIOD_LOCKED`, `CASH_CREDIT_RETURN_REFUSED`); no automatic retry (`INV-PAY-168`). Or Xero no longer returns the document, so nothing can be confirmed returned |
+| FAILED | PENDING | an officer retries it from Xero operations |
+
+While a return on a payment is PENDING or RUNNING, a modification credit note
+on that payment goes back to PENDING; while one is FAILED or PARTIAL, the note
+fails as held with the return's reason. Pinned by
+`xero-cash-credit-allocation.test.ts`, `xero-modification-credit-notes.test.ts`
+and, against real PostgreSQL, `xero-cash-credit-allocation.realdb.test.ts`.
+
 ### GST-override pause (#5208)
 
 New primary invoices carry the journal's GST on each line while the overrides

@@ -911,7 +911,7 @@ export function RoomsBedsManager({
       {payload?.canImportFromConfig ? (
         <Card>
           <CardHeader>
-            <CardTitle className="flex items-center gap-2 text-base">
+            <CardTitle headingLevel={2} className="flex items-center gap-2 text-base">
               <Upload className="h-4 w-4" />
               Import From Config
             </CardTitle>
@@ -937,7 +937,7 @@ export function RoomsBedsManager({
       {payload ? (
         <Card>
           <CardHeader>
-            <CardTitle className="flex items-center gap-2 text-base">
+            <CardTitle headingLevel={2} className="flex items-center gap-2 text-base">
               <Plus className="h-4 w-4" />
               Quick Add Rooms
             </CardTitle>
@@ -1007,7 +1007,7 @@ export function RoomsBedsManager({
       {payload ? (
         <Card>
           <CardHeader>
-            <CardTitle className="flex items-center gap-2 text-base">
+            <CardTitle headingLevel={2} className="flex items-center gap-2 text-base">
               <BedDouble className="h-4 w-4" />
               Room Inventory
             </CardTitle>

@@ -161,6 +161,7 @@ function credit(id: string, type: BookingLedgerCensusRow["credits"][number]["typ
     restoredFromBookingId: null,
     description: "credit",
     xeroCreditNoteId: null,
+    xeroCashCreditId: null,
     ...extra,
   };
 }

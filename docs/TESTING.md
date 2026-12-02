@@ -2125,6 +2125,19 @@ the release script, since #5472.
   thirteen of its repository cases exceeded 5,000ms and the slowest took
   6,369ms.
 
+Three census cases moved from inline literals to `AST_CENSUS_TIMEOUT_MS` or
+`CENSUS_TIMEOUT_MS` in #5204, after main's money coverage runs (on 29 and 30
+November 2026) timed each out at its 15,000ms or 30,000ms literal, which
+overrides the workflow's `--testTimeout`. Alone under `--coverage` on an idle
+2-CPU sandbox they took: the member parent-writer census 33,465ms and its
+partner census 16,532ms (a `ts.createSourceFile` parse of every file under
+`src/`, `scripts/` and `prisma/`, now `AST_CENSUS_TIMEOUT_MS`), the production
+source-graph case of `typecheck-project-coverage.test.ts` 29,229ms (one
+`ts.createProgram`, now `AST_CENSUS_TIMEOUT_MS`), and the captured-status
+readers scan of `payment-transaction-status-list-guard.test.ts` 21,106ms (now
+`CENSUS_TIMEOUT_MS`). They are not listed above because each passes its budget
+alone and under load; the budget is the fix.
+
 Two suites named with these are deliberately not listed.
 `reshaped-club-day-seams-contract.test.ts` timed out with them on its two
 tree-reading cases (909ms and 751ms alone) and carries the shared

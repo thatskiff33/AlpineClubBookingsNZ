@@ -63,7 +63,7 @@ import { allocateAppliedCreditForBooking } from "@/lib/xero-applied-credit-alloc
 import { isCreditLotOutboxPayload, runCreditLotOutboxOperation, scanSpacesCreditLotWaits } from "@/lib/xero-credit-lot-outbox";
 import { scanSpacesGroupInvoiceEmailsDeferred } from "@/lib/xero-group-settlement-invoice-outbox";
 import { unallocatedAppliedCreditCentsByBooking } from "@/lib/xero-applied-credit-ledger-state";
-import { deallocateExcessAppliedCreditForBooking } from "@/lib/xero-applied-credit-deallocation";
+import { isAppliedCreditRemovalPayload, runAppliedCreditRemovalOperation } from "@/lib/xero-applied-credit-removal-outbox";
 import { outboxScanLeavesAwaitingOwnNote, OWN_NOTE_EXPECTED_KEY } from "@/lib/unpaid-ask-billed-offset-order";
 import {
   findResolvedBookingInvoiceCreate,
@@ -103,7 +103,6 @@ import {
   subscriptionInvoiceChargeId,
   XERO_OUTBOX_ACCOUNT_CREDIT_NOTE_TYPE,
   XERO_OUTBOX_APPLIED_CREDIT_ALLOCATION_TYPE,
-  XERO_OUTBOX_APPLIED_CREDIT_DEALLOCATION_TYPE,
   XERO_OUTBOX_BOOKING_INVOICE_TYPE,
   XERO_OUTBOX_BOOKING_INVOICE_UPDATE_TYPE,
   XERO_OUTBOX_CREDIT_NOTE_ALLOCATION_TYPE,
@@ -121,7 +120,7 @@ import {
   XERO_OUTBOX_SUBSCRIPTION_INVOICE_TYPE,
   type QueuedOutboxExpectedOperation,
 } from "@/lib/xero-operation-outbox-payload";
-import { linkReviewTaskId, queuedReviewTaskId, reviewTaskKeyParts } from "@/lib/xero-review-task-key";
+import { honouredNoteScope, linkReviewTaskId, queuedReviewTaskId, reviewTaskKeyParts } from "@/lib/xero-review-task-key";
 import { supplementaryInvoicePayload } from "@/lib/xero-supplementary-invoice-enqueue";
 import { OUTSTANDING_SUPPLEMENTARY_INVOICE_STATUSES, stillWaitingOnIntentWhere, waitingSupplementaryInvoiceOperationsWhere } from "@/lib/xero-supplementary-invoice-statuses";
 import { formatDateOnly } from "@/lib/date-only";
@@ -1507,7 +1506,7 @@ export async function enqueueXeroModificationCreditNoteOperation(
     refundAmountCents,
     bookingModificationId,
   } = params;
-  const reviewTaskId = bookingModificationId ? params.reviewTaskId : undefined;
+  const reviewTaskId = honouredNoteScope(bookingModificationId, params.reviewTaskId);
   const db = options?.store ?? prisma;
 
   if (refundAmountCents <= 0) {
@@ -2446,12 +2445,8 @@ export async function processQueuedXeroOutboxOperations(options?: {
           createdByMemberId: queuedOperation.createdByMemberId ?? undefined,
           syncOperation: claimed,
         });
-      } else if (
-        payload?.queueType === XERO_OUTBOX_APPLIED_CREDIT_DEALLOCATION_TYPE
-      ) {
-        await deallocateExcessAppliedCreditForBooking(payload.bookingId, {
-          syncOperation: claimed,
-        });
+      } else if (isAppliedCreditRemovalPayload(payload)) { // deallocation, #5204 overpayment return
+        await runAppliedCreditRemovalOperation(claimed, payload, queuedOperation.createdByMemberId ?? undefined);
       } else {
         throw new Error("Queued Xero outbox payload is incomplete.");
       }

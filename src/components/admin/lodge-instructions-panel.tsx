@@ -398,7 +398,7 @@ export function LodgeInstructionsPanel() {
         return (
           <Card key={doc.key}>
             <CardHeader>
-              <CardTitle>
+              <CardTitle headingLevel={2}>
                 {scopeIsLodge
                   ? `${doc.title} — ${scopeLodgeName ?? "Lodge"} override`
                   : doc.title}
