@@ -22,7 +22,7 @@
  */
 import type { Prisma } from "@prisma/client";
 import { loadFreeCreditLots } from "@/lib/xero-applied-credit-lots";
-import { CASH_CREDIT_DEDUCTION_WHERE } from "@/lib/xero-cash-credit-deductions";
+import { CASH_CREDIT_DEDUCTION_WHERE, CONVERTED_LOT_WHERE } from "@/lib/xero-cash-credit-deductions";
 import { earlierOwnMoneyGrantCentsByDocument } from "@/lib/xero-cash-credit-earlier-grants";
 
 export interface XeroCashCreditBacking {
@@ -38,6 +38,8 @@ export interface XeroCashCreditBacking {
   returningCents: number;
   /** Ordinary "member's own money" grants that may already be this document's money. */
   earlierOwnMoneyGrantCents: number;
+  /** Of those, the cents of requests still pending: held back, but not yet the member's credit. */
+  earlierPendingOwnMoneyGrantCents: number;
 }
 
 /** The cents of a document's credit that Xero should still hold on it. */
@@ -96,6 +98,7 @@ const emptyBacking = (): XeroCashCreditBacking => ({
   lastSliceChangeAt: null,
   returningCents: 0,
   earlierOwnMoneyGrantCents: 0,
+  earlierPendingOwnMoneyGrantCents: 0,
 });
 
 type BackingSlice = {
@@ -145,7 +148,7 @@ export async function loadXeroCashCreditBacking(
   for (let attempt = 0; attempt < BACKING_READ_ATTEMPTS && !read; attempt += 1) {
     const before = await readSlices();
     const owners = await db.memberCredit.findMany({
-      where: { xeroCashCreditId: { in: ids }, amountCents: { gt: 0 } },
+      where: { ...CONVERTED_LOT_WHERE, xeroCashCreditId: { in: ids } },
       select: { memberId: true },
       distinct: ["memberId"],
     });
@@ -164,9 +167,11 @@ export async function loadXeroCashCreditBacking(
     db.xeroCashCredit.findMany({ where: { id: { in: ids } }, select: { id: true, xeroContactId: true, documentDate: true } }),
   ]);
   const earlierGrants = await earlierOwnMoneyGrantCentsByDocument(db, documents);
-  for (const [id, cents] of earlierGrants) {
+  for (const [id, { cents, pendingCents }] of earlierGrants) {
     const backing = byDocument.get(id);
-    if (backing) backing.earlierOwnMoneyGrantCents = cents;
+    if (!backing) continue;
+    backing.earlierOwnMoneyGrantCents = cents;
+    backing.earlierPendingOwnMoneyGrantCents = pendingCents;
   }
   for (const [memberId, { lots: free }] of lots) {
     for (const lot of free) {

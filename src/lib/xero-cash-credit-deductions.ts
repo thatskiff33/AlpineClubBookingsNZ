@@ -7,7 +7,8 @@
  * more than the app (`xero-cash-credit-mismatches.ts`) until finance resolves
  * it. This module is the one definition of those rows: the deduction writes
  * them, the free-credit loader takes them off the document's lots, oldest lot
- * first (`freeCreditLots`), and the queue reads them (`INV-SSOT`).
+ * first (`freeCreditLots`), and the queue reads them (`INV-SSOT`). The converted
+ * lots they come off are defined here too ({@link CONVERTED_LOT_WHERE}).
  */
 import { CreditType, type Prisma } from "@prisma/client";
 
@@ -15,6 +16,16 @@ import { CreditType, type Prisma } from "@prisma/client";
 export const CASH_CREDIT_DEDUCTION_WHERE = {
   type: CreditType.ADMIN_ADJUSTMENT,
   amountCents: { lt: 0 },
+  xeroCashCreditId: { not: null },
+} as const satisfies Prisma.MemberCreditWhereInput;
+
+/**
+ * A lot converted from a Xero overpayment or prepayment: positive and stamped with its document. Spends and
+ * deductions are separate rows, so a lot keeps matching after it is spent or deducted. The backing loader and the
+ * own-money grant's refusal both read it (`INV-SSOT`).
+ */
+export const CONVERTED_LOT_WHERE = {
+  amountCents: { gt: 0 },
   xeroCashCreditId: { not: null },
 } as const satisfies Prisma.MemberCreditWhereInput;
 

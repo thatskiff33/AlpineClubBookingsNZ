@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { XeroCashCreditBacking } from "@/lib/xero-cash-credit-backing";
+import { conversionRoom, type XeroCashCreditBacking } from "@/lib/xero-cash-credit-backing";
 import { xeroCashCreditMismatches, type XeroCashCreditMismatchDocument } from "@/lib/xero-cash-credit-mismatches";
 
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
@@ -11,7 +11,7 @@ const document = (remainingCents: number, overrides: Partial<XeroCashCreditMisma
   kind: "OVERPAYMENT", xeroContactId: "contact-1", remainingCents, syncedAt: REFRESHED, ...overrides,
 });
 const backing = (overrides: Partial<XeroCashCreditBacking> = {}): XeroCashCreditBacking => ({
-  freeCentsByMember: new Map([["m1", 3_000]]), unallocatedHeldCents: 0, deductedCents: 0, lastSliceChangeAt: null, returningCents: 0, earlierOwnMoneyGrantCents: 0, ...overrides,
+  freeCentsByMember: new Map([["m1", 3_000]]), unallocatedHeldCents: 0, deductedCents: 0, lastSliceChangeAt: null, returningCents: 0, earlierOwnMoneyGrantCents: 0, earlierPendingOwnMoneyGrantCents: 0, ...overrides,
 });
 const contacts = new Map([["m1", "contact-1"], ["m2", "contact-2"]]);
 const kinds = (doc: XeroCashCreditMismatchDocument, b: XeroCashCreditBacking) =>
@@ -88,6 +88,42 @@ describe("xeroCashCreditMismatches", () => {
     const [flag] = xeroCashCreditMismatches(document(30_000), backing({ freeCentsByMember: new Map([["m1", 20_000]]), earlierOwnMoneyGrantCents: 25_000 }), contacts);
     expect(flag).toMatchObject({ kind: "EARLIER_OWN_MONEY_GRANT", cents: 25_000 });
     expect(flag!.parts!.map((part) => part.cents)).toEqual([10_000, 15_000]);
+  });
+
+  // PR #5641 review A: a request still waiting for approval is held back, but it is not money the member has.
+  it("words a pending request's hold-back apart: reject it, then convert, never 'already has'", () => {
+    // A $300 overpayment and a $100 own-money request still pending: $200 can be converted.
+    const asked = { earlierOwnMoneyGrantCents: 10_000, earlierPendingOwnMoneyGrantCents: 10_000 };
+    expect(conversionRoom(30_000, backing({ freeCentsByMember: new Map(), ...asked }))).toMatchObject({ cents: 20_000, limitedBy: "EARLIER_OWN_MONEY_GRANT" });
+    // $200 converted: the member holds $200 of the $300 they paid, and the request holds $100 back.
+    const [flag] = xeroCashCreditMismatches(document(30_000), backing({ freeCentsByMember: new Map([["m1", 20_000]]), ...asked }), contacts);
+    expect(flag).toMatchObject({ kind: "EARLIER_OWN_MONEY_GRANT", cents: 10_000 });
+    expect(flag!.parts).toEqual([{ cents: 10_000, message: expect.stringMatching(/request still waiting for approval; the member does not have this money yet\. If the request is for this overpayment, reject it, then convert this part\./) }]);
+    expect(JSON.stringify(flag!.parts)).not.toMatch(/already has|deduct/);
+  });
+
+  it("gives approved and pending grants in one hold-back their own parts and cents", () => {
+    // $300 not converted; $100 approved and $50 pending since: $100 and $50 held back, each worded for its status.
+    const [flag] = xeroCashCreditMismatches(document(30_000), backing({ freeCentsByMember: new Map(), earlierOwnMoneyGrantCents: 15_000, earlierPendingOwnMoneyGrantCents: 5_000 }), contacts);
+    expect(flag).toMatchObject({ cents: 15_000 });
+    expect(flag!.parts).toEqual([
+      { cents: 10_000, message: expect.stringMatching(/^Held back from conversion to cover an approved grant\..*already has this money/) },
+      { cents: 5_000, message: expect.stringMatching(/^Held back from conversion by a request still waiting for approval/) },
+    ]);
+    // $200 converted, $250 counted of which $100 pending: the pending request fills the $100 hold-back, and the
+    // approved $150 is the possible duplicate; the parts' totals are as before.
+    const [mixed] = xeroCashCreditMismatches(document(30_000), backing({ freeCentsByMember: new Map([["m1", 20_000]]), earlierOwnMoneyGrantCents: 25_000, earlierPendingOwnMoneyGrantCents: 10_000 }), contacts);
+    expect(mixed!.parts!.map((part) => [part.cents, part.message.slice(0, 60)])).toEqual([
+      [10_000, expect.stringMatching(/^Held back from conversion by a request still waiting/)],
+      [15_000, expect.stringMatching(/^More than the hold-back covers, from an approved grant/)],
+    ]);
+  });
+
+  it("tells the officer to reject a pending request beyond the hold-back, never to deduct for it", () => {
+    // Converted in full, then a $100 request counted (after a contact re-link, say): it cannot be approved.
+    const [flag] = xeroCashCreditMismatches(document(30_000), backing({ freeCentsByMember: new Map([["m1", 30_000]]), earlierOwnMoneyGrantCents: 10_000, earlierPendingOwnMoneyGrantCents: 10_000 }), contacts);
+    expect(flag!.parts).toEqual([{ cents: 10_000, message: expect.stringMatching(/request still waiting for approval.*cannot be approved while they hold that credit, so reject it/) }]);
+    expect(JSON.stringify(flag!.parts)).not.toMatch(/deduct/);
   });
 
   it("never lists the same cents as deducted and as an earlier grant, and judges neither mid-return", () => {

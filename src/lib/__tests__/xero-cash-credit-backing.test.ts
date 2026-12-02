@@ -144,6 +144,8 @@ describe("earlier member's-own-money grants (#5204, named acceptance item of 22 
   it("counts own-money and pre-choice grants to the contact's member, approved or pending, from on or after the document's date in the club's calendar", async () => {
     const backings = await loadXeroCashCreditBacking(stub([], [], { members, grants }), ["P", "Q"]);
     expect(backings.get("P")!.earlierOwnMoneyGrantCents).toBe(31_600);
+    // Of those, the one still asked for, which the queue words apart (PR #5641 review A).
+    expect(backings.get("P")!.earlierPendingOwnMoneyGrantCents).toBe(1_100);
     // Another contact's document counts none of them.
     expect(backings.get("Q")!.earlierOwnMoneyGrantCents).toBe(0);
   });
@@ -158,7 +160,7 @@ describe("earlier member's-own-money grants (#5204, named acceptance item of 22 
 
 describe("conversionRoom: the one room-to-convert rule (#5204 review, INV-SSOT)", () => {
   const backing = (over: Partial<XeroCashCreditBacking> = {}): XeroCashCreditBacking => ({
-    freeCentsByMember: new Map(), unallocatedHeldCents: 0, deductedCents: 0, lastSliceChangeAt: null, returningCents: 0, earlierOwnMoneyGrantCents: 0, ...over,
+    freeCentsByMember: new Map(), unallocatedHeldCents: 0, deductedCents: 0, lastSliceChangeAt: null, returningCents: 0, earlierOwnMoneyGrantCents: 0, earlierPendingOwnMoneyGrantCents: 0, ...over,
   });
 
   it("is the whole balance with nothing converted, and none while any credit is returning", () => {

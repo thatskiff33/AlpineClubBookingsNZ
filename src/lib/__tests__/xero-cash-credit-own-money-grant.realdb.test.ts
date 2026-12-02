@@ -12,6 +12,8 @@
  *   them: exactly one of them succeeds;
  * - convert, then a member merge or a contact re-link: the grant is refused,
  *   because the member holds the converted lot (second delta review, item 1);
+ * - the converting member's contact re-linked to another member: that member's
+ *   grant is refused, worded as another member's credit (PR #5641 review D);
  * - a document dated after today, converted: the grant is still refused
  *   (second delta review, item 3).
  *
@@ -242,6 +244,20 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     await expect(askGrant("relinked")).rejects.toThrow(/may give them the same money twice/);
     await expect(approve(GRANT_ID)).rejects.toThrow(/may give them the same money twice/);
     expect(await balance()).toBe(CENTS);
+  });
+
+  it("convert, then the contact is re-linked to another member: that member's grant is refused as another member's credit", async () => {
+    await db.member.create({ data: { id: LOSER_ID, email: `${LOSER_ID}@example.invalid`, passwordHash: "not-a-real-password", firstName: "Grant", lastName: "Holder", ageTier: "ADULT" } });
+    await seedOverpayment(LOSER_ID);
+    await pending(CONVERSION_ID, { xeroCashCreditId: CASH_ROW_ID }, { memberId: LOSER_ID });
+    await credit.reviewAdminAdjustmentRequest(LOSER_ID, CONVERSION_ID, "APPROVE", APPROVER_ID);
+    // The contact moves from the holder to the member, who holds nothing converted.
+    const { xeroContactId } = await db.xeroCashCredit.findUniqueOrThrow({ where: { id: CASH_ROW_ID }, select: { xeroContactId: true } });
+    await db.member.update({ where: { id: LOSER_ID }, data: { xeroContactId: null } });
+    await db.member.update({ where: { id: MEMBER_ID }, data: { xeroContactId } });
+
+    await expect(askGrant("contact-moved")).rejects.toThrow(/^Another member holds credit converted from Xero overpayment .*, which is on this member's Xero contact/);
+    expect(await balance()).toBe(0);
   });
 
   it("a prepayment dated after today, once converted, still refuses the grant", async () => {
