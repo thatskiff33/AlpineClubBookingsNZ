@@ -534,11 +534,7 @@ export function PublicBookingRequestsPanel({
 
   useAdminListUrlSync(currentPath);
 
-  const fetchRequests = useCallback(async (
-    { afterRecordedDecision = false }: { afterRecordedDecision?: boolean } = {},
-  ) => {
-    // `afterRecordedDecision`: the refresh straight after a decision the server
-    // recorded keeps this page's rows if it fails (useAdminQueuePage, #2597).
+  const fetchRequests = useCallback(async ({ afterRecordedDecision = false } = {}) => {
     const isCurrent = beginLoad();
     setLoading(true);
     setError("");
@@ -556,9 +552,7 @@ export function PublicBookingRequestsPanel({
       return true;
     } catch (err) {
       if (!isCurrent()) return true;
-      const message = refusalMessageOr(err, LOAD_FALLBACK);
-      setError(message);
-      if (!afterRecordedDecision) fail(message);
+      setError(fail(refusalMessageOr(err, LOAD_FALLBACK), { afterRecordedDecision }));
       return false;
     } finally {
       if (isCurrent()) setLoading(false);
@@ -566,8 +560,7 @@ export function PublicBookingRequestsPanel({
     // setState functions are referentially stable; they are listed so the
     // manual dependencies match what the React Compiler infers.
   }, [
-    beginLoad,
-    fail,
+    beginLoad, fail,
     filter,
     page,
     receive,
@@ -1464,10 +1457,7 @@ export function PublicBookingRequestsPanel({
       hold, approve, decline, or change their linked contact.
     </AdminViewOnlySectionBanner>
   );
-
-  // The list shows only once the page asked for is in (#5361).
   const listedRequests = queuePage.rowsFor(shownRequests);
-
   return (
     <div>
       {viewOnlyBanner}

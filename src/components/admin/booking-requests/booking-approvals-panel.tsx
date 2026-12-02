@@ -180,11 +180,7 @@ export function BookingApprovalsPanel({
     page,
   );
 
-  const fetchBookings = useCallback(async (
-    { afterRecordedDecision = false }: { afterRecordedDecision?: boolean } = {},
-  ) => {
-    // `afterRecordedDecision`: the refresh straight after a decision the server
-    // recorded keeps this page's rows if it fails (useAdminQueuePage, #2597).
+  const fetchBookings = useCallback(async ({ afterRecordedDecision = false } = {}) => {
     const isCurrent = beginLoad();
     setLoading(true);
     setError("");
@@ -201,9 +197,7 @@ export function BookingApprovalsPanel({
       return true;
     } catch (err) {
       if (!isCurrent()) return true;
-      const message = refusalMessageOr(err, LOAD_FALLBACK);
-      setError(message);
-      if (!afterRecordedDecision) fail(message);
+      setError(fail(refusalMessageOr(err, LOAD_FALLBACK), { afterRecordedDecision }));
       return false;
     } finally {
       if (isCurrent()) setLoading(false);
@@ -372,7 +366,6 @@ export function BookingApprovalsPanel({
   */
   const shownBookings = pinnedBooking ? [pinnedBooking, ...bookings] : bookings;
   const listedBookings = queuePage.rowsFor(shownBookings);
-
   const viewOnlyBanner = (
     <AdminViewOnlySectionBanner canEdit={canEdit} className="mb-6">
       Your admin role can view bookings awaiting approval but cannot decide

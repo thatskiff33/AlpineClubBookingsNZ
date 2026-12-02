@@ -385,8 +385,7 @@ function MembershipCancellationRequests() {
   const { page, setPage, receive, fail, beginLoad } = cancellationPage;
   const {
     page: archivePageNumber,
-    receive: receiveArchive,
-    fail: failArchive,
+    receive: receiveArchive, fail: failArchive,
     beginLoad: beginArchiveLoad,
   } = archivePage;
   const [data, setData] = useState<CancellationResponse | null>(null);
@@ -480,8 +479,7 @@ function MembershipCancellationRequests() {
       if (!isCurrent()) return null;
       const failure =
         refusalMessageOr(err, "Could not load cancellation requests.");
-      setError(failure);
-      fail(failure);
+      setError(fail(failure));
       return failure;
     } finally {
       if (isCurrent()) setLoading(false);
@@ -512,9 +510,7 @@ function MembershipCancellationRequests() {
       receiveArchive(body, Array.isArray(body?.requests) ? body.requests.length : 0);
     } catch (err) {
       if (!isCurrent()) return;
-      const failure = refusalMessageOr(err, "Could not load archive requests.");
-      setError(failure);
-      failArchive(failure);
+      setError(failArchive(refusalMessageOr(err, "Could not load archive requests.")));
     } finally {
       if (isCurrent()) setArchiveLoading(false);
     }
@@ -694,11 +690,8 @@ function MembershipCancellationRequests() {
       approve or reject them.
     </AdminViewOnlySectionBanner>
   );
-
-  // Each list shows only once the page asked for is in (#5361).
   const shownData = cancellationPage.rowsFor(data);
   const shownArchive = archivePage.rowsFor(archiveData);
-
   return (
     <div>
       {viewOnlyBanner}

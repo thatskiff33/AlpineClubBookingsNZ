@@ -323,9 +323,7 @@ export function PolicyExceptionRequestsPanel({
       return true;
     } catch (err) {
       if (!isCurrentRequest()) return false;
-      const message = refusalMessageOr(err, LOAD_FALLBACK);
-      fail(message);
-      setError(message);
+      setError(fail(refusalMessageOr(err, LOAD_FALLBACK)));
       return false;
     } finally {
       if (isCurrentRequest() && !quiet) {

@@ -136,9 +136,6 @@ interface LifecycleApiResponse {
   totalPages: number;
 }
 
-const DELETION_REQUESTS_LOAD_ERROR = "Failed to load deletion requests.";
-const ADMIN_INITIATED_LOAD_ERROR = "Failed to load admin-initiated deletion requests.";
-
 export default function DeletionRequestsClient({
   sessionMemberId,
 }: {
@@ -190,11 +187,7 @@ export default function DeletionRequestsClient({
   const [reviewNote, setReviewNote] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
-  const fetchRequests = useCallback(async (
-    { afterRecordedDecision = false }: { afterRecordedDecision?: boolean } = {},
-  ) => {
-    // `afterRecordedDecision`: the refresh straight after a decision the server
-    // recorded keeps this page's rows if it fails (useAdminQueuePage, #2597).
+  const fetchRequests = useCallback(async ({ afterRecordedDecision = false } = {}) => {
     const isCurrent = beginLoad();
     setLoading(true);
     setError(null);
@@ -212,8 +205,7 @@ export default function DeletionRequestsClient({
       return true;
     } catch {
       if (!isCurrent()) return true;
-      setError(DELETION_REQUESTS_LOAD_ERROR);
-      if (!afterRecordedDecision) fail(DELETION_REQUESTS_LOAD_ERROR);
+      setError(fail("Failed to load deletion requests.", { afterRecordedDecision }));
       return false;
     } finally {
       if (isCurrent()) setLoading(false);
@@ -625,10 +617,7 @@ export default function DeletionRequestsClient({
       them.
     </AdminViewOnlySectionBanner>
   );
-
-  // The list shows only once the page asked for is in (#5361).
   const shownData = requestsPage.rowsFor(data);
-
   return (
     <div>
       {viewOnlyBanner}
@@ -1170,8 +1159,7 @@ function AdminInitiatedDeletionSection({
       receive(body, Array.isArray(body?.requests) ? body.requests.length : 0);
     } catch {
       if (!isCurrent()) return;
-      setError(ADMIN_INITIATED_LOAD_ERROR);
-      fail(ADMIN_INITIATED_LOAD_ERROR);
+      setError(fail("Failed to load admin-initiated deletion requests."));
     } finally {
       if (isCurrent()) setLoading(false);
     }
@@ -1254,10 +1242,7 @@ function AdminInitiatedDeletionSection({
   // renderer speaks PENDING, so translate before rendering.
   const renderStatus = (status: string) =>
     statusBadge(status === "REQUESTED" ? "PENDING" : status);
-
-  // The list shows only once the page asked for is in (#5361).
   const shownData = queuePage.rowsFor(data);
-
   return (
     <Card>
       <CardHeader>

@@ -186,9 +186,7 @@ export function BookingChangeRequestsPanel({
       setMemberGuestFind(data?.memberGuestFind ?? null);
     } catch (err) {
       if (!isCurrent()) return;
-      const message = refusalMessageOr(err, LOAD_FALLBACK);
-      setError(message);
-      fail(message);
+      setError(fail(refusalMessageOr(err, LOAD_FALLBACK)));
     } finally {
       if (isCurrent()) setLoading(false);
     }
@@ -310,10 +308,7 @@ export function BookingChangeRequestsPanel({
       reject them. Bookings edit access is required.
     </AdminViewOnlySectionBanner>
   );
-
-  // The list shows only once the page asked for is in (#5361).
   const listedRequests = rowsFor(shownRequests);
-
   return (
     <div>
       {viewOnlyBanner}

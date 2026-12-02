@@ -61,8 +61,9 @@ function isPage(read: QueuePageState | null, filterKey: string, page: number): b
  * already applied that decision to its rows and raised a recovery warning
  * that points at them, so if the refresh fails it keeps the page it was
  * showing, the officer can carry on with the other rows, and the warning says
- * the list could not be refreshed. Such a read is asked for with
- * `{ afterRecordedDecision: true }` and does not call `fail`.
+ * the list could not be refreshed. Such a read reports its failure with
+ * `fail(message, { afterRecordedDecision: true })`, which leaves the page
+ * shown. `fail` answers the message, so a screen can show it in the same line.
  * The pager's range line ("26–50 of 60") follows the same rule, falling back
  * to "Page 2 of 3" while that page is loading or failed; its buttons stay, so
  * the officer can retry or move. `fail` records the failed read's sentence
@@ -126,8 +127,9 @@ export function useAdminQueuePage({
 
   /** Record that the read for the current filter and page failed, and why. */
   const fail = useCallback(
-    (message: string) => {
-      setFailed({ filterKey, page, message })
+    (message: string, { afterRecordedDecision = false } = {}): string => {
+      if (!afterRecordedDecision) setFailed({ filterKey, page, message })
+      return message
     },
     [filterKey, page],
   )

@@ -56,7 +56,6 @@ import { notifyAdminQueueChanged } from "@/lib/admin-queue-events"
 
 /** Where this page is served under the switch: its own address, as officers see it. */
 const REFUND_REQUESTS_HREF = adminHref("refund-requests")
-const REVIEW_QUEUE_LOAD_ERROR = "Failed to load review queue"
 
 type ReviewFilter = "PENDING" | "APPROVED" | "REJECTED" | "ALL"
 const reviewFilters = new Set<ReviewFilter>(["PENDING", "APPROVED", "REJECTED", "ALL"])
@@ -258,10 +257,7 @@ export default function RefundRequestsPage() {
       receive(refundData, refundRows.length)
       setCreditApprovals(Array.isArray(creditData) ? creditData : [])
     } catch {
-      if (isCurrent()) {
-        setLoadError(REVIEW_QUEUE_LOAD_ERROR)
-        fail(REVIEW_QUEUE_LOAD_ERROR)
-      }
+      if (isCurrent()) setLoadError(fail("Failed to load review queue"))
     } finally {
       if (isCurrent()) setLoading(false)
     }
@@ -451,9 +447,7 @@ export default function RefundRequestsPage() {
     setApprovedAmount(max > 0 ? formatCentsPlain(Math.min(requested || max, max)) : "")
   }
 
-  // Both lists come from one read, so both show only once its page is in.
   const queue = refundPage.rowsFor({ refundRequests, creditApprovals })
-  const totalItems = queue ? queue.refundRequests.length + queue.creditApprovals.length : 0
 
   /*
     #2160: the view-only explanation lives here, once, at the top of the section —
@@ -538,7 +532,7 @@ export default function RefundRequestsPage() {
       <div className="space-y-8">
         {loading ? (
           <div className="text-center py-8">Loading...</div>
-        ) : queue === null ? null : totalItems === 0 ? (
+        ) : queue === null ? null : queue.refundRequests.length + queue.creditApprovals.length === 0 ? (
           <div className="text-center py-8 text-muted-foreground">
             No {filter === "ALL" ? "" : filter.toLowerCase() + " "}refund appeals or credit approvals found.
           </div>

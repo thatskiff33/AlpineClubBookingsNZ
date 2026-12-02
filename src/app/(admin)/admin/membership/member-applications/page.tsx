@@ -170,8 +170,6 @@ function replacementKey(applicationId: string, slot: NominatorSlot) {
   return `${applicationId}:${slot}`;
 }
 
-const APPLICATIONS_LOAD_ERROR = "Could not load member applications.";
-
 export default function MemberApplicationsPage() {
   const clubTime = useClubTime();
   // Approve/decline/refresh/replace all write membership-area routes; a
@@ -245,10 +243,9 @@ export default function MemberApplicationsPage() {
       const response = await fetch(`/api/admin/member-applications?${params.toString()}`);
       if (!response.ok) {
         // Read the refusal safely, then drop it if the officer has moved on.
-        const refusal = await apiErrorMessageFromResponse(response, APPLICATIONS_LOAD_ERROR);
+        const refusal = await apiErrorMessageFromResponse(response, "Could not load member applications.");
         if (!isCurrent()) return;
-        setLoadError(refusal);
-        fail(refusal);
+        setLoadError(fail(refusal));
         return;
       }
 
@@ -269,10 +266,7 @@ export default function MemberApplicationsPage() {
         return next;
       });
     } catch {
-      if (isCurrent()) {
-        setLoadError(APPLICATIONS_LOAD_ERROR);
-        fail(APPLICATIONS_LOAD_ERROR);
-      }
+      if (isCurrent()) setLoadError(fail("Could not load member applications."));
     } finally {
       if (isCurrent()) setLoading(false);
     }
@@ -606,9 +600,7 @@ export default function MemberApplicationsPage() {
       decline, or otherwise act on them.
     </AdminViewOnlySectionBanner>
   );
-
   const listedApplications = queuePage.rowsFor(applications);
-
   return (
     <div>
       {viewOnlyBanner}

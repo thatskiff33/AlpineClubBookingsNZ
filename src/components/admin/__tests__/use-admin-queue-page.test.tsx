@@ -108,6 +108,24 @@ describe("useAdminQueuePage: a failed page read (#5361)", () => {
     expect(result.current.pagination?.summary).toBeUndefined()
   })
 
+  it("a failed refresh straight after a recorded decision keeps the page shown (#2597)", () => {
+    const { result } = setup()
+    readOk(result)
+    act(() => {
+      result.current.beginLoad()
+    })
+    let said = ""
+    act(() => {
+      said = result.current.fail("The queue could not be refreshed.", { afterRecordedDecision: true })
+    })
+
+    // The screen's recovery warning carries the failure; the rows stay.
+    expect(said).toBe("The queue could not be refreshed.")
+    expect(result.current.loadError).toBeNull()
+    expect(showsRows(result)).toBe(true)
+    expect(result.current.pagination?.summary).toBe("Showing 1–25 of 60")
+  })
+
   it("Retry keeps the error through its own read, then a success shows the page asked for", () => {
     const { result } = setup()
     readOk(result)
