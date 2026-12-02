@@ -3272,35 +3272,37 @@ pnpm run xero:stuck-queued-report --release   # fails exactly the rows it has ju
 
 ### List the refunded totals the shared-note rule changes (#5466)
 
-Before #5466 the Xero recount counted a credit note once per payment. An
-edit's note that one payment linked directly (a link from before #4712, or one
-written by hand) and that was also allocated to another payment's invoice
-counted on both. Since #5466 it counts once, on the payment of the booking the
-edit was raised for, and one test decides whether a payment's own refund and
-account-credit rows count a note. A total stored under the old rule changes
-on its own at that payment's next credit-note recount. This report lists those
-payments first.
+Before #5466 the Xero recount counted a credit note once per payment, so a note
+with a row on one payment and an allocation to another payment's invoice
+counted on both. Since #5466 it counts once: an edit's note on the payment of
+the booking the edit was raised for, with what that payment's clamp or card cap
+leaves out on the payment whose invoice the note paid, and one test decides
+whether a payment's own refund and account-credit rows count a note
+([Xero guide](xero/ARCHITECTURE.md#shared-credit-notes)). A stored total moves
+to the new figure at that payment's next credit-note recount.
 
 **When to run it:** once, on the live deployment, after upgrading to a build
-with #5466. It is read-only: safe at any time.
+with #5466. It decides each candidate's figure under the old rule and the new
+one from the links as they are now, so a payment a recount has already moved is
+still listed. It is read-only (no write, no lock, no alert, no Xero call): safe
+at any time.
 
 ```bash
-pnpm run xero:shared-note-owner-report         # each payment, its stored and new total, and the notes
+pnpm run xero:shared-note-owner-report         # each payment: old rule, new rule, stored, and the notes
 pnpm run xero:shared-note-owner-report --json # the same, machine-readable
 ```
 
 1. **Read it.** Each line names the payment, its booking, how it was paid, its
-   stored refunded total and status, the ones the rule now gives it, and the
-   credit notes that made it a candidate. The output names members' payments,
-   so never post it publicly.
-2. **Check each in Xero.** The note belongs to the booking its edit was raised
-   for. A bank-transfer total never falls below the refunds the treasurer
-   recorded on the payment, and a card total never rises above what Stripe
-   refunded.
-3. **Decide with the owner.** The report changes nothing, and there is no
-   repair: each total moves at its payment's next recount. Whether to correct
-   any sooner, or to act on a payment whose booking was cancelled at the old
-   figure, is the owner's decision.
+   refunded total and status under the old rule, the new rule and as stored,
+   and the credit notes that made it a candidate. The output names members'
+   payments, so never post it publicly.
+2. **Check each in Xero.** An edit's note belongs to the booking its edit was
+   raised for; where that booking was paid by card and Stripe never refunded
+   the note, it counts on the booking whose invoice it paid. A booking
+   cancelled at the old figure may have been refunded too much or too little.
+3. **Decide with the owner.** The report corrects nothing, and there is no
+   repair: each stored total moves at its payment's next recount. Any refund
+   or recovery for a booking already cancelled is the owner's decision.
 
 ### Audit bank-transfer receipts settled at a stale figure (#3979)
 

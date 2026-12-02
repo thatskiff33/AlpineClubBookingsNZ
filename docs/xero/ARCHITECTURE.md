@@ -2255,30 +2255,42 @@ Pinned by `xero-credit-note-repairs.test.ts`,
 
 `INV-PAY-126`, #5466 (`shared-note-owner.ts`). A payment counts a note
 directly, through its own refund or account-credit row, and an edit's note
-(one with an active `MODIFICATION_CREDIT_NOTE` link) by its allocation to the
-payment's invoice. Before #5466 that was counted once per payment, so a note
-with a direct row on payment A and an allocation to payment B's invoice
-counted on both. One payment holds one booking, so A and B are two bookings.
+(one with an active `MODIFICATION_CREDIT_NOTE` link) by its allocations.
+Before #5466 that was counted once per payment, so a note with a row on
+payment A and an allocation to payment B's invoice counted on both. One
+payment holds one booking, so A and B are two bookings.
 
-**The rule.** An edit's note that any payment counts directly belongs to the
-booking the edit was raised for: only that booking's payment counts it, by its
-own row if it has one, else by the allocation to its own invoice. A row or an
-allocation on any other payment never counts it. A note whose anchors name two
-bookings, or no edit at all, keeps "a direct row outranks an allocation": each
-payment with a counting row counts it, no allocation does. A note no payment
-counts directly is unchanged: each allocation counts where it lands.
+**The rule (lane decisions D1 and D2, 2 Dec 2026, for the owner to confirm
+before deploy; #5466).**
 
-**Why the edit's booking.** No current writer gives a payment a direct row for
-another booking's edit note: the outbox raises a payment's own notes, the
-inbound sync re-links only what a payment already records, and the two
-hand-made recordings refuse a note that has any other link or an allocation
-to another invoice. Such a row comes from before #4712 (an account-credit link
-written on every booking the credit was spent on) or from a hand edit. Trusting
-it would refund B's edit on A: cancelling B would pay its $50 back again, and
-if A and B belong to different members, money would move between them. An
-edit's note on A's own booking, allocated by hand to B's invoice, paid part of
-what B's invoice owed: it is A's refund, never B's, whatever A keeps after its
-card cap or its clamp.
+- **D1: an edit's note belongs to the booking it was raised for.** Only that
+  booking's payment, the anchor, counts it: by its own row if it has a
+  counting one, else by every allocation of the note, to its own invoice or to
+  another payment's. A row or an allocation on any other payment never counts
+  it. So which payments hold rows no longer moves the note: a treasurer's hand
+  allocation of A's edit note to B's invoice is A's refund, before and after a
+  pointer backfill or the nightly cleanup touches A's row. An allocation to an
+  invoice that names no other payment (an older invoice of A's own booking)
+  counts nowhere, as before (#5289 C).
+- **D2: what the anchor cannot keep counts where the note was spent.** Where
+  the anchor's clamp or card cap leaves cents of the note uncounted, those
+  cents, and only those, count on the payments whose invoices the note was
+  allocated to, in invoice order, each up to its allocation. The club never
+  refunds more in total than it was paid. Example: card A's $50 edit note
+  paid $50 of bank B's $400 invoice, and Stripe refunded nothing on A. A
+  reads $0, B reads $50. Both cancelled: A's $400 card refund and B's $350
+  bank refund are the $750 paid. **The cost:** B cancelled alone reads $50
+  refunded, so its member is paid $350, not $400, and the treasurer returns
+  the other $50 by hand.
+- **Any other note** (not an edit's, or one whose anchors name two bookings or
+  a booking with no payment): every payment with a counting row counts it,
+  and then no allocation does; with no counting row, each allocation counts
+  where it lands. The census of 2 Dec 2026 found no writer that makes either
+  shape: the modification-note writer links one note to one booking, and a
+  booking's payment is never deleted (`onDelete: Restrict`, no code path); a
+  group joiner paid by bank transfer gets no edit note, and one paid by card
+  has its own payment and invoice. A row on another booking's edit note comes
+  only from a hand edit.
 
 **Whether a payment's rows count a note** is one test, `countedNoteRowsCents`,
 read by both the links' decision and the recount's note being synced: the
@@ -2286,23 +2298,31 @@ refund row first, active, no row VOIDED/DELETED, at the first row's amount. A
 refund row turned off beside an active account-credit row counts nothing, in
 either.
 
-**After a direct row changes.** Who counts an edit's note depends on every
-payment's rows for it, so a writer that turns one on or off recounts every
-payment the note reaches after its commit (`recountPaymentsSharingNote`): the
-resolve withdrawal, the Stripe refund-note link repair and the #4712
-account-note repair. The hand-made recordings re-read the note through the
-inbound reconcile, which recounts the payments its allocations name. The
-recount reads outside any transaction and writes through its claim on each
-payment's row; see `docs/CONCURRENCY_AND_LOCKING.md`.
+**After a row changes.** Under D1 a row turning on or off changes only its
+anchor's own figure, and through D2 what that anchor spills. The resolve
+withdrawal and the nightly canonical-link cleanup recount the payments the note
+reaches after their commit (`recountPaymentsSharingNote`), and report a recount
+that did not settle in their result. The #4712 account-note repair recounts the
+payment itself, and the Stripe refund-note link repair needs none: it turns a
+card row back on only while the notes stay within what the payment records,
+where the card floor and cap keep the same figure. Any recount of an anchor then
+recounts the payments its notes spill into. Writers that change an anchor
+without a recount (a Stripe refund, a refund note recorded, a link backfill)
+leave those payments at their figure until the anchor's next recount, as they
+leave the anchor. See `docs/CONCURRENCY_AND_LOCKING.md`.
 
-**Stated limits.** A note directly counted on two payments with no single
-edit booking still counts on each, as before #5466; its own sync counts it on
-neither (the recount's "multiple local payments" skip). An edit's note no
-payment links directly but a treasurer allocated to another booking's invoice
-still counts on that booking's payment, as before; #5466 changes only notes a
-direct row shares. Stored totals the rule changes move at each payment's next
-recount; `scripts/xero-shared-note-owner-report.ts` lists them first
-([runbook](../MAINTENANCE.md#list-the-refunded-totals-the-shared-note-rule-changes-5466)).
+**Stated limits.**
+
+- A cancellation's account-credit note with a stale link from before #4712 on
+  a second payment (one it was spent on, not raised for) still counts on both,
+  as on main: it is not an edit's note. The #4712 repair
+  (`xero:applied-credit-account-note-link-repair`) retires that link.
+- An edit's note spilled from a card anchor stays on B until A's next recount
+  after Stripe refunds the $50 on A.
+- Stored totals the rule changes move at each payment's next recount;
+  `scripts/xero-shared-note-owner-report.ts` lists them with the old and new
+  figure, before or after that
+  ([runbook](../MAINTENANCE.md#list-the-refunded-totals-the-shared-note-rule-changes-5466)).
 
 Pinned by `xero-shared-note-counted-once.realdb.test.ts` and
 `xero-credit-note-repairs.test.ts`.
