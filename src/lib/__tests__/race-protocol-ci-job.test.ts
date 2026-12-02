@@ -25,7 +25,9 @@ const workflowDir = join(REPO_ROOT, ".github/workflows");
 const ciText = readFileSync(join(workflowDir, "ci.yml"), "utf8");
 const jobs = parseWorkflowYaml(ciText).jobs;
 const job = jobs[RACE_PROTOCOL_JOB_ID] as WorkflowJob;
-// The display name `verify` polls: the one place a test states it.
+// The display name `verify` polls, pinned here on purpose: a rename that parts it from
+// the poll must fail. `require-test-shards.test.mjs` and `deployment-image-contracts.test.ts`
+// pin it too, each for its own reason.
 const NAME = "Advisory-lock race protocol";
 const PROTOCOL_FILE = "src/lib/__tests__/concurrency-lock-races.realdb.test.ts";
 const GATE = "node scripts/ci/require-test-shards.mjs";
@@ -81,6 +83,10 @@ describe("the advisory-lock race protocol's own CI job (#5672)", () => {
     expect(job.if).toBeUndefined();
     expect(job.needs).toBeUndefined();
     expect(job["continue-on-error"]).toBeUndefined();
+    // A matrix changes the names GitHub reports for the job, so the poll's exact `--job`
+    // match would never find it and `verify` would wait out its whole 110 minutes.
+    // MUTATION (#5672): a one-value `strategy: matrix:` fails with "expected { matrix: { n: [ '1' ] } } to be undefined".
+    expect(job.strategy).toBeUndefined();
     // Every step runs on every pull request and every push, as the protocol step
     // did in `migration-drift`: there is no change-scope step to skip it on.
     for (const candidate of steps()) {

@@ -1311,8 +1311,8 @@ jobs:
       # that `BookingGuest.memberId`'s FK really fences a guest-row insert behind
       # merge's `Member … FOR UPDATE`. A mock can pin the SHAPE of those queries
       # and the EXISTENCE of the refusal; only this suite can pin the behaviour.
-      # It self-skips without the env vars (same #1881 harness and database as
-      # the step above), so it MUST stay wired or the whole proof silently
+      # It self-skips without the env vars (same #1881 harness, on the race
+      # database migrated above), so it MUST stay wired or the whole proof silently
       # becomes a no-op — `review-findings-contracts.test.ts` fails if it goes
       # missing. Its describe carries a 120s per-test budget of its own, so no
       # --testTimeout override is needed here.
@@ -1665,8 +1665,11 @@ jobs:
           --health-timeout 5s
           --health-retries 10
     env:
-      # Parses through the app's env validation; the race endpoint step below
-      # replaces it with the real race URL for every later step.
+      # A placeholder that parses through the app's env validation; nothing
+      # listens there. The endpoint step below only writes
+      # CONCURRENCY_RACE_DATABASE_URL: the migrate step sets DATABASE_URL in its
+      # own step env, and the harness points Prisma at the race URL itself
+      # before it connects.
       DATABASE_URL: postgresql://postgres:postgres@localhost:5432/tacbookings
     steps:
       # Full history, as `migration-drift` checked out before this step moved:
@@ -1905,8 +1908,11 @@ jobs:
           --health-retries 10
     env:
       RUN_CONCURRENCY_RACE_TESTS: "1"
-      # Parses through the app's env validation; the race endpoint step below
-      # replaces it with the real race URL for every later step.
+      # A placeholder that parses through the app's env validation; nothing
+      # listens there. The endpoint step below only writes
+      # CONCURRENCY_RACE_DATABASE_URL (and the data-migration URL): the migrate
+      # step sets DATABASE_URL in its own step env, and the suites that use
+      # Prisma point it at the race URL themselves before they connect.
       DATABASE_URL: postgresql://postgres:postgres@localhost:5432/tacbookings
       # This shard, as `realdb-files.mjs` and `check-realdb-ran.mjs` read it.
       # A malformed value stops both scripts; it never means "every file".
