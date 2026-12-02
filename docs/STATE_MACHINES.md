@@ -6036,6 +6036,29 @@ DEAD -> PENDING       (#4368 "Try the card again": finance:edit, lock(1), then t
                        rearmedPaymentRecoveryOperationData - attempts 0, due
                        now; the runner's INV-PAY-145 preflight runs before any
                        send; audited under `payment`; INV-PAY-149)
+DEAD -> SUCCEEDED     (#5268 developer repair, procedure B
+                       (`pnpm run card-refund:dead-row-repair`, dry run unless
+                       --apply): lock(1), then the Payment row; refused unless
+                       nothing is owed, no Stripe refund is matched to the row,
+                       Stripe's refunds on every card charge of the payment are
+                       the app's, and the booking's Xero dry run finds nothing
+                       to fix; the same status-guarded claim; lastError is the
+                       developer-repair marker; where the row's debt is live
+                       in the member-money journal, what it still had to send
+                       leaves that debt (part withdrawal, no cash); no money,
+                       Stripe or Xero change; audited under `payment`;
+                       INV-PAY-169)
+DEAD -> DEAD          (#5268 developer repair, procedure A: a superseded
+                       refund's amountCents, and a stored plan's one unsent
+                       slice on its charge, lowered to what its charge holds,
+                       where the rest already went back to the card on that
+                       charge (its payment holding no less); gap refunds
+                       another row owns need --acknowledge-other-refunds
+                       <cents> equal to that share; the same locks and claim,
+                       also on the amount read; status and attempts unchanged,
+                       so "Paid another way" then closes it; the same amount
+                       leaves the row's live journal debt; no money, Stripe or
+                       Xero change; audited under `payment`; INV-PAY-169)
 ```
 
 The three settlements of a dead row - "Paid another way", "Nothing left
@@ -6043,7 +6066,9 @@ owed" and "Try the card again" - claim it on one guard (dead, on the plan
 read) under the same `lock(1)` and Payment row, and each moves it off that
 guard, so whichever commits first wins and the others write nothing: a closed
 row is never re-armed, and a re-armed row is offered no close until its
-retries are spent again (#4368, #4492).
+retries are spent again (#4368, #4492). The developer repair (#5268) takes the
+same lock and the same guard, so it loses to, or shuts out, any of the three
+in the same way.
 
 Before a keyed slice is sent, the journal reserves its debt (`refundPaymentTransactions`,
 #4516). A refused reservation sends nothing and stops the row as above; a

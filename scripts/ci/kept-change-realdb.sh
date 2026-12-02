@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Disposable, loopback-only PostgreSQL proof for #4324, #3403, #4930, #4069, #5239, #5298, #5297, #5391, #4910, #5419, #5517, #5204 and #5470 in Sekreton.
+# Disposable, loopback-only PostgreSQL proof for #4324, #3403, #4930, #4069, #5239, #5298, #5297, #5391, #4910, #5419, #5517, #5204, #5268 and #5470 in Sekreton.
 set -euo pipefail
 
 # The cluster start lives in one sourced helper (INV-SSOT); it sets pg_dir,
@@ -68,6 +68,8 @@ files=(
   # #5470: an officer's notify choice on a confirm-pending-guests charge, both
   # orders of the route and the webhook, through the real route and webhook.
   src/lib/__tests__/confirm-pending-guests-notify-choice.realdb.test.ts
+  # #5268: the developer's repair of a dead card refund no button can settle.
+  src/lib/__tests__/card-refund-dead-row-repair.realdb.test.ts
 )
 # An explicit report plus the existing validator rejects green describe.skip.
 pnpm exec vitest run --maxWorkers=1 --reporter=json --outputFile="$race_dir/report.json" "${files[@]}"

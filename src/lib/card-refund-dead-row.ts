@@ -1,9 +1,11 @@
 import type { Prisma } from "@prisma/client";
 
 import { netCollectedPaymentSelect } from "@/lib/additional-ledger-gap";
+import { SUPERSEDED_CHARGE_GAP_HINT, SUPERSEDED_PAYMENT_SHORT_HINT } from "@/lib/card-refund-repair-copy";
 import {
   CARD_REFUND_OPERATION_WHERE,
   cardRefundsAttributedByOperation,
+  isOwedCardRefundOperation,
   cardRefundSlicesByOperation,
   carriesCardRefundOperationMetadata,
   type CardRefundAttributionRow,
@@ -13,7 +15,12 @@ import {
 } from "@/lib/open-card-refund-owed";
 import { getNetCollectedCashParts } from "@/lib/payment-net-collected";
 import { PAYMENT_RECOVERY_EXHAUSTED_WHERE } from "@/lib/payment-recovery-constants";
-import { cardRefundFailedLaterRefundId, cardRefundStillOwedCloseRecordId } from "@/lib/payment-recovery-keys";
+import {
+  cardRefundFailedLaterRefundId,
+  cardRefundStillOwedCloseRecordId,
+  isGroupSettlementRefundRecoveryKey,
+  isOrganiserChildRefundKey,
+} from "@/lib/payment-recovery-keys";
 import { isRecordedRefundStatus } from "@/lib/payment-transaction-status";
 import { refundHeadroomIncrementCents } from "@/lib/refund-headroom";
 
@@ -106,6 +113,23 @@ export interface DeadCardRefundStillOwed {
 }
 
 /**
+ * #5268 review (`INV-SSOT`): THE ONE CLASSIFICATION OF A DEAD CARD REFUND ROW,
+ * read by the list (`listDeadCardRefunds`), the settlements' lock
+ * (`lockDeadCardRefundRow`) and the developer's repair. An organiser child's
+ * refund out of the organiser's combined card, a pre-#3653 whole-group refund,
+ * a card refund owed on its own payment (`isOwedCardRefundOperation`), or
+ * none of those. The two group keys are tested first: the legacy key is never
+ * an owed card refund, and an organiser child's is settled by its own buttons.
+ */
+export type DeadCardRefundRowKind = "organiser-child" | "legacy-group" | "charge-backed" | "not-a-card-refund";
+
+export function deadCardRefundRowKind(operation: { type: string; idempotencyKey: string }): DeadCardRefundRowKind {
+  if (isOrganiserChildRefundKey(operation.idempotencyKey)) return "organiser-child";
+  if (isGroupSettlementRefundRecoveryKey(operation.idempotencyKey)) return "legacy-group";
+  return isOwedCardRefundOperation(operation) ? "charge-backed" : "not-a-card-refund";
+}
+
+/**
  * What one dead card refund still owes, in cents: its own unsent slices
  * (`cardRefundSlicesByOperation`), capped at the card refund part Net
  * Collected takes off its payment, so no action can treat more as owed than
@@ -167,8 +191,8 @@ export function lastErrorSuggestsStripeMayHaveRefunded(lastError: string | null)
  * oldest first. "Nothing left owed" names them, and the treasurer checks them
  * in Stripe before closing. Empty while the row still has anything unsent of
  * its own: a $0 read only off the payment's cap (it holds nothing more to
- * refund) names no refund that paid this row, and is a developer's to
- * reconcile, never closed here.
+ * refund) names no refund that paid this row, and is never closed here: a
+ * developer closes it with the written repair's procedure B (#5268).
  */
 export function laterStripeRefundsCovering(payment: DeadCardRefundPayment, operationId: string): LaterStripeRefund[] {
   if (deadCardRefundStillOwed(payment, operationId).ownCents !== 0) return [];
@@ -218,8 +242,8 @@ function raisedForAPerson(idempotencyKey: string): boolean {
  *   runner sizes one request on its charge's ledger (review S1).
  * Where "Paid another way" cannot close the row either, the refusal says so
  * (`deadRowSettleHint`): the three #4492 refusals do not ask a developer; a
- * superseded charge that does not hold exactly what the row owes still does
- * (review S1).
+ * superseded charge that does not hold exactly what the row owes names the
+ * written repair's procedure A (review S1, #5268).
  * - #4492: ANY refund Stripe failed later (`card_refund_failed_later_<refund>`)
  *   on the same payment, open or closed: it may be the same money as this row
  *   (a refund this row's door made whose answer was lost, then failed), and
@@ -235,7 +259,7 @@ export function tryCardAgainRefusal(
   if (owed.owedCents === 0) {
     return "Nothing is left owed on this card refund, so there is nothing to send to the card.";
   }
-  // Review S1: where "Paid another way" cannot close it either, the refusal says so and points to a developer.
+  // Review S1: where "Paid another way" cannot close it either, the refusal says so and names the written repair (#5268).
   const settle = deadRowSettleHint(operation, owed, bankCloseRefusal);
   if (raisedForAPerson(operation.idempotencyKey)) {
     return `The app raised this refund for a person to settle, not to send to the card again. Check what the member is owed. ${settle}`;
@@ -363,9 +387,49 @@ export function supersededCloseFillsItsCharge(
 }
 
 /**
+ * #5268 delta review 1 (`INV-SSOT`): WHY "PAID ANOTHER WAY" CANNOT CLOSE A
+ * SUPERSEDED INTENT'S REFUND, classified once. The close's refusal
+ * (`closeCardRefundPaidAnotherWay`), the row's hint (`deadRowSettleHint`) and
+ * procedure A (`planOwedShrink`) all read this, so one state has one route.
+ * With `held` what the row's own charge still holds:
+ * - `fills`: `supersededCloseFillsItsCharge` - Paid another way closes it.
+ * - `charge-short`: the charge holds less than the row's own unsent figure and
+ *   the payment does not hold less than that: procedure A.
+ * - `both-short`: the charge holds less, and the payment as a whole holds less
+ *   than the row's own figure too, but no less than the charge: lowering the
+ *   row to the charge settles both, so procedure A.
+ * - `payment-short`: the payment holds less than the row's own figure and
+ *   less than the charge does, so lowering the row to the charge would not
+ *   settle it: procedure C reports it (#5656).
+ * - `other`: no charge on the row's own payment, nothing of its own unsent, or
+ *   a charge holding more than the row has to send: procedure A says which.
+ */
+export type SupersededCloseShortfall = "fills" | "charge-short" | "both-short" | "payment-short" | "other";
+
+export function supersededCloseShortfall(
+  charge: SupersededCharge | null | undefined,
+  paymentId: string,
+  owed: Pick<DeadCardRefundStillOwed, "ownCents" | "owedCents">,
+): SupersededCloseShortfall {
+  if (supersededCloseFillsItsCharge(charge, paymentId, owed)) return "fills";
+  if (!charge || charge.paymentId !== paymentId || owed.ownCents <= 0) return "other";
+  const heldCents = charge.amountCents - charge.refundedAmountCents;
+  const paymentShort = owed.owedCents < owed.ownCents;
+  if (paymentShort && owed.owedCents < Math.min(heldCents, owed.ownCents)) return "payment-short";
+  if (heldCents < owed.ownCents) return paymentShort ? "both-short" : "charge-short";
+  return "other";
+}
+
+/** The procedure a superseded row's shortfall goes to: C only where the payment, not the charge, is what is short. */
+export function supersededShortfallProcedure(shortfall: SupersededCloseShortfall): "A" | "C" | null {
+  if (shortfall === "fills") return null;
+  return shortfall === "payment-short" ? "C" : "A";
+}
+
+/**
  * Review S1, R1: where "Paid another way" cannot close this row either, say so.
- * The three #4492 refusals stop there. A superseded charge that does not hold
- * exactly what the row owes (`supersededCloseFillsItsCharge`) still asks a developer.
+ * The three #4492 refusals stop there. A superseded row goes where its
+ * shortfall says (`supersededCloseShortfall`): procedure A, or C (#5268).
  */
 export function deadRowSettleHint(
   operation: Pick<ReArmedRow, "type" | "paymentId" | "paymentTransaction">,
@@ -373,10 +437,10 @@ export function deadRowSettleHint(
   bankCloseRefusal: string | null = null,
 ): string {
   if (bankCloseRefusal) return "Paid another way cannot close it either.";
-  const canClose =
-    operation.type !== "REFUND_SUPERSEDED_PAYMENT" ||
-    supersededCloseFillsItsCharge(operation.paymentTransaction, operation.paymentId, owed);
-  return canClose ? "Settle it with Paid another way." : "Paid another way cannot close it either, so ask a developer to reconcile it.";
+  if (operation.type !== "REFUND_SUPERSEDED_PAYMENT") return "Settle it with Paid another way.";
+  const procedure = supersededShortfallProcedure(supersededCloseShortfall(operation.paymentTransaction, operation.paymentId, owed));
+  if (procedure === null) return "Settle it with Paid another way.";
+  return procedure === "C" ? SUPERSEDED_PAYMENT_SHORT_HINT : SUPERSEDED_CHARGE_GAP_HINT;
 }
 
 /** A superseded intent's refund with no stored plan: its runner sizes one request on its charge's ledger (S1). */
