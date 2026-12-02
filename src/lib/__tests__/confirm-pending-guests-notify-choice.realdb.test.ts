@@ -11,6 +11,16 @@
  * "do not notify", and with "notify" on the route then sent a second one on its
  * "already paid" outcome.
  *
+ * The choice holds for the charge the officer started when it does not settle
+ * inside the officer's request, none of which needs the member: Stripe answers
+ * "processing", the call times out although Stripe charged the card, or the
+ * request stops after the charge and the stale-claim recovery hands the booking
+ * back. Whether the webhook or the officer's route (replaying the same attempt)
+ * then settles, nothing is sent. It is cleared, and the member told once, only
+ * when the payment passes to the member: the card needs their authentication
+ * (case (a)), or their own pay door hands them the intent (case (b)) (lane
+ * decision on #5470, 2 Dec 2026).
+ *
  * EVERY STEP IS THE REAL CODE: the officer's route, its claim and attempt row,
  * the webhook processor (which adopts the attempt row from the intent's
  * metadata), the shared settle, the owed confirmation and the email core. Only
@@ -72,11 +82,24 @@ const CASES = {
   notifyWebhookFirst: caseIds("nwf", new Date("2034-05-05T00:00:00.000Z")),
   silentRouteFirst: caseIds("srf", new Date("2034-05-09T00:00:00.000Z")),
   silentWebhookFirst: caseIds("swf", new Date("2034-05-13T00:00:00.000Z")),
-  silentReleased: caseIds("srl", new Date("2034-05-17T00:00:00.000Z")),
+  // #5470 review round: the three ways the officer's charge settles outside their request.
+  processingWebhook: caseIds("pwh", new Date("2034-05-17T00:00:00.000Z")),
+  processingRoute: caseIds("prt", new Date("2034-05-21T00:00:00.000Z")),
+  timeoutWebhook: caseIds("twh", new Date("2034-05-25T00:00:00.000Z")),
+  timeoutRoute: caseIds("trt", new Date("2034-05-29T00:00:00.000Z")),
+  stoppedWebhook: caseIds("stw", new Date("2034-06-02T00:00:00.000Z")),
+  stoppedRoute: caseIds("str", new Date("2034-06-06T00:00:00.000Z")),
+  // ...and the two ways the payment passes to the member.
+  memberAuthenticates: caseIds("ama", new Date("2034-06-10T00:00:00.000Z")),
+  memberPayDoor: caseIds("bmd", new Date("2034-06-14T00:00:00.000Z")),
 };
+const AN_HOUR = 60 * 60 * 1000;
 
 let prisma: PrismaClient;
 let confirmGuestsRoute: typeof import("@/app/api/admin/bookings/[id]/confirm-pending-guests/route");
+let linkIntent: typeof import("@/lib/payment-link-intent");
+let actionTokens: typeof import("@/lib/action-tokens");
+let recoverStaleSavedCardClaims: (typeof import("@/lib/saved-card-charge-claim"))["recoverStaleSavedCardClaims"];
 let webhook: typeof import("@/lib/stripe-webhook-service");
 let harnessRole: { restore: () => void } | undefined;
 let webhookEventSequence = 0;
@@ -98,6 +121,7 @@ async function deleteCaseRows(ids: CaseIds) {
   await prisma.paymentRecoveryOperation.deleteMany({ where: { bookingId: ids.bookingId } });
   await prisma.paymentRefund.deleteMany({ where: { paymentId: ids.paymentId } });
   await prisma.payment.updateMany({ where: { id: ids.paymentId }, data: { settledByTransactionId: null } });
+  await prisma.paymentLink.deleteMany({ where: { bookingId: ids.bookingId } });
   await prisma.paymentTransaction.deleteMany({ where: { paymentId: ids.paymentId } });
   await prisma.payment.deleteMany({ where: { id: ids.paymentId } });
   await prisma.bookingGuestNight.deleteMany({ where: { bookingGuest: { bookingId: ids.bookingId } } });
@@ -165,9 +189,10 @@ async function seedBooking(ids: CaseIds) {
 }
 
 /** The intent Stripe answers the charge with: captured, carrying the metadata the route sent (the attempt row's id). */
-function capturedIntent(ids: CaseIds, metadata: Record<string, string>, status: "succeeded" | "processing" = "succeeded") {
+function capturedIntent(ids: CaseIds, metadata: Record<string, string>, status: "succeeded" | "processing" | "requires_action" | "requires_payment_method" = "succeeded") {
   return {
     id: ids.intentId,
+    client_secret: `${ids.intentId}_secret`,
     object: "payment_intent",
     amount: PRICE_CENTS,
     currency: "nzd",
@@ -186,12 +211,12 @@ function capturedIntent(ids: CaseIds, metadata: Record<string, string>, status: 
  * processor, with no `request` (as on a redelivery, and on an asynchronous
  * capture), so the attempt row is found by the metadata's attempt id.
  */
-async function deliverWebhook(ids: CaseIds, intent: ReturnType<typeof capturedIntent>) {
+async function deliverWebhook(ids: CaseIds, intent: ReturnType<typeof capturedIntent>, type: "payment_intent.succeeded" | "payment_intent.payment_failed" = "payment_intent.succeeded") {
   webhookEventSequence += 1;
   const answered = await webhook.processStripeWebhookEvent({
     id: `evt_race_5470_${ids.tag}_${webhookEventSequence}`,
     object: "event",
-    type: "payment_intent.succeeded",
+    type,
     request: null,
     data: { object: intent },
   } as unknown as Stripe.Event);
@@ -210,6 +235,16 @@ async function confirmPendingGuests(ids: CaseIds, { notifyMember, order }: { not
     if (order === "webhook-first") await deliverWebhook(ids, answered);
     return answered;
   };
+  const { status, body } = await postConfirm(ids, notifyMember);
+  expect(status, JSON.stringify(body)).toBe(200);
+  expect(body).toMatchObject({ status: "PAID", charged: true });
+  expect(answered, "the route charged the saved card").not.toBeNull();
+  return answered!;
+}
+
+/** The officer's click on the real route, as the case's officer. */
+async function postConfirm(ids: CaseIds, notifyMember: boolean) {
+  raceSession.current = { user: { id: OFFICER_ID, role: "ADMIN", accessRoles: [{ role: "ADMIN" }], canLogin: true } };
   const response = await confirmGuestsRoute.POST(
     new Request(`http://localhost/api/admin/bookings/${ids.bookingId}/confirm-pending-guests`, {
       method: "POST",
@@ -218,11 +253,43 @@ async function confirmPendingGuests(ids: CaseIds, { notifyMember, order }: { not
     }) as never,
     { params: Promise.resolve({ id: ids.bookingId }) },
   );
-  const body = (await response.json()) as Record<string, unknown>;
-  expect(response.status, JSON.stringify(body)).toBe(200);
-  expect(body).toMatchObject({ status: "PAID", charged: true });
-  expect(answered, "the route charged the saved card").not.toBeNull();
-  return answered!;
+  return { status: response.status, body: (await response.json()) as Record<string, unknown> };
+}
+
+type Unsettled = "processing" | "timeout" | "stopped";
+
+/**
+ * The officer confirms with "do not notify" and the charge does not settle in
+ * their request: Stripe answers `processing`; or the call times out although
+ * Stripe took it (the attempt row keeps no intent); or, after such a timeout,
+ * the request is modelled as having stopped before its release, and the
+ * stale-claim recovery hands the booking back (as `saved-card-claim-recovery.realdb.test.ts`
+ * models it). Returns the metadata Stripe holds for the charge.
+ */
+async function officerChargeUnsettled(ids: CaseIds, how: Unsettled): Promise<Record<string, string>> {
+  let metadata: Record<string, string> = {};
+  stripeRaceHooks.charge = async (args) => {
+    metadata = { ...(args.metadata ?? {}) };
+    if (how === "processing") return capturedIntent(ids, metadata, "processing");
+    throw Object.assign(new Error("socket hang up"), { code: "ECONNRESET" });
+  };
+  const { status } = await postConfirm(ids, false);
+  stripeRaceHooks.charge = null;
+  expect(status).toBe(how === "processing" ? 409 : 502);
+  expect((await prisma.booking.findUniqueOrThrow({ where: { id: ids.bookingId } })).status).toBe("PENDING");
+  if (how === "stopped") {
+    await prisma.booking.update({ where: { id: ids.bookingId }, data: { status: "CONFIRMED", savedCardClaimAt: new Date(Date.now() - AN_HOUR), nonMemberHoldUntil: null } });
+    expect((await recoverStaleSavedCardClaims(new Date())).recoveredBookingIds).toContain(ids.bookingId);
+    expect((await prisma.booking.findUniqueOrThrow({ where: { id: ids.bookingId } })).status).toBe("PENDING");
+  }
+  return metadata;
+}
+
+/** The officer's "do not notify" as the one charge attempt row carries it. */
+async function attemptChoice(ids: CaseIds) {
+  const rows = await prisma.paymentTransaction.findMany({ where: { paymentId: ids.paymentId }, select: { paidConfirmationWithheld: true } });
+  expect(rows).toHaveLength(1);
+  return rows[0]!.paidConfirmationWithheld;
 }
 
 /** The case's confirmations and owed markers. */
@@ -259,6 +326,9 @@ async function money(ids: CaseIds) {
       harnessRole = declareEnvironmentRoleForSuite("non-production");
       confirmGuestsRoute = await import("@/app/api/admin/bookings/[id]/confirm-pending-guests/route");
       webhook = await import("@/lib/stripe-webhook-service");
+      linkIntent = await import("@/lib/payment-link-intent");
+      actionTokens = await import("@/lib/action-tokens");
+      ({ recoverStaleSavedCardClaims } = await import("@/lib/saved-card-charge-claim"));
 
       await deleteFixtures();
       await prisma.lodge.create({ data: { id: LODGE_ID, name: "Race 5470 Lodge", slug: LODGE_ID, active: true } });
@@ -332,30 +402,60 @@ async function money(ids: CaseIds) {
       settledMoney[name] = settled;
     });
 
-    // Review F1: the choice holds only while the officer's claim does. A charge
-    // Stripe leaves processing releases the claim; when it captures later, the
-    // confirm the officer chose silence for never happened, so the member is told.
-    it("a released claim withdraws the officer's \"do not notify\": the charge that captures later is confirmed to the member once", async () => {
-      const ids = CASES.silentReleased;
+    // #5470 review round (lane decision, 2 Dec 2026): none of these needed the
+    // member, so the officer's choice still holds when the charge settles,
+    // whether the webhook or the officer's route replaying the same attempt
+    // settles it. Before the fix, the release withdrew it and the member was
+    // emailed.
+    it.each([
+      ["processingWebhook", "processing", "webhook"],
+      ["processingRoute", "processing", "route"],
+      ["timeoutWebhook", "timeout", "webhook"],
+      ["timeoutRoute", "timeout", "route"],
+      ["stoppedWebhook", "stopped", "webhook"],
+      ["stoppedRoute", "stopped", "route"],
+    ] as const)("%s: a charge left %s outside the officer's request keeps \"do not notify\" when the %s settles it", async (name, how, settler) => {
+      const ids = CASES[name];
       await seedBooking(ids);
-      raceSession.current = { user: { id: OFFICER_ID, role: "ADMIN", accessRoles: [{ role: "ADMIN" }], canLogin: true } };
+
+      const metadata = await officerChargeUnsettled(ids, how);
+      expect(await attemptChoice(ids), "the release (and recovery) left the choice on the charge").toBe(true);
+
+      if (settler === "webhook") {
+        await deliverWebhook(ids, capturedIntent(ids, metadata));
+      } else {
+        // The officer clicks again: the route replays the same attempt (by its
+        // intent, or by re-sending its key), never a second charge.
+        stripeRaceHooks.get = async () => capturedIntent(ids, metadata);
+        stripeRaceHooks.charge = async (args) => capturedIntent(ids, { ...(args.metadata ?? {}) });
+        const { status, body } = await postConfirm(ids, false);
+        expect(status, JSON.stringify(body)).toBe(200);
+        expect(body).toMatchObject({ status: "PAID", charged: true });
+      }
+
+      expect((await prisma.booking.findUniqueOrThrow({ where: { id: ids.bookingId } })).status).toBe("PAID");
+      expect(await attemptChoice(ids)).toBe(true);
+      const after = await notices(ids);
+      expect(after).toEqual({ confirmations: [], markers: 0 });
+
+      // A redelivery after the settle sends nothing more.
+      await deliverWebhook(ids, capturedIntent(ids, metadata));
+      expect(await notices(ids)).toEqual(after);
+    });
+
+    // Case (a): the card needs the member's own authentication. The route's
+    // record of that answer clears the choice; the member completes it and is
+    // told once.
+    it("memberAuthenticates: a charge that needs the member's authentication clears \"do not notify\"; the member is confirmed once", async () => {
+      const ids = CASES.memberAuthenticates;
+      await seedBooking(ids);
       let metadata: Record<string, string> = {};
       stripeRaceHooks.charge = async (args) => {
         metadata = { ...(args.metadata ?? {}) };
-        return capturedIntent(ids, metadata, "processing");
+        return capturedIntent(ids, metadata, "requires_action");
       };
-
-      const response = await confirmGuestsRoute.POST(
-        new Request(`http://localhost/api/admin/bookings/${ids.bookingId}/confirm-pending-guests`, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ notifyMember: false }),
-        }) as never,
-        { params: Promise.resolve({ id: ids.bookingId }) },
-      );
-      expect(response.status).toBe(409);
-      expect((await prisma.booking.findUniqueOrThrow({ where: { id: ids.bookingId } })).status).toBe("PENDING");
-      expect(await prisma.paymentTransaction.count({ where: { paymentId: ids.paymentId, paidConfirmationWithheld: true } })).toBe(0);
+      expect((await postConfirm(ids, false)).status).toBe(409);
+      expect(await attemptChoice(ids)).toBe(false);
 
       await deliverWebhook(ids, capturedIntent(ids, metadata));
       expect((await prisma.booking.findUniqueOrThrow({ where: { id: ids.bookingId } })).status).toBe("PAID");
@@ -363,6 +463,36 @@ async function money(ids: CaseIds) {
       expect(after.markers).toBe(0);
       expect(after.confirmations).toHaveLength(1);
       expect(after.confirmations[0]!.id).toMatch(new RegExp(`^email:booking-confirmed:${ids.bookingId}:\\d+$`));
+      await deliverWebhook(ids, capturedIntent(ids, metadata));
+      expect(await notices(ids)).toEqual(after);
+    });
+
+    // Case (b): the officer's charge failed after it left their request; the
+    // member's own payment link hands them the same intent, which clears the
+    // choice; the member pays it and is told once.
+    it("memberPayDoor: the member's payment link taking the failed charge over clears \"do not notify\"; the member is confirmed once", async () => {
+      const ids = CASES.memberPayDoor;
+      await seedBooking(ids);
+      const metadata = await officerChargeUnsettled(ids, "processing");
+      await deliverWebhook(ids, capturedIntent(ids, metadata, "requires_payment_method"), "payment_intent.payment_failed");
+      expect(await attemptChoice(ids), "a failure alone does not hand the payment over").toBe(true);
+
+      // A booking still held for non-member guests is paid by link, not by the
+      // member's /pay intent door (`canCreateImmediatePaymentIntent`), so the
+      // member's door here is their payment link.
+      const { token, tokenHash } = actionTokens.issueActionToken();
+      await prisma.paymentLink.create({ data: { bookingId: ids.bookingId, tokenHash, expiresAt: ids.checkOut } });
+      stripeRaceHooks.get = async () => capturedIntent(ids, metadata, "requires_payment_method");
+      expect(await linkIntent.createPaymentIntentForPaymentLink(token)).toMatchObject({ type: "clientSecret", paymentIntentId: ids.intentId });
+      expect(await attemptChoice(ids)).toBe(false);
+
+      await deliverWebhook(ids, capturedIntent(ids, metadata));
+      expect((await prisma.booking.findUniqueOrThrow({ where: { id: ids.bookingId } })).status).toBe("PAID");
+      const after = await notices(ids);
+      expect(after.markers).toBe(0);
+      expect(after.confirmations).toHaveLength(1);
+      await deliverWebhook(ids, capturedIntent(ids, metadata));
+      expect(await notices(ids)).toEqual(after);
     });
 
     it("no money row differs between the two choices or the two orders", () => {
