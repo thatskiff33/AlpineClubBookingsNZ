@@ -680,6 +680,28 @@ describe("a cold start the database did not answer is retried within a second (#
     }
   });
 
+  it("keeps a cold start's real 'not complete' from the theme read for the full TTL", async () => {
+    // The completion read failed but the theme read answered "not complete":
+    // that is a real answer, so it is not retried within a few seconds.
+    mocks.completion.mockResolvedValue({ readFailed: true });
+    mocks.themeState.mockResolvedValue({
+      isComplete: false,
+      readFailed: false,
+      css: "",
+    });
+
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      await expectClosed();
+      pastUnansweredTtl();
+      await expectClosed();
+      await settle();
+      expect(mocks.completion).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("backs off while the database keeps hanging, so abandoned reads do not pile up", async () => {
     // Each hung read is abandoned at the 5-second timeout with its connection
     // still held. A flat one-second life would start one every 6 seconds for
