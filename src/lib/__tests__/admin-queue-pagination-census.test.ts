@@ -45,16 +45,6 @@ const CAPPED_QUEUE_ROUTES: Record<string, readonly string[]> = {
 /** Client files that read a capped queue route without listing its rows. */
 const NOT_A_QUEUE_LIST: Record<string, string> = {};
 
-/**
- * Queue lists that guard against a slower read, and against showing rows from
- * another page after a failed read, themselves rather than through the hook's
- * `beginLoad` and `showsPage`, with how.
- */
-const OWN_STALE_READ_GUARD: Record<string, string> = {
-  "src/components/admin/booking-requests/policy-exception-requests-panel.tsx":
-    "numbers each read (loadRequestIdRef) and checks the filter, for page changes too; a failed read clears its rows and hides its pager (loadFailed)",
-};
-
 const SHARED_HOOK = "@/components/admin/use-admin-queue-page";
 const SHARED_PAGER = "@/components/admin/admin-pagination";
 
@@ -153,17 +143,32 @@ function queueReaders(): Map<string, string[]> {
 }
 
 /**
- * What a queue list must do to reach every row; empty when it does. Besides
- * paging and rendering the pager, a list must not let a slower read for a page
- * or filter the officer has left replace the one now shown (it calls the hook's
- * `beginLoad`, unless it is named in `OWN_STALE_READ_GUARD`), must render its
- * rows only while the hook's `showsPage` says they are the page asked for (the
- * same exemption: that panel clears its rows and pager on a failed read), and
- * must not
- * unmount its pager while a read is in flight, which drops a keyboard user's
- * focus to the page body on every page change.
+ * The state a `rowsFor(...)` call is handed: each base identifier in its
+ * argument (`payload` in `payload?.reports ?? []`), never a property name.
  */
-function queuePagingGaps(code: string, ownStaleReadGuard = false): string[] {
+function rowsForArguments(code: string): string[] {
+  return [...code.matchAll(/\browsFor\s*\(([^()]*)\)/g)].flatMap(
+    (match) => match[1].match(/(?<![\w$.])[A-Za-z_$][\w$]*/g) ?? [],
+  );
+}
+
+/**
+ * What a queue list must do to reach every row, and to show only the rows of
+ * the page asked for; empty when it does. Besides paging and rendering the
+ * pager, a list must not let a slower read for a page or filter the officer
+ * has left replace the one now shown (it calls the hook's `beginLoad`), and
+ * must not unmount its pager while a read is in flight, which drops a keyboard
+ * user's focus to the page body on every page change.
+ *
+ * #5361: rows are the hook's to hand out. A list renders them only through
+ * `rowsFor(rows)`, which answers null until the page asked for is in and
+ * after a failed read, so the previous page's rows never sit under the next
+ * page's pager. The check is structural rather than a word count: one
+ * `rowsFor(...)` call per hook, each call's result used beyond its
+ * declaration, no `.map(` over the raw state it was handed, and no
+ * `showsPage`, which the hook no longer exposes for a screen to gate on.
+ */
+function queuePagingGaps(code: string): string[] {
   const gaps: string[] = [];
   if (!code.includes(`"${SHARED_HOOK}"`) || !/\buseAdminQueuePage\s*\(/.test(code)) {
     gaps.push("pages through useAdminQueuePage");
@@ -174,14 +179,27 @@ function queuePagingGaps(code: string, ownStaleReadGuard = false): string[] {
   // One `beginLoad()` call per hook, so a screen paging two queues guards both.
   const hookCalls = (code.match(/\buseAdminQueuePage\s*\(/g) ?? []).length;
   const guardCalls = (code.match(/\bbegin\w*Load\s*\(\s*\)/g) ?? []).length;
-  if (!ownStaleReadGuard && guardCalls < hookCalls) {
+  if (guardCalls < hookCalls) {
     gaps.push("guards a list read with beginLoad");
   }
-  // #5361: rows render only once the hook has the page asked for, so a failed
-  // read never leaves the previous page's rows under the next page's pager.
-  const pageChecks = (code.match(/\bshowsPage\b/g) ?? []).length;
-  if (!ownStaleReadGuard && pageChecks < hookCalls) {
-    gaps.push("renders rows only for the page received (showsPage)");
+  const rowsForCalls = [...code.matchAll(/\bconst\s+([A-Za-z_$][\w$]*)\s*=\s*(?:[\w$]+\.)?rowsFor\s*\(/g)];
+  if (rowsForCalls.length < hookCalls) {
+    gaps.push("renders its rows through the hook's rowsFor");
+  }
+  const unused = rowsForCalls
+    .map((match) => match[1])
+    .filter((name) => (code.match(new RegExp(`\\b${escapeRegExp(name)}\\b`, "g")) ?? []).length < 2);
+  if (unused.length > 0) {
+    gaps.push(`renders what rowsFor hands back (${unused.join(", ")} is never read)`);
+  }
+  const mappedDirectly = rowsForArguments(code).filter((name) =>
+    new RegExp(`(?<![\\w$.])${escapeRegExp(name)}(?:\\??\\.[\\w$]+)*\\??\\.map\\s*\\(`).test(code),
+  );
+  if (mappedDirectly.length > 0) {
+    gaps.push(`never maps the rows it hands to rowsFor (${mappedDirectly.join(", ")})`);
+  }
+  if (/\bshowsPage\b/.test(code)) {
+    gaps.push("leaves the page check to rowsFor (no showsPage)");
   }
   if (/!\s*\w*[lL]oading\s*&&\s*[\w.]*[pP]agination\b/.test(code)) {
     gaps.push("keeps the pager mounted through a read");
@@ -219,18 +237,9 @@ describe("row-capped officer queues page through every row (INV-OPS-020)", () =>
       .filter((file) => !(file in NOT_A_QUEUE_LIST))
       .flatMap((file) => {
         const code = stripComments(readFileSync(path.join(ROOT, file), "utf8"));
-        return queuePagingGaps(code, file in OWN_STALE_READ_GUARD).map((gap) => `${file}: ${gap}`);
+        return queuePagingGaps(code).map((gap) => `${file}: ${gap}`);
       });
     expect(failures).toEqual([]);
-  });
-
-  it("each own-guard exemption is a queue list that really numbers its reads", () => {
-    for (const [file, how] of Object.entries(OWN_STALE_READ_GUARD)) {
-      expect(readers.has(file) && !(file in NOT_A_QUEUE_LIST), `${file} is not a queue list`).toBe(true);
-      const code = stripComments(readFileSync(path.join(ROOT, file), "utf8"));
-      expect(code, `${file} no longer numbers its reads; drop its exemption`).toMatch(/loadRequestIdRef/);
-      expect(how.trim().length).toBeGreaterThan(0);
-    }
   });
 
   it("each exemption still reads a capped route and gives a reason", () => {
@@ -277,7 +286,56 @@ describe("row-capped officer queues page through every row (INV-OPS-020)", () =>
     ]);
   });
 
-  it("the gap check fails a list that lets a stale read land, shows another page's rows or unmounts its pager (mutation canary)", () => {
+  it("the gap check refuses every way of showing rows the hook has not handed out (synthetic cases, #5361)", () => {
+    const panel = stripComments(
+      readFileSync(
+        path.join(SRC, "components/admin/booking-requests/booking-approvals-panel.tsx"),
+        "utf8",
+      ),
+    );
+    const declaration = "const listedBookings = queuePage.rowsFor(shownBookings);";
+    expect(panel).toContain(declaration);
+    expect(queuePagingGaps(panel)).toEqual([]);
+
+    // The hook is called, but the rows are rendered straight from state.
+    const direct = panel
+      .replace(declaration, "")
+      .replace(/\blistedBookings\b/g, "shownBookings");
+    expect(queuePagingGaps(direct)).toEqual(["renders its rows through the hook's rowsFor"]);
+
+    // rowsFor is taken from the hook but never called for the render.
+    const destructuredOnly = panel
+      .replace(declaration, "const { rowsFor } = queuePage;")
+      .replace(/\blistedBookings\b/g, "shownBookings");
+    expect(queuePagingGaps(destructuredOnly)).toEqual([
+      "renders its rows through the hook's rowsFor",
+    ]);
+
+    // rowsFor is called, but the render ignores what it hands back.
+    const ignored = panel
+      .replace(/\blistedBookings\b/g, "shownBookings")
+      .replace("const shownBookings = queuePage.rowsFor(shownBookings);", declaration);
+    expect(queuePagingGaps(ignored)).toEqual([
+      "renders what rowsFor hands back (listedBookings is never read)",
+      "never maps the rows it hands to rowsFor (shownBookings)",
+    ]);
+
+    // The result is read, but the list still maps the raw rows.
+    const mapsRaw = panel.replace("listedBookings.map(", "shownBookings.map(");
+    expect(queuePagingGaps(mapsRaw)).toEqual([
+      "never maps the rows it hands to rowsFor (shownBookings)",
+    ]);
+
+    // A screen gating rows itself on showsPage, as before rowsFor.
+    expect(queuePagingGaps(`${panel}\nconst gate = queuePage.showsPage;`)).toEqual([
+      "leaves the page check to rowsFor (no showsPage)",
+    ]);
+
+    // A property that only shares the state's name is not the state.
+    expect(rowsForArguments("const reports = page.rowsFor(payload?.reports ?? []);")).toEqual(["payload"]);
+  });
+
+  it("the gap check fails a list that lets a stale read land or unmounts its pager (mutation canary)", () => {
     const panel = stripComments(
       readFileSync(
         path.join(SRC, "components/admin/booking-requests/booking-approvals-panel.tsx"),
@@ -291,9 +349,6 @@ describe("row-capped officer queues page through every row (INV-OPS-020)", () =>
     expect(
       queuePagingGaps(panel.replace("{queuePage.pagination ? (", "{!loading && queuePage.pagination ? (")),
     ).toEqual(["keeps the pager mounted through a read"]);
-    expect(queuePagingGaps(panel.replace(/\bshowsPage\b/g, "shownPage"))).toEqual([
-      "renders rows only for the page received (showsPage)",
-    ]);
   });
 });
 
