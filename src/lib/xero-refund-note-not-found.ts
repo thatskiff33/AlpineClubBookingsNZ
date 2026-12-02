@@ -1,6 +1,7 @@
 import "server-only";
 import { CreditNote } from "xero-node";
 import { prisma } from "@/lib/prisma";
+import { compareOrdinal } from "@/lib/ordinal-order";
 import { readXeroConnection } from "@/lib/xero-connection";
 import { getXeroConnectedOrganisation } from "@/lib/xero-organisation";
 import { requireConnection, XeroSyncNowError } from "@/lib/xero-sync-now";
@@ -119,7 +120,7 @@ async function paymentIdsTheReadingReaches(creditNoteId: string, links: readonly
 /** Each other payment the retirement reached whose figures moved, or whose figures before it no reading named. */
 function changedOtherPayments(before: ReadonlyMap<string, OtherTotals>, after: ReadonlyMap<string, OtherTotals>): OtherPayment[] {
   // Over `after`'s own entries, so every payment here has figures after; only `before` can lack them.
-  return [...after.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).flatMap(([paymentId, now]) => {
+  return [...after.entries()].sort(([a], [b]) => compareOrdinal(a, b)).flatMap(([paymentId, now]) => {
     const was = before.get(paymentId) ?? null;
     const moved = !was || was.refundedAmountCents !== now.refundedAmountCents || was.coverageCents !== now.coverageCents;
     return moved ? [{ paymentId, before: was, after: now }] : [];
