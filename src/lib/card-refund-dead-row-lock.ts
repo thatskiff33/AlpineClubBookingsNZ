@@ -7,12 +7,11 @@ import {
   DEAD_CARD_REFUND_PAYMENT_SELECT,
   DeadCardRefundActionError,
   deadCardRefundOperationWhere,
+  deadCardRefundRowKind,
   type DeadCardRefundOperation,
   type DeadCardRefundPayment,
 } from "@/lib/card-refund-dead-row";
-import { isOwedCardRefundOperation } from "@/lib/open-card-refund-owed";
 import { isPaymentRecoveryOperationExhausted } from "@/lib/payment-recovery-constants";
-import { isGroupSettlementRefundRecoveryKey, isOrganiserChildRefundKey } from "@/lib/payment-recovery-keys";
 import { lockPaymentForRefundedTotal } from "@/lib/payment-transactions";
 import { onPlanWhere } from "@/lib/refused-card-refund-retry";
 
@@ -87,15 +86,14 @@ export async function lockDeadCardRefundRow(
     select: DEAD_CARD_REFUND_OPERATION_SELECT,
   });
   if (!operation) throw new DeadCardRefundActionError("Card refund not found.", 404);
-  const child = isOrganiserChildRefundKey(operation.idempotencyKey);
-  const legacy = isGroupSettlementRefundRecoveryKey(operation.idempotencyKey);
+  const kind = deadCardRefundRowKind(operation);
   if (accept === "charge-backed") {
-    if (!isOwedCardRefundOperation(operation)) throw new DeadCardRefundActionError(refusals.notOwedKind, 409);
     // The list's own rule: an organiser child's refund skips the charge-backed preflight (`INV-PAY-145`).
-    if (child) throw new DeadCardRefundActionError(refusals.organiserChild, 409);
+    if (kind === "organiser-child") throw new DeadCardRefundActionError(refusals.organiserChild, 409);
+    if (kind !== "charge-backed") throw new DeadCardRefundActionError(refusals.notOwedKind, 409);
   } else if (accept === "organiser-child") {
-    if (!child) throw new DeadCardRefundActionError(refusals.notOwedKind, 409);
-  } else if (!child && !legacy) {
+    if (kind !== "organiser-child") throw new DeadCardRefundActionError(refusals.notOwedKind, 409);
+  } else if (kind !== "organiser-child" && kind !== "legacy-group") {
     throw new DeadCardRefundActionError(refusals.notOwedKind, 409);
   }
   if (!isPaymentRecoveryOperationExhausted(operation)) {

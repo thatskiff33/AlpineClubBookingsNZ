@@ -156,7 +156,7 @@ export async function withdrawRefundObligation(tx: Db, context: BookingJournalCo
  * so what is open drops by exactly that and the receivable holds it again, as a whole withdrawal leaves the rest. The
  * tip is the owner's (D4 posts a merged owner's successor first). Capped at what is open; a replay posts nothing.
  */
-async function withdrawRefundObligationPart(tx: Db, context: MemberMoneyPostingContext, input: {
+export async function withdrawRefundObligationPart(tx: Db, context: MemberMoneyPostingContext, input: {
   bookingId: string; live: MemberMoneyEventKey; state: Awaited<ReturnType<typeof readMemberMoneyApplicationState>>;
   part: NonNullable<Parameters<typeof withdrawRefundObligation>[2]["part"]>; actorMemberId: string | null; reason: string;
 }): Promise<boolean> {
