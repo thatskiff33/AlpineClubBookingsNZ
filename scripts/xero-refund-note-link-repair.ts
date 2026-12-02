@@ -157,6 +157,9 @@ async function main() {
   for (const skipped of result.skippedPayments) {
     console.log(`Skipped ${skipped.paymentId}: ${skipped.reason}`);
   }
+  for (const problem of result.sharedNoteRecountProblems) {
+    console.log(`Not recounted after ${problem.paymentId}'s repair: the payments credit note ${problem.creditNoteId} reaches (${problem.reason}); they catch up at their next Xero sync, or run the repair again.`);
+  }
   if (args.json) {
     console.log("\n" + JSON.stringify(result, null, 2));
   }

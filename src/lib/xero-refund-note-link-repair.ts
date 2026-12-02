@@ -212,6 +212,8 @@ export interface StripeRefundNoteLinkRepairApplyResult {
   reactivatedLinks: number;
   deactivatedLinks: number;
   skippedPayments: Array<{ paymentId: string; reason: string }>;
+  /** #5466: each applied payment's changed note whose shared recount did not settle; the payments catch up at their next Xero sync. */
+  sharedNoteRecountProblems: Array<{ paymentId: string; creditNoteId: string; reason: string }>;
 }
 
 interface AssessableLink {
@@ -684,6 +686,7 @@ export async function applyStripeRefundNoteLinkRepairs(
   let reactivatedLinks = 0;
   let deactivatedLinks = 0;
   const skippedPayments: Array<{ paymentId: string; reason: string }> = [];
+  const sharedNoteRecountProblems: StripeRefundNoteLinkRepairApplyResult["sharedNoteRecountProblems"] = [];
 
   for (const plan of report.plans) {
     if (!plan.repairable) {
@@ -850,8 +853,11 @@ export async function applyStripeRefundNoteLinkRepairs(
     appliedPayments += 1;
     reactivatedLinks += outcome.reactivated;
     deactivatedLinks += outcome.deactivated;
-    // #5466: a refund-note link switched on or off can move an edit's note onto or off another payment.
-    for (const creditNoteId of outcome.changedNoteIds) await recountPaymentsSharingNoteAfterCommit(creditNoteId, { writer: "stripe-refund-note-link-repair" });
+    // #5466 (`shared-note-recount.ts`): a refund-note row switched on or off can change an edit note's anchor's figure, and so what it spills.
+    for (const creditNoteId of outcome.changedNoteIds) {
+      const problem = await recountPaymentsSharingNoteAfterCommit(creditNoteId, { writer: "stripe-refund-note-link-repair" });
+      if (problem) sharedNoteRecountProblems.push({ paymentId: plan.paymentId, ...problem });
+    }
     logger.info(
       {
         paymentId: plan.paymentId,
@@ -871,6 +877,7 @@ export async function applyStripeRefundNoteLinkRepairs(
     reactivatedLinks,
     deactivatedLinks,
     skippedPayments,
+    sharedNoteRecountProblems,
   };
 }
 

@@ -26,6 +26,7 @@
 // #4046's post-write rule releases the payment's refund-note pointer. A
 // bank-transfer payment's one canonical note voided before #4091 matched its
 // pointer and was never seen as stale until then.
+import { recountPaymentsSharingNoteAfterCommit } from "@/lib/xero-inbound/shared-note-recount";
 import { PaymentSource } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import logger from "@/lib/logger";
@@ -476,6 +477,17 @@ export async function cleanupStaleCanonicalXeroObjectLinks(): Promise<XeroCanoni
   }
   deactivatedLinks += healedLinks.length;
 
+  // #5466 (`shared-note-recount.ts`): a payment's refund-note row turned off can change an edit note's anchor's figure,
+  // and so what it spills into another payment's; recount the payments each such note reaches, after the flip's commit.
+  const sharedNoteRecountProblems: XeroCanonicalLinkCleanupResult["sharedNoteRecountProblems"] = [];
+  const flippedNoteIds = new Set(
+    flippedLinks.filter((link) => link.localModel === "Payment" && link.xeroObjectType === "CREDIT_NOTE").map((link) => link.xeroObjectId),
+  );
+  for (const creditNoteId of flippedNoteIds) {
+    const problem = await recountPaymentsSharingNoteAfterCommit(creditNoteId, { writer: "canonical-link-cleanup" });
+    if (problem) sharedNoteRecountProblems.push(problem);
+  }
+
   const byCategory: XeroCanonicalLinkCleanupResult["byCategory"] = {
     memberContacts: 0,
     paymentInvoices: 0,
@@ -501,6 +513,7 @@ export async function cleanupStaleCanonicalXeroObjectLinks(): Promise<XeroCanoni
     releasedInactiveRefundNotePointers,
     deferredRefundNoteHealLinkIds,
     failedRefundNoteHealLinkIds,
+    sharedNoteRecountProblems,
     byCategory,
     deactivatedLinkIds: deactivated.map((link) => link.id),
   };

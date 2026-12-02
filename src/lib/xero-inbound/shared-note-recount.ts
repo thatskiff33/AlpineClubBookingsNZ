@@ -1,14 +1,32 @@
 /**
- * #5466 (`INV-PAY-126`): THE RECOUNT AFTER A PAYMENT'S DIRECT LINK TO AN EDIT'S
- * NOTE IS SWITCHED ON OR OFF. Which payment counts an edit's note another
- * payment shares (`shared-note-owner.ts`) depends on every payment's own rows
- * for it, so a writer that turns one payment's refund or account-credit row on
- * or off can move the note onto, or off, another payment: the one its edit was
- * raised on, or one whose invoice carries its allocation. Every such writer
- * calls this after its own commit, so those payments' stored totals follow at
- * once instead of at their next credit-note event.
+ * #5466 (`INV-PAY-126`): THE RECOUNT AFTER A WRITER OUTSIDE THE INBOUND SYNC
+ * TURNS A PAYMENT'S ROW FOR AN EDIT'S NOTE ON OR OFF.
  *
- * Only an edit's note (an active `MODIFICATION_CREDIT_NOTE` link) is counted on
+ * Under the rule in `shared-note-owner.ts` a payment's own row decides only
+ * how that note's anchor counts it (by the row, or wherever it is allocated);
+ * a row on any other payment counts nothing (D1). So a row turning on or off
+ * moves a note onto no other payment. It can still change two figures: the
+ * anchor's own, and through it (D2) what the anchor's clamp or card cap leaves
+ * out for the payments whose invoices carry the note. And for a note whose
+ * edit anchors name no single booking with a payment (no writer makes one; the
+ * census of 2 Dec 2026), a row still outranks an allocation.
+ *
+ * So the writers that turn such a row on or off and do not recount the anchor
+ * themselves call this after their commit: the resolve withdrawal, the Stripe
+ * refund-note link repair and the nightly canonical-link cleanup. It recounts
+ * the payments the note reaches - its anchor, each payment with a row for it,
+ * and the payment each invoice it is allocated to names; the anchor's recount
+ * then reaches the payments its other edit notes spill into
+ * (`repairRefundedPaymentBusinessState`). The #4712 account-note repair
+ * recounts the payment itself, which is all it needs: it retires a row on a
+ * payment the note was not raised for, never on an anchor.
+ *
+ * Writers that change an anchor's figure without any recount (a Stripe refund,
+ * a refund note recorded or its status written, a link backfill, the booking
+ * repair's link writes) leave the payments it spills into at their figure
+ * until the anchor's next recount, as they leave the anchor itself.
+ *
+ * Only a note with an active `MODIFICATION_CREDIT_NOTE` link is counted on
  * more than its direct payments, so any other note recounts nothing here. The
  * recount is the inbound one with no note being synced
  * (`repairRefundedPaymentBusinessState`, `creditNoteId: null`): reads outside
@@ -18,21 +36,15 @@
 import logger from "@/lib/logger";
 import { prisma } from "@/lib/prisma";
 import { MODIFICATION_CREDIT_NOTE_ROLE } from "@/lib/xero-booking-credit-note-link-roles";
-import { asRecord, readString } from "@/lib/xero-json";
-import { CLEARING_ALLOCATION_LINK_WHERE } from "@/lib/xero-clearing-allocations";
-import { COUNTED_NOTE_ROLES } from "@/lib/xero-account-credit-note-reading";
-import { bankTransferPaymentIdsOfInvoices } from "./bank-transfer-payment-of-invoice";
 import { repairRefundedPaymentBusinessState } from "./credit-note-repairs";
-import { readNoteOwners } from "./shared-note-owner";
+import { readPaymentsReachedByNotes } from "./shared-note-owner";
 
 export type SharedNoteRecount = { recountedPaymentIds: string[]; unsettledPaymentIds: string[] };
 
 /**
- * Recount every payment an edit's note reaches - its own booking's payment,
- * every payment with a row for it, and the payment each invoice it is
- * allocated to names (a card payment by its own invoice id, a bank transfer by
- * the settle's rule) - less `alreadyRecounted`, which the caller decides
- * itself. Returns what it recounted, and those whose claim was lost twice.
+ * Recount every payment an edit's note reaches, less `alreadyRecounted`,
+ * which the caller decides itself. Returns what it recounted, and those whose
+ * claim was lost twice.
  */
 export async function recountPaymentsSharingNote(
   creditNoteId: string,
@@ -43,31 +55,11 @@ export async function recountPaymentsSharingNote(
   });
   if (anchored === 0) return { recountedPaymentIds: [], unsettledPaymentIds: [] };
 
-  const [owner, directRows, allocationLinks] = await Promise.all([
-    readNoteOwners([creditNoteId], prisma).then((owners) => owners.get(creditNoteId)),
-    prisma.xeroObjectLink.findMany({
-      where: { localModel: "Payment", xeroObjectType: "CREDIT_NOTE", xeroObjectId: creditNoteId, role: { in: [...COUNTED_NOTE_ROLES] } },
-      select: { localId: true },
-    }),
-    prisma.xeroObjectLink.findMany({
-      where: { xeroObjectType: "ALLOCATION", active: true, AND: [CLEARING_ALLOCATION_LINK_WHERE, { metadata: { path: ["creditNoteId"], equals: creditNoteId } }] },
-      select: { metadata: true },
-    }),
-  ]);
-  const invoiceIds = [...new Set(allocationLinks.map((link) => readString(asRecord(link.metadata)?.invoiceId)).filter((id): id is string => Boolean(id)))];
-  const [bankPaymentIds, stampedPayments] = await Promise.all([
-    bankTransferPaymentIdsOfInvoices(invoiceIds),
-    invoiceIds.length === 0 ? [] : prisma.payment.findMany({ where: { xeroInvoiceId: { in: invoiceIds } }, select: { id: true } }),
-  ]);
+  const reached = await readPaymentsReachedByNotes([creditNoteId]);
   const skip = new Set(options.alreadyRecounted ?? []);
-  const paymentIds = [
-    ...new Set([
-      ...(owner?.anchorPaymentId ? [owner.anchorPaymentId] : []),
-      ...directRows.map((row) => row.localId),
-      ...bankPaymentIds.values(),
-      ...stampedPayments.map((payment) => payment.id),
-    ]),
-  ].filter((paymentId) => !skip.has(paymentId));
+  const paymentIds = [...new Set([...reached.anchorPaymentIds, ...reached.directPaymentIds, ...reached.recipientPaymentIds])].filter(
+    (paymentId) => !skip.has(paymentId),
+  );
   if (paymentIds.length === 0) return { recountedPaymentIds: [], unsettledPaymentIds: [] };
 
   const repair = await repairRefundedPaymentBusinessState({
@@ -79,29 +71,32 @@ export async function recountPaymentsSharingNote(
   return { recountedPaymentIds: paymentIds, unsettledPaymentIds: repair.unsettledPaymentIds ?? [] };
 }
 
+/** What a writer reports for a note whose shared recount did not settle: the operator runs the writer (or the note's sync) again. */
+export type SharedNoteRecountProblem = { creditNoteId: string; reason: string };
+
 /**
  * `recountPaymentsSharingNote` after a writer's commit that must not fail on
- * it: a failure, or a claim lost twice, is logged at error and returned, and
- * the payments' next recount (any later note event on them) catches up.
+ * it: a failure, or a claim lost twice, is logged at error and returned as a
+ * problem for the writer's own result (`null` when it settled), and the
+ * payments' next recount catches up.
  */
 export async function recountPaymentsSharingNoteAfterCommit(
   creditNoteId: string,
   context: { writer: string; alreadyRecounted?: readonly string[] },
-): Promise<SharedNoteRecount | { failed: string }> {
+): Promise<SharedNoteRecountProblem | null> {
   try {
     const recount = await recountPaymentsSharingNote(creditNoteId, { alreadyRecounted: context.alreadyRecounted });
-    if (recount.unsettledPaymentIds.length > 0) {
-      logger.error(
-        { creditNoteId, writer: context.writer, paymentIds: recount.unsettledPaymentIds },
-        "The recount of the payments an edit's note reaches lost its claim twice after a direct link changed; their next recount catches up (#5466)",
-      );
-    }
-    return recount;
+    if (recount.unsettledPaymentIds.length === 0) return null;
+    logger.error(
+      { creditNoteId, writer: context.writer, paymentIds: recount.unsettledPaymentIds },
+      "The recount of the payments an edit's note reaches lost its claim twice after a direct link changed; their next recount catches up (#5466)",
+    );
+    return { creditNoteId, reason: `the recount of payments ${recount.unsettledPaymentIds.join(", ")} lost its claim twice to a concurrent writer` };
   } catch (error) {
     logger.error(
       { err: error, creditNoteId, writer: context.writer },
       "Could not recount the payments an edit's note reaches after a direct link changed; their next recount catches up (#5466)",
     );
-    return { failed: error instanceof Error ? error.message : String(error) };
+    return { creditNoteId, reason: `the recount failed: ${error instanceof Error ? error.message : String(error)}` };
   }
 }

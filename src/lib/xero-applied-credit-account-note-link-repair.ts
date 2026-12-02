@@ -31,7 +31,6 @@ import { formatCents } from "@/lib/utils";
 import { accountCreditNoteRaisedFor } from "@/lib/xero-account-credit-note-stamp";
 import { writeXeroInboundAuditLogs } from "@/lib/xero-inbound/audit";
 import { repairRefundedPaymentBusinessState } from "@/lib/xero-inbound/credit-note-repairs";
-import { recountPaymentsSharingNoteAfterCommit } from "@/lib/xero-inbound/shared-note-recount";
 
 export const APPLIED_CREDIT_ACCOUNT_NOTE_LINK_REPAIR_AUDIT_SOURCE = "xero-applied-credit-account-note-link-repair";
 const RETIRED_AUDIT_SUMMARY = "Account-credit note link retired: the note was applied to this booking, not raised for it (#4712)";
@@ -203,14 +202,8 @@ async function retireAndRecount(paymentId: string, stale: AccountNoteLinkCandida
   if (recount.unsettledPaymentIds?.length) {
     result.needsAttention.push({ paymentId, reason: "the recount lost its claim twice to a concurrent writer" });
   }
-  // #5466: a retired link to an edit's note can move the note onto another payment (its own booking's, or one whose
-  // invoice carries it); those are recounted too, this payment already done.
-  for (const creditNoteId of new Set(retired.map((candidate) => candidate.creditNoteId))) {
-    const shared = await recountPaymentsSharingNoteAfterCommit(creditNoteId, { writer: "applied-credit-account-note-link-repair", alreadyRecounted: [paymentId] });
-    if ("failed" in shared || shared.unsettledPaymentIds.length > 0) {
-      result.needsAttention.push({ paymentId, reason: `the payments credit note ${creditNoteId} also reaches could not all be recounted; run the repair again` });
-    }
-  }
+  // #5466: under `shared-note-owner.ts` a retired row moves no note onto another payment (D1); the recount above
+  // follows into the payments this one's edit notes spill into (D2), so no other recount is needed here.
   // An inbound sync of the note that read the link before it was retired
   // writes it back active (and recounts the note in again).
   const reactivated = await prisma.xeroObjectLink.count({ where: { id: { in: retired.map((candidate) => candidate.linkId) }, active: true } });

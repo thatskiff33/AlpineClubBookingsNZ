@@ -54,7 +54,7 @@ import { countsTowardRefundNoteCoverage, creditNoteCreateRowsRecordingWhere, ref
 import { stampedUnrecordedNoteId } from "@/lib/xero-refund-note-in-flight";
 import { isRefundNoteCreateRow } from "@/lib/xero-resolved-in-xero-fences";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
-import { recountPaymentsSharingNoteAfterCommit } from "@/lib/xero-inbound/shared-note-recount";
+import { recountPaymentsSharingNoteAfterCommit, type SharedNoteRecountProblem } from "@/lib/xero-inbound/shared-note-recount";
 
 /** The fields of an operation row the shape below reads. */
 export type RefundNoteResolveRow = {
@@ -301,6 +301,9 @@ export async function claimResolveRecordingRefundNote(input: {
  * this note, so nothing a later writer put there is cleared. The link is
  * retired (inactive), not deleted; a later resolve of this row with the same
  * note takes it back.
+ *
+ * #5466: returns the problem, if any, with the recount of the payments an
+ * edit's note reaches after the link was retired, for the caller to report.
  */
 export async function withdrawResolveRecordingRefundNote(input: {
   operationId: string;
@@ -308,7 +311,7 @@ export async function withdrawResolveRecordingRefundNote(input: {
   resolvedAt: Date;
   creditNoteId: string;
   previousXeroObjectType: string | null;
-}): Promise<void> {
+}): Promise<{ sharedNoteRecountProblem: SharedNoteRecountProblem | null }> {
   const retired = await prisma.$transaction(
     async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
@@ -333,8 +336,8 @@ export async function withdrawResolveRecordingRefundNote(input: {
     },
     LOCK1_HOLDER_TRANSACTION_BUDGET,
   );
-  // #5466: a retired direct link can move an edit's note onto another payment; recount them after the commit.
-  if (retired) await recountPaymentsSharingNoteAfterCommit(input.creditNoteId, { writer: "resolve-withdraw" });
+  // #5466 (`shared-note-recount.ts`): a retired row can change an edit note's anchor's figure, and so what it spills; recount after the commit.
+  return { sharedNoteRecountProblem: retired ? await recountPaymentsSharingNoteAfterCommit(input.creditNoteId, { writer: "resolve-withdraw" }) : null };
 }
 
 const RESOLVE_ROW_SELECT = {
@@ -440,14 +443,15 @@ export async function withdrawRecordedNoteOrAlert(input: {
     creditNoteNumber: input.note.creditNoteNumber,
     amountCents: input.note.amountCents,
   };
+  let sharedNoteRecountProblem: SharedNoteRecountProblem | null = null;
   try {
-    await withdrawResolveRecordingRefundNote({
+    ({ sharedNoteRecountProblem } = await withdrawResolveRecordingRefundNote({
       operationId: input.operationId,
       paymentId: input.paymentId,
       resolvedAt: input.resolvedAt,
       creditNoteId: input.note.creditNoteId,
       previousXeroObjectType: input.previousXeroObjectType,
-    });
+    }));
   } catch (error) {
     logger.error({ err: error, ...metadata }, "Could not withdraw a resolve that recorded a hand-made refund credit note while a retry runs (#4421)");
     await notifyXeroSyncError({
@@ -462,10 +466,15 @@ export async function withdrawRecordedNoteOrAlert(input: {
     });
     return { status: 500, message: RESOLVE_NOTE_WITHDRAW_FAILED_MESSAGE };
   }
-  await input.auditFailure("Resolve by hand withdrawn: a retry was running", input.retryRefusal, {
+  // #5466: the officer sees a recount that did not settle; the payments catch up at their next Xero sync.
+  const message = sharedNoteRecountProblem
+    ? `${input.retryRefusal} The refunded totals of the payments credit note ${input.note.creditNoteNumber} reaches were not all recounted (${sharedNoteRecountProblem.reason}); they catch up at their next Xero sync.`
+    : input.retryRefusal;
+  await input.auditFailure("Resolve by hand withdrawn: a retry was running", message, {
     ...metadata,
     result: "withdrawn: retry running",
     status: 409,
+    ...(sharedNoteRecountProblem ? { sharedNoteRecountProblem: sharedNoteRecountProblem.reason } : {}),
   });
-  return { status: 409, message: input.retryRefusal };
+  return { status: 409, message };
 }

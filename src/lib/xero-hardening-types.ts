@@ -172,6 +172,12 @@ export interface XeroCanonicalLinkCleanupResult {
    */
   pointedInactiveCancelledRefundNoteMirrors: number;
   releasedInactiveRefundNotePointers: number;
+  /**
+   * #5466: the notes whose refund-note row this run turned off and whose
+   * shared recount (`recountPaymentsSharingNoteAfterCommit`) did not settle;
+   * those payments catch up at their next Xero sync.
+   */
+  sharedNoteRecountProblems: Array<{ creditNoteId: string; reason: string }>;
   /** Heals left for the next run because a credit-note create may still mint on the payment. */
   deferredRefundNoteHealLinkIds: string[];
   /** Heals whose write failed; the cron records the task FAILURE and the next run retries them. */
