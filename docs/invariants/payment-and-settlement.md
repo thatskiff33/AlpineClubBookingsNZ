@@ -4796,19 +4796,21 @@ call in a transaction).
   that it is the club's and the note is not in it. The retirement refuses
   unless the connection's tenant still equals the one confirmed, and one more
   live read of the note, pinned to that tenant, answers not found.
-- **It is recorded as a void, by the void's own code.** The note's links go
-  through `writeCreditNoteLinks` and `recountAfterCreditNoteReading`, the
-  functions the inbound sync uses for a cancelled reading: each link DELETED
-  (the operator's own inactive, keeping its figures and naming the tenant,
-  organisation and actor), a modification note's allocations off and every
-  payment it reaches decided under its row. Account-credit links are #4347's.
-  No new lock, and no provider call inside a transaction.
-- **It is final**: a later live reading cannot revive the link, and a later
-  sync passes over the note, or offers to finish its recount if that did not
-  finish.
-- Each attempted retirement (a valid, freshly signed-in request within its
-  rate limit) writes an important `xero` audit row: ids, role, counted cents,
-  and each changed payment's totals before and after.
-- Proven by `xero-refund-note-not-found.realdb.test.ts` (both roles and a
-  second payment, against the void twin), `xero-refund-note-not-found-route.test.ts`
+- **It is recorded as a void, by the void's own code.** `creditNoteReadingLinks`
+  picks the links (active ones, a payment whose pointer names the note,
+  recovered modification links; not #4347's account-credit links),
+  `writeCreditNoteLinks` writes them DELETED, then
+  `recountAfterCreditNoteReading`. Each carries `retiredNotFoundInXero`
+  (tenant, organisation, actor), so the #4162 follow-up says "retired", not
+  "voided". No new lock key.
+- **It is final**: a later live reading leaves a marked refund-note or
+  modification link retired; the app has no undo, so a note found in the
+  connected organisation after all goes to a maintainer. A sync passes over
+  the note, or offers Finish recount if that did not finish.
+- Each attempt writes an important `xero` audit row: ids, role, counted
+  cents, and the refunded total and cover before and after of every changed
+  payment (another's cover null where unreadable).
+- Proven by `xero-refund-note-not-found.realdb.test.ts` (both roles, a
+  second payment, a pointer and a recovered modification link, against the
+  void twin), `xero-refund-note-not-found-route.test.ts`
   and `xero-sync-now.test.ts`.

@@ -1550,14 +1550,20 @@ connected organisation is the club's (`retireRefundNoteXeroCannotFind`,
 `src/lib/xero-refund-note-not-found.ts`). The retirement refuses unless the
 connection's tenant still matches the one confirmed and one more live read of
 the note answers not found. It then records a DELETED reading through the
-inbound sync's own path: `writeCreditNoteLinks` for the note's links (not
-account-credit ones, #4347), then `recountAfterCreditNoteReading`, which
-`reconcileXeroCreditNote` also calls, so allocations are turned off and every
-payment recounted exactly as after a void. A refund request's note
-(`REFUND_REQUEST_CREDIT_NOTE`) recounts no payment, as its void does not. Like
-a void it is final: a later live reading cannot revive the link, and a later
-sync passes over the retired note (or offers to finish a recount that did not
-finish). `INV-PAY-169`.
+inbound sync's own path: the note's links chosen by the void's own rule
+(`creditNoteReadingLinks`: its active links, a payment whose pointer alone
+names it, modification links recovered from outbound operations; not
+account-credit ones, #4347), written by `writeCreditNoteLinks`, then
+`recountAfterCreditNoteReading`, which `reconcileXeroCreditNote` also calls, so
+allocations are turned off, pointers released and every payment recounted
+exactly as after a void. A refund request's note
+(`REFUND_REQUEST_CREDIT_NOTE`) recounts no payment, as its void does not. Every
+link it writes carries `retiredNotFoundInXero`, which the #4162 follow-up reads
+to word its audit ("retired", not "voided"). It is final: a later live reading
+cannot revive the refund-note link (`judgeRefundNoteWrite`) or a marked
+modification link (`keepRetiredModificationNote`), and a later sync passes
+over the retired note (or offers to finish a recount that did not finish).
+`INV-PAY-169`.
 
 A link write that names no Xero status (a retry recording the note as its
 cover, the enqueue's existing-note branch, a repair) can race the void: it

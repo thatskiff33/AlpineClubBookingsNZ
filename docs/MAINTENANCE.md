@@ -3207,14 +3207,20 @@ refunded total and refund-note cover until it is retired (#5233):
 
 The app checks that the connection has not changed and reads the note once
 more. If Xero now has it, nothing is retired: run **Sync from Xero now**
-again. Otherwise the link is recorded as DELETED, and the refunded total,
-the refund-note cover and the payment's refund-note pointer are recounted as
-for a voided note; on a bank transfer the nightly follow-up then handles it as
-a voided note (#4162). Retiring is final: a later reading cannot bring the
-link back, and an important audit row records who confirmed which
-organisation. It needs Finance edit access. If the recount could not finish,
-**Sync from Xero now** lists the note again with **Finish recount**; confirm
-it the same way.
+again. Otherwise every link to the note is recorded as DELETED and marked as
+retired, and the refunded total, the refund-note cover and the refund-note
+pointer of every payment it reaches are recounted as for a voided note; on a
+bank transfer the nightly follow-up then handles it as a voided note (#4162),
+its audit saying the note was retired, not voided. An important audit row
+records who confirmed which organisation, and each changed payment's totals.
+It needs Finance edit access. If the recount could not finish, **Sync from
+Xero now** lists the note again with **Finish recount**; confirm it the same
+way.
+
+Retiring is final: a later reading cannot bring back the note's refund-note or
+modification links, and the app has no undo. If the note turns up in the
+connected organisation afterwards (you retired against the wrong one), stop
+and ask a maintainer to restore the links; do not raise a replacement note.
 
 **Privacy.** The output names members' payments and refunds by id and amount.
 It goes to your terminal only. Never post it in an issue, a pull request or
