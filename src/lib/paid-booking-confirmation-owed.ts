@@ -58,10 +58,14 @@ export const BOOKING_CONFIRMED_KIND: OwedNoticeKind = "booking-confirmed";
 
 /**
  * #5470: what the officer's route knows of its saved-card charge attempt
- * (`SavedCardChargeAttempt`), narrowed to what the choice reads.
+ * (`SavedCardChargeAttempt`), narrowed to what the choice reads, per kind, so
+ * `kind` stays the discriminant and a replay without its `paymentIntentId`
+ * (which the failed-pre-record exception reads) does not compile.
  */
-export type OfficerChoiceAttempt = Pick<SavedCardChargeAttempt, "kind" | "attemptRowId" | "staleIntentIdsToCancel"> &
-  Partial<Pick<Extract<SavedCardChargeAttempt, { kind: "replay" }>, "paymentIntentId">>;
+type ChoiceFields = "kind" | "attemptRowId" | "staleIntentIdsToCancel";
+export type OfficerChoiceAttempt =
+  | Pick<Extract<SavedCardChargeAttempt, { kind: "fresh" }>, ChoiceFields>
+  | Pick<Extract<SavedCardChargeAttempt, { kind: "replay" }>, ChoiceFields | "paymentIntentId">;
 
 /** #5470: what the route knows once Stripe has answered: the intent it settles, and whether that answer's pre-record landed. */
 export type OfficerChoiceSettle = { paymentIntentId: string; preRecorded: boolean };
@@ -130,7 +134,8 @@ async function clearPaidConfirmationWithheld(
  * #5470 (lane decision, 2 Dec 2026): the writer that clears an officer's
  * "do not notify" when the payment passes to the member, so the member is sent
  * their confirmation as usual (the only other clear is a later officer's
- * "notify" on the same charge, `recordPaidConfirmationChoice`). It holds
+ * "notify", on its own attempt and every earlier attempt its claim ended,
+ * `recordPaidConfirmationChoice`). It holds
  * for the charge the officer started through a released claim, a timed-out
  * call and a recovery replay, none of which needs the member, and is cleared
  * only when the payment passes to the member:

@@ -66,7 +66,8 @@ type ClaimLockContext = { bookingId: string; lodgeId: string | null };
  * #5470: a release leaves an officer's "do not notify" on the charge attempt:
  * a charge that captures after it still needed nothing from the member
  * (`handPaidConfirmationToMember` names the hand-over cases that clear it; a
- * later officer's "notify" on the same charge is the only other).
+ * later officer's "notify", which clears its own attempt and every earlier
+ * attempt its claim ended, is the only other).
  */
 export async function releaseSavedCardChargeClaim(
   tx: Prisma.TransactionClient,

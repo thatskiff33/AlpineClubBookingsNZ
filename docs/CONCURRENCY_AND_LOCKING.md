@@ -6626,8 +6626,8 @@ fresh attempt settled with its own intent, or the failed-pre-record exception).
 Its "do not notify" has to reach the Stripe webhook,
 which may settle the same charge first, so the route stamps the choice on the
 attempt row (`PaymentTransaction.paidConfirmationWithheld`,
-`recordPaidConfirmationChoice`): at most one update by primary key inside its
-claim transaction, after `beginSavedCardChargeAttempt` and before Stripe is
+`recordPaidConfirmationChoice`): one update by primary key, or guarded clears
+by primary key and by unique intent id, inside its claim transaction, after `beginSavedCardChargeAttempt` and before Stripe is
 called, under the `lock(1)` and lodge key the claim already holds. "Do not
 notify" sets the flag only on a fresh attempt; on a replayed row it writes
 nothing. "Notify" is a guarded clear of the attempt row by primary key and of
