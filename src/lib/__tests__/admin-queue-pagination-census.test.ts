@@ -331,13 +331,52 @@ const LIST_USES = new Set([
   "find", "findIndex", "reduce", "sort", "length", "at", "join", "concat",
 ]);
 
-/** A function the render itself calls: an array method's callback, or `useMemo`'s. */
-function runsDuringRender(fn: FunctionNode): boolean {
+/** The name a function is declared under: `function name() {}` or `const name = () => {}`. */
+function declaredName(fn: FunctionNode): string | null {
+  if (ts.isFunctionDeclaration(fn) && fn.name) return fn.name.text;
+  const declaration = fn.parent;
+  return ts.isVariableDeclaration(declaration) && ts.isIdentifier(declaration.name) ? declaration.name.text : null;
+}
+
+/** Whether a function body writes JSX, which makes it a render helper or an inner component. */
+function writesJsx(fn: FunctionNode): boolean {
+  return (
+    nodesOf(fn, ts.isJsxElement).length > 0 ||
+    nodesOf(fn, ts.isJsxSelfClosingElement).length > 0 ||
+    nodesOf(fn, ts.isJsxFragment).length > 0
+  );
+}
+
+/** Names called straight from a JSX expression (`{renderRows()}`), not from a handler inside one. */
+function namesCalledInJsx(root: ts.Node): Set<string> {
+  const names = new Set<string>();
+  for (const call of nodesOf(root, ts.isCallExpression)) {
+    if (!ts.isIdentifier(call.expression)) continue;
+    for (let up: ts.Node | undefined = call.parent; up && up !== root; up = up.parent) {
+      if (isFunctionNode(up)) break;
+      if (ts.isJsxExpression(up)) {
+        names.add(call.expression.text);
+        break;
+      }
+    }
+  }
+  return names;
+}
+
+/**
+ * A function the render itself runs: an array method's callback, `useMemo`'s,
+ * a helper or inner component that writes JSX, or a function the JSX calls.
+ * Event handlers and effects are not: raw state is how a decision finds its row.
+ */
+function runsDuringRender(fn: FunctionNode, calledInJsx: ReadonlySet<string>): boolean {
   const call = fn.parent;
-  if (!ts.isCallExpression(call) || !(call.arguments as readonly ts.Node[]).includes(fn)) return false;
-  const callee = call.expression;
-  if (ts.isPropertyAccessExpression(callee)) return LIST_USES.has(callee.name.text);
-  return ts.isIdentifier(callee) && callee.text === "useMemo";
+  if (ts.isCallExpression(call) && (call.arguments as readonly ts.Node[]).includes(fn)) {
+    const callee = call.expression;
+    if (ts.isPropertyAccessExpression(callee) && LIST_USES.has(callee.name.text)) return true;
+    if (ts.isIdentifier(callee) && callee.text === "useMemo") return true;
+  }
+  const name = declaredName(fn);
+  return writesJsx(fn) || (name !== null && calledInJsx.has(name));
 }
 
 function isDependencyArray(node: ts.Node): boolean {
@@ -359,7 +398,7 @@ function isDependencyArray(node: ts.Node): boolean {
  * scalar (`data.total`) is not. `allowed` names the lists a screen shows that
  * are not its rows (`payload.lodges`, the lodge filter).
  */
-function consumesAsRows(id: ts.Identifier, allowed: ReadonlySet<string>): boolean {
+function consumesAsRows(id: ts.Identifier, allowed: ReadonlySet<string>, listsOnly = false): boolean {
   let current: ts.Node = id;
   const properties: string[] = [];
   const keyOf = () => [id.text, ...properties.slice(0, 1)].join(".");
@@ -372,7 +411,7 @@ function consumesAsRows(id: ts.Identifier, allowed: ReadonlySet<string>): boolea
       if (properties.length > 1) return false;
       current = parent;
     } else if (ts.isElementAccessExpression(parent) && parent.expression === current) {
-      return properties.length <= 1 && !allowed.has(keyOf());
+      return !listsOnly && properties.length <= 1 && !allowed.has(keyOf());
     } else if (
       ts.isParenthesizedExpression(parent) ||
       ts.isNonNullExpression(parent) ||
@@ -393,7 +432,7 @@ function consumesAsRows(id: ts.Identifier, allowed: ReadonlySet<string>): boolea
       break;
     }
   }
-  if (properties.length > 0) return false;
+  if (properties.length > 0 || listsOnly) return false;
   const parent = current.parent;
   return (
     ts.isSpreadElement(parent) ||
@@ -415,21 +454,26 @@ function consumesAsRows(id: ts.Identifier, allowed: ReadonlySet<string>): boolea
  * callbacks it hands to array methods and `useMemo`, and not its event
  * handlers, effects or fetches, where raw state is how a decision finds its
  * row. The `rowsFor` argument, the declarations that derive it, and
- * dependency arrays are not reads of the list either.
+ * dependency arrays are not reads of the list either. With `listsOnly`, only
+ * a list method on the state counts (`cards.map(...)`), for state the
+ * `rowsFor` argument is not built from, where an index or a pass-through is
+ * how a keyed record is read.
  */
 function rawStateRenderedBy(
   call: ts.CallExpression,
   raw: ReadonlySet<string>,
   allowed: ReadonlySet<string>,
+  { names = raw, listsOnly = false }: { names?: ReadonlySet<string>; listsOnly?: boolean } = {},
 ): string[] {
   const screen = enclosingFunctions(call)[0];
   if (!screen) return [];
   const found = new Set<string>();
+  const calledInJsx = namesCalledInJsx(screen);
   const visit = (node: ts.Node): void => {
-    if (isFunctionNode(node) && node !== screen && !runsDuringRender(node)) return;
+    if (isFunctionNode(node) && node !== screen && !runsDuringRender(node, calledInJsx)) return;
     if (node === call || isDependencyArray(node)) return;
     if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && raw.has(node.name.text)) return;
-    if (ts.isIdentifier(node) && raw.has(node.text) && isReference(node) && consumesAsRows(node, allowed)) {
+    if (ts.isIdentifier(node) && names.has(node.text) && isReference(node) && consumesAsRows(node, allowed, listsOnly)) {
       found.add(node.text);
     }
     ts.forEachChild(node, visit);
@@ -438,17 +482,67 @@ function rawStateRenderedBy(
   return [...found];
 }
 
+const RAW_ROWS = "renders rows from state the hook did not hand out";
+const REMEDY = ": render the hook's rows, or rename a parameter that only shares the state's name";
+
+/** The declaration a `rowsFor(...)` result lands in, through `??`, `||`, parentheses and casts. */
+function declarationOf(call: ts.CallExpression): ts.VariableDeclaration | null {
+  let node: ts.Node = call;
+  while (
+    ts.isParenthesizedExpression(node.parent) ||
+    ts.isNonNullExpression(node.parent) ||
+    ts.isAsExpression(node.parent) ||
+    ts.isBinaryExpression(node.parent) ||
+    ts.isConditionalExpression(node.parent)
+  ) {
+    node = node.parent;
+  }
+  return ts.isVariableDeclaration(node.parent) && ts.isIdentifier(node.parent.name) ? node.parent : null;
+}
+
+/** `rowsFor(x) ?? raw` or `rowsFor(x) || raw`: the raw state comes back when the hook withholds the rows. */
+function fallsBackFromRowsFor(call: ts.CallExpression): boolean {
+  let node: ts.Node = call;
+  while (ts.isParenthesizedExpression(node.parent) || ts.isNonNullExpression(node.parent) || ts.isAsExpression(node.parent)) {
+    node = node.parent;
+  }
+  const parent = node.parent;
+  return (
+    ts.isBinaryExpression(parent) &&
+    parent.left === node &&
+    (parent.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken ||
+      parent.operatorToken.kind === ts.SyntaxKind.BarBarToken)
+  );
+}
+
+/** The names of the screen's own `useState` values, which are state the hook knows nothing of. */
+function ownStateNames(screen: ts.Node): Set<string> {
+  const names = new Set<string>();
+  for (const declaration of nodesOf(screen, ts.isVariableDeclaration)) {
+    const { name, initializer } = declaration;
+    if (!ts.isArrayBindingPattern(name) || !initializer || !ts.isCallExpression(initializer)) continue;
+    if (initializer.expression.getText() !== "useState") continue;
+    const first = name.elements[0];
+    if (first && ts.isBindingElement(first) && ts.isIdentifier(first.name)) names.add(first.name.text);
+  }
+  return names;
+}
+
+/** Lists a screen renders from state of its own, beside the hook's rows, by screen, with why. */
+const OWN_STATE_LISTS: Record<string, Record<string, string>> = {
+  "src/app/(admin)/admin/membership/membership-cancellations/page.tsx": {
+    orphanedLinks: "the family links an approval cleared, listed in a notice; not a queue's rows",
+  },
+  "src/components/admin/maintenance/maintenance-queue-section.tsx": {
+    detail: "the answers of the one report open in its dialog; not a queue's rows",
+  },
+};
+
 /** Lists a screen renders from raw state that are not its rows, by screen, with why. */
 const NOT_ROW_LISTS: Record<string, Record<string, string>> = {
   "src/components/admin/maintenance/maintenance-queue-section.tsx": {
     "payload.lodges": "the lodge filter's options, not the reports",
   },
-};
-
-/** Screens whose failed read is retried by a control of their own, not by AdminLoadError. */
-const RETRIES_BY_OWN_CONTROL: Record<string, string> = {
-  "src/app/(admin)/admin/membership/membership-cancellations/page.tsx":
-    "its Refresh button reads both queues again, and stays enabled after a failed read",
 };
 
 /**
@@ -495,15 +589,17 @@ function queuePagingGaps(code: string, file = ""): string[] {
     gaps.push("reports a failed list read with the hook's fail");
   }
   const rowsForCalls = nodesOf(sf, isRowsForCall);
-  const declared = rowsForCalls.filter(
-    (call) => ts.isVariableDeclaration(call.parent) && ts.isIdentifier(call.parent.name),
-  );
+  const fallbacks = rowsForCalls.filter(fallsBackFromRowsFor);
+  if (fallbacks.length > 0) {
+    gaps.push("falls back to raw state when rowsFor hands back null (rowsFor(...) ?? ...)");
+  }
+  const declared = rowsForCalls.filter((call) => !fallsBackFromRowsFor(call) && declarationOf(call) !== null);
   const receivers = new Set(declared.map(receiverOf));
   if (declared.length < hookCount || receivers.size < hookCount) {
     gaps.push("renders its rows through the hook's rowsFor");
   }
   const unused = declared
-    .map((call) => (call.parent as ts.VariableDeclaration).name as ts.Identifier)
+    .map((call) => (declarationOf(call) as ts.VariableDeclaration).name as ts.Identifier)
     .filter(
       (name) =>
         nodesOf(sf, ts.isIdentifier).filter((node) => node.text === name.text && node !== name && isReference(node))
@@ -517,9 +613,25 @@ function queuePagingGaps(code: string, file = ""): string[] {
     declared.flatMap((call) => rawStateRenderedBy(call, rawStateBehind(call), allowed)),
   );
   if (rendered.size > 0) {
-    gaps.push(`renders rows from state the hook did not hand out (${[...rendered].sort().join(", ")})`);
+    gaps.push(`${RAW_ROWS} (${[...rendered].sort().join(", ")})${REMEDY}`);
   }
-  if (!(file in RETRIES_BY_OWN_CONTROL)) {
+  const ownAllowed = new Set(Object.keys(OWN_STATE_LISTS[file] ?? {}));
+  const ownLists = new Set(
+    declared.flatMap((call) => {
+      const screen = enclosingFunctions(call)[0];
+      if (!screen) return [];
+      const raw = rawStateBehind(call);
+      const own = new Set([...ownStateNames(screen)].filter((name) => !raw.has(name) && !ownAllowed.has(name)));
+      return rawStateRenderedBy(call, raw, new Set(), { names: own, listsOnly: true });
+    }),
+  );
+  if (ownLists.size > 0) {
+    gaps.push(
+      `renders a list from state of its own, beside the hook's rows (${[...ownLists].sort().join(", ")}): ` +
+        "render the hook's rows, or name the list in OWN_STATE_LISTS with why it is not the queue",
+    );
+  }
+  {
     const sayingFailure = nodesOf(sf, ts.isJsxOpeningLikeElement).filter((element) => {
       if (element.tagName.getText() !== "AdminLoadError") return false;
       const message = element.attributes.properties
@@ -553,6 +665,18 @@ const MAINTENANCE = "src/components/admin/maintenance/maintenance-queue-section.
 
 function screenSource(file: string): string {
   return stripComments(readFileSync(path.join(ROOT, file), "utf8"));
+}
+
+/**
+ * A synthetic case's change to a real screen's source. It refuses a target
+ * that is not there, so a renamed variable cannot turn a mutation into a
+ * no-op that the census then "catches" nothing of.
+ */
+function mutate(source: string, from: string | RegExp, to: string): string {
+  const probe = typeof from === "string" ? from : new RegExp(from.source, from.flags.replace("g", ""));
+  const present = typeof probe === "string" ? source.includes(probe) : probe.test(source);
+  expect(present, `the mutation's target is gone from the screen: ${String(from)}`).toBe(true);
+  return source.replace(from, to);
 }
 
 describe("row-capped officer queues page through every row (INV-OPS-020)", () => {
@@ -600,25 +724,20 @@ describe("row-capped officer queues page through every row (INV-OPS-020)", () =>
 
   it("each documented exception still applies to a queue list and gives a reason", () => {
     const lists = new Set([...readers.keys()]);
-    for (const [file, reason] of Object.entries(RETRIES_BY_OWN_CONTROL)) {
-      expect(lists.has(file), `${file} is not a queue list; drop its exemption`).toBe(true);
-      expect(
-        screenSource(file).includes("<AdminLoadError"),
-        `${file} says a failed read with AdminLoadError now; drop its exemption`,
-      ).toBe(false);
-      expect(reason.trim().length).toBeGreaterThan(0);
-    }
-    for (const [file, notRows] of Object.entries(NOT_ROW_LISTS)) {
-      expect(lists.has(file), `${file} is not a queue list; drop its allowance`).toBe(true);
-      expect(Object.keys(notRows).length).toBeGreaterThan(0);
-      for (const [list, reason] of Object.entries(notRows)) {
-        const [state, property] = list.split(".");
+    const tables = { NOT_ROW_LISTS, OWN_STATE_LISTS };
+    for (const [table, byFile] of Object.entries(tables)) {
+      for (const [file, entries] of Object.entries(byFile)) {
+        expect(lists.has(file), `${table}: ${file} is not a queue list; drop its entry`).toBe(true);
+        expect(Object.keys(entries).length).toBeGreaterThan(0);
         const source = screenSource(file);
-        expect(
-          source.includes(`${state}?.${property}`) || source.includes(`${state}.${property}`),
-          `${file} no longer reads ${list}; drop its allowance`,
-        ).toBe(true);
-        expect(reason.trim().length).toBeGreaterThan(0);
+        for (const [name, reason] of Object.entries(entries)) {
+          const state = name.split(".")[0];
+          expect(
+            new RegExp(`\\b${state}\\b`).test(source),
+            `${table}: ${file} no longer has ${state}; drop its entry`,
+          ).toBe(true);
+          expect(reason.trim().length).toBeGreaterThan(0);
+        }
       }
     }
   });
@@ -646,10 +765,10 @@ describe("row-capped officer queues page through every row (INV-OPS-020)", () =>
   it("the gap check fails a list with no pager (mutation canary)", () => {
     const panel = screenSource(APPROVALS);
     expect(queuePagingGaps(panel, APPROVALS)).toEqual([]);
-    expect(queuePagingGaps(panel.replace(/<Pagination\b/g, "<Paginatio"), APPROVALS)).toEqual([
+    expect(queuePagingGaps(mutate(panel, /<Pagination\b/g, "<Paginatio"), APPROVALS)).toEqual([
       "renders the shared Pagination",
     ]);
-    expect(queuePagingGaps(panel.replace(/\buseAdminQueuePage\s*\(/g, "useState("), APPROVALS)).toEqual([
+    expect(queuePagingGaps(mutate(panel, /\buseAdminQueuePage\s*\(/g, "useState("), APPROVALS)).toEqual([
       "pages through useAdminQueuePage",
     ]);
   });
@@ -657,40 +776,52 @@ describe("row-capped officer queues page through every row (INV-OPS-020)", () =>
   it("the gap check refuses every way of showing rows the hook has not handed out (synthetic cases, #5361)", () => {
     const panel = screenSource(APPROVALS);
     const declaration = "const listedBookings = queuePage.rowsFor(shownBookings);";
-    expect(panel).toContain(declaration);
     expect(queuePagingGaps(panel, APPROVALS)).toEqual([]);
 
     // The hook is called, but the rows are rendered straight from state.
-    const direct = panel
-      .replace(declaration, "")
-      .replace(/\blistedBookings\b/g, "shownBookings");
+    const direct = mutate(mutate(panel, declaration, ""), /\blistedBookings\b/g, "shownBookings");
     expect(queuePagingGaps(direct, APPROVALS)).toEqual(["renders its rows through the hook's rowsFor"]);
 
     // rowsFor is taken from the hook but never called for the render.
-    const destructuredOnly = panel
-      .replace(declaration, "const { rowsFor } = queuePage;")
-      .replace(/\blistedBookings\b/g, "shownBookings");
-    expect(queuePagingGaps(destructuredOnly, APPROVALS)).toEqual([
-      "renders its rows through the hook's rowsFor",
-    ]);
+    const destructuredOnly = mutate(
+      mutate(panel, declaration, "const { rowsFor } = queuePage;"),
+      /\blistedBookings\b/g,
+      "shownBookings",
+    );
+    expect(queuePagingGaps(destructuredOnly, APPROVALS)).toEqual(["renders its rows through the hook's rowsFor"]);
 
     // rowsFor is called, but the render ignores what it hands back.
-    const ignored = panel
-      .replace(/\blistedBookings\b/g, "shownBookings")
-      .replace("const shownBookings = queuePage.rowsFor(shownBookings);", declaration);
+    const ignored = mutate(
+      mutate(panel, /\blistedBookings\b/g, "shownBookings"),
+      "const shownBookings = queuePage.rowsFor(shownBookings);",
+      declaration,
+    );
     expect(queuePagingGaps(ignored, APPROVALS)).toEqual([
       "renders what rowsFor hands back (listedBookings is never read)",
-      "renders rows from state the hook did not hand out (shownBookings)",
+      `${RAW_ROWS} (shownBookings)${REMEDY}`,
     ]);
 
     // A failed read that is never reported, so its rows would stay.
-    expect(queuePagingGaps(panel.replace(/(?<![\w$.])fail\s*\(/g, "void ("), APPROVALS)).toEqual([
+    expect(queuePagingGaps(mutate(panel, /(?<![\w$.])fail\s*\(/g, "void ("), APPROVALS)).toEqual([
       "reports a failed list read with the hook's fail",
     ]);
 
     // A screen gating rows itself on showsPage, as before rowsFor.
     expect(queuePagingGaps(`${panel}\nconst gate = queuePage.showsPage;`, APPROVALS)).toEqual([
       "leaves the page check to rowsFor (no showsPage)",
+    ]);
+
+    // The hook's rows, or the raw state when it withholds them: the failed
+    // page's old rows come back, which is the defect the hook exists to end.
+    const withheld = mutate(panel, declaration, "const listedBookings = queuePage.rowsFor(shownBookings) ?? shownBookings;");
+    expect(queuePagingGaps(withheld, APPROVALS)).toEqual([
+      "falls back to raw state when rowsFor hands back null (rowsFor(...) ?? ...)",
+      "renders its rows through the hook's rowsFor",
+    ]);
+    const withheldOr = mutate(panel, declaration, "const listedBookings = (queuePage.rowsFor(shownBookings) || bookings);");
+    expect(queuePagingGaps(withheldOr, APPROVALS)).toEqual([
+      "falls back to raw state when rowsFor hands back null (rowsFor(...) ?? ...)",
+      "renders its rows through the hook's rowsFor",
     ]);
   });
 
@@ -699,42 +830,41 @@ describe("row-capped officer queues page through every row (INV-OPS-020)", () =>
     // `shownBookings` is `pinnedBooking ? [pinnedBooking, ...bookings] : bookings`:
     // the base state is `bookings`, and the argument's own name is not it.
     expect(panel).toMatch(/const shownBookings = pinnedBooking\s*\? \[pinnedBooking, \.\.\.bookings\]\s*: bookings;/);
-    const risk = "renders rows from state the hook did not hand out (bookings)";
-    const after = (declaration: string) =>
-      panel.replace(
-        "const listedBookings = queuePage.rowsFor(shownBookings);",
-        `const listedBookings = queuePage.rowsFor(shownBookings);\n${declaration}`,
-      );
+    const risk = [`${RAW_ROWS} (bookings)${REMEDY}`];
+    const declaration = "const listedBookings = queuePage.rowsFor(shownBookings);";
+    const after = (added: string) => mutate(panel, declaration, `${declaration}\n${added}`);
 
     // The shape the review named: a card list mapped from `bookings`, with the
     // hook's `listedBookings` still used for the empty-state test.
-    expect(queuePagingGaps(panel.replace("listedBookings.map(", "bookings.map("), APPROVALS)).toEqual([risk]);
+    expect(queuePagingGaps(mutate(panel, "listedBookings.map(", "bookings.map("), APPROVALS)).toEqual(risk);
     // Chained and sliced copies of it.
     expect(
-      queuePagingGaps(panel.replace("listedBookings.map(", "bookings.filter((entry) => entry).map("), APPROVALS),
-    ).toEqual([risk]);
-    expect(queuePagingGaps(panel.replace("listedBookings.map(", "bookings.slice().map("), APPROVALS)).toEqual([risk]);
+      queuePagingGaps(mutate(panel, "listedBookings.map(", "bookings.filter((entry) => entry).map("), APPROVALS),
+    ).toEqual(risk);
+    expect(queuePagingGaps(mutate(panel, "listedBookings.map(", "bookings.slice().map("), APPROVALS)).toEqual(risk);
     expect(
-      queuePagingGaps(panel.replace("listedBookings.map(", "bookings.flatMap((entry) => [entry]).map("), APPROVALS),
-    ).toEqual([risk]);
-    // `useMemo` only derives one value from others: the pinned request screens
-    // build `shownRequests` with it, and its inputs are the raw state.
-    const publicRequests = screenSource(PUBLIC_REQUESTS);
-    expect(publicRequests).toMatch(/const shownRequests = useMemo\(/);
-    expect(queuePagingGaps(publicRequests, PUBLIC_REQUESTS)).toEqual([]);
-    expect(queuePagingGaps(publicRequests.replace("listedRequests.map(", "requests.map("), PUBLIC_REQUESTS)).toEqual([
-      "renders rows from state the hook did not hand out (requests)",
-    ]);
+      queuePagingGaps(mutate(panel, "listedBookings.map(", "bookings.flatMap((entry) => [entry]).map("), APPROVALS),
+    ).toEqual(risk);
     // The empty message tested on the raw state.
-    expect(queuePagingGaps(panel.replace("listedBookings.length === 0", "bookings.length === 0"), APPROVALS)).toEqual([risk]);
+    expect(queuePagingGaps(mutate(panel, "listedBookings.length === 0", "bookings.length === 0"), APPROVALS)).toEqual(risk);
     // The raw state handed to a child, copied, or memoised.
     expect(
-      queuePagingGaps(panel.replace("{viewOnlyBanner}\n      <div", "{viewOnlyBanner}<Rows rows={bookings} />\n      <div"), APPROVALS),
-    ).toEqual([risk]);
-    expect(queuePagingGaps(after("const copy = bookings;"), APPROVALS)).toEqual([risk]);
-    expect(queuePagingGaps(after("const copy = [...bookings];"), APPROVALS)).toEqual([risk]);
-    expect(queuePagingGaps(after("const copy = useMemo(() => bookings.slice(), [bookings]);"), APPROVALS)).toEqual([risk]);
-    expect(queuePagingGaps(after("const first = bookings[0];"), APPROVALS)).toEqual([risk]);
+      queuePagingGaps(mutate(panel, "{viewOnlyBanner}\n      <div", "{viewOnlyBanner}<Rows rows={bookings} />\n      <div"), APPROVALS),
+    ).toEqual(risk);
+    expect(queuePagingGaps(after("const copy = bookings;"), APPROVALS)).toEqual(risk);
+    expect(queuePagingGaps(after("const copy = [...bookings];"), APPROVALS)).toEqual(risk);
+    expect(queuePagingGaps(after("const copy = useMemo(() => bookings.slice(), [bookings]);"), APPROVALS)).toEqual(risk);
+    expect(queuePagingGaps(after("const first = bookings[0];"), APPROVALS)).toEqual(risk);
+
+    // A function declared in the screen and called from the JSX, or an inner
+    // component, is the render too, even when it writes no JSX of its own.
+    const callsRows = (fn: string) =>
+      mutate(after(fn), "{viewOnlyBanner}\n      <div", "{viewOnlyBanner}{renderRows()}\n      <div");
+    expect(queuePagingGaps(callsRows("function renderRows() { return bookings.map((entry) => entry.id); }"), APPROVALS)).toEqual(risk);
+    expect(queuePagingGaps(callsRows("const renderRows = () => bookings.map((entry) => entry.id);"), APPROVALS)).toEqual(risk);
+    expect(
+      queuePagingGaps(after("const Raw = () => <ul>{bookings.map((entry) => <li key={entry.id} />)}</ul>;"), APPROVALS),
+    ).toEqual(risk);
 
     // Reading raw state is how a handler or effect finds its row, so they are
     // not the render; a dependency list and a comparison are not a list either.
@@ -743,69 +873,128 @@ describe("row-capped officer queues page through every row (INV-OPS-020)", () =>
     ).toEqual([]);
     expect(queuePagingGaps(after("useEffect(() => { void bookings.length; }, [bookings]);"), APPROVALS)).toEqual([]);
     expect(queuePagingGaps(after("const sameAsPinned = (id: string) => id === pinnedBooking?.id;"), APPROVALS)).toEqual([]);
+    // A handler the JSX calls from an attribute is a handler, not the render.
+    expect(
+      queuePagingGaps(
+        mutate(
+          after("function findRow(id: string) { return bookings.find((entry) => entry.id === id); }"),
+          "{viewOnlyBanner}\n      <div",
+          "{viewOnlyBanner}<button onClick={() => findRow(\"x\")} />\n      <div",
+        ),
+        APPROVALS,
+      ),
+    ).toEqual([]);
+
+    // `useMemo` only derives one value from others: the pinned-request screens
+    // build `shownRequests` with it, and its inputs are the raw state.
+    const publicRequests = screenSource(PUBLIC_REQUESTS);
+    expect(publicRequests).toMatch(/const shownRequests = useMemo\(/);
+    expect(queuePagingGaps(publicRequests, PUBLIC_REQUESTS)).toEqual([]);
+    expect(queuePagingGaps(mutate(publicRequests, "listedRequests.map(", "requests.map("), PUBLIC_REQUESTS)).toEqual([
+      `${RAW_ROWS} (requests)${REMEDY}`,
+    ]);
 
     // A page-wide scalar on an object-valued state is not its rows, but a
     // list read from one of its properties is.
     const maintenance = screenSource(MAINTENANCE);
     expect(maintenance).toContain("payload.outstandingCount");
     expect(queuePagingGaps(maintenance, MAINTENANCE)).toEqual([]);
-    expect(queuePagingGaps(maintenance.replace("reports.map(", "(payload?.reports ?? []).map("), MAINTENANCE)).toEqual([
-      "renders rows from state the hook did not hand out (payload)",
+    expect(queuePagingGaps(mutate(maintenance, "reports.map(", "(payload?.reports ?? []).map("), MAINTENANCE)).toEqual([
+      `${RAW_ROWS} (payload)${REMEDY}`,
     ]);
     // The filter's lodges are the one list read from raw state, and only there.
-    expect(queuePagingGaps(maintenance)).toEqual(["renders rows from state the hook did not hand out (payload)"]);
+    expect(queuePagingGaps(maintenance, "")).toContain(`${RAW_ROWS} (payload)${REMEDY}`);
     expect(queuePagingGaps(screenSource(CHANGE_REQUESTS), CHANGE_REQUESTS)).toEqual([]);
+
+    // A parameter that only shares the state's name is flagged, and the
+    // message says to rename it.
+    const shadowed = after("const ids = [1].map((bookings) => bookings.length);");
+    expect(queuePagingGaps(shadowed, APPROVALS)).toEqual(risk);
+    expect(risk[0]).toContain("rename a parameter");
+  });
+
+  it("the gap check refuses a second copy of the list kept in state beside the hook's rows (PR #5658 review)", () => {
+    const panel = screenSource(APPROVALS);
+    const declaration = "const listedBookings = queuePage.rowsFor(shownBookings);";
+    const ownList = (name: string) =>
+      `renders a list from state of its own, beside the hook's rows (${name}): ` +
+      "render the hook's rows, or name the list in OWN_STATE_LISTS with why it is not the queue";
+
+    // `setCards(rows)` beside `setBookings(rows)`, and the cards rendered directly.
+    const withCards = mutate(
+      mutate(panel, "const [loading, setLoading] = useState(true);", "const [loading, setLoading] = useState(true);\n  const [cards, setCards] = useState<BookingReviewData[]>([]);"),
+      "      setBookings(rows);\n",
+      "      setBookings(rows);\n      setCards(rows);\n",
+    );
+    expect(queuePagingGaps(withCards, APPROVALS)).toEqual([]);
+    expect(
+      queuePagingGaps(mutate(withCards, "listedBookings.map(", "cards.map("), APPROVALS),
+    ).toEqual([ownList("cards")]);
+    expect(
+      queuePagingGaps(mutate(withCards, declaration, `${declaration}\nconst visible = cards.filter(Boolean);`), APPROVALS),
+    ).toEqual([ownList("cards")]);
+    // Keyed records and the like are read by index, which is not a list.
+    expect(
+      queuePagingGaps(mutate(panel, declaration, `${declaration}\nconst note = notesById["x"];`), APPROVALS),
+    ).toEqual([]);
+
+    // The named exceptions apply to their own screen and state only.
+    const cancellations = screenSource(CANCELLATIONS);
+    expect(queuePagingGaps(cancellations, CANCELLATIONS)).toEqual([]);
+    expect(queuePagingGaps(cancellations, "")).toEqual([ownList("orphanedLinks")]);
   });
 
   it("the gap check ties failure and rows to the hook, not to another name (synthetic cases)", () => {
     // `fail` on this page is also an action failure's name: only the hook's counts.
     const refund = screenSource(REFUND_REQUESTS);
     expect(queuePagingGaps(refund, REFUND_REQUESTS)).toEqual([]);
-    expect(refund).toContain('fail("Failed to load review queue")');
     expect(
-      queuePagingGaps(refund.replace('fail("Failed to load review queue")', 'failAction("Failed to load review queue")'), REFUND_REQUESTS),
+      queuePagingGaps(mutate(refund, 'fail("Failed to load review queue")', 'failAction("Failed to load review queue")'), REFUND_REQUESTS),
     ).toEqual(["reports a failed list read with the hook's fail"]);
 
     // Two queues need two hooks' rows: one `rowsFor` used twice is one queue.
     const cancellations = screenSource(CANCELLATIONS);
     expect(queuePagingGaps(cancellations, CANCELLATIONS)).toEqual([]);
     expect(
-      queuePagingGaps(cancellations.replace("archivePage.rowsFor(archiveData)", "cancellationPage.rowsFor(archiveData)"), CANCELLATIONS),
+      queuePagingGaps(mutate(cancellations, "archivePage.rowsFor(archiveData)", "cancellationPage.rowsFor(archiveData)"), CANCELLATIONS),
     ).toEqual(["renders its rows through the hook's rowsFor"]);
-    // Two queues need each hook's own failure reported.
+    // Two queues need each hook's own failure reported, and each said by AdminLoadError.
     expect(
-      queuePagingGaps(cancellations.replace(/\bfailArchive\s*\(/g, "void ("), CANCELLATIONS),
+      queuePagingGaps(mutate(cancellations, /\bfailArchive\s*\(/g, "void ("), CANCELLATIONS),
     ).toEqual(["reports a failed list read with the hook's fail"]);
+    expect(
+      queuePagingGaps(mutate(cancellations, "message={archivePage.loadError}", 'message="x"'), CANCELLATIONS),
+    ).toEqual(["says a failed read with AdminLoadError from the hook's loadError"]);
 
     // The failure is said by the shared AdminLoadError, from the hook's error.
     const approvals = screenSource(APPROVALS);
-    expect(approvals).toContain("message={queuePage.loadError}");
-    expect(queuePagingGaps(approvals.replace("message={queuePage.loadError}", 'message="Could not load"'), APPROVALS)).toEqual([
-      "says a failed read with AdminLoadError from the hook's loadError",
-    ]);
-    expect(queuePagingGaps(approvals.replace("message={queuePage.loadError}", "message={error}"), APPROVALS)).toEqual([
+    expect(
+      queuePagingGaps(mutate(approvals, "message={queuePage.loadError}", 'message="Could not load"'), APPROVALS),
+    ).toEqual(["says a failed read with AdminLoadError from the hook's loadError"]);
+    expect(queuePagingGaps(mutate(approvals, "message={queuePage.loadError}", "message={error}"), APPROVALS)).toEqual([
       "says a failed read with AdminLoadError from the hook's loadError",
     ]);
     const changes = screenSource(CHANGE_REQUESTS);
-    expect(changes).toContain("message={loadError}");
-    expect(queuePagingGaps(changes.replace("message={loadError}", "message={error}"), CHANGE_REQUESTS)).toEqual([
+    expect(queuePagingGaps(mutate(changes, "message={loadError}", "message={error}"), CHANGE_REQUESTS)).toEqual([
       "says a failed read with AdminLoadError from the hook's loadError",
     ]);
-    // A screen with a control of its own is excused by name, and by name only.
-    expect(queuePagingGaps(cancellations, "")).toEqual([
-      "says a failed read with AdminLoadError from the hook's loadError",
-    ]);
+  });
+
+  it("the synthetic cases refuse a mutation whose target has gone, so a rename cannot turn one into a no-op", () => {
+    expect(() => mutate("const a = 1;", "const b", "const c")).toThrow(/target is gone/);
+    expect(() => mutate("const a = 1;", /\bz\b/g, "y")).toThrow(/target is gone/);
+    expect(mutate("const a = 1;", /\ba\b/g, "b")).toBe("const b = 1;");
   });
 
   it("the gap check fails a list that lets a stale read land or unmounts its pager (mutation canary)", () => {
     const panel = screenSource(APPROVALS);
     expect(queuePagingGaps(panel, APPROVALS)).toEqual([]);
-    expect(queuePagingGaps(panel.replace(/\bbeginLoad\s*\(/g, "begunLoad("), APPROVALS)).toEqual([
+    expect(queuePagingGaps(mutate(panel, /\bbeginLoad\s*\(/g, "begunLoad("), APPROVALS)).toEqual([
       "guards a list read with beginLoad",
     ]);
     expect(
       queuePagingGaps(
-        panel.replace("{queuePage.pagination ? (", "{!loading && queuePage.pagination ? ("),
+        mutate(panel, "{queuePage.pagination ? (", "{!loading && queuePage.pagination ? ("),
         APPROVALS,
       ),
     ).toEqual(["keeps the pager mounted through a read"]);
