@@ -68,6 +68,9 @@ const PAYMENT_ID = `${P}payment`;
 /** A second booking's bank-transfer payment whose invoice the modification note is allocated to. */
 const OTHER_BOOKING_ID = `${P}other-booking`;
 const OTHER_PAYMENT_ID = `${P}other-payment`;
+/** A third booking's payment the reading reaches (its mirror of the note was cancelled before) whose figures stay the same. */
+const UNCHANGED_BOOKING_ID = `${P}unchanged-booking`;
+const UNCHANGED_PAYMENT_ID = `${P}unchanged-payment`;
 const MISSING_ID = `${P}missing`;
 const MODIFICATION_ID = `${P}modification`;
 const PAID_CENTS = 60_000;
@@ -94,9 +97,9 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
   }
 
   async function clearRun() {
-    await db.xeroObjectLink.deleteMany({ where: { localId: { in: [PAYMENT_ID, OTHER_PAYMENT_ID, MODIFICATION_ID] } } });
+    await db.xeroObjectLink.deleteMany({ where: { localId: { in: [PAYMENT_ID, OTHER_PAYMENT_ID, UNCHANGED_PAYMENT_ID, MODIFICATION_ID] } } });
     await db.xeroSyncOperation.deleteMany({ where: { localId: MODIFICATION_ID } });
-    await db.payment.deleteMany({ where: { id: { in: [PAYMENT_ID, OTHER_PAYMENT_ID] } } });
+    await db.payment.deleteMany({ where: { id: { in: [PAYMENT_ID, OTHER_PAYMENT_ID, UNCHANGED_PAYMENT_ID] } } });
   }
 
   /**
@@ -160,7 +163,7 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
     fences = await import("@/lib/xero-resolved-in-xero-fences");
     retirement = await import("@/lib/xero-refund-note-not-found");
     await clearRun();
-    await db.booking.deleteMany({ where: { id: { in: [BOOKING_ID, OTHER_BOOKING_ID] } } });
+    await db.booking.deleteMany({ where: { id: { in: [BOOKING_ID, OTHER_BOOKING_ID, UNCHANGED_BOOKING_ID] } } });
     await db.lodge.deleteMany({ where: { id: LODGE_ID } });
     await db.member.deleteMany({ where: { id: { in: [MEMBER_ID, OFFICER_ID] } } });
     savedConnection = await db.xeroConnection.findUnique({ where: { id: "default" }, select: { tenantId: true, expiresAt: true } });
@@ -171,6 +174,12 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
     await db.booking.create({
       data: {
         id: OTHER_BOOKING_ID, memberId: MEMBER_ID, lodgeId: LODGE_ID, checkIn: new Date("2026-09-01T00:00:00.000Z"), checkOut: new Date("2026-09-03T00:00:00.000Z"),
+        status: "CONFIRMED", totalPriceCents: PAID_CENTS, finalPriceCents: PAID_CENTS,
+      },
+    });
+    await db.booking.create({
+      data: {
+        id: UNCHANGED_BOOKING_ID, memberId: MEMBER_ID, lodgeId: LODGE_ID, checkIn: new Date("2026-10-01T00:00:00.000Z"), checkOut: new Date("2026-10-03T00:00:00.000Z"),
         status: "CONFIRMED", totalPriceCents: PAID_CENTS, finalPriceCents: PAID_CENTS,
       },
     });
@@ -213,7 +222,7 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
   afterAll(async () => {
     if (!db) return;
     await clearRun();
-    await db.booking.deleteMany({ where: { id: { in: [BOOKING_ID, OTHER_BOOKING_ID] } } });
+    await db.booking.deleteMany({ where: { id: { in: [BOOKING_ID, OTHER_BOOKING_ID, UNCHANGED_BOOKING_ID] } } });
     await db.lodge.deleteMany({ where: { id: LODGE_ID } });
     await db.member.deleteMany({ where: { id: { in: [MEMBER_ID, OFFICER_ID] } } });
     if (savedConnection) await db.xeroConnection.update({ where: { id: "default" }, data: savedConnection });
@@ -372,7 +381,8 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
    * also a modification note allocated to another booking's bank-transfer
    * invoice, whose stored refunded total counts it. A void decides that payment
    * under its row (#5251) and turns its allocation off (#5289 A); so must the
-   * retirement.
+   * retirement. A third payment's mirror of the note was cancelled before, so
+   * the reading reaches it but leaves its figures as they were.
    */
   async function twoPayments(noteId: string, settle: () => Promise<unknown>) {
     await fixture("REFUND_CREDIT_NOTE", noteId);
@@ -393,6 +403,15 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
       data: {
         localModel: "Payment", localId: OTHER_PAYMENT_ID, xeroObjectType: "ALLOCATION", xeroObjectId: `${noteId}:${otherInvoiceId}`, role: "MODIFICATION_CREDIT_NOTE_ALLOCATION",
         active: true, metadata: { creditNoteId: noteId, invoiceId: otherInvoiceId, amountCents: MISSING_CENTS },
+      },
+    });
+    await db.payment.create({
+      data: { id: UNCHANGED_PAYMENT_ID, bookingId: UNCHANGED_BOOKING_ID, amountCents: PAID_CENTS, source: "INTERNET_BANKING", status: "SUCCEEDED", refundedAmountCents: 0 },
+    });
+    await db.xeroObjectLink.create({
+      data: {
+        localModel: "Payment", localId: UNCHANGED_PAYMENT_ID, xeroObjectType: "CREDIT_NOTE", xeroObjectId: noteId, xeroObjectNumber: `CN-${noteId}`, role: "REFUND_CREDIT_NOTE",
+        active: false, metadata: { amountCents: MISSING_CENTS, status: "DELETED", total: MISSING_CENTS / 100 },
       },
     });
     await settle();
@@ -421,7 +440,13 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
     // The other payment no longer counts the note it was refunded through.
     expect(retired.payments.find((payment) => payment.id === "other")?.refundedAmountCents).toBe(0);
     expect(retired.otherAllocationActive).toBe(false);
-    // The audit names it, with its stored total and cover before and after.
+    // The audit names it, with its stored total and cover before and after, and leaves out the payment the reading
+    // reached whose figures stayed the same (`INV-PAY-172`).
+    // MUTATION: force `moved` true in `changedOtherPayments` and the unchanged payment is named too: this fails.
+    const unchanged = await db.payment.findUniqueOrThrow({ where: { id: UNCHANGED_PAYMENT_ID }, select: { refundedAmountCents: true } });
+    expect(unchanged.refundedAmountCents).toBe(0);
+    const audited = (result as Awaited<ReturnType<typeof retire>> | null)?.otherPayments.map((payment) => payment.paymentId);
+    expect(audited).not.toContain(UNCHANGED_PAYMENT_ID);
     expect(result).toMatchObject({ otherPayments: [{ paymentId: OTHER_PAYMENT_ID, before: { refundedAmountCents: MISSING_CENTS }, after: { refundedAmountCents: 0 } }] });
   });
 

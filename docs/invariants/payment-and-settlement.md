@@ -4874,7 +4874,7 @@ call in a transaction).
 - Each attempt reaching the retirement writes an important `xero` audit row: ids, role, counted cents,
   both tenants on a Finish recount after a reconnect, and the totals and cover
   before and after of the operator's payment and each other payment whose
-  figures moved.
+  figures moved or that only the recount reached (no earlier figures).
 - Proven by `xero-refund-note-not-found.realdb.test.ts` (against the void
   twin), `xero-refund-note-not-found-route.test.ts`, `xero-sync-now.test.ts`
   and `bank-refund-void-follow-up.test.ts`.
