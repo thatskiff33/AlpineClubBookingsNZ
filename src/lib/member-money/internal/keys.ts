@@ -111,6 +111,17 @@ export const memberMoneyEventKeys = {
    * owner that now collects it as a zero-net stand-in, so its application keeps the obligation's debtor.
    */
   mergeFollow: (event: MemberMoneyEventKey, to: string) => key(`merge-follow|${event}|${nestedPart(to)}`),
+  /**
+   * #5438 (owner decision, 27 Nov 2026): a refund family withdrawn whole after a merge closes on the survivor. Named by
+   * the R05's exact reversal and the family's tip, so a replay of the withdrawal, or the repair, finds the one close.
+   * The reversal key holds no '|'; the tip, an obligation key, follows it verbatim.
+   */
+  refundSuccessorClose: (reversal: MemberMoneyEventKey, tipKey: string) => {
+    if (reversal.includes("|") || typeof tipKey !== "string" || tipKey.length === 0 || tipKey.trim() !== tipKey) {
+      throw new Error("A refund successor close names an exact reversal key and a non-empty tip obligation key.");
+    }
+    return key(`refund-successor-close|${reversal}|${tipKey}`);
+  },
   /** An exact whole-batch reversal: the database allows one per journal, so the journal names it. */
   reversal: (journalId: string) => key(`reversal:${part(journalId, "journal id")}`),
 } as const;

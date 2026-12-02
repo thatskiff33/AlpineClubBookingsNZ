@@ -10,6 +10,8 @@ import {
   MAX_MEDIA_IMAGE_BYTES,
   detectImageContentType,
   extractImageDimensions,
+  measureImageStart,
+  measureWebpFile,
   mediaImageServingUrl,
   sanitiseMediaImageFilename,
   IMAGE_NOT_CLEAN_MESSAGE,
@@ -17,6 +19,8 @@ import {
   storableLogoDataUrl,
   stripImageMetadata,
 } from "@/lib/media-image";
+import { MAX_WEBP_CHUNK_HOPS } from "@/lib/image-metadata-webp";
+import { orientationOnlyExif } from "@/lib/image-metadata-exif";
 
 function buildPng(width: number, height: number): Buffer {
   const buf = Buffer.alloc(33);
@@ -265,6 +269,174 @@ describe("extractImageDimensions — WebP (VP8X)", () => {
     expect(
       extractImageDimensions(buildWebpVp8x(16384, 16384), "image/webp"),
     ).toEqual({ width: 16384, height: 16384 });
+  });
+});
+
+// A phone stores a portrait as landscape pixels plus an EXIF Orientation the
+// cleaner keeps; browsers draw it turned, so the recorded size must be the
+// turned one or the gallery lightbox stretches it (#5360). sharp's
+// `autoOrient` is the independent oracle for the displayed size.
+describe("extractImageDimensions — displayed size under an EXIF Orientation (#5360)", () => {
+  async function orientedPhoto(format: "jpeg" | "png" | "webp", orientation: number) {
+    const photo = await sharp({ create: { width: 6, height: 4, channels: 3, background: "red" } })
+      .withMetadata({ orientation })
+      .toFormat(format)
+      .toBuffer();
+    const cleaned = stripImageMetadata(photo, `image/${format}`);
+    expect(cleaned.ok).toBe(true);
+    return cleaned.bytes;
+  }
+
+  const cases = (["jpeg", "png", "webp"] as const).flatMap((format) =>
+    [1, 2, 3, 4, 5, 6, 7, 8].map((orientation) => [format, orientation] as const),
+  );
+
+  it.each(cases)("records a cleaned %s with Orientation %i at the size it displays", async (format, orientation) => {
+    const bytes = await orientedPhoto(format, orientation);
+    const { autoOrient } = await sharp(bytes).metadata();
+
+    expect(extractImageDimensions(bytes, `image/${format}`)).toEqual(autoOrient);
+    expect(autoOrient).toEqual(orientation >= 5 ? { width: 4, height: 6 } : { width: 6, height: 4 });
+  });
+
+  it("asks for more of a WebP whose Orientation lies past the bytes read, then swaps", async () => {
+    const bytes = await orientedPhoto("webp", 6);
+    const exifAt = bytes.indexOf(Buffer.from("EXIF", "ascii"));
+    expect(exifAt).toBeGreaterThan(30); // after the picture data
+
+    expect(measureImageStart(bytes.subarray(0, exifAt), "image/webp")).toEqual({
+      dimensions: { width: 6, height: 4 },
+      complete: false,
+    });
+    expect(measureImageStart(bytes, "image/webp")).toEqual({
+      dimensions: { width: 4, height: 6 },
+      complete: true,
+    });
+  });
+
+  it("walks a WebP file's chunk headers to its Orientation, not its picture data", async () => {
+    // Noise, so the picture data is far bigger than the chunk headers.
+    const noise = Buffer.alloc(300 * 200 * 3);
+    let seed = 1;
+    for (let i = 0; i < noise.length; i += 1) {
+      seed = (Math.imul(seed, 1103515245) + 12345) >>> 0;
+      noise[i] = seed >>> 24;
+    }
+    const photo = await sharp(noise, { raw: { width: 300, height: 200, channels: 3 } })
+      .withMetadata({ orientation: 8 })
+      .webp({ lossless: true })
+      .toBuffer();
+    const bytes = stripImageMetadata(photo, "image/webp").bytes;
+    let bytesRead = 0;
+    const read = async (offset: number, length: number) => {
+      const slice = bytes.subarray(offset, offset + length);
+      bytesRead += slice.length;
+      return slice;
+    };
+
+    expect(await measureWebpFile(bytes.subarray(0, 30), bytes.length, read)).toEqual({ width: 200, height: 300 });
+    expect(bytesRead).toBeLessThan(1024);
+    expect(bytes.length).toBeGreaterThan(64 * 1024);
+  });
+
+  // Empty chunks the cleaner keeps (repeats of a drawing chunk) put `count`
+  // chunk headers between the VP8X chunk and the picture.
+  function withEmptyChunks(webp: Buffer, count: number): Buffer {
+    const empty = Buffer.alloc(8);
+    empty.write("ALPH", 0, "ascii");
+    const vp8xEnd = 12 + 8 + 10;
+    const out = Buffer.concat([webp.subarray(0, vp8xEnd), ...Array(count).fill(empty), webp.subarray(vp8xEnd)]);
+    out.writeUInt32LE(out.length - 8, 4);
+    return out;
+  }
+
+  it("hops at most MAX_WEBP_CHUNK_HOPS chunk headers, then keeps the stored size", async () => {
+    const crafted = withEmptyChunks(await orientedPhoto("webp", 6), 5 * MAX_WEBP_CHUNK_HOPS);
+    const cleaned = stripImageMetadata(crafted, "image/webp");
+    expect(cleaned.ok).toBe(true); // the cleaner keeps every empty chunk
+    let reads = 0;
+    const read = async (offset: number, length: number) => {
+      reads += 1;
+      return cleaned.bytes.subarray(offset, offset + length);
+    };
+
+    expect(await measureWebpFile(cleaned.bytes.subarray(0, 64 * 1024), cleaned.bytes.length, read)).toEqual({ width: 6, height: 4 });
+    expect(reads).toBeLessThanOrEqual(MAX_WEBP_CHUNK_HOPS + 1); // the header, then one per hop
+    // The in-memory walk stops at the same cap.
+    expect(extractImageDimensions(cleaned.bytes, "image/webp")).toEqual({ width: 6, height: 4 });
+  });
+
+  it("still turns a WebP whose Orientation lies within MAX_WEBP_CHUNK_HOPS chunks", async () => {
+    const bytes = withEmptyChunks(await orientedPhoto("webp", 6), MAX_WEBP_CHUNK_HOPS - 10);
+    const read = async (offset: number, length: number) => bytes.subarray(offset, offset + length);
+
+    expect(await measureWebpFile(bytes.subarray(0, 30), bytes.length, read)).toEqual({ width: 4, height: 6 });
+    expect(extractImageDimensions(bytes, "image/webp")).toEqual({ width: 4, height: 6 });
+  });
+
+  // The cleaner and the size reader walk each format by one shared step rule
+  // and count the same EXIF block: the first before the picture data, where
+  // browsers read it. One after it is dropped, not kept unread.
+  it("drops a JPEG EXIF Orientation that comes after the picture data", async () => {
+    const plain = await sharp({ create: { width: 6, height: 4, channels: 3, background: "red" } }).jpeg().toBuffer();
+    const late = jpegAppSegment(0xe1, Buffer.concat([Buffer.from("Exif\0\0", "latin1"), orientationOnlyExif(6)]));
+    const eoi = plain.length - 2;
+    expect(plain.subarray(eoi).equals(Buffer.from([0xff, 0xd9]))).toBe(true);
+    const bytes = Buffer.concat([plain.subarray(0, eoi), late, plain.subarray(eoi)]);
+
+    const cleaned = stripImageMetadata(bytes, "image/jpeg");
+    expect(cleaned.ok).toBe(true);
+    expect(cleaned.bytes.includes(Buffer.from("Exif\0\0", "latin1"))).toBe(false);
+    expect(extractImageDimensions(bytes, "image/jpeg")).toEqual({ width: 6, height: 4 });
+    expect(extractImageDimensions(cleaned.bytes, "image/jpeg")).toEqual({ width: 6, height: 4 });
+  });
+
+  it("drops a PNG eXIf Orientation that comes after the picture data", async () => {
+    const plain = await sharp({ create: { width: 6, height: 4, channels: 3, background: "red" } }).png().toBuffer();
+    const iend = plain.length - 12;
+    expect(plain.toString("ascii", iend + 4, iend + 8)).toBe("IEND");
+    const bytes = Buffer.concat([plain.subarray(0, iend), pngChunk("eXIf", orientationOnlyExif(6)), plain.subarray(iend)]);
+
+    const cleaned = stripImageMetadata(bytes, "image/png");
+    expect(cleaned.ok).toBe(true);
+    expect(cleaned.bytes.includes(Buffer.from("eXIf", "ascii"))).toBe(false);
+    expect(extractImageDimensions(bytes, "image/png")).toEqual({ width: 6, height: 4 });
+  });
+
+  // `measureImageStart` reads the Orientation without a try: no input may
+  // make a reader throw.
+  it.each(["jpeg", "png", "webp"] as const)(
+    "reads a %s Orientation without throwing on any truncation or corrupted byte",
+    async (format) => {
+      const bytes = await orientedPhoto(format, 6);
+      for (let length = 0; length <= bytes.length; length += 1) {
+        expect(() => measureImageStart(bytes.subarray(0, length), `image/${format}`)).not.toThrow();
+      }
+      for (let at = 0; at < Math.min(bytes.length, 256); at += 1) {
+        for (const value of [0x00, 0xff, 0x7f, 0x80]) {
+          const corrupted = Buffer.from(bytes);
+          corrupted[at] = value;
+          expect(() => measureImageStart(corrupted, `image/${format}`)).not.toThrow();
+        }
+      }
+    },
+  );
+
+  it("counts a WebP file cut short before its Orientation as upright", async () => {
+    const bytes = await orientedPhoto("webp", 6);
+    const cut = bytes.subarray(0, bytes.indexOf(Buffer.from("EXIF", "ascii")));
+    const read = async (offset: number, length: number) => cut.subarray(offset, offset + length);
+
+    expect(await measureWebpFile(cut, cut.length, read)).toEqual({ width: 6, height: 4 });
+  });
+
+  it("treats an upright WebP's start as complete: there is no Orientation to find", async () => {
+    const bytes = await orientedPhoto("webp", 1);
+
+    expect(measureImageStart(bytes.subarray(0, 30), "image/webp")).toEqual({
+      dimensions: { width: 6, height: 4 },
+      complete: true,
+    });
   });
 });
 

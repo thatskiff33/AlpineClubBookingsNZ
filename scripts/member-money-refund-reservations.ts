@@ -3,16 +3,21 @@
  * of every population payment's card refund journal. `--reconcile` answers (or releases, REFUSED) the reservations a
  * recovery row marks made by an exact refund on record, through the one cash writer: the reconciliation a redeploy
  * after a rollback across M4c runs. `--release <reservationId> --note "<why>"` releases one reservation nothing can
- * answer (OPERATOR), with its funding, audited (`card-refund-reservation-operator.ts`). No provider call; nothing
- * is matched by amount or time.
+ * answer (OPERATOR), with its funding, audited (`card-refund-reservation-operator.ts`). `--repair-refund-families`
+ * (#5438) closes each refund debt withdrawn whole after a member merge on the survivor, for every booking the census
+ * lists with a `repairable` `REFUND_PAYABLE_UNBALANCED` family, one transaction per booking (`repairRefundFamilies`);
+ * journal-only, and a second run posts nothing. It prints each booking's closes (each closed booking audited), each
+ * booking the journal refused (the run carries on past it, then exits 1), the booking a fault stopped the run at
+ * (`failed`, with every booking before it committed and printed; exits 1), and the findings left. No provider call; nothing is matched by amount or time.
  */
 import { Prisma } from "@prisma/client";
 import { releaseCardRefundReservationByOperator } from "../src/lib/card-refund-reservation-operator";
 import { readBookingRefundCensus, reconcileMadeRefundReservations, receiptPopulationPaymentIds } from "../src/lib/member-money";
 import { isBookingJournalInactive, resolveBookingMoneyPostingContext } from "../src/lib/member-money/doors";
 import { prisma } from "../src/lib/prisma";
+import { repairRefundFamilies, type RefundFamilyRepairRun } from "../src/lib/refund-family-repair";
 
-const USAGE = "member-money:refund-reservations [--dry-run | --reconcile | --release <reservationId> --note \"<why>\"]";
+const USAGE = "member-money:refund-reservations [--dry-run | --reconcile | --repair-refund-families | --release <reservationId> --note \"<why>\"]";
 
 async function census(paymentIds: readonly string[]) {
   return prisma.$transaction(async (tx) => {
@@ -29,10 +34,11 @@ async function main() {
   const release = args.indexOf("--release");
   const note = args.indexOf("--note");
   const reconcile = args.includes("--reconcile");
-  const known = new Set(["--dry-run", "--reconcile", "--release", "--note"]);
+  const repair = args.includes("--repair-refund-families");
+  const known = new Set(["--dry-run", "--reconcile", "--repair-refund-families", "--release", "--note"]);
   const values = new Set([release + 1, note + 1].filter((index) => index > 0));
-  if (args.some((arg, index) => !known.has(arg) && !values.has(index)) || (release >= 0 && (reconcile || args.includes("--dry-run")))
-    || (reconcile && args.includes("--dry-run"))) throw new Error(`Choose one mode. ${USAGE}`);
+  const modes = [release >= 0, reconcile, repair, args.includes("--dry-run")].filter(Boolean).length;
+  if (args.some((arg, index) => !known.has(arg) && !values.has(index)) || modes > 1) throw new Error(`Choose one mode. ${USAGE}`);
   const context = await resolveBookingMoneyPostingContext();
   if (isBookingJournalInactive(context)) throw new Error("Member-money journal is inactive; nothing to reconcile or release.");
 
@@ -53,9 +59,29 @@ async function main() {
   if (reconcile) for (const paymentId of paymentIds) {
     posted += await prisma.$transaction((tx) => reconcileMadeRefundReservations(tx, context, paymentId), { timeout: 30_000 });
   }
-  const findings = await census(paymentIds);
-  console.log(JSON.stringify({ mode: reconcile ? "reconcile" : "dry-run", payments: paymentIds.length, posted, findings }, null, 2));
-  if (findings.some((f) => f.kind === "STRANDED_RESERVATION" || f.kind === "ANSWERABLE_RESERVATION")) process.exitCode = 2;
+  let repaired: Omit<RefundFamilyRepairRun, "posted"> | undefined;
+  if (repair) {
+    // #5438: only the bookings the read-only census lists as repairable; each re-read under its own locks before anything posts.
+    const listed = (await census(paymentIds)).filter((f) => f.kind === "REFUND_PAYABLE_UNBALANCED" && f.repairable).map((f) => f.bookingId);
+    const run = await repairRefundFamilies(context, listed);
+    posted += run.posted;
+    repaired = { closed: run.closed, refused: run.refused, failed: run.failed };
+  }
+  const mode = reconcile ? "reconcile" : repair ? "repair-refund-families" : "dry-run";
+  let findings: Awaited<ReturnType<typeof census>>;
+  try {
+    findings = await census(paymentIds);
+  } catch (error) {
+    // A repair's committed closes are printed even when the census after it fails, so the owner can record them.
+    if (!repaired) throw error;
+    console.log(JSON.stringify({ mode, payments: paymentIds.length, posted, ...repaired, findings: null,
+      censusError: error instanceof Error ? error.message : String(error) }, null, 2));
+    process.exitCode = 1;
+    return;
+  }
+  console.log(JSON.stringify({ mode, payments: paymentIds.length, posted, ...repaired, findings }, null, 2));
+  if (findings.some((f) => f.kind === "STRANDED_RESERVATION" || f.kind === "ANSWERABLE_RESERVATION" || f.kind === "REFUND_PAYABLE_UNBALANCED")) process.exitCode = 2;
+  if ((repaired?.refused.length ?? 0) > 0 || repaired?.failed) process.exitCode = 1;
 }
 main().catch((error: unknown) => {
   console.error(error instanceof Error ? error.message : "Refund reservations command failed");
