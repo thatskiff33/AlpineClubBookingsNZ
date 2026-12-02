@@ -9,7 +9,10 @@
   little smaller, and the saved instructions and the admin editor are
   unchanged. Notices keep showing a Heading 1 as a Heading 2.
 
-  The kiosk's "Lodge Instructions" title is now a real heading. The lobby
+  Level-5 and level-6 headings now use the heading font everywhere, as levels 1
+  to 4 already did, so a Heading 3 or Heading 4 in the instructions keeps its
+  look. The kiosk's "Lodge Instructions" title is now a real heading and takes
+  the heading font, matching the kiosk's other section titles. The lobby
   display's lodge name is now its one top-level heading, with the rules and
   chores card titles under it. This corrects the 0.15.0 note for #5218, which
   said every one of these screens already kept its own single top-level
