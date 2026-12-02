@@ -112,6 +112,13 @@ export const SETUP_STATE_READ_TIMEOUT_MS = 5_000;
  * merely slow would otherwise show "Site setup in progress" for 15 seconds or
  * more. After this short life the next request is still answered closed at once
  * and starts the single background retry (see `getSetupGateState`).
+ *
+ * This is the FIRST unanswered life. Each further consecutive unanswered read
+ * doubles it — 1, 2, 4, 8 seconds — capped at {@link SETUP_STATE_TTL_MS}, and
+ * any answer resets it (see `unansweredTtlMs`). A database that hangs abandons
+ * each read at {@link SETUP_STATE_READ_TIMEOUT_MS} with its connection still
+ * held, so a flat one second would pile up an abandoned query every six seconds
+ * for as long as the outage lasts, where the full TTL gave one every twenty.
  */
 export const SETUP_STATE_UNANSWERED_TTL_MS = 1_000;
 
@@ -127,6 +134,19 @@ type GateAnswer =
 
 let cachedState: (GateAnswer & { expiresAt: number }) | null = null;
 let inFlight: Promise<SetupGateState> | null = null;
+/** Unanswered reads in a row since the last answer (or process start). */
+let consecutiveUnanswered = 0;
+
+/**
+ * The life of the `n`th unanswered read in a row (1-based): the short life,
+ * doubled for each earlier failure, never longer than the answered TTL.
+ */
+function unansweredTtlMs(n: number): number {
+  return Math.min(
+    SETUP_STATE_UNANSWERED_TTL_MS * 2 ** Math.min(n - 1, 30),
+    SETUP_STATE_TTL_MS,
+  );
+}
 
 function withReadTimeout<T>(read: Promise<T>): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -255,7 +275,7 @@ async function loadHoldingScreen(
  * database is retried once per TTL rather than on every request. An unanswered
  * one — a cold start that never reached the database — gets only
  * {@link SETUP_STATE_UNANSWERED_TTL_MS}, so it is retried within a second or so
- * while staying closed meanwhile.
+ * while staying closed meanwhile, backing off on each further unanswered retry.
  *
  * A read that neither answers nor fails within
  * {@link SETUP_STATE_READ_TIMEOUT_MS} counts as thrown (see `withReadTimeout`).
@@ -277,9 +297,10 @@ function startRefresh(): Promise<SetupGateState> {
           : { state: fallbackSetupGateState(), answered: false },
     )
     .then((answer) => {
+      consecutiveUnanswered = answer.answered ? 0 : consecutiveUnanswered + 1;
       const ttl = answer.answered
         ? SETUP_STATE_TTL_MS
-        : SETUP_STATE_UNANSWERED_TTL_MS;
+        : unansweredTtlMs(consecutiveUnanswered);
       cachedState = { ...answer, expiresAt: Date.now() + ttl };
       return answer.state;
     })
@@ -302,7 +323,8 @@ function startRefresh(): Promise<SetupGateState> {
  *
  * Fails CLOSED. A cold start whose read fails, or throws, answers with the
  * holding screen, which is both what the layout does and what 503 literally
- * means. That answer lives only {@link SETUP_STATE_UNANSWERED_TTL_MS}; once it
+ * means. That answer lives only {@link SETUP_STATE_UNANSWERED_TTL_MS} (backing
+ * off while the database keeps not answering); once it
  * expires it is still served, closed, while the one shared retry runs, so a
  * slow database sees one read at a time per process however many requests
  * arrive. Failing open would put the site back to answering 200 for every
@@ -326,6 +348,7 @@ export async function getSetupGateState(): Promise<SetupGateState> {
 export function resetSetupGateCache() {
   cachedState = null;
   inFlight = null;
+  consecutiveUnanswered = 0;
 }
 
 /**

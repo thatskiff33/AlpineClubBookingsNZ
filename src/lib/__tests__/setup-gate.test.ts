@@ -680,6 +680,38 @@ describe("a cold start the database did not answer is retried within a second (#
     }
   });
 
+  it("backs off while the database keeps hanging, so abandoned reads do not pile up", async () => {
+    // Each hung read is abandoned at the 5-second timeout with its connection
+    // still held. A flat one-second life would start one every 6 seconds for
+    // the whole outage; backing off (1, 2, 4, 8, then 15 seconds) does not.
+    // Fixed numbers, never the constants' own values.
+    mocks.completion.mockReturnValue(new Promise(() => {}));
+
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    try {
+      const readStartedAt: number[] = [];
+      const answers: Promise<{ isComplete: boolean }>[] = [];
+      // One request a second for 75 seconds.
+      for (let second = 0; second < 75; second++) {
+        if (second > 0) await vi.advanceTimersByTimeAsync(1_000);
+        const readsBefore = mocks.completion.mock.calls.length;
+        answers.push(getSetupGateState());
+        if (mocks.completion.mock.calls.length > readsBefore) {
+          readStartedAt.push(second);
+        }
+      }
+
+      // Reads start at 0; each is abandoned 5 seconds later and the next waits
+      // 1, 2, 4, 8, then 15 (the cap, not 16) seconds after that.
+      expect(readStartedAt).toEqual([0, 6, 13, 22, 35, 55]);
+      for (const answer of await Promise.all(answers)) {
+        expect(answer.isComplete).toBe(false);
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("keeps a real answer for the full TTL", async () => {
     // The short life is only for answers the database did not give: a positive
     // "not complete" is not re-read every second.
