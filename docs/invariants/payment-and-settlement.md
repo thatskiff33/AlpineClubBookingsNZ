@@ -4785,27 +4785,30 @@ edit's by-hand refund).
 
 - **A by-hand refund on a card payment with no card to refund closes by Mark
   paid back, and shows once in each record** (#5290, owner decision of 22 Nov
-  2026). That covers an edit's hand-back, a cancellation's hand-back and an
-  edit's account credit. One rule says there is no card:
-  `bookingHasCardToRefund` (a joiner paid by the organiser's card has one).
-- **The payment.** An allocation given a journal first writes, for a succeeded
-  card payment with no captured rows (an unpaid ask does not count), one
-  captured card row naming no intent from its own figures
-  (`unevidencedCardCaptureRow`), under the Payment lock it holds. A recount
-  derives the refund from rows, so it keeps it. Without a journal, such a
-  payment is refused, as a cancellation as account credit still is.
-- **The journal.** That row's receipt posts in the same transaction, keyed by
-  its row, in Stripe clearing for the clearing report to match. Whoever posts
-  such a receipt first collects what the charge still owes; R14 is funded from
-  the rest.
+  2026). That covers an edit's hand-back, a cancellation's hand-back and the
+  account credit of a guest removal, date change or batch edit. One rule says
+  there is no card: `bookingHasCardToRefund` (a joiner paid by the
+  organiser's card has one).
+- **The payment.** `seedUnevidencedCardCapture`, the one writer, records a
+  succeeded card payment with no captured rows (an unpaid ask does not count)
+  as one captured card row naming no intent, from its own figures, under the
+  Payment lock. The hand-back's raise calls it, so a card captured before the
+  close counts beside that money; the close takes the refund off non-card rows
+  first. An allocation given a journal calls it for a task raised earlier.
+  Without a journal such a payment is refused.
+- **The journal.** That row's receipt posts with it, keyed by its row, in
+  Stripe clearing for the clearing report to match. Whoever posts such a
+  receipt first collects what the charge still owes; R14 is funded from the
+  rest. An allocation catches receipts up only on a payment holding such a row.
 - **The booking ledger.** The completion posts one `BANK_REFUND` line where
-  the raise recorded no card to refund (`readNoCardRefundAtRaise`); a later
-  card capture does not change it. A dispute-held hand-back recorded a card:
-  none. Older tasks read the live rule.
+  the raise recorded no card to refund (`readNoCardRefundAtRaise`; an
+  appeal's raise records it too); a later card capture does not change it. A
+  dispute-held hand-back recorded a card: none. Older tasks read the live rule.
 - **Limits.** The receipt is dated when the row is written, not when the member
-  paid. Once another row captures (a later card payment, a credit release
-  paid in Xero), the recount sets the payment's amount to the captured rows'
-  total, dropping the unrecorded card money: later refunds are sized from it.
+  paid. A row captured before any hand-back is raised (a card top-up, a
+  credit release paid in Xero) still makes the recount drop the unrecorded
+  money (#5665). Account credit refuses on such a payment for a cancellation
+  (#5661) and for an edit review settled as credit.
 - No new lock, key or order (`INV-LOCK-001` through `INV-LOCK-003`).
 - Proven by `edit-hand-back-no-stripe-record.test.ts`,
   `member-money-receipts.test.ts`, `member-money-capture-writer-census.test.ts`,

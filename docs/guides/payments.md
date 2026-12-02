@@ -292,10 +292,19 @@ task, then record the refund in Xero against the change's credit note. In the
 club's books the money the member first paid shows in Stripe clearing with no
 Stripe payment to match it, so the clearing report lists it for the treasurer
 to match by hand.
-One limit remains: if such a booking later takes another payment (a card
-payment, or a credit release paid in Xero), the app counts only that later
-payment as paid, so it offers too small a refund on a later change. Check any
-refund on such a booking against Xero before paying it.
+Once a refund task has been raised on such a booking, a later card payment is
+counted beside the first one, and marking the task paid back still works.
+Two limits remain:
+
+- If such a booking takes another payment (a card payment, or a credit release
+  paid in Xero) before any refund task is raised on it, the app counts only
+  that later payment as paid, so it offers too small a refund on a later
+  change ([#5665](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/5665)).
+  Check any refund on such a booking against Xero before paying it.
+- Cancelling such a booking with the refund as account credit is refused
+  ([#5661](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/5661)),
+  and so is settling an edit review on it as account credit. Refund it by bank
+  transfer instead.
 
 **A task raised before this release may already have been paid.** Until now
 this guide said to pay such a task and leave it open. Check the task's note,
