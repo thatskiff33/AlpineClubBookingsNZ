@@ -407,6 +407,7 @@ export const AUDIT_WRITE_SITES: Readonly<Record<string, AuditWriteSiteLedgerEntr
   "src/lib/capacity-race-refunded-total-correction.ts::capacityRaceChargeForHandBack#0": {"category":"payment","sink":"createAuditLog","action":"booking-payment.capacity-race.refunded-total-corrected"},
   "src/lib/card-refund-dead-row-actions.ts::closeCardRefundNothingLeftOwed#0": {"category":"payment","sink":"createAuditLog","action":"booking-payment.card-refund.nothing-left-owed"},
   "src/lib/card-refund-dead-row-actions.ts::tryDeadCardRefundAgain#0": {"category":"payment","sink":"createAuditLog","action":"booking-payment.card-refund.try-card-again"},
+  "src/lib/card-refund-dead-row-repair.ts::repairDeadCardRefund#0": {"category":"payment","sink":"createAuditLog","action":"(dynamic) change.kind === \"owed-lowered\" ? \"booking-payment.card-refund.developer-repair-owed-lowered\" : \"booking-payment.card-refund.developer-repair-closed\""},
   "src/lib/card-refund-failed-later.ts::keepFailedLaterCardRefundOwed#0": {"category":"payment","sink":"createAuditLog","action":"booking-payment.card-refund.failed-later-not-resent"},
   "src/lib/card-refund-group-paid-another-way.ts::closeGroupCardRefundPaidAnotherWay.result#0": {"category":"payment","sink":"createAuditLog","action":"booking-payment.card-refund.paid-another-way"},
   "src/lib/card-refund-group-try-again.ts::tryOrganiserChildCardRefundAgain#0": {"category":"payment","sink":"createAuditLog","action":"booking-payment.card-refund.try-card-again"},
