@@ -5236,9 +5236,14 @@ full against the document and is held back from conversion. There is no
 in-app override (lane decision, 2 Dec 2026): for other money, finance applies
 the document by hand in Xero. The other order is refused at source: under the
 member's credit-ledger key, the key a conversion takes first, an own-money
-grant is neither requested nor approved while the contact has credit
-converted from a document dated on or before today. The
-document's contact must still be the member's linked contact. Approval writes
+grant is neither requested nor approved while the member holds a lot
+converted from any document (a merge may have moved it to them) or their
+current contact has one, whatever the document's date and however much of it
+was since spent or deducted. Nothing in the app lifts the refusal until #5527
+changes how such grants are recorded; a grant to another member, such as a
+family member, not linked to the document's contact is not detected either
+way. The document's contact must still be the member's linked contact at
+conversion. Approval writes
 one positive lot stamped with the document and queues nothing for Xero.
 
 **Out of step with the app.** The queue lists, above the table, each document
@@ -5248,9 +5253,11 @@ after a deduction; Xero holding less than the app, refunded, voided or applied
 by hand in Xero, a zero balance included, and such a document stays listed;
 backed credit held by a member whose Xero contact is not the document's,
 after a member merge, which Xero will not allocate; and an earlier own-money
-grant that may be the same money as the held-back balance or as converted
-credit the member still holds, never counting cents already listed as
-deducted. The balance checks wait while credit is returning, and for a
+grant that may be the same money, in two parts worded apart: the part the
+conversion's hold-back covers (the smaller of the grant and the held-back
+cents), and the possible duplicate of converted credit (the smaller of the
+converted credit Xero still backs and what the grant exceeds the hold-back
+by), never counting cents already listed as deducted. The balance checks wait while credit is returning, and for a
 refresh taken after the document's slices last changed; a refresh
 stamps a document it still finds at zero too, so a zero balance is never left
 stale behind a later spend. Nothing is corrected automatically; each clears when Xero and the app agree again.

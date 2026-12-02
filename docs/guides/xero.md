@@ -462,11 +462,28 @@ conversion, and the page lists it under **Out of step with the app**.
 - If the grant was for other money, the app cannot release the hold: apply
   the document by hand in Xero, as before.
 
-The other order is refused: once a member has credit converted from one of
-their documents, a "Member's own money" grant for them can be neither asked
-for nor approved. If it was for that payment, reject it. If it is for other
-money that Xero holds as an overpayment or prepayment, convert that instead;
-otherwise apply it by hand in Xero.
+The other order is refused, as a limit until #5527 changes how such grants
+are recorded: a "Member's own money" grant can be neither asked for nor
+approved for a member who holds credit converted from a Xero overpayment or
+prepayment (including credit a member merge moved to them), or whose linked
+contact has a document with converted credit. The document's date does not
+matter. The refusal lasts after that credit is fully spent or deducted;
+nothing in the app lifts it.
+
+- If the grant was for that payment, the member already has the money:
+  reject the request.
+- If it is for other money that Xero holds as an overpayment or prepayment,
+  convert that document instead.
+- For other money of the member's that is not in Xero as an overpayment or
+  prepayment (a double card charge, say), the app gives no way to credit it
+  while the refusal applies. Finance deals with it by hand in Xero: it
+  records the refund or credit directly in Xero, and the app does not show it
+  as credit the member can spend.
+
+Neither check sees a grant to a different member, such as a family member,
+who holds no converted credit and is not linked to the document's contact: such
+a grant is not held back from a conversion, and a conversion does not refuse
+it.
 
 **Out of step with the app.** Above the table the page lists each document
 whose credit in the app no longer matches Xero:

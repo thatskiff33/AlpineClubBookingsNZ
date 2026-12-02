@@ -7937,17 +7937,26 @@ PostgreSQL by `xero-cash-credit-conversion-race.realdb.test.ts`: two approvals
 at once that fit, two that do not (one is refused, nothing is over-converted),
 and an approval that waits while another transaction holds the document key.
 
-**An own-money grant against a conversion** (delta review A). A "Member's own
-money" grant's request and approval read, under the same
-`lockMemberCreditLedger(memberId)` they already take first, whether the
-member's contact has converted credit (`assertOwnMoneyGrantNotConverted`), and
-refuse if so; a conversion's request and approval read approved and pending
-own-money grants under that key before its document key. The document's
-contact must be the member's linked contact, which is unique, so both writers
-always take the same member key and one of them sees the other. No new key, no
-new order, no new participant. Proved by
-`xero-cash-credit-own-money-grant.realdb.test.ts`, including both approvals
-queued behind a held member key: at most one succeeds.
+**An own-money grant against a conversion** (delta review A, second delta
+review). A "Member's own money" grant's request and approval read, under the
+same `lockMemberCreditLedger(memberId)` they already take first, whether the
+member holds a converted lot or their current contact's documents have one
+(`assertOwnMoneyGrantNotConverted`), and refuse if so; a conversion's request
+and approval read approved and pending own-money grants under that key before
+its document key. At conversion the document's contact is the converting
+member's linked contact, which is unique to one member, so a conversion and a
+grant to that member take the same member key and one of them sees the other.
+After a member merge or a contact re-link that no longer holds: the lot sits
+with the merged member, or the member is on another contact. The refusal then
+still finds the lot through the member who holds it, read under that member's
+key. A merge itself takes the member-lifecycle keys, not the credit-ledger key,
+so a grant approved while a merge is committing reads the lot where it was
+before; one approved after the merge commits sees it. No new key, no new order,
+no new participant. Proved by `xero-cash-credit-own-money-grant.realdb.test.ts`,
+including both approvals started together behind a held member key and the
+requests' rows, with the grant asked for before the document's date so only
+the key orders them: exactly one succeeds, and both succeed if the approval
+does not take the key. It also covers a merge and a re-link after conversion.
 
 ## A request for released credit: the recovery claim, and one global-key close (#4253)
 
