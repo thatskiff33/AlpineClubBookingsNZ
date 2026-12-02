@@ -772,13 +772,15 @@ the Finance area (`src/app/(admin)/admin/finance`, `src/app/(finance)`,
 (`src/app/(admin)/admin/membership`, `src/components/admin/family-groups`), the
 Website, Messages and System areas and the admin home
 (`src/app/(admin)/admin/website`, `src/app/(admin)/admin/messages`,
-`src/app/(admin)/admin/system`, `src/app/(admin)/admin/dashboard`),
-those hubs' page folders from before the admin hubs move (#4468), or in the
+`src/app/(admin)/admin/system`, `src/app/(admin)/admin/dashboard`), the
+Lodge area (`src/app/(admin)/admin/lodge-ops`), those hubs' page folders from
+before the admin hubs move (#4468), or in the
 shared cards it lists omits `headingLevel`, and holds the count of unclassified
 titles everywhere else at exactly `UNCLASSIFIED_BASELINE` (253 when #4951
 landed, 231 after the member sweep, 198 after the Finance sweep, 164 after the
 Bookings sweep, 128 after the Membership sweep, 81 after the Website,
-Messages and System sweep, #5216). It fails both ways: a new unclassified title
+Messages and System sweep, 22 after the Lodge sweep, #5216). It fails both
+ways: a new unclassified title
 must be classified rather than raise the number, and a sweep that classifies
 titles lowers the constant in the same change and adds what it swept to the
 census's forbidden roots or shared-file list, so it cannot regress. The member
@@ -794,8 +796,11 @@ and the committee, family-group, induction and subscription-lockout cards they
 draw. The Website, Messages and System sweep covered those hubs and the admin
 home, the website editors, notice editor, message-board retention, Stuck States
 refund and dashboard handover cards they draw, and the hub card grid
-(`AdminHubSectionCards`), whose caller passes its cards' level. The remaining
-admin and lodge screens are swept by area. When the baseline
+(`AdminHubSectionCards`), whose caller passes its cards' level. The Lodge
+sweep covered the Lodge hub,
+Lobby Display among it, and the Rooms & Beds, allocation-preferences, Lodge
+Instructions, Lodge Maintenance and school hut-leader cards it draws. The
+remaining admin settings and setup screens are swept next. When the baseline
 reaches zero, `headingLevel` becomes required by the type and the census
 retires.
 

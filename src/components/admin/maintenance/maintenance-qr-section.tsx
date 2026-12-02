@@ -231,7 +231,7 @@ export function MaintenanceQrSection() {
       {minted ? (
         <Card className="mb-4 border-primary/40">
           <CardHeader>
-            <CardTitle className="flex items-center gap-2">
+            <CardTitle headingLevel={2} className="flex items-center gap-2">
               <QrCode className="h-5 w-5" aria-hidden="true" />
               {minted.rotated ? "New sign for" : "Sign for"} {minted.lodgeName}
             </CardTitle>
@@ -302,7 +302,7 @@ export function MaintenanceQrSection() {
 
       <Card>
         <CardHeader>
-          <CardTitle>Printed lodge signs</CardTitle>
+          <CardTitle headingLevel={2}>Printed lodge signs</CardTitle>
           <CardDescription>
             A sign lets anyone at the lodge report a fault by scanning it, without an
             account — only while &quot;report from a QR code&quot; is switched on in

@@ -128,7 +128,7 @@ function AccountCard({
   return (
     <Card>
       <CardHeader className="flex flex-row items-center justify-between">
-        <CardTitle>
+        <CardTitle headingLevel={2}>
           {showLodgeControls
             ? account.binding === "ambiguous"
               ? "Kiosk account — Ambiguous assignment"
@@ -469,7 +469,7 @@ export default function AdminLodgePage() {
       {showLodgeControls && (
         <Card>
           <CardHeader className="flex flex-row items-center justify-between">
-            <CardTitle>Add a kiosk account</CardTitle>
+            <CardTitle headingLevel={2}>Add a kiosk account</CardTitle>
             {!adding && (
               <ViewOnlyActionButton canEdit={canEdit} describeReason={false} variant="outline" size="sm" onClick={() => setAdding(true)}>
                 Add account

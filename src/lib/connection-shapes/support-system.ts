@@ -431,6 +431,7 @@ export const PRIVACY_RETENTION_SAVED_CONNECTION_SHAPE = connectionShapeFor<{
 /** Every count, and which could not be read. Counts only, never a name. */
 export const ADMIN_PENDING_COUNTS_CONNECTION_SHAPE = completeConnectionShapeFor<AdminPendingCounts>({
   xeroSilentWebhook: true,
+  alpineServerVersionMismatch: true,
   familyRequests: true,
   memberApplications: true,
   refundAppeals: true,
