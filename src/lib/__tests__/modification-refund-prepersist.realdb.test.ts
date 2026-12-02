@@ -694,6 +694,21 @@ async function paymentTotals(): Promise<{ amountCents: number; refundedAmountCen
     });
   });
 
+  // PR #5650 review (item 2): the allocator catches receipts up only on a payment holding card money Stripe has no
+  // record of. An ordinary card booking's edit as account credit leaves its unposted receipts to their capture writers.
+  it("an ordinary card booking's edit as account credit posts no receipt from the allocator", async () => {
+    await seed("STRIPE", { journaled: true });
+    const census = async () => (await prisma.$transaction((tx) => money.readBookingReceiptCensus(tx, PAYMENT)))
+      .map((row) => `${row.kind}:${row.cents}`).sort();
+    // The fixture's two captured card rows: their receipts are not posted yet.
+    const unposted = await census();
+    expect(unposted).toContain("RECEIPT_WITHOUT_EVENT:14000");
+    const result = await remove("credit");
+    expect(result).toMatchObject({ pendingRefundAmountCents: 0, accountCreditAmountCents: 10_000 });
+    // MUTATION: catching up on every allocation with a journal posts them here, and the census comes back empty.
+    expect(await census()).toEqual(unposted);
+  });
+
   it("caller rollback after the batch reserve rolls the debt and edit back together", async () => {
     await seed();
     const preTransaction = await batches.prepareBatchModificationForCallerTransaction({ audience: "admin" });
