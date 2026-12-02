@@ -82,7 +82,7 @@ afterEach(() => {
   mocks.analytics = false;
 });
 
-const SETUP_CARDS = [
+const SETUP_CARDS = ([
   "xero-setup",
   "stripe-setup",
   "google-setup",
@@ -90,7 +90,7 @@ const SETUP_CARDS = [
   "ai-assistant",
   "video-meetings-setup",
   "alpine-server-setup",
-].map((id) => getAdminPage(id as Parameters<typeof getAdminPage>[0]).label);
+] as const).map((id) => getAdminPage(id).label);
 
 describe("/admin/integrations heading outline (#5216)", () => {
   it("with the analytics module off", async () => {
