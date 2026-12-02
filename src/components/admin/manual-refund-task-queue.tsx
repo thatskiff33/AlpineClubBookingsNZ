@@ -685,9 +685,8 @@ export function ManualRefundTaskQueue() {
                 className="text-sm text-muted-foreground"
                 data-testid="manual-refund-task-bank-refund-void-intro"
               >
-                Some of these are bank refunds the club had recorded as paid.
-                Since then, the credit note that recorded each one{" "}
-                {BANK_REFUND_VOID_NOTES_ENDED}. The app has taken
+                Some of these are bank refunds the club had recorded as paid. Since then, the credit note that recorded
+                each one {BANK_REFUND_VOID_NOTES_ENDED}. The app has taken
                 each back out of the payment&apos;s records until you say what
                 happened. If the money has gone to the member, say so and choose
                 how Xero records it. If it has not gone yet, leave it here. If
