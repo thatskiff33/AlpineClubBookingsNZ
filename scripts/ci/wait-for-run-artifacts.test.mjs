@@ -122,13 +122,16 @@ describe("waiting for this run's artifacts in a required job (#4397)", () => {
       now: () => clock, sleep: async (ms) => { sleeps.push(ms); clock += 7_000 + ms; },
       maxWaitMs: 45 * 60_000,
     })).rejects.toThrow(/Timed out waiting for artifacts/);
-    expect(sleeps.slice(0, 3)).toEqual([15_000, 15_000, 15_000]);
-    expect(sleeps.filter((ms) => ms === 60_000).length).toBeGreaterThan(30);
-    // Each sleep is clamped to what is left, so the wait ends within one read of its end.
-    expect(clock - 45 * 60_000).toBeLessThanOrEqual(7_000);
-    // No artifacts read in the queued first 10 minutes; one a poll after.
-    expect(artifactReads).toBeGreaterThan(30);
-    expect(artifactReads).toBeLessThan(sleeps.length - 10);
+    // Exact counts, so a change to the schedule or the read cost fails here
+    // for that reason. A poll costs its sleep plus the 7 s read: every 22 s
+    // while under 5 minutes in (polls at 0 s to 286 s, 14 fast sleeps), then
+    // every 67 s from 308 s; the 2,700 s wait leaves 47 s for the last sleep.
+    expect(sleeps).toEqual([...Array(14).fill(15_000), ...Array(35).fill(60_000), 47_000]);
+    // Each sleep is clamped to what is left, so the wait ends one read past its end.
+    expect(clock).toBe(45 * 60_000 + 7_000);
+    // No artifacts read while queued (before 600 s); one a poll after: the
+    // 51 polls less the 14 fast ones and the 5 slow ones at 308 s to 576 s.
+    expect(artifactReads).toBe(32);
   });
 
   it("is told to wait on exactly the jobs that upload its artifacts (#5362)", () => {
