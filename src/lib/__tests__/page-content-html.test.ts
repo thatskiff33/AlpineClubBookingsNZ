@@ -273,18 +273,18 @@ describe("sanitizePageContentHtml — display img-src restriction (issue #161)",
   });
 });
 
-describe("sanitizePageContentHtml — underPageHeading (#4951)", () => {
+describe("sanitizePageContentHtml — headingPlacement underPageTitle (#4951)", () => {
   it("renders an author's h1 as an h2 and leaves every other heading alone", () => {
     expect(
       sanitizePageContentHtml("<h1>Big</h1><h2>Two</h2><h3>Three</h3>", {
-        underPageHeading: true,
+        headingPlacement: "underPageTitle",
       }),
     ).toBe("<h2>Big</h2><h2>Two</h2><h3>Three</h3>");
   });
 
   it("keeps the class an author gave the heading", () => {
     expect(
-      sanitizePageContentHtml('<h1 class="lead">Big</h1>', { underPageHeading: true }),
+      sanitizePageContentHtml('<h1 class="lead">Big</h1>', { headingPlacement: "underPageTitle" }),
     ).toBe('<h2 class="lead">Big</h2>');
   });
 
@@ -295,12 +295,33 @@ describe("sanitizePageContentHtml — underPageHeading (#4951)", () => {
   it("keeps the link and image rewrites, and still strips scripts", () => {
     const html = sanitizePageContentHtml(
       '<h1>Hi</h1><a href="https://example.test">x</a><img src="https://example.test/a.png"><script>alert(1)</script>',
-      { underPageHeading: true },
+      { headingPlacement: "underPageTitle" },
     );
     expect(html).toContain("<h2>Hi</h2>");
     expect(html).toContain('rel="noopener noreferrer"');
     expect(html).toContain('alt="a"');
     expect(html).not.toContain("script");
+  });
+});
+
+describe("sanitizePageContentHtml — headingPlacement underSectionTitle (#5345)", () => {
+  it("moves every author heading two levels down, clamped at h6", () => {
+    expect(
+      sanitizePageContentHtml(
+        "<h1>One</h1><h2>Two</h2><h3>Three</h3><h4>Four</h4><h5>Five</h5><h6>Six</h6>",
+        { headingPlacement: "underSectionTitle" },
+      ),
+    ).toBe(
+      "<h3>One</h3><h4>Two</h4><h5>Three</h5><h6>Four</h6><h6>Five</h6><h6>Six</h6>",
+    );
+  });
+
+  it("keeps the class an author gave the heading and still strips scripts", () => {
+    expect(
+      sanitizePageContentHtml('<h2 class="lead">Sub</h2><script>alert(1)</script>', {
+        headingPlacement: "underSectionTitle",
+      }),
+    ).toBe('<h4 class="lead">Sub</h4>');
   });
 });
 

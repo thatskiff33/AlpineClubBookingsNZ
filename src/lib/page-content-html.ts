@@ -196,14 +196,26 @@ export interface SanitizePageContentHtmlOptions {
    */
   restrictImgSrc?: boolean;
   /**
-   * The HTML is rendered inside a page that already owns its level-1 heading
-   * (a notice under its title, #4951, `INV-PUB-006`): an `<h1>` an author puts
-   * in the body comes out as `<h2>`, so the page keeps exactly one. Omit it
-   * where the HTML IS the page, as public website content is. Only the tag name
-   * changes; the allow-lists are the ones above.
+   * Where the HTML sits in a page that already owns its level-1 heading
+   * (`INV-PUB-006`). Omit it where the HTML IS the page, as public website
+   * content is. Only tag names change; the allow-lists are the ones above.
+   *
+   * - `"underPageTitle"`: straight under the page's h1 (a notice under its
+   *   title, #4951). An author's `<h1>` comes out as `<h2>`; every other
+   *   heading is left alone.
+   * - `"underSectionTitle"`: inside a section whose own title is an h2 (the
+   *   lodge instructions, #5345). Every author heading moves two levels down,
+   *   so Heading 1 lands one level below the section title, clamped at `<h6>`.
    */
-  underPageHeading?: boolean;
+  headingPlacement?: HeadingPlacement;
 }
+
+type HeadingPlacement = "underPageTitle" | "underSectionTitle";
+
+const HEADING_TRANSFORMS: Record<HeadingPlacement, Record<string, string>> = {
+  underPageTitle: { h1: "h2" },
+  underSectionTitle: { h1: "h3", h2: "h4", h3: "h5", h4: "h6", h5: "h6" },
+};
 
 export function sanitizePageContentHtml(
   contentHtml: string,
@@ -221,8 +233,14 @@ export function sanitizePageContentHtml(
         allowedSchemesByTag: { img: ["data"] },
       }
     : SANITIZE_OPTIONS;
-  const sanitizeOptions: sanitizeHtml.IOptions = options.underPageHeading
-    ? { ...base, transformTags: { ...base.transformTags, h1: "h2" } }
+  const sanitizeOptions: sanitizeHtml.IOptions = options.headingPlacement
+    ? {
+        ...base,
+        transformTags: {
+          ...base.transformTags,
+          ...HEADING_TRANSFORMS[options.headingPlacement],
+        },
+      }
     : base;
   return sanitizeHtml(contentHtml, sanitizeOptions).trim();
 }

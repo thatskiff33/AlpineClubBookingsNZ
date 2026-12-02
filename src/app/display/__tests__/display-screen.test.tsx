@@ -29,6 +29,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 */
 import { DisplayScreen } from "@/app/display/display-screen";
 import { clubIdentity } from "@/config/club-identity";
+import { expectSoundOutline, headingOutline } from "@/lib/__tests__/support/heading-outline";
 
 /**
  * The club timezone these renders are about (CT-4, #2870).
@@ -939,5 +940,53 @@ describe("InfoFooter custodian slot (#2286)", () => {
     expect(
       container.querySelector('[data-testid="display-custodian"]'),
     ).toBeNull();
+  });
+});
+
+describe("DisplayScreen heading outline (#5345, INV-PUB-006)", () => {
+  it("has one top-level heading, the lodge name, with the card titles and the instructions nested under it", async () => {
+    enqueue(isState, {
+      status: 200,
+      body: {
+        ...PAYLOAD,
+        capabilities: { bedAllocation: false, chores: true },
+        chores: [{ date: "2026-04-13", title: "Sweep the drying room", assigneeLabels: [] }],
+        // As the instructions reader hands it over: an author's Heading 1 and
+        // Heading 2 already nested as h3 and h4 under the card's h2.
+        rules: [
+          {
+            title: "Opening the Lodge",
+            html: "<h3>Arriving at the lodge</h3><h4>Turning the power on</h4><p>Flip the main switch.</p>",
+          },
+        ],
+        template: {
+          ...PAYLOAD.template,
+          regions: [
+            { key: "header", panels: [{ module: "lodge-header" }] },
+            { key: "main", panels: [{ module: "arrivals-board", options: { days: 3 } }] },
+            {
+              key: "side",
+              layout: "stack",
+              panels: [{ module: "lodge-rules" }, { module: "chores-board" }],
+            },
+            { key: "footer", panels: [{ module: "info-footer" }] },
+          ],
+        },
+      },
+    });
+    render(<DisplayScreen zone={CLUB_ZONE} />);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10);
+    });
+
+    expectSoundOutline("Silverpeak Lodge");
+    expect(headingOutline()).toEqual([
+      { level: 1, name: "Silverpeak Lodge" },
+      // The outline reads text content, so each card title carries its icon.
+      { level: 2, name: "›Opening the Lodge" },
+      { level: 3, name: "Arriving at the lodge" },
+      { level: 4, name: "Turning the power on" },
+      { level: 2, name: "✔Chores" },
+    ]);
   });
 });
