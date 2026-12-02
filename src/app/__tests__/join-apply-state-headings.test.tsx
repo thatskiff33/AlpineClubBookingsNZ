@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ClubIdentity } from "@/config/club-identity-types";
-import { expectNoSkippedHeadingLevels } from "@/lib/__tests__/support/heading-outline";
+import { expectNoSkippedHeadingLevels, headingOutline } from "@/lib/__tests__/support/heading-outline";
 
 /**
  * #5217 (`INV-PUB-006`) — `/join/apply` has exactly one level-1 heading in
@@ -22,6 +22,7 @@ import { expectNoSkippedHeadingLevels } from "@/lib/__tests__/support/heading-ou
  * about the two combined, which neither shows alone. #5216 added the form's
  * own card title, "Enter your details", at level 2 under whichever h1 the
  * composition draws, and holds every state to an outline with no skipped level.
+ * #5345 nests the form's own sections under that card title.
  */
 
 const mocks = vi.hoisted(() => ({
@@ -183,6 +184,24 @@ describe("/join/apply has one level-1 heading in every state (#5217)", () => {
         level: submittedLevel,
       });
       expect(levelOneHeadings()).toHaveLength(1);
+      expectNoSkippedHeadingLevels();
+    },
+  );
+
+  it.each(COMPOSITIONS)(
+    "%s: the form's sections nest under Enter your details (#5345)",
+    async (_name, load) => {
+      render(await load());
+      fireEvent.click(screen.getByRole("button", { name: "Add Household Member" }));
+
+      const outline = headingOutline();
+      const card = outline.findIndex((entry) => entry.name === "Enter your details");
+      expect(outline.slice(card)).toEqual([
+        { level: 2, name: "Enter your details" },
+        { level: 3, name: "Household Members" },
+        { level: 4, name: "Household Member 1" },
+        { level: 3, name: "Nominators" },
+      ]);
       expectNoSkippedHeadingLevels();
     },
   );
