@@ -602,6 +602,43 @@ async function paymentTotals(): Promise<{ amountCents: number; refundedAmountCen
       await journalCleared(task.id, 20_000);
     });
 
+    // PR #5650 review: two edits' hand-backs raised on one payment write its intentless row, and its receipt, once.
+    it("two edits' hand-backs on one payment write the intentless row and its receipt once", async () => {
+      await seed("NO_STRIPE_RECORD", { journaled: true });
+      await remove("card");
+      // The second edit, by the date change door: the staying guest's last night off, $50 more back by hand. The
+      // inline refund entry still throws after the commit (the suite's spy), as in the #5212 date change case.
+      await expect(dates.modifyBookingDates({
+        bookingId: BOOKING, actor: { id: OFFICER, role: Role.ADMIN },
+        input: { checkIn: "2026-09-01", checkOut: "2026-09-02", settlementMethod: "card" }, ipAddress: "127.0.0.1",
+      })).rejects.toBe(CRASH);
+      const tasks = await prisma.manualRefundTask.findMany({ where: { bookingId: BOOKING, status: "OPEN", paymentId: PAYMENT }, select: { id: true, amountCents: true } });
+      expect(tasks.map((task) => task.amountCents).sort((a, b) => a! - b!)).toEqual([5_000, 10_000]);
+      const intentlessRow = (status: string, refundedAmountCents: number) => [{ kind: "PRIMARY", source: "STRIPE", stripePaymentIntentId: null, status, amountCents: 20_000, refundedAmountCents }];
+      const rows = () => prisma.paymentTransaction.findMany({ where: { paymentId: PAYMENT }, select: { kind: true, source: true, stripePaymentIntentId: true, status: true, amountCents: true, refundedAmountCents: true } });
+      const clearing = () => prisma.memberMoneyLine.findMany({ where: { bookingId: BOOKING, account: "STRIPE_CLEARING" }, select: { side: true, amountCents: true } });
+      // MUTATION: dropping `unevidencedCardCaptureRow`'s "no captured row yet" guard writes a second $200 row at the
+      // second raise, with a second receipt, and the recount doubles the payment.
+      expect(await rows()).toEqual(intentlessRow("SUCCEEDED", 0));
+      expect(await clearing()).toEqual([{ side: "DEBIT", amountCents: 20_000 }]);
+      expect(await paymentTotals()).toEqual({ amountCents: 20_000, refundedAmountCents: 0 });
+      // Both closes are funded from that one receipt, and neither writes another.
+      await markPaidBack();
+      await markPaidBack();
+      expect(await rows()).toEqual(intentlessRow("PARTIALLY_REFUNDED", 15_000));
+      expect(await clearing()).toEqual([{ side: "DEBIT", amountCents: 20_000 }]);
+      expect(await paymentTotals()).toEqual({ amountCents: 20_000, refundedAmountCents: 15_000 });
+      expect((await prisma.bookingLedgerLine.findMany({ where: { bookingId: BOOKING, kind: "BANK_REFUND" }, select: { amountCents: true } }))
+        .map((line) => line.amountCents).sort((a, b) => a - b)).toEqual([-10_000, -5_000]);
+      expect(await prisma.$transaction((tx) => money.readBookingReceiptCensus(tx, PAYMENT))).toEqual([]);
+      const state = await prisma.$transaction((tx) => application.readMemberMoneyApplicationState(tx, BOOKING));
+      const families = applicationState.memberMoneyApplicationTotals(state).families;
+      for (const task of tasks) {
+        expect(families.get(money.memberMoneyEventKeys.refundObligation("hand-back", task.id))).toMatchObject({ funded: task.amountCents, paid: task.amountCents });
+      }
+      expect(applicationState.memberMoneyConservationProblems(state)).toEqual([]);
+    });
+
     /*
      * PR #5650 review (N2): a hand-back raised with no card to refund went by bank, so its close posts the bank refund
      * line even when a card payment with its own intent has landed on the booking since. The raise recorded it (the
