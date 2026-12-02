@@ -10,6 +10,8 @@ const prismaMock = {
     create: vi.fn(),
     createMany: vi.fn(),
     findUnique: vi.fn(),
+    // #5204: no converted lot, so an own-money grant is not refused.
+    findFirst: vi.fn().mockResolvedValue(null),
     findMany: vi.fn().mockResolvedValue([]),
     groupBy: vi.fn().mockResolvedValue([]),
     update: vi.fn(),
