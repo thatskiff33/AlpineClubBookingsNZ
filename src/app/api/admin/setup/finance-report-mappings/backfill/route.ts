@@ -62,6 +62,9 @@ export async function POST(request: NextRequest) {
     datasets: getFinanceSyncDatasets(),
     metadata: {
       source: "admin-setup",
+      // A stored label of where the backfill was started, not a link, so it
+      // stays this value in either hub switch state (#4809); the moved-literal
+      // census lists it, so a change to it is a reviewed one.
       initiatedFrom: "/admin/setup/finance",
       reason:
         "Backfill stored finance snapshots for dashboard historical coverage.",

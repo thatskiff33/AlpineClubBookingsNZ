@@ -2085,6 +2085,14 @@ docker compose --env-file .env.staging -p tacbookings-staging \
   -f docker-compose.yml -f docker-compose.staging.yml run --rm seed
 ```
 
+The staging app is published on `127.0.0.1:${STAGING_HTTP_PORT}` (default
+port 3001), so only the machine running the stack can reach it, like the
+staging database and mail catcher. To browse to a staging machine from another
+computer by its network address, set `STAGING_HTTP_BIND` in `.env.staging` to
+`0.0.0.0` (every interface) or one interface's address, then recreate the app
+container. A staging site served through Caddy needs no change: Caddy reaches
+the app over the Compose network.
+
 See `docs/STAGING_ACCESSIBILITY.md` for route coverage and Lighthouse guidance.
 Use Stripe test mode, Xero demo credentials, non-production email settings, and
 synthetic data.

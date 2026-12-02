@@ -172,7 +172,9 @@ pnpm run test:e2e                       # prepare stack + run suite
    `PUT /api/admin/modules`) and restores them, so the rest of the suite keeps
    the default card-payment flow.
 3. Builds (unless `E2E_SKIP_APP_BUILD=1`) and starts the staging app on
-   `STAGING_HTTP_PORT` (default 3001), waiting for `/api/health/ready`. The app
+   `STAGING_HTTP_PORT` (default 3001), waiting for `/api/health/ready`. The
+   port listens on `127.0.0.1` only unless `STAGING_HTTP_BIND` says otherwise;
+   Playwright runs on the same machine, so the suite never needs it. The app
    depends on the **mailpit** SMTP capture container, so it starts alongside the
    app (see "Email capture" below).
 4. Runs `playwright test` with `E2E_BASE_URL` pointed at the staging app and

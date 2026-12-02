@@ -24,7 +24,11 @@ services:
 
   app:
     ports:
-      - "${STAGING_HTTP_PORT:-3001}:3000"
+      # Loopback by default, like postgres and mailpit here: the E2E and load
+      # stacks, and Caddy (over the Compose network), never need more. An
+      # operator who browses to a staging machine by its network address sets
+      # STAGING_HTTP_BIND (for example 0.0.0.0) in .env.staging.
+      - "${STAGING_HTTP_BIND:-127.0.0.1}:${STAGING_HTTP_PORT:-3001}:3000"
     environment:
       # This target is a COPY, always, by construction (ENV-SAFETY 1 #3034, epic
       # #2986). Hard-coded rather than passed through from the env file: the whole

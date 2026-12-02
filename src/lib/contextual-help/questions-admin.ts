@@ -6,7 +6,8 @@
  * the same three fallback questions answer for every unmapped page.
  *
  * A moved page's chips are keyed by its registry old path, as its entry is
- * (C5 #4802, C6 #4803, C7 #4804, C8 #4805, C9 #4806, C10 #4807; see `admin/finance.ts`).
+ * (C5 #4802, C6 #4803, C7 #4804, C8 #4805, C9 #4806, C10 #4807, C12 #4809;
+ * see `admin/finance.ts`).
  */
 import { getAdminPage } from "@/lib/admin-hubs";
 import type { HelpQuestion } from "./types";
@@ -276,7 +277,7 @@ export const ADMIN_HELP_QUESTIONS: Record<string, HelpQuestion[]> = {
       a: "The member, system job, or provider event that performed the action.",
     },
   ],
-  "/admin/setup": [
+  [getAdminPage("setup").oldPath]: [
     {
       q: "What is the Setup page for?",
       a: "First-install readiness. It collects the required setup steps and links to focused setup hubs.",
