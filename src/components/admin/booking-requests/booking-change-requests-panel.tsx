@@ -358,8 +358,7 @@ export function BookingChangeRequestsPanel({
         />
       </div>
 
-      {/* #5361: a failed read is said in place of the rows, with a way to read
-          again; the hook drops the error when the officer moves page or filter. */}
+      {/* #5361: a failed read is said in place of the rows, with Try again. */}
       {loadError ? (
         <AdminLoadError
           title="Booking change requests could not be loaded"

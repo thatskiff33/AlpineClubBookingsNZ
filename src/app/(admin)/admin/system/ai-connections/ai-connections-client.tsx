@@ -389,8 +389,7 @@ function ConnectionsSection({ canEdit }: { canEdit: boolean | undefined }) {
         {queuePage.pagination ? (
           <Pagination {...queuePage.pagination} aria-label="AI app connection pages" />
         ) : null}
-        {/* #5361: the hook holds the failed page's error, so it goes when the
-            officer moves page and stays through its own retry (AdminLoadError). */}
+        {/* #5361: a failed read is said in place of the rows, with Try again. */}
         {queuePage.loadError ? (
           <AdminLoadError
             title="The AI app connections could not be loaded"

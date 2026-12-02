@@ -553,7 +553,6 @@ export function PublicBookingRequestsPanel({
       return true;
     } catch (err) {
       if (!isCurrent()) return true;
-      // The hook holds the failed read and `AdminLoadError` says it (#5361).
       fail(refusalMessageOr(err, LOAD_FALLBACK), { afterRecordedDecision });
       return false;
     } finally {
@@ -562,16 +561,8 @@ export function PublicBookingRequestsPanel({
     // setState functions are referentially stable; they are listed so the
     // manual dependencies match what the React Compiler infers.
   }, [
-    beginLoad, fail,
-    filter,
-    page,
-    receive,
-    requestId,
-    setError,
-    setLoading,
-    setRequests,
-    setMemberChoosesPayment,
-    setPinnedRequest,
+    beginLoad, fail, filter, page, receive, requestId,
+    setError, setLoading, setRequests, setMemberChoosesPayment, setPinnedRequest,
   ]);
 
   useEffect(() => {
@@ -1524,15 +1515,9 @@ export function PublicBookingRequestsPanel({
         />
       </div>
 
-      {/* #5361: a failed read is said in place of the rows, with a way to read
-          again; the hook drops the error when the officer moves page or filter. */}
+      {/* #5361: a failed read is said in place of the rows, with Try again. */}
       {queuePage.loadError ? (
-        <AdminLoadError
-          title="Booking requests could not be loaded"
-          message={queuePage.loadError}
-          onRetry={() => fetchRequests()}
-          data-testid="public-booking-requests-load-error"
-        />
+        <AdminLoadError title="Booking requests could not be loaded" message={queuePage.loadError} onRetry={() => fetchRequests()} />
       ) : loading ? (
         <div className="py-8 text-center">Loading...</div>
       ) : listedRequests === null ? null : listedRequests.length === 0 ? (
