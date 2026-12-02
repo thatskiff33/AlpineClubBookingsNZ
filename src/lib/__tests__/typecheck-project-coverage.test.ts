@@ -95,6 +95,8 @@ const JAVASCRIPT_VITEST_TESTS = [
   "scripts/ci/check-pr-size.test.mjs",
   "scripts/ci/check-prerendered-script-nonces.test.mjs",
   "scripts/ci/check-realdb-ran.test.mjs",
+  // #5670: the suite of the bare-node tool that deals the real-database file list to shards.
+  "scripts/ci/realdb-files.test.mjs",
   "scripts/ci/check-semgrep-coverage.test.mjs",
   "scripts/ci/check-website-prerender-manifest.test.mjs",
   "scripts/ci/check-website-render-modes.test.mjs",

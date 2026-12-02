@@ -119,6 +119,10 @@ const GLOBAL_LOCK_SITE_REGISTRY: readonly RegisteredGlobalLockSite[] = [
     reason: "#5005 child B: reversing an imported free stay claims its import row under the keys a manual-payment reversal takes (global, then the lodge capacity key), so a concurrent edit, cancel or second reversal of the booking is excluded while it re-checks \"untouched\". A paid stay reverses through reverseManualBookingPayment's own site; the cancel that follows is cancelBooking's.",
   },
   {
+    site: "repairBookingRefundFamilies#1", tier: "GLOBAL", invariant: "INV-LOCK-001",
+    reason: "#5438: the owner-run repair closes a refund debt withdrawn whole after a merge on the survivor, debiting every later debt in the family that still owes and crediting the original. It joins the withdrawal doors' cohort (an appeal's release_claim, the late-capture keep, a hand-back's dismissal) in their order, global, the booking row, then the Payment row, and re-reads the family under them, so a door's own close and the repair's never both post. One booking per transaction; journal-only, no provider call.",
+  },
+  {
     site: "writeOneBooking#1", tier: "GLOBAL", invariant: "INV-LOCK-002",
     reason: "#5005: an imported booking is created PAID by the manual settlement body in one transaction, so it joins the settle/cancel cohort, then takes the lodge capacity key and the person-night keys and re-runs every import check under them. One booking per transaction; nothing leaves the app.",
   },

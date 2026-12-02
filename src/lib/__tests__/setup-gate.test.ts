@@ -548,6 +548,210 @@ describe("a live club's refill is one completedAt read (#5264)", () => {
   });
 });
 
+describe("a live club's refresh during an outage is one completedAt read (#5352)", () => {
+  // Before #5352 a failed read still built the holding screen (theme, identity,
+  // contact address: 350-400 ms of CPU) every TTL, only for the refresh to
+  // discard it and keep "complete". Pinned by call count, never by wall time.
+  it("reads completedAt once per TTL and nothing else", async () => {
+    await getSetupGateState();
+    mocks.completion.mockResolvedValue({ readFailed: true });
+    mocks.themeState.mockResolvedValue({
+      isComplete: false,
+      readFailed: true,
+      css: "",
+    });
+
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      for (const expectedReads of [2, 3]) {
+        vi.setSystemTime(Date.now() + SETUP_STATE_TTL_MS + 1);
+        await expect(getSetupGateState()).resolves.toEqual({ isComplete: true });
+        await settle();
+        await expect(getSetupGateState()).resolves.toEqual({ isComplete: true });
+        expect(mocks.completion).toHaveBeenCalledTimes(expectedReads);
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+
+    expect(mocks.themeState).not.toHaveBeenCalled();
+    expect(mocks.clubIdentity).not.toHaveBeenCalled();
+    expect(mocks.emailSettings).not.toHaveBeenCalled();
+  });
+});
+
+describe("a cold start the database did not answer is retried within a second (#5352)", () => {
+  // A new process whose first read was slow, failed or threw used to keep its
+  // fallback holding screen for the full TTL, so a live club showed "Site setup
+  // in progress" for 15 seconds or more. The fallback is still closed; it just
+  // lives SETUP_STATE_UNANSWERED_TTL_MS, after which the next request is
+  // answered closed at once and starts the one shared retry.
+  async function expectClosed() {
+    const response = await getSetupInProgressResponse(request("/"));
+    expect(response?.status).toBe(503);
+  }
+
+  // "Within a few seconds" is the promise, so the clock moves a fixed two
+  // seconds rather than the constant's own value: stretching the short life
+  // back towards the full TTL fails these cases.
+  const RETRIED_WITHIN_MS = 2_000;
+
+  function pastUnansweredTtl() {
+    vi.setSystemTime(Date.now() + RETRIED_WITHIN_MS);
+  }
+
+  it("retries a thrown cold-start read, stays closed meanwhile, and opens on a real answer", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      mocks.completion.mockRejectedValueOnce(new Error("connection reset"));
+      await expectClosed();
+      expect(mocks.completion).toHaveBeenCalledTimes(1);
+
+      // Still within the short life: no retry yet, however many requests.
+      await expectClosed();
+      expect(mocks.completion).toHaveBeenCalledTimes(1);
+
+      // Past it: answered closed at once while the retry runs.
+      pastUnansweredTtl();
+      await expectClosed();
+      expect(mocks.completion).toHaveBeenCalledTimes(2);
+      await settle();
+      await expect(
+        getSetupInProgressResponse(request("/")),
+      ).resolves.toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("retries a cold start whose reads all failed", async () => {
+    mocks.completion.mockResolvedValue({ readFailed: true });
+    mocks.themeState.mockResolvedValue({
+      isComplete: false,
+      readFailed: true,
+      css: "",
+    });
+
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      await expectClosed();
+      pastUnansweredTtl();
+      await expectClosed();
+      await settle();
+      // The retry failed too: still closed, and retried again after the next, longer life.
+      await expectClosed();
+      expect(mocks.completion).toHaveBeenCalledTimes(2);
+      pastUnansweredTtl();
+      await expectClosed();
+      await settle();
+      expect(mocks.completion).toHaveBeenCalledTimes(3);
+      // Each retry is the one completedAt read: the closed screen the cold
+      // start built is kept, not rebuilt every second of the outage.
+      expect(mocks.themeState).toHaveBeenCalledTimes(1);
+      expect(mocks.clubIdentity).toHaveBeenCalledTimes(1);
+      expect(mocks.emailSettings).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("never opens while the retry hangs, and shares one read between the requests waiting on it", async () => {
+    mocks.completion.mockReturnValue(new Promise(() => {}));
+
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    try {
+      // The cold start waits out the read timeout, then answers closed.
+      const first = getSetupInProgressResponse(request("/"));
+      await vi.advanceTimersByTimeAsync(SETUP_STATE_READ_TIMEOUT_MS);
+      expect((await first)?.status).toBe(503);
+      expect(mocks.completion).toHaveBeenCalledTimes(1);
+
+      // The retry hangs as well. Every request during it is answered closed at
+      // once, and none of them opens a second read.
+      pastUnansweredTtl();
+      await Promise.all([expectClosed(), expectClosed(), expectClosed()]);
+      expect(mocks.completion).toHaveBeenCalledTimes(2);
+
+      await vi.advanceTimersByTimeAsync(SETUP_STATE_READ_TIMEOUT_MS);
+      await expectClosed();
+      expect(mocks.completion).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps a cold start's real 'not complete' from the theme read for the full TTL", async () => {
+    // The completion read failed but the theme read answered "not complete":
+    // that is a real answer, so it is not retried within a few seconds.
+    mocks.completion.mockResolvedValue({ readFailed: true });
+    mocks.themeState.mockResolvedValue({
+      isComplete: false,
+      readFailed: false,
+      css: "",
+    });
+
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      await expectClosed();
+      pastUnansweredTtl();
+      await expectClosed();
+      await settle();
+      expect(mocks.completion).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("backs off while the database keeps hanging, so abandoned reads do not pile up", async () => {
+    // Each hung read is abandoned at the 5-second timeout with its connection
+    // still held. A flat one-second life would start one every 6 seconds for
+    // the whole outage; backing off (1, 2, 4, 8, then 15 seconds) does not.
+    // Fixed numbers, never the constants' own values.
+    mocks.completion.mockReturnValue(new Promise(() => {}));
+
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    try {
+      const readStartedAt: number[] = [];
+      const answers: Promise<{ isComplete: boolean }>[] = [];
+      // One request a second for 75 seconds.
+      for (let second = 0; second < 75; second++) {
+        if (second > 0) await vi.advanceTimersByTimeAsync(1_000);
+        const readsBefore = mocks.completion.mock.calls.length;
+        answers.push(getSetupGateState());
+        if (mocks.completion.mock.calls.length > readsBefore) {
+          readStartedAt.push(second);
+        }
+      }
+
+      // Reads start at 0; each is abandoned 5 seconds later and the next waits
+      // 1, 2, 4, 8, then 15 (the cap, not 16) seconds after that.
+      expect(readStartedAt).toEqual([0, 6, 13, 22, 35, 55]);
+      for (const answer of await Promise.all(answers)) {
+        expect(answer.isComplete).toBe(false);
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps a real answer for the full TTL", async () => {
+    // The short life is only for answers the database did not give: a positive
+    // "not complete" is not re-read every second.
+    setupIncomplete();
+
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      await expectClosed();
+      pastUnansweredTtl();
+      await expectClosed();
+      await settle();
+      expect(mocks.completion).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe("an expired answer is served while it refreshes (#5264)", () => {
   it("answers at once from the expired memo, without waiting for the read", async () => {
     setupIncomplete();
@@ -604,6 +808,11 @@ describe("an expired answer is served while it refreshes (#5264)", () => {
       await expect(getSetupGateState()).resolves.toEqual({ isComplete: true });
       // Stamped fresh, so the database is retried once per TTL, not per request.
       expect(mocks.completion).toHaveBeenCalledTimes(2);
+      // The refresh would keep "complete" anyway, so it builds no holding
+      // screen it would only throw away (#5352).
+      expect(mocks.themeState).not.toHaveBeenCalled();
+      expect(mocks.clubIdentity).not.toHaveBeenCalled();
+      expect(mocks.emailSettings).not.toHaveBeenCalled();
     });
   });
 
@@ -746,6 +955,38 @@ describe("an expired 'not complete' stays closed when its refresh does not answe
       // The refresh ran and was stamped fresh: no second refresh before it expires.
       expect(mocks.completion).toHaveBeenCalledTimes(2);
     });
+  });
+
+  it("keeps the club's themed screen and reads nothing else when the database does not answer", async () => {
+    // Before this, a failed refresh rebuilt the screen from reads that also
+    // failed, every TTL of the outage, and swapped the club's themed screen for
+    // a default-styled one.
+    setupIncomplete();
+    await expectClosed();
+    mocks.completion.mockResolvedValue({ readFailed: true });
+    mocks.themeState.mockResolvedValue({
+      isComplete: false,
+      readFailed: true,
+      css: "",
+    });
+
+    await afterTtl(async () => {
+      await getSetupGateState();
+      await settle();
+      const body = await (await getSetupInProgressResponse(request("/")))!.text();
+      expect(body).toContain("--brand-gold:#c8a227");
+      // The kept state rests on the earlier answer, so it lives the full TTL:
+      // two seconds on nothing is read again, where an unanswered life would
+      // have retried by now.
+      vi.setSystemTime(Date.now() + 2_000);
+      await getSetupGateState();
+      await settle();
+    });
+    // The cold start's reads only: the refresh read completedAt and nothing else.
+    expect(mocks.completion).toHaveBeenCalledTimes(2);
+    expect(mocks.themeState).toHaveBeenCalledTimes(1);
+    expect(mocks.clubIdentity).toHaveBeenCalledTimes(1);
+    expect(mocks.emailSettings).toHaveBeenCalledTimes(1);
   });
 
   it("stays closed when the refresh throws", async () => {
