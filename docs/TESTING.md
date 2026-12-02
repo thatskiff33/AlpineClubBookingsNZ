@@ -2304,8 +2304,8 @@ or skipped any: a suite whose gate is unset skips green otherwise. The seed suit
 (`booking-ledger-history-seed`) is quarantined because
 `scripts/booking-ledger-seed-gate.sh` runs it against a database of its own. The
 per-file steps in `migration-drift` and `data-migration-verification` stay, and
-so does the protocol job's run of `concurrency-lock-races.realdb.test.ts`: they
-report sooner, inside their own required checks. A flaky suite now blocks every
+so does the protocol job's run of `concurrency-lock-races.realdb.test.ts`, which
+`verify` requires: they report sooner than the shards. A flaky suite now blocks every
 pull request, so quarantine it with its issue rather than loosening the no-skip
 check.
 
