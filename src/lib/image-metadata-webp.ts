@@ -145,6 +145,16 @@ export function stripWebpMetadata(bytes: Buffer): Buffer | null {
 
 const VP8X_EXIF_FLAG = 0b0000_1000;
 
+/**
+ * The most chunk headers `webpOrientationWalk` hops before giving up (#5360):
+ * a picture has a handful of chunks, an animation one per frame. Each hop is a
+ * file read for a gallery render, and the cleaner keeps repeats of a drawing
+ * chunk, so a file of many empty chunks would otherwise cost a read per 8
+ * bytes. Past the cap the Orientation counts as not reached: the stored size
+ * is used, unturned.
+ */
+export const MAX_WEBP_CHUNK_HOPS = 1024;
+
 /** Bytes a walk needs next: `length` of them from `offset` in the file. */
 type ByteRequest = { offset: number; length: number };
 
@@ -155,7 +165,8 @@ type ByteRequest = { offset: number; length: number };
  * chunk header in turn, then the EXIF chunk — so a caller can serve them from
  * memory or from a file; it gets `undefined` for bytes the caller cannot give.
  * The EXIF chunk follows the picture data, so hopping the chunk headers reads
- * a few bytes per chunk rather than the whole picture.
+ * a few bytes per chunk rather than the whole picture, for at most
+ * `MAX_WEBP_CHUNK_HOPS` chunks.
  */
 function* webpOrientationWalk(): Generator<ByteRequest, OrientationReading, Buffer | undefined> {
   const header = yield { offset: 0, length: 21 };
@@ -167,7 +178,8 @@ function* webpOrientationWalk(): Generator<ByteRequest, OrientationReading, Buff
   // The RIFF size says where the file ends, so the walk knows when it has
   // seen every chunk.
   const fileEnd = 8 + header.readUInt32LE(4);
-  for (let offset = 12; offset + 8 <= fileEnd; ) {
+  for (let offset = 12, hops = 0; offset + 8 <= fileEnd; hops += 1) {
+    if (hops === MAX_WEBP_CHUNK_HOPS) return "not-reached";
     const chunk = yield { offset, length: 8 };
     if (!chunk) return "not-reached";
     const size = chunk.readUInt32LE(4);

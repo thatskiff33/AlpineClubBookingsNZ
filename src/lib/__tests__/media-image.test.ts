@@ -19,6 +19,7 @@ import {
   storableLogoDataUrl,
   stripImageMetadata,
 } from "@/lib/media-image";
+import { MAX_WEBP_CHUNK_HOPS } from "@/lib/image-metadata-webp";
 
 function buildPng(width: number, height: number): Buffer {
   const buf = Buffer.alloc(33);
@@ -335,6 +336,41 @@ describe("extractImageDimensions — displayed size under an EXIF Orientation (#
     expect(await measureWebpFile(bytes.subarray(0, 30), read)).toEqual({ width: 200, height: 300 });
     expect(bytesRead).toBeLessThan(1024);
     expect(bytes.length).toBeGreaterThan(64 * 1024);
+  });
+
+  // Empty chunks the cleaner keeps (repeats of a drawing chunk) put `count`
+  // chunk headers between the VP8X chunk and the picture.
+  function withEmptyChunks(webp: Buffer, count: number): Buffer {
+    const empty = Buffer.alloc(8);
+    empty.write("ALPH", 0, "ascii");
+    const vp8xEnd = 12 + 8 + 10;
+    const out = Buffer.concat([webp.subarray(0, vp8xEnd), ...Array(count).fill(empty), webp.subarray(vp8xEnd)]);
+    out.writeUInt32LE(out.length - 8, 4);
+    return out;
+  }
+
+  it("hops at most MAX_WEBP_CHUNK_HOPS chunk headers, then keeps the stored size", async () => {
+    const crafted = withEmptyChunks(await orientedPhoto("webp", 6), 5 * MAX_WEBP_CHUNK_HOPS);
+    const cleaned = stripImageMetadata(crafted, "image/webp");
+    expect(cleaned.ok).toBe(true); // the cleaner keeps every empty chunk
+    let reads = 0;
+    const read = async (offset: number, length: number) => {
+      reads += 1;
+      return cleaned.bytes.subarray(offset, offset + length);
+    };
+
+    expect(await measureWebpFile(cleaned.bytes.subarray(0, 64 * 1024), read)).toEqual({ width: 6, height: 4 });
+    expect(reads).toBeLessThanOrEqual(MAX_WEBP_CHUNK_HOPS + 1); // the header, then one per hop
+    // The in-memory walk stops at the same cap.
+    expect(extractImageDimensions(cleaned.bytes, "image/webp")).toEqual({ width: 6, height: 4 });
+  });
+
+  it("still turns a WebP whose Orientation lies within MAX_WEBP_CHUNK_HOPS chunks", async () => {
+    const bytes = withEmptyChunks(await orientedPhoto("webp", 6), MAX_WEBP_CHUNK_HOPS - 10);
+    const read = async (offset: number, length: number) => bytes.subarray(offset, offset + length);
+
+    expect(await measureWebpFile(bytes.subarray(0, 30), read)).toEqual({ width: 4, height: 6 });
+    expect(extractImageDimensions(bytes, "image/webp")).toEqual({ width: 4, height: 6 });
   });
 
   it("counts a WebP file cut short before its Orientation as upright", async () => {
