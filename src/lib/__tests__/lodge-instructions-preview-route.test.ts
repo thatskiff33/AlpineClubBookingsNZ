@@ -41,7 +41,7 @@ vi.mock("@/lib/prisma", () => ({
 
 import { POST } from "@/app/api/lodge/instructions/preview/route";
 import {
-  expectStoredHeadingOneDemoted,
+  expectStoredHeadingsNested,
   storedInstructionWithH1,
 } from "./support/stored-heading-one";
 
@@ -87,7 +87,7 @@ describe("POST /api/lodge/instructions/preview (#1642)", () => {
     expect(Object.keys(body)).toEqual(["documents"]);
   });
 
-  it("returns an author's h1 demoted, through the real reader (#5345)", async () => {
+  it("returns an author's h1 and h2 nested under the section title, through the real reader (#5345)", async () => {
     // Every other case stubs the reader. This one runs the real one over a
     // stored row, so the route cannot start serving the stored HTML unnoticed.
     const reader = (await vi.importActual(
@@ -104,7 +104,7 @@ describe("POST /api/lodge/instructions/preview (#1642)", () => {
     const res = await POST(req({ assignmentId: "assign-1", pin: "123456" }));
     expect(res.status).toBe(200);
     const body = (await res.json()) as { documents: { key: string; contentHtml: string }[] };
-    expectStoredHeadingOneDemoted(
+    expectStoredHeadingsNested(
       body.documents.find((doc) => doc.key === "OPEN")?.contentHtml ?? "",
     );
   });

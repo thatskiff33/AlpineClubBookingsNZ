@@ -549,6 +549,7 @@ export const AUDIT_WRITE_SITES: Readonly<Record<string, AuditWriteSiteLedgerEntr
   "src/lib/privacy-retention-settings.ts::savePrivacyRetentionSettings#0": {"category":"admin","sink":"createAuditLog","action":"privacy.retention.settings_updated"},
   "src/lib/promo-guest-codes.ts::auditGuestPromoCodeLookup#0": {"category":"privacy","sink":"createStructuredAuditLog","action":"(dynamic) GUEST_PROMO_CODE_LOOKUP_AUDIT_ACTION"},
   "src/lib/rate-derived-night-price-backfill.ts::runRateDerivedNightPriceBackfill.rows#0": {"category":"payment","sink":"createAuditLog","action":"booking-payment.stored-night-price.rate-derived"},
+  "src/lib/refund-family-repair.ts::repairRefundFamilies.closes#0": {"category":"payment","sink":"createAuditLog","action":"booking-payment.refund-family.closed-by-operator"},
   "src/lib/release-ask-officer-signal.ts::signalCreditReleaseToOfficers#0": {"category":"payment","sink":"createAuditLog","action":"(dynamic) ACTION"},
   "src/lib/requested-room-write.ts::writeRequestedRoom#0": {"category":"booking","sink":"createAuditLog","action":"(dynamic) input.requestedRoomId ? \"booking.requested_room.updated\" : \"booking.requested_room.cleared\""},
   "src/lib/saved-card-charge-claim.ts::recoverStaleSavedCardClaims#0": {"category":"payment","sink":"createAuditLog","action":"(dynamic) SAVED_CARD_CLAIM_RECOVERED_AUDIT_ACTION"},

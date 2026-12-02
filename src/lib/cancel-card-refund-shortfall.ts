@@ -169,6 +169,9 @@ export async function raiseCancelCardShortfallHandBack(
   const raise = (part: CancelCardShortfallPart) =>
     raiseCardShortfallPart(tx, { bookingId, paymentId, part, cents: sizes[part], reason: shortfallReason(part, bookingId, figures(sizes[part])), format, journal: params.journal, actorMemberId: params.actorMemberId });
   const shortfall: CancelCardShortfall = { cardCents, bank: await raise("bank"), check: await raise("check") };
+  // #5290 (PR #5650 review): no intentless row here. On a card payment Stripe has no record of that holds no captured
+  // row yet (no earlier edit hand-back wrote one), all of it is the part to check, which a dismissal says the member
+  // already has or was never held; `applyLocalRefundAllocation` seeds at Mark paid back.
   logger.warn(
     { bookingId, paymentId, refundAmountCents, cardCents, bankCents: sizes.bank, checkCents: sizes.check },
     "Cancellation card refund plan covers less than the refund due; the remainder is recorded on hand-back tasks (#4097)",

@@ -402,7 +402,7 @@ modules identify today's doors; their future writes converge on section 3's API.
 | R03 | Change fee; `booking-modify-settlement` | Dr AR, Cr fee revenue/GST, keyed to the modification's fee component. One fee has one document-coverage identity, regardless of primary/supplementary invoice replacement. No second fee when an ask is replaced. |
 | R04 | Paid/unpaid cancellation, hold expiry, capacity cancellation; `booking-cancel`, `group-cancel`, payment cron | Reverse extinguished charge components; post the frozen policy's retained fee/charges, preserving non-refundable change fees without duplication. Only the approved policy's give-back creates an RP obligation (R05) or credit (R09). Unpaid invoice clearing reverses the charge, not a receipt. A pending partial-payment review preserves the recorded cash and its task; it never assumes full receipt or entitlement. |
 | R05 | Refund entitlement from reduction, cancellation, appeal, review or duplicate/superseded capture; refund planners | After the price/retention decision, move the exact refundable negative AR to its own obligation: Dr AR, Cr RP. No bank/Stripe leg yet. An approved appeal posts its explicit additional concession against original revenue/tax or approved goodwill before this transfer. Reserve each refund attempt against this obligation so concurrent doors cannot both spend it. |
-| R06 | Card capture, including additional payment; `payment-reconciliation`, `stripe-webhook-service`, recovery | Dr Stripe clearing, Cr AR for gross provider-evidenced capture, keyed to that capture. Applications name the obligation(s) collected. A Stripe fee is R16, never a smaller member receipt. A second instrument still records real cash and raises the existing conflict/refund workflow. |
+| R06 | Card capture, including additional payment; `payment-reconciliation`, `stripe-webhook-service`, recovery | Dr Stripe clearing, Cr AR for gross provider-evidenced capture, keyed to that capture. Applications name the obligation(s) collected. A Stripe fee is R16, never a smaller member receipt. A second instrument still records real cash and raises the existing conflict/refund workflow. A card capture row naming no Stripe intent (#5290) is keyed by its row, still in Stripe clearing, for the clearing report to match. |
 | R07 | Bank receipt, partial/overpayment, manual payment in Xero; inbound invoice/payment reconciliation | Dr Bank, Cr AR for each identified payment object, with exact applications. Invoice `PAID`, amount due zero, or a credit-note allocation alone is not receipt evidence. Overpayment remains unapplied money due to the member until an explicit credit/refund decision; it is not revenue. Removing/voiding a Xero-owned payment reverses that receipt once, reopening its obligation. |
 | R08 | Officer cash/off-Xero bank receipt and reversal; manual mark-paid, subscription manual payment | Dr Cash or Bank, Cr AR for the officer's audited receipt. Preserve existing eligibility, expected amount, covered-addition question and refusal rules. Split primary/additional applications, not the actual cash. An allowed reversal swaps exactly those receipt legs, restores the affected instrument state and posts no new charge. |
 | R09 | Cancellation/reduction credited to account; `member-credit` and cancellation writers | Move the eligible give-back to the named funding lot: Dr AR (or RP if entitlement already moved there), Cr Credit. Never create both versions. Credit is a liability, not cash paid back. Cancellation tier determines the amount; original method does not choose a new policy. |
@@ -1112,6 +1112,24 @@ at a time. No Payment lock is added to merge. A refund debt's whole reversal (an
 appeal's `release_claim`, a kept late capture, a part to check's dismissal) moves
 its merged-debtor residue the same way, to the owner read under the booking row
 (#5191).
+
+After a merge, everything belongs to the survivor (owner decision, 27 Nov 2026,
+[#5438](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/5438#issuecomment-7201132011)).
+When a refund family's D4 successor was posted before that whole reversal, the
+reversal of the root R05 would leave the merged-away member owing minus what
+was carried on and the survivor's successor owing it. So the whole reversal
+then closes the family on the survivor in one transfer under
+`refund-successor-close|<reversal>|<tip>`: Dr refund payable on every
+successor still owing above 0 (usually the tip alone, but a refund answered on
+a middle successor and later failed leaves part of it there), Cr refund payable
+on the root for their total. Every member of the family nets 0 and the
+merged-away members carry nothing; refund payable moves only between
+the family's own obligations, so no member is paid or charged. With no
+successor, the reversal alone nets 0 and nothing is closed. The refund census
+lists a family left unbalanced before #5438 (`REFUND_PAYABLE_UNBALANCED`, one
+row per family with each member's net and whether it is `repairable`), and the
+owner-run `member-money:refund-reservations --repair-refund-families` closes
+each repairable one the same way, one booking per transaction, idempotently.
 
 A successor is only ever posted for the current owner, from the chain's one
 live tip, with the face the chain still has to collect: the live charge less

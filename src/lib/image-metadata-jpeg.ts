@@ -3,6 +3,7 @@ import {
   EXIF_APP1_PREFIX,
   orientationOnlyExif,
   readExifOrientation,
+  type OrientationReading,
 } from "@/lib/image-metadata-exif";
 
 /**
@@ -13,6 +14,53 @@ import {
  * caller refuses the upload.
  */
 
+/** One step of a JPEG's marker walk: what sits at an offset. */
+type JpegMarker =
+  /** A length-prefixed segment, from its `FF` to `end`. */
+  | { kind: "segment"; marker: number; start: number; end: number }
+  /** Start of scan: entropy-coded picture data follows its header. */
+  | { kind: "scan"; start: number }
+  /** End of image. */
+  | { kind: "end"; start: number }
+  /** Not a marker, a marker with no length, or a length too short to be one. */
+  | { kind: "unwalkable" }
+  /** The bytes end before the marker or its segment does. */
+  | { kind: "truncated" };
+
+/**
+ * The marker at `offset` (#5360): the one step rule `stripJpegMetadata` and
+ * `readJpegOrientation` both walk by. Any run of `FF` fill bytes may precede a
+ * marker (T.81 §B.1.1.2); `start` is the last of them, so the fill is dropped.
+ */
+function jpegMarkerAt(bytes: Buffer, offset: number): JpegMarker {
+  if (offset + 2 > bytes.length) return { kind: "truncated" };
+  if (bytes[offset] !== 0xff) return { kind: "unwalkable" };
+  let start = offset;
+  while (start + 2 < bytes.length && bytes[start + 1] === 0xff) start += 1;
+  const marker = must(bytes[start + 1], "jpegMarkerAt: start within bytes.length");
+  if (marker === 0xd9) return { kind: "end", start };
+  if (marker === 0xda) return { kind: "scan", start };
+  // Markers with no length, or reserved for extensions this does not walk,
+  // cannot be stepped over safely outside a scan: refuse rather than guess.
+  if (marker < 0xc0 || (marker >= 0xd0 && marker <= 0xd8) || (marker >= 0xf0 && marker <= 0xfd)) {
+    return { kind: "unwalkable" };
+  }
+  if (start + 4 > bytes.length) return { kind: "truncated" };
+  const segLen = bytes.readUInt16BE(start + 2);
+  if (segLen < 2) return { kind: "unwalkable" };
+  const end = start + 2 + segLen;
+  if (end > bytes.length) return { kind: "truncated" };
+  return { kind: "segment", marker, start, end };
+}
+
+/** The TIFF data of an EXIF APP1 segment, or `null` for any other segment. */
+function jpegExifTiff(bytes: Buffer, segment: { marker: number; start: number; end: number }): Buffer | null {
+  return segment.marker === 0xe1 &&
+    bytes.toString("latin1", segment.start + 4, segment.start + 10) === EXIF_APP1_PREFIX
+    ? bytes.subarray(segment.start + 10, segment.end)
+    : null;
+}
+
 /**
  * Remove metadata from a JPEG by copying only the colour/rendering marker
  * segments — JFIF (APP0), an ICC-profile APP2, Adobe (APP14) — and the
@@ -21,7 +69,8 @@ import {
  * any of which can carry creator contact info, location or GPS. The parser runs
  * through the entropy-coded scan(s) to the primary EOI and STOPS there, dropping
  * any bytes appended after it — an MPF multi-picture / motion-photo JPEG appends
- * a second image with its own EXIF/GPS. The first EXIF APP1 is replaced by one
+ * a second image with its own EXIF/GPS. The first EXIF APP1 before the first
+ * scan — the one browsers and `readJpegOrientation` read — is replaced by one
  * holding only its Orientation, so a phone portrait keeps its rotation; `FF`
  * fill bytes before a marker are accepted and dropped. Fail-CLOSED: bytes come back
  * ONLY on the primary-EOI-terminated path; any malformed/nonstandard structure
@@ -32,30 +81,30 @@ export function stripJpegMetadata(bytes: Buffer): Buffer | null {
     return null;
   const kept: Buffer[] = [bytes.subarray(0, 2)]; // SOI
   let offset = 2;
-  let orientationWritten = false;
-  while (offset + 2 <= bytes.length) {
-    if (bytes[offset] !== 0xff) return null; // not at a marker
-    // Any run of 0xFF fill bytes may precede a marker (T.81 §B.1.1.2); skip
-    // to the last one, dropping the padding.
-    while (offset + 2 < bytes.length && bytes[offset + 1] === 0xff) offset += 1;
-    const marker = must(bytes[offset + 1], "stripJpegMetadata: offset within bytes.length");
+  // Whether the EXIF APP1 that counts has been passed: the first one, before
+  // the first scan.
+  let exifDecided = false;
+  for (;;) {
+    const step = jpegMarkerAt(bytes, offset);
+    if (step.kind === "truncated" || step.kind === "unwalkable") return null; // fail-closed
 
-    if (marker === 0xd9) {
+    if (step.kind === "end") {
       // Primary EOI: end of the primary image. Emit it and STOP, dropping any
       // appended trailer (MPF / motion-photo secondary image + its EXIF/GPS).
       // This is the ONLY confirmed-clean exit.
-      kept.push(bytes.subarray(offset, offset + 2));
+      kept.push(bytes.subarray(step.start, step.start + 2));
       return Buffer.concat(kept);
     }
 
-    if (marker === 0xda) {
+    if (step.kind === "scan") {
       // Start of scan: copy the SOS header + entropy-coded data up to the next
       // real marker (an 0xff not part of 0xff00 byte-stuffing or an RSTn
       // 0xd0-0xd7), then continue so a following EOI truncates any trailer and a
       // following scan (progressive JPEG) is handled normally.
-      if (offset + 4 > bytes.length) return null;
-      const sosLen = bytes.readUInt16BE(offset + 2);
-      let scan = offset + 2 + sosLen;
+      exifDecided = true;
+      if (step.start + 4 > bytes.length) return null;
+      const sosLen = bytes.readUInt16BE(step.start + 2);
+      let scan = step.start + 2 + sosLen;
       if (scan > bytes.length) return null;
       while (scan + 1 < bytes.length) {
         if (bytes[scan] === 0xff) {
@@ -68,22 +117,14 @@ export function stripJpegMetadata(bytes: Buffer): Buffer | null {
         }
         scan += 1;
       }
-      kept.push(bytes.subarray(offset, scan));
+      kept.push(bytes.subarray(step.start, scan));
       offset = scan;
       continue;
     }
 
-    // Markers with no length, or reserved for extensions this does not walk,
-    // cannot be stepped over safely outside a scan: refuse rather than guess.
-    if (marker < 0xc0 || (marker >= 0xd0 && marker <= 0xd8) || (marker >= 0xf0 && marker <= 0xfd)) {
-      return null;
-    }
-
     // Length-prefixed marker segment (APPn, COM, DQT, DHT, SOFn, DRI, …).
-    if (offset + 4 > bytes.length) return null;
-    const segLen = bytes.readUInt16BE(offset + 2);
-    const segEnd = offset + 2 + segLen;
-    if (segLen < 2 || segEnd > bytes.length) return null; // truncated/invalid
+    const { marker, start, end } = step;
+    const segLen = end - start - 2;
     // Allow-list, not deny-list: metadata lives across many APPn markers (APP1
     // EXIF/XMP, APP13 IPTC/Photoshop, APP12 Ducky, vendor APP3-APP11), any of
     // which can carry creator contact info, location or GPS. Preserve ONLY the
@@ -93,42 +134,38 @@ export function stripJpegMetadata(bytes: Buffer): Buffer | null {
     // APPn and every COM comment. Structural markers (DQT, DHT, SOFn, DRI, …)
     // are not APPn/COM and are always kept.
     const isAppSegment = marker >= 0xe0 && marker <= 0xef;
-    const tag = (text: string) => bytes.toString("latin1", offset + 4, offset + 4 + text.length) === text;
+    const tag = (text: string) => bytes.toString("latin1", start + 4, start + 4 + text.length) === text;
     const isJfif = marker === 0xe0 && segLen >= 16 && tag("JFIF\0");
     const isAdobe = marker === 0xee && segLen >= 14 && tag("Adobe");
     const isIccApp2 = marker === 0xe2 && tag("ICC_PROFILE\0");
     const drop =
       (isAppSegment && !isJfif && !isAdobe && !isIccApp2) || marker === 0xfe; // COM
+    const exifTiff = exifDecided ? null : jpegExifTiff(bytes, step);
     if (isJfif) {
       // JFIF without its optional thumbnail, which can show the uncropped
       // original: the 14 defined bytes with a 0x0 thumbnail.
       kept.push(Buffer.concat([
         Buffer.from([0xff, 0xe0, 0x00, 0x10]),
-        bytes.subarray(offset + 4, offset + 16),
+        bytes.subarray(start + 4, start + 16),
         Buffer.from([0x00, 0x00]),
       ]));
     } else if (isAdobe) {
       // Adobe's 12 defined bytes (tag, version, flags, colour transform) only.
       kept.push(Buffer.concat([
         Buffer.from([0xff, 0xee, 0x00, 0x0e]),
-        bytes.subarray(offset + 4, offset + 16),
+        bytes.subarray(start + 4, start + 16),
       ]));
     } else if (!drop) {
-      kept.push(bytes.subarray(offset, segEnd));
-    } else if (
-      marker === 0xe1 &&
-      !orientationWritten &&
-      bytes.toString("latin1", offset + 4, offset + 10) === EXIF_APP1_PREFIX
-    ) {
-      // The first EXIF APP1 is replaced, in place, by one holding only the
-      // Orientation, so a phone portrait is not turned sideways.
-      orientationWritten = true;
-      const orientation = readExifOrientation(bytes.subarray(offset + 10, segEnd));
+      kept.push(bytes.subarray(start, end));
+    } else if (exifTiff) {
+      // The EXIF APP1 that counts is replaced, in place, by one holding only
+      // the Orientation, so a phone portrait is not turned sideways.
+      exifDecided = true;
+      const orientation = readExifOrientation(exifTiff);
       if (orientation !== null) kept.push(jpegOrientationSegment(orientation));
     }
-    offset = segEnd;
+    offset = end;
   }
-  return null; // no primary EOI found → reject (fail-closed)
 }
 
 function jpegOrientationSegment(orientation: number): Buffer {
@@ -138,4 +175,26 @@ function jpegOrientationSegment(orientation: number): Buffer {
   header.writeUInt16BE(2 + EXIF_APP1_PREFIX.length + tiff.length, 2);
   header.write(EXIF_APP1_PREFIX, 4, "latin1");
   return Buffer.concat([header, tiff]);
+}
+
+/**
+ * The Orientation a JPEG displays with: that of its first EXIF APP1 before the
+ * first scan, the one `stripJpegMetadata` keeps (#5360), walked by the same
+ * `jpegMarkerAt`. Only the start of the file is needed; `"not-reached"` when
+ * `bytes` end before that walk does. `null` for none, or a structure it cannot
+ * walk.
+ */
+export function readJpegOrientation(bytes: Buffer): OrientationReading {
+  if (bytes.length < 2 || bytes[0] !== 0xff || bytes[1] !== 0xd8) return null;
+  let offset = 2;
+  for (;;) {
+    const step = jpegMarkerAt(bytes, offset);
+    if (step.kind === "truncated") return "not-reached";
+    // A scan, the end of the image or a structure the cleaner refuses: no
+    // EXIF before it that counts.
+    if (step.kind !== "segment") return null;
+    const exifTiff = jpegExifTiff(bytes, step);
+    if (exifTiff) return readExifOrientation(exifTiff);
+    offset = step.end;
+  }
 }

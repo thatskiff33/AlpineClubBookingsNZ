@@ -54,7 +54,7 @@ jobs:
   # runner job below, instead of each job building the image (10 min) and
   # running the demo seed (5 min) for itself. Both run in parallel. Artifacts
   # rather than GHCR, because a fork's pull request cannot push packages.
-  # Neither is a required check. A failure here skips shards 2 and 3, and the
+  # Neither is a required check. A failure here skips shards 2 to 4, and the
   # two required jobs, which wait for these artifacts in a step rather than a
   # `needs:`, fail at once on it (scripts/ci/wait-for-run-artifacts.mjs).
   e2e-image:
@@ -258,7 +258,7 @@ jobs:
         run: bash scripts/e2e-stack.sh down
 
   # Required check (branch protection). It runs shard 1 of the single-lodge
-  # suite itself, then passes only if shards 2 and 3 passed too. It may not
+  # suite itself, then passes only if shards 2 to 4 passed too. It may not
   # use `needs:` (a skipped required check counts as passing), so the run
   # action waits for this run's image and database artifacts in a step,
   # failing at once if their jobs fail. An idle polling gate per check held a
@@ -277,9 +277,10 @@ jobs:
       STRIPE_TEST_SECRET_KEY: ${{ secrets.STRIPE_TEST_SECRET_KEY }}
       STRIPE_TEST_PUBLISHABLE_KEY: ${{ secrets.STRIPE_TEST_PUBLISHABLE_KEY }}
       APP_IMAGE: tacbookings-e2e-app:ci
-      # The first third of the `chromium` spec files, with `pre-setup`
-      # (scripts/ci/e2e-spec-shard.mjs, playwright.config.ts).
-      E2E_SHARD: "1/3"
+      # One quarter of the `chromium` spec files, with `mobile` and
+      # `pre-setup` (scripts/ci/e2e-spec-shard.mjs, playwright.config.ts).
+      # Four shards since #5671: the slowest shard sets when this check ends.
+      E2E_SHARD: "1/4"
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -326,16 +327,16 @@ jobs:
       # uses). `--from 2`: this job ran shard 1 itself. The wait is the
       # runner queue a shard can sit in (25 minutes, run 40248216639) plus
       # `e2e-shard`'s own `timeout-minutes` (#5222).
-      - name: Require shards 2 and 3 to pass
+      - name: Require shards 2 to 4 to pass
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: node scripts/ci/require-test-shards.mjs --label "E2E shard" --count 3 --from 2 --max-queue-minutes 25 --max-run-minutes 45 --upstream "E2E app image" --upstream "E2E seeded database"
+        run: node scripts/ci/require-test-shards.mjs --label "E2E shard" --count 4 --from 2 --max-queue-minutes 25 --max-run-minutes 45 --upstream "E2E app image" --upstream "E2E seeded database"
 
-  # Shards 2 and 3 of the single-lodge suite, each on its own stack and
+  # Shards 2 to 4 of the single-lodge suite, each on its own stack and
   # database. Workers stay at one per stack: specs share seeded personas and
   # assert on lodge capacity. Not required checks: `Playwright E2E` is.
   e2e-shard:
-    name: E2E shard (${{ matrix.shard }}/3)
+    name: E2E shard (${{ matrix.shard }}/4)
     needs: [e2e-image, e2e-db]
     runs-on: ubuntu-26.04
     timeout-minutes: 45
@@ -345,11 +346,12 @@ jobs:
         shard:
           - 2
           - 3
+          - 4
     env:
       STRIPE_TEST_SECRET_KEY: ${{ secrets.STRIPE_TEST_SECRET_KEY }}
       STRIPE_TEST_PUBLISHABLE_KEY: ${{ secrets.STRIPE_TEST_PUBLISHABLE_KEY }}
       APP_IMAGE: tacbookings-e2e-app:ci
-      E2E_SHARD: ${{ matrix.shard }}/3
+      E2E_SHARD: ${{ matrix.shard }}/4
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
