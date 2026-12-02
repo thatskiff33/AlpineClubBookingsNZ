@@ -54,7 +54,7 @@ export interface AdminDigestServerVersion {
   server: string;
 }
 
-const ALPINE_SERVER_SETUP_PATH = "/admin/alpine-server/setup";
+const ALPINE_SERVER_SETUP_PATH = adminHref("alpine-server-setup");
 
 function serverVersionEntry(version: AdminDigestServerVersion): string {
   return (
