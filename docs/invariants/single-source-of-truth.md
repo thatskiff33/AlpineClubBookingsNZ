@@ -310,7 +310,8 @@ clears the previous query's rows and totals, and offers **Try again**. #4961.
   nights. A failure after a filter change used to leave the previous search's
   rows under the new filters, which is the same defect.
 - **Try again keeps focus.** The button is `aria-disabled`, never `disabled`,
-  and the page keeps the error mounted while the retry runs.
+  and the page keeps the error mounted while the retry runs. A successful
+  retry hands focus back to the page's main region.
 - **A census keeps it one.** `admin-load-error-census.test.ts` fails if a file
   imports the component without being listed, or a listed empty state is no
   longer behind its load-error gate. `admin-list-load-failure.test.tsx` proves

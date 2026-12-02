@@ -1,9 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { captureFocusReturn, returnFocus, type FocusReturnAnchor } from "@/hooks/use-scroll-to-feedback";
 
 /**
  * The third outcome of an admin read: not "rows" and not "no rows", but "we
@@ -27,6 +28,14 @@ import { Button } from "@/components/ui/button";
  * says "Trying again." and then that it still could not be loaded. A page must
  * keep this mounted while its retry is in flight: it clears its error only when
  * the read succeeds, and must not swap to a "Loading..." branch meanwhile.
+ *
+ * A successful retry unmounts this with the button that held focus, which would
+ * leave a keyboard or screen-reader user on `<body>` (#5361, PR #5658 review).
+ * So the click records where focus was, as every in-place action does
+ * (`captureFocusReturn`), and the unmount hands it back through `returnFocus`:
+ * to the section or main region around the button, since the button is gone.
+ * `returnFocus` moves nothing when focus is anywhere else, so a page that
+ * placed focus itself, or a user who moved on, is left alone.
  */
 export function AdminLoadError({
   title,
@@ -49,9 +58,19 @@ export function AdminLoadError({
   // settled: on success the page clears its error and unmounts it.
   const [retry, setRetry] = useState<"idle" | "running" | "failed">("idle");
   const running = retry === "running";
+  const anchorRef = useRef<FocusReturnAnchor | null>(null);
+  useEffect(
+    () => () => {
+      const anchor = anchorRef.current;
+      anchorRef.current = null;
+      returnFocus(anchor);
+    },
+    [],
+  );
 
   async function handleRetry() {
     if (running) return;
+    anchorRef.current = captureFocusReturn();
     setRetry("running");
     try {
       await onRetry();

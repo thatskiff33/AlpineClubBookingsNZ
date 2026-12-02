@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { AdminLoadError } from "@/components/admin/admin-load-error";
@@ -60,5 +61,64 @@ describe("AdminLoadError retry", () => {
   it("keeps the status region mounted but empty before any retry, so the first announcement is not dropped", () => {
     render(<AdminLoadError title="Things could not be loaded" message="Because." onRetry={() => undefined} />);
     expect(screen.getByRole("status")).toBeEmptyDOMElement();
+  });
+
+  // A successful retry unmounts the alert with the button that held focus.
+  function Page({ read, children }: { read: Promise<void>; children?: React.ReactNode }) {
+    const [failed, setFailed] = useState(true);
+    return (
+      <main>
+        <h1>Queue</h1>
+        {failed ? (
+          <AdminLoadError
+            title="Things could not be loaded"
+            message="Because."
+            onRetry={async () => {
+              await read;
+              setFailed(false);
+            }}
+          />
+        ) : (
+          <p>The list</p>
+        )}
+        {children}
+      </main>
+    );
+  }
+
+  it("hands focus back to the page's main region when a successful retry removes the button", async () => {
+    const read = deferred();
+    render(<Page read={read.promise} />);
+    const button = screen.getByRole("button", { name: "Try again" });
+    button.focus();
+    fireEvent.click(button);
+    expect(button).toHaveFocus();
+
+    await act(async () => { read.settle(); await read.promise; });
+    expect(screen.getByText("The list")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
+    expect(screen.getByRole("main")).toHaveFocus();
+  });
+
+  it("moves nothing when focus has gone somewhere else by the time the retry succeeds", async () => {
+    const read = deferred();
+    render(
+      <Page read={read.promise}>
+        <button type="button">Elsewhere</button>
+      </Page>,
+    );
+    const button = screen.getByRole("button", { name: "Try again" });
+    button.focus();
+    fireEvent.click(button);
+    screen.getByRole("button", { name: "Elsewhere" }).focus();
+
+    await act(async () => { read.settle(); await read.promise; });
+    expect(screen.getByRole("button", { name: "Elsewhere" })).toHaveFocus();
+  });
+
+  it("moves nothing when the alert goes without a retry (the officer moved page)", () => {
+    const { unmount } = render(<Page read={Promise.resolve()} />);
+    unmount();
+    expect(document.body).toHaveFocus();
   });
 });

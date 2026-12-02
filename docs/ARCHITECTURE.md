@@ -2034,16 +2034,17 @@ received, and every failed list read is reported with `fail` and said in place
 of the rows by the shared `AdminLoadError` with a Try again, so a failed read
 or refresh never leaves rows the screen could not read, or the officer without
 a way to read again (#5361; the one exception, a refresh straight after a
-recorded decision, is stated on the hook; membership cancellations keeps its
-Refresh button in place of Try again), the pager stays mounted through a
+recorded decision, is stated on the hook), the pager stays mounted through a
 read so keyboard focus survives a page change, and a focused `bookingId=` /
 `requestId=` link pins its record when it is off the page (approvals, change
 requests and public requests, the queues that read a record by id). The
 policy exceptions queue merges two tables, so it counts each and reads each only
 to the end of the page asked for: its total is exact.
 `admin-queue-pagination-census.test.ts` fails a client file that reads a capped
-queue route without the hook and the pager, or that renders rows other than
-through `rowsFor`. The other paged admin lists
+queue route without the hook and the pager, or that renders its list from state
+rather than the hook's `rowsFor` rows: the state behind `rowsFor`'s argument, or
+a `useState` list of its own, used as a list in the render. It does not follow a
+row list handed to a child by property, or read outside the screen's own file. The other paged admin lists
 (bookings, members, payments, subscriptions, waitlist, audit log, Xero inbound
 events and operations, promo redemptions) page through their own state rather
 than the hook, show the range line once the list has more than one page, and
