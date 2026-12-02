@@ -21,10 +21,9 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
 import {
-  ForbiddenSaveError,
+  saveRefusalFromResponse,
   useSectionEditState,
 } from "@/hooks/use-section-edit-state";
-import { apiRefusalFromResponse } from "@/lib/api-error-message";
 
 const LOAD_FALLBACK = "Failed to load these settings";
 const SAVE_FALLBACK = "Failed to save";
@@ -76,10 +75,7 @@ export function MaintenanceSettingsSection({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(draft),
       });
-      if (!res.ok) {
-        if (res.status === 403) throw new ForbiddenSaveError();
-        throw await apiRefusalFromResponse(res, SAVE_FALLBACK);
-      }
+      if (!res.ok) throw await saveRefusalFromResponse(res, SAVE_FALLBACK);
       return ((await res.json()) as { settings: Draft }).settings;
     },
     successMessage: "Maintenance report settings saved",

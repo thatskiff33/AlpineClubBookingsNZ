@@ -1919,20 +1919,26 @@ input rather than clamping it, so the client value always matches storage. The
 same shortcut against a normalising route would silently diverge. Each card
 keeps its own `save` callback — the
 GET-fresh-then-merge step above, multi-endpoint writes, and per-endpoint failure
-copy all stay local — and throws what the hook's `saveRefusalFromResponse` returns for a refused save.
-That helper returns a `ForbiddenSaveError`, which maps to the shared
-`ADMIN_FORBIDDEN_SAVE_REASON` copy, or the
-route's own worded 403 ("Two-factor verification required") when it carries
-one: only the bare word "Forbidden" or an unreadable body, such as a proxy's
-HTML page, becomes the shared copy (`wordedForbiddenRefusal`).
-A new card uses `saveRefusalFromResponse` and nothing else for a refused save: its callback
-throws what `saveRefusalFromResponse` returns for every non-2xx reply. It does
-not test for a 403 and throw `ForbiddenSaveError` itself, which shows the shared
-copy even when the server sent a more useful sentence; a card that still does
-is not a model to copy (#5347). Any other sentence the
-officer should read is thrown as an `ApiRefusalError`
-(`src/lib/api-error-message.ts`; `apiRefusalFromResponse` reads a route's
-refusal into one). Everything else (a request that never got an answer, an
+copy all stay local — and throws what the hook's `saveRefusalFromResponse`
+returns for every non-2xx reply. That is the only reading of a refused save: a
+403 keeps the route's own worded refusal ("Two-factor verification required"),
+and only the bare word "Forbidden" or an unreadable body, such as a proxy's
+HTML page, becomes the shared `ADMIN_FORBIDDEN_SAVE_REASON` copy
+(`wordedForbiddenRefusal`). A refused `load` throws what
+`loadRefusalFromResponse(res, fallback, viewForbiddenReason)` returns: the same
+rule, except that a bare or unreadable 403 shows the card's own sentence about
+viewing it, never the raw word "Forbidden". Every other status follows one rule
+in both helpers: a 4xx shows the route's JSON `error` sentence, and a 5xx or a
+reply with no readable sentence shows the fallback the card passed (#5347). A
+card whose reply needs status-specific copy of its own (the allocation
+preferences card's module-off, signed-out and not-found sentences) parses the
+body once, handles those, and hands the rest to `saveRefusalFromBody` or
+`loadRefusalFromBody`. The error a bare 403 becomes is not exported, so a card
+cannot throw it itself, and `section-edit-refusal-census.test.ts` refuses, in
+any file using the hook, a 403 status test that skips these helpers,
+`apiRefusalFromResponse` and the shared reason named directly. Any other
+sentence the officer should read is thrown as an `ApiRefusalError`
+(`src/lib/api-error-message.ts`). Everything else (a request that never got an answer, an
 unreadable body, a bug) shows the section's required `saveErrorFallback`, and
 its `loadErrorFallback` when it has a `load`, never the browser's own words such
 as "Failed to fetch" (#4976). Feedback rendering stays

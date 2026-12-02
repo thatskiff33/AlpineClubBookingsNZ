@@ -15,7 +15,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
-import { ForbiddenSaveError, useSectionEditState } from "@/hooks/use-section-edit-state";
+import { saveRefusalFromResponse, useSectionEditState } from "@/hooks/use-section-edit-state";
 import { BOOKING_RETENTION_FIELDS, DEFAULT_PRIVACY_RETENTION_SETTINGS, MEMBERSHIP_RETENTION_FIELDS, privacyRetentionSettingsSchema, type PrivacyRetentionSettingsValues } from "@/lib/privacy-retention-shared";
 import { formatClubInstantDate, formatStayDateOrNull, parseInstant } from "@/lib/club-time";
 
@@ -89,8 +89,7 @@ export function PrivacyRetentionClient({ page, memberCursors = [] }: { page: num
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(draft),
       });
-      if (response.status === 403) throw new ForbiddenSaveError();
-      if (!response.ok) throw new Error(SAVE_FALLBACK);
+      if (!response.ok) throw await saveRefusalFromResponse(response, SAVE_FALLBACK);
       const saved = await response.json() as { settings: PrivacyRetentionSettingsValues };
       window.dispatchEvent(new Event(SENTRY_REPLAY_POLICY_CHANGED));
       setPayload(null);

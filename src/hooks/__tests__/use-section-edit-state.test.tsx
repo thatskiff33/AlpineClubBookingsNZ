@@ -26,7 +26,9 @@ import {
 } from "@/lib/__tests__/helpers/focus";
 import { ApiRefusalError } from "@/lib/api-error-message";
 import {
-  ForbiddenSaveError,
+  loadRefusalFromResponse,
+  saveErrorMessage,
+  saveRefusalFromBody,
   saveRefusalFromResponse,
   useSectionEditState,
 } from "../use-section-edit-state";
@@ -236,9 +238,9 @@ describe("useSectionEditState", () => {
     expect(result.current.success).toBe("On.");
   });
 
-  it("maps ForbiddenSaveError to the shared 403 copy and stays in edit mode", async () => {
-    const save = vi.fn(async () => {
-      throw new ForbiddenSaveError();
+  it("maps a bare 403 refusal to the shared 403 copy and stays in edit mode", async () => {
+    const save = vi.fn(async (): Promise<Draft> => {
+      throw saveRefusalFromBody(403, { error: "Forbidden" }, "Save failed.");
     });
     const { result } = renderSection({ save });
 
@@ -903,7 +905,8 @@ describe("saveRefusalFromResponse (ALP-749)", () => {
 
   it("reads an HTML 403 as the shared permission refusal", async () => {
     const err = await saveRefusalFromResponse(htmlPage(403), SAVE_FALLBACK);
-    expect(err).toBeInstanceOf(ForbiddenSaveError);
+    expect(err).not.toBeInstanceOf(ApiRefusalError);
+    expect(saveErrorMessage(err, SAVE_FALLBACK)).toBe(ADMIN_FORBIDDEN_SAVE_REASON);
   });
 
   it("reads the bare word Forbidden as the shared permission refusal", async () => {
@@ -911,7 +914,7 @@ describe("saveRefusalFromResponse (ALP-749)", () => {
       Response.json({ error: "Forbidden" }, { status: 403 }),
       SAVE_FALLBACK,
     );
-    expect(err).toBeInstanceOf(ForbiddenSaveError);
+    expect(saveErrorMessage(err, SAVE_FALLBACK)).toBe(ADMIN_FORBIDDEN_SAVE_REASON);
   });
 
   it("keeps a worded JSON 403's own sentence", async () => {
@@ -920,8 +923,7 @@ describe("saveRefusalFromResponse (ALP-749)", () => {
       SAVE_FALLBACK,
     );
     expect(err).toBeInstanceOf(ApiRefusalError);
-    expect(err).not.toBeInstanceOf(ForbiddenSaveError);
-    expect(err.message).toBe("Two-factor verification required");
+    expect(saveErrorMessage(err, SAVE_FALLBACK)).toBe("Two-factor verification required");
   });
 
   it("reads an HTML 5xx as the fallback, never the page's text", async () => {
@@ -930,12 +932,84 @@ describe("saveRefusalFromResponse (ALP-749)", () => {
     expect(err.message).toBe(SAVE_FALLBACK);
   });
 
-  it("keeps a JSON 5xx's own error sentence", async () => {
+  // One rule for every refusal that is not a 403 (#5347): a 4xx keeps the
+  // route's JSON sentence, a 5xx never shows the server's text.
+  it("keeps a JSON 4xx's own error sentence", async () => {
+    const err = await saveRefusalFromResponse(
+      Response.json({ error: "Name is required" }, { status: 400 }),
+      SAVE_FALLBACK,
+    );
+    expect(err).toBeInstanceOf(ApiRefusalError);
+    expect(err.message).toBe("Name is required");
+  });
+
+  it("reads a JSON 4xx with no sentence as the fallback", async () => {
+    const err = await saveRefusalFromResponse(
+      Response.json({ ok: false }, { status: 409 }),
+      SAVE_FALLBACK,
+    );
+    expect(err.message).toBe(SAVE_FALLBACK);
+  });
+
+  it("reads a JSON 5xx as the fallback, never the server's own text", async () => {
     const err = await saveRefusalFromResponse(
       Response.json({ error: "Settings store unavailable" }, { status: 500 }),
       SAVE_FALLBACK,
     );
     expect(err).toBeInstanceOf(ApiRefusalError);
-    expect(err.message).toBe("Settings store unavailable");
+    expect(err.message).toBe(SAVE_FALLBACK);
+  });
+});
+
+describe("loadRefusalFromResponse (#5347)", () => {
+  const VIEW_FORBIDDEN = "Your admin role cannot view these settings.";
+  const htmlPage = (status: number) =>
+    new Response("<!DOCTYPE html><html><body>Forbidden</body></html>", {
+      status,
+      headers: { "Content-Type": "text/html" },
+    });
+
+  it("reads the bare word Forbidden as the card's view-forbidden sentence", async () => {
+    const err = await loadRefusalFromResponse(
+      Response.json({ error: "Forbidden" }, { status: 403 }),
+      LOAD_FALLBACK,
+      VIEW_FORBIDDEN,
+    );
+    expect(err).toBeInstanceOf(ApiRefusalError);
+    expect(err.message).toBe(VIEW_FORBIDDEN);
+  });
+
+  it("reads an HTML 403 as the card's view-forbidden sentence", async () => {
+    const err = await loadRefusalFromResponse(htmlPage(403), LOAD_FALLBACK, VIEW_FORBIDDEN);
+    expect(err.message).toBe(VIEW_FORBIDDEN);
+  });
+
+  it("keeps a worded JSON 403's own sentence", async () => {
+    const err = await loadRefusalFromResponse(
+      Response.json({ error: "Two-factor verification required" }, { status: 403 }),
+      LOAD_FALLBACK,
+      VIEW_FORBIDDEN,
+    );
+    expect(err.message).toBe("Two-factor verification required");
+  });
+
+  it("reads an HTML 5xx as the load fallback", async () => {
+    const err = await loadRefusalFromResponse(htmlPage(502), LOAD_FALLBACK, VIEW_FORBIDDEN);
+    expect(err.message).toBe(LOAD_FALLBACK);
+  });
+
+  it("reads a JSON 5xx as the load fallback and keeps a JSON 4xx's sentence", async () => {
+    const fault = await loadRefusalFromResponse(
+      Response.json({ error: "connect ECONNREFUSED" }, { status: 503 }),
+      LOAD_FALLBACK,
+      VIEW_FORBIDDEN,
+    );
+    expect(fault.message).toBe(LOAD_FALLBACK);
+    const refused = await loadRefusalFromResponse(
+      Response.json({ error: "Choose a lodge first" }, { status: 400 }),
+      LOAD_FALLBACK,
+      VIEW_FORBIDDEN,
+    );
+    expect(refused.message).toBe("Choose a lodge first");
   });
 });

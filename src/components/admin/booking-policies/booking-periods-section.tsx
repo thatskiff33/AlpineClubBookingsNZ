@@ -24,10 +24,10 @@ import {
 } from "./policy-scope-select"
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access"
 import {
-  ForbiddenSaveError,
+  saveRefusalFromResponse,
   useSectionEditState,
 } from "@/hooks/use-section-edit-state"
-import { ApiRefusalError, apiRefusalFromResponse } from "@/lib/api-error-message"
+import { ApiRefusalError } from "@/lib/api-error-message"
 import {
   AdminViewOnlySectionBanner,
   ViewOnlyActionButton,
@@ -371,10 +371,7 @@ export function BookingPeriodsSection() {
           ...(editingPeriodId ? {} : scopeLodgeId ? { lodgeId: scopeLodgeId } : {}),
         }),
       })
-      if (!res.ok) {
-        if (res.status === 403) throw new ForbiddenSaveError()
-        throw await apiRefusalFromResponse(res, SAVE_PERIOD_FALLBACK)
-      }
+      if (!res.ok) throw await saveRefusalFromResponse(res, SAVE_PERIOD_FALLBACK)
       const wasEditing = editingPeriodId !== null
       // Parse the SERVER row into the re-seed value BEFORE closing the form, so
       // a malformed response surfaces as a save error rather than after a

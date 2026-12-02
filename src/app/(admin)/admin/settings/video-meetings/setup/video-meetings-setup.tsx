@@ -32,10 +32,9 @@ import {
   ADMIN_FULL_ADMIN_ONLY_ACTION_REASON,
 } from "@/hooks/use-admin-area-edit-access";
 import {
-  ForbiddenSaveError,
+  saveRefusalFromResponse,
   useSectionEditState,
 } from "@/hooks/use-section-edit-state";
-import { ApiRefusalError, apiErrorMessageFromBody } from "@/lib/api-error-message";
 // `mirotalk-settings-shared`, never `mirotalk-config`: the latter is
 // `server-only`, and importing a VALUE from it here fails `pnpm run build` with
 // "'server-only' cannot be imported from a Client Component module". See that
@@ -212,12 +211,8 @@ export function VideoMeetingsSetup({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(draft),
       });
-      if (res.status === 403) throw new ForbiddenSaveError();
-      const data = await res.json().catch(() => null);
-      if (!res.ok) {
-        throw new ApiRefusalError(apiErrorMessageFromBody(data, SAVE_FALLBACK));
-      }
-      const payload = data as SettingsPayload;
+      if (!res.ok) throw await saveRefusalFromResponse(res, SAVE_FALLBACK);
+      const payload = (await res.json()) as SettingsPayload;
       setStatus(payload.status);
       setSettingsUpdatedAt(payload.settingsUpdatedAt);
       // Moving the address drops the stored host sign-in, because those values
