@@ -591,15 +591,51 @@ async function paymentTotals(): Promise<{ amountCents: number; refundedAmountCen
     // anything, so it raises its card shortfall's part to check (#4097): its plain hand-back is raised only for a
     // payment marked paid by hand (which turns the payment into a bank one), a dispute (which needs a Stripe charge),
     // or an organiser who paid by bank, none of which a card payment Stripe has no record of can be. Mark paid back
-    // closes it, its receipt in Stripe clearing paying the refund payable in full.
+    // closes it, its receipt in Stripe clearing paying the refund payable in full. PR #5650 review: the raise writes no
+    // row and no receipt (a part to check may be dismissed); the close writes both (`applyLocalRefundAllocation`).
     it("a paid cancel's hand-back on it, raised by the real cancel, closes too", async () => {
       await seed("NO_STRIPE_RECORD", { journaled: true });
       await cancel();
       const task = await prisma.manualRefundTask.findFirstOrThrow({ where: { bookingId: BOOKING, status: "OPEN" } });
       expect(task).toMatchObject({ amountCents: 20_000, occurrenceKey: handBackKeys.cancelCardShortfallOccurrenceKey(BOOKING, "check") });
+      expect(await prisma.paymentTransaction.count({ where: { paymentId: PAYMENT } })).toBe(0);
+      expect(await prisma.memberMoneyLine.count({ where: { bookingId: BOOKING, account: "STRIPE_CLEARING" } })).toBe(0);
       expect(await markPaidBack()).toBe(task.id);
+      expect(await prisma.paymentTransaction.findMany({ where: { paymentId: PAYMENT }, select: { kind: true, source: true, stripePaymentIntentId: true, status: true, amountCents: true, refundedAmountCents: true } }))
+        .toEqual([{ kind: "PRIMARY", source: "STRIPE", stripePaymentIntentId: null, status: "REFUNDED", amountCents: 20_000, refundedAmountCents: 20_000 }]);
       await paidBackOnce(task.id, 20_000);
       await journalCleared(task.id, 20_000);
+    });
+
+    // PR #5650 review: a part to check dismissed records no money. Its raise wrote no row and no receipt, so the
+    // journal is left as it was before the raise. It is the one journal hand-back an officer may dismiss
+    // (`journalHandBackDismissal`, owner decision of 14 Nov 2026).
+    it("a paid cancel's part to check dismissed records no payment row, no receipt and no refund", async () => {
+      await seed("NO_STRIPE_RECORD", { journaled: true });
+      await cancel();
+      const task = await prisma.manualRefundTask.findFirstOrThrow({ where: { bookingId: BOOKING, status: "OPEN" } });
+      expect(task).toMatchObject({ amountCents: 20_000, occurrenceKey: handBackKeys.cancelCardShortfallOccurrenceKey(BOOKING, "check") });
+      await resolution.resolveManualRefundTask({ taskId: task.id, resolution: "dismissed", note: "The member already has it",
+        actingMemberId: OFFICER, recordedNightPrices: null }, CLUB_FORMAT_TEST);
+      expect(await prisma.manualRefundTask.findUniqueOrThrow({ where: { id: task.id } })).toMatchObject({ status: "DISMISSED" });
+      // MUTATION: seeding at the cancel's raise leaves a $200 intentless row here, and its receipt collected against a
+      // $0 charge (OVER_COLLECTED in the census below).
+      expect(await prisma.paymentTransaction.count({ where: { paymentId: PAYMENT } })).toBe(0);
+      expect(await prisma.memberMoneyLine.count({ where: { bookingId: BOOKING, account: "STRIPE_CLEARING" } })).toBe(0);
+      expect(await prisma.$transaction((tx) => money.readBookingReceiptCensus(tx, PAYMENT))).toEqual([]);
+      expect(await paymentTotals()).toEqual({ amountCents: 20_000, refundedAmountCents: 0 });
+      await ledgerRows.reconcilePaymentAggregates({ paymentId: PAYMENT });
+      expect(await paymentTotals()).toEqual({ amountCents: 20_000, refundedAmountCents: 0 });
+      expect(await prisma.bookingLedgerLine.count({ where: { bookingId: BOOKING, kind: "BANK_REFUND" } })).toBe(0);
+      // The journal: the $200 refund debt withdrawn in full, nothing funded or paid against it, and conservation clean.
+      const signed = (lines: Array<{ side: string; amountCents: number }>) => lines.reduce((sum, line) => sum + (line.side === "DEBIT" ? line.amountCents : -line.amountCents), 0);
+      const payable = await prisma.memberMoneyLine.findMany({ where: { bookingId: BOOKING, account: "REFUND_PAYABLE" }, select: { side: true, amountCents: true } });
+      expect(payable.filter((line) => line.side === "CREDIT").map((line) => line.amountCents)).toEqual([20_000]);
+      expect(signed(payable)).toBe(0);
+      const state = await prisma.$transaction((tx) => application.readMemberMoneyApplicationState(tx, BOOKING));
+      const r05 = applicationState.memberMoneyApplicationTotals(state).families.get(money.memberMoneyEventKeys.refundObligation("hand-back", task.id));
+      expect({ funded: r05?.funded ?? 0, paid: r05?.paid ?? 0 }).toEqual({ funded: 0, paid: 0 });
+      expect(applicationState.memberMoneyConservationProblems(state)).toEqual([]);
     });
 
     // PR #5650 review: two edits' hand-backs raised on one payment write its intentless row, and its receipt, once.
@@ -662,9 +698,16 @@ async function paymentTotals(): Promise<{ amountCents: number; refundedAmountCen
       expect(await prisma.manualRefundTask.findUniqueOrThrow({ where: { id: taskId } })).toMatchObject({ status: "COMPLETED" });
       expect(await prisma.bookingLedgerLine.findMany({ where: { bookingId: BOOKING, kind: "BANK_REFUND" }, select: { amountCents: true } }))
         .toEqual([{ amountCents: -refundCents }]);
-      // PR #5650 review (item 1): the raise (the cancel's too) recorded the $200, so the capture is counted beside it.
-      expect(await paymentTotals()).toEqual({ amountCents: 45_000, refundedAmountCents: refundCents });
-      expect((await prisma.paymentTransaction.findUniqueOrThrow({ where: { id: ADDITIONAL } })).refundedAmountCents).toBe(0);
+      if (raisedBy === "an edit") {
+        // PR #5650 review (item 1): the edit's raise recorded the $200, so the capture is counted beside it.
+        expect(await paymentTotals()).toEqual({ amountCents: 45_000, refundedAmountCents: refundCents });
+        expect((await prisma.paymentTransaction.findUniqueOrThrow({ where: { id: ADDITIONAL } })).refundedAmountCents).toBe(0);
+      } else {
+        // PR #5650 review: a part to check gets its row only at its close, so a card captured before the close drops the
+        // $200 from the recount and the close lands on that card (`INV-PAY-171` Limits, #5665), as for an older task.
+        expect(await paymentTotals()).toEqual({ amountCents: 25_000, refundedAmountCents: refundCents });
+        expect((await prisma.paymentTransaction.findUniqueOrThrow({ where: { id: ADDITIONAL } })).refundedAmountCents).toBe(refundCents);
+      }
     });
 
     /*

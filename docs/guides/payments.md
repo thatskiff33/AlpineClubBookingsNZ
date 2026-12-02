@@ -292,15 +292,19 @@ task, then record the refund in Xero against the change's credit note. In the
 club's books the money the member first paid shows in Stripe clearing with no
 Stripe payment to match it, so the clearing report lists it for the treasurer
 to match by hand.
-Once a refund task has been raised on such a booking, a later card payment is
-counted beside the first one, and marking the task paid back still works.
+Once a change's refund task has been raised on such a booking, a later card
+payment is counted beside the first one, and marking the task paid back still
+works. A cancellation's refund task on such a booking is one to check before
+paying: the money is recorded only when it is marked paid back, so dismissing
+it records nothing.
 Three limits remain:
 
-- A refund task raised before this release has no record of the money it is
-  for, so the two sentences above do not hold for it: if the booking takes a
-  card payment before the task is closed, marking it paid back can be refused,
-  or the refund can be recorded against the new payment. Close such tasks
-  before the booking takes another card payment
+- A refund task raised before this release, and a cancellation's task to
+  check, has no record of the money it is for until it is closed, so the
+  first sentence above does not hold for it: if the booking takes a card
+  payment before the task is closed, marking it paid back can be refused, or
+  the refund can be recorded against the new payment. Close such tasks before
+  the booking takes another card payment
   ([#5665](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/5665)).
 
 - If such a booking takes another payment (a card payment, or a credit release

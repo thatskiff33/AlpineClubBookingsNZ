@@ -4854,26 +4854,27 @@ edit's by-hand refund).
 - **A by-hand refund on a card payment with no card to refund closes by Mark
   paid back, and shows once in each record** (#5290, owner decision of 22 Nov
   2026): an edit's or a cancellation's hand-back, and a guest removal's, date
-  change's or batch edit's account credit. One rule says there is no card:
-  `bookingHasCardToRefund`.
+  change's or batch edit's account credit. `bookingHasCardToRefund` alone says
+  there is no card.
 - **The payment.** `seedUnevidencedCardCapture`, the one writer, records a
-  succeeded card payment with no captured rows as one captured card row naming
-  no intent, under the Payment lock. The hand-back's raise calls it, so a later
-  card capture counts beside that money; the close takes the refund off
-  non-card rows first. An allocation given a journal calls it for older tasks
-  and an edit taken as account credit; without one such a payment is refused.
-- **The journal.** The row's receipt posts with it, keyed by its row, in Stripe
+  succeeded card payment with no captured rows as one captured intentless card
+  row, under the Payment lock. An edit hand-back's raise calls it, so a later
+  card capture counts beside it; the close takes the refund off non-card rows
+  first. An allocation given a journal calls it for older tasks, an edit taken
+  as account credit and a cancellation's part to check, whose dismissal records
+  no money; without one such a payment is refused.
+- **The journal.** Its receipt posts with it, keyed by the row, in Stripe
   clearing for matching. Its first poster collects what the charge still owes;
   R14 is funded from the rest. An allocation catches receipts up only on a
   payment holding such a row.
 - **The booking ledger.** The completion posts one `BANK_REFUND` line where
-  the raise recorded no card to refund (`readNoCardRefundAtRaise`), whatever
-  was captured since. A dispute-held hand-back recorded a card: none. Older
-  tasks read the live rule.
-- **Limits.** The receipt is dated when the row is written. A row captured
-  before any hand-back is raised, or before an older task (no row) is closed,
-  still drops the unrecorded money from the recount (#5665). Account credit
-  refuses on such a payment for a cancellation (#5661) and an edit review.
+  the raise recorded no card (`readNoCardRefundAtRaise`), whatever was
+  captured since. A dispute-held hand-back recorded a card: none. Older tasks
+  read the live rule.
+- **Limits.** The receipt is dated when the row is written. A card captured
+  before a hand-back's raise, or a rowless task's close (older, part to
+  check), still drops the unrecorded money from the recount (#5665). Account
+  credit refuses there for a cancellation (#5661) and an edit review.
 - No new lock, key or order (`INV-LOCK-001` through `INV-LOCK-003`).
 - Proven by `edit-hand-back-no-stripe-record.test.ts`,
   `member-money-receipts.test.ts`, `member-money-capture-writer-census.test.ts`,

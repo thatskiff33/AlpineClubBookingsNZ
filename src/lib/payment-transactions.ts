@@ -258,8 +258,8 @@ export function legacyBackfillRows(
 }
 
 /**
- * #5290 (`INV-PAY-171`): the row a refund task's raise writes (or, for a task
- * raised before that, the refund allocation at its close) for a succeeded
+ * #5290 (`INV-PAY-171`): the row an edit hand-back's raise writes (or the
+ * refund allocation, at the close of a task with no row) for a succeeded
  * card payment with no captured rows, else null: captured, PRIMARY, no intent,
  * the payment's own figures. Uncaptured rows (an unpaid ask, a failed attempt)
  * do not stop it. The backfill runs first, so a captured legacy charge already
@@ -299,10 +299,12 @@ export function holdsIntentlessCardCapture(
  * #5290 (`INV-PAY-171`, PR #5650 review): write a card payment's intentless captured row
  * (`unevidencedCardCaptureRow`) and post its receipt, in the caller's transaction, under the Payment row lock;
  * returns the row's id, or null where none is written. Only where the booking has no card to refund
- * (`bookingHasCardToRefund`) and the payment has no captured row yet. The ONE writer of that row: a hand-back's
- * raise calls it, so a card captured before the close lands beside the money it records instead of replacing it in
- * the recount (`reconcilePaymentAggregates` derives the amount from captured rows); the allocator calls it for a
- * task raised before this. The receipt books in Stripe clearing and collects what the charge still owes.
+ * (`bookingHasCardToRefund`) and the payment has no captured row yet. The ONE writer of that row: an edit
+ * hand-back's raise calls it, so a card captured before the close lands beside the money it records instead of
+ * replacing it in the recount (`reconcilePaymentAggregates` derives the amount from captured rows). The allocator
+ * calls it at the close of a task with no row (one raised before this release, or a cancellation's part to check,
+ * which may be dismissed) and for an edit taken as account credit. The receipt books in Stripe clearing and
+ * collects what the charge still owes.
  */
 export async function seedUnevidencedCardCapture(
   db: Prisma.TransactionClient,
@@ -1900,8 +1902,9 @@ export async function applyLocalRefundAllocation({
   heldBackByTransaction?: ReadonlyMap<string, number>; // #4866: a cancellation's (`readSupersededCaptureHeldBack`)
   /**
    * #5290 (`INV-PAY-171`): present, a payment whose booking has no card to refund and no captured rows first gets
-   * its intentless row with its receipt (`seedUnevidencedCardCapture`; a task raised before this release), and a
-   * payment already holding such a row has its receipts caught up. Absent, such a payment is refused as before.
+   * its intentless row with its receipt (`seedUnevidencedCardCapture`: the close of a task with no row, one raised
+   * before this release or a cancellation's part to check, and an edit taken as account credit), and a payment
+   * already holding such a row has its receipts caught up. Absent, such a payment is refused as before.
    */
   journal?: BookingJournalContext;
   /**
