@@ -244,11 +244,11 @@ let refundCreatedSeconds = 0;
       });
 
     /** The inbound reconcile of a note allocated to these invoices, read from a fake Xero (no provider call). */
-    async function inbound(noteId: string, cents: number, allocations: Array<[string, number]>) {
+    async function inbound(noteId: string, cents: number, allocations: Array<[string, number]>, options: { status?: "AUTHORISED" | "VOIDED" } = {}) {
       xeroClock += 1;
       const applied = allocations.reduce((sum, [, amount]) => sum + amount, 0);
       const note = {
-        creditNoteID: noteId, creditNoteNumber: `CN-${noteId}`, status: "AUTHORISED", total: cents / 100,
+        creditNoteID: noteId, creditNoteNumber: `CN-${noteId}`, status: options.status ?? "AUTHORISED", total: cents / 100,
         appliedAmount: applied / 100, remainingCredit: (cents - applied) / 100,
         updatedDateUTC: new Date(Date.UTC(2026, 5, 1, 0, xeroClock)).toISOString(),
         allocations: allocations.map(([invoiceId, amount]) => ({ invoice: { invoiceID: invoiceId }, amount: amount / 100 })),
@@ -381,6 +381,50 @@ let refundCreatedSeconds = 0;
       expect(await refunded()).toEqual({ A: 0, B: 0 });
     });
 
+    // ---------------------------------------------------------------- a retired allocation or a void reaches the anchor
+
+    it("MUTATION (a live reading that lists nothing): A's edit note unallocated from bank B's invoice leaves A's figure too, A $0, B $0", async () => {
+      await seedPayments({ A: "INTERNET_BANKING", B: "INTERNET_BANKING" });
+      await linkAsEditNote(EDIT_A, SHARED_NOTE, SHARED_CENTS);
+      await inbound(SHARED_NOTE, SHARED_CENTS, [[B.invoice, SHARED_CENTS]]);
+      expect(await refunded()).toEqual({ A: SHARED_CENTS, B: 0 });
+
+      // The treasurer removes the allocation. The removal decides B under its row; the sync names no payment, so before
+      // this fix A was never recounted and kept $50 no refund paid, and A's cancellation paid $350, not $400.
+      // MUTATION: drop `removal.retired > 0` from `noteCountingChanged` in credit-note.ts and A stays at 5000.
+      await inbound(SHARED_NOTE, SHARED_CENTS, []);
+      expect(await refunded()).toEqual({ A: 0, B: 0 });
+      expect(await linkedCents()).toEqual({ A: 0, B: 0 });
+      expect(alerts).toEqual([]);
+    });
+
+    it("MUTATION (a void with only a card recipient): A's edit note on stamped card B's invoice, voided, takes A back to $0", async () => {
+      await seedPayments({ A: "INTERNET_BANKING", B: "STRIPE" });
+      await linkAsEditNote(EDIT_A, SHARED_NOTE, SHARED_CENTS);
+      await inbound(SHARED_NOTE, SHARED_CENTS, [[B.invoice, SHARED_CENTS]]);
+      expect(await refunded()).toEqual({ A: SHARED_CENTS, B: 0 });
+
+      // Voided in Xero: the status write and the removal name bank transfers only, so neither names card B or A.
+      // MUTATION: pass `noteCountingChanged: false` from credit-note.ts and A stays at 5000.
+      await inbound(SHARED_NOTE, SHARED_CENTS, [], { status: "VOIDED" });
+      expect(await refunded()).toEqual({ A: 0, B: 0 });
+      expect(await linkedCents()).toEqual({ A: 0, B: 0 });
+    });
+
+    it("MUTATION (a removed allocation while the reading lists another invoice): A drops to the $20 the note still pays C", async () => {
+      await seedPayments({ A: "INTERNET_BANKING", B: "INTERNET_BANKING", C: "INTERNET_BANKING" });
+      await linkAsEditNote(EDIT_A, SHARED_NOTE, SHARED_CENTS);
+      await inbound(SHARED_NOTE, SHARED_CENTS, [[B.invoice, SHARED_CENTS - PART_CENTS], [C.invoice, PART_CENTS]]);
+      expect(await refunded()).toEqual({ A: SHARED_CENTS, B: 0, C: 0 });
+
+      // B's $30 is removed; C's $20 stays. The sync names C, so A was recounted before this fix too, by that alone.
+      // MUTATION: append the anchor only when `noteCountingChanged` (drop the named-payment test) and this still passes;
+      // drop both and A stays at 5000.
+      await inbound(SHARED_NOTE, SHARED_CENTS, [[C.invoice, PART_CENTS]]);
+      expect(await refunded()).toEqual({ A: PART_CENTS, B: 0, C: 0 });
+      expect(await linkedCents()).toEqual({ A: PART_CENTS, B: 0, C: 0 });
+    });
+
     it("MUTATION (one test of a counting row): a refund row turned off beside an active account-credit row counts nothing, in the note's sync and in a later recount alike", async () => {
       await seedPayments({ A: "INTERNET_BANKING", B: "INTERNET_BANKING" });
       // A's edit note, allocated by hand to B's invoice, as the inbound sync leaves its links. A's refund row was turned
@@ -506,6 +550,33 @@ let refundCreatedSeconds = 0;
       // Only A is recounted; B follows it (`followSpills`), or B would keep $50 that A now holds too.
       await recount([A.payment]);
       expect(await refunded()).toEqual({ A: SHARED_CENTS, B: 0 });
+    });
+
+    /**
+     * Bank A refunded in full under its $400 refund note, and A's $50 edit note on bank B's invoice. A's links read $450,
+     * its clamp keeps $400, and the $50 it cannot show counts on B (D2 for a bank payment, the third decision).
+     */
+    async function seedBankClampOnA() {
+      await seedPayments({ A: "INTERNET_BANKING", B: "INTERNET_BANKING" });
+      await linkOnPayment(A.payment, CANCEL_NOTE_A, "REFUND_CREDIT_NOTE", { cents: PAID_CENTS });
+      await linkAsEditNote(EDIT_A, SHARED_NOTE, SHARED_CENTS);
+      await inbound(SHARED_NOTE, SHARED_CENTS, [[B.invoice, SHARED_CENTS]]);
+    }
+
+    it("MUTATION (the follow-on reaches a note counted at $0): A's edit note cancelled with its allocation left on takes the spill off bank B at A's next recount", async () => {
+      await seedBankClampOnA();
+      expect(await refunded()).toEqual({ A: PAID_CENTS, B: SHARED_CENTS });
+
+      // The note's status reads cancelled while its allocation to B's invoice stays active (a removal its snapshot refused,
+      // or a status recorded by hand): A now counts it at $0, so nothing is left over for B.
+      await prisma.xeroObjectLink.updateMany({
+        where: { localId: EDIT_A, xeroObjectId: SHARED_NOTE, role: "MODIFICATION_CREDIT_NOTE" },
+        data: { metadata: { amountCents: SHARED_CENTS, status: "VOIDED", total: SHARED_CENTS / 100 } },
+      });
+      // Only A is recounted (a later note's event on A); B follows it even though A counts the note at $0.
+      // MUTATION: skip a note A counts at $0 before `followNoteIdsByPayment` in linked-refunded-total.ts and B stays at 5000.
+      expect((await recount([A.payment])).unsettledPaymentIds).toBeUndefined();
+      expect(await refunded()).toEqual({ A: PAID_CENTS, B: 0 });
     });
 
     // ---------------------------------------------------------------- the writers that turn a row on or off

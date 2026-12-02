@@ -150,6 +150,14 @@ export async function repairRefundedPaymentBusinessState(input: {
    * further. Default true.
    */
   followSpills?: boolean;
+  /**
+   * #5466 D1: this sync turned off an allocation of the note being synced, or
+   * its status write turned the note from counting to not (a void). The
+   * note's anchor is then decided too, even when the sync names no payment:
+   * the removal and the status write decide only the bank transfers an
+   * invoice names. Default false.
+   */
+  noteCountingChanged?: boolean;
 }): Promise<RefundedPaymentBusinessStateRepairResult> {
   const directPaymentIds = Array.from(
     new Set(
@@ -160,17 +168,19 @@ export async function repairRefundedPaymentBusinessState(input: {
   );
   // #5466 (`INV-PAY-126`, `shared-note-owner.ts`): which payment the note being synced counts on when another payment
   // shares it. An edit's note of one booking with a payment (its anchor) is counted from its links, as every later
-  // recount reads it (`decideLinkedRefundedTotalCents`): this sync wrote them before this recount. When the sync names
-  // another payment, the anchor is recounted too, as it counts the note wherever it is allocated (D1); a sync that names
-  // no payment (a correction against a payment never paid, #3979) still decides none.
+  // recount reads it (`decideLinkedRefundedTotalCents`): this sync wrote them before this recount. The anchor counts it
+  // wherever it is allocated (D1), so it is recounted too, last, when the sync names another payment, or when this sync
+  // retired an allocation of the note or turned it from counting to not (`noteCountingChanged`: the removal and the status
+  // write decide only bank transfers an invoice names). A sync that changes neither and names no payment (a correction
+  // against a payment never paid, re-synced unchanged, #3979) still decides none.
   const currentNoteOwner = input.creditNoteId === null ? undefined : (await readNoteOwners([input.creditNoteId], prisma)).get(input.creditNoteId);
   const currentNoteAnchorPaymentId = currentNoteOwner?.anchorPaymentId;
   const namedPaymentIds = Array.from(new Set([...directPaymentIds, ...Array.from(input.modificationRefundAmountsByPaymentId.keys())]));
+  const recountsAnchor =
+    currentNoteAnchorPaymentId !== undefined && (input.noteCountingChanged === true || namedPaymentIds.some((paymentId) => paymentId !== currentNoteAnchorPaymentId));
   const paymentIds =
     input.retryPaymentIds ??
-    (currentNoteAnchorPaymentId && namedPaymentIds.some((paymentId) => paymentId !== currentNoteAnchorPaymentId)
-      ? [...namedPaymentIds.filter((paymentId) => paymentId !== currentNoteAnchorPaymentId), currentNoteAnchorPaymentId]
-      : namedPaymentIds);
+    (recountsAnchor ? [...namedPaymentIds.filter((paymentId) => paymentId !== currentNoteAnchorPaymentId), currentNoteAnchorPaymentId!] : namedPaymentIds);
   if (paymentIds.length === 0) {
     return {
       matchedPayments: 0,

@@ -158,7 +158,8 @@ export async function reconcileXeroCreditNote(creditNoteId: string) {
   });
   // #5251: a modification note's own status goes in under the Payment rows it is counted on, their totals decided again.
   const statusFloorAlerts: BankTransferFloorAlert[] = [];
-  await writeCreditNoteLinks(creditNote.creditNoteID!, creditNoteLinks.map((link) => withCreditNoteSpendEvidence(link, spendEvidence)), statusFloorAlerts);
+  // #5466: whether this sync's status write turned an edit's note from counting to not (a void), for its recount below.
+  let noteStoppedCounting = (await writeCreditNoteLinks(creditNote.creditNoteID!, creditNoteLinks.map((link) => withCreditNoteSpendEvidence(link, spendEvidence)), statusFloorAlerts)).stoppedCounting;
   // #4347: whether the note's account-credit rows, as the writes above left
   // them, still take this reading. One they refused (a stored void, a newer
   // snapshot) neither stamps a member's credit nor mirrors outside spend.
@@ -303,7 +304,7 @@ export async function reconcileXeroCreditNote(creditNoteId: string) {
       ),
   ]);
 
-  await writeCreditNoteLinks(creditNote.creditNoteID!, resolvedCreditNoteLinks, statusFloorAlerts);
+  if ((await writeCreditNoteLinks(creditNote.creditNoteID!, resolvedCreditNoteLinks, statusFloorAlerts)).stoppedCounting) noteStoppedCounting = true;
 
   // #4288: a LIVE reading's allocations and refund payments are as old as its
   // status, so neither is written for a payment whose refund-note row (either
@@ -410,6 +411,9 @@ export async function reconcileXeroCreditNote(creditNoteId: string) {
       directPaymentIds,
       modificationRefundAmountsByPaymentId,
       recomputeModificationRefundAmounts: resolveCurrentModificationRefunds,
+      // #5466: an edit's note's anchor counts it wherever it is allocated (D1), and the writes above name only bank
+      // transfers by invoice, so a removed allocation or a void is decided on the anchor too, never left at its figure.
+      noteCountingChanged: removal.retired > 0 || noteStoppedCounting,
     });
     return { refundedPaymentRepair, voidedMirrorAuditLinks };
   }, statusFloorAlerts);

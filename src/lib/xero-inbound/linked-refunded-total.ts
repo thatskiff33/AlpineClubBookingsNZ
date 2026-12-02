@@ -55,7 +55,9 @@ type Store = Prisma.TransactionClient;
  * `bank-transfer-floor-corrections.realdb.test.ts` lists them.
  * `spillNoteIds` (#5466): the edit notes this payment anchors whose allocations
  * reach another payment's invoice, whose cents that payment counts when this
- * one cannot keep them; absent when none.
+ * one cannot keep them, whatever this payment counts of them now (a note it
+ * counts at $0 may have spilled before), so a recount of this payment
+ * recounts those payments after it; absent when none.
  */
 export type LinkedRefundedTotal = { cents: number; correctionCents: number; spillNoteIds?: string[] };
 
@@ -76,7 +78,7 @@ type DecideOptions = {
 /** A note its anchor counts that is also allocated off the anchor's invoice: at most that much can spill (#5466 D2). */
 type Spillable = { creditNoteId: string; cents: number; correction: boolean; elsewhere: Array<{ invoiceId: string; cents: number }> };
 
-type Decided = { cents: number; correctionCents: number; spillable: Spillable[] };
+type Decided = { cents: number; correctionCents: number; spillable: Spillable[]; followNoteIds: string[] };
 
 /**
  * Each payment's refunded total as its links record it, before any clamp or
@@ -111,9 +113,9 @@ export async function decideLinkedRefundedTotalCents(
 ): Promise<Map<string, LinkedRefundedTotal>> {
   const decided = await decideLinked(store, payments, options, true);
   return new Map(
-    [...decided].map(([paymentId, { cents, correctionCents, spillable }]) => [
+    [...decided].map(([paymentId, { cents, correctionCents, followNoteIds }]) => [
       paymentId,
-      spillable.length === 0 ? { cents, correctionCents } : { cents, correctionCents, spillNoteIds: spillable.map((note) => note.creditNoteId) },
+      followNoteIds.length === 0 ? { cents, correctionCents } : { cents, correctionCents, spillNoteIds: followNoteIds },
     ]),
   );
 }
@@ -348,17 +350,23 @@ async function decideLinked(store: Store, payments: ReadonlyArray<DecidedPayment
     }
   }
 
-  // #5466 D2: what each payment anchors that is also allocated off its invoice, up to that much.
+  // #5466 D2: each note a payment anchors that is also allocated off its invoice: its recipients follow this payment's
+  // recount whatever it counts of the note now (`followNoteIds`: one it counts at $0, voided with an allocation left on or a
+  // correction its receipt no longer counts, may have spilled before), and up to what it counts, its cents can spill.
   const spillableByPayment = new Map<string, Spillable[]>();
-  for (const [key, counted] of anchoredCounted) {
-    const [paymentId, creditNoteId] = key.split("|") as [string, string];
+  const followNoteIdsByPayment = new Map<string, string[]>();
+  for (const [creditNoteId, { anchorPaymentId: paymentId }] of [...owners].sort(([a], [b]) => a.localeCompare(b))) {
+    if (creditNoteId === excluded || paymentId === undefined || !linkedCents.has(paymentId)) continue;
     const ownInvoiceId = invoiceOfPayment.get(paymentId);
     const elsewhere = anchoredAllocations
       .filter((allocation) => allocation.creditNoteId === creditNoteId && allocation.invoiceId !== ownInvoiceId && allocation.amountCents !== null)
       .map((allocation) => ({ invoiceId: allocation.invoiceId, cents: Math.round(allocation.amountCents!) }))
       .sort((a, b) => a.invoiceId.localeCompare(b.invoiceId));
     const elsewhereCents = elsewhere.reduce((sum, allocation) => sum + allocation.cents, 0);
-    if (counted <= 0 || elsewhereCents <= 0) continue;
+    if (elsewhereCents <= 0) continue;
+    followNoteIdsByPayment.set(paymentId, [...(followNoteIdsByPayment.get(paymentId) ?? []), creditNoteId]);
+    const counted = anchoredCounted.get(`${paymentId}|${creditNoteId}`) ?? 0;
+    if (counted <= 0) continue;
     spillableByPayment.set(paymentId, [
       ...(spillableByPayment.get(paymentId) ?? []),
       { creditNoteId, cents: Math.min(counted, elsewhereCents), correction: !validModificationCreditNoteIds.has(creditNoteId), elsewhere },
@@ -388,7 +396,12 @@ async function decideLinked(store: Store, payments: ReadonlyArray<DecidedPayment
   return new Map(
     paymentIds.map((paymentId) => [
       paymentId,
-      { cents: linkedCents.get(paymentId) ?? 0, correctionCents: correctionCents.get(paymentId) ?? 0, spillable: spillableByPayment.get(paymentId) ?? [] },
+      {
+        cents: linkedCents.get(paymentId) ?? 0,
+        correctionCents: correctionCents.get(paymentId) ?? 0,
+        spillable: spillableByPayment.get(paymentId) ?? [],
+        followNoteIds: followNoteIdsByPayment.get(paymentId) ?? [],
+      },
     ]),
   );
 }
