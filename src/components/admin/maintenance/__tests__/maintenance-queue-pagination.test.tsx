@@ -6,6 +6,7 @@ import { createContext, useContext, type ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { MaintenanceQueueSection } from "@/components/admin/maintenance/maintenance-queue-section";
+import { ADMIN_LOAD_FORBIDDEN_ERROR } from "@/lib/admin-query-error";
 
 /**
  * #5202 / INV-OPS-020 — the maintenance queue pages through every report,
@@ -181,6 +182,24 @@ describe("MaintenanceQueueSection paging", () => {
     expect(screen.getByText("Showing 26–40 of 40")).toBeInTheDocument();
     expect(screen.queryByTestId("maintenance-queue-load-error")).not.toBeInTheDocument();
     expect(fetches.pages()).toEqual(["1", "2", "2"]);
+  });
+
+  it("says the role cannot view the list for a bare 403, never the word Forbidden", async () => {
+    installFetch(() => jsonResponse({ error: "Forbidden" }, 403));
+    render(<MaintenanceQueueSection />);
+
+    const alert = await screen.findByTestId("maintenance-queue-load-error");
+    expect(alert).toHaveTextContent(ADMIN_LOAD_FORBIDDEN_ERROR);
+    expect(alert).not.toHaveTextContent(/\bForbidden\b/);
+  });
+
+  it("keeps a worded 403 refusal's own sentence", async () => {
+    installFetch(() => jsonResponse({ error: "Two-factor verification required" }, 403));
+    render(<MaintenanceQueueSection />);
+
+    expect(await screen.findByTestId("maintenance-queue-load-error")).toHaveTextContent(
+      "Two-factor verification required",
+    );
   });
 
   it("never lets a slower read for a page it has left replace the list shown", async () => {
