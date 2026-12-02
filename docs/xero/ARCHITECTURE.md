@@ -2318,6 +2318,16 @@ leave the anchor. See `docs/CONCURRENCY_AND_LOCKING.md`.
   a second payment (one it was spent on, not raised for) still counts on both,
   as on main: it is not an edit's note. The #4712 repair
   (`xero:applied-credit-account-note-link-repair`) retires that link.
+- **The anchor is decided outside any lock.** The writers that decide a
+  bank-transfer recipient B under B's `Payment` row never lock the anchor A;
+  the sync's recount decides A just after their commit. A cancellation of A
+  that commits in between refunds from A's figure before the change: bank A
+  paid $400 and its $50 edit note is newly allocated to B's invoice, so A
+  still reads $0 and is refunded $400, not $350; a removed allocation does the
+  reverse ($350, not $400). The window is that sync's few milliseconds, and the
+  same recount (its claim lost to the cancellation, then its re-run) puts A's
+  stored figure right; refunded cash is not taken back. See
+  [the locking guide](../CONCURRENCY_AND_LOCKING.md#a-shared-edit-notes-recount-after-a-direct-row-changes-lock-free-5466).
 - An edit's note spilled from a card anchor stays on B until A's next recount
   after Stripe refunds the $50 on A.
 - Stored totals the rule changes move at each payment's next recount;

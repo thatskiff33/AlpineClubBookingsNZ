@@ -8830,10 +8830,17 @@ transaction decides B; it writes only B.
 
 Who recounts what, after its own commit:
 
+- **The note's own sync** decides a bank-transfer recipient under its row (the
+  allocation write, the removal, the status write) and then recounts the
+  anchor, lock-free, when it names another payment, turned an allocation of the
+  note off, or turned the note from counting to not (`noteCountingChanged`). A
+  sync that does none of these and names no payment decides nothing (#3979).
 - **Any recount of an anchor** (`repairRefundedPaymentBusinessState`, the
   inbound sync's and every writer's) then recounts the payments its notes spill
-  into, once, with `followSpills: false` so a chain of notes never loops. A
-  lost claim there is returned with the anchor's own.
+  into, once, with `followSpills: false` so a chain of notes never loops, for
+  every note it anchors that is allocated to another payment's invoice, even
+  one it counts at $0 now. A lost claim there is returned with the anchor's
+  own.
 - **A row on A turned on or off outside the sync** changes only A's figure and
   what it spills. The resolve withdrawal (`lock(1)`, then A's row, the link
   last, as before) and the nightly canonical-link cleanup run
@@ -8866,6 +8873,24 @@ What keeps B right beside B's other writers:
   note's owner in one snapshot (#4370's, on the root client) or until two
   readings agree (in a writer's transaction), so the owner is never read apart
   from the rows it judges.
+
+**The anchor is decided outside any lock (stated limit).** The writers that
+decide a recipient B under B's `Payment` row (the allocation write, the
+removal, the status write) never lock the anchor A: A is decided after their
+commit, by the sync's recount, through its claim on A's row. Between B's commit
+and that claim, A's stored total is still the figure before the change, and a
+cancellation of A (`lock(1)`, then A's row) that commits in between refunds
+from it. Example: bank A paid $400 and its $50 edit note is newly allocated to
+B's invoice. A still reads $0, so the cancellation refunds $400, not $350, and
+the club pays the $50 twice (once on B's invoice, once in cash). Removing an
+allocation does the reverse: A still reads $50 and is refunded $350, not
+$400. The window runs from B's commit to the recount's claim on A in the same
+sync, normally milliseconds. That recount repairs the stored figure: its claim
+loses to the cancellation's write, and its one re-run decides A from what both
+left (`repairRefundedPaymentBusinessState`). Cash already refunded is not taken
+back; the treasurer settles the $50 by hand. Closing it means locking A beside
+B, the `Payment` rows in id order, which changes this writer index and the lock
+inventory, so it is a follow-up of its own.
 
 `xero-shared-note-counted-once.realdb.test.ts` drives each writer and the
 follow-on recount; removing any of those recounts fails it. No new lock, so the

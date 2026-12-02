@@ -4054,16 +4054,17 @@ _Split from `INV-PAY-057` (#3220)._
   from an allowlist of the reasons a receipt is born with. Any other receipt,
   a part payment recognised at cancel included, is cash-sized. That receipt
   still includes the corrected amount, so the correction keeps counting and the
-  net stays the cash. A recount finds any payment's modification notes by its
-  one invoice (#4444, #5289); a shared note counts once: on its edit's
-  payment, a cap's leftover on the invoice paid (#5466). A card
-  payment's total never exceeds Stripe's refunds (owner).
-  A keep sets the whole refunded total its links record under the `Payment`
-  row (`decideLinkedRefundedTotalCents`, floored), never an increment; every
-  allocation writer (inbound, a voided note's removal, the app's own, a
-  note's status, #5251) locks the payment the settle's rule finds first and
-  decides it, so a writer queued on `lock(1)` reads the net (#4449, #5289).
-  A later recount is a retried backstop (#4095).
+  net stays the cash. A recount finds modification notes by a payment's one
+  invoice (#4444, #5289). A shared note counts once: on its edit's payment,
+  what that card or bank payment cannot show on the invoice paid (#5466). A
+  card total never exceeds Stripe's refunds (owner). A keep sets the
+  refunded total its links record under the `Payment` row
+  (`decideLinkedRefundedTotalCents`, floored), never an increment; every
+  allocation writer (#5251) locks the payment the settle's rule finds first
+  and decides it, so a writer queued on `lock(1)` reads its net (#4449,
+  #5289); the edit's payment is decided after,
+  [unlocked](../xero/ARCHITECTURE.md#shared-credit-notes). Later recounts are
+  a retried backstop (#4095).
 - **The refunded-total repair writes through a claim** on the row it read
   (status, totals, `updatedAt`, which every settle transition touches),
   re-running once from scratch when lost, and never un-refunds a payment whose
