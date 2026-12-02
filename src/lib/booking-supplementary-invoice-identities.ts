@@ -2,7 +2,8 @@ import "server-only";
 import { prisma } from "@/lib/prisma";
 import { editReviewChargeShareTaskWhere } from "@/lib/edit-financial-review-charge-shape";
 import { parseEditFinancialReviewContext } from "@/lib/edit-financial-review-context";
-import { readQueuedOutboxPayload, XERO_OUTBOX_SUPPLEMENTARY_INVOICE_TYPE } from "@/lib/xero-operation-outbox-payload";
+import { readQueuedOutboxPayload, supplementaryInvoiceBilledCents, XERO_OUTBOX_SUPPLEMENTARY_INVOICE_TYPE } from "@/lib/xero-operation-outbox-payload";
+import { xeroInvoiceDisplayName } from "@/lib/xero-invoice-display";
 import { resolveObjectFromCandidates } from "@/lib/xero-booking-repair-object-resolution";
 import { getOperationQueueTypeHint, isAdmissibleRepairOperation } from "@/lib/xero-booking-repair-utils";
 import { xeroObjectLinkSelect, xeroOperationSelect, type XeroOperationRecord } from "@/lib/xero-booking-repair-types";
@@ -11,6 +12,7 @@ import { stableDigest } from "@/lib/stable-digest";
 import { compareOrdinal } from "@/lib/ordinal-order";
 import { buildXeroBookingInvoiceCorrelationKey } from "@/lib/xero-booking-invoice-key";
 import { isXeroSupplementaryInvoiceKeyForAnchor } from "@/lib/xero-supplementary-invoice-key";
+import { OUTSTANDING_SUPPLEMENTARY_INVOICE_STATUSES } from "@/lib/xero-supplementary-invoice-statuses";
 
 export type SupplementaryInvoiceIdentities = {
   invoiceIds: string[];
@@ -88,7 +90,69 @@ export async function bookingHasAnySupplementaryInvoiceEvidence(bookingId: strin
 
 /** Complete display discovery; intentionally separate from the narrower clearing selector. */
 export async function readBookingSupplementaryInvoiceIdentities(bookingId: string): Promise<SupplementaryInvoiceIdentities> {
-  const { tasks, eligibleTasks, anchors, links, operations, supplementaryOperations } = await loadSupplementaryInvoiceEvidence(bookingId);
+  return classifySupplementaryInvoiceIdentities(bookingId, await loadSupplementaryInvoiceEvidence(bookingId));
+}
+
+/**
+ * An outbox create still to raise its invoice: queued, running, waiting, or
+ * failed and not marked resolved in Xero (`INV-INT-025`; the same rule as
+ * `supplementaryInvoiceStillComingWhere`). A resolved row was made by hand, so
+ * nothing will follow it.
+ */
+const AWAITING_CHANGE_INVOICE_STATUSES: readonly string[] = [...OUTSTANDING_SUPPLEMENTARY_INVOICE_STATUSES, "FAILED"];
+
+export type BookingChangeInvoice = {
+  /** Its number, else its Xero id (`xeroInvoiceDisplayName`). */
+  name: string;
+  /** What it bills, from the create that raised it; null where no local row says (a legacy link). */
+  amountCents: number | null;
+};
+
+export type BookingChangeInvoices = {
+  /** Each change invoice Xero has raised for the member to pay by bank. Paid or not is Xero's to say. */
+  invoices: BookingChangeInvoice[];
+  /** A change invoice billed to the member by bank is queued but not yet raised in Xero. */
+  awaitingInvoice: boolean;
+};
+
+/**
+ * #5528 (`INV-PAY-170`, owner decision 27 Nov 2026, "invoice to follow"): the
+ * supplementary invoices billing an Internet Banking booking's changes, for the
+ * booking page's Internet Banking card. The same bank-demand classification
+ * the outstanding-payments section reads (`readBookingSupplementaryInvoiceIdentities`);
+ * numbers and amounts come from the local link and outbox rows, so no Xero
+ * call is made and whether one is paid is not known here.
+ */
+export async function readBookingChangeInvoices(bookingId: string): Promise<BookingChangeInvoices> {
+  const evidence = await loadSupplementaryInvoiceEvidence(bookingId);
+  const { invoiceIds } = classifySupplementaryInvoiceIdentities(bookingId, evidence);
+  const invoices = invoiceIds.map((id): BookingChangeInvoice => {
+    const raisedBy = evidence.supplementaryOperations.filter((row) => row.xeroObjectId === id);
+    const number = evidence.links.find((row) => row.active && row.xeroObjectId === id)?.xeroObjectNumber ||
+      raisedBy.find((row) => row.xeroObjectNumber)?.xeroObjectNumber;
+    const amountCents = raisedBy.map((row) => supplementaryInvoiceBilledCents(row.requestPayload)).find((cents) => cents !== null) ?? null;
+    return { name: xeroInvoiceDisplayName({ number, id }), amountCents };
+  });
+  // A FAILED create an officer retried is superseded, not awaited: the retry
+  // raises the invoice on a NEW row for the same change and leaves the failed
+  // row as it was, so a RAISED row for that change means nothing follows (a
+  // second failed retry does not). A modification or review-task anchor is one
+  // change; the legacy `Booking` anchor can hold several, told apart only by
+  // the amount-bearing correlation key, so there the key must match too.
+  const raisedForSameChange = (row: XeroOperationRecord) => evidence.supplementaryOperations.some((other) =>
+    other.id !== row.id && Boolean(other.xeroObjectId) &&
+    ((row.localModel !== "Booking" && other.localModel === row.localModel && other.localId === row.localId) ||
+      (row.correlationKey != null && other.correlationKey === row.correlationKey)));
+  const awaitingInvoice = evidence.supplementaryOperations.some((row) =>
+    !row.xeroObjectId && AWAITING_CHANGE_INVOICE_STATUSES.includes(row.status) && !row.manuallyResolvedAt &&
+    !(row.status === "FAILED" && raisedForSameChange(row)) && collectionKind(row, bookingId) === "bank");
+  return { invoices, awaitingInvoice };
+}
+
+function classifySupplementaryInvoiceIdentities(
+  bookingId: string,
+  { tasks, eligibleTasks, anchors, links, operations, supplementaryOperations }: Awaited<ReturnType<typeof loadSupplementaryInvoiceEvidence>>,
+): SupplementaryInvoiceIdentities {
   const bankIds = new Set<string>();
   const receiptIds = new Set<string>();
   let incomplete = tasks.length !== eligibleTasks.length;

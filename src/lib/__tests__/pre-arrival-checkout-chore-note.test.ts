@@ -51,6 +51,8 @@ vi.mock("@/lib/email/core", () => ({
 vi.mock("@/lib/module-settings", () => ({
   loadEffectiveModuleFlags: loadEffectiveModuleFlagsMock,
 }));
+// #5528: the Booking Modified email reads the club's Xero setting through this guard.
+vi.mock("@/lib/xero-invoicing-guard", () => import("@/lib/__tests__/helpers/xero-invoicing-guard-mock"));
 
 vi.mock("@/lib/email-message-settings", () => ({
   EMAIL_DEFAULT_LODGE_NAME: "Example Club Lodge",

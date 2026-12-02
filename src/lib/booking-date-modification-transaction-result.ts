@@ -48,7 +48,6 @@ export type DateModificationTransactionResult =
     paymentStatus: PaymentStatus | null;
     paymentSource: PaymentSource | null;
     paymentReference: string | null;
-    xeroInvoiceNumber: string | null;
     xeroRefundAmountCents: number;
     appliedCreditGivenBackCents: number;
     xeroAdditionalAmountCents: number;

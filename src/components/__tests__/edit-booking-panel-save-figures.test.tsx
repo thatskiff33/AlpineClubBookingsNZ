@@ -22,7 +22,7 @@ vi.mock("next/navigation", () => ({
 }));
 
 const BOOKING_ID = "bk-5238";
-const FIGURES = { newFinalPriceCents: 7_000, priceDiffCents: -3_000, changeFeeCents: 0, netChargeCents: -3_000 };
+const FIGURES = { newFinalPriceCents: 7_000, priceDiffCents: -3_000, changeFeeCents: 0, netChargeCents: -3_000, unpaidAskOffsetCents: 0, refundOfferCents: 0, creditOfferCents: 0, appliedCreditGiveBackCents: 0, quotedRefundRoute: "NONE" as const };
 
 type Body = Record<string, unknown>;
 let modifyBodies: Body[];

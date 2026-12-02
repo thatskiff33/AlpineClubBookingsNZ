@@ -65,7 +65,7 @@ describe("CardTitle heading semantics have exactly one spelling (#2796)", () => 
 
   it("the mechanism itself is still present and still has no default level", () => {
     const card = read("src/components/ui/card.tsx");
-    expect(card).toContain("headingLevel?: CardTitleHeadingLevel");
+    expect(card).toContain("headingLevel: CardTitleHeadingLevel");
     // No default level: `headingLevel` must be destructured bare. A default
     // would silently give hundreds of call sites a level nobody chose; the
     // owner ruled it out as D1 on #2796 (docs/ARCHITECTURE.md, "Card titles and
@@ -200,7 +200,7 @@ describe("e2e heading assertions target real headings (#2796)", () => {
 
     expect(
       findings,
-      "A CardTitle without `headingLevel` renders a plain <div>, so a " +
+      "A CardTitle with headingLevel=\"none\" renders a plain <div>, so a " +
         "getByRole(\"heading\") locator can never match it. A positive " +
         "assertion fails; a negative one (toHaveCount(0)) passes vacuously, " +
         "whether or not the card rendered — which is worse. Give the card a " +

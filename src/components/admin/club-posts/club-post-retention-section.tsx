@@ -11,8 +11,10 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
-import { useSectionEditState } from "@/hooks/use-section-edit-state";
-import { apiRefusalFromResponse } from "@/lib/api-error-message";
+import {
+  saveRefusalFromResponse,
+  useSectionEditState,
+} from "@/hooks/use-section-edit-state";
 import { useClubTime } from "@/components/club-time-provider";
 import { RETENTION_CHOICES } from "@/lib/club-post-retention-choices";
 
@@ -69,7 +71,7 @@ export function ClubPostRetentionSection({
         body: JSON.stringify({ retentionDays: draft.retentionDays }),
       });
       if (!res.ok) {
-        throw await apiRefusalFromResponse(res, SAVE_FALLBACK);
+        throw await saveRefusalFromResponse(res, SAVE_FALLBACK);
       }
       const body = (await res.json()) as {
         settings: { retentionDays: number };

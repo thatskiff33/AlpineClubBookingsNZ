@@ -76,6 +76,7 @@ export default function AdminSubscriptionCategoriesPage() {
         {viewOnlyBanner}
         <div className="space-y-6">
           <BackLink {...adminLink("membership-setup")} />
+          <h1 className="sr-only">{getAdminPage("subscription-categories").label}</h1>
           <div className="flex min-h-[320px] items-center justify-center">
             <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
           </div>

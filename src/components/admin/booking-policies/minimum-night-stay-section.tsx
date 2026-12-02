@@ -21,7 +21,7 @@ import {
 } from "./policy-scope-select"
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access"
 import {
-  ForbiddenSaveError,
+  saveRefusalFromResponse,
   useSectionEditState,
 } from "@/hooks/use-section-edit-state"
 import {
@@ -506,19 +506,18 @@ export function MinimumNightStaySection() {
         }),
       })
       if (!res.ok) {
-        if (res.status === 403) throw new ForbiddenSaveError()
-        const message = await apiErrorMessageFromResponse(res, SAVE_FALLBACK)
+        const refusal = await saveRefusalFromResponse(res, SAVE_FALLBACK)
         if (res.status === 409) {
           const refreshed = await refreshAfterMutation()
           setError(
             refreshed
-              ? message
-              : `${message} The latest policies could not be loaded; try again.`,
+              ? refusal.message
+              : `${refusal.message} The latest policies could not be loaded; try again.`,
           )
           editorFocus.close()
           return draft
         }
-        throw new ApiRefusalError(message)
+        throw refusal
       }
       const wasEditing = editingMinStayId !== null
       const saved = parseMinStayPolicy(await res.json().catch(() => null))

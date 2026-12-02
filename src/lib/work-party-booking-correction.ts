@@ -61,11 +61,11 @@ import {
   isFinishedStay,
 } from "@/lib/booking-edit-policy";
 import type { BookingModificationSettlementMethod } from "@/lib/booking-modify";
-import { EditPriceChangedError } from "@/lib/edit-quoted-figures";
 import { multiPromoCodesEnabled } from "@/lib/promo-redemption-slot";
 import { promoCodeListRefusal } from "@/lib/promo-code-list-rules";
 import {
   WORK_PARTY_CORRECTION_FIGURES_CHANGED_MESSAGE,
+  WORK_PARTY_CORRECTION_ROUTE_CHANGED_MESSAGE,
   WORK_PARTY_FIGURES_CHANGED_CODE,
 } from "@/lib/work-party-figures-changed";
 import {
@@ -74,6 +74,7 @@ import {
 } from "@/lib/booking-batch-modification-service";
 import { workPartyEventRefusal } from "@/lib/work-party";
 import { editTotalMoneyBackCents } from "@/lib/edit-money-back";
+import type { EditQuotedRefundRoute } from "@/lib/edit-quoted-figures";
 import { readWorkPartyBookingFacts, WORK_PARTY_BOOKING_SELECT } from "@/lib/work-party-booking-facts";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import {
@@ -278,6 +279,8 @@ export interface WorkPartyCorrectionFigures {
   refundedExcessCreditCents: number;
   /** Still to pay after the change (an unpaid ask's remainder), or 0. */
   additionalAmountCents: number;
+  /** What the reduction set against an unpaid ask before anything came back (#5516), or 0. */
+  unpaidAskOffsetCents: number;
   /** A Remove's increase invoiced to the group organiser, not this member (#4299), or 0. */
   billedToOrganiserCents: number;
   /**
@@ -291,6 +294,13 @@ export interface WorkPartyCorrectionFigures {
    * reduction an unpaid ask took (`unpaidAskOffsetCents` with no method offered).
    */
   settlementMethod: BookingModificationSettlementMethod | null;
+  /**
+   * PR #5634 review (`INV-MOD-064`): where a reduction's money goes, the edit's
+   * own `quotedRefundRoute` (`editQuotedRefundRoute`, one rule). A card refund
+   * that becomes a bank-transfer hand-back moves no amount and no method, so it
+   * is bound here; "NONE" on a Remove or with nothing captured to return.
+   */
+  quotedRefundRoute: EditQuotedRefundRoute;
 }
 
 export class WorkPartyCorrectionFiguresChangedError extends Error {
@@ -299,8 +309,9 @@ export class WorkPartyCorrectionFiguresChangedError extends Error {
   constructor(
     readonly actual: WorkPartyCorrectionFigures,
     readonly settlementOptions: WorkPartySettlementOptions,
+    message: string = WORK_PARTY_CORRECTION_FIGURES_CHANGED_MESSAGE,
   ) {
-    super(WORK_PARTY_CORRECTION_FIGURES_CHANGED_MESSAGE);
+    super(message);
     this.name = "WorkPartyCorrectionFiguresChangedError";
   }
 }
@@ -337,9 +348,18 @@ export type WorkPartyCorrectionMode =
 /**
  * Every money figure the officer sees, and how it settles; any that moved
  * refuses the save — a changed method too (triyder/AlpineClubBookingsNZ#129), so a save is never refunded
- * where the officer was shown credit, or the reverse. A superset of the edit's
- * own four (`editQuotedFiguresSchema`, `INV-MOD-062`), which the save also runs:
- * `quotedFigures` below hands the edit the preview's price, difference and fee.
+ * where the officer was shown credit, or the reverse.
+ *
+ * This replaces the edit's own check (`editQuotedFiguresSchema`, `INV-MOD-062`)
+ * rather than weakening it, so the correction hands the edit no `quotedFigures`.
+ * The price, difference and fee are here as they are there, and the net is
+ * their sum; the unpaid-ask offset is here too.
+ * Where the edit binds its options' two arms and the quoted give-back (#5516),
+ * this binds what actually settles: the method and the refund, credit and
+ * give-back it returns, and the edit's own route for the money. The edit's check runs before settlement; this one after
+ * it, inside the one transaction, so a refusal rolls the settlement back
+ * exactly as the dry run is rolled back. That is the second of the two routes
+ * maintainers' comment D on #5149 allows.
  */
 const FIGURE_KEYS = [
   "newFinalPriceCents",
@@ -349,9 +369,11 @@ const FIGURE_KEYS = [
   "appliedCreditGivenBackCents",
   "refundedExcessCreditCents",
   "additionalAmountCents",
+  "unpaidAskOffsetCents",
   "billedToOrganiserCents",
   "refundAmountCents",
   "settlementMethod",
+  "quotedRefundRoute",
 ] as const satisfies ReadonlyArray<keyof WorkPartyCorrectionFigures>;
 
 /** What both directions take. */
@@ -399,17 +421,6 @@ export function removeBookingFromWorkParty(
 
 export const WORK_PARTY_REMOVAL_MONEY_BACK_MESSAGE =
   "Removing the work party would hand money back, so it can't be done here.";
-
-/** The edit's four quoted figures (`EditQuotedFigures`), from the work party's shown ones. */
-function workPartyQuotedFigures(shown: WorkPartyCorrectionFigures) {
-  return {
-    newFinalPriceCents: shown.newFinalPriceCents,
-    priceDiffCents: shown.priceDiffCents,
-    changeFeeCents: shown.changeFeeCents,
-    // Before the unpaid-ask offset, as the preview reports it (`EditQuotedFigures`).
-    netChargeCents: shown.priceDiffCents + shown.changeFeeCents,
-  };
-}
 
 async function correctWorkParty(
   direction: "add" | "remove",
@@ -498,10 +509,7 @@ async function correctWorkParty(
           promoCodes: direction === "add" ? [...keptCodes, { code: event.promoCode.code }] : keptCodes,
           ...(methodForEdit === null ? {} : { settlementMethod: methodForEdit }),
           ...(params.notifyMember === undefined ? {} : { notifyMember: params.notifyMember }),
-          // The edit's own check that the save matches the preview (`INV-MOD-062`),
-          // at its own place before settlement (maintainers' comment D), built
-          // from the figures the officer was shown.
-          ...(params.dryRun ? {} : { quotedFigures: workPartyQuotedFigures(params.expectedFigures) }),
+          // No `quotedFigures`: step (6) binds every figure instead (`FIGURE_KEYS`).
         },
         ipAddress: params.ipAddress,
         todayAtClub: params.todayAtClub,
@@ -570,9 +578,11 @@ async function correctWorkParty(
         appliedCreditGivenBackCents: modified.appliedCreditGivenBackCents,
         refundedExcessCreditCents: modified.refundedExcessCreditCents,
         additionalAmountCents: modified.additionalAmountCents,
+        unpaidAskOffsetCents: modified.unpaidAskOffsetCents,
         billedToOrganiserCents: modified.billedToOrganiserCents,
         refundAmountCents: modified.refundAmountCents,
         settlementMethod,
+        quotedRefundRoute: modified.quotedFigures.quotedRefundRoute,
       };
       if (direction === "remove") {
         // fork triyder/AlpineClubBookingsNZ#130: the money goes one way. Anything handed back is a path the
@@ -594,8 +604,15 @@ async function correctWorkParty(
 
       // (6) Only what the officer was shown (#4030 C4). A throw rolls it all back.
       const expected = params.expectedFigures;
-      if (FIGURE_KEYS.some((key) => expected[key] !== figures[key])) {
-        throw new WorkPartyCorrectionFiguresChangedError(figures, settlementOptions);
+      const moved = FIGURE_KEYS.filter((key) => expected[key] !== figures[key]);
+      if (moved.length > 0) {
+        // Only the route moved: no amount shown differs, so the refusal says so.
+        const routeOnly = moved.every((key) => key === "quotedRefundRoute");
+        throw new WorkPartyCorrectionFiguresChangedError(
+          figures,
+          settlementOptions,
+          routeOnly ? WORK_PARTY_CORRECTION_ROUTE_CHANGED_MESSAGE : undefined,
+        );
       }
 
       deferredPostCommit = modified.deferredPostCommit ?? null;
@@ -606,19 +623,13 @@ async function correctWorkParty(
         bookingModificationId: modified.bookingModificationId ?? null,
       };
     }, LOCK1_HOLDER_TRANSACTION_BUDGET)
-    .catch(async (error: unknown): Promise<WorkPartyCorrectionResult> => {
+    .catch((error: unknown): WorkPartyCorrectionResult => {
       if (error instanceof WorkPartyCorrectionDryRun) {
         return {
           outcome: "quoted" as const,
           figures: error.figures,
           settlementOptions: error.settlementOptions,
         };
-      }
-      // The edit's own check (`INV-MOD-062`) refused a save whose figures moved:
-      // answer as step (6) does, with the figures a fresh dry run now gives.
-      if (error instanceof EditPriceChangedError && !params.dryRun) {
-        const fresh = await correctWorkParty(direction, { ...params, dryRun: true, expectedFigures: undefined });
-        throw new WorkPartyCorrectionFiguresChangedError(fresh.figures, fresh.settlementOptions);
       }
       throw error;
     });

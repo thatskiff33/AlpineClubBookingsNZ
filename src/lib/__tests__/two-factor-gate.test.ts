@@ -1,6 +1,15 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const officerSignIn = vi.hoisted(() => ({ on: false }));
+vi.mock("@/lib/officer-sign-in-switch", () => ({
+  get OFFICER_SIGN_IN_ENFORCED() {
+    return officerSignIn.on;
+  },
+}));
 import {
   buildTwoFactorGatePath,
+  factorGateRedirect,
+  isOfficerEnrolmentPathAllowed,
   isOfficerInGrace,
   isOfficerSessionGated,
   isTwoFactorSessionBlocked,
@@ -125,6 +134,69 @@ describe("two-factor route gate", () => {
         expect(isOfficerInGrace(user, now) && isOfficerSessionGated(user, now)).toBe(false);
       }
       expect(isOfficerInGrace(null, now)).toBe(false);
+    });
+  });
+
+  // Enrolment needs a recent proof (INV-AUTH-008), so a session that may
+  // enrol may also confirm it's them, with its password if it has no factor.
+  describe("the step-up route while an enrolment is owed", () => {
+    beforeEach(() => {
+      officerSignIn.on = true;
+    });
+    afterEach(() => {
+      officerSignIn.on = false;
+    });
+
+    it("keeps the old answer while officer sign-in is off", () => {
+      officerSignIn.on = false;
+      expect(
+        factorGateRedirect({
+          sessionUser: { twoFactorRequired: true, twoFactorVerified: false },
+          member: { twoFactorEnabled: false },
+          pathname: "/api/auth/reauth",
+          method: "POST",
+        }),
+      ).toMatch(/^\/login\/enroll\?/);
+    });
+
+    it("is on the gated officer's allowlist for GET and POST only", () => {
+      expect(isOfficerEnrolmentPathAllowed("/api/auth/reauth", "GET")).toBe(true);
+      expect(isOfficerEnrolmentPathAllowed("/api/auth/reauth", "POST")).toBe(true);
+      expect(isOfficerEnrolmentPathAllowed("/api/auth/reauth", "DELETE")).toBe(false);
+      expect(isOfficerEnrolmentPathAllowed("/api/auth/reauth", null)).toBe(false);
+    });
+
+    it("passes the club-wide gate for a session owed an enrolment", () => {
+      const owedEnrolment = { twoFactorRequired: true, twoFactorVerified: false };
+      for (const method of ["GET", "POST"]) {
+        expect(
+          factorGateRedirect({
+            sessionUser: owedEnrolment,
+            member: { twoFactorEnabled: false },
+            pathname: "/api/auth/reauth",
+            method,
+          }),
+        ).toBeNull();
+      }
+      // Any other path, or no path, still goes to the enrol page.
+      expect(
+        factorGateRedirect({
+          sessionUser: owedEnrolment,
+          member: { twoFactorEnabled: false },
+          pathname: null,
+        }),
+      ).toMatch(/^\/login\/enroll\?/);
+    });
+
+    it("does not let a session that owes its sign-in challenge step up instead", () => {
+      for (const [sessionUser, member] of [
+        [{ twoFactorRequired: true, twoFactorVerified: false }, { twoFactorEnabled: true }],
+        [{ twoFactorRequired: true, twoFactorVerified: false, hasPasskey: true }, { twoFactorEnabled: false }],
+      ] as const) {
+        expect(
+          factorGateRedirect({ sessionUser, member, pathname: "/api/auth/reauth", method: "POST" }),
+        ).toMatch(/^\/login\/verify\?/);
+      }
     });
   });
 });

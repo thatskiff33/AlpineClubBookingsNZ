@@ -49,6 +49,9 @@ grace period once officer sign-in applies to them.
 Once an officer has an app or a passkey, they are asked for it every time they
 sign in, even if two-factor sign-in is off for the rest of the club. An emailed
 code does not count for them; a recovery code still gets them in.
+The reset is also the way back for someone who lost their authenticator app
+and signed in with a recovery code: a recovery code does not let them add a
+passkey or regenerate their codes.
 
 Suspected exposure or account compromise? Follow the [privacy-incident
 procedure](privacy-incidents.md) for containment, evidence and notification.
