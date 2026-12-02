@@ -458,7 +458,9 @@ spent, deducted or voided. That much of the document is held back from
 conversion, and the page lists it under **Out of step with the app**.
 
 - If the grant was for this payment, the member already has the credit: do
-  not convert the document, and resolve it in Xero.
+  not convert the document, and resolve it in Xero. Once it is resolved, the
+  entry reads as a part beyond the hold-back with advice to deduct: do not
+  deduct for it (below, and #5682).
 - If it is a request still waiting for approval, the member does not have
   that money yet. If it is for this payment, reject the request, then convert
   what the page then offers. If it is for other money and the app refuses to
@@ -514,31 +516,43 @@ whose credit in the app no longer matches Xero:
   parts, each with its own amount:
   - the part **held back from conversion**: if an approved grant was for this
     document, the member already has that money, so do not convert it and
-    resolve it in Xero; for other money, apply that part by hand in Xero. A
+    resolve it in Xero. Once it is resolved there, Xero holds less, so the
+    same cents read as a part beyond the hold-back: do not deduct for them.
+    For other money, apply that part by hand in Xero. A
     request **still waiting for approval** is not their money yet: if it is
     for this document, reject it, then convert what the page then offers; if
     it is for other money and the app refuses to approve it, reject it, record
     that money in Xero, then convert what the page then offers;
   - any part of the grant **beyond the hold-back**, up to the credit converted
     from the document that is still in the app: if an approved grant was for
-    this document, the same money may be credited twice, so deduct that amount;
-    a waiting request cannot be approved while that converted credit exists, so
-    reject it; for other money, nothing needs changing there.
+    this document, the same money may be credited twice, so deduct that amount
+    once, unless finance already deducted it or already resolved the held-back
+    part in Xero; a waiting request cannot be approved while that converted
+    credit exists, so reject it; for other money, nothing needs changing there.
   Approved grants and waiting requests are listed as separate parts, each with
   its own amount. Waiting requests are counted first as the part beyond the
   hold-back, since they can only be rejected, so the deduct advice never covers
   money the member paid. After a part-conversion the hold-back alone may cover
   the grant; the page then gives no advice to deduct.
-  A deduction of converted credit counts first against the part beyond the
-  hold-back: deducting that amount moves it into the held-back part, with no
-  **deducted in the app** entry for it, and the member holds what they paid.
-  Only a deduction beyond it is listed as deducted in the app, and exactly that
-  much can be converted again.
+
+  **What a deduction takes, and when the entry clears.** A deduction takes the
+  member's other credit first (credit with no note, then credit-note credit,
+  corrected in Xero) and converted credit last. So while the member still
+  holds credit from the grant, deducting the duplicate takes that grant's
+  credit: the duplicate is gone, but the entry stays listed, because the grant
+  still counts in full however it was since spent or deducted. Check the
+  member's credit history before deducting, and do not deduct again. The entry
+  clears only when the deduction reaches converted credit itself: that amount
+  then moves into the held-back part, with no **deducted in the app** entry
+  for it. Only a deduction of converted credit beyond the part is listed as
+  deducted in the app, and exactly that much can be converted again. #5682 is
+  to give these cases a lasting fix.
 
 The flags wait while credit is being returned to a document, and after a
 booking's use of it changes until the next refresh.
 
-Each entry clears by itself once Xero and the app agree again at a refresh.
+Each entry clears by itself once Xero and the app agree again at a refresh,
+apart from the earlier-grant cases above that stay listed.
 
 **Needs attention.** Once credit backed by one of these documents exists, the
 app applies it to a booking's invoice in Xero when the member spends it, and
