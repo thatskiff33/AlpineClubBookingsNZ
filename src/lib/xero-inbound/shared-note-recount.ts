@@ -42,7 +42,7 @@ import { MODIFICATION_CREDIT_NOTE_ROLE } from "@/lib/xero-booking-credit-note-li
 import { repairRefundedPaymentBusinessState } from "./credit-note-repairs";
 import { readPaymentsReachedByNotes } from "./shared-note-owner";
 
-export type SharedNoteRecount = { recountedPaymentIds: string[]; unsettledPaymentIds: string[] };
+type SharedNoteRecount = { recountedPaymentIds: string[]; unsettledPaymentIds: string[] };
 
 /**
  * Recount every payment an edit's note reaches, less `alreadyRecounted`,
