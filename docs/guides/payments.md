@@ -294,7 +294,14 @@ Stripe payment to match it, so the clearing report lists it for the treasurer
 to match by hand.
 Once a refund task has been raised on such a booking, a later card payment is
 counted beside the first one, and marking the task paid back still works.
-Two limits remain:
+Three limits remain:
+
+- A refund task raised before this release has no record of the money it is
+  for, so the two sentences above do not hold for it: if the booking takes a
+  card payment before the task is closed, marking it paid back can be refused,
+  or the refund can be recorded against the new payment. Close such tasks
+  before the booking takes another card payment
+  ([#5665](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/5665)).
 
 - If such a booking takes another payment (a card payment, or a credit release
   paid in Xero) before any refund task is raised on it, the app counts only

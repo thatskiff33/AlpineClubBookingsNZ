@@ -258,7 +258,8 @@ export function legacyBackfillRows(
 }
 
 /**
- * #5290 (`INV-PAY-171`): the row a refund allocation writes for a succeeded
+ * #5290 (`INV-PAY-171`): the row a refund task's raise writes (or, for a task
+ * raised before that, the refund allocation at its close) for a succeeded
  * card payment with no captured rows, else null: captured, PRIMARY, no intent,
  * the payment's own figures. Uncaptured rows (an unpaid ask, a failed attempt)
  * do not stop it. The backfill runs first, so a captured legacy charge already

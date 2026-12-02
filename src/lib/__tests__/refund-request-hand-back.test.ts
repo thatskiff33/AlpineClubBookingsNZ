@@ -61,7 +61,8 @@ describe("raising an approved appeal's hand-back (D-3813-7)", () => {
           raisedAmountCents: 10000,
           kind: "CANCELLED_BOOKING_HAND_BACK",
           occurrenceKey: APPEAL_KEY,
-          // #5290 (PR #5650 review): recorded at the raise, so a card captured before the close cannot drop its bank line.
+          // #5290 (PR #5650 review): recorded at the raise like every hand-back. An appeal's is only ever raised on a
+          // bank-paid booking today, where the record is never read; it is kept so the raise has one shape.
           reviewContext: { noCardRefundAtRaise: true },
         }),
       ],

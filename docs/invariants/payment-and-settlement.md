@@ -4838,8 +4838,9 @@ edit's by-hand refund).
   was captured since. A dispute-held hand-back recorded a card: none. Older
   tasks read the live rule.
 - **Limits.** The receipt is dated when the row is written. A row captured
-  before any hand-back is raised still drops the unrecorded money from the
-  recount (#5665). Account credit refuses on such a payment for a cancellation
+  before any hand-back is raised, or before an older task (no row) is closed,
+  still drops the unrecorded money from the recount (#5665). Account credit
+  refuses on such a payment for a cancellation
   (#5661) and an edit review taken as credit.
 - No new lock, key or order (`INV-LOCK-001` through `INV-LOCK-003`).
 - Proven by `edit-hand-back-no-stripe-record.test.ts`,
