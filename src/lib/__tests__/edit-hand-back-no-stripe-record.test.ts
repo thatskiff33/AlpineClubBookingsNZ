@@ -63,10 +63,11 @@ describe("handBackHasNoCardRefund (#4097, #5290)", () => {
       id: "payment-1", source, stripePaymentIntentId, transactions, booking: { organiserSettled, parentBookingId },
     }) },
   }) as unknown as Parameters<typeof handBackHasNoCardRefund>[0];
+  type Task = { kind: string; occurrenceKey: string | null; reviewContext: unknown };
   // Raised before #5290's review: nothing recorded, so the live rule answers.
-  const cancellationHandBack = { kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: null, reviewContext: null };
-  const editHandBack = { kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: "edit-refund-hand-back:m1", reviewContext: null };
-  const recorded = (task: typeof editHandBack, noCardRefund: boolean) => ({ ...task, reviewContext: noCardRefundAtRaiseContext(noCardRefund) });
+  const cancellationHandBack: Task = { kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: null, reviewContext: null };
+  const editHandBack: Task = { kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: "edit-refund-hand-back:m1", reviewContext: null };
+  const recorded = (task: Task, noCardRefund: boolean) => ({ ...task, reviewContext: noCardRefundAtRaiseContext(noCardRefund) });
 
   it("is true for a card payment Stripe holds no record of, even with a ledger row that names no intent", async () => {
     expect(await handBackHasNoCardRefund(store(), cancellationHandBack, "payment-1")).toBe(true);

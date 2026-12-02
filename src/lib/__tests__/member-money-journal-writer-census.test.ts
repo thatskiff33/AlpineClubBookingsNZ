@@ -179,6 +179,8 @@ const CONTEXT_RESOLVERS: readonly string[] = [
   "src/lib/booking-batch-modification-service.ts",
   "src/lib/booking-date-modification-service.ts",
   "src/lib/booking-guest-removal-service.ts",
+  // #5290: an edit's account credit passes the edit's context to the refund allocator, for an intentless row's receipt.
+  "src/lib/member-credit.ts",
   "src/lib/cron-confirm-pending.ts",
   "src/app/api/payments/charge-saved-method/route.ts",
   "src/lib/group-cancel.ts",

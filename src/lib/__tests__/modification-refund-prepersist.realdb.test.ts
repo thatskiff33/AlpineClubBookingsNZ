@@ -237,22 +237,6 @@ async function postR01(): Promise<void> {
     ] }));
 }
 
-/** A synthetic R04 against `postR01`'s charge: the booking cancelled, keeping `keptCents`. */
-async function cancelKeeping(keptCents: number): Promise<void> {
-  const booking = { bookingId: BOOKING, lodgeId: LODGE };
-  await prisma.$transaction(async (tx) => {
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
-    await tx.booking.update({ where: { id: BOOKING }, data: { status: "CANCELLED" } });
-    await money.postMemberMoneyEvent(tx, JOURNAL, { kind: "ADJUSTMENT", eventKey: money.memberMoneyEventKeys.cancellation(BOOKING, 0), origin: "APP",
-      source: { kind: "BOOKING", id: BOOKING, version: "cancel" }, reason: "Synthetic R04",
-      legs: [
-        { type: "revenue", account: "BOOKING_REVENUE", side: "DEBIT", grossCents: 20_000, booking, chargeIdentity: `booking:${BOOKING}:test`, evidence: {} },
-        { type: "revenue", account: "BOOKING_REVENUE", side: "CREDIT", grossCents: keptCents, booking, chargeIdentity: `booking:${BOOKING}:test`, taxAnchorDate: MEMBER_MONEY_TEST_TAX_ANCHOR, evidence: {} },
-        { type: "amount", account: "MEMBER_RECEIVABLE", side: "CREDIT", amountCents: 20_000 - keptCents, booking, debtor: { kind: "MEMBER", memberId: OWNER }, evidence: {} },
-      ] });
-  });
-}
-
 /** The refund debts (R05) the journal holds for one scope and id: each batch's face. */
 function refundDebts(scope: "hand-back" | "modification", id: string) {
   return prisma.memberMoneyObligation.findMany({
