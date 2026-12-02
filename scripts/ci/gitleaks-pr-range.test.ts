@@ -155,6 +155,7 @@ describe("gitleaks-pr-range.sh scans every commit a pull request adds", () => {
     expect(logOpts(run.scanned)).toBe(`--log-opts=--diff-merges=first-parent ${base}..${head}`);
   });
 
+  // MUTATION: dropping `--diff-merges=first-parent` from the range turned this red (and selftest 5b, on the real scanner).
   it("catches a secret written while resolving a merge conflict inside the range (acceptance ii)", () => {
     const repo = forkedRepo();
     repo.commit("conf.env", "value = side", "pr edits");
@@ -171,6 +172,29 @@ describe("gitleaks-pr-range.sh scans every commit a pull request adds", () => {
     expect(run.output).toContain("gitleaks reported findings in this pull request's own commits");
     expect(run.status).toBe(1);
     expect(logOpts(run.scanned)).toBe(`--log-opts=--diff-merges=first-parent ${base}..${head}`);
+  });
+
+  // The walk must follow every parent, not only the first: the old
+  // gitleaks-action's `--first-parent` would see only the merge commit here,
+  // whose patch nets the secret out.
+  // MUTATION: adding `--first-parent` to the range walked 2 commits, not 4, and turned this red.
+  it("catches a secret added and removed on a branch the pull request merges in", () => {
+    const repo = forkedRepo();
+    repo.git("checkout", "--quiet", "-b", "side");
+    repo.commit("conf.env", `value = ${MARKER}`, "side adds it");
+    repo.commit("conf.env", "value = placeholder", "side removes it");
+    repo.git("checkout", "--quiet", "pr");
+    repo.commit("feature.txt", "feature", "pr work");
+    repo.git("merge", "--quiet", "--no-edit", "--no-gpg-sign", "side");
+    const head = repo.git("rev-parse", "HEAD");
+    repo.git("checkout", "--quiet", "main");
+    const base = repo.commit("other.txt", "unrelated", "main moves on");
+
+    const run = runRange(repo.dir, base, head);
+
+    expect(run.output).toContain("INF 4 commits scanned.");
+    expect(run.output).toContain("gitleaks reported findings in this pull request's own commits");
+    expect(run.status).toBe(1);
   });
 
   it("does not re-scan commits that came from main, including through a merge, and passes a clean range", () => {
@@ -207,6 +231,7 @@ describe("gitleaks-pr-range.sh never passes on a range it could not work out (ac
     return { repo, fork, head };
   }
 
+  // MUTATION: `exit 0` at the top of the fallback branch turned this and the next two red (and selftest 5c).
   it("scans the head's whole history when the base commit is missing", () => {
     const { repo, fork, head } = cleanRangeDirtyHistory();
     expect(runRange(repo.dir, fork, head).status).toBe(0);
@@ -233,6 +258,7 @@ describe("gitleaks-pr-range.sh never passes on a range it could not work out (ac
     expect(run.status).toBe(1);
   });
 
+  // MUTATION: removing the zero-count fallback turned this red.
   it("scans the head's whole history when the range holds no commits", () => {
     const { repo, fork, head } = cleanRangeDirtyHistory();
 
@@ -244,6 +270,7 @@ describe("gitleaks-pr-range.sh never passes on a range it could not work out (ac
     expect(run.status).toBe(1);
   });
 
+  // MUTATION: disabling the shallow refusal turned this red.
   it("fails on a shallow clone without scanning", () => {
     const { repo, head } = cleanRangeDirtyHistory();
     const shallow = path.join(WORK, `shallow-${randomUUID()}`);
@@ -261,6 +288,7 @@ describe("gitleaks-pr-range.sh never passes on a range it could not work out (ac
     expect(run.status).toBe(1);
   });
 
+  // MUTATION: disabling the head check turned this red.
   it("fails when the head commit is not in the checkout", () => {
     const { repo, fork } = cleanRangeDirtyHistory();
 
@@ -271,6 +299,7 @@ describe("gitleaks-pr-range.sh never passes on a range it could not work out (ac
     expect(run.status).toBe(1);
   });
 
+  // MUTATION: disabling the SHA format check turned all four red.
   it.each([
     ["an empty base", "", "head"],
     ["an empty head", "fork", ""],
@@ -326,6 +355,7 @@ describe("gitleaks-pr-range.sh never passes on a range it could not work out (ac
 
   // The real-scanner half of acceptance i to iii runs in CI, in the same job,
   // before the scans. Named so deleting any of the four cases is a failure.
+  // MUTATION: deleting one section 5 `pass` line turned this red.
   it("keeps the selftest proving the range with the pinned scanner", () => {
     const selftest = readFileSync(path.join(REPO_ROOT, "scripts/ci/gitleaks-selftest.sh"), "utf8");
     expect(selftest).toContain('bash "${SCRIPT_DIR}/gitleaks-pr-range.sh" 2>&1');
@@ -376,6 +406,7 @@ describe("the Secret scan (gitleaks) job runs exactly one git scope on every eve
     expect((step("Check out repository").with as Record<string, string>)["fetch-depth"]).toBe("0");
   });
 
+  // MUTATION: `continue-on-error: true` on the range step, or `if: always()` on the tree scan, turned this red.
   it("lets no step's failure be ignored, so nothing after the range step can pass without it", () => {
     for (const each of steps) {
       expect(each, String(each.name)).not.toHaveProperty("continue-on-error");
@@ -385,6 +416,7 @@ describe("the Secret scan (gitleaks) job runs exactly one git scope on every eve
     }
   });
 
+  // MUTATION: removing the history step's condition, or narrowing it to `== 'push'`, turned these red.
   it.each(["pull_request", "push", "merge_group", "workflow_dispatch", "schedule"])(
     "runs exactly one git scan on a %s event, and the selftest and tree scan always",
     (event) => {
