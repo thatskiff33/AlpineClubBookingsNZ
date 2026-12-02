@@ -1,0 +1,2 @@
+- **Links in emails no longer break when the site address setting ends in a slash (#5499).**
+  Most admin and member emails built their links by pasting `NEXTAUTH_URL` in as written, so a setting of `https://club.example/` gave links such as `https://club.example//admin/...`, and one with a path kept the path. Every server-side link, the sitemap, the page metadata, the provider setup addresses and the deploy warm-up now use the setting's origin only, read in one place, and a lint rule refuses a new direct read. Nothing to do after upgrading.

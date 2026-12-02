@@ -531,7 +531,7 @@ export default function DisplayBuilder(props: DisplayBuilderProps) {
           {/* Canvas */}
           <Card>
             <CardHeader>
-              <CardTitle>Canvas — board body (16:9 screen minus header/footer)</CardTitle>
+              <CardTitle headingLevel={2}>Canvas — board body (16:9 screen minus header/footer)</CardTitle>
             </CardHeader>
             <CardContent>
               <div
@@ -575,7 +575,7 @@ export default function DisplayBuilder(props: DisplayBuilderProps) {
           {/* Palette */}
           <Card>
             <CardHeader>
-              <CardTitle>Modules</CardTitle>
+              <CardTitle headingLevel={2}>Modules</CardTitle>
             </CardHeader>
             <CardContent className="space-y-2">
               <p className="text-muted-foreground text-xs">

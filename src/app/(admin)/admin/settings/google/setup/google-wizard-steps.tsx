@@ -11,6 +11,7 @@ import { FieldHint, useFieldHint } from "@/components/ui/field-hint";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { signIn } from "next-auth/react";
+import { adminHref } from "@/lib/admin-hubs";
 import { CopyField, useStepSaving } from "@/components/admin/integration-wizard";
 import type { WizardStepHelpers } from "@/components/admin/integration-wizard";
 import { ViewOnlyActionButton } from "@/components/admin/view-only-action";
@@ -349,7 +350,7 @@ export function VerifyStep({
       // redirect URI points at. The verify-intent cookie is set; on return the
       // signIn callback records verification and redirects back here. No session
       // is minted and no account is linked.
-      await signIn("google", { callbackUrl: "/admin/google/setup" });
+      await signIn("google", { callbackUrl: adminHref("google-setup") });
     } catch {
       failure.fail("Could not start verification. Try again.");
       setStarting(false);

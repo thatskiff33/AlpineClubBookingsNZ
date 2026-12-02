@@ -18,6 +18,7 @@ import {
 } from "./admin-alerts-shared";
 import { renderEmailHtml } from "@/lib/email-theme";
 import { adminHref } from "@/lib/admin-hubs";
+import { getAppBaseUrl } from "@/lib/app-url";
 
 export async function sendAdminMembershipApplicationPendingEmail(data: {
   applicationId: string;
@@ -25,7 +26,7 @@ export async function sendAdminMembershipApplicationPendingEmail(data: {
   applicantEmail: string;
   familyMemberCount: number;
 }) {
-  const baseUrl = process.env.NEXTAUTH_URL || "http://localhost:3000";
+  const baseUrl = getAppBaseUrl();
   const reviewUrl = `${baseUrl}${adminHref("member-applications")}`;
 
   await sendToAdmins({
@@ -69,7 +70,7 @@ export async function sendAdminMembershipCancellationRequestAlert(params: {
   participantSummary: string;
   reason?: string | null;
 }) {
-  const baseUrl = process.env.NEXTAUTH_URL || "http://localhost:3000";
+  const baseUrl = getAppBaseUrl();
   const reviewUrl = `${baseUrl}${adminHref("membership-cancellations")}`;
 
   await sendToAdmins({
@@ -99,7 +100,7 @@ export async function sendAdminAccountDeletionRequestedAlert(params: {
   memberEmail: string;
   reason?: string | null;
 }) {
-  const baseUrl = process.env.NEXTAUTH_URL || "http://localhost:3000";
+  const baseUrl = getAppBaseUrl();
   const reviewUrl = `${baseUrl}${adminHref("deletion-requests")}?status=PENDING`;
 
   await sendToAdmins({
@@ -131,7 +132,7 @@ export async function sendAdminMemberArchiveRequestedAlert(params: {
   memberName: string;
   reason: string;
 }) {
-  const baseUrl = process.env.NEXTAUTH_URL || "http://localhost:3000";
+  const baseUrl = getAppBaseUrl();
   const reviewUrl = `${baseUrl}${adminHref("membership-cancellations")}`;
 
   await sendToAdmins({
@@ -159,7 +160,7 @@ export async function sendAdminMemberDeleteRequestedAlert(params: {
   memberName: string;
   reason: string;
 }) {
-  const baseUrl = process.env.NEXTAUTH_URL || "http://localhost:3000";
+  const baseUrl = getAppBaseUrl();
   // #1938: deep-link to the review queue (the admin-initiated deletion section
   // on /admin/deletion-requests) rather than the member record, so a second
   // admin can approve/reject without having to know where to look. `memberId`
@@ -230,7 +231,7 @@ export async function sendAdminMemberDeleteRejectedEmail(params: {
   reason: string;
   reviewNote?: string | null;
 }) {
-  const baseUrl = process.env.NEXTAUTH_URL || "http://localhost:3000";
+  const baseUrl = getAppBaseUrl();
   const reviewUrl = `${baseUrl}${adminHref("member-detail", { id: params.memberId })}`;
 
   if (

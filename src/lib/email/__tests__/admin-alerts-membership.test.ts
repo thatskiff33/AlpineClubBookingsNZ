@@ -54,6 +54,25 @@ describe("sendAdminMemberDeleteRequestedAlert (#1938)", () => {
     expect(reviewUrl).not.toContain("/admin/members/");
   });
 
+  // #5499: the builder used to paste NEXTAUTH_URL in as written, so a setting
+  // with a trailing slash or a path gave `https://club.example.test//admin/...`.
+  it.each(["https://club.example.test/", "https://club.example.test/bookings/"])(
+    "builds a well-formed link when the setting is %s",
+    async (setting) => {
+      process.env.NEXTAUTH_URL = setting;
+      await sendAdminMemberDeleteRequestedAlert({
+        requesterName: "Admin One",
+        memberId: "member-42",
+        memberName: "Erroneous Record",
+        reason: "Duplicate created in error",
+      });
+
+      expect(h.deleteRequestedTemplate.mock.calls.at(-1)?.[0].reviewUrl).toBe(
+        "https://club.example.test/admin/deletion-requests",
+      );
+    },
+  );
+
   it("sends via the dedicated member-delete-request alert category", async () => {
     await sendAdminMemberDeleteRequestedAlert({
       requesterName: "Admin One",

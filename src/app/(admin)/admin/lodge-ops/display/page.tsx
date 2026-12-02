@@ -109,7 +109,7 @@ function GuidedSetupCard() {
         <CardHeader>
           <div className="flex items-center gap-2">
             <Wand2 className="h-5 w-5 shrink-0 text-foreground" />
-            <CardTitle>Guided setup — nothing on your screens yet</CardTitle>
+            <CardTitle headingLevel={2}>Guided setup — nothing on your screens yet</CardTitle>
           </div>
           <CardDescription>
             Go from &ldquo;module off&rdquo; to a TV showing the right board,
