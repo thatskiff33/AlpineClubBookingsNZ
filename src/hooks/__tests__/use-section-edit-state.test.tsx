@@ -128,7 +128,7 @@ function StagedSection({
   return (
     <Card {...section.sectionRegionProps}>
       <CardHeader>
-        <CardTitle {...section.titleProps}>{title}</CardTitle>
+        <CardTitle headingLevel={2} {...section.titleProps}>{title}</CardTitle>
         {!section.editing && showEdit ? (
           <button
             type="button"
@@ -768,7 +768,7 @@ describe("useSectionEditState", () => {
       return (
         <Card {...section.sectionRegionProps}>
           <CardHeader>
-            <CardTitle {...section.titleProps}>Group discount</CardTitle>
+            <CardTitle headingLevel={2} {...section.titleProps}>Group discount</CardTitle>
             <select aria-label="Scope">
               <option>Club-wide</option>
             </select>

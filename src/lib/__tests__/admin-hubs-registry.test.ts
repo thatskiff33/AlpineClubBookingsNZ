@@ -2710,8 +2710,6 @@ describe("the registry is inert", () => {
       "C11 part 1 (#4808): pins the Display Settings stub's redirect to Display Devices' adminHref",
     "src/lib/csp.ts":
       "C11 part 1 (#4808): the preview and builder CSP allowlists hold each page's old path and hub path",
-    "src/components/ui/__tests__/card-title-classification-census.test.ts":
-      "#5216: each forbidden pre-move Finance, Bookings, Fees & booking rules, Members, Website, Messages or System folder is a moved page's old path",
     "src/lib/auth.ts":
       "C12 part 1 (#4809): the Google verify callback returns to Google Sign-in Setup's adminHref, a relative same-origin path",
     "src/app/(admin)/admin/settings/google/setup/google-wizard-steps.tsx":
