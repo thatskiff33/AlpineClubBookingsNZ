@@ -119,7 +119,6 @@ type EditorTarget =
   | { mode: "edit"; membershipTypeId: string };
 
 const bookingBehaviorLabels = MEMBERSHIP_TYPE_BOOKING_BEHAVIOR_LABELS;
-const PAGE_TITLE = "Membership types"; // the h1, loaded or loading (#5216)
 
 const subscriptionBehaviorLabels: Record<SubscriptionBehavior, string> = {
   REQUIRED: "Subscription required",
@@ -1590,7 +1589,7 @@ export default function AdminMembershipTypesPage() {
         {viewOnlyBanner}
         <div className="space-y-6">
           <BackLink {...adminLink("membership-setup")} />
-          <h1 className="sr-only">{PAGE_TITLE}</h1>
+          <h1 className="sr-only">Membership types</h1>
           <div className="flex min-h-[320px] items-center justify-center">
             <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
           </div>
@@ -1611,7 +1610,7 @@ export default function AdminMembershipTypesPage() {
       <BackLink {...adminLink("membership-setup")} />
       <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
         <div>
-          <h1 className="text-2xl font-bold text-foreground">{PAGE_TITLE}</h1>
+          <h1 className="text-2xl font-bold text-foreground">Membership types</h1>
           <p className="mt-1 max-w-3xl text-sm text-muted-foreground">
             Manage seasonal membership policy labels and future booking and
             subscription behavior. Access roles stay separate.
