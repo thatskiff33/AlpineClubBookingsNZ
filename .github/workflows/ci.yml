@@ -1103,17 +1103,17 @@ jobs:
       # shards, the three jobs `verify` used to run in series, and (#4907,
       # owner decision 11 Nov 2026) every real-PostgreSQL suite, in the four
       # `realdb-all` shards (#5670: `--matrix`, each of `--count` shards). The
-      # script refuses absent, duplicate, skipped and failed jobs, and a shard
-      # number or count that does not belong, fails at once on the first
+      # script refuses absent, duplicate, skipped and failed jobs and a shard
+      # number or count that does not belong; it fails at once on the first
       # failure, and times out rather than making `verify` vacuously green.
       #
       # The wait (#5222) is the runner queue an awaited job may sit in, then
       # the longest `timeout-minutes` among them (the test shards' 45), then
       # 5 minutes' grace: 60 + 45 + 5 = 110. On 17 Nov 2026 `realdb-all`
       # (then one job) queued for 37 minutes and ran 24, past the old flat
-      # 45-minute wait, and `verify` went red over a green run. GitHub ends each job at its
-      # own limit and the gate fails at once on that result, so the wait only
-      # fires for a job that never gets a runner. `require-test-shards.test.mjs`
+      # 45-minute wait, and `verify` went red over a green run. GitHub ends
+      # each job at its own limit and the gate fails at once on that result,
+      # so the wait only fires for a job that never gets a runner. `require-test-shards.test.mjs`
       # pins the run allowance to the jobs' limits and this job's timeout.
       - name: Require the unit-test shards, typecheck, lint, build and real-PostgreSQL suites to pass
         env:
