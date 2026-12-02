@@ -4,7 +4,9 @@
  * payment of the booking it was raised for - by its own row, else wherever it
  * is allocated - whatever rows other payments hold (D1); the cents that
  * payment's clamp or card cap leaves out count on the payment whose invoice
- * the note paid (D2), so the club never refunds more in total than it was paid.
+ * the note paid (D2), so with a bank-transfer recipient cancelling both
+ * bookings refunds what was paid, no more (a card recipient's Stripe cap can
+ * hide it: a stated limit).
  *
  * The bug: the recount counted a note once per payment, not once across
  * payments, so a note with a row on payment A and an allocation to payment

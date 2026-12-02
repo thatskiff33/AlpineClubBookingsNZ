@@ -22,7 +22,12 @@
  *   leaves cents of such a note uncounted (`spilledNoteCents`), those cents,
  *   and only those, count on the payments whose invoices the note is
  *   allocated to, off the anchor's own invoice, in invoice order
- *   (`spillShareCents`). The club never refunds more in total than it was paid.
+ *   (`spillShareCents`). A bank-transfer recipient shows them (up to its own
+ *   amount), so cancelling both bookings refunds what was paid, no more. A
+ *   card recipient's own Stripe cap can hide them (card A and card B, Stripe
+ *   refunded nothing on either: cancelling both refunds $800 against $750
+ *   paid), and a card total is never lowered from Xero, so one that showed
+ *   them keeps them after the allocation goes.
  * - **Any other note**: not an edit's note, one whose anchors name two
  *   bookings, or one whose booking has no payment. Every payment with a
  *   counting row counts it, and then no allocation does ("a direct row

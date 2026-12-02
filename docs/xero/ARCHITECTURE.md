@@ -2276,8 +2276,9 @@ before deploy; #5466).**
 - **D2: what the anchor cannot keep counts where the note was spent.** Where
   the anchor's clamp or card cap leaves cents of the note uncounted, those
   cents, and only those, count on the payments whose invoices the note was
-  allocated to, in invoice order, each up to its allocation. The club never
-  refunds more in total than it was paid. Example: card A's $50 edit note
+  allocated to, in invoice order, each up to its allocation. A bank-transfer
+  recipient shows them (up to its own amount), so cancelling both bookings
+  refunds what was paid, no more. Example: card A's $50 edit note
   paid $50 of bank B's $400 invoice, and Stripe refunded nothing on A. A
   reads $0, B reads $50. Both cancelled: A's $400 card refund and B's $350
   bank refund are the $750 paid. The same holds for a bank-transfer anchor
@@ -2287,7 +2288,12 @@ before deploy; #5466).**
   $50. A partial cap splits the note: Stripe refunded $20 of card A's $50
   note, so A reads $20 and B $30. **The cost:** B cancelled alone reads $50
   refunded, so its member is paid $350, not $400, and the treasurer returns
-  the other $50 by hand.
+  the other $50 by hand. **The limit:** a card recipient's own Stripe cap
+  hides the leftover. Card A and card B, Stripe refunded nothing on either:
+  A reads $0 and B reads $0, so cancelling both refunds $800 against $750
+  paid. And a card total is never lowered from Xero (the raise-only floor),
+  so a card recipient that did show a leftover keeps it after the allocation
+  is removed or the note voided; it shows no more than Stripe refunded on it.
 - **Any other note** (not an edit's, or one whose anchors name two bookings or
   a booking with no payment): every payment with a counting row counts it,
   and then no allocation does; with no counting row, each allocation counts
