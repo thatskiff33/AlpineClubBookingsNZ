@@ -314,16 +314,22 @@ describe("deployment image contracts", () => {
       // `scripts/ci/gitleaks-pr-range.test.ts` proves its fail-closed branches.
       expect(workflow).toContain("run: bash scripts/ci/gitleaks-pr-range.sh");
       expect(directivesOnly(readRepoFile("scripts/ci/gitleaks-pr-range.sh"))).toContain(
-        'GITLEAKS_LOG_OPTS="--diff-merges=first-parent ${PR_BASE_SHA}..${PR_HEAD_SHA}"',
+        'GITLEAKS_LOG_OPTS="${PR_BASE_SHA}..${PR_HEAD_SHA}"',
+      );
+      // The merge flag itself has one home since #5673: the scan script adds it
+      // to every git scan and refuses a caller option that would change merge
+      // handling. `gitleaks-pr-range.test.ts` runs each workflow step and
+      // asserts the exact options the scanner receives.
+      expect(directivesOnly(scan)).toContain('MERGE_DIFF_OPT="--diff-merges=first-parent"');
+      expect(directivesOnly(scan)).toContain(
+        'scan=(git /repo --log-opts="${MERGE_DIFF_OPT} ${GITLEAKS_LOG_OPTS}")',
       );
       // The history scan is scoped to a RESOLVED ref, never `--all`.
       // `actions/checkout` with `fetch-depth: 0` materialises every branch as
       // `refs/remotes/origin/*`, so `git log --all` made this required check
       // hostage to a leak on anyone's unrelated branch — red on every open PR,
       // and unfixable from your own branch.
-      expect(workflow).toContain(
-        'GITLEAKS_LOG_OPTS="--diff-merges=first-parent ${HISTORY_SCAN_SCOPE}"',
-      );
+      expect(workflow).toContain('GITLEAKS_LOG_OPTS="${HISTORY_SCAN_SCOPE}"');
       // Asserted against the DIRECTIVES: the job's comment quotes `--all` at
       // length while explaining why it is gone, and a banned flag named in order
       // to forbid it must not read as using it.
@@ -575,9 +581,7 @@ describe("deployment image contracts", () => {
       // request and unfixable by its author (#2686). `--all` missing from the
       // sweep leaves the sweep scanning what the gate already scanned, which is
       // the "full repository scan" that #2686 measured doing nothing.
-      expect(sweep).toContain(
-        "GITLEAKS_LOG_OPTS: --diff-merges=first-parent --all",
-      );
+      expect(sweep).toContain("GITLEAKS_LOG_OPTS: --all");
       expect(directivesOnly(readRepoFile(".github/workflows/ci.yml"))).not.toContain(
         "--all",
       );

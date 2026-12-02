@@ -13,7 +13,8 @@
 # script is where that decision lives, so it can be tested; the workflow step
 # only calls it.
 #
-# THE RANGE is `${PR_BASE_SHA}..${PR_HEAD_SHA}` with `--diff-merges=first-parent`:
+# THE RANGE is `${PR_BASE_SHA}..${PR_HEAD_SHA}`, scanned with
+# `--diff-merges=first-parent`, which `gitleaks-scan.sh` adds to every git scan:
 #
 #   * `base..head` is every commit reachable from the head and not from the base
 #     branch's tip. That is every commit the pull request adds, on EVERY parent
@@ -45,15 +46,25 @@
 # After that, `gitleaks-scan.sh` refuses a scan that walked zero commits or
 # logged a git error, so a range that git rejects at scan time still fails.
 #
+# STATED LIMIT: a changed base. Changing only a pull request's base branch (a
+# child of an `epic/**` branch retargeted at `main`, say) starts no new run,
+# and a plain re-run reuses the old event's base and head, so the last result
+# covers the OLD base's range. Before #5673 the history step read the base
+# branch's whole history on every run, which hid this. Such a pull request
+# needs a fresh run before it merges: a new push, or close and reopen
+# (`SECURITY.md` and `docs/agents/EPIC_PLAYBOOK.md` say so). Whatever slips
+# through is still caught afterwards, by the push run on `main`, which scans
+# its whole history, and by the weekly sweep of every branch.
+#
 # Usage, as `ci.yml` calls it. The SHAs come in through `env:`, never spliced
 # into the program (the GitHub Actions script-injection class):
 #
 #   PR_BASE_SHA=<base sha> PR_HEAD_SHA=<head sha> \
 #     bash scripts/ci/gitleaks-pr-range.sh
 #
-# `GITLEAKS_SCAN_ROOT` is `gitleaks-scan.sh`'s self-test seam, read here too so
-# the range is worked out in the same repository the scan mounts. No workflow
-# sets it.
+# `GITLEAKS_SCAN_ROOT` is `gitleaks-scan.sh`'s self-test seam. Read here, and
+# passed on to that script once resolved, so the range is worked out in the
+# repository the scan mounts. No workflow sets it.
 set -Eeuo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -116,14 +127,17 @@ if [ -n "${fallback}" ]; then
     fail "${fallback}, and the head's own history could not be counted either"
   fi
   echo "::warning::${fallback}. Scanning the head's whole history (${count} commits) instead of the pull request's range, so nothing it adds goes unscanned."
-  export GITLEAKS_LOG_OPTS="--diff-merges=first-parent ${PR_HEAD_SHA}"
+  export GITLEAKS_LOG_OPTS="${PR_HEAD_SHA}"
   export GITLEAKS_SCAN_LABEL="the whole history of ${PR_HEAD_SHA} (fallback for ${LABEL})"
 else
   echo "Scanning ${LABEL}: ${PR_BASE_SHA}..${PR_HEAD_SHA}, ${count} commits."
-  export GITLEAKS_LOG_OPTS="--diff-merges=first-parent ${PR_BASE_SHA}..${PR_HEAD_SHA}"
+  export GITLEAKS_LOG_OPTS="${PR_BASE_SHA}..${PR_HEAD_SHA}"
   export GITLEAKS_SCAN_LABEL="${LABEL}"
 fi
 
-# The one invocation of the scanner (#2852, `INV-SSOT`). `exec` so its exit
-# status, and its zero-commit and truncation refusals, are this script's.
+# The one invocation of the scanner (#2852, `INV-SSOT`), handed the root this
+# script resolved so the scan reads the repository the range was worked out in.
+# `exec` so its exit status, and its zero-commit and truncation refusals, are
+# this script's.
+export GITLEAKS_SCAN_ROOT="${REPO_ROOT}"
 exec bash "${SCRIPT_DIR}/gitleaks-scan.sh" git

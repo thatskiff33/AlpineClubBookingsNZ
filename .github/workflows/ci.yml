@@ -381,7 +381,8 @@ jobs:
   # of the job's 7.6 minutes on every pull request (median of 7 runs, 2 Dec
   # 2026) and found nothing a pull request could cause. On every other event
   # (today, a push) the history of `main` is scanned exactly as before; a new
-  # trigger added later gets the full scan too, because its condition is
+  # trigger added later gets the history of `main` too (not of the ref that
+  # triggered it; it gets that ref's tree), because the condition is
   # `!= 'pull_request'`. With the history step gone from a pull request, the
   # range is all a pull request's run reads from history, so working it out
   # moved into `scripts/ci/gitleaks-pr-range.sh`, which fails closed (or falls
@@ -499,7 +500,9 @@ jobs:
       # unflagged, "3 commits scanned … no leaks found", exit 0; flagged,
       # "4 commits scanned … leaks found: 1", exit 1. `--diff-merges=cc` does NOT
       # work — gitleaks cannot parse a combined diff.
-      # `scripts/ci/gitleaks-selftest.sh` re-proves this every run.
+      # `scripts/ci/gitleaks-selftest.sh` re-proves this every run. Since #5673
+      # `gitleaks-scan.sh` adds the flag to every git scan itself and refuses a
+      # caller option that would change merge handling, so no caller writes it.
       #
       # Measured cost of the flag on this repository's history: 5,101 commits /
       # 77.47 MB before, 7,335 commits / 333.65 MB after, which is 1.8x the wall
@@ -512,7 +515,7 @@ jobs:
         env:
           GITLEAKS_SCAN_LABEL: the history of main
         run: |
-          GITLEAKS_LOG_OPTS="--diff-merges=first-parent ${HISTORY_SCAN_SCOPE}" \
+          GITLEAKS_LOG_OPTS="${HISTORY_SCAN_SCOPE}" \
             bash scripts/ci/gitleaks-scan.sh git
 
       # Present-tense content, independent of commit topology. The patch scans

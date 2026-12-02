@@ -51,8 +51,15 @@
 # GitHub Actions script-injection class is what that habit prevents:
 #
 #   GITLEAKS_SCAN_LABEL="the history of main" \
-#   GITLEAKS_LOG_OPTS="--diff-merges=first-parent origin/main" \
+#   GITLEAKS_LOG_OPTS="origin/main" \
 #     bash scripts/ci/gitleaks-scan.sh git
+#
+# In `git` mode this script adds `--diff-merges=first-parent` itself, ahead of
+# the caller's options, and refuses any caller option that changes how merge
+# commits are walked or shown (#5673, `INV-SSOT`). The flag is what makes a
+# merge commit's patch, and so a secret written while resolving a conflict,
+# visible at all (#2686; `ci.yml` has the measurement). Callers pass only the
+# range or ref to walk.
 #
 #   GITLEAKS_SCAN_LABEL="the checked-out tree" \
 #     bash scripts/ci/gitleaks-scan.sh dir
@@ -73,9 +80,12 @@
 # value is not, so dropping either flag turns the required gate red rather than
 # leaking quietly or going back to saying nothing.
 #
-# `GITLEAKS_SCAN_ROOT` is the self-test's seam and nothing else: a host
-# directory to mount at `/repo` in place of this checkout. It must hold a
-# `.gitleaks.toml`, which the preflight below still demands. No workflow sets it.
+# `GITLEAKS_SCAN_ROOT` is a host directory to mount at `/repo` in place of this
+# checkout. The self-test sets it to a throwaway repository, and
+# `gitleaks-pr-range.sh` passes on the root it already resolved, so the range
+# and the scan read the same repository and the default below is the one place
+# it is derived. It must hold a `.gitleaks.toml`, which the preflight below
+# still demands. No workflow sets it.
 set -Eeuo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -105,6 +115,9 @@ export MSYS_NO_PATHCONV=1
 
 # `--exit-code` is the whole point of this script; see the header.
 LEAK_EXIT=2
+
+# Owned here for every `git` scan; see the usage note in the header.
+MERGE_DIFF_OPT="--diff-merges=first-parent"
 
 # `--verbose` and `--redact` travel together and must not be separated: verbose
 # output prints each finding, and `--redact` is what keeps the value out of it.
@@ -162,7 +175,19 @@ case "${MODE}" in
       echo "::error::gitleaks-scan.sh git needs GITLEAKS_LOG_OPTS. A history scan with no scope is the empty-range false green #2686 exists to close." >&2
       exit 1
     fi
-    scan=(git /repo --log-opts="${GITLEAKS_LOG_OPTS}")
+    # A caller option that changes merge handling would override or undo
+    # MERGE_DIFF_OPT (git takes the last `--diff-merges`), or narrow the walk to
+    # first parents, either of which hides commits. Refused, never dropped.
+    read -r -a caller_opts <<<"${GITLEAKS_LOG_OPTS}"
+    for opt in "${caller_opts[@]}"; do
+      case "${opt}" in
+        --diff-merges* | --no-diff-merges | --first-parent | --remerge-diff | --cc | --dd | -m | -c)
+          echo "::error::GITLEAKS_LOG_OPTS carries '${opt}', which changes how merge commits are walked or shown. gitleaks-scan.sh adds ${MERGE_DIFF_OPT} to every git scan itself; pass only the range or ref." >&2
+          exit 1
+          ;;
+      esac
+    done
+    scan=(git /repo --log-opts="${MERGE_DIFF_OPT} ${GITLEAKS_LOG_OPTS}")
     ;;
   dir)
     if [ -n "${GITLEAKS_LOG_OPTS:-}" ]; then

@@ -238,7 +238,7 @@ gate_exit=0
 gate_log="$(
   GITLEAKS_SCAN_ROOT="${WORK}/merge" \
     GITLEAKS_SCAN_LABEL="the self-test merge repository" \
-    GITLEAKS_LOG_OPTS="--diff-merges=first-parent main" \
+    GITLEAKS_LOG_OPTS="main" \
     bash "${SCRIPT_DIR}/gitleaks-scan.sh" git 2>&1
 )" || gate_exit=$?
 # Only the error line goes to the log on a failure below; the captured text
@@ -306,11 +306,13 @@ range_commit() {
 }
 # $1 repo, $2 base SHA, $3 head SHA. Sets range_exit and range_log. The rule
 # set goes in untracked as the scan root's `.gitleaks.toml`, as in section 4.
+# `env -u` because the checks below read the range script's default label, and
+# a GITLEAKS_SCAN_LABEL exported in the caller's shell would replace it.
 range_scan() {
   cp "$CONFIG" "$1/.gitleaks.toml"
   range_exit=0
   range_log="$(
-    GITLEAKS_SCAN_ROOT="$1" PR_BASE_SHA="$2" PR_HEAD_SHA="$3" \
+    env -u GITLEAKS_SCAN_LABEL GITLEAKS_SCAN_ROOT="$1" PR_BASE_SHA="$2" PR_HEAD_SHA="$3" \
       bash "${SCRIPT_DIR}/gitleaks-pr-range.sh" 2>&1
   )" || range_exit=$?
 }

@@ -69,6 +69,9 @@ const FAKE_DOCKER = [
   "if ! out=\"$(git -C \"$host\" log -p --format='commit %H' $opts 2>&1)\"; then",
   "  echo \"ERR [git] $(printf '%s\\n' \"$out\" | head -n 1)\"; echo 'INF 0 commits scanned.'; echo 'INF no leaks found'; exit 0",
   "fi",
+  // Counts every commit header git prints, a merge with an empty first-parent
+  // patch included: the count assertions below prove which commits git walks,
+  // not the count the real scanner will report.
   "n=\"$(printf '%s\\n' \"$out\" | grep -c '^commit [0-9a-f]\\{40\\}$' || true)\"",
   "echo \"INF ${n} commits scanned.\"",
   "if printf '%s\\n' \"$out\" | grep -v '^+++' | grep '^+' | grep -qF \"${FAKE_LEAK_MARKER}\"; then",
@@ -255,6 +258,7 @@ describe("gitleaks-pr-range.sh never passes on a range it could not work out (ac
 
     expect(run.output).toContain("share no history");
     expect(logOpts(run.scanned)).toBe(`--log-opts=--diff-merges=first-parent ${head}`);
+    expect(run.output).toContain("gitleaks reported findings in the whole history of");
     expect(run.status).toBe(1);
   });
 
@@ -267,6 +271,7 @@ describe("gitleaks-pr-range.sh never passes on a range it could not work out (ac
     expect(run.output).toContain("holds no commits");
     expect(logOpts(run.scanned)).toBe(`--log-opts=--diff-merges=first-parent ${fork}`);
     expect(run.output).not.toContain("walked ZERO commits");
+    expect(run.output).toContain("gitleaks reported findings in the whole history of");
     expect(run.status).toBe(1);
   });
 
@@ -371,6 +376,110 @@ describe("gitleaks-pr-range.sh never passes on a range it could not work out (ac
 });
 
 /*
+  `INV-SSOT` (#5673): `gitleaks-scan.sh` is the one place that writes
+  `--diff-merges=first-parent`. These run each caller's real workflow step,
+  with only its `${{ }}` values filled in, and assert the exact `--log-opts`
+  the scanner receives. Each expected string is that caller's
+  `GITLEAKS_LOG_OPTS` as it was before the flag moved, so moving it changed
+  nothing any caller scans.
+*/
+describe("gitleaks-scan.sh owns the merge flag for every git scan", () => {
+  const SCAN_SCRIPT = path.join(REPO_ROOT, "scripts/ci/gitleaks-scan.sh");
+
+  function cleanRepo() {
+    const repo = makeRepo();
+    repo.commit("conf.env", "value = placeholder", "base");
+    repo.git("checkout", "--quiet", "-b", "pr");
+    const head = repo.commit("feature.txt", "feature", "pr work");
+    repo.git("checkout", "--quiet", "main");
+    const base = repo.commit("other.txt", "unrelated", "main moves on");
+    return { repo, base, head };
+  }
+
+  function runStep(file: string, jobId: string, name: string, root: string, values: Record<string, string>, extraEnv: Record<string, string> = {}) {
+    const parsed = parseWorkflowYaml(readFileSync(path.join(REPO_ROOT, ".github/workflows", file), "utf8")) as {
+      jobs: Record<string, { steps: Array<Record<string, unknown>> }>;
+    };
+    const found = parsed.jobs[jobId].steps.find((each) => each.name === name);
+    if (!found) throw new Error(`no step ${name} in ${file}`);
+    const fill = (text: string) =>
+      text.replace(/\$\{\{\s*(.+?)\s*\}\}/g, (_whole, expression: string) => {
+        if (!(expression in values)) throw new Error(`no value for \${{ ${expression} }} in ${file}`);
+        return values[expression];
+      });
+    const stepEnv = Object.fromEntries(
+      Object.entries((found.env ?? {}) as Record<string, string>).map(([key, value]) => [key, fill(String(value))]),
+    );
+    const argsFile = path.join(WORK, `args-${randomUUID()}`);
+    const result = spawnSync("bash", ["-e", "-c", fill(String(found.run))], {
+      cwd: REPO_ROOT,
+      env: {
+        ...process.env,
+        ...GIT_ENV,
+        PATH: `${FAKE_BIN}${path.delimiter}${process.env.PATH ?? ""}`,
+        GITLEAKS_SCAN_ROOT: root,
+        FAKE_DOCKER_ARGS: argsFile,
+        FAKE_LEAK_MARKER: MARKER,
+        ...stepEnv,
+        ...extraEnv,
+      },
+      encoding: "utf8",
+    });
+    const scanned = existsSync(argsFile) ? readFileSync(argsFile, "utf8").split("\n") : null;
+    return { status: result.status, output: `${result.stdout}${result.stderr}`, scanned };
+  }
+
+  it("hands the pull request step's scan the options it had before", () => {
+    const { repo, base, head } = cleanRepo();
+    const run = runStep("ci.yml", "secret-scan", "Scan this pull request's own commits", repo.dir, {
+      "github.event.pull_request.base.sha": base,
+      "github.event.pull_request.head.sha": head,
+    });
+    expect(run.status).toBe(0);
+    expect(logOpts(run.scanned)).toBe(`--log-opts=--diff-merges=first-parent ${base}..${head}`);
+  });
+
+  it("hands the push step's history scan the options it had before", () => {
+    const { repo, base } = cleanRepo();
+    // `HISTORY_SCAN_SCOPE` comes from the step before it, through `$GITHUB_ENV`.
+    const run = runStep("ci.yml", "secret-scan", "Scan the history of main", repo.dir, {}, { HISTORY_SCAN_SCOPE: base });
+    expect(run.status).toBe(0);
+    expect(logOpts(run.scanned)).toBe(`--log-opts=--diff-merges=first-parent ${base}`);
+  });
+
+  it("hands the weekly sweep's scan the options it had before", () => {
+    const { repo } = cleanRepo();
+    mkdirSync(path.join(WORK, "gitleaks-sweep"), { recursive: true });
+    const run = runStep("gitleaks-scheduled.yml", "sweep", "Sweep every branch's history", repo.dir, { "runner.temp": WORK });
+    expect(run.status).toBe(0);
+    expect(logOpts(run.scanned)).toBe("--log-opts=--diff-merges=first-parent --all");
+  });
+
+  // MUTATION: removing the refusal loop let `--diff-merges=off` through and turned these red.
+  it.each(["--diff-merges=off main", "--first-parent main", "-m main", "--cc main", "main --no-diff-merges"])(
+    "refuses a caller's %s rather than let it change merge handling",
+    (opts) => {
+      const { repo } = cleanRepo();
+      const argsFile = path.join(WORK, `args-${randomUUID()}`);
+      const result = spawnSync("bash", [SCAN_SCRIPT, "git"], {
+        env: {
+          ...process.env,
+          ...GIT_ENV,
+          PATH: `${FAKE_BIN}${path.delimiter}${process.env.PATH ?? ""}`,
+          GITLEAKS_SCAN_ROOT: repo.dir,
+          GITLEAKS_LOG_OPTS: opts,
+          FAKE_DOCKER_ARGS: argsFile,
+        },
+        encoding: "utf8",
+      });
+      expect(`${result.stdout}${result.stderr}`).toContain("which changes how merge commits are walked or shown");
+      expect(existsSync(argsFile)).toBe(false);
+      expect(result.status).toBe(1);
+    },
+  );
+});
+
+/*
   Acceptance iv and v, read from the workflow itself. GitHub counts a SKIPPED
   required check as satisfied (#2686), so the job may carry no job-level
   `if:`, `needs:` or `continue-on-error`; the git scopes are chosen by STEP
@@ -434,7 +543,7 @@ describe("the Secret scan (gitleaks) job runs exactly one git scope on every eve
     expect(step(HISTORY).if).toBe("github.event_name != 'pull_request'");
     expect(step("Resolve the history scan scope").if).toBe("github.event_name != 'pull_request'");
     expect(step(HISTORY).run).toBe(
-      'GITLEAKS_LOG_OPTS="--diff-merges=first-parent ${HISTORY_SCAN_SCOPE}" \\\n  bash scripts/ci/gitleaks-scan.sh git',
+      'GITLEAKS_LOG_OPTS="${HISTORY_SCAN_SCOPE}" \\\n  bash scripts/ci/gitleaks-scan.sh git',
     );
   });
 
@@ -448,5 +557,12 @@ describe("the Secret scan (gitleaks) job runs exactly one git scope on every eve
       GITLEAKS_SCAN_LABEL: "this pull request's own commits",
     });
     expect(steps.indexOf(range)).toBeLessThan(steps.indexOf(step("Scan the checked-out tree")));
+  });
+
+  // MUTATION: moving the range step above the selftest in `ci.yml` turned this red.
+  it("proves the scanner can fail before the range step trusts it to pass", () => {
+    expect(steps.indexOf(step("Prove the secret scanner still fails on a planted secret"))).toBeLessThan(
+      steps.indexOf(step(RANGE)),
+    );
   });
 });
