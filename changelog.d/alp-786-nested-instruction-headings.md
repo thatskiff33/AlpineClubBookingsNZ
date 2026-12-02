@@ -1,0 +1,19 @@
+- **Headings in the lodge instructions now sit under each section's title, and
+  the lobby display has a top-level heading (#5345).** A Heading 1 written in
+  the lodge instructions now shows one level below the section title it belongs
+  to ("Opening the Lodge" and the others), and a Heading 2 one level below that,
+  so a screen reader announces them as part of that section rather than beside
+  it. This applies on the lodge instructions page, the hut-leader instructions
+  page, the lodge kiosk and the lobby display's rules card. The headings look a
+  little smaller, and the saved instructions and the admin editor are
+  unchanged. Notices keep showing a Heading 1 as a Heading 2.
+
+  The kiosk's "Lodge Instructions" title is now a real heading. The lobby
+  display's lodge name is now its one top-level heading, with the rules and
+  chores card titles under it. This corrects the 0.15.0 note for #5218, which
+  said every one of these screens already kept its own single top-level
+  heading: the lobby display had none until now.
+
+  On the membership application form, "Household Members" and "Nominators" are
+  now headings under "Enter your details", and each "Household Member" heading
+  sits under "Household Members". Nothing looks different.
