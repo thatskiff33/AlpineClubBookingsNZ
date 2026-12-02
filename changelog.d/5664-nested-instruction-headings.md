@@ -4,13 +4,15 @@
   to ("Opening the Lodge" and the others), and a Heading 2 one level below that,
   so a screen reader announces them as part of that section rather than beside
   it. A document that starts at Heading 2 has its Heading 2s one level below the
-  section title, so no level is skipped. This applies on the lodge instructions page, the hut-leader instructions
-  page, the lodge kiosk and the lobby display's rules card. The headings look a
+  section title, so no level is skipped. This applies on the lodge instructions
+  page, the hut-leader instructions page, the lodge kiosk and the lobby
+  display's rules card. The headings look a
   little smaller, and the saved instructions and the admin editor are
   unchanged. Notices keep showing a Heading 1 as a Heading 2.
 
   Level-5 and level-6 headings now use the heading font everywhere, as levels 1
-  to 4 already did, so a Heading 3 or Heading 4 in the instructions keeps its
+  to 4 already did (this also reaches a level-5 or level-6 heading written in a
+  public page or a notice), so a Heading 3 or Heading 4 in the instructions keeps its
   look. The kiosk's "Lodge Instructions" title is now a real heading and takes
   the heading font, matching the kiosk's other section titles. The lobby
   display's lodge name is now its one top-level heading, with the rules and

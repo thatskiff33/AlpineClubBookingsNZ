@@ -332,6 +332,15 @@ describe("sanitizePageContentHtml — headingPlacement underSectionTitle (#5345)
     );
   });
 
+  it("reads the shallowest heading of a very large document without overflowing the stack", () => {
+    // 130,000 headings: spreading one argument per heading into Math.min throws
+    // a RangeError at this size, which would fail every read of that document.
+    const html = "<h2>x</h2>".repeat(130_000);
+    const out = underSection(html);
+    expect(out.startsWith("<h3>x</h3>")).toBe(true);
+    expect(out).not.toContain("<h2>");
+  }, 60_000);
+
   it("clamps every heading deeper than h6 at h6", () => {
     expect(
       underSection(

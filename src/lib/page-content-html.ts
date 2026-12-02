@@ -238,14 +238,19 @@ function headingTransforms(
   if (placement === "underPageTitle") {
     return { h1: "h2" };
   }
-  const levels = Array.from(
-    sanitisedHtml.matchAll(SANITISED_HEADING_OPEN_TAG),
-    (match) => Number(match[1]),
-  );
-  if (levels.length === 0) {
+  // A loop, not `Math.min(...levels)`: spreading one argument per heading
+  // overflows the stack on a document with well over a hundred thousand of them.
+  let shallowest: number | null = null;
+  for (const match of sanitisedHtml.matchAll(SANITISED_HEADING_OPEN_TAG)) {
+    const level = Number(match[1]);
+    if (shallowest === null || level < shallowest) {
+      shallowest = level;
+    }
+  }
+  if (shallowest === null) {
     return {};
   }
-  const shift = SECTION_FIRST_HEADING_LEVEL - Math.min(...levels);
+  const shift = SECTION_FIRST_HEADING_LEVEL - shallowest;
   const transforms: Record<string, string> = {};
   for (let level = 1; level <= DEEPEST_HEADING_LEVEL; level += 1) {
     const target = Math.min(level + shift, DEEPEST_HEADING_LEVEL);

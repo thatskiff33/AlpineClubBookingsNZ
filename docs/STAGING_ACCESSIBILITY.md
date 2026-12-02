@@ -353,7 +353,7 @@ forms and compares them â€” and the convention lives in `docs/ARCHITECTURE.md` â
 under the page's single `<h1>`, so there is no skipped level, and the two cards
 are mutually exclusive (`DRAFT` is not a payment-owed status) so only one such
 heading is ever present. No visual change: an actual `<h2>` would have been
-picked up by `.app-theme-scope :is(h1, h2, h3, h4)` in `globals.css` and
+picked up by `.app-theme-scope :is(h1, h2, h3, h4, h5, h6)` in `globals.css` and
 restyled onto `--font-heading`, making this one card title look unlike every
 other card title on the page.
 

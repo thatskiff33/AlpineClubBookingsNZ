@@ -744,7 +744,7 @@ Four rules, and they are all deliberate:
    `CardContent`. If the page has no `<h1>` at all, that is a different bug —
    fix that first rather than inventing a level under nothing.
 3. **It is ARIA (`role="heading" aria-level={n}`), not a native `<h2>`.**
-   `.app-theme-scope :is(h1, h2, h3, h4)` in `src/app/globals.css` puts real
+   `.app-theme-scope :is(h1, h2, h3, h4, h5, h6)` in `src/app/globals.css` puts real
    heading tags on `--font-heading` (League Spartan) at specificity (0,1,1), and
    the rule is unlayered, so a native heading inside a card would restyle the
    title and a Tailwind utility could not override it without `!important`. A
