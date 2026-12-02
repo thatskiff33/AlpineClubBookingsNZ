@@ -1473,6 +1473,12 @@ export async function planStripeRefundAllocation({
   amountCents: number;
   store?: PaymentStore;
   heldBackByTransaction?: ReadonlyMap<string, number>; // #4866: a cancellation's (`readSupersededCaptureHeldBack`)
+  /**
+   * #5290 (PR #5650 review): a hand-back paid by bank because no card could carry it is placed, after
+   * `preferTransactionIds`, on charges no card refund can carry (the intentless row its raise wrote), never first on a
+   * card captured since, whose own refund it would cap.
+   */
+  preferNonCardCharges?: boolean;
 }): Promise<{
   slices: RefundAllocationSlice[];
   plannedAmountCents: number;
@@ -1888,7 +1894,7 @@ export class RefundAllocationExceedsCapturedError extends Error {
 export async function applyLocalRefundAllocation({
   paymentId,
   amountCents,
-  preferTransactionIds = [], onlyTransactionIds, heldBackByTransaction, journal,
+  preferTransactionIds = [], onlyTransactionIds, heldBackByTransaction, journal, preferNonCardCharges = false,
   store = prisma,
 }: {
   paymentId: string;
@@ -1911,13 +1917,14 @@ export async function applyLocalRefundAllocation({
     const payment = await ensurePaymentTransactionsBackfilled(db, paymentId);
     if (!payment) throw new Error("Payment not found");
 
-    const preferredRank = (id: string) =>
-      preferTransactionIds.includes(id) ? preferTransactionIds.indexOf(id) : preferTransactionIds.length;
+    const preferredRank = (transaction: (typeof payment.transactions)[number]) =>
+      preferTransactionIds.includes(transaction.id) ? preferTransactionIds.indexOf(transaction.id)
+        : preferTransactionIds.length + (preferNonCardCharges && isStripeTransaction(transaction) ? 1 : 0);
     const capturedTransactions = [...payment.transactions]
       .filter((transaction) => isCapturedTransactionStatus(transaction.status) && (!onlyTransactionIds || onlyTransactionIds.includes(transaction.id)))
       .sort(
         (a, b) =>
-          preferredRank(a.id) - preferredRank(b.id) ||
+          preferredRank(a) - preferredRank(b) ||
           compareLedgerRowsNewestFirst(a, b)
       );
 

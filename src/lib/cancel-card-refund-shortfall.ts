@@ -11,6 +11,7 @@ import {
 import { MANUAL_REFUND_TASK_REASON_MAX } from "@/lib/manual-subscription-payment";
 import type { PaidCancellationBranch } from "@/lib/paid-cancellation-event";
 import { formatCents } from "@/lib/utils";
+import { seedUnevidencedCardCapture } from "@/lib/payment-transactions";
 import { postHandBackObligation, type BookingJournalContext } from "@/lib/member-money/doors";
 
 /**
@@ -169,6 +170,9 @@ export async function raiseCancelCardShortfallHandBack(
   const raise = (part: CancelCardShortfallPart) =>
     raiseCardShortfallPart(tx, { bookingId, paymentId, part, cents: sizes[part], reason: shortfallReason(part, bookingId, figures(sizes[part])), format, journal: params.journal, actorMemberId: params.actorMemberId });
   const shortfall: CancelCardShortfall = { cardCents, bank: await raise("bank"), check: await raise("check") };
+  // #5290 (PR #5650 review): on a card payment Stripe has no record of (no card refund carried any of it), that money
+  // gets its captured row and receipt now, as an edit's raise does, so a card captured before the close counts beside it.
+  if (params.journal) await seedUnevidencedCardCapture(tx, params.journal, paymentId);
   logger.warn(
     { bookingId, paymentId, refundAmountCents, cardCents, bankCents: sizes.bank, checkCents: sizes.check },
     "Cancellation card refund plan covers less than the refund due; the remainder is recorded on hand-back tasks (#4097)",
