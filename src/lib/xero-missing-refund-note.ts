@@ -46,8 +46,9 @@ export function readRetiredNotFoundInXero(metadata: unknown): RetiredNotFoundInX
  * #5233 (`INV-PAY-169`): a retirement is final for a modification note's link too. Its role is outside the refund-note
  * rule (`keepStoredRefundNoteVoid` judges Payment rows only), so a live reading of the note (after a reconnect to an
  * organisation that holds it, say) would otherwise turn the link and its allocations back on while the refund-note
- * link stays retired. A row the retirement marked takes that rule here, under the same row lock; any other
- * modification link is written as before.
+ * link stays retired. A row the retirement marked takes that rule here; any other modification link is written as
+ * before. The marker is read before `keepStoredRefundNoteVoid` takes the row lock, so a retirement that marks the row
+ * between that read and the lock is not seen by this write (the stated limit in `docs/CONCURRENCY_AND_LOCKING.md`).
  */
 export async function keepRetiredModificationNote<L extends {
   localModel: string; localId: string; xeroObjectType: string; xeroObjectId: string; role: string; metadata?: unknown; active?: boolean; mergeMetadata?: boolean;

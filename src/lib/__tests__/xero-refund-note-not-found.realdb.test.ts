@@ -16,6 +16,21 @@ import { XeroFake } from "@/test/providers/xero-fake";
 import { xeroTransport } from "@/test/providers/xero-transport";
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
 
+/** Set to run once after the retirement's first status write: a concurrent writer acting between its two link passes. */
+const afterStatusWrite = vi.hoisted(() => ({ once: null as null | (() => Promise<void>) }));
+vi.mock("@/lib/xero-inbound/modification-note-status-write", async (importOriginal) => {
+  const real = (await importOriginal()) as typeof import("@/lib/xero-inbound/modification-note-status-write");
+  return {
+    ...real,
+    writeCreditNoteLinks: async (...args: Parameters<typeof real.writeCreditNoteLinks>) => {
+      await real.writeCreditNoteLinks(...args);
+      const hook = afterStatusWrite.once;
+      afterStatusWrite.once = null;
+      if (hook) await hook();
+    },
+  };
+});
+
 /** Set to make the shared Xero client answer as after a lost connection. */
 const lostConnection = vi.hoisted(() => ({ now: false }));
 vi.mock("@/lib/xero-api-client", async (importOriginal) => {
@@ -180,7 +195,10 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
     });
   });
 
-  afterEach(() => override.resetXeroClientForTests());
+  afterEach(() => {
+    afterStatusWrite.once = null;
+    override.resetXeroClientForTests();
+  });
 
   /** A fresh fake for the retirement half of a twin test: the same contact and invoice, but no note. */
   async function freshXero() {
@@ -480,6 +498,74 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
     const { syncBookingFromXeroNow } = await import("@/lib/xero-sync-now");
     const result = await syncBookingFromXeroNow(BOOKING_ID);
     expect(result.missingRefundNotes).toEqual([]);
+  });
+
+  /** Connect the app to `tenantId`, answering from `holder`: another Xero organisation after a reconnect. */
+  async function reconnectTo(holder: XeroFake, tenantId: string) {
+    override.setXeroClientForTests({ tenantId, xero: xeroTransport(holder).xero as unknown as XeroClient });
+    await db.xeroConnection.update({ where: { id: "default" }, data: { tenantId } });
+  }
+
+  /** A retirement under tenant A whose recount is left owed, as by a recount that lost its claims or a crash. */
+  async function retiredUnderTenantAWithRecountOwed(noteId: string) {
+    await fixture("REFUND_CREDIT_NOTE", noteId);
+    await reconnectTo(fake, "tenant-a");
+    await retirement.retireRefundNoteXeroCannotFind({
+      bookingId: BOOKING_ID, paymentId: PAYMENT_ID, creditNoteId: noteId, role: "REFUND_CREDIT_NOTE", confirmedTenantId: "tenant-a", actorId: OFFICER_ID,
+    });
+    const link = await db.xeroObjectLink.findFirstOrThrow({ where: { localId: PAYMENT_ID, xeroObjectId: noteId }, select: { id: true, metadata: true } });
+    const metadata = link.metadata as Record<string, Record<string, unknown>>;
+    await db.xeroObjectLink.update({ where: { id: link.id }, data: { metadata: { ...metadata, retiredNotFoundInXero: { ...metadata.retiredNotFoundInXero, recounted: false } } } });
+  }
+
+  const finishUnderTenantB = (noteId: string) => retirement.retireRefundNoteXeroCannotFind({
+    bookingId: BOOKING_ID, paymentId: PAYMENT_ID, creditNoteId: noteId, role: "REFUND_CREDIT_NOTE", confirmedTenantId: "tenant-b", actorId: OFFICER_ID,
+  });
+
+  it("Finish recount after a reconnect: finishes under the new organisation when it does not hold the note either", async () => {
+    await retiredUnderTenantAWithRecountOwed(MISSING_ID);
+    await reconnectTo(new XeroFake(`${P}b-`), "tenant-b");
+    const result = await finishUnderTenantB(MISSING_ID);
+    // The audit names both organisations' tenants; the link keeps the first retirement's record, now recounted.
+    expect(result).toMatchObject({ tenantId: "tenant-b", firstRetiredTenantId: "tenant-a" });
+    const link = await db.xeroObjectLink.findFirstOrThrow({ where: { localId: PAYMENT_ID, xeroObjectId: MISSING_ID }, select: { active: true, metadata: true } });
+    expect(link).toMatchObject({ active: false, metadata: { retiredNotFoundInXero: { tenantId: "tenant-a", recounted: true } } });
+  });
+
+  it("Finish recount after a reconnect: refused, changing nothing, when the new organisation holds the note", async () => {
+    const holder = new XeroFake(`${P}b-`);
+    const heldId = holder.createCreditNote(`${P}held`, holder.createContact(`${P}b-contact`, "Missing Note").contactID, MISSING_CENTS).creditNoteID;
+    await retiredUnderTenantAWithRecountOwed(heldId);
+    const before = await db.xeroObjectLink.findFirstOrThrow({ where: { localId: PAYMENT_ID, xeroObjectId: heldId }, select: { active: true, metadata: true } });
+    await reconnectTo(holder, "tenant-b");
+    expect(await refusal(finishUnderTenantB(heldId))).toEqual({ message: expect.stringContaining("Xero has this note"), status: 409 });
+    expect(await db.xeroObjectLink.findFirstOrThrow({ where: { localId: PAYMENT_ID, xeroObjectId: heldId }, select: { active: true, metadata: true } })).toEqual(before);
+  });
+
+  it("a recounted retirement is still refused under another organisation", async () => {
+    await fixture("REFUND_CREDIT_NOTE", MISSING_ID);
+    await reconnectTo(fake, "tenant-a");
+    await retirement.retireRefundNoteXeroCannotFind({
+      bookingId: BOOKING_ID, paymentId: PAYMENT_ID, creditNoteId: MISSING_ID, role: "REFUND_CREDIT_NOTE", confirmedTenantId: "tenant-a", actorId: OFFICER_ID,
+    });
+    await reconnectTo(new XeroFake(`${P}b-`), "tenant-b");
+    expect(await refusal(finishUnderTenantB(MISSING_ID))).toEqual({ message: expect.stringContaining("already inactive"), status: 409 });
+  });
+
+  it("MUTATION: a payment whose pointer is set to the note between the two link passes gets its own marked link", async () => {
+    await fixture("REFUND_CREDIT_NOTE", MISSING_ID);
+    await db.payment.create({
+      data: { id: OTHER_PAYMENT_ID, bookingId: OTHER_BOOKING_ID, amountCents: PAID_CENTS, source: "INTERNET_BANKING", status: "SUCCEEDED", refundedAmountCents: 0 },
+    });
+    // A concurrent writer points the other payment at the note after the retirement listed its links.
+    afterStatusWrite.once = async () => { await db.payment.update({ where: { id: OTHER_PAYMENT_ID }, data: { xeroRefundCreditNoteId: MISSING_ID } }); };
+    await retire("REFUND_CREDIT_NOTE");
+    const late = await db.xeroObjectLink.findFirstOrThrow({
+      where: { localModel: "Payment", localId: OTHER_PAYMENT_ID, xeroObjectId: MISSING_ID, role: "REFUND_CREDIT_NOTE" }, select: { active: true, metadata: true },
+    });
+    expect(late).toMatchObject({ active: false, metadata: { status: "DELETED", retiredNotFoundInXero: { recounted: true } } });
+    // The explicit-void path released its pointer, as a void's second pass does.
+    expect(await db.payment.findUniqueOrThrow({ where: { id: OTHER_PAYMENT_ID }, select: { xeroRefundCreditNoteId: true } })).toEqual({ xeroRefundCreditNoteId: null });
   });
 
   it("Sync from Xero now offers to finish a retirement whose recount is owed", async () => {

@@ -16,7 +16,7 @@ import { writeXeroInboundAuditLogs } from "./audit";
 import { type XeroAuditLocalLink } from "./types";
 import { repairAccountCreditAllocationBusinessState, resolveAccountCreditPaymentsFromMemberCredits, resolveAppliedCreditPaymentsFromLocalProvenance } from "./credit-note-repairs";
 import { writeCreditNoteLinks } from "./modification-note-status-write";
-import { creditNoteReadingLinks, refundPaymentsOfReading } from "./credit-note-reading-links";
+import { creditNoteReadingLinks, refundLinksForUncoveredPayments, refundPaymentsOfReading } from "./credit-note-reading-links";
 import type { BankTransferFloorAlert } from "./credit-note-bank-transfer-floor";
 import { accountCreditNoteHeld, accountCreditNoteRaisedFor, stampCancellationCreditXeroNote } from "@/lib/xero-account-credit-note-stamp";
 import { accountCreditNoteReadingIsCurrent } from "@/lib/xero-account-credit-note-reading";
@@ -198,28 +198,19 @@ export async function reconcileXeroCreditNote(creditNoteId: string) {
   const allocationTargets = buildCreditNoteAllocationTargets(creditNote);
   const resolvedCreditNoteLinks = dedupeXeroObjectLinks([
     ...creditNoteLinks,
-    ...paymentCandidates
-      .filter(
-        (payment) =>
-          !creditNoteLinks.some(
-            (link) => link.localId === payment.id && isRefundNoteLinkOf(link)
-          )
-      )
-      .map(
-        (payment) =>
-          ({
-            localModel: "Payment",
-            localId: payment.id,
-            xeroObjectType: "CREDIT_NOTE",
-            xeroObjectId: creditNote.creditNoteID!,
-            xeroObjectNumber: creditNote.creditNoteNumber ?? null,
-            role: "REFUND_CREDIT_NOTE",
-            metadata: xeroCreditNoteSnapshotMetadata(creditNote),
-            // F4 (#1354): merge over the outbound {amountCents, watermarkCents}
-            // instead of destroying the per-delta covering inputs.
-            mergeMetadata: true,
-          }) satisfies XeroObjectLinkInput
-      ),
+    // #5233: the second pass the retirement shares (`refundLinksForUncoveredPayments`).
+    ...refundLinksForUncoveredPayments(creditNoteLinks, paymentCandidates, (paymentId) => ({
+      localModel: "Payment",
+      localId: paymentId,
+      xeroObjectType: "CREDIT_NOTE",
+      xeroObjectId: creditNote.creditNoteID!,
+      xeroObjectNumber: creditNote.creditNoteNumber ?? null,
+      role: "REFUND_CREDIT_NOTE",
+      metadata: xeroCreditNoteSnapshotMetadata(creditNote),
+      // F4 (#1354): merge over the outbound {amountCents, watermarkCents}
+      // instead of destroying the per-delta covering inputs.
+      mergeMetadata: true,
+    })),
   ]);
 
   await writeCreditNoteLinks(creditNote.creditNoteID!, resolvedCreditNoteLinks, statusFloorAlerts);

@@ -53,3 +53,16 @@ export async function refundPaymentsOfReading(creditNoteId: string, links: reado
     select: { id: true, xeroRefundCreditNoteId: true },
   });
 }
+
+/**
+ * The reading's second link pass, shared by the sync and the retirement: a `REFUND_CREDIT_NOTE` link for each payment
+ * the reading recounts (`refundPaymentsOfReading`, read after the first pass) that the links already written do not
+ * give one - a pointer set to the note between the link list being built and that read. `write` shapes each link.
+ */
+export function refundLinksForUncoveredPayments(
+  links: readonly XeroObjectLinkInput[],
+  payments: ReadonlyArray<{ id: string }>,
+  write: (paymentId: string) => XeroObjectLinkInput,
+): XeroObjectLinkInput[] {
+  return payments.filter((payment) => !links.some((link) => link.localId === payment.id && isRefundNoteLinkOf(link))).map((payment) => write(payment.id));
+}
