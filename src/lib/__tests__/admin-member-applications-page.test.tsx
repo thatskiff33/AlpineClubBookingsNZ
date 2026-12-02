@@ -646,4 +646,31 @@ describe("MemberApplicationsPage paging (#4960)", () => {
     expect(screen.queryByText("Stale read failed")).toBeNull();
     expect(screen.getAllByText(/Applicant1x0/).length).toBeGreaterThan(0);
   });
+  it("#5361: a failed second-page read drops page 1's applications and range", async () => {
+    fetchMock.mockImplementation(async (input: string) => {
+      const url = new URL(input, "http://localhost");
+      if (url.pathname !== "/api/admin/member-applications") {
+        return { ok: true, json: async () => ({}) };
+      }
+      const page = Number(url.searchParams.get("page"));
+      if (page === 2) return { ok: false, status: 503, json: async () => ({ error: "Applications are unavailable." }) };
+      const applications = [
+        baseApplication({ id: "app-1", applicantFirstName: "Applicant1x0", status: "PENDING_ADMIN" }),
+      ];
+      return {
+        ok: true,
+        json: async () => ({ applications, pendingCount: 100, page, pageSize: 25, total: 100, totalPages: 4 }),
+      };
+    });
+    render(<MemberApplicationsPage />);
+    await screen.findByText("Showing 1–25 of 100");
+    expect(screen.getAllByText(/Applicant1x0/).length).toBeGreaterThan(0);
+
+    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+
+    expect(await screen.findByText("Page 2 of 4")).toBeTruthy();
+    expect(screen.queryAllByText(/Applicant1x0/)).toHaveLength(0);
+    expect(screen.queryByText(/^Showing /)).toBeNull();
+    expect(screen.getByText(/Applications are unavailable\.|Could not load member applications\./)).toBeTruthy();
+  });
 });
