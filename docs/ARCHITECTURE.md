@@ -2053,7 +2053,9 @@ today: pending filters (the maintenance queue's are Open and In progress) read o
 wherever the screen keeps its filter there (not the deletion-request queues,
 the policy exceptions tab, the maintenance queue or the send history, which keep
 it in memory), a slower read for a page
-the officer has left never replaces the list, the pager stays mounted through a
+the officer has left never replaces the list, rows and the range line show
+only once the page asked for is received (`showsPage`), so a failed read never
+leaves another page's rows (#5361), the pager stays mounted through a
 read so keyboard focus survives a page change, and a focused `bookingId=` /
 `requestId=` link pins its record when it is off the page (approvals, change
 requests and public requests, the queues that read a record by id). The

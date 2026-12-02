@@ -104,7 +104,7 @@ Signs only accept reports while the anonymous-QR switch in **Settings** is on.
 | I lost the printed sign | The code is only shown once | Click **Replace** to make a new one; the old one stops working |
 | A member can't find the photo they attached | The retention window passed and the photo was deleted | The report is still there; only the photo is removed after the retention days |
 | The QR page never shows the token or an account | By design | The anonymous page reveals nothing about anyone's account and never displays the code — a stranger can only report a fault |
-| **The maintenance queue could not be loaded** | The list could not be read: an outage or a dropped connection. The page line then reads "Page 2 of 3", with no rows, rather than showing another page's faults | Press **Try again**, or move to another page. If it keeps failing, tell your club administrator |
+| **The maintenance queue could not be loaded** | The list could not be read: an outage, a dropped connection, or your admin role no longer covers the lodge area (the message then says so; refresh the page). The page line then reads "Page 2 of 3", with no rows, rather than showing another page's faults | Press **Try again**, or move to another page. If it keeps failing, tell your club administrator |
 
 ## Related links
 
