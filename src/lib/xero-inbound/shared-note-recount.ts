@@ -40,7 +40,7 @@ import logger from "@/lib/logger";
 import { prisma } from "@/lib/prisma";
 import { MODIFICATION_CREDIT_NOTE_ROLE } from "@/lib/xero-booking-credit-note-link-roles";
 import { repairRefundedPaymentBusinessState } from "./credit-note-repairs";
-import { readPaymentsReachedByNotes } from "./shared-note-owner";
+import { readEditNoteIdsOfBookings, readPaymentsReachedByNotes } from "./shared-note-owner";
 
 type SharedNoteRecount = { recountedPaymentIds: string[]; unsettledPaymentIds: string[] };
 
@@ -102,4 +102,27 @@ export async function recountPaymentsSharingNoteAfterCommit(
     );
     return { creditNoteId, reason: `the recount failed: ${error instanceof Error ? error.message : String(error)}` };
   }
+}
+
+/**
+ * `recountPaymentsSharingNoteAfterCommit` for each edit note a booking
+ * anchors (`readEditNoteIdsOfBookings`), after a writer's commit that turned
+ * that booking's payment's own rows on or off (the Stripe refund-note link
+ * repair): the payments each note reaches, that payment among them. Never
+ * throws: a problem, a failed read of the notes included, is returned.
+ */
+export async function recountEditNotesOfBookingAfterCommit(bookingId: string, writer: string): Promise<SharedNoteRecountProblem[]> {
+  let creditNoteIds: string[];
+  try {
+    creditNoteIds = await readEditNoteIdsOfBookings([bookingId], prisma);
+  } catch (error) {
+    logger.error({ err: error, bookingId, writer }, "Could not read a booking's edit notes to recount the payments they reach; their next recount catches up (#5466)");
+    return [{ creditNoteId: "unknown", reason: `booking ${bookingId}'s edit notes could not be read: ${error instanceof Error ? error.message : String(error)}` }];
+  }
+  const problems: SharedNoteRecountProblem[] = [];
+  for (const creditNoteId of creditNoteIds) {
+    const problem = await recountPaymentsSharingNoteAfterCommit(creditNoteId, { writer });
+    if (problem) problems.push(problem);
+  }
+  return problems;
 }

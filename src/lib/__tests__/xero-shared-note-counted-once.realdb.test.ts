@@ -696,7 +696,7 @@ let refundCreatedSeconds = 0;
       const { applyStripeRefundNoteLinkRepairs } = await import("@/lib/xero-refund-note-link-repair");
       const result = await applyStripeRefundNoteLinkRepairs(CLUB_FORMAT_TEST, { paymentIds: [A.payment] });
       expect(result).toMatchObject({ appliedPayments: 1, reactivatedLinks: 1, sharedNoteRecountProblems: [] });
-      // MUTATION: drop the recount after the repair's commit (`recountEditNotesOfBooking`) and B stays at 0 until A's next recount.
+      // MUTATION: drop the recount after the repair's commit (`recountEditNotesOfBookingAfterCommit`) and B stays at 0 until A's next recount.
       expect(await refunded()).toEqual({ A: SHARED_CENTS, B: SHARED_CENTS });
       expect(await linkedCents()).toEqual({ A: SHARED_CENTS + SHARED_CENTS, B: SHARED_CENTS });
     });

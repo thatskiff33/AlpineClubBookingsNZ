@@ -378,11 +378,9 @@ vi.mock("@/lib/logger", () => ({
 }));
 // #5466: the shared recount a repaired payment's booking's edit notes get after its commit.
 const sharedNote = vi.hoisted(() => ({
-  editNoteIds: vi.fn(async (): Promise<string[]> => []),
-  recount: vi.fn(async (): Promise<{ creditNoteId: string; reason: string } | null> => null),
+  recountBooking: vi.fn(async (): Promise<Array<{ creditNoteId: string; reason: string }>> => []),
 }));
-vi.mock("@/lib/xero-inbound/shared-note-owner", () => ({ readEditNoteIdsOfBookings: sharedNote.editNoteIds }));
-vi.mock("@/lib/xero-inbound/shared-note-recount", () => ({ recountPaymentsSharingNoteAfterCommit: sharedNote.recount }));
+vi.mock("@/lib/xero-inbound/shared-note-recount", () => ({ recountEditNotesOfBookingAfterCommit: sharedNote.recountBooking }));
 
 import {
   applyStripeRefundNoteLinkRepairs,
@@ -518,18 +516,13 @@ describe("the link repair reads the enqueue's figures (#3635 C3)", () => {
 
   it("MUTATION (#5466): a repaired payment's booking's edit notes are recounted after the commit, and a problem is returned", async () => {
     state.links = [makeLink({ id: "link_r", active: false, metadata: { amountCents: 100, status: "AUTHORISED" } })];
-    sharedNote.editNoteIds.mockResolvedValueOnce(["cn_edit_1", "cn_edit_2"]);
-    sharedNote.recount.mockResolvedValueOnce(null).mockResolvedValueOnce({ creditNoteId: "cn_edit_2", reason: "lost twice" });
+    sharedNote.recountBooking.mockResolvedValueOnce([{ creditNoteId: "cn_edit_2", reason: "lost twice" }]);
 
     const result = await applyStripeRefundNoteLinkRepairs(CLUB_FORMAT_TEST, { paymentIds: ["pay_1"] });
 
     expect(result).toMatchObject({ appliedPayments: 1, reactivatedLinks: 1 });
-    // MUTATION: drop the recount after the apply and neither call is made.
-    expect(sharedNote.editNoteIds).toHaveBeenCalledWith(["book_1"], expect.anything());
-    expect(sharedNote.recount.mock.calls).toEqual([
-      ["cn_edit_1", { writer: "stripe-refund-note-link-repair" }],
-      ["cn_edit_2", { writer: "stripe-refund-note-link-repair" }],
-    ]);
+    // MUTATION: drop the recount after the apply and no call is made.
+    expect(sharedNote.recountBooking.mock.calls).toEqual([["book_1", "stripe-refund-note-link-repair"]]);
     expect(result.sharedNoteRecountProblems).toEqual([{ creditNoteId: "cn_edit_2", reason: "lost twice" }]);
   });
 
@@ -537,7 +530,7 @@ describe("the link repair reads the enqueue's figures (#3635 C3)", () => {
     state.links = [makeLink({ id: "link_unreadable", active: false, metadata: { status: "AUTHORISED" } })];
     const result = await applyStripeRefundNoteLinkRepairs(CLUB_FORMAT_TEST, { paymentIds: ["pay_1"] });
     expect(result.appliedPayments).toBe(0);
-    expect(sharedNote.editNoteIds).not.toHaveBeenCalled();
+    expect(sharedNote.recountBooking).not.toHaveBeenCalled();
     expect(result.sharedNoteRecountProblems).toEqual([]);
   });
 
