@@ -467,7 +467,7 @@ function unresolvedStatuses(checks: SetupStepCheck[]): SetupStatus[] {
  * 3. When a database snapshot is available and the club is not configured, the
  *    step is *blocked* (not configured yet). With no snapshot (e.g. setup:check
  *    before the DB is reachable) and no primary config, it is a *warning*
- *    ("configure via /admin/setup") — an absent file is no longer a hard block.
+ *    ("complete Setup in the admin area") — an absent file is no longer a hard block.
  */
 function buildClubConfigCheck(
   club: ClubConfigReadResult,
@@ -480,7 +480,7 @@ function buildClubConfigCheck(
     description:
       "Club identity, contact details, bed capacity, age tiers, and default rates.",
     required: true,
-    href: "/admin/setup",
+    href: adminHref("setup"),
   };
 
   // 1. A malformed primary always blocks loudly (C1/D3), whatever the DB holds.
@@ -536,7 +536,7 @@ function buildClubConfigCheck(
           ? capacityWarningMessage(dbClubName)
           : capacity != null
             ? `${dbClubName} is configured with ${capacity} total beds.`
-            : `${dbClubName} is configured. Set the default-lodge capacity in /admin/setup if it is not yet defined.`,
+            : `${dbClubName} is configured. Set the default-lodge capacity in ${adminHref("setup")} if it is not yet defined.`,
         details: [
           "Source: database (ClubIdentitySettings / EmailMessageSetting)",
           `Club: ${dbClubName}`,
@@ -567,7 +567,7 @@ function buildClubConfigCheck(
           `Source: ${club.sourcePath}`,
           `Club: ${club.config.name}`,
           `Configured capacity: ${capacity} beds`,
-          "Admin edits in /admin/setup override these seed values in the database.",
+          `Admin edits in ${adminHref("setup")} override these seed values in the database.`,
           ...capacityDetails,
         ],
       },
@@ -582,7 +582,7 @@ function buildClubConfigCheck(
         ...base,
         status: "blocked",
         message:
-          "Club identity is not configured yet. Run pnpm run setup:wizard or open /admin/setup to enter the club name, capacity, and age tiers.",
+          `Club identity is not configured yet. Run pnpm run setup:wizard or open ${adminHref("setup")} to enter the club name, capacity, and age tiers.`,
         details: [
           "Source: database (ClubIdentitySettings / EmailMessageSetting)",
           "No persisted club identity found, and no primary config/club.json is committed.",
@@ -596,7 +596,7 @@ function buildClubConfigCheck(
       ...base,
       status: "warning",
       message:
-        "Club identity is not configured on disk and the database was not checked. Configuration lives in the database — run pnpm run setup:wizard or verify /admin/setup after migrations.",
+        `Club identity is not configured on disk and the database was not checked. Configuration lives in the database — run pnpm run setup:wizard or verify ${adminHref("setup")} after migrations.`,
       details: [
         "Source: none (config/club.json is an optional seed; club.example.json does not count)",
         "Database state was not checked.",
@@ -766,7 +766,7 @@ function buildClubTimeZoneCheck(
         status: "warning",
         message: "Database state was not checked.",
         details: [
-          "Run setup:check again inside an environment with database access, or review /admin/setup after login.",
+          `Run setup:check again inside an environment with database access, or review ${adminHref("setup")} after login.`,
           "The club's timezone is stored in the database, so it cannot be read without a database connection.",
           CLUB_VERSUS_SERVER_TIME_ZONE_DETAIL,
         ],
@@ -1022,7 +1022,7 @@ function buildEnvironmentRoleCheck(
         status: "warning",
         message: "Database state was not checked.",
         details: [
-          "Run setup:check again inside an environment with database access, or review /admin/setup after login.",
+          `Run setup:check again inside an environment with database access, or review ${adminHref("setup")} after login.`,
           "Half of this answer is a database setting (the safer override), so it cannot be reported from the deployment environment alone.",
           ENVIRONMENT_ROLE_VERSUS_RUNTIME_ROLE_DETAIL,
         ],
@@ -1245,7 +1245,7 @@ function buildSeedAdminCheck(
         required: true,
         message: "Database state was not checked.",
         details: [
-          "Run setup:check again inside an environment with database access, or review /admin/setup after login.",
+          `Run setup:check again inside an environment with database access, or review ${adminHref("setup")} after login.`,
         ],
         href: adminHref("members"),
       },
@@ -1345,7 +1345,7 @@ function buildBookingPolicyCheck(
         required: true,
         message: "Database booking policies were not checked.",
         details: [
-          "Review this in /admin/setup after migrations and seed data have run.",
+          `Review this in ${adminHref("setup")} after migrations and seed data have run.`,
         ],
         href: adminHref("booking-policies"),
       },
@@ -1442,7 +1442,7 @@ function buildAgeTierCheck(
         required: true,
         message: "Database age-tier settings were not checked.",
         details: [
-          "The CLI validated config age tiers; seeded database settings are checked in /admin/setup.",
+          `The CLI validated config age tiers; seeded database settings are checked in ${adminHref("setup")}.`,
         ],
         href: adminHref("age-tier-settings"),
       },
@@ -1633,7 +1633,7 @@ function buildStripeCheck(
       "Card payments, saved payment methods, refunds, and webhooks.",
     required: true,
     // Land on the wizard where credentials are actually captured (#2082).
-    href: "/admin/stripe/setup",
+    href: adminHref("stripe-setup"),
     action: {
       type: "provider-test" as const,
       provider: "stripe" as const,
