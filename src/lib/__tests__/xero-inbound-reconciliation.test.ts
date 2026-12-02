@@ -7832,31 +7832,21 @@ describe("processStoredXeroInboundEvents", () => {
       }])
       // #4347: the stamp's check of the note's account-credit rows (none recorded: the reading is current).
       .mockResolvedValueOnce([])
-      .mockResolvedValueOnce([{
-        localId: "pay_credit_source_1",
-        xeroObjectId: "cn_credit_delete_alloc",
-        role: "ACCOUNT_CREDIT_NOTE",
-        active: true,
-        metadata: { total: 97, status: "AUTHORISED" },
-      }])
-      .mockResolvedValueOnce([])
-      // #4288: the recount's own read of the note's refund-note rows (none: an account-credit note).
-      .mockResolvedValueOnce([])
-      // #5466: which payment the note counts on - every payment's rows for it, then its edit anchors (none: not shared).
-      .mockResolvedValueOnce([])
-      .mockResolvedValueOnce([])
-      // #4347: and of its account-credit rows (none here, so the reading counts).
-      .mockResolvedValueOnce([])
-      // Provider allocations are now empty, but this still-active completion
-      // link proves the note previously targeted inv_booking_1.
-      .mockResolvedValueOnce([{
-        metadata: {
-          creditNoteId: "cn_credit_delete_alloc",
-          invoiceId: "inv_booking_1",
-          amountCents: 2500,
-        },
-      }])
-      .mockResolvedValueOnce([]);
+      // The recount's reads, answered by what each asks (#5466 reads the note's owner and the edit notes of the
+      // payments' bookings, so their order is not fixed): the links' decision finds the payment's account-credit row
+      // (the note being synced, which it leaves to the recount); the recount's own reads of the note's rows, its
+      // owner and its edit anchors find none, so the reading counts.
+      .mockImplementation(async ({ where }: { where: { localId?: { in?: string[] }; role?: { in?: string[] } | string; xeroObjectId?: unknown; xeroObjectType?: string } }) => {
+        if (where.xeroObjectType === "CREDIT_NOTE" && where.localId?.in && typeof where.role === "object" && where.role.in && where.xeroObjectId === undefined) {
+          return [{ localId: "pay_credit_source_1", xeroObjectId: "cn_credit_delete_alloc", role: "ACCOUNT_CREDIT_NOTE", active: true, metadata: { total: 97, status: "AUTHORISED" } }];
+        }
+        // Provider allocations are now empty, but this still-active completion
+        // link proves the note previously targeted inv_booking_1.
+        if (where.xeroObjectType === "ALLOCATION" && typeof where.role === "object" && where.role.in?.includes("APPLIED_CREDIT_ALLOCATION")) {
+          return [{ metadata: { creditNoteId: "cn_credit_delete_alloc", invoiceId: "inv_booking_1", amountCents: 2500 } }];
+        }
+        return [];
+      });
     mocks.paymentFindMany
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([])

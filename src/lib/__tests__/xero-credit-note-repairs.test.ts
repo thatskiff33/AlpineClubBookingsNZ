@@ -37,6 +37,10 @@ vi.mock("@/lib/prisma", () => ({
     xeroObjectLink: {
       findMany: mocks.xeroObjectLinkFindMany,
     },
+    // #5466: the edits whose notes a payment's booking anchors; none unless a suite's links name one.
+    bookingModification: {
+      findMany: async () => [],
+    },
     memberCredit: {
       findMany: mocks.memberCreditFindMany,
     },

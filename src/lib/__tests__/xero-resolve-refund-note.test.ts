@@ -139,6 +139,10 @@ const fakeDb = vi.hoisted(() => {
 });
 
 vi.mock("@/lib/prisma", () => ({ prisma: fakeDb.prisma }));
+// #5466: the recount after the withdrawal retires the link; driven against a real database in
+// xero-shared-note-counted-once.realdb.test.ts. Here it settles unless a case says otherwise.
+const sharedRecount = vi.hoisted(() => ({ afterCommit: vi.fn(async (): Promise<{ creditNoteId: string; reason: string } | null> => null) }));
+vi.mock("@/lib/xero-inbound/shared-note-recount", () => ({ recountPaymentsSharingNoteAfterCommit: sharedRecount.afterCommit }));
 vi.mock("@/lib/auth", () => ({ auth: mocks.auth }));
 vi.mock("@/lib/session-guards", async () => ({
   requireAdmin: (await import("./helpers/require-admin-mock")).evaluateRequireAdminMock,
@@ -527,6 +531,21 @@ describe("Resolve by hand records the officer's note on a refund credit-note cre
     expect(withdrawal).toEqual(["BEGIN", "lock(1)", "lock Payment row", "claim row", "retire link", "COMMIT"]);
     expect(mocks.reconcileHandMadeNoteAfterRecording).not.toHaveBeenCalled();
     expect(mocks.createAuditLog).not.toHaveBeenCalledWith(expect.objectContaining({ outcome: "success" }));
+  });
+
+  it("#5466: the withdrawal recounts the payments the note reaches after its commit, and tells the officer when that recount did not settle", async () => {
+    state.rows.set("op_note", refundNoteRow({ xeroObjectType: "LEGACY_TYPE" }));
+    state.afterCommit = () => state.rows.set("op_requeue", requeueRow({ status: "RUNNING", startedAt: new Date() }));
+    sharedRecount.afterCommit.mockResolvedValueOnce({ creditNoteId: "cn-hand", reason: "the recount failed: boom" });
+
+    const response = await resolve(withNumber);
+
+    expect(response.status).toBe(409);
+    expect(sharedRecount.afterCommit).toHaveBeenCalledWith("cn-hand", { writer: "resolve-withdraw" });
+    expect((await response.json()).error).toMatch(/were not all recounted \(the recount failed: boom\)/);
+    expect(mocks.createAuditLog).toHaveBeenCalledWith(
+      expect.objectContaining({ outcome: "failure", metadata: expect.objectContaining({ sharedNoteRecountProblem: "the recount failed: boom" }) }),
+    );
   });
 
   it("MUTATION (withdrawal fails, round 2): the mark and link stay, so a refund-ledger alert names the operation and the note, the failure is audited and the officer told", async () => {

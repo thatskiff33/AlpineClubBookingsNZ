@@ -357,6 +357,8 @@ describe("decideInternetBankingReceiptFigure: a keep's whole refunded total (#44
       },
       memberCredit: { findMany: async () => [] },
       xeroObjectLink: { findMany: linkFindMany },
+      // #5466: no edit on the booking anchors a note.
+      bookingModification: { findMany: async () => [] },
     };
     return decideInternetBankingReceiptFigure(tx as never, {
       invoiceId: INVOICE,
