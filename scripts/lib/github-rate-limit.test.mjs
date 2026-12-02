@@ -1,4 +1,4 @@
-import { isRateLimited, requestedWaitMs } from "./github-rate-limit.mjs";
+import { isRateLimited, requestedWaitMs, untilResetMs } from "./github-rate-limit.mjs";
 
 // #5362: the one reading of GitHub's rate-limit signal. Every reading comes
 // from the answer's own headers, so these need no clock.
@@ -33,5 +33,34 @@ describe("GitHub's rate-limit signal (#5362)", () => {
     expect(requestedWaitMs(new Headers({ "x-ratelimit-remaining": "0", "x-ratelimit-reset": reset, date: sent }))).toBe(600_000);
     expect(requestedWaitMs(new Headers({ "x-ratelimit-remaining": "12", "x-ratelimit-reset": reset, date: sent }))).toBeUndefined();
     expect(requestedWaitMs(undefined)).toBeUndefined();
+  });
+
+  it("prefers Retry-After over the reset when an answer carries both", () => {
+    const reset = String(Date.parse(sent) / 1000 + 600);
+    expect(requestedWaitMs(new Headers({ "retry-after": "45", "x-ratelimit-remaining": "0", "x-ratelimit-reset": reset, date: sent }))).toBe(45_000);
+    expect(requestedWaitMs(new Headers({ "retry-after": at(90), "x-ratelimit-remaining": "0", "x-ratelimit-reset": reset, date: sent }))).toBe(90_000);
+  });
+
+  it("reads a reset already past as no wait, never a negative one", () => {
+    const past = String(Date.parse(sent) / 1000 - 30);
+    expect(requestedWaitMs(new Headers({ "x-ratelimit-remaining": "0", "x-ratelimit-reset": past, date: sent }))).toBe(0);
+    expect(untilResetMs(new Headers({ "x-ratelimit-reset": past, date: sent }))).toBe(0);
+  });
+
+  it("takes Retry-After only as whole seconds or a real HTTP date, never a lenient parse", () => {
+    // `Date.parse` would read each of these as a date; none is one.
+    for (const value of ["1.5", "-5", "2026-12-01", "tomorrow 1"]) {
+      expect(requestedWaitMs(new Headers({ "retry-after": value, date: sent })), value).toBeUndefined();
+    }
+    // An answer's Date in another shape is not a clock to measure against.
+    expect(requestedWaitMs(new Headers({ "retry-after": at(60), date: "2026-12-01T21:00:00Z" }))).toBeUndefined();
+  });
+
+  it("reads the time to the reset whatever is left of the budget, for the collector's margin", () => {
+    const reset = String(Date.parse(sent) / 1000 + 600);
+    expect(untilResetMs(new Headers({ "x-ratelimit-remaining": "12", "x-ratelimit-reset": reset, date: sent }))).toBe(600_000);
+    expect(untilResetMs(new Headers({ "x-ratelimit-reset": reset }))).toBeUndefined();
+    expect(untilResetMs(new Headers({ "x-ratelimit-reset": "1.5", date: sent }))).toBeUndefined();
+    expect(untilResetMs(undefined)).toBeUndefined();
   });
 });

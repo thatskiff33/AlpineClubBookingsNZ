@@ -9,6 +9,8 @@
  * Node built-ins only, like the rest of `scripts/`.
  */
 
+import { requestedWaitMs, untilResetMs } from "../lib/github-rate-limit.mjs";
+
 export const REPO = "thatskiff33/AlpineClubBookingsNZ";
 
 /** The 8 Aug 2026 audit (epics #2680, #2725): repeats after it are counted separately. */
@@ -209,6 +211,31 @@ export async function withRateLimitRetries(attempt, isLimited, wait, maxWaits = 
     if (waits >= maxWaits) return { value, gaveUp: true };
     await wait(waits + 1, value);
   }
+}
+
+/** The collector's margin over GitHub's requested wait, and its wait when an answer does not say. */
+const RATE_LIMIT_MARGIN_MS = 2000;
+const RATE_LIMIT_FALLBACK_MS = 60_000;
+
+const pauseFor = (askedMs) => Math.max(askedMs === undefined ? RATE_LIMIT_FALLBACK_MS : askedMs + RATE_LIMIT_MARGIN_MS, 1000);
+
+/** How long to wait after a rate-limited answer: what it asks for (#5362), with the margin. */
+export function limitedWaitMs(headers) {
+  return pauseFor(requestedWaitMs(headers));
+}
+
+/**
+ * After a successful answer: when fewer than `reserve` requests are left,
+ * sleep until the primary limit resets (with the margin), so other work on
+ * the token keeps its share. The reset is read whatever is left, unlike a
+ * limited answer's wait (#5362 review). Returns the wait slept, or 0.
+ */
+export async function keepRateLimitMargin(headers, reserve, sleep) {
+  const remaining = headers?.get?.("x-ratelimit-remaining") ?? null;
+  if (remaining === null || !(Number(remaining) < reserve)) return 0;
+  const wait = pauseFor(untilResetMs(headers));
+  await sleep(wait);
+  return wait;
 }
 
 /** The git revision the collector analyses: `--ref <rev>` or `--ref=<rev>`, else `origin/main`. */

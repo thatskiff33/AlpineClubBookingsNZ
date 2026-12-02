@@ -70,9 +70,11 @@ import {
   parseIntegrationsIssue,
   parseMergeSubject,
   refFromArgs,
+  keepRateLimitMargin,
+  limitedWaitMs,
   withRateLimitRetries,
 } from "./fragility-lib.mjs";
-import { isRateLimited, requestedWaitMs } from "../lib/github-rate-limit.mjs";
+import { isRateLimited } from "../lib/github-rate-limit.mjs";
 
 const execFileAsync = promisify(execFile);
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -113,15 +115,14 @@ async function collectGithub(token) {
       const { value: response, gaveUp } = await withRateLimitRetries(
         () => fetch(url, { headers }),
         (reply) => isRateLimited(reply.status, reply.headers),
-        (_attempt, limited) => waitForReset(limited),
+        (_attempt, limited) => pause(limitedWaitMs(limited.headers)),
       );
       if (gaveUp) throw new Error(`GitHub still rate limited after ${MAX_RATE_LIMIT_WAITS} waits for ${url}; rerun later`);
       if (!response.ok) throw new Error(`GitHub ${response.status} for ${url}: ${await response.text()}`);
       page += 1;
       if (page % 20 === 0) console.error(`  ${endpoint}: page ${page}`);
       yield await response.json();
-      const remaining = response.headers.get("x-ratelimit-remaining");
-      if (remaining !== null && Number(remaining) < reserve) await waitForReset(response);
+      await keepRateLimitMargin(response.headers, reserve, pause);
       url = /<([^>]+)>;\s*rel="next"/.exec(response.headers.get("link") ?? "")?.[1] ?? null;
     }
   }
@@ -291,11 +292,7 @@ async function collectViaIntegrations(commits) {
   };
 }
 
-async function waitForReset(response) {
-  // GitHub's own requested wait, read by the shared module (#5362), with a
-  // 2 s margin; a minute when the answer does not say.
-  const asked = requestedWaitMs(response.headers);
-  const wait = Math.max(asked === undefined ? 60_000 : asked + 2000, 1000);
+async function pause(wait) {
   console.error(`GitHub rate limit: waiting ${Math.ceil(wait / 1000)}s`);
   await new Promise((resolve) => setTimeout(resolve, wait));
 }
