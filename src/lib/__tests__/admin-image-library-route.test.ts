@@ -438,6 +438,16 @@ describe("POST /api/admin/image-library", () => {
     expect(response.status).toBe(201);
   });
 
+  it("accepts a plain DOCTYPE spaced by tabs and line breaks, XML's whitespace (#5360)", async () => {
+    const response = await svgUpload(`<!DOCTYPE\tsvg\r\nPUBLIC "-//W3C//DTD SVG 1.1//EN"\n\t"svg11.dtd">${SVG_BODY}`);
+
+    expect(response.status).toBe(201);
+  });
+
+  // The same drawing with single-quoted attributes: no `"` after the DOCTYPE,
+  // so a quote left open in it is never closed by one in the drawing.
+  const SVG_BODY_SINGLE_QUOTED = SVG_BODY.replaceAll('"', "'");
+
   it.each([
     ["an internal subset declaring an entity", `<!DOCTYPE svg [<!ENTITY lol "lol">]>${SVG_BODY}`],
     // No `<` inside, so only the internal-subset check can refuse it: a
@@ -450,13 +460,25 @@ describe("POST /api/admin/image-library", () => {
       "an internal subset behind a quoted >",
       `<!DOCTYPE svg SYSTEM "x><svg xmlns='http://www.w3.org/2000/svg'>" [<!ENTITY lol "lol">]>${SVG_BODY}`,
     ],
-    ["an unclosed quoted identifier", `<!DOCTYPE svg SYSTEM "drawing.dtd>${SVG_BODY}`],
+    // Without the unclosed-quote refusal the `>` would end this DOCTYPE and
+    // the drawing after it would pass.
+    ["an unclosed quoted identifier", `<!DOCTYPE svg SYSTEM "drawing.dtd>${SVG_BODY_SINGLE_QUOTED}`],
     ["an entity declaration outside any DOCTYPE", `<!ENTITY lol "lol">${SVG_BODY}`],
     ["a DOCTYPE for another root", `<!DOCTYPE html>${SVG_BODY}`],
     ["a DOCTYPE with no root name", `<!DOCTYPE>${SVG_BODY}`],
     ["a second DOCTYPE", `<!DOCTYPE svg>${SVG_DTD}${SVG_BODY}`],
     ["a DOCTYPE left open before a comment", `<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" <!-- c -->${SVG_BODY}`],
-    ["a DOCTYPE left open before the root", `<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN"\n${SVG_BODY}`],
+    // Without the `<` refusal the first root's `>` would close this DOCTYPE
+    // and the second root would pass.
+    [
+      "a DOCTYPE left open before the root",
+      `<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN"\n<svg xmlns="http://www.w3.org/2000/svg">${SVG_BODY}`,
+    ],
+    // XML's DOCTYPE keyword is upper case; a lower-case one is not skipped.
+    ["a lower-case doctype", `<!doctype svg>${SVG_BODY}`],
+    // Not XML whitespace, so not a plain DOCTYPE.
+    ["a non-breaking space before the root name", `<!DOCTYPE\u00a0svg>${SVG_BODY}`],
+    ["a U+FEFF after the root name", `<!DOCTYPE svg\ufeff>${SVG_BODY}`],
     ["a DOCTYPE never closed", `<!DOCTYPE svg PUBLIC "${"x".repeat(4000)}`],
     ["a DOCTYPE running past the scanned start of the file", `<!DOCTYPE svg PUBLIC "${"x".repeat(2100)}">${SVG_BODY}`],
   ])("refuses an SVG with %s before cleaning (#5360)", async (_case, text) => {

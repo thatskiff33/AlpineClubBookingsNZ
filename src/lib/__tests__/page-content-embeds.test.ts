@@ -91,6 +91,7 @@ import fs from "fs/promises";
 import path from "path";
 import sharp from "sharp";
 import { writeImageDerivatives } from "@/lib/image-derivatives";
+import { orientationOnlyExif } from "@/lib/image-metadata-exif";
 import { IMAGES_ROOT, IMAGE_DERIVATIVES_DIRECTORY } from "@/lib/image-storage";
 
 describe("buildEmbeddedBody", () => {
@@ -660,6 +661,30 @@ describe("{{photo-gallery: <folder>}} website-sized copies (#4935)", () => {
 
     const [image] = await galleryImages();
     expect(image).toMatchObject({ width: 200, height: 300 });
+  });
+
+  it("reads on to a PNG's Orientation past the first 64 KB, with one wider read", async () => {
+    const chunk = (type: string, data: Buffer) => {
+      const length = Buffer.alloc(4);
+      length.writeUInt32BE(data.length, 0);
+      return Buffer.concat([length, Buffer.from(type, "ascii"), data, Buffer.alloc(4)]);
+    };
+    const plain = await sharp({ create: { width: 30, height: 20, channels: 3, background: "#335577" } })
+      .png()
+      .toBuffer();
+    const idat = plain.indexOf(Buffer.from("IDAT", "ascii")) - 4;
+    // A large colour profile ahead of the eXIf chunk pushes it past 64 KB.
+    const bytes = Buffer.concat([
+      plain.subarray(0, idat),
+      chunk("iCCP", Buffer.alloc(70 * 1024)),
+      chunk("eXIf", orientationOnlyExif(6)),
+      plain.subarray(idat),
+    ]);
+    expect(bytes.indexOf(Buffer.from("eXIf", "ascii"))).toBeGreaterThan(64 * 1024);
+    await fs.writeFile(path.join(absDir, "turned.png"), bytes);
+
+    const [image] = await galleryImages();
+    expect(image).toMatchObject({ width: 20, height: 30 });
   });
 
   it("does not open the copies folder as a gallery", async () => {

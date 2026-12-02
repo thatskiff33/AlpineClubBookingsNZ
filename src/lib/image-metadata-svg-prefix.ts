@@ -28,6 +28,20 @@ function skipWhitespace(text: string, index: number): number {
   return next;
 }
 
+/**
+ * XML's whitespace: space, tab, CR and LF only (XML 1.0 `S`). `\s` would
+ * also take a non-breaking space or U+FEFF, which XML does not.
+ */
+function skipXmlSpace(text: string, index: number): number {
+  let next = index;
+  while (next < text.length && isXmlSpace(text[next])) next += 1;
+  return next;
+}
+
+function isXmlSpace(char: string | undefined): boolean {
+  return char === " " || char === "\t" || char === "\r" || char === "\n";
+}
+
 /** The index after any comments at `index`, or -1 for an unterminated one. */
 function skipComments(head: string, index: number): number {
   let next = index;
@@ -53,12 +67,12 @@ function skipPlainSvgDoctype(head: string, index: number): number {
   if (!head.startsWith("<!DOCTYPE", index)) {
     return index;
   }
-  const name = skipWhitespace(head, index + 9);
+  const name = skipXmlSpace(head, index + 9);
   if (name === index + 9 || !startsWithCaseInsensitive(head, "svg", name)) {
     return -1;
   }
   const afterName = head[name + 3];
-  if (afterName === undefined || !/[\s>]/.test(afterName)) {
+  if (afterName !== ">" && !isXmlSpace(afterName)) {
     return -1;
   }
   // Quoted public and system identifiers are stepped over whole, so a `>` in
