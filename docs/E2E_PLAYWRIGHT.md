@@ -485,11 +485,21 @@ A run used to take ~29 minutes: each of the two E2E jobs built the app image
 | --- | --- |
 | `E2E app image` | builds the image once and uploads it (`docker save`, zstd) as a run artifact. Turbopack's build cache (`.next/cache`, a BuildKit cache mount in the `Dockerfile`) is restored from the last push to `main` before the build and, on a push, saved after it (`scripts/ci/next-build-cache.sh`). The Docker layer cache is exported only after the upload, so the shards do not wait for it |
 | `E2E seeded database` | in parallel: migrates, runs the single-lodge seeds and dumps the result with its club day (`scripts/e2e-stack.sh snapshot`). It holds **no secrets**: the dump is downloadable from a public repository, so Stripe test credentials are seeded on each runner after the restore |
-| `Playwright E2E` | **required check.** Runs shard 1 itself (`E2E_SHARD=1/3`, with `pre-setup`), then requires `E2E shard (2/3)` and `(3/3)` to pass (`scripts/ci/require-test-shards.mjs --from 2`, the gate `verify` uses for the unit shards; its wait: [CONTRIBUTING.md](../CONTRIBUTING.md#branch-protection)) |
-| `E2E shard (2/3)`, `(3/3)` | the other two thirds of the `chromium` spec files, each on its own stack |
+| `Playwright E2E` | **required check.** Runs shard 1 itself (`E2E_SHARD=1/4`, with `mobile` and `pre-setup`), then requires `E2E shard (2/4)`, `(3/4)` and `(4/4)` to pass (`scripts/ci/require-test-shards.mjs --from 2`, the gate `verify` uses for the unit shards; its wait: [CONTRIBUTING.md](../CONTRIBUTING.md#branch-protection)) |
+| `E2E shard (2/4)` to `(4/4)` | the other three quarters of the `chromium` spec files, each on its own stack (four shards since #5671) |
 | `E2E multi-lodge` | **required check.** Runs the `multi-lodge` project itself, on the restored database plus the second-lodge seed |
 
 Every browser job runs one composite action, `.github/actions/e2e-run`: load the image, restore the dump (`E2E_DB_SNAPSHOT`, which also sets the snapshot's club day), prepare, run, summarise flaky tests ([Flaky tests in CI](#flaky-tests-in-ci)), report, tear down. The two required jobs may not use `needs:`: GitHub counts a skipped required check as passing. So they start at once and wait in a step for this run's two artifacts (`scripts/ci/wait-for-run-artifacts.mjs`), failing at once if the image or database job fails. They do not idle: an earlier layout had them only poll, which held two runners for the whole run and, under the account's concurrent-job cap, left shards queued for 25 minutes.
+
+**Read the two required jobs' times with that wait in mind** (#5671). They
+start with the image build and wait for it inside their run step, so their job
+time includes the build: about 10 minutes of a 21-minute `Playwright E2E` and
+of a 17-minute `E2E multi-lodge` in the runs of 2 Dec 2026. The shard matrix
+starts only once the image exists. Compare each job's end with `E2E app
+image`'s end: in the newest of those runs shard 1's own slice ended before
+shards 2 and 3, and across ten runs `E2E multi-lodge` ended 2 to 8 minutes
+after the image, well before the slowest shard. The slowest single-lodge
+shard sets when the run ends.
 
 Each shard has its own stack and database, so `workers: 1` still means nothing
 interleaves on a database. Every shard runs `setup`. `pre-setup` runs only in
@@ -498,8 +508,13 @@ used: it keeps the `setup` → `chromium` → `pre-setup` dependency chain whole
 which put all 203 tests in shard 1. `scripts/ci/e2e-spec-shard.mjs` deals the
 spec files itself instead, applied as the project's `testMatch`: longest first,
 each to the shard with the least time so far, using the measured seconds in
-`scripts/ci/e2e-spec-durations.mjs` (shard 1 starts charged for `pre-setup`). A
+`scripts/ci/e2e-spec-durations.mjs` (shard 1 starts charged for `pre-setup`;
+the recorder skips `mobile` lines, so their time lands in the `pre-setup`
+figure and shard 1 is charged for its phone pass too). A
 spec with no measurement is dealt as the median, so a new spec needs no entry.
+`scripts/ci/e2e-spec-census.test.ts` loads this config with each browser
+job's env and arguments from `e2e.yml` and proves every spec under `e2e/` runs
+exactly once per run (the `mobile` pass once more, in one job).
 When the shards drift apart, refresh the measurements from a green run:
 
 ```bash
@@ -517,7 +532,7 @@ The skip is a step condition, never a job-level `if:`, so each required check
 still reports a real result (`CONTRIBUTING.md` → "Branch protection").
 
 Locally nothing changes: `pnpm run test:e2e` prepares, seeds and runs the whole
-suite on one stack. To reproduce one CI shard, set `E2E_SHARD=2/3` on the run.
+suite on one stack. To reproduce one CI shard, set `E2E_SHARD=2/4` on the run.
 
 **Re-run all jobs, not just the failed ones.** A partial re-run reuses the
 first attempt's seeded database and its club day, and its artifacts expire
