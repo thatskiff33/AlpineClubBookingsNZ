@@ -342,12 +342,15 @@ export async function followUpVoidedBankRefundNote(linkId: string, now: Date = n
   }
 }
 
-/** The words a refused pick shows (`resolvePickedUndo`). */
+/**
+ * The words a refused pick shows (`resolvePickedUndo`). They say "refund note", never "voided": the note may have been
+ * retired because Xero does not hold it (`INV-PAY-172`), and these refusals do not read which.
+ */
 const PICK_REFUSALS: Record<PickRefusal, string> = {
-  "not-unmatched": "This voided refund note no longer needs a refund picked here. The list has been refreshed.",
+  "not-unmatched": "This refund note no longer needs a refund picked here. The list has been refreshed.",
   "line-not-pickable": "That refund is not a live bank refund on this payment any more. The list has been refreshed: pick again.",
   "still-covered": "Another credit note in Xero still records some or all of that refund, so taking the whole refund back would undo what Xero still records. The list has been refreshed: pick again, or record the answer.",
-  "too-large": "That refund is larger than what is left of the voided note's amount to pick, so the note did not record it. The list has been refreshed: pick again.",
+  "too-large": "That refund is larger than what is left of the note's amount to pick, so the note did not record it. The list has been refreshed: pick again.",
   "detail-short": "The payment's records no longer hold that refund, so it cannot be taken back. The list has been refreshed.",
 };
 
@@ -459,7 +462,7 @@ export async function markUnmatchedBankRefundVoidAnswered(input: {
       note.bookingId !== null &&
       (isCardMoneyVoidReason(c.reason) || (await readPickableHandBackLines(tx, note.paymentId, note.bookingId, c.remainingCents)).length === 0);
     if (!nothingToPick || !note.bookingId || c.kind !== "unmatched") {
-      throw new BankRefundVoidAnswerRefusal("This voided refund note no longer takes an answer here: pick the refund it recorded instead. The list has been refreshed.", 409);
+      throw new BankRefundVoidAnswerRefusal("This refund note no longer takes an answer here: pick the refund it recorded instead. The list has been refreshed.", 409);
     }
     const written = await writeBankRefundVoidMarker(tx, input.linkId, {
       outcome: "answered",
@@ -467,7 +470,7 @@ export async function markUnmatchedBankRefundVoidAnswered(input: {
       memberId: input.actingMemberId,
       note: input.note,
     });
-    if (!written) throw new BankRefundVoidAnswerRefusal("This voided refund note has already been answered.", 409);
+    if (!written) throw new BankRefundVoidAnswerRefusal("This refund note has already been answered.", 409);
     const booking = await tx.booking.findUniqueOrThrow({ where: { id: note.bookingId }, select: { memberId: true } });
     await createAuditLog(
       {

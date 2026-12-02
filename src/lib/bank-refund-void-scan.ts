@@ -74,7 +74,7 @@ import { resolveRefundNoteEligibleCash } from "@/lib/refund-note-eligible-cash";
 import { decodeRawRows } from "@/lib/raw-sql-rows";
 import { exactPrefix } from "@/lib/prisma-exact-prefix";
 import { asRecord, readString } from "@/lib/xero-json";
-import { readRetiredNotFoundInXero } from "@/lib/xero-missing-refund-note";
+import { retiredNotFoundInXero } from "@/lib/xero-missing-refund-note";
 import { findBlockingRefundCreditNoteOperationId } from "@/lib/xero-refund-note-link-repair";
 import {
   CANCELLED_CREDIT_NOTE_STATUSES,
@@ -678,7 +678,7 @@ export async function listBankRefundVoidsForAPerson(db: Reader, now: Date = new 
       amountCents: c.kind === "unmatched" ? c.amountCents : null,
       remainingCents: c.kind === "unmatched" ? c.remainingCents : null,
       foundVoidedAt: note.link.updatedAt.toISOString(),
-      retiredNotFoundInXero: readRetiredNotFoundInXero(note.link.metadata) !== null,
+      retiredNotFoundInXero: retiredNotFoundInXero(note.link),
       reason: c.kind === "unmatched" ? c.reason : "deferred",
       pickableLines:
         c.kind === "unmatched" && !isCardMoneyVoidReason(c.reason)

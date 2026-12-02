@@ -17,7 +17,7 @@ import { runXeroInboundCronCycle } from "@/lib/xero-cron-runner";
 import type { CreditNote, Invoice } from "xero-node";
 import { REFUND_NOTE_LINK_ROLES } from "@/lib/xero-refund-note-status";
 import { getRefundContributionCentsFromCreditNoteMetadata } from "@/lib/xero-inbound/amounts";
-import { type MissingRefundNote, readRetiredNotFoundInXero } from "@/lib/xero-missing-refund-note";
+import { type MissingRefundNote, readRetiredNotFoundInXero, retiredNotFoundInXero } from "@/lib/xero-missing-refund-note";
 import { CARD_REFUND_REVERSAL_INVOICE_ROLE } from "@/lib/xero-card-refund-reversal-outbox";
 
 export const XERO_SYNC_NOW_RATE_LIMIT = { id: "xero-sync-now", limit: 3, windowSeconds: 60 };
@@ -105,7 +105,7 @@ async function retiredAsNotFound(creditNoteId: string): Promise<boolean> {
     where: { localModel: "Payment", xeroObjectType: "CREDIT_NOTE", xeroObjectId: creditNoteId, role: { in: [...REFUND_NOTE_LINK_ROLES] } },
     select: { metadata: true },
   });
-  return links.some((link) => readRetiredNotFoundInXero(link.metadata) !== null);
+  return links.some(retiredNotFoundInXero);
 }
 
 /**
