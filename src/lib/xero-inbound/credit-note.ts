@@ -10,16 +10,16 @@ import { type XeroObjectLinkInput, upsertXeroObjectLink } from "@/lib/xero-sync"
 import { buildCreditNoteAllocationTargets, buildSyntheticAllocationLinkId, buildXeroPaymentDisplayNumber, getCreditNoteAmountCents } from "./amounts";
 import { creditNoteAllocationSnapshotStamp, readStoredCreditNoteSnapshots } from "./retire-unlisted-credit-note-allocations";
 import { recountAfterCreditNoteReading } from "./credit-note-reading-recount";
-import { dedupeResolvedXeroObjectLinks, dedupeXeroObjectLinks, findActiveXeroObjectLinks, getDerivedInboundAllocationRole, isDeletedXeroPaymentStatus, recoverBookingScopedLinksFromOutboundOperations } from "./object-links";
+import { dedupeXeroObjectLinks, getDerivedInboundAllocationRole, isDeletedXeroPaymentStatus } from "./object-links";
 import { creditNotePaymentsForAbsence, retireDeletedPaymentLinksAbsentFromPayload } from "./deleted-payment-links";
 import { writeXeroInboundAuditLogs } from "./audit";
 import { type XeroAuditLocalLink } from "./types";
 import { repairAccountCreditAllocationBusinessState, resolveAccountCreditPaymentsFromMemberCredits, resolveAppliedCreditPaymentsFromLocalProvenance } from "./credit-note-repairs";
 import { writeCreditNoteLinks } from "./modification-note-status-write";
+import { creditNoteReadingLinks, refundPaymentsOfReading } from "./credit-note-reading-links";
 import type { BankTransferFloorAlert } from "./credit-note-bank-transfer-floor";
 import { accountCreditNoteHeld, accountCreditNoteRaisedFor, stampCancellationCreditXeroNote } from "@/lib/xero-account-credit-note-stamp";
 import { accountCreditNoteReadingIsCurrent } from "@/lib/xero-account-credit-note-reading";
-import { ACCOUNT_CREDIT_NOTE_ROLE } from "@/lib/xero-booking-credit-note-link-roles";
 import type { Prisma } from "@prisma/client";
 import { isAccountCreditNoteLinkOf, isIncludedRefundCreditNoteStatus, isRefundNoteLinkOf, mayRecordAsCanonicalRefundNote, withoutVoidedRefundNoteLinks, xeroCreditNoteSnapshotMetadata } from "@/lib/xero-refund-note-status";
 
@@ -59,24 +59,7 @@ async function readXeroCreditNote(creditNoteId: string) {
 export async function reconcileXeroCreditNote(creditNoteId: string) {
   const { xero, tenantId, creditNote } = await readXeroCreditNote(creditNoteId);
 
-  const [
-    existingCreditNoteLinks,
-    recoveredBookingScopedLinks,
-    canonicalPaymentLinks,
-    canonicalAccountCreditPayments,
-  ] = await Promise.all([
-    findActiveXeroObjectLinks("CREDIT_NOTE", creditNote.creditNoteID),
-    recoverBookingScopedLinksFromOutboundOperations("CREDIT_NOTE", creditNote.creditNoteID),
-    prisma.payment.findMany({
-      where: {
-        xeroRefundCreditNoteId: creditNote.creditNoteID,
-      },
-      select: {
-        id: true,
-      },
-    }),
-    resolveAccountCreditPaymentsFromMemberCredits(creditNote.creditNoteID),
-  ]);
+  const canonicalAccountCreditPayments = await resolveAccountCreditPaymentsFromMemberCredits(creditNote.creditNoteID);
   // #1925: applied-credit notes without CANCELLATION_REFUND provenance (e.g. an
   // admin-adjustment-minted remainder note) resolve to no account-credit payment
   // above. Fall back to unambiguous LOCAL provenance (precise slices + active
@@ -95,73 +78,14 @@ export async function reconcileXeroCreditNote(creditNoteId: string) {
       : await resolveAppliedCreditPaymentsFromLocalProvenance(
           creditNote.creditNoteID
         );
-  const relatedLinks = dedupeResolvedXeroObjectLinks([
-    ...existingCreditNoteLinks,
-    ...recoveredBookingScopedLinks,
-  ]);
-
-  const existingRefundPaymentIds = new Set(
-    relatedLinks
-      .filter((link) => isRefundNoteLinkOf(link))
-      .map((link) => link.localId)
-  );
-  const existingAccountCreditPaymentIds = new Set(
-    relatedLinks
-      .filter((link) => isAccountCreditNoteLinkOf(link))
-      .map((link) => link.localId)
-  );
-
-  const creditNoteLinks = dedupeXeroObjectLinks([
-    ...relatedLinks.map(
-      (link) =>
-        ({
-          localModel: link.localModel,
-          localId: link.localId,
-          xeroObjectType: "CREDIT_NOTE",
-          xeroObjectId: creditNote.creditNoteID!,
-          xeroObjectNumber: creditNote.creditNoteNumber ?? null,
-          role: link.role,
-          metadata: xeroCreditNoteSnapshotMetadata(creditNote), // #4288: stamped with its UpdatedDateUTC
-          // F4 (#1354): merge over the outbound {amountCents, watermarkCents}
-          // instead of destroying the per-delta covering inputs.
-          mergeMetadata: true,
-        }) satisfies XeroObjectLinkInput
-    ),
-    ...canonicalPaymentLinks
-      .filter((payment) => !existingRefundPaymentIds.has(payment.id))
-      .map(
-        (payment) =>
-          ({
-            localModel: "Payment",
-            localId: payment.id,
-            xeroObjectType: "CREDIT_NOTE",
-            xeroObjectId: creditNote.creditNoteID!,
-            xeroObjectNumber: creditNote.creditNoteNumber ?? null,
-            role: "REFUND_CREDIT_NOTE",
-            metadata: xeroCreditNoteSnapshotMetadata(creditNote),
-            // F4 (#1354): merge over the outbound {amountCents, watermarkCents}
-            // instead of destroying the per-delta covering inputs.
-            mergeMetadata: true,
-          }) satisfies XeroObjectLinkInput
-      ),
-    ...canonicalAccountCreditPayments
-      .filter((payment) => !existingAccountCreditPaymentIds.has(payment.id))
-      .map(
-        (payment) =>
-          ({
-            localModel: "Payment",
-            localId: payment.id,
-            xeroObjectType: "CREDIT_NOTE",
-            xeroObjectId: creditNote.creditNoteID!,
-            xeroObjectNumber: creditNote.creditNoteNumber ?? null,
-            role: ACCOUNT_CREDIT_NOTE_ROLE,
-            metadata: xeroCreditNoteSnapshotMetadata(creditNote),
-            // F4 (#1354): merge over the outbound {amountCents, watermarkCents}
-            // instead of destroying the per-delta covering inputs.
-            mergeMetadata: true,
-          }) satisfies XeroObjectLinkInput
-      ),
-  ]);
+  // #5233: the one rule shared with the operator's retirement of a note Xero cannot find.
+  // #4288: each stamped with its UpdatedDateUTC; F4 (#1354): merged over the outbound inputs.
+  const creditNoteLinks = await creditNoteReadingLinks({
+    creditNoteId: creditNote.creditNoteID,
+    creditNoteNumber: creditNote.creditNoteNumber ?? null,
+    snapshotFor: () => xeroCreditNoteSnapshotMetadata(creditNote),
+    accountCreditPaymentIds: canonicalAccountCreditPayments.map((payment) => payment.id),
+  });
 
   // #4447: snapshots as stored, before this event's writes replace a modification
   // note's. The retire below refuses a reading one of these already beat.
@@ -182,34 +106,10 @@ export async function reconcileXeroCreditNote(creditNoteId: string) {
   const readingMetadata = xeroCreditNoteSnapshotMetadata(creditNote);
   const readingIsCurrentOn = (db: Prisma.TransactionClient | typeof prisma) => accountCreditNoteReadingIsCurrent(creditNote.creditNoteID!, readingMetadata, db);
 
-  const linkedRefundPaymentIds = creditNoteLinks
-    .filter((link) => isRefundNoteLinkOf(link))
-    .map((link) => link.localId);
   const linkedAccountCreditPaymentIds = creditNoteLinks
     .filter((link) => isAccountCreditNoteLinkOf(link))
     .map((link) => link.localId);
-  const paymentCandidates = await prisma.payment.findMany({
-    where: {
-      OR: [
-        {
-          xeroRefundCreditNoteId: creditNote.creditNoteID,
-        },
-        ...(linkedRefundPaymentIds.length > 0
-          ? [
-              {
-                id: {
-                  in: linkedRefundPaymentIds,
-                },
-              },
-            ]
-          : []),
-      ],
-    },
-    select: {
-      id: true,
-      xeroRefundCreditNoteId: true,
-    },
-  });
+  const paymentCandidates = await refundPaymentsOfReading(creditNote.creditNoteID, creditNoteLinks);
   const accountCreditPayments =
     linkedAccountCreditPaymentIds.length > 0
       ? await prisma.payment.findMany({

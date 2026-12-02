@@ -6,11 +6,12 @@ import { getXeroConnectedOrganisation } from "@/lib/xero-organisation";
 import { requireConnection, XeroSyncNowError } from "@/lib/xero-sync-now";
 import { createXeroCreditNoteReader, XERO_CONNECTION_CHANGED_MESSAGE, XeroCreditNoteReaderTenantChangedError } from "@/lib/xero-revived-refund-note-reader";
 import { RevivedReportStop } from "@/lib/xero-revived-refund-note-report";
-import { type XeroObjectLinkInput, upsertXeroObjectLink } from "@/lib/xero-sync";
-import { isRefundNoteLinkOf, xeroCreditNoteSnapshotMetadata } from "@/lib/xero-refund-note-status";
+import { type XeroObjectLinkInput } from "@/lib/xero-sync";
+import { xeroCreditNoteSnapshotMetadata } from "@/lib/xero-refund-note-status";
 import { getRefundContributionCentsFromCreditNoteMetadata } from "@/lib/xero-inbound/amounts";
 import { bankTransferPaymentsOfNoteAllocations } from "@/lib/xero-inbound/bank-transfer-payment-of-invoice";
 import { writeCreditNoteLinks } from "@/lib/xero-inbound/modification-note-status-write";
+import { creditNoteReadingLinks, refundPaymentsOfReading } from "@/lib/xero-inbound/credit-note-reading-links";
 import { readStoredCreditNoteSnapshots } from "@/lib/xero-inbound/retire-unlisted-credit-note-allocations";
 import { recountAfterCreditNoteReading } from "@/lib/xero-inbound/credit-note-reading-recount";
 import type { BankTransferFloorAlert } from "@/lib/xero-inbound/credit-note-bank-transfer-floor";
@@ -23,8 +24,10 @@ import { RETIRED_NOT_FOUND_IN_XERO_KEY, readRetiredNotFoundInXero, type RefundNo
 const RETIRE_READ_WORKFLOW = "xeroRefundNoteRetireNotFound";
 
 type Totals = { refundedAmountCents: number; coverageCents: number };
-/** Another payment the note's links or allocations reach, whose stored refunded total the retirement can change. */
-type OtherPayment = { paymentId: string; refundedAmountCentsBefore: number | null; refundedAmountCentsAfter: number | null };
+/** Another payment the note's links, pointer or allocations reach, whose refunded total and cover the retirement can change. */
+type OtherPayment = { paymentId: string; before: OtherTotals | null; after: OtherTotals | null };
+/** Cover is null where a Xero operation of that payment's cannot be read; the operator's own payment refuses that instead. */
+type OtherTotals = { refundedAmountCents: number; coverageCents: number | null };
 type RetirementAudit = {
   number: string | null;
   countedCents: number | null;
@@ -83,41 +86,67 @@ async function totals(paymentId: string): Promise<Totals> {
   return { refundedAmountCents: payment.refundedAmountCents, coverageCents: await sumRefundCreditNoteCoverageCents(paymentId, resolved) };
 }
 
-async function refundedAmountsCents(paymentIds: readonly string[]): Promise<Map<string, number>> {
+async function otherTotals(paymentIds: readonly string[]): Promise<Map<string, OtherTotals>> {
   const rows = await prisma.payment.findMany({ where: { id: { in: [...paymentIds] } }, select: { id: true, refundedAmountCents: true } });
-  return new Map(rows.map((row) => [row.id, row.refundedAmountCents]));
+  return new Map(await Promise.all(rows.map(async (row): Promise<[string, OtherTotals]> => {
+    const resolved = await readResolvedRefundCreditNoteCoverage(row.id);
+    const coverageCents = resolved.unreadableOperationIds.length ? null : await sumRefundCreditNoteCoverageCents(row.id, resolved);
+    return [row.id, { refundedAmountCents: row.refundedAmountCents, coverageCents }];
+  })));
 }
 
-/** The payments other than the operator's that the note's links or bank-transfer allocations reach. */
+/** The payments other than the operator's that the note's links, a pointer or its bank-transfer allocations reach. */
 async function otherPaymentIdsOfNote(creditNoteId: string, paymentId: string): Promise<string[]> {
-  const [links, allocations] = await Promise.all([
+  const [links, pointing, allocations] = await Promise.all([
     prisma.xeroObjectLink.findMany({ where: { localModel: "Payment", xeroObjectType: "CREDIT_NOTE", xeroObjectId: creditNoteId, active: true }, select: { localId: true } }),
+    prisma.payment.findMany({ where: { xeroRefundCreditNoteId: creditNoteId }, select: { id: true } }),
     bankTransferPaymentsOfNoteAllocations(creditNoteId),
   ]);
-  const ids = [...links.map((link) => link.localId), ...allocations.flatMap((allocation) => (allocation.paymentId ? [allocation.paymentId] : []))];
+  const ids = [...links.map((link) => link.localId), ...pointing.map((row) => row.id), ...allocations.flatMap((allocation) => (allocation.paymentId ? [allocation.paymentId] : []))];
   return [...new Set(ids)].filter((id) => id !== paymentId).sort();
 }
 
+/** Every row of the note bar account-credit ones (#4347), active or not, as stored now. */
+async function storedNoteLinks(creditNoteId: string) {
+  return prisma.xeroObjectLink.findMany({
+    where: { xeroObjectType: "CREDIT_NOTE", xeroObjectId: creditNoteId, role: { not: ACCOUNT_CREDIT_NOTE_ROLE } },
+    orderBy: { id: "asc" }, select: { localModel: true, localId: true, role: true, metadata: true, xeroObjectNumber: true },
+  });
+}
+
+const linkKey = (link: { localModel: string; localId: string; role: string }) => `${link.localModel}:${link.localId}:${link.role}`;
+
 /**
- * The note's links as a DELETED reading writes them: every active one but the account-credit rows (#4347), each
- * keeping its own stored figures. The operator's own link is written even when a retry finds it already inactive,
- * and carries the retirement's record.
+ * The note's links as a DELETED reading writes them, by the void's own rule (`creditNoteReadingLinks`, account-credit
+ * rows left out): each keeps its own stored figures (the operator's link's for a row not yet stored) and carries the
+ * retirement's record, so no reader takes it for a void Xero recorded (#4162's follow-up, `INV-PAY-169`). The
+ * operator's own link is written even when a retry finds it already inactive.
  */
 async function deletedReadingLinks(input: { creditNoteId: string; paymentId: string; role: RefundNoteLinkRole; number: string | null; ownMetadata: unknown; retired: RetiredNotFoundInXero }) {
-  const active = await prisma.xeroObjectLink.findMany({
-    where: { xeroObjectType: "CREDIT_NOTE", xeroObjectId: input.creditNoteId, active: true, role: { not: ACCOUNT_CREDIT_NOTE_ROLE } },
-    orderBy: { id: "asc" }, select: { localModel: true, localId: true, role: true, metadata: true },
+  const stored = new Map((await storedNoteLinks(input.creditNoteId)).map((row) => [linkKey(row), row.metadata]));
+  const snapshotFor = (link: { localModel: string; localId: string; role: string }) => ({
+    ...deletedSnapshot(stored.get(linkKey(link)) ?? input.ownMetadata), [RETIRED_NOT_FOUND_IN_XERO_KEY]: input.retired,
   });
-  const isOwn = (link: { localModel: string; localId: string; role: string }) => link.localModel === "Payment" && link.localId === input.paymentId && link.role === input.role;
-  const own: XeroObjectLinkInput = {
+  const own = { localModel: "Payment", localId: input.paymentId, xeroObjectType: "CREDIT_NOTE", role: input.role };
+  const links = await creditNoteReadingLinks({
+    creditNoteId: input.creditNoteId, creditNoteNumber: input.number, snapshotFor, accountCreditPaymentIds: [], withoutAccountCredit: true,
+  });
+  const ownLink: XeroObjectLinkInput = {
     localModel: "Payment", localId: input.paymentId, xeroObjectType: "CREDIT_NOTE", xeroObjectId: input.creditNoteId, xeroObjectNumber: input.number,
-    role: input.role, active: false, mergeMetadata: true, metadata: { ...deletedSnapshot(input.ownMetadata), [RETIRED_NOT_FOUND_IN_XERO_KEY]: input.retired },
+    role: input.role, active: false, mergeMetadata: true, metadata: snapshotFor(own),
   };
-  const others = active.filter((link) => !isOwn(link)).map((link): XeroObjectLinkInput => ({
-    localModel: link.localModel, localId: link.localId, xeroObjectType: "CREDIT_NOTE", xeroObjectId: input.creditNoteId, xeroObjectNumber: input.number,
-    role: link.role, mergeMetadata: true, metadata: deletedSnapshot(link.metadata),
+  return [ownLink, ...links.filter((link) => linkKey(link) !== linkKey(own))];
+}
+
+/** The closing write once the recount finished: every row this retirement marked, flagged recounted, so no sync offers to finish it. */
+async function markRecounted(creditNoteId: string, retired: RetiredNotFoundInXero) {
+  const marked = (await storedNoteLinks(creditNoteId)).filter((row) => readRetiredNotFoundInXero(row.metadata) !== null);
+  const links = marked.map((row): XeroObjectLinkInput => ({
+    localModel: row.localModel, localId: row.localId, xeroObjectType: "CREDIT_NOTE", xeroObjectId: creditNoteId, xeroObjectNumber: row.xeroObjectNumber,
+    role: row.role, mergeMetadata: true, metadata: { ...deletedSnapshot(row.metadata), [RETIRED_NOT_FOUND_IN_XERO_KEY]: { ...retired, recounted: true } },
   }));
-  return [own, ...others];
+  // Nothing these writes change counts any more, so no floor alert is raised.
+  await writeCreditNoteLinks(creditNoteId, links, []);
 }
 
 /** Explicit operator retirement; never called by an automatic sync or a report. */
@@ -147,7 +176,7 @@ export async function retireRefundNoteXeroCannotFind(input: {
     await assertTenant(input.confirmedTenantId);
     audit.before = await totals(input.paymentId);
     const otherPaymentIds = await otherPaymentIdsOfNote(input.creditNoteId, input.paymentId);
-    const othersBefore = await refundedAmountsCents(otherPaymentIds);
+    const othersBefore = await otherTotals(otherPaymentIds);
 
     // Recorded as a DELETED reading through the inbound sync's own path (`INV-PAY-169`), so the recount is a void's:
     // the note's links through `writeCreditNoteLinks` (a modification note's under the Payment rows it is counted on,
@@ -158,7 +187,6 @@ export async function retireRefundNoteXeroCannotFind(input: {
     const links = await deletedReadingLinks({ ...input, number: link.xeroObjectNumber, ownMetadata, retired: { ...retired, recounted: false } });
     const statusFloorAlerts: BankTransferFloorAlert[] = [];
     await writeCreditNoteLinks(input.creditNoteId, links, statusFloorAlerts);
-    const pointing = await prisma.payment.findMany({ where: { xeroRefundCreditNoteId: input.creditNoteId }, select: { id: true } });
     const { refundedPaymentRepair, recountedPaymentIds } = await recountAfterCreditNoteReading({
       creditNoteId: input.creditNoteId,
       creditNote: { status: CreditNote.StatusEnum.DELETED, creditNoteNumber: link.xeroObjectNumber ?? undefined },
@@ -168,17 +196,16 @@ export async function retireRefundNoteXeroCannotFind(input: {
       // A note Xero does not hold lists no allocation, as a voided reading lists none.
       allocationTargets: [],
       allocationLinks: [],
-      // As the sync's: the payments the note's REFUND_CREDIT_NOTE links name, and any still pointing at it.
-      linkedPaymentIds: [...links.filter((written) => isRefundNoteLinkOf(written)).map((written) => written.localId), ...pointing.map((row) => row.id)],
+      // The void's own rule: the payments its refund-note links name, and any still pointing at it.
+      linkedPaymentIds: (await refundPaymentsOfReading(input.creditNoteId, links)).map((row) => row.id),
       statusFloorAlerts,
     });
     if (refundedPaymentRepair.unsettledPaymentIds?.length) throw new XeroSyncNowError("The link is retired, but its refunded total could not be recounted. Retry Retire to finish.", 409);
-    // The recount finished, so a later sync stops offering to finish it: the same DELETED write again, flagged.
-    await upsertXeroObjectLink({ ...links[0]!, metadata: { ...deletedSnapshot(ownMetadata), [RETIRED_NOT_FOUND_IN_XERO_KEY]: { ...retired, recounted: true } } });
+    await markRecounted(input.creditNoteId, retired);
     audit.after = await totals(input.paymentId);
-    const othersAfter = await refundedAmountsCents([...new Set([...otherPaymentIds, ...recountedPaymentIds])].filter((id) => id !== input.paymentId));
+    const othersAfter = await otherTotals([...new Set([...otherPaymentIds, ...recountedPaymentIds])].filter((id) => id !== input.paymentId));
     audit.otherPayments = [...othersAfter.keys()].sort().map((paymentId) => ({
-      paymentId, refundedAmountCentsBefore: othersBefore.get(paymentId) ?? null, refundedAmountCentsAfter: othersAfter.get(paymentId) ?? null,
+      paymentId, before: othersBefore.get(paymentId) ?? null, after: othersAfter.get(paymentId) ?? null,
     }));
     return { ...audit, message: "Refund-note link retired. The refunded total and note coverage have been recounted." };
   } catch (error) {

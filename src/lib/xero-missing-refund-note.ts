@@ -1,4 +1,6 @@
-import type { REFUND_NOTE_LINK_ROLES } from "@/lib/xero-refund-note-status";
+import type { Prisma } from "@prisma/client";
+import { keepStoredRefundNoteVoid, type REFUND_NOTE_LINK_ROLES } from "@/lib/xero-refund-note-status";
+import { MODIFICATION_CREDIT_NOTE_ROLE } from "@/lib/xero-booking-credit-note-link-roles";
 
 /** Either refund-note role a Payment's credit-note link can hold (the report's, the sync's and the retirement's). */
 export type RefundNoteLinkRole = (typeof REFUND_NOTE_LINK_ROLES)[number];
@@ -38,4 +40,22 @@ export function readRetiredNotFoundInXero(metadata: unknown): RetiredNotFoundInX
     actorId: record.actorId,
     recounted: record.recounted === true,
   };
+}
+
+/**
+ * #5233 (`INV-PAY-169`): a retirement is final for a modification note's link too. Its role is outside the refund-note
+ * rule (`keepStoredRefundNoteVoid` judges Payment rows only), so a live reading of the note (after a reconnect to an
+ * organisation that holds it, say) would otherwise turn the link and its allocations back on while the refund-note
+ * link stays retired. A row the retirement marked takes that rule here, under the same row lock; any other
+ * modification link is written as before.
+ */
+export async function keepRetiredModificationNote<L extends {
+  localModel: string; localId: string; xeroObjectType: string; xeroObjectId: string; role: string; metadata?: unknown; active?: boolean; mergeMetadata?: boolean;
+}>(client: Pick<Prisma.TransactionClient, "$executeRaw" | "xeroObjectLink">, link: L): Promise<L> {
+  if (link.role !== MODIFICATION_CREDIT_NOTE_ROLE) return link;
+  const stored = await client.xeroObjectLink.findUnique({
+    where: { localModel_localId_xeroObjectType_xeroObjectId_role: { localModel: link.localModel, localId: link.localId, xeroObjectType: link.xeroObjectType, xeroObjectId: link.xeroObjectId, role: link.role } },
+    select: { metadata: true },
+  });
+  return readRetiredNotFoundInXero(stored?.metadata) ? keepStoredRefundNoteVoid(client, link) : link;
 }

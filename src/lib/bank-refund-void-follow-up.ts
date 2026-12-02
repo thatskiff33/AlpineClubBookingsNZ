@@ -34,6 +34,7 @@ import { unwindLocalRefundAllocation } from "@/lib/refund-allocation-unwind";
 import { isPostgresLockNotAvailable } from "@/lib/prisma-errors";
 import { prisma } from "@/lib/prisma";
 import { asRecord } from "@/lib/xero-json";
+import { readRetiredNotFoundInXero } from "@/lib/xero-missing-refund-note";
 import { isXeroBankRefundVoidWritesEnabled } from "@/lib/xero-feature-flags";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 
@@ -197,6 +198,14 @@ function followUpReason(bookingId: string, creditNoteNumber: string | null): str
   );
 }
 
+/** #5233: a link an operator retired because Xero does not hold its note was never voided in Xero; its audit says which. */
+function voidedNoteSentence(link: { xeroObjectId: string; xeroObjectNumber: string | null; metadata: unknown }, bookingId: string): string {
+  const name = link.xeroObjectNumber ?? link.xeroObjectId;
+  return readRetiredNotFoundInXero(link.metadata)
+    ? `The refund credit note ${name} on booking ${formatBookingReference(bookingId)} was retired because Xero does not hold it`
+    : `Xero voided the refund credit note ${name} on booking ${formatBookingReference(bookingId)}`;
+}
+
 /** A refusal of a person's action, with the status the route answers. Thrown inside the transaction, so nothing commits. */
 export class BankRefundVoidAnswerRefusal extends Error {
   constructor(
@@ -274,7 +283,7 @@ async function undoUnderLocks(
       category: "payment",
       severity: "important",
       outcome: "success",
-      summary: `Xero voided the refund credit note ${note.link.xeroObjectNumber ?? note.link.xeroObjectId} on booking ${formatBookingReference(bookingId)}; the bank refund was taken back out of the payment's records and put back on the refund list to re-confirm${actingMemberId ? " (the refund was picked by a person)" : ""}`,
+      summary: `${voidedNoteSentence(note.link, bookingId)}; the bank refund was taken back out of the payment's records and put back on the refund list to re-confirm${actingMemberId ? " (the refund was picked by a person)" : ""}`,
       metadata: {
         paymentId: note.paymentId,
         voidedCreditNoteId: note.link.xeroObjectId,

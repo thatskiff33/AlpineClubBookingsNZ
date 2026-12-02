@@ -133,18 +133,33 @@ async function reconcileDocuments(invoiceIds: Set<string>, noteIds: Set<string>,
   return missingRefundNotes;
 }
 
-function summary(changed: number, invoices: number, creditNotes: number, contactFields = 0, missingRefundNotes: MissingRefundNote[] = [], missingInvoiceIds: string[] = []) {
+/** Names notes and invoices by their Xero number only: the message reaches AI apps, which see no Xero id (`INV-PRIV`). */
+function numbered(kind: "refund note" | "invoice", numbers: readonly (string | null)[]) {
+  const named = numbers.filter((number): number is string => number !== null);
+  const unnamed = numbers.length - named.length;
+  return [...named, ...(unnamed > 0 ? [`${unnamed === 1 ? (kind === "invoice" ? "an" : "a") : unnamed} ${kind}${unnamed === 1 ? "" : "s"} with no number`] : [])].join(", ");
+}
+
+function summary(
+  changed: number, invoices: number, creditNotes: number, contactFields = 0,
+  missingRefundNotes: MissingRefundNote[] = [], missingInvoices: { id: string; number: string | null }[] = [],
+) {
+  const toRetire = missingRefundNotes.filter((note) => !note.recountOwed);
+  const owed = missingRefundNotes.filter((note) => note.recountOwed);
   return {
-    changed, invoices, creditNotes, contactFields, missingRefundNotes, missingInvoiceIds,
+    changed, invoices, creditNotes, contactFields, missingRefundNotes, missingInvoiceIds: missingInvoices.map((invoice) => invoice.id),
     message: [
       changed + contactFields > 0
         ? `Updated ${changed} financial record(s) and ${contactFields} contact field(s); checked ${invoices} invoice(s) and ${creditNotes} credit note(s).`
         : "Already in step.",
-      ...(missingRefundNotes.length > 0
-        ? [`Xero has no such note for ${missingRefundNotes.length} refund-note link(s): ${missingRefundNotes.map((note) => note.number ?? note.creditNoteId).join(", ")}. Check the connected Xero organisation before retiring one.`]
+      ...(toRetire.length > 0
+        ? [`Xero has no such note for ${toRetire.length} refund-note link(s): ${numbered("refund note", toRetire.map((note) => note.number))}. Check the connected Xero organisation before retiring one.`]
         : []),
-      ...(missingInvoiceIds.length > 0
-        ? [`Xero has no such invoice for ${missingInvoiceIds.length} linked invoice(s): ${missingInvoiceIds.join(", ")}; they were not synced.`]
+      ...(owed.length > 0
+        ? [`${owed.length} retired refund-note link(s) still need their refunded total and cover recounted: ${numbered("refund note", owed.map((note) => note.number))}. Use Finish recount.`]
+        : []),
+      ...(missingInvoices.length > 0
+        ? [`Xero has no such invoice for ${missingInvoices.length} linked invoice(s): ${numbered("invoice", missingInvoices.map((invoice) => invoice.number))}; they were not synced.`]
         : []),
     ].join(" "),
   };
@@ -184,7 +199,7 @@ export async function syncBookingFromXeroNow(bookingId: string) {
       { localModel: "BookingModification", localId: { in: modifications.map((row) => row.id) } },
       { localModel: "ManualRefundTask", localId: { in: tasks.map((row) => row.id) } },
     ],
-  }, select: { xeroObjectId: true, xeroObjectType: true, role: true } });
+  }, select: { xeroObjectId: true, xeroObjectType: true, xeroObjectNumber: true, role: true } });
   // A reversal invoice records money back in Stripe. It is not a bill to sync as the booking's invoice (`INV-PAY-151`).
   const invoiceIds = new Set(
     links
@@ -204,7 +219,8 @@ export async function syncBookingFromXeroNow(bookingId: string) {
   const { xero, tenantId } = await getAuthenticatedXeroClient();
   // #5233: an invoice Xero cannot find (raised in another organisation before a reconnect, say) is named and passed
   // over, so the booking's refund notes are still checked and a missing one can be retired.
-  const missingInvoiceIds: string[] = [];
+  const missingInvoices: { id: string; number: string | null }[] = [];
+  const invoiceNumber = (id: string) => links.find((link) => link.xeroObjectType === "INVOICE" && link.xeroObjectId === id && link.xeroObjectNumber)?.xeroObjectNumber ?? null;
   for (const id of invoiceIds) {
     const response = await callXeroApi(() => xero.accountingApi.getInvoice(tenantId, id), {
       operation: "getInvoice", resourceType: "INVOICE", workflow: "syncFromXeroNow", context: "syncFromXeroNow booking invoice",
@@ -214,12 +230,12 @@ export async function syncBookingFromXeroNow(bookingId: string) {
     });
     const invoice = response?.body.invoices?.[0];
     if (!invoice?.invoiceID) {
-      missingInvoiceIds.push(id);
+      missingInvoices.push({ id, number: invoiceNumber(id) });
       continue;
     }
     for (const note of invoice.creditNotes ?? []) if (note.creditNoteID) noteIds.add(note.creditNoteID);
   }
-  for (const id of missingInvoiceIds) invoiceIds.delete(id);
+  for (const { id } of missingInvoices) invoiceIds.delete(id);
   const allocations = await prisma.xeroObjectLink.findMany({ where: {
     xeroObjectType: "ALLOCATION", OR: [...invoiceIds].map((id) => ({ metadata: { path: ["invoiceId"], equals: id } })),
   }, select: { metadata: true } });
@@ -228,7 +244,7 @@ export async function syncBookingFromXeroNow(bookingId: string) {
     if (parsed.success) noteIds.add(parsed.data.creditNoteId);
   }
   const missing = await reconcileDocuments(invoiceIds, noteIds, refundLinks);
-  return summary(changesBetween(before, await businessSnapshot(bookingOwner(booking).memberId, [bookingId])), invoiceIds.size + missingInvoiceIds.length, noteIds.size, 0, missing, missingInvoiceIds);
+  return summary(changesBetween(before, await businessSnapshot(bookingOwner(booking).memberId, [bookingId])), invoiceIds.size + missingInvoices.length, noteIds.size, 0, missing, missingInvoices);
 }
 
 type RefundLinkOfBooking = { note: MissingRefundNote; active: boolean; recountOwed: boolean };

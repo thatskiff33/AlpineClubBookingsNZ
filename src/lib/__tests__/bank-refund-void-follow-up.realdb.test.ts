@@ -369,6 +369,25 @@ let CLUB_FORMAT_TEST: (typeof import("@/lib/__tests__/support/club-format-fixtur
       expect(await prisma.xeroObjectLink.findFirstOrThrow({ where: { localId: PAYMENT_ID, xeroObjectId: `${P}-v` }, select: { active: true } })).toEqual({ active: false });
     });
 
+    it("#5233: a note an operator retired because Xero does not hold it is not called voided by Xero in the audit", async () => {
+      await paidBankTransfer();
+      await chargedAndCancelled();
+      await handBackNoted(`${P}-v`, PAID_CENTS);
+      const linkId = await voidInXero(`${P}-v`, PAID_CENTS);
+      const link = await prisma.xeroObjectLink.findUniqueOrThrow({ where: { id: linkId }, select: { metadata: true } });
+      await prisma.xeroObjectLink.update({
+        where: { id: linkId },
+        data: { metadata: { ...(link.metadata as Record<string, unknown>), retiredNotFoundInXero: { tenantId: "tenant", organisationName: "Test Club", actorId: OFFICER_ID, recounted: true } } },
+      });
+
+      const item = await followUp.followUpVoidedBankRefundNote(linkId);
+
+      expect(item).toMatchObject({ outcome: "undone" });
+      const audit = await prisma.auditLog.findFirstOrThrow({ where: { action: "booking-payment.bank-refund.void-undone", entityId: item!.followUpTaskId! }, select: { summary: true } });
+      expect(audit.summary).toMatch(/^The refund credit note .+ on booking .+ was retired because Xero does not hold it; /);
+      expect(audit.summary).not.toContain("Xero voided");
+    });
+
     it("the undo: allocation, line, total and one new follow-up agree; no booking event; the census explains the owed money", async () => {
       await paidBankTransfer();
       await chargedAndCancelled();
@@ -400,6 +419,8 @@ let CLUB_FORMAT_TEST: (typeof import("@/lib/__tests__/support/club-format-fixtur
       ]);
       expect(await prisma.bookingEvent.count({ where: { bookingId: BOOKING_ID } })).toBe(eventsBefore);
       expect(await prisma.auditLog.count({ where: { action: "booking-payment.bank-refund.void-undone", entityId: item!.followUpTaskId!, category: "payment" } })).toBe(1);
+      expect((await prisma.auditLog.findFirstOrThrow({ where: { action: "booking-payment.bank-refund.void-undone", entityId: item!.followUpTaskId! }, select: { summary: true } })).summary)
+        .toMatch(/^Xero voided the refund credit note /);
       // Nothing raised in Xero.
       expect(await prisma.xeroSyncOperation.count({ where: { localId: PAYMENT_ID, status: "PENDING" } })).toBe(0);
 

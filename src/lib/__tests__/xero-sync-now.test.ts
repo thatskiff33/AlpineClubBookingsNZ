@@ -146,6 +146,27 @@ describe("missing refund notes (#5233)", () => {
     expect(result.message).toContain("Xero has no such invoice");
     expect(h.invoice).not.toHaveBeenCalled();
   });
+  it("hands an AI app connection a message that carries no Xero id, naming notes and invoices by number (review B)", async () => {
+    const { projectForConnection } = await import("@/lib/connection-projection");
+    const { XERO_SYNC_NOW_RECORD_CONNECTION_SHAPE } = await import("@/lib/connection-shapes/finance-xero-sync");
+    h.booking.mockResolvedValue({ memberId: "member", payment: { id: "payment", xeroInvoiceId: "gone-invoice-guid" } });
+    h.links.mockResolvedValue([{ xeroObjectId: "numbered-invoice-guid", xeroObjectNumber: "INV-0042", xeroObjectType: "INVOICE", role: "PRIMARY_INVOICE" }]);
+    const notFound = Object.assign(new Error("Not Found"), { response: { statusCode: 404 } });
+    h.getInvoice.mockRejectedValueOnce(notFound).mockRejectedValueOnce(notFound);
+    const owed = { retiredNotFoundInXero: { tenantId: "t", organisationName: "Club", actorId: "officer", recounted: false } };
+    h.refundLinks.mockResolvedValue([
+      refundLink("REFUND_CREDIT_NOTE", "numbered-note-guid"),
+      refundLink("REFUND_CREDIT_NOTE", "unnumbered-note-guid", { xeroObjectNumber: null }),
+      refundLink("REFUND_REQUEST_CREDIT_NOTE", "owed-note-guid", { active: false, metadata: { total: 25, ...owed } }),
+    ]);
+    h.note.mockImplementation(async (id: string) => { throw new XeroCreditNoteNotFoundError(id); });
+    const shaped = projectForConnection(await syncBookingFromXeroNow("booking"), XERO_SYNC_NOW_RECORD_CONNECTION_SHAPE) as { message: string };
+    expect(shaped.message).toContain("Xero has no such note for 2 refund-note link(s): CN-numbered-note-guid, a refund note with no number. Check");
+    // D(4): a retired link whose recount is owed gets the finish-recount wording, not the retire one.
+    expect(shaped.message).toContain("1 retired refund-note link(s) still need their refunded total and cover recounted: CN-owed-note-guid. Use Finish recount.");
+    expect(shaped.message).toContain("Xero has no such invoice for 2 linked invoice(s): INV-0042, an invoice with no number;");
+    for (const id of ["gone-invoice-guid", "numbered-invoice-guid", "unnumbered-note-guid"]) expect(JSON.stringify(shaped)).not.toContain(id);
+  });
   it("still fails on an invoice read error other than not found", async () => {
     h.booking.mockResolvedValue({ memberId: "member", payment: { id: "payment", xeroInvoiceId: "invoice" } });
     h.getInvoice.mockRejectedValueOnce(Object.assign(new Error("Server error"), { response: { statusCode: 500 } }));

@@ -80,6 +80,7 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
 
   async function clearRun() {
     await db.xeroObjectLink.deleteMany({ where: { localId: { in: [PAYMENT_ID, OTHER_PAYMENT_ID, MODIFICATION_ID] } } });
+    await db.xeroSyncOperation.deleteMany({ where: { localId: MODIFICATION_ID } });
     await db.payment.deleteMany({ where: { id: { in: [PAYMENT_ID, OTHER_PAYMENT_ID] } } });
   }
 
@@ -402,8 +403,75 @@ let savedConnection: { tenantId: string | null; expiresAt: Date } | null = null;
     // The other payment no longer counts the note it was refunded through.
     expect(retired.payments.find((payment) => payment.id === "other")?.refundedAmountCents).toBe(0);
     expect(retired.otherAllocationActive).toBe(false);
-    // The audit names it, with its stored total before and after.
-    expect(result).toMatchObject({ otherPayments: [{ paymentId: OTHER_PAYMENT_ID, refundedAmountCentsBefore: MISSING_CENTS, refundedAmountCentsAfter: 0 }] });
+    // The audit names it, with its stored total and cover before and after.
+    expect(result).toMatchObject({ otherPayments: [{ paymentId: OTHER_PAYMENT_ID, before: { refundedAmountCents: MISSING_CENTS }, after: { refundedAmountCents: 0 } }] });
+  });
+
+  /**
+   * The void's link rule beyond the note's active links (review A): another payment whose pointer names the note but
+   * holds no link, and a modification link known only from the outbound operation that raised the note. A void writes
+   * both DELETED and releases the pointer; so must the retirement. Stored values are compared, with note ids by part.
+   */
+  async function pointerAndRecovered(noteId: string, settle: () => Promise<unknown>) {
+    await fixture("REFUND_CREDIT_NOTE", noteId);
+    await db.payment.create({
+      data: {
+        id: OTHER_PAYMENT_ID, bookingId: OTHER_BOOKING_ID, amountCents: PAID_CENTS, source: "INTERNET_BANKING", status: "PARTIALLY_REFUNDED",
+        refundedAmountCents: MISSING_CENTS, xeroRefundCreditNoteId: noteId,
+      },
+    });
+    await db.xeroSyncOperation.create({
+      data: {
+        direction: "OUTBOUND", entityType: "CREDIT_NOTE", operationType: "CREATE", localModel: "BookingModification", localId: MODIFICATION_ID,
+        status: "SUCCEEDED", xeroObjectType: "CREDIT_NOTE", xeroObjectId: noteId, xeroObjectNumber: `CN-${noteId}`,
+      },
+    });
+    await settle();
+    const other = await db.payment.findUniqueOrThrow({ where: { id: OTHER_PAYMENT_ID }, select: { refundedAmountCents: true, status: true, xeroRefundCreditNoteId: true } });
+    const rows = await db.xeroObjectLink.findMany({
+      where: { localId: { in: [OTHER_PAYMENT_ID, MODIFICATION_ID] }, xeroObjectId: noteId }, orderBy: { localId: "asc" },
+      select: { localModel: true, role: true, active: true, metadata: true },
+    });
+    return {
+      other: { ...other, xeroRefundCreditNoteId: other.xeroRefundCreditNoteId === noteId ? "note" : other.xeroRefundCreditNoteId },
+      links: rows.map((row) => ({ localModel: row.localModel, role: row.role, active: row.active, cancelled: (row.metadata as Record<string, unknown>).status !== "AUTHORISED" })),
+    };
+  }
+
+  it("MUTATION: a payment that only points at the note, and a recovered modification link, are written as a void writes them", async () => {
+    const voidedId = fake.createCreditNote(`${P}voided`, contactId, MISSING_CENTS).creditNoteID;
+    const voided = await pointerAndRecovered(voidedId, async () => {
+      fake.voidCreditNote(voidedId);
+      const { reconcileXeroCreditNote } = await import("@/lib/xero-inbound/credit-note");
+      await reconcileXeroCreditNote(voidedId);
+    });
+    await freshXero();
+    const retired = await pointerAndRecovered(MISSING_ID, () => retire("REFUND_CREDIT_NOTE"));
+    expect(retired).toEqual(voided);
+    // The pointer no longer names a note Xero does not hold, and both links are written cancelled.
+    expect(retired.other.xeroRefundCreditNoteId).toBeNull();
+    expect(retired.links).toEqual([
+      expect.objectContaining({ localModel: "BookingModification", role: "MODIFICATION_CREDIT_NOTE", cancelled: true }),
+      expect.objectContaining({ localModel: "Payment", role: "REFUND_CREDIT_NOTE", cancelled: true, active: false }),
+    ]);
+    // Review C: every link the retirement wrote carries its record, so no reader takes it for a void Xero recorded.
+    const written = await db.xeroObjectLink.findMany({ where: { xeroObjectId: MISSING_ID, xeroObjectType: "CREDIT_NOTE" }, select: { metadata: true } });
+    expect(written).toHaveLength(3);
+    for (const row of written) expect(row.metadata).toMatchObject({ retiredNotFoundInXero: { actorId: OFFICER_ID, recounted: true } });
+  });
+
+  it("MUTATION: a later live reading cannot turn a retired modification note's link back on", async () => {
+    await freshXero();
+    await laterRecountWithModificationNote(MISSING_ID, () => retire("REFUND_CREDIT_NOTE"));
+    const { upsertXeroObjectLink } = await import("@/lib/xero-sync");
+    const { xeroCreditNoteSnapshotMetadata } = await import("@/lib/xero-refund-note-status");
+    await upsertXeroObjectLink({
+      localModel: "BookingModification", localId: MODIFICATION_ID, xeroObjectType: "CREDIT_NOTE", xeroObjectId: MISSING_ID, role: "MODIFICATION_CREDIT_NOTE", mergeMetadata: true,
+      metadata: xeroCreditNoteSnapshotMetadata({ status: "AUTHORISED", total: 200, appliedAmount: 200, remainingCredit: 0, updatedDateUTC: "2026-07-01T00:00:00Z" }),
+    });
+    const link = await db.xeroObjectLink.findFirstOrThrow({ where: { localId: MODIFICATION_ID, xeroObjectId: MISSING_ID }, select: { active: true, metadata: true } });
+    expect(link.active && (link.metadata as Record<string, unknown>).status === "AUTHORISED").toBe(false);
+    expect((link.metadata as Record<string, unknown>).status).toBe("DELETED");
   });
 
   it("Sync from Xero now after a retirement passes over the retired note instead of failing", async () => {
