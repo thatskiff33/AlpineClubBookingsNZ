@@ -1299,6 +1299,139 @@ describe("the Lodge hub keeps each page's own admission (C11 #4808)", () => {
 });
 
 /**
+ * C12 part 1 (#4809): Club settings' setup pages and its four setup wizards
+ * have moved under `/admin/settings`; its other nine pages have not. The hub
+ * mixes support and finance: Setup and Foundations Setup are support, Finance
+ * Setup and the wizards finance. Alpine Central Server setup needs its module;
+ * Google sign-in setup is deliberately NOT gated by `googleLogin`, so it can be
+ * set up and verified while the module is still off. `/admin/settings` gets no
+ * rule of its own and falls through to `/admin`.
+ */
+describe("the Club settings hub keeps each moved page's own admission (C12 part 1 #4809)", () => {
+  type Row = readonly [
+    id: string,
+    oldPath: string,
+    hubPath: string,
+    area: AdminPermissionArea,
+    flags: readonly FeatureFlagKey[],
+  ];
+  const SETTINGS_PART_1: readonly Row[] = [
+    ["setup", "/admin/setup", "/admin/settings/setup", "support", []],
+    ["setup-finance", "/admin/setup/finance", "/admin/settings/setup/finance", "finance", []],
+    ["setup-foundations", "/admin/setup/foundations", "/admin/settings/setup/foundations", "support", []],
+    ["stripe-setup", "/admin/stripe/setup", "/admin/settings/stripe/setup", "finance", []],
+    ["google-setup", "/admin/google/setup", "/admin/settings/google/setup", "finance", []],
+    [
+      "alpine-server-setup",
+      "/admin/alpine-server/setup",
+      "/admin/settings/alpine-server/setup",
+      "finance",
+      ["alpineCentralServer"],
+    ],
+    ["video-meetings-setup", "/admin/video-meetings/setup", "/admin/settings/video-meetings/setup", "finance", []],
+  ];
+
+  const only = (area: AdminPermissionArea, level: "view" | "edit"): AdminPermissionInput => ({
+    canLogin: true,
+    accessRoles: [],
+    adminPermissionMatrix: {
+      ...(Object.fromEntries(
+        ADMIN_PERMISSION_AREAS.map((entry) => [entry.key, "none"]),
+      ) as AdminPermissionMatrix),
+      [area]: level,
+    },
+  });
+
+  /** Each of the table's pages whose registry entry differs from its row, and how. */
+  function mismatches(pages: readonly AdminHubPage[]): string[] {
+    return SETTINGS_PART_1.flatMap(([id, oldPath, hubPath, area, flags]) => {
+      const page = pages.find((candidate) => candidate.id === id);
+      if (!page) return [`${id}: missing`];
+      const problems: string[] = [];
+      if (page.hub !== "settings") problems.push(`${id}: hub ${page.hub}`);
+      if (!page.moved) problems.push(`${id}: not moved`);
+      if (page.oldPath !== oldPath || page.hubPath !== hubPath) problems.push(`${id}: paths`);
+      if (page.area !== area) problems.push(`${id}: area ${page.area}, want ${area}`);
+      if (page.admission !== "area") problems.push(`${id}: admission ${page.admission}`);
+      if (JSON.stringify(page.flags) !== JSON.stringify(flags)) problems.push(`${id}: flags`);
+      return problems;
+    });
+  }
+
+  it("names the seven moved pages, each on its own area's ordinary admission", () => {
+    expect(mismatches(ADMIN_PAGES)).toEqual([]);
+    expect(
+      ADMIN_PAGES.filter((page) => page.hub === "settings" && page.moved).map((page) => page.id),
+    ).toEqual(SETTINGS_PART_1.map(([id]) => id));
+  });
+
+  it("catches a moved page given the other area (mutation probe)", () => {
+    const pages = ADMIN_PAGES.map((page) =>
+      page.id === "setup-finance" ? { ...page, area: "support" as const } : page,
+    );
+    expect(mismatches(pages)).toEqual(["setup-finance: area support, want finance"]);
+  });
+
+  it.each(SETTINGS_PART_1)("%s answers at %s and at %s as main did at the old path", (id, oldPath, hubPath, area, flags) => {
+    for (const pathname of [oldPath, hubPath]) {
+      expect(getAdminRouteRequirement(pathname, "GET"), pathname).toEqual({ area, level: "view" });
+      expect(getAdminRouteRequirement(pathname, "POST"), pathname).toEqual({ area, level: "edit" });
+      expect(getRequiredFeaturesForPath(pathname), pathname).toEqual([...flags]);
+      expect(differences(id, actualAnswer(pathname), oracleAnswer(oldPath))).toEqual([]);
+      expect(canOpenAdminPath(only(area, "view"), pathname), pathname).toBe(true);
+      for (const other of ADMIN_PERMISSION_AREAS.map((entry) => entry.key)) {
+        if (other === area) continue;
+        expect(canOpenAdminPath(only(other, "edit"), pathname), `${pathname} ${other}`).toBe(false);
+      }
+    }
+  });
+
+  it("matches Finance Setup ahead of Setup, at both paths", () => {
+    expect(firstMatch("/admin/setup/finance")?.area).toBe("finance");
+    expect(firstMatch("/admin/settings/setup/finance")?.area).toBe("finance");
+    expect(firstMatch("/admin/setup/foundations")?.area).toBe("support");
+    expect(firstMatch("/admin/settings/setup/foundations")?.area).toBe("support");
+  });
+
+  it("gives the hub's root no rule, so it grants nothing of its own", () => {
+    expect(ADMIN_ROUTE_MAP.map(({ prefix }) => prefix)).not.toContain("/admin/settings");
+    expect(firstMatch("/admin/settings")?.prefix).toBe("/admin");
+    expect(getRequiredFeaturesForPath("/admin/settings")).toEqual([]);
+  });
+
+  it("gates Alpine Central Server setup on its module at both paths, and Google sign-in setup on none", () => {
+    for (const pathname of [
+      "/admin/alpine-server/setup",
+      "/admin/settings/alpine-server/setup",
+      "/admin/settings/alpine-server",
+    ]) {
+      expect(getRequiredFeaturesForPath(pathname), pathname).toEqual(["alpineCentralServer"]);
+    }
+    for (const pathname of ["/admin/google/setup", "/admin/settings/google/setup"]) {
+      expect(getRequiredFeaturesForPath(pathname), pathname).toEqual([]);
+    }
+    expect(getRequiredFeaturesForPath("/admin/settings/alpine-server-extra")).toEqual([]);
+  });
+
+  it.each([
+    ["/api/admin/setup", "support", []],
+    ["/api/admin/setup/progress", "support", []],
+    ["/api/admin/setup/provider-test", "support", []],
+    ["/api/admin/integrations", "finance", []],
+    ["/api/admin/integrations/credentials", "finance", []],
+    ["/api/admin/integrations/google/status", "finance", []],
+    ["/api/admin/integrations/google/verify/start", "finance", []],
+    ["/api/admin/integrations/stripe/status", "finance", []],
+    ["/api/admin/integrations/mirotalk", "finance", []],
+    ["/api/admin/alpine-server/settings", "finance", ["alpineCentralServer"]],
+  ] as const)("leaves the API %s on %s", (pathname, area, flags) => {
+    expect(getAdminRouteRequirement(pathname, "GET")).toEqual({ area, level: "view" });
+    expect(getAdminRouteRequirement(pathname, "POST")).toEqual({ area, level: "edit" });
+    expect(getRequiredFeaturesForPath(pathname)).toEqual([...flags]);
+  });
+});
+
+/**
  * C9 (#4806): the Members hub is one permission area, with the induction module
  * on three of its pages and on nothing else. Moving the pages under
  * `/admin/membership` must not give that root a rule of its own — a prefix

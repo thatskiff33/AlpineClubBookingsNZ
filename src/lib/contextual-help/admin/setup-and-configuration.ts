@@ -6,6 +6,11 @@
  * their own are placed by the hub that links them — membership types, member
  * fields and the subscription lockout under Membership setup; rooms and beds
  * and the booking messages under Bookings setup.
+ *
+ * A moved page's key is its registry OLD path, also now that the setup pages
+ * live under `/admin/settings` (C12 part 1 #4809), and never `adminHref`: the
+ * admin help widget looks a page up by `canonicalAdminPathname`, which reads a
+ * moved page's hub URL as its old path, in either switch state.
  */
 import { entry, help, type HelpEntry } from "../types";
 import { getAdminPage } from "@/lib/admin-hubs";
@@ -20,7 +25,7 @@ import {
 
 export const adminSetupAndConfigurationHelpEntries: HelpEntry[] = [
   entry(
-    "/admin/setup",
+    getAdminPage("setup").oldPath,
     help(
       "Setup",
       "Setup collects first-install readiness and links to focused setup hubs.",
@@ -50,7 +55,7 @@ export const adminSetupAndConfigurationHelpEntries: HelpEntry[] = [
     ),
   ),
   entry(
-    "/admin/setup/foundations",
+    getAdminPage("setup-foundations").oldPath,
     help(
       "Foundations Setup",
       "Foundations Setup groups club identity, modules, lodge records, and health checks.",
@@ -74,7 +79,7 @@ export const adminSetupAndConfigurationHelpEntries: HelpEntry[] = [
     ),
   ),
   entry(
-    "/admin/setup/finance",
+    getAdminPage("setup-finance").oldPath,
     help(
       "Finance setup",
       "Finance setup groups finance reporting, Xero setup, sync mappings, and the finance report mapping editor.",
