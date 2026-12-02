@@ -671,3 +671,64 @@ describe("every booking queue replaces the address only when it changes", () => 
     expect(paged.searchParams.get("page")).toBe("2");
   });
 });
+
+/**
+ * #5361: after a failed list read each booking queue shows no rows and no
+ * range of rows it is not holding, and its pager stays on the page asked for.
+ */
+describe("every booking queue shows no rows after a failed read", () => {
+  const rowText = /Riley Chen|Lovelace/;
+  const cases: Array<[string, string, () => ReactElement, unknown]> = [
+    ["booking approvals", "/api/admin/booking-reviews", () => <BookingApprovalsPanel />, booking],
+    ["change requests", "/api/admin/booking-change-requests", () => <BookingChangeRequestsPanel />, changeRequest()],
+    ["public requests", "/api/admin/booking-requests", () => <PublicBookingRequestsPanel />, publicRequest],
+    ["policy exceptions", "/api/admin/booking-exception-requests", () => <PolicyExceptionRequestsPanel />, exceptionItem()],
+  ];
+
+  it.each(cases)("%s: a failed second-page read drops page 1's rows and range", async (_name, route, panel, row) => {
+    global.fetch = vi.fn(async (input: unknown) => {
+      const url = new URL(String(input), "http://localhost");
+      if (url.pathname !== route) return jsonResponse({});
+      if (pageOf(url) === "2") return jsonResponse({ error: "The queue is unavailable." }, 503);
+      return jsonResponse(envelope([row], 1, 100));
+    }) as unknown as typeof fetch;
+    render(panel());
+    await screen.findByText("Showing 1–25 of 100");
+    expect(screen.getAllByText(rowText).length).toBeGreaterThan(0);
+
+    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+    expect(await screen.findByText("Page 2 of 4")).toBeInTheDocument();
+    expect(screen.queryAllByText(rowText)).toHaveLength(0);
+    expect(screen.queryByText(/^Showing /)).not.toBeInTheDocument();
+    expect(screen.getByText(/The queue is unavailable\./)).toBeInTheDocument();
+  });
+
+  it("booking approvals: a failed refresh after a decision drops the rows it can no longer vouch for", async () => {
+    let reads = 0;
+    global.fetch = vi.fn(async (input: unknown, init?: RequestInit) => {
+      const url = new URL(String(input), "http://localhost");
+      if (url.pathname === "/api/admin/booking-reviews") {
+        reads += 1;
+        return reads === 1
+          ? jsonResponse(envelope([booking, { ...booking, id: "booking-2" }], 1, 100))
+          : jsonResponse({ error: "The queue is unavailable." }, 503);
+      }
+      if (url.pathname === "/api/admin/bookings/booking-1/review" && init?.method === "PATCH") {
+        return jsonResponse({ success: true });
+      }
+      return jsonResponse({});
+    }) as unknown as typeof fetch;
+    render(<BookingApprovalsPanel />);
+    await screen.findByText("Showing 1–25 of 100");
+
+    fireEvent.click(screen.getAllByRole("button", { name: "Approve" })[0]);
+    fireEvent.click(await screen.findByRole("button", { name: "Approve and email member" }));
+
+    // The refresh of page 1 failed: the other booking is not shown as if it
+    // were still the page, and the line names the page without a range.
+    expect(await screen.findByText(/The queue is unavailable\./)).toBeInTheDocument();
+    expect(screen.queryAllByText(rowText)).toHaveLength(0);
+    expect(screen.getByText("Page 1 of 4")).toBeInTheDocument();
+    expect(reads).toBe(2);
+  });
+});
