@@ -1524,7 +1524,7 @@ export function PublicBookingRequestsPanel({
 
       {loading ? (
         <div className="py-8 text-center">Loading...</div>
-      ) : shownRequests.length === 0 ? (
+      ) : !queuePage.showsPage ? null : shownRequests.length === 0 ? (
         <div className="py-8 text-center text-muted-foreground">
           No booking requests found for this filter.
         </div>

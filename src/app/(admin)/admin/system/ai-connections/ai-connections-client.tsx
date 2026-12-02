@@ -388,7 +388,7 @@ function ConnectionsSection({ canEdit }: { canEdit: boolean | undefined }) {
         {queuePage.pagination ? (
           <Pagination {...queuePage.pagination} aria-label="AI app connection pages" />
         ) : null}
-        {connections === null ? (
+        {connections === null || !queuePage.showsPage ? (
           loadError ? null : (
             <p className="text-muted-foreground">Reading the connections...</p>
           )

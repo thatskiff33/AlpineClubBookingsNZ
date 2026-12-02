@@ -448,7 +448,7 @@ export function BookingApprovalsPanel({
 
       {loading ? (
         <div className="py-8 text-center">Loading...</div>
-      ) : shownBookings.length === 0 ? (
+      ) : !queuePage.showsPage ? null : shownBookings.length === 0 ? (
         <div className="py-8 text-center text-muted-foreground">
           No {filter === "ALL" ? "" : filter.toLowerCase() + " "}booking reviews found.
         </div>

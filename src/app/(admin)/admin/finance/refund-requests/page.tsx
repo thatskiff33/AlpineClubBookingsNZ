@@ -532,13 +532,13 @@ export default function RefundRequestsPage() {
       <div className="space-y-8">
         {loading ? (
           <div className="text-center py-8">Loading...</div>
-        ) : totalItems === 0 ? (
+        ) : !refundPage.showsPage ? null : totalItems === 0 ? (
           <div className="text-center py-8 text-muted-foreground">
             No {filter === "ALL" ? "" : filter.toLowerCase() + " "}refund appeals or credit approvals found.
           </div>
         ) : null}
 
-        {!loading && refundRequests.length > 0 && (
+        {!loading && refundPage.showsPage && refundRequests.length > 0 && (
           <section className="space-y-4">
             <div className="flex items-center gap-2">
               <h2 className="text-xl font-semibold">Refund Appeals</h2>
@@ -779,7 +779,7 @@ export default function RefundRequestsPage() {
           <Pagination {...refundPage.pagination} aria-label="Refund appeal pages" />
         ) : null}
 
-        {!loading && creditApprovals.length > 0 && (
+        {!loading && refundPage.showsPage && creditApprovals.length > 0 && (
           <section className="space-y-4">
             <div className="flex items-center gap-2">
               <h2 className="text-xl font-semibold">Manual Credit Approvals</h2>

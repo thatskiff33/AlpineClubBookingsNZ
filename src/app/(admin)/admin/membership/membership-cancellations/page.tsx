@@ -817,13 +817,13 @@ function MembershipCancellationRequests() {
             </p>
           )}
 
-          {!archiveLoading && archiveData?.requests.length === 0 && (
+          {!archiveLoading && archivePage.showsPage && archiveData?.requests.length === 0 && (
             <p className="py-6 text-sm text-muted-foreground">
               No archive requests are awaiting review.
             </p>
           )}
 
-          {!archiveLoading && archiveData && archiveData.requests.length > 0 && (
+          {!archiveLoading && archivePage.showsPage && archiveData && archiveData.requests.length > 0 && (
             <div className="divide-y">
               {archiveData.requests.map((request) => {
                 const requesterIsCurrentAdmin =
@@ -963,13 +963,13 @@ function MembershipCancellationRequests() {
             <p className="py-6 text-sm text-muted-foreground">Loading requests...</p>
           )}
 
-          {!loading && data?.requests.length === 0 && (
+          {!loading && cancellationPage.showsPage && data?.requests.length === 0 && (
             <p className="py-6 text-sm text-muted-foreground">
               No membership cancellation requests match this filter.
             </p>
           )}
 
-          {!loading && data && data.requests.length > 0 && (
+          {!loading && cancellationPage.showsPage && data && data.requests.length > 0 && (
             <div className="divide-y">
               {data.requests.map((request) => {
                 // #2402: the explanation is a fact about the VIEWER, identical

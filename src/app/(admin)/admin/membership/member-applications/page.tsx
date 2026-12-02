@@ -664,7 +664,7 @@ export default function MemberApplicationsPage() {
             Loading applications...
           </CardContent>
         </Card>
-      ) : applications.length === 0 ? (
+      ) : !queuePage.showsPage ? null : applications.length === 0 ? (
         <Card>
           <CardContent className="pt-6 text-sm text-muted-foreground">
             No applications match this filter.

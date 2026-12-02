@@ -735,13 +735,13 @@ export default function DeletionRequestsClient({
           {loading && (
             <p className="text-sm text-muted-foreground py-4">Loading...</p>
           )}
-          {!loading && data && data.requests.length === 0 && (
+          {!loading && requestsPage.showsPage && data && data.requests.length === 0 && (
             <p className="text-sm text-muted-foreground py-4">
               No {statusFilter === "ALL" ? "" : statusFilter.toLowerCase()}{" "}
               deletion requests.
             </p>
           )}
-          {!loading && data && data.requests.length > 0 && (
+          {!loading && requestsPage.showsPage && data && data.requests.length > 0 && (
             <div className="divide-y">
               {data.requests.map((req) => {
                 // #2627: a request whose started approval was released is
@@ -1273,13 +1273,13 @@ function AdminInitiatedDeletionSection({
           }
         />
         {loading && <p className="text-sm text-muted-foreground py-4">Loading...</p>}
-        {!loading && data && data.requests.length === 0 && (
+        {!loading && queuePage.showsPage && data && data.requests.length === 0 && (
           <p className="text-sm text-muted-foreground py-4">
             No {statusFilter === "ALL" ? "" : statusFilter.toLowerCase()}{" "}
             admin-initiated deletion requests.
           </p>
         )}
-        {!loading && data && data.requests.length > 0 && (
+        {!loading && queuePage.showsPage && data && data.requests.length > 0 && (
           <div className="divide-y">
             {data.requests.map((req) => {
               const isOwnRequest =

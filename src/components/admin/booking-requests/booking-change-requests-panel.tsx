@@ -131,7 +131,7 @@ export function BookingChangeRequestsPanel({
     isRequestFilter(initialFilter) ? initialFilter : defaultFilter
   );
   const pageParam = parseAdminListPageParam(searchParams.get("page"));
-  const { page, setPage, receive, beginLoad, pagination } = useAdminQueuePage({ filterKey: filter, initialPage: pageParam });
+  const { page, setPage, receive, beginLoad, showsPage, pagination } = useAdminQueuePage({ filterKey: filter, initialPage: pageParam });
   // INV-OPS-020: a deep-linked request off the loaded page is pinned above it.
   const [pinnedRequest, setPinnedRequest] = useState<BookingChangeRequestData | null>(null);
   const shownRequests = pinnedRequest ? [pinnedRequest, ...requests] : requests;
@@ -358,7 +358,7 @@ export function BookingChangeRequestsPanel({
 
       {loading ? (
         <div className="py-8 text-center">Loading...</div>
-      ) : shownRequests.length === 0 ? (
+      ) : !showsPage ? null : shownRequests.length === 0 ? (
         <div className="py-8 text-center text-muted-foreground">
           No {filter === "ALL" ? "" : filter.toLowerCase() + " "}booking change requests found.
         </div>

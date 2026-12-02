@@ -46,12 +46,13 @@ const CAPPED_QUEUE_ROUTES: Record<string, readonly string[]> = {
 const NOT_A_QUEUE_LIST: Record<string, string> = {};
 
 /**
- * Queue lists that guard against a slower read themselves rather than through
- * the hook's `beginLoad`, with how.
+ * Queue lists that guard against a slower read, and against showing rows from
+ * another page after a failed read, themselves rather than through the hook's
+ * `beginLoad` and `showsPage`, with how.
  */
 const OWN_STALE_READ_GUARD: Record<string, string> = {
   "src/components/admin/booking-requests/policy-exception-requests-panel.tsx":
-    "numbers each read (loadRequestIdRef) and checks the filter, for page changes too",
+    "numbers each read (loadRequestIdRef) and checks the filter, for page changes too; a failed read clears its rows and hides its pager (loadFailed)",
 };
 
 const SHARED_HOOK = "@/components/admin/use-admin-queue-page";
@@ -155,7 +156,10 @@ function queueReaders(): Map<string, string[]> {
  * What a queue list must do to reach every row; empty when it does. Besides
  * paging and rendering the pager, a list must not let a slower read for a page
  * or filter the officer has left replace the one now shown (it calls the hook's
- * `beginLoad`, unless it is named in `OWN_STALE_READ_GUARD`), and must not
+ * `beginLoad`, unless it is named in `OWN_STALE_READ_GUARD`), must render its
+ * rows only while the hook's `showsPage` says they are the page asked for (the
+ * same exemption: that panel clears its rows and pager on a failed read), and
+ * must not
  * unmount its pager while a read is in flight, which drops a keyboard user's
  * focus to the page body on every page change.
  */
@@ -172,6 +176,12 @@ function queuePagingGaps(code: string, ownStaleReadGuard = false): string[] {
   const guardCalls = (code.match(/\bbegin\w*Load\s*\(\s*\)/g) ?? []).length;
   if (!ownStaleReadGuard && guardCalls < hookCalls) {
     gaps.push("guards a list read with beginLoad");
+  }
+  // #5361: rows render only once the hook has the page asked for, so a failed
+  // read never leaves the previous page's rows under the next page's pager.
+  const pageChecks = (code.match(/\bshowsPage\b/g) ?? []).length;
+  if (!ownStaleReadGuard && pageChecks < hookCalls) {
+    gaps.push("renders rows only for the page received (showsPage)");
   }
   if (/!\s*\w*[lL]oading\s*&&\s*[\w.]*[pP]agination\b/.test(code)) {
     gaps.push("keeps the pager mounted through a read");
@@ -267,7 +277,7 @@ describe("row-capped officer queues page through every row (INV-OPS-020)", () =>
     ]);
   });
 
-  it("the gap check fails a list that lets a stale read land or unmounts its pager (mutation canary)", () => {
+  it("the gap check fails a list that lets a stale read land, shows another page's rows or unmounts its pager (mutation canary)", () => {
     const panel = stripComments(
       readFileSync(
         path.join(SRC, "components/admin/booking-requests/booking-approvals-panel.tsx"),
@@ -281,6 +291,9 @@ describe("row-capped officer queues page through every row (INV-OPS-020)", () =>
     expect(
       queuePagingGaps(panel.replace("{queuePage.pagination ? (", "{!loading && queuePage.pagination ? (")),
     ).toEqual(["keeps the pager mounted through a read"]);
+    expect(queuePagingGaps(panel.replace(/\bshowsPage\b/g, "shownPage"))).toEqual([
+      "renders rows only for the page received (showsPage)",
+    ]);
   });
 });
 
