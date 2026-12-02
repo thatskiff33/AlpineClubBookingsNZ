@@ -75,7 +75,7 @@ import {
   getBookingInvoiceIssueDate,
 } from "./xero-invoice-helpers";
 import { providerAmountToCents } from "@/lib/money-provider-amount";
-import { isXeroAppliedCreditOperationBusyError } from "@/lib/xero-applied-credit-operation-serialization";
+import { handBackWaitingInvoiceRun, readWaitingInvoiceOutcome } from "@/lib/xero-booking-invoice-wait";
 import { buildXeroBookingInvoiceCorrelationKey } from "@/lib/xero-booking-invoice-key";
 import { storedXeroInvoiceSendOutcome, type XeroInvoiceEmailFailureCause } from "@/lib/xero-booking-invoice-outcome";
 import {
@@ -104,7 +104,7 @@ import { readBookingForPrimaryInvoice } from "@/lib/xero-primary-invoice-read";
 import { planPrimaryInvoiceManifest, recordPrimaryInvoiceManifest, recordPrimaryInvoiceUpdateManifest } from "@/lib/member-money/doors";
 import { readXeroTaxOverridePause, recordXeroTaxOverrideMismatch } from "@/lib/xero-tax-override-safeguard";
 import { primaryInvoicePaymentKey, readStoredPrimaryInvoicePayment, recordPrimaryInvoicePaymentReceipt, recordStoredPrimaryInvoicePaymentReceipt } from "@/lib/capture-receipt-senders";
-import { ownRunningClaim, type XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
+import type { XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
 
 export interface CreateXeroBookingInvoiceOptions
   extends FindOrCreateXeroContactOptions {
@@ -267,42 +267,6 @@ async function readEarlierPrimaryInvoiceRequests(idempotencyKey: string): Promis
   } catch (error) {
     logger.error({ err: error, idempotencyKey }, "Could not read the earlier primary invoice requests");
     return [[]];
-  }
-}
-
-/** Marks a row's response as the outcome of a run that raised the invoice, then handed itself back to wait. */
-const WAITING_OUTCOME_KEY = "allocationWaiting";
-
-/**
- * #5204 review C: before a queued run hands itself back to the outbox because
- * its card allocation must wait, keep what it did (the invoice, the payment
- * Xero recorded, the email outcome) on its own RUNNING row. Only this claim's
- * row is written. A failed write is logged and the wait goes ahead: the
- * replay then completes as before, and the capture receipt was recorded.
- */
-async function keepWaitingInvoiceOutcome(claim: XeroOperationClaim, outcome: Record<string, unknown>): Promise<void> {
-  try {
-    await prisma.xeroSyncOperation.updateMany({
-      where: { id: claim.id, ...ownRunningClaim(claim) },
-      data: { responsePayload: sanitizeForJson({ ...outcome, [WAITING_OUTCOME_KEY]: true }) },
-    });
-  } catch (error) {
-    logger.error({ err: error, syncOperationId: claim.id }, "Could not keep a waiting invoice run's outcome");
-  }
-}
-
-/** The outcome {@link keepWaitingInvoiceOutcome} kept, without its marker, or null. */
-async function readWaitingInvoiceOutcome(syncOperationId: string): Promise<Record<string, unknown> | null> {
-  try {
-    const operation = await prisma.xeroSyncOperation.findUnique({ where: { id: syncOperationId }, select: { responsePayload: true } });
-    const stored = asRecord(operation?.responsePayload);
-    if (stored?.[WAITING_OUTCOME_KEY] !== true) return null;
-    const outcome = { ...stored };
-    delete outcome[WAITING_OUTCOME_KEY];
-    return outcome;
-  } catch (error) {
-    logger.error({ err: error, syncOperationId }, "Could not read a waiting invoice run's outcome");
-    return null;
   }
 }
 
@@ -1239,10 +1203,7 @@ export async function createXeroInvoiceForBooking(
         options?.createdByMemberId
       );
     } catch (error) {
-      allocationWaits = Boolean(options?.allocationWaitReturnsToQueue) &&
-        isXeroAppliedCreditOperationBusyError(error) && !paymentWriteError && !invoiceEmailError;
-      // The replay that follows completes with this run's outcome, not "skipped" (#5204 review C).
-      if (allocationWaits) await keepWaitingInvoiceOutcome(operationClaim!, firstRunOutcome);
+      allocationWaits = await handBackWaitingInvoiceRun(error, operationClaim!, firstRunOutcome, Boolean(options?.allocationWaitReturnsToQueue) && !paymentWriteError && !invoiceEmailError);
       throw error;
     }
 
