@@ -54,7 +54,6 @@ let handBackKeys: typeof import("@/lib/manual-refund-task-settlement-rules");
 let confirmation: typeof import("@/lib/booking-ledger-confirmation-sync");
 let clubTime: typeof import("@/lib/club-time");
 let money: typeof import("@/lib/member-money");
-let doors: typeof import("@/lib/member-money/doors");
 let resolution: typeof import("@/lib/manual-refund-task-resolution");
 let ledgerRows: typeof import("@/lib/payment-transactions");
 let application: typeof import("@/lib/member-money/internal/application-read");
@@ -288,6 +287,12 @@ async function markPaidBack(review?: { note: string; confirmedAmountCents: numbe
   return task.id;
 }
 
+/** #5290 review (N4): the booking cancelled by an officer through the real paid cancel, asking for a card refund. */
+async function cancel(): Promise<void> {
+  const { cancelBooking } = await import("@/lib/booking-cancel");
+  expect(await cancelBooking(BOOKING, OFFICER, "ADMIN", "127.0.0.1", CLUB_FORMAT_TEST, "card")).toMatchObject({ status: 200 });
+}
+
 /**
  * #5290: the refund paid back by hand shows once everywhere: the task is closed, the payment's refunded total holds
  * it (and a later recount from its ledger rows keeps it), and the booking ledger has one bank refund line for it.
@@ -340,7 +345,6 @@ async function journalCleared(taskId: string, cents = 10_000): Promise<void> {
     confirmation = await import("@/lib/booking-ledger-confirmation-sync");
     clubTime = await import("@/lib/club-time");
     money = await import("@/lib/member-money");
-    doors = await import("@/lib/member-money/doors");
     resolution = await import("@/lib/manual-refund-task-resolution");
     ledgerRows = await import("@/lib/payment-transactions");
     application = await import("@/lib/member-money/internal/application-read");
@@ -558,11 +562,17 @@ async function journalCleared(taskId: string, cents = 10_000): Promise<void> {
     it("an unpaid card ask on the payment does not stop Mark paid back", async () => {
       await seed("NO_STRIPE_RECORD", { journaled: true, unpaidAsk: true });
       await remove("card");
+      // The edit nets the $30 ask off the $100 reduction, withdrawing the ask, and hands back the $70 left.
       const task = await prisma.manualRefundTask.findFirstOrThrow({ where: { bookingId: BOOKING, status: "OPEN" } });
-      expect(task.amountCents).toBeGreaterThan(0);
+      expect(task).toMatchObject({ amountCents: 7_000, raisedAmountCents: 7_000 });
+      const askColumns = { additionalPaymentIntentId: true, additionalAmountCents: true, additionalPaymentStatus: true } as const;
+      const askBefore = await prisma.payment.findUniqueOrThrow({ where: { id: PAYMENT }, select: askColumns });
       await markPaidBack();
-      await paidBackOnce(task.id, task.amountCents!);
-      await journalCleared(task.id, task.amountCents!);
+      // The seeded row carries the payment's own $200; the close moves only the refunded total, never the ask.
+      expect(await prisma.payment.findUniqueOrThrow({ where: { id: PAYMENT }, select: { amountCents: true, refundedAmountCents: true, status: true, ...askColumns } }))
+        .toEqual({ amountCents: 20_000, refundedAmountCents: 7_000, status: "PARTIALLY_REFUNDED", ...askBefore });
+      await paidBackOnce(task.id, 7_000);
+      await journalCleared(task.id, 7_000);
     });
 
     // Review of #5290 (item 8): another writer catches the intentless row's receipt up first; it still collects.
@@ -578,24 +588,44 @@ async function journalCleared(taskId: string, cents = 10_000): Promise<void> {
       await journalCleared(taskId);
     });
 
-    // Review of #5290 (item 7): a cancellation's own hand-back on such a payment closes the same way, its receipt
-    // collecting the fee the cancellation kept.
-    it("a cancellation's hand-back on it closes too", async () => {
+    // Review of #5290 (item 7), PR #5650 review (N4): the real paid cancel on such a payment. No card refund can carry
+    // anything, so it raises its card shortfall's part to check (#4097): its plain hand-back is raised only for a
+    // payment marked paid by hand (which turns the payment into a bank one), a dispute (which needs a Stripe charge),
+    // or an organiser who paid by bank, none of which a card payment Stripe has no record of can be. Mark paid back
+    // closes it, its receipt in Stripe clearing paying the refund payable in full.
+    it("a paid cancel's hand-back on it, raised by the real cancel, closes too", async () => {
+      await seed("NO_STRIPE_RECORD", { journaled: true });
+      await cancel();
+      const task = await prisma.manualRefundTask.findFirstOrThrow({ where: { bookingId: BOOKING, status: "OPEN" } });
+      expect(task).toMatchObject({ amountCents: 20_000, occurrenceKey: handBackKeys.cancelCardShortfallOccurrenceKey(BOOKING, "check") });
+      expect(await markPaidBack()).toBe(task.id);
+      await paidBackOnce(task.id, 20_000);
+      await journalCleared(task.id, 20_000);
+    });
+
+    /*
+     * PR #5650 review (N2): a hand-back raised with no card to refund went by bank, so its close posts the bank refund
+     * line even when a card payment with its own intent has landed on the booking since. The raise recorded it (the
+     * edit's `reviewContext`, the cancel's shortfall key); the close does not re-read the card.
+     */
+    it.each([
+      { raisedBy: "an edit", refundCents: 10_000 },
+      { raisedBy: "a paid cancel", refundCents: 20_000 },
+    ] as const)("$raisedBy's hand-back still posts its bank refund line after a later card capture", async ({ raisedBy, refundCents }) => {
       await seed("NO_STRIPE_RECORD");
-      await postR01();
-      await cancelKeeping(2_000);
-      const taskId = await prisma.$transaction(async (tx) => {
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
-        const task = await tx.manualRefundTask.create({ data: {
-          bookingId: BOOKING, paymentId: PAYMENT, amountCents: 18_000, raisedAmountCents: 18_000, kind: "CANCELLED_BOOKING_HAND_BACK",
-          reason: `Booking ${BOOKING} cancelled; refund by hand.`,
-        } });
-        await doors.postHandBackObligation(tx, JOURNAL, { bookingId: BOOKING, taskId: task.id, amountCents: 18_000, origin: "APP", debtorRead: "booking-row" });
-        return task.id;
-      });
-      expect(await markPaidBack()).toBe(taskId);
-      await paidBackOnce(taskId, 18_000);
-      await journalCleared(taskId, 18_000);
+      if (raisedBy === "an edit") await remove("card");
+      else await cancel();
+      // A later $250 card payment, captured through Stripe with its own intent: the booking now has a card to refund.
+      await prisma.paymentTransaction.create({ data: {
+        id: ADDITIONAL, paymentId: PAYMENT, kind: "ADDITIONAL", source: "STRIPE", amountCents: 25_000, status: "SUCCEEDED", stripePaymentIntentId: "pi_race_5290_late",
+      } });
+      await ledgerRows.reconcilePaymentAggregates({ paymentId: PAYMENT });
+      // MUTATION: deciding the edit's from the live rule (`bookingHasCardToRefund`) at the close posts no line for it (the
+      // cancel's shortfall key is read first, as before).
+      const taskId = await markPaidBack();
+      expect(await prisma.manualRefundTask.findUniqueOrThrow({ where: { id: taskId } })).toMatchObject({ status: "COMPLETED" });
+      expect(await prisma.bookingLedgerLine.findMany({ where: { bookingId: BOOKING, kind: "BANK_REFUND" }, select: { amountCents: true } }))
+        .toEqual([{ amountCents: -refundCents }]);
     });
 
     // Review of #5290 (item 9): account credit is the member's other choice, and the same row holds it.
@@ -608,6 +638,9 @@ async function journalCleared(taskId: string, cents = 10_000): Promise<void> {
       expect(await prisma.memberCredit.count({ where: { memberId: OWNER, sourceBookingId: BOOKING } })).toBe(1);
       expect(await prisma.$transaction((tx) => money.readBookingReceiptCensus(tx, PAYMENT))).toEqual([]);
       expect(await expectJournalAndDebtsAgree()).toEqual([]);
+      // PR #5650 review (N4): the journal's own conservation check, as the hand-back cases' `journalCleared` runs it.
+      const state = await prisma.$transaction((tx) => application.readMemberMoneyApplicationState(tx, BOOKING));
+      expect(applicationState.memberMoneyConservationProblems(state)).toEqual([]);
     });
 
     it("an edit financial review on it is paid back by hand, not sent to the card", async () => {

@@ -62,6 +62,8 @@ files=(
   src/lib/__tests__/xero-stuck-queued-request.realdb.test.ts
   # #5290: an edit's hand-back on a card payment Stripe has no record of, marked paid back.
   src/lib/__tests__/modification-refund-prepersist.realdb.test.ts
+  # #5290 review: a dispute-held edit hand-back still posts no bank refund line.
+  src/lib/__tests__/dispute-loss-hand-backs.realdb.test.ts
   # #5008: the deposit settle through the manual arm of the settlement body.
   src/lib/__tests__/deposit-settle.realdb.test.ts
   # #5517: a bounce read from the club's mailbox, through the real job, rule,
