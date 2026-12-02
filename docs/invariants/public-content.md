@@ -106,9 +106,9 @@ Pinned by `image-derivatives.test.ts`, `admin-image-manager-derivatives.test.ts`
   that a title exists, so a route with no `ROUTES` row can change its wording
   unnoticed. A new such route adds a row.
 - The screens a member reaches from an email link, and login, dashboard,
-  bookings, notices, `/join/apply`, the lobby display (the lodge name) and
-  each admin screen with an outline test, have exactly one level-1 heading in
-  every render state.
+  bookings, notices, `/join/apply`, the lobby display's board and each admin
+  screen with an outline test, have exactly one level-1 heading in every render
+  state.
 - Every `CardTitle` declares a heading level or `"none"`; there is no default
   level (#2796 D1). `card-title-classification-census.test.ts` forbids
   unclassified titles under the member-facing roots, the public website, the
@@ -116,10 +116,10 @@ Pinned by `image-derivatives.test.ts`, `admin-image-manager-derivatives.test.ts`
   rest down (#4951).
 - A notice body's H1 renders as H2, lodge-instruction headings two levels
   lower (H1 as H3); the stored HTML and the editor keep them.
-- Limit: an H1 in the stored header or body HTML of `/join/apply` adds a second
-  level-1 heading, which the page keeps. No level-1 heading: the guest chore
-  sheet (`/chores/[token]`), Membership Types and Subscription Categories while
-  loading; the induction print sheet until loaded.
+- Limit: an H1 in `/join/apply`'s stored header or body HTML, or a display
+  layout's authored HTML, adds a second level-1 heading. No level-1 heading:
+  the guest chore sheet (`/chores/[token]`), Membership Types and Subscription
+  Categories while loading; the induction print sheet until loaded.
 - Proof: `member-route-titles.test.ts`,
   `card-title-classification-census.test.ts`,
   `member-token-screen-headings.test.tsx`, `single-card-screen-headings.test.tsx`,

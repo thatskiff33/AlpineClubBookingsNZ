@@ -543,10 +543,10 @@ Static fix, finishing the instructions item #4951 left open. An H1 an admin
 writes in the lodge instructions is now rendered as an H2, as a notice body's
 already is, on `/lodge-instructions`, `/hut-leader-instructions`, the lodge
 kiosk's instructions section and the lobby display's rules card, so none of
-them gains a second level-1 heading. Correction: the lobby display had no
-level-1 heading at all until #5345 gave it one; the other screens each keep
-their own. That heading is drawn at heading-2 size; nothing else changes. The stored instructions and the admin editor keep
-the H1 as written. Pinned by
+them gains a second level-1 heading. The demoted heading is drawn at heading-2
+size; nothing else changes. Correction: the lobby display had no level-1
+heading at all until #5345 gave it one; the other screens each keep their own.
+The stored instructions and the admin editor keep the H1 as written. Pinned by
 `src/app/__tests__/instruction-screen-headings.test.tsx`, which renders each
 screen from a stored document holding an H1. Since #5345 each source those
 screens read is pinned too: the three instruction routes
@@ -915,6 +915,7 @@ instructions under it) and `src/app/__tests__/join-apply-state-headings.test.tsx
 The three instruction routes and the lobby display state assert the level-3 and
 level-4 headings through `src/lib/__tests__/support/stored-heading-one.ts`.
 
-Limit: a display layout's authored body HTML is sanitised without a heading
+Limits: a display layout's authored body HTML is sanitised without a heading
 placement, so an H1 an admin writes there still adds a second level-1 heading
-to the wall.
+to the wall. The display's loading, pairing and preview-denied screens have no
+heading at all.
