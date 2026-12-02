@@ -8838,8 +8838,10 @@ Who recounts what, after its own commit:
 - **The note's own sync** decides a bank-transfer recipient under its row (the
   allocation write, the removal, the status write) and then recounts the
   anchor, lock-free, when it names another payment, turned an allocation of the
-  note off, or turned the note from counting to not (`noteCountingChanged`). A
-  sync that does none of these and names no payment decides nothing (#3979).
+  note off, turned the note from counting to not (`noteCountingChanged`), or
+  finds it allocated to an invoice that names another payment, an older one
+  included (`allocatedInvoiceIds`). A sync that does none of these and names no
+  payment decides nothing (#3979).
 - **Any recount of an anchor** (`repairRefundedPaymentBusinessState`, the
   inbound sync's and every writer's) then recounts the payments its notes spill
   into, once, with `followSpills: false` so a chain of notes never loops, for

@@ -369,18 +369,40 @@ let refundCreatedSeconds = 0;
       expect(await linkedCents()).toEqual({ A: SHARED_CENTS, B: 0, C: 0 });
     });
 
-    it("MUTATION D1: A's edit note allocated to an older invoice B is still linked to, but no longer decides with, counts nowhere (#5289 C)", async () => {
-      await seedPayments({ A: "INTERNET_BANKING", B: "INTERNET_BANKING" });
-      // B is stamped with its own invoice and keeps an active link to an older one, which the settle's rule still names B by.
+    /** B stamped with its own invoice, and still linked to an older one, which the settle's rule still names B by. */
+    async function linkOlderInvoiceOfB() {
       const olderInvoice = `${P}-inv-b-older`;
       await prisma.xeroObjectLink.create({
         data: { localModel: "Payment", localId: B.payment, xeroObjectType: "INVOICE", xeroObjectId: olderInvoice, role: "PRIMARY_INVOICE", active: true, metadata: {} },
       });
+      return olderInvoice;
+    }
+
+    it("MUTATION D1 (review N1): A's edit note allocated to an older invoice B is still linked to is still A's refund; B never counts it", async () => {
+      await seedPayments({ A: "INTERNET_BANKING", B: "INTERNET_BANKING" });
+      const olderInvoice = await linkOlderInvoiceOfB();
       await linkAsEditNote(EDIT_A, SHARED_NOTE, SHARED_CENTS);
       await inbound(SHARED_NOTE, SHARED_CENTS, [[olderInvoice, SHARED_CENTS]]);
-      // Counting it on A would also send any spill to an invoice B's recount never reads.
-      expect(await linkedCents()).toEqual({ A: 0, B: 0 });
-      expect(await refunded()).toEqual({ A: 0, B: 0 });
+      // The $50 paid B's older invoice, so A's cancellation must pay $350, not $400. B reads only its own invoice (#5289 C).
+      // MUTATION: name the anchor's allocations by decision invoice only (`ownerOfAnchoredInvoice` from `invoicePayments`)
+      // and A reads 0 (the shape 8d3eb6c9ec pinned); drop `allocatedToAnotherPayment` from the recount's anchor test and
+      // A's links read 5000 but the sync never writes it (refunded A 0).
+      expect(await linkedCents()).toEqual({ A: SHARED_CENTS, B: 0 });
+      expect(await refunded()).toEqual({ A: SHARED_CENTS, B: 0 });
+    });
+
+    it("MUTATION D2: what A's clamp leaves out spills only to an invoice a recount reads: C's own, never B's older one", async () => {
+      await seedPayments({ A: "INTERNET_BANKING", B: "INTERNET_BANKING", C: "INTERNET_BANKING" });
+      const olderInvoice = await linkOlderInvoiceOfB();
+      // A paid $400 and was refunded $370; its $50 edit note paid $30 of B's older invoice and $20 of C's invoice.
+      await linkOnPayment(A.payment, CANCEL_NOTE_A, "REFUND_CREDIT_NOTE", { cents: PAID_CENTS - LATER_CENTS });
+      await linkAsEditNote(EDIT_A, SHARED_NOTE, SHARED_CENTS);
+      await inbound(SHARED_NOTE, SHARED_CENTS, [[olderInvoice, LATER_CENTS], [C.invoice, PART_CENTS]]);
+      // A's links read $420 and its clamp keeps $400: $20 is left over. B's recount never reads its older invoice, so the
+      // $20 goes to C, up to C's $20; none is lost to the older invoice, which sorts first.
+      // MUTATION: drop the `spillPaymentOfInvoice` filter on `elsewhere` and the older invoice takes the $20: C reads 0.
+      expect(await refunded()).toEqual({ A: PAID_CENTS, B: 0, C: PART_CENTS });
+      expect(await linkedCents()).toEqual({ A: PAID_CENTS + PART_CENTS, B: 0, C: PART_CENTS });
     });
 
     // ---------------------------------------------------------------- a retired allocation or a void reaches the anchor

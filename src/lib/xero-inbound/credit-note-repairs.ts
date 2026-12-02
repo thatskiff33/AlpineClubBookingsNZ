@@ -27,6 +27,7 @@ import { formatCents } from "@/lib/utils";
 import { decideLinkedRefundedTotalCents } from "./linked-refunded-total";
 import { invoiceCorrectionNoteIds } from "./account-credit-modification-notes";
 import { countedNoteRowsCents, countsByAllocation, countsSyncedNoteDirectly, readNoteOwners, readPaymentsReachedByNotes } from "./shared-note-owner";
+import { paymentsOfInvoices } from "./bank-transfer-payment-of-invoice";
 
 /** #3792: the operator alert, and the audit action, for a refused change. */
 const RESTORED_BOOKING_ALLOCATION_CHANGE_ERROR_TYPE =
@@ -158,6 +159,15 @@ export async function repairRefundedPaymentBusinessState(input: {
    * invoice names. Default false.
    */
   noteCountingChanged?: boolean;
+  /**
+   * #5466 D1 (review N1): the invoices the note being synced is allocated to.
+   * One that names a payment other than the note's anchor
+   * (`paymentsOfInvoices`, an older invoice that payment is still linked to
+   * included) recounts the anchor, which counts the note there, though the
+   * sync names no payment for it. An allocation to the anchor's own invoice
+   * alone never does (#3979).
+   */
+  allocatedInvoiceIds?: readonly string[];
 }): Promise<RefundedPaymentBusinessStateRepairResult> {
   const directPaymentIds = Array.from(
     new Set(
@@ -171,13 +181,22 @@ export async function repairRefundedPaymentBusinessState(input: {
   // recount reads it (`decideLinkedRefundedTotalCents`): this sync wrote them before this recount. The anchor counts it
   // wherever it is allocated (D1), so it is recounted too, last, when the sync names another payment, or when this sync
   // retired an allocation of the note or turned it from counting to not (`noteCountingChanged`: the removal and the status
-  // write decide only bank transfers an invoice names). A sync that changes neither and names no payment (a correction
-  // against a payment never paid, re-synced unchanged, #3979) still decides none.
+  // write decide only bank transfers an invoice names), or when an invoice the note is allocated to names another payment
+  // (`allocatedInvoiceIds`, review N1: an older invoice that payment is still linked to, which names it to nobody's count
+  // but the anchor's). A sync that does none of these and names no payment (a correction against a payment never paid,
+  // on its own invoice, #3979) still decides none.
   const currentNoteOwner = input.creditNoteId === null ? undefined : (await readNoteOwners([input.creditNoteId], prisma)).get(input.creditNoteId);
   const currentNoteAnchorPaymentId = currentNoteOwner?.anchorPaymentId;
   const namedPaymentIds = Array.from(new Set([...directPaymentIds, ...Array.from(input.modificationRefundAmountsByPaymentId.keys())]));
+  const allocatedToAnotherPayment = async (anchorPaymentId: string) =>
+    (input.allocatedInvoiceIds?.length ?? 0) > 0 &&
+    [...(await paymentsOfInvoices(input.allocatedInvoiceIds!, prisma, { decisionInvoiceOnly: false })).values()].some((paymentId) => paymentId !== anchorPaymentId);
   const recountsAnchor =
-    currentNoteAnchorPaymentId !== undefined && (input.noteCountingChanged === true || namedPaymentIds.some((paymentId) => paymentId !== currentNoteAnchorPaymentId));
+    input.retryPaymentIds === undefined &&
+    currentNoteAnchorPaymentId !== undefined &&
+    (input.noteCountingChanged === true ||
+      namedPaymentIds.some((paymentId) => paymentId !== currentNoteAnchorPaymentId) ||
+      (await allocatedToAnotherPayment(currentNoteAnchorPaymentId)));
   const paymentIds =
     input.retryPaymentIds ??
     (recountsAnchor ? [...namedPaymentIds.filter((paymentId) => paymentId !== currentNoteAnchorPaymentId), currentNoteAnchorPaymentId!] : namedPaymentIds);

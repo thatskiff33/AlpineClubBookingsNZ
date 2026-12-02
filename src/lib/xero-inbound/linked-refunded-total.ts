@@ -161,7 +161,7 @@ async function decideLinked(store: Store, payments: ReadonlyArray<DecidedPayment
             select: { localId: true, xeroObjectId: true, role: true, metadata: true, updatedAt: true },
             orderBy: { id: "asc" },
           });
-    if (!shared) return { directRows, paymentAllocationLinks, decisionInvoices, invoiceAllocationLinks, owners: [], anchoredAllocationLinks: [], invoicePayments: [] };
+    if (!shared) return { directRows, paymentAllocationLinks, decisionInvoices, invoiceAllocationLinks, owners: [], anchoredAllocationLinks: [], invoiceOwners: [], invoicePayments: [] };
     // #5466: every note any of these links names, and the edit notes these payments' bookings anchor.
     const noteIdsOf = (links: ReadonlyArray<{ metadata: unknown }>) => links.flatMap((link) => readString(asRecord(link.metadata)?.creditNoteId) ?? []);
     const noteIds = [
@@ -177,12 +177,14 @@ async function decideLinked(store: Store, payments: ReadonlyArray<DecidedPayment
     }));
     // Each anchored note's allocations wherever they landed: its anchor counts them (D1) and its spill follows them (D2).
     const anchoredAllocationLinks = await readNoteAllocationLinks(owners.filter((owner) => owner.anchorPaymentId !== null).map((owner) => owner.creditNoteId), db);
-    // The payment each of those invoices names (`paymentsOfInvoices`), kept only where that invoice is the payment's own
-    // decision invoice, the one its recount reads a spill on. An invoice that names no payment so (an older invoice,
-    // #5289 C) counts nowhere.
+    // The payment each of those invoices names (`paymentsOfInvoices`): whose invoice it is, for the anchor's count (D1),
+    // an older invoice another payment is still linked to included (`invoiceOwners`); and only where it is that payment's
+    // own decision invoice, the one its recount reads a spill on (D2, `invoicePayments`). An invoice naming no payment
+    // counts nowhere.
     const anchoredInvoiceIds = [...new Set(anchoredAllocationLinks.flatMap((link) => readString(asRecord(link.metadata)?.invoiceId) ?? []))].sort();
+    const invoiceOwners = [...(await paymentsOfInvoices(anchoredInvoiceIds, db, { decisionInvoiceOnly: false }))];
     const invoicePayments = [...(await paymentsOfInvoices(anchoredInvoiceIds, db, { decisionInvoiceOnly: true }))];
-    return { directRows, paymentAllocationLinks, decisionInvoices, invoiceAllocationLinks, owners, anchoredAllocationLinks, invoicePayments };
+    return { directRows, paymentAllocationLinks, decisionInvoices, invoiceAllocationLinks, owners, anchoredAllocationLinks, invoiceOwners, invoicePayments };
   };
   // #4215: requests' paid-back cash, read AFTER the payment rows the caller holds.
   const [{ notesCounted: links, centsByPayment: failedCardRefundCentsByPaymentId }, refundRequestPaidBackCentsByPaymentId] = await Promise.all([
@@ -197,8 +199,9 @@ async function decideLinked(store: Store, payments: ReadonlyArray<DecidedPayment
   // settles as `xeroInvoiceId`): `decisionInvoiceIdsOf` inverted, not a read of which payment an invoice names. On stored
   // rows it is `paymentsOfInvoices` with `decisionInvoiceOnly`, restricted to these payments.
   const invoicePaymentIds = new Map(links.decisionInvoices.map(([paymentId, invoiceId]) => [invoiceId, paymentId] as const));
-  /** #5466: the payment an anchored note's allocated invoice names, if any. */
-  const paymentOfAnchoredInvoice = new Map(links.invoicePayments);
+  /** #5466: the payment an anchored note's allocated invoice names (D1), and the one that would count a spill there (D2). */
+  const ownerOfAnchoredInvoice = new Map(links.invoiceOwners);
+  const spillPaymentOfInvoice = new Map(links.invoicePayments);
 
   // #4095 (L1), #4786: each payment's links read as what each note applied to
   // each invoice, once (`distinctClearingAllocations`): per note and invoice
@@ -222,11 +225,12 @@ async function decideLinked(store: Store, payments: ReadonlyArray<DecidedPayment
     distinctClearingAllocations(paymentLinks, { requireAmount: true }).map((allocation) => ({ ...allocation, paymentId })),
   );
   // #5466 D1: each anchored note's allocations, once per invoice: to its anchor's own invoice (the one it decides with,
-  // `decisionInvoiceIdsOf`) or to another payment's. One to an invoice that names no other payment - an older invoice of
-  // the anchor's own booking - counts nowhere, as before (#5289 C: one invoice per payment).
+  // `decisionInvoiceIdsOf`) or to another payment's, an older invoice that payment is still linked to included (review
+  // N1: the note is still the anchor's refund). One to an invoice that names no other payment - an older invoice of the
+  // anchor's own booking - counts nowhere, as before (#5289 C: one invoice per payment).
   const anchoredAllocations = distinctClearingAllocations(links.anchoredAllocationLinks, { requireAmount: true }).filter((allocation) => {
     const anchorPaymentId = owners.get(allocation.creditNoteId)?.anchorPaymentId;
-    const named = paymentOfAnchoredInvoice.get(allocation.invoiceId);
+    const named = ownerOfAnchoredInvoice.get(allocation.invoiceId);
     return named !== undefined && (named !== anchorPaymentId || invoiceOfPayment.get(named) === allocation.invoiceId);
   });
   const candidateNoteIds = [
@@ -345,9 +349,10 @@ async function decideLinked(store: Store, payments: ReadonlyArray<DecidedPayment
     }
   }
 
-  // #5466 D2: each note a payment anchors that is also allocated off its invoice: its recipients follow this payment's
-  // recount whatever it counts of the note now (`followNoteIds`: one it counts at $0, voided with an allocation left on or a
-  // correction its receipt no longer counts, may have spilled before), and up to what it counts, its cents can spill.
+  // #5466 D2: each note a payment anchors that is also allocated to another payment's decision invoice (never an older
+  // invoice it is only linked to: no recount reads a spill there): its recipients follow this payment's recount whatever it
+  // counts of the note now (`followNoteIds`: one it counts at $0, voided with an allocation left on or a correction its
+  // receipt no longer counts, may have spilled before), and up to what it counts, its cents can spill.
   const spillableByPayment = new Map<string, Spillable[]>();
   const followNoteIdsByPayment = new Map<string, string[]>();
   for (const [creditNoteId, { anchorPaymentId: paymentId }] of [...owners].sort(([a], [b]) => a.localeCompare(b))) {
@@ -355,6 +360,7 @@ async function decideLinked(store: Store, payments: ReadonlyArray<DecidedPayment
     const ownInvoiceId = invoiceOfPayment.get(paymentId);
     const elsewhere = anchoredAllocations
       .filter((allocation) => allocation.creditNoteId === creditNoteId && allocation.invoiceId !== ownInvoiceId && allocation.amountCents !== null)
+      .filter((allocation) => (spillPaymentOfInvoice.get(allocation.invoiceId) ?? paymentId) !== paymentId)
       .map((allocation) => ({ invoiceId: allocation.invoiceId, cents: Math.round(allocation.amountCents!) }))
       .sort((a, b) => a.invoiceId.localeCompare(b.invoiceId));
     const elsewhereCents = elsewhere.reduce((sum, allocation) => sum + allocation.cents, 0);
