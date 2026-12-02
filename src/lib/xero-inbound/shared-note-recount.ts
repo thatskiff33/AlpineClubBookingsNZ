@@ -3,7 +3,7 @@
  * TURNS A PAYMENT'S ROW FOR AN EDIT'S NOTE ON OR OFF.
  *
  * Under the rule in `shared-note-owner.ts` a payment's own row decides only
- * how that note's anchor counts it (by the row, or wherever it is allocated);
+ * how that note's anchor counts it (by the row, or by its allocations);
  * a row on any other payment counts nothing (D1). So a row turning on or off
  * moves a note onto no other payment. It can still change two figures: the
  * anchor's own, and through it (D2) what the anchor's clamp or card cap leaves

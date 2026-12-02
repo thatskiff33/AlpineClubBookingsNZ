@@ -24,7 +24,7 @@ import { UNSTAMPED_APPLIED_CREDIT } from "@/lib/xero-applied-credit-ledger-state
 import { assertNoAppliedCreditDeallocationFence } from "@/lib/xero-applied-credit-operation-serialization";
 import { getClubFormat } from "@/lib/club-format-settings";
 import { formatCents } from "@/lib/utils";
-import { decideLinkedRefundedTotalCents } from "./linked-refunded-total";
+import { decideLinkedRefundedTotalsOfSync } from "./linked-refunded-total";
 import { invoiceCorrectionNoteIds } from "./account-credit-modification-notes";
 import { countedNoteRowsCents, countsByAllocation, countsSyncedNoteDirectly, readNoteOwners, readPaymentsReachedByNotes } from "./shared-note-owner";
 import { paymentsOfInvoices } from "./bank-transfer-payment-of-invoice";
@@ -178,15 +178,17 @@ export async function repairRefundedPaymentBusinessState(input: {
   );
   // #5466 (`INV-PAY-126`, `shared-note-owner.ts`): which payment the note being synced counts on when another payment
   // shares it. An edit's note of one booking with a payment (its anchor) is counted from its links, as every later
-  // recount reads it (`decideLinkedRefundedTotalCents`): this sync wrote them before this recount. The anchor counts it
-  // wherever it is allocated (D1), so it is recounted too, last, when the sync names another payment, or when this sync
-  // retired an allocation of the note or turned it from counting to not (`noteCountingChanged`: the removal and the status
+  // recount reads it (`decideLinkedRefundedTotalCents`): this sync wrote them before this recount. The anchor counts it by
+  // its allocations on another payment's invoice too (D1), so it is recounted too, last, when the sync names another
+  // payment, or when this sync retired an allocation of the note or turned it from counting to not (`noteCountingChanged`: the removal and the status
   // write decide only bank transfers an invoice names), or when an invoice the note is allocated to names another payment
   // (`allocatedInvoiceIds`, review N1: an older invoice that payment is still linked to, which names it to nobody's count
   // but the anchor's). A sync that does none of these and names no payment (a correction against a payment never paid,
   // on its own invoice, #3979) still decides none.
-  const currentNoteOwner = input.creditNoteId === null ? undefined : (await readNoteOwners([input.creditNoteId], prisma)).get(input.creditNoteId);
-  const currentNoteAnchorPaymentId = currentNoteOwner?.anchorPaymentId;
+  // This owner only chooses which payments to recount; the note is judged below by its owner as the links' own reading found
+  // it (`decideLinkedRefundedTotalsOfSync`), so the owner is never read apart from the rows it judges.
+  const currentNoteAnchorPaymentId =
+    input.creditNoteId === null ? undefined : (await readNoteOwners([input.creditNoteId], prisma)).get(input.creditNoteId)?.anchorPaymentId;
   const namedPaymentIds = Array.from(new Set([...directPaymentIds, ...Array.from(input.modificationRefundAmountsByPaymentId.keys())]));
   const allocatedToAnotherPayment = async (anchorPaymentId: string) =>
     (input.allocatedInvoiceIds?.length ?? 0) > 0 &&
@@ -232,8 +234,10 @@ export async function repairRefundedPaymentBusinessState(input: {
   // read AFTER the payment rows, so a request paid back in between (#4215, `INV-PAY-118`) loses the claim below.
   // #4288: the note's own refund-note row too; its void may move no Payment column, so `repairOne` re-reads it locked.
   // #4347: and its account-credit row, the same way.
-  const [linkedRefundedCentsByPaymentId, currentNoteRows, currentNoteIsCorrection] = await Promise.all([
-    decideLinkedRefundedTotalCents(prisma, payments, { excludeCreditNoteId: currentNoteAnchorPaymentId ? null : input.creditNoteId }),
+  // #5466: and the note's owner in that same reading (`syncedNoteOwner`): an edit's note its reading finds anchored counts
+  // from the links, any other note is left out of them and added here.
+  const [{ totals: linkedRefundedCentsByPaymentId, syncedNoteOwner: currentNoteOwner }, currentNoteRows, currentNoteIsCorrection] = await Promise.all([
+    decideLinkedRefundedTotalsOfSync(prisma, payments, { syncedCreditNoteId: input.creditNoteId }),
     // #5466: the direct payments' rows too, on a retry that leaves them out.
     input.creditNoteId === null ? new Map<string, CountedNoteRow[]>() : readCountedNoteRows(input.creditNoteId, [...new Set([...paymentIds, ...directPaymentIds])], prisma),
     // #5289 D: whether the note being synced is an invoice correction, whose contribution the floor adds to the detail.
@@ -252,8 +256,9 @@ export async function repairRefundedPaymentBusinessState(input: {
   // #4444, #5466 (`INV-PAY-126`): any other note counts directly by the one rule (`countsSyncedNoteDirectly`): on every
   // payment whose own rows count it, or with none, by the reading on the one payment the sync matched. Counted directly, it
   // is added by no allocation; otherwise an allocation adds it only where its owner allows (`countsByAllocation`).
+  const countedFromLinks = currentNoteOwner?.anchorPaymentId !== undefined;
   const countsCurrentNoteDirectly = (paymentId: string) =>
-    !currentNoteAnchorPaymentId && countsSyncedNoteDirectly(currentNoteOwner, paymentId, directPaymentIds);
+    !countedFromLinks && countsSyncedNoteDirectly(currentNoteOwner, paymentId, directPaymentIds);
   const currentNoteCountedDirectly = paymentIds.some((id) => countsCurrentNoteDirectly(id) && currentCreditNoteAmountCents(id) !== null);
 
   if (!currentNoteOwner && directPaymentIds.length > 1 && directPaymentIds.some((paymentId) => currentCreditNoteAmountCents(paymentId) !== null)) {
@@ -275,7 +280,7 @@ export async function repairRefundedPaymentBusinessState(input: {
   const repairOne = async (payment: RepairedPayment): Promise<"updated" | "unchanged" | "lost" | "recount"> => {
     const currentDirectRefundContributionCents = (countsCurrentNoteDirectly(payment.id) ? currentCreditNoteAmountCents(payment.id) : null) ?? 0;
     const currentModificationRefundContributionCents = // #4444, #5466: a note counted directly is not counted again by an allocation
-      !currentNoteAnchorPaymentId && includesCurrentCreditNoteContribution(payment.id) && !currentNoteCountedDirectly && countsByAllocation(currentNoteOwner)
+      !countedFromLinks && includesCurrentCreditNoteContribution(payment.id) && !currentNoteCountedDirectly && countsByAllocation(currentNoteOwner)
         ? input.modificationRefundAmountsByPaymentId.get(payment.id) ?? 0
         : 0;
 

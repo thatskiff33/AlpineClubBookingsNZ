@@ -14,10 +14,13 @@
  * - **An edit's note raised for one booking that has a payment** (its
  *   `MODIFICATION_CREDIT_NOTE` anchors, a `BookingModification` or a
  *   `Booking`, all on that booking): only that booking's payment, its ANCHOR,
- *   counts it - by its own row if it has a counting one, else by every
- *   allocation of the note, wherever it landed (`countsAllocatedAnywhere`). A
- *   row or an allocation on any other payment never counts it (lane decision
- *   D1, 2 Dec 2026, #5466). Who links what directly no longer moves it.
+ *   counts it - by its own row if it has a counting one, else by each
+ *   allocation of the note to its own invoice or to an invoice that names
+ *   another payment, an older one that payment is still linked to included
+ *   (`countsAllocatedAnywhere`); one to an older invoice of its own booking,
+ *   or to an invoice naming no payment, counts nowhere (#5289 C). A row or an
+ *   allocation on any other payment never counts it (lane decision D1, 2 Dec
+ *   2026, #5466). Who links what directly no longer moves it.
  * - **D2: what the anchor cannot keep.** Where the anchor's clamp or card cap
  *   leaves cents of such a note uncounted (`spilledNoteCents`), those cents,
  *   and only those, count on the payments whose invoices the note is
@@ -79,7 +82,11 @@ export function countsByAllocation(owner: NoteOwner | undefined): boolean {
   return owner.anchorPaymentId === undefined && owner.directPaymentIds.size === 0;
 }
 
-/** Whether this payment, the note's anchor with no counting row of its own, counts every allocation of it, wherever it landed. */
+/**
+ * Whether this payment, the note's anchor with no counting row of its own,
+ * counts the note by its allocations: to its own invoice, or to one that names
+ * another payment (`decideLinkedRefundedTotalCents` chooses which).
+ */
 export function countsAllocatedAnywhere(owner: NoteOwner | undefined, paymentId: string): boolean {
   return owner?.anchorPaymentId === paymentId && !owner.directPaymentIds.has(paymentId);
 }

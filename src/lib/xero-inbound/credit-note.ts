@@ -411,7 +411,7 @@ export async function reconcileXeroCreditNote(creditNoteId: string) {
       directPaymentIds,
       modificationRefundAmountsByPaymentId,
       recomputeModificationRefundAmounts: resolveCurrentModificationRefunds,
-      // #5466: an edit's note's anchor counts it wherever it is allocated (D1), and the writes above name only bank
+      // #5466: an edit's note's anchor counts it on another payment's invoice too (D1), and the writes above name only bank
       // transfers by invoice, so a removed allocation or a void is decided on the anchor too, never left at its figure.
       noteCountingChanged: removal.retired > 0 || noteStoppedCounting,
       allocatedInvoiceIds: allocationTargets.map((target) => target.invoiceId),

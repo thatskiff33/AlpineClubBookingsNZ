@@ -107,8 +107,9 @@ const linkOrder = (a: XeroObjectLinkInput, b: XeroObjectLinkInput) =>
  *
  * #5466: returns whether the write turned the note from counting to not
  * (`stoppedCounting`), so the sync's recount decides the note's anchor too:
- * the payment of the booking an edit's note was raised for counts it wherever
- * it is allocated (D1), and these rows name only bank transfers by invoice.
+ * the payment of the booking an edit's note was raised for counts it by its
+ * allocations on another payment's invoice too (D1), and these rows name
+ * only bank transfers by invoice.
  */
 export async function writeCreditNoteLinks(
   creditNoteId: string,

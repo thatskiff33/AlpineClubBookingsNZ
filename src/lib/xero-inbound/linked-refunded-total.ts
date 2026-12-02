@@ -65,12 +65,22 @@ type DecidedPayment = { id: string; bookingId: string; refundedAmountCents: numb
 
 type DecideOptions = {
   excludeCreditNoteId?: string | null;
+  /**
+   * #5466: the note a recount is syncing (`decideLinkedRefundedTotalsOfSync`):
+   * excluded, as `excludeCreditNoteId` is, unless this decision's own reading
+   * finds an edit of one booking with a payment anchoring it; then it counts
+   * from its links like any other note. Its owner is read with the rest.
+   */
+  syncedCreditNoteId?: string | null;
   transactionRowsOverride?: ReadonlyMap<string, readonly ReceiptRow[]>;
   /**
    * #5466: the rule before #5466 (`"before-5466"`), for the read-only report
-   * alone: every payment counts each note its active rows name (the first
-   * with an amount) and each edit note allocated to it, with no owner and no
-   * spill. Every writer uses the default.
+   * alone: every payment counts each note its active rows name and each edit
+   * note allocated to it, with no owner and no spill. Where a payment's
+   * refund and account-credit rows for one note both carry an amount, it
+   * takes the refund row's; main took whichever row it read last, in no fixed
+   * order, so the old figure is main's only where those amounts agree. Every
+   * writer uses the default.
    */
   rule?: "shared-note-owner" | "before-5466";
 };
@@ -94,7 +104,8 @@ type Decided = { cents: number; correctionCents: number; spillable: Spillable[];
  *
  * #5466 (`INV-PAY-126`, `shared-note-owner.ts`): a note two payments reach
  * counts once. An edit's note of one booking counts only on that booking's
- * payment, by its own row or else wherever it is allocated (D1), and the
+ * payment, by its own row or else by its allocations on its own invoice or
+ * another payment's (D1), and the
  * cents of it that payment's clamp or card cap leaves out count on the
  * payments whose invoices carry it (D2: the anchor's figure is decided here
  * too, through `decideXeroRefundedColumns`, with no spill into it).
@@ -109,20 +120,39 @@ type Decided = { cents: number; correctionCents: number; spillable: Spillable[];
 export async function decideLinkedRefundedTotalCents(
   store: Store,
   payments: ReadonlyArray<DecidedPayment>,
-  options: DecideOptions = {},
+  options: Omit<DecideOptions, "syncedCreditNoteId"> = {},
 ): Promise<Map<string, LinkedRefundedTotal>> {
-  const decided = await decideLinked(store, payments, options, true);
-  return new Map(
+  return (await decideLinkedRefundedTotalsOfSync(store, payments, options)).totals;
+}
+
+/**
+ * #5466: `decideLinkedRefundedTotalCents` for the recount of a note being
+ * synced (`syncedCreditNoteId`), with that note's owner as the same reading
+ * found it (`syncedNoteOwner`), so the recount judges the note by the owner
+ * the links were counted with, never one read apart from them.
+ */
+export async function decideLinkedRefundedTotalsOfSync(
+  store: Store,
+  payments: ReadonlyArray<DecidedPayment>,
+  options: DecideOptions = {},
+): Promise<{ totals: Map<string, LinkedRefundedTotal>; syncedNoteOwner: NoteOwner | undefined }> {
+  const { decided, owners } = await decideLinked(store, payments, options, true);
+  const totals = new Map(
     [...decided].map(([paymentId, { cents, correctionCents, followNoteIds }]) => [
       paymentId,
       followNoteIds.length === 0 ? { cents, correctionCents } : { cents, correctionCents, spillNoteIds: followNoteIds },
     ]),
   );
+  return { totals, syncedNoteOwner: options.syncedCreditNoteId ? owners.get(options.syncedCreditNoteId) : undefined };
 }
 
-async function decideLinked(store: Store, payments: ReadonlyArray<DecidedPayment>, options: DecideOptions, withSpill: boolean): Promise<Map<string, Decided>> {
+async function decideLinked(
+  store: Store,
+  payments: ReadonlyArray<DecidedPayment>,
+  options: DecideOptions,
+  withSpill: boolean,
+): Promise<{ decided: Map<string, Decided>; owners: Map<string, NoteOwner> }> {
   const paymentIds = payments.map((payment) => payment.id);
-  const excluded = options.excludeCreditNoteId ?? null;
   const shared = (options.rule ?? "shared-note-owner") === "shared-note-owner";
   // Every link the decision reads, one statement at a time on one client, in a fixed order so two
   // readings of the same rows compare equal (`readFailedCardRefundRecountCentsIn`). #5466: the owners
@@ -169,13 +199,15 @@ async function decideLinked(store: Store, payments: ReadonlyArray<DecidedPayment
       ...noteIdsOf(paymentAllocationLinks),
       ...noteIdsOf(invoiceAllocationLinks),
       ...(await readEditNoteIdsOfBookings(payments.map((payment) => payment.bookingId), db)),
+      ...(options.syncedCreditNoteId ? [options.syncedCreditNoteId] : []),
     ];
     const owners = [...(await readNoteOwners(noteIds, db))].map(([creditNoteId, owner]) => ({
       creditNoteId,
       anchorPaymentId: owner.anchorPaymentId ?? null,
       directPaymentIds: [...owner.directPaymentIds].sort(),
     }));
-    // Each anchored note's allocations wherever they landed: its anchor counts them (D1) and its spill follows them (D2).
+    // Each anchored note's allocations, on any invoice: its anchor counts those its rule allows (D1) and its spill follows
+    // those on another payment's decision invoice (D2).
     const anchoredAllocationLinks = await readNoteAllocationLinks(owners.filter((owner) => owner.anchorPaymentId !== null).map((owner) => owner.creditNoteId), db);
     // The payment each of those invoices names (`paymentsOfInvoices`): whose invoice it is, for the anchor's count (D1),
     // an older invoice another payment is still linked to included (`invoiceOwners`); and only where it is that payment's
@@ -194,6 +226,9 @@ async function decideLinked(store: Store, payments: ReadonlyArray<DecidedPayment
   const owners = new Map<string, NoteOwner>(
     links.owners.map((owner) => [owner.creditNoteId, { anchorPaymentId: owner.anchorPaymentId ?? undefined, directPaymentIds: new Set(owner.directPaymentIds) }]),
   );
+  // The note a recount syncs is its own to add, unless this reading finds it anchored (#5466): then it counts from the links.
+  const synced = options.syncedCreditNoteId ?? null;
+  const excluded = options.excludeCreditNoteId ?? (synced !== null && owners.get(synced)?.anchorPaymentId === undefined ? synced : null);
   const invoiceOfPayment = new Map(links.decisionInvoices);
   // The payments being decided by the invoice each decides with, as the caller holds them (a keep passes the invoice it
   // settles as `xeroInvoiceId`): `decisionInvoiceIdsOf` inverted, not a read of which payment an invoice names. On stored
@@ -328,7 +363,7 @@ async function decideLinked(store: Store, payments: ReadonlyArray<DecidedPayment
       { creditNoteId, appliedCents: Math.round(amountCents) },
     ]);
   }
-  // #5466 D1: an anchored note its anchor has no counting row for counts on the anchor at every allocation, wherever it landed.
+  // #5466 D1: an anchored note its anchor has no counting row for counts on the anchor at each allocation kept above.
   for (const [creditNoteId, owner] of owners) {
     const paymentId = owner.anchorPaymentId;
     if (creditNoteId === excluded || paymentId === undefined || !linkedCents.has(paymentId) || !countsAllocatedAnywhere(owner, paymentId)) continue;
@@ -384,7 +419,7 @@ async function decideLinked(store: Store, payments: ReadonlyArray<DecidedPayment
       spillInto.set(anchorPaymentId, [...(spillInto.get(anchorPaymentId) ?? []), { anchorPaymentId, creditNoteId: allocation.creditNoteId, invoiceId: allocation.invoiceId }]);
     }
     for (const [anchorPaymentId, recipients] of spillInto) {
-      const spilled = await anchorSpilledNotes(store, anchorPaymentId, options);
+      const spilled = await anchorSpilledNotes(store, anchorPaymentId);
       for (const { creditNoteId, invoiceId } of recipients) {
         const note = spilled.get(creditNoteId);
         const paymentId = invoicePaymentIds.get(invoiceId)!;
@@ -394,7 +429,7 @@ async function decideLinked(store: Store, payments: ReadonlyArray<DecidedPayment
       }
     }
   }
-  return new Map(
+  const decided = new Map(
     paymentIds.map((paymentId) => [
       paymentId,
       {
@@ -405,6 +440,7 @@ async function decideLinked(store: Store, payments: ReadonlyArray<DecidedPayment
       },
     ]),
   );
+  return { decided, owners };
 }
 
 /**
@@ -416,13 +452,14 @@ async function decideLinked(store: Store, payments: ReadonlyArray<DecidedPayment
  * figure follows the anchor's at the anchor's next recount
  * (`repairRefundedPaymentBusinessState` recounts the recipients after it).
  */
-async function anchorSpilledNotes(store: Store, anchorPaymentId: string, options: DecideOptions): Promise<Map<string, { cents: number; elsewhere: Spillable["elsewhere"] }>> {
+async function anchorSpilledNotes(store: Store, anchorPaymentId: string): Promise<Map<string, { cents: number; elsewhere: Spillable["elsewhere"] }>> {
   const anchor = await store.payment.findUnique({
     where: { id: anchorPaymentId },
     select: { id: true, bookingId: true, amountCents: true, refundedAmountCents: true, status: true, source: true, xeroInvoiceId: true, booking: { select: { organiserSettled: true } } },
   });
   if (!anchor) return new Map();
-  const decided = (await decideLinked(store, [anchor], { rule: options.rule }, false)).get(anchor.id);
+  // The rule now: a spill is decided only under it (the report's old rule has none).
+  const decided = (await decideLinked(store, [anchor], {}, false)).decided.get(anchor.id);
   if (!decided || decided.spillable.length === 0) return new Map();
   const kept = await decideXeroRefundedColumns(store, { payment: anchor, decidedCents: decided.cents, correctionCents: decided.correctionCents, creditNoteId: null });
   const spilled = spilledNoteCents(decided.spillable, decided.cents, kept.refundedAmountCents);
