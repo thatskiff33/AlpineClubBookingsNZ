@@ -684,7 +684,7 @@ async function conservationHolds(bookingId: string) {
      * Forced interleavings, every wait matched to the backend it waits on. Two repairs: the first pauses after reading
      * the family's nets and before posting its close, holding `lock(1)`; the second queues behind it and then finds the
      * family closed. MUTATION: drop the repair's `lock(1)` and the close refuses (INV-LOCK-001), so the first never
-     * reaches its pause (probe record to be posted on #5438 by the lane).
+     * reaches its pause (the PR #5653 mutation probe record on #5438, probe P1).
      */
     it("two repairs racing on one family: exactly one close is posted", async () => {
       const f = await legacyUnbalanced("5438-race-repairs");
