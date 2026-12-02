@@ -1431,7 +1431,7 @@ async function batchRefusal(params: {
   it("triyder/AlpineClubBookingsNZ#129 paid by Internet Banking, Club credit: as the default, the whole reduction as credit, no hand-back", async () => {
     await seed("bank-paid");
     const figures = await quote({ settlementMethod: "credit" });
-    expect(figures).toEqual(paidCreditFigures());
+    expect(figures).toEqual({ ...paidCreditFigures(), quotedRefundRoute: "BANK_TRANSFER" });
     const result = await apply(figures, { settlementMethod: "credit" });
     expect(result, JSON.stringify(result)).toMatchObject({ outcome: "applied", figures });
     expect(await memberCredit.getMemberCreditBalance(OWNER_ID)).toBe(DISCOUNT_CENTS);
@@ -1801,7 +1801,7 @@ async function batchRefusal(params: {
   it("#5149 started stay, paid by Internet Banking, Refund to bank account: the edit's hand-back, in full", async () => {
     await seed("bank-paid", STARTED_STAY);
     const figures = await quote({ settlementMethod: "card" }, STARTED_EVENT_ID);
-    expect(figures).toEqual({ ...paidCreditFigures(), accountCreditAmountCents: 0, refundAmountCents: DISCOUNT_CENTS, settlementMethod: "card" });
+    expect(figures).toEqual({ ...paidCreditFigures(), accountCreditAmountCents: 0, refundAmountCents: DISCOUNT_CENTS, settlementMethod: "card", quotedRefundRoute: "BANK_TRANSFER" });
     const result = await apply(figures, { settlementMethod: "card" }, STARTED_EVENT_ID);
     expect(result, JSON.stringify(result)).toMatchObject({ outcome: "applied", figures });
     expect(
