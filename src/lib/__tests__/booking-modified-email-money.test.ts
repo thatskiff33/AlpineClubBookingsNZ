@@ -90,7 +90,7 @@ describe("the settlement note", () => {
   it("carries the reference an internet-banking payment needs, and says its invoice will follow (#5528)", async () => {
     // The reference is how the member pays: without it a bank transfer cannot
     // be matched to the booking. The addition's own invoice does not exist
-    // yet, so no invoice number is named (`INV-PAY-169`).
+    // yet, so no invoice number is named (`INV-PAY-170`).
     const overrides = {
       additionalAmountCents: 4500,
       additionalPaymentMethod: "INTERNET_BANKING",
@@ -107,7 +107,7 @@ describe("the settlement note", () => {
   });
 
   it("with the club's Xero switched off, asks by the reference alone and promises no invoice (#5528 review)", async () => {
-    // While Xero is off the invoice is not promised (INV-PAY-169).
+    // While Xero is off the invoice is not promised (INV-PAY-170).
     setXeroInvoicingEnabled(false);
     const overrides = {
       additionalAmountCents: 4500,

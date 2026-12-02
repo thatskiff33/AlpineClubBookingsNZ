@@ -661,7 +661,7 @@ never affected by the choice.
 
 **The Internet Banking payment instructions are outside this choice and ALWAYS
 sent**: the Xero invoice email (owner decision on #1705) and a change's invoice
-number (`INV-PAY-169`). Three further
+number (`INV-PAY-170`). Three further
 cancellation emails are **deliberately always-notify** (owner decision
 2026-07-10, #1730): the joiner emails when a **group organiser cancels** the
 group, the member email on an **admin review-rejection** cancel, and the

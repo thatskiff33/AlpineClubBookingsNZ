@@ -1288,7 +1288,7 @@ describe("organiser-paid bank group supplementary invoice (#4299)", () => {
   });
 });
 
-describe("an Internet Banking change's invoice number goes to the member (#5528, INV-PAY-169)", () => {
+describe("an Internet Banking change's invoice number goes to the member (#5528, INV-PAY-170)", () => {
   const CHECK_IN = new Date("2026-07-20T00:00:00.000Z");
   const CHECK_OUT = new Date("2026-07-22T00:00:00.000Z");
   const bankBooking = (payment: Record<string, unknown> = {}) => ({
@@ -1328,7 +1328,7 @@ describe("an Internet Banking change's invoice number goes to the member (#5528,
     expect(createPayments).not.toHaveBeenCalled();
   });
 
-  it("with Xero switched off but still connected, a raised invoice's number is still sent (INV-PAY-169)", async () => {
+  it("with Xero switched off but still connected, a raised invoice's number is still sent (INV-PAY-170)", async () => {
     // The edit's email promised nothing (booking-modified-email-money.test.ts),
     // but the edit still queued this invoice and its kick checks only the
     // connection. The notice goes, and it tells an early payer not to pay

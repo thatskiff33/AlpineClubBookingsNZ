@@ -66,7 +66,7 @@ const EMAIL_AUDIT_DEFAULTS_BASE = {
     "defaultSubject": "Booking Modified - {{CLUB_LODGE_NAME}}",
     "defaultBody": "Booking Modified\n\nHi {{firstName}}, your booking has been updated.\n\n{{modificationTypeLabel}}\n\n{{changeSummary}}\n{{paymentNote}}\n\n{{calendarUpdateNote}}\n\nYou can view your updated booking details from your account.\n\nView Booking: {{BASE_URL}}/bookings"
   },
-  // #5528 (`INV-PAY-169`): the supplementary invoice an Internet Banking change is billed on.
+  // #5528 (`INV-PAY-170`): the supplementary invoice an Internet Banking change is billed on.
   "booking-change-invoice": {
     "defaultSubject": "Invoice for your booking change - {{CLUB_LODGE_NAME}}",
     "defaultBody": "Invoice for Your Booking Change\n\nHi {{firstName}}, the invoice for the recent change to your booking is ready. Please pay it by internet banking.\n\nCheck-in: {{checkIn}}\nCheck-out: {{checkOut}}\nAmount to pay: {{additionalAmount}}\nInvoice number: {{xeroInvoiceNumber}}\nPayment reference: {{paymentReference}}\n\nPlease quote the payment reference above when you pay, so the club can match your payment to your booking.\n\nIf you have already paid this amount using the payment reference, you do not need to pay again.\n\nIf you need the club's bank details or think this invoice is wrong, contact the club at {{SUPPORT_EMAIL}}.\n\nView Booking: {{BASE_URL}}/bookings"

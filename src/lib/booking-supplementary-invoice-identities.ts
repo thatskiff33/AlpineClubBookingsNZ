@@ -116,7 +116,7 @@ export type BookingChangeInvoices = {
 };
 
 /**
- * #5528 (`INV-PAY-169`, owner decision 27 Nov 2026, "invoice to follow"): the
+ * #5528 (`INV-PAY-170`, owner decision 27 Nov 2026, "invoice to follow"): the
  * supplementary invoices billing an Internet Banking booking's changes, for the
  * booking page's Internet Banking card. The same bank-demand classification
  * the outstanding-payments section reads (`readBookingSupplementaryInvoiceIdentities`);

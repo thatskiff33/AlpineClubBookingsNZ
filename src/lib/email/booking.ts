@@ -1514,7 +1514,7 @@ export async function sendBookingModifiedEmail(params: {
   const changeSummary = bookingModificationSummaryRows(params, format)
     .map((row) => `${row.label}: ${row.value}\n`)
     .join("");
-  // #5528 review (`INV-PAY-169`): a linked Internet Banking addition says its
+  // #5528 review (`INV-PAY-170`): a linked Internet Banking addition says its
   // own invoice will follow only while Xero is on. With it switched off the
   // invoice is not promised: it is raised only if the club is still connected
   // to Xero, and then its notice says an early payer need not pay again. Read
