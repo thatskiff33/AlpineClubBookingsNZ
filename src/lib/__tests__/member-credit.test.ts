@@ -2109,7 +2109,7 @@ describe("converting a Xero overpayment into credit", () => {
         /None of this overpayment can be converted: since its date this member was granted ordinary credit that may be the same money/,
       );
       expect(prismaMock.adminCreditAdjustmentRequest.findMany).toHaveBeenCalledWith(expect.objectContaining({
-        where: expect.objectContaining({ status: "APPROVED", xeroCashCreditId: null, OR: [{ grantAccount: "MEMBER_OWN_MONEY" }, { grantAccount: null }], memberId: { in: ["member-1"] } }),
+        where: expect.objectContaining({ status: { in: ["APPROVED", "PENDING"] }, xeroCashCreditId: null, OR: [{ grantAccount: "MEMBER_OWN_MONEY" }, { grantAccount: null }], memberId: { in: ["member-1"] } }),
       }));
       expect(prismaMock.adminCreditAdjustmentRequest.updateMany).not.toHaveBeenCalled();
       expect(prismaMock.memberCredit.create).not.toHaveBeenCalled();

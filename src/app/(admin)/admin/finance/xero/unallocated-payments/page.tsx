@@ -264,6 +264,7 @@ function convertBlockedReason(row: XeroCashCreditQueueRow, format: ClubFormat): 
   if (row.currencyCode !== format.currencyCode) return "Not in the club's currency";
   if (row.convertibleCents > 0) return null;
   // The same reasons the conversion's cap gives (`conversionRoom`).
+  if (row.convertLimitedBy === "BACKING_CHANGING") return "Its credit was changing as the list loaded; reload to try again";
   if (row.convertLimitedBy === "RETURNING") return "Credit is being returned to it; convert once that finishes";
   if (row.convertLimitedBy === "EARLIER_OWN_MONEY_GRANT") return "May already be credit: see Out of step with the app";
   return "Already credit in the app";
@@ -371,7 +372,7 @@ function ConvertToCredit({
       {error ? <p className="text-sm text-danger-11" role="alert">{error}</p> : null}
       {row.convertLimitedBy === "EARLIER_OWN_MONEY_GRANT" ? (
         <p className="text-xs text-warning-11">
-          Part of this {word} is held back: an earlier ordinary grant to this member may be the same money. See Out of step with the app.
+          Part of this {word} is held back: an earlier ordinary grant to this member may be the same money, and it counts in full. If the grant was for other money, finance applies the rest by hand in Xero; it cannot be released here. See Out of step with the app.
         </p>
       ) : null}
       <p className="text-xs text-muted-foreground">

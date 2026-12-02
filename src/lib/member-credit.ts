@@ -22,6 +22,7 @@ import { clubFormatValues } from "@/lib/club-format-server";
 import type { ClubFormat } from "@/lib/club-format";
 import { adjustmentAwaitsAccount, adminCreditGrantAuditClause, GRANT_ACCOUNT_MISSING_MESSAGE } from "@/lib/admin-credit-grant-account";
 import { enqueueAdminGrantCreditNote } from "@/lib/admin-grant-credit-note";
+import { assertOwnMoneyGrantNotConverted } from "@/lib/xero-cash-credit-earlier-grants";
 import { assertConversionApprovable, assertConversionRequestable, conversionAuditClause, readConversionBeforeApproval } from "@/lib/xero-cash-credit-conversion";
 import { buildXeroIdempotencyKey, startXeroSyncOperation } from "@/lib/xero-sync";
 import { XERO_OUTBOX_APPLIED_CREDIT_DEALLOCATION_TYPE } from "@/lib/xero-operation-outbox-payload";
@@ -971,6 +972,8 @@ export async function createAdminAdjustmentRequest(
 
       await validateNegativeAdjustmentBalance(memberId, amountCents, format, tx);
       if (xeroCashCreditId) await assertConversionRequestable(tx, { memberId, xeroCashCreditId, amountCents }, format);
+      // #5204 review: an own-money grant after a conversion may be the same money (`INV-PAY-169`).
+      await assertOwnMoneyGrantNotConverted(tx, { memberId, amountCents, grantAccount: storedGrantAccount, xeroCashCreditId });
 
       await createAuditLog(
         {
@@ -1085,6 +1088,7 @@ export async function reviewAdminAdjustmentRequest(
         tx
       );
       if (request.xeroCashCreditId) await assertConversionApprovable(tx, { ...request, xeroCashCreditId: request.xeroCashCreditId }, conversion, format);
+      await assertOwnMoneyGrantNotConverted(tx, request);
     }
 
     const reviewedAt = new Date();

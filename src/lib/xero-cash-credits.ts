@@ -40,7 +40,7 @@ import { utcDateOnlyString } from "@/lib/club-time/intl";
 import { memberDisplayName } from "@/lib/member-serialization";
 import { callXeroApi, getAuthenticatedXeroClient } from "@/lib/xero-api-client";
 import { listXeroCashCreditProblems, type XeroCashCreditProblem } from "@/lib/xero-cash-credit-problems";
-import { conversionRoom, loadXeroCashCreditBacking, type ConversionLimit } from "@/lib/xero-cash-credit-backing";
+import { BACKING_UNREAD, conversionRoom, loadXeroCashCreditBacking, XeroCashCreditBackingChangedError, type ConversionLimit } from "@/lib/xero-cash-credit-backing";
 import { loadBackingMemberContacts, xeroCashCreditMismatches, type XeroCashCreditMismatch } from "@/lib/xero-cash-credit-mismatches";
 import { getXeroErrorStatusCode } from "@/lib/xero-error-shape";
 import { xeroCalendarDateAsDateOnly } from "@/lib/xero-provider-dates";
@@ -347,8 +347,13 @@ export interface XeroCashCreditQueueRow {
    * the conversion's cap reads). Approval re-reads Xero.
    */
   convertibleCents: number;
-  /** What holds part or all of the balance back from conversion, or null when nothing does. */
-  convertLimitedBy: ConversionLimit | null;
+  /**
+   * What holds part or all of the balance back from conversion, or null when
+   * nothing does. `BACKING_CHANGING`: the app's credit on it kept changing
+   * while the queue was read, so nothing is offered and no flag is judged
+   * until the page is loaded again.
+   */
+  convertLimitedBy: ConversionLimit | typeof BACKING_UNREAD | null;
 }
 
 export interface XeroCashCreditQueue {
@@ -400,16 +405,26 @@ export async function listXeroCashCreditQueue(db: typeof prisma = prisma): Promi
     }),
   ]);
   // Open documents too: an earlier ordinary grant can flag one no credit names yet.
-  const backings = await loadXeroCashCreditBacking(db, candidates.map((document) => document.id));
-  const contactByMember = await loadBackingMemberContacts(db, backings.values());
-  const mismatchesById = new Map(candidates.map((document) => [
+  // A busy moment can keep the app's credit moving past the loader's retries: the page still loads.
+  let backings: Awaited<ReturnType<typeof loadXeroCashCreditBacking>> | null;
+  try {
+    backings = await loadXeroCashCreditBacking(db, candidates.map((document) => document.id));
+  } catch (error) {
+    if (!(error instanceof XeroCashCreditBackingChangedError)) throw error;
+    backings = null;
+  }
+  const contactByMember = backings ? await loadBackingMemberContacts(db, backings.values()) : new Map<string, string | null>();
+  const mismatchesById = new Map(backings ? candidates.map((document) => [
     document.id,
     xeroCashCreditMismatches(document, backings.get(document.id)!, contactByMember),
-  ] as const));
+  ] as const) : []);
+  const flaggable = new Set(flaggableIds);
   const problemIds = new Set(problems.map((problem) => problem.xeroCashCreditId));
   // A used-up document stays listed while it carries a problem or a mismatch.
   const documents = candidates.filter((document) =>
-    document.remainingCents > 0 || problemIds.has(document.id) || (mismatchesById.get(document.id)?.length ?? 0) > 0);
+    document.remainingCents > 0 || problemIds.has(document.id) || (mismatchesById.get(document.id)?.length ?? 0) > 0 ||
+    // Unjudged: a document the app's credit names stays listed rather than vanish.
+    (!backings && flaggable.has(document.id)));
   const contactIds = [...new Set(documents.map((document) => document.xeroContactId))];
   const members = contactIds.length === 0 ? [] : await db.member.findMany({
     where: { xeroContactId: { in: contactIds } },
@@ -432,7 +447,7 @@ export async function listXeroCashCreditQueue(db: typeof prisma = prisma): Promi
         member: member ? { id: member.id, name: memberDisplayName(member) } : null,
         problems: queueProblemsOf(problems.filter((problem) => problem.xeroCashCreditId === document.id)),
         mismatches: mismatchesById.get(document.id) ?? [],
-        ...convertibleOf(document.remainingCents, backings.get(document.id)),
+        ...(backings ? convertibleOf(document.remainingCents, backings.get(document.id)) : { convertibleCents: 0, convertLimitedBy: BACKING_UNREAD }),
       };
     }),
   };

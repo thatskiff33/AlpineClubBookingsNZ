@@ -4,7 +4,7 @@ import { matchesWhere } from "./support/prisma-where";
 
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 
-import { backedCentsXeroHolds, conversionRoom, loadXeroCashCreditBacking, roomToConvertCents, XeroCashCreditBackingChangedError, type XeroCashCreditBacking } from "@/lib/xero-cash-credit-backing";
+import { backedCentsXeroHolds, conversionRoom, loadXeroCashCreditBacking, XeroCashCreditBackingChangedError, type XeroCashCreditBacking } from "@/lib/xero-cash-credit-backing";
 import { loadFreeCreditLots } from "@/lib/xero-applied-credit-lots";
 
 // #5204: what each Xero overpayment still backs in the app, the one figure the
@@ -135,14 +135,15 @@ describe("earlier member's-own-money grants (#5204, named acceptance item of 22 
     grant("before-choice", 500, "2026-06-20T00:00:00.000Z", { grantAccount: null }),
     grant("before-the-money", 700, "2026-06-09T11:00:00.000Z"), // 9 Jun 23:00 in New Zealand
     grant("goodwill", 900, "2026-06-20T00:00:00.000Z", { grantAccount: "GOODWILL" }),
-    grant("pending", 1_100, "2026-06-20T00:00:00.000Z", { status: "PENDING" }),
+    grant("pending", 1_100, "2026-06-20T00:00:00.000Z", { status: "PENDING", reviewedAt: null }), // still asked for: counts from when it was made
+    grant("rejected", 1_200, "2026-06-20T00:00:00.000Z", { status: "REJECTED" }),
     grant("a-conversion", 1_300, "2026-06-20T00:00:00.000Z", { grantAccount: null, xeroCashCreditId: "P" }),
     grant("a-deduction", -1_500, "2026-06-20T00:00:00.000Z", { grantAccount: null }),
   ];
 
-  it("counts own-money and pre-choice grants to the contact's member approved on or after the document's date in the club's calendar", async () => {
+  it("counts own-money and pre-choice grants to the contact's member, approved or pending, from on or after the document's date in the club's calendar", async () => {
     const backings = await loadXeroCashCreditBacking(stub([], [], { members, grants }), ["P", "Q"]);
-    expect(backings.get("P")!.earlierOwnMoneyGrantCents).toBe(30_500);
+    expect(backings.get("P")!.earlierOwnMoneyGrantCents).toBe(31_600);
     // Another contact's document counts none of them.
     expect(backings.get("Q")!.earlierOwnMoneyGrantCents).toBe(0);
   });
@@ -150,8 +151,8 @@ describe("earlier member's-own-money grants (#5204, named acceptance item of 22 
   it("holds an earlier grant back from conversion, and names it as the limit", async () => {
     // A $300 transfer granted as own money, and the same $300 still open in Xero.
     const backing = (await loadXeroCashCreditBacking(stub([], [], { members, grants: [grants[0]!] }), ["P"])).get("P")!;
-    expect(conversionRoom(30_000, backing)).toEqual({ cents: 0, limitedBy: "EARLIER_OWN_MONEY_GRANT" });
-    expect(conversionRoom(50_000, backing)).toEqual({ cents: 20_000, limitedBy: "EARLIER_OWN_MONEY_GRANT" });
+    expect(conversionRoom(30_000, backing)).toEqual({ cents: 0, limitedBy: "EARLIER_OWN_MONEY_GRANT", unconvertedCents: 30_000 });
+    expect(conversionRoom(50_000, backing)).toEqual({ cents: 20_000, limitedBy: "EARLIER_OWN_MONEY_GRANT", unconvertedCents: 50_000 });
   });
 });
 
@@ -161,16 +162,16 @@ describe("conversionRoom: the one room-to-convert rule (#5204 review, INV-SSOT)"
   });
 
   it("is the whole balance with nothing converted, and none while any credit is returning", () => {
-    expect(conversionRoom(5_000, undefined)).toEqual({ cents: 5_000, limitedBy: null });
-    expect(conversionRoom(5_000, backing())).toEqual({ cents: 5_000, limitedBy: null });
-    expect(conversionRoom(5_000, backing({ returningCents: 1 }))).toEqual({ cents: 0, limitedBy: "RETURNING" });
+    expect(conversionRoom(5_000, undefined)).toEqual({ cents: 5_000, limitedBy: null, unconvertedCents: 5_000 });
+    expect(conversionRoom(5_000, backing())).toEqual({ cents: 5_000, limitedBy: null, unconvertedCents: 5_000 });
+    expect(conversionRoom(5_000, backing({ returningCents: 1 }))).toEqual({ cents: 0, limitedBy: "RETURNING", unconvertedCents: 5_000 });
   });
 
   it("takes off the converted credit Xero still holds, then earlier grants", () => {
     const converted = backing({ freeCentsByMember: new Map([["m1", 1_000]]), unallocatedHeldCents: 500 });
-    expect(conversionRoom(5_000, converted)).toEqual({ cents: 3_500, limitedBy: "ALREADY_CREDIT" });
-    expect(roomToConvertCents(5_000, { ...converted, earlierOwnMoneyGrantCents: 3_000 })).toBe(500);
-    expect(conversionRoom(1_000, converted)).toEqual({ cents: 0, limitedBy: "ALREADY_CREDIT" });
+    expect(conversionRoom(5_000, converted)).toEqual({ cents: 3_500, limitedBy: "ALREADY_CREDIT", unconvertedCents: 3_500 });
+    expect(conversionRoom(5_000, { ...converted, earlierOwnMoneyGrantCents: 3_000 })).toEqual({ cents: 500, limitedBy: "EARLIER_OWN_MONEY_GRANT", unconvertedCents: 3_500 });
+    expect(conversionRoom(1_000, converted)).toEqual({ cents: 0, limitedBy: "ALREADY_CREDIT", unconvertedCents: 0 });
   });
 });
 

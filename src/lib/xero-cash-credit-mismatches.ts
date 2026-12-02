@@ -18,10 +18,11 @@
  *
  * A refresh that read Xero before a booking's allocation of the document last
  * changed could show either side short only because one of them moved since;
- * the two balance checks wait for a refresh taken after it.
+ * the balance checks wait for a refresh taken after it, and for any return of
+ * the document's credit to finish (`conversionRoom`'s RETURNING).
  */
 import type { Prisma, XeroCashCreditKind } from "@prisma/client";
-import { backedCentsXeroHolds, type XeroCashCreditBacking } from "@/lib/xero-cash-credit-backing";
+import { backedCentsXeroHolds, conversionRoom, type XeroCashCreditBacking } from "@/lib/xero-cash-credit-backing";
 import { XERO_CASH_CREDIT_KIND_WORD as KIND_WORD } from "@/lib/xero-cash-credit-problems";
 
 export const XERO_CASH_CREDIT_MISMATCH_KINDS = ["APP_HOLDS_LESS", "XERO_HOLDS_LESS", "CREDIT_ON_OTHER_CONTACT", "EARLIER_OWN_MONEY_GRANT"] as const;
@@ -55,15 +56,20 @@ export function xeroCashCreditMismatches(
   const word = KIND_WORD[document.kind];
   const mismatches: XeroCashCreditMismatch[] = [];
   const appCents = backedCentsXeroHolds(backing);
+  // The one room rule (`INV-SSOT`): what was never converted, and whether credit is on its way back.
+  const room = conversionRoom(document.remainingCents, backing);
   const fresh = backing.lastSliceChangeAt === null || document.syncedAt > backing.lastSliceChangeAt;
-  if (fresh && backing.deductedCents > 0 && document.remainingCents > appCents) {
+  // Mid-return, or on a refresh older than the last allocation change, either side may be short only because it moved.
+  const settled = fresh && room.limitedBy !== "RETURNING";
+  const deductedOpenCents = settled ? Math.min(backing.deductedCents, room.unconvertedCents) : 0;
+  if (deductedOpenCents > 0) {
     mismatches.push({
       kind: "APP_HOLDS_LESS",
-      cents: Math.min(backing.deductedCents, document.remainingCents - appCents),
+      cents: deductedOpenCents,
       message: `Credit from this ${word} was deducted in the app, but Xero still holds the money on the ${word}. Finance needs to refund or use it in Xero, or convert it to credit again.`,
     });
   }
-  if (fresh && document.remainingCents < appCents) {
+  if (settled && document.remainingCents < appCents) {
     mismatches.push({
       kind: "XERO_HOLDS_LESS",
       cents: appCents - document.remainingCents,
@@ -84,16 +90,25 @@ export function xeroCashCreditMismatches(
       message: `Credit backed by this ${word} now belongs to a member whose Xero contact is not the ${word}'s, for example after a member merge. Xero will not apply it to that member's invoices; finance needs to resolve the contact in Xero.`,
     });
   }
-  // Of what Xero holds beyond the converted credit, the cents an earlier grant may already have given the member.
-  const maybeTwiceCents = Math.min(backing.earlierOwnMoneyGrantCents, Math.max(0, document.remainingCents - appCents));
+  // An earlier grant may be the same money as the converted credit the app holds, or as the unconverted
+  // balance (less what is already flagged as deducted): the money may be the member's twice.
+  const heldBackCents = Math.max(0, room.unconvertedCents - deductedOpenCents);
+  const maybeTwiceCents = settled ? Math.min(backing.earlierOwnMoneyGrantCents, appCents + heldBackCents) : 0;
   if (maybeTwiceCents > 0) {
-    mismatches.push({
-      kind: "EARLIER_OWN_MONEY_GRANT",
-      cents: maybeTwiceCents,
-      message: `Since this ${word}'s date the member was granted ordinary credit that may be the same money (as "Member's own money", or before grants named an account), so it is held back from conversion. If the grant was for this ${word}, the member already has the credit: do not convert it, and resolve the ${word} in Xero. If the grant was for other money, apply the ${word} by hand in Xero.`,
-    });
+    mismatches.push({ kind: "EARLIER_OWN_MONEY_GRANT", cents: maybeTwiceCents, message: earlierGrantMessage(word, appCents > 0) });
   }
   return mismatches;
+}
+
+/**
+ * The officer's words for a document an earlier own-money grant may duplicate. There is no in-app
+ * override (lane decision, 2 Dec 2026): a grant for other money still counts, in full.
+ */
+function earlierGrantMessage(word: string, converted: boolean): string {
+  const grant = `Since this ${word}'s date the member was granted, or asked for, ordinary credit as "Member's own money" (or before grants named an account) that may be the same money. It counts in full, even if since spent, deducted or voided.`;
+  return converted
+    ? `${grant} The member also holds credit converted from this ${word}, so they may have the money twice. If the grant was for this ${word}, deduct the duplicate from the member's credit. If it was for other money, nothing needs changing; this stays listed while the converted credit lasts.`
+    : `${grant} What it may cover is held back from conversion. If the grant was for this ${word}, the member already has the credit: do not convert it, and resolve the ${word} in Xero. If it was for other money, apply the ${word} by hand in Xero; the app cannot convert it.`;
 }
 
 /** The Xero contact of each member holding backed credit, for {@link xeroCashCreditMismatches}. */

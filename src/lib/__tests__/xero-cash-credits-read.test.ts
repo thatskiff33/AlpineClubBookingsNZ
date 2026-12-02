@@ -403,6 +403,14 @@ describe("listXeroCashCreditQueue with a stubbed database (#5204)", () => {
     ]);
   });
 
+  it("still lists the queue, offering nothing to convert, when the app's credit keeps changing under the read", async () => {
+    const { XeroCashCreditBackingChangedError } = await import("@/lib/xero-cash-credit-backing");
+    h.backing.mockRejectedValueOnce(new XeroCashCreditBackingChangedError("kept changing"));
+    const open = { ...row("op-1", "contact-1", null), remainingCents: 30_000 };
+    const queue = await listXeroCashCreditQueue(queueDb([open], { lastSuccessfulSyncAt: READ_AT }, []) as never);
+    expect(queue.rows.map((r) => [r.xeroDocumentId, r.convertibleCents, r.convertLimitedBy, r.mismatches])).toEqual([["op-1", 0, "BACKING_CHANGING", []]]);
+  });
+
   it("before any refresh shows an empty queue without looking up members", async () => {
     const stub = queueDb([], null, []);
     expect(await listXeroCashCreditQueue(stub as never)).toEqual({ rows: [], refreshedAt: null });

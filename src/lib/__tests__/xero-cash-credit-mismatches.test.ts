@@ -55,8 +55,23 @@ describe("xeroCashCreditMismatches", () => {
     const [flag] = xeroCashCreditMismatches(document(30_000), fresh, contacts);
     expect(flag).toMatchObject({ kind: "EARLIER_OWN_MONEY_GRANT", cents: 30_000 });
     expect(flag!.message).toMatch(/may be the same money.*do not convert it/);
-    // Only what Xero holds beyond the converted credit, and never more than was granted.
-    expect(kinds(document(5_000), backing({ earlierOwnMoneyGrantCents: 1_000 }))).toEqual([["EARLIER_OWN_MONEY_GRANT", 1_000]]);
-    expect(kinds(document(3_000), backing({ earlierOwnMoneyGrantCents: 1_000 }))).toEqual([]);
+    expect(flag!.message).toMatch(/held back from conversion.*apply the overpayment by hand in Xero/);
+    // Never more than was granted.
+    expect(kinds(document(5_000), backing({ freeCentsByMember: new Map(), earlierOwnMoneyGrantCents: 1_000 }))).toEqual([["EARLIER_OWN_MONEY_GRANT", 1_000]]);
+  });
+
+  // #5204 delta review A: a grant approved, or still pending, around a conversion of the same money.
+  it("flags a grant beside converted credit, though Xero's balance equals the app's", () => {
+    const [flag] = xeroCashCreditMismatches(document(30_000), backing({ freeCentsByMember: new Map([["m1", 30_000]]), earlierOwnMoneyGrantCents: 30_000 }), contacts);
+    expect(flag).toMatchObject({ kind: "EARLIER_OWN_MONEY_GRANT", cents: 30_000 });
+    expect(flag!.message).toMatch(/also holds credit converted from this overpayment.*deduct the duplicate/);
+  });
+
+  it("never lists the same cents as deducted and as an earlier grant, and judges neither mid-return", () => {
+    // 3,000 converted, 1,000 of it deducted; Xero still holds all 3,000; a 1,500 grant since.
+    const deducted = backing({ freeCentsByMember: new Map([["m1", 2_000]]), deductedCents: 1_000, earlierOwnMoneyGrantCents: 1_500 });
+    expect(kinds(document(3_000), deducted)).toEqual([["APP_HOLDS_LESS", 1_000], ["EARLIER_OWN_MONEY_GRANT", 1_500]]);
+    expect(kinds(document(3_000), { ...deducted, earlierOwnMoneyGrantCents: 9_000 })).toEqual([["APP_HOLDS_LESS", 1_000], ["EARLIER_OWN_MONEY_GRANT", 2_000]]);
+    expect(kinds(document(3_000), { ...deducted, returningCents: 500 })).toEqual([]);
   });
 });

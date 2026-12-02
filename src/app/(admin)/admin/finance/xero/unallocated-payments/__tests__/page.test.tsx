@@ -205,11 +205,13 @@ describe("XeroUnallocatedPaymentsPage", () => {
         { ...QUEUE.rows[0]!, convertibleCents: 0, convertLimitedBy: "RETURNING" },
         { ...QUEUE.rows[0]!, id: "c", xeroDocumentId: "op-2", convertibleCents: 0, convertLimitedBy: "EARLIER_OWN_MONEY_GRANT", mismatches: [{ kind: "EARLIER_OWN_MONEY_GRANT", cents: 12_345, message: "Since this overpayment's date the member was granted ordinary credit that may be the same money." }] },
         { ...QUEUE.rows[0]!, id: "d", xeroDocumentId: "op-3", convertibleCents: 2_345, convertLimitedBy: "EARLIER_OWN_MONEY_GRANT" },
+        { ...QUEUE.rows[0]!, id: "e", xeroDocumentId: "op-4", convertibleCents: 0, convertLimitedBy: "BACKING_CHANGING" },
       ],
     };
     fetchMock.mockImplementation(async (url: string) => (url === "/api/admin/xero/organisation" ? json(200, { shortCode: null }) : json(200, held)));
     render(<XeroUnallocatedPaymentsPage />);
-    const [, returning, granted, partly] = await screen.findAllByRole("row");
+    const [, returning, granted, partly, changing] = await screen.findAllByRole("row");
+    expect(within(changing!).getByText(/reload to try again/)).toBeInTheDocument();
     expect(within(returning!).queryByRole("button", { name: "Convert to credit" })).not.toBeInTheDocument();
     expect(within(returning!).getByText(/being returned to it/)).toBeInTheDocument();
     expect(within(granted!).queryByRole("button", { name: "Convert to credit" })).not.toBeInTheDocument();
@@ -217,6 +219,6 @@ describe("XeroUnallocatedPaymentsPage", () => {
     expect(within(await screen.findByRole("region", { name: "Out of step with the app" })).getByRole("listitem")).toHaveTextContent(/may be the same money.*123\.45/);
     fireEvent.click(within(partly!).getByRole("button", { name: "Convert to credit" }));
     expect(within(partly!).getByLabelText("Amount ($)")).toHaveValue("23.45");
-    expect(within(partly!).getByText(/an earlier ordinary grant to this member may be the same money/)).toBeInTheDocument();
+    expect(within(partly!).getByText(/may be the same money, and it counts in full.*applies the rest by hand in Xero/)).toBeInTheDocument();
   });
 });

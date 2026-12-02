@@ -50,28 +50,35 @@ export function backedCentsXeroHolds(backing: XeroCashCreditBacking): number {
 /** Why a document cannot all be converted: credit returning to it, credit already converted, or an earlier grant. */
 export type ConversionLimit = "RETURNING" | "ALREADY_CREDIT" | "EARLIER_OWN_MONEY_GRANT";
 
+/** The finance queue's word for a row whose backing could not be read steadily ({@link XeroCashCreditBackingChangedError}). */
+export const BACKING_UNREAD = "BACKING_CHANGING" as const;
+
+/** The room to convert, and the figures the finance queue's flags read from it. */
+export interface ConversionRoom {
+  /** What may be converted now. */
+  cents: number;
+  /** What took the most recent cents off, or null when the whole balance can be converted. */
+  limitedBy: ConversionLimit | null;
+  /** Xero's balance beyond the converted credit Xero still holds: what was never converted. */
+  unconvertedCents: number;
+}
+
 /**
  * THE ROOM TO CONVERT (`INV-PAY-169`): Xero's balance on the document, less
  * the credit already converted from it that Xero still holds, less earlier
  * ordinary grants that may be the same money; none at all while credit is on
- * its way back to it. The conversion's cap and the finance queue both read it.
- * `limitedBy` names what took the most recent cents off, or null when the
- * whole balance can be converted.
+ * its way back to it, when neither side can be read as settled. The
+ * conversion's cap, the finance queue's Convert control and its flags all
+ * read it (`INV-SSOT`).
  */
-export function conversionRoom(remainingCents: number, backing: XeroCashCreditBacking | undefined): { cents: number; limitedBy: ConversionLimit | null } {
+export function conversionRoom(remainingCents: number, backing: XeroCashCreditBacking | undefined): ConversionRoom {
   const balance = Math.max(0, remainingCents);
-  if (!backing) return { cents: balance, limitedBy: null };
-  // Mid-return, Xero's balance and the app's records disagree by the slice's cents in either direction.
-  if (backing.returningCents > 0) return { cents: 0, limitedBy: "RETURNING" };
-  const afterConverted = Math.max(0, balance - backedCentsXeroHolds(backing));
-  const cents = Math.max(0, afterConverted - backing.earlierOwnMoneyGrantCents);
-  if (cents < afterConverted) return { cents, limitedBy: "EARLIER_OWN_MONEY_GRANT" };
-  return { cents, limitedBy: cents < balance ? "ALREADY_CREDIT" : null };
-}
-
-/** {@link conversionRoom}'s cents. */
-export function roomToConvertCents(remainingCents: number, backing: XeroCashCreditBacking | undefined): number {
-  return conversionRoom(remainingCents, backing).cents;
+  if (!backing) return { cents: balance, limitedBy: null, unconvertedCents: balance };
+  const unconvertedCents = Math.max(0, balance - backedCentsXeroHolds(backing));
+  if (backing.returningCents > 0) return { cents: 0, limitedBy: "RETURNING", unconvertedCents };
+  const cents = Math.max(0, unconvertedCents - backing.earlierOwnMoneyGrantCents);
+  if (cents < unconvertedCents) return { cents, limitedBy: "EARLIER_OWN_MONEY_GRANT", unconvertedCents };
+  return { cents, limitedBy: cents < balance ? "ALREADY_CREDIT" : null, unconvertedCents };
 }
 
 /** The document's slices kept changing while the backing was read; the caller tries again later. */
