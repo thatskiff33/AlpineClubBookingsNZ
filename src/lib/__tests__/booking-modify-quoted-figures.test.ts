@@ -118,7 +118,10 @@ describe("booking edit approval (#4924)", () => {
   });
 
   it.each(Object.keys(figures) as Array<keyof typeof figures>)("compares %s independently", (field) => {
-    const fresh = { ...figures, [field]: figures[field] + 1 };
+    // Cents move by one; the route (the fixture's "CARD") becomes another route.
+    const value = figures[field];
+    const fresh = { ...figures, [field]: typeof value === "number" ? value + 1 : "BANK_TRANSFER" };
+    expect(fresh[field]).not.toBe(value);
     expect(() => assertEditQuotedFigures(figures, fresh)).toThrow(EditPriceChangedError);
     try { assertEditQuotedFigures(figures, fresh); } catch (error) {
       expect(error).toMatchObject({ figures: fresh });

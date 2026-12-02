@@ -73,6 +73,7 @@ import {
 } from "@/lib/booking-batch-modification-service";
 import { workPartyEventRefusal } from "@/lib/work-party";
 import { editTotalMoneyBackCents } from "@/lib/edit-money-back";
+import type { EditQuotedRefundRoute } from "@/lib/edit-quoted-figures";
 import { readWorkPartyBookingFacts, WORK_PARTY_BOOKING_SELECT } from "@/lib/work-party-booking-facts";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import {
@@ -292,6 +293,13 @@ export interface WorkPartyCorrectionFigures {
    * reduction an unpaid ask took (`unpaidAskOffsetCents` with no method offered).
    */
   settlementMethod: BookingModificationSettlementMethod | null;
+  /**
+   * PR #5634 review (`INV-MOD-064`): where a reduction's money goes, the edit's
+   * own `quotedRefundRoute` (`editQuotedRefundRoute`, one rule). A card refund
+   * that becomes a bank-transfer hand-back moves no amount and no method, so it
+   * is bound here; "NONE" on a Remove or with nothing captured to return.
+   */
+  quotedRefundRoute: EditQuotedRefundRoute;
 }
 
 export class WorkPartyCorrectionFiguresChangedError extends Error {
@@ -346,7 +354,7 @@ export type WorkPartyCorrectionMode =
  * their sum; the unpaid-ask offset is here too.
  * Where the edit binds its options' two arms and the quoted give-back (#5516),
  * this binds what actually settles: the method and the refund, credit and
- * give-back it returns. The edit's check runs before settlement; this one after
+ * give-back it returns, and the edit's own route for the money. The edit's check runs before settlement; this one after
  * it, inside the one transaction, so a refusal rolls the settlement back
  * exactly as the dry run is rolled back. That is the second of the two routes
  * maintainers' comment D on #5149 allows.
@@ -363,6 +371,7 @@ const FIGURE_KEYS = [
   "billedToOrganiserCents",
   "refundAmountCents",
   "settlementMethod",
+  "quotedRefundRoute",
 ] as const satisfies ReadonlyArray<keyof WorkPartyCorrectionFigures>;
 
 /** What both directions take. */
@@ -571,6 +580,7 @@ async function correctWorkParty(
         billedToOrganiserCents: modified.billedToOrganiserCents,
         refundAmountCents: modified.refundAmountCents,
         settlementMethod,
+        quotedRefundRoute: modified.quotedFigures.quotedRefundRoute,
       };
       if (direction === "remove") {
         // fork triyder/AlpineClubBookingsNZ#130: the money goes one way. Anything handed back is a path the

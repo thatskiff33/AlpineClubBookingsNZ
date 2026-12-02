@@ -6,6 +6,8 @@
  */
 import { z } from "zod";
 
+import { editQuotedFiguresSchema } from "@/lib/edit-quoted-figures";
+
 const centsField = z.number().int().min(-100_000_000).max(100_000_000);
 
 // The officer's settlement choice (triyder/AlpineClubBookingsNZ#129); absent is the default (club credit,
@@ -44,6 +46,8 @@ export const workPartyCorrectionBodySchema = z.discriminatedUnion("mode", [
       billedToOrganiserCents: centsField.default(0), // absent from a dialog served before fork triyder/AlpineClubBookingsNZ#130: it is 0 on an Add
       refundAmountCents: centsField,
       settlementMethod: z.enum(["card", "credit"]).nullable(),
+      // Absent from a dialog served before PR #5634's review: any other route refuses with the fresh figures.
+      quotedRefundRoute: editQuotedFiguresSchema.shape.quotedRefundRoute.default("NONE"),
     }),
   }),
 ]).refine((body) => body.action === "add" || body.settlementMethod === undefined, {

@@ -124,7 +124,8 @@ function seedBooking(change: Record<string, unknown> = {}) {
  * What the canonical edit reports back: a 5,000c reduction, settled as given.
  * `requiresSettlementMethod` is the edit's own answer to "is there a choice":
  * true for a paid booking with cash to return, false otherwise.
- * `reductionRefundsToCard` is its answer to where a refund goes (`INV-PAY-160`).
+ * `reductionRefundsToCard` is its answer to where a refund goes (`INV-PAY-160`);
+ * `quotedFigures.quotedRefundRoute` is the edit's route for the money (`editQuotedRefundRoute`).
  */
 function edit(
   money: Partial<Record<"refundAmountCents" | "accountCreditAmountCents" | "appliedCreditGivenBackCents" | "refundedExcessCreditCents", number>>,
@@ -147,8 +148,14 @@ function edit(
     billedToOrganiserCents: 0,
     promoChangeNotApplied: null,
     bookingModificationId: "mod-1",
+    quotedFigures: { quotedRefundRoute: reductionRefundsToCard ? "CARD" : "BANK_TRANSFER" },
     ...money,
   };
+}
+
+/** The edit's route for the money on its next run (`EditQuotedFigures["quotedRefundRoute"]`). */
+function routeTo(route: EditQuotedFigures["quotedRefundRoute"]) {
+  h.modified!.quotedFigures = { quotedRefundRoute: route };
 }
 
 const common = {
@@ -422,6 +429,7 @@ describe("the correction binds every figure itself, in place of the edit's check
     billedToOrganiserCents: 0,
     refundAmountCents: 0,
     settlementMethod: "credit",
+    quotedRefundRoute: "CARD",
   };
 
   it("hands the edit no figures, on apply or on a dry run", async () => {
@@ -444,11 +452,20 @@ describe("the correction binds every figure itself, in place of the edit's check
     refundOfferCents: ["settlementMethod", "refundAmountCents"],
     creditOfferCents: ["settlementMethod", "accountCreditAmountCents"],
     appliedCreditGiveBackCents: ["appliedCreditGivenBackCents"],
+    // PR #5634 review: a card refund turning into a bank-transfer hand-back moves
+    // no amount and no method, so the route is a figure of the correction's own,
+    // from the same rule (`editQuotedRefundRoute`). A dispute hold is refused
+    // outright on the settlement's own answer (the describe below).
+    quotedRefundRoute: ["quotedRefundRoute"],
   } as const satisfies Record<keyof EditQuotedFigures, ReadonlyArray<keyof WorkPartyCorrectionFigures>>;
 
   it.each([...new Set(Object.values(BOUND_BY).flat())])("refuses a save shown another %s", async (key) => {
     const shown: WorkPartyCorrectionFigures =
-      key === "settlementMethod" ? { ...saved, settlementMethod: "card" } : { ...saved, [key]: saved[key] + 100 };
+      key === "settlementMethod"
+        ? { ...saved, settlementMethod: "card" }
+        : key === "quotedRefundRoute"
+          ? { ...saved, quotedRefundRoute: "BANK_TRANSFER" }
+          : { ...saved, [key]: saved[key] + 100 };
     await expect(
       addBookingToWorkParty({ ...common, dryRun: false, expectedFigures: shown }),
     ).rejects.toBeInstanceOf(WorkPartyCorrectionFiguresChangedError);
@@ -491,6 +508,82 @@ describe("the correction binds every figure itself, in place of the edit's check
   });
 });
 
+describe("where the money goes is bound too (PR #5634 review, INV-MOD-064)", () => {
+  /** What the officer was shown for a card refund of the whole reduction. */
+  const shownCardRefund: WorkPartyCorrectionFigures = {
+    previousFinalPriceCents: 20_000,
+    newFinalPriceCents: 15_000,
+    priceDiffCents: -5_000,
+    changeFeeCents: 0,
+    accountCreditAmountCents: 0,
+    appliedCreditGivenBackCents: 0,
+    refundedExcessCreditCents: 0,
+    additionalAmountCents: 0,
+    unpaidAskOffsetCents: 0,
+    billedToOrganiserCents: 0,
+    refundAmountCents: 5_000,
+    settlementMethod: "card",
+    quotedRefundRoute: "CARD",
+  };
+  const applyCard = (expectedFigures: WorkPartyCorrectionFigures) =>
+    addBookingToWorkParty({ ...common, settlementMethod: "card", dryRun: false, expectedFigures });
+
+  it("refuses a card refund that became a bank-transfer hand-back, though no amount or method moved", async () => {
+    edit({ refundAmountCents: 5_000 }, true, false);
+    const refused = await applyCard(shownCardRefund).then(() => null, (error: unknown) => error);
+    expect(refused).toBeInstanceOf(WorkPartyCorrectionFiguresChangedError);
+    expect((refused as WorkPartyCorrectionFiguresChangedError).actual).toEqual({
+      ...shownCardRefund,
+      quotedRefundRoute: "BANK_TRANSFER",
+    });
+    expect((refused as WorkPartyCorrectionFiguresChangedError).settlementOptions.refundTo).toBe("bank");
+  });
+
+  it("refuses a bank-transfer hand-back that became a card refund", async () => {
+    edit({ refundAmountCents: 5_000 }, true, true);
+    await expect(applyCard({ ...shownCardRefund, quotedRefundRoute: "BANK_TRANSFER" })).rejects.toBeInstanceOf(
+      WorkPartyCorrectionFiguresChangedError,
+    );
+  });
+
+  it("saves the route it showed", async () => {
+    edit({ refundAmountCents: 5_000 }, true, true);
+    expect((await applyCard(shownCardRefund)).outcome).toBe("applied");
+  });
+
+  it.each([
+    ["the options read", "HELD_FOR_DISPUTE"],
+    ["only the settlement's own re-read, after the options", "CARD"],
+  ] as const)("refuses outright a dispute hold that appeared since the dry run, seen by %s", async (_seenBy, route) => {
+    edit({ refundAmountCents: 5_000 }, true, true);
+    routeTo(route);
+    h.modified!.refundHeldForDispute = true;
+    expect(await refusal(applyCard(shownCardRefund))).toEqual({ status: 409, message: WORK_PARTY_DISPUTED_PAYMENT_MESSAGE });
+  });
+
+  it.each([
+    ["ORGANISER_CARD", "ORGANISER_BANK_TRANSFER"],
+    ["ORGANISER_BANK_TRANSFER", "ORGANISER_CARD"],
+  ] as const)("refuses an organiser's refund shown as %s that now goes %s", async (shownRoute, nowRoute) => {
+    seedBooking({ organiserSettled: true, parentBookingId: "organiser-booking" });
+    h.parent = { memberId: "organiser-1" };
+    edit({ refundAmountCents: 5_000 }, false);
+    routeTo(nowRoute);
+    const shown = { ...shownCardRefund, quotedRefundRoute: shownRoute };
+    await expect(
+      addBookingToWorkParty({ ...common, dryRun: false, expectedFigures: shown }),
+    ).rejects.toBeInstanceOf(WorkPartyCorrectionFiguresChangedError);
+  });
+
+  it("refuses a credit save whose route went from none to the card (money captured since the dry run)", async () => {
+    edit({ accountCreditAmountCents: 5_000 }, true, true);
+    const shown = { ...shownCardRefund, refundAmountCents: 0, accountCreditAmountCents: 5_000, settlementMethod: "credit" as const };
+    await expect(
+      addBookingToWorkParty({ ...common, dryRun: false, expectedFigures: { ...shown, quotedRefundRoute: "NONE" } }),
+    ).rejects.toBeInstanceOf(WorkPartyCorrectionFiguresChangedError);
+  });
+});
+
 describe("the settlement method is a checked figure", () => {
   it("refuses a save whose figures differ ONLY in the method", async () => {
     // The edit credits the same money under either label, so nothing but the
@@ -508,6 +601,7 @@ describe("the settlement method is a checked figure", () => {
       billedToOrganiserCents: 0,
       refundAmountCents: 0,
       settlementMethod: "credit",
+      quotedRefundRoute: "CARD",
     };
     const quoted = await addBookingToWorkParty({ ...common, dryRun: true });
     expect(quoted.figures).toEqual(saved);
@@ -545,6 +639,7 @@ describe("Remove from work party (fork triyder/AlpineClubBookingsNZ#130): the se
       billedToOrganiserCents: 0,
       promoChangeNotApplied: null,
       bookingModificationId: "mod-2",
+      quotedFigures: { quotedRefundRoute: "NONE" },
       ...money,
     };
   }
