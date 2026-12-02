@@ -37,24 +37,28 @@ import {
   lastErrorSuggestsStripeMayHaveRefunded,
   laterStripeRefundsCovering,
   paidAnotherWayRefusal,
-  supersededCloseFillsItsCharge,
+  supersededCloseShortfall,
+  supersededShortfallProcedure,
   tryCardAgainRefusal,
+  deadCardRefundRowKind,
   type LaterStripeRefund,
   DEAD_CARD_REFUND_CLOSED,
 } from "@/lib/card-refund-dead-row";
 import { deadRowClaimWhere, lockDeadCardRefundRow } from "@/lib/card-refund-dead-row-lock";
+import {
+  DEAD_CARD_REFUND_OTHER_BOOKING_REFUSAL,
+  DEAD_CARD_REFUND_WRONG_BUTTON_REFUSAL,
+  ORGANISER_CARD_REFUND_WRONG_BUTTON_REFUSAL,
+  SUPERSEDED_CHARGE_GAP_CLOSE_REFUSAL,
+  SUPERSEDED_PAYMENT_GAP_CLOSE_REFUSAL,
+} from "@/lib/card-refund-repair-copy";
 import { groupCardRefundXeroPromise } from "@/lib/card-refund-group-paid-another-way-xero";
-import { isOwedCardRefundOperation } from "@/lib/open-card-refund-owed";
 import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
 import { prisma } from "@/lib/prisma";
 import { readSupersededCaptureHeldBack } from "@/lib/superseded-capture-hold-back";
 import { LEGACY_GROUP_CARD_REFUND_TRY_AGAIN_REFUSAL } from "@/lib/card-refund-group-copy";
 import { legacyGroupSettlementRefundUnsentCents } from "@/lib/group-settlement-refund-plan";
-import {
-  groupSettlementIdForRefundRecoveryKey,
-  isGroupSettlementRefundRecoveryKey,
-  isOrganiserChildRefundKey,
-} from "@/lib/payment-recovery-keys";
+import { groupSettlementIdForRefundRecoveryKey } from "@/lib/payment-recovery-keys";
 import {
   applyLocalRefundAllocation,
   RefundAllocationExceedsCapturedError,
@@ -239,8 +243,8 @@ export interface DeadCardRefundRow {
  * them, for its "Nothing left owed" close - "Paid another way" never records
  * $0 (#3924 round 7, M6), and no Xero plan is read for it. One that owes
  * nothing with no such refund is left out: it still counts among the payment
- * recovery operations the stuck-states page says need reconciling, for a
- * developer.
+ * recovery operations the stuck-states page says need reconciling, and a
+ * developer closes it with the written repair's procedure B (#5268).
  */
 export async function listDeadCardRefunds(): Promise<DeadCardRefundRow[]> {
   const operations = await prisma.paymentRecoveryOperation.findMany({
@@ -263,7 +267,7 @@ export async function listDeadCardRefunds(): Promise<DeadCardRefundRow[]> {
           orderBy: [...LEDGER_ROWS_OLDEST_FIRST],
         });
   const legacyIds = operations.flatMap((operation) =>
-    isGroupSettlementRefundRecoveryKey(operation.idempotencyKey)
+    deadCardRefundRowKind(operation) === "legacy-group"
       ? [groupSettlementIdForRefundRecoveryKey(operation.idempotencyKey)]
       : [],
   );
@@ -286,10 +290,11 @@ export async function listDeadCardRefunds(): Promise<DeadCardRefundRow[]> {
     | { kind: "legacy-group"; owed: null; refundPlan: Prisma.JsonValue | null }
   );
   const listed = operations.flatMap((operation): ListedDeadCardRefund[] => {
-    if (isOrganiserChildRefundKey(operation.idempotencyKey)) {
+    const rowKind = deadCardRefundRowKind(operation);
+    if (rowKind === "organiser-child") {
       return [{ operation, kind: "organiser-child", owedCents: operation.amountCents, later: [], owed: null }];
     }
-    if (isGroupSettlementRefundRecoveryKey(operation.idempotencyKey)) {
+    if (rowKind === "legacy-group") {
       const settlement = settlementById.get(groupSettlementIdForRefundRecoveryKey(operation.idempotencyKey));
       return [{
         operation,
@@ -300,7 +305,7 @@ export async function listDeadCardRefunds(): Promise<DeadCardRefundRow[]> {
         refundPlan: settlement?.refundPlan ?? null,
       }];
     }
-    if (!isOwedCardRefundOperation(operation)) return [];
+    if (rowKind !== "charge-backed") return [];
     const owed = deadCardRefundStillOwed(operation.payment, operation.id);
     const later = owed.owedCents === 0 ? laterStripeRefundsCovering(operation.payment, operation.id) : [];
     // #4368 review C: with nothing owed and no Stripe refund the attribution gives this row, there is nothing to settle here.
@@ -400,7 +405,8 @@ function paidAnotherWayReason(bookingId: string, paidBack: PaidBackChoice, rest:
  * A superseded intent's refund closes only while what it owes is exactly what
  * its transaction still holds, so the whole of it lands there and the
  * transaction reads fully refunded (#3924 round 4, M7). Anything else is a
- * state the close cannot make true; a developer reconciles it.
+ * state the close cannot make true: the written repair's procedure A, or C
+ * where the payment rather than the charge is short (#5268).
  */
 async function assertSupersededCloseFillsItsTransaction(
   tx: Prisma.TransactionClient,
@@ -413,10 +419,12 @@ async function assertSupersededCloseFillsItsTransaction(
         select: { paymentId: true, amountCents: true, refundedAmountCents: true },
       })
     : null;
-  // #4368 review R2 (`INV-SSOT`): the one rule (`supersededCloseFillsItsCharge`), which "Try the card again" reads too.
-  if (!supersededCloseFillsItsCharge(transaction, operation.paymentId, owed)) {
+  // #4368 review R2, #5268 delta review 1 (`INV-SSOT`): the one classification (`supersededCloseShortfall`),
+  // which the row's hint and procedure A read too, so the refusal names the procedure they name.
+  const procedure = supersededShortfallProcedure(supersededCloseShortfall(transaction, operation.paymentId, owed));
+  if (procedure !== null) {
     throw new CardRefundPaidAnotherWayError(
-      "This superseded payment's refund no longer matches what its charge still holds, so it cannot be closed here. Ask a developer to reconcile it.",
+      procedure === "C" ? SUPERSEDED_PAYMENT_GAP_CLOSE_REFUSAL : SUPERSEDED_CHARGE_GAP_CLOSE_REFUSAL,
       409,
     );
   }
@@ -486,11 +494,11 @@ export async function closeCardRefundPaidAnotherWay(
     // `lock(1)`, the row re-read, then (C1) the payment row before the payment is read (`lockDeadCardRefundRow`, #4368 review D).
     // The record and its line are read by the booking (the census loads both by it), so the payment's booking must be the row's.
     const { operation, payment, booking } = await lockDeadCardRefundRow(tx, input.operationId, {
-      notOwedKind: "This is not a card refund that can be closed here.",
-      organiserChild: "This refund comes out of the group organiser's card payment, so it cannot be closed here. Ask a developer to reconcile it.",
+      notOwedKind: DEAD_CARD_REFUND_WRONG_BUTTON_REFUSAL,
+      organiserChild: ORGANISER_CARD_REFUND_WRONG_BUTTON_REFUSAL,
       closed: DEAD_CARD_REFUND_CLOSED,
       notGivenUp: "This card refund is still being retried, so it cannot be closed yet.",
-      otherBooking: "This card refund's payment belongs to another booking, so it cannot be closed here. Ask a developer to reconcile it.",
+      otherBooking: DEAD_CARD_REFUND_OTHER_BOOKING_REFUSAL,
     });
     const owed = deadCardRefundStillOwed(payment, operation.id);
     const { ownCents, owedCents, unsentTransactionIds, unsent } = owed;
@@ -525,12 +533,6 @@ export async function closeCardRefundPaidAnotherWay(
       }
       // F3: never capped below its own unsent amount, and never for nothing -
       // either would read the transaction refunded when it is not.
-      if (ownCents === 0 || owedCents !== ownCents) {
-        throw new CardRefundPaidAnotherWayError(
-          "This superseded payment's refund no longer matches what its payment still holds, so it cannot be closed here. Ask a developer to reconcile it.",
-          409,
-        );
-      }
       await assertSupersededCloseFillsItsTransaction(tx, operation, { ownCents, owedCents });
     }
     // F4 / round 6: decided before the record, whose key carries the answer;
