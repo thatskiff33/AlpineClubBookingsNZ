@@ -7919,7 +7919,7 @@ pass under their own key.
 | `lockMemberCreditLedger(memberId)` | first statement of the approval transaction, as every adjustment's |
 | Request re-read and status checks | under the member key |
 | `lockXeroCashCreditDocument(id)` | after them, the last key taken; a new keyspace, one site |
-| Cap | under both keys: `loadXeroCashCreditBacking` reads every lot and slice on the document, whichever member holds it; a slice whose allocation was stamped after the read began counts as unallocated |
+| Cap | under both keys: `loadXeroCashCreditBacking` reads every lot and slice on the document, whichever member holds it, the slices before and after the lots until both reads agree; a slice whose allocation was stamped after the read began counts as unallocated; approved and pending own-money grants are held back |
 | Claim | the request's guarded PENDING -> APPROVED `updateMany`, then the backed lot; no Xero operation is queued |
 
 No global or lodge key (`INV-LOCK-001`): nothing here changes a booking or
@@ -7936,6 +7936,18 @@ inventory (`INV-LOCK-003` registers only global-key sites). Proved against real
 PostgreSQL by `xero-cash-credit-conversion-race.realdb.test.ts`: two approvals
 at once that fit, two that do not (one is refused, nothing is over-converted),
 and an approval that waits while another transaction holds the document key.
+
+**An own-money grant against a conversion** (delta review A). A "Member's own
+money" grant's request and approval read, under the same
+`lockMemberCreditLedger(memberId)` they already take first, whether the
+member's contact has converted credit (`assertOwnMoneyGrantNotConverted`), and
+refuse if so; a conversion's request and approval read approved and pending
+own-money grants under that key before its document key. The document's
+contact must be the member's linked contact, which is unique, so both writers
+always take the same member key and one of them sees the other. No new key, no
+new order, no new participant. Proved by
+`xero-cash-credit-own-money-grant.realdb.test.ts`, including both approvals
+queued behind a held member key: at most one succeeds.
 
 ## A request for released credit: the recovery claim, and one global-key close (#4253)
 

@@ -1244,6 +1244,8 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
   longer matches them (another order across the deploy, a hand-back in
   between) is refused before any write (`assertPlanKeepsCommittedSlices`):
   the operation fails visibly, never allocating a second lot beside it.
+- Noteless officer deductions write down lots with neither note nor document,
+  oldest first (`freeCreditLots`, #5204): a deducted lot is never drawn.
 
 ## INV-PAY-024
 
@@ -4786,31 +4788,32 @@ and what the primary invoice bills), **`INV-PAY-136`** (the edit's claim),
 (what finance sees), **`INV-INT-045`** (an officer's deduction).
 
 - **A Xero overpayment or prepayment becomes member credit only through the
-  two-person adjustment, capped by Xero's balance, with no credit note**
-  (#5204; owner, 17 Nov 2026).
-- **The request** names the document (`xeroCashCreditId`) and no grant
-  account. Finance edit makes it; the document's contact must be the member's
-  linked Xero contact and its currency the club's. A queue item with no linked
-  member cannot be converted.
-- **Approval** needs a different admin. It reads the document from Xero before
-  its transaction; a failed read changes nothing. Under the member's credit key
-  and then the document's key (`lockXeroCashCreditDocument`), it refuses more
-  than Xero's balance less the credit already converted from the document that
-  Xero still holds (`backedCentsXeroHolds`). An allocation recorded after the
-  read counts as still in that balance, and nothing is converted while credit
-  from the document is still returning. It writes one backed lot and queues no
-  Xero operation.
-- **A deduction may take backed credit** (owner decision 3): last, after
-  unbacked and credit-note credit, as a negative row stamped with the document;
-  nothing goes to Xero. Cents still returning are not deductible, and one
-  request never both corrects a credit note and takes backed credit.
-- **Out of step is shown, never fixed**
-  (`xero-cash-credit-mismatches.ts`): the app holding less than Xero after a
-  deduction; Xero holding less than the app, a zero balance included; backed
-  credit held by a member on another Xero contact after a merge.
-- **No expiry, no pay-out.** Member credit never expires and the app has no
-  path that pays credit out, so backed credit leaves only by a spend, a
-  deduction or a merge.
-- Pinned by `member-credit.test.ts`, `admin-member-credit-routes.test.ts`,
-  `admin-credit-deduction-plan.test.ts`, `xero-cash-credit-mismatches.test.ts`
-  and `xero-cash-credit-conversion-race.realdb.test.ts`.
+  two-person adjustment, capped, with no credit note** (#5204; owner, 17 Nov
+  2026).
+- **The request** names the document (`xeroCashCreditId`), no grant account.
+  Finance edit; the document's contact must be the member's linked contact,
+  its currency the club's.
+- **Approval** needs a different admin and reads the document from Xero first;
+  a failed read changes nothing. Under the member's credit key, then the
+  document's (`lockXeroCashCreditDocument`), it refuses more than
+  `conversionRoom`: Xero's balance, less converted credit Xero still holds,
+  less earlier own-money grants; none while credit is returning. It writes one
+  backed lot and queues nothing.
+- **Earlier grants** (`xero-cash-credit-earlier-grants.ts`): every approved or
+  pending "Member's own money" or account-less grant to the contact's member
+  on or after the document's date counts in full. No override: other money is
+  applied by hand in Xero. Under the member's key, an own-money grant is
+  neither requested nor approved once the contact has converted credit.
+- **A deduction may take backed credit** (owner decision 3): last, as a row
+  stamped with the document; nothing goes to Xero. Returning cents are not
+  deductible; one request never both corrects a note and takes backed credit.
+- **Out of step is shown, never fixed** (`xero-cash-credit-mismatches.ts`,
+  from `conversionRoom`): app less than Xero after a deduction; Xero less
+  than the app, zero included; credit on another contact after a merge; an
+  earlier grant beside the held-back or converted cents.
+- **No expiry, no pay-out**: backed credit leaves only by spend, deduction or
+  merge.
+- Pinned by `member-credit.test.ts`, `admin-credit-deduction-plan.test.ts`,
+  `xero-cash-credit-mismatches.test.ts`,
+  `xero-cash-credit-conversion-race.realdb.test.ts` and
+  `xero-cash-credit-own-money-grant.realdb.test.ts`.

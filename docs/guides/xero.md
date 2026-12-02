@@ -435,13 +435,38 @@ member's account credit, so the member can spend it on bookings in the app:
    **Manual Credit Approvals** or on the member's **Account Credit** card,
    where it shows as "From a Xero overpayment (no credit note)".
 3. On approval the app reads the document from Xero again and refuses more
-   than Xero still holds, less any credit already converted from it. No credit
-   note is raised: the money is already in Xero. When the member spends the
-   credit, the app applies the overpayment to the booking's invoice.
+   than Xero still holds, less any credit already converted from it and any
+   earlier grant held back (below). No credit note is raised: the money is
+   already in Xero. When the member spends the credit, the app applies the
+   overpayment to the booking's invoice.
 
 A row whose contact is not linked to a member says **Link the contact to a
 member to convert** instead; link the member's Xero contact first. A document
-in another currency cannot be converted.
+in another currency cannot be converted. While credit from a document is
+**being returned to it** after a cancellation, nothing is offered: convert it
+once the return has finished.
+
+**Money already given as ordinary credit.** Before conversion existed, the
+only way to give a member their own money back was an ordinary grant under
+"Member's own money", which raises a credit note. Nothing links that grant to
+the overpayment, so the app cannot tell a grant for this payment from one for
+other money. It treats as possibly the same money every "Member's own money"
+grant (or a grant from before grants named an account) to the member linked
+to the document's contact, approved or still waiting for approval, made on or
+after the document's date. Such a grant counts in full, even if it was since
+spent, deducted or voided. That much of the document is held back from
+conversion, and the page lists it under **Out of step with the app**.
+
+- If the grant was for this payment, the member already has the credit: do
+  not convert the document, and resolve it in Xero.
+- If the grant was for other money, the app cannot release the hold: apply
+  the document by hand in Xero, as before.
+
+The other order is refused: once a member has credit converted from one of
+their documents, a "Member's own money" grant for them can be neither asked
+for nor approved. If it was for that payment, reject it. If it is for other
+money that Xero holds as an overpayment or prepayment, convert that instead;
+otherwise apply it by hand in Xero.
 
 **Out of step with the app.** Above the table the page lists each document
 whose credit in the app no longer matches Xero:
@@ -452,7 +477,13 @@ whose credit in the app no longer matches Xero:
   by hand in Xero, or nothing left at all): check it in Xero before the member
   spends that credit;
 - the credit now belongs to a member on **another Xero contact**, for example
-  after merging two members: Xero will not apply it to that member's invoices.
+  after merging two members: Xero will not apply it to that member's invoices;
+- an **earlier ordinary grant may be the same money** (above): if the member
+  also holds credit converted from the document, and the grant was for it,
+  deduct the duplicate from the member's credit.
+
+The flags wait while credit is being returned to a document, and after a
+booking's use of it changes until the next refresh.
 
 Each entry clears by itself once Xero and the app agree again at a refresh.
 

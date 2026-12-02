@@ -5212,15 +5212,32 @@ show it as "From a Xero overpayment (no credit note)".
 transaction opens; a failed read refuses the approval and changes nothing. In
 the transaction, after the member's credit-ledger key, the document's own
 advisory key (`lockXeroCashCreditDocument`) serialises every approval of that
-document, even for two members after a merge, and the cap is checked under it:
-Xero's balance now, less the credit already converted from the document that
-Xero still holds. That figure is `backedCentsXeroHolds`
-(`xero-cash-credit-backing.ts`): the free credit of every lot the document
-backs, plus cents a booking holds that Xero has not yet allocated; an
-allocation recorded after the read began counts as still in the balance.
-Nothing is converted while credit from the document is on its way back after a
-cancel: the return deletes the allocation in Xero before it records that, so
-for a moment Xero's balance includes cents the app counts nowhere. The
+document, even for two members after a merge, and the cap is checked under it.
+The cap is `conversionRoom` (`xero-cash-credit-backing.ts`), the one rule the
+queue's Convert control and its flags read too: Xero's balance now, less the
+credit already converted from the document that Xero still holds
+(`backedCentsXeroHolds`: the free credit of every lot the document backs, plus
+cents a booking holds that Xero has not yet allocated; an allocation recorded
+after the read began counts as still in the balance), less earlier ordinary
+grants that may be the same money (below). It is none while credit from the
+document is on its way back after a cancel: the return deletes the allocation
+in Xero before it records that, so for a moment Xero's balance includes cents
+the app counts nowhere. The loader reads the document's slices before and
+after its lots and reads again until the two agree, so a return clearing
+between them is never missed; if they keep changing, the approval is refused
+and the queue shows the row as changing.
+
+**Earlier own-money grants** (the 22 Nov 2026 acceptance item,
+`xero-cash-credit-earlier-grants.ts`). Nothing links an ordinary "Member's
+own money" grant to the overpayment it repaid, so every such grant, or one
+from before grants named an account, approved or pending, to the member
+linked to the document's contact on or after the document's date counts in
+full against the document and is held back from conversion. There is no
+in-app override (lane decision, 2 Dec 2026): for other money, finance applies
+the document by hand in Xero. The other order is refused at source: under the
+member's credit-ledger key, the key a conversion takes first, an own-money
+grant is neither requested nor approved while the contact has credit
+converted from a document dated on or before today. The
 document's contact must still be the member's linked contact. Approval writes
 one positive lot stamped with the document and queues nothing for Xero.
 
@@ -5229,9 +5246,12 @@ whose credit disagrees with Xero (`xero-cash-credit-mismatches.ts`, from the
 same backing figure and the last refresh): the app holding less than Xero
 after a deduction; Xero holding less than the app, refunded, voided or applied
 by hand in Xero, a zero balance included, and such a document stays listed;
-and backed credit held by a member whose Xero contact is not the document's,
-after a member merge, which Xero will not allocate. The two balance checks
-wait for a refresh taken after the document's slices last changed; a refresh
+backed credit held by a member whose Xero contact is not the document's,
+after a member merge, which Xero will not allocate; and an earlier own-money
+grant that may be the same money as the held-back balance or as converted
+credit the member still holds, never counting cents already listed as
+deducted. The balance checks wait while credit is returning, and for a
+refresh taken after the document's slices last changed; a refresh
 stamps a document it still finds at zero too, so a zero balance is never left
 stale behind a later spend. Nothing is corrected automatically; each clears when Xero and the app agree again.
 
@@ -5319,6 +5339,26 @@ request that would both correct a credit note and take backed credit is
 refused, because cancelling that correction would hand the backed cents back
 as unbacked credit. Cents held on a booking do not stop a deduction of the
 member's other credit.
+
+**A noteless deduction writes unbacked lots down** (#5204 review,
+`admin-credit-noteless-deductions.ts`). An officer's deduction of unbacked
+credit is a negative row with no note and no document. `freeCreditLots`
+takes the member's net of those rows off their lots with neither a note nor a
+document, oldest first, after slices, with a retried booking's own slices set
+aside as for a backed deduction. Before, a deducted lot still read free, and
+the planner, drawing oldest first, could mint a note from it ahead of a backed
+lot, stranding the overpayment. Every member's free lots change with it:
+where an old deduction overlapped unbacked credit, the engine now draws the
+next lot (an existing note, say) instead of minting a new one.
+
+**A card invoice operation waits for a return.** A card booking's invoice
+operation runs the applied-credit allocation itself. When that allocation
+only has to wait (an overpayment return on the payment is unfinished), the
+outbox's run (`allocationWaitReturnsToQueue`) keeps its outcome on the row
+and is given back to PENDING instead of failing; the next pass replays
+against the linked invoice, allocates, and completes with the kept outcome.
+A run whose payment write or invoice email failed, or an officer's inline
+retry, still fails as before.
 
 **A refusal stops for finance** (`INV-PAY-168`, `xero-cash-credit-refusal.ts`).
 A return Xero refuses with a 400 fails the operation: a lock date or closed
