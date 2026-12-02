@@ -14,10 +14,9 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
 import {
-  ForbiddenSaveError,
+  saveRefusalFromResponse,
   useSectionEditState,
 } from "@/hooks/use-section-edit-state";
-import { apiRefusalFromResponse } from "@/lib/api-error-message";
 import {
   AdminViewOnlySectionBanner,
   ViewOnlyActionButton,
@@ -160,10 +159,7 @@ export function MemberGuestSettingsCard({
           openMemberSearchIncludesMinors: draft.openMemberSearchIncludesMinors,
         }),
       });
-      if (!res.ok) {
-        if (res.status === 403) throw new ForbiddenSaveError();
-        throw await apiRefusalFromResponse(res, SAVE_FALLBACK);
-      }
+      if (!res.ok) throw await saveRefusalFromResponse(res, SAVE_FALLBACK);
       return toDraft((await res.json()) as SettingsPayload);
     },
     successMessage: "Member guest settings saved",

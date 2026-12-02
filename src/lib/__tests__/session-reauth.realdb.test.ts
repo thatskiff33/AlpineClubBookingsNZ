@@ -89,7 +89,7 @@ let reauth: typeof import("@/lib/session-reauth");
     }, 60_000);
 
     async function mint() {
-      return reauth.createSessionReauthChallenge(MEMBER_A);
+      return reauth.createSessionReauthChallenge(MEMBER_A, "TOTP");
     }
 
     it("lets one of two concurrent consumes succeed", async () => {

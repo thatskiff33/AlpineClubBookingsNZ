@@ -20,6 +20,7 @@ import {
 } from "@/components/admin/view-only-action";
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
 import {
+  loadRefusalFromResponse,
   saveRefusalFromResponse,
   useSectionEditState,
 } from "@/hooks/use-section-edit-state";
@@ -36,12 +37,14 @@ import {
 import {
   apiErrorMessageFromBody,
   ApiRefusalError,
-  apiRefusalFromResponse,
   readApiObjectOrNull,
 } from "@/lib/api-error-message";
 
 const LOAD_FALLBACK = "Failed to load password policy";
 const SAVE_FALLBACK = "Failed to save password policy";
+// A bare 403 on the load: a sentence about viewing, not the raw word (#5347).
+export const PASSWORD_POLICY_VIEW_FORBIDDEN_REASON =
+  "Your admin role cannot view the password policy. Support view access is required. Refresh the page to see the latest permissions.";
 
 // Self-contained password-policy card for the Login & Security page (epic #2030,
 // child #2033; edit-gated in #2103). Kept fully independent — it loads and saves
@@ -130,7 +133,7 @@ export function PasswordPolicyCard() {
         credentials: "same-origin",
         signal,
       });
-      if (!response.ok) throw await apiRefusalFromResponse(response, LOAD_FALLBACK);
+      if (!response.ok) throw await loadRefusalFromResponse(response, LOAD_FALLBACK, PASSWORD_POLICY_VIEW_FORBIDDEN_REASON);
       return policyFrom(response, LOAD_FALLBACK);
     },
     save: async (draft) => {
@@ -210,7 +213,7 @@ export function PasswordPolicyCard() {
           <div className="flex items-start gap-3">
             <KeyRound className="mt-0.5 h-5 w-5 shrink-0 text-muted-foreground" />
             <div className="min-w-0 flex-1">
-              <CardTitle {...section.titleProps} className="text-base">Password policy</CardTitle>
+              <CardTitle headingLevel={2} {...section.titleProps} className="text-base">Password policy</CardTitle>
               <CardDescription className="mt-1">
                 Set the minimum length and required character types for member
                 passwords. Rules apply the next time a member sets or changes their

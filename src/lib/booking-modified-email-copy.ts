@@ -79,18 +79,73 @@ export function organiserBilledSentence(amount: string, when: "saved" | "quote" 
 }
 
 /**
- * #5288 (`INV-PAY-163`, owner decision 28 Nov 2026): the Internet Banking ask
- * of a "Booking Modified" email, ONE wording for the HTML email and its
- * admin-editable body. An increase billed on the primary invoice the edit
- * raises (`asksAmountNowDue`) asks for the whole amount now due, and says it
- * replaces any earlier ask: two edits before that invoice links would
- * otherwise ask $50, then $100, when $100 is due. Every other Internet Banking
- * increase has its own supplementary invoice, so it is asked as an addition.
+ * #5528 (`INV-PAY-170`): what the member is told while a linked Internet Banking
+ * change's supplementary invoice is still to be raised. ONE wording for the
+ * "Booking Modified" email (`internetBankingAskNote`) and the booking page's
+ * Internet Banking card, so the two cannot drift.
  */
-export function internetBankingAskSentence(amount: string, asksAmountNowDue: boolean): string {
-  return asksAmountNowDue
-    ? `The amount now due on this booking is ${amount} by Internet Banking. This replaces any earlier amount we asked for.`
-    : `An additional Internet Banking payment of ${amount} is required.`;
+export const CHANGE_INVOICE_FOLLOWS_SENTENCE = "A separate invoice for this change will follow.";
+
+/**
+ * #5528 (`INV-PAY-170`): the change's invoice email, to a member who paid the
+ * amount the "Booking Modified" email asked for before the invoice was raised.
+ * That email gave the amount and the reference, so an early payer must not be
+ * asked to pay twice. One wording for the HTML email and its default body.
+ */
+export const CHANGE_INVOICE_ALREADY_PAID_SENTENCE =
+  "If you have already paid this amount using the payment reference, you do not need to pay again.";
+
+/**
+ * #5528 (`INV-PAY-170`): the booking page's label for each change's
+ * supplementary invoice once Xero has raised it. Every one the booking has had
+ * is listed, so it names "a change", not "this" one.
+ */
+export const CHANGE_INVOICE_LABEL = "Invoice for a change";
+
+/**
+ * #5528 review: beside those invoices on the booking page, whose "Amount due"
+ * is the primary invoice's alone. Whether a change invoice is paid is Xero's
+ * to say, so the member is told how they relate rather than shown a status.
+ */
+export const CHANGE_INVOICES_BILLED_SEPARATELY_SENTENCE =
+  "Invoices for changes are billed separately from the amount due above. If you have already paid one using the payment reference, you do not need to pay it again.";
+
+/**
+ * THE INTERNET BANKING ASK of a "Booking Modified" email, ONE wording for the
+ * HTML email and its admin-editable body: the figure, which invoice bills it,
+ * the bank reference, and that reconciliation confirms it. Plain text; the
+ * HTML edge escapes it.
+ *
+ * #5288 (`INV-PAY-163`, owner decision 28 Nov 2026): an increase billed on the
+ * primary invoice the edit raises (`asksAmountNowDue`) asks for the whole
+ * amount now due, and says it replaces any earlier ask: two edits before that
+ * invoice links would otherwise ask $50, then $100, when $100 is due.
+ *
+ * #5528 (`INV-PAY-170`, owner decision 27 Nov 2026, "invoice to follow"):
+ * every other Internet Banking increase is billed on a supplementary invoice of
+ * its own, which does not exist yet when this email goes (the outbox raises it
+ * after commit). The email says a separate invoice will follow and names no
+ * invoice number: the primary invoice's number, which it used to quote, is
+ * usually already paid. `sendBookingChangeInvoiceEmail` sends the new number
+ * once Xero has it. The bank reference stays the booking's. While the club
+ * has Xero switched off (`isXeroInvoicingEnabled`) the invoice is not
+ * promised and the email asks by the reference alone: it is raised only if the
+ * club is still connected to Xero, and its notice then says an early payer
+ * need not pay again (`CHANGE_INVOICE_ALREADY_PAID_SENTENCE`).
+ */
+export function internetBankingAskNote(params: {
+  amount: string;
+  asksAmountNowDue: boolean;
+  paymentReference?: string | null;
+  /** Xero is on, so the change's own invoice will be raised and sent (#5528 review). */
+  changeInvoiceFollows: boolean;
+}): string {
+  const addition = `An additional Internet Banking payment of ${params.amount} is required.`;
+  const ask = params.asksAmountNowDue
+    ? `The amount now due on this booking is ${params.amount} by Internet Banking. This replaces any earlier amount we asked for. A Xero invoice and payment reference will be used for payment.`
+    : params.changeInvoiceFollows ? `${addition} ${CHANGE_INVOICE_FOLLOWS_SENTENCE}` : addition;
+  const reference = params.paymentReference ? ` Payment reference: ${params.paymentReference}.` : "";
+  return `${ask}${reference} Xero reconciliation confirms the payment before it is treated as paid.`;
 }
 
 /**

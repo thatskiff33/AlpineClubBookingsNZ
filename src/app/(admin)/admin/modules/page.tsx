@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { MODULE_KEYS, type ModuleKey, type ModuleSettingsValues } from "@/config/modules";
 import { useActionAttention } from "@/hooks/use-scroll-to-feedback";
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
+import { getAdminPage } from "@/lib/admin-hubs";
 import {
   ADMIN_FORBIDDEN_SAVE_REASON,
   AdminViewOnlySectionBanner,
@@ -234,6 +235,7 @@ export default function AdminModulesPage() {
     return (
       <div>
         {viewOnlyBanner}
+        <h1 className="sr-only">{getAdminPage("modules").label}</h1>
         <div className="flex min-h-[320px] items-center justify-center">
           <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
         </div>
@@ -247,7 +249,7 @@ export default function AdminModulesPage() {
       <div ref={pageRef} className="space-y-8">
       <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
         <div>
-          <h1 className="text-2xl font-bold text-foreground">Modules</h1>
+          <h1 className="text-2xl font-bold text-foreground">{getAdminPage("modules").label}</h1>
           <p className="mt-1 max-w-3xl text-sm text-muted-foreground">
             Turn optional club modules on or off. These toggles are the single
             control for whether a module is available across the site.

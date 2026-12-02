@@ -1,6 +1,7 @@
 import { stripePaymentAlertSampleValue } from "@/lib/email-message-stripe-payment-samples";
 import { bookingChangeSampleValue } from "@/lib/email-message-booking-change-samples";
 import { EXTERNAL_ALERT_REQUIRED_TOKENS, EXTERNAL_ALERT_TOKENS, EXTERNAL_ALERT_TRIGGERS, externalAlertSampleValue } from "@/lib/email-message-external-alerts";
+import { INVOICE_NOTICE_REQUIRED_TOKENS, INVOICE_NOTICE_TRIGGERS } from "@/lib/email-message-invoice-notices";
 import { SERVER_VERSION_PAUSE_SUMMARY } from "@/lib/servernz-api-version";
 import {
   EMAIL_AUDIT_DEFAULTS,
@@ -356,9 +357,7 @@ const REQUIRED_TEMPLATE_TOKENS: Partial<Record<EmailAuditTemplateName, string[]>
   "refund-request-approved": ["refundSentence"],
   // #3956: the sentence that says whose card the money goes to, and for whom.
   "group-organiser-joiner-refund": ["refundSentence"],
-  "group-organiser-extra-invoice": [
-    "joinerName", "changeSummary", "additionalAmount", "xeroInvoiceNumber",
-  ],
+  ...INVOICE_NOTICE_REQUIRED_TOKENS,
   // INV-AUTH-015: a template that carries a single-use link (sign-in, reset,
   // verification, invitation, pay…) also requires that link's whole value, read
   // from TOKEN_LINK_TEMPLATES in src/lib/email-token-links.ts, so it is not
@@ -1112,11 +1111,7 @@ const TEMPLATE_TRIGGER_METADATA: Partial<
     frequency:
       "Once per approved appeal, beside the joiner's approval email; withheld when the admin chose not to notify, or the organiser is the joiner",
   },
-  "group-organiser-extra-invoice": {
-    triggerSummary:
-      "A change increased the cost of a place in an organiser-paid Internet Banking group, and an extra invoice was raised to the organiser (#4299)",
-    frequency: "Once per extra invoice, to the organiser; scoped to the organiser's booking",
-  },
+  ...INVOICE_NOTICE_TRIGGERS,
   "group-join-settled": {
     triggerSummary:
       "Organiser settled a joiner's spot as part of a combined group payment",

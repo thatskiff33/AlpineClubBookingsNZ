@@ -128,6 +128,7 @@
 }
 
 .display-lodge-name {
+  margin: 0;
   font-size: 3.6vmin;
   font-weight: 800;
   line-height: 1.05;
@@ -699,6 +700,14 @@
 }
 .display-rules-body { font-size: 2vmin; color: var(--display-muted); }
 .display-rules-body p { margin: 0 0 1vmin; }
+/* An author's headings arrive nested under the card's h2 title, as h3 to h6
+ * (#5345): one quiet size, a step above the body text. */
+.display-rules-body :is(h3, h4, h5, h6) {
+  margin: 1.2vmin 0 0.6vmin;
+  font-size: 2.1vmin;
+  font-weight: 700;
+  color: var(--display-ink);
+}
 .display-rules-body ul {
   margin: 0;
   padding: 0;

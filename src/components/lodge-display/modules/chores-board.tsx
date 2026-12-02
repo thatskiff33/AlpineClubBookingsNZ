@@ -39,9 +39,9 @@ export function ChoresBoard({
 
   return (
     <div className="display-chores-board display-card">
-      <h4 className="display-card-title">
+      <h2 className="display-card-title">
         <span className="display-card-icon">✔</span>Chores
-      </h4>
+      </h2>
       {[...byDate.entries()].map(([date, chores]) => (
         <div key={date} className="display-chores-day">
           <span className="display-chores-date">

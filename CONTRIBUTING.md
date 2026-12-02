@@ -387,11 +387,11 @@ the owner's checklist for rebuilding it.
 
 | Required check | Status | Job | What it gates |
 | --- | --- | --- | --- |
-| `verify` | applied | `ci.yml` → `verify` | knip, PR-body gates and the other cheap checks itself, then one fail-closed same-attempt poll of four independent full-suite test shards (#3431), the `Typecheck`, `Lint` and `Production build` jobs (#4425) and `Real-PostgreSQL suites (all)` (`realdb-all`, every `*.realdb.test.ts` file against one Postgres service; #4907, owner decision 11 Nov 2026). None of those jobs is a required context itself; a failed, cancelled, timed-out, skipped or missing one fails `verify`. It no longer runs the dependency audit (#2946) |
+| `verify` | applied | `ci.yml` → `verify` | knip, PR-body gates and the other cheap checks itself, then one fail-closed same-attempt poll of four independent full-suite test shards (#3431), the `Typecheck`, `Lint` and `Production build` jobs (#4425) and the four `Real-PostgreSQL suites (n/4)` shards (`realdb-all`, every `*.realdb.test.ts` file, each shard its share against its own Postgres service; #4907, owner decision 11 Nov 2026; split in #5670). None of those jobs is a required context itself; a failed, cancelled, timed-out, skipped or missing one fails `verify`. It no longer runs the dependency audit (#2946) |
 | `Migration drift check` | applied | `ci.yml` → `migration-drift` | migrations reproduce `schema.prisma`; real-Postgres lock harnesses. On a pull request that changes nothing in `CHANGE_SCOPES.migrations` (`scripts/ci/change-scope.mjs`), its migration-only steps skip (drift, partial indexes, two migration tests; a step-level skip, #4425). Every real-Postgres proof that imports app code still runs |
 | `Data migration verification` | applied | `ci.yml` → `data-migration-verification` | data-rewriting migrations against realistic pre-state; its two migration-only proofs skip like `Migration drift check`, and the school naming races always run (#4425) |
 | `Static analysis gate` | applied | `ci.yml` → `static-analysis` | Semgrep: four registry packs **plus** `.semgrep/rules/**` and their fixtures |
-| `Playwright E2E` | applied | `e2e.yml` → `playwright` | the browser suite: runs shard 1 and fails closed unless `E2E shard (2/3)`/`(3/3)` pass (#4397) |
+| `Playwright E2E` | applied | `e2e.yml` → `playwright` | the browser suite: runs shard 1 and fails closed unless `E2E shard (2/4)`, `(3/4)` and `(4/4)` pass (#4397; four shards since #5671) |
 | `E2E multi-lodge` | applied | `e2e.yml` → `multi-lodge` | the multi-lodge browser suite (#4397: waits for the run's image and database in a step, never `needs:`) |
 | `Secret scan (gitleaks)` | applied | `ci.yml` → `secret-scan` | the PR's own commits, `main`'s history including merge commits, and the checked-out tree (#2686) |
 | `Image security gate (Trivy CRITICAL)` | applied | `ci.yml` → `docker-image-security` | CRITICAL image vulnerabilities. HIGH stays advisory (#2686). On a pull request it builds and scans only when dependencies, `patches/`, the Dockerfile, a compose file, `.dockerignore`, `.trivyignore` or the workflow changed; every push scans (#4425, owner decision). The same job checks that the browser bundle carries the version and not the nonce seed, so a change to `next.config.ts`, `src/instrumentation-client.ts`, `src/lib/app-version.ts` or the release-nonce modules also builds it on a pull request (#5262). The full list is `CHANGE_SCOPES.image` in `scripts/ci/change-scope.mjs` |
@@ -426,15 +426,16 @@ gets a runner.
 
 | Gate | Runner queue | Longest job limit | Total wait | Gate job's limit |
 | --- | --- | --- | --- | --- |
-| `verify` | 60 | 45 (`Test shard`; `Real-PostgreSQL suites (all)` is 45) | 110 | 130 |
-| `Playwright E2E`, shards 2-3 | 25 | 45 (`E2E shard`) | 75 | 165 |
+| `verify` | 60 | 45 (`Test shard`; `Real-PostgreSQL suites (n/4)` is 25) | 110 | 130 |
+| `Playwright E2E`, shards 2-4 | 25 | 45 (`E2E shard`) | 75 | 165 |
 
 The numbers are set in the workflows. `scripts/ci/require-test-shards.test.mjs`
 fails if a run allowance stops matching its jobs' `timeout-minutes`, a gate
 job's limit is too short for its wait, or this table stops matching the gate
 steps' flags and the gate jobs' `timeout-minutes` (#5362). Before #5222,
-`verify` waited a flat 45 minutes. `Real-PostgreSQL suites (all)` once queued
-37 minutes for a runner and then passed, but `verify` had already gone red.
+`verify` waited a flat 45 minutes. The real-PostgreSQL job, then one job, once
+queued 37 minutes for a runner and then passed, but `verify` had already gone
+red.
 
 The long wait has a cost: a gate job holds its hosted runner for the whole
 of it, up to its total wait in the table above, so on a backlog day the
