@@ -437,7 +437,7 @@ describe("procedure A, decided: lower a superseded refund to what its charge hol
     it("review item 3: MUTATION: refuses an acknowledgement of any other share than the one read under the locks", () => {
       for (const cents of [0, OTHER_DOOR_CENTS - 1, OTHER_DOOR_CENTS + 1]) {
         const reasons = reasonsOf(planOwedShrink(withReviewRow(), { acknowledgeOtherRefundsCents: cents }));
-        expect(reasons).toContain(`--acknowledge-other-refunds says ${cents} cents, and 2000 cents (20.00) of the gap went back`);
+        expect(reasons).toContain(`--acknowledge-other-refunds ${cents} does not match: 20.00 of the gap (--acknowledge-other-refunds 2000) went back`);
       }
       // Where no share went to another row, an acknowledgement of anything is a mismatch too.
       expect(reasonsOf(planOwedShrink(facts(deadRow()), { acknowledgeOtherRefundsCents: OTHER_DOOR_CENTS }))).toContain("Run it without that flag");

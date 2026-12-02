@@ -300,8 +300,8 @@ export function planOwedShrink({ operation, payment, charges }: RepairFacts, opt
   if (acknowledged !== null && acknowledged !== owedElsewhereCents) {
     return refuse(
       owedElsewhereCents > 0
-        ? `--acknowledge-other-refunds says ${acknowledged} cents, and ${owedElsewhereCents} cents (${money(owedElsewhereCents)}) of the gap went back as refunds the app gives to other card refunds on this booking, as read now. The booking changed since the dry run, or the figure is wrong: run the dry run again and check what it says.`
-        : `--acknowledge-other-refunds says ${acknowledged} cents, and none of the gap went back as refunds the app gives to other card refunds on this booking, as read now. Run it without that flag.`,
+        ? `--acknowledge-other-refunds ${acknowledged} does not match: ${money(owedElsewhereCents)} of the gap (--acknowledge-other-refunds ${owedElsewhereCents}) went back as refunds the app gives to other card refunds on this booking, as read now. The booking changed since the dry run, or the figure is wrong: run the dry run again and check what it says.`
+        : `--acknowledge-other-refunds ${acknowledged} was given, and none of the gap went back as refunds the app gives to other card refunds on this booking, as read now. Run it without that flag.`,
       ...split,
     );
   }
