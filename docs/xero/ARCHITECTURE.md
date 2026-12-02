@@ -2270,7 +2270,8 @@ before deploy; #5466).**
   it. So which payments hold rows no longer moves the note: a treasurer's hand
   allocation of A's edit note to B's invoice is A's refund, before and after a
   pointer backfill or the nightly cleanup touches A's row. An allocation to an
-  invoice that names no other payment (an older invoice of A's own booking)
+  invoice that is no payment's own invoice (an older invoice of A's booking,
+  or one another payment is still linked to but no longer decides with)
   counts nowhere, as before (#5289 C).
 - **D2: what the anchor cannot keep counts where the note was spent.** Where
   the anchor's clamp or card cap leaves cents of the note uncounted, those

@@ -176,13 +176,17 @@ async function decideLinked(store: Store, payments: ReadonlyArray<DecidedPayment
     // Each anchored note's allocations wherever they landed: its anchor counts them (D1) and its spill follows them (D2).
     const anchoredAllocationLinks = await readNoteAllocationLinks(owners.filter((owner) => owner.anchorPaymentId !== null).map((owner) => owner.creditNoteId), db);
     // The payment each of those invoices names, if any: a payment stamped with it, else the one bank transfer the settle
-    // matches it to. An invoice that names no payment (an older invoice of the anchor's own booking, #5289 C) counts nowhere.
+    // matches it to, kept only where that invoice is the transfer's own decision invoice (`decisionInvoiceIdsOf`), the
+    // one its recount reads a spill on. An invoice that names no payment so (an older invoice, #5289 C) counts nowhere.
     const anchoredInvoiceIds = [...new Set(anchoredAllocationLinks.flatMap((link) => readString(asRecord(link.metadata)?.invoiceId) ?? []))].sort();
     const stamped = anchoredInvoiceIds.length === 0 ? [] : await db.payment.findMany({ where: { xeroInvoiceId: { in: anchoredInvoiceIds } }, select: { id: true, xeroInvoiceId: true }, orderBy: { id: "asc" } });
     const bankTransfers = await bankTransferPaymentIdsOfInvoices(anchoredInvoiceIds.filter((invoiceId) => !stamped.some((payment) => payment.xeroInvoiceId === invoiceId)), db);
+    const transferIds = [...new Set(bankTransfers.values())].sort();
+    const transfers = transferIds.length === 0 ? [] : await db.payment.findMany({ where: { id: { in: transferIds } }, select: { id: true, source: true, xeroInvoiceId: true }, orderBy: { id: "asc" } });
+    const transferInvoices = await decisionInvoiceIdsOf(transfers, db);
     const invoicePayments = [
       ...stamped.flatMap((payment) => (payment.xeroInvoiceId ? [[payment.xeroInvoiceId, payment.id] as [string, string]] : [])),
-      ...[...bankTransfers].sort(([a], [b]) => a.localeCompare(b)),
+      ...[...bankTransfers].filter(([invoiceId, paymentId]) => transferInvoices.get(paymentId) === invoiceId).sort(([a], [b]) => a.localeCompare(b)),
     ];
     return { directRows, paymentAllocationLinks, decisionInvoices, invoiceAllocationLinks, owners, anchoredAllocationLinks, invoicePayments };
   };

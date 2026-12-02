@@ -367,6 +367,20 @@ let refundCreatedSeconds = 0;
       expect(await linkedCents()).toEqual({ A: SHARED_CENTS, B: 0, C: 0 });
     });
 
+    it("MUTATION D1: A's edit note allocated to an older invoice B is still linked to, but no longer decides with, counts nowhere (#5289 C)", async () => {
+      await seedPayments({ A: "INTERNET_BANKING", B: "INTERNET_BANKING" });
+      // B is stamped with its own invoice and keeps an active link to an older one, which the settle's rule still names B by.
+      const olderInvoice = `${P}-inv-b-older`;
+      await prisma.xeroObjectLink.create({
+        data: { localModel: "Payment", localId: B.payment, xeroObjectType: "INVOICE", xeroObjectId: olderInvoice, role: "PRIMARY_INVOICE", active: true, metadata: {} },
+      });
+      await linkAsEditNote(EDIT_A, SHARED_NOTE, SHARED_CENTS);
+      await inbound(SHARED_NOTE, SHARED_CENTS, [[olderInvoice, SHARED_CENTS]]);
+      // Counting it on A would also send any spill to an invoice B's recount never reads.
+      expect(await linkedCents()).toEqual({ A: 0, B: 0 });
+      expect(await refunded()).toEqual({ A: 0, B: 0 });
+    });
+
     it("MUTATION (one test of a counting row): a refund row turned off beside an active account-credit row counts nothing, in the note's sync and in a later recount alike", async () => {
       await seedPayments({ A: "INTERNET_BANKING", B: "INTERNET_BANKING" });
       // A's edit note, allocated by hand to B's invoice, as the inbound sync leaves its links. A's refund row was turned
