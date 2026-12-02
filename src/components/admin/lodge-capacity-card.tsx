@@ -289,7 +289,7 @@ export function LodgeCapacityCard() {
   return (
     <Card ref={cardRef}>
       <CardHeader>
-        <CardTitle className="text-lg">Lodge settings</CardTitle>
+        <CardTitle headingLevel={2} className="text-lg">Lodge settings</CardTitle>
         <CardDescription>
           Set the fallback lodge capacity and how far ahead {hutLeaderAdj}{" "}
           coverage is checked for dashboard and Needs Attention warnings.

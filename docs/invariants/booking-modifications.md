@@ -157,6 +157,39 @@ second ask for the same money. Not recorded means not raised.
   `edit-quoted-figures.realdb.test.ts`, which crosses a fee band between
   preview and save at both doors on PostgreSQL and proves nothing was written.
 
+## INV-MOD-064
+
+- **A reduction settles only the split its preview showed** (owner decision,
+  27 Nov 2026, #5516). `quotedFigures` (`INV-MOD-062`) also carry the
+  unpaid-ask offset; what is left of the reduction as a refund or as account
+  credit (`refundOfferCents`, `creditOfferCents`: the settlement options' two
+  arms, whichever the member picks); and the applied credit given back
+  (`appliedCreditGiveBackCents`, #3809). All 0 on an increase or a no-money
+  edit. `quotedRefundRoute` binds where the money goes (card, bank transfer, held for
+  a dispute, the organiser, or nowhere), so a dispute opening refuses too. The
+  preview and both writers read them through one function,
+  `readEditQuotedFigures`, off the edit's one unpaid-ask read and its
+  settlement options; the writers compare them before settling. So a refund
+  tier crossed at an unchanged price, or an unpaid ask raised or paid since the
+  preview, refuses with 409 `EDIT_PRICE_CHANGED` and writes nothing, as a moved
+  price does. The settlement's own re-reads, the give-back under the member
+  credit-ledger key and the dispute hold, must match too (`settledAsQuoted`);
+  the give-back's card basis is the options' (`reductionCardBasisCents`).
+- Price-only figures, from a page served before this rule, read as none, so
+  that save gets the `EDIT_FIGURES_REQUIRED` reload refusal.
+- A finished-stay correction (untiered give-back) refuses figures at entry.
+- A work-party correction (`INV-MOD-063`) hands the edit no figures. It binds
+  the offset, the edit's `quotedRefundRoute` and what actually settles (the
+  method, refund, credit and give-back) after the edit, in the same
+  transaction, so a refusal rolls the settlement back. A dispute hold refuses
+  it where money comes back.
+- Enforced by `booking-modify-quoted-figures.test.ts`, the
+  `modify-quoted-figures` route suite, `work-party-booking-correction-guards.test.ts`,
+  `work-party-booking-correction.realdb.test.ts`, the panel's `edit-booking-panel-price-changed` suite, and
+  `edit-quoted-figures.realdb.test.ts`, which crosses a refund tier, moves the
+  applied credit, pays the unpaid ask or opens a dispute between preview and
+  save at both writers on PostgreSQL.
+
 ## INV-MOD-004
 
 Per-guest stay ranges must sit inside the parent booking's checkIn/checkOut
@@ -1324,9 +1357,9 @@ payment, the amount owed, the invoice, or either ledger. #4661 and #4735, which
 added that fee to an unpaid booking, are withdrawn for every new edit. A fee
 already stored that way is left as it is. A paid edit's fee is recorded on the
 payment once, by `applyPaymentAdjustments`, whatever was captured (#5039),
-and is asked for: by card, on a supplementary invoice, or, on an Internet
-Banking booking with no primary invoice linked, on that invoice, which the
-edit raises (#5288, `INV-PAY-163`). A finished stay's removal retention is not
+and is asked for: by card, on a supplementary invoice (`INV-PAY-170`), or, on
+an Internet Banking booking with no primary invoice linked, on that invoice,
+which the edit raises (#5288, `INV-PAY-163`). A finished stay's removal retention is not
 this fee (`INV-PAY-119`). Pinned by `unpaid-edit-change-fee-owed.realdb.test.ts`
 and `ib-unlinked-fee-ask.realdb.test.ts`.
 

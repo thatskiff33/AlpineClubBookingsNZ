@@ -11,10 +11,9 @@ import {
 } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
 import {
-  ForbiddenSaveError,
+  saveRefusalFromResponse,
   useSectionEditState,
 } from "@/hooks/use-section-edit-state";
-import { apiRefusalFromResponse } from "@/lib/api-error-message";
 import { ViewOnlyActionButton } from "@/components/admin/view-only-action";
 import {
   SCHOOL_HUT_LEADER_KINDS,
@@ -47,14 +46,11 @@ const KIND_LABELS: Record<SchoolHutLeaderKind, { label: string; hint: string }> 
   },
 };
 
-async function readKinds(lodgeId: string, asSaveStep = false): Promise<SchoolHutLeaderKinds> {
+async function readKinds(lodgeId: string): Promise<SchoolHutLeaderKinds> {
   const res = await fetch(`${ENDPOINT}?lodgeId=${encodeURIComponent(lodgeId)}`, {
     cache: "no-store",
   });
-  if (!res.ok) {
-    if (asSaveStep && res.status === 403) throw new ForbiddenSaveError();
-    throw new Error(LOAD_FALLBACK);
-  }
+  if (!res.ok) throw new Error(LOAD_FALLBACK);
   return ((await res.json()) as { kinds: SchoolHutLeaderKinds }).kinds;
 }
 
@@ -92,10 +88,7 @@ export function SchoolHutLeaderKindsCard({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ lodgeId, kinds: draft }),
       });
-      if (!res.ok) {
-        if (res.status === 403) throw new ForbiddenSaveError();
-        throw await apiRefusalFromResponse(res, SAVE_FALLBACK);
-      }
+      if (!res.ok) throw await saveRefusalFromResponse(res, SAVE_FALLBACK);
       return ((await res.json()) as { kinds: SchoolHutLeaderKinds }).kinds;
     },
     successMessage: "Saved who can be hut leader for school bookings",

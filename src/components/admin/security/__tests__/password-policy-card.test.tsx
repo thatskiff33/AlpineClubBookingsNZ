@@ -22,7 +22,10 @@ vi.mock("@/hooks/use-admin-area-edit-access", () => ({
   ADMIN_VIEW_ONLY_ACTION_REASON: "View-only reason",
 }));
 
-import { PasswordPolicyCard } from "@/components/admin/security/password-policy-card";
+import {
+  PASSWORD_POLICY_VIEW_FORBIDDEN_REASON,
+  PasswordPolicyCard,
+} from "@/components/admin/security/password-policy-card";
 
 // Edit-gated password-policy card (#2103). Loads read-only from
 // GET /api/admin/security/password-policy; the draft stages behind
@@ -336,13 +339,11 @@ describe("PasswordPolicyCard (#2103)", () => {
       expectNoEditor();
     });
 
-    // The sentence for the guard's bare 403 is deliberately not pinned: #5347
-    // has decided to replace the raw word with the card's own sentence.
-    it("shows an alert and no editor for the guard's bare 403", async () => {
+    it("shows the card's view-forbidden sentence, never the raw word, for the guard's bare 403", async () => {
       const alert = await loadAnswered(() =>
         Response.json({ error: "Forbidden" }, { status: 403 }),
       );
-      expect(alert.textContent?.trim()).not.toBe("");
+      expect(alert.textContent).toBe(PASSWORD_POLICY_VIEW_FORBIDDEN_REASON);
       expectNoEditor();
     });
   });

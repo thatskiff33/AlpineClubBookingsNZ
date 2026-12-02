@@ -40,6 +40,8 @@ vi.mock("@/lib/session-guards", () => ({
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: h.prisma }));
 vi.mock("@/lib/module-settings", () => ({ loadEffectiveModuleFlags: h.modules }));
+// #5528: the Booking Modified email reads the club's Xero setting through this guard.
+vi.mock("@/lib/xero-invoicing-guard", () => import("@/lib/__tests__/helpers/xero-invoicing-guard-mock"));
 vi.mock("@/lib/capacity", () => ({ checkCapacity: h.checkCapacity, getLodgeCapacity: h.getLodgeCapacity }));
 vi.mock("@/lib/lodge-access", () => ({
   isMemberEligibleToBookLodge: h.eligible,
