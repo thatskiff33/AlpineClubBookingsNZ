@@ -8,6 +8,7 @@ import {
   EXAMPLE_CREDIT_NOTE_NUMBER,
   HAND_MADE_CREDIT_NOTE_NUMBER_MAX,
   handMadeNoteAlreadyRecordedMessage,
+  handMadeNoteRetiredMessage,
   readBankRefundVoidFollowUpContext,
   type BankRefundVoidAnswer,
 } from "@/lib/bank-refund-void-follow-up-copy";
@@ -15,6 +16,7 @@ import { bookingOwner } from "@/lib/booking-owner";
 import { formatCents } from "@/lib/utils";
 import type { ClubFormat } from "@/lib/club-format";
 import { isBankRefundVoidFollowUpTask } from "@/lib/bank-refund-void-follow-up-key";
+import { retiredNotFoundInXero } from "@/lib/bank-refund-void-follow-up";
 import { providerAmountToCents } from "@/lib/money-provider-amount";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
 import { prisma } from "@/lib/prisma";
@@ -325,6 +327,16 @@ export async function recordHandMadeRefundNoteLink(
   // the Payment row. The write below keeps that void and refuses it.
   const ownVoided = (link: (typeof tracked)[number]) =>
     ownMirror(link) && isRefundCreditNoteLinkCancelledInXero(link.metadata);
+  // #5233 (`INV-PAY-172`, PR #5648 review): this payment's own link, retired by
+  // an operator because Xero did not hold the note, then found in Xero after
+  // all. The write below would keep the retirement and refuse it as voided,
+  // which it never was, and would send the treasurer to make a second note for
+  // the one refund. Refused here instead, before anything is written. A
+  // retirement holds the Payment row before the link, as a void does (#4200),
+  // so one that committed before this transaction took that row is visible.
+  if (tracked.some((link) => ownMirror(link) && retiredNotFoundInXero(link))) {
+    throw new ManualBookingPaymentError(handMadeNoteRetiredMessage(input.note.creditNoteNumber), 409);
+  }
   // #4321 (#4265, `INV-INT-025`): nor a note a credit-note create row records
   // that is resolved by hand in Xero - with no live link, that row counts the
   // note as its own refund's coverage - or that is not SUCCEEDED, so an

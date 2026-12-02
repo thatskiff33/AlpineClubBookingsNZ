@@ -33,6 +33,9 @@ export function bankRefundVoidFollowUpReviewContext(
   return { [BANK_REFUND_VOID_FOLLOW_UP_CONTEXT_KEY]: { ...context } };
 }
 
+/** Why an operator retired a note (`INV-PAY-172`): the one spelling `bankRefundVoidNoteEnded` and the lists share. */
+const RETIRED_BECAUSE = "because Xero does not hold it";
+
 /**
  * #5233: THE words for how a follow-up's note stopped counting, in every sentence about it (the task's reason, the
  * treasurer's question, the answer-required refusal, the audit rows and the Stuck States list): Xero voided it, or an
@@ -40,8 +43,14 @@ export function bankRefundVoidFollowUpReviewContext(
  */
 export function bankRefundVoidNoteEnded(retiredNotFoundInXero: boolean, on?: string): string {
   const when = on ? ` on ${on}` : "";
-  return retiredNotFoundInXero ? `was retired${when} because Xero does not hold it` : `was found voided${when}`;
+  return retiredNotFoundInXero ? `was retired${when} ${RETIRED_BECAUSE}` : `was found voided${when}`;
 }
+
+/**
+ * #5233 (PR #5648 review): how a list's introduction says its notes ended when any row may be either kind, so it is
+ * true of a voided note and of a retired one (`bankRefundVoidNoteEnded` words a single note).
+ */
+export const BANK_REFUND_VOID_NOTES_ENDED = `was voided in Xero, or retired ${RETIRED_BECAUSE}`;
 
 function readString(value: unknown): string | null {
   return typeof value === "string" && value.trim().length > 0 ? value : null;
@@ -91,6 +100,15 @@ export const EXAMPLE_CREDIT_NOTE_NUMBER = "CN-0123";
  */
 export function handMadeNoteAlreadyRecordedMessage(creditNoteNumber: string): string {
   return `Credit note ${creditNoteNumber} is already recorded against another refund or booking here, so it cannot also record this one. Check the number, or make a separate credit note in Xero for this refund.`;
+}
+
+/**
+ * #5233 (`INV-PAY-172`, PR #5648 review): THE refusal of the "already in Xero" answer naming a note whose link an
+ * operator retired because Xero did not hold it. Xero never voided it, and the one refund must not get a second note,
+ * so it says neither; the note's end is worded by `bankRefundVoidNoteEnded`. Names the note by number, never its id.
+ */
+export function handMadeNoteRetiredMessage(creditNoteNumber: string): string {
+  return `Credit note ${creditNoteNumber} ${bankRefundVoidNoteEnded(true)}, so it cannot record this refund and nothing was recorded. Do not make a new credit note in Xero or choose a fresh one for this refund: a second note would record the one refund twice. Leave this item open and ask a maintainer, pointing them to the steps in MAINTENANCE.md for a refund note Xero cannot find (#5233).`;
 }
 
 /** The one question the refund list asks of a follow-up. Takes formatted parts. */

@@ -227,6 +227,30 @@ describe("recordHandMadeRefundNoteLink under the link's own row lock (#4288)", (
     await expect(record(tx)).rejects.toMatchObject({ status: 409, message: expect.stringContaining("CN-0123 was voided in Xero while this answer was being recorded") });
   });
 
+  it("MUTATION (#5233, PR #5648 review): this payment's own link retired because Xero did not hold the note is refused as retired, never voided, and nothing is written", async () => {
+    // The runbook's case: retired against the wrong organisation, the nightly
+    // follow-up took the bank refund back out, then the note turned up and the
+    // treasurer answered with its number. Without the pre-check the write keeps
+    // the DELETED row and throws the voided-while-recording refusal.
+    const metadata = {
+      status: "DELETED", total: 200, providerUpdatedAt: null,
+      retiredNotFoundInXero: { tenantId: "tenant-other", organisationName: "Another org", actorId: "officer-1", recounted: true },
+    };
+    const { tx, upsert } = fakeTx(
+      { metadata, active: false },
+      null,
+      [{ localModel: "Payment", localId: "pay-1", role: "REFUND_CREDIT_NOTE", active: false, metadata }],
+    );
+    const refused = await record(tx).then(() => null, (error: unknown) => error as { status: number; message: string });
+    expect(refused).toMatchObject({ status: 409, message: expect.stringContaining("Credit note CN-0123 was retired because Xero does not hold it, so it cannot record this refund and nothing was recorded.") });
+    expect(refused!.message).not.toContain("voided");
+    // It never sends the treasurer to make a second note for the one refund.
+    expect(refused!.message).not.toMatch(/make a new credit note in Xero and answer|choose a fresh note/);
+    expect(refused!.message).toContain("Do not make a new credit note in Xero or choose a fresh one for this refund");
+    expect(refused!.message).not.toContain("cn-hand");
+    expect(upsert).not.toHaveBeenCalled();
+  });
+
   it("a voided mirror on another payment is still already recorded, and nothing is written", async () => {
     const metadata = { status: "VOIDED", total: 200 };
     const { tx, upsert } = fakeTx(
