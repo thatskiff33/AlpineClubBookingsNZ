@@ -590,7 +590,7 @@ note by hand as well: Xero would then have two.
 
 A voided note the app cannot match to a single refund (an older note that
 covered several refunds at once, or one whose amount it cannot read) appears on
-**Stuck States** under **Voided bank refund notes to answer**
+**Stuck States** under **Voided or retired bank refund notes to answer**
 ([guide](stuck-states.md#pick-the-refund-a-voided-bank-refund-note-recorded)).
 Press **Pick the refund**, choose which of the payment's bank refunds the note
 recorded, and the app takes that refund back out of the records exactly as it

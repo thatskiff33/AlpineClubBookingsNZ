@@ -141,7 +141,7 @@ describe("who sees the card refunds Stripe gave up on", () => {
     // Report-only: shown, with no action and the reason why.
     delete process.env.XERO_ENABLE_BANK_REFUND_VOID_WRITES;
     render(await AdminStuckStatesPage());
-    expect(screen.getByText("Voided bank refund notes to answer")).toBeInTheDocument();
+    expect(screen.getByText("Voided or retired bank refund notes to answer")).toBeInTheDocument();
     expect(screen.getByTestId("bank-refund-voids-report-only")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Pick the refund for the voided refund note on booking B-123" })).not.toBeInTheDocument();
     cleanup();
