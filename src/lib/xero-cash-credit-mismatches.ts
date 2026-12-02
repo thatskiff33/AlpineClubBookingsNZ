@@ -34,6 +34,14 @@ export interface XeroCashCreditMismatch {
   /** The cents out of step. */
   cents: number;
   message: string;
+  /** Where the cents split into parts the officer resolves differently, each part's cents and words. */
+  parts?: readonly XeroCashCreditMismatchPart[];
+}
+
+/** One part of a mismatch's cents, with its own advice. */
+export interface XeroCashCreditMismatchPart {
+  cents: number;
+  message: string;
 }
 
 /** A snapshot row as the judgement reads it. */
@@ -90,25 +98,43 @@ export function xeroCashCreditMismatches(
       message: `Credit backed by this ${word} now belongs to a member whose Xero contact is not the ${word}'s, for example after a member merge. Xero will not apply it to that member's invoices; finance needs to resolve the contact in Xero.`,
     });
   }
-  // An earlier grant may be the same money as the converted credit the app holds, or as the unconverted
-  // balance (less what is already flagged as deducted): the money may be the member's twice.
+  // An earlier grant may be the same money as the unconverted balance the conversion held back (less what is
+  // already flagged as deducted), or, past that, as the converted credit Xero still backs: two parts, resolved
+  // differently, so the officer is never told to deduct credit the hold-back already accounts for.
   const heldBackCents = Math.max(0, room.unconvertedCents - deductedOpenCents);
-  const maybeTwiceCents = settled ? Math.min(backing.earlierOwnMoneyGrantCents, appCents + heldBackCents) : 0;
-  if (maybeTwiceCents > 0) {
-    mismatches.push({ kind: "EARLIER_OWN_MONEY_GRANT", cents: maybeTwiceCents, message: earlierGrantMessage(word, appCents > 0) });
+  const grantCents = settled ? backing.earlierOwnMoneyGrantCents : 0;
+  const coveredCents = Math.min(grantCents, heldBackCents);
+  const duplicateCents = Math.min(appCents, Math.max(0, grantCents - heldBackCents));
+  if (coveredCents + duplicateCents > 0) {
+    mismatches.push(earlierGrantMismatch(word, coveredCents, duplicateCents));
   }
   return mismatches;
 }
 
 /**
- * The officer's words for a document an earlier own-money grant may duplicate. There is no in-app
- * override (lane decision, 2 Dec 2026): a grant for other money still counts, in full.
+ * The officer's words for a document an earlier own-money grant may duplicate, one part per way it is
+ * resolved. There is no in-app override (lane decision, 2 Dec 2026): a grant for other money still counts, in full.
  */
-function earlierGrantMessage(word: string, converted: boolean): string {
-  const grant = `Since this ${word}'s date the member was granted, or asked for, ordinary credit as "Member's own money" (or before grants named an account) that may be the same money. It counts in full, even if since spent, deducted or voided.`;
-  return converted
-    ? `${grant} The member also holds credit converted from this ${word}, so they may have the money twice. If the grant was for this ${word}, deduct the duplicate from the member's credit. If it was for other money, nothing needs changing; this stays listed while the converted credit lasts.`
-    : `${grant} What it may cover is held back from conversion. If the grant was for this ${word}, the member already has the credit: do not convert it, and resolve the ${word} in Xero. If it was for other money, apply the ${word} by hand in Xero; the app cannot convert it.`;
+function earlierGrantMismatch(word: string, coveredCents: number, duplicateCents: number): XeroCashCreditMismatch {
+  const parts: XeroCashCreditMismatchPart[] = [];
+  if (coveredCents > 0) {
+    parts.push({
+      cents: coveredCents,
+      message: `Held back from conversion to cover the grant. If the grant was for this ${word}, the member already has this money: do not convert it, and resolve this part of the ${word} in Xero. If the grant was for other money, apply this part of the ${word} by hand in Xero; the app cannot convert it.`,
+    });
+  }
+  if (duplicateCents > 0) {
+    parts.push({
+      cents: duplicateCents,
+      message: `More than the hold-back covers, and the member also holds this much credit converted from this ${word}, so they may have it twice. If the grant was for this ${word}, deduct this amount from the member's credit. If the grant was for other money, nothing needs changing here; this stays listed while the converted credit lasts.`,
+    });
+  }
+  return {
+    kind: "EARLIER_OWN_MONEY_GRANT",
+    cents: coveredCents + duplicateCents,
+    message: `Since this ${word}'s date the member was granted, or asked for, ordinary credit as "Member's own money" (or before grants named an account) that may be the same money. It counts in full, even if since spent, deducted or voided.`,
+    parts,
+  };
 }
 
 /** The Xero contact of each member holding backed credit, for {@link xeroCashCreditMismatches}. */

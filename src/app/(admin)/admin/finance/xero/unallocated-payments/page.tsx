@@ -179,6 +179,17 @@ export default function XeroUnallocatedPaymentsPage() {
                     {row.documentDate ? ` of ${formatStayDateOrNull(row.documentDate, format)}` : ""}
                     {row.member ? `, ${row.member.name}` : ""}
                   </p>
+                  {mismatch.parts && mismatch.parts.length > 0 ? (
+                    <ul className="mt-1 list-disc space-y-1 pl-5">
+                      {mismatch.parts.map((part) => (
+                        <li key={part.message}>
+                          <span className="font-medium">{formatCents(part.cents, format)}</span>
+                          {": "}
+                          {part.message}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
                 </li>
               ))}
             </ul>

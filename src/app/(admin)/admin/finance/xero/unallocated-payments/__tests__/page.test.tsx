@@ -203,7 +203,7 @@ describe("XeroUnallocatedPaymentsPage", () => {
       ...QUEUE,
       rows: [
         { ...QUEUE.rows[0]!, convertibleCents: 0, convertLimitedBy: "RETURNING" },
-        { ...QUEUE.rows[0]!, id: "c", xeroDocumentId: "op-2", convertibleCents: 0, convertLimitedBy: "EARLIER_OWN_MONEY_GRANT", mismatches: [{ kind: "EARLIER_OWN_MONEY_GRANT", cents: 12_345, message: "Since this overpayment's date the member was granted ordinary credit that may be the same money." }] },
+        { ...QUEUE.rows[0]!, id: "c", xeroDocumentId: "op-2", convertibleCents: 0, convertLimitedBy: "EARLIER_OWN_MONEY_GRANT", mismatches: [{ kind: "EARLIER_OWN_MONEY_GRANT", cents: 12_345, message: "Since this overpayment's date the member was granted ordinary credit that may be the same money.", parts: [{ cents: 12_345, message: "Held back from conversion to cover the grant." }] }] },
         { ...QUEUE.rows[0]!, id: "d", xeroDocumentId: "op-3", convertibleCents: 2_345, convertLimitedBy: "EARLIER_OWN_MONEY_GRANT" },
         { ...QUEUE.rows[0]!, id: "e", xeroDocumentId: "op-4", convertibleCents: 0, convertLimitedBy: "BACKING_CHANGING" },
       ],
@@ -216,7 +216,10 @@ describe("XeroUnallocatedPaymentsPage", () => {
     expect(within(returning!).getByText(/being returned to it/)).toBeInTheDocument();
     expect(within(granted!).queryByRole("button", { name: "Convert to credit" })).not.toBeInTheDocument();
     expect(within(granted!).getByText("May already be credit: see Out of step with the app")).toBeInTheDocument();
-    expect(within(await screen.findByRole("region", { name: "Out of step with the app" })).getByRole("listitem")).toHaveTextContent(/may be the same money.*123\.45/);
+    const [flag, part] = within(await screen.findByRole("region", { name: "Out of step with the app" })).getAllByRole("listitem");
+    expect(flag).toHaveTextContent(/may be the same money.*123\.45/);
+    // #5204 second delta review, item 2: each part of the flag carries its own amount and advice.
+    expect(part).toHaveTextContent(/123\.45: Held back from conversion to cover the grant\./);
     fireEvent.click(within(partly!).getByRole("button", { name: "Convert to credit" }));
     expect(within(partly!).getByLabelText("Amount ($)")).toHaveValue("23.45");
     expect(within(partly!).getByText(/may be the same money, and it counts in full.*applies the rest by hand in Xero/)).toBeInTheDocument();

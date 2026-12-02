@@ -478,9 +478,18 @@ whose credit in the app no longer matches Xero:
   spends that credit;
 - the credit now belongs to a member on **another Xero contact**, for example
   after merging two members: Xero will not apply it to that member's invoices;
-- an **earlier ordinary grant may be the same money** (above): if the member
-  also holds credit converted from the document, and the grant was for it,
-  deduct the duplicate from the member's credit.
+- an **earlier ordinary grant may be the same money** (above), in up to two
+  parts, each with its own amount:
+  - the part **held back from conversion**: if the grant was for this
+    document, the member already has that money, so do not convert it and
+    resolve it in Xero; if it was for other money, apply that part by hand in
+    Xero;
+  - any part of the grant **beyond the hold-back**, up to the credit the member
+    holds converted from the document: if the grant was for this document, the
+    member may have it twice, so deduct that amount from their credit; if it
+    was for other money, nothing needs changing there.
+  After a part-conversion the hold-back alone may cover the grant; the page
+  then gives no advice to deduct.
 
 The flags wait while credit is being returned to a document, and after a
 booking's use of it changes until the next refresh.
