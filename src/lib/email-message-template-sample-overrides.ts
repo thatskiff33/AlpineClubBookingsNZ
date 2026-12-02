@@ -5,7 +5,7 @@
  */
 import type { EmailAuditTemplateName } from "@/lib/email-message-audit-defaults";
 import { bookingBumpReason } from "@/lib/booking-bump-reason";
-import { bookingModificationTypeLabel } from "@/lib/booking-money-lines";
+import { INVOICE_NOTICE_SAMPLES } from "@/lib/email-message-invoice-notices";
 import { organiserJoinerAppealRefundSentence } from "@/lib/booking-modified-email-copy";
 import {
   adminSplitSettlementCancelledLeadParagraph,
@@ -57,11 +57,5 @@ export const TEMPLATE_SAMPLE_VALUE_OVERRIDES: Partial<
   "admin-booking-bumped": { reason: bookingBumpReason(false) },
   // #5501: the composed title line, as sendAdminIssueReportAlert writes it.
   "admin-issue-report": { pageTitleLine: issueReportPageTitleLine("Book a Stay") },
-  "group-organiser-extra-invoice": {
-    joinerName: "Sam Joiner",
-    // The sender's own wording of a change (`bookingModificationTypeLabel`).
-    changeSummary: bookingModificationTypeLabel("DATE_CHANGE"),
-    additionalAmount: "$65.00",
-    xeroInvoiceNumber: "INV-0042",
-  },
+  ...INVOICE_NOTICE_SAMPLES,
 };

@@ -634,8 +634,8 @@ describe("EditBookingPanel — the linked-move offer (#3232)", () => {
 });
 
 describe("EditBookingPanel — accepting binds every booking's figures (#5238)", () => {
-  const PRIMARY_FIGURES = { newFinalPriceCents: 10_000, priceDiffCents: 0, changeFeeCents: 1_000, netChargeCents: 1_000 };
-  const DEPENDENT_FIGURES = { newFinalPriceCents: 8_800, priceDiffCents: -1_200, changeFeeCents: 1_000, netChargeCents: -200 };
+  const PRIMARY_FIGURES = { newFinalPriceCents: 10_000, priceDiffCents: 0, changeFeeCents: 1_000, netChargeCents: 1_000, unpaidAskOffsetCents: 0, refundOfferCents: 0, creditOfferCents: 0, appliedCreditGiveBackCents: 0, quotedRefundRoute: "NONE" as const };
+  const DEPENDENT_FIGURES = { newFinalPriceCents: 8_800, priceDiffCents: -1_200, changeFeeCents: 1_000, netChargeCents: -200, unpaidAskOffsetCents: 0, refundOfferCents: 0, creditOfferCents: 0, appliedCreditGiveBackCents: 0, quotedRefundRoute: "NONE" as const };
   const FRESH_ACCEPT_KEY = `v1:${"c".repeat(64)}`;
 
   function offerWithFigures(dependent = DEPENDENT_FIGURES, acceptStateKey = ACCEPT_KEY) {
@@ -665,7 +665,7 @@ describe("EditBookingPanel — accepting binds every booking's figures (#5238)",
   });
 
   it("declining sends the preview's own figures and no linked ones", async () => {
-    const previewed = { newFinalPriceCents: 10_000, priceDiffCents: 0, changeFeeCents: 1_000, netChargeCents: 1_000 };
+    const previewed = { newFinalPriceCents: 10_000, priceDiffCents: 0, changeFeeCents: 1_000, netChargeCents: 1_000, unpaidAskOffsetCents: 0, refundOfferCents: 0, creditOfferCents: 0, appliedCreditGiveBackCents: 0, quotedRefundRoute: "NONE" as const };
     quoteOverrides = { quotedFigures: previewed };
     modifyResponse = () => jsonResponse(offerWithFigures(), 409);
     render(<EditBookingPanel booking={makeBooking()} onDone={vi.fn()} />);

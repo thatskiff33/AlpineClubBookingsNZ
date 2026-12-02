@@ -8,7 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
 import {
-  ForbiddenSaveError,
+  saveRefusalFromResponse,
   useSectionEditState,
 } from "@/hooks/use-section-edit-state";
 import {
@@ -95,8 +95,7 @@ export function PrivacyHostingPanel() {
           dataLocation: stored(draft.dataLocation) ?? null,
         }),
       });
-      if (response.status === 403) throw new ForbiddenSaveError();
-      if (!response.ok) throw new Error(SAVE_ERROR);
+      if (!response.ok) throw await saveRefusalFromResponse(response, SAVE_ERROR);
       // Re-seeded from what the server stored, never from the local draft.
       return toDraft((await response.json()).settings);
     },

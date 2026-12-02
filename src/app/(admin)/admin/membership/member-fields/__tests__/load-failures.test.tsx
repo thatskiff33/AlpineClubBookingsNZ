@@ -12,7 +12,10 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup, render } from "@/lib/__tests__/support/club-time-render";
 import { afterEach, describe, vi } from "vitest";
-import { itShowsEveryRefusal } from "@/lib/__tests__/support/failed-write-cases";
+import {
+  itShowsEveryRefusal,
+  itWordsABareForbiddenLoad,
+} from "@/lib/__tests__/support/failed-write-cases";
 
 vi.mock("next-auth/react", () => ({
   useSession: () => ({
@@ -50,5 +53,13 @@ describe("loading member-field settings", () => {
   itShowsEveryRefusal({
     submit: async (answer) => loadWith(answer),
     fallback: "Failed to load settings",
+  });
+
+  // The page cannot export its sentence (a Next.js page exports only its
+  // component), so it is spelled here.
+  itWordsABareForbiddenLoad({
+    submit: async (answer) => loadWith(answer),
+    viewForbidden:
+      "Your admin role cannot view member field settings. Membership view access is required. Refresh the page to see the latest permissions.",
   });
 });

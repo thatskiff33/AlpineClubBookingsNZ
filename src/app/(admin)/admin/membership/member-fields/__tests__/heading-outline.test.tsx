@@ -94,7 +94,8 @@ describe("/admin/membership/member-fields heading outline (#5216)", () => {
   });
 
   it("the settings failed to load", async () => {
-    renderPage(() => Response.json({ error: "Member fields are unavailable" }, { status: 500 }));
+    // #5347: a refused request (4xx) shows the server's sentence; a 5xx shows the card's own.
+    renderPage(() => Response.json({ error: "Member fields are unavailable" }, { status: 400 }));
     await screen.findByText("Member fields are unavailable");
     expectOnlyThePageHeading();
   });

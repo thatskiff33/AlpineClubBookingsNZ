@@ -7386,8 +7386,8 @@ steps below are its steps too (its eligibility rule is
    service re-enters all three keys and takes the member keys after them. Any
    refusal throws and rolls everything back.
 5. A preview throws a sentinel after the edit and so rolls it back; an apply
-   hands the edit the preview's figures for its own check (`INV-MOD-062`) and
-   refuses if any money figure differs from the preview's, then commits and runs
+   refuses, rolling back the same way, if any money figure, the method or the
+   route the money goes by (`quotedRefundRoute`, #5516) differs from the preview's (in place of the edit's own check, `INV-MOD-062`), then commits and runs
    the service's `deferredPostCommit` (Stripe, Xero, email, audit) outside every
    lock.
 
@@ -7723,10 +7723,33 @@ writers (`INV-LOCK-001`–`003`). Each mutation and its tiers:
   moved, under the Payment row, sized from the tip's remaining refund-payable
   balance, as M4b posts CHARGE successors. A reservation made before a merge is
   answered on the survivor's successor; the family caps count both.
+- **A whole withdrawal after a successor (#5438)** closes the family on the
+  survivor, debiting every successor still owing above 0 and crediting the root
+  (`closeWithdrawnRefundFamily`, `refund-successor-close|<reversal>|<tip>`) in the
+  withdrawing door's own transaction, right after the R05's reversal: global →
+  booking row → Payment, the order every such door already takes (an appeal's
+  `release_claim`, the late-capture keep, a hand-back's dismissal). No new key
+  or tier (`INV-LOCK-001`); the close asserts `lock(1)` before it posts, and
+  reads the family's refund-payable only under all three. A family closed
+  already nets 0 on every successor and posts nothing; the store replays the key.
 - **The owner's command** (`member-money:refund-reservations`): `--reconcile`
   runs the cash writer for one payment per transaction under its Payment row;
   an OPERATOR release takes only the Payment row and audits in the same
-  transaction. The census is a read-only repeatable-read snapshot.
+  transaction. `--repair-refund-families` (#5438) runs
+  `repairBookingRefundFamilies` through `repairRefundFamilies`
+  (`src/lib/refund-family-repair.ts`) for each booking the census lists with a
+  repairable `REFUND_PAYABLE_UNBALANCED` family, one transaction each on the
+  `lock(1)` budget (`INV-LOCK-006`, which the budget census now checks through
+  the `@/lib/member-money` barrel), in the withdrawal doors' order
+  (`INV-LOCK-002`): `lock(1)`, the booking row, then the Payment row,
+  re-reading under them. A booking the journal refuses rolls back alone and
+  the run carries on. Exactly one close per family rests on the close's unique
+  event key and the Payment row lock; `lock(1)` keeps the repair in the
+  doors' cohort. Two repairs, and the keep first, are forced in
+  `member-money-refund-appeal-merge.realdb.test.ts`; the repair-first order
+  proves no locking (a live debt is not repairable). Its `lock(1)`
+  site is registered (`INV-LOCK-003`, `repairBookingRefundFamilies#1`). The
+  census is a read-only repeatable-read snapshot.
 
 New edges, and why they cannot deadlock: booking row → Payment only under
 `lock(1)` (the edit doors, the review and now the appeal), and Payment → booking

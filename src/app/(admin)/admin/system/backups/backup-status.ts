@@ -63,5 +63,12 @@ export const STATUS_URL = "/api/admin/backups/status";
  * officer should read. Both cards that load from it name the failure this way.
  */
 export const STATUS_LOAD_FALLBACK = "Could not load config.";
+/**
+ * Shown when a read of {@link STATUS_URL} is refused with a bare 403, in place
+ * of the raw word "Forbidden" (#5347). Both cards that load from it, and the
+ * page's status panel, say it this way.
+ */
+export const STATUS_VIEW_FORBIDDEN_REASON =
+  "Your admin role cannot view the backup settings. Refresh the page to see the latest permissions.";
 export const CONFIG_URL = "/api/admin/backups/config";
 export const RUN_URL = "/api/admin/backups/run";

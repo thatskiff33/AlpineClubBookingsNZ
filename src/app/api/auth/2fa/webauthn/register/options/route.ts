@@ -7,7 +7,7 @@ import { guardPasskeyRequest, passkeyJsonError, registrationAllowed } from "../.
 export async function POST(request: NextRequest) {
   const guard = await guardPasskeyRequest(request);
   if (!guard.ok) return guard.response;
-  const refused = registrationAllowed(guard);
+  const refused = await registrationAllowed(guard);
   if (refused) return refused;
 
   const result = await createPasskeyRegistrationOptions({

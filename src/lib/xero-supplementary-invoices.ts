@@ -15,8 +15,8 @@ import {
 import { prisma } from "./prisma";
 import { storedShortBookingId } from "@/lib/booking-reference";
 import { resolveOrganiserBilling, resolveOrganiserXeroContact } from "@/lib/organiser-billing";
-import { sendGroupOrganiserExtraInvoiceEmail } from "@/lib/email/groups";
-import { ORGANISER_EXTRA_WAIVED_UNRAISED_CODE, organiserExtraWaivedBeforeRaised, readOrganiserExtraState } from "@/lib/organiser-extra-state";
+import { sendSupplementaryInvoiceNotices } from "@/lib/xero-supplementary-invoice-notices";
+import { ORGANISER_EXTRA_WAIVED_UNRAISED_CODE, organiserExtraWaivedBeforeRaised } from "@/lib/organiser-extra-state";
 import { bookingOwner } from "@/lib/booking-owner";
 import logger from "@/lib/logger";
 import { recordCaptureReceiptManifest } from "@/lib/member-money/doors";
@@ -546,26 +546,9 @@ export async function createXeroSupplementaryInvoice(params: {
       );
     }
 
-    if (organiserBilling) {
-      // F4: a cancel or reduction may already have reserved a waiver of this
-      // invoice while it was queued. The organiser is told only what is still
-      // owed after it, and nothing at all when the waiver covers the invoice.
-      const extras = await readOrganiserExtraState(prisma, bookingId);
-      const waivedCents = extras.invoices.find((row) => row.modificationId === bookingModificationId)?.waivedCents ?? 0;
-      const dueCents = netAmountCents - waivedCents;
-      if (dueCents > 0) {
-        const place = bookingOwner(booking).member;
-        await sendGroupOrganiserExtraInvoiceEmail({
-          billing: organiserBilling,
-          bookingModificationId,
-          invoiceId: created.invoiceID,
-          invoiceNumber: created.invoiceNumber,
-          amountCents: dueCents,
-          placeName: `${place.firstName} ${place.lastName}`.trim(),
-          modificationType: bookingModification?.modificationType ?? "BATCH_MODIFY",
-        }, params.format);
-      }
-    }
+    // Who is told this invoice's number: the organiser (#4299) or an Internet Banking member (#5528).
+    await sendSupplementaryInvoiceNotices({ booking, organiserBilling, bookingModificationId, bookingModification, netAmountCents,
+      invoice: { invoiceID: createdInvoiceId, invoiceNumber: created.invoiceNumber }, requestedRecordPayment }, params.format);
     await completeXeroSyncOperation(operationClaim!, {
       status: paymentError ? "PARTIAL" : "SUCCEEDED",
       responsePayload: {
