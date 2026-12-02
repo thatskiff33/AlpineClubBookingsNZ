@@ -4860,8 +4860,8 @@ edit's by-hand refund).
   succeeded card payment with no captured rows as one captured card row naming
   no intent, under the Payment lock. The hand-back's raise calls it, so a later
   card capture counts beside that money; the close takes the refund off
-  non-card rows first. An allocation given a journal calls it for older tasks;
-  without one such a payment is refused.
+  non-card rows first. An allocation given a journal calls it for older tasks
+  and an edit taken as account credit; without one such a payment is refused.
 - **The journal.** The row's receipt posts with it, keyed by its row, in Stripe
   clearing for matching. Its first poster collects what the charge still owes;
   R14 is funded from the rest. An allocation catches receipts up only on a
@@ -4873,8 +4873,7 @@ edit's by-hand refund).
 - **Limits.** The receipt is dated when the row is written. A row captured
   before any hand-back is raised, or before an older task (no row) is closed,
   still drops the unrecorded money from the recount (#5665). Account credit
-  refuses on such a payment for a cancellation
-  (#5661) and an edit review taken as credit.
+  refuses on such a payment for a cancellation (#5661) and an edit review.
 - No new lock, key or order (`INV-LOCK-001` through `INV-LOCK-003`).
 - Proven by `edit-hand-back-no-stripe-record.test.ts`,
   `member-money-receipts.test.ts`, `member-money-capture-writer-census.test.ts`,

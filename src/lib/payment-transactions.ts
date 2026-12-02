@@ -292,7 +292,7 @@ export function unevidencedCardCaptureRow(
 export function holdsIntentlessCardCapture(
   payment: { transactions: ReadonlyArray<{ source: PaymentSource; stripePaymentIntentId: string | null; status: Parameters<typeof isCapturedTransactionStatus>[0] }> },
 ): boolean {
-  return payment.transactions.some((row) => row.source === PaymentSource.STRIPE && !row.stripePaymentIntentId && isCapturedTransactionStatus(row.status));
+  return payment.transactions.some((row) => row.source === PaymentSource.STRIPE && !isStripeTransaction(row) && isCapturedTransactionStatus(row.status));
 }
 
 /**
