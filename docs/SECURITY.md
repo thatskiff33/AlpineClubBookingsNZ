@@ -1127,8 +1127,9 @@ can record its own tag there, and a row written without a request has none.
 Audience: Operator, Developer.
 
 The site's own origin comes from configuration, `NEXTAUTH_URL`, and server code
-reads it through `getAppBaseUrl()` in `src/lib/app-url.ts`. That function takes
-no argument. The address a request claims (`Host`, `X-Forwarded-Host`,
+reads it through one of two helpers (`INV-SSOT-012`): `getAppBaseUrl()` in
+`src/lib/app-url.ts`, or `configuredAppOrigin()` in `src/config/app-origin.ts`
+where an unset setting must give no address. Neither takes an argument. The address a request claims (`Host`, `X-Forwarded-Host`,
 `request.nextUrl`, which Next.js derives from them, and `request.url`) is
 whatever the caller sent wherever a proxy does not overwrite it, so no link,
 redirect or stored address is based on it. With no `NEXTAUTH_URL` set the
@@ -1176,9 +1177,6 @@ not build its link with `buildTokenLink`, or when any template may use
 
 What this does not cover:
 
-- Email builders other than the single-use links above read `NEXTAUTH_URL`
-  directly instead of calling `getAppBaseUrl()` (#5499). They use the configured
-  value, not the request's.
 - An email already queued for retry when this rule was deployed is resent as it
   was stored.
 - Pages in the browser build share links from the address the browser is on.

@@ -17,6 +17,7 @@ import {
   paragraph,
   supportContactMuted,
 } from "./layout";
+import { getAppBaseUrl } from "@/lib/app-url";
 
 /** Admin alert: family group request created */
 export function adminFamilyGroupRequestTemplate(data: {
@@ -31,7 +32,7 @@ export function adminFamilyGroupRequestTemplate(data: {
     ${paragraph("<strong>Requester:</strong> " + escapeHtml(data.requesterName))}
     ${paragraph("<strong>Group:</strong> " + escapeHtml(data.groupName))}
     ${multilineBlock(escapeHtml(data.details))}
-    ${button("Review Requests", (process.env.NEXTAUTH_URL || "http://localhost:3000") + adminHref("family-groups"))}
+    ${button("Review Requests", getAppBaseUrl() + adminHref("family-groups"))}
     ${supportContactMuted()}
   `);
 }

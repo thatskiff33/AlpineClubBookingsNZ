@@ -5,6 +5,7 @@ import { STRIPE_PROVIDER } from "@/lib/stripe-config";
 import { StripeSetupWizard } from "./stripe-setup-wizard";
 
 import { adminHref } from "@/lib/admin-hubs";
+import { configuredAppOrigin } from "@/config/app-origin";
 const STRIPE_WEBHOOK_PATH = "/api/webhooks/stripe";
 
 /**
@@ -13,13 +14,8 @@ const STRIPE_WEBHOOK_PATH = "/api/webhooks/stripe";
  * to set it) — never a localhost fallback that would break a real deployment.
  */
 function getStripeWebhookEndpointUrl(): string {
-  const nextAuthUrl = process.env.NEXTAUTH_URL?.trim();
-  if (!nextAuthUrl) return "";
-  try {
-    return `${new URL(nextAuthUrl).origin}${STRIPE_WEBHOOK_PATH}`;
-  } catch {
-    return "";
-  }
+  const origin = configuredAppOrigin();
+  return origin ? `${origin}${STRIPE_WEBHOOK_PATH}` : "";
 }
 
 // Server component: resolves the server-derived setup config (the webhook
