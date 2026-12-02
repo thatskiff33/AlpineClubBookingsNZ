@@ -1,16 +1,11 @@
 # File-size allowances for #5466
 
 file: src/lib/xero-inbound/credit-note-repairs.ts
-lines: 975
-reason: the recount's note being synced asks the one shared-note rule
-  (`shared-note-owner.ts`) which payment counts it, directly or by allocation,
-  beside the recount's existing count-once rule (#4444), and reads the same
-  closures over that recount's rows. The rule itself, and the test of a
-  counting row, live in `shared-note-owner.ts`; what stays here is the call.
-
-file: src/lib/xero-refund-note-link-repair.ts
-lines: 919
-reason: the Stripe refund-note link repair switches a payment's direct rows on
-  and off, so after its commit it names the notes it changed and calls the one
-  recount helper (`recountPaymentsSharingNote`) for each. Four lines in the
-  apply loop that owns the commit; the helper lives in its own module.
+lines: 1011
+reason: the recount asks the one shared-note rule (`shared-note-owner.ts`)
+  which payment counts the note being synced, reads an edit's note from its
+  links on its own booking's payment (D1), and after it recounts once the
+  payments that booking's notes spill into (D2, `recountSpillRecipients`),
+  which must call this module's own recount. The rule, the counting test and
+  the spill arithmetic live in `shared-note-owner.ts`; what stays here is the
+  call and the one follow-on recount.
