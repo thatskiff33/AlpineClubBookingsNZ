@@ -534,7 +534,11 @@ export function PublicBookingRequestsPanel({
 
   useAdminListUrlSync(currentPath);
 
-  const fetchRequests = useCallback(async () => {
+  const fetchRequests = useCallback(async (
+    { afterRecordedDecision = false }: { afterRecordedDecision?: boolean } = {},
+  ) => {
+    // `afterRecordedDecision`: the refresh straight after a decision the server
+    // recorded keeps this page's rows if it fails (useAdminQueuePage, #2597).
     const isCurrent = beginLoad();
     setLoading(true);
     setError("");
@@ -554,7 +558,7 @@ export function PublicBookingRequestsPanel({
       if (!isCurrent()) return true;
       const message = refusalMessageOr(err, LOAD_FALLBACK);
       setError(message);
-      fail(message);
+      if (!afterRecordedDecision) fail(message);
       return false;
     } finally {
       if (isCurrent()) setLoading(false);
@@ -1414,7 +1418,7 @@ export function PublicBookingRequestsPanel({
           });
           setRecoveryAttentionVersion((version) => version + 1);
           notifyAdminQueueChanged();
-          const refreshed = await fetchRequests();
+          const refreshed = await fetchRequests({ afterRecordedDecision: true });
           // The refresh outcome is folded into the durable recovery below; do
           // not duplicate it in the ordinary action region or steal focus.
           setError("");

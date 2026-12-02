@@ -3,12 +3,15 @@
 /**
  * The shared paging hook owns which page is on screen (#5361, INV-OPS-020).
  *
- * A screen renders its rows only while `showsPage` is true, and the pager's
- * range line follows the same rule, so after a failed read the rows, the line
- * and the pager all describe the page the officer asked for. `loadError` is
- * the failed page's own: it stays through a retry of that page and goes as
- * soon as the officer moves elsewhere. No screen opts in; these cases drive the
- * hook the way every screen does (`beginLoad`, then `receive` or `fail`).
+ * Every screen on the hook renders its rows only through `rowsFor`, which
+ * hands them back only for the page received and not since failed, and the
+ * pager's range line follows the same rule, so after a failed read the rows,
+ * the line and the pager all describe the page the officer asked for. Every
+ * screen reports a failed read with `fail`, a refresh of the page already
+ * shown included. `loadError` is the failed page's own: it stays through a
+ * retry of that page and goes as soon as the officer moves elsewhere. These
+ * cases drive the hook the way every screen does (`beginLoad`, then `receive`
+ * or `fail`); the admin queue census holds each screen to `rowsFor`.
  */
 import { act, renderHook } from "@testing-library/react"
 import { describe, expect, it } from "vitest"
@@ -16,6 +19,14 @@ import { describe, expect, it } from "vitest"
 import { useAdminQueuePage } from "@/components/admin/use-admin-queue-page"
 
 const PAGE = { pageSize: 25, total: 60 }
+const ROWS = ["row a", "row b"]
+
+/** Whether the hook would hand a screen its rows now. */
+function showsRows(result: Hook): boolean {
+  const handed = result.current.rowsFor(ROWS)
+  if (handed !== null) expect(handed).toBe(ROWS)
+  return handed !== null
+}
 
 function setup() {
   return renderHook(({ filterKey }) => useAdminQueuePage({ filterKey }), {
@@ -56,7 +67,7 @@ describe("useAdminQueuePage: a failed page read (#5361)", () => {
     const { result } = setup()
     readOk(result)
 
-    expect(result.current.showsPage).toBe(true)
+    expect(showsRows(result)).toBe(true)
     expect(result.current.loadError).toBeNull()
     expect(result.current.pagination?.summary).toBe("Showing 1–25 of 60")
   })
@@ -67,13 +78,13 @@ describe("useAdminQueuePage: a failed page read (#5361)", () => {
     goTo(result, 2)
 
     // While page 2 is loading the line already stops claiming page 1's range.
-    expect(result.current.showsPage).toBe(false)
+    expect(showsRows(result)).toBe(false)
     expect(result.current.pagination?.summary).toBeUndefined()
 
     readFails(result)
 
     expect(result.current.page).toBe(2)
-    expect(result.current.showsPage).toBe(false)
+    expect(showsRows(result)).toBe(false)
     expect(result.current.loadError).toBe("The server could not answer just now. Try again.")
     expect(result.current.pagination).toMatchObject({ page: 2, totalPages: 3 })
     expect(result.current.pagination?.summary).toBeUndefined()
@@ -84,16 +95,16 @@ describe("useAdminQueuePage: a failed page read (#5361)", () => {
     readFails(result, "The server could not be reached.")
 
     expect(result.current.loadError).toBe("The server could not be reached.")
-    expect(result.current.showsPage).toBe(false)
+    expect(showsRows(result)).toBe(false)
     expect(result.current.pagination).toBeNull()
   })
 
-  it("a failed read of the page already shown stops vouching for its rows", () => {
+  it("a failed refresh of the page already shown stops handing out its rows", () => {
     const { result } = setup()
     readOk(result)
     readFails(result)
 
-    expect(result.current.showsPage).toBe(false)
+    expect(showsRows(result)).toBe(false)
     expect(result.current.pagination?.summary).toBeUndefined()
   })
 
@@ -114,7 +125,7 @@ describe("useAdminQueuePage: a failed page read (#5361)", () => {
       result.current.receive(PAGE, 25)
     })
     expect(result.current.loadError).toBeNull()
-    expect(result.current.showsPage).toBe(true)
+    expect(showsRows(result)).toBe(true)
     expect(result.current.pagination?.summary).toBe("Showing 26–50 of 60")
   })
 
@@ -126,10 +137,10 @@ describe("useAdminQueuePage: a failed page read (#5361)", () => {
     goTo(result, 3)
 
     expect(result.current.loadError).toBeNull()
-    expect(result.current.showsPage).toBe(false)
+    expect(showsRows(result)).toBe(false)
 
     readOk(result, 10)
-    expect(result.current.showsPage).toBe(true)
+    expect(showsRows(result)).toBe(true)
     expect(result.current.pagination?.summary).toBe("Showing 51–60 of 60")
 
     // Back on page 2, the old failure does not come back.
@@ -161,6 +172,6 @@ describe("useAdminQueuePage: a failed page read (#5361)", () => {
 
     expect(result.current.page).toBe(1)
     expect(result.current.loadError).toBeNull()
-    expect(result.current.showsPage).toBe(false)
+    expect(showsRows(result)).toBe(false)
   })
 })

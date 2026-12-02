@@ -160,7 +160,9 @@ function rowsForArguments(code: string): string[] {
  * must not unmount its pager while a read is in flight, which drops a keyboard
  * user's focus to the page body on every page change.
  *
- * #5361: rows are the hook's to hand out. A list renders them only through
+ * #5361: rows are the hook's to hand out. A list reports each failed list
+ * read with the hook's `fail` (at least one call per hook), and renders rows
+ * only through
  * `rowsFor(rows)`, which answers null until the page asked for is in and
  * after a failed read, so the previous page's rows never sit under the next
  * page's pager. The check is structural rather than a word count: one
@@ -181,6 +183,15 @@ function queuePagingGaps(code: string): string[] {
   const guardCalls = (code.match(/\bbegin\w*Load\s*\(\s*\)/g) ?? []).length;
   if (guardCalls < hookCalls) {
     gaps.push("guards a list read with beginLoad");
+  }
+  // Each failed list read is reported to the hook, so the rows go with it.
+  // The hook's `fail` may be renamed when one screen pages two queues.
+  const failNames = ["fail", ...[...code.matchAll(/\bfail\s*:\s*([A-Za-z_$][\w$]*)/g)].map((m) => m[1])];
+  const failCalls = (
+    code.match(new RegExp(`(?<![\\w$.])(?:${failNames.map(escapeRegExp).join("|")})\\s*\\(`, "g")) ?? []
+  ).length;
+  if (failCalls < hookCalls) {
+    gaps.push("reports a failed list read with the hook's fail");
   }
   const rowsForCalls = [...code.matchAll(/\bconst\s+([A-Za-z_$][\w$]*)\s*=\s*(?:[\w$]+\.)?rowsFor\s*\(/g)];
   if (rowsForCalls.length < hookCalls) {
@@ -324,6 +335,11 @@ describe("row-capped officer queues page through every row (INV-OPS-020)", () =>
     const mapsRaw = panel.replace("listedBookings.map(", "shownBookings.map(");
     expect(queuePagingGaps(mapsRaw)).toEqual([
       "never maps the rows it hands to rowsFor (shownBookings)",
+    ]);
+
+    // A failed read that is never reported, so its rows would stay.
+    expect(queuePagingGaps(panel.replace(/(?<![\w$.])fail\s*\(/g, "void ("))).toEqual([
+      "reports a failed list read with the hook's fail",
     ]);
 
     // A screen gating rows itself on showsPage, as before rowsFor.

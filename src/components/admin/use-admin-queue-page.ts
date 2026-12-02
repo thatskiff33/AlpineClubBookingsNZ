@@ -56,6 +56,13 @@ function isPage(read: QueuePageState | null, filterKey: string, page: number): b
  * previous page's rows never sit under the next page's pager. Every failed
  * list read is reported with `fail`, a refresh of the page already shown
  * included, so after any failed read the screen shows its error and no rows.
+ * The one exception is the refresh a screen runs straight after an officer's
+ * decision the server recorded, wholly or in part (#2597): the screen has
+ * already applied that decision to its rows and raised a recovery warning
+ * that points at them, so if the refresh fails it keeps the page it was
+ * showing, the officer can carry on with the other rows, and the warning says
+ * the list could not be refreshed. Such a read is asked for with
+ * `{ afterRecordedDecision: true }` and does not call `fail`.
  * The pager's range line ("26–50 of 60") follows the same rule, falling back
  * to "Page 2 of 3" while that page is loading or failed; its buttons stay, so
  * the officer can retry or move. `fail` records the failed read's sentence

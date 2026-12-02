@@ -190,7 +190,11 @@ export default function DeletionRequestsClient({
   const [reviewNote, setReviewNote] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
-  const fetchRequests = useCallback(async () => {
+  const fetchRequests = useCallback(async (
+    { afterRecordedDecision = false }: { afterRecordedDecision?: boolean } = {},
+  ) => {
+    // `afterRecordedDecision`: the refresh straight after a decision the server
+    // recorded keeps this page's rows if it fails (useAdminQueuePage, #2597).
     const isCurrent = beginLoad();
     setLoading(true);
     setError(null);
@@ -209,7 +213,7 @@ export default function DeletionRequestsClient({
     } catch {
       if (!isCurrent()) return true;
       setError(DELETION_REQUESTS_LOAD_ERROR);
-      fail(DELETION_REQUESTS_LOAD_ERROR);
+      if (!afterRecordedDecision) fail(DELETION_REQUESTS_LOAD_ERROR);
       return false;
     } finally {
       if (isCurrent()) setLoading(false);
@@ -266,7 +270,7 @@ export default function DeletionRequestsClient({
       message: recoveryBase,
     });
     setRecoveryAttentionVersion((version) => version + 1);
-    const refreshed = await fetchRequests();
+    const refreshed = await fetchRequests({ afterRecordedDecision: true });
     // The refresh outcome belongs in the durable recovery, not the ordinary
     // action region, so it cannot steal focus from this warning.
     setError(null);
@@ -376,7 +380,7 @@ export default function DeletionRequestsClient({
             message: recoveryBase,
           });
           setRecoveryAttentionVersion((version) => version + 1);
-          const refreshed = await fetchRequests();
+          const refreshed = await fetchRequests({ afterRecordedDecision: true });
           setError(null);
           setDeletionRecovery((current) =>
             current
@@ -520,7 +524,7 @@ export default function DeletionRequestsClient({
             message: recoveryBase,
           });
           setRecoveryAttentionVersion((version) => version + 1);
-          const refreshed = await fetchRequests();
+          const refreshed = await fetchRequests({ afterRecordedDecision: true });
           // The refresh outcome is folded into the durable recovery below; do
           // not duplicate it in the ordinary action region or steal focus.
           setError(null);
