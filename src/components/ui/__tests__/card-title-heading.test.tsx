@@ -106,7 +106,7 @@ describe("CardTitle opt-in heading semantics", () => {
     );
 
     // Same element, same classes, two extra attributes. No wrapper, no
-    // native heading tag (which `.app-theme-scope :is(h1, h2, h3, h4)` in
+    // native heading tag (which `.app-theme-scope :is(h1, h2, h3, h4, h5, h6)` in
     // globals.css would restyle onto --font-heading).
     expect(container.innerHTML).toBe(
       '<div class="font-semibold leading-none tracking-tight" role="heading" aria-level="2">Chore staffing</div>'
