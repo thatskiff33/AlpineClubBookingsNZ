@@ -181,11 +181,12 @@ second ask for the same money. Not recorded means not raised.
 - A work-party correction (`INV-MOD-063`) hands the edit no figures. It binds
   the offset, the edit's `quotedRefundRoute` and what actually settles (the
   method, refund, credit and give-back) after the edit, in the same
-  transaction, so a refusal rolls the settlement back. A dispute hold refuses
-  it outright.
+  transaction, so a refusal rolls the settlement back; one where only the
+  route moved says so. A dispute hold refuses it outright where money would
+  come back.
 - Enforced by `booking-modify-quoted-figures.test.ts`, the
   `modify-quoted-figures` route suite, `work-party-booking-correction-guards.test.ts`,
-  the panel's `edit-booking-panel-price-changed` suite, and
+  `work-party-booking-correction.realdb.test.ts`, the panel's `edit-booking-panel-price-changed` suite, and
   `edit-quoted-figures.realdb.test.ts`, which crosses a refund tier, moves the
   applied credit, pays the unpaid ask or opens a dispute between preview and
   save at both writers on PostgreSQL.

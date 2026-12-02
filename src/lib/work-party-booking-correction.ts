@@ -65,6 +65,7 @@ import { multiPromoCodesEnabled } from "@/lib/promo-redemption-slot";
 import { promoCodeListRefusal } from "@/lib/promo-code-list-rules";
 import {
   WORK_PARTY_CORRECTION_FIGURES_CHANGED_MESSAGE,
+  WORK_PARTY_CORRECTION_ROUTE_CHANGED_MESSAGE,
   WORK_PARTY_FIGURES_CHANGED_CODE,
 } from "@/lib/work-party-figures-changed";
 import {
@@ -308,8 +309,9 @@ export class WorkPartyCorrectionFiguresChangedError extends Error {
   constructor(
     readonly actual: WorkPartyCorrectionFigures,
     readonly settlementOptions: WorkPartySettlementOptions,
+    message: string = WORK_PARTY_CORRECTION_FIGURES_CHANGED_MESSAGE,
   ) {
-    super(WORK_PARTY_CORRECTION_FIGURES_CHANGED_MESSAGE);
+    super(message);
     this.name = "WorkPartyCorrectionFiguresChangedError";
   }
 }
@@ -602,8 +604,15 @@ async function correctWorkParty(
 
       // (6) Only what the officer was shown (#4030 C4). A throw rolls it all back.
       const expected = params.expectedFigures;
-      if (FIGURE_KEYS.some((key) => expected[key] !== figures[key])) {
-        throw new WorkPartyCorrectionFiguresChangedError(figures, settlementOptions);
+      const moved = FIGURE_KEYS.filter((key) => expected[key] !== figures[key]);
+      if (moved.length > 0) {
+        // Only the route moved: no amount shown differs, so the refusal says so.
+        const routeOnly = moved.every((key) => key === "quotedRefundRoute");
+        throw new WorkPartyCorrectionFiguresChangedError(
+          figures,
+          settlementOptions,
+          routeOnly ? WORK_PARTY_CORRECTION_ROUTE_CHANGED_MESSAGE : undefined,
+        );
       }
 
       deferredPostCommit = modified.deferredPostCommit ?? null;

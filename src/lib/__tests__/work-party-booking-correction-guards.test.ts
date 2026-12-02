@@ -100,6 +100,10 @@ import {
   type WorkPartyCorrectionFigures,
 } from "@/lib/work-party-booking-correction";
 import type { EditQuotedFigures } from "@/lib/edit-quoted-figures";
+import {
+  WORK_PARTY_CORRECTION_FIGURES_CHANGED_MESSAGE,
+  WORK_PARTY_CORRECTION_ROUTE_CHANGED_MESSAGE,
+} from "@/lib/work-party-figures-changed";
 import { WORK_PARTY_SETTLEMENT_NOT_OFFERED_MESSAGE } from "@/lib/work-party-settlement-options";
 
 const PAID_BY_CARD = { status: "SUCCEEDED", amountCents: 20_000, creditAppliedCents: 0, source: "STRIPE" };
@@ -538,6 +542,15 @@ describe("where the money goes is bound too (PR #5634 review, INV-MOD-064)", () 
       quotedRefundRoute: "BANK_TRANSFER",
     });
     expect((refused as WorkPartyCorrectionFiguresChangedError).settlementOptions.refundTo).toBe("bank");
+    // No amount moved, so the refusal names the route (PR #5634 review).
+    expect((refused as Error).message).toBe(WORK_PARTY_CORRECTION_ROUTE_CHANGED_MESSAGE);
+  });
+
+  it("keeps the general sentence when an amount moved with the route", async () => {
+    edit({ refundAmountCents: 4_000 }, true, false);
+    const refused = await applyCard(shownCardRefund).then(() => null, (error: unknown) => error);
+    expect(refused).toBeInstanceOf(WorkPartyCorrectionFiguresChangedError);
+    expect((refused as Error).message).toBe(WORK_PARTY_CORRECTION_FIGURES_CHANGED_MESSAGE);
   });
 
   it("refuses a bank-transfer hand-back that became a card refund", async () => {
