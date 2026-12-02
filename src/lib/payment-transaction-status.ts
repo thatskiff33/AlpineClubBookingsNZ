@@ -161,6 +161,14 @@ export const LEGACY_ADDITIONAL_BACKFILL_REASON = "legacy_additional_backfill";
  * its own meaning; neither may follow the other.
  */
 export const SUPERSEDED_ASK_TRANSACTION_REASON = "zero_dollar_batch_modification_superseded";
+/**
+ * #5290: the `reason` on the one captured row the refund allocator writes for a
+ * succeeded card payment Stripe holds no record of and that has no ledger rows
+ * (`unevidencedCardCaptureRow`), so a refund paid back by hand has a row to sit
+ * on. It names no intent: the money is still unevidenced card money, booked to
+ * Stripe clearing for the clearing report to match.
+ */
+export const UNEVIDENCED_CARD_CAPTURE_REASON = "unevidenced_card_capture";
 export const LEGACY_BACKFILL_REASONS: readonly string[] = [LEGACY_PRIMARY_BACKFILL_REASON, LEGACY_ADDITIONAL_BACKFILL_REASON];
 
 /** Stripe refund states that returned no money and are not counted. */

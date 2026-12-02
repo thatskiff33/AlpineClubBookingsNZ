@@ -8,7 +8,7 @@ import {
   ManualRefundTaskStatus,
 } from "@prisma/client";
 import { bookingOwner } from "@/lib/booking-owner";
-import { postHandBackLedgerLine } from "@/lib/booking-ledger-hand-back";
+import { handBackHasNoCardRefund, postHandBackLedgerLine } from "@/lib/booking-ledger-hand-back";
 import { recordBookingEvent } from "@/lib/booking-events";
 import { recordManualRefundTaskClosureAudit } from "@/lib/manual-refund-task-audit";
 import { hasIssuedPrimaryXeroInvoice } from "@/lib/booking-payment-state";
@@ -38,7 +38,7 @@ import { decideJournalHandBackDismissal, lockCancellationHandBackBeforeClaim, po
 import { editRefundHandBackDismissAfterCancelMessage, zeroCompletionRefusal } from "@/lib/manual-refund-task-copy";
 import { recordBankRefundVoidAnswerInTransaction } from "@/lib/bank-refund-void-answer";
 import { isBankRefundVoidFollowUpTask } from "@/lib/bank-refund-void-follow-up-key";
-import { isCancelCardShortfallTask, isEditRefundHandBackTask, isNonCancellationHandBackTask, refundRequestIdOfHandBack,
+import { isEditRefundHandBackTask, isNonCancellationHandBackTask, refundRequestIdOfHandBack,
   isPartPaymentReviewTask, nonCancellationHandBackCompletedSnapshot, manualRefundTaskSettlementRefusal } from "@/lib/manual-refund-task-settlement-rules";
 import { groupOrganiserHandBackRefusal, isGroupOrganiserHandBackTask } from "@/lib/group-organiser-hand-back-rules";
 // #3498: what a settle MAY repair is the plan module's; the writes are the store's.
@@ -390,6 +390,7 @@ export async function resolveManualRefundTask(
       // before the club handed anything back, which is the whole reason the task
       // exists.
       let heldBack: Awaited<ReturnType<typeof readSupersededCaptureHeldBack>> | null = null; // #4872: also names a refusal
+      const noCardRefundWillPost = isBankTransferHandBackRoute(settlementRoute) && await handBackHasNoCardRefund(tx, task, settlementRoute.paymentId); // #4097, #5290: before any backfill, as the route read it
       try {
         if (settlementRoute.kind === "local-allocation" && settlementRoute.refundCents > 0) {
           // #4872: after the credit give-back (member ledger first); also covers a card-shortfall check part's fall-through.
@@ -397,9 +398,9 @@ export async function resolveManualRefundTask(
           heldBack = await readSupersededCaptureHeldBack(tx, settlementRoute.paymentId);
           handBackFunding = (await applyLocalRefundAllocation({ // #4516 (M4d): the receipts it consumed fund the R14
             paymentId: settlementRoute.paymentId,
-            amountCents: settlementRoute.refundCents,
+            amountCents: settlementRoute.refundCents, ...(noCardRefundWillPost && !settlementRoute.cardShortfall ? { preferNonCardCharges: true } : {}), // #5290 (PR #5650 review)
             store: tx, preferTransactionIds: settlementRoute.cardShortfall?.preferTransactionIds, onlyTransactionIds: settlementRoute.cardShortfall?.onlyTransactionIds, // #4097, #4154
-            heldBackByTransaction: heldBack.byTransaction,
+            heldBackByTransaction: heldBack.byTransaction, journal, // #5290: an intentless row's receipt posts before R14
           })).map((placed) => placed.transactionId);
         }
         // `account-credit` is written by the closure's re-price below, once the
@@ -453,10 +454,9 @@ export async function resolveManualRefundTask(
         await postHandBackLedgerLine({
           bookingId: task.bookingId,
           lodgeId: task.booking.lodgeId,
-          manualRefundTaskId: task.id,
-          amountCents: settlementRoute.refundCents,
+          manualRefundTaskId: task.id, amountCents: settlementRoute.refundCents,
           refundMethod: refundMethodForEditReviewRoute(settlementRoute),
-          paymentSource: task.payment?.source ?? null, cardShortfall: isCancelCardShortfallTask(task), // #4097
+          paymentSource: task.payment?.source ?? null, noCardRefundWillPost,
           officerMemberId: actingMemberId,
           store: tx,
         });

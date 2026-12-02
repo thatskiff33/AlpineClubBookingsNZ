@@ -69,7 +69,7 @@ import { randomUUID } from "node:crypto";
 import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { planGroupChildBackPost } from "@/lib/booking-ledger-back-post-group";
-import { postHandBackLedgerLine } from "@/lib/booking-ledger-hand-back";
+import { handBackHasNoCardRefund, postHandBackLedgerLine } from "@/lib/booking-ledger-hand-back";
 import { postCancellationLedgerLines } from "@/lib/booking-ledger-cancellation-sync";
 import { countBookingJournalEvents, isJournalEraBooking, readJournalSince } from "@/lib/member-money";
 import { postBookingLedgerJournal, resolveBookingMoneyPostingContext, type BookingJournalContext } from "@/lib/member-money/doors";
@@ -113,7 +113,6 @@ import {
 import { bookingOwner } from "@/lib/booking-owner";
 import { isPaidLikeBookingStatus } from "@/lib/booking-status";
 import { handsBackByHand } from "@/lib/manual-refund-hand-back-route";
-import { isCancelCardShortfallTask } from "@/lib/manual-refund-task-settlement-rules";
 import { NOT_A_SETTLEMENT_MARKER_WHERE } from "@/lib/manual-settlement-reversal-event";
 import { acquireLodgeCapacityLock } from "@/lib/lodge-capacity-lock";
 import { deriveBookingAppliedCreditCents, lockMemberCreditLedger } from "@/lib/member-credit";
@@ -228,6 +227,7 @@ const BOOKING_SELECT = {
       paymentId: true,
       lateCaptureApprovalIntentId: true,
       completedByMemberId: true,
+      reviewContext: true, // #5290: what the raise recorded (`handBackHasNoCardRefund`)
       payment: { select: { source: true } },
     },
   },
@@ -528,7 +528,7 @@ async function backPostBooking(tx: Tx, bookingId: string, journal: BookingJourna
   // Hand-backs: a completed task the resolver sends by hand, on its own rule
   // (`handsBackByHand`, shared with `chooseEditReviewSettlementRoute`). The
   // poster itself declines a card payment's, whose money went back on the card
-  // - except a cancellation's card refund shortfall, which went by bank (#4097).
+  // - except where no card refund can carry it (`handBackHasNoCardRefund`).
   for (const task of booking.manualRefundTasks) {
     const byHand =
       task.status === "COMPLETED" &&
@@ -544,7 +544,7 @@ async function backPostBooking(tx: Tx, bookingId: string, journal: BookingJourna
       amountCents: task.amountCents ?? 0,
       refundMethod: "internet-banking",
       paymentSource: task.payment?.source ?? null,
-      cardShortfall: isCancelCardShortfallTask(task), // #4097
+      noCardRefundWillPost: await handBackHasNoCardRefund(tx, task, task.paymentId), // #4097, #5290
       officerMemberId: task.completedByMemberId!,
       store: tx,
     });

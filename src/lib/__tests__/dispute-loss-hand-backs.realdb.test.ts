@@ -8,6 +8,8 @@ import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import { cleanHistories, createHistoryBooking, historyNames, seedHistoryFixtures, settleHistoryByCard } from "./support/booking-ledger-history";
 import { memberMoneyTestContext } from "./support/member-money-fixtures";
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
+import { raiseEditRefundHandBackIfOwed } from "@/lib/edit-refund-hand-back";
+import { runBookingLedgerBackPost } from "@/lib/booking-ledger-back-post";
 
 /**
  * #4516 (owner decision, 18 Nov 2026, comment 6951152823): a hand-back raised by a dispute-held edit (#5151) follows
@@ -80,6 +82,10 @@ const decide = async (taskId: string, resolution: "completed" | "dismissed") => 
   const task = await tx.manualRefundTask.findUniqueOrThrow({ where: { id: taskId } });
   return (await import("@/lib/manual-refund-task-hand-back-journal")).decideJournalHandBackDismissal(tx, task, resolution);
 });
+/** The treasurer marks a hand-back paid back by bank transfer, through the real door. */
+const markPaidBack = async (taskId: string) => (await import("@/lib/manual-refund-task-resolution")).resolveManualRefundTask(
+  { taskId, resolution: "completed", note: null, actingMemberId: names.officerId, confirmedAmountCents: null, direction: "REFUND_TO_MEMBER",
+    handedBackInCash: false, recordedNightPrices: null }, CLUB_FORMAT_TEST);
 const status = async (taskId: string) => db.manualRefundTask.findUniqueOrThrow({ where: { id: taskId }, select: { status: true, amountCents: true } });
 /** What the journal says the club still owes the member as refunds on this booking (credit balance of refund payable). */
 const refundPayable = async (bookingId: string) => (await db.memberMoneyLine.findMany({ where: { bookingId, account: "REFUND_PAYABLE" }, select: { side: true, amountCents: true } }))
@@ -248,4 +254,40 @@ const refundPayable = async (bookingId: string) => (await db.memberMoneyLine.fin
     expect(await audits(edit, "booking-payment.manual-refund-task.dismiss")).toBe(1);
     expect(await refundPayable(id)).toBe(0);
   });
+
+  /*
+   * Review of PR #5650 (N1): a dispute-held edit hand-back (#5151) is paid back by hand, but Stripe knows its card
+   * payment, so its close posts no bank refund line, as on main; only a hand-back raised because the booking had no
+   * card to refund does (#5290). Raised through the real raise, which records that it had a card, and as a task
+   * raised before that record existed, which the live rule answers. The back-post adds no line to either.
+   */
+  it.each(["through the real raise", "before the raise recorded anything"] as const)(
+    "a dispute-held edit hand-back raised %s, paid back once the dispute is won, posts no bank refund line, nor does the back-post",
+    async (shape) => {
+      const id = await disputedCardBooking({ status: "OPEN", cents: 10_000 });
+      const edit = shape === "before the raise recorded anything" ? await raise(id, "edit", 10_000, 1) : await db.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+        await raiseEditRefundHandBackIfOwed(tx, {
+          bookingId: id, paymentId: `${id}-payment`, bookingModificationId: `${id}-mod-1`, editLabel: "date change", journal: context,
+          adjusted: { refundAmountCents: 10_000, hasSucceededPayment: true, refundHeldForDispute: true },
+          booking: { organiserSettled: false, parentBookingId: null, payment: { source: "STRIPE" } } as never,
+        });
+        return (await tx.manualRefundTask.findUniqueOrThrow({ where: { occurrenceKey: editRefundHandBackOccurrenceKey(`${id}-mod-1`) } })).id;
+      });
+      await db.stripeDispute.updateMany({ where: { bookingId: id }, data: { status: "WON", stripeStatus: "won" } });
+      await markPaidBack(edit);
+      expect(await status(edit)).toMatchObject({ status: "COMPLETED", amountCents: 10_000 });
+      const bankRefunds = () => db.bookingLedgerLine.count({ where: { bookingId: id, kind: "BANK_REFUND" } });
+      expect(await bankRefunds()).toBe(0);
+      // MUTATION: answering every edit hand-back on a card payment as "no card" (the PR's first fix) posts one here.
+      const run = await runBookingLedgerBackPost({ client: db, apply: true, bookingIds: [id] });
+      // PR #5650 review (5c): the back-post visited this booking and planned its lines. The plan holds no bank refund
+      // line, so the money the payment shows refunded stays uncovered (Stripe's side of it is not in this fixture),
+      // and it posts nothing: not a skip.
+      expect(run.outcomes).toEqual([expect.objectContaining({
+        bookingId: id, kind: "CANNOT_POST", reason: "CENSUS_WOULD_NOT_PASS", coverage: ["UNPOSTED_LEGACY_REFUND"],
+      })]);
+      expect(await bankRefunds()).toBe(0);
+    },
+  );
 });
