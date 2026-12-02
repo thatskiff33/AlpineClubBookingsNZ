@@ -4798,12 +4798,16 @@ edit's by-hand refund).
   its row, in Stripe clearing for the clearing report to match. Whoever posts
   such a receipt first collects what the charge still owes; R14 is funded from
   the rest.
-- **The booking ledger.** The completion posts one `BANK_REFUND` line
-  (`handBackHasNoCardRefund`). An edit's hand-back on a card payment counts as
-  raised, so a later card capture does not change it.
-- **Limit.** The receipt is dated when the row is written, not when the member
-  paid.
+- **The booking ledger.** The completion posts one `BANK_REFUND` line where
+  the raise recorded no card to refund (`readNoCardRefundAtRaise`); a later
+  card capture does not change it. A dispute-held hand-back recorded a card:
+  none. Older tasks read the live rule.
+- **Limits.** The receipt is dated when the row is written, not when the member
+  paid. Once another row captures (a later card payment, a credit release
+  paid in Xero), the recount sets the payment's amount to the captured rows'
+  total, dropping the unrecorded card money: later refunds are sized from it.
 - No new lock, key or order (`INV-LOCK-001` through `INV-LOCK-003`).
 - Proven by `edit-hand-back-no-stripe-record.test.ts`,
-  `member-money-receipts.test.ts`, `member-money-capture-writer-census.test.ts`
-  and `modification-refund-prepersist.realdb.test.ts`.
+  `member-money-receipts.test.ts`, `member-money-capture-writer-census.test.ts`,
+  `modification-refund-prepersist.realdb.test.ts` and
+  `dispute-loss-hand-backs.realdb.test.ts`.

@@ -1871,13 +1871,11 @@ async function performBookingCancellation(
           bookingId,
           paymentId: payment.id,
           amountCents: refundAmountCents,
-          // #2797: the typed reason replaces reason-string sniffing. This is the
-          // cash/off-Xero cancellation hand-back (B5, #2262). `raisedAmountCents`
-          // mirrors the amount it was raised with so the row itself records that
-          // this task's amount is not admin-amendable — it was fixed at creation.
+          // #2797: the typed reason replaces reason-string sniffing; the cash/off-Xero cancellation hand-back (B5, #2262).
+          // `raisedAmountCents` mirrors the amount it was raised with: the row records it was fixed at creation, not amendable.
+          // #5290: and whether the booking had no card to refund, fixed here for the close's bank refund line.
           kind: ManualRefundTaskKind.CANCELLED_BOOKING_HAND_BACK,
-          raisedAmountCents: refundAmountCents,
-          reviewContext: await bookingNoCardRefundAtRaiseContext(tx, bookingId), // #5290: no card to refund, fixed at the raise
+          raisedAmountCents: refundAmountCents, reviewContext: await bookingNoCardRefundAtRaiseContext(tx, bookingId),
           reason: (disputed && !organiserByHand
             ? disputedCancellationHandBackReason({ bookingId, refundPercentage, disputes: disputeHold.disputes })
             : cancellationHandBackReason({ bookingId, refundPercentage, payee: organiserByHand ? "organiser" : "member", organiserName })).slice(0, MANUAL_REFUND_TASK_REASON_MAX),
