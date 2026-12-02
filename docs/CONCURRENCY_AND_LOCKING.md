@@ -8796,6 +8796,11 @@ writer only ever ADDS active coverage, whose worst case (coverage above the
 target) suppresses further enqueues and is now reported as drift, never
 compounded by this repair.
 
+After each payment's commit (#5466) the repair runs the lock-free shared-note
+recount for each edit note of that payment's booking
+([below](#a-shared-edit-notes-recount-after-a-direct-row-changes-lock-free-5466)):
+no lock, key or order is added, and the apply transaction is unchanged.
+
 ## Applied-credit account-note link repair: lock-free (#4712)
 
 `applyStaleAppliedCreditAccountNoteLinkRepair`
@@ -8845,10 +8850,11 @@ Who recounts what, after its own commit:
   what it spills. The resolve withdrawal (`lock(1)`, then A's row, the link
   last, as before) and the nightly canonical-link cleanup run
   `recountPaymentsSharingNote` (`xero-inbound/shared-note-recount.ts`) and
-  return a recount that did not settle in their results. The #4712 repair
-  recounts the payment itself. The Stripe refund-note link repair needs none:
-  it turns a card row on only while the notes stay within what the payment
-  records, where its floor and cap keep the figure.
+  return a recount that did not settle in their results; the Stripe
+  refund-note link repair runs it too, after each payment's commit, for each
+  edit note of that payment's booking (a refund note switched back on beside
+  an edit note moves what the card's cap leaves to spill). The #4712 repair
+  recounts the payment itself.
 - **Writers that change A without a recount** (a Stripe refund, a refund note
   recorded or its status written, a link backfill, the booking repair's link
   writes) leave B at its figure until A's next recount, as they leave A.

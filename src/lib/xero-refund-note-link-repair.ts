@@ -133,6 +133,7 @@ import { XERO_REQUEUE_OPERATION_TYPE } from "@/lib/xero-hardening-shared";
 import { paymentCreditNoteOperationWhere } from "@/lib/xero-refund-note-in-flight";
 import { formatCents, formatCentsPlain } from "@/lib/utils";
 import type { ClubFormat } from "@/lib/club-format";
+import type { SharedNoteRecountProblem } from "@/lib/xero-inbound/shared-note-recount";
 
 export type StripeRefundNoteLinkPlannedAction =
   | "keep-active"
@@ -211,6 +212,12 @@ export interface StripeRefundNoteLinkRepairApplyResult {
   reactivatedLinks: number;
   deactivatedLinks: number;
   skippedPayments: Array<{ paymentId: string; reason: string }>;
+  /**
+   * #5466: the edit notes of a repaired payment's booking whose shared recount
+   * (`recountPaymentsSharingNoteAfterCommit`) did not settle; those payments
+   * catch up at their next Xero sync.
+   */
+  sharedNoteRecountProblems: SharedNoteRecountProblem[];
 }
 
 interface AssessableLink {
@@ -683,6 +690,7 @@ export async function applyStripeRefundNoteLinkRepairs(
   let reactivatedLinks = 0;
   let deactivatedLinks = 0;
   const skippedPayments: Array<{ paymentId: string; reason: string }> = [];
+  const sharedNoteRecountProblems: SharedNoteRecountProblem[] = [];
 
   for (const plan of report.plans) {
     if (!plan.repairable) {
@@ -859,6 +867,11 @@ export async function applyStripeRefundNoteLinkRepairs(
       },
       "Repaired Stripe refund credit-note link coverage (#2901/#2902)"
     );
+    // #5466 (`shared-note-recount.ts`): a refund-note row turned on or off changes this payment's figure as the anchor
+    // of its booking's edit notes, and so what its card cap leaves out for the payments whose invoices carry them (D2).
+    if (outcome.reactivated + outcome.deactivated > 0) {
+      sharedNoteRecountProblems.push(...(await recountEditNotesOfBooking(plan.bookingId)));
+    }
   }
 
   return {
@@ -867,7 +880,35 @@ export async function applyStripeRefundNoteLinkRepairs(
     reactivatedLinks,
     deactivatedLinks,
     skippedPayments,
+    sharedNoteRecountProblems,
   };
+}
+
+/**
+ * #5466: after a repair's commit, the recount the resolve withdrawal and the
+ * nightly cleanup run (`recountPaymentsSharingNoteAfterCommit`), for each edit
+ * note the payment's booking anchors: the payments it reaches, the payment
+ * itself among them. Lock-free; a failure is returned, never thrown. Loaded
+ * at call time, because the recount reaches the bank-transfer floor, which
+ * reads this module's outbox guard (no static import cycle).
+ */
+async function recountEditNotesOfBooking(bookingId: string): Promise<SharedNoteRecountProblem[]> {
+  const writer = "stripe-refund-note-link-repair";
+  try {
+    const [{ readEditNoteIdsOfBookings }, { recountPaymentsSharingNoteAfterCommit }] = await Promise.all([
+      import("@/lib/xero-inbound/shared-note-owner"),
+      import("@/lib/xero-inbound/shared-note-recount"),
+    ]);
+    const problems: SharedNoteRecountProblem[] = [];
+    for (const creditNoteId of await readEditNoteIdsOfBookings([bookingId], prisma)) {
+      const problem = await recountPaymentsSharingNoteAfterCommit(creditNoteId, { writer });
+      if (problem) problems.push(problem);
+    }
+    return problems;
+  } catch (error) {
+    logger.error({ err: error, bookingId, writer }, "Could not read the edit notes to recount after a Stripe refund-note link repair; their next recount catches up (#5466)");
+    return [{ creditNoteId: "unknown", reason: `booking ${bookingId}'s edit notes could not be read for their recount: ${error instanceof Error ? error.message : String(error)}` }];
+  }
 }
 
 /**

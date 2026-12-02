@@ -12,22 +12,22 @@
  * census of 2 Dec 2026), a row still outranks an allocation.
  *
  * So the writers that turn such a row on or off and do not recount the anchor
- * themselves call this after their commit: the resolve withdrawal and the
- * nightly canonical-link cleanup. It recounts the payments the note reaches -
- * its anchor, each payment with a row for it, and the payment each invoice it
- * is allocated to names; the anchor's recount then reaches the payments its
- * other edit notes spill into (`repairRefundedPaymentBusinessState`). Two
- * writers need none: the #4712 account-note repair recounts the payment itself
- * (which reaches its spills), and the Stripe refund-note link repair switches
- * a card payment's row back on only while its notes stay within the total it
- * records, where its card floor and cap keep the same figure either way and
- * leave nothing over to spill (pinned in
- * `xero-shared-note-counted-once.realdb.test.ts`).
+ * themselves call this after their commit: the resolve withdrawal, the
+ * nightly canonical-link cleanup, and the Stripe refund-note link repair (for
+ * each edit note of the repaired payment's booking: a refund note it switches
+ * back on beside an edit note can take the card's cap past what it keeps, and
+ * the note's leftover then spills). It recounts the payments the note reaches
+ * - its anchor, each payment with a row for it, and the payment each invoice
+ * it is allocated to names; the anchor's recount then reaches the payments its
+ * other edit notes spill into (`repairRefundedPaymentBusinessState`). The
+ * #4712 account-note repair recounts the payment itself, which reaches its
+ * spills (pinned in `xero-shared-note-counted-once.realdb.test.ts`).
  *
  * Writers that change an anchor's figure without any recount (a Stripe refund,
  * a refund note recorded or its status written, a link backfill, the booking
  * repair's link writes) leave the payments it spills into at their figure
- * until the anchor's next recount, as they leave the anchor itself.
+ * until the anchor's next recount (the Xero sync of a credit note that names
+ * it, or one of the writers' recounts above), as they leave the anchor.
  *
  * Only a note with an active `MODIFICATION_CREDIT_NOTE` link is counted on
  * more than its direct payments, so any other note recounts nothing here. The

@@ -2306,12 +2306,14 @@ either.
 
 **After a row changes.** Under D1 a row turning on or off changes only its
 anchor's own figure, and through D2 what that anchor spills. The resolve
-withdrawal and the nightly canonical-link cleanup recount the payments the note
-reaches after their commit (`recountPaymentsSharingNote`), and report a recount
-that did not settle in their result. The #4712 account-note repair recounts the
-payment itself, and the Stripe refund-note link repair needs none: it turns a
-card row back on only while the notes stay within what the payment records,
-where the card floor and cap keep the same figure. Any recount of an anchor then
+withdrawal, the nightly canonical-link cleanup and the Stripe refund-note link
+repair recount the payments the note reaches after their commit
+(`recountPaymentsSharingNote`; the Stripe repair for each edit note of the
+repaired payment's booking), and report a recount that did not settle in their
+result. The Stripe repair needs it: card A, Stripe refunded $50, its $50 edit
+note on B's invoice, and A's $50 refund note switched back on, so A's links
+read $100, its cap keeps $50, and B now reads the $50 left over. The #4712
+account-note repair recounts the payment itself. Any recount of an anchor then
 recounts the payments its notes spill into. Writers that change an anchor
 without a recount (a Stripe refund, a refund note recorded, a link backfill)
 leave those payments at their figure until the anchor's next recount, as they

@@ -639,10 +639,9 @@ let refundCreatedSeconds = 0;
       expect(await refunded()).toEqual({ A: PART_CENTS, B: 0 });
     });
 
-    it("the Stripe refund-note link repair needs no recount: a row it switches back on moves no payment's figure", async () => {
+    it("(writer: Stripe refund-note link repair) the edit note's own row switched back on moves no payment's figure", async () => {
       // Card A's edit note, its row on A left off, the note paying $50 of bank B's invoice; Stripe refunded A's $50.
-      // The repair switches a row on only while A's notes stay within what Stripe refunded and A's total records, so A's
-      // card floor and cap keep the same figure either way and leave nothing over for B (D2). It recounts no one.
+      // A counts the note by its row now instead of by its allocation: the same $50, and nothing over for B (D2).
       await seedPayments({ A: "STRIPE", B: "INTERNET_BANKING" });
       await stripeRefunded(A, [["re_race_5466_a_edit", SHARED_CENTS]]);
       await linkAsEditNote(EDIT_A, SHARED_NOTE, SHARED_CENTS);
@@ -657,6 +656,25 @@ let refundCreatedSeconds = 0;
       await recount(PAYMENTS.slice(0, 2));
       expect(await refunded()).toEqual({ A: SHARED_CENTS, B: 0 });
       expect(await linkedCents()).toEqual({ A: SHARED_CENTS, B: 0 });
+    });
+
+    it("MUTATION (writer: Stripe refund-note link repair): a refund note switched back on beside A's edit note sends the $50 A's cap leaves out to B at once", async () => {
+      // Card A, Stripe refunded $50; A's edit note N ($50) paid $50 of bank B's invoice; A's refund note R ($50) is off.
+      await seedPayments({ A: "STRIPE", B: "INTERNET_BANKING" });
+      await stripeRefunded(A, [["re_race_5466_a_r", SHARED_CENTS]]);
+      await linkAsEditNote(EDIT_A, SHARED_NOTE, SHARED_CENTS);
+      await linkOnPayment(A.payment, UNSHARED_NOTE, "REFUND_CREDIT_NOTE", { active: false });
+      await inbound(SHARED_NOTE, SHARED_CENTS, [[B.invoice, SHARED_CENTS]]);
+      expect(await refunded()).toEqual({ A: SHARED_CENTS, B: 0 });
+
+      // The repair switches R back on: Stripe's $50 has no active refund note on A. A's links now read $100 and its cap
+      // keeps $50, so N's $50 is what A cannot show, and B counts it (D2).
+      const { applyStripeRefundNoteLinkRepairs } = await import("@/lib/xero-refund-note-link-repair");
+      const result = await applyStripeRefundNoteLinkRepairs(CLUB_FORMAT_TEST, { paymentIds: [A.payment] });
+      expect(result).toMatchObject({ appliedPayments: 1, reactivatedLinks: 1, sharedNoteRecountProblems: [] });
+      // MUTATION: drop the recount after the repair's commit (`recountEditNotesOfBooking`) and B stays at 0 until A's next recount.
+      expect(await refunded()).toEqual({ A: SHARED_CENTS, B: SHARED_CENTS });
+      expect(await linkedCents()).toEqual({ A: SHARED_CENTS + SHARED_CENTS, B: SHARED_CENTS });
     });
 
     // ---------------------------------------------------------------- the report
