@@ -34,6 +34,7 @@ import {
   ADMIN_FORBIDDEN_SAVE_REASON,
   ViewOnlyActionButton,
 } from "@/components/admin/view-only-action";
+import { adminHref } from "@/lib/admin-hubs";
 import { isSafeHttpUrl } from "@/lib/http-url";
 import { SERVER_VERSION_PAUSE_SUMMARY } from "@/lib/servernz-api-version";
 import type { UploadAfterSave } from "@/lib/servernz-upload-after-save";
@@ -540,7 +541,7 @@ export function OtherLodgesPanel({
               is on a different software version from this site, so this list may
               be out of date and changes made here are not sent until the two
               match. See the{" "}
-              <Link href="/admin/alpine-server/setup" className="underline underline-offset-4">
+              <Link href={adminHref("alpine-server-setup")} className="underline underline-offset-4">
                 Alpine Central Server setup page
               </Link>{" "}
               for both version numbers.

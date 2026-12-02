@@ -512,3 +512,42 @@ describe("signIn callback — setup-wizard VERIFY path (#2087)", () => {
     expect(result).toBe("/admin/google/setup?googleVerifyError=1");
   });
 });
+
+describe("signIn callback — VERIFY return path in both hub switch states (C12 part 1 #4809)", () => {
+  // The return path is Google Sign-in Setup's adminHref: its old URL while
+  // ADMIN_HUBS_LIVE is off (the cases above), its Club settings hub URL once on,
+  // so the switch moves it with the page and the round-trip takes no extra
+  // redirect. It is always relative and same-origin, and never read from the
+  // request.
+  async function verifyReturns(live: boolean) {
+    vi.resetModules();
+    vi.doMock("@/lib/admin-hubs/release", () => ({ ADMIN_HUBS_LIVE: live }));
+    try {
+      const { authConfig: fresh } = await import("@/lib/auth");
+      const freshSignIn = fresh.callbacks!.signIn as unknown as SignIn;
+      mockReadGoogleVerifyIntent.mockResolvedValue({ memberId: "admin-1" });
+      mockNextAuthAuth.mockResolvedValue({ user: { id: "admin-1", accessRoles: ["ADMIN"] } });
+      const verified = await freshSignIn({ account: googleAccount, profile: { sub: "s" } });
+      mockNextAuthAuth.mockResolvedValue(null);
+      const refused = await freshSignIn({ account: googleAccount, profile: { sub: "s" } });
+      return [verified, refused];
+    } finally {
+      vi.doUnmock("@/lib/admin-hubs/release");
+      vi.resetModules();
+    }
+  }
+
+  it.each([
+    [false, "/admin/google/setup"],
+    [true, "/admin/settings/google/setup"],
+  ] as const)("returns a relative same-origin path (live=%s)", async (live, base) => {
+    const returns = await verifyReturns(live);
+    expect(returns).toEqual([`${base}?googleVerified=1`, `${base}?googleVerifyError=1`]);
+    for (const target of returns) {
+      expect(typeof target).toBe("string");
+      expect(String(target).startsWith("/")).toBe(true);
+      expect(String(target).startsWith("//")).toBe(false);
+      expect(String(target)).not.toContain("://");
+    }
+  });
+});

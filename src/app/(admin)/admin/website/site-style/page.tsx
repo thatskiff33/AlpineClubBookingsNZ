@@ -35,7 +35,7 @@ export default async function SiteStylePage() {
         </CardHeader>
         <CardContent className="flex flex-wrap gap-3 text-sm">
           <Link
-            href="/admin/setup"
+            href={adminHref("setup")}
             className="font-medium text-foreground underline decoration-brand-gold/70 decoration-2 underline-offset-4"
           >
             Setup

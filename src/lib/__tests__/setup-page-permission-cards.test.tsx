@@ -23,7 +23,7 @@ vi.mock("@/hooks/use-admin-area-edit-access", async (importOriginal) => ({
   useAdminAreaEditAccess: () => false,
 }));
 
-import { SetupPageClient } from "@/app/(admin)/admin/setup/setup-page-client";
+import { SetupPageClient } from "@/app/(admin)/admin/settings/setup/setup-page-client";
 
 const setupBody = {
   readiness: {
