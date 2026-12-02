@@ -1,8 +1,11 @@
 import { performance } from "node:perf_hooks";
 
 import {
+  JOB_COMPLETED,
+  STARTED_STATUSES,
   UPSTREAM_JOB_NAME,
   assertUpstreamSucceeded,
+  findJob,
   getAttemptJobs,
   getRunApiJson,
   nextPollDelayMs,
@@ -57,7 +60,7 @@ export function classifyArtifactWait({ artifacts, jobs, wanted, upstream }) {
   assertUpstreamSucceeded(jobs, upstream);
   const present = new Set(artifacts.filter((item) => item && item.expired !== true).map((item) => item.name));
   const missing = wanted.filter((name) => !present.has(name));
-  const upstreamDone = upstream.length > 0 && upstream.every((name) => jobs.find((item) => item?.name === name)?.status === "completed");
+  const upstreamDone = upstream.length > 0 && upstream.every((name) => findJob(jobs, name)?.status === JOB_COMPLETED);
   return { missing, upstreamDone };
 }
 
@@ -70,7 +73,7 @@ export function classifyArtifactWait({ artifacts, jobs, wanted, upstream }) {
  */
 export function artifactsCanExist(jobs, upstream) {
   if (upstream.length === 0) return true;
-  return upstream.some((name) => ["in_progress", "completed"].includes(jobs.find((item) => item?.name === name)?.status));
+  return upstream.some((name) => STARTED_STATUSES.includes(findJob(jobs, name)?.status));
 }
 
 async function getRunArtifacts(context) {

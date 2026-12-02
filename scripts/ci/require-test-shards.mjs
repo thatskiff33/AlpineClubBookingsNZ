@@ -47,7 +47,18 @@ export function nextPollDelayMs({ elapsedMs, remainingMs, pollIntervalMs = waiti
  */
 export const RUN_END_GRACE_MINUTES = 5;
 
-const PENDING_STATUSES = ["queued", "in_progress", "waiting", "pending", "requested"];
+/** GitHub's job `status` vocabulary, named once for both waiting gates (#5362, INV-SSOT). */
+export const JOB_COMPLETED = "completed";
+const JOB_IN_PROGRESS = "in_progress";
+/** A job that is running or done: one that has started. */
+export const STARTED_STATUSES = [JOB_IN_PROGRESS, JOB_COMPLETED];
+/** Not done yet; any status outside these and `JOB_COMPLETED` fails the gate. */
+export const PENDING_STATUSES = ["queued", JOB_IN_PROGRESS, "waiting", "pending", "requested"];
+
+/** The job named exactly `name`, if the listing has one. */
+export function findJob(jobs, name) {
+  return jobs.find((item) => item?.name === name);
+}
 
 /**
  * A GitHub job name as `--upstream` and `--job` accept it. Parentheses are
@@ -76,8 +87,8 @@ export function shardGateWaitMs({ maxQueueMinutes, maxRunMinutes }) {
  */
 export function assertUpstreamSucceeded(jobs, upstream) {
   for (const name of upstream) {
-    const job = jobs.find((item) => item?.name === name);
-    if (job?.status === "completed" && job.conclusion !== "success") {
+    const job = findJob(jobs, name);
+    if (job?.status === JOB_COMPLETED && job.conclusion !== "success") {
       throw new Error(`Upstream job "${name}" completed as ${job.conclusion ?? "unknown"}`);
     }
   }
@@ -106,7 +117,7 @@ export function classifyRequiredJobs(jobs, required = []) {
 
 /** One job's state: true once it succeeded, false while it is still pending; any other conclusion or status throws. */
 function jobSucceeded(job, what) {
-  if (job.status === "completed") {
+  if (job.status === JOB_COMPLETED) {
     if (job.conclusion !== "success") throw new Error(`${what} completed as ${job.conclusion ?? "unknown"}`);
     return true;
   }
