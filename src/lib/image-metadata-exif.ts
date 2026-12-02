@@ -53,8 +53,8 @@ export type OrientationReading = number | null | "not-reached";
  * Whether an Orientation turns the picture a quarter turn, so it displays with
  * its stored width and height swapped: 5 to 8 transpose the picture, 2 to 4
  * only mirror or flip it (#5360). The one rule for every place that records or
- * reads an image's displayed size; `extractImageDimensions` in
- * `@/lib/image-metadata` applies it.
+ * reads an image's displayed size; `displayedDimensions` in
+ * `@/lib/image-metadata` applies it for every size reader there.
  */
 export function orientationSwapsSides(orientation: number | null): boolean {
   return orientation !== null && orientation >= 5 && orientation <= 8;

@@ -81,8 +81,11 @@ shows upright.
 A photo turned by its rotation setting shows at its turned size in galleries
 and their full-screen view (#5360). The image library also records each
 image's width and height; for such a photo uploaded to it before #5360 that
-record holds the sides before turning. No page reads the record, and the photo
-itself still shows upright.
+record holds the sides before turning, so it gives the width as the height
+and the height as the width. No page sizes a photo from the record, and the
+photo itself still shows upright, but the image library's list in the admin
+area and AI app (MCP) connections that list library images still receive
+those swapped sides.
 
 **Uploading again does not reach copies made earlier.** An image from the
 picker is not replaced: the older one stays stored, and served at its old link,
