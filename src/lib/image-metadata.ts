@@ -329,14 +329,10 @@ export function measureImageStart(
   } catch {
     return { dimensions: null, complete: contentType !== "image/jpeg" };
   }
-  let orientation: OrientationReading;
-  try {
-    orientation = readOrientation(bytes, contentType);
-  } catch {
-    // An unreadable Orientation never hides the stored size: the member-photo
-    // route's dimension backstop reads it (either way round, the same check).
-    orientation = null;
-  }
+  // No try here: the Orientation readers check every bound before they read
+  // and `readExifOrientation` catches its own, so no input makes one throw
+  // (pinned by a test over every truncation and corrupted byte).
+  const orientation = readOrientation(bytes, contentType);
   const reached = orientation !== "not-reached";
   return {
     dimensions: orientation === "not-reached" ? stored : displayedDimensions(stored, orientation),
@@ -355,15 +351,17 @@ function displayedDimensions(
 }
 
 /**
- * The DISPLAYED size of a WebP file whose start `measureImageStart` could not
- * finish: the stored size from `start`, turned by the Orientation a chunk walk
- * through `read` finds (`readWebpOrientationFrom`), which reads each chunk's
- * header rather than the picture data ahead of the EXIF chunk. `read` returns
- * fewer bytes than asked for at the end of the file; a file cut short, or an
- * Orientation that cannot be read, counts as upright.
+ * The DISPLAYED size of a WebP file of `fileLength` bytes whose start
+ * `measureImageStart` could not finish: the stored size from `start`, turned
+ * by the Orientation a chunk walk through `read` finds
+ * (`readWebpOrientationFrom`), which reads each chunk's header rather than the
+ * picture data ahead of the EXIF chunk, for at most `MAX_WEBP_CHUNK_HOPS`
+ * chunks. `read` returns fewer bytes than asked for at the end of the file; a
+ * file cut short, a walk past the cap, or a read that fails counts as upright.
  */
 export async function measureWebpFile(
   start: Buffer,
+  fileLength: number,
   read: (offset: number, length: number) => Promise<Buffer>,
 ): Promise<ImageDimensions | null> {
   let stored: ImageDimensions | null;
@@ -374,9 +372,9 @@ export async function measureWebpFile(
   }
   let orientation: OrientationReading;
   try {
-    orientation = await readWebpOrientationFrom(read);
+    orientation = await readWebpOrientationFrom(fileLength, read);
   } catch {
-    orientation = null;
+    orientation = null; // the file could not be read
   }
   return displayedDimensions(stored, orientation === "not-reached" ? null : orientation);
 }

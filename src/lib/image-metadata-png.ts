@@ -29,37 +29,64 @@ const PNG_DRAWING_CHUNKS = new Set([
 /** A chunk name starting upper-case is critical: a decoder cannot skip it. */
 const isCritical = (type: string) => /^[A-Z]/.test(type);
 
+const PNG_SIGNATURE_BYTES = 8;
+
+/** A chunk's place in the file: its data, and `end` after its CRC. */
+type PngChunk = { type: string; start: number; data: number; dataEnd: number; end: number };
+
 /**
- * Keep only the chunks that draw a PNG, replacing the first eXIf with one
+ * The chunk whose header is at `offset` (#5360): the one step rule
+ * `stripPngMetadata` and `readPngOrientation` both walk by. `null` when the
+ * bytes end before the header does; `whole` says whether they hold the chunk
+ * to its CRC.
+ */
+function pngChunkAt(bytes: Buffer, offset: number): (PngChunk & { whole: boolean }) | null {
+  if (offset + 8 > bytes.length) return null;
+  const len = bytes.readUInt32BE(offset);
+  const end = offset + 12 + len; // len(4) + type(4) + data(len) + crc(4)
+  return {
+    type: bytes.toString("ascii", offset + 4, offset + 8),
+    start: offset,
+    data: offset + 8,
+    dataEnd: offset + 8 + len,
+    end,
+    whole: end <= bytes.length,
+  };
+}
+
+/** The picture data begins: an `eXIf` after this does not count. */
+const startsPictureData = (type: string) => type === "IDAT" || type === "IEND";
+
+/**
+ * Keep only the chunks that draw a PNG, replacing the first eXIf before the
+ * picture data — the one browsers and `readPngOrientation` read — with one
  * holding only its Orientation. Fail-CLOSED: bytes come back only if the chunk
  * walk reaches an IEND chunk; a truncated chunk, an unknown critical chunk or a
  * walk that ends without IEND returns `null`.
  */
 export function stripPngMetadata(bytes: Buffer): Buffer | null {
-  const SIG = 8;
-  if (bytes.length < SIG + 12) return null;
-  const kept: Buffer[] = [bytes.subarray(0, SIG)];
-  let offset = SIG;
-  let orientationWritten = false;
-  while (offset + 12 <= bytes.length) {
-    const len = bytes.readUInt32BE(offset);
-    const type = bytes.toString("ascii", offset + 4, offset + 8);
-    const chunkEnd = offset + 12 + len; // len(4) + type(4) + data(len) + crc(4)
-    if (chunkEnd > bytes.length) return null; // truncated
+  if (bytes.length < PNG_SIGNATURE_BYTES + 12) return null;
+  const kept: Buffer[] = [bytes.subarray(0, PNG_SIGNATURE_BYTES)];
+  let offset = PNG_SIGNATURE_BYTES;
+  let exifDecided = false;
+  for (;;) {
+    const chunk = pngChunkAt(bytes, offset);
+    if (!chunk?.whole) return null; // truncated, or no IEND → reject (fail-closed)
+    const { type } = chunk;
+    if (startsPictureData(type)) exifDecided = true;
     if (PNG_DRAWING_CHUNKS.has(type)) {
-      kept.push(bytes.subarray(offset, chunkEnd));
+      kept.push(bytes.subarray(chunk.start, chunk.end));
     } else if (isCritical(type)) {
       return null; // a chunk the picture needs but this does not know
-    } else if (type === "eXIf" && !orientationWritten) {
+    } else if (type === "eXIf" && !exifDecided) {
       // Replaced in place by a chunk holding only the Orientation.
-      orientationWritten = true;
-      const orientation = readExifOrientation(bytes.subarray(offset + 8, chunkEnd - 4));
+      exifDecided = true;
+      const orientation = readExifOrientation(bytes.subarray(chunk.data, chunk.dataEnd));
       if (orientation !== null) kept.push(pngChunk("eXIf", orientationOnlyExif(orientation)));
     }
     if (type === "IEND") return Buffer.concat(kept);
-    offset = chunkEnd;
+    offset = chunk.end;
   }
-  return null; // walk ended without IEND → reject (fail-closed)
 }
 
 function pngChunk(type: string, data: Buffer): Buffer {
@@ -73,21 +100,19 @@ function pngChunk(type: string, data: Buffer): Buffer {
 
 /**
  * The Orientation a PNG displays with: that of its first `eXIf` chunk before
- * the picture data (#5360), the one `stripPngMetadata` keeps, where the PNG
- * specification puts it and browsers read it. `"not-reached"` when `bytes` end
- * before the picture data does; `null` for none.
+ * the picture data (#5360), the one `stripPngMetadata` keeps, walked by the
+ * same `pngChunkAt`; the PNG specification puts it there and browsers read it
+ * there. `"not-reached"` when `bytes` end before the picture data does; `null`
+ * for none.
  */
 export function readPngOrientation(bytes: Buffer): OrientationReading {
-  let offset = 8; // the signature
-  while (offset + 8 <= bytes.length) {
-    const len = bytes.readUInt32BE(offset);
-    const type = bytes.toString("ascii", offset + 4, offset + 8);
-    if (type === "IDAT" || type === "IEND") return null;
-    if (type === "eXIf") {
-      if (offset + 8 + len > bytes.length) return "not-reached";
-      return readExifOrientation(bytes.subarray(offset + 8, offset + 8 + len));
-    }
-    offset += 12 + len;
+  let offset = PNG_SIGNATURE_BYTES;
+  for (;;) {
+    const chunk = pngChunkAt(bytes, offset);
+    if (!chunk) return "not-reached";
+    if (startsPictureData(chunk.type)) return null;
+    if (!chunk.whole) return "not-reached";
+    if (chunk.type === "eXIf") return readExifOrientation(bytes.subarray(chunk.data, chunk.dataEnd));
+    offset = chunk.end;
   }
-  return "not-reached";
 }

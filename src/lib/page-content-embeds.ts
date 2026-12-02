@@ -440,9 +440,11 @@ function normaliseGalleryDirectoryInput(value: string): string {
 // JPEG uploaded before metadata stripping, whose EXIF segment alone may
 // approach 64 KB, gets one read of up to 1 MB; a WebP keeps its EXIF
 // Orientation after the picture data (#5360), so its chunk headers are walked
-// to it, a few bytes per chunk. Website-sized copies never carry an
-// Orientation (sharp rotates them upright), so only an original turned by one
-// reads past the first 64 KB that way.
+// to it, a few bytes per chunk, for at most `MAX_WEBP_CHUNK_HOPS` (1,024)
+// chunks — so at most 1,026 small reads after the first, and fewer than ten
+// for a real photo. Website-sized copies never carry an Orientation (sharp
+// rotates them upright), so only an original turned by one reads past the
+// first 64 KB that way.
 const IMAGE_HEADER_READ_BYTES = 64 * 1024;
 const HEADER_RETRY_READ_BYTES = 1024 * 1024;
 
@@ -469,7 +471,7 @@ async function readImageFileDimensions(absPath: string) {
     if (first.complete || start.length < IMAGE_HEADER_READ_BYTES) {
       return first.dimensions;
     }
-    if (contentType === "image/webp") return await measureWebpFile(start, readAt);
+    if (contentType === "image/webp") return await measureWebpFile(start, size, readAt);
     const wider = await readAt(0, HEADER_RETRY_READ_BYTES);
     return measureImageStart(wider, contentType).dimensions;
   } catch {
