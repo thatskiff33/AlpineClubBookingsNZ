@@ -1,6 +1,7 @@
 import { stripePaymentAlertSampleValue } from "@/lib/email-message-stripe-payment-samples";
 import { bookingChangeSampleValue } from "@/lib/email-message-booking-change-samples";
 import { EXTERNAL_ALERT_REQUIRED_TOKENS, EXTERNAL_ALERT_TOKENS, EXTERNAL_ALERT_TRIGGERS, externalAlertSampleValue } from "@/lib/email-message-external-alerts";
+import { SERVER_VERSION_PAUSE_SUMMARY } from "@/lib/servernz-api-version";
 import {
   EMAIL_AUDIT_DEFAULTS,
   type EmailAuditTemplateName,
@@ -702,8 +703,7 @@ const TEMPLATE_TRIGGER_METADATA: Partial<
     frequency: "When the Xero reconciliation cron runs",
   },
   "admin-server-version-paused": {
-    triggerSummary:
-      "Syncing with the Alpine Central Server is paused because the server is on a different software version from this site; sent to Lodge Operations editors who do not receive the Daily digest (digest readers get the same entry inside their digest)",
+    triggerSummary: `${SERVER_VERSION_PAUSE_SUMMARY} because the server is on a different software version from this site; sent to Lodge Operations editors who do not receive the Daily digest (digest readers get the same entry inside their digest)`,
     frequency: "Daily, with the digest, while the two versions differ",
   },
   "admin-credit-sync-drift": {

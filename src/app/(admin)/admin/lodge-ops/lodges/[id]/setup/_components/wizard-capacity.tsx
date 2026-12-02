@@ -206,7 +206,7 @@ export function WizardFinishHeading(props: {
   if (props.readinessCheckFailed) {
     return (
       <>
-        <CardTitle>Setup steps finished</CardTitle>
+        <CardTitle headingLevel={2}>Setup steps finished</CardTitle>
         <CardDescription>
           Whether {lodgeName} can take bookings could not be checked just now.
           Its configuration page shows its capacity, and anything skipped here
@@ -217,7 +217,7 @@ export function WizardFinishHeading(props: {
   }
   return (
     <>
-      <CardTitle>
+      <CardTitle headingLevel={2}>
         {setUpForBookings === false
           ? "Not ready for bookings yet"
           : setUpForBookings === true

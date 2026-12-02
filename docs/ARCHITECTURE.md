@@ -772,13 +772,15 @@ the Finance area (`src/app/(admin)/admin/finance`, `src/app/(finance)`,
 (`src/app/(admin)/admin/membership`, `src/components/admin/family-groups`), the
 Website, Messages and System areas and the admin home
 (`src/app/(admin)/admin/website`, `src/app/(admin)/admin/messages`,
-`src/app/(admin)/admin/system`, `src/app/(admin)/admin/dashboard`),
-those hubs' page folders from before the admin hubs move (#4468), or in the
+`src/app/(admin)/admin/system`, `src/app/(admin)/admin/dashboard`), the
+Lodge area (`src/app/(admin)/admin/lodge-ops`), those hubs' page folders from
+before the admin hubs move (#4468), or in the
 shared cards it lists omits `headingLevel`, and holds the count of unclassified
 titles everywhere else at exactly `UNCLASSIFIED_BASELINE` (253 when #4951
 landed, 231 after the member sweep, 198 after the Finance sweep, 164 after the
 Bookings sweep, 128 after the Membership sweep, 81 after the Website,
-Messages and System sweep, #5216). It fails both ways: a new unclassified title
+Messages and System sweep, 22 after the Lodge sweep, #5216). It fails both
+ways: a new unclassified title
 must be classified rather than raise the number, and a sweep that classifies
 titles lowers the constant in the same change and adds what it swept to the
 census's forbidden roots or shared-file list, so it cannot regress. The member
@@ -794,8 +796,11 @@ and the committee, family-group, induction and subscription-lockout cards they
 draw. The Website, Messages and System sweep covered those hubs and the admin
 home, the website editors, notice editor, message-board retention, Stuck States
 refund and dashboard handover cards they draw, and the hub card grid
-(`AdminHubSectionCards`), whose caller passes its cards' level. The remaining
-admin and lodge screens are swept by area. When the baseline
+(`AdminHubSectionCards`), whose caller passes its cards' level. The Lodge
+sweep covered the Lodge hub,
+Lobby Display among it, and the Rooms & Beds, allocation-preferences, Lodge
+Instructions, Lodge Maintenance and school hut-leader cards it draws. The
+remaining admin settings and setup screens are swept next. When the baseline
 reaches zero, `headingLevel` becomes required by the type and the census
 retires.
 
@@ -972,7 +977,7 @@ Use these ownership boundaries when adding new code:
 | Policy rules | `src/lib/policies/` | Pricing, age-tier, cancellation, change-fee, minimum-stay, member-credit, and booking-route decisions live as testable policy helpers. |
 | Operational Xero | `src/lib/xero-*.ts` | Import the focused module that owns the behavior. The `src/lib/xero.ts` compatibility facade was retired in #4930, and the module-graph census fails any import of it. |
 | Admin/member services | `src/lib/admin-member-xero-actions.ts`, `src/lib/member-serialization.ts`, `src/lib/member-lifecycle-actions.ts`, `src/lib/membership-cancellation-*.ts` | Shared admin/member request wrappers, DTO shape, lifecycle actions, and cancellation workflows live outside page files. |
-| Admin hub registry | `src/lib/admin-hubs/` | One entry per admin page: its hub, old and hub URLs, area or admission rule, and module flags (epic #4468). Inert until #4815 flips `ADMIN_HUBS_LIVE`. Since C2 (#4799), `security-map.ts` generates the page half of the route-to-area map, the special admission paths and the admin page module gates from it, for every page's old and hub path. Since C3 (#4800), `next.config.ts` builds its redirects and `beforeFiles` rewrites from it (`buildAdminUrlRules`), the sidebar's active link is its `activeAdminHref` (a moved page's old and hub path are one page), every other `usePathname()` reader whose output depends on an admin path goes through `canonicalAdminPathname` (a key, such as help content) or `servedAdminPathname` (a URL, such as a return-to link) so the server render and the browser agree under a rewrite, `buildAdminUrlRules` refuses a dynamic page moving without a static sibling its pattern captures, and `revalidateAdminPage(id)` (`src/lib/admin-page-revalidation.ts`) is the only way production code revalidates an admin page: it refreshes the page's file path, which under a rewrite is the destination. Since S1 (#4796), a page that holds a merged page declares its `tabs` or `anchors` (linked with `adminTabHref` and `adminAnchorHref`, read by the shared `AdminPageTabs` shell), and `retired.ts` lists each page retired by a merge: `buildAdminUrlRules` gives its old URL a redirect, ahead of every other rule (a 307 for its first release, so a rollback is safe, made permanent one release later), to where its destination is served, query kept; a retired page has no file and no security-map entry. The Lodge hub's prefix is `lodge-ops` (C11 #4808), because `/admin/lodge` is the kiosk page and a `kiosk` module prefix; prefixes match at a segment boundary, so no other Lodge page takes the kiosk gate. Relative imports only, so `next.config.ts` can load it. |
+| Admin hub registry | `src/lib/admin-hubs/` | One entry per admin page: its hub, old and hub URLs, area or admission rule, and module flags (epic #4468). Inert until #4815 flips `ADMIN_HUBS_LIVE`. Since C2 (#4799), `security-map.ts` generates the page half of the route-to-area map, the special admission paths and the admin page module gates from it, for every page's old and hub path. Since C3 (#4800), `next.config.ts` builds its redirects and `beforeFiles` rewrites from it (`buildAdminUrlRules`), the sidebar's active link is its `activeAdminHref` (a moved page's old and hub path are one page), every other `usePathname()` reader whose output depends on an admin path goes through `canonicalAdminPathname` (a key, such as help content) or `servedAdminPathname` (a URL, such as a return-to link) so the server render and the browser agree under a rewrite, `buildAdminUrlRules` refuses a dynamic page moving without a static sibling its pattern captures, and `revalidateAdminPage(id)` (`src/lib/admin-page-revalidation.ts`) is the only way production code revalidates an admin page: it refreshes the page's file path, which under a rewrite is the destination. Since S1 (#4796), a page that holds a merged page declares its `tabs` or `anchors` (linked with `adminTabHref` and `adminAnchorHref`, read by the shared `AdminPageTabs` shell), and `retired.ts` lists each page retired by a merge: `buildAdminUrlRules` gives its old URL a redirect, ahead of every other rule (a 307 for its first release, so a rollback is safe, made permanent one release later), to where its destination is served, query kept; a retired page has no file and no security-map entry. The Lodge hub's prefix is `lodge-ops` (C11 #4808), because `/admin/lodge` is the kiosk page and a `kiosk` module prefix; prefixes match at a segment boundary, so no other Lodge page takes the kiosk gate. C12 part 1 (#4809) moved the setup pages and the four setup wizards under `/admin/settings`, the switch still off; the other nine Club settings pages have not moved. Relative imports only, so `next.config.ts` can load it. |
 | Business logic | `src/lib/` | Keep money in integer cents, dates as New Zealand date-only lodge nights, and external calls outside long database transactions where practical. |
 | Database | `prisma/schema.prisma`, `prisma/migrations/` | Schema changes must include deployable migrations and respect the blue/green migration policy. |
 | Operations | `scripts/`, `deploy/`, Compose files | Deployment helpers should be reusable by forks through environment overrides. |

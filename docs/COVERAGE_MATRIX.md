@@ -18,7 +18,7 @@ The area list is each registered admin page's top-level URL directory, taken
 from the [hub registry](../src/lib/admin-hubs/index.ts), whose own census ties
 every entry to its page on disk, so it is exhaustive and will not silently miss a
 surface. A hub's directory under `src/app/(admin)/admin/` (such as `website/`,
-`finance/`, `rules/`, `system/`, `messages/`, `booking-desk/`, `membership/` or `lodge-ops/`) is not an area: it holds areas. An area keeps
+`finance/`, `rules/`, `system/`, `messages/`, `booking-desk/`, `membership/`, `lodge-ops/` or `settings/`) is not an area: it holds areas. An area keeps
 its row, and its URL, when its pages move under a hub (epic #4468): the Website
 hub's areas live in `website/` (C4 #4801), the Finance hub's areas
 (`internet-banking`, `payments`, `refund-requests`, `reports`,
@@ -40,7 +40,10 @@ Bookings hub's areas (`bed-allocation`, `book`, `booking-approvals`,
 `membership/` (C9 #4806), and the Lodge hub's areas (`calendar`, `chores`,
 `display`, `food-orders`, `hut-leaders`, `lockers`, `lodge`, `lodge-instructions`,
 `lodges`, `maintenance-reports`, `rooms-beds`, `roster`, `work-parties`) in
-`lodge-ops/` (C11 #4808). Member
+`lodge-ops/` (C11 #4808), and Club settings' setup areas (`setup`, with
+`finance` and `foundations` under it, and the `stripe`, `google`,
+`alpine-server` and `video-meetings` wizards) in `settings/` (C12 part 1
+#4809). Member
 detail, member merge, induction print and induction settings are not areas; they
 live under `members/` and `induction/`. The
 count that used to stand here said 70 and was measured once; it had already
@@ -167,7 +170,7 @@ For what an officer sees and does on each screen, use the
 
 ## Summary
 
-- **87** admin route areas, one row each. `src/app/(admin)/admin` holds more directories that aren't areas: `__tests__`; `_lib`, shared server helpers with no route (Next.js treats an `_`-prefixed folder as private); and each hub directory that pages have moved into (`website`, `finance`, `rules`, `system`, `messages`, `booking-desk`, `membership`), which holds areas rather than being one. `src/lib/__tests__/coverage-matrix-areas.test.ts` checks this count, that every area directory has exactly one row, and that each row's permission area matches the route map.
+- **87** admin route areas, one row each. `src/app/(admin)/admin` holds more directories that aren't areas: `__tests__`; `_lib`, shared server helpers with no route (Next.js treats an `_`-prefixed folder as private); and each hub directory that pages have moved into (`website`, `finance`, `rules`, `system`, `messages`, `booking-desk`, `membership`, `lodge-ops`, `settings`), which holds areas rather than being one. `src/lib/__tests__/coverage-matrix-areas.test.ts` checks this count, that every area directory has exactly one row, and that each row's permission area matches the route map.
 - **2** areas are already served by a **feature hub** (`display` → lobby-display,
   `lodges` → multi-lodge). #2050 should extend, not duplicate, those hubs.
 - **13** areas have **no reference coverage** beyond their operator guide

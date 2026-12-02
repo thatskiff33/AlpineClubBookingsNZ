@@ -131,7 +131,12 @@ async function stubGoogleTag(page: Page): Promise<void> {
         body: `(() => {
           const id = ${JSON.stringify(FAKE_MEASUREMENT_ID)};
           const queue = window.dataLayer = window.dataLayer || [];
+          // Like the real gtag.js, act only on an Arguments entry: a plain array is
+          // silently ignored, so a shim that pushes arrays fails here as it does live.
+          const isArgs = (value) =>
+            Object.prototype.toString.call(value) === '[object Arguments]';
           const send = (args) => {
+            if (!isArgs(args)) return;
             if (args[0] !== 'event' || window['ga-disable-' + id]) return;
             const params = new URLSearchParams({
               tid: id, en: args[1], dl: args[2]?.page_location || location.href,

@@ -7,7 +7,7 @@ import type { FeatureFlags } from "@/config/schema";
 import { getAdminPage } from "@/lib/admin-hubs";
 import { emptyAdminPermissionMatrix } from "@/lib/admin-permissions";
 import { ADMIN_VIEW_ONLY_SECTION_HEADING } from "@/components/admin/view-only-action";
-import { SetupPageClient } from "@/app/(admin)/admin/setup/setup-page-client";
+import { SetupPageClient } from "@/app/(admin)/admin/settings/setup/setup-page-client";
 
 const mocks = vi.hoisted(() => ({ canEdit: false as boolean | undefined }));
 vi.mock("@/hooks/use-admin-area-edit-access", async (importOriginal) => ({

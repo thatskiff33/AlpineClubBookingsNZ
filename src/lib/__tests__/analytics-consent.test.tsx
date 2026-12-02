@@ -62,9 +62,22 @@ function analyticsLoader() {
   return document.querySelector<HTMLElement>("#ga4-loader");
 }
 
-/** Every `gtag(...)` call that has been queued, as flat argument arrays. */
+/**
+ * Every `gtag(...)` call that has been queued, as flat argument arrays for
+ * comparison. Only `Arguments` entries are copied; anything else is returned as
+ * pushed, so a stray object is never flattened to `[]`. The "queues gtag commands
+ * in the form gtag.js reads" test pins that every entry is an `Arguments` object.
+ */
 function queuedCalls(): unknown[][] {
-  return (window.dataLayer ?? []) as unknown[][];
+  return (window.dataLayer ?? []).map((entry) =>
+    isArgumentsObject(entry)
+      ? Array.from(entry as ArrayLike<unknown>)
+      : (entry as unknown[]),
+  );
+}
+
+function isArgumentsObject(value: unknown): boolean {
+  return Object.prototype.toString.call(value) === "[object Arguments]";
 }
 
 function consentCalls() {
@@ -274,6 +287,22 @@ describe("banner disabled", () => {
       ad_personalization: "denied",
       analytics_storage: "granted",
     });
+  });
+
+  it("queues gtag commands in the form gtag.js reads: Arguments objects, never arrays", async () => {
+    // gtag.js acts only on an `Arguments` entry and silently skips a plain array, so
+    // a rest-parameter shim loads the tag and sends nothing at all.
+    render(<AnalyticsConsent config={BANNER_OFF} />);
+
+    await waitFor(() => expect(pageViewCalls()).toHaveLength(1));
+    const raw = window.dataLayer ?? [];
+    expect(queuedCalls().map((entry) => entry[0])).toEqual(
+      expect.arrayContaining(["consent", "js", "config", "event"]),
+    );
+    for (const entry of raw) {
+      expect(Array.isArray(entry)).toBe(false);
+      expect(isArgumentsObject(entry)).toBe(true);
+    }
   });
 
   it("ignores a decline recorded while the banner was showing", async () => {
