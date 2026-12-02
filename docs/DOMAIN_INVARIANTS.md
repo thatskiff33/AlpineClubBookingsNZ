@@ -520,6 +520,7 @@ Prefix `INV-MOD`.
 | `INV-MOD-061` | An edit's card refund and its replay send one Stripe request |
 | `INV-MOD-062` | An edit settles only the figures its preview showed |
 | `INV-MOD-063` | An officer's work-party correction prices a started stay whole |
+| `INV-MOD-064` | A reduction settles only the refund and credit split previewed |
 
 ### Adult-member hosting
 
