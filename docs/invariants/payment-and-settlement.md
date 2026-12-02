@@ -4786,33 +4786,28 @@ and what the primary invoice bills), **`INV-PAY-136`** (the edit's claim),
 **`INV-LOCK-002`** (Payment, then the link), **`INV-INT-003`** (no provider
 call in a transaction).
 
-- **A refund-note link whose note Xero cannot find is retired only by an
-  operator** (#5233, owner decision 18 Nov 2026), never by a sync or a report.
-  **Sync from Xero now** on the booking lists such a note (either refund-note
-  role on the booking's payment) instead of failing; Finance edit access
-  retires it from there after a fresh sign-in (`retireRefundNoteXeroCannotFind`).
-- **The operator confirms the organisation.** The dialog names the connected
-  Xero organisation; confirm stays off until the operator ticks
-  that it is the club's and the note is not in it. The retirement refuses
-  unless the connection's tenant still equals the one confirmed, and one more
-  live read of the note, pinned to that tenant, answers not found.
-- **It is recorded as a void, by the void's own code.** `creditNoteReadingLinks`
-  picks the links (active ones, a payment whose pointer names the note,
-  recovered modification links; not #4347's account-credit links),
-  `writeCreditNoteLinks` writes them DELETED, then
-  `recountAfterCreditNoteReading`. Each carries `retiredNotFoundInXero`
-  (tenant, organisation, actor). Every #4162 sentence about such a note (task
-  reason, question, answer refusal, audit rows, Stuck States) says it was
+- **Only an operator retires a refund-note link whose note Xero cannot find**
+  (#5233, owner decision 18 Nov 2026), never a sync or report. **Sync from
+  Xero now** lists such a note (either role on the booking's payment); Finance
+  edit retires it after a fresh sign-in (`retireRefundNoteXeroCannotFind`).
+- **The operator confirms the organisation**: confirm stays off until they
+  tick that the named, connected organisation is the club's. The retirement
+  refuses unless the tenant still equals the one confirmed and one live read
+  there answers not found. Finish recount after a reconnect may confirm
+  another tenant, on the same read.
+- **It is recorded as a void, by the void's code.** `creditNoteReadingLinks`
+  and the shared second pass (`refundLinksForUncoveredPayments`) pick the
+  links, not #4347's account-credit ones; `writeCreditNoteLinks` writes them
+  DELETED; then `recountAfterCreditNoteReading`. Each carries
+  `retiredNotFoundInXero`. Every #4162 sentence about such a note says it was
   retired because Xero does not hold it, never voided
   (`bankRefundVoidNoteEnded`). No new lock key.
-- **It is final**: a later live reading leaves a marked refund-note or
-  modification link retired; the app has no undo, so a note found in the
-  connected organisation after all goes to a maintainer. A sync passes over
-  the note, or offers Finish recount if that did not finish.
-- Each attempt writes an important `xero` audit row: ids, role, counted
-  cents, and the refunded total and cover before and after of every changed
-  payment (another's cover null where unreadable).
-- Proven by `xero-refund-note-not-found.realdb.test.ts` (both roles, a
-  second payment, a pointer and a recovered modification link, against the
-  void twin), `xero-refund-note-not-found-route.test.ts`
-  and `xero-sync-now.test.ts`.
+- **It is final**: a later live reading leaves a marked link retired; the app
+  has no undo. A sync passes over the note, or offers Finish recount.
+- Each attempt reaching the retirement writes an important `xero` audit row: ids, role, counted cents,
+  both tenants on a Finish recount after a reconnect, and the totals and cover
+  before and after of the operator's payment and each other payment whose
+  figures moved.
+- Proven by `xero-refund-note-not-found.realdb.test.ts` (against the void
+  twin), `xero-refund-note-not-found-route.test.ts`, `xero-sync-now.test.ts`
+  and `bank-refund-void-follow-up.test.ts`.

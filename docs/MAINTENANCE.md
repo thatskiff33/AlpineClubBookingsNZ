@@ -3222,6 +3222,19 @@ modification links, and the app has no undo. If the note turns up in the
 connected organisation afterwards (you retired against the wrong one), stop
 and ask a maintainer to restore the links; do not raise a replacement note.
 
+By then, on a bank transfer, the nightly voided-note follow-up (#4162, with
+`XERO_ENABLE_BANK_REFUND_VOID_WRITES` on) may already have taken the bank
+refund back out of the payment's records and put a **Refund to re-confirm**
+item on the treasurer's refund list. It says the note "was retired ...
+because Xero does not hold it" and asks whether the money has gone to the
+member. The member was paid once: do not pay them again, and leave the item
+open for now. Neither answer fits yet. **Yes, I already recorded it in Xero
+myself** with the original note's number is refused, because the retirement
+keeps that note's link deleted. **Yes, raise a fresh credit note** would put a
+second credit note in Xero for the one refund. Which answer is right once the
+links are restored is an open question for the maintainer (#5233): ask them,
+giving the booking and note number privately.
+
 **Privacy.** The output names members' payments and refunds by id and amount.
 It goes to your terminal only. Never post it in an issue, a pull request or
 any public place.

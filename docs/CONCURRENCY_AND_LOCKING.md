@@ -8854,14 +8854,19 @@ in that transaction (`INV-LOCK-002`). A `REFUND_REQUEST_CREDIT_NOTE` link is
 not an explicit void (`explicitRefundCreditNoteVoid`): it takes its own link
 row only (`keepStoredRefundNoteVoid`). A modification note's link is written
 under the Payment row of every bank-transfer payment its allocations name,
-each total decided again under its row (#5251). Then
-`recountAfterCreditNoteReading`, the same function the inbound sync calls:
+each total decided again under its row (#5251). As the sync does, a second
+pass (`refundLinksForUncoveredPayments`) writes a `REFUND_CREDIT_NOTE` link the
+same way for a payment whose pointer was set to the note after the links were
+listed. Then `recountAfterCreditNoteReading`, the same function the inbound
+sync calls:
 `retireUnlistedCreditNoteAllocations` turns the note's allocation links off
 (each payment's row, then its link; #5289 A), and
 `repairRefundedPaymentBusinessState`, with its own claims, recounts the linked
 payments, those whose mirror the void turned off and those the removal
 decided. `judgeRefundNoteWrite` applies DELETED over any stored status. A retry
-repeats the same writes and recount; nothing new is claimed. Once the recount
+repeats the same writes and recount; nothing new is claimed. A retry whose
+recount is owed may confirm another tenant after a reconnect; it takes the
+same live read there first and the same locks. Once the recount
 finishes, the closing write repeats the same DELETED writes for every link the
 retirement marked, through `writeCreditNoteLinks` with the same locks per
 role, flagged recounted.
