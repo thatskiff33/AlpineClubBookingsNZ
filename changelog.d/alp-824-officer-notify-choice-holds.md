@@ -8,9 +8,12 @@
   sends exactly what the officer chose: one confirmation, or none. A
   confirmation the app could not send at the time is now sent later by the
   same retry as the other card payments, and it is the same email the other
-  card payments send (it also names the lodge and any amount still owing). If
-  the charge does not go through when the officer clicks, the "do not notify"
-  is dropped, so a payment that completes later is confirmed as usual. Nothing
+  card payments send (it also names the lodge and any amount still owing). The
+  "do not notify" also holds when the charge finishes after the officer's
+  click, for example when the card network is still processing it. It is
+  dropped only when the member has to complete the payment themselves (their
+  bank asks them to approve it, or they pay through their own payment link),
+  and the member is then confirmed as usual. Nothing
   about what is charged, recorded or sent to Xero changes.
 
   This release adds one column to payment records, false for every existing
