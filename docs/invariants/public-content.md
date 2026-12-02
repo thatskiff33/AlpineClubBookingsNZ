@@ -114,9 +114,8 @@ Pinned by `image-derivatives.test.ts`, `admin-image-manager-derivatives.test.ts`
   unclassified titles under the member-facing roots, the public website, the
   swept admin areas and the shared cards it lists (#5216), and ratchets the
   rest down (#4951).
-- A notice body's H1 renders as H2. A lodge instruction's shallowest heading
-  renders as H3, deeper ones in step, clamped at H6. The stored HTML and the
-  editor keep them.
+- Notice H1 renders as H2; a lodge instruction's shallowest heading as H3,
+  deeper ones in step to H6. Stored HTML and the editor keep them.
 - Limit: an H1 in `/join/apply`'s stored header or body HTML, or a display
   layout's authored HTML, adds a second level-1 heading. No level-1 heading:
   the guest chore sheet (`/chores/[token]`), Membership Types and Subscription
