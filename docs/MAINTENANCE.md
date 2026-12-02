@@ -3437,7 +3437,9 @@ way.
 Retiring is final: a later reading cannot bring back the note's refund-note or
 modification links, and the app has no undo. If the note turns up in the
 connected organisation afterwards (you retired against the wrong one), stop
-and ask a maintainer to restore the links; do not raise a replacement note.
+and ask a maintainer (#5678); do not raise a replacement note. **No procedure
+to restore the links exists yet**: it is the open question of #5678, and
+anything waiting on the note stays open until #5678 is decided.
 
 By then, on a bank transfer, the nightly voided-note follow-up (#4162, with
 `XERO_ENABLE_BANK_REFUND_VOID_WRITES` on) may already have taken the bank
@@ -3445,12 +3447,19 @@ refund back out of the payment's records and put a **Refund to re-confirm**
 item on the treasurer's refund list. It says the note "was retired ...
 because Xero does not hold it" and asks whether the money has gone to the
 member. The member was paid once: do not pay them again, and leave the item
-open for now. Neither answer fits yet. **Yes, I already recorded it in Xero
-myself** with the original note's number is refused, because the retirement
-keeps that note's link deleted. **Yes, raise a fresh credit note** would put a
-second credit note in Xero for the one refund. Which answer is right once the
-links are restored is an open question for the maintainer (#5233): ask them,
-giving the booking and note number privately.
+open. Neither answer fits yet. **Yes, raise a fresh credit note** would put a
+second credit note in Xero for the one refund. **Yes, I already recorded it in
+Xero myself** with the original note's number is refused, and so is
+**Resolve by hand** on a failed refund-note job of the same payment given that
+number. Each says the credit note "was retired here because Xero did not hold
+it when it was checked, but Xero holds it now, so it cannot record this refund
+and nothing was recorded", tells you not to make a new credit note, to leave
+the item open (or the job unresolved) and to "ask a maintainer (#5678), who can
+check MAINTENANCE.md for a refund note Xero cannot find". On **Stuck States**
+the note's row says "Do not raise another credit note for it". Which answer is
+right once the links are restored is the open question of #5678: ask the
+maintainer, giving the booking and note number privately, and leave the item
+open until #5678 is decided.
 
 **Privacy.** The output names members' payments and refunds by id and amount.
 It goes to your terminal only. Never post it in an issue, a pull request or

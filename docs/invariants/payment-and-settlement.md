@@ -4876,5 +4876,6 @@ call in a transaction).
   before and after of the operator's payment and each other payment whose
   figures moved or that only the recount reached (no earlier figures).
 - Proven by `xero-refund-note-not-found.realdb.test.ts` (against the void
-  twin), `xero-refund-note-not-found-route.test.ts`, `xero-sync-now.test.ts`
-  and `bank-refund-void-follow-up.test.ts`.
+  twin), `xero-refund-note-not-found-route.test.ts`, `xero-sync-now.test.ts`,
+  `bank-refund-void-follow-up.test.ts`, `bank-refund-void-answer.test.ts`,
+  `xero-resolve-refund-note.test.ts` and `bank-refund-void-list-intros.test.tsx`.
