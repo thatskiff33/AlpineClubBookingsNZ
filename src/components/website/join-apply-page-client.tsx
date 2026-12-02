@@ -470,8 +470,6 @@ export function JoinApplyPageClient({
                 <div className="space-y-4 rounded-xl border border-brand-ridge/20 bg-brand-snow/70 p-4">
                   <div className="flex items-center justify-between gap-4">
                     <div>
-                      {/* Sections of the "Enter your details" card (level 2),
-                          so level 3 (#5345, INV-PUB-006). */}
                       <h3 className="font-heading text-xl font-semibold text-brand-charcoal">
                         Household Members
                       </h3>
