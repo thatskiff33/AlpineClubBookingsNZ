@@ -644,7 +644,7 @@ export interface BankRefundVoidForAPerson {
   remainingCents: number | null;
   /** When the app found the note voided (the link's last write), as an ISO instant - not Xero's own void time. */
   foundVoidedAt: string;
-  /** #5233: an operator retired the note because Xero does not hold it (`INV-PAY-170`); Xero never voided it. */
+  /** #5233: an operator retired the note because Xero does not hold it (`INV-PAY-172`); Xero never voided it. */
   retiredNotFoundInXero: boolean;
   /** Why it is here: unmatched (a person picks), or deferred too long (shown, nothing to pick yet). */
   reason: BankRefundVoidUnmatchedReason | "deferred";

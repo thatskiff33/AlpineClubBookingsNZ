@@ -43,7 +43,7 @@ export function readRetiredNotFoundInXero(metadata: unknown): RetiredNotFoundInX
 }
 
 /**
- * #5233 (`INV-PAY-170`): a retirement is final for a modification note's link too. Its role is outside the refund-note
+ * #5233 (`INV-PAY-172`): a retirement is final for a modification note's link too. Its role is outside the refund-note
  * rule (`keepStoredRefundNoteVoid` judges Payment rows only), so a live reading of the note (after a reconnect to an
  * organisation that holds it, say) would otherwise turn the link and its allocations back on while the refund-note
  * link stays retired. A row the retirement marked takes that rule here; any other modification link is written as

@@ -388,18 +388,25 @@ export async function verifyTwoFactorEmailCode(memberId: string, code: string) {
   return updated.count === 1;
 }
 
-/** Prefixed into the hashed session challenge before the secret. */
-export type TwoFactorChallengeProof = "TOTP" | "EMAIL" | "RECOVERY" | "PASSKEY";
+/**
+ * Prefixed into the hashed session challenge before the secret.
+ * `TOTP_ENROLMENT` and `EMAIL_ENROLMENT` are the codes that set up a new app
+ * or emailed code: they finish sign-in but write no proof time and no
+ * second step (INV-AUTH-008), so a factor just added proves nothing.
+ */
+const TWO_FACTOR_CHALLENGE_PROOFS = [
+  "TOTP",
+  "TOTP_ENROLMENT",
+  "EMAIL",
+  "EMAIL_ENROLMENT",
+  "RECOVERY",
+  "PASSKEY",
+] as const;
 
-function isTwoFactorChallengeProof(
-  value: unknown,
-): value is TwoFactorChallengeProof {
-  return (
-    value === "TOTP" ||
-    value === "EMAIL" ||
-    value === "RECOVERY" ||
-    value === "PASSKEY"
-  );
+export type TwoFactorChallengeProof = (typeof TWO_FACTOR_CHALLENGE_PROOFS)[number];
+
+function isTwoFactorChallengeProof(value: unknown): value is TwoFactorChallengeProof {
+  return (TWO_FACTOR_CHALLENGE_PROOFS as readonly unknown[]).includes(value);
 }
 
 /**
@@ -422,7 +429,7 @@ export function twoFactorChallengeProofKind(
 // by the jwt callback, so a client-forged POST to /api/auth/session can never
 // flip twoFactorVerified.
 //
-// The proof kind is a prefix of that token (`TOTP.`, `EMAIL.`, `RECOVERY.`, `PASSKEY.`)
+// The proof kind (`TWO_FACTOR_CHALLENGE_PROOFS`) is a prefix of that token
 // and is inside the hashed secret, so swapping the prefix fails the hash.
 //
 // Not refused while a ring is missing (#4456 review): short-lived, like the email

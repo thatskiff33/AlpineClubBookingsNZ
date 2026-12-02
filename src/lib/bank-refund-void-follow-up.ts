@@ -191,7 +191,7 @@ export async function writeBankRefundVoidMarker(
   return true;
 }
 
-/** #5233 (`INV-PAY-170`): whether an operator retired this link's note because Xero does not hold it, rather than Xero voiding it. */
+/** #5233 (`INV-PAY-172`): whether an operator retired this link's note because Xero does not hold it, rather than Xero voiding it. */
 function retiredNotFoundInXero(link: { metadata: unknown }): boolean {
   return readRetiredNotFoundInXero(link.metadata) !== null;
 }

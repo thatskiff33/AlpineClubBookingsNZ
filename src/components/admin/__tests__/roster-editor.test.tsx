@@ -263,6 +263,24 @@ describe("RosterEditor staged whole-roster editing", () => {
     expect(first.value).toBe("younger")
   })
 
+  // #5347: only the guard's bare word becomes the permission copy. A worded 403
+  // is the server's own diagnosis, and replacing it would send the operator
+  // to a full admin when what they need is to confirm it's them.
+  it("keeps a worded 403's own sentence rather than the permission copy", async () => {
+    const permission = "Roster not saved. Your account no longer has Lodge edit access. Ask a full admin to update it."
+    const worded = "Two-factor verification required"
+    vi.stubGlobal("fetch", vi.fn<typeof fetch>(async () => Response.json({ error: worded }, { status: 403 })))
+    renderEditor()
+    fireEvent.click(screen.getByRole("button", { name: "Edit roster" }))
+    const first = screen.getAllByRole("combobox")[0] as HTMLSelectElement
+    fireEvent.change(first, { target: { value: "younger" } })
+    fireEvent.click(screen.getByRole("button", { name: "Save roster" }))
+
+    await expectRecoveryAlertToHoldFocus(await screen.findByText(worded))
+    expect(screen.queryByText(permission)).toBeNull()
+    expect(first.value).toBe("younger")
+  })
+
   /**
    * #2668 review. A 4xx with no `error` field IS a refusal — the route rejects
    * before it writes — so "Roster not saved" stands. What it is not is a

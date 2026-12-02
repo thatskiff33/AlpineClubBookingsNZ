@@ -211,10 +211,12 @@ describe("two-factor auth routes", () => {
       request: expect.any(Object),
       sessionIssuedAt: null,
     });
-    expect(mocks.markTwoFactorSessionVerified).toHaveBeenCalledWith("EMAIL");
+    // Enrolling an emailed code finishes sign-in but never starts the clock
+    // (INV-AUTH-008), exactly as enrolling an app.
+    expect(mocks.markTwoFactorSessionVerified).toHaveBeenCalledWith("EMAIL_ENROLMENT");
   });
 
-  it("enrolls an authenticator app and records that proof", async () => {
+  it("enrolls an authenticator app and records it as an enrolment, not a step-up proof", async () => {
     const response = await enrollTotp(
       request("/api/auth/2fa/enroll/totp", {
         secret: "BASE32SECRETBASE32",
@@ -223,7 +225,7 @@ describe("two-factor auth routes", () => {
     );
 
     expect(response.status).toBe(200);
-    expect(mocks.markTwoFactorSessionVerified).toHaveBeenCalledWith("TOTP");
+    expect(mocks.markTwoFactorSessionVerified).toHaveBeenCalledWith("TOTP_ENROLMENT");
     // #5610: the matched step travels into the enrolment write with the secret.
     expect(mocks.verifyTotpEnrolmentCode).toHaveBeenCalledWith("BASE32SECRETBASE32", "123456");
     expect(mocks.enrollTwoFactor).toHaveBeenCalledWith(

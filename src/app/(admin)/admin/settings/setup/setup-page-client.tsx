@@ -133,7 +133,7 @@ function SetupHubCards({
               <CardHeader>
                 <div className="flex items-center gap-2">
                   <Icon className="h-5 w-5 shrink-0 text-foreground" />
-                  <CardTitle className="text-base">{title}</CardTitle>
+                  <CardTitle headingLevel={3} className="text-base">{title}</CardTitle>
                 </div>
                 <CardDescription>{description}</CardDescription>
               </CardHeader>
@@ -471,7 +471,7 @@ export function SetupPageClient({
                             <div className="flex gap-3">
                               <StatusIcon status={check.status} />
                               <div>
-                                <CardTitle className="text-base">
+                                <CardTitle headingLevel={3} className="text-base">
                                   {check.title}
                                 </CardTitle>
                                 <CardDescription>{check.description}</CardDescription>

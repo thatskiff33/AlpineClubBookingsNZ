@@ -109,16 +109,14 @@ Pinned by `image-derivatives.test.ts`, `admin-image-manager-derivatives.test.ts`
   bookings, notices and `/join/apply`, and each admin screen with an outline
   test, have exactly one level-1 heading in every render state.
 - Every `CardTitle` declares a heading level or `"none"`; there is no default
-  level (#2796 D1). `card-title-classification-census.test.ts` forbids
-  unclassified titles under the member-facing roots, the public website, the
-  swept admin areas and the shared cards it lists (#5216), and ratchets the
-  rest down (#4951).
+  level (#2796 D1). The type requires the prop, and
+  `card-title-classification-census.test.ts` fails any title that omits it
+  (#4951, #5216).
 - An H1 an admin writes in a notice body or in the lodge instructions renders
   as an H2 wherever it is shown; the stored HTML and the editor keep the H1.
 - Limit: an H1 in the stored header or body HTML of `/join/apply` adds a second
-  level-1 heading, which the page keeps. No level-1 heading: the guest chore
-  sheet (`/chores/[token]`), Membership Types and Subscription Categories while
-  loading; the induction print sheet until loaded.
+  level-1 heading, which the page keeps. The guest chore sheet
+  (`/chores/[token]`) has no level-1 heading.
 - Proof: `member-route-titles.test.ts`,
   `card-title-classification-census.test.ts`,
   `member-token-screen-headings.test.tsx`, `single-card-screen-headings.test.tsx`,

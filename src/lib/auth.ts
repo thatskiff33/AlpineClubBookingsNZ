@@ -38,8 +38,10 @@ import {
 } from "./session-idle-expiry";
 import { isSecondFactorEnrolled } from "./second-factor-enrolment";
 import {
-  recentAuthSignInCounts,
-  recentAuthSignInProofFromChallengeKind,
+  reauthChallengeUsedFactor,
+  recordSignInSecondStep,
+  stampProofTimes,
+  type SignInSecondStep,
 } from "./recent-auth";
 import { consumeSessionReauthChallenge } from "./session-reauth";
 import { applySessionTokenToUser, refreshSessionToken } from "./session-refresh";
@@ -125,6 +127,12 @@ declare module "next-auth" {
        * check closed.
        */
       lastAuthenticatedAt?: number;
+      /** Epoch ms of the last proof with an app or passkey; adding a factor reads it (INV-AUTH-008). */
+      lastFactorProvedAt?: number;
+      /** Epoch ms of an emailed-code sign-in; counts only for a member holding no app or passkey (INV-AUTH-008). */
+      lastEmailCodeProvedAt?: number;
+      /** How the sign-in's second step was completed; server-side only (INV-AUTH-008). */
+      signInSecondStep?: SignInSecondStep;
       twoFactorRequired: boolean;
       twoFactorVerified: boolean;
       twoFactorEnrolled: boolean;
@@ -617,21 +625,13 @@ export const authConfig = {
           token.twoFactorVerified = true;
           token.twoFactorVerifiedByChallenge = true;
           // The kind is the prefix of the hashed token, not a session field.
-          // An authenticator app or a passkey starts the clock. A miss never
-          // clears a stamp that is already there.
-          const proof = recentAuthSignInProofFromChallengeKind(
-            twoFactorChallengeProofKind(challengeToken),
-          );
-          if (proof !== null && recentAuthSignInCounts(proof, false)) {
-            token.lastAuthenticatedAt = Date.now();
-          }
+          // It decides which proof times are written (INV-AUTH-008).
+          recordSignInSecondStep(token, twoFactorChallengeProofKind(challengeToken));
         }
       }
 
-      // #4616 / #4994 (INV-AUTH-008): the time and the proof kind are never
-      // read off the client payload. A password that owes no authenticator,
-      // an authenticator-app consume, or a reauthentication challenge writes
-      // the stamp. Anything else leaves it as it was.
+      // INV-AUTH-008: times and proof kinds never come off the client payload.
+      // A step-up writes the stamp; `lastFactorProvedAt` only for an app or passkey.
       if (
         trigger === "update" &&
         typeof token.id === "string" &&
@@ -643,12 +643,9 @@ export const authConfig = {
         "reauthChallengeToken" in session.user &&
         typeof session.user.reauthChallengeToken === "string"
       ) {
-        const reauthConsumed = await consumeSessionReauthChallenge(
-          token.id,
-          session.user.reauthChallengeToken,
-        );
-        if (reauthConsumed) {
-          token.lastAuthenticatedAt = Date.now();
+        const reauthToken = session.user.reauthChallengeToken;
+        if (await consumeSessionReauthChallenge(token.id, reauthToken)) {
+          stampProofTimes(token, reauthChallengeUsedFactor(reauthToken));
         }
       }
 

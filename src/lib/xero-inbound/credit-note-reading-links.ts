@@ -7,7 +7,7 @@ import type { ResolvedXeroObjectLink } from "./types";
 
 /**
  * THE ONE RULE FOR WHICH LINKS A CREDIT-NOTE READING WRITES, for the inbound sync (`reconcileXeroCreditNote`) and the
- * operator's retirement of a note Xero cannot find (#5233, `INV-PAY-170`), which records a DELETED reading through it:
+ * operator's retirement of a note Xero cannot find (#5233, `INV-PAY-172`), which records a DELETED reading through it:
  * every active link of the note, the booking-scoped links recovered from the outbound operations that raised it, a
  * `REFUND_CREDIT_NOTE` link for each payment whose pointer names the note but holds none, and (the sync only, #4347)
  * an account-credit link for each payment the member-credit resolver found. Each link takes `snapshotFor`'s metadata,

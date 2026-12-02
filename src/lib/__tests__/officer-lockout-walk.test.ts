@@ -27,7 +27,7 @@
  */
 
 import { NextRequest, NextResponse } from "next/server";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // The sign-in challenge walk (ALP-810) runs the real verify route and passkey
 // guard over each session. Only the session load, the stored-code checks and
@@ -38,8 +38,9 @@ const routeMocks = vi.hoisted(() => ({
   markTwoFactorSessionVerified: vi.fn(),
 }));
 
-// Off, as it is on main. Only the lost-factor case below turns it on, to ask
-// `factorResetAvailable` about both releases.
+// Off, as it is on main. The lost-factor case turns it on to ask
+// `factorResetAvailable` about both releases, and the enrolment-after-reset
+// walk turns it on because the step-up route's gate exception applies only then.
 const releaseSwitch = vi.hoisted(() => ({ on: false }));
 vi.mock("@/lib/officer-sign-in-switch", () => ({
   get OFFICER_SIGN_IN_ENFORCED() {
@@ -77,6 +78,16 @@ import {
   enrolmentWaitsForSignInChallenge,
   signInChallengeOwed,
 } from "@/lib/officer-two-factor-claims";
+import {
+  RECENT_AUTH_WINDOW_MS,
+  REAUTH_ROUTE_PATH,
+  recordSignInSecondStep,
+  type RecentAuthSignInProof,
+} from "@/lib/recent-auth";
+import {
+  enrolmentProofOutcome,
+  holdsEmailCodeFactor,
+} from "@/lib/require-recent-auth";
 import {
   authenticatorEnrolmentBlock,
   isSecondFactorEnrolled,
@@ -336,6 +347,121 @@ describe("officer lock-out walk (#4620)", () => {
     expect(
       factorGateRedirect({ sessionUser, pathname: "/admin", callbackPath: "/admin", now: NOW }),
     ).toBe("/login/enroll?callbackUrl=%2Fadmin");
+  });
+});
+
+/**
+ * Adding a factor needs a recent proof with an existing factor
+ * (INV-AUTH-008). After a reset the officer holds no factor and every session
+ * has ended, so the next sign-in must be able to enrol whatever it was proved
+ * with. A session that has since gone stale is told to sign in again, which
+ * is always open to them, so nobody is locked out.
+ */
+describe("officer enrolment after a factor reset (#4620 review)", () => {
+  const reset = STATES.find((entry) => entry.name.startsWith("just reset"));
+  if (!reset) throw new Error("the reset state is missing from STATES");
+  const STALE = NOW.getTime() - RECENT_AUTH_WINDOW_MS - 1000;
+  const SIGN_INS: RecentAuthSignInProof[] = ["password", "google", "magic-link"];
+
+  beforeEach(() => {
+    releaseSwitch.on = true;
+  });
+  afterEach(() => {
+    releaseSwitch.on = false;
+  });
+
+  for (const phase of PHASES) {
+    describe(phase.label, () => {
+      const { claims, sessionUser } = fullAdminSession(reset, phase);
+      const member = { twoFactorEnabled: false, forcePasswordChange: false };
+
+      it("is gated, so the walk is not vacuous", () => {
+        expect(claims.officerTwoFactorRequired).toBe(true);
+        expect(claims.twoFactorSatisfiesOfficer).toBe(false);
+      });
+
+      it.each(SIGN_INS)("may enrol straight after a %s sign-in", () => {
+        expect(
+          enrolmentProofOutcome({
+            lastFactorProvedAt: undefined,
+            lastEmailCodeProvedAt: undefined,
+            sessionIssuedAt: NOW.getTime(),
+            signInSecondStep: undefined,
+            holdsStepUpFactor: false,
+            holdsEmailCode: holdsEmailCodeFactor(
+              { twoFactorEnabled: false, twoFactorMethod: null },
+              phase.on,
+            ),
+            nowMs: NOW.getTime(),
+          }),
+        ).toBe("ok");
+      });
+
+      it("is told to sign in again once stale, and may still reach step-up", () => {
+        expect(
+          enrolmentProofOutcome({
+            lastFactorProvedAt: undefined,
+            lastEmailCodeProvedAt: undefined,
+            sessionIssuedAt: STALE,
+            signInSecondStep: undefined,
+            holdsStepUpFactor: false,
+            holdsEmailCode: false,
+            nowMs: NOW.getTime(),
+          }),
+        ).toBe("sign-in-again");
+        for (const method of ["GET", "POST"]) {
+          expect(
+            factorGateRedirect({
+              sessionUser,
+              member,
+              pathname: REAUTH_ROUTE_PATH,
+              method,
+              now: NOW,
+            }),
+          ).toBeNull();
+        }
+      });
+    });
+  }
+});
+
+/**
+ * An officer whose only factor is an emailed code (lane decision, 2 Dec
+ * 2026). Under the module the code is asked at sign-in and is their factor:
+ * an emailed-code sign-in lets them replace it with an app, and a recovery
+ * code never does. With the module off sign-in never asks for it, so they
+ * enrol as an officer with no factor. Either way a fresh sign-in reaches it.
+ */
+describe("officer on an emailed code adding an app (#5585 review)", () => {
+  const emailOnly = STATES.find((entry) => entry.name === "emailed code only");
+  if (!emailOnly) throw new Error("the emailed-code state is missing from STATES");
+  const factor = { twoFactorEnabled: true, twoFactorMethod: "EMAIL" };
+
+  function afterSignIn(kind: string | null, moduleOn: boolean) {
+    const token: Record<string, unknown> = { sessionIssuedAt: NOW.getTime() };
+    recordSignInSecondStep(token, kind);
+    return enrolmentProofOutcome({
+      lastFactorProvedAt: token.lastFactorProvedAt,
+      lastEmailCodeProvedAt: token.lastEmailCodeProvedAt,
+      sessionIssuedAt: token.sessionIssuedAt,
+      signInSecondStep: token.signInSecondStep,
+      holdsStepUpFactor: false,
+      holdsEmailCode: holdsEmailCodeFactor(factor, moduleOn),
+      nowMs: NOW.getTime(),
+    });
+  }
+
+  for (const phase of PHASES) {
+    it(`${phase.label}: may replace it with an app after the sign-in the module asks for`, () => {
+      const { claims } = fullAdminSession(emailOnly, phase);
+      expect(claims.officerTwoFactorRequired).toBe(true);
+      expect(afterSignIn(phase.on ? "EMAIL" : null, phase.on)).toBe("ok");
+    });
+  }
+
+  it("module on: a password-only or recovery-code sign-in never adds a factor", () => {
+    expect(afterSignIn(null, true)).toBe("sign-in-again");
+    expect(afterSignIn("RECOVERY", true)).toBe("sign-in-again");
   });
 });
 

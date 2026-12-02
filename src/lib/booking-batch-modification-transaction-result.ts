@@ -101,7 +101,6 @@ export type BatchModificationTransactionResult =
     paymentStatus: PaymentStatus | null;
     paymentSource: PaymentSource | null;
     paymentReference: string | null;
-    xeroInvoiceNumber: string | null;
     zeroDollarAutoPaid: boolean;
     primaryInvoiceBillsIncrease: boolean; // #5288: the Xero leg raises the primary invoice, which bills it
     supersededPrimaryPaymentIntents: { length: number };

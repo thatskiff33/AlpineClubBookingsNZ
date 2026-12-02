@@ -16,6 +16,7 @@ import {
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { fetchWithRecentAuth } from "@/components/confirm-its-you";
 import { FocusedActionError } from "@/components/focused-action-error";
 import { OptionCard, OptionCardGroup } from "@/components/ui/option-card";
 import { useQrDataUrl } from "@/hooks/use-qr-data-url";
@@ -115,7 +116,7 @@ export function TwoFactorEnrollPanel({
     let cancelled = false;
     async function loadSetup() {
       setError("");
-      const response = await fetch("/api/auth/2fa/totp/setup", {
+      const response = await fetchWithRecentAuth("/api/auth/2fa/totp/setup", {
         credentials: "same-origin",
       });
       if (!response.ok) {
@@ -161,7 +162,7 @@ export function TwoFactorEnrollPanel({
     setLoading(true);
     setError("");
     try {
-      const response = await fetch("/api/auth/2fa/enroll/totp", {
+      const response = await fetchWithRecentAuth("/api/auth/2fa/enroll/totp", {
         method: "POST",
         credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
@@ -185,7 +186,7 @@ export function TwoFactorEnrollPanel({
     setLoading(true);
     setError("");
     try {
-      const response = await fetch("/api/auth/2fa/enroll/email", {
+      const response = await fetchWithRecentAuth("/api/auth/2fa/enroll/email", {
         method: "POST",
         credentials: "same-origin",
         headers: { "Content-Type": "application/json" },

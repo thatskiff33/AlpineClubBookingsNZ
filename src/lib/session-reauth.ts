@@ -7,7 +7,9 @@ import { prisma } from "@/lib/prisma";
 import { memberHasStoredPasskey, verifyPasskeyAssertion } from "@/lib/webauthn";
 import {
   isReauthFactor,
+  STEP_UP_FACTORS,
   type ReauthFactor,
+  type StepUpFactor,
 } from "@/lib/recent-auth";
 import { claimPasswordAttempt, clearPasswordAttempts } from "@/lib/login-throttle";
 import { LOGIN_THROTTLED_CODE } from "@/lib/login-throttle-policy";
@@ -86,10 +88,31 @@ export function memberHasAuthenticatorApp(member: {
 }
 
 /**
- * What may refresh this person's proof.
- *
- * An authenticator app when they have one, a passkey when they have one, and
- * the password only when they have neither. An emailed code is never a factor.
+ * The step-up factors this member holds, from `STEP_UP_FACTORS` (INV-SSOT).
+ * The one answer to "holds a step-up factor", read by the confirm dialog's
+ * factor list and by the check before adding a factor. An emailed code is
+ * never one.
+ */
+export async function stepUpFactorsHeld(member: {
+  id: string;
+  twoFactorEnabled: boolean;
+  twoFactorMethod: string | null;
+  totpSecret: string | null;
+}): Promise<StepUpFactor[]> {
+  const held: Record<StepUpFactor, () => boolean | Promise<boolean>> = {
+    TOTP: () => memberHasAuthenticatorApp(member),
+    PASSKEY: () => memberHasPasskey(member.id),
+  };
+  const factors: StepUpFactor[] = [];
+  for (const factor of STEP_UP_FACTORS) {
+    if (await held[factor]()) factors.push(factor);
+  }
+  return factors;
+}
+
+/**
+ * What may refresh this person's proof: their step-up factors, and the
+ * password only when they hold none.
  */
 export async function reauthFactorsFor(member: {
   id: string;
@@ -97,9 +120,7 @@ export async function reauthFactorsFor(member: {
   twoFactorMethod: string | null;
   totpSecret: string | null;
 }): Promise<ReauthFactor[]> {
-  const factors: ReauthFactor[] = [];
-  if (memberHasAuthenticatorApp(member)) factors.push("TOTP");
-  if (await memberHasPasskey(member.id)) factors.push("PASSKEY");
+  const factors: ReauthFactor[] = await stepUpFactorsHeld(member);
   if (factors.length === 0) factors.push("PASSWORD");
   return factors;
 }
@@ -109,10 +130,15 @@ export async function reauthFactorsFor(member: {
  *
  * Only the keyed hash is stored. The raw token is consumed by the jwt
  * callback inside the same server-side session update, so a client POST to
- * `/api/auth/session` cannot set `lastAuthenticatedAt`.
+ * `/api/auth/session` cannot set `lastAuthenticatedAt`. The factor used is a
+ * prefix inside the hashed token (read by `sessionReauthChallengeFactor`), so
+ * swapping it fails the hash.
  */
-export async function createSessionReauthChallenge(memberId: string) {
-  const token = randomBytes(32).toString("hex");
+export async function createSessionReauthChallenge(
+  memberId: string,
+  factor: ReauthFactor,
+) {
+  const token = `${factor}.${randomBytes(32).toString("hex")}`;
   const expiresAt = new Date(Date.now() + SESSION_REAUTH_CHALLENGE_TTL_MS);
 
   await prisma.$transaction([
@@ -261,6 +287,6 @@ export async function proveSessionReauth(input: {
 
   return {
     ok: true,
-    challengeToken: await createSessionReauthChallenge(member.id),
+    challengeToken: await createSessionReauthChallenge(member.id, input.factor),
   };
 }

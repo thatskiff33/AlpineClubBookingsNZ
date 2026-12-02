@@ -38,10 +38,9 @@ CardHeader.displayName = "CardHeader"
  * is worse for a screen-reader user than no heading at all (#2796).
  *
  * `"none"` is a classification, not an omission: the call site has looked at
- * its page and decided this title is not part of the outline. It renders
- * exactly what an omitted prop renders. The census in
- * `__tests__/card-title-classification-census.test.ts` counts omissions, not
- * `"none"` (#4951).
+ * its page and decided this title is not part of the outline. It renders the
+ * plain title `CardTitle` rendered before #2796. The prop is required, so
+ * leaving it out does not compile (#2796 D1, #5216).
  */
 type CardTitleHeadingLevel = 1 | 2 | 3 | 4 | 5 | 6 | "none"
 
@@ -50,10 +49,9 @@ type CardTitleProps = React.HTMLAttributes<HTMLDivElement> & {
    * Opt in to heading semantics at this exact level, so the title appears in a
    * screen reader's heading list and `getByRole("heading", …)` can find it.
    *
-   * Pass `"none"` (or, on a call site the census still ratchets, omit it) and
-   * `CardTitle` renders exactly what it always has: a plain `<div>` with no
-   * `role`, no `aria-level`, and the same classes. That output is pinned by
-   * `__tests__/card-title-heading.test.tsx`.
+   * Pass `"none"` and `CardTitle` renders exactly what it always has: a plain
+   * `<div>` with no `role`, no `aria-level`, and the same classes. That output
+   * is pinned by `__tests__/card-title-heading.test.tsx`.
    *
    * **There is deliberately no default level, and how to choose one is not
    * repeated here.** The convention — why this is ARIA rather than a native
@@ -62,7 +60,7 @@ type CardTitleProps = React.HTMLAttributes<HTMLDivElement> & {
    * place: `docs/ARCHITECTURE.md` → "Card titles and heading semantics (#2796)".
    * Restating it beside the code is how the two drift apart.
    */
-  headingLevel?: CardTitleHeadingLevel
+  headingLevel: CardTitleHeadingLevel
 }
 
 const CardTitle = React.forwardRef<HTMLDivElement, CardTitleProps>(
@@ -70,7 +68,7 @@ const CardTitle = React.forwardRef<HTMLDivElement, CardTitleProps>(
     <div
       ref={ref}
       className={cn("font-semibold leading-none tracking-tight", className)}
-      {...(headingLevel === undefined || headingLevel === "none"
+      {...(headingLevel === "none"
         ? {}
         : { role: "heading", "aria-level": headingLevel })}
       {...props}
