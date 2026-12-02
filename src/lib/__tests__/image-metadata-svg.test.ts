@@ -171,6 +171,23 @@ describe("SVG hidden-data removal", () => {
     expect(realElapsedMs(start)).toBeLessThan(1_000);
   });
 
+  // #5360: the cleaner renames `<style>` to a placeholder tag while it works,
+  // so the placeholder may not arrive in the input. Each case below is
+  // otherwise a drawing the cleaner accepts (checked with the guard removed).
+  it.each([
+    ["an opening and closing placeholder", svgWith('<x-svg-style>.a{fill:red}</x-svg-style><rect class="a"/>')],
+    ["the placeholder with attributes", svgWith('<x-svg-style type="text/css">.a{fill:red}</x-svg-style><rect class="a"/>')],
+    ["the placeholder in upper case", svgWith('<X-SVG-Style>.a{fill:red}</X-SVG-Style><rect class="a"/>')],
+    ["a self-closed placeholder", svgWith('<x-svg-style/><rect width="1" height="1"/>')],
+    ["a closing placeholder alone", svgWith('<rect width="1" height="1"/></x-svg-style>')],
+    ["a placeholder with space after the <", svgWith('< x-svg-style><rect width="1" height="1"/>')],
+  ])("refuses an SVG holding its style placeholder tag: %s", (_label, svg) => {
+    const bytes = Buffer.from(svg);
+    const result = stripImageMetadata(bytes, "image/svg+xml");
+    expect(result.ok).toBe(false);
+    expect(result.bytes.equals(bytes)).toBe(true);
+  });
+
   it("escapes markup smuggled into a style element instead of emitting it", () => {
     const cleaned = strip(svgWith(
       "<style><![CDATA[.a{fill:red}</style><script>alert(1)</script>]]></style><rect class=\"a\"/>",
