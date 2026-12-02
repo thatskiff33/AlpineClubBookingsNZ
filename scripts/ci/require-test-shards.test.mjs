@@ -317,7 +317,8 @@ describe("verify's real-database gate requires every shard (#4907, #5670)", () =
     }
   });
 
-  it.each(["(5/4)", "(1/40)", "(0/4)", "(1/3)", "(all)", "(4/4 )"])(
+  // The last is a matrix name GitHub never expanded, seen on a cancelled matrix job.
+  it.each(["(5/4)", "(1/40)", "(0/4)", "(1/3)", "(all)", "(4/4 )", "(${{ matrix.shard }}/4)"])(
     "refuses a job named %s, which satisfies no shard",
     async (suffix) => {
       const stray = { name: `${REALDB_LABEL} ${suffix}`, status: "completed", conclusion: "success" };

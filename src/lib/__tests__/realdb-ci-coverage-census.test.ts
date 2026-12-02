@@ -110,7 +110,7 @@ describe("every real-PostgreSQL suite runs in CI (#4458)", () => {
     expect(job).toMatch(/\n {4}timeout-minutes: 25\n/);
   });
 
-  it("is a matrix of shards, each with its own database, whose count is stated once (#5670)", () => {
+  it("is a matrix of shards, each with its own database, whose count is held to one number (#5670)", () => {
     expect(LABEL, `the ${JOB} job's name is "<label> (${SHARD}/<count>)"`).toBe("Real-PostgreSQL suites");
     expect(SHARD_COUNT).toBe(4);
     expect(parsedJob.strategy?.["fail-fast"]).toBe("false");
@@ -118,6 +118,9 @@ describe("every real-PostgreSQL suite runs in CI (#4458)", () => {
       Array.from({ length: SHARD_COUNT }, (_, i) => i + 1),
     );
     expect(parsedJob.env?.REALDB_SHARD).toBe(`${SHARD}/${SHARD_COUNT}`);
+    // The job's value is the only one: a step-level override on both the run
+    // and the check step would run and check the same smaller share.
+    expect(job.match(/REALDB_SHARD:/g)).toHaveLength(1);
     // The service sits in the job, so each matrix shard has its own.
     expect(job.indexOf("    services:\n      concurrency-race-postgres:")).toBeGreaterThan(-1);
   });

@@ -1102,7 +1102,8 @@ jobs:
       # before it waits (#4425). One poll of this run attempt gates the unit
       # shards, the three jobs `verify` used to run in series, and (#4907,
       # owner decision 11 Nov 2026) every real-PostgreSQL suite, in the four
-      # `realdb-all` shards (#5670: `--matrix`, each of `--count` shards). The
+      # `realdb-all` shards (#5670: `--matrix`, held to the gate's one shard
+      # count, `EXPECTED_SHARD_COUNT`, which the unit shards share). The
       # script refuses absent, duplicate, skipped and failed jobs and a shard
       # number or count that does not belong; it fails at once on the first
       # failure, and times out rather than making `verify` vacuously green.
@@ -1722,7 +1723,9 @@ jobs:
   # `scripts/ci/realdb-files.mjs --shard <i>/4`: the sorted list dealt
   # round-robin, so every file runs in exactly one shard. The shard count is
   # in the matrix, the `name:` and `REALDB_SHARD`; the census and the gate's
-  # tests hold all three, and `verify`'s `--count`, to one number.
+  # tests hold all three to the gate's one shard count
+  # (`EXPECTED_SHARD_COUNT` in `require-test-shards.mjs`, shared with the unit
+  # shards), so a fifth real-database shard needs the gate changed too.
   #
   # BLOCKING through `verify` (#4907, owner decision 11 Nov 2026, option B):
   # no shard is a branch-protection context of its own; `verify`'s same-attempt
@@ -1759,8 +1762,9 @@ jobs:
     # 30% of the files' time, so 11 minutes of that step, plus checkout,
     # install and migrate; 25 is about twice that, for an uneven deal and growth.
     # The four shards' first times are recorded on #5670's PR. A shard that
-    # nears 25 needs a fifth shard or a deal by measured time, not a longer
-    # limit (the `verify` gate's run allowance stays the test shards' 45).
+    # nears 25 needs a deal by measured time or a fifth shard (which means
+    # giving the gate a count of its own for this matrix), not a longer limit
+    # (the `verify` gate's run allowance stays the test shards' 45).
     timeout-minutes: 25
     strategy:
       fail-fast: false
