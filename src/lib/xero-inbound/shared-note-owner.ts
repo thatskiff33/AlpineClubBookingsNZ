@@ -6,33 +6,41 @@
  * note being synced).
  *
  * A payment counts a note DIRECTLY through its own refund or account-credit
- * row (`COUNTED_NOTE_ROLES`), and an edit's note (one with an active
- * `MODIFICATION_CREDIT_NOTE` link) BY ALLOCATION to the payment's invoice.
- * One note can reach two payments: a direct row on payment A, and an
- * allocation to payment B's invoice. One payment per booking, so A and B are
- * two bookings. The note counts once:
+ * row (`COUNTED_NOTE_ROLES`, `countedNoteRowsCents`), and an edit's note (one
+ * with an active `MODIFICATION_CREDIT_NOTE` link) BY ALLOCATION. One payment
+ * holds one booking, so a note that reaches two payments reaches two bookings.
+ * It counts once:
  *
- * - **No payment counts it directly**: every allocation counts, as before.
- * - **An edit's note, raised for one booking** (its `MODIFICATION_CREDIT_NOTE`
- *   anchors, a `BookingModification` or a `Booking`, all on one booking): it
- *   is that booking's refund, so only that booking's payment counts it - by
- *   its own direct row if it has one, else by the allocation to its own
- *   invoice. A direct row or an allocation on any other payment never counts
- *   it: the note's money went back on the booking it was raised for, and no
- *   current writer gives another booking's payment a direct row for an edit's
- *   note (only links from before #4712 and hand edits do). A note whose
- *   booking has no payment counts on none.
- * - **Any other note directly counted** (not an edit's note, or one whose
- *   anchors name two bookings): a direct row outranks an allocation. Every
- *   payment with a counting row counts it, as before; no allocation does.
+ * - **An edit's note raised for one booking that has a payment** (its
+ *   `MODIFICATION_CREDIT_NOTE` anchors, a `BookingModification` or a
+ *   `Booking`, all on that booking): only that booking's payment, its ANCHOR,
+ *   counts it - by its own row if it has a counting one, else by every
+ *   allocation of the note, wherever it landed (`countsAllocatedAnywhere`). A
+ *   row or an allocation on any other payment never counts it (lane decision
+ *   D1, 2 Dec 2026, #5466). Who links what directly no longer moves it.
+ * - **D2: what the anchor cannot keep.** Where the anchor's clamp or card cap
+ *   leaves cents of such a note uncounted (`spilledNoteCents`), those cents,
+ *   and only those, count on the payments whose invoices the note is
+ *   allocated to, off the anchor's own invoice, in invoice order
+ *   (`spillShareCents`). The club never refunds more in total than it was paid.
+ * - **Any other note**: not an edit's note, one whose anchors name two
+ *   bookings, or one whose booking has no payment. Every payment with a
+ *   counting row counts it, and then no allocation does ("a direct row
+ *   outranks an allocation"); with no counting row, each allocation counts
+ *   where it lands.
  *
- * Whether a payment's rows count a note is `countedNoteRowsCents`, the one
- * test both halves read.
+ * The census of 2 Dec 2026 found no writer that anchors one note to two
+ * bookings, and no way for a booking that has an edit's note to lose its
+ * payment: the last rule covers the shapes only hand edits make.
  */
 import type { Prisma } from "@prisma/client";
+import { prisma } from "@/lib/prisma";
 import { COUNTED_NOTE_ROLES, countedNoteRowsCount, type CountedNoteRow } from "@/lib/xero-account-credit-note-reading";
 import { MODIFICATION_CREDIT_NOTE_ROLE } from "@/lib/xero-booking-credit-note-link-roles";
+import { CLEARING_ALLOCATION_LINK_WHERE } from "@/lib/xero-clearing-allocations";
+import { asRecord, readString } from "@/lib/xero-json";
 import { getRefundContributionCentsFromCreditNoteMetadata } from "./amounts";
+import { bankTransferPaymentIdsOfInvoices } from "./bank-transfer-payment-of-invoice";
 
 type Store = Pick<Prisma.TransactionClient, "xeroObjectLink" | "bookingModification" | "payment">;
 
@@ -49,48 +57,101 @@ export function countedNoteRowsCents(rows: readonly CountedNoteRow[]): number | 
 
 /**
  * A note's owner as the rule above reads it. `anchorPaymentId`: the payment of
- * the one booking an edit's note was raised for (null when that booking has no
- * payment), or undefined when the note is not an edit's note of one booking.
- * `directPaymentIds`: the payments whose own rows count it.
+ * the one booking an edit's note was raised for, or undefined for any other
+ * note (not an edit's, anchored to two bookings, or its booking has no
+ * payment). `directPaymentIds`: the payments whose own rows count it.
  */
-export type NoteOwner = { anchorPaymentId: string | null | undefined; directPaymentIds: ReadonlySet<string> };
+export type NoteOwner = { anchorPaymentId: string | undefined; directPaymentIds: ReadonlySet<string> };
 
-/** Whether this payment counts the note through its own direct row. An absent owner is an unshared note. */
+/** Whether this payment's own counting row counts the note. An absent owner is a note no row counts and no edit anchors. */
 export function countsDirectly(owner: NoteOwner | undefined, paymentId: string): boolean {
   return owner?.anchorPaymentId === undefined || owner.anchorPaymentId === paymentId;
 }
 
-/** Whether this payment counts the note through an allocation to its invoice. */
-export function countsByAllocation(owner: NoteOwner | undefined, paymentId: string): boolean {
-  if (!owner || owner.directPaymentIds.size === 0) return true;
-  return owner.anchorPaymentId !== undefined && owner.anchorPaymentId === paymentId && !owner.directPaymentIds.has(paymentId);
+/** Whether an allocation to this payment's invoice counts the note there. An anchored note never counts per invoice. */
+export function countsByAllocation(owner: NoteOwner | undefined): boolean {
+  if (!owner) return true;
+  return owner.anchorPaymentId === undefined && owner.directPaymentIds.size === 0;
+}
+
+/** Whether this payment, the note's anchor with no counting row of its own, counts every allocation of it, wherever it landed. */
+export function countsAllocatedAnywhere(owner: NoteOwner | undefined, paymentId: string): boolean {
+  return owner?.anchorPaymentId === paymentId && !owner.directPaymentIds.has(paymentId);
 }
 
 /**
- * Each note's owner, read on the caller's client: every payment's own rows for
- * it (active or not, so `countedNoteRowsCents` sees a refund row turned off
- * beside an active account-credit row) and its edit anchors. A note with
- * neither is absent (`countsDirectly` and `countsByAllocation` read absent as
- * unshared). Reads only; no lock.
+ * The recount's note being synced, counted through a payment's rows: by the
+ * rule above; with no counting row anywhere (no owner), the reading counts on
+ * the one payment the sync matched, and on none when it matched several.
+ */
+export function countsSyncedNoteDirectly(owner: NoteOwner | undefined, paymentId: string, matchedPaymentIds: readonly string[]): boolean {
+  if (owner) return owner.directPaymentIds.has(paymentId) && countsDirectly(owner, paymentId);
+  return matchedPaymentIds.length === 1 && matchedPaymentIds[0] === paymentId;
+}
+
+/**
+ * D2: the cents of each spillable note (an anchored note its anchor counts
+ * that is also allocated off the anchor's invoice, at most that much) the
+ * anchor leaves uncounted: what its clamp, cap and floors took off its links'
+ * figure (`linkedCents` - `keptCents`), given to those notes in note order,
+ * each up to its own cents. A note with nothing left out is absent.
+ */
+export function spilledNoteCents(
+  spillable: ReadonlyArray<{ creditNoteId: string; cents: number }>,
+  linkedCents: number,
+  keptCents: number,
+): Map<string, number> {
+  let left = Math.max(0, linkedCents - keptCents);
+  const spilled = new Map<string, number>();
+  for (const note of [...spillable].sort((a, b) => a.creditNoteId.localeCompare(b.creditNoteId))) {
+    const cents = Math.min(left, Math.max(0, note.cents));
+    if (cents > 0) spilled.set(note.creditNoteId, cents);
+    left -= cents;
+  }
+  return spilled;
+}
+
+/**
+ * D2: the share of a note's spilled cents an invoice takes: the note's
+ * allocations off its anchor's invoice, in invoice order, each up to its
+ * amount. Never more in total than was spilled.
+ */
+export function spillShareCents(spilledCents: number, elsewhere: ReadonlyArray<{ invoiceId: string; cents: number }>, invoiceId: string): number {
+  let left = spilledCents;
+  for (const allocation of [...elsewhere].sort((a, b) => a.invoiceId.localeCompare(b.invoiceId))) {
+    const cents = Math.min(left, Math.max(0, allocation.cents));
+    if (allocation.invoiceId === invoiceId) return cents;
+    left -= cents;
+  }
+  return 0;
+}
+
+/**
+ * Each note's owner, read on the caller's client, one statement at a time:
+ * every payment's own rows for it (active or not, so `countedNoteRowsCents`
+ * sees a refund row turned off beside an active account-credit row) and its
+ * edit anchors. A note neither anchored nor counted by any row is absent
+ * (unshared). Reads only; no lock.
  */
 export async function readNoteOwners(creditNoteIds: readonly string[], store: Store): Promise<Map<string, NoteOwner>> {
-  const noteIds = [...new Set(creditNoteIds)];
+  const noteIds = [...new Set(creditNoteIds)].sort();
   const owners = new Map<string, NoteOwner>();
   if (noteIds.length === 0) return owners;
-  // One statement at a time: a transaction's connection runs one at a time.
   const directRows = await store.xeroObjectLink.findMany({
     where: { localModel: "Payment", xeroObjectType: "CREDIT_NOTE", role: { in: [...COUNTED_NOTE_ROLES] }, xeroObjectId: { in: noteIds } },
     select: { localId: true, xeroObjectId: true, role: true, active: true, metadata: true },
+    orderBy: [{ localId: "asc" }, { xeroObjectId: "asc" }, { role: "asc" }],
   });
   const anchorLinks = await store.xeroObjectLink.findMany({
     where: { xeroObjectType: "CREDIT_NOTE", role: MODIFICATION_CREDIT_NOTE_ROLE, active: true, xeroObjectId: { in: noteIds } },
     select: { localModel: true, localId: true, xeroObjectId: true },
+    orderBy: [{ xeroObjectId: "asc" }, { localModel: "asc" }, { localId: "asc" }],
   });
   const editIds = [...new Set(anchorLinks.filter((link) => link.localModel === "BookingModification").map((link) => link.localId))];
   const edits = editIds.length === 0 ? [] : await store.bookingModification.findMany({ where: { id: { in: editIds } }, select: { id: true, bookingId: true } });
   const bookingOfEdit = new Map(edits.map((edit) => [edit.id, edit.bookingId]));
 
-  const anchorBookingByNote = new Map<string, string | undefined>();
+  const anchorBookingByNote = new Map<string, string>();
   for (const noteId of noteIds) {
     const bookingIds = new Set<string | undefined>(
       anchorLinks
@@ -98,9 +159,9 @@ export async function readNoteOwners(creditNoteIds: readonly string[], store: St
         .map((link) => (link.localModel === "Booking" ? link.localId : link.localModel === "BookingModification" ? bookingOfEdit.get(link.localId) : undefined)),
     );
     const [only, ...more] = bookingIds;
-    if (bookingIds.size > 0) anchorBookingByNote.set(noteId, more.length === 0 ? only : undefined);
+    if (only !== undefined && more.length === 0) anchorBookingByNote.set(noteId, only);
   }
-  const anchorBookingIds = [...new Set([...anchorBookingByNote.values()].filter((id): id is string => id !== undefined))];
+  const anchorBookingIds = [...new Set(anchorBookingByNote.values())];
   const payments = anchorBookingIds.length === 0 ? [] : await store.payment.findMany({ where: { bookingId: { in: anchorBookingIds } }, select: { id: true, bookingId: true } });
   const paymentOfBooking = new Map(payments.map((payment) => [payment.bookingId, payment.id]));
 
@@ -112,13 +173,67 @@ export async function readNoteOwners(creditNoteIds: readonly string[], store: St
       }
     }
     const directPaymentIds = new Set([...rowsByPayment].filter(([, rows]) => countedNoteRowsCents(rows) !== null).map(([paymentId]) => paymentId));
-    const anchored = anchorBookingByNote.has(noteId);
     const anchorBookingId = anchorBookingByNote.get(noteId);
-    if (directPaymentIds.size === 0 && !anchored) continue;
-    owners.set(noteId, {
-      anchorPaymentId: anchorBookingId === undefined ? undefined : (paymentOfBooking.get(anchorBookingId) ?? null),
-      directPaymentIds,
-    });
+    const anchorPaymentId = anchorBookingId === undefined ? undefined : paymentOfBooking.get(anchorBookingId);
+    if (directPaymentIds.size === 0 && anchorPaymentId === undefined) continue;
+    owners.set(noteId, { anchorPaymentId, directPaymentIds });
   }
   return owners;
+}
+
+/** The edit notes anchored on these bookings (a `Booking` link or one on any of their edits), in note order. */
+export async function readEditNoteIdsOfBookings(bookingIds: readonly string[], store: Store): Promise<string[]> {
+  const ids = [...new Set(bookingIds)];
+  if (ids.length === 0) return [];
+  const edits = await store.bookingModification.findMany({ where: { bookingId: { in: ids } }, select: { id: true }, orderBy: { id: "asc" } });
+  const links = await store.xeroObjectLink.findMany({
+    where: {
+      xeroObjectType: "CREDIT_NOTE",
+      role: MODIFICATION_CREDIT_NOTE_ROLE,
+      active: true,
+      OR: [{ localModel: "Booking", localId: { in: ids } }, ...(edits.length === 0 ? [] : [{ localModel: "BookingModification", localId: { in: edits.map((edit) => edit.id) } }])],
+    },
+    select: { xeroObjectId: true },
+  });
+  return [...new Set(links.map((link) => link.xeroObjectId))].sort();
+}
+
+/** Every active clearing allocation link of these notes, on any local object, in a fixed order (two readings compare equal). */
+export async function readNoteAllocationLinks(creditNoteIds: readonly string[], store: Pick<Prisma.TransactionClient, "xeroObjectLink">) {
+  const noteIds = [...new Set(creditNoteIds)].sort();
+  if (noteIds.length === 0) return [];
+  return store.xeroObjectLink.findMany({
+    where: {
+      xeroObjectType: "ALLOCATION",
+      active: true,
+      AND: [CLEARING_ALLOCATION_LINK_WHERE, { OR: noteIds.map((creditNoteId) => ({ metadata: { path: ["creditNoteId"], equals: creditNoteId } })) }],
+    },
+    select: { id: true, localId: true, xeroObjectId: true, role: true, metadata: true, updatedAt: true },
+    orderBy: { id: "asc" },
+  });
+}
+
+/**
+ * The payments a note reaches: its anchor, each payment with a row for it
+ * (counting or not), and the payment each invoice it is allocated to names (a
+ * card payment by its own invoice id, a bank transfer by the settle's rule).
+ * `recipientPaymentIds` are the last alone. Read on the root client.
+ */
+export async function readPaymentsReachedByNotes(creditNoteIds: readonly string[]): Promise<{ anchorPaymentIds: string[]; directPaymentIds: string[]; recipientPaymentIds: string[] }> {
+  const noteIds = [...new Set(creditNoteIds)];
+  if (noteIds.length === 0) return { anchorPaymentIds: [], directPaymentIds: [], recipientPaymentIds: [] };
+  const owners = await readNoteOwners(noteIds, prisma);
+  const directRows = await prisma.xeroObjectLink.findMany({
+    where: { localModel: "Payment", xeroObjectType: "CREDIT_NOTE", xeroObjectId: { in: noteIds }, role: { in: [...COUNTED_NOTE_ROLES] } },
+    select: { localId: true },
+  });
+  const allocations = await readNoteAllocationLinks(noteIds, prisma);
+  const invoiceIds = [...new Set(allocations.map((link) => readString(asRecord(link.metadata)?.invoiceId)).filter((id): id is string => Boolean(id)))];
+  const bankPaymentIds = await bankTransferPaymentIdsOfInvoices(invoiceIds);
+  const stamped = invoiceIds.length === 0 ? [] : await prisma.payment.findMany({ where: { xeroInvoiceId: { in: invoiceIds } }, select: { id: true } });
+  return {
+    anchorPaymentIds: [...new Set([...owners.values()].flatMap((owner) => (owner.anchorPaymentId ? [owner.anchorPaymentId] : [])))],
+    directPaymentIds: [...new Set(directRows.map((row) => row.localId))],
+    recipientPaymentIds: [...new Set([...bankPaymentIds.values(), ...stamped.map((payment) => payment.id)])],
+  };
 }
