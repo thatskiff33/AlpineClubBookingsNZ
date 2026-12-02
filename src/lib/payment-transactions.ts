@@ -1473,12 +1473,6 @@ export async function planStripeRefundAllocation({
   amountCents: number;
   store?: PaymentStore;
   heldBackByTransaction?: ReadonlyMap<string, number>; // #4866: a cancellation's (`readSupersededCaptureHeldBack`)
-  /**
-   * #5290 (PR #5650 review): a hand-back paid by bank because no card could carry it is placed, after
-   * `preferTransactionIds`, on charges no card refund can carry (the intentless row its raise wrote), never first on a
-   * card captured since, whose own refund it would cap.
-   */
-  preferNonCardCharges?: boolean;
 }): Promise<{
   slices: RefundAllocationSlice[];
   plannedAmountCents: number;
@@ -1909,6 +1903,12 @@ export async function applyLocalRefundAllocation({
    * payment already holding such a row has its receipts caught up. Absent, such a payment is refused as before.
    */
   journal?: BookingJournalContext;
+  /**
+   * #5290 (PR #5650 review): a hand-back paid by bank because no card could carry it is placed, after
+   * `preferTransactionIds`, on charges no card refund can carry (the intentless row its raise wrote), never first on a
+   * card captured since, whose own refund it would cap.
+   */
+  preferNonCardCharges?: boolean;
   store?: PaymentStore;
 }): Promise<ReadonlyArray<{ transactionId: string; cents: number }>> {
   return withStoreTransaction(store, async (db) => {
