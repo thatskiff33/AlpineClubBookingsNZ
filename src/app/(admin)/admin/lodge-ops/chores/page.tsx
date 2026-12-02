@@ -436,7 +436,7 @@ export default function ChoresPage() {
       {lodgeScopeReady && showForm && (
         <Card>
           <CardHeader>
-            <CardTitle>{editingId ? "Edit Chore" : "New Chore"}</CardTitle>
+            <CardTitle headingLevel={2}>{editingId ? "Edit Chore" : "New Chore"}</CardTitle>
             <CardDescription>
               Configure the chore details and allocation rules
             </CardDescription>
@@ -661,7 +661,7 @@ export default function ChoresPage() {
           return (
             <Card key={tod}>
               <CardHeader className="pb-2">
-                <CardTitle className="text-lg">{TIME_OF_DAY_LABELS[tod]} Chores</CardTitle>
+                <CardTitle headingLevel={2} className="text-lg">{TIME_OF_DAY_LABELS[tod]} Chores</CardTitle>
               </CardHeader>
               <CardContent className="p-0">
                 <Table>

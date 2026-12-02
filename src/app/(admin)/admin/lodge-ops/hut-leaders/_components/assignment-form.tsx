@@ -210,7 +210,7 @@ export function AssignmentForm({
       {viewOnlyBanner}
     <Card>
       <CardHeader>
-        <CardTitle className="text-lg">New {hutLeaderLabel} Assignment</CardTitle>
+        <CardTitle headingLevel={2} className="text-lg">New {hutLeaderLabel} Assignment</CardTitle>
       </CardHeader>
       <CardContent className="space-y-6">
         {/* Step 1 — pick nights */}
