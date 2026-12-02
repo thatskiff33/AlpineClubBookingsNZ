@@ -87,7 +87,7 @@ export function OfficerTwoFactorCard({ canEdit }: { canEdit: boolean }) {
           <div className="flex gap-3">
             <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-muted-foreground" />
             <div>
-              <CardTitle {...section.titleProps} className="text-base">
+              <CardTitle headingLevel={2} {...section.titleProps} className="text-base">
                 Officer two-factor
               </CardTitle>
               <CardDescription className="mt-1">

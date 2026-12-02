@@ -122,8 +122,11 @@ export default function ConfigTransferPage() {
 
   if (session && !fullAdmin) {
     return (
-      <div className="rounded-md border bg-card p-6 text-sm text-muted-foreground">
-        {getAdminPage("config-transfer").label} is available to full administrators only.
+      <div>
+        <h1 className="sr-only">{getAdminPage("config-transfer").label}</h1>
+        <div className="rounded-md border bg-card p-6 text-sm text-muted-foreground">
+          {getAdminPage("config-transfer").label} is available to full administrators only.
+        </div>
       </div>
     );
   }
@@ -320,7 +323,7 @@ export default function ConfigTransferPage() {
 
       <Card>
         <CardHeader>
-          <CardTitle className="flex items-center gap-2 text-base">
+          <CardTitle headingLevel={2} className="flex items-center gap-2 text-base">
             <Download className="h-4 w-4" />
             Export
           </CardTitle>
@@ -368,7 +371,7 @@ export default function ConfigTransferPage() {
 
       <Card>
         <CardHeader>
-          <CardTitle className="flex items-center gap-2 text-base">
+          <CardTitle headingLevel={2} className="flex items-center gap-2 text-base">
             <Upload className="h-4 w-4" />
             Import
           </CardTitle>

@@ -340,7 +340,7 @@ export function VideoMeetingsSetup({
     <div className="space-y-6">
       <Card {...section.sectionRegionProps}>
         <CardHeader>
-          <CardTitle {...section.titleProps}>Meeting server</CardTitle>
+          <CardTitle headingLevel={2} {...section.titleProps}>Meeting server</CardTitle>
           <CardDescription>
             Where your club&apos;s MiroTalk meetings are hosted, and how the join
             links behave. Leave a box empty to keep using whatever the server
@@ -507,7 +507,7 @@ export function VideoMeetingsSetup({
 
       <Card>
         <CardHeader>
-          <CardTitle>Host sign-in</CardTitle>
+          <CardTitle headingLevel={2}>Host sign-in</CardTitle>
           <CardDescription>
             The signing key and the host sign-in your MiroTalk server expects.
             With all three set, a join link opens the meeting with no login

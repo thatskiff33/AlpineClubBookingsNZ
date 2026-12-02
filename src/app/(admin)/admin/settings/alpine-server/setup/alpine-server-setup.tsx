@@ -421,7 +421,7 @@ export function AlpineServerSetup({ initialState }: { initialState: InitialState
       {/* Connection */}
       <Card>
         <CardHeader>
-          <CardTitle>Connection</CardTitle>
+          <CardTitle headingLevel={2}>Connection</CardTitle>
           <CardDescription>
             Point this club at your Alpine Central Server and store the API key it
             issues you.
@@ -584,7 +584,7 @@ export function AlpineServerSetup({ initialState }: { initialState: InitialState
       {/* Shared items */}
       <Card>
         <CardHeader>
-          <CardTitle>Shared data</CardTitle>
+          <CardTitle headingLevel={2}>Shared data</CardTitle>
           <CardDescription>
             Items synced between this club and the central server. Enable an item,
             then upload to push your data or download to pull the distributed set.

@@ -37,6 +37,9 @@ function inductionStamp(
   return instant === null ? null : clubTime.instantLongDate(instant);
 }
 
+/** The sheet's h1, in every state (#5216). */
+const SHEET_TITLE = "Lodge Induction Sign-Off Sheet";
+
 export default function InductionPrintPage() {
   const clubTime = useClubTime();
   const params = useParams<{ id: string }>();
@@ -60,15 +63,25 @@ export default function InductionPrintPage() {
       .catch(() => setError("Failed to load the induction."));
   }, [id]);
 
-  if (error) return <p className="text-sm text-destructive">{error}</p>;
-  if (!induction) return <p className="text-sm text-muted-foreground">Loading…</p>;
+  if (error || !induction) {
+    return (
+      <div>
+        <h1 className="sr-only">{SHEET_TITLE}</h1>
+        {error ? (
+          <p className="text-sm text-destructive">{error}</p>
+        ) : (
+          <p className="text-sm text-muted-foreground">Loading…</p>
+        )}
+      </div>
+    );
+  }
 
   const completedOn = inductionStamp(clubTime, induction.completedAt);
 
   return (
     <div className="mx-auto max-w-3xl space-y-6 bg-white p-2 text-slate-900">
       <div className="flex items-center justify-between print:hidden">
-        <h1 className="text-xl font-bold">Lodge Induction Sign-Off Sheet</h1>
+        <h1 className="text-xl font-bold">{SHEET_TITLE}</h1>
         <Button onClick={() => window.print()} variant="outline">
           <Printer className="mr-2 h-4 w-4" /> Print
         </Button>

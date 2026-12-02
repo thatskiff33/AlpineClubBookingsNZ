@@ -142,7 +142,7 @@ export function PrivacyRetentionClient({ page, memberCursors = [] }: { page: num
         <PolicyFeedback error={section.error} success={section.success} onClearError={() => section.setError("")} onClearSuccess={() => section.setSuccess("")} />
         <Card {...section.sectionRegionProps}>
           <CardHeader className="flex flex-row items-center justify-between gap-3">
-            <CardTitle {...section.titleProps}>Retention settings</CardTitle>
+            <CardTitle headingLevel={2} {...section.titleProps}>Retention settings</CardTitle>
             {!section.editing && <ViewOnlyActionButton {...section.editTriggerProps} canEdit={canEdit} describeReason={false} disabled={!draft || section.loading} onClick={section.startEditing}>Edit</ViewOnlyActionButton>}
           </CardHeader>
           <CardContent className="space-y-5">
@@ -185,7 +185,7 @@ export function PrivacyRetentionClient({ page, memberCursors = [] }: { page: num
             const group = payload.preview[key];
             if (!group) return null;
             return <Card key={key}>
-              <CardHeader><CardTitle className="text-lg">{title} ({group.count}{key === "formerMembers" || key === "blockedMembers" ? " on this page" : ""})</CardTitle></CardHeader>
+              <CardHeader><CardTitle headingLevel={3} className="text-lg">{title} ({group.count}{key === "formerMembers" || key === "blockedMembers" ? " on this page" : ""})</CardTitle></CardHeader>
               <CardContent>
                 {group.rows.length === 0 ? <p className="text-sm text-muted-foreground">{group.count === 0 ? "No matching records." : "No records on this page."}</p> : <Table>
                   <TableHeader><TableRow><TableHead>Record ID</TableHead><TableHead>{dateLabel}</TableHead>{key === "blockedMembers" && <TableHead>Why it is blocked</TableHead>}</TableRow></TableHeader>
