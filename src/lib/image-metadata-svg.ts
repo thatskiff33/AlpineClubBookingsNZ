@@ -45,9 +45,11 @@ const STYLE_PLACEHOLDER = "x-svg-style";
  * The placeholder written as a tag in the input — opening or closing, any
  * case, with or without attributes, even with space after the `<`. Broader
  * than a parser would read as a tag, never narrower: an input that only
- * mentions the name in a tag-like way is refused too.
+ * mentions the name in a tag-like way is refused too. ONE quantifier over a
+ * single character class: two adjacent `\s*` around an optional `/` backtrack
+ * in quadratic time on a `<` followed by a long run of whitespace.
  */
-const PLACEHOLDER_TAG = new RegExp(`<\\s*/?\\s*${STYLE_PLACEHOLDER}`, "i");
+const PLACEHOLDER_TAG = new RegExp(`<[\\s/]*${STYLE_PLACEHOLDER}`, "i");
 
 const ALLOWED_TAGS = [
   "svg", "g", "defs", "symbol", "use", "switch",
