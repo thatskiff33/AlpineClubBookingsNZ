@@ -122,11 +122,9 @@ export default function ConfigTransferPage() {
 
   if (session && !fullAdmin) {
     return (
-      <div>
+      <div className="rounded-md border bg-card p-6 text-sm text-muted-foreground">
         <h1 className="sr-only">{getAdminPage("config-transfer").label}</h1>
-        <div className="rounded-md border bg-card p-6 text-sm text-muted-foreground">
-          {getAdminPage("config-transfer").label} is available to full administrators only.
-        </div>
+        {getAdminPage("config-transfer").label} is available to full administrators only.
       </div>
     );
   }

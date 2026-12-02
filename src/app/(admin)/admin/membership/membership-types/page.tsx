@@ -119,6 +119,7 @@ type EditorTarget =
   | { mode: "edit"; membershipTypeId: string };
 
 const bookingBehaviorLabels = MEMBERSHIP_TYPE_BOOKING_BEHAVIOR_LABELS;
+const PAGE_TITLE = "Membership types"; // the h1, loaded or loading (#5216)
 
 const subscriptionBehaviorLabels: Record<SubscriptionBehavior, string> = {
   REQUIRED: "Subscription required",
@@ -1049,9 +1050,6 @@ function MembershipTypeList({
     </div>
   );
 }
-
-/** The page's h1, loaded or still loading (#5216). */
-const PAGE_TITLE = "Membership types";
 
 export default function AdminMembershipTypesPage() {
   // The club's season, from the zone the SERVER read and handed to the provider
