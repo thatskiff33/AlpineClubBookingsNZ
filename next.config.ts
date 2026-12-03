@@ -82,7 +82,10 @@ const nextConfig: NextConfig = {
    * (check on), so every other build still type checks. `ignoreBuildErrors` only
    * skips the check: Next still validates `tsconfig.json`, writes `next-env.d.ts`
    * and compiles identically (`type-check.js`, "Skipping validation of types").
-   * The required `Typecheck` and `Production build` jobs check the same types.
+   * The required `Typecheck` and `Production build` jobs check the same types,
+   * and `Production build` fails if its own log shows the check skipped
+   * (`scripts/ci/check-build-type-checked.sh`). Keep this the ONLY place
+   * `ignoreBuildErrors` is set: `next-config-skip-typecheck.test.ts` counts it.
    * `docs/E2E_PLAYWRIGHT.md`: "The test image skips Next's type check (#5675)".
    */
   ...(process.env[SKIP_BUILD_TYPECHECK_ENV_VAR] === SKIP_BUILD_TYPECHECK_ON

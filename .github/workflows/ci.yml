@@ -736,8 +736,18 @@ jobs:
       # `next build` in CI, including the Docker image builds (as the
       # Dockerfile's build-only NODE_OPTIONS arg) and scripts/e2e-stack.sh,
       # uses this same value; `require-test-shards.test.mjs` keeps them equal.
+      #
+      # The step also proves from the build's own log that Next's type check
+      # ran (#5675). The E2E test image's build skips that check on purpose, so
+      # this required job is where the app project's types are checked before a
+      # merge; if a change turned the skip on here too (behind a condition the
+      # unit tests cannot see, or through a `.env` file Next reads), the job
+      # would otherwise stay green. `pipefail` keeps a failed build failing.
       - name: Build
-        run: pnpm run build
+        shell: bash
+        run: |
+          pnpm run build 2>&1 | tee "$RUNNER_TEMP/next-build.log"
+          bash scripts/ci/check-build-type-checked.sh "$RUNNER_TEMP/next-build.log"
         env:
           NODE_OPTIONS: --max-old-space-size=8192
 

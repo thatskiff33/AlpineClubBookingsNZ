@@ -1,4 +1,7 @@
-import { readFileSync, readdirSync, statSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { createRequire } from "node:module";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { describe, expect, it } from "vitest";
@@ -28,7 +31,7 @@ const NAME = SKIP_BUILD_TYPECHECK_ENV_VAR;
 const ARG_LINE = `${NAME}=${SKIP_BUILD_TYPECHECK_ON}`;
 
 /** A step of a workflow job, as far as these tests read it. */
-type Step = { name?: string; uses?: string; run?: string; env?: Record<string, string>; with?: Record<string, string> };
+type Step = { name?: string; uses?: string; run?: string; shell?: string; env?: Record<string, string>; with?: Record<string, string> };
 
 const stepsOf = (workflow: string, job: string): Step[] => {
   const steps = parseWorkflowYaml(read(workflow)).jobs[job]?.steps;
@@ -94,7 +97,7 @@ describe("the Dockerfile declares the argument off, directly before the build st
     expect(instructions.filter((line) => line.includes(NAME))).toEqual([`ARG ${NAME}=""`]);
   });
 
-  it("puts it immediately before the `next build` step, so every earlier layer's cache key is shared with the published image", () => {
+  it("puts it immediately before the `next build` step, so every earlier layer's cache key is the same whether the argument is set or not", () => {
     // Docker counts an ARG as an input of every RUN after it. Anything before this line is unaffected by it.
     // MUTATION: moving the declaration up, above `prisma generate` or the dependency stage, fails here.
     expect(instructions[declaration + 1]).toMatch(/^RUN --mount=type=cache,id=tacbookings-next-build,[^ ]* pnpm run build$/);
@@ -128,9 +131,14 @@ describe("nothing else sets the argument (#5675)", () => {
     }
     for (const entry of readdirSync(absolute)) walk(path.posix.join(relative, entry));
   };
-  for (const entry of [".github", "scripts", "deploy", "e2e", "load"]) walk(entry);
-  files.push("package.json", ".env.example", "CONFIGURATION.md", "DEPLOYMENT.md", "Caddyfile", "Caddyfile.staging", "playwright.config.ts");
-  for (const entry of readdirSync(root)) if (/^docker-compose.*\.ya?ml$/.test(entry)) files.push(entry);
+  for (const entry of [".github", "scripts", "deploy", "e2e", "load", "config"]) walk(entry);
+  // Root files that build an image, define a stack or list settings: Compose's default names (`compose.yaml`,
+  // `compose.*.yml`) as well as `docker-compose*`, any `*.example` (`.env.example`, `.env.staging.example`), a
+  // `docker-bake.hcl`, another Dockerfile, the manifests and the operator's docs.
+  const rootBuildFile = /^(?:docker-compose.*\.ya?ml|compose(?:\..+)?\.ya?ml|docker-bake.*|.*\.hcl|Dockerfile.*|Caddyfile.*|Makefile|justfile|package\.json|playwright\.config\.ts|CONFIGURATION\.md|DEPLOYMENT\.md|.*\.example)$/i;
+  for (const entry of readdirSync(root)) {
+    if (statSync(path.join(root, entry)).isFile() && rootBuildFile.test(entry) && entry !== "Dockerfile") files.push(entry);
+  }
 
   // The files that may name it: the one workflow, and the tests that pin it.
   const allowed = new Set([
@@ -145,9 +153,10 @@ describe("nothing else sets the argument (#5675)", () => {
   });
 
   it("is not a documented deployment setting: .env.example, the compose files and CONFIGURATION.md never list it", () => {
-    for (const file of [".env.example", "CONFIGURATION.md", "DEPLOYMENT.md", ...files.filter((entry) => entry.startsWith("docker-compose"))]) {
-      expect(occurrences(read(file)), file).toBe(0);
-    }
+    const settingFiles = files.filter((entry) => !entry.includes("/") && /^(?:docker-compose|compose|\.env)|\.example$|^(?:CONFIGURATION|DEPLOYMENT)\.md$/i.test(entry));
+    // The census is not vacuous: it reaches both example files and both kinds of Compose file name.
+    expect(settingFiles).toEqual(expect.arrayContaining([".env.example", ".env.staging.example", "CONFIGURATION.md", "DEPLOYMENT.md", "docker-compose.yml"]));
+    for (const file of settingFiles) expect(occurrences(read(file)), file).toBe(0);
   });
 
   it("is passed to no docker build other than e2e.yml's: every other image build is listed and lacks it", () => {
@@ -176,8 +185,71 @@ describe("the required Typecheck and Production build jobs still check the types
 
   it("Production build runs `next build` itself, with Next's default (type check on)", () => {
     expect(ci.jobs.build?.name).toBe("Production build");
-    expect(stepsOf(".github/workflows/ci.yml", "build").find((step) => step.name === "Build")?.run).toBe("pnpm run build");
     expect(pkg.scripts.build).toBe("prisma generate && next build");
+    const build = stepsOf(".github/workflows/ci.yml", "build").find((step) => step.name === "Build");
+    expect(build?.env).toEqual({ NODE_OPTIONS: "--max-old-space-size=8192" });
+    expect(build?.if).toBeUndefined();
+  });
+
+  describe("and proves from the build's own log that the check ran", () => {
+    const build = stepsOf(".github/workflows/ci.yml", "build").find((step) => step.name === "Build");
+    const lines = (build?.run ?? "").split("\n").map((line) => line.trim()).filter(Boolean);
+
+    it("runs the build through tee under pipefail, then the guard on that log, in the one required step", () => {
+      // `shell: bash` is `bash -eo pipefail`, so a failed build still fails the step; plain `run` has no pipefail.
+      // MUTATION: dropping `shell: bash`, the `tee`, or the guard line fails here.
+      expect(build?.shell).toBe("bash");
+      expect(lines).toEqual([
+        'pnpm run build 2>&1 | tee "$RUNNER_TEMP/next-build.log"',
+        'bash scripts/ci/check-build-type-checked.sh "$RUNNER_TEMP/next-build.log"',
+      ]);
+      expect(build?.["continue-on-error" as keyof Step]).toBeUndefined();
+    });
+
+    it("uses the strings Next itself prints, read from the installed Next.js", () => {
+      const nextRoot = path.dirname(createRequire(import.meta.url).resolve("next/package.json"));
+      const typeCheck = readFileSync(path.join(nextRoot, "dist", "build", "type-check.js"), "utf8");
+      const guard = read("scripts/ci/check-build-type-checked.sh");
+      // Skipped: "Skipping validation of types". Ran: "Finished TypeScript in". With the skip on, Next prints
+      // "Finished TypeScript config validation in" instead, which is not the second string.
+      expect(typeCheck).toContain("_log.info('Skipping validation of types');");
+      expect(typeCheck).toContain("`Finished TypeScript${ignoreTypeScriptErrors ? ' config validation' : ''} in ");
+      expect(guard).toContain('"Skipping validation of types"');
+      expect(guard).toContain('"Finished TypeScript in"');
+    });
+
+    // The shell itself, on small sample outputs (no build runs).
+    const check = (log: string) => {
+      const dir = mkdtempSync(path.join(tmpdir(), "build-typecheck-"));
+      try {
+        const file = path.join(dir, "next-build.log");
+        writeFileSync(file, log);
+        return spawnSync("bash", [path.join(root, "scripts/ci/check-build-type-checked.sh"), file], { encoding: "utf8" });
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    };
+
+    it("passes a log in which the type check finished, with or without terminal colour codes", () => {
+      expect(check("Compiled successfully in 94s\nFinished TypeScript in 79s\n").status).toBe(0);
+      expect(check("Compiled successfully in 94s\n\u001b[1mFinished TypeScript\u001b[22m in 79s\n").status).toBe(0);
+    });
+
+    it("fails a log that says the check was skipped, even if it also says it finished", () => {
+      // MUTATION: deleting the "Skipping validation of types" test from the script fails the second case here.
+      for (const log of ["Skipping validation of types\nFinished TypeScript config validation in 1s\n", "Skipping validation of types\nFinished TypeScript in 5s\n"]) {
+        const result = check(log);
+        expect(result.status, log).toBe(1);
+        expect(result.stderr, log).toContain("Skipping validation of types");
+      }
+    });
+
+    it("fails a log that never says the check finished, or that is not given", () => {
+      expect(check("Compiled successfully in 94s\n").status).toBe(1);
+      expect(check("").status).toBe(1);
+      const noArgument = spawnSync("bash", [path.join(root, "scripts/ci/check-build-type-checked.sh")], { encoding: "utf8" });
+      expect(noArgument.status).toBe(2);
+    });
   });
 
   it("neither job, nor anything in ci.yml, sets the argument", () => {

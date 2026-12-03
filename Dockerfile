@@ -135,13 +135,14 @@ RUN pnpm exec prisma generate
 # docs/E2E_PLAYWRIGHT.md, "The test image skips Next's type check (#5675)".
 #
 # Declared here, directly before the build step, on purpose: Docker counts an
-# ARG as an input of every RUN after it, so any earlier layer (dependencies,
-# `prisma generate`) keeps one cache key whether the argument is set or not and
-# stays shared with the published image's build. Not mapped from `.env` or
-# `docker-compose.yml`, and not documented as a deployment setting, because a
-# deployment should never set it. Like NODE_OPTIONS above, an ARG reaches the RUN
-# as an environment variable with no ENV needed, and the runner stage, which is
-# what ships, never sees it.
+# ARG as an input of every RUN after it, so every layer before this line has the
+# same cache key whether the argument is set or not. (The test image's builds
+# already differ from the published image's earlier than this, in
+# GIT_COMMIT_SHA and KNOWLEDGE_BUNDLE_OBSERVED_AT, which only the publish build
+# passes.) Not mapped from `.env` or `docker-compose.yml`, and not documented as
+# a deployment setting, because a deployment should never set it. Like
+# NODE_OPTIONS above, an ARG reaches the RUN as an environment variable with no
+# ENV needed, and the runner stage, which is what ships, never sees it.
 ARG SKIP_BUILD_TYPECHECK=""
 # `.next/cache` is a BuildKit cache mount so Turbopack's build cache
 # (`.next/cache/turbopack`, on by default since Next 16.3) carries from one

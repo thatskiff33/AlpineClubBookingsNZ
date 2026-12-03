@@ -122,10 +122,12 @@ jobs:
           # SKIP_BUILD_TYPECHECK=1 (#5675) makes this image's `next build` skip
           # Next's own type check: the required `Typecheck` and `Production
           # build` jobs check the same types on every pull request, and the skip
-          # changes no compiled output. It is the one way this image's build
-          # differs from the shipped image's (docs/E2E_PLAYWRIGHT.md, "The test
-          # image skips Next's type check"). The export step below must pass
-          # the same arguments.
+          # changes no compiled code. It is the one difference this change adds
+          # between this image's build and the shipped image's. Others already
+          # exist: this build passes no GIT_COMMIT_SHA or
+          # KNOWLEDGE_BUNDLE_OBSERVED_AT, which the publish build does
+          # (docs/E2E_PLAYWRIGHT.md, "The test image skips Next's type check").
+          # The export step below must pass the same arguments.
           # Stated here rather than inside the block below: every line of that
           # block is passed to the builder verbatim, so a `#` comment there
           # becomes a build arg.

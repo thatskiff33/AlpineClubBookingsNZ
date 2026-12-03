@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { NextConfig } from "next";
+import { PUBLIC_WEBSITE_NONCE_SEED_ENV_VAR } from "@/lib/release-nonce-seed";
 import { SKIP_BUILD_TYPECHECK_ENV_VAR, SKIP_BUILD_TYPECHECK_ON } from "@/lib/skip-build-typecheck";
 
 // ---------------------------------------------------------------------------
@@ -43,18 +44,38 @@ describe("next.config.ts turns Next's type check off only for the exact value 1 
     },
   );
 
-  it("changes nothing else in the config", async () => {
+  it("changes nothing else in the config, route functions included", async () => {
     const without = await loadConfig(undefined);
     const withSkip = await loadConfig("1");
-    // The same keys, and the same data in them. The nonce seed is random per evaluation when no release is set, and the
-    // route functions are new objects per evaluation, so the comparison is of the keys and of the serialised data.
-    const withoutTypescript = (config: NextConfig) => {
-      const copy: Record<string, unknown> = { ...config, env: { ...config.env, PUBLIC_WEBSITE_NONCE_SEED: null } };
+    // The same keys, and the same data in them. The nonce seed is random per evaluation when no release is set.
+    const dataOf = (config: NextConfig) => {
+      const copy: Record<string, unknown> = { ...config, env: { ...config.env, [PUBLIC_WEBSITE_NONCE_SEED_ENV_VAR]: null } };
       delete copy.typescript;
       return JSON.parse(JSON.stringify(copy)) as unknown;
     };
     expect(Object.keys(withSkip).sort()).toEqual([...Object.keys(without), "typescript"].sort());
-    expect(withoutTypescript(withSkip)).toEqual(withoutTypescript(without));
+    expect(dataOf(withSkip)).toEqual(dataOf(without));
+    // JSON drops functions, so compare what every function-valued entry returns (they are new objects per evaluation).
+    // Entries that take arguments (Sentry's `webpack` wrapper needs Next's build context) cannot be called bare.
+    const functions = Object.keys(without).filter((key) => {
+      const value = (without as Record<string, unknown>)[key];
+      return typeof value === "function" && value.length === 0;
+    });
+    expect(functions).toEqual(expect.arrayContaining(["redirects", "rewrites"]));
+    for (const key of functions) {
+      const call = (config: NextConfig) => (config as unknown as Record<string, () => Promise<unknown>>)[key]!();
+      expect(JSON.stringify(await call(withSkip)), key).toBe(JSON.stringify(await call(without)));
+    }
+  });
+
+  it("states the switch once: `ignoreBuildErrors` appears in one place in next.config.ts, outside comments", () => {
+    // The behaviour cases above run with NODE_ENV=test; `next build` runs in production mode. A second, conditional
+    // `ignoreBuildErrors` (say behind NODE_ENV) would pass every case here and skip the shipped build's check, so
+    // the one place is pinned. `scripts/ci/check-build-type-checked.sh` is the build-level backstop.
+    // MUTATION: a second `ignoreBuildErrors`, in code, fails here.
+    const source = readFileSync(path.join(process.cwd(), "next.config.ts"), "utf8");
+    const code = source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+    expect(code.split("ignoreBuildErrors").length - 1).toBe(1);
   });
 });
 
