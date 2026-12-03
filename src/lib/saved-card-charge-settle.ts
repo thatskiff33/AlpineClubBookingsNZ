@@ -3,6 +3,7 @@ import { postBookingReceipts, type BookingJournalContext } from "@/lib/member-mo
 import { receiptCaptureTime } from "@/lib/stripe-capture-date";
 import { SAVED_CARD_CLAIM_RELEASE_DEFERRED_NOTICE } from "@/lib/saved-card-charge-claim";
 import { recordCaptureAwaitingSettle } from "@/lib/unsettled-capture-marker";
+import { handPaidConfirmationToMember, intentAwaitsMember } from "@/lib/paid-booking-confirmation-owed";
 /**
  * #3267 (epic #3270) — recording Stripe's answer on a saved-card charge attempt
  * row (`INV-PAY-055`). The other half of `saved-card-charge-attempt.ts`, whose
@@ -252,6 +253,8 @@ export async function settleSavedCardChargeAttempt(params: {
       const result = await settleSavedCardChargeAttemptUnderLock(db, { attemptRowId, paymentId, paymentIntent, answer });
       // #5240: new money the booking's settle has not seen yet; that settle consumes it.
       if (result.newlyCaptured) await recordCaptureAwaitingSettle(db, paymentIntent.id);
+      // #5470 case (a): the intent now waits on the member, so an officer's "do not notify" no longer holds for it.
+      if (result.moved && intentAwaitsMember(paymentIntent)) await handPaidConfirmationToMember(db, { id: result.transactionId });
       if (isCapturedTransactionStatus(result.ledgerStatus)) await postBookingReceipts(db, journal, { paymentId,
         // Deferred: the booking's settlement for this intent (`markBookingPaymentSucceeded`) decides collection.
         decision: { paymentIntentId: paymentIntent.id, collect: false, deferred: true,
@@ -369,6 +372,15 @@ async function keepExistingRow(
     },
   });
   // Only an attempt row that never got its intent is ours to remove.
+  // #5470: an officer's "do not notify" on the removed attempt row is not
+  // carried onto the kept row: the kept row is an earlier attempt, which the
+  // member may have completed themselves after it was handed to them (a 3DS
+  // approval through their pay door, which leaves no trace on the row), so its
+  // own choice stands. The officer's route asks for the confirmation on such a
+  // settle (`officerWithholdsConfirmation`), so the outcome is the same
+  // whichever of the route and the webhook settles first; a later officer's
+  // "notify" reaches this row through the claim's clear
+  // (`recordPaidConfirmationChoice`). docs/STATE_MACHINES.md, Email Retry Lifecycle.
   await store.paymentTransaction.deleteMany({
     where: { id: attemptRowId, stripePaymentIntentId: null },
   });
