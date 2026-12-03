@@ -51,6 +51,8 @@ vi.mock("@/lib/prisma", () => ({
     // ...and the intent's own ledger row, which names its payment; none here.
     paymentTransaction: {
       findUnique: vi.fn().mockResolvedValue(null),
+      // #5470: the clear of an officer's "do not notify" when the member takes an intent over.
+      updateMany: vi.fn().mockResolvedValue({ count: 0 }),
     },
     $transaction: vi.fn(),
   },
@@ -214,6 +216,7 @@ const mockPrisma = prisma as unknown as {
     upsert: ReturnType<typeof vi.fn>;
   };
   paymentRecoveryOperation: { findFirst: ReturnType<typeof vi.fn> };
+  paymentTransaction: { updateMany: ReturnType<typeof vi.fn> };
   $transaction: ReturnType<typeof vi.fn>;
 };
 
@@ -300,6 +303,35 @@ describe("payment intent routes", () => {
     expect(res.status).toBe(200);
     expect(data.clientSecret).toBe("cs_existing");
     expect(mockStripeCreatePaymentIntent).not.toHaveBeenCalled();
+    // #5470 case (b): the member completes this intent, so an officer's "do not notify" on it is cleared.
+    expect(mockPrisma.paymentTransaction.updateMany).toHaveBeenCalledWith({
+      where: { stripePaymentIntentId: "pi_existing", paidConfirmationWithheld: true },
+      data: { paidConfirmationWithheld: false },
+    });
+  });
+
+  // #5470: an intent still processing needs nothing from the member, so an
+  // officer's "do not notify" on it holds when it is handed back.
+  it("#5470: handing back a processing intent leaves an officer's \"do not notify\" on it", async () => {
+    mockPrisma.booking.findUnique.mockResolvedValue({
+      id: "booking-1",
+      memberId: "member-1",
+      status: "CONFIRMED",
+      finalPriceCents: 12500,
+      member: { id: "member-1", email: "member@example.com", firstName: "Test", lastName: "Member" },
+      payment: { stripePaymentIntentId: "pi_existing", status: "PROCESSING" },
+    });
+    mockGetPaymentIntent.mockResolvedValue({ id: "pi_existing", client_secret: "cs_existing", currency: "nzd", status: "processing", amount: 12500 });
+
+    const res = await createPaymentIntentRoute(new NextRequest("http://localhost/api/payments/create-payment-intent", {
+      method: "POST",
+      body: JSON.stringify({ bookingId: "booking-1" }),
+      headers: { "Content-Type": "application/json" },
+    }));
+
+    expect(res.status).toBe(200);
+    expect((await res.json()).clientSecret).toBe("cs_existing");
+    expect(mockPrisma.paymentTransaction.updateMany).not.toHaveBeenCalled();
   });
 
   it("reuses a matching-amount intent and returns the split charge figures for a split parent (#1976)", async () => {

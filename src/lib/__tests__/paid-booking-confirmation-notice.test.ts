@@ -104,6 +104,7 @@ import {
   type PaidConfirmationSweepSubject,
 } from "@/lib/paid-booking-confirmation-notice";
 import { BOOKING_CONFIRMED_KIND, owePaidConfirmationAfterFreshClaim, recordPaidBookingConfirmationOwed } from "@/lib/paid-booking-confirmation-owed";
+import { PAID_CONFIRMATION_WITHHELD } from "@/lib/payment-reconciliation-sources";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 
 const HOUR = 60 * 60 * 1000;
@@ -192,7 +193,9 @@ describe("the sweep's subject always carries the club's time zone (round 2, F4)"
 describe("the settle's last write (owePaidConfirmationAfterFreshClaim)", () => {
   const card = (owesPaidConfirmation?: boolean) =>
     ({ kind: "stripe", paymentIntentId: "pi_1", amountCents: 100, paymentMethodId: null, format: CLUB_FORMAT_TEST, owesPaidConfirmation }) as const;
-  const tx = () => ({ owedNotice: owed.store.delegate }) as never;
+  // #5470: the settled intent's attempt row, read for an officer's "do not notify".
+  const attemptRow = vi.fn(async (): Promise<{ paidConfirmationWithheld: boolean } | null> => ({ paidConfirmationWithheld: false }));
+  const tx = () => ({ owedNotice: owed.store.delegate, paymentTransaction: { findUnique: attemptRow } }) as never;
 
   it("records it only for a fresh card \"paid\" whose caller asked, and hands the result back with the marker", async () => {
     const result = await owePaidConfirmationAfterFreshClaim(tx(), BOOKING_ID, card(true), { outcome: "paid", extra: 1 });
@@ -210,6 +213,26 @@ describe("the settle's last write (owePaidConfirmationAfterFreshClaim)", () => {
       { bookingId: "not:an-id", problem: expect.stringContaining("subjectId") },
       expect.stringContaining("cannot key an owed confirmation"),
     );
+  });
+
+  // #5470: the officer's choice, stamped on the attempt before the charge, is read
+  // by whichever settle marks the booking paid with that intent.
+  it("writes nothing and hands back \"withheld\" when the settled intent's attempt carries an officer's \"do not notify\"", async () => {
+    attemptRow.mockResolvedValueOnce({ paidConfirmationWithheld: true });
+
+    const result = await owePaidConfirmationAfterFreshClaim(tx(), BOOKING_ID, card(true), { outcome: "paid" });
+
+    expect(result.paidConfirmation).toBe(PAID_CONFIRMATION_WITHHELD);
+    expect(attemptRow).toHaveBeenCalledWith({ where: { stripePaymentIntentId: "pi_1" }, select: { paidConfirmationWithheld: true } });
+    expect(owed.store.delegate.createMany).not.toHaveBeenCalled();
+  });
+
+  it("records it for an intent the ledger has no row for (nothing withheld)", async () => {
+    attemptRow.mockResolvedValueOnce(null);
+
+    const result = await owePaidConfirmationAfterFreshClaim(tx(), BOOKING_ID, card(true), { outcome: "paid" });
+
+    expect(result.paidConfirmation).toMatchObject({ kind: BOOKING_CONFIRMED_KIND, subjectId: BOOKING_ID });
   });
 
   it.each([
