@@ -1318,6 +1318,7 @@ async function main() {
           voidedAt: new Date().toISOString(),
           originalTaskId: `${bookingId}-original-hand-back`,
           reversedLineId: `${bookingId}-reversed-line`,
+          retiredNotFoundInXero: false,
         }),
       },
     });

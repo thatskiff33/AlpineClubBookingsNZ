@@ -507,8 +507,9 @@ rules first written here. #2765 extended it with the measured-audience half.
   wherever the screen keeps its filter there. A slower read for a page or
   filter the officer has left never replaces the list now shown, and the pager
   stays mounted through a read so keyboard focus survives a page change.
-- A work queue's pending filter reads oldest first (`adminQueueCreatedOrder`).
-  A deep link (`bookingId=`, `requestId=`) whose record is off the current page
+- A work queue's pending filters read oldest first, In progress included
+  (`adminQueueCreatedOrder`).
+  A deep link (`bookingId=`, `requestId=`) whose record is off the page
   shows it pinned above the list (`fetchOffPageQueueRecord`). The
   policy-exception queue merges two tables, so it counts each and reads each
   only to the end of the page asked for: its total is exact.

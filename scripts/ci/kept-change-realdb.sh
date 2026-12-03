@@ -72,6 +72,8 @@ files=(
   # #5470: an officer's notify choice on a confirm-pending-guests charge, both
   # orders of the route and the webhook, through the real route and webhook.
   src/lib/__tests__/confirm-pending-guests-notify-choice.realdb.test.ts
+  # #5233: retiring a refund-note link Xero cannot find, against its void twin.
+  src/lib/__tests__/xero-refund-note-not-found.realdb.test.ts
   # #5268: the developer's repair of a dead card refund no button can settle.
   src/lib/__tests__/card-refund-dead-row-repair.realdb.test.ts
 )

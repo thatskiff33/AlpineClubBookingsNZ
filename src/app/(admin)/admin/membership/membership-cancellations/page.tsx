@@ -10,6 +10,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DatasetResetButton } from "@/components/admin/dataset-reset-button";
 import { Pagination } from "@/components/admin/admin-pagination";
+import { AdminLoadError } from "@/components/admin/admin-load-error";
 import { useAdminQueuePage } from "@/components/admin/use-admin-queue-page";
 import { adminTabHref } from "@/lib/admin-hubs";
 import { parseAdminListPageParam, setAdminListPageParam } from "@/lib/admin-list-page";
@@ -382,10 +383,10 @@ function MembershipCancellationRequests() {
     filterKey: "REQUESTED",
     initialPage: parseAdminListPageParam(searchParams.get("archivePage")),
   });
-  const { page, setPage, receive, beginLoad } = cancellationPage;
+  const { page, setPage, receive, fail, beginLoad } = cancellationPage;
   const {
     page: archivePageNumber,
-    receive: receiveArchive,
+    receive: receiveArchive, fail: failArchive,
     beginLoad: beginArchiveLoad,
   } = archivePage;
   const [data, setData] = useState<CancellationResponse | null>(null);
@@ -416,9 +417,14 @@ function MembershipCancellationRequests() {
   } | null>(null);
   const [notifyDialogOpen, setNotifyDialogOpen] = useState(false);
 
+  // A queue's count is stated only while its read for this view stands. One
+  // that failed, or has not yet returned, is neither a count nor "none".
+  const cancellationKnown = cancellationPage.total !== null && !cancellationPage.loadError;
+  const archiveKnown = archivePage.total !== null && !archivePage.loadError;
+  const anyFailed = Boolean(cancellationPage.loadError || archivePage.loadError);
   const pendingSummary = useMemo(() => {
-    const cancellationCount = data?.pendingCount ?? 0;
-    const archiveCount = archiveData?.pendingCount ?? 0;
+    const cancellationCount = cancellationKnown ? (data?.pendingCount ?? 0) : 0;
+    const archiveCount = archiveKnown ? (archiveData?.pendingCount ?? 0) : 0;
     const parts = [
       cancellationCount > 0
         ? `${cancellationCount} cancellation request${
@@ -430,12 +436,12 @@ function MembershipCancellationRequests() {
         : null,
     ].filter(Boolean);
 
-    if (parts.length === 0) {
+    if (parts.length > 0) return `${parts.join(" and ")} awaiting review`;
+    if (cancellationKnown && archiveKnown) {
       return "No membership lifecycle requests awaiting review";
     }
-
-    return `${parts.join(" and ")} awaiting review`;
-  }, [archiveData?.pendingCount, data?.pendingCount]);
+    return anyFailed ? null : "Loading membership lifecycle requests";
+  }, [anyFailed, archiveData?.pendingCount, archiveKnown, cancellationKnown, data?.pendingCount]);
 
   const queueParams = new URLSearchParams(searchParams.toString());
   for (const key of QUEUE_SEARCH_KEYS) queueParams.delete(key);
@@ -479,12 +485,12 @@ function MembershipCancellationRequests() {
       if (!isCurrent()) return null;
       const failure =
         refusalMessageOr(err, "Could not load cancellation requests.");
-      setError(failure);
+      fail(failure);
       return failure;
     } finally {
       if (isCurrent()) setLoading(false);
     }
-  }, [beginLoad, filter, page, receive]);
+  }, [beginLoad, fail, filter, page, receive]);
 
   const loadArchiveRequests = useCallback(async () => {
     // As for the cancellation queue: only the newest archive read lands.
@@ -510,13 +516,11 @@ function MembershipCancellationRequests() {
       receiveArchive(body, Array.isArray(body?.requests) ? body.requests.length : 0);
     } catch (err) {
       if (!isCurrent()) return;
-      setError(
-        refusalMessageOr(err, "Could not load archive requests."),
-      );
+      failArchive(refusalMessageOr(err, "Could not load archive requests."));
     } finally {
       if (isCurrent()) setArchiveLoading(false);
     }
-  }, [archivePageNumber, beginArchiveLoad, receiveArchive]);
+  }, [archivePageNumber, beginArchiveLoad, failArchive, receiveArchive]);
 
   const refreshQueues = useCallback(async () => {
     await Promise.all([loadRequests(), loadArchiveRequests()]);
@@ -692,7 +696,8 @@ function MembershipCancellationRequests() {
       approve or reject them.
     </AdminViewOnlySectionBanner>
   );
-
+  const shownData = cancellationPage.rowsFor(data);
+  const shownArchive = archivePage.rowsFor(archiveData);
   return (
     <div>
       {viewOnlyBanner}
@@ -803,29 +808,41 @@ function MembershipCancellationRequests() {
         <CardHeader>
           <CardTitle headingLevel={3}>Archive Review Queue</CardTitle>
           <CardDescription>
-            {archiveData
-              ? `${archiveData.pendingCount} archive request${
-                  archiveData.pendingCount === 1 ? "" : "s"
-                } awaiting review`
-              : "Loading archive requests"}
+            {archivePage.loadError
+              ? null
+              : archiveData
+                ? `${archiveData.pendingCount} archive request${
+                    archiveData.pendingCount === 1 ? "" : "s"
+                  } awaiting review`
+                : "Loading archive requests"}
           </CardDescription>
         </CardHeader>
         <CardContent>
-          {archiveLoading && (
+          {/* #5361: a failed read is said in place of the rows, with Try again. */}
+          {archivePage.loadError && (
+            <AdminLoadError
+              title="Archive requests could not be loaded"
+              message={archivePage.loadError}
+              onRetry={() => loadArchiveRequests()}
+              data-testid="archive-requests-load-error"
+            />
+          )}
+
+          {!archivePage.loadError && archiveLoading && (
             <p className="py-6 text-sm text-muted-foreground">
               Loading archive requests...
             </p>
           )}
 
-          {!archiveLoading && archiveData?.requests.length === 0 && (
+          {!archivePage.loadError && !archiveLoading && shownArchive?.requests.length === 0 && (
             <p className="py-6 text-sm text-muted-foreground">
               No archive requests are awaiting review.
             </p>
           )}
 
-          {!archiveLoading && archiveData && archiveData.requests.length > 0 && (
+          {!archivePage.loadError && !archiveLoading && shownArchive && shownArchive.requests.length > 0 && (
             <div className="divide-y">
-              {archiveData.requests.map((request) => {
+              {shownArchive.requests.map((request) => {
                 const requesterIsCurrentAdmin =
                   Boolean(currentAdminId) &&
                   request.requestedBy?.id === currentAdminId;
@@ -955,23 +972,37 @@ function MembershipCancellationRequests() {
         <CardHeader>
           <CardTitle headingLevel={3}>Cancellation Review Queue</CardTitle>
           <CardDescription>
-            {data ? `${data.total} request${data.total === 1 ? "" : "s"}` : "Loading requests"}
+            {cancellationPage.loadError
+              ? null
+              : cancellationPage.total === null
+                ? "Loading requests"
+                : `${cancellationPage.total} request${cancellationPage.total === 1 ? "" : "s"}`}
           </CardDescription>
         </CardHeader>
         <CardContent>
-          {loading && (
+          {/* #5361: as the archive queue above. */}
+          {cancellationPage.loadError && (
+            <AdminLoadError
+              title="Cancellation requests could not be loaded"
+              message={cancellationPage.loadError}
+              onRetry={() => loadRequests()}
+              data-testid="cancellation-requests-load-error"
+            />
+          )}
+
+          {!cancellationPage.loadError && loading && (
             <p className="py-6 text-sm text-muted-foreground">Loading requests...</p>
           )}
 
-          {!loading && data?.requests.length === 0 && (
+          {!cancellationPage.loadError && !loading && shownData?.requests.length === 0 && (
             <p className="py-6 text-sm text-muted-foreground">
               No membership cancellation requests match this filter.
             </p>
           )}
 
-          {!loading && data && data.requests.length > 0 && (
+          {!cancellationPage.loadError && !loading && shownData && shownData.requests.length > 0 && (
             <div className="divide-y">
-              {data.requests.map((request) => {
+              {shownData.requests.map((request) => {
                 // #2402: the explanation is a fact about the VIEWER, identical
                 // for every affected row, so it is said once per request card
                 // and each affected row carries a one-line marker instead.

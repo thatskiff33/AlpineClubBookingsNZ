@@ -2024,18 +2024,27 @@ approvals, change requests, public requests, policy exceptions, the
 membership cancellation and archive queues, both deletion-request
 queues, the maintenance queue and the communications send history (which has
 no filter, and returns to page 1 after a send, where the new send is) — do so
-today: pending filters (the maintenance queue's is Open) read oldest first, a filter change returns to page 1, the page is kept in the URL
+today: pending filters (the maintenance queue's are Open and In progress) read oldest first, a filter change returns to page 1, the page is kept in the URL
 wherever the screen keeps its filter there (not the deletion-request queues,
 the policy exceptions tab, the maintenance queue or the send history, which keep
 it in memory), a slower read for a page
-the officer has left never replaces the list, the pager stays mounted through a
+the officer has left never replaces the list, rows render only through the
+hook's `rowsFor` and the range line shows only once the page asked for is
+received, and every failed list read is reported with `fail` and said in place
+of the rows by the shared `AdminLoadError` with a Try again, so a failed read
+or refresh never leaves rows the screen could not read, or the officer without
+a way to read again (#5361; the one exception, a refresh straight after a
+recorded decision, is stated on the hook), the pager stays mounted through a
 read so keyboard focus survives a page change, and a focused `bookingId=` /
 `requestId=` link pins its record when it is off the page (approvals, change
 requests and public requests, the queues that read a record by id). The
 policy exceptions queue merges two tables, so it counts each and reads each only
 to the end of the page asked for: its total is exact.
 `admin-queue-pagination-census.test.ts` fails a client file that reads a capped
-queue route without the hook and the pager. The other paged admin lists
+queue route without the hook and the pager, or that renders its list from state
+rather than the hook's `rowsFor` rows: the state behind `rowsFor`'s argument, or
+a `useState` list of its own, used as a list in the render. It does not follow a
+row list handed to a child by property, or read outside the screen's own file. The other paged admin lists
 (bookings, members, payments, subscriptions, waitlist, audit log, Xero inbound
 events and operations, promo redemptions) page through their own state rather
 than the hook, show the range line once the list has more than one page, and

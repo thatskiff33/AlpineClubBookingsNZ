@@ -283,3 +283,202 @@ describe("membership queue paging under a slow read (#4960)", () => {
     expect(screen.getByText(reason(1))).toBeInTheDocument();
   });
 });
+
+/**
+ * #5361: after a failed list read each membership queue shows no rows and no
+ * range of rows it is not holding; its pager stays on the page asked for.
+ */
+describe("membership queues show no rows after a failed read (#5361)", () => {
+  const queues = [
+    {
+      name: "cancellation",
+      path: "/api/admin/membership-cancellation-requests",
+      pager: "Cancellation request pages",
+      reason: (page: number) => new RegExp(`Moving overseas \\(c${page}\\)`),
+    },
+    {
+      name: "archive",
+      path: "/api/admin/member-lifecycle-action-requests",
+      pager: "Archive request pages",
+      reason: (page: number) => new RegExp(`Duplicate record \\(a${page}\\)`),
+    },
+  ];
+
+  /** Both queues answer 100 rows a page; `fails` decides which reads fail. */
+  function serve(fails: (path: string, page: number, read: number) => boolean) {
+    const reads = new Map<string, number>();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = new URL(String(input), "http://localhost");
+        if (init?.method === "PATCH") return { ok: true, json: async () => ({}) };
+        const page = Number(url.searchParams.get("page"));
+        const read = (reads.get(url.pathname) ?? 0) + 1;
+        reads.set(url.pathname, read);
+        if (fails(url.pathname, page, read)) {
+          return { ok: false, json: async () => ({ error: "The queue is unavailable." }) };
+        }
+        const isArchive = url.pathname === "/api/admin/member-lifecycle-action-requests";
+        const row = isArchive ? archiveRequest(`a${page}`) : cancellationRequest(`c${page}`);
+        return { ok: true, json: async () => envelope([row], page, 100, isArchive ? 100 : 7) };
+      }),
+    );
+  }
+
+  it.each(queues)("$name queue: a failed second-page read drops page 1's rows and range", async ({ path, pager, reason }) => {
+    serve((readPath, page) => readPath === path && page === 2);
+    render(<MembershipCancellationsPage />);
+    const nav = await screen.findByRole("navigation", { name: pager });
+    await waitFor(() => expect(within(nav).getByText("Showing 1–25 of 100")).toBeInTheDocument());
+    expect(screen.getByText(reason(1))).toBeInTheDocument();
+
+    fireEvent.click(within(nav).getByRole("button", { name: "Next page" }));
+    const after = screen.getByRole("navigation", { name: pager });
+    expect(await within(after).findByText("Page 2 of 4")).toBeInTheDocument();
+    expect(screen.queryByText(reason(1))).not.toBeInTheDocument();
+    expect(within(after).queryByText(/^Showing /)).not.toBeInTheDocument();
+    expect(screen.getByText("The queue is unavailable.")).toBeInTheDocument();
+  });
+
+  it("archive queue: a failed refresh after a review drops the rows it can no longer vouch for", async () => {
+    serve((readPath, _page, read) => readPath === "/api/admin/member-lifecycle-action-requests" && read > 1);
+    render(<MembershipCancellationsPage />);
+    expect(await screen.findByText(/Duplicate record \(a1\)/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Approve Archive" }));
+
+    expect(await screen.findByText("The queue is unavailable.")).toBeInTheDocument();
+    expect(screen.queryByText(/Duplicate record \(a1\)/)).not.toBeInTheDocument();
+    const nav = screen.getByRole("navigation", { name: "Archive request pages" });
+    expect(within(nav).getByText("Page 1 of 4")).toBeInTheDocument();
+    // The cancellation queue's own page was not touched.
+    expect(screen.getByText(/Moving overseas \(c1\)/)).toBeInTheDocument();
+  });
+
+  // PR #5658 review: each queue says its own failed read, with its own Try
+  // again, and neither queue's read clears or hides the other's.
+  const errorIds = {
+    cancellation: "cancellation-requests-load-error",
+    archive: "archive-requests-load-error",
+  } as const;
+
+  it.each(queues)("$name queue: a failed first read says so, and Try again reads it again", async ({ name, path, reason }) => {
+    serve((readPath, _page, read) => readPath === path && read === 1);
+    render(<MembershipCancellationsPage />);
+
+    const error = await screen.findByTestId(errorIds[name as keyof typeof errorIds]);
+    expect(error).toHaveTextContent("The queue is unavailable.");
+    expect(screen.queryByText(reason(1))).not.toBeInTheDocument();
+
+    fireEvent.click(within(error).getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText(reason(1))).toBeInTheDocument();
+    expect(screen.queryByTestId(errorIds[name as keyof typeof errorIds])).not.toBeInTheDocument();
+  });
+
+  it.each(queues)("$name queue: a failed second page can be tried again from that page", async ({ name, path, pager, reason }) => {
+    serve((readPath, page, read) => readPath === path && page === 2 && read === 2);
+    render(<MembershipCancellationsPage />);
+    const nav = await screen.findByRole("navigation", { name: pager });
+    await waitFor(() => expect(within(nav).getByText("Showing 1–25 of 100")).toBeInTheDocument());
+
+    fireEvent.click(within(nav).getByRole("button", { name: "Next page" }));
+    const error = await screen.findByTestId(errorIds[name as keyof typeof errorIds]);
+    fireEvent.click(within(error).getByRole("button", { name: "Try again" }));
+
+    expect(await screen.findByText(reason(2))).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("navigation", { name: pager })).getByText("Showing 26–50 of 100"),
+    ).toBeInTheDocument();
+  });
+
+  it("one queue's failed read is not cleared, or hidden, by a read of the other queue", async () => {
+    serve((readPath, page) => readPath === "/api/admin/membership-cancellation-requests" && page === 2);
+    render(<MembershipCancellationsPage />);
+    const cancellationNav = await screen.findByRole("navigation", { name: "Cancellation request pages" });
+    await waitFor(() => expect(within(cancellationNav).getByText("Showing 1–25 of 100")).toBeInTheDocument());
+    fireEvent.click(within(cancellationNav).getByRole("button", { name: "Next page" }));
+    await screen.findByTestId(errorIds.cancellation);
+
+    // The archive queue reads its next page, successfully.
+    const archiveNav = screen.getByRole("navigation", { name: "Archive request pages" });
+    fireEvent.click(within(archiveNav).getByRole("button", { name: "Next page" }));
+    expect(await screen.findByText(/Duplicate record \(a2\)/)).toBeInTheDocument();
+
+    // The cancellation queue still says it could not be read, with its Try again.
+    const error = screen.getByTestId(errorIds.cancellation);
+    expect(within(error).getByRole("button", { name: "Try again" })).toBeInTheDocument();
+    expect(screen.queryByText(/Moving overseas/)).not.toBeInTheDocument();
+  });
+
+  it("the archive queue's failed read is not cleared by a read of the cancellation queue either", async () => {
+    serve((readPath, page) => readPath === "/api/admin/member-lifecycle-action-requests" && page === 2);
+    render(<MembershipCancellationsPage />);
+    const archiveNav = await screen.findByRole("navigation", { name: "Archive request pages" });
+    await waitFor(() => expect(within(archiveNav).getByText("Showing 1–25 of 100")).toBeInTheDocument());
+    fireEvent.click(within(archiveNav).getByRole("button", { name: "Next page" }));
+    await screen.findByTestId(errorIds.archive);
+
+    const cancellationNav = screen.getByRole("navigation", { name: "Cancellation request pages" });
+    fireEvent.click(within(cancellationNav).getByRole("button", { name: "Next page" }));
+    expect(await screen.findByText(/Moving overseas \(c2\)/)).toBeInTheDocument();
+
+    expect(screen.getByTestId(errorIds.archive)).toBeInTheDocument();
+    expect(screen.queryByText(/Duplicate record/)).not.toBeInTheDocument();
+  });
+
+  it("the cancellation card draws no total beside its error, nor the previous filter's total", async () => {
+    serve((readPath, _page, read) => readPath === "/api/admin/membership-cancellation-requests" && read === 2);
+    render(<MembershipCancellationsPage />);
+    expect(await screen.findByText("100 requests")).toBeInTheDocument();
+
+    // The next filter's read fails: the Open filter's total must not stay.
+    fireEvent.change(screen.getByLabelText("Filter requests"), { target: { value: "COMPLETED" } });
+    await screen.findByTestId(errorIds.cancellation);
+    expect(screen.queryByText("100 requests")).not.toBeInTheDocument();
+    expect(screen.queryByText("Loading requests")).not.toBeInTheDocument();
+
+    // Try again succeeds, and the total comes back.
+    fireEvent.click(within(screen.getByTestId(errorIds.cancellation)).getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("100 requests")).toBeInTheDocument();
+  });
+
+  // PR #5658 review: the header's summary states a queue's count only while
+  // that queue's read stands; a failed read is neither a count nor "none".
+  const summary = () => screen.getByRole("heading", { name: "Requests" }).parentElement as HTMLElement;
+
+  it("the header says nothing is waiting only when both queues have been read", async () => {
+    serve(() => true);
+    render(<MembershipCancellationsPage />);
+    await screen.findByTestId(errorIds.cancellation);
+    await screen.findByTestId(errorIds.archive);
+
+    expect(screen.queryByText(/No membership lifecycle requests awaiting review/)).not.toBeInTheDocument();
+    expect(summary()).not.toHaveTextContent(/awaiting review/);
+    expect(summary()).not.toHaveTextContent(/Loading/);
+  });
+
+  it("the header states only the queue that was read, and not a failed queue's last count", async () => {
+    serve((readPath, _page, read) => readPath === "/api/admin/membership-cancellation-requests" && read > 1);
+    render(<MembershipCancellationsPage />);
+    await waitFor(() => expect(summary()).toHaveTextContent("7 cancellation requests and 100 archive requests awaiting review"));
+
+    // The next filter's read fails: the 7 from the Open filter's read goes,
+    // and the archive queue's 100 stays, without implying the other is empty.
+    fireEvent.change(screen.getByLabelText("Filter requests"), { target: { value: "COMPLETED" } });
+    await screen.findByTestId(errorIds.cancellation);
+    expect(summary()).toHaveTextContent("100 archive requests awaiting review");
+    expect(summary()).not.toHaveTextContent(/cancellation request/);
+    expect(summary()).not.toHaveTextContent(/No membership lifecycle/);
+  });
+
+  it("the header drops a failed archive queue's count and does not say the other is empty", async () => {
+    serve((readPath, _page, read) => readPath === "/api/admin/member-lifecycle-action-requests" && read > 1);
+    render(<MembershipCancellationsPage />);
+    await waitFor(() => expect(summary()).toHaveTextContent("7 cancellation requests and 100 archive requests awaiting review"));
+
+    fireEvent.click(screen.getByRole("button", { name: "Refresh membership lifecycle requests" }));
+    await screen.findByTestId(errorIds.archive);
+    expect(summary()).toHaveTextContent("7 cancellation requests awaiting review");
+    expect(summary()).not.toHaveTextContent(/archive request/);
+  });
+});

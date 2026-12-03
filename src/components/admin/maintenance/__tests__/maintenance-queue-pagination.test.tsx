@@ -6,11 +6,14 @@ import { createContext, useContext, type ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { MaintenanceQueueSection } from "@/components/admin/maintenance/maintenance-queue-section";
+import { ADMIN_LOAD_FORBIDDEN_ERROR } from "@/lib/admin-query-error";
 
 /**
  * #5202 / INV-OPS-020 — the maintenance queue pages through every report,
  * shows its total, restarts at page 1 on a filter change, steps back from a
- * page left empty, and never lets a slower read replace the page shown.
+ * page left empty, never lets a slower read replace the page shown, and after a
+ * failed page read shows neither the previous page's rows nor a range it does
+ * not hold (#5361).
  */
 
 vi.mock("@/hooks/use-admin-area-edit-access", () => ({
@@ -87,7 +90,8 @@ function installFetch(handler: (url: URL) => unknown | Promise<unknown>) {
   global.fetch = vi.fn(async (input: unknown) => {
     const url = new URL(String(input), "http://localhost");
     urls.push(url);
-    return jsonResponse(await handler(url));
+    const answer = await handler(url);
+    return answer instanceof Response ? answer : jsonResponse(answer);
   }) as unknown as typeof fetch;
   return { pages: () => urls.filter((url) => url.pathname === route).map((url) => url.searchParams.get("page")) };
 }
@@ -149,6 +153,74 @@ describe("MaintenanceQueueSection paging", () => {
     // Page 1's row is back, so the step-back read was answered and shown.
     expect(await screen.findByText("Fault 1")).toBeInTheDocument();
     expect(fetches.pages()).toEqual(["1", "2", "1"]);
+  });
+
+  it("says a failed page read in place of the rows, and a retry shows the page", async () => {
+    let failPageTwo = true;
+    const fetches = installFetch((url) =>
+      pageOf(url) === 2 && failPageTwo
+        ? jsonResponse({ error: "The queue is unavailable." }, 503)
+        : envelope([report(`r-${pageOf(url)}`, `Fault ${pageOf(url)}`)], pageOf(url), 40),
+    );
+    render(<MaintenanceQueueSection />);
+    expect(await screen.findByText("Fault 1")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+    expect(await screen.findByTestId("maintenance-queue-load-error")).toHaveTextContent(
+      "The queue is unavailable.",
+    );
+    // The list and the pager agree: page 1's rows are gone, and the pager names
+    // page 2 without claiming the rows it could not read.
+    expect(screen.queryByText("Fault 1")).not.toBeInTheDocument();
+    expect(screen.getByText("Page 2 of 2")).toBeInTheDocument();
+    expect(screen.queryByText(/^Showing /)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Page 2, current page" })).toBeInTheDocument();
+
+    failPageTwo = false;
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Fault 2")).toBeInTheDocument();
+    expect(screen.getByText("Showing 26–40 of 40")).toBeInTheDocument();
+    expect(screen.queryByTestId("maintenance-queue-load-error")).not.toBeInTheDocument();
+    expect(fetches.pages()).toEqual(["1", "2", "2"]);
+  });
+
+  it("states the outstanding count only while the read stands, not beside a failed read (PR #5658 review)", async () => {
+    let fail = false;
+    installFetch((url) =>
+      fail
+        ? jsonResponse({ error: "The queue is unavailable." }, 503)
+        : envelope([report(`r-${pageOf(url)}`, `Fault ${pageOf(url)}`)], pageOf(url), 40),
+    );
+    render(<MaintenanceQueueSection />);
+    expect(await screen.findByText("40 still to deal with across all lodges.")).toBeInTheDocument();
+
+    fail = true;
+    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+    await screen.findByTestId("maintenance-queue-load-error");
+    expect(screen.queryByText(/still to deal with/)).not.toBeInTheDocument();
+    expect(screen.getByText("Faults members and lodge visitors have reported.")).toBeInTheDocument();
+
+    fail = false;
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("40 still to deal with across all lodges.")).toBeInTheDocument();
+  });
+
+  it("says the role cannot view the list for a bare 403, never the word Forbidden", async () => {
+    installFetch(() => jsonResponse({ error: "Forbidden" }, 403));
+    render(<MaintenanceQueueSection />);
+
+    const alert = await screen.findByTestId("maintenance-queue-load-error");
+    expect(alert).toHaveTextContent(ADMIN_LOAD_FORBIDDEN_ERROR);
+    expect(alert).not.toHaveTextContent(/\bForbidden\b/);
+  });
+
+  it("keeps a worded 403 refusal's own sentence", async () => {
+    installFetch(() => jsonResponse({ error: "Two-factor verification required" }, 403));
+    render(<MaintenanceQueueSection />);
+
+    expect(await screen.findByTestId("maintenance-queue-load-error")).toHaveTextContent(
+      "Two-factor verification required",
+    );
   });
 
   it("never lets a slower read for a page it has left replace the list shown", async () => {

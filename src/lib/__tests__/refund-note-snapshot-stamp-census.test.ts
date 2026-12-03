@@ -53,9 +53,11 @@ const BUILDER_HOME = "src/lib/xero-refund-note-status.ts";
 
 /** The writers that record a Xero reading, by file and how many link literals each has. */
 const STAMPED_WRITERS: Record<string, number> = {
-  // The inbound reconcile: an existing link of any role, the pointer's note,
-  // an account-credit payment, and a pointer named only after the first pass.
-  "src/lib/xero-inbound/credit-note.ts": 4,
+  // The inbound reconcile: a pointer named only after the first pass. Its first
+  // pass's links (an existing link of any role, the pointer's note, an
+  // account-credit payment) are built by `creditNoteReadingLinks` (#5233),
+  // whose metadata is its caller's `snapshotFor`: pinned by the test below.
+  "src/lib/xero-inbound/credit-note.ts": 1,
   // #4347: the outbound account-credit note, stamped with Xero's answer to its create.
   "src/lib/xero-credit-notes.ts": 1,
   // The Stripe status recorder (#2901).
@@ -171,6 +173,16 @@ describe("every credit-note link that records a Xero status stamps its UpdatedDa
     const counts: Record<string, number> = {};
     for (const finding of findings.filter((entry) => entry.kind === "builder")) counts[finding.file] = (counts[finding.file] ?? 0) + 1;
     expect(counts).toEqual(STAMPED_WRITERS);
+  });
+
+  it("#5233: every caller of the shared reading-link builder stamps through the builder", () => {
+    const helper = readFileSync("src/lib/xero-inbound/credit-note-reading-links.ts", "utf8");
+    expect(helper).toContain("metadata: input.snapshotFor(link)");
+    // The inbound sync hands it the reading itself; the retirement a DELETED reading built by the builder.
+    expect(readFileSync("src/lib/xero-inbound/credit-note.ts", "utf8")).toContain(`snapshotFor: () => ${BUILDER}(creditNote)`);
+    const retirement = readFileSync("src/lib/xero-refund-note-not-found.ts", "utf8");
+    expect(retirement).toMatch(new RegExp(`function deletedSnapshot\\([^)]*\\) \\{\\s*return ${BUILDER}\\(`));
+    expect(retirement).toContain("...deletedSnapshot(stored.get(linkKey(link)) ?? input.ownMetadata)");
   });
 
   it("no other source file spells the stamp's key itself", () => {

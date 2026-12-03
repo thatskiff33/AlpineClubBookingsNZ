@@ -6,7 +6,9 @@ vi.mock("@/lib/auth", () => ({ auth: h.auth }));
 vi.mock("@/lib/session-guards", () => ({ requireAdmin: h.guard, requireActiveSessionUser: async () => null }));
 vi.mock("@/lib/rate-limit", () => ({ checkRateLimit: h.rate, rateLimitedResponse: () => new Response("Too many requests", { status: 429 }) }));
 vi.mock("@/lib/audit", () => ({ createAuditLog: h.audit }));
-vi.mock("@/lib/xero-sync-now", () => ({ syncMemberFromXeroNow: h.member, syncBookingFromXeroNow: h.booking, syncClubFromXeroNow: h.club, XeroSyncNowError: class extends Error {} }));
+vi.mock("@/lib/xero-sync-now", () => ({ syncMemberFromXeroNow: h.member, syncBookingFromXeroNow: h.booking, syncClubFromXeroNow: h.club, XeroSyncNowError: class extends Error {},
+  XERO_SYNC_NOW_RATE_LIMIT: { id: "xero-sync-now", limit: 3, windowSeconds: 60 },
+  xeroSyncNowRefusal: (_error: unknown, fallback: string) => ({ message: fallback, status: 500 }) }));
 vi.mock("@/lib/xero-api-errors", () => ({ getXeroApiErrorInfo: () => ({ handled: false, clientMessage: "Could not finish" }) }));
 import { POST } from "@/app/api/admin/xero/sync-now/route";
 const request = (body: unknown) => new Request("http://localhost/api/admin/xero/sync-now", { method: "POST", body: JSON.stringify(body) });

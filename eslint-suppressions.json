@@ -824,7 +824,7 @@
   },
   "src/components/admin/booking-requests/policy-exception-requests-panel.tsx": {
     "design-system/no-raw-button": {
-      "count": 2
+      "count": 1
     },
     "design-system/no-raw-input": {
       "count": 1

@@ -48,6 +48,7 @@ import { countNightsDateOnly } from "@/lib/date-only";
 import { formatCents, formatCentsPlain } from "@/lib/utils";
 import { parseDecimalDollarsToCents } from "@/lib/money-input";
 import { FocusedActionError } from "@/components/focused-action-error";
+import { AdminLoadError } from "@/components/admin/admin-load-error";
 import { ResolvePendingSchoolAdults } from "@/components/admin/booking-requests/resolve-pending-school-adults";
 import {
   BookingRequestContactPicker,
@@ -427,7 +428,7 @@ export function PublicBookingRequestsPanel({
     filterKey: filter,
     initialPage: parseAdminListPageParam(searchParams.get("page")),
   });
-  const { page, setPage, receive, beginLoad } = queuePage;
+  const { page, setPage, receive, fail, beginLoad } = queuePage;
   // INV-OPS-020: a deep-linked request that is not on the loaded page is read
   // by id and pinned above it, so the link always lands on its request.
   const [pinnedRequest, setPinnedRequest] = useState<PublicBookingRequestData | null>(null);
@@ -534,7 +535,7 @@ export function PublicBookingRequestsPanel({
 
   useAdminListUrlSync(currentPath);
 
-  const fetchRequests = useCallback(async () => {
+  const fetchRequests = useCallback(async ({ afterRecordedDecision = false } = {}) => {
     const isCurrent = beginLoad();
     setLoading(true);
     setError("");
@@ -552,7 +553,7 @@ export function PublicBookingRequestsPanel({
       return true;
     } catch (err) {
       if (!isCurrent()) return true;
-      setError(refusalMessageOr(err, LOAD_FALLBACK));
+      fail(refusalMessageOr(err, LOAD_FALLBACK), { afterRecordedDecision });
       return false;
     } finally {
       if (isCurrent()) setLoading(false);
@@ -560,16 +561,8 @@ export function PublicBookingRequestsPanel({
     // setState functions are referentially stable; they are listed so the
     // manual dependencies match what the React Compiler infers.
   }, [
-    beginLoad,
-    filter,
-    page,
-    receive,
-    requestId,
-    setError,
-    setLoading,
-    setRequests,
-    setMemberChoosesPayment,
-    setPinnedRequest,
+    beginLoad, fail, filter, page, receive, requestId,
+    setError, setLoading, setRequests, setMemberChoosesPayment, setPinnedRequest,
   ]);
 
   useEffect(() => {
@@ -1411,7 +1404,7 @@ export function PublicBookingRequestsPanel({
           });
           setRecoveryAttentionVersion((version) => version + 1);
           notifyAdminQueueChanged();
-          const refreshed = await fetchRequests();
+          const refreshed = await fetchRequests({ afterRecordedDecision: true });
           // The refresh outcome is folded into the durable recovery below; do
           // not duplicate it in the ordinary action region or steal focus.
           setError("");
@@ -1457,7 +1450,7 @@ export function PublicBookingRequestsPanel({
       hold, approve, decline, or change their linked contact.
     </AdminViewOnlySectionBanner>
   );
-
+  const listedRequests = queuePage.rowsFor(shownRequests);
   return (
     <div>
       {viewOnlyBanner}
@@ -1522,15 +1515,18 @@ export function PublicBookingRequestsPanel({
         />
       </div>
 
-      {loading ? (
+      {/* #5361: a failed read is said in place of the rows, with Try again. */}
+      {queuePage.loadError ? (
+        <AdminLoadError title="Booking requests could not be loaded" message={queuePage.loadError} onRetry={() => fetchRequests()} />
+      ) : loading ? (
         <div className="py-8 text-center">Loading...</div>
-      ) : shownRequests.length === 0 ? (
+      ) : listedRequests === null ? null : listedRequests.length === 0 ? (
         <div className="py-8 text-center text-muted-foreground">
           No booking requests found for this filter.
         </div>
       ) : (
         <div className="space-y-4">
-          {shownRequests.map((request) => {
+          {listedRequests.map((request) => {
             const isActioning = actioningId === request.id;
             // #2263: a member whole-lodge request has ONE admin lifecycle —
             // approve directly with a priced headcount, or decline. The quote,

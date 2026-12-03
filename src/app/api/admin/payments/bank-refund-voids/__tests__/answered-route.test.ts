@@ -56,9 +56,12 @@ describe("POST /api/admin/payments/bank-refund-voids/[id]/answered (#4162)", () 
   });
 
   it("answers a refusal and a busy link row with a 409", async () => {
-    mocks.mark.mockRejectedValueOnce(new BankRefundVoidAnswerRefusal("This voided refund note has already been answered.", 409));
+    mocks.mark.mockRejectedValueOnce(new BankRefundVoidAnswerRefusal("This refund note has already been answered.", 409));
     expect((await POST(request({ note: "x", confirmed: true }), { params })).status).toBe(409);
     mocks.mark.mockRejectedValueOnce(Object.assign(new Error("lock"), { code: "55P03" }));
-    expect((await POST(request({ note: "x", confirmed: true }), { params })).status).toBe(409);
+    const busy = await POST(request({ note: "x", confirmed: true }), { params });
+    expect(busy.status).toBe(409);
+    // #5233 (`INV-PAY-172`, PR #5648 review): the note may have been retired, not voided, and the route does not read which.
+    expect(await busy.json()).toEqual({ error: "This refund note is being updated right now. Try again in a minute." });
   });
 });
