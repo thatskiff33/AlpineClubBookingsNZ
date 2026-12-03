@@ -1643,6 +1643,7 @@ describe("cleanupStaleCanonicalXeroObjectLinks", () => {
       releasedInactiveRefundNotePointers: 0,
       deferredRefundNoteHealLinkIds: [],
       failedRefundNoteHealLinkIds: [],
+      sharedNoteRecountProblems: [],
       byCategory: {
         memberContacts: 1,
         paymentInvoices: 1,
@@ -1731,6 +1732,7 @@ describe("cleanupStaleCanonicalXeroObjectLinks", () => {
       releasedInactiveRefundNotePointers: 0,
       deferredRefundNoteHealLinkIds: [],
       failedRefundNoteHealLinkIds: [],
+      sharedNoteRecountProblems: [],
       byCategory: {
         memberContacts: 0,
         paymentInvoices: 0,

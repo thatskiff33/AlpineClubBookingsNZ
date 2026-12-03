@@ -410,7 +410,7 @@ export async function reconcileXeroCreditNote(creditNoteId: string) {
     // stored event fails on it after every write above, so it is retried.
     ...(refundedPaymentRepair.unsettledPaymentIds
       ? {
-          recountLeftUnsettled: `The refunded total of payment(s) ${refundedPaymentRepair.unsettledPaymentIds.join(", ")} lost its claim twice to a concurrent writer while credit note ${creditNote.creditNoteID} was synced; the event is retried to recount it.`,
+          recountLeftUnsettled: `The refunded total of payment(s) ${refundedPaymentRepair.unsettledPaymentIds.join(", ")} lost its claim twice to a concurrent writer while credit note ${creditNote.creditNoteID} was synced; the event is retried, and its retry recounts the payments it names and an edit note's own booking's payment wherever the stored links reach past it.`,
         }
       : {}),
     resourceId: creditNote.creditNoteID,

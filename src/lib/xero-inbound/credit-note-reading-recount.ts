@@ -66,6 +66,10 @@ export async function recountAfterCreditNoteReading(input: {
       directPaymentIds,
       modificationRefundAmountsByPaymentId,
       recomputeModificationRefundAmounts: resolveCurrentModificationRefunds,
+      // #4449: an edit note's anchor the recount adds is decided there, so the alert a removal held for it is dropped too.
+      onRecount: (paymentIds) => {
+        held.recountedPaymentIds = new Set([...held.recountedPaymentIds, ...paymentIds]);
+      },
     });
     return { refundedPaymentRepair, voidedMirrorPaymentIds, recountedPaymentIds: [...held.recountedPaymentIds] };
   }, input.statusFloorAlerts);

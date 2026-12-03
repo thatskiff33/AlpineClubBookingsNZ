@@ -133,6 +133,7 @@ the legacy `hashtext(<memberId>)` contact-link key's in
 **Xero refund-note links.**
 [Stripe repair (#2901)](#stripe-refund-note-link-repair-deliberately-lock-free-2901) ·
 [applied-credit repair (#4712)](#applied-credit-account-note-link-repair-lock-free-4712) ·
+[shared edit note recount (#5466)](#a-shared-edit-notes-recount-after-a-direct-row-changes-lock-free-5466) ·
 [heal (#4161)](#refund-note-link-heal-4161) ·
 [deleted payment (#4531)](#retiring-a-deleted-xero-payments-link-4531) ·
 [voided bank transfer (#4162)](#voided-bank-transfer-refund-note-follow-up-4162) ·
@@ -8901,6 +8902,11 @@ writer only ever ADDS active coverage, whose worst case (coverage above the
 target) suppresses further enqueues and is now reported as drift, never
 compounded by this repair.
 
+After each payment's commit (#5466) the repair runs the lock-free shared-note
+recount for each edit note of that payment's booking
+([below](#a-shared-edit-notes-recount-after-a-direct-row-changes-lock-free-5466)):
+no lock, key or order is added, and the apply transaction is unchanged.
+
 ## Applied-credit account-note link repair: lock-free (#4712)
 
 `applyStaleAppliedCreditAccountNoteLinkRepair`
@@ -8922,6 +8928,115 @@ that writer's own status-guarded claim, retried once. No provider call.
   needing a second run, never reporting it settled.
 - **Concurrent recount.** A recount that loses its claim twice is named, not
   retried further.
+
+## A shared edit note's recount after a direct row changes: lock-free (#5466)
+
+Since #5466 an edit's credit note that two payments reach counts on the payment
+of the booking the edit was raised for, its anchor, whatever rows other payments
+hold (D1). What that anchor's clamp or card cap leaves out counts on the payment
+whose invoice the note paid (D2), so a recipient B's figure reads anchor A's
+whole figure (`shared-note-owner.ts`, `INV-PAY-126`). B's decision reads A's
+links and A's `Payment` row without locking A, in whatever snapshot or
+transaction decides B; it writes only B.
+
+Who recounts what, after its own commit:
+
+- **The note's own sync** decides a bank-transfer recipient under its row (the
+  allocation write, the removal, the status write) and then, lock-free, acts
+  on the anchor from what is stored (`anchorDecisionOfSync`). It recounts the
+  anchor when the sync names another payment, when an allocation link of the
+  note, on or off, is on an invoice that names another payment (an older one
+  included), or when the note's own link reads cancelled. When the only such
+  link is a switched-off one on an invoice naming the anchor itself, it
+  recounts just the payments the anchor's other notes spill into: the removal
+  already decided a bank anchor under its row, and a card anchor's total
+  cannot fall from Xero. Stored, never what one attempt changed, so the retry
+  of an event whose recount failed after its removal or void committed acts
+  the same way. A sync that names no payment, of a live note whose every
+  allocation link is on and on its anchor's own invoice, does nothing (#3979).
+  The sync raises a payment's floor alert once (#4449, `INV-ADDPAY-021`): the
+  recount reports every payment it decides before deciding it (`onRecount`),
+  the anchor and the spill recipients its follow-on recounts reach included,
+  and the alerts the writes held for those are dropped, so the recount's own
+  alert is the one sent. An anchor unallocated only from its own invoice is
+  decided by a sync only when that sync names it, and then once; a sync that
+  names no payment recounts only its spill recipients, so neither that sync
+  nor its retry alerts the anchor twice. A recount that fails after reporting
+  sends nothing for those payments; the event's retry decides them and alerts
+  then. The cost is one
+  more recount, of the anchor or of its spill recipients, at each sync of a
+  note that ever had an allocation on another payment's invoice or on its
+  anchor's own one later switched off, or is cancelled.
+- **Any recount of an anchor** (`repairRefundedPaymentBusinessState`, the
+  inbound sync's and every writer's) then recounts the payments its notes spill
+  into, once, with `followSpills: false` so a chain of notes never loops, for
+  every note it anchors that is allocated to another payment's invoice, even
+  one it counts at $0 now. A lost claim there is returned with the anchor's
+  own.
+- **A row on A turned on or off outside the sync** changes only A's figure and
+  what it spills. The resolve withdrawal (`lock(1)`, then A's row, the link
+  last, as before) and the nightly canonical-link cleanup run
+  `recountPaymentsSharingNote` (`xero-inbound/shared-note-recount.ts`) and
+  return a recount that did not settle in their results; the Stripe
+  refund-note link repair runs it too, after each payment's commit, for each
+  edit note of that payment's booking (a refund note switched back on beside
+  an edit note moves what the card's cap leaves to spill). The #4712 repair
+  recounts the payment itself.
+- **Writers that change A without a recount** (a Stripe refund, a refund note
+  recorded or its status written, a link backfill, the booking repair's link
+  writes) leave B at its figure until A's next recount, as they leave A: the
+  Xero sync of a credit note that names A, or one of the recounts above. After
+  a late Stripe refund of a note A spilled, card A and bank B both show that
+  $50 until then.
+
+Each recount is `repairRefundedPaymentBusinessState` with no note being synced:
+reads outside any transaction, writes through its claim on each payment's row
+as read (status, totals, `updatedAt`), re-runs once from scratch when the claim
+is lost. It joins no advisory cohort and takes no key (`INV-LOCK-001`); no lock
+order changes (`INV-LOCK-002`); nothing is registered (`INV-LOCK-003`). No
+provider call. The writers' own transactions are unchanged.
+
+What keeps B right beside B's other writers:
+
+- **A kept settle or an allocation write holding B's row** (#4449, #5251) reads
+  A's rows and A's `Payment` row in its transaction at READ COMMITTED, so a
+  change to A committed after that read is not in the figure it writes. A's
+  recount runs after its own commit: if it reads B's row before the settle
+  commits, its claim loses to the settle's `updatedAt` and its re-run reads
+  both commits; if after, it reads both. B ends at the figure A's committed
+  state gives.
+- **The links' decision** reads a payment's own rows, its allocations and every
+  note's owner in one snapshot (#4370's, on the root client) or until two
+  readings agree (in a writer's transaction), so the owner is never read apart
+  from the rows it judges.
+
+**The anchor is decided outside any lock (stated limit).** The writers that
+decide a recipient B under B's `Payment` row (the allocation write, the
+removal, the status write) never lock the anchor A: A is decided after their
+commit, by the sync's recount, through its claim on A's row. Between B's commit
+and that claim, A's stored total is still the figure before the change, and a
+cancellation of A (`lock(1)`, then A's row) that commits in between refunds
+from it. Example: bank A paid $400 and its $50 edit note is newly allocated to
+B's invoice. A still reads $0, so the cancellation refunds $400, not $350, and
+the club pays the $50 twice (once on B's invoice, once in cash). Removing an
+allocation does the reverse: A still reads $50 and is refunded $350, not
+$400. The window runs from B's commit to the recount's claim on A in the same
+sync, normally milliseconds; if that recount fails, until the event's retry
+after its backoff. The recount (its claim lost to the cancellation, then its
+one re-run) or, failing it, the retry, which decides A from the stored links
+(`anchorDecisionOfSync`), sets A's stored figure from what both writers left. Cash
+already refunded is not taken back, and nothing alerts today: in the added
+case A's links read $450 and are clamped to $400 with only a warning in the
+log; in the removal case A ends at $350 refunded on a cancelled $400 booking,
+no floor alert fires, and the owner report does not list it. Only reconciling
+the bank statement against Xero would show it. Locking A beside B, the
+`Payment` rows in id order, closes the window; it changes this writer index and
+the lock inventory, so it is its own issue,
+[#5685](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/5685).
+
+`xero-shared-note-counted-once.realdb.test.ts` drives each writer and the
+follow-on recount; removing any of those recounts fails it. No new lock, so the
+lock inventory tests are unchanged.
 
 ## Refund-note link heal (#4161)
 

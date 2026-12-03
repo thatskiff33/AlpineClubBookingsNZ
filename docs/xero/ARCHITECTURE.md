@@ -2232,9 +2232,8 @@ through `decideLinkedRefundedTotalCents`) finds every payment's modification
 notes by its Xero invoice, whatever its source. The inbound sync links an
 edit's note and its allocation to the edit, not the payment, so before #4444 a
 later note's recount dropped a card payment's earlier edit notes and raised a
-false refund-ledger-divergence alert. Each note id counts once per payment: a
-note the payment links as its own refund or account note, with an amount the
-recount could read, is not added again by its allocation.
+false refund-ledger-divergence alert. A note two payments reach counts once
+([Shared credit notes](#shared-credit-notes), #5466).
 
 **The cap (owner decision, 23 Nov 2026, on
 [#4444](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/4444)).** A
@@ -2260,13 +2259,9 @@ with its reversal voided in Xero the notes read $190 ($80 failed + $80 bank +
 $30), the cap holds the $110 returned. A recount racing a note's void (#4288)
 can only raise a card as far as Stripe's refunds back it.
 
-Stated limit: counting once is per payment. A note linked directly to one
-payment and allocated to another payment's invoice counts on both. The cap
-bounds that for a card payment; a bank transfer's is bounded only by its
-amount paid, as before #4444.
-
 Pinned by `xero-credit-note-repairs.test.ts`,
 `card-recount-earlier-edit-note.realdb.test.ts`,
+`xero-shared-note-counted-once.realdb.test.ts`,
 `xero-recount-failed-later-refund.realdb.test.ts`,
 `xero-refund-note-stale-live-status.realdb.test.ts`,
 `allocation-write-real-rules.test.ts`,
@@ -2281,6 +2276,120 @@ Pinned by `xero-credit-note-repairs.test.ts`,
 `bank-transfer-payment-of-invoice.test.ts`,
 `xero-refunded-columns.test.ts` and
 `kept-settle-queued-cancel.realdb.test.ts`.
+
+### Shared credit notes
+
+`INV-PAY-126`, #5466 (`shared-note-owner.ts`). A payment counts a note
+directly, through its own refund or account-credit row, and an edit's note
+(one with an active `MODIFICATION_CREDIT_NOTE` link) by its allocations.
+Before #5466 that was counted once per payment, so a note with a row on
+payment A and an allocation to payment B's invoice counted on both. One
+payment holds one booking, so A and B are two bookings.
+
+**The rule (lane decisions D1 and D2, 2 Dec 2026, for the owner to confirm
+before deploy; #5466).**
+
+- **D1: an edit's note belongs to the booking it was raised for.** Only that
+  booking's payment, the anchor, counts it: by its own row if it has a
+  counting one, else by every allocation of the note, to its own invoice or to
+  another payment's. A row or an allocation on any other payment never counts
+  it. So which payments hold rows no longer moves the note: a treasurer's hand
+  allocation of A's edit note to B's invoice is A's refund, before and after a
+  pointer backfill or the nightly cleanup touches A's row. An allocation to an
+  older invoice of A's own booking counts nowhere, as before (#5289 C). One to
+  an older invoice another payment B, bank or card, is still linked to but no
+  longer decides with counts on A (the $50 paid B's bill all the same), and
+  the note's sync recounts A for it. **The limit:** what A cannot show of such a note spills
+  nowhere, because B's recount reads only B's own invoice: bank A refunded in
+  full with its $50 note on B's older invoice reads $400, and B reads $0.
+- **D2: what the anchor cannot keep counts where the note was spent.** Where
+  the anchor's clamp or card cap leaves cents of the note uncounted, those
+  cents, and only those, count on the payments whose invoices the note was
+  allocated to, in invoice order, each up to its allocation. A bank-transfer
+  recipient shows them (up to its own amount), so cancelling both bookings
+  refunds what was paid, no more. Example: card A's $50 edit note
+  paid $50 of bank B's $400 invoice, and Stripe refunded nothing on A. A
+  reads $0, B reads $50. Both cancelled: A's $400 card refund and B's $350
+  bank refund are the $750 paid. The same holds for a bank-transfer anchor
+  already refunded in full (the third lane decision, 2 Dec 2026): bank A paid
+  $400 and was refunded $400 under its refund note, and its $50 edit note paid
+  $50 of B's invoice; A's links read $450, its clamp keeps $400, and B reads
+  $50. A partial cap splits the note: Stripe refunded $20 of card A's $50
+  note, so A reads $20 and B $30. **The cost:** B cancelled alone reads $50
+  refunded, so its member is paid $350, not $400, and the treasurer returns
+  the other $50 by hand. **The limit:** a card recipient's own Stripe cap
+  can hide the leftover, because it shows no more than Stripe refunded on it,
+  so cancelling both bookings can refund more in total than was paid. By how
+  much turns on what Stripe captured on the recipient where part of its
+  invoice was met by the note, which this rule never reads, so no figure is
+  given. And a card total is never lowered from Xero (the raise-only floor),
+  so a card recipient that did show a leftover keeps it after the allocation
+  is removed or the note voided; it shows no more than Stripe refunded on it.
+- **Any other note** (not an edit's, or one whose anchors name two bookings or
+  a booking with no payment): every payment with a counting row counts it,
+  and then no allocation does; with no counting row, each allocation counts
+  where it lands. The census of 2 Dec 2026 found no writer that makes either
+  shape: the modification-note writer links one note to one booking, and a
+  booking's payment is never deleted (`onDelete: Restrict`, no code path); a
+  group joiner paid by bank transfer gets no edit note, and one paid by card
+  has its own payment and invoice. A row on another booking's edit note comes
+  only from a hand edit.
+
+**Whether a payment's rows count a note** is one test, `countedNoteRowsCents`,
+read by both the links' decision and the recount's note being synced: the
+refund row first, active, no row VOIDED/DELETED, at the first row's amount. A
+refund row turned off beside an active account-credit row counts nothing, in
+either.
+
+**After a row changes.** Under D1 a row turning on or off changes only its
+anchor's own figure, and through D2 what that anchor spills. The resolve
+withdrawal, the nightly canonical-link cleanup and the Stripe refund-note link
+repair recount the payments the note reaches after their commit
+(`recountPaymentsSharingNote`; the Stripe repair for each edit note of the
+repaired payment's booking), and report a recount that did not settle in their
+result. The Stripe repair needs it: card A, Stripe refunded $50, its $50 edit
+note on B's invoice, and A's $50 refund note switched back on, so A's links
+read $100, its cap keeps $50, and B now reads the $50 left over. The #4712
+account-note repair recounts the payment itself. Any recount of an anchor then
+recounts the payments its notes spill into. Writers that change an anchor
+without a recount (a Stripe refund, a refund note recorded, a link backfill)
+leave those payments at their figure until the anchor's next recount, as they
+leave the anchor. See `docs/CONCURRENCY_AND_LOCKING.md`.
+
+**Stated limits.**
+
+- A cancellation's account-credit note with a stale link from before #4712 on
+  a second payment (one it was spent on, not raised for) still counts on both,
+  as on main: it is not an edit's note. The #4712 repair
+  (`xero:applied-credit-account-note-link-repair`) retires that link.
+- **The anchor is decided outside any lock.** The writers that decide a
+  bank-transfer recipient B under B's `Payment` row never lock the anchor A;
+  the sync's recount decides A just after their commit. A cancellation of A
+  that commits in between refunds from A's figure before the change: bank A
+  paid $400 and its $50 edit note is newly allocated to B's invoice, so A
+  still reads $0 and is refunded $400, not $350; a removed allocation does the
+  reverse ($350, not $400). The window is that sync's few milliseconds, or, if
+  its recount fails, until the event's retry, which decides A from the stored
+  links. Refunded cash is not taken back, and nothing alerts today: A ends at
+  $400 with only a log warning, or at $350 on a cancelled $400 booking with no
+  alert and no line in the owner report; only the bank statement against Xero
+  shows it. [#5685](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/5685)
+  closes the window. See
+  [the locking guide](../CONCURRENCY_AND_LOCKING.md#a-shared-edit-notes-recount-after-a-direct-row-changes-lock-free-5466).
+- **A late Stripe refund of a spilled note.** Card A's $50 edit note spilled
+  to bank B; Stripe then refunds the $50 on A. The Stripe refund writer
+  (`syncRefundsFromStripeCharge`, from the `charge.refunded` webhook) records
+  the refund on A and recounts no Xero figure, so card A and bank B both show
+  the same $50 until A's next recount: the Xero sync of a credit note that
+  names A (a note linked to A, or an edit note allocated to A's invoice), or a
+  writer's recount listed above. That recount takes the $50 off B (pinned).
+- Stored totals the rule changes move at each payment's next recount;
+  `scripts/xero-shared-note-owner-report.ts` lists them with the old and new
+  figure, before or after that
+  ([runbook](../MAINTENANCE.md#list-the-refunded-totals-the-shared-note-rule-changes-5466)).
+
+Pinned by `xero-shared-note-counted-once.realdb.test.ts` and
+`xero-credit-note-repairs.test.ts`.
 
 ## Flow 3 — Repair and hardening
 

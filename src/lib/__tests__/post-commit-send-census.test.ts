@@ -224,6 +224,18 @@ const POST_COMMIT_SEND_REASONS: Readonly<Record<string, Entry>> = {
     reason:
       "Outside the paths #5433's plan traced; to be traced with #5433 PR 5 (Xero inbound). The refused allocation change (#3792) is not posted, and each later sync of the note computes the refusal and alerts again, so a lost alert waits for the next sync of that note.",
   },
+  "src/lib/xero-inbound/credit-note-repairs.ts#repairRefundedPaymentBusinessState#recountAnchorSpillRecipients": {
+    calls: 1,
+    after: ["$transaction"],
+    reason:
+      "Outside the paths #5433's plan traced; to be traced with #5433 PR 5 (Xero inbound). #5466 (sixth review): an anchor unallocated only from its own invoice, in a sync that names no payment, is not decided; the payments its other edit notes spill into are recounted, after any claims this recount committed, each reported first (onRecount) so the sync alerts it once. Their floor alerts are those of any recount, and a lost one waits for that payment's next recount, which decides and alerts again.",
+  },
+  "src/lib/xero-inbound/credit-note-repairs.ts#repairRefundedPaymentBusinessState#recountSpillRecipients": {
+    calls: 1,
+    after: ["$transaction"],
+    reason:
+      "Outside the paths #5433's plan traced; to be traced with #5433 PR 5 (Xero inbound). #5466 D2: the recount of the payments an anchor's edit notes spill into, after the anchor's own claims commit; its floor alerts are those of any recount, and a lost one waits for that payment's next recount, which decides and alerts again.",
+  },
   "src/lib/xero-inbound/retire-unlisted-credit-note-allocations.ts#writeCurrentCreditNoteAllocations#sendFloorAlerts": {
     calls: 1,
     after: ["writeCurrentCreditNoteAllocation"],

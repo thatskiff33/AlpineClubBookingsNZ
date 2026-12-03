@@ -3554,6 +3554,45 @@ pnpm run xero:stuck-queued-report --release   # fails exactly the rows it has ju
    never reports success: raise the invoice by hand if it is missing, then
    mark the operation resolved.
 
+### List the refunded totals the shared-note rule changes (#5466)
+
+Before #5466 the Xero recount counted a credit note once per payment, so a note
+with a row on one payment and an allocation to another payment's invoice
+counted on both. Since #5466 it counts once: an edit's note on the payment of
+the booking the edit was raised for, with what that payment's clamp or card cap
+leaves out on the payment whose invoice the note paid, and one test decides
+whether a payment's own refund and account-credit rows count a note
+([Xero guide](xero/ARCHITECTURE.md#shared-credit-notes)). A stored total moves
+to the new figure at that payment's next credit-note recount.
+
+**When to run it:** once, on the live deployment, after upgrading to a build
+with #5466. It decides each candidate's figure under the old rule and the new
+one from the links as they are now, so a payment a recount has already moved is
+still listed. It is read-only (no write, no lock, no alert, no Xero call): safe
+at any time.
+
+```bash
+pnpm run xero:shared-note-owner-report         # each payment: old rule, new rule, stored, and the notes
+pnpm run xero:shared-note-owner-report --json # the same, machine-readable
+```
+
+1. **Read it.** Each line names the payment, its booking, how it was paid, its
+   refunded total and status under the old rule, the new rule and as stored,
+   and the credit notes that made it a candidate. The output names members'
+   payments, so never post it publicly.
+2. **Check each in Xero.** An edit's note belongs to the booking its edit was
+   raised for. The part that booking's payment cannot show counts on the
+   booking whose invoice the note paid: a card payment Stripe never refunded
+   the note on, or a bank transfer already refunded in full (booking A, $400
+   by bank, refunded in full, its $50 note on booking B's invoice: A stays at
+   $400 and B shows $50). What that payment cannot show of a note on an older
+   invoice another booking is still linked to counts nowhere (the same A with
+   its note on an older invoice of B: A $400, B nothing). A booking
+   cancelled at the old figure may have been refunded too much or too little.
+3. **Decide with the owner.** The report corrects nothing, and there is no
+   repair: each stored total moves at its payment's next recount. Any refund
+   or recovery for a booking already cancelled is the owner's decision.
+
 ### Audit bank-transfer receipts settled at a stale figure (#3979)
 
 Before #3979 the inbound Xero settle kept the figure an Internet Banking payment

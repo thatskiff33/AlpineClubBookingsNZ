@@ -25,9 +25,17 @@ export function buildCanonicalScopeKey(target: {
  * task is recorded FAILURE and the run reports it), null otherwise. A deferred
  * heal is not a failure; the next run retries it.
  */
-export function canonicalLinkCleanupFailureMessage(result: { failedRefundNoteHealLinkIds?: readonly string[] }): string | null {
+export function canonicalLinkCleanupFailureMessage(result: {
+  failedRefundNoteHealLinkIds?: readonly string[];
+  sharedNoteRecountProblems?: ReadonlyArray<{ creditNoteId: string; reason: string }>;
+}): string | null {
   const failed = result.failedRefundNoteHealLinkIds ?? [];
-  return failed.length > 0
-    ? `Link cleanup could not heal ${failed.length} refund-note link(s) of VOIDED/DELETED Xero credit notes (${failed.join(", ")}); the next run retries them (#4161).`
-    : null;
+  const recounts = result.sharedNoteRecountProblems ?? [];
+  const parts = [
+    ...(failed.length > 0 ? [`Link cleanup could not heal ${failed.length} refund-note link(s) of VOIDED/DELETED Xero credit notes (${failed.join(", ")}); the next run retries them (#4161).`] : []),
+    ...(recounts.length > 0
+      ? [`Link cleanup could not recount the payments ${recounts.length} credit note(s) reach after turning their refund-note links off (${recounts.map((problem) => `${problem.creditNoteId}: ${problem.reason}`).join("; ")}); they catch up at their next Xero sync (#5466).`]
+      : []),
+  ];
+  return parts.length > 0 ? parts.join(" ") : null;
 }
