@@ -569,7 +569,7 @@ the single-lodge stack the main suite asserts on.
 
 ### The type checker's build file (#5675)
 
-`next build` leaves two reusable things in `.next/cache`: Turbopack's compile cache (`turbopack/`, a 3.5 GB cache entry) and the type checker's incremental file, `.tsbuildinfo`. Next.js writes the second at `<distDir>/cache/.tsbuildinfo` (`lib/typescript/runTypeCheck.js` and `runTypeCheckCli.js` in the installed `next`), because `tsconfig.json` sets `incremental`. The image job used to carry the whole directory between runners. It now carries only that file: `scripts/ci/next-build-cache.sh seed` empties the builder's mount and copies the file in if there is one, and `export` copies only the file out. `scripts/ci/next-build-cache.test.mjs` pins the file name against the installed Next.js, that both directions copy nothing else, and the workflow's cache path and key prefix (`e2e-tsbuildinfo-`). The old `e2e-next-build-` entries are never restored again, so they age out unused.
+`next build` leaves two reusable things in `.next/cache`: Turbopack's compile cache (`turbopack/`, which sat in a 3.5 GB cache entry holding the whole directory) and the type checker's incremental file, `.tsbuildinfo`. Next.js writes the second at `<distDir>/cache/.tsbuildinfo` (`lib/typescript/runTypeCheck.js` and `runTypeCheckCli.js` in the installed `next`), because `tsconfig.json` sets `incremental`. The image job used to carry the whole directory between runners. It now carries only that file: `scripts/ci/next-build-cache.sh seed` empties the builder's mount and copies the file in if there is one, and `export` copies only the file out. `scripts/ci/next-build-cache.test.mjs` pins the file name against the installed Next.js, that both directions copy nothing else, and the workflow's cache path and key prefix (`e2e-tsbuildinfo-`). Once every branch runs this workflow, the old `e2e-next-build-` entries are never restored again, so they age out unused.
 
 What the saved logs of 2 Dec 2026 show, three `E2E app image` runs with the whole 3.5 GB restored (jobs 46927130421 and 46927655487, and the run of pull request 5677):
 
@@ -587,7 +587,13 @@ What the first runs must show, in the `E2E app image` log:
 2. First push to `main` after the merge: `Export` logs an `ls -l` line for `.tsbuildinfo` (its size), and `Save` logs `Cache saved with key: e2e-tsbuildinfo-...`.
 3. The next pull request: `Restore` logs `Cache restored from key: e2e-tsbuildinfo-...`, `Seed` logs the file, and `Finished TypeScript in` can be compared with run 1.
 
-The file earns its place if run 3's type check is shorter than run 1's by more than that run's restore and seed times. If it is not shorter, remove the restore, seed, export and save steps and carry nothing. If run 1's `Compiled successfully in` is above about 175 s (the 93 s of the best run above plus the 81 s saved) in two runs, Turbopack's cache was worth carrying and the whole-directory carry should come back.
+The file earns its place if run 3's type check is shorter than run 1's by more than that run's restore and seed times. If it is not shorter, or shorter by less than restore and seed, remove the restore, seed, export and save steps and carry nothing.
+
+Judge the Turbopack question on samples, not single runs. After this change every run compiles with a cold Turbopack cache, so every run after the merge is a sample.
+
+1. Compile: take the median `Compiled successfully in` of the first five runs after the merge and compare it with the restored median in the table above. That median is 138 s (the three restored runs: 93 s, 2.3 min and 2.9 min; the 2.3 min is a rounded log figure, measured 2 Dec 2026). The runs vary a lot (93 s to 2.9 min with the same cache), so one slow run decides nothing.
+2. Type check: compare the type check's share of each run's own compile time, cold against restored, with at least two runs of each. Restored shares from the table: 50 s of 2.9 min, 56 s of 2.3 min and 16.7 s of 93 s (measured, 2 Dec 2026). The type check alone ranged from 16.7 s to 56 s across those three runs.
+3. Bring the whole-directory carry back only if the saving exceeds that run's restore and seed time, which was 81 to 90 s a run (measured, 2 Dec 2026). A cold median longer than the restored median by less than that does not justify it.
 
 ## Harness stability (keep-alive socket race)
 
