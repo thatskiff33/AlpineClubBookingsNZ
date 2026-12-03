@@ -674,6 +674,37 @@ let refundCreatedSeconds = 0;
       expect(await linkedCents()).toEqual({ A: SHARED_CENTS, B: SHARED_CENTS - PART_CENTS });
     });
 
+    /** A's two edit notes: N1 ($30) on A's own invoice, N2 ($50) on bank B's. */
+    async function seedTwoEditNotesOnA() {
+      await linkAsEditNote(EDIT_A, LATER_NOTE, LATER_CENTS);
+      await linkAsEditNote(EDIT_A, SHARED_NOTE, SHARED_CENTS);
+      await inbound(LATER_NOTE, LATER_CENTS, [[A.invoice, LATER_CENTS]]);
+      await inbound(SHARED_NOTE, SHARED_CENTS, [[B.invoice, SHARED_CENTS]]);
+    }
+
+    it("MUTATION (sixth review, bank A): unallocating N1 from A's own invoice re-decides B's spill of N2: $50 down to $20", async () => {
+      await seedPayments({ A: "INTERNET_BANKING", B: "INTERNET_BANKING" });
+      // A paid $400 and was refunded $370: its links read $370 + $30 + $50 = $450, clamped to $400, $50 over for B.
+      await linkOnPayment(A.payment, CANCEL_NOTE_A, "REFUND_CREDIT_NOTE", { cents: PAID_CENTS - LATER_CENTS });
+      await seedTwoEditNotesOnA();
+      expect(await refunded()).toEqual({ A: PAID_CENTS, B: SHARED_CENTS });
+      // N1 unallocated: A's links read $420, so $20 is over. MUTATION: drop the switched-off own-invoice clause from
+      // `syncDecidesAnchor` and B stays at 5000.
+      await inbound(LATER_NOTE, LATER_CENTS, []);
+      expect(await refunded()).toEqual({ A: PAID_CENTS, B: PART_CENTS });
+    });
+
+    it("MUTATION (sixth review, card A): unallocating N1 from A's own invoice re-decides B's spill of N2: $30 down to $0", async () => {
+      await seedPayments({ A: "STRIPE", B: "INTERNET_BANKING" });
+      // Stripe refunded $50 on A: its links read $30 + $50 = $80, its cap keeps $50, $30 over for B.
+      await stripeRefunded(A, [["re_race_5466_a_sixth", SHARED_CENTS]]);
+      await seedTwoEditNotesOnA();
+      expect(await refunded()).toEqual({ A: SHARED_CENTS, B: LATER_CENTS });
+      // N1 unallocated: A's links read $50, its cap keeps all of it. MUTATION: as above, and B stays at 3000.
+      await inbound(LATER_NOTE, LATER_CENTS, []);
+      expect(await refunded()).toEqual({ A: SHARED_CENTS, B: 0 });
+    });
+
     it("MUTATION (the follow-on reaches a note counted at $0): A's edit note cancelled with its allocation left on takes the spill off bank B at A's next recount", async () => {
       await seedBankClampOnA();
       expect(await refunded()).toEqual({ A: PAID_CENTS, B: SHARED_CENTS });

@@ -138,7 +138,7 @@ describe("the shared-note decision (#5466)", () => {
     expect(await centsOf()).toEqual({ a: 44_000, b: 3_000, c: 1_000 });
   });
 
-  it("MUTATION (review N1): a note on an older invoice another payment is still linked to counts on A, bank or card", async () => {
+  it("MUTATION (review N1): a note on an older invoice a card payment is still linked to counts on A", async () => {
     db.payments.push(pay("a"), pay("b", "STRIPE"));
     olderInvoiceOf("pay-b", "inv-b-old");
     editNote("a");
@@ -218,6 +218,22 @@ describe("the note's sync recount over the rule (#5466)", () => {
     allocate("a", "inv-b", 5_000, false);
     await expect(sync(new Map())).resolves.toMatchObject({ matchedPayments: 1, updatedPayments: 1 });
     expect(stored()).toEqual({ a: 0, b: 0 });
+  });
+
+  it("MUTATION (sixth review): unallocating N1 from A's own invoice recounts A, so B's spill of N2 follows: $50 down to $20", async () => {
+    // Bank A $400 with a $370 refund note; N1 $30 on A's own invoice, N2 $50 on B's. A's links read $450, clamped to $400.
+    db.payments.push(pay("a"), pay("b"));
+    refundRow("pay-a", "cn-refund-a", 37_000);
+    editNote("a", "cn-n1");
+    link({ localModel: "BookingModification", localId: "edit-a-cn-n1", xeroObjectType: "ALLOCATION", xeroObjectId: "alloc-n1", role: "MODIFICATION_CREDIT_NOTE_ALLOCATION", active: false, metadata: { creditNoteId: "cn-n1", invoiceId: "inv-a", amountCents: 3_000 } });
+    editNote("a");
+    allocate("a", "inv-b", 5_000);
+    db.payments[0]!.refundedAmountCents = PAID;
+    db.payments[1]!.refundedAmountCents = 5_000;
+    // N1's allocation is off (the treasurer unallocated it, and the removal decided A under its row); N1's sync names no
+    // payment. A's links now read $420, so $20 is left over for B.
+    await repairRefundedPaymentBusinessState({ creditNoteId: "cn-n1", creditNote: { status: "AUTHORISED" } as never, directPaymentIds: [], modificationRefundAmountsByPaymentId: new Map() });
+    expect(stored()).toEqual({ a: PAID, b: 2_000 });
   });
 
   it("a live note only on A's own invoice, synced naming no payment, decides none (#3979)", async () => {

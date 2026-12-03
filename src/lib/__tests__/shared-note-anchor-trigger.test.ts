@@ -38,11 +38,11 @@ describe("syncDecidesAnchor (stored, never this attempt's changes)", () => {
     ({ syncDecidesAnchor } = await import("@/lib/xero-inbound/shared-note-owner"));
   });
 
-  /** The note's allocation links (on or off), and its edit link's stored status. */
+  /** The note's allocation links (on, or `!`-prefixed for off), and its edit link's stored status. */
   function stored(allocationInvoiceIds: string[], status: string | undefined) {
     mocks.linkFindMany.mockImplementation(async ({ where }: { where: { xeroObjectType: string } }) =>
       where.xeroObjectType === "ALLOCATION"
-        ? allocationInvoiceIds.map((invoiceId) => ({ metadata: { creditNoteId: NOTE, invoiceId } }))
+        ? allocationInvoiceIds.map((entry) => ({ active: !entry.startsWith("!"), metadata: { creditNoteId: NOTE, invoiceId: entry.replace(/^!/, "") } }))
         : [{ metadata: status === undefined ? {} : { status } }],
     );
   }
@@ -62,6 +62,18 @@ describe("syncDecidesAnchor (stored, never this attempt's changes)", () => {
     stored([], "VOIDED");
     mocks.paymentsOfInvoices.mockResolvedValue(new Map());
     await expect(syncDecidesAnchor(NOTE, ANCHOR, STORE)).resolves.toBe(true);
+  });
+
+  it("MUTATION (sixth review): a switched-off allocation on the anchor's own invoice decides the anchor, so its other notes' spills follow", async () => {
+    stored(["!inv-a"], "AUTHORISED");
+    mocks.paymentsOfInvoices.mockResolvedValue(new Map([["inv-a", ANCHOR]]));
+    await expect(syncDecidesAnchor(NOTE, ANCHOR, STORE)).resolves.toBe(true);
+  });
+
+  it("a switched-off allocation on an invoice naming no payment decides nothing: it never counted anywhere", async () => {
+    stored(["!inv-none"], "AUTHORISED");
+    mocks.paymentsOfInvoices.mockResolvedValue(new Map());
+    await expect(syncDecidesAnchor(NOTE, ANCHOR, STORE)).resolves.toBe(false);
   });
 
   it("a live note only ever allocated to its anchor's own invoice decides nothing (#3979)", async () => {

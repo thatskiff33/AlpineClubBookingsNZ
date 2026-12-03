@@ -201,18 +201,22 @@ export async function readNoteOwners(creditNoteIds: readonly string[], store: St
  * void commits before the sync's recount, so a retried event finds nothing
  * left to change and must still decide the anchor. True when any allocation
  * link of the note, on or off, is on an invoice that names a payment other
- * than the anchor (`paymentsOfInvoices`, an older invoice included), or the
- * note's own edit link reads cancelled. A live note only ever allocated to its
- * anchor's own invoice never is (#3979). Reads only; no lock.
+ * than the anchor (`paymentsOfInvoices`, an older invoice included); when a
+ * switched-off one is on an invoice naming the anchor itself (the removal
+ * decides a bank anchor without following its spills, and a card anchor not
+ * at all, so its other notes' spill recipients must follow its recount); or
+ * when the note's own edit link reads cancelled. A live note whose every
+ * allocation is on, and on its anchor's own invoice, never is (#3979). Reads
+ * only; no lock.
  */
 export async function syncDecidesAnchor(creditNoteId: string, anchorPaymentId: string, store: Store): Promise<boolean> {
-  const allocations = await store.xeroObjectLink.findMany({
-    where: { xeroObjectType: "ALLOCATION", AND: [CLEARING_ALLOCATION_LINK_WHERE, { metadata: { path: ["creditNoteId"], equals: creditNoteId } }] },
-    select: { metadata: true },
-  });
-  const invoiceIds = allocations.flatMap((link) => readString(asRecord(link.metadata)?.invoiceId) ?? []);
-  const named = await paymentsOfInvoices(invoiceIds, store, { decisionInvoiceOnly: false });
-  if ([...named.values()].some((paymentId) => paymentId !== anchorPaymentId)) return true;
+  const allocations = await readNoteAllocationLinks([creditNoteId], store, { includeInactive: true });
+  const invoiceOf = (link: { metadata: unknown }) => readString(asRecord(link.metadata)?.invoiceId);
+  const named = await paymentsOfInvoices(allocations.flatMap((link) => invoiceOf(link) ?? []), store, { decisionInvoiceOnly: false });
+  for (const link of allocations) {
+    const paymentId = named.get(invoiceOf(link) ?? "");
+    if (paymentId !== undefined && (paymentId !== anchorPaymentId || !link.active)) return true;
+  }
   const noteLinks = await store.xeroObjectLink.findMany({
     where: { xeroObjectType: "CREDIT_NOTE", role: MODIFICATION_CREDIT_NOTE_ROLE, active: true, xeroObjectId: creditNoteId },
     select: { metadata: true },
@@ -237,17 +241,25 @@ export async function readEditNoteIdsOfBookings(bookingIds: readonly string[], s
   return [...new Set(links.map((link) => link.xeroObjectId))].sort();
 }
 
-/** Every active clearing allocation link of these notes, on any local object, in a fixed order (two readings compare equal). */
-export async function readNoteAllocationLinks(creditNoteIds: readonly string[], store: Pick<Prisma.TransactionClient, "xeroObjectLink">) {
+/**
+ * Every active clearing allocation link of these notes, on any local object,
+ * in a fixed order (two readings compare equal); with `includeInactive`, the
+ * switched-off ones too (`syncDecidesAnchor` reads what a removal left).
+ */
+export async function readNoteAllocationLinks(
+  creditNoteIds: readonly string[],
+  store: Pick<Prisma.TransactionClient, "xeroObjectLink">,
+  options: { includeInactive?: boolean } = {},
+) {
   const noteIds = [...new Set(creditNoteIds)].sort();
   if (noteIds.length === 0) return [];
   return store.xeroObjectLink.findMany({
     where: {
       xeroObjectType: "ALLOCATION",
-      active: true,
+      ...(options.includeInactive ? {} : { active: true }),
       AND: [CLEARING_ALLOCATION_LINK_WHERE, { OR: noteIds.map((creditNoteId) => ({ metadata: { path: ["creditNoteId"], equals: creditNoteId } })) }],
     },
-    select: { id: true, localId: true, xeroObjectId: true, role: true, metadata: true, updatedAt: true },
+    select: { id: true, localId: true, xeroObjectId: true, role: true, active: true, metadata: true, updatedAt: true },
     orderBy: { id: "asc" },
   });
 }
