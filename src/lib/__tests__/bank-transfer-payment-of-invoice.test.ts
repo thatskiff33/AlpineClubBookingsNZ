@@ -188,21 +188,26 @@ describe("bankTransferPaymentsOfNoteAllocations (#5289 A)", () => {
 
 describe("paymentsOfInvoices (#5466, `INV-SSOT`: which payment an invoice names)", () => {
   // Card A stamped with inv-a; bank B stamped with inv-b and still linked to its older inv-b-old; bank C unstamped,
-  // linked only to inv-c; bank D and E both linked to inv-de (the settle matches neither).
+  // linked only to inv-c; bank D and E both linked to inv-de (the settle matches neither); card F stamped with inv-f
+  // and still linked to its older inv-f-old.
   const payments: Payment[] = [
     { id: "pay-a", source: "STRIPE", xeroInvoiceId: "inv-a" },
     { id: "pay-b", source: "INTERNET_BANKING", xeroInvoiceId: "inv-b" },
     { id: "pay-c", source: "INTERNET_BANKING", xeroInvoiceId: null },
     { id: "pay-d", source: "INTERNET_BANKING", xeroInvoiceId: null },
     { id: "pay-e", source: "INTERNET_BANKING", xeroInvoiceId: null },
+    { id: "pay-f", source: "STRIPE", xeroInvoiceId: "inv-f" },
   ];
-  const links = [invoiceLink("pay-b", "inv-b-old"), invoiceLink("pay-c", "inv-c"), invoiceLink("pay-d", "inv-de"), invoiceLink("pay-e", "inv-de")];
-  const invoices = ["inv-c", "inv-b-old", "inv-a", "inv-b", "inv-de", "inv-none", "inv-a"];
+  const links = [
+    invoiceLink("pay-b", "inv-b-old"), invoiceLink("pay-c", "inv-c"), invoiceLink("pay-d", "inv-de"), invoiceLink("pay-e", "inv-de"), invoiceLink("pay-f", "inv-f-old"),
+  ];
+  const invoices = ["inv-c", "inv-b-old", "inv-a", "inv-b", "inv-de", "inv-none", "inv-a", "inv-f-old"];
 
-  it("names a stamped payment by its invoice, else the settle's one bank transfer, an older invoice included, in invoice order", async () => {
+  it("MUTATION: names a stamped payment by its invoice, else the settle's one bank transfer, else the one payment linked to it, an older invoice included, in invoice order", async () => {
     const { db } = store(payments, links);
+    // inv-f-old: card F's older invoice, named by its link (review N1, a card B). inv-de: two links, so nobody.
     expect([...(await paymentsOfInvoices(invoices, db, { decisionInvoiceOnly: false }))]).toEqual([
-      ["inv-a", "pay-a"], ["inv-b", "pay-b"], ["inv-b-old", "pay-b"], ["inv-c", "pay-c"],
+      ["inv-a", "pay-a"], ["inv-b", "pay-b"], ["inv-b-old", "pay-b"], ["inv-c", "pay-c"], ["inv-f-old", "pay-f"],
     ]);
   });
 

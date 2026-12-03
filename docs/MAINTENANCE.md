@@ -3537,7 +3537,9 @@ pnpm run xero:shared-note-owner-report --json # the same, machine-readable
    booking whose invoice the note paid: a card payment Stripe never refunded
    the note on, or a bank transfer already refunded in full (booking A, $400
    by bank, refunded in full, its $50 note on booking B's invoice: A stays at
-   $400 and B shows $50). A booking
+   $400 and B shows $50). What that payment cannot show of a note on an older
+   invoice another booking is still linked to counts nowhere (the same A with
+   its note on an older invoice of B: A $400, B nothing). A booking
    cancelled at the old figure may have been refunded too much or too little.
 3. **Decide with the owner.** The report corrects nothing, and there is no
    repair: each stored total moves at its payment's next recount. Any refund

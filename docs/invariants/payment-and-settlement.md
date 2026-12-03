@@ -4056,14 +4056,14 @@ _Split from `INV-PAY-057` (#3220)._
   still includes the corrected amount, so the correction keeps counting and the
   net stays the cash. A recount finds modification notes by a payment's one
   invoice (#4444, #5289). A shared note counts once: on its edit's payment,
-  what that card or bank payment cannot show on the invoice paid (#5466). A
-  card total never exceeds Stripe's refunds (owner). A keep sets the
+  its card or bank leftover on the invoice paid, never an older one (#5466).
+  A card total never exceeds Stripe's refunds (owner). A keep sets the
   refunded total its links record under the `Payment` row
-  (`decideLinkedRefundedTotalCents`, floored), never an increment; every
+  (floored, `decideLinkedRefundedTotalCents`), never an increment; every
   allocation writer (#5251) locks the payment the settle's rule finds first
   and decides it, so a writer queued on `lock(1)` reads its net (#4449,
-  #5289); the edit's payment is decided after,
-  [unlocked](../xero/ARCHITECTURE.md#shared-credit-notes). Later recounts are
+  #5289); the edit's payment is decided later,
+  [unlocked](../xero/ARCHITECTURE.md#shared-credit-notes). Recounts are
   a retried backstop (#4095).
 - **The refunded-total repair writes through a claim** on the row it read
   (status, totals, `updatedAt`, which every settle transition touches),

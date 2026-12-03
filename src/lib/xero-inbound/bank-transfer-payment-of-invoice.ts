@@ -140,7 +140,9 @@ export async function decisionInvoiceIdsOf(
  * `decisionInvoiceOnly` keeps a bank transfer only where the invoice is the
  * one its refunded total reads allocations by (`decisionInvoiceIdsOf`), not an
  * older invoice it is still linked to: who would count a cent there. Without
- * it, an older invoice still names its transfer: whose invoice it is. A stamped
+ * it, an older invoice still names its transfer, and an invoice nothing else
+ * names names the one payment of any source whose active primary-invoice link
+ * names it (a card payment's older invoice): whose invoice it is. A stamped
  * payment's own invoice is its decision invoice either way.
  */
 export async function paymentsOfInvoices(
@@ -163,6 +165,12 @@ export async function paymentsOfInvoices(
         );
   for (const [invoiceId, paymentId] of transfers) {
     if (!decided || decided.get(paymentId) === invoiceId) named.set(invoiceId, paymentId);
+  }
+  const unnamed = options.decisionInvoiceOnly ? [] : unique.filter((invoiceId) => !named.has(invoiceId));
+  const linked = unnamed.length === 0 ? new Map<string, string[]>() : await linkedPaymentIdsByInvoiceId(unnamed, db);
+  for (const invoiceId of unnamed) {
+    const [only, ...more] = new Set(linked.get(invoiceId) ?? []);
+    if (only && more.length === 0) named.set(invoiceId, only);
   }
   return new Map(unique.flatMap((invoiceId) => (named.has(invoiceId) ? [[invoiceId, named.get(invoiceId)!] as const] : [])));
 }

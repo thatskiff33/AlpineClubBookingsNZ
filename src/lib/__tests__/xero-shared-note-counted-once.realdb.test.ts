@@ -391,6 +391,17 @@ let refundCreatedSeconds = 0;
       expect(await refunded()).toEqual({ A: SHARED_CENTS, B: 0 });
     });
 
+    it("MUTATION D1 (review N1, a card B): A's edit note on an older invoice a stamped card B is still linked to is A's refund", async () => {
+      await seedPayments({ A: "INTERNET_BANKING", B: "STRIPE" });
+      const olderInvoice = await linkOlderInvoiceOfB();
+      await linkAsEditNote(EDIT_A, SHARED_NOTE, SHARED_CENTS);
+      await inbound(SHARED_NOTE, SHARED_CENTS, [[olderInvoice, SHARED_CENTS]]);
+      // The settle's rule is bank-only, so only B's link names the invoice. MUTATION: drop the linked-payment step from
+      // `paymentsOfInvoices` and A reads 0.
+      expect(await linkedCents()).toEqual({ A: SHARED_CENTS, B: 0 });
+      expect(await refunded()).toEqual({ A: SHARED_CENTS, B: 0 });
+    });
+
     it("MUTATION D2: what A's clamp leaves out spills only to an invoice a recount reads: C's own, never B's older one", async () => {
       await seedPayments({ A: "INTERNET_BANKING", B: "INTERNET_BANKING", C: "INTERNET_BANKING" });
       const olderInvoice = await linkOlderInvoiceOfB();
