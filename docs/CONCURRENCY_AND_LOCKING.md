@@ -8885,12 +8885,16 @@ Who recounts what, after its own commit:
   anchor, lock-free, when it names another payment or when what is stored says
   the note reaches past the anchor (`syncDecidesAnchor`): an allocation link of
   the note, on or off, on an invoice that names another payment, an older one
-  included, or the note's own link reading cancelled. Stored, never what one
-  attempt changed, so the retry of an event whose recount failed after its
-  removal or void committed still decides the anchor. A live note only ever
-  allocated to its anchor's own invoice, and a sync naming no payment, decide
-  nothing (#3979). The cost is one more recount, of the anchor, at each sync of
-  a note that ever had an allocation on another payment's invoice.
+  included; a switched-off one on an invoice naming the anchor itself (the
+  removal decides a bank anchor without following its spills, and a card
+  anchor not at all); or the note's own link reading cancelled. Stored, never
+  what one attempt changed, so the retry of an event whose recount failed after
+  its removal or void committed still decides the anchor. A sync that names no
+  payment, of a live note whose every allocation link is on and on its anchor's
+  own invoice, decides nothing (#3979). The cost is one more recount, of the
+  anchor, at each sync of a note that ever had an allocation on another
+  payment's invoice, was ever unallocated from its anchor's own, or is
+  cancelled.
 - **Any recount of an anchor** (`repairRefundedPaymentBusinessState`, the
   inbound sync's and every writer's) then recounts the payments its notes spill
   into, once, with `followSpills: false` so a chain of notes never loops, for
