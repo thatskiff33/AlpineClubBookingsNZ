@@ -378,8 +378,9 @@ The money-safety invariant — that no burst of concurrent reservers can push
   drives the production `reserveDiagnosticsBudget` from two to five genuinely
   concurrent callers against a real Postgres and asserts exactly the budgeted
   number of reservations win and the live-reservation sum never exceeds the
-  budget. It is off by default and runs in CI's `Migration drift check` job via
-  the guarded `concurrency-lock-races.realdb.test.ts` harness (opt-in
+  budget. It is off by default and runs in CI's `Advisory-lock race protocol` job
+  (`advisory-lock-races`, which `verify` requires) via the guarded
+  `concurrency-lock-races.realdb.test.ts` harness (opt-in
   `RUN_CONCURRENCY_RACE_TESTS=1`, dedicated loopback database), so ordinary
   `pnpm test` never needs a live database.
 
