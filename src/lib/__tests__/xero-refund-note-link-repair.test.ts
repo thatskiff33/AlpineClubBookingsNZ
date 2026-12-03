@@ -526,6 +526,14 @@ describe("the link repair reads the enqueue's figures (#3635 C3)", () => {
     expect(result.sharedNoteRecountProblems).toEqual([{ creditNoteId: "cn_edit_2", reason: "lost twice" }]);
   });
 
+  it("MUTATION (#5466): a recount that cannot start is reported, and the run goes on", async () => {
+    state.links = [makeLink({ id: "link_r", active: false, metadata: { amountCents: 100, status: "AUTHORISED" } })];
+    sharedNote.recountBooking.mockRejectedValueOnce(new Error("module failed to load"));
+    const result = await applyStripeRefundNoteLinkRepairs(CLUB_FORMAT_TEST, { paymentIds: ["pay_1"] });
+    expect(result).toMatchObject({ appliedPayments: 1, reactivatedLinks: 1 });
+    expect(result.sharedNoteRecountProblems).toEqual([{ creditNoteId: "unknown", reason: "booking book_1's recount could not start: module failed to load" }]);
+  });
+
   it("a payment the apply skips recounts nothing (#5466)", async () => {
     state.links = [makeLink({ id: "link_unreadable", active: false, metadata: { status: "AUTHORISED" } })];
     const result = await applyStripeRefundNoteLinkRepairs(CLUB_FORMAT_TEST, { paymentIds: ["pay_1"] });

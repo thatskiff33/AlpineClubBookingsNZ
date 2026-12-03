@@ -864,10 +864,15 @@ export async function applyStripeRefundNoteLinkRepairs(
       "Repaired Stripe refund credit-note link coverage (#2901/#2902)"
     );
     // #5466: a row turned on or off moves this payment's figure as its booking's edit notes' anchor, and so their D2
-    // spill. Loaded at call time: the recount reaches the bank floor, which imports this module (no static cycle).
+    // spill. Loaded at call time: the recount reaches the bank floor, which imports this module (no static cycle). A
+    // load failure is reported like any recount problem; the commit stands and the run goes on.
     if (outcome.reactivated + outcome.deactivated > 0) {
-      const { recountEditNotesOfBookingAfterCommit } = await import("@/lib/xero-inbound/shared-note-recount");
-      sharedNoteRecountProblems.push(...(await recountEditNotesOfBookingAfterCommit(plan.bookingId, "stripe-refund-note-link-repair")));
+      try {
+        const { recountEditNotesOfBookingAfterCommit } = await import("@/lib/xero-inbound/shared-note-recount");
+        sharedNoteRecountProblems.push(...(await recountEditNotesOfBookingAfterCommit(plan.bookingId, "stripe-refund-note-link-repair")));
+      } catch (error) {
+        sharedNoteRecountProblems.push({ creditNoteId: "unknown", reason: `booking ${plan.bookingId}'s recount could not start: ${error instanceof Error ? error.message : String(error)}` });
+      }
     }
   }
 
@@ -880,7 +885,6 @@ export async function applyStripeRefundNoteLinkRepairs(
     sharedNoteRecountProblems,
   };
 }
-
 
 /**
  * The report already reads as a bare decimal delta ("refunded mirror 1.00,
