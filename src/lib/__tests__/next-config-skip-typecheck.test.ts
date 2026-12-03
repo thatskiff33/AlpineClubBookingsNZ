@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { NextConfig } from "next";
+import { stripComments } from "@/lib/__tests__/support/strip-comments";
 import { PUBLIC_WEBSITE_NONCE_SEED_ENV_VAR } from "@/lib/release-nonce-seed";
 import { SKIP_BUILD_TYPECHECK_ENV_VAR, SKIP_BUILD_TYPECHECK_ON } from "@/lib/skip-build-typecheck";
 
@@ -74,7 +75,7 @@ describe("next.config.ts turns Next's type check off only for the exact value 1 
     // the one place is pinned. `scripts/ci/check-build-type-checked.sh` is the build-level backstop.
     // MUTATION: a second `ignoreBuildErrors`, in code, fails here.
     const source = readFileSync(path.join(process.cwd(), "next.config.ts"), "utf8");
-    const code = source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+    const code = stripComments(source);
     expect(code.split("ignoreBuildErrors").length - 1).toBe(1);
   });
 });
