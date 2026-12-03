@@ -33,7 +33,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 
 # The one file carried, relative to `.next/cache`. The test in
-# next-build-cache.test.mjs checks it against the name Next.js itself writes.
+# next-build-cache.test.ts checks it against the name Next.js itself writes.
 CARRIED_FILE=".tsbuildinfo"
 # The Dockerfile's own `.next/cache` mount, read from it so the seed and the
 # export always use the mount the image build does (INV-SSOT). It must be found

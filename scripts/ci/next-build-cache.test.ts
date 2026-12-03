@@ -15,12 +15,33 @@ import { shellImagePinProblems } from "./check-image-pins.mjs";
 // `docker` that records the build instructions it is given, and the shell
 // those instructions run is executed in temporary directories.
 
+// The fields of a workflow step these tests read. The workflow reader types a
+// step as a bag of unknowns; one cast below narrows it, and the assertions
+// that follow check the values themselves. `with` is read only on the cache
+// steps, which have it. The reader keeps `continue-on-error`
+// as the text "true".
+type WorkflowStep = {
+  name?: string;
+  if?: string;
+  uses?: string;
+  run?: string;
+  with: Record<string, string>;
+  "continue-on-error"?: string;
+};
+
 const root = path.resolve(import.meta.dirname, "..", "..");
 const scriptPath = path.join(root, "scripts", "ci", "next-build-cache.sh");
 const scriptSource = readFileSync(scriptPath, "utf8");
 const e2e = parseWorkflowYaml(readFileSync(path.join(root, ".github", "workflows", "e2e.yml"), "utf8"));
-const steps = e2e.jobs["e2e-image"].steps;
-const step = (name) => steps.find((candidate) => candidate.name === name);
+const imageJob = e2e.jobs["e2e-image"];
+if (imageJob?.steps === undefined) throw new Error("e2e.yml has no e2e-image job with steps");
+const steps = imageJob.steps as unknown as WorkflowStep[];
+// A step the workflow must have; a missing one fails the test with its name.
+const step = (name: string): WorkflowStep => {
+  const found = steps.find((candidate) => candidate.name === name);
+  if (found === undefined) throw new Error(`e2e.yml has no step named "${name}"`);
+  return found;
+};
 
 const CARRIED = ".tsbuildinfo";
 const DIR = ".artifacts/next-build-cache";
@@ -30,7 +51,7 @@ const KEY_PREFIX = "e2e-tsbuildinfo-";
 // Runs the script with `docker` replaced by a recorder, in a temporary
 // directory that is the <dir> argument. Returns what the script asked docker to
 // build: its arguments and the build instructions it fed in on stdin.
-function runScript(mode, workdir) {
+function runScript(mode: "seed" | "export", workdir: string) {
   const bin = path.join(workdir, "bin");
   mkdirSync(bin, { recursive: true });
   const stub = path.join(bin, "docker");
@@ -51,7 +72,7 @@ function runScript(mode, workdir) {
 
 // The shell of the build's single RUN instruction, with its mounts replaced by
 // the given directories, so it can be executed on this machine.
-function runInstructionShell(dockerfile, { cache, seed, out }) {
+function runInstructionShell(dockerfile: string, { cache, seed, out }: { cache: string; seed: string; out?: string }) {
   const run = dockerfile.match(/^RUN (?:[^\n]*\\\n)*[^\n]*/m)?.[0];
   if (run === undefined) throw new Error(`no RUN instruction in:\n${dockerfile}`);
   return run
@@ -66,7 +87,7 @@ function runInstructionShell(dockerfile, { cache, seed, out }) {
     .replaceAll("@OUT@", out ?? "/nonexistent-out");
 }
 
-function withTempDir(fn) {
+function withTempDir<T>(fn: (workdir: string) => T): T {
   const workdir = mkdtempSync(path.join(tmpdir(), "next-build-cache-"));
   try {
     return fn(workdir);
@@ -75,18 +96,18 @@ function withTempDir(fn) {
   }
 }
 
-const populate = (dir, files) => {
+const populate = (dir: string, files: Record<string, string>) => {
   mkdirSync(dir, { recursive: true });
   for (const [name, content] of Object.entries(files)) {
     mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
     writeFileSync(path.join(dir, name), content);
   }
 };
-const listing = (dir) => readdirSync(dir, { recursive: true }).map(String).sort();
+const listing = (dir: string) => readdirSync(dir, { recursive: true }).map(String).sort();
 
 describe("the carried file is the one Next.js writes (#5675)", () => {
   const nextRoot = path.dirname(createRequire(import.meta.url).resolve("next/package.json"));
-  const read = (relative) => readFileSync(path.join(nextRoot, "dist", relative), "utf8");
+  const read = (relative: string) => readFileSync(path.join(nextRoot, "dist", relative), "utf8");
 
   it("is the script's single carried name, and both of Next.js's type-check paths write it in the cache directory", () => {
     expect(scriptSource).toContain(`CARRIED_FILE="${CARRIED}"`);
@@ -107,7 +128,7 @@ describe("the carried file is the one Next.js writes (#5675)", () => {
     expect(mounts).toHaveLength(1);
     // MUTATION: renaming the mount id in the Dockerfile only makes the script follow it; a script that
     // hard-codes its own copy fails here.
-    for (const mode of ["seed", "export"]) {
+    for (const mode of ["seed", "export"] as const) {
       withTempDir((workdir) => {
         expect(runScript(mode, workdir).dockerfile, mode).toContain(`--mount=${mounts[0]}`);
       });
@@ -244,6 +265,7 @@ describe("e2e.yml carries only the type checker's file, under the new cache pref
   const save = step("Save the type checker's build file");
   const build = step("Build app image");
   const upload = steps.find((candidate) => candidate.uses?.startsWith("actions/upload-artifact@"));
+  if (upload === undefined) throw new Error("e2e.yml's e2e-image job has no upload-artifact step");
 
   it("restores and saves exactly `<dir>/.tsbuildinfo`, never the directory", () => {
     expect(restore.uses).toMatch(/^actions\/cache\/restore@/);
