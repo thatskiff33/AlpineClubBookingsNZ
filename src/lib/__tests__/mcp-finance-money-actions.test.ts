@@ -586,7 +586,7 @@ describe("list_manual_refund_tasks", () => {
     importedRefundCredit: false,
     cardShortfallHandBack: false,
     cardShortfallCheck: false,
-    bankRefundVoidFollowUp: { voidedCreditNoteNumber: "CN-0007", voidedAt: "2026-06-29T00:00:00.000Z" },
+    bankRefundVoidFollowUp: { voidedCreditNoteNumber: "CN-0007", voidedAt: "2026-06-29T00:00:00.000Z", retiredNotFoundInXero: false },
     partPaymentReviewXeroPaid: { reportedAt: "2026-06-28T00:00:00.000Z", cashCents: 4_000 },
     reason: "Cancelled cash booking",
     createdAt: "2026-06-20T00:00:00.000Z",

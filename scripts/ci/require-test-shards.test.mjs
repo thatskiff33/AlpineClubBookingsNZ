@@ -3,17 +3,26 @@ import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { BaseSequencer } from "vitest/node";
 
+// One home for the race-protocol job's id (INV-SSOT), shared with the TypeScript guards.
+import { RACE_PROTOCOL_JOB_ID } from "../../src/lib/__tests__/helpers/ci-workflow.ts";
 import { parseWorkflowYaml } from "./check-workflow-suite-checkout-depth.mjs";
 import { escapeRegex } from "./escape-regex.mjs";
 import { parseArtifactWaitArgs } from "./wait-for-run-artifacts.mjs";
 import {
   EXPECTED_SHARD_COUNT,
   classifyRequiredJobs,
+  findJob,
+  jobsNamed,
+  PENDING_STATUSES,
+  STARTED_STATUSES,
   classifyTestShardJobs,
   getAttemptJobs,
+  MAX_API_ATTEMPTS,
   parseShardGateArgs,
   RUN_END_GRACE_MINUTES,
   requireTestShards,
+  retryTransientApiFailure,
+  waitingGatePollIntervalMs,
   shardGateWaitMs,
 } from "./require-test-shards.mjs";
 
@@ -38,10 +47,21 @@ const realdbShard = (index, conclusion = "success", status = "completed") => ({ 
 const realdbPassed = () => Array.from({ length: EXPECTED_SHARD_COUNT }, (_, i) => realdbShard(i + 1));
 
 const GATE = "node scripts/ci/require-test-shards.mjs";
+// The jobs `verify` names by `--job`, each succeeded: typecheck, lint and the build
+// (#4425), and the advisory-lock race protocol's own job (#5672).
+const SINGLE_JOB_IDS = ["typecheck", "lint", "build", RACE_PROTOCOL_JOB_ID];
+const singleJobsPassed = () => SINGLE_JOB_IDS.map((id) => ({ name: workflow.jobs[id].name, status: "completed", conclusion: "success" }));
 // Any allowances will do where a test is not about the wait itself.
 const ALLOW = { maxQueueMinutes: 60, maxRunMinutes: 45 };
 // A clock past any wait from its second reading on: the gate's first timeout check fires.
 const expiredClock = () => { let ms = 0; return () => (ms += 1e9); };
+// The gate's clock and sleep for a test that lets it poll several times with the workflow's real
+// job names: each sleep advances the clock by the poll interval and takes no real time. A job the
+// gate never sees (a `name:` that no longer matches the poll) then ends in the gate's own "Timed
+// out ... missing <job>" in milliseconds. On the real clock an instant `sleep` only queues
+// microtasks, vitest's test timeout never fires, and the test spins for the gate's whole
+// 110-minute wait.
+const steppedClock = () => { let ms = 0; return { now: () => ms, sleep: async (step) => { ms += step; } }; };
 const splitArgs = (command) => command.match(/"[^"]*"|\S+/g).map((arg) => arg.replace(/^"|"$/g, ""));
 const verifyGateStep = () => workflow.jobs.verify.steps.find((step) => step.run?.startsWith(`${GATE} `) || step.run === GATE);
 
@@ -119,7 +139,6 @@ describe("required verify's independent test-shard gate", () => {
       sleep: async (ms) => { clock += ms; },
       maxQueueMinutes: 1,
       maxRunMinutes: 1,
-      intervalMs: 60_000,
     })).rejects.toThrow(/Timed out after 1 minutes' runner queue \+ 1 minutes' job limit \+ 5 minutes' grace waiting for Test shard jobs: missing 4\/4/);
   });
 
@@ -143,7 +162,7 @@ describe("verify's typecheck, lint and build jobs (#4425)", () => {
 
   it("gates exactly these jobs, by the names GitHub reports them under", () => {
     const options = parseShardGateArgs(splitArgs(verifyGateStep().run.slice(GATE.length)));
-    expect(options.required.toSorted()).toEqual(SPLIT_JOBS.map(({ id }) => workflow.jobs[id].name).toSorted());
+    expect(options.required.toSorted()).toEqual([...SPLIT_JOBS.map(({ id }) => workflow.jobs[id].name), workflow.jobs[RACE_PROTOCOL_JOB_ID].name].toSorted());
     // #5670: the real-PostgreSQL shards are a matrix, gated by `--matrix`.
     expect(options.matrices).toEqual([REALDB_LABEL]);
   });
@@ -226,6 +245,11 @@ describe("verify's typecheck, lint and build jobs (#4425)", () => {
     const names = ["Typecheck", "Lint"];
     expect(classifyRequiredJobs([job("Typecheck"), job("Lint"), job("Other", "completed", "failure")], names)).toEqual([]);
     expect(classifyRequiredJobs([job("Typecheck", "in_progress", null)], names)).toEqual(['"Typecheck" in_progress', 'missing "Lint"']);
+    // A name is matched whole: a longer-named neighbour neither satisfies nor duplicates it.
+    expect(classifyRequiredJobs([job("Typecheck 2"), job("Lint"), job("Lint (strict)")], names)).toEqual(['missing "Typecheck"']);
+    expect(jobsNamed([job("E2E app image"), job("E2E app image 2")], "E2E app image")).toHaveLength(1);
+    expect(findJob([job("E2E app image 2")], "E2E app image")).toBeUndefined();
+    expect(Object.isFrozen(STARTED_STATUSES) && Object.isFrozen(PENDING_STATUSES)).toBe(true);
     for (const conclusion of ["failure", "cancelled", "skipped", "neutral", "timed_out", null]) {
       expect(() => classifyRequiredJobs([job("Typecheck", "completed", conclusion), job("Lint")], names)).toThrow(/Required job "Typecheck" completed as/);
     }
@@ -260,9 +284,7 @@ describe("verify's typecheck, lint and build jobs (#4425)", () => {
 // `realdb-ci-coverage-census.test.ts` pins the job's wiring and its file split.
 describe("verify's real-database gate requires every shard (#4907, #5670)", () => {
   const options = () => parseShardGateArgs(splitArgs(verifyGateStep().run.slice(GATE.length)));
-  const otherJobs = () => [...passed(), ...["typecheck", "lint", "build"].map((id) => ({
-    name: workflow.jobs[id].name, status: "completed", conclusion: "success",
-  }))];
+  const otherJobs = () => [...passed(), ...singleJobsPassed()];
   const failAtOnce = async () => { throw new Error("waited instead of failing"); };
 
   it("runs the job as a matrix of the gate's shard count, named as the gate requires it", () => {
@@ -370,7 +392,7 @@ describe("verify's real-database gate requires every shard (#4907, #5670)", () =
         if (calls === 2) return [...otherJobs(), realdbShard(1, null, "in_progress"), ...realdbPassed().slice(1)];
         return [...otherJobs(), ...realdbPassed()];
       },
-      sleep: async () => {},
+      ...steppedClock(),
     })).resolves.toBeUndefined();
     expect(calls).toBe(3);
   });
@@ -385,6 +407,68 @@ describe("verify's real-database gate requires every shard (#4907, #5670)", () =
   });
 });
 
+// #5672: the advisory-lock race protocol moved out of `migration-drift` into a
+// job of its own, which reaches the merge gate only through `verify`'s poll
+// (`--job`), so a red, cancelled, timed-out, skipped or missing run of it must
+// fail `verify` exactly as the step did inside the required job.
+// `race-protocol-ci-job.test.ts` pins the job's wiring; this pins the poll's
+// behaviour on the job's real name, read from the workflow.
+describe("verify's gate requires the advisory-lock race protocol job (#5672)", () => {
+  const options = () => parseShardGateArgs(splitArgs(verifyGateStep().run.slice(GATE.length)));
+  const RACE_NAME = workflow.jobs[RACE_PROTOCOL_JOB_ID].name;
+  const race = (conclusion = "success", status = "completed") => ({ name: RACE_NAME, status, conclusion });
+  // Every other awaited job, passed: the race job is the only variable.
+  const rest = () => [...passed(), ...realdbPassed(), ...singleJobsPassed().filter((job) => job.name !== RACE_NAME)];
+  const failAtOnce = async () => { throw new Error("waited instead of failing"); };
+
+  it("is named by --job, exactly as GitHub reports the job, with no job-level condition", () => {
+    expect(RACE_NAME).toBe("Advisory-lock race protocol");
+    expect(options().required).toContain(RACE_NAME);
+    const job = workflow.jobs[RACE_PROTOCOL_JOB_ID];
+    expect(job.needs).toBeUndefined();
+    expect(job.if).toBeUndefined();
+    expect(job["continue-on-error"]).toBeUndefined();
+    // MUTATION (#5672): dropping `--job "Advisory-lock race protocol"` from `verify`'s poll fails the
+    // whole describe (14 tests, among them "awaits exactly the jobs whose limits it is pinned to");
+    // a job `timeout-minutes` of 60 fails with "expected 60 to be less than or equal to 45".
+    expect(Number(job["timeout-minutes"])).toBeLessThanOrEqual(options().maxRunMinutes);
+  });
+
+  it("passes when it succeeds", async () => {
+    await expect(requireTestShards({ ...options(), loadJobs: async () => [...rest(), race()], sleep: failAtOnce })).resolves.toBeUndefined();
+  });
+
+  it.each(["failure", "cancelled", "timed_out", "skipped", "neutral", "action_required", null])(
+    "fails verify at once when it is %s",
+    async (conclusion) => {
+      await expect(requireTestShards({ ...options(), loadJobs: async () => [...rest(), race(conclusion)], sleep: failAtOnce }))
+        .rejects.toThrow(new RegExp(`Required job "${escapeRegex(RACE_NAME)}" completed as`));
+    },
+  );
+
+  it("fails verify when this attempt has no such job, though everything else passed", async () => {
+    await expect(requireTestShards({ ...options(), loadJobs: async () => rest(), now: expiredClock(), sleep: async () => {} }))
+      .rejects.toThrow(new RegExp(`Timed out.*missing "${escapeRegex(RACE_NAME)}"`));
+  });
+
+  it("waits while it queues and runs, then accepts its success; a run that never ends times out", async () => {
+    let calls = 0;
+    await expect(requireTestShards({
+      ...options(),
+      loadJobs: async () => [...rest(), ++calls === 1 ? race(null, "queued") : calls === 2 ? race(null, "in_progress") : race()],
+      ...steppedClock(),
+    })).resolves.toBeUndefined();
+    expect(calls).toBe(3);
+    await expect(requireTestShards({ ...options(), loadJobs: async () => [...rest(), race(null, "in_progress")], now: expiredClock(), sleep: async () => {} }))
+      .rejects.toThrow(new RegExp(`Timed out.*"${escapeRegex(RACE_NAME)}" in_progress`));
+  });
+
+  it("refuses a duplicate of it", async () => {
+    await expect(requireTestShards({ ...options(), loadJobs: async () => [...rest(), race(), race()], sleep: failAtOnce }))
+      .rejects.toThrow(/Duplicate required job: Advisory-lock race protocol/);
+  });
+});
+
 // #5222: `realdb-all` queued 37 minutes for a runner and ran 24 (PR #5176,
 // run 43902903981, 17 Nov 2026), past the old flat 45-minute wait, so
 // `verify` went red over a green run. The wait is now the runner-queue
@@ -392,7 +476,8 @@ describe("verify's real-database gate requires every shard (#4907, #5670)", () =
 // to the workflow, and `verify`'s own limit outlasts it.
 describe("verify's gate outwaits every job it awaits (#5222)", () => {
   const options = () => parseShardGateArgs(splitArgs(verifyGateStep().run.slice(GATE.length)));
-  const awaited = () => ["test-shard", "realdb-all", "typecheck", "lint", "build"].map((id) => workflow.jobs[id]);
+  // The gate's single jobs (`--job`) follow the first two; #5672 added the race protocol's.
+  const awaited = () => ["test-shard", "realdb-all", "typecheck", "lint", "build", RACE_PROTOCOL_JOB_ID].map((id) => workflow.jobs[id]);
   // The longest runner queue seen before an awaited job started.
   const OBSERVED_QUEUE_MINUTES = 37;
   // Checkout, install and `verify`'s own gates before it starts polling.
@@ -419,7 +504,7 @@ describe("verify's gate outwaits every job it awaits (#5222)", () => {
   });
 
   it("passes when a real-database shard queues 37 minutes and runs 24, as the one job did in run 43902903981", async () => {
-    const others = [...passed(), ...realdbPassed().slice(1), ...["typecheck", "lint", "build"].map((id) => ({ name: workflow.jobs[id].name, status: "completed", conclusion: "success" }))];
+    const others = [...passed(), ...realdbPassed().slice(1), ...singleJobsPassed()];
     let clock = 0;
     const minutes = () => clock / 60_000;
     await expect(requireTestShards({
@@ -475,6 +560,156 @@ describe("attempt-scoped GitHub jobs read", () => {
     await expect(getAttemptJobs({ ...options, fetchImpl: async () => ({ ok: false, status: 403 }) })).rejects.toThrow(/HTTP 403/);
     await expect(getAttemptJobs({ ...options, fetchImpl: async () => ({ ok: true, json: async () => ({ jobs: null }) }) })).rejects.toThrow(/invalid job list/);
     await expect(getAttemptJobs({ ...options, fetchImpl: async () => ({ ok: true, json: async () => ({ total_count: 1, jobs: [] }) }) })).rejects.toThrow(/incomplete page/);
+  });
+});
+
+// #5362: with a 110-minute wait the gate makes many calls, and one HTTP 5xx,
+// timeout or rate-limit refusal used to fail `verify`. These drive the real
+// API reader through an injected fetch and clock: never the network or the
+// calendar.
+describe("the gate rides out transient Actions API failures, and only those (#5362)", () => {
+  const context = { apiUrl: "https://api.github.com", repository: "club/repo", runId: "123", attempt: "1", token: "test-token" };
+  const headers = (values = {}) => new Headers(values);
+  const ok = (jobs = passed()) => ({ ok: true, status: 200, headers: headers(), json: async () => ({ total_count: jobs.length, jobs }) });
+  const failed = (status, values) => ({ ok: false, status, headers: headers(values) });
+  // A gate on an injected clock that its sleeps advance, reading through `fetchImpl`.
+  const gate = (fetchImpl, extra = {}) => {
+    const state = { clock: 0, sleeps: [], calls: 0, retries: 0 };
+    const promise = requireTestShards({
+      ...ALLOW,
+      now: () => state.clock,
+      sleep: async (ms) => { state.sleeps.push(ms); state.clock += ms; },
+      onRetry: () => { state.retries += 1; },
+      loadJobs: () => getAttemptJobs({ ...context, fetchImpl: async (...args) => { state.calls += 1; return fetchImpl(state, ...args); } }),
+      ...extra,
+    });
+    return { state, promise };
+  };
+
+  it("passes after one HTTP 502 followed by success", async () => {
+    const { state, promise } = gate((s) => (s.calls === 1 ? failed(502) : ok()));
+    await expect(promise).resolves.toBeUndefined();
+    expect(state.calls).toBe(2);
+    expect(state.retries).toBe(1);
+  });
+
+  it("retries a fetch timeout, a network failure, a body cut off, a 429 and a rate-limit 403", async () => {
+    const timeout = Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" });
+    const dropped = { ok: true, status: 200, headers: headers(), json: async () => { throw new TypeError("terminated"); } };
+    const firsts = [
+      () => { throw timeout; },
+      () => dropped,
+      () => { throw new TypeError("fetch failed"); },
+      () => failed(429),
+      () => failed(403, { "x-ratelimit-remaining": "0" }),
+      () => failed(403, { "retry-after": "30" }),
+      () => failed(503),
+    ];
+    for (const first of firsts) {
+      const { state, promise } = gate((s) => (s.calls === 1 ? first() : ok()));
+      await expect(promise, String(first)).resolves.toBeUndefined();
+      expect(state.retries, String(first)).toBe(1);
+    }
+  });
+
+  it("fails at once on a 403 that is not a rate limit, any other 4xx, and an invalid payload", async () => {
+    const answers = [
+      [() => failed(403), /HTTP 403/],
+      [() => failed(403, { "x-ratelimit-remaining": "42" }), /HTTP 403/],
+      [() => failed(401), /HTTP 401/],
+      [() => failed(404), /HTTP 404/],
+      [() => ({ ok: true, status: 200, headers: headers(), json: async () => ({ jobs: "none" }) }), /invalid job list/],
+      [() => ({ ok: true, status: 200, headers: headers(), json: async () => { throw new SyntaxError("Unexpected token"); } }), /not JSON/],
+      [() => { throw new TypeError("Invalid URL"); }, /Invalid URL/],
+    ];
+    for (const [answer, error] of answers) {
+      const { state, promise } = gate(() => answer());
+      await expect(promise).rejects.toThrow(error);
+      expect(state.calls, String(error)).toBe(1);
+      expect(state.sleeps, String(error)).toEqual([]);
+    }
+  });
+
+  it("fails a persistent rate-limit 403 after a bounded number of tries, with growing waits", async () => {
+    const { state, promise } = gate(() => failed(403, { "x-ratelimit-remaining": "0" }));
+    await expect(promise).rejects.toThrow(/HTTP 403/);
+    expect(state.calls).toBe(MAX_API_ATTEMPTS);
+    expect(state.sleeps).toEqual([5_000, 10_000, 20_000, 40_000, 60_000]);
+  });
+
+  it("waits as long as GitHub asks, from the answer's own headers", async () => {
+    const date = "Tue, 01 Dec 2026 21:00:00 GMT";
+    const reset = String(Date.parse(date) / 1000 + 600);
+    const { state, promise } = gate((s) => (s.calls === 1 ? failed(403, { "x-ratelimit-remaining": "0", "x-ratelimit-reset": reset, date }) : ok()));
+    await expect(promise).resolves.toBeUndefined();
+    expect(state.sleeps).toEqual([600_000]);
+    const asked = gate((s) => (s.calls === 1 ? failed(429, { "retry-after": "90" }) : ok()));
+    await expect(asked.promise).resolves.toBeUndefined();
+    expect(asked.state.sleeps).toEqual([90_000]);
+  });
+
+  it("falls back to the first backoff step when the asked wait is malformed", async () => {
+    for (const value of ["1.5", "-5", "soon"]) {
+      const { state, promise } = gate((s) => (s.calls === 1 ? failed(429, { "retry-after": value }) : ok()));
+      await expect(promise, value).resolves.toBeUndefined();
+      expect(state.sleeps, value).toEqual([5_000]);
+    }
+  });
+
+  it("never retries past the gate's overall wait", async () => {
+    // 1 + 1 + 5 minutes' wait; the API fails from minute 6 on, and the
+    // backoff (5 s, 10 s, 20 s, 40 s ...) would carry it past minute 7.
+    const waitMs = shardGateWaitMs({ maxQueueMinutes: 1, maxRunMinutes: 1 });
+    const { state, promise } = gate(
+      (s) => (s.clock < 6 * 60_000 ? ok(passed().slice(1)) : failed(500)),
+      { maxQueueMinutes: 1, maxRunMinutes: 1 },
+    );
+    await expect(promise).rejects.toThrow(/HTTP 500, and a retry in \d+ s would pass the gate's wait/);
+    expect(state.clock).toBeLessThan(waitMs);
+    // A Retry-After longer than what is left fails at once rather than outliving the gate.
+    const late = gate((s) => (s.calls === 1 ? failed(503, { "retry-after": String(200 * 60) }) : ok()));
+    await expect(late.promise).rejects.toThrow(/would pass the gate's wait/);
+    expect(late.state.sleeps).toEqual([]);
+  });
+
+  it("restarts a paginated read from page 1 after a failed page, never merging pages from two reads", async () => {
+    // 101 jobs over two pages; page 2 fails once. A merge of the failed read's
+    // page 1 with the retry's pages would count 201 jobs, or a stale job.
+    const pages = [];
+    let page2Calls = 0;
+    const fetchImpl = async (url) => {
+      const page = Number(url.searchParams.get("page"));
+      pages.push(page);
+      if (page === 2 && (page2Calls += 1) === 1) return failed(502);
+      const jobs = page === 1 ? Array.from({ length: 100 }, (_, i) => ({ name: `other ${i}`, status: "completed", conclusion: "success" })) : [shard(1)];
+      return { ok: true, status: 200, headers: headers(), json: async () => ({ total_count: 101, jobs }) };
+    };
+    const jobs = await retryTransientApiFailure(() => getAttemptJobs({ ...context, fetchImpl }), {
+      now: () => 0, sleep: async () => {}, deadline: 60_000, onRetry: () => {},
+    });
+    expect(pages).toEqual([1, 2, 1, 2]);
+    expect(jobs).toHaveLength(101);
+    expect(new Set(jobs.map((job) => job.name)).size).toBe(101);
+  });
+
+  it("refuses to retry without the gate's deadline, rather than retrying unbounded by the wait", async () => {
+    await expect(retryTransientApiFailure(async () => "jobs", { now: () => 0, sleep: async () => {} }))
+      .rejects.toThrow(/needs the gate's deadline/);
+  });
+
+  it("polls every 15 seconds for five minutes, then every minute, and lands its last poll on the wait's end", async () => {
+    expect(waitingGatePollIntervalMs(0)).toBe(15_000);
+    expect(waitingGatePollIntervalMs(5 * 60_000 - 1)).toBe(15_000);
+    expect(waitingGatePollIntervalMs(5 * 60_000)).toBe(60_000);
+    // Each read takes 7 s of the injected clock, so polls fall off the minute.
+    const { state, promise } = gate((s) => { s.clock += 7_000; return ok(passed().slice(1)); });
+    await expect(promise).rejects.toThrow(/Timed out/);
+    const waitMs = shardGateWaitMs(ALLOW);
+    // The last sleep ends on the wait's end; only that last read runs past it.
+    expect(state.clock - 7_000).toBe(waitMs);
+    // About one call a minute after the first five: far fewer than a flat 15 seconds' 440.
+    expect(state.calls).toBeLessThan(140);
+    expect(state.sleeps.filter((ms) => ms === 60_000).length).toBeGreaterThan(90);
   });
 });
 
@@ -541,6 +776,22 @@ describe("the gate for another matrix (--label/--count)", () => {
     expect(parseShardGateArgs(["--max-queue-minutes", "1", "--max-run-minutes", "1", "--upstream", "E2E app image", "--upstream", "E2E seeded database"]).upstream).toEqual(["E2E app image", "E2E seeded database"]);
   });
 
+  it("with four shards (#5671), passes only when shards 2, 3 and 4 all succeeded", () => {
+    const e4 = (index, status = "completed", conclusion = "success") => ({ name: `E2E shard (${index}/4)`, status, conclusion });
+    expect(classifyTestShardJobs([e4(2), e4(3), e4(4)], 4, "E2E shard", [], 2)).toEqual([]);
+    // Shard 1 green in the gate job plus 2 and 3 green is three of four: still waiting, never a pass.
+    expect(classifyTestShardJobs([e4(2), e4(3)], 4, "E2E shard", [], 2)).toEqual(["missing 4/4"]);
+    expect(classifyTestShardJobs([e4(2), e4(3), e4(4, "in_progress", null)], 4, "E2E shard", [], 2)).toEqual(["4/4 in_progress"]);
+    for (const conclusion of ["failure", "cancelled", "skipped", "timed_out"]) {
+      expect(() => classifyTestShardJobs([e4(2), e4(3), e4(4, "completed", conclusion)], 4, "E2E shard", [], 2)).toThrow(new RegExp(`4/4 completed as ${conclusion}`));
+    }
+    // A job still named for the old three-shard layout is refused, not ignored.
+    expect(() => classifyTestShardJobs([e4(2), e4(3), e4(4), e2e(3)], 4, "E2E shard", [], 2)).toThrow(/Unexpected E2E shard job name: E2E shard \(3\/3\)/);
+    // Nor is a matrix name GitHub never expanded, seen on a cancelled matrix job.
+    const unexpanded = { name: "E2E shard (${{ matrix.shard }}/4)", status: "completed", conclusion: "cancelled" };
+    expect(() => classifyTestShardJobs([e4(2), e4(3), e4(4), unexpanded], 4, "E2E shard", [], 2)).toThrow(/Unexpected E2E shard job name/);
+  });
+
   it("names the matrix in a timeout", async () => {
     let clock = 0;
     await expect(requireTestShards({
@@ -597,7 +848,7 @@ describe("Vitest shard partition on the actual repository", () => {
 
 // #4397: e2e.yml's two required checks run browsers themselves (shard 1, and
 // the multi-lodge project), wait for their inputs in a step rather than a
-// `needs:`, and `Playwright E2E` also gates shards 2 and 3. Pinned the way
+// `needs:`, and `Playwright E2E` also gates shards 2 to 4 (#5671). Pinned the way
 // `verify` is above: a change that lets one go green without its tests
 // passing must fail here, not on a merged pull request.
 describe("e2e.yml's required jobs, their shards and the run action", () => {
@@ -631,7 +882,7 @@ describe("e2e.yml's required jobs, their shards and the run action", () => {
   });
 
   it("runs shard 1 and the multi-lodge project with exactly their own settings", () => {
-    expect(e2e.jobs.playwright.env.E2E_SHARD).toBe("1/3");
+    expect(e2e.jobs.playwright.env.E2E_SHARD).toBe("1/4");
     expect(e2e.jobs.playwright.env.E2E_MULTI_LODGE).toBeUndefined();
     expect(runStep(e2e.jobs.playwright).with["playwright-args"]).toBeUndefined();
     expect(e2e.jobs["multi-lodge"].env.E2E_MULTI_LODGE).toBe("1");
@@ -639,17 +890,42 @@ describe("e2e.yml's required jobs, their shards and the run action", () => {
     expect(runStep(e2e.jobs["multi-lodge"]).with["playwright-args"]).toBe("--project=multi-lodge");
   });
 
-  it("Playwright E2E gates exactly shards 2 and 3, failing at once on an upstream failure", () => {
+  it("the image job ends at the upload on a pull request, so the shards that need it start then (#5675)", () => {
+    const steps = e2e.jobs["e2e-image"].steps;
+    const named = (name) => steps.find((step) => step.name === name);
+    const build = named("Build app image");
+    const upload = steps.find((step) => step.uses?.startsWith("actions/upload-artifact@"));
+    const exportCache = named("Export the layer cache");
+    // The export writes a cache only `main` can share; on a pull request it would only delay the shards.
+    expect(exportCache.if).toBe("steps.scope.outputs.needed != 'false' && github.event_name == 'push'");
+    expect(steps.indexOf(exportCache)).toBeGreaterThan(steps.indexOf(upload));
+    // It is all cache hits only while its build args are the build's own.
+    expect(exportCache.with["build-args"]).toBe(build.with["build-args"]);
+    // No builder teardown after the upload on a hosted runner; a self-hosted one, kept between jobs, still tears down.
+    expect(named("Set up Docker Buildx").with?.cleanup).toBe("${{ runner.environment != 'github-hosted' }}");
+    // Every later step carries the export's own condition, so no step follows the upload on a pull request.
+    // MUTATION: a step after the upload with `if: always()`, or one that runs on a pull request, fails here.
+    const later = steps.slice(steps.indexOf(upload) + 1);
+    expect(later.length).toBeGreaterThan(0);
+    for (const step of later) expect(step.if, step.name).toBe(exportCache.if);
+  });
+
+  it("Playwright E2E gates exactly shards 2 to 4, failing at once on an upstream failure", () => {
     const gateStep = e2e.jobs.playwright.steps.find((step) => step.run?.startsWith("node scripts/ci/require-test-shards.mjs"));
     expect(gateStep?.if).toBeUndefined();
     expect(gateStep?.["continue-on-error"]).toBeUndefined();
     expect(e2e.jobs.playwright.steps.indexOf(gateStep)).toBeGreaterThan(e2e.jobs.playwright.steps.indexOf(runStep(e2e.jobs.playwright)));
     const options = parseShardGateArgs(gateStep.run.replace("node scripts/ci/require-test-shards.mjs", "").match(/"[^"]*"|\S+/g).map((arg) => arg.replace(/^"|"$/g, "")));
-    expect(options).toMatchObject({ label: "E2E shard", count: 3, from: 2 });
+    // #5671: four shards. Every place that names the count says the same
+    // one, so the gate waits for exactly the matrix jobs that exist, and the
+    // jobs together run every shard from 1 to the count once.
+    expect(options).toMatchObject({ label: "E2E shard", count: 4, from: 2 });
+    const { count } = options;
     expect(options.upstream).toEqual(upstreamNames);
-    expect(shards.name).toBe("E2E shard (${{ matrix.shard }}/3)");
-    expect(shards.strategy.matrix.shard.map(Number)).toEqual([2, 3]);
-    expect(shards.env.E2E_SHARD).toBe("${{ matrix.shard }}/3");
+    expect(e2e.jobs.playwright.env.E2E_SHARD).toBe(`1/${count}`);
+    expect(shards.name).toBe(`E2E shard (${"${{ matrix.shard }}"}/${count})`);
+    expect(shards.strategy.matrix.shard.map(Number)).toEqual(Array.from({ length: count - 1 }, (_, i) => i + 2));
+    expect(shards.env.E2E_SHARD).toBe(`${"${{ matrix.shard }}"}/${count}`);
     expect(shards.if).toBeUndefined();
     expect(shards["continue-on-error"]).toBeUndefined();
     expect(shards.strategy["fail-fast"]).toBe("false");
@@ -850,5 +1126,18 @@ describe("the CONTRIBUTING.md gate-limits table matches the workflows (#5362)", 
       }
     }
     expect(checked).toBeGreaterThanOrEqual(3);
+  });
+
+  it("names the retry and poll constants by name, each declared in the gate's module, never restating a value", () => {
+    const start = contributing.indexOf("**A waiting gate rides out a brief Actions API outage");
+    expect(start, "the retry paragraph").toBeGreaterThan(-1);
+    const section = contributing.slice(start, contributing.indexOf("**The PR-body gates read", start));
+    // `GITHUB_TOKEN` is the token's name, not a constant.
+    const named = [...new Set([...section.matchAll(/`([A-Z][A-Z0-9_]+)`/g)].map((match) => match[1]))].filter((name) => name !== "GITHUB_TOKEN");
+    expect(named.length).toBeGreaterThanOrEqual(7);
+    const source = readFileSync(path.join(root, "scripts", "ci", "require-test-shards.mjs"), "utf8");
+    for (const name of named) expect(source, name).toMatch(new RegExp(`^(?:export )?const ${name} = `, "m"));
+    // A figure in seconds or tries would drift from the constants silently.
+    expect(section).not.toMatch(/\b\d+ (?:seconds?|tries|calls|minutes)\b/);
   });
 });

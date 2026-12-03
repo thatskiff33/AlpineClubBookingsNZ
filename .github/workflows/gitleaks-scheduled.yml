@@ -75,7 +75,7 @@ jobs:
         id: history
         env:
           GITLEAKS_SCAN_LABEL: every branch's history
-          GITLEAKS_LOG_OPTS: --diff-merges=first-parent --all
+          GITLEAKS_LOG_OPTS: --all
           GITLEAKS_REPORT_PATH: ${{ runner.temp }}/gitleaks-sweep/history.json
         run: bash scripts/ci/gitleaks-scan.sh git
 

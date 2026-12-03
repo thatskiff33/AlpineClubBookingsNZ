@@ -116,3 +116,7 @@
 # ordinary dependency updates need no Approve.
 /.github/workflows/**                           @thatskiff33
 /.npmrc                                         @thatskiff33
+# The required secret scan's scripts, range logic and rule set (#5673).
+/scripts/ci/gitleaks-*.sh                       @thatskiff33
+/.gitleaks.toml                                 @thatskiff33
+/.gitleaksignore                                @thatskiff33

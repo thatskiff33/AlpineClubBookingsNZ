@@ -1,0 +1,2 @@
+- **The browser test suite now runs in four parallel parts instead of three (#5671).**
+  Each pull request's single-lodge browser tests are now split four ways, so the slowest part, which decides when the `Playwright E2E` check finishes, runs about a quarter less of the suite. `Playwright E2E` still passes only when every part passes, and a new check proves every browser test still runs exactly once per run. The two-lodge job is unchanged: it already finishes before the slowest part. CI only; no behaviour changes for clubs.

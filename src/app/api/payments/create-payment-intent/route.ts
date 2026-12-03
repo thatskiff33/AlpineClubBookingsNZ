@@ -64,6 +64,7 @@ import { clubFormatValues } from "@/lib/club-format-server";
 import { resolveBookingMoneyPostingContext } from "@/lib/member-money/doors";
 import { BELOW_STRIPE_MINIMUM_MEMBER_BODY, BelowStripeMinimumError, chargeCurrencyRefusal, isLocalChargeRefusal, localChargeRefusal, stripeChargeCurrency, UNSUPPORTED_CHARGE_CURRENCY_MEMBER_MESSAGE as CURRENCY_REFUSED } from "@/lib/stripe-charge-currency";
 import { intentCurrencyDiffers } from "@/lib/additional-intent-currency";
+import { handPaidConfirmationToMember, intentAwaitsMember } from "@/lib/paid-booking-confirmation-owed";
 import { staleIntentAction } from "@/lib/stale-intent-action";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import {
@@ -698,10 +699,9 @@ export async function POST(request: NextRequest) {
       } else if ((reuseRefusal = await supersededIntentReuseRefusal(prisma, existingIntent)) !== null) {
         // #4300 (`INV-PAY-138`): never hand a superseded intent out again; mint fresh, or wait while it is paid.
         if (reuseRefusal === "wait") return NextResponse.json({ ...SUPERSEDED_PAYMENT_PROCESSING_BODY, creditElection }, { status: 409 });
-      } else if (
-        existingIntent.client_secret &&
-        existingIntent.status !== "canceled"
-      ) {
+      } else if (existingIntent.client_secret && existingIntent.status !== "canceled") {
+        // #5470 case (b): the member completes this intent themselves, so an officer's "do not notify" no longer holds for it.
+        if (intentAwaitsMember(existingIntent)) await handPaidConfirmationToMember(prisma, { stripePaymentIntentId: existingIntent.id });
         return NextResponse.json({
           clientSecret: existingIntent.client_secret,
           paymentIntentId: existingIntent.id,

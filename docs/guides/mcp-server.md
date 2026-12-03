@@ -723,7 +723,8 @@ request (both reach Stripe), marking a member's subscription paid by hand or
 reversing that (it emails the member a receipt and changes their booking
 prices; owner decision,
 [#5305](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/5305#issuecomment-7200981104)),
-all three `moves-money`, and the club's Finance setup (see
+all three `moves-money`, retiring a refund note Xero cannot find (it asks
+for a fresh sign-in), and the club's Finance setup (see
 [What stays on the website](#what-stays-on-the-website-and-why)). Card entry
 stays in the browser.
 

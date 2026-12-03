@@ -274,6 +274,8 @@ const tx = {
     update: (...args: unknown[]) => mocks.paymentUpdate(...args),
   },
   owedNotice: { createMany: (args: { data: unknown[] }) => mocks.owedNoticeCreateMany(args) },
+  // #5470: the settled intent's attempt row, read for an officer's "do not notify"; none withheld here.
+  paymentTransaction: { findUnique: async () => ({ paidConfirmationWithheld: false }) },
 };
 
 function makeStaggeredBooking() {

@@ -11,7 +11,6 @@ import { countBookingJournalEvents, isJournalEraBooking, readBookingJournalCharg
 import { memberMoneyApplicationTotals } from "@/lib/member-money/internal/application-state";
 import { bookingReceiptEventKey, readMergedDebtorBalances, receiptFactContext, type BookingReceiptDecision } from "@/lib/member-money/internal/booking-receipts";
 import { memberMoneyApplicationKeys } from "@/lib/member-money/internal/keys";
-import { MemberMoneyPlanError } from "@/lib/member-money/internal/plan";
 import type { BookingJournalContext } from "@/lib/member-money/internal/journal-activity";
 import { readBookingReceiptCensus, receiptPopulationPaymentIds } from "@/lib/member-money/internal/receipt-census";
 import { ORGANISER_SHARE_RECEIPT_REASON } from "@/lib/organiser-extra-state";
@@ -184,8 +183,10 @@ describe("M4b receipt hook: posting", () => {
     expect(b.db.rows("memberMoneyEvent", { kind: "RECEIPT" })).toEqual([]);
   });
 
-  it("refuses a card line whose transaction carries no capture identity", async () => {
-    expect(() => bookingReceiptEventKey({ id: "t", stripePaymentIntentId: null }, { id: "l", kind: "CARD_CAPTURE" })).toThrow(MemberMoneyPlanError);
+  // #5290: card money Stripe has no record of is still a receipt, keyed by its row, so a hand-back can be funded from it.
+  it("keys a card line by its intent, or by its row when the transaction names no intent", async () => {
+    expect(bookingReceiptEventKey({ id: "t", stripePaymentIntentId: "pi_1" }, { id: "l", kind: "CARD_CAPTURE" })).toBe(keys.capture("pi_1"));
+    expect(bookingReceiptEventKey({ id: "t", stripePaymentIntentId: null }, { id: "l", kind: "CARD_CAPTURE" })).toBe(keys.receipt("t", "l"));
     expect(bookingReceiptEventKey({ id: "t", stripePaymentIntentId: null }, { id: "l", kind: "BANK_RECEIPT" })).toBe(keys.receipt("t", "l"));
   });
 

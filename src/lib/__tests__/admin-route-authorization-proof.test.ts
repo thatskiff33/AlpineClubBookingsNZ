@@ -533,6 +533,12 @@ const REVIEWED_PERMISSION_DIVERGENCES: Divergence[] = [
     why: "STRICTER than the map, same reason as the PUT above: clearing a mapping stops that category's lines from sending.",
   },
   {
+    pathname: "/api/admin/xero/refund-notes/retire-not-found",
+    method: "GET",
+    gate: "finance:edit",
+    why: "STRICTER than the map (#5233, INV-PAY-172). The read asks Xero live for the connected organisation's name and tenant, which only the Retire dialog shows, to the Finance editor about to confirm it before retiring a refund-note link; the POST beside it does the retirement at finance:edit with a fresh sign-in.",
+  },
+  {
     pathname: "/api/admin/club-time-zone",
     method: "GET",
     gate: "Full Admin only",

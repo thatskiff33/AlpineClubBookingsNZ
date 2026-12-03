@@ -1126,8 +1126,9 @@ function deferred() {
  * Measured with `process.hrtime.bigint()`, never `Date.now()`: since #2481 every
  * test file runs with `Date` frozen, so a `Date.now()` deadline can never expire
  * — the poller would spin against PostgreSQL until the test was killed, with no
- * lock named. This file is not in the fast local gate; it runs in CI's required
- * `Migration drift check` job, so the failure would surface at its least useful.
+ * lock named. This file is not in the fast local gate; it runs in CI's
+ * `Advisory-lock race protocol` job (`advisory-lock-races`, which `verify`
+ * requires), so the failure would surface at its least useful.
  */
 const LOCK_POLL_TIMEOUT_MS = 5_000;
 

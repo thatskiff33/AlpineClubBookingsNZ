@@ -287,17 +287,40 @@ the original card (#5303). So does the **Return method** choice when moving a
 linked booking, and the offer's own sentence about where the money goes; where
 that one choice covers a card booking and a bank-transfer booking, it names
 both.
-For now, **Mark paid back** is refused on most of these tasks, because the
-payment has no card charge on record for the refund to be recorded against.
+Pay it and mark it paid back as above (#5290), noting the bank payment on the
+task, then record the refund in Xero against the change's credit note. In the
+club's books the money the member first paid shows in Stripe clearing with no
+Stripe payment to match it, so the clearing report lists it for the treasurer
+to match by hand.
+Once a change's refund task has been raised on such a booking, a later card
+payment is counted beside the first one, and marking the task paid back still
+works. Where no change's refund task came first, a cancellation's refund task
+on such a booking is one to check before paying: the money is recorded only
+when it is marked paid back, so dismissing it records nothing.
+Three limits remain:
 
-**Warning: an open task of this kind may already have been paid.** Because it
-cannot be closed, it still looks unpaid after someone has paid the member, and
-a second officer following "pay it and mark it paid back" above would pay the
-member twice. Before paying one, check Xero and the club's bank account for a
-refund already sent for that booking. After paying, record the refund in Xero
-against the change's credit note, tell the other finance officers (the
-booking, the amount and the date paid) and your club administrator, and leave
-the task open until #5290 lets you close it.
+- A refund task raised before this release, and a cancellation's task to
+  check, has no record of the money it is for until it is closed, so the
+  first sentence above does not hold for it: if the booking takes a card
+  payment before the task is closed, marking it paid back can be refused, or
+  the refund can be recorded against the new payment. Close such tasks before
+  the booking takes another card payment
+  ([#5665](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/5665)).
+
+- If such a booking takes another payment (a card payment, or a credit release
+  paid in Xero) before any refund task is raised on it, the app counts only
+  that later payment as paid, so it offers too small a refund on a later
+  change ([#5665](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/5665)).
+  Check any refund on such a booking against Xero before paying it.
+- Cancelling such a booking with the refund as account credit is refused
+  ([#5661](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/5661)),
+  and so is settling an edit review on it as account credit. Refund it by bank
+  transfer instead.
+
+**A task raised before this release may already have been paid.** Until now
+this guide said to pay such a task and leave it open. Check the task's note,
+Xero and the bank first; if it was paid, just mark it paid back without paying
+again, and note the bank payment (date and reference) on the task.
 
 While such a task is open, its amount counts as already promised back. A later
 change or a cancellation of the same booking refunds only what is left of the
@@ -590,7 +613,7 @@ note by hand as well: Xero would then have two.
 
 A voided note the app cannot match to a single refund (an older note that
 covered several refunds at once, or one whose amount it cannot read) appears on
-**Stuck States** under **Voided bank refund notes to answer**
+**Stuck States** under **Voided or retired bank refund notes to answer**
 ([guide](stuck-states.md#pick-the-refund-a-voided-bank-refund-note-recorded)).
 Press **Pick the refund**, choose which of the payment's bank refunds the note
 recorded, and the app takes that refund back out of the records exactly as it

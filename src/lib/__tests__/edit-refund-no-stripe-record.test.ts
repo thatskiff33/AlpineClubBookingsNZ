@@ -31,10 +31,10 @@ vi.mock("@/lib/cancellation", async (importOriginal) => ({
 }));
 
 const { applyPaymentAdjustments } = await import("@/lib/booking-modify-settlement");
-const { calculateFullReductionSettlementOptions, calculateModificationSettlementOptions, editRefundHasCardToReturnTo, fullReductionLockedReads } = await import("@/lib/booking-modify-settlement-options");
+const { calculateFullReductionSettlementOptions, calculateModificationSettlementOptions, fullReductionLockedReads } = await import("@/lib/booking-modify-settlement-options");
 const { noReductionAgainstUnpaidAsk } = await import("@/lib/additional-ask-reduction");
 const { editRefundBankTransferPayee, editRefundGoesBackByHand } = await import("@/lib/edit-refund-hand-back");
-const { paymentHasRefundableCardIntent, readRefundableCardIntentId } = await import("@/lib/refundable-card-intent");
+const { bookingHasCardToRefund, paymentHasRefundableCardIntent, readRefundableCardIntentId } = await import("@/lib/refundable-card-intent");
 const { editRefundHandBackReason } = await import("@/lib/manual-refund-task-copy");
 const { bookingModifiedRefundSentence } = await import("@/lib/booking-modified-email-copy");
 
@@ -165,12 +165,12 @@ describe("the intent a card refund is owed against", () => {
 
 describe("whether an edit's reduction has a card to go back to", () => {
   it("no payment row: no", async () => {
-    expect(await editRefundHasCardToReturnTo(tx, { payment: null, organiserSettled: false, parentBookingId: null })).toBe(false);
+    expect(await bookingHasCardToRefund(tx, { payment: null, organiserSettled: false, parentBookingId: null })).toBe(false);
   });
 
   it("a joiner the organiser paid for by card: yes, without asking after the joiner's own mirror", async () => {
     const child = cardPaidBooking({}, { organiserSettled: true, parentBookingId: "organiser_booking" });
-    expect(await editRefundHasCardToReturnTo(tx, child)).toBe(true);
+    expect(await bookingHasCardToRefund(tx, child)).toBe(true);
     expect(paymentFindUnique).not.toHaveBeenCalled();
   });
 });
@@ -197,7 +197,7 @@ describe("what the edit quote names as the money-back route", () => {
     // Even one carrying a stale intent: there is no card to return to.
     const booking = cardPaidBooking({ source: PaymentSource.INTERNET_BANKING, stripePaymentIntentId: "pi_stale" });
     expect(await quoteOptions(booking)).toMatchObject({ requiresSettlementMethod: true, refundByBankTransfer: true });
-    expect(await editRefundHasCardToReturnTo(tx, booking)).toBe(false);
+    expect(await bookingHasCardToRefund(tx, booking)).toBe(false);
     expect(paymentFindUnique).not.toHaveBeenCalled();
   });
 
@@ -225,7 +225,7 @@ describe("what the edit quote names as the money-back route", () => {
 
 describe("a card-paid booking's $50 reduction", () => {
   it("MUTATION: with no Stripe record, promises the card nothing and is the treasurer's to send back", async () => {
-    // Drop `editRefundHasCardToReturnTo` from `hasSucceededPayment` and this
+    // Drop `bookingHasCardToRefund` from `hasSucceededPayment` and this
     // owes the card $50 that no debt row can ever stand behind.
     const result = await adjust(cardPaidBooking(), -5_000);
 

@@ -25,6 +25,7 @@ import { providerAmountToCents } from "@/lib/money-provider-amount";
 import type { XeroInvoiceEmailInstruction } from "@/lib/xero-invoice-email-instruction";
 import { xeroSyncErrorFields } from "@/lib/xero-sync-error-text";
 import { REFUND_REQUEST_CREDIT_NOTE_ROLE } from "@/lib/refund-request-credit-note";
+import { keepRetiredModificationNote } from "@/lib/xero-missing-refund-note";
 import { isClosedByCreditSpentOutsideApp } from "@/lib/xero-operation-resolution";
 import { outcomeWriteGuard, refusedOutcomeWrite, type XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
 import { successAfterResolutionAlert } from "@/lib/xero-success-after-resolution-alert";
@@ -675,9 +676,8 @@ async function normalizePaymentRefundLinkWithClient(
   client: Prisma.TransactionClient,
   link: XeroObjectLinkInput
 ): Promise<XeroObjectLinkInput> {
-  if (link.localModel !== "Payment") {
-    return link;
-  }
+  // #5233 (`INV-PAY-172`): a modification note's link an operator retired stays retired.
+  if (link.localModel !== "Payment") return keepRetiredModificationNote(client, link);
 
   // #4347 (`INV-ADDPAY-041`): an account-credit note is judged by the same rule,
   // locking only its own row. No pointer, no sibling, and no Payment row here.

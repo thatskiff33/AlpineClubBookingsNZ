@@ -61,6 +61,8 @@ vi.mock("@/lib/payment-transactions", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/payment-transactions")),
   planStripeRefundAllocation: mockPlanStripeRefundAllocation,
   refundPaymentTransactions: h.refundPaymentTransactions,
+  // #5290 (PR #5650 review): the raise's intentless-row writer; the realdb suites prove what it writes.
+  seedUnevidencedCardCapture: vi.fn(async () => null),
 }));
 // #4516 (M4d): the hand-back's R05 is the journal's (`member-money-refunds.realdb.test.ts` proves R05); here, that the raise asks for it.
 vi.mock("@/lib/member-money/doors", async (importOriginal) => ({
@@ -686,7 +688,7 @@ describe("an internet-banking reduction asks the treasurer to send it back (D-38
   });
 
   it("MUTATION (#5212, INV-PAY-160): a card payment with no Stripe record goes the same way - one task, no card refund owed or asked", async () => {
-    // Drop `editRefundHasCardToReturnTo` from the settlement and this reserves a
+    // Drop `bookingHasCardToRefund` from the settlement and this reserves a
     // card refund the payment has no intent for, with no task and the card wording.
     const loaded = booking({ payment: { ...booking().payment, stripePaymentIntentId: null } });
     const client = tx(loaded);

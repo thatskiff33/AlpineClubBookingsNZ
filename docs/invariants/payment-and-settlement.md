@@ -4511,12 +4511,13 @@ edit's card refund debt).
   refund them by bank transfer. No card refund is promised: the journal's only
   refund payable (R05) is the task's own, no recovery row is written and
   Stripe is not asked. Xero records a refund not made through Stripe.
-- **One read decides it.** `readRefundableCardIntentId`
+- **One rule decides it.** `bookingHasCardToRefund`
   (`src/lib/refundable-card-intent.ts`) answers the settlement
   (`editReductionRefundsToCard`, in `applyPaymentAdjustments` under the
-  door's locks, and the quote's `refundByBankTransfer` label) and the debt's
-  writer (`enqueueLedgerRefundRecovery`), so they cannot disagree about a
-  payment none has changed.
+  door's locks, and the quote's `refundByBankTransfer` label). The debt's
+  writer (`enqueueLedgerRefundRecovery`) reads the intent that rule is built
+  on (`readRefundableCardIntentId`), so they cannot disagree about a payment
+  none has changed.
 - **A reserve that cannot write its debt rolls the edit back.**
   `reserveBookingModificationCardRefund` lets no edit stand on
   `NoRefundPaymentIntentError`: a refund payable is posted only with its
@@ -4526,9 +4527,7 @@ edit's card refund debt).
   reduction taken as account credit is still credit. A price increase is not
   read.
 - Entries posted before this rule are not rewritten.
-- **Limit.** Marking that task paid is refused where the payment has no
-  captured ledger row or the journal holds the booking: neither can yet record
-  card money going back with no Stripe capture.
+- Marking that task paid back: `INV-PAY-171`.
 - No new lock, key or order (`INV-LOCK-001` through `INV-LOCK-003`).
 - Proven by `edit-refund-no-stripe-record.test.ts`,
   `organiser-child-refund-edit.test.ts`,
@@ -4848,6 +4847,75 @@ organiser's extra invoice), **`INV-LOCKOUT-073`** (the notify choice).
   `booking-change-invoice-email.test.ts`, `xero-supplementary-invoices.test.ts`,
   `booking-modified-email-money.test.ts`, `booking-ib-change-invoice-card.test.tsx`
   and `booking-supplementary-invoice-identities.test.ts`.
+
+## INV-PAY-171
+
+**Related: `INV-PAY-160`** (the hand-back it closes), **`INV-PAY-117`** (the
+edit's by-hand refund).
+
+- **A by-hand refund on a card payment with no card to refund closes by Mark
+  paid back, and shows once in each record** (#5290, owner decision of 22 Nov
+  2026): an edit's or a cancellation's hand-back, and a guest removal's, date
+  change's or batch edit's account credit. `bookingHasCardToRefund` alone says
+  there is no card.
+- **The payment.** `seedUnevidencedCardCapture`, the one writer, records a
+  succeeded card payment with no captured rows as one captured intentless row,
+  under the Payment lock. An edit hand-back's raise calls it, so a later
+  card capture counts beside it; the close takes the refund off non-card rows
+  first. An allocation given a journal context (every hand-back close passes
+  one) calls it for older tasks, an edit taken as account credit and a
+  cancellation's part to check, whose dismissal records no money; a caller
+  passing none is refused.
+- **The journal.** Its receipt posts with it, keyed by the row, in Stripe
+  clearing for matching. Its first poster collects what the charge still owes;
+  R14 is funded from the rest. An allocation catches receipts up only where
+  such a row exists.
+- **The booking ledger.** The completion posts one `BANK_REFUND` line where
+  the raise recorded no card (`readNoCardRefundAtRaise`), whatever was
+  captured since. A dispute-held hand-back recorded a card: none. Older tasks
+  read the live rule.
+- **Limits.** The receipt is dated when the row is written. A card captured
+  before a hand-back's raise, or a rowless task's close (older, part to
+  check), drops that money from the recount (#5665). Account
+  credit refuses there for a cancellation (#5661) and an edit review.
+- No new lock, key or order (`INV-LOCK-001` through `INV-LOCK-003`).
+- Proven by `edit-hand-back-no-stripe-record.test.ts`,
+  `member-money-receipts.test.ts`, `member-money-capture-writer-census.test.ts`,
+  `modification-refund-prepersist.realdb.test.ts` and
+  `dispute-loss-hand-backs.realdb.test.ts`.
+
+## INV-PAY-172
+
+**Related:** **`INV-ADDPAY-041`** (a void is terminal; `judgeRefundNoteWrite`),
+**`INV-LOCK-002`** (Payment, then the link), **`INV-INT-003`** (no provider
+call in a transaction).
+
+- **Only an operator retires a refund-note link whose note Xero cannot find**
+  (#5233, owner decision 18 Nov 2026), never a sync or report. **Sync from
+  Xero now** lists such a note (either role on the booking's payment); Finance
+  edit retires it after a fresh sign-in (`retireRefundNoteXeroCannotFind`).
+- **The operator confirms the organisation**: confirm stays off until they
+  tick that the named, connected organisation is the club's. The retirement
+  refuses unless the tenant still equals the one confirmed and one live read
+  there answers not found. Finish recount after a reconnect may confirm
+  another tenant, on the same read.
+- **It is recorded as a void, by the void's code.** `creditNoteReadingLinks`
+  and the shared second pass (`refundLinksForUncoveredPayments`) pick the
+  links, not #4347's account-credit ones; `writeCreditNoteLinks` writes them
+  DELETED; then `recountAfterCreditNoteReading`. Each carries
+  `retiredNotFoundInXero`. Every #4162 sentence about such a note says it was
+  retired because Xero does not hold it, never voided
+  (`bankRefundVoidNoteEnded`). No new lock key.
+- **It is final**: a later live reading leaves a marked link retired; the app
+  has no undo. A sync passes over the note, or offers Finish recount.
+- Each attempt reaching the retirement writes an important `xero` audit row: ids, role, counted cents,
+  both tenants on a Finish recount after a reconnect, and the totals and cover
+  before and after of the operator's payment and each other payment whose
+  figures moved or that only the recount reached (no earlier figures).
+- Proven by `xero-refund-note-not-found.realdb.test.ts` (against the void
+  twin), `xero-refund-note-not-found-route.test.ts`, `xero-sync-now.test.ts`,
+  `bank-refund-void-follow-up.test.ts`, `bank-refund-void-answer.test.ts`,
+  `xero-resolve-refund-note.test.ts` and `bank-refund-void-list-intros.test.tsx`.
 
 ## INV-PAY-173
 

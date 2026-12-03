@@ -40,6 +40,11 @@ vi.mock("@/lib/prisma", () => {
       paymentRecoveryOperation: {
         findFirst: vi.fn().mockResolvedValue(null),
       },
+      // #5470 case (b): handing the member an intent that waits on them clears
+      // an officer's "do not notify" on its row; no row carries one here.
+      paymentTransaction: {
+        updateMany: vi.fn().mockResolvedValue({ count: 0 }),
+      },
       // #3638: the mint attaches its intent under lock(1), re-reading the
       // payment's source first; nothing here has switched to Internet Banking.
       $transaction: vi.fn(async (fn: (tx: unknown) => unknown) =>
@@ -130,6 +135,7 @@ const mockPrisma = prisma as unknown as {
     findUnique: ReturnType<typeof vi.fn>;
     upsert: ReturnType<typeof vi.fn>;
   };
+  paymentTransaction: { updateMany: ReturnType<typeof vi.fn> };
 };
 
 const mockAuth = auth as ReturnType<typeof vi.fn>;
@@ -301,6 +307,11 @@ describe("issue #1641: card booking with applied credit pays the effective amoun
     // Reused, not re-minted, and not superseded.
     expect(mockStripeCreatePaymentIntent).not.toHaveBeenCalled();
     expect(mocks.queueSupersededPrimaryIntentCancellations).not.toHaveBeenCalled();
+    // #5470 case (b): the member completes this intent, so its row's "do not notify" is cleared.
+    expect(mockPrisma.paymentTransaction.updateMany).toHaveBeenCalledWith({
+      where: { stripePaymentIntentId: "pi_existing", paidConfirmationWithheld: true },
+      data: { paidConfirmationWithheld: false },
+    });
   });
 
   it("supersedes a legacy full-price intent and re-mints at the effective price", async () => {

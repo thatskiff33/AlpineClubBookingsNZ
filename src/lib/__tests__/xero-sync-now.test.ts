@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 const h = vi.hoisted(() => ({
-  member: vi.fn(), booking: vi.fn(), bookings: vi.fn(), payments: vi.fn(), credits: vi.fn(), slices: vi.fn(), subscriptions: vi.fn(), links: vi.fn(),
+  member: vi.fn(), booking: vi.fn(), bookings: vi.fn(), payments: vi.fn(), credits: vi.fn(), slices: vi.fn(), subscriptions: vi.fn(), links: vi.fn(), allocations: vi.fn(), refundLinks: vi.fn(),
   contact: vi.fn(), invoice: vi.fn(), note: vi.fn(), connected: vi.fn(), enabled: vi.fn(), cron: vi.fn(),
   getInvoices: vi.fn(), getCreditNotes: vi.fn(), getInvoice: vi.fn(),
 }));
@@ -9,7 +9,10 @@ vi.mock("@/lib/prisma", () => ({ prisma: {
   member: { findUnique: h.member }, booking: { findUnique: h.booking, findMany: h.bookings },
   payment: { findMany: h.payments }, memberCredit: { findMany: h.credits }, memberCreditNoteAllocation: { findMany: h.slices },
   memberSubscription: { findMany: h.subscriptions },
-  bookingModification: { findMany: async () => [] }, manualRefundTask: { findMany: async () => [] }, xeroObjectLink: { findMany: h.links },
+  bookingModification: { findMany: async () => [] }, manualRefundTask: { findMany: async () => [] },
+  // The booking's linked documents, its allocation links, and its payment's refund-note links, by query shape.
+  xeroObjectLink: { findMany: (args: { where: { xeroObjectType?: unknown; localModel?: unknown } }) =>
+    args.where.xeroObjectType === "ALLOCATION" ? h.allocations(args) : args.where.localModel === "Payment" ? h.refundLinks(args) : h.links(args) },
 } }));
 vi.mock("@/lib/admin-modules", () => ({ isEffectiveModuleEnabled: h.enabled }));
 vi.mock("@/lib/xero-token-store", () => ({ isXeroConnected: h.connected }));
@@ -17,20 +20,22 @@ vi.mock("@/lib/club-format-server", () => ({ clubFormatValues: async () => CLUB_
 vi.mock("@/lib/xero-api-client", () => ({ callXeroApi: (fn: () => unknown) => fn(), getAuthenticatedXeroClient: async () => ({ tenantId: "test", xero: { accountingApi: { getInvoices: h.getInvoices, getCreditNotes: h.getCreditNotes, getInvoice: h.getInvoice } } }) }));
 vi.mock("@/lib/xero-inbound/contact", () => ({ reconcileXeroContact: h.contact }));
 vi.mock("@/lib/xero-inbound/invoice", () => ({ reconcileXeroInvoice: h.invoice }));
-vi.mock("@/lib/xero-inbound/credit-note", () => ({ reconcileXeroCreditNote: h.note }));
+vi.mock("@/lib/xero-inbound/credit-note", () => ({ reconcileXeroCreditNote: h.note, XeroCreditNoteNotFoundError: class extends Error { constructor(readonly creditNoteId: string) { super("not found"); } } }));
 vi.mock("@/lib/xero-cron-runner", () => ({ runXeroInboundCronCycle: h.cron }));
-import { syncBookingFromXeroNow, syncMemberFromXeroNow, syncClubFromXeroNow } from "@/lib/xero-sync-now";
+import { syncBookingFromXeroNow, syncMemberFromXeroNow, syncClubFromXeroNow, XeroSyncNowError, xeroSyncNowRefusal } from "@/lib/xero-sync-now";
+import { XeroCreditNoteNotFoundError } from "@/lib/xero-inbound/credit-note";
+import { REFUND_NOTE_LINK_ROLES } from "@/lib/xero-refund-note-status";
 const CONTACT = "44320000-0000-4000-8000-000000000001";
 describe("sync-now uses only the existing inbound entry points", () => {
   beforeEach(() => {
     h.enabled.mockResolvedValue(true); h.connected.mockResolvedValue(true);
     h.member.mockResolvedValue({ xeroContactId: CONTACT });
     h.booking.mockResolvedValue({ memberId: "member", payment: { id: "payment", xeroInvoiceId: "booking-invoice" } });
-    for (const query of [h.bookings, h.payments, h.credits, h.slices, h.subscriptions, h.links]) query.mockResolvedValue([]);
+    for (const query of [h.bookings, h.payments, h.credits, h.slices, h.subscriptions, h.links, h.allocations, h.refundLinks]) query.mockResolvedValue([]);
     h.contact.mockResolvedValue({ backfilledFields: 0 }); h.invoice.mockResolvedValue({ handled: true }); h.note.mockResolvedValue({ mirrorFailed: false });
     h.getInvoices.mockResolvedValue({ body: { invoices: [{ invoiceID: "invoice" }] } });
     h.getCreditNotes.mockResolvedValue({ body: { creditNotes: [{ creditNoteID: "note" }] } });
-    h.getInvoice.mockResolvedValue({ body: { invoices: [{ creditNotes: [{ creditNoteID: "current-note" }] }] } });
+    h.getInvoice.mockResolvedValue({ body: { invoices: [{ invoiceID: "booking-invoice", creditNotes: [{ creditNoteID: "current-note" }] }] } });
   });
   it("reads the contact's full documents and invokes the scheduled handlers without a club cycle", async () => {
     await syncMemberFromXeroNow("member");
@@ -59,7 +64,7 @@ describe("sync-now uses only the existing inbound entry points", () => {
     expect(h.subscriptions).toHaveBeenCalledWith(expect.objectContaining({ where: { memberId: "member" } }));
   });
   it("includes previously linked notes when Xero omits a removed invoice allocation", async () => {
-    h.links.mockResolvedValueOnce([]).mockResolvedValueOnce([{ metadata: { creditNoteId: "historical-note" } }]);
+    h.allocations.mockResolvedValueOnce([{ metadata: { creditNoteId: "historical-note" } }]);
     await syncBookingFromXeroNow("booking");
     expect(h.getInvoice).toHaveBeenCalledWith("test", "booking-invoice");
     expect(h.invoice).toHaveBeenCalledWith("booking-invoice", CLUB_FORMAT_TEST);
@@ -68,7 +73,7 @@ describe("sync-now uses only the existing inbound entry points", () => {
   });
   it("refreshes an unallocated refund note that the invoice does not list", async () => {
     h.booking.mockResolvedValue({ memberId: "member", payment: { id: "payment", xeroInvoiceId: null, xeroRefundCreditNoteId: "refund-note" } });
-    h.links.mockResolvedValueOnce([{ xeroObjectId: "linked-note", xeroObjectType: "CREDIT_NOTE" }]).mockResolvedValueOnce([]);
+    h.links.mockResolvedValueOnce([{ xeroObjectId: "linked-note", xeroObjectType: "CREDIT_NOTE" }]);
     await syncBookingFromXeroNow("booking");
     expect(h.note.mock.calls.map((call) => call[0])).toEqual(["linked-note", "refund-note"]);
     expect(h.invoice).not.toHaveBeenCalled();
@@ -92,5 +97,100 @@ describe("sync-now uses only the existing inbound entry points", () => {
     h.cron.mockResolvedValue({ skipped: true, message: "A sync is already running." });
     expect(await syncClubFromXeroNow()).toMatchObject({ message: "A sync is already running." });
     expect(h.cron).toHaveBeenCalledWith();
+  });
+});
+
+describe("missing refund notes (#5233)", () => {
+  const refundLink = (role: string, id: string, extra: Record<string, unknown> = {}) => ({
+    xeroObjectId: id, xeroObjectNumber: `CN-${id}`, role, active: true, metadata: { total: 25 }, ...extra,
+  });
+  beforeEach(() => {
+    h.enabled.mockResolvedValue(true); h.connected.mockResolvedValue(true);
+    h.booking.mockResolvedValue({ memberId: "member", payment: { id: "payment" } });
+    for (const query of [h.bookings, h.payments, h.credits, h.slices, h.subscriptions, h.links, h.allocations, h.refundLinks]) query.mockReset().mockResolvedValue([]);
+    h.note.mockReset().mockImplementation(async (id: string) => {
+      if (id === "missing") throw new XeroCreditNoteNotFoundError(id);
+      return { mirrorFailed: false };
+    });
+  });
+  it.each(REFUND_NOTE_LINK_ROLES)("collects %s and continues syncing other notes", async (role) => {
+    h.links.mockResolvedValue([{ xeroObjectId: "missing", xeroObjectType: "CREDIT_NOTE", role }, { xeroObjectId: "live", xeroObjectType: "CREDIT_NOTE", role }]);
+    h.refundLinks.mockResolvedValue([refundLink(role, "missing"), refundLink(role, "live")]);
+    expect(await syncBookingFromXeroNow("booking")).toMatchObject({ missingRefundNotes: [
+      { creditNoteId: "missing", number: "CN-missing", role, paymentId: "payment", countedCents: 2500, recountOwed: false },
+    ] });
+    expect(h.note).toHaveBeenCalledWith("live");
+  });
+  it("passes over a note an officer already retired, which a later sync still finds through its other links", async () => {
+    const retired = { retiredNotFoundInXero: { tenantId: "t", organisationName: "Club", actorId: "officer", recounted: true } };
+    // The retired note's modification link and allocation still name it; its refund link is inactive and recounted.
+    h.links.mockResolvedValue([{ xeroObjectId: "missing", xeroObjectType: "CREDIT_NOTE", role: "MODIFICATION_CREDIT_NOTE" }]);
+    h.refundLinks.mockResolvedValue([refundLink("REFUND_CREDIT_NOTE", "missing", { active: false, metadata: { total: 25, ...retired } })]);
+    expect(await syncBookingFromXeroNow("booking")).toMatchObject({ missingRefundNotes: [] });
+  });
+  it("offers to finish a retirement whose recount did not finish", async () => {
+    const retired = { retiredNotFoundInXero: { tenantId: "t", organisationName: "Club", actorId: "officer", recounted: false } };
+    h.refundLinks.mockResolvedValue([refundLink("REFUND_CREDIT_NOTE", "missing", { active: false, metadata: { total: 25, ...retired } })]);
+    expect(await syncBookingFromXeroNow("booking")).toMatchObject({ missingRefundNotes: [{ creditNoteId: "missing", recountOwed: true }] });
+  });
+  it("still fails on a missing note nobody linked to this payment or retired", async () => {
+    h.links.mockResolvedValue([{ xeroObjectId: "missing", xeroObjectType: "CREDIT_NOTE", role: "MODIFICATION_CREDIT_NOTE" }]);
+    await expect(syncBookingFromXeroNow("booking")).rejects.toThrow("not found");
+  });
+  it("names an invoice Xero cannot find and still lists the booking's missing refund note", async () => {
+    h.booking.mockResolvedValue({ memberId: "member", payment: { id: "payment", xeroInvoiceId: "gone-invoice" } });
+    h.getInvoice.mockRejectedValueOnce(Object.assign(new Error("Not Found"), { response: { statusCode: 404 } }));
+    h.refundLinks.mockResolvedValue([refundLink("REFUND_CREDIT_NOTE", "missing")]);
+    const result = await syncBookingFromXeroNow("booking");
+    expect(result).toMatchObject({ missingInvoiceIds: ["gone-invoice"], missingRefundNotes: [{ creditNoteId: "missing" }] });
+    expect(result.message).toContain("Xero has no such invoice");
+    expect(h.invoice).not.toHaveBeenCalled();
+  });
+  it("hands an AI app connection a message that carries no Xero id, naming notes and invoices by number (review B)", async () => {
+    const { projectForConnection } = await import("@/lib/connection-projection");
+    const { XERO_SYNC_NOW_RECORD_CONNECTION_SHAPE } = await import("@/lib/connection-shapes/finance-xero-sync");
+    h.booking.mockResolvedValue({ memberId: "member", payment: { id: "payment", xeroInvoiceId: "gone-invoice-guid" } });
+    h.links.mockResolvedValue([{ xeroObjectId: "numbered-invoice-guid", xeroObjectNumber: "INV-0042", xeroObjectType: "INVOICE", role: "PRIMARY_INVOICE" }]);
+    const notFound = Object.assign(new Error("Not Found"), { response: { statusCode: 404 } });
+    h.getInvoice.mockRejectedValueOnce(notFound).mockRejectedValueOnce(notFound);
+    const owed = { retiredNotFoundInXero: { tenantId: "t", organisationName: "Club", actorId: "officer", recounted: false } };
+    h.refundLinks.mockResolvedValue([
+      refundLink("REFUND_CREDIT_NOTE", "numbered-note-guid"),
+      refundLink("REFUND_CREDIT_NOTE", "unnumbered-note-guid", { xeroObjectNumber: null }),
+      refundLink("REFUND_REQUEST_CREDIT_NOTE", "owed-note-guid", { active: false, metadata: { total: 25, ...owed } }),
+    ]);
+    h.note.mockImplementation(async (id: string) => { throw new XeroCreditNoteNotFoundError(id); });
+    const shaped = projectForConnection(await syncBookingFromXeroNow("booking"), XERO_SYNC_NOW_RECORD_CONNECTION_SHAPE) as { message: string };
+    expect(shaped.message).toContain("Xero has no such note for 2 refund-note link(s): CN-numbered-note-guid, a refund note with no number. Check");
+    // D(4): a retired link whose recount is owed gets the finish-recount wording, not the retire one.
+    expect(shaped.message).toContain("1 retired refund-note link(s) still need their refunded total and cover recounted: CN-owed-note-guid. Use Finish recount.");
+    expect(shaped.message).toContain("Xero has no such invoice for 2 linked invoice(s): INV-0042, an invoice with no number;");
+    for (const id of ["gone-invoice-guid", "numbered-invoice-guid", "unnumbered-note-guid"]) expect(JSON.stringify(shaped)).not.toContain(id);
+  });
+  it("still fails on an invoice read error other than not found", async () => {
+    h.booking.mockResolvedValue({ memberId: "member", payment: { id: "payment", xeroInvoiceId: "invoice" } });
+    h.getInvoice.mockRejectedValueOnce(Object.assign(new Error("Server error"), { response: { statusCode: 500 } }));
+    await expect(syncBookingFromXeroNow("booking")).rejects.toThrow("Server error");
+  });
+  it("still fails member sync on a missing note", async () => {
+    h.member.mockResolvedValue({ xeroContactId: CONTACT });
+    h.contact.mockResolvedValue({ backfilledFields: 0 });
+    h.getInvoices.mockResolvedValue({ body: { invoices: [] } });
+    h.getCreditNotes.mockResolvedValue({ body: { creditNotes: [{ creditNoteID: "missing" }] } });
+    await expect(syncMemberFromXeroNow("member")).rejects.toThrow("not found");
+  });
+});
+
+describe("xeroSyncNowRefusal: the answer a sync-now route or the retirement beside it gives (#5233)", () => {
+  it("passes a sync-now refusal's own sentence and status through", () => {
+    expect(xeroSyncNowRefusal(new XeroSyncNowError("Xero has this note; use Sync from Xero now.", 409), "Could not retire the link."))
+      .toEqual({ message: "Xero has this note; use Sync from Xero now.", status: 409 });
+  });
+  it("answers a handled Xero failure with Xero's guidance and status", () => {
+    expect(xeroSyncNowRefusal(Object.assign(new Error("limit"), { name: "XeroDailyLimitError" }), "Could not retire the link."))
+      .toEqual({ message: "Xero daily API limit reached. Please try again tomorrow.", status: 429 });
+  });
+  it("answers anything else with the caller's fallback as a 500, never the raw error", () => {
+    expect(xeroSyncNowRefusal(new Error("connect ECONNREFUSED"), "Could not retire the link.")).toEqual({ message: "Could not retire the link.", status: 500 });
   });
 });

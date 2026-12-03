@@ -12,6 +12,10 @@ vi.mock("@/lib/booking-payment-state", () => ({ savedCardChargeCents: () => 0 })
 import { XeroSyncNowButton } from "@/components/admin/xero-sync-now-button";
 import { ADMIN_FORBIDDEN_SAVE_REASON } from "@/components/admin/view-only-action";
 import { BookingAdminToolsSection } from "@/app/(authenticated)/bookings/[id]/_components/booking-admin-tools-section";
+import { renderWithClubFormat } from "@/lib/__tests__/support/club-time-render";
+
+const missingNote = { creditNoteId: "note-1", number: "CN-0042", role: "REFUND_CREDIT_NOTE", paymentId: "payment", countedCents: 2500, recountOwed: false };
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 
 describe("Xero sync-now controls", () => {
   beforeEach(() => { h.edit = true; vi.stubGlobal("fetch", h.fetch); });
@@ -51,6 +55,35 @@ describe("Xero sync-now controls", () => {
     fireEvent.click(screen.getByRole("button", { name: "Sync everything from Xero now" }));
     expect(await screen.findByText(shown)).toBeVisible();
     expect(h.refresh).not.toHaveBeenCalled();
+  });
+  it("lists a refund note Xero cannot find and retires it only once the organisation is confirmed", async () => {
+    h.fetch
+      .mockResolvedValueOnce(json({ message: "Already in step. Xero has no such note for 1 refund-note link(s): CN-0042.", missingRefundNotes: [missingNote] }))
+      .mockResolvedValueOnce(json({ organisationName: "Test Alpine Club", tenantId: "tenant-1" }))
+      .mockResolvedValueOnce(json({ message: "Refund-note link retired." }));
+    renderWithClubFormat(<XeroSyncNowButton target={{ scope: "booking", id: "booking" }} />);
+    fireEvent.click(screen.getByRole("button", { name: "Sync from Xero now" }));
+    expect(await screen.findByText("CN-0042: Xero has no such note.")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Retire" }));
+    const tick = await screen.findByRole("checkbox", { name: /Xero is connected to Test Alpine Club, the club's organisation/ });
+    expect(screen.getByRole("button", { name: "Retire link" })).toBeDisabled();
+    fireEvent.click(tick);
+    fireEvent.click(screen.getByRole("button", { name: "Retire link" }));
+    expect(await screen.findByText("Refund-note link retired.")).toBeVisible();
+    expect(JSON.parse(h.fetch.mock.calls[2]?.[1].body)).toEqual({
+      bookingId: "booking", paymentId: "payment", creditNoteId: "note-1", role: "REFUND_CREDIT_NOTE", confirmed: true, confirmedTenantId: "tenant-1",
+    });
+    expect(screen.queryByText("CN-0042: Xero has no such note.")).not.toBeInTheDocument();
+  });
+  it("offers to finish a retirement whose recount did not finish", async () => {
+    h.fetch
+      .mockResolvedValueOnce(json({ message: "Already in step.", missingRefundNotes: [{ ...missingNote, recountOwed: true }] }))
+      .mockResolvedValueOnce(json({ organisationName: "Test Alpine Club", tenantId: "tenant-1" }));
+    renderWithClubFormat(<XeroSyncNowButton target={{ scope: "booking", id: "booking" }} />);
+    fireEvent.click(screen.getByRole("button", { name: "Sync from Xero now" }));
+    expect(await screen.findByText("CN-0042: retired, but its recount did not finish.")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Finish recount" }));
+    expect(await screen.findByRole("heading", { name: "Finish retiring this refund note?" })).toBeVisible();
   });
   it.each([false, true])("shows booking sync with finance edit=%s and no booking edit tools", (edit) => {
     h.edit = edit;

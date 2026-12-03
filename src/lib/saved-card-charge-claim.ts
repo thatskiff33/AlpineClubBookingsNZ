@@ -63,6 +63,11 @@ type ClaimLockContext = { bookingId: string; lodgeId: string | null };
  * lodge (`runSavedCardClaimRelease`). A booking no longer CONFIRMED — settled
  * PAID by the webhook, or cancelled — is reported, not touched. `expectedMarker`
  * narrows the guard to one claim, so recovery cannot release a newer one.
+ * #5470: a release leaves an officer's "do not notify" on the charge attempt:
+ * a charge that captures after it still needed nothing from the member
+ * (`handPaidConfirmationToMember` names the hand-over cases that clear it; a
+ * later officer's "notify", which clears its own attempt and every earlier
+ * attempt its claim ended, is the only other).
  */
 export async function releaseSavedCardChargeClaim(
   tx: Prisma.TransactionClient,
