@@ -1568,6 +1568,85 @@ describe("refund appeal paging (#4960)", () => {
     expect(screen.getByText("Showing 1–25 of 100")).toBeInTheDocument();
   });
 
+  it("#5361: a failed second-page read drops page 1's appeals and range", async () => {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), "http://localhost");
+      if (url.pathname === "/api/admin/credit-approvals") {
+        return { ok: true, json: async () => [] };
+      }
+      const page = Number(url.searchParams.get("page"));
+      if (page === 2) return { ok: false, json: async () => ({}) };
+      const row = { ...appeal, member: { ...appeal.member, firstName: "Page1" } };
+      return { ok: true, json: async () => ({ data: [row], page, pageSize: 25, total: 100, totalPages: 4 }) };
+    });
+    render(<RefundRequestsPage />);
+    expect(await screen.findByText(/Page1 Doe/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+
+    expect(await screen.findByText("Failed to load review queue")).toBeInTheDocument();
+    expect(screen.queryByText(/Page1 Doe/)).not.toBeInTheDocument();
+    expect(screen.getByText("Page 2 of 4")).toBeInTheDocument();
+    expect(screen.queryByText(/^Showing /)).not.toBeInTheDocument();
+  });
+
+  // PR #5658 review: a failed read is said with the shared "Try again" in place
+  // of the list; there is no Dismiss that would leave a blank screen.
+  it("#5361: a failed first read says so and Try again reads it again", async () => {
+    let refundReads = 0;
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), "http://localhost");
+      if (url.pathname === "/api/admin/credit-approvals") {
+        return { ok: true, json: async () => [] };
+      }
+      if (url.pathname !== "/api/admin/refund-requests") return { ok: true, json: async () => ({}) };
+      refundReads += 1;
+      if (refundReads === 1) return { ok: false, json: async () => ({}) };
+      const row = { ...appeal, member: { ...appeal.member, firstName: "Page1" } };
+      return { ok: true, json: async () => ({ data: [row], page: 1, pageSize: 25, total: 100, totalPages: 4 }) };
+    });
+    render(<RefundRequestsPage />);
+
+    expect(await screen.findByText("Failed to load review queue")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Dismiss" })).not.toBeInTheDocument();
+    expect(screen.queryByText(/refund appeals or credit approvals found/)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText(/Page1 Doe/)).toBeInTheDocument();
+    expect(screen.queryByText("Failed to load review queue")).not.toBeInTheDocument();
+    expect(screen.getByText("Showing 1–25 of 100")).toBeInTheDocument();
+    expect(refundReads).toBe(2);
+  });
+
+  it("#5361: a failed second page can be tried again from that page", async () => {
+    let secondPageReads = 0;
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), "http://localhost");
+      if (url.pathname === "/api/admin/credit-approvals") {
+        return { ok: true, json: async () => [] };
+      }
+      const page = Number(url.searchParams.get("page"));
+      if (page === 2) {
+        secondPageReads += 1;
+        if (secondPageReads === 1) return { ok: false, json: async () => ({}) };
+      }
+      const row = { ...appeal, id: `refund-${page}`, member: { ...appeal.member, firstName: `Page${page}` } };
+      return { ok: true, json: async () => ({ data: [row], page, pageSize: 25, total: 100, totalPages: 4 }) };
+    });
+    render(<RefundRequestsPage />);
+    await screen.findByText(/Page1 Doe/);
+
+    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+    expect(await screen.findByText("Failed to load review queue")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Dismiss" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText(/Page2 Doe/)).toBeInTheDocument();
+    expect(screen.getByText("Showing 26–50 of 100")).toBeInTheDocument();
+    expect(screen.queryByText("Failed to load review queue")).not.toBeInTheDocument();
+    expect(secondPageReads).toBe(2);
+  });
+
   it("never lets a slower failed read for a page left show its error", async () => {
     const slow = serveSlowSecondPage("failure");
     render(<RefundRequestsPage />);

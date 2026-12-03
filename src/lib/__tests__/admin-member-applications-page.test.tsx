@@ -646,4 +646,134 @@ describe("MemberApplicationsPage paging (#4960)", () => {
     expect(screen.queryByText("Stale read failed")).toBeNull();
     expect(screen.getAllByText(/Applicant1x0/).length).toBeGreaterThan(0);
   });
+  it("#5361: a failed second-page read drops page 1's applications and range", async () => {
+    fetchMock.mockImplementation(async (input: string) => {
+      const url = new URL(input, "http://localhost");
+      if (url.pathname !== "/api/admin/member-applications") {
+        return { ok: true, json: async () => ({}) };
+      }
+      const page = Number(url.searchParams.get("page"));
+      if (page === 2) return { ok: false, status: 503, json: async () => ({ error: "Applications are unavailable." }) };
+      const applications = [
+        baseApplication({ id: "app-1", applicantFirstName: "Applicant1x0", status: "PENDING_ADMIN" }),
+      ];
+      return {
+        ok: true,
+        json: async () => ({ applications, pendingCount: 100, page, pageSize: 25, total: 100, totalPages: 4 }),
+      };
+    });
+    render(<MemberApplicationsPage />);
+    await screen.findByText("Showing 1–25 of 100");
+    expect(screen.getAllByText(/Applicant1x0/).length).toBeGreaterThan(0);
+
+    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+
+    expect(await screen.findByText("Page 2 of 4")).toBeTruthy();
+    expect(screen.queryAllByText(/Applicant1x0/)).toHaveLength(0);
+    expect(screen.queryByText(/^Showing /)).toBeNull();
+    expect(screen.getByText(/Applications are unavailable\.|Could not load member applications\./)).toBeTruthy();
+  });
+
+  // PR #5658 review: a failed read is said with the shared "Try again" in place
+  // of the list; there is no Dismiss that would leave a blank screen.
+  it("#5361: a failed first read says so and Try again reads it again", async () => {
+    let reads = 0;
+    fetchMock.mockImplementation(async (input: string) => {
+      const url = new URL(input, "http://localhost");
+      if (url.pathname !== "/api/admin/member-applications") {
+        return { ok: true, json: async () => ({}) };
+      }
+      reads += 1;
+      if (reads === 1) {
+        return { ok: false, status: 503, json: async () => ({ error: "Applications are unavailable." }) };
+      }
+      const applications = [
+        baseApplication({ id: "app-1", applicantFirstName: "Applicant1x0", status: "PENDING_ADMIN" }),
+      ];
+      return {
+        ok: true,
+        json: async () => ({ applications, pendingCount: 100, page: 1, pageSize: 25, total: 100, totalPages: 4 }),
+      };
+    });
+    render(<MemberApplicationsPage />);
+
+    expect(await screen.findByText(/Applications are unavailable\.|Could not load member applications\./)).toBeTruthy();
+    expect(screen.queryByText("No applications match this filter.")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Showing 1–25 of 100")).toBeTruthy();
+    expect(screen.getAllByText(/Applicant1x0/).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/Applications are unavailable\./)).toBeNull();
+    expect(reads).toBe(2);
+  });
+
+  it("#5361: a failed second page can be tried again from that page", async () => {
+    let secondPageReads = 0;
+    fetchMock.mockImplementation(async (input: string) => {
+      const url = new URL(input, "http://localhost");
+      if (url.pathname !== "/api/admin/member-applications") {
+        return { ok: true, json: async () => ({}) };
+      }
+      const page = Number(url.searchParams.get("page"));
+      if (page === 2) {
+        secondPageReads += 1;
+        if (secondPageReads === 1) {
+          return { ok: false, status: 503, json: async () => ({ error: "Applications are unavailable." }) };
+        }
+      }
+      const applications = [
+        baseApplication({ id: `app-${page}`, applicantFirstName: `Applicant${page}x0`, status: "PENDING_ADMIN" }),
+      ];
+      return {
+        ok: true,
+        json: async () => ({ applications, pendingCount: 100, page, pageSize: 25, total: 100, totalPages: 4 }),
+      };
+    });
+    render(<MemberApplicationsPage />);
+    await screen.findByText("Showing 1–25 of 100");
+
+    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+    expect(await screen.findByText("Page 2 of 4")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Showing 26–50 of 100")).toBeTruthy();
+    expect(screen.getAllByText(/Applicant2x0/).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/Applications are unavailable\./)).toBeNull();
+    expect(secondPageReads).toBe(2);
+  });
+
+  // PR #5658 review: the pending count is stated only while a read stands.
+  it("states the pending count only while the read stands, never 0 for a read that failed", async () => {
+    let reads = 0;
+    fetchMock.mockImplementation(async (input: string) => {
+      const url = new URL(input, "http://localhost");
+      if (url.pathname !== "/api/admin/member-applications") {
+        return { ok: true, json: async () => ({}) };
+      }
+      reads += 1;
+      const page = Number(url.searchParams.get("page"));
+      if (reads === 1) {
+        return { ok: false, status: 503, json: async () => ({ error: "Applications are unavailable." }) };
+      }
+      const applications = [
+        baseApplication({ id: `app-${page}`, applicantFirstName: `Applicant${page}x0`, status: "PENDING_ADMIN" }),
+      ];
+      return {
+        ok: true,
+        json: async () => ({ applications, pendingCount: 100, page, pageSize: 25, total: 100, totalPages: 4 }),
+      };
+    });
+    render(<MemberApplicationsPage />);
+
+    // The first read failed: no "0" stands in for a count nobody has read.
+    await screen.findByText(/Applications are unavailable\.|Could not load member applications\./);
+    const pendingLine = (_text: string, element: Element | null) =>
+      element?.tagName === "P" && /^Pending committee review:/.test(element.textContent ?? "");
+    expect(screen.queryByText(pendingLine)).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText(pendingLine)).toHaveTextContent("Pending committee review: 100");
+  });
 });

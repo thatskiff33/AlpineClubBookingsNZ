@@ -37,7 +37,7 @@ export const maintenanceReportListQuerySchema = z.object({
     .enum(["OPEN", "IN_PROGRESS", "RESOLVED", "ALL"])
     .optional()
     .default("OPEN")
-    .describe("Which reports: OPEN (the default, oldest first), IN_PROGRESS, RESOLVED or ALL (newest first)."),
+    .describe("Which reports: OPEN (the default) or IN_PROGRESS, oldest first; RESOLVED or ALL, newest first."),
   lodgeId: z
     .string()
     .trim()

@@ -48,11 +48,11 @@ export async function GET(request: NextRequest) {
     ...(lodgeId ? { lodgeId } : {}),
   };
 
-  // INV-OPS-020: the Open filter is the work still waiting, so it reads oldest
-  // first and the longest-waiting fault is on page 1; the other filters stay
-  // newest first. `id` breaks createdAt ties so a row never repeats or vanishes
-  // between pages.
-  const direction = adminQueueCreatedOrder(status === "OPEN");
+  // INV-OPS-020: Open and In progress are the work still waiting, so they read
+  // oldest first and the longest-waiting fault is on page 1 (owner decision,
+  // #5361); Resolved and All stay newest first. `id` breaks createdAt ties so a
+  // row never repeats or vanishes between pages.
+  const direction = adminQueueCreatedOrder(status === "OPEN" || status === "IN_PROGRESS");
 
   try {
     const [total, rows, lodges, openCount] = await Promise.all([

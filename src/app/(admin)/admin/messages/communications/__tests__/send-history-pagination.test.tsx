@@ -9,7 +9,8 @@ import { SendHistoryCard } from "../_components/send-history-card";
 /**
  * #5202 / INV-OPS-020 — the send history pages through every bulk send,
  * shows its total, steps back from a page left empty, never lets a slower read
- * replace the page shown, and returns to page 1 after a send.
+ * replace the page shown, returns to page 1 after a send, and after a failed
+ * page read shows no range of rows it does not hold (#5361).
  */
 
 const route = "/api/admin/communications/history";
@@ -38,6 +39,7 @@ function installFetch(handler: (page: number) => unknown | Promise<unknown>) {
     const url = new URL(String(input), "http://localhost");
     if (url.pathname === route) pages.push(url.searchParams.get("page") ?? "");
     const body = await handler(Number(url.searchParams.get("page")));
+    if (body instanceof Response) return body;
     return new Response(JSON.stringify(body), {
       status: 200,
       headers: { "Content-Type": "application/json" },
@@ -102,6 +104,61 @@ describe("SendHistoryCard paging", () => {
     // Page 1's row is back, so the step-back read was answered and shown.
     expect(await screen.findByText("Newsletter 1")).toBeInTheDocument();
     expect(pages).toEqual(["1", "2", "1"]);
+  });
+
+  it("says a failed page read in place of the rows, and a retry shows the page", async () => {
+    let failPageTwo = true;
+    const pages = installFetch((page) =>
+      page === 2 && failPageTwo
+        ? new Response(JSON.stringify({ error: "The history is unavailable." }), {
+            status: 503,
+            headers: { "Content-Type": "application/json" },
+          })
+        : envelope([send(page)], page, 40),
+    );
+    render(<SendHistoryCard refreshVersion={0} />);
+    expect(await screen.findByText("Newsletter 1")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+    expect(await screen.findByTestId("communications-history-load-error")).toHaveTextContent(
+      "The history is unavailable.",
+    );
+    // The list and the pager agree: page 1's rows are gone, and the pager names
+    // page 2 without claiming the rows it could not read.
+    expect(screen.queryByText("Newsletter 1")).not.toBeInTheDocument();
+    expect(screen.getByText("Page 2 of 2")).toBeInTheDocument();
+    expect(screen.queryByText(/^Showing /)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Page 2, current page" })).toBeInTheDocument();
+
+    failPageTwo = false;
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Newsletter 2")).toBeInTheDocument();
+    expect(screen.getByText("Showing 26–40 of 40")).toBeInTheDocument();
+    expect(screen.queryByTestId("communications-history-load-error")).not.toBeInTheDocument();
+    expect(pages).toEqual(["1", "2", "2"]);
+  });
+
+  it("a failed refresh after a send drops the rows it can no longer vouch for", async () => {
+    let failing = false;
+    installFetch((page) =>
+      failing
+        ? new Response(JSON.stringify({ error: "The history is unavailable." }), {
+            status: 503,
+            headers: { "Content-Type": "application/json" },
+          })
+        : envelope([send(page)], page, 40),
+    );
+    const { rerender } = render(<SendHistoryCard refreshVersion={0} />);
+    expect(await screen.findByText("Newsletter 1")).toBeInTheDocument();
+
+    failing = true;
+    rerender(<SendHistoryCard refreshVersion={1} />);
+
+    expect(await screen.findByTestId("communications-history-load-error")).toHaveTextContent(
+      "The history is unavailable.",
+    );
+    expect(screen.queryByText("Newsletter 1")).not.toBeInTheDocument();
+    expect(screen.getByText("Page 1 of 2")).toBeInTheDocument();
   });
 
   it("never lets a slower read for a page it has left replace the list shown", async () => {
