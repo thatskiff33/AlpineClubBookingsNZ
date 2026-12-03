@@ -235,8 +235,8 @@ What the branch costs, each handled by whoever runs it:
   duplicate-prefix check re-runs on every merge into the branch.
 - **`pnpm run pr:check` needs `--base`** (`--base origin/epic/<issue>-<slug>`). It
   defaults to `origin/main`, so on a child it sees every earlier child's diff:
-  CT-2 (#3004) was judged against 101 changed files rather than its own 35 and
-  refused for a concurrency declaration about a schema it never touched.
+  CT-2 (#3004) was judged on 101 files, not its own 35, and refused
+  over a schema it never touched.
 - **Nothing in the epic ships until all of it ships.** Inherent; the levers are
   small epics and the flag-or-inert default.
 
@@ -259,10 +259,12 @@ false`, deletions allowed and force pushes blocked. Verify with `gh api
 repos/<owner>/<repo>/branches/epic%2F<branch>/protection` (note the `%2F`), check
 `rules/branches/<branch>` returns `[]`, and confirm the pattern with `--jq
 .protected` on the branch, which needs only read access; a mismatched pattern is
-the likeliest mistake. Required checks gate **pushes**, which is why the sync
-opens a pull request rather than pushing a merge commit. There are no required
-reviews on an integration branch (the code-owner rule was retired 7 Oct 2026,
-#3959); its integration gate is the `epic → main` merge.
+the likeliest mistake. Required checks gate **pushes**, so the sync opens a pull
+request, not a merge push. Integration branches need no reviews
+(#3959); their gate is the `epic → main` merge.
+
+A child retargeted at `main` gets no new run (re-runs keep the old base):
+push, or close and reopen it, before merging (#5673).
 
 ## Running a wave
 
