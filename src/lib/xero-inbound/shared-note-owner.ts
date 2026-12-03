@@ -45,6 +45,7 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { COUNTED_NOTE_ROLES, countedNoteRowsCount, type CountedNoteRow } from "@/lib/xero-account-credit-note-reading";
 import { MODIFICATION_CREDIT_NOTE_ROLE } from "@/lib/xero-booking-credit-note-link-roles";
+import { isIncludedRefundCreditNoteStatus } from "@/lib/xero-refund-note-status";
 import { CLEARING_ALLOCATION_LINK_WHERE } from "@/lib/xero-clearing-allocations";
 import { asRecord, readString } from "@/lib/xero-json";
 import { getRefundContributionCentsFromCreditNoteMetadata } from "./amounts";
@@ -191,6 +192,31 @@ export async function readNoteOwners(creditNoteIds: readonly string[], store: St
     owners.set(noteId, { anchorPaymentId, directPaymentIds });
   }
   return owners;
+}
+
+/**
+ * #5466 D1: whether the sync of an edit's note decides its anchor too, read
+ * from what is stored, never from what one attempt changed: a removal or a
+ * void commits before the sync's recount, so a retried event finds nothing
+ * left to change and must still decide the anchor. True when any allocation
+ * link of the note, on or off, is on an invoice that names a payment other
+ * than the anchor (`paymentsOfInvoices`, an older invoice included), or the
+ * note's own edit link reads cancelled. A live note only ever allocated to its
+ * anchor's own invoice never is (#3979). Reads only; no lock.
+ */
+export async function syncDecidesAnchor(creditNoteId: string, anchorPaymentId: string, store: Store): Promise<boolean> {
+  const allocations = await store.xeroObjectLink.findMany({
+    where: { xeroObjectType: "ALLOCATION", AND: [CLEARING_ALLOCATION_LINK_WHERE, { metadata: { path: ["creditNoteId"], equals: creditNoteId } }] },
+    select: { metadata: true },
+  });
+  const invoiceIds = allocations.flatMap((link) => readString(asRecord(link.metadata)?.invoiceId) ?? []);
+  const named = await paymentsOfInvoices(invoiceIds, store, { decisionInvoiceOnly: false });
+  if ([...named.values()].some((paymentId) => paymentId !== anchorPaymentId)) return true;
+  const noteLinks = await store.xeroObjectLink.findMany({
+    where: { xeroObjectType: "CREDIT_NOTE", role: MODIFICATION_CREDIT_NOTE_ROLE, active: true, xeroObjectId: creditNoteId },
+    select: { metadata: true },
+  });
+  return noteLinks.some((link) => !isIncludedRefundCreditNoteStatus(asRecord(link.metadata)?.status));
 }
 
 /** The edit notes anchored on these bookings (a `Booking` link or one on any of their edits), in note order. */

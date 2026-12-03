@@ -158,7 +158,7 @@ export async function reconcileXeroCreditNote(creditNoteId: string) {
   });
   // #5251: a modification note's own status goes in under the Payment rows it is counted on, their totals decided again.
   const statusFloorAlerts: BankTransferFloorAlert[] = [];
-  let noteStoppedCounting = (await writeCreditNoteLinks(creditNote.creditNoteID!, creditNoteLinks.map((link) => withCreditNoteSpendEvidence(link, spendEvidence)), statusFloorAlerts)).stoppedCounting;
+  await writeCreditNoteLinks(creditNote.creditNoteID!, creditNoteLinks.map((link) => withCreditNoteSpendEvidence(link, spendEvidence)), statusFloorAlerts);
   // #4347: whether the note's account-credit rows, as the writes above left
   // them, still take this reading. One they refused (a stored void, a newer
   // snapshot) neither stamps a member's credit nor mirrors outside spend.
@@ -303,7 +303,7 @@ export async function reconcileXeroCreditNote(creditNoteId: string) {
       ),
   ]);
 
-  if ((await writeCreditNoteLinks(creditNote.creditNoteID!, resolvedCreditNoteLinks, statusFloorAlerts)).stoppedCounting) noteStoppedCounting = true;
+  await writeCreditNoteLinks(creditNote.creditNoteID!, resolvedCreditNoteLinks, statusFloorAlerts);
 
   // #4288: a LIVE reading's allocations and refund payments are as old as its
   // status, so neither is written for a payment whose refund-note row (either
@@ -410,9 +410,6 @@ export async function reconcileXeroCreditNote(creditNoteId: string) {
       directPaymentIds,
       modificationRefundAmountsByPaymentId,
       recomputeModificationRefundAmounts: resolveCurrentModificationRefunds,
-      // #5466: the anchor counts the note on other payments' invoices too (D1); these say when the recount decides it.
-      noteCountingChanged: removal.retired > 0 || noteStoppedCounting,
-      allocatedInvoiceIds: allocationTargets.map((target) => target.invoiceId),
     });
     return { refundedPaymentRepair, voidedMirrorAuditLinks };
   }, statusFloorAlerts);
@@ -533,7 +530,7 @@ export async function reconcileXeroCreditNote(creditNoteId: string) {
     // stored event fails on it after every write above, so it is retried.
     ...(refundedPaymentRepair.unsettledPaymentIds
       ? {
-          recountLeftUnsettled: `The refunded total of payment(s) ${refundedPaymentRepair.unsettledPaymentIds.join(", ")} lost its claim twice to a concurrent writer while credit note ${creditNote.creditNoteID} was synced; the event is retried to recount it.`,
+          recountLeftUnsettled: `The refunded total of payment(s) ${refundedPaymentRepair.unsettledPaymentIds.join(", ")} lost its claim twice to a concurrent writer while credit note ${creditNote.creditNoteID} was synced; the event is retried, and its retry recounts the payments it names and an edit note's own booking's payment wherever the stored links reach past it.`,
         }
       : {}),
     resourceId: creditNote.creditNoteID,

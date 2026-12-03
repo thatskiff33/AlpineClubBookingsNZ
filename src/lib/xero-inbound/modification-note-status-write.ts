@@ -26,7 +26,7 @@
  *
  * Only a write that changes whether the note counts takes the rows: a
  * cancelled reading, or a live one over a link that is missing, off or
- * cancelled (`countingChange`). A live reading over a live link
+ * cancelled (`changesWhetherNoteCounts`). A live reading over a live link
  * changes nothing the total reads, and keeps the funnel's own write: the
  * sync's first wait on the Payment row is then its allocation write or
  * removal, so a newer reading that removes an allocation still decides
@@ -66,32 +66,26 @@ async function paymentsCountingNote(creditNoteId: string, db?: Parameters<typeof
 }
 
 /**
- * How writing these links changes what the refunded total reads of the note
- * (`decideLinkedRefundedTotalCents`: an active link with a status that is not
- * cancelled): `changes`, any link stored as counting and written as not, or
- * the other way, a missing row included; `stopsCounting` (#5466), some link
- * stored as counting and written as not (a void or delete over a live link).
- * A write that names no status keeps the stored one (the funnel merges
- * metadata).
+ * Whether writing these links changes what the refunded total reads of the
+ * note (`decideLinkedRefundedTotalCents`: an active link with a status that is
+ * not cancelled): any link stored as counting and written as not, or the
+ * other way, a missing row included. A write that names no status keeps the
+ * stored one (the funnel merges metadata).
  */
-async function countingChange(creditNoteId: string, noteLinks: readonly XeroObjectLinkInput[]): Promise<{ changes: boolean; stopsCounting: boolean }> {
+async function changesWhetherNoteCounts(creditNoteId: string, noteLinks: readonly XeroObjectLinkInput[]): Promise<boolean> {
   const stored = await prisma.xeroObjectLink.findMany({
     where: { xeroObjectType: "CREDIT_NOTE", xeroObjectId: creditNoteId, role: MODIFICATION_CREDIT_NOTE_ROLE },
     select: { localModel: true, localId: true, active: true, metadata: true },
   });
-  const verdicts = noteLinks.map((link) => {
+  return noteLinks.some((link) => {
     const row = stored.find((candidate) => candidate.localModel === link.localModel && candidate.localId === link.localId);
-    if (!row) return { counted: false, willCount: true };
+    if (!row) return true;
     const storedStatus = asRecord(row.metadata)?.status;
     const writtenStatus = asRecord(link.metadata)?.status;
     const counted = row.active && isIncludedRefundCreditNoteStatus(storedStatus);
     const willCount = (link.active ?? true) && isIncludedRefundCreditNoteStatus(typeof writtenStatus === "string" ? writtenStatus : storedStatus);
-    return { counted, willCount };
+    return counted !== willCount;
   });
-  return {
-    changes: verdicts.some(({ counted, willCount }) => counted !== willCount),
-    stopsCounting: verdicts.some(({ counted, willCount }) => counted && !willCount),
-  };
 }
 
 const linkOrder = (a: XeroObjectLinkInput, b: XeroObjectLinkInput) =>
@@ -104,27 +98,20 @@ const linkOrder = (a: XeroObjectLinkInput, b: XeroObjectLinkInput) =>
  * `heldFloorAlerts` after the commit, for the sync to send
  * (`withHeldFloorAlerts`). A sync that fails before then decides, and is
  * alerted, again on its retry.
- *
- * #5466: returns whether the write turned the note from counting to not
- * (`stoppedCounting`), so the sync's recount decides the note's anchor too:
- * the payment of the booking an edit's note was raised for counts it by its
- * allocations on another payment's invoice too (D1), and these rows name
- * only bank transfers by invoice.
  */
 export async function writeCreditNoteLinks(
   creditNoteId: string,
   links: readonly XeroObjectLinkInput[],
   heldFloorAlerts: BankTransferFloorAlert[],
-): Promise<{ stoppedCounting: boolean }> {
+): Promise<void> {
   const noteLinks = links.filter((link) => link.role === MODIFICATION_CREDIT_NOTE_ROLE).sort(linkOrder);
   for (const link of links) {
     if (link.role !== MODIFICATION_CREDIT_NOTE_ROLE) await upsertXeroObjectLink(link);
   }
-  if (noteLinks.length === 0) return { stoppedCounting: false };
-  const change = await countingChange(creditNoteId, noteLinks);
-  if (!change.changes) {
+  if (noteLinks.length === 0) return;
+  if (!(await changesWhetherNoteCounts(creditNoteId, noteLinks))) {
     for (const link of noteLinks) await upsertXeroObjectLink(link);
-    return { stoppedCounting: false };
+    return;
   }
 
   for (let attempt = 1; ; attempt += 1) {
@@ -145,7 +132,7 @@ export async function writeCreditNoteLinks(
         return alerts;
       }, paymentIds.length > 0 ? PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS : undefined);
       heldFloorAlerts.push(...floorAlerts);
-      return { stoppedCounting: change.stopsCounting };
+      return;
     } catch (err) {
       if (!(err instanceof PaymentNotHeldError)) throw err;
       if (attempt >= STATUS_WRITE_ATTEMPTS) {

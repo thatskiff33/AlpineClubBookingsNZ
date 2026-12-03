@@ -70,8 +70,7 @@ describe("writeCreditNoteLinks (#5251)", () => {
       steps.push(`decide ${payment.id}`);
       return payment.id === "pay-a" ? floorAlert("pay-a") : null;
     });
-    // #5466: a void over a live link stopped the note counting, so the sync's recount decides its anchor too.
-    await expect(writeCreditNoteLinks(NOTE, [noteLink("VOIDED")], held)).resolves.toEqual({ stoppedCounting: true });
+    await writeCreditNoteLinks(NOTE, [noteLink("VOIDED")], held);
     expect(steps).toEqual([
       'begin {"maxWait":10000,"timeout":30000}', "lock pay-a", "lock pay-b", "write mod-1 in tx", "decide pay-b", "decide pay-a", "commit",
     ]);
@@ -81,7 +80,7 @@ describe("writeCreditNoteLinks (#5251)", () => {
   });
 
   it("a live reading over a live link changes nothing the total reads: the funnel's own write, no Payment row", async () => {
-    await expect(writeCreditNoteLinks(NOTE, [noteLink("PAID")], [])).resolves.toEqual({ stoppedCounting: false });
+    await writeCreditNoteLinks(NOTE, [noteLink("PAID")], []);
     expect(steps).toEqual(["write mod-1"]);
     expect(mocks.paymentsOfNote).not.toHaveBeenCalled();
   });
@@ -92,8 +91,7 @@ describe("writeCreditNoteLinks (#5251)", () => {
     ["a missing link", []],
   ])("MUTATION (either direction): a live reading over %s takes the rows too", async (_name, rows) => {
     mocks.findMany.mockResolvedValue(rows);
-    // #5466: the note starts counting, which stops nothing (a sync that names no payment still decides none, #3979).
-    await expect(writeCreditNoteLinks(NOTE, [noteLink("AUTHORISED")], [])).resolves.toEqual({ stoppedCounting: false });
+    await writeCreditNoteLinks(NOTE, [noteLink("AUTHORISED")], []);
     expect(steps.slice(1, 4)).toEqual(["lock pay-a", "lock pay-b", "write mod-1 in tx"]);
   });
 

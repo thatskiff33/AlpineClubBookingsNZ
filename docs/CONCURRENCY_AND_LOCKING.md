@@ -8837,11 +8837,15 @@ Who recounts what, after its own commit:
 
 - **The note's own sync** decides a bank-transfer recipient under its row (the
   allocation write, the removal, the status write) and then recounts the
-  anchor, lock-free, when it names another payment, turned an allocation of the
-  note off, turned the note from counting to not (`noteCountingChanged`), or
-  finds it allocated to an invoice that names another payment, an older one
-  included (`allocatedInvoiceIds`). A sync that does none of these and names no
-  payment decides nothing (#3979).
+  anchor, lock-free, when it names another payment or when what is stored says
+  the note reaches past the anchor (`syncDecidesAnchor`): an allocation link of
+  the note, on or off, on an invoice that names another payment, an older one
+  included, or the note's own link reading cancelled. Stored, never what one
+  attempt changed, so the retry of an event whose recount failed after its
+  removal or void committed still decides the anchor. A live note only ever
+  allocated to its anchor's own invoice, and a sync naming no payment, decide
+  nothing (#3979). The cost is one more recount, of the anchor, at each sync of
+  a note that ever had an allocation on another payment's invoice.
 - **Any recount of an anchor** (`repairRefundedPaymentBusinessState`, the
   inbound sync's and every writer's) then recounts the payments its notes spill
   into, once, with `followSpills: false` so a chain of notes never loops, for
@@ -8896,12 +8900,18 @@ B's invoice. A still reads $0, so the cancellation refunds $400, not $350, and
 the club pays the $50 twice (once on B's invoice, once in cash). Removing an
 allocation does the reverse: A still reads $50 and is refunded $350, not
 $400. The window runs from B's commit to the recount's claim on A in the same
-sync, normally milliseconds. That recount repairs the stored figure: its claim
-loses to the cancellation's write, and its one re-run decides A from what both
-left (`repairRefundedPaymentBusinessState`). Cash already refunded is not taken
-back; the treasurer settles the $50 by hand. Closing it means locking A beside
-B, the `Payment` rows in id order, which changes this writer index and the lock
-inventory, so it is a follow-up of its own.
+sync, normally milliseconds; if that recount fails, until the event's retry
+after its backoff. The recount (its claim lost to the cancellation, then its
+one re-run) or, failing it, the retry, which decides A from the stored links
+(`syncDecidesAnchor`), sets A's stored figure from what both writers left. Cash
+already refunded is not taken back, and nothing alerts today: in the added
+case A's links read $450 and are clamped to $400 with only a warning in the
+log; in the removal case A ends at $350 refunded on a cancelled $400 booking,
+no floor alert fires, and the owner report does not list it. Only reconciling
+the bank statement against Xero would show it. Locking A beside B, the
+`Payment` rows in id order, closes the window; it changes this writer index and
+the lock inventory, so it is its own issue,
+[#5685](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/5685).
 
 `xero-shared-note-counted-once.realdb.test.ts` drives each writer and the
 follow-on recount; removing any of those recounts fails it. No new lock, so the

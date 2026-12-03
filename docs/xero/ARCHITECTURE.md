@@ -2340,9 +2340,13 @@ leave the anchor. See `docs/CONCURRENCY_AND_LOCKING.md`.
   that commits in between refunds from A's figure before the change: bank A
   paid $400 and its $50 edit note is newly allocated to B's invoice, so A
   still reads $0 and is refunded $400, not $350; a removed allocation does the
-  reverse ($350, not $400). The window is that sync's few milliseconds, and the
-  same recount (its claim lost to the cancellation, then its re-run) puts A's
-  stored figure right; refunded cash is not taken back. See
+  reverse ($350, not $400). The window is that sync's few milliseconds, or, if
+  its recount fails, until the event's retry, which decides A from the stored
+  links. Refunded cash is not taken back, and nothing alerts today: A ends at
+  $400 with only a log warning, or at $350 on a cancelled $400 booking with no
+  alert and no line in the owner report; only the bank statement against Xero
+  shows it. [#5685](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/5685)
+  closes the window. See
   [the locking guide](../CONCURRENCY_AND_LOCKING.md#a-shared-edit-notes-recount-after-a-direct-row-changes-lock-free-5466).
 - **A late Stripe refund of a spilled note.** Card A's $50 edit note spilled
   to bank B; Stripe then refunds the $50 on A. The Stripe refund writer

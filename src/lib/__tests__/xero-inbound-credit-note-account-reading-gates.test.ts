@@ -73,7 +73,6 @@ vi.mock("@/lib/xero-inbound/retire-unlisted-credit-note-allocations", () => ({
 vi.mock("@/lib/xero-inbound/modification-note-status-write", () => ({
   writeCreditNoteLinks: async (_id: string, links: unknown[]) => {
     for (const link of links) await mocks.upsertXeroObjectLink(link);
-    return { stoppedCounting: false };
   },
 }));
 vi.mock("@/lib/xero-inbound/credit-note-repairs", () => ({
