@@ -47,6 +47,7 @@ import { queueXeroInvoiceForPaidBooking } from "@/lib/xero-booking-invoice-queue
 import { clubFormatValues } from "@/lib/club-format-server";
 import { BELOW_STRIPE_MINIMUM_CODE, BELOW_STRIPE_MINIMUM_MEMBER_MESSAGE, BelowStripeMinimumError, chargeCurrencyRefusal, localChargeRefusal, stripeChargeCurrency, UNSUPPORTED_CHARGE_CURRENCY_MEMBER_MESSAGE } from "@/lib/stripe-charge-currency";
 import { intentCurrencyDiffers } from "@/lib/additional-intent-currency";
+import { handPaidConfirmationToMember, intentAwaitsMember } from "@/lib/paid-booking-confirmation-owed";
 import { staleIntentAction } from "@/lib/stale-intent-action";
 import {
   BOOKING_ALREADY_PAID_CODE,
@@ -300,11 +301,9 @@ export async function createPaymentIntentForPaymentLink(
     } else if (repaySupersededIntentId === null && (reuseRefusal = await supersededIntentReuseRefusal(prisma, existingIntent)) !== null) {
       // #4300 (`INV-PAY-138`): never hand a superseded intent out again; mint fresh, or wait while it is paid.
       if (reuseRefusal === "wait") throw new PaymentLinkError(SUPERSEDED_PAYMENT_PROCESSING_MESSAGE, 409, PAYMENT_PROCESSING_CODE);
-    } else if (
-      repaySupersededIntentId === null &&
-      existingIntent.client_secret &&
-      existingIntent.status !== "canceled"
-    ) {
+    } else if (repaySupersededIntentId === null && existingIntent.client_secret && existingIntent.status !== "canceled") {
+      // #5470 case (b): the member completes this intent themselves, so an officer's "do not notify" no longer holds for it.
+      if (intentAwaitsMember(existingIntent)) await handPaidConfirmationToMember(prisma, { stripePaymentIntentId: existingIntent.id });
       return {
         type: "clientSecret",
         clientSecret: existingIntent.client_secret,

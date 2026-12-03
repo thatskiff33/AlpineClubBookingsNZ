@@ -308,18 +308,28 @@ describe("deployment image contracts", () => {
       //
       // The PR range is the precise signal, and it carries the merge flag too
       // because a PR that merges `main` into itself to resolve a conflict would
-      // otherwise have that resolution scanned by nothing.
-      expect(workflow).toContain(
-        'GITLEAKS_LOG_OPTS="--diff-merges=first-parent ${PR_BASE_SHA}..${PR_HEAD_SHA}"',
+      // otherwise have that resolution scanned by nothing. Since #5673 the
+      // range is worked out, and refused when unusable, in its own script,
+      // because on a pull request it is the only history scan;
+      // `scripts/ci/gitleaks-pr-range.test.ts` proves its fail-closed branches.
+      expect(workflow).toContain("run: bash scripts/ci/gitleaks-pr-range.sh");
+      expect(directivesOnly(readRepoFile("scripts/ci/gitleaks-pr-range.sh"))).toContain(
+        'GITLEAKS_LOG_OPTS="${PR_BASE_SHA}..${PR_HEAD_SHA}"',
+      );
+      // The merge flag itself has one home since #5673: the scan script adds it
+      // to every git scan and refuses a caller option that would change merge
+      // handling. `gitleaks-pr-range.test.ts` runs each workflow step and
+      // asserts the exact options the scanner receives.
+      expect(directivesOnly(scan)).toContain('MERGE_DIFF_OPT="--diff-merges=first-parent"');
+      expect(directivesOnly(scan)).toContain(
+        'scan=(git /repo --log-opts="${MERGE_DIFF_OPT} ${GITLEAKS_LOG_OPTS}")',
       );
       // The history scan is scoped to a RESOLVED ref, never `--all`.
       // `actions/checkout` with `fetch-depth: 0` materialises every branch as
       // `refs/remotes/origin/*`, so `git log --all` made this required check
       // hostage to a leak on anyone's unrelated branch — red on every open PR,
       // and unfixable from your own branch.
-      expect(workflow).toContain(
-        'GITLEAKS_LOG_OPTS="--diff-merges=first-parent ${HISTORY_SCAN_SCOPE}"',
-      );
+      expect(workflow).toContain('GITLEAKS_LOG_OPTS="${HISTORY_SCAN_SCOPE}"');
       // Asserted against the DIRECTIVES: the job's comment quotes `--all` at
       // length while explaining why it is gone, and a banned flag named in order
       // to forbid it must not read as using it.
@@ -571,9 +581,7 @@ describe("deployment image contracts", () => {
       // request and unfixable by its author (#2686). `--all` missing from the
       // sweep leaves the sweep scanning what the gate already scanned, which is
       // the "full repository scan" that #2686 measured doing nothing.
-      expect(sweep).toContain(
-        "GITLEAKS_LOG_OPTS: --diff-merges=first-parent --all",
-      );
+      expect(sweep).toContain("GITLEAKS_LOG_OPTS: --all");
       expect(directivesOnly(readRepoFile(".github/workflows/ci.yml"))).not.toContain(
         "--all",
       );
@@ -810,12 +818,13 @@ describe("deployment image contracts", () => {
       // the same for lint, typecheck and build; each keeps its fail-closed
       // bridge as a step in this required job, which names every one of them
       // (and, since #4907, the real-PostgreSQL job too; since #5670 its four
-      // shards, by `--matrix`).
+      // shards, by `--matrix`; since #5672 the advisory-lock race protocol's own
+      // job, by `--job`, pinned in `race-protocol-ci-job.test.ts`).
       for (const step of [
         "run: node scripts/ci/run-budget-gate.mjs",
         "run: pnpm run db:generate",
         "run: pnpm exec knip",
-        'run: node scripts/ci/require-test-shards.mjs --max-queue-minutes 60 --max-run-minutes 45 --matrix "Real-PostgreSQL suites" --job Typecheck --job Lint --job "Production build"',
+        'run: node scripts/ci/require-test-shards.mjs --max-queue-minutes 60 --max-run-minutes 45 --matrix "Real-PostgreSQL suites" --job Typecheck --job Lint --job "Production build" --job "Advisory-lock race protocol"',
       ]) {
         expect(verify, `verify no longer runs \`${step}\``).toContain(step);
       }

@@ -17,6 +17,8 @@ import { prisma } from "@/lib/prisma";
 import { stripeReferenceId } from "@/lib/stripe-references";
 import { readStripeErrorFields } from "@/lib/stripe-errors";
 import { markBookingPaymentSucceeded } from "@/lib/payment-reconciliation";
+import { queueInvoiceAndDeliverPaidConfirmation } from "@/lib/paid-booking-confirmation-after-commit";
+import { officerChoiceHeld, officerWithholdsConfirmation, recordPaidConfirmationChoice } from "@/lib/paid-booking-confirmation-owed";
 import { settledByAnotherCapture } from "@/lib/duplicate-capture-outcome";
 import {
   beginSavedCardChargeAttempt,
@@ -109,6 +111,7 @@ export async function POST(
   }
   const allowOverbook = parsedBody.data.allowOverbook ?? false;
   const notifyMember = parsedBody.data.notifyMember;
+  const notifies = notifyMember !== false; // #5470: one reading of the choice
   // The club's format (#3565), resolved once, before any transaction or
   // lock below — never per amount and never inside a transaction.
   const format = await clubFormatValues();
@@ -162,7 +165,7 @@ export async function POST(
 
   const auditRequest = getAuditRequestContext(request);
 
-  const audit = (outcome: string, charged: boolean) =>
+  const audit = (outcome: string, charged: boolean, notifyChoiceHeld = true) =>
     createStructuredAuditLog({
       action: "booking.confirm_pending_guests",
       actor: { memberId: session.user.id },
@@ -179,9 +182,9 @@ export async function POST(
         // #1769b honesty rule: record the notify choice only for the two
         // outcomes that actually send a member email (zero-amount and charged
         // card). The payment-owed and failure outcomes send none, so a
-        // suppression there is not real and no field is recorded.
+        // suppression there is not real and no field is recorded; nor (#5470) is one the officer's choice did not govern.
         ...((outcome === "paid_zero" || outcome === "paid_charged") &&
-        notifyMember === false
+        notifyMember === false && notifyChoiceHeld
           ? { notifyMember: false }
           : {}),
       },
@@ -326,7 +329,7 @@ export async function POST(
       await settleHostingCoverageAfterCommit({ bookingId });
       await queueXeroInvoice();
       await audit("paid_zero", false);
-      if (notifyMember !== false) {
+      if (notifies) {
         sendBookingConfirmedEmail(
           { bookingId: booking.id, recipientMemberId: bookingOwner(booking).memberId },
           bookingOwner(booking).member.email,
@@ -530,6 +533,8 @@ export async function POST(
         card: lockedCard,
         reason: SAVED_CARD_CHARGE_REASON.adminConfirmPendingGuests,
       });
+      // #5470: on the attempt before Stripe is called, so a webhook settle that wins the race reads the same choice ("do not notify" only on a fresh attempt).
+      await recordPaidConfirmationChoice(tx, { attempt, notifyMember: notifies });
       return {
         ok: true as const,
         paymentId: payment.id,
@@ -747,12 +752,14 @@ export async function POST(
     // the promotion (or route a cancelled booking through the #1350 refund guard). Since #3267 the row already
     // exists (the attempt); this stamps the intent and SUCCEEDED onto it, and (#5240) flags new money the
     // settle has not seen, so the settle - or the next arrival, if this one stops - never reads it as a replay.
+    let preRecorded = false;
     try {
       await settleSavedCardChargeAttempt({ journal: receiptJournal,
         attemptRowId: claim.attempt.attemptRowId,
         paymentId: claim.paymentId,
         paymentIntent,
       });
+      preRecorded = true;
     } catch (recordErr) {
       // Non-fatal: reconciliation below upserts the identical row.
       logger.error(
@@ -761,6 +768,8 @@ export async function POST(
       );
     }
 
+    // #5470: whether this click's "do not notify" governs the charge it settles; when it does not, the settled intent's row decides, as for the webhook.
+    const withholds = officerWithholdsConfirmation(claim.attempt, notifies, { paymentIntentId: paymentIntent.id, preRecorded });
     let reconciliation;
     try {
       reconciliation = await markBookingPaymentSucceeded({
@@ -770,6 +779,8 @@ export async function POST(
         paymentIntentId: paymentIntent.id,
         amountCents: paymentIntent.amount,
         paymentMethodId,
+        // #5470: not asked when the officer's own choice governs, so a settle that cannot read the flag (a failed pre-record) still withholds.
+        owesPaidConfirmation: !withholds,
       });
     } catch (reconcileErr) {
       // Money is captured but the promotion failed (transient DB error, or a
@@ -889,24 +900,12 @@ export async function POST(
       );
     }
 
-    await queueXeroInvoice();
-    await audit("paid_charged", true);
-    if (notifyMember !== false) {
-      sendBookingConfirmedEmail(
-        { bookingId: booking.id, recipientMemberId: bookingOwner(booking).memberId },
-        bookingOwner(booking).member.email,
-        bookingOwner(booking).member.firstName,
-        booking.checkIn,
-        booking.checkOut,
-        booking.guests.length,
-        claim.amountCents,
-        format,
-        promoEmailOptions
-      ).catch((err) =>
-        logger.error({ err, bookingId }, "Failed to send confirmation email")
-      );
-    }
-    return NextResponse.json({ success: true, status: "PAID", charged: true });
+    // #5470: one keyed confirmation, from whichever settle marked the booking paid (the webhook's on "already paid").
+    await (withholds ? queueXeroInvoice() : queueInvoiceAndDeliverPaidConfirmation(reconciliation, { bookingId, format, job: "admin-confirm-pending-guests", queueInvoice: queueXeroInvoice }));
+    // #5470: after "do not notify", whether the member was in fact left unconfirmed by this charge.
+    const notifyChoiceHeld = notifies ? undefined : await officerChoiceHeld(prisma, { withholds, settled: reconciliation, paymentIntentId: paymentIntent.id });
+    await audit("paid_charged", true, notifyChoiceHeld !== false);
+    return NextResponse.json({ success: true, status: "PAID", charged: true, ...(notifyChoiceHeld === undefined ? {} : { notifyChoiceHeld }) });
   } catch (err) {
     // The $0 confirm or the charge claim rolled back before any charge; a
     // failure after a capture answers in its own branch above.

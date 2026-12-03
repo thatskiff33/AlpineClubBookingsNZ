@@ -46,6 +46,8 @@ vi.mock("@/lib/prisma", () => ({
     // #4300: the superseded-intent check reads the intent's own ledger row; none by default.
     paymentTransaction: {
       findUnique: vi.fn().mockResolvedValue(null),
+      // #5470: the clear of an officer's "do not notify" when the payer takes an intent over.
+      updateMany: vi.fn().mockResolvedValue({ count: 0 }),
     },
     paymentRecoveryOperation: {
       // #4300: the superseded-intent check before a succeeded intent settles; none by default.
@@ -1019,6 +1021,29 @@ describe("createPaymentIntentForPaymentLink", () => {
 
     expect(result).toEqual({ type: "clientSecret", clientSecret: "secret_existing", paymentIntentId: "pi_existing" });
     expect(mockedCreatePaymentIntent).not.toHaveBeenCalled();
+  });
+
+  // #5470 case (b): the payer completes an intent that waits on them, so an
+  // officer's "do not notify" on it is cleared; one still processing keeps it.
+  it("#5470: handing back an intent that waits on the payer clears an officer's \"do not notify\" on it; a processing one keeps it", async () => {
+    const link = baseLink({ booking: baseBooking({ payment: { id: "pay-1", stripePaymentIntentId: "pi_existing", status: PaymentStatus.PENDING } }) });
+    mockedFindUnique.mockResolvedValue(link as never);
+    mockedGetPaymentIntent.mockResolvedValue({ id: "pi_existing", status: "requires_action", client_secret: "secret_existing", currency: "nzd", amount: 12000, payment_method: null } as never);
+
+    await createPaymentIntentForPaymentLink(RAW_TOKEN);
+
+    expect(vi.mocked(prisma.paymentTransaction.updateMany)).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(prisma.paymentTransaction.updateMany)).toHaveBeenCalledWith({
+      where: { stripePaymentIntentId: "pi_existing", paidConfirmationWithheld: true },
+      data: { paidConfirmationWithheld: false },
+    });
+
+    vi.mocked(prisma.paymentTransaction.updateMany).mockClear();
+    mockedFindUnique.mockResolvedValue(link as never);
+    mockedGetPaymentIntent.mockResolvedValue({ id: "pi_existing", status: "processing", client_secret: "secret_existing", currency: "nzd", amount: 12000, payment_method: null } as never);
+
+    expect(await createPaymentIntentForPaymentLink(RAW_TOKEN)).toMatchObject({ type: "clientSecret", paymentIntentId: "pi_existing" });
+    expect(vi.mocked(prisma.paymentTransaction.updateMany)).not.toHaveBeenCalled();
   });
 
   it("supersedes a stale-amount intent and mints a fresh one at the current price (#1161)", async () => {

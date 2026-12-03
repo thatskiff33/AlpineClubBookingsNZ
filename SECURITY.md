@@ -86,9 +86,10 @@ the live configuration rather than trusting a document:
   file-size ratchet, `prisma generate`, typecheck, knip, `npm test` and the
   build — on every branch, while the other required checks stayed green (#2945,
   split out in #2946). It is a job of its own for that reason and must stay one.
-- **`Secret scan (gitleaks)`** (**pending**) — gitleaks in one pinned container
-  over three scopes: the pull request's own commits, the history of `main`, and
-  the checked-out tree. Suppressions are exact-literal, content-scoped
+- **`Secret scan (gitleaks)`** (**pending**): gitleaks in one pinned container.
+  On a pull request it scans the commits the pull request adds and the
+  checked-out tree; on every push it scans the whole history of `main` and the
+  tree (#5673). Suppressions are exact-literal, content-scoped
   allowlists in `.gitleaks.toml`; `.gitleaksignore` is deliberately empty and its
   header explains why a fingerprint is not durable here.
 - **`Image security gate (Trivy CRITICAL)`** (**pending**) — a CRITICAL
@@ -98,8 +99,23 @@ the live configuration rather than trusting a document:
 ### The scheduled sweep is a different job with a different remit
 
 `Secret scan (gitleaks)` above is the **gate**: it decides whether a change may
-merge, so it is scoped to what a merge can affect — this pull request's commits,
-the history of `main`, and the checked-out tree.
+merge, so it is scoped to what a merge can affect.
+
+| Event | History it scans | Also |
+| --- | --- | --- |
+| Pull request | every commit the pull request adds (`base..head`, merge commits included) | the checked-out tree (the merge preview) |
+| Pull request whose base branch is changed | nothing new: changing the base starts no run, and a plain re-run reuses the old base and head | **needs a fresh run before it merges** (push a commit, or close and reopen); anything missed is found later by the push run on `main` and the weekly sweep |
+| Push (to `main` or `epic/**`) | the whole history of `main`, merge commits included | the checked-out tree |
+| Weekly sweep | every branch's whole history (`--all`) | the checked-out tree |
+
+A pull request does not re-scan the history of `main` (#5673): that history is
+the same for every pull request and is scanned on every push to `main`. Every
+commit a pull request adds is still scanned, each patch on its own, so a secret
+added and then removed is caught, and so is one written while resolving a
+merge conflict. `scripts/ci/gitleaks-pr-range.sh` works out the range and never
+passes on a range it cannot use: a malformed SHA, a shallow clone or a missing
+head commit fails the job; a missing base commit, unrelated histories or an
+empty range scans the head's whole history instead.
 
 `Scheduled secret sweep` (#2852, `.github/workflows/gitleaks-scheduled.yml`) is
 the **sweep**: weekly and on demand, over **every** branch's history, because a
@@ -129,28 +145,31 @@ from forks.
 
 ### Reproducing the secret scan locally
 
-Through the same script CI calls, so a local run and a CI run cannot disagree
+Through the same scripts CI calls, so a local run and a CI run cannot disagree
 about the version, the flags or the exit-code contract — which is the whole
 reason the invocation has one home. Run all three scopes: they report
 overlapping but different sets, because a rule that needs surrounding context
-sees less in a diff hunk than in a whole file.
+sees less in a diff hunk than in a whole file. A pull request's CI run does
+scopes 2 and 3; a push does 1 and 3.
 
 ```bash
-# 1. The history of main. `--diff-merges=first-parent` is not optional: git log
-#    emits no patch for a merge commit, and about a third of this repository's
-#    commits are merges, so without it the scan silently skips them — including
-#    any secret written while resolving a conflict.
+# 1. The history of main, as every push scans it. The script adds
+#    `--diff-merges=first-parent` itself and refuses a caller option that would
+#    change merge handling: git log emits no patch for a merge commit, and
+#    about a third of this repository's commits are merges, so without it the
+#    scan silently skips them, including any secret written while resolving a
+#    conflict.
 GITLEAKS_SCAN_LABEL="the history of main" \
-GITLEAKS_LOG_OPTS="--diff-merges=first-parent origin/main" \
+GITLEAKS_LOG_OPTS="origin/main" \
   bash scripts/ci/gitleaks-scan.sh git
 
-# 2. Your own branch's commits, the way the pull-request step scans them.
-#    On `main` itself this range is EMPTY, and an empty range is reported as a
-#    scanner failure by design — a scan of nothing must never read as clean,
-#    and no scope CI runs is ever legitimately empty. Run it from a branch.
-GITLEAKS_SCAN_LABEL="this branch's own commits" \
-GITLEAKS_LOG_OPTS="--diff-merges=first-parent origin/main..HEAD" \
-  bash scripts/ci/gitleaks-scan.sh git
+# 2. Your own branch's commits, exactly as the pull-request step scans them:
+#    the same script, with origin/main's tip as the base. On `main` itself the
+#    range is empty, so the script falls back to the whole history of HEAD
+#    and says so; run it from a branch to scan just your commits.
+PR_BASE_SHA="$(git rev-parse origin/main)" \
+PR_HEAD_SHA="$(git rev-parse HEAD)" \
+  bash scripts/ci/gitleaks-pr-range.sh
 
 # 3. The working tree as it stands.
 GITLEAKS_SCAN_LABEL="the checked-out tree" \
@@ -168,10 +187,13 @@ finding with its `RuleID`, `File`, `Line`, `Commit` (history scans only) and
 `Fingerprint`; `Secret` and `Match` read `REDACTED`, because the script always
 passes `--redact` alongside `--verbose` (#4766). That is enough to find the line
 without Docker: open the file at that line in that commit. The `::error::` line
-that follows says which scope reported it. A different message — "did NOT
-complete", "walked ZERO commits" or "logged a git error" — means the scanner
-failed, not that you leaked something; fix the range or the checkout, do not
-hunt for a secret. `scripts/ci/gitleaks-selftest.sh` asserts the file name, rule
+that follows says which scope reported it. A different message ("did NOT
+complete", "walked ZERO commits", "logged a git error" or "Cannot scan this
+pull request's own commits") means the scanner or the range failed, not that
+you leaked something; fix the range or the checkout, do not hunt for a secret.
+A warning that the job is "Scanning the head's whole history" means the range
+was unusable and the fallback ran; its findings are real.
+`scripts/ci/gitleaks-selftest.sh` asserts the file name, rule
 id and commit appear in that log and the planted value does not.
 
 Set `GITLEAKS_REPORT_PATH` to a path **outside this repository** for a JSON

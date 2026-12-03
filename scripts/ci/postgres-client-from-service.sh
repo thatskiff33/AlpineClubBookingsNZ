@@ -26,6 +26,12 @@ if [ -z "$image" ]; then
   echo "Could not read the image of service container ${container}" >&2
   exit 1
 fi
+# The shims run whatever this names, so it must be the exact image the
+# service ran, pinned by digest, never a tag that can move (#5362).
+if ! [[ "$image" =~ @sha256:[0-9a-f]{64}$ ]]; then
+  echo "Service container ${container} runs ${image}, which is not pinned by digest (@sha256:...); refusing to run its tools" >&2
+  exit 1
+fi
 
 bin_dir="${RUNNER_TEMP}/postgres-client-bin"
 mkdir -p "$bin_dir"
