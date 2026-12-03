@@ -31,7 +31,7 @@ const NAME = SKIP_BUILD_TYPECHECK_ENV_VAR;
 const ARG_LINE = `${NAME}=${SKIP_BUILD_TYPECHECK_ON}`;
 
 /** A step of a workflow job, as far as these tests read it. */
-type Step = { name?: string; uses?: string; run?: string; shell?: string; env?: Record<string, string>; with?: Record<string, string> };
+type Step = { name?: string; if?: string; uses?: string; run?: string; shell?: string; "continue-on-error"?: string; env?: Record<string, string>; with?: Record<string, string> };
 
 const stepsOf = (workflow: string, job: string): Step[] => {
   const steps = parseWorkflowYaml(read(workflow)).jobs[job]?.steps;
@@ -203,7 +203,7 @@ describe("the required Typecheck and Production build jobs still check the types
         'pnpm run build 2>&1 | tee "$RUNNER_TEMP/next-build.log"',
         'bash scripts/ci/check-build-type-checked.sh "$RUNNER_TEMP/next-build.log"',
       ]);
-      expect(build?.["continue-on-error" as keyof Step]).toBeUndefined();
+      expect(build?.["continue-on-error"]).toBeUndefined();
     });
 
     it("uses the strings Next itself prints, read from the installed Next.js", () => {
