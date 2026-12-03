@@ -24,7 +24,7 @@ import { UNSTAMPED_APPLIED_CREDIT } from "@/lib/xero-applied-credit-ledger-state
 import { assertNoAppliedCreditDeallocationFence } from "@/lib/xero-applied-credit-operation-serialization";
 import { getClubFormat } from "@/lib/club-format-settings";
 import { formatCents } from "@/lib/utils";
-import { decideLinkedRefundedTotalsOfSync } from "./linked-refunded-total";
+import { decideLinkedRefundedTotalsOfSync, type LinkedRefundedTotal } from "./linked-refunded-total";
 import { invoiceCorrectionNoteIds } from "./account-credit-modification-notes";
 import { anchorDecisionOfSync, countedNoteRowsCents, countsByAllocation, countsSyncedNoteDirectly, readEditNoteIdsOfBookings, readNoteOwners, readPaymentsReachedByNotes } from "./shared-note-owner";
 
@@ -188,9 +188,9 @@ export async function repairRefundedPaymentBusinessState(input: {
   const paymentIds =
     input.retryPaymentIds ??
     (anchorDecision === "recount" ? [...namedPaymentIds.filter((paymentId) => paymentId !== currentNoteAnchorPaymentId), currentNoteAnchorPaymentId!] : namedPaymentIds);
-  // "follow-spills" names no payment (an anchor the sync named is recounted, and follows its own spills): nothing is
-  // decided here, and the anchor's spill recipients are recounted at the end, after every send below.
-  const followsAnchorSpills = anchorDecision === "follow-spills";
+  // "follow-spills" with no payment named: nothing is decided here, and the anchor's spill recipients are recounted at the
+  // end, after every send below. An anchor the sync names is decided, once, and its own D2 step follows its spills.
+  const followsAnchorSpills = anchorDecision === "follow-spills" && paymentIds.length === 0;
   if (paymentIds.length === 0 && !followsAnchorSpills) {
     return {
       matchedPayments: 0,
@@ -225,11 +225,12 @@ export async function repairRefundedPaymentBusinessState(input: {
   // #4288: the note's own refund-note row too; its void may move no Payment column, so `repairOne` re-reads it locked.
   // #4347: and its account-credit row, the same way.
   // #5466: and the note's owner in that same reading (`syncedNoteOwner`): an edit's note its reading finds anchored counts
-  // from the links, any other note is left out of them and added here.
+  // from the links, any other note is left out of them and added here. With no payment (only an anchor's spills to
+  // follow), nothing is read.
   const [{ totals: linkedRefundedCentsByPaymentId, syncedNoteOwner: currentNoteOwner }, currentNoteRows, currentNoteIsCorrection] = await Promise.all([
-    decideLinkedRefundedTotalsOfSync(prisma, payments, { syncedCreditNoteId: input.creditNoteId }),
+    payments.length === 0 ? { totals: new Map<string, LinkedRefundedTotal>(), syncedNoteOwner: undefined } : decideLinkedRefundedTotalsOfSync(prisma, payments, { syncedCreditNoteId: input.creditNoteId }),
     // #5466: the direct payments' rows too, on a retry that leaves them out.
-    input.creditNoteId === null ? new Map<string, CountedNoteRow[]>() : readCountedNoteRows(input.creditNoteId, [...new Set([...paymentIds, ...directPaymentIds])], prisma),
+    input.creditNoteId === null || payments.length === 0 ? new Map<string, CountedNoteRow[]>() : readCountedNoteRows(input.creditNoteId, [...new Set([...paymentIds, ...directPaymentIds])], prisma),
     // #5289 D: whether the note being synced is an invoice correction, whose contribution the floor adds to the detail.
     input.creditNoteId !== null && input.modificationRefundAmountsByPaymentId.size > 0
       ? invoiceCorrectionNoteIds([input.creditNoteId]).then((ids) => ids.has(input.creditNoteId!))
@@ -385,29 +386,35 @@ export async function repairRefundedPaymentBusinessState(input: {
   // them, so those are recounted after it, once (they follow no further). A lost claim there is returned like this one's.
   if (input.followSpills !== false && !input.retryPaymentIds) {
     const spillNoteIds = [...new Set([...linkedRefundedCentsByPaymentId.values()].flatMap((linked) => linked.spillNoteIds ?? []))];
-    const spill = await recountSpillRecipients(spillNoteIds, paymentIds);
+    const spill = await recountSpillRecipients(spillNoteIds, paymentIds, input.onRecount);
     unsettledPaymentIds = [...new Set([...unsettledPaymentIds, ...spill.unsettledPaymentIds])];
   }
   if (followsAnchorSpills) {
-    const spill = await recountAnchorSpillRecipients(currentNoteAnchorPaymentId!);
+    const spill = await recountAnchorSpillRecipients(currentNoteAnchorPaymentId!, input.onRecount);
     unsettledPaymentIds = [...new Set([...unsettledPaymentIds, ...spill.unsettledPaymentIds])];
   }
 
   return { matchedPayments: payments.length, updatedPayments, ...(unsettledPaymentIds.length > 0 ? { unsettledPaymentIds } : {}) };
 }
 
+/** #5466 (sixth review): the payments an anchor's edit notes spill into, recounted without deciding the anchor itself. */
+async function recountAnchorSpillRecipients(anchorPaymentId: string, onRecount?: RecountedPaymentsListener): Promise<{ unsettledPaymentIds: string[] }> {
+  const anchor = await prisma.payment.findUnique({ where: { id: anchorPaymentId }, select: { bookingId: true } });
+  return anchor ? recountSpillRecipients(await readEditNoteIdsOfBookings([anchor.bookingId], prisma), [anchorPaymentId], onRecount) : { unsettledPaymentIds: [] };
+}
+
 /**
  * #5466 D2: recount the payments whose invoices carry these edit notes, less
  * `decidedPaymentIds` that are the notes' own anchors (just decided). Each
  * follows no further (`followSpills: false`), so a chain of notes never loops.
+ * `onRecount` is passed on, so the sync drops the floor alert its writes held
+ * for a recipient this recount decides (#4449): one alert per payment.
  */
-/** #5466 (sixth review): the payments an anchor's edit notes spill into, recounted without deciding the anchor itself. */
-async function recountAnchorSpillRecipients(anchorPaymentId: string): Promise<{ unsettledPaymentIds: string[] }> {
-  const anchor = await prisma.payment.findUnique({ where: { id: anchorPaymentId }, select: { bookingId: true } });
-  return anchor ? recountSpillRecipients(await readEditNoteIdsOfBookings([anchor.bookingId], prisma), [anchorPaymentId]) : { unsettledPaymentIds: [] };
-}
-
-async function recountSpillRecipients(spillNoteIds: readonly string[], decidedPaymentIds: readonly string[]): Promise<{ unsettledPaymentIds: string[] }> {
+async function recountSpillRecipients(
+  spillNoteIds: readonly string[],
+  decidedPaymentIds: readonly string[],
+  onRecount?: RecountedPaymentsListener,
+): Promise<{ unsettledPaymentIds: string[] }> {
   if (spillNoteIds.length === 0) return { unsettledPaymentIds: [] };
   const reached = await readPaymentsReachedByNotes(spillNoteIds);
   const anchors = new Set(reached.anchorPaymentIds.filter((paymentId) => decidedPaymentIds.includes(paymentId)));
@@ -419,6 +426,7 @@ async function recountSpillRecipients(spillNoteIds: readonly string[], decidedPa
     directPaymentIds: recipients,
     modificationRefundAmountsByPaymentId: new Map(),
     followSpills: false,
+    onRecount,
   });
   return { unsettledPaymentIds: repair.unsettledPaymentIds ?? [] };
 }

@@ -199,16 +199,39 @@ describe("the shared-note decision (#5466)", () => {
 
 describe("the note's sync recount over the rule (#5466)", () => {
   const stored = () => Object.fromEntries(db.payments.map((payment) => [String(payment.id).slice(4), payment.refundedAmountCents]));
-  const sync = (modificationRefundAmountsByPaymentId: Map<string, number>) =>
-    repairRefundedPaymentBusinessState({ creditNoteId: NOTE, creditNote: { status: "AUTHORISED" } as never, directPaymentIds: [], modificationRefundAmountsByPaymentId });
+  const sync = (modificationRefundAmountsByPaymentId: Map<string, number>, onRecount?: (paymentIds: readonly string[]) => void, creditNoteId = NOTE) =>
+    repairRefundedPaymentBusinessState({ creditNoteId, creditNote: { status: "AUTHORISED" } as never, directPaymentIds: [], modificationRefundAmountsByPaymentId, onRecount });
+  /** How many recounts decided this payment: each reads its rows by id once. */
+  const decisionsOf = (spy: { mock: { calls: unknown[][] } }, paymentId: string) =>
+    spy.mock.calls.filter(([args]) => ((args as { where?: { id?: { in?: string[] } } }).where?.id?.in ?? []).includes(paymentId)).length;
 
-  it("the note's sync decides B and its anchor A, B carrying what A's clamp left out, and A's follow-on recount of B moves nothing", async () => {
+  it("MUTATION (#4449, seventh review): the sync decides B and its anchor A, then A's follow-on recount of B, and reports each so B's held alert is dropped", async () => {
     db.payments.push(pay("a"), pay("b"));
     refundRow("pay-a", "cn-refund-a", PAID);
     editNote("a");
     allocate("a", "inv-b", 5_000);
-    await expect(sync(new Map([["pay-b", 5_000]]))).resolves.toEqual({ matchedPayments: 2, updatedPayments: 2 });
+    const onRecount = vi.fn();
+    await expect(sync(new Map([["pay-b", 5_000]]), onRecount)).resolves.toEqual({ matchedPayments: 2, updatedPayments: 2 });
     expect(stored()).toEqual({ a: PAID, b: 5_000 });
+    // The follow-on recount of B reports B too: without it, a removal's held alert for B is sent beside the recount's.
+    expect(onRecount.mock.calls).toEqual([[["pay-b", "pay-a"]], [["pay-b"]]]);
+  });
+
+  it("MUTATION (seventh review): a sync that names A, with an off link on A's own invoice, decides A once and recounts B once", async () => {
+    // Bank A refunded $370; N1's $30 on A's invoice was switched off and re-allocated as $25 (a new link); N2 $50 on B's.
+    db.payments.push(pay("a"), pay("b"));
+    refundRow("pay-a", "cn-refund-a", 37_000);
+    editNote("a", "cn-n1");
+    for (const [cents, active] of [[3_000, false], [2_500, true]] as const) {
+      link({ localModel: "BookingModification", localId: "edit-a-cn-n1", xeroObjectType: "ALLOCATION", xeroObjectId: `alloc-n1-${cents}`, role: "MODIFICATION_CREDIT_NOTE_ALLOCATION", active, metadata: { creditNoteId: "cn-n1", invoiceId: "inv-a", amountCents: cents } });
+    }
+    editNote("a");
+    allocate("a", "inv-b", 5_000);
+    const reads = vi.spyOn(db.prisma.payment, "findMany");
+    await sync(new Map([["pay-a", 2_500]]), undefined, "cn-n1");
+    // A's links read $445, clamped to $400: $45 over for B. B is recounted once, by A's own follow-on step.
+    expect(stored()).toEqual({ a: PAID, b: 4_500 });
+    expect([decisionsOf(reads, "pay-a"), decisionsOf(reads, "pay-b")]).toEqual([1, 1]);
   });
 
   it("MUTATION (stored, never this attempt): a sync naming no payment still decides A from an allocation left off on B's invoice", async () => {
@@ -220,7 +243,7 @@ describe("the note's sync recount over the rule (#5466)", () => {
     expect(stored()).toEqual({ a: 0, b: 0 });
   });
 
-  it("MUTATION (sixth review): unallocating N1 from A's own invoice recounts A, so B's spill of N2 follows: $50 down to $20", async () => {
+  it("MUTATION (sixth review): unallocating N1 from A's own invoice re-decides B's spill of N2, not A: $50 down to $20", async () => {
     // Bank A $400 with a $370 refund note; N1 $30 on A's own invoice, N2 $50 on B's. A's links read $450, clamped to $400.
     db.payments.push(pay("a"), pay("b"));
     refundRow("pay-a", "cn-refund-a", 37_000);
@@ -235,9 +258,10 @@ describe("the note's sync recount over the rule (#5466)", () => {
     const onRecount = vi.fn();
     await repairRefundedPaymentBusinessState({ creditNoteId: "cn-n1", creditNote: { status: "AUTHORISED" } as never, directPaymentIds: [], modificationRefundAmountsByPaymentId: new Map(), onRecount });
     expect(stored()).toEqual({ a: PAID, b: 2_000 });
-    // A itself is not decided again (the removal decided it, and its floor alert went out once, #4449): only B follows.
+    // A itself is not decided again (the removal decided it, and its floor alert went out once, #4449): only B follows,
+    // reported before it is decided.
     expect(db.payments[0]!.updatedAt).toEqual(new Date(0));
-    expect(onRecount).not.toHaveBeenCalled();
+    expect(onRecount.mock.calls).toEqual([[["pay-b"]]]);
   });
 
   it("a live note only on A's own invoice, synced naming no payment, decides none (#3979)", async () => {

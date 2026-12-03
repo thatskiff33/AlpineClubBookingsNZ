@@ -54,9 +54,17 @@ describe("recountAfterCreditNoteReading: one floor alert per payment (#4449, #54
     expect(result.recountedPaymentIds).toEqual(["pay-a"]);
   });
 
-  it("a recount that decides nothing (or fails before it reports) leaves the removal's alert to be sent", async () => {
+  it("a recount that decides nothing leaves the removal's alert to be sent", async () => {
     mocks.repair.mockResolvedValue({ matchedPayments: 0, updatedPayments: 0 });
     await reading();
+    expect(mocks.held!.alerts).toEqual([{ paymentId: "pay-a" }]);
+    expect([...mocks.held!.recountedPaymentIds]).toEqual([]);
+  });
+
+  it("a recount that fails before it reports leaves the removal's alert to be sent, and the error is thrown", async () => {
+    const failure = new Error("recount failed");
+    mocks.repair.mockRejectedValue(failure);
+    await expect(reading()).rejects.toBe(failure);
     expect(mocks.held!.alerts).toEqual([{ paymentId: "pay-a" }]);
     expect([...mocks.held!.recountedPaymentIds]).toEqual([]);
   });

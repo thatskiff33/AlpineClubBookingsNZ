@@ -228,7 +228,7 @@ const POST_COMMIT_SEND_REASONS: Readonly<Record<string, Entry>> = {
     calls: 1,
     after: ["$transaction"],
     reason:
-      "Outside the paths #5433's plan traced; to be traced with #5433 PR 5 (Xero inbound). #5466 (sixth review): an anchor unallocated only from its own invoice is not decided again; the payments its other edit notes spill into are recounted, after any claims this recount committed. Their floor alerts are those of any recount, and a lost one waits for that payment's next recount, which decides and alerts again.",
+      "Outside the paths #5433's plan traced; to be traced with #5433 PR 5 (Xero inbound). #5466 (sixth review): an anchor unallocated only from its own invoice, in a sync that names no payment, is not decided; the payments its other edit notes spill into are recounted, after any claims this recount committed, each reported first (onRecount) so the sync alerts it once. Their floor alerts are those of any recount, and a lost one waits for that payment's next recount, which decides and alerts again.",
   },
   "src/lib/xero-inbound/credit-note-repairs.ts#repairRefundedPaymentBusinessState#recountSpillRecipients": {
     calls: 1,

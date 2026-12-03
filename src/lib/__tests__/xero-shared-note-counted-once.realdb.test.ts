@@ -690,6 +690,26 @@ let refundCreatedSeconds = 0;
       expect(alerts.filter((alert) => alert.errorType === "refund-ledger-divergence" && alert.errorMessage.includes(A.payment))).toHaveLength(1);
     });
 
+    it("MUTATION (#4449, seventh review): a spill recipient the removal decided, then A's follow-on recount decides, is alerted once", async () => {
+      await seedPayments({ A: "INTERNET_BANKING", B: "INTERNET_BANKING" });
+      // A paid $400 and was refunded $370; B has $60 handed back and recorded, so B's floor is $60.
+      await linkOnPayment(A.payment, CANCEL_NOTE_A, "REFUND_CREDIT_NOTE", { cents: PAID_CENTS - LATER_CENTS });
+      await prisma.paymentTransaction.update({ where: { id: `${B.payment}-txn` }, data: { refundedAmountCents: 6_000 } });
+      await prisma.payment.update({ where: { id: B.payment }, data: { refundedAmountCents: 6_000, status: "PARTIALLY_REFUNDED" } });
+      // A's two edit notes, both on B's invoice: N1 ($30) and N2 ($50).
+      await linkAsEditNote(EDIT_A, LATER_NOTE, LATER_CENTS);
+      await linkAsEditNote(EDIT_A, SHARED_NOTE, SHARED_CENTS);
+      await inbound(SHARED_NOTE, SHARED_CENTS, [[B.invoice, SHARED_CENTS]]);
+      await inbound(LATER_NOTE, LATER_CENTS, [[B.invoice, LATER_CENTS]]);
+      expect(await refunded()).toEqual({ A: PAID_CENTS, B: 6_000 });
+      alerts = [];
+      // N1 unallocated: the removal decides B under its row (held at $60, alerted), and A's recount follows N2 to B.
+      // MUTATION: pass no `onRecount` to the spill recount (credit-note-repairs.ts) and B is alerted twice.
+      await inbound(LATER_NOTE, LATER_CENTS, []);
+      expect(await refunded()).toEqual({ A: PAID_CENTS, B: 6_000 });
+      expect(alerts.filter((alert) => alert.errorType === "refund-ledger-divergence" && alert.errorMessage.includes(B.payment))).toHaveLength(1);
+    });
+
     /** A's two edit notes: N1 ($30) on A's own invoice, N2 ($50) on bank B's. */
     async function seedTwoEditNotesOnA() {
       await linkAsEditNote(EDIT_A, LATER_NOTE, LATER_CENTS);

@@ -58,6 +58,12 @@ describe("anchorDecisionOfSync (stored, never this attempt's changes)", () => {
     expect(mocks.paymentsOfInvoices).toHaveBeenCalledWith(["inv-b"], STORE, { decisionInvoiceOnly: false });
   });
 
+  it("MUTATION: a live allocation link on an invoice naming another payment decides the anchor too", async () => {
+    stored(["inv-b"], "AUTHORISED");
+    mocks.paymentsOfInvoices.mockResolvedValue(new Map([["inv-b", "pay-b"]]));
+    await expect(anchorDecisionOfSync(NOTE, ANCHOR, STORE)).resolves.toBe("recount");
+  });
+
   it("MUTATION: a note whose edit link reads cancelled decides the anchor, with no allocation at all", async () => {
     stored([], "VOIDED");
     mocks.paymentsOfInvoices.mockResolvedValue(new Map());

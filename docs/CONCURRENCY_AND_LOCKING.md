@@ -8955,10 +8955,15 @@ Who recounts what, after its own commit:
   the same way. A sync that names no payment, of a live note whose every
   allocation link is on and on its anchor's own invoice, does nothing (#3979).
   The sync raises a payment's floor alert once (#4449, `INV-ADDPAY-021`): the
-  recount reports the payments it decides, the anchor included, before it
-  decides them (`onRecount`), and the alerts the writes held for those are
-  dropped; an anchor unallocated only from its own invoice is never decided
-  again, so neither that sync nor its retry alerts it twice. The cost is one
+  recount reports every payment it decides before deciding it (`onRecount`),
+  the anchor and the spill recipients its follow-on recounts reach included,
+  and the alerts the writes held for those are dropped, so the recount's own
+  alert is the one sent. An anchor unallocated only from its own invoice is
+  decided by a sync only when that sync names it, and then once; a sync that
+  names no payment recounts only its spill recipients, so neither that sync
+  nor its retry alerts the anchor twice. A recount that fails after reporting
+  sends nothing for those payments; the event's retry decides them and alerts
+  then. The cost is one
   more recount, of the anchor or of its spill recipients, at each sync of a
   note that ever had an allocation on another payment's invoice or on its
   anchor's own one later switched off, or is cancelled.
