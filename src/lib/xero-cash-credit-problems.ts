@@ -28,6 +28,7 @@ import {
   XERO_OUTBOX_APPLIED_CREDIT_ALLOCATION_TYPE,
   XERO_OUTBOX_BOOKING_INVOICE_TYPE,
 } from "./xero-operation-outbox-payload";
+import { compareOrdinal } from "@/lib/ordinal-order";
 import { XERO_OUTBOX_APPLIED_CREDIT_CASH_RETURN_TYPE } from "@/lib/xero-cash-credit-return-payload";
 import { isResolvedInXero } from "./xero-operation-resolution";
 
@@ -116,7 +117,7 @@ export function cashCreditProblemsForBooking(
       (operation) =>
         (XERO_RERUNNABLE_OPERATION_STATUSES as readonly string[]).includes(operation.status) && !isResolvedInXero(operation),
     )
-    .sort((a, b) => a.id.localeCompare(b.id));
+    .sort((a, b) => compareOrdinal(a.id, b.id));
   const returns = live.filter((operation) => operation.queueType === XERO_OUTBOX_APPLIED_CREDIT_CASH_RETURN_TYPE);
   const failedReturn = returns.find(isFailed) ?? null;
   const spends = live.filter(

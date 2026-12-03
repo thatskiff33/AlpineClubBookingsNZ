@@ -87,6 +87,9 @@ const IDENTITY_MODULES = [
   "src/lib/member-partner-lock.ts",
   // Cross-request confirm tokens and plan digests.
   "src/lib/xero-missing-contact-seeding.ts",
+  // #5690: the id sort that makes both callers blame the same failed Xero
+  // operation, whichever order each loaded the rows in.
+  "src/lib/xero-cash-credit-problems.ts",
   "src/lib/membership-subscription-billing.ts",
   "src/lib/induction-baseline.ts",
   "src/lib/admin-roster-service.ts",
