@@ -229,7 +229,7 @@ describe("xeroCashCreditMismatches", () => {
     // more than the hold-back covers; its advice says not to deduct again in that case.
     const [after] = xeroCashCreditMismatches(document(20_000), granted, contacts);
     expect(after!.parts).toEqual([
-      { cents: 10_000, message: expect.stringMatching(/^More than the hold-back covers, from an approved grant.*If finance already deducted it, or already resolved the held-back part of this overpayment in Xero, check the member's credit history and do not deduct again\./) },
+      { cents: 10_000, message: expect.stringMatching(/^More than the hold-back covers, from an approved grant.*First check the member's credit history: if finance already deducted it, or already resolved the held-back part of this overpayment in Xero, do not deduct again\. Otherwise, if the grant was for this overpayment, deduct this amount once/) },
     ]);
     expect(backedCentsXeroHolds(granted) + granted.earlierOwnMoneyGrantCents).toBe(30_000);
   });
@@ -238,7 +238,7 @@ describe("xeroCashCreditMismatches", () => {
   it("says a deduction takes other credit first, that the entry can stay after one, and when it clears", () => {
     const [flag] = xeroCashCreditMismatches(document(30_000), backing({ freeCentsByMember: new Map([["m1", 30_000]]), earlierOwnMoneyGrantCents: 10_000 }), contacts);
     expect(flag!.parts![0]!.message).toMatch(
-      /A deduction takes other credit first and converted credit last: while the member still holds credit from that grant, it removes the duplicate but this stays listed, because the grant still counts in full; it clears only when converted credit itself is deducted \(#5682\)\./,
+      /A deduction takes other credit first and converted credit last, oldest first: while the member still holds credit from that grant, it removes the duplicate but this stays listed, because the grant still counts in full; this part clears only when credit converted from this overpayment is deducted \(#5682\)\./,
     );
   });
 });

@@ -535,18 +535,24 @@ whose credit in the app no longer matches Xero:
   money the member paid. After a part-conversion the hold-back alone may cover
   the grant; the page then gives no advice to deduct.
 
-  **What a deduction takes, and when the entry clears.** A deduction takes the
+  **What a deduction takes, and when the part clears.** A deduction takes the
   member's other credit first (credit with no note, then credit-note credit,
   corrected in Xero) and converted credit last. So while the member still
   holds credit from the grant, deducting the duplicate takes that grant's
   credit: the duplicate is gone, but the entry stays listed, because the grant
   still counts in full however it was since spent or deducted. Check the
-  member's credit history before deducting, and do not deduct again. The entry
-  clears only when the deduction reaches converted credit itself: that amount
-  then moves into the held-back part, with no **deducted in the app** entry
-  for it. Only a deduction of converted credit beyond the part is listed as
-  deducted in the app, and exactly that much can be converted again. #5682 is
-  to give these cases a lasting fix.
+  member's credit history before deducting, and do not deduct again. The part
+  beyond the hold-back clears only when the deduction reaches credit converted
+  from this document: that amount then moves into the held-back part, with no
+  **deducted in the app** entry for it. Converted credit is taken oldest
+  first, so a deduction can come off credit converted from another document;
+  that document is then listed as deducted in the app, and this entry stays.
+  Do not convert that other document again on the strength of it: the
+  deduction was for this entry's duplicate, and converting again would credit
+  the money twice.
+  Only a deduction of converted credit beyond the part is listed as deducted
+  in the app, and exactly that much can be converted again. #5682 is to give
+  these cases a lasting fix.
 
 The flags wait while credit is being returned to a document, and after a
 booking's use of it changes until the next refresh.
