@@ -20,6 +20,8 @@ export interface AdminAdjustmentRequestComparison {
   description: string;
   requestedById: string;
   grantAccount: AdminCreditGrantAccount | null;
+  /** #5204: the Xero overpayment or prepayment a conversion request turns into credit. */
+  xeroCashCreditId: string | null;
 }
 
 /**
@@ -36,6 +38,28 @@ export function assertGrantAccountMatchesAmount(
   if (amountCents < 0 && grantAccount !== null) {
     throw new MemberCreditValidationError("A deduction does not choose a Xero account.");
   }
+}
+
+/**
+ * Where a positive adjustment's money comes from: a grant account (a Xero
+ * credit note is raised at approval), or, for a conversion (#5204), the Xero
+ * overpayment or prepayment that already holds it (no note is ever raised).
+ */
+export type AdminAdjustmentSource = AdminCreditGrantAccount | { xeroCashCreditId: string } | null;
+
+export const CONVERSION_NEEDS_POSITIVE_AMOUNT_MESSAGE = "A conversion adds credit: enter a positive amount.";
+
+/** The account or document a request stores, refusing a source its amount cannot have. */
+export function resolveAdjustmentSource(
+  amountCents: number,
+  source: AdminAdjustmentSource,
+): { grantAccount: AdminCreditGrantAccount | null; xeroCashCreditId: string | null } {
+  if (source !== null && typeof source === "object") {
+    if (amountCents <= 0) throw new MemberCreditValidationError(CONVERSION_NEEDS_POSITIVE_AMOUNT_MESSAGE);
+    return { grantAccount: null, xeroCashCreditId: source.xeroCashCreditId };
+  }
+  assertGrantAccountMatchesAmount(amountCents, source);
+  return { grantAccount: amountCents > 0 ? source : null, xeroCashCreditId: null };
 }
 
 export interface CreditAmountEntry {
@@ -120,7 +144,8 @@ export function assertMatchingIdempotentAdjustmentRequest(
     request.amountCents !== expected.amountCents ||
     request.description !== expected.description ||
     request.requestedById !== expected.requestedById ||
-    request.grantAccount !== expected.grantAccount
+    request.grantAccount !== expected.grantAccount ||
+    request.xeroCashCreditId !== expected.xeroCashCreditId
   ) {
     throw new MemberCreditValidationError(ADMIN_ADJUSTMENT_IDEMPOTENCY_CONFLICT);
   }

@@ -94,7 +94,8 @@ export interface CashCreditOperationRecord {
   manuallyResolvedAt: Date | string | null;
 }
 
-const KIND_WORD: Record<XeroCashCreditKind, string> = { OVERPAYMENT: "overpayment", PREPAYMENT: "prepayment" };
+/** How a sentence for finance names a document's kind; every #5204 message reads it here. */
+export const XERO_CASH_CREDIT_KIND_WORD: Record<XeroCashCreditKind, string> = { OVERPAYMENT: "overpayment", PREPAYMENT: "prepayment" };
 
 const isFailed = (operation: CashCreditOperationRecord) => operation.status === "FAILED" || operation.status === "PARTIAL";
 const isActive = (operation: CashCreditOperationRecord) =>
@@ -130,7 +131,7 @@ export function cashCreditProblemsForBooking(
 
   const problems: XeroCashCreditProblem[] = [];
   for (const slice of slices) {
-    const kindWord = KIND_WORD[slice.xeroCashCredit.kind];
+    const kindWord = XERO_CASH_CREDIT_KIND_WORD[slice.xeroCashCredit.kind];
     const add = (kind: XeroCashCreditProblemKind, cents: number, message: string, operation: CashCreditOperationRecord | null) =>
       problems.push({
         kind,

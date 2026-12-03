@@ -15,8 +15,9 @@ import { Radio } from "@/components/ui/radio"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import {
   ADMIN_CREDIT_GRANT_ACCOUNTS,
+  adjustmentAwaitsAccount,
+  adjustmentSourceLabel,
   adminCreditGrantAccountLabel,
-  GRANT_ACCOUNT_MISSING_MESSAGE,
   type AdminCreditGrantAccount,
 } from "@/lib/admin-credit-grant-account"
 import { formatAdminName } from "@/lib/admin-member-detail-helpers"
@@ -220,7 +221,7 @@ export function MemberCreditCard({
                     {pendingAdjustmentRequests.map((item) => {
                       const isOwnRequest = currentAdminId === item.requestedBy.id
                       const isReviewing = reviewingAdjustmentId === item.id
-                      const accountMissing = item.amountCents > 0 && !item.grantAccount
+                      const accountMissing = adjustmentAwaitsAccount(item)
                       return (
                         <TableRow key={item.id}>
                           <TableCell className="text-sm">{formatPayloadInstantDate(clubTime, item.createdAt)}</TableCell>
@@ -231,11 +232,7 @@ export function MemberCreditCard({
                           >{formatSignedCents(item.amountCents, format)}</TableCell>
                           <TableCell className="text-sm text-muted-foreground max-w-[260px] truncate">{item.description}</TableCell>
                           <TableCell className="text-sm max-w-[220px]">
-                            {item.amountCents > 0
-                              ? item.grantAccount
-                                ? adminCreditGrantAccountLabel(item.grantAccount)
-                                : GRANT_ACCOUNT_MISSING_MESSAGE
-                              : "—"}
+                            {adjustmentSourceLabel(item) ?? "—"}
                           </TableCell>
                           <TableCell className="text-sm">{formatAdminName(item.requestedBy)}</TableCell>
                           <TableCell className="text-right">

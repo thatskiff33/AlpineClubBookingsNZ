@@ -2,23 +2,29 @@
 
 import Link from "next/link";
 import { RefreshCw, Wallet } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useId, useState } from "react";
 import { AdminPageHeader } from "@/components/admin/admin-page-header";
 import { AdminViewOnlySectionBanner, ViewOnlyActionButton } from "@/components/admin/view-only-action";
 import { useClubFormat } from "@/components/club-format-provider";
 import { useClubTime } from "@/components/club-time-provider";
 import { FocusedActionError } from "@/components/focused-action-error";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { MoneyInput } from "@/components/ui/money-input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useActionFailure } from "@/hooks/use-action-failure";
 import { useAdminAreaEditAccess, useCanOpenAdminPath } from "@/hooks/use-admin-area-edit-access";
 import { useXeroOrgShortCode } from "@/hooks/use-xero-org-short-code";
 import { adminHref } from "@/lib/admin-hubs";
 import { apiErrorMessageFromBody, readApiObjectOrEmpty } from "@/lib/api-error-message";
+import type { ClubFormat } from "@/lib/club-format";
 import { formatStayDateOrNull, requireInstant } from "@/lib/club-time";
+import { parseDecimalDollarsToCents } from "@/lib/money-input";
 import { unverifiedWriteMessage } from "@/lib/unverified-write-copy";
-import { formatCents } from "@/lib/utils";
+import { formatCents, formatCentsPlain } from "@/lib/utils";
 import { buildXeroContactUrl } from "@/lib/xero-links";
 import type { XeroCashCreditQueue, XeroCashCreditQueueRow } from "@/lib/xero-cash-credits";
 
@@ -34,7 +40,10 @@ const KIND_LABEL: Record<QueueRow["kind"], string> = { OVERPAYMENT: "Overpayment
  * refresh the list from Xero. Above the list sits anything that went wrong
  * spending a document's credit on a booking's invoice or returning it
  * (`INV-PAY-168`): the failed operation's own message, the booking, and where
- * to retry. It is outside the table so a narrow screen never clips the message.
+ * to retry, and where the app's credit and Xero's balance disagree (#5204,
+ * owner decision 3). It is outside the table so a narrow screen never clips the
+ * message. Finance edit can convert a linked member's document into credit,
+ * for a second officer to approve (`ConvertToCredit`).
  */
 export default function XeroUnallocatedPaymentsPage() {
   const format = useClubFormat();
@@ -87,6 +96,7 @@ export default function XeroUnallocatedPaymentsPage() {
   }, [clearActionError, failAction]);
 
   const flagged = (queue?.rows ?? []).flatMap((row) => row.problems.map((problem) => ({ row, problem })));
+  const outOfStep = (queue?.rows ?? []).flatMap((row) => row.mismatches.map((mismatch) => ({ row, mismatch })));
 
   return (
     <div>
@@ -155,8 +165,39 @@ export default function XeroUnallocatedPaymentsPage() {
           </section>
         ) : null}
 
+        {outOfStep.length > 0 ? (
+          <section aria-labelledby="xero-unallocated-payments-mismatch" className="space-y-2">
+            <h2 id="xero-unallocated-payments-mismatch" className="text-sm font-medium">Out of step with the app</h2>
+            <ul className="space-y-2">
+              {outOfStep.map(({ row, mismatch }) => (
+                <li key={`${row.id}-${mismatch.kind}`} className="rounded-md border border-warning-6 bg-warning-3 px-3 py-2 text-sm text-warning-11">
+                  <p>{mismatch.message}</p>
+                  <p className="mt-1">
+                    <span className="font-medium">{formatCents(mismatch.cents, format)}</span>
+                    {" on the "}
+                    {KIND_LABEL[row.kind].toLowerCase()}
+                    {row.documentDate ? ` of ${formatStayDateOrNull(row.documentDate, format)}` : ""}
+                    {row.member ? `, ${row.member.name}` : ""}
+                  </p>
+                  {mismatch.parts && mismatch.parts.length > 0 ? (
+                    <ul className="mt-1 list-disc space-y-1 pl-5">
+                      {mismatch.parts.map((part) => (
+                        <li key={part.message}>
+                          <span className="font-medium">{formatCents(part.cents, format)}</span>
+                          {": "}
+                          {part.message}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          </section>
+        ) : null}
+
         {queue && queue.rows.length === 0 ? (
-          <EmptyState icon={Wallet} title="No unallocated payments" description="Xero showed no overpayment or prepayment with a balance left at the last refresh, and none needs attention." />
+          <EmptyState icon={Wallet} title="No unallocated payments" description="Xero showed no overpayment or prepayment with a balance left at the last refresh, and none needs attention or is out of step with the app." />
         ) : queue ? (
           <Card>
             <CardContent className="overflow-x-auto p-0">
@@ -168,6 +209,7 @@ export default function XeroUnallocatedPaymentsPage() {
                     <TableHead className="text-right">Balance</TableHead>
                     <TableHead>Member</TableHead>
                     <TableHead>Xero</TableHead>
+                    <TableHead>Credit</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -201,6 +243,19 @@ export default function XeroUnallocatedPaymentsPage() {
                           Open contact in Xero
                         </a>
                       </TableCell>
+                      <TableCell>
+                        <ConvertToCredit
+                          row={row}
+                          canEdit={canEdit}
+                          format={format}
+                          onRequested={(message) => {
+                            clearActionError();
+                            setRefreshStatus(message);
+                            void load();
+                          }}
+                          onFailed={failAction}
+                        />
+                      </TableCell>
                     </TableRow>
                   ))}
                 </TableBody>
@@ -208,6 +263,139 @@ export default function XeroUnallocatedPaymentsPage() {
             </CardContent>
           </Card>
         ) : null}
+      </div>
+    </div>
+  );
+}
+
+/** Why a row cannot be converted, or null when it can. */
+function convertBlockedReason(row: XeroCashCreditQueueRow, format: ClubFormat): string | null {
+  // The Member column already says "No member linked".
+  if (!row.member) return "Link the contact to a member to convert";
+  if (row.currencyCode !== format.currencyCode) return "Not in the club's currency";
+  if (row.convertibleCents > 0) return null;
+  // The same reasons the conversion's cap gives (`conversionRoom`).
+  if (row.convertLimitedBy === "BACKING_CHANGING") return "Its credit was changing as the list loaded; reload to try again";
+  if (row.convertLimitedBy === "RETURNING") return "Credit is being returned to it; convert once that finishes";
+  if (row.convertLimitedBy === "EARLIER_OWN_MONEY_GRANT") return "May already be credit: see Out of step with the app";
+  return "Already credit in the app";
+}
+
+/**
+ * #5204: Convert turns a document's balance into the linked member's credit.
+ * It asks for the two-person credit adjustment (`POST
+ * /api/admin/members/[id]/credits` naming the document); a different finance
+ * officer approves it in Manual Credit Approvals or on the member's page,
+ * where Xero's balance is read again. No credit note is raised.
+ */
+function ConvertToCredit({
+  row,
+  canEdit,
+  format,
+  onRequested,
+  onFailed,
+}: {
+  row: XeroCashCreditQueueRow;
+  canEdit: boolean | undefined;
+  format: ClubFormat;
+  onRequested: (message: string) => void;
+  onFailed: (message: string) => void;
+}) {
+  const formId = useId();
+  const [open, setOpen] = useState(false);
+  const [amount, setAmount] = useState("");
+  const [reason, setReason] = useState("");
+  const [idempotencyKey, setIdempotencyKey] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const blocked = convertBlockedReason(row, format);
+  const word = KIND_LABEL[row.kind].toLowerCase();
+
+  if (blocked) {
+    return <span className="text-sm text-muted-foreground">{blocked}</span>;
+  }
+
+  const start = () => {
+    setAmount(formatCentsPlain(row.convertibleCents));
+    setReason(`Xero ${word}${row.documentDate ? ` of ${formatStayDateOrNull(row.documentDate, format)}` : ""} converted to credit`);
+    setIdempotencyKey(crypto.randomUUID());
+    setError(null);
+    setOpen(true);
+  };
+
+  const submit = async () => {
+    const cents = parseDecimalDollarsToCents(amount);
+    if (cents === null || cents <= 0) {
+      setError("Enter an amount in dollars and cents, for example 25.00.");
+      return;
+    }
+    if (cents > row.convertibleCents) {
+      setError(`At most ${formatCents(row.convertibleCents, format)} of this ${word} is left to convert.`);
+      return;
+    }
+    if (!reason.trim()) {
+      setError("Enter a reason.");
+      return;
+    }
+    setSaving(true);
+    setError(null);
+    try {
+      const res = await fetch(`/api/admin/members/${row.member!.id}/credits`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ amountCents: cents, description: reason.trim(), idempotencyKey, xeroCashCreditId: row.id }),
+      });
+      const body = await readApiObjectOrEmpty(res);
+      if (!res.ok) {
+        setError(apiErrorMessageFromBody(body, "Could not send the conversion for approval."));
+        return;
+      }
+      setOpen(false);
+      onRequested(
+        `Conversion of ${formatCents(cents, format)} for ${row.member!.name} sent for approval. A different finance officer approves it in Manual Credit Approvals.`,
+      );
+    } catch {
+      // The request may have been saved before the reply was lost (#2668); the same key makes a retry safe.
+      onFailed(unverifiedWriteMessage("the conversion was sent for approval", "Check Manual Credit Approvals before trying again."));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (!open) {
+    return (
+      <ViewOnlyActionButton canEdit={canEdit} describeReason={false} size="sm" variant="outline" onClick={start}>
+        Convert to credit
+      </ViewOnlyActionButton>
+    );
+  }
+
+  return (
+    <div className="min-w-[16rem] space-y-2" role="group" aria-label={`Convert this ${word} to credit`}>
+      <div className="space-y-1">
+        <Label htmlFor={`${formId}-amount`}>Amount ($)</Label>
+        <MoneyInput id={`${formId}-amount`} value={amount} onValueChange={setAmount} />
+      </div>
+      <div className="space-y-1">
+        <Label htmlFor={`${formId}-reason`}>Reason</Label>
+        <Input id={`${formId}-reason`} value={reason} onChange={(event) => setReason(event.target.value)} maxLength={500} />
+      </div>
+      {error ? <p className="text-sm text-danger-11" role="alert">{error}</p> : null}
+      {row.convertLimitedBy === "EARLIER_OWN_MONEY_GRANT" ? (
+        <p className="text-xs text-warning-11">
+          Part of this {word} is held back: an earlier ordinary grant to this member may be the same money, and it counts in full. If the grant was for other money, finance applies the rest by hand in Xero; it cannot be released here. See Out of step with the app.
+        </p>
+      ) : null}
+      <p className="text-xs text-muted-foreground">
+        A different finance officer must approve it. No credit note is raised: the money is already in Xero.
+      </p>
+      <div className="flex gap-2">
+        <ViewOnlyActionButton canEdit={canEdit} describeReason={false} size="sm" disabled={saving} onClick={() => void submit()}>
+          {saving ? "Sending…" : "Send for approval"}
+        </ViewOnlyActionButton>
+        <Button size="sm" variant="ghost" disabled={saving} onClick={() => setOpen(false)}>
+          Cancel
+        </Button>
       </div>
     </div>
   );

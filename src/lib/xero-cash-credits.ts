@@ -5,7 +5,8 @@
  * reads it back as the finance queue. It is READ-ONLY toward Xero: spending a
  * document's credit on a booking invoice and returning it are
  * `xero-cash-credit-allocation.ts`, and the queue only shows where one of those
- * needs finance (`xero-cash-credit-problems.ts`, `INV-PAY-168`).
+ * needs finance (`xero-cash-credit-problems.ts`, `INV-PAY-168`) and where the
+ * app's credit and Xero's balance disagree (`xero-cash-credit-mismatches.ts`).
  *
  * THE REFRESH IS ALL OR NOTHING. Every page of both kinds is read before any
  * row is written; a failed or unreadable page throws and changes nothing. Only
@@ -39,6 +40,8 @@ import { utcDateOnlyString } from "@/lib/club-time/intl";
 import { memberDisplayName } from "@/lib/member-serialization";
 import { callXeroApi, getAuthenticatedXeroClient } from "@/lib/xero-api-client";
 import { listXeroCashCreditProblems, type XeroCashCreditProblem } from "@/lib/xero-cash-credit-problems";
+import { BACKING_UNREAD, conversionRoom, loadXeroCashCreditBacking, XeroCashCreditBackingChangedError, type ConversionLimit } from "@/lib/xero-cash-credit-backing";
+import { loadBackingMemberContacts, xeroCashCreditMismatches, type XeroCashCreditMismatch } from "@/lib/xero-cash-credit-mismatches";
 import { getXeroErrorStatusCode } from "@/lib/xero-error-shape";
 import { xeroCalendarDateAsDateOnly } from "@/lib/xero-provider-dates";
 import { DEFAULT_XERO_SYNC_SCOPE as CURSOR_SCOPE } from "@/lib/xero-sync-cursors";
@@ -180,6 +183,20 @@ export function xeroCashCreditDocumentFrom(
 }
 
 /**
+ * One document read now from Xero by its id, as the snapshot would store it,
+ * or null when Xero no longer holds it open (used up, voided or removed). Throws
+ * on any provider failure. The conversion reads its cap from here (#5204).
+ */
+export async function readXeroCashCreditDocument(
+  kind: XeroCashCreditKind,
+  xeroDocumentId: string,
+  reader: XeroCashCreditReader = liveReader,
+): Promise<XeroCashCreditDocument | null> {
+  const raw = await reader.readOne(kind, xeroDocumentId);
+  return raw ? xeroCashCreditDocumentFrom(kind, raw) : null;
+}
+
+/**
  * Every open document of both kinds, or a throw; nothing is returned from a
  * partial read. Reads the stored snapshot (never writes it) to find the
  * documents a multi-page list must confirm by id.
@@ -272,6 +289,12 @@ export async function applyXeroCashCreditSnapshot(
       where: { xeroDocumentId: { notIn: documents.map((document) => document.xeroDocumentId) }, remainingCents: { gt: 0 }, syncedAt: { lt: readStartedAt } },
       data: { remainingCents: 0, syncedAt: readStartedAt },
     });
+    // #5204: a row already at zero is stamped as read at zero by this refresh too, so the
+    // queue's mismatch flags can tell a zero read after a booking's last spend from a stale one.
+    await tx.xeroCashCredit.updateMany({
+      where: { xeroDocumentId: { notIn: documents.map((document) => document.xeroDocumentId) }, remainingCents: 0, syncedAt: { lt: readStartedAt } },
+      data: { syncedAt: readStartedAt },
+    });
     return { open: documents.length, written, zeroed: zeroed.count, current: true };
   }, { timeout: 30_000 });
 }
@@ -317,6 +340,20 @@ export interface XeroCashCreditQueueRow {
   member: { id: string; name: string } | null;
   /** Spends and returns of this document's credit that failed or were never confirmed (`INV-PAY-168`). */
   problems: XeroCashCreditQueueProblem[];
+  /** Where the app's credit and Xero's balance disagree (#5204, owner decision 3). */
+  mismatches: XeroCashCreditMismatch[];
+  /**
+   * What is left to convert at the last refresh (`conversionRoom`, the rule
+   * the conversion's cap reads). Approval re-reads Xero.
+   */
+  convertibleCents: number;
+  /**
+   * What holds part or all of the balance back from conversion, or null when
+   * nothing does. `BACKING_CHANGING`: the app's credit on it kept changing
+   * while the queue was read, so nothing is offered and no flag is judged
+   * until the page is loaded again.
+   */
+  convertLimitedBy: ConversionLimit | typeof BACKING_UNREAD | null;
 }
 
 export interface XeroCashCreditQueue {
@@ -336,17 +373,30 @@ function queueProblemsOf(problems: XeroCashCreditProblem[]): XeroCashCreditQueue
   return [...merged.values()];
 }
 
+/** The row's room to convert, as the conversion's cap works it out. */
+function convertibleOf(remainingCents: number, backing: Parameters<typeof conversionRoom>[1]) {
+  const room = conversionRoom(remainingCents, backing);
+  return { convertibleCents: room.cents, convertLimitedBy: room.limitedBy };
+}
+
 /**
  * The open documents, oldest first, each with the member whose contact it is.
- * A document with a problem is listed even when Xero shows it fully used: a
- * failed return is exactly a document whose balance has not come back.
+ * A document with a problem or a mismatch is listed even when Xero shows it
+ * fully used: a failed return is exactly a document whose balance has not come
+ * back, and credit backed by a used-up document is exactly a mismatch.
  */
 export async function listXeroCashCreditQueue(db: typeof prisma = prisma): Promise<XeroCashCreditQueue> {
   const problems = await listXeroCashCreditProblems(db);
-  const flaggedIds = [...new Set(problems.map((problem) => problem.xeroCashCreditId))];
-  const [documents, cursor] = await Promise.all([
+  const backedIds = (await db.memberCredit.findMany({
+    where: { xeroCashCreditId: { not: null } },
+    select: { xeroCashCreditId: true },
+    distinct: ["xeroCashCreditId"],
+  })).flatMap((row) => (row.xeroCashCreditId ? [row.xeroCashCreditId] : []));
+  const flaggableIds = [...new Set([...backedIds, ...problems.map((problem) => problem.xeroCashCreditId)])];
+  // Every document the queue could list: open ones, and any credit or a problem names.
+  const [candidates, cursor] = await Promise.all([
     db.xeroCashCredit.findMany({
-      where: flaggedIds.length === 0 ? { remainingCents: { gt: 0 } } : { OR: [{ remainingCents: { gt: 0 } }, { id: { in: flaggedIds } }] },
+      where: flaggableIds.length === 0 ? { remainingCents: { gt: 0 } } : { OR: [{ remainingCents: { gt: 0 } }, { id: { in: flaggableIds } }] },
       orderBy: [{ documentDate: { sort: "asc", nulls: "last" } }, { xeroDocumentId: "asc" }],
     }),
     db.xeroSyncCursor.findUnique({
@@ -354,6 +404,27 @@ export async function listXeroCashCreditQueue(db: typeof prisma = prisma): Promi
       select: { lastSuccessfulSyncAt: true },
     }),
   ]);
+  // Open documents too: an earlier ordinary grant can flag one no credit names yet.
+  // A busy moment can keep the app's credit moving past the loader's retries: the page still loads.
+  let backings: Awaited<ReturnType<typeof loadXeroCashCreditBacking>> | null;
+  try {
+    backings = await loadXeroCashCreditBacking(db, candidates.map((document) => document.id));
+  } catch (error) {
+    if (!(error instanceof XeroCashCreditBackingChangedError)) throw error;
+    backings = null;
+  }
+  const contactByMember = backings ? await loadBackingMemberContacts(db, backings.values()) : new Map<string, string | null>();
+  const mismatchesById = new Map(backings ? candidates.map((document) => [
+    document.id,
+    xeroCashCreditMismatches(document, backings.get(document.id)!, contactByMember),
+  ] as const) : []);
+  const flaggable = new Set(flaggableIds);
+  const problemIds = new Set(problems.map((problem) => problem.xeroCashCreditId));
+  // A used-up document stays listed while it carries a problem or a mismatch.
+  const documents = candidates.filter((document) =>
+    document.remainingCents > 0 || problemIds.has(document.id) || (mismatchesById.get(document.id)?.length ?? 0) > 0 ||
+    // Unjudged: a document the app's credit names stays listed rather than vanish.
+    (!backings && flaggable.has(document.id)));
   const contactIds = [...new Set(documents.map((document) => document.xeroContactId))];
   const members = contactIds.length === 0 ? [] : await db.member.findMany({
     where: { xeroContactId: { in: contactIds } },
@@ -375,6 +446,8 @@ export async function listXeroCashCreditQueue(db: typeof prisma = prisma): Promi
         remainingCents: document.remainingCents,
         member: member ? { id: member.id, name: memberDisplayName(member) } : null,
         problems: queueProblemsOf(problems.filter((problem) => problem.xeroCashCreditId === document.id)),
+        mismatches: mismatchesById.get(document.id) ?? [],
+        ...(backings ? convertibleOf(document.remainingCents, backings.get(document.id)) : { convertibleCents: 0, convertLimitedBy: BACKING_UNREAD }),
       };
     }),
   };

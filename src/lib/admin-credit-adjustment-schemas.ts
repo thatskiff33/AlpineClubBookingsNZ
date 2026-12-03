@@ -8,6 +8,7 @@
 import { z } from "zod";
 
 import { ADMIN_CREDIT_GRANT_ACCOUNTS } from "@/lib/admin-credit-grant-account";
+import { CONVERSION_NEEDS_POSITIVE_AMOUNT_MESSAGE } from "@/lib/policies/member-credit";
 
 export const adminCreditAdjustmentRequestSchema = z
   .object({
@@ -15,8 +16,22 @@ export const adminCreditAdjustmentRequestSchema = z
     description: z.string().min(1, "Description is required").max(500),
     idempotencyKey: z.string().uuid("Idempotency key must be a UUID"),
     grantAccount: z.enum(ADMIN_CREDIT_GRANT_ACCOUNTS).optional(),
+    /**
+     * #5204: convert this Xero overpayment or prepayment (`XeroCashCredit.id`)
+     * into credit. Its money is already in Xero, so it names no grant account.
+     */
+    xeroCashCreditId: z.string().min(1).max(64).optional(),
   })
   .superRefine((value, ctx) => {
+    if (value.xeroCashCreditId !== undefined) {
+      if (value.amountCents <= 0) {
+        ctx.addIssue({ code: "custom", path: ["amountCents"], message: CONVERSION_NEEDS_POSITIVE_AMOUNT_MESSAGE });
+      }
+      if (value.grantAccount) {
+        ctx.addIssue({ code: "custom", path: ["grantAccount"], message: "A conversion does not choose a Xero account." });
+      }
+      return;
+    }
     if (value.amountCents > 0 && !value.grantAccount) {
       ctx.addIssue({
         code: "custom",

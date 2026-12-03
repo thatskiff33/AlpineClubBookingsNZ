@@ -394,6 +394,15 @@ describe("cash credits", () => {
         remainingCents: 4_500,
         member: { id: "member-7", name: "Aroha Ngata" },
         problems: [{ kind: "RETURN_FAILED", bookingId: "booking-3", cents: 4_500, message: "Xero refused to return this credit: voided", operationId: "operation-9" }],
+        // The per-amount advice sits in `parts` (PR #5641 review B): a connection sees it too.
+        mismatches: [{
+          kind: "EARLIER_OWN_MONEY_GRANT",
+          cents: 1_000,
+          message: "Since this overpayment's date the member was granted, or asked for, ordinary credit that may be the same money.",
+          parts: [{ cents: 1_000, message: "Held back from conversion by a request still waiting for approval; the member does not have this money yet." }],
+        }],
+        convertibleCents: 3_500,
+        convertLimitedBy: "ALREADY_CREDIT",
       },
     ],
   };
@@ -406,6 +415,7 @@ describe("cash credits", () => {
     });
     expect(JSON.stringify(connection)).not.toMatch(WITHHELD);
     expect(browser).toEqual(QUEUE);
+    expect((connection as typeof QUEUE).rows[0]!.mismatches).toEqual(QUEUE.rows[0]!.mismatches);
   });
 
   it("refresh_xero_cash_credits answers with the counts and the refreshed queue", async () => {

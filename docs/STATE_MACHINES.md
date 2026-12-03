@@ -3422,6 +3422,9 @@ refund requested -> approved/rejected -> Stripe refund or Xero credit/member cre
 approved, not by card -> OPEN officer refund task -> COMPLETED records the refund (#3827, D-3813-7)
 admin credit requested -> approved/rejected -> MemberCredit created/applied
 admin deduction of noted credit approved -> reserved -> Xero correction COMPLETED (or CANCELLED and restored)
+Xero overpayment conversion requested -> approved (Xero balance re-read, capped, earlier own-money grants held back; backed lot, no note) / rejected (#5204)
+"Member's own money" grant requested or approved while the member's contact has converted credit -> refused (#5204)
+admin deduction of overpayment-backed credit approved -> applied at once, nothing sent to Xero, queue flags the overpayment (#5204)
 MemberCredit available -> applied to booking -> ledger remains linked
 ```
 
@@ -5323,6 +5326,9 @@ success -> SUCCEEDED clears lastErrorCode and lastErrorMessage, so an earlier
 worker finds the operation must wait (busy) -> RUNNING -> PENDING: returns
   to PENDING without failing, status-guarded; the billed-offset wait makes no
   Xero call; lastErrorCode is the wait's code or null
+  card booking invoice whose applied-credit allocation must wait (#5204): the
+  queued run keeps its outcome on the row, then RUNNING -> PENDING; the next
+  run replays against the linked invoice and completes SUCCEEDED with it
   billed-offset note waiting for its edit's own note (#3954): code
   BILLED_OFFSET_AWAITING_OWN_NOTE, rechecked every
   BILLED_OFFSET_OWN_NOTE_RECHECK_MS; at BILLED_OFFSET_OWN_NOTE_WAIT_MS from

@@ -1,0 +1,203 @@
+/**
+ * #5204: turning a Xero overpayment or prepayment into member credit, through
+ * the two-person credit adjustment (`member-credit.ts`). A conversion is an
+ * `AdminCreditAdjustmentRequest` naming the document (`xeroCashCreditId`)
+ * instead of a grant account. Approving it writes one positive credit lot
+ * backed by the document and raises no credit note: the money is already the
+ * member's, in Xero, and is spent by allocating the document (`INV-PAY-167`).
+ *
+ * THE CAP. A conversion may take no more than the room to convert
+ * (`conversionRoom`, `xero-cash-credit-backing.ts`): the document's balance in
+ * Xero less the credit already converted from it that Xero still holds, less
+ * ordinary "member's own money" grants that may already be the same money
+ * (`xero-cash-credit-earlier-grants.ts`). A request is checked against the last refresh when
+ * it is made. Approval reads the document fresh from Xero, before its
+ * transaction, then re-checks under the DOCUMENT'S advisory key
+ * ({@link lockXeroCashCreditDocument}), so two approvals of conversions of one
+ * document, even for two members after a merge, cannot both fit under one
+ * balance (`INV-PAY-173`). While credit from the document is on its way back
+ * after a cancel, the room is none: the return removes the allocation in
+ * Xero before it records that, so neither side can be read as settled.
+ *
+ * WHO. The document's contact must be the member's linked Xero contact, now,
+ * and the document must be in the club's currency. A queue item with no linked
+ * member cannot be converted.
+ */
+import type { Prisma, XeroCashCreditKind } from "@prisma/client";
+import type { ClubFormat } from "@/lib/club-format";
+import { MemberCreditValidationError } from "@/lib/policies/member-credit";
+import { prisma } from "@/lib/prisma";
+import { formatCents } from "@/lib/utils";
+import { conversionRoom, loadXeroCashCreditBacking, XeroCashCreditBackingChangedError } from "@/lib/xero-cash-credit-backing";
+import { XERO_CASH_CREDIT_KIND_WORD as KIND_WORD } from "@/lib/xero-cash-credit-problems";
+import { readXeroCashCreditDocument, type XeroCashCreditDocument, type XeroCashCreditReader } from "@/lib/xero-cash-credits";
+
+const DOCUMENT_LOCK_NAMESPACE = "xero-cash-credit-document";
+
+/**
+ * The per-document key: `hashtext('xero-cash-credit-document'), hashtext(<XeroCashCredit.id>)`.
+ * Taken only by a conversion's approval, after the member's credit-ledger key,
+ * so it is always the last key its transaction takes.
+ */
+export async function lockXeroCashCreditDocument(tx: Prisma.TransactionClient, xeroCashCreditId: string): Promise<void> {
+  await tx.$executeRaw`
+    SELECT pg_advisory_xact_lock(
+      hashtext(${DOCUMENT_LOCK_NAMESPACE}),
+      hashtext(${xeroCashCreditId})
+    )
+  `;
+}
+
+/** A document reading as the cap uses it: the balance, and the contact and currency it belongs to. */
+type DocumentReading = Pick<XeroCashCreditDocument, "xeroContactId" | "currencyCode" | "remainingCents">;
+
+/**
+ * Refuse a conversion of `amountCents` the reading does not allow: another
+ * contact, another currency, or more than the room to convert. Under the document key at
+ * approval; a best-effort check against the snapshot when the request is made.
+ */
+async function assertConversionFits(
+  tx: Prisma.TransactionClient,
+  input: { memberId: string; xeroCashCreditId: string; kind: XeroCashCreditKind; amountCents: number; reading: DocumentReading; allocatedSince?: Date },
+  format: ClubFormat,
+): Promise<void> {
+  const word = KIND_WORD[input.kind];
+  const member = await tx.member.findUnique({ where: { id: input.memberId }, select: { xeroContactId: true } });
+  if (!member?.xeroContactId || member.xeroContactId !== input.reading.xeroContactId) {
+    throw new MemberCreditValidationError(
+      `This ${word} belongs to a Xero contact that is not linked to this member, so it cannot become their credit.`,
+    );
+  }
+  if (input.reading.currencyCode !== format.currencyCode) {
+    throw new MemberCreditValidationError(
+      `This ${word} is in ${input.reading.currencyCode}, not the club's currency, so it cannot become credit.`,
+    );
+  }
+  let backing;
+  try {
+    backing = (await loadXeroCashCreditBacking(tx, [input.xeroCashCreditId], { allocatedSince: input.allocatedSince })).get(input.xeroCashCreditId);
+  } catch (error) {
+    if (error instanceof XeroCashCreditBackingChangedError) throw new MemberCreditValidationError(error.message);
+    throw error;
+  }
+  const room = conversionRoom(input.reading.remainingCents, backing);
+  if (input.amountCents <= room.cents) return;
+  throw new MemberCreditValidationError(conversionRefusal(word, room, format));
+}
+
+/** Why the room is short, in the words the officer sees (the queue says the same of a row it will not offer). */
+function conversionRefusal(word: string, room: ReturnType<typeof conversionRoom>, format: ClubFormat): string {
+  if (room.limitedBy === "RETURNING") {
+    return `Credit from this ${word} is still being returned to it after a cancellation. Convert it once the return has finished.`;
+  }
+  if (room.limitedBy === "EARLIER_OWN_MONEY_GRANT") {
+    const left = room.cents === 0 ? `None of this ${word} can be converted` : `Only ${formatCents(room.cents, format)} of this ${word} can be converted`;
+    return `${left}: since its date this member was granted ordinary credit that may be the same money (as "Member's own money", or before grants named an account). If that grant was for this ${word}, the member already has the credit. If it was for other money, finance applies the rest of the ${word} by hand in Xero.`;
+  }
+  return room.cents === 0
+    ? `Nothing of this ${word} is left to convert: Xero's balance is already credit in the app.`
+    : `Only ${formatCents(room.cents, format)} of this ${word} is left to convert.`;
+}
+
+async function documentRow(db: Pick<Prisma.TransactionClient, "xeroCashCredit">, xeroCashCreditId: string) {
+  const row = await db.xeroCashCredit.findUnique({
+    where: { id: xeroCashCreditId },
+    select: { id: true, kind: true, xeroDocumentId: true, xeroContactId: true, currencyCode: true, remainingCents: true },
+  });
+  if (!row) throw new MemberCreditValidationError("That Xero overpayment or prepayment was not found. Refresh the list and try again.");
+  return row;
+}
+
+/**
+ * At request time, inside the request's transaction and its member key: the
+ * last refresh must show room for it. Approval checks again against Xero.
+ */
+export async function assertConversionRequestable(
+  tx: Prisma.TransactionClient,
+  input: { memberId: string; xeroCashCreditId: string; amountCents: number },
+  format: ClubFormat,
+): Promise<void> {
+  const row = await documentRow(tx, input.xeroCashCreditId);
+  await assertConversionFits(tx, { ...input, kind: row.kind, reading: row }, format);
+}
+
+/** What approval read from Xero before its transaction opened. */
+export interface ConversionReading {
+  xeroCashCreditId: string;
+  kind: XeroCashCreditKind;
+  xeroDocumentId: string;
+  /** When the read began: an allocation recorded since may still be in the balance it read. */
+  readStartedAt: Date;
+  /** Null when Xero no longer holds the document open. */
+  document: XeroCashCreditDocument | null;
+}
+
+export const CONVERSION_READ_FAILED_MESSAGE =
+  "Xero could not be read, so this conversion was not approved. Nothing was changed; try again.";
+
+/**
+ * Before the approval's transaction: the request's document, read now from
+ * Xero. Null for a request that converts nothing, or one this admin cannot
+ * approve for this member as it stands (the transaction then refuses it with
+ * its own message, and Xero is not called). A provider failure refuses the
+ * approval, changing nothing.
+ */
+export async function readConversionBeforeApproval(
+  approval: { requestId: string; memberId: string; adminId: string },
+  deps: { db?: typeof prisma; reader?: XeroCashCreditReader; now?: () => Date } = {},
+): Promise<ConversionReading | null> {
+  const db = deps.db ?? prisma;
+  const request = await db.adminCreditAdjustmentRequest.findUnique({
+    where: { id: approval.requestId },
+    select: { xeroCashCreditId: true, memberId: true, status: true, requestedById: true },
+  });
+  if (!request?.xeroCashCreditId) return null;
+  if (request.memberId !== approval.memberId || request.status !== "PENDING" || request.requestedById === approval.adminId) return null;
+  const row = await documentRow(db, request.xeroCashCreditId);
+  const readStartedAt = (deps.now ?? (() => new Date()))();
+  let document: XeroCashCreditDocument | null;
+  try {
+    document = await readXeroCashCreditDocument(row.kind, row.xeroDocumentId, deps.reader);
+  } catch {
+    throw new MemberCreditValidationError(CONVERSION_READ_FAILED_MESSAGE);
+  }
+  return { xeroCashCreditId: row.id, kind: row.kind, xeroDocumentId: row.xeroDocumentId, readStartedAt, document };
+}
+
+/**
+ * Inside the approval's transaction, after its member key and the request's
+ * status checks, before the PENDING -> APPROVED claim: take the document's key
+ * and refuse a conversion Xero's balance no longer covers.
+ */
+export async function assertConversionApprovable(
+  tx: Prisma.TransactionClient,
+  request: { memberId: string; amountCents: number; xeroCashCreditId: string },
+  reading: ConversionReading | null,
+  format: ClubFormat,
+): Promise<void> {
+  if (!reading || reading.xeroCashCreditId !== request.xeroCashCreditId) {
+    throw new MemberCreditValidationError(CONVERSION_READ_FAILED_MESSAGE);
+  }
+  await lockXeroCashCreditDocument(tx, request.xeroCashCreditId);
+  if (!reading.document) {
+    throw new MemberCreditValidationError(
+      `Xero shows this ${KIND_WORD[reading.kind]} as fully used or removed, so there is nothing to convert. Refresh the list from Xero.`,
+    );
+  }
+  await assertConversionFits(
+    tx,
+    { ...request, kind: reading.kind, reading: reading.document, allocatedSince: reading.readStartedAt },
+    format,
+  );
+}
+
+/**
+ * The officers' record of where a conversion's credit comes from: the request
+ * names the snapshot row; approval, having read Xero, names the document.
+ */
+export function conversionAuditClause(xeroCashCreditId: string | null, reading?: ConversionReading | null): string {
+  if (!xeroCashCreditId) return "";
+  return reading
+    ? ` Converted from Xero ${KIND_WORD[reading.kind]} ${reading.xeroDocumentId}; no credit note raised.`
+    : ` Converts Xero overpayment or prepayment record ${xeroCashCreditId}.`;
+}

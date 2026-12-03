@@ -21,12 +21,10 @@ import logger from "@/lib/logger";
 import { formatCents } from "@/lib/utils";
 import { clubFormatValues } from "@/lib/club-format-server";
 import type { ClubFormat } from "@/lib/club-format";
-import {
-  adminCreditGrantAuditClause,
-  GRANT_ACCOUNT_MISSING_MESSAGE,
-  type AdminCreditGrantAccount,
-} from "@/lib/admin-credit-grant-account";
+import { adjustmentAwaitsAccount, adminCreditGrantAuditClause, GRANT_ACCOUNT_MISSING_MESSAGE } from "@/lib/admin-credit-grant-account";
 import { enqueueAdminGrantCreditNote } from "@/lib/admin-grant-credit-note";
+import { assertOwnMoneyGrantNotConverted } from "@/lib/xero-cash-credit-earlier-grants";
+import { assertConversionApprovable, assertConversionRequestable, conversionAuditClause, readConversionBeforeApproval } from "@/lib/xero-cash-credit-conversion";
 import { buildXeroIdempotencyKey, startXeroSyncOperation } from "@/lib/xero-sync";
 import { XERO_OUTBOX_APPLIED_CREDIT_DEALLOCATION_TYPE } from "@/lib/xero-operation-outbox-payload";
 import { repairLegacyAppliedCreditNoteAllocationsForBooking } from "@/lib/xero-applied-credit-allocation-repair";
@@ -34,12 +32,13 @@ import { assertNoAppliedCreditDeallocationFence } from "@/lib/xero-applied-credi
 import { handBackRestoredCashCredit, markCashSlicesReturning, type CashReturnClearing } from "@/lib/xero-cash-credit-slices";
 import { loadBookingClearingCoverage } from "@/lib/invoice-clearing-amount";
 import {
-  assertGrantAccountMatchesAmount,
   assertMatchingIdempotentAdjustmentRequest,
   calculateAppliedCreditAmount,
   calculateRestoredCreditAmount,
   formatAdjustmentAmount,
   MemberCreditValidationError,
+  resolveAdjustmentSource,
+  type AdminAdjustmentSource,
   validateAdjustmentAmount,
   validateCreditApplicationAmount,
   validateCreditApplicationAgainstBalance,
@@ -56,6 +55,7 @@ const adminAdjustmentRequestSelect = {
   amountCents: true,
   description: true,
   grantAccount: true,
+  xeroCashCreditId: true,
   idempotencyKey: true,
   status: true,
   requestedById: true,
@@ -85,6 +85,7 @@ const adminAdjustmentRequestListSelect = {
   amountCents: true,
   description: true,
   grantAccount: true,
+  xeroCashCredit: { select: { kind: true } }, // #5204: what a conversion turns into credit
   status: true,
   requestedById: true,
   reviewedById: true,
@@ -767,6 +768,7 @@ export async function getPendingAdminAdjustmentRequests(memberId: string) {
       requestedBy: {
         select: { id: true, firstName: true, lastName: true },
       },
+      xeroCashCredit: { select: { kind: true } }, // #5204: what a conversion turns into credit
     },
     orderBy: { createdAt: "desc" },
   });
@@ -910,12 +912,11 @@ export async function createAdminAdjustmentRequest(
   description: string,
   adminId: string,
   idempotencyKey: string,
-  grantAccount: AdminCreditGrantAccount | null,
+  source: AdminAdjustmentSource,
   ipAddress?: string
 ) {
   validateAdjustmentAmount(amountCents);
-  assertGrantAccountMatchesAmount(amountCents, grantAccount);
-  const storedGrantAccount = amountCents > 0 ? grantAccount : null;
+  const { grantAccount: storedGrantAccount, xeroCashCreditId } = resolveAdjustmentSource(amountCents, source);
 
   const existingRequest = await findAdminAdjustmentRequestByIdempotencyKey(
     adminId,
@@ -929,6 +930,7 @@ export async function createAdminAdjustmentRequest(
       description,
       requestedById: adminId,
       grantAccount: storedGrantAccount,
+      xeroCashCreditId,
     });
 
     logger.info(
@@ -963,6 +965,7 @@ export async function createAdminAdjustmentRequest(
           amountCents,
           description,
           grantAccount: storedGrantAccount,
+          xeroCashCreditId,
           idempotencyKey,
           requestedById: adminId,
         },
@@ -970,6 +973,9 @@ export async function createAdminAdjustmentRequest(
       });
 
       await validateNegativeAdjustmentBalance(memberId, amountCents, format, tx);
+      if (xeroCashCreditId) await assertConversionRequestable(tx, { memberId, xeroCashCreditId, amountCents }, format);
+      // #5204 review: an own-money grant after a conversion may be the same money (`INV-PAY-173`).
+      await assertOwnMoneyGrantNotConverted(tx, { memberId, amountCents, grantAccount: storedGrantAccount, xeroCashCreditId });
 
       await createAuditLog(
         {
@@ -979,7 +985,7 @@ export async function createAdminAdjustmentRequest(
           entityId: createdRequest.id,
           memberId: adminId,
           targetId: memberId,
-          details: `Requested admin credit adjustment ${createdRequest.id}: ${formatAdjustmentAmount(amountCents, format)}. Reason: ${description}.${adminCreditGrantAuditClause(storedGrantAccount)}`,
+          details: `Requested admin credit adjustment ${createdRequest.id}: ${formatAdjustmentAmount(amountCents, format)}. Reason: ${description}.${adminCreditGrantAuditClause(storedGrantAccount)}${conversionAuditClause(xeroCashCreditId)}`,
           ipAddress,
         },
         tx
@@ -1011,6 +1017,7 @@ export async function createAdminAdjustmentRequest(
           description,
           requestedById: adminId,
           grantAccount: storedGrantAccount,
+          xeroCashCreditId,
         });
 
         logger.info(
@@ -1048,6 +1055,7 @@ export async function reviewAdminAdjustmentRequest(
 ) {
   // Before the transaction and its ledger lock (#3565).
   const format = await clubFormatValues();
+  const conversion = decision === "APPROVE" ? await readConversionBeforeApproval({ requestId, memberId, adminId }) : null;
 
   const result = await prisma.$transaction(async (tx) => {
     await lockMemberCreditLedger(memberId, tx);
@@ -1069,7 +1077,7 @@ export async function reviewAdminAdjustmentRequest(
       throw new MemberCreditValidationError("A different admin must approve this adjustment");
     }
 
-    if (decision === "APPROVE" && request.amountCents > 0 && !request.grantAccount) {
+    if (decision === "APPROVE" && adjustmentAwaitsAccount(request)) {
       throw new MemberCreditValidationError(GRANT_ACCOUNT_MISSING_MESSAGE);
     }
 
@@ -1081,6 +1089,8 @@ export async function reviewAdminAdjustmentRequest(
         format,
         tx
       );
+      if (request.xeroCashCreditId) await assertConversionApprovable(tx, { ...request, xeroCashCreditId: request.xeroCashCreditId }, conversion, format);
+      await assertOwnMoneyGrantNotConverted(tx, request);
     }
 
     const reviewedAt = new Date();
@@ -1140,6 +1150,7 @@ export async function reviewAdminAdjustmentRequest(
         requestedById: request.requestedById,
         approvedById: adminId,
         approvalRequestId: request.id,
+        xeroCashCreditId: request.xeroCashCreditId, // #5204: backed, so no note is queued below
       },
     });
 
@@ -1159,7 +1170,7 @@ export async function reviewAdminAdjustmentRequest(
         entityId: request.id,
         memberId: adminId,
         targetId: memberId,
-        details: `Approved admin credit adjustment ${request.id} as credit ${credit.id}: ${formatAdjustmentAmount(request.amountCents, format)}. Requested by ${request.requestedById}. Reason: ${request.description}.${adminCreditGrantAuditClause(request.grantAccount)}`,
+        details: `Approved admin credit adjustment ${request.id} as credit ${credit.id}: ${formatAdjustmentAmount(request.amountCents, format)}. Requested by ${request.requestedById}. Reason: ${request.description}.${adminCreditGrantAuditClause(request.grantAccount)}${conversionAuditClause(request.xeroCashCreditId, conversion)}`,
         // #2695 (`INV-PRIV-018`) — DECLARED MEMBER-FACING, owner decision of
         // 9 August 2026. The only explanation a member ever gets for why their
         // credit balance moved, which is why both fixes the issue originally

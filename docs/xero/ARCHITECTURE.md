@@ -900,6 +900,7 @@ module every provider call goes through (`INV-OPS-013`). Shared JSON-guard micro
 | `xero-refund-note-status` | The one home for "does this credit-note status still count as refund coverage?" (`VOIDED`/`DELETED` do not) and for reading a link's recorded status — shared by the inbound contribution math, `sumCoveredRefundCreditNoteCents`, cleanup, the drift report and the operator repair so no path can disagree (#2901). Also "does this create row count toward coverage?" (`countsTowardRefundNoteCoverage`, #4265): only its own note, never a refund request's. |
 | `xero-resolve-refund-note` | "Resolve by hand" on a FAILED payment refund-note create that names no note (#4421, `INV-INT-028`): which rows ask for the Xero note's number (`refundNoteResolveShape`, `resolveCreditNotePrompt`), the note's check (reusing `verifyHandMadeRefundNote`), the `lock(1)`-then-Payment-row claim that records it on the row and as the payment's link (`writeHandMadeRefundNoteLink`), refusing a retry that ran or a note any other create row or link records, and the withdrawal that retires both (alerting if it fails). It also carries the resolve route's refund-note half (`resolveRecordingRefundNote`, `withdrawRecordedNoteOrAlert`, `answerExistingResolveMark`), and `xero-operation-resolve-guards.ts` its other pre-mark checks and plain mark writes, so the route stays a thin handler. Its words live in `bank-refund-void-follow-up-copy.ts`; the operator reason bounds in `xero-operation-resolution.ts`. |
 | `xero-credit-sync-checker` | #2501 detect-and-warn reconciliation of **applied account credit**: compares each booking's stamped `BOOKING_APPLIED` sum (BookingApp's known credit, the same figure the #2483 email nets from) against its live Xero invoice `amountCredited`, and warns admins on drift with the exact per-booking amount. Read-only, idempotent, fail-safe. See "Credit-sync drift checker" below. |
+| `xero-cash-credit-conversion`, `xero-cash-credit-backing`, `xero-cash-credit-mismatches`, `xero-cash-credit-deductions` | #5204: turning a document into credit (the cap, the fresh Xero read, the document key), what each document still backs, the queue's out-of-step flags, and an officer's deduction of backed credit. See "Turning a document into credit (#5204)" below. |
 | `xero-cash-credits` | #5204: the snapshot of unallocated receive overpayments and prepayments (`XeroCashCredit`) and the finance queue read from it. Read-only toward Xero; a refresh reads every page before it writes, and an older read never overwrites a newer one. See "Unallocated overpayments and prepayments (#5204)" below. |
 | `xero-cash-credit-slices`, `xero-cash-credit-allocation`, `xero-cash-credit-refusal`, `xero-cash-credit-problems`, `xero-cash-credit-return-payload`, `xero-applied-credit-removal-outbox` | #5204: credit backed by one of those documents. The ledger side of a spend and a hand-back (slices, return records, the queued return), the Xero side (allocate at spend, remove at return), the refusal codes and words, the one judgement of what needs finance that the queue and the repair check both read, the return's outbox payload, and the outbox's one branch for a deallocation or a return. See "Spending and returning backed credit (#5204)" below. |
 | `xero-cron-runner` | Maps each Xero cron task to its worker above, records `CronJobRun` rows, gates on module + connection. |
@@ -5295,13 +5296,10 @@ that an early payer need not pay again.
 
 A member who pays more than they owe, or before any invoice exists, leaves the
 money in Xero as a **receive overpayment** or **receive prepayment** on their
-contact. Finance sees that money from inside the app, and the app knows how to
-spend credit backed by one of these documents on a booking's invoice and how to
-return it ("Spending and returning backed credit" below). Turning a document
-into member credit is a later release on the same issue: no screen creates
-backed credit yet (`MemberCredit.xeroCashCreditId`,
-`AdminCreditAdjustmentRequest.xeroCashCreditId`), so the spend and the return
-have nothing to act on until it ships.
+contact. Finance sees that money from inside the app, turns a document into
+the linked member's credit ("Turning a document into credit" below), and the
+app spends that credit on a booking's invoice and returns it ("Spending and
+returning backed credit" below).
 
 **The snapshot.** `refreshXeroCashCredits` (`src/lib/xero-cash-credits.ts`)
 pages `getOverpayments` and `getPrepayments` with `Status=="AUTHORISED"`, 100 a
@@ -5351,6 +5349,75 @@ marks a document not in the club's currency. Its cents are in that currency.
 
 **Stated limits.** No live Xero call was made to build this: the paging, `where` filter and
 field shapes rest on the vendored `xero-node` SDK and the in-repo Xero fake.
+
+### Turning a document into credit (#5204)
+
+`INV-PAY-173` is the rule. Each queue row with a linked member, in the club's
+currency and with something left to convert, has **Convert to credit**
+(finance edit). It asks for the two-person credit adjustment
+(`POST /api/admin/members/[id]/credits` with `xeroCashCreditId` and no grant
+account), checked against the last refresh. A different finance officer
+approves it in Manual Credit Approvals or on the member's credit card, which
+show it as "From a Xero overpayment (no credit note)".
+
+**Approval reads Xero first.** `readConversionBeforeApproval`
+(`xero-cash-credit-conversion.ts`) reads the document by id before the
+transaction opens; a failed read refuses the approval and changes nothing. In
+the transaction, after the member's credit-ledger key, the document's own
+advisory key (`lockXeroCashCreditDocument`) serialises every approval of that
+document, even for two members after a merge, and the cap is checked under it.
+The cap is `conversionRoom` (`xero-cash-credit-backing.ts`), the one rule the
+queue's Convert control and its flags read too: Xero's balance now, less the
+credit already converted from the document that Xero still holds
+(`backedCentsXeroHolds`: the free credit of every lot the document backs, plus
+cents a booking holds that Xero has not yet allocated; an allocation recorded
+after the read began counts as still in the balance), less earlier ordinary
+grants that may be the same money (below). It is none while credit from the
+document is on its way back after a cancel: the return deletes the allocation
+in Xero before it records that, so for a moment Xero's balance includes cents
+the app counts nowhere. The loader reads the document's slices before and
+after its lots and reads again until the two agree, so a return clearing
+between them is never missed; if they keep changing, the approval is refused
+and the queue shows the row as changing.
+
+**Earlier own-money grants** (the 22 Nov 2026 acceptance item,
+`xero-cash-credit-earlier-grants.ts`). Nothing links an ordinary "Member's
+own money" grant to the overpayment it repaid, so every such grant, or one
+from before grants named an account, approved or pending, to the member
+linked to the document's contact on or after the document's date counts in
+full against the document and is held back from conversion. There is no
+in-app override (lane decision, 2 Dec 2026): for other money, finance applies
+the document by hand in Xero. The other order is refused at source: under the
+member's credit-ledger key, the key a conversion takes first, an own-money
+grant is neither requested nor approved while the member holds a lot
+converted from any document (a merge may have moved it to them) or their
+current contact has one, whatever the document's date and however much of it
+was since spent or deducted. Nothing in the app lifts the refusal until #5527
+changes how such grants are recorded; a grant to another member, such as a
+family member, not linked to the document's contact is not detected either
+way. The document's contact must still be the member's linked contact at
+conversion. Approval writes
+one positive lot stamped with the document and queues nothing for Xero.
+
+**Out of step with the app.** The queue lists, above the table, each document
+whose credit disagrees with Xero (`xero-cash-credit-mismatches.ts`, from the
+same backing figure and the last refresh): the app holding less than Xero
+after a deduction; Xero holding less than the app, refunded, voided or applied
+by hand in Xero, a zero balance included, and such a document stays listed;
+backed credit held by a member whose Xero contact is not the document's,
+after a member merge, which Xero will not allocate; and an earlier own-money
+grant that may be the same money, in two parts worded apart: the part the
+conversion's hold-back covers (the smaller of the grant and the held-back
+cents), and the possible duplicate of converted credit (the smaller of the
+converted credit Xero still backs and what the grant exceeds the hold-back
+by), never counting cents already listed as deducted. The balance checks wait while credit is returning, and for a
+refresh taken after the document's slices last changed; a refresh
+stamps a document it still finds at zero too, so a zero balance is never left
+stale behind a later spend. Nothing is corrected automatically; each clears when Xero and the app agree again.
+
+**No expiry, no pay-out.** Member credit has no expiry and the app has no path
+that pays credit out to a member, so backed credit leaves only by a spend, an
+officer's deduction or a member merge, each covered above.
 
 ### Spending and returning backed credit (#5204)
 
@@ -5416,11 +5483,42 @@ to PENDING while a return is PENDING or RUNNING, and fails as held, with the
 return's reason, while one is FAILED or PARTIAL. So the invoice is never
 cleared while Xero still shows the credit allocated to it.
 
-**A deduction leaves it alone.** An officer's deduction (`INV-INT-045`) never
-takes backed credit. `reserveNotedCreditDeduction` counts as backed what the
-backed lots still hold free, plus the cents on their way back. So credit a
-cancel handed back is never deducted as if it had no backing, and cents held
-on a booking do not stop a deduction of the member's other credit.
+**A deduction takes backed credit last** (`INV-PAY-173`, owner decision 3 of
+17 Nov 2026). An officer's deduction (`INV-INT-045`) takes the member's
+unbacked credit first, then credit-note credit, and only then what the backed
+lots still hold free, as a negative `ADMIN_ADJUSTMENT` row stamped with the
+document (`xero-cash-credit-deductions.ts`). The loader places it on the
+document's oldest lot with free credit, treating a booking's held cents as
+drawn even on the engine's retry of that booking, so a retry re-plans the
+slice it committed rather than diverging from it. Nothing is sent to Xero: the
+money stays on the document there, the free-credit loader takes the row off
+the document's lots, oldest first, so it cannot be spent, and the finance
+queue shows the document as out of step until finance resolves it. Cents
+still on their way back cannot be deducted until the return finishes, and a
+request that would both correct a credit note and take backed credit is
+refused, because cancelling that correction would hand the backed cents back
+as unbacked credit. Cents held on a booking do not stop a deduction of the
+member's other credit.
+
+**A noteless deduction writes unbacked lots down** (#5204 review,
+`admin-credit-noteless-deductions.ts`). An officer's deduction of unbacked
+credit is a negative row with no note and no document. `freeCreditLots`
+takes the member's net of those rows off their lots with neither a note nor a
+document, oldest first, after slices, with a retried booking's own slices set
+aside as for a backed deduction. Before, a deducted lot still read free, and
+the planner, drawing oldest first, could mint a note from it ahead of a backed
+lot, stranding the overpayment. Every member's free lots change with it:
+where an old deduction overlapped unbacked credit, the engine now draws the
+next lot (an existing note, say) instead of minting a new one.
+
+**A card invoice operation waits for a return.** A card booking's invoice
+operation runs the applied-credit allocation itself. When that allocation
+only has to wait (an overpayment return on the payment is unfinished), the
+outbox's run (`allocationWaitReturnsToQueue`) keeps its outcome on the row
+and is given back to PENDING instead of failing; the next pass replays
+against the linked invoice, allocates, and completes with the kept outcome.
+A run whose payment write or invoice email failed, or an officer's inline
+retry, still fails as before.
 
 **A refusal stops for finance** (`INV-PAY-168`, `xero-cash-credit-refusal.ts`).
 A return Xero refuses with a 400 fails the operation: a lock date or closed
