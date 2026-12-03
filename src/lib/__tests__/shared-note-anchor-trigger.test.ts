@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // #5466 D1 (PR #5647 fifth review): whether a note's sync decides its anchor is read from what is STORED
-// (`syncDecidesAnchor`), never from what one attempt changed, so a retried event still decides it. The
+// (`anchorDecisionOfSync`), never from what one attempt changed, so a retried event still decides it. The
 // real-database proof (a removal whose recount failed, then the retry) is in
 // `xero-shared-note-counted-once.realdb.test.ts`; this pins the rule's reads and the recount's use of it.
 
@@ -11,7 +11,7 @@ const mocks = vi.hoisted(() => ({
   paymentFindMany: vi.fn(),
   updateMany: vi.fn(),
   readNoteOwners: vi.fn(),
-  syncDecidesAnchor: vi.fn(),
+  anchorDecisionOfSync: vi.fn(),
   decide: vi.fn(),
 }));
 
@@ -25,8 +25,8 @@ const STORE = { xeroObjectLink: { findMany: mocks.linkFindMany } } as never;
 const NOTE = "cn-1";
 const ANCHOR = "pay-a";
 
-describe("syncDecidesAnchor (stored, never this attempt's changes)", () => {
-  let syncDecidesAnchor: (typeof import("@/lib/xero-inbound/shared-note-owner"))["syncDecidesAnchor"];
+describe("anchorDecisionOfSync (stored, never this attempt's changes)", () => {
+  let anchorDecisionOfSync: (typeof import("@/lib/xero-inbound/shared-note-owner"))["anchorDecisionOfSync"];
 
   beforeEach(async () => {
     vi.resetModules();
@@ -35,7 +35,7 @@ describe("syncDecidesAnchor (stored, never this attempt's changes)", () => {
       paymentsOfInvoices: mocks.paymentsOfInvoices,
     }));
     vi.clearAllMocks();
-    ({ syncDecidesAnchor } = await import("@/lib/xero-inbound/shared-note-owner"));
+    ({ anchorDecisionOfSync } = await import("@/lib/xero-inbound/shared-note-owner"));
   });
 
   /** The note's allocation links (on, or `!`-prefixed for off), and its edit link's stored status. */
@@ -48,9 +48,9 @@ describe("syncDecidesAnchor (stored, never this attempt's changes)", () => {
   }
 
   it("MUTATION: an allocation link, on or off, on an invoice naming another payment decides the anchor", async () => {
-    stored(["inv-b"], "AUTHORISED");
+    stored(["!inv-b"], "AUTHORISED");
     mocks.paymentsOfInvoices.mockResolvedValue(new Map([["inv-b", "pay-b"]]));
-    await expect(syncDecidesAnchor(NOTE, ANCHOR, STORE)).resolves.toBe(true);
+    await expect(anchorDecisionOfSync(NOTE, ANCHOR, STORE)).resolves.toBe("recount");
     // Read active or not: the where names no `active`, so a link a removal turned off still counts.
     const allocationRead = mocks.linkFindMany.mock.calls.find(([args]) => args.where.xeroObjectType === "ALLOCATION")![0];
     expect(allocationRead.where).not.toHaveProperty("active");
@@ -61,29 +61,33 @@ describe("syncDecidesAnchor (stored, never this attempt's changes)", () => {
   it("MUTATION: a note whose edit link reads cancelled decides the anchor, with no allocation at all", async () => {
     stored([], "VOIDED");
     mocks.paymentsOfInvoices.mockResolvedValue(new Map());
-    await expect(syncDecidesAnchor(NOTE, ANCHOR, STORE)).resolves.toBe(true);
+    await expect(anchorDecisionOfSync(NOTE, ANCHOR, STORE)).resolves.toBe("recount");
+    // Cancelled outranks a switched-off link on the anchor's own invoice: the anchor is decided.
+    stored(["!inv-a"], "VOIDED");
+    mocks.paymentsOfInvoices.mockResolvedValue(new Map([["inv-a", ANCHOR]]));
+    await expect(anchorDecisionOfSync(NOTE, ANCHOR, STORE)).resolves.toBe("recount");
   });
 
-  it("MUTATION (sixth review): a switched-off allocation on the anchor's own invoice decides the anchor, so its other notes' spills follow", async () => {
-    stored(["!inv-a"], "AUTHORISED");
+  it("MUTATION (sixth review, #4449): a switched-off allocation on the anchor's own invoice follows the anchor's spills, never decides it again", async () => {
+    stored(["!inv-a", "inv-a"], "AUTHORISED");
     mocks.paymentsOfInvoices.mockResolvedValue(new Map([["inv-a", ANCHOR]]));
-    await expect(syncDecidesAnchor(NOTE, ANCHOR, STORE)).resolves.toBe(true);
+    await expect(anchorDecisionOfSync(NOTE, ANCHOR, STORE)).resolves.toBe("follow-spills");
   });
 
   it("a switched-off allocation on an invoice naming no payment decides nothing: it never counted anywhere", async () => {
     stored(["!inv-none"], "AUTHORISED");
     mocks.paymentsOfInvoices.mockResolvedValue(new Map());
-    await expect(syncDecidesAnchor(NOTE, ANCHOR, STORE)).resolves.toBe(false);
+    await expect(anchorDecisionOfSync(NOTE, ANCHOR, STORE)).resolves.toBe("none");
   });
 
   it("a live note only ever allocated to its anchor's own invoice decides nothing (#3979)", async () => {
     stored(["inv-a"], "AUTHORISED");
     mocks.paymentsOfInvoices.mockResolvedValue(new Map([["inv-a", ANCHOR]]));
-    await expect(syncDecidesAnchor(NOTE, ANCHOR, STORE)).resolves.toBe(false);
+    await expect(anchorDecisionOfSync(NOTE, ANCHOR, STORE)).resolves.toBe("none");
     // A link with no status recorded (an outbound write) is live.
     stored([], undefined);
     mocks.paymentsOfInvoices.mockResolvedValue(new Map());
-    await expect(syncDecidesAnchor(NOTE, ANCHOR, STORE)).resolves.toBe(false);
+    await expect(anchorDecisionOfSync(NOTE, ANCHOR, STORE)).resolves.toBe("none");
   });
 });
 
@@ -95,7 +99,7 @@ describe("the recount decides the anchor when the stored rule says so", () => {
     vi.doMock("@/lib/xero-inbound/shared-note-owner", async (importOriginal) => ({
       ...((await importOriginal()) as object),
       readNoteOwners: mocks.readNoteOwners,
-      syncDecidesAnchor: mocks.syncDecidesAnchor,
+      anchorDecisionOfSync: mocks.anchorDecisionOfSync,
     }));
     vi.doMock("@/lib/xero-inbound/linked-refunded-total", () => ({ decideLinkedRefundedTotalsOfSync: mocks.decide }));
     vi.doMock("@/lib/xero-account-credit-note-reading", async (importOriginal) => ({
@@ -119,24 +123,29 @@ describe("the recount decides the anchor when the stored rule says so", () => {
     ({ repairRefundedPaymentBusinessState } = await import("@/lib/xero-inbound/credit-note-repairs"));
   });
 
-  const sync = () =>
-    repairRefundedPaymentBusinessState({ creditNoteId: NOTE, creditNote: { status: "AUTHORISED" } as never, directPaymentIds: [], modificationRefundAmountsByPaymentId: new Map() });
+  const sync = (onRecount?: (paymentIds: readonly string[]) => void) =>
+    repairRefundedPaymentBusinessState({ creditNoteId: NOTE, creditNote: { status: "AUTHORISED" } as never, directPaymentIds: [], modificationRefundAmountsByPaymentId: new Map(), onRecount });
 
   it("MUTATION (a retried sync that names no payment): the stored rule alone recounts the anchor, down to $0", async () => {
-    mocks.syncDecidesAnchor.mockResolvedValue(true);
-    await expect(sync()).resolves.toMatchObject({ matchedPayments: 1, updatedPayments: 1 });
-    expect(mocks.syncDecidesAnchor).toHaveBeenCalledWith(NOTE, ANCHOR, expect.anything());
+    mocks.anchorDecisionOfSync.mockResolvedValue("recount");
+    const onRecount = vi.fn();
+    await expect(sync(onRecount)).resolves.toMatchObject({ matchedPayments: 1, updatedPayments: 1 });
+    // The sync is told, before the decision, so it drops the alert a removal held for the anchor (#4449).
+    expect(onRecount).toHaveBeenCalledWith([ANCHOR]);
+    expect(mocks.anchorDecisionOfSync).toHaveBeenCalledWith(NOTE, ANCHOR, expect.anything());
     expect(mocks.updateMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ id: ANCHOR }), data: { refundedAmountCents: 0 } }));
   });
 
   it("nothing stored past the anchor and nothing named: the sync decides none (#3979)", async () => {
-    mocks.syncDecidesAnchor.mockResolvedValue(false);
-    await expect(sync()).resolves.toEqual({ matchedPayments: 0, updatedPayments: 0 });
+    mocks.anchorDecisionOfSync.mockResolvedValue("none");
+    const onRecount = vi.fn();
+    await expect(sync(onRecount)).resolves.toEqual({ matchedPayments: 0, updatedPayments: 0 });
     expect(mocks.paymentFindMany).not.toHaveBeenCalled();
+    expect(onRecount).not.toHaveBeenCalled();
   });
 
   it("a recount with no note being synced never asks the stored rule", async () => {
     await repairRefundedPaymentBusinessState({ creditNoteId: null, creditNote: {}, directPaymentIds: [], modificationRefundAmountsByPaymentId: new Map() });
-    expect(mocks.syncDecidesAnchor).not.toHaveBeenCalled();
+    expect(mocks.anchorDecisionOfSync).not.toHaveBeenCalled();
   });
 });

@@ -232,8 +232,12 @@ describe("the note's sync recount over the rule (#5466)", () => {
     db.payments[1]!.refundedAmountCents = 5_000;
     // N1's allocation is off (the treasurer unallocated it, and the removal decided A under its row); N1's sync names no
     // payment. A's links now read $420, so $20 is left over for B.
-    await repairRefundedPaymentBusinessState({ creditNoteId: "cn-n1", creditNote: { status: "AUTHORISED" } as never, directPaymentIds: [], modificationRefundAmountsByPaymentId: new Map() });
+    const onRecount = vi.fn();
+    await repairRefundedPaymentBusinessState({ creditNoteId: "cn-n1", creditNote: { status: "AUTHORISED" } as never, directPaymentIds: [], modificationRefundAmountsByPaymentId: new Map(), onRecount });
     expect(stored()).toEqual({ a: PAID, b: 2_000 });
+    // A itself is not decided again (the removal decided it, and its floor alert went out once, #4449): only B follows.
+    expect(db.payments[0]!.updatedAt).toEqual(new Date(0));
+    expect(onRecount).not.toHaveBeenCalled();
   });
 
   it("a live note only on A's own invoice, synced naming no payment, decides none (#3979)", async () => {

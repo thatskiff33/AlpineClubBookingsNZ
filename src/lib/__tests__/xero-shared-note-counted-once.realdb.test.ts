@@ -385,7 +385,7 @@ let refundCreatedSeconds = 0;
       await inbound(SHARED_NOTE, SHARED_CENTS, [[olderInvoice, SHARED_CENTS]]);
       // The $50 paid B's older invoice, so A's cancellation must pay $350, not $400. B reads only its own invoice (#5289 C).
       // MUTATION: name the anchor's allocations by decision invoice only (`ownerOfAnchoredInvoice` from `invoicePayments`)
-      // and A reads 0 (the shape 8d3eb6c9ec pinned); make `syncDecidesAnchor` return false and A's links read 5000 but
+      // and A reads 0 (the shape 8d3eb6c9ec pinned); make `anchorDecisionOfSync` return "none" and A's links read 5000 but
       // the sync never writes it (refunded A 0).
       expect(await linkedCents()).toEqual({ A: SHARED_CENTS, B: 0 });
       expect(await refunded()).toEqual({ A: SHARED_CENTS, B: 0 });
@@ -426,7 +426,7 @@ let refundCreatedSeconds = 0;
 
       // The treasurer removes the allocation. The removal decides B under its row; the sync names no payment, so before
       // this fix A was never recounted and kept $50 no refund paid, and A's cancellation paid $350, not $400.
-      // MUTATION: make `syncDecidesAnchor` return false and A stays at 5000.
+      // MUTATION: make `anchorDecisionOfSync` return "none" and A stays at 5000.
       await inbound(SHARED_NOTE, SHARED_CENTS, []);
       expect(await refunded()).toEqual({ A: 0, B: 0 });
       expect(await linkedCents()).toEqual({ A: 0, B: 0 });
@@ -440,7 +440,7 @@ let refundCreatedSeconds = 0;
       expect(await refunded()).toEqual({ A: SHARED_CENTS, B: 0 });
 
       // Voided in Xero: the status write and the removal name bank transfers only, so neither names card B or A.
-      // MUTATION: make `syncDecidesAnchor` return false and A stays at 5000.
+      // MUTATION: make `anchorDecisionOfSync` return "none" and A stays at 5000.
       await inbound(SHARED_NOTE, SHARED_CENTS, [], { status: "VOIDED" });
       expect(await refunded()).toEqual({ A: 0, B: 0 });
       expect(await linkedCents()).toEqual({ A: 0, B: 0 });
@@ -494,7 +494,7 @@ let refundCreatedSeconds = 0;
       // A hand repair deleted the note's allocation links outright, so no stored allocation names B; A still reads $50.
       await prisma.xeroObjectLink.deleteMany({ where: { xeroObjectType: "ALLOCATION", metadata: { path: ["creditNoteId"], equals: SHARED_NOTE } } });
 
-      // MUTATION: drop the cancelled-status clause from `syncDecidesAnchor` and A stays at 5000.
+      // MUTATION: drop the cancelled-status clause from `anchorDecisionOfSync` and A stays at 5000.
       await inbound(SHARED_NOTE, SHARED_CENTS, [], { status: "VOIDED" });
       expect(await refunded()).toEqual({ A: 0, B: 0 });
     });
@@ -506,7 +506,7 @@ let refundCreatedSeconds = 0;
       expect(await refunded()).toEqual({ A: SHARED_CENTS, B: 0, C: 0 });
 
       // B's $30 is removed; C's $20 stays. The sync names C, so A was recounted before this fix too, by that alone.
-      // MUTATION: append the anchor only when `syncDecidesAnchor` (drop the named-payment test) and this still passes;
+      // MUTATION: append the anchor only when `anchorDecisionOfSync` (drop the named-payment test) and this still passes;
       // drop both and A stays at 5000.
       await inbound(SHARED_NOTE, SHARED_CENTS, [[C.invoice, PART_CENTS]]);
       expect(await refunded()).toEqual({ A: PART_CENTS, B: 0, C: 0 });
@@ -674,6 +674,22 @@ let refundCreatedSeconds = 0;
       expect(await linkedCents()).toEqual({ A: SHARED_CENTS, B: SHARED_CENTS - PART_CENTS });
     });
 
+    it("MUTATION (#4449, INV-ADDPAY-021): a removal that decides A, then the recount of A as the note's anchor, raise A's floor alert once", async () => {
+      await seedPayments({ A: "INTERNET_BANKING", B: "INTERNET_BANKING" });
+      // $100 handed back on A and recorded: A's floor is $100 whatever the note's links say.
+      await prisma.paymentTransaction.update({ where: { id: `${A.payment}-txn` }, data: { refundedAmountCents: 10_000 } });
+      await prisma.payment.update({ where: { id: A.payment }, data: { refundedAmountCents: 10_000, status: "PARTIALLY_REFUNDED" } });
+      await linkAsEditNote(EDIT_A, SHARED_NOTE, SHARED_CENTS);
+      await inbound(SHARED_NOTE, SHARED_CENTS, [[A.invoice, SHARED_CENTS - PART_CENTS], [B.invoice, PART_CENTS]]);
+      alerts = [];
+      // Both allocations removed: the removal decides A under its row (held at $100, alerted), and the stored link on B's
+      // invoice recounts A as the anchor in the same sync. MUTATION: drop `onRecount` from credit-note-reading-recount.ts
+      // and A is alerted twice.
+      await inbound(SHARED_NOTE, SHARED_CENTS, []);
+      expect(await refunded()).toEqual({ A: 10_000, B: 0 });
+      expect(alerts.filter((alert) => alert.errorType === "refund-ledger-divergence" && alert.errorMessage.includes(A.payment))).toHaveLength(1);
+    });
+
     /** A's two edit notes: N1 ($30) on A's own invoice, N2 ($50) on bank B's. */
     async function seedTwoEditNotesOnA() {
       await linkAsEditNote(EDIT_A, LATER_NOTE, LATER_CENTS);
@@ -689,7 +705,7 @@ let refundCreatedSeconds = 0;
       await seedTwoEditNotesOnA();
       expect(await refunded()).toEqual({ A: PAID_CENTS, B: SHARED_CENTS });
       // N1 unallocated: A's links read $420, so $20 is over. MUTATION: drop the switched-off own-invoice clause from
-      // `syncDecidesAnchor` and B stays at 5000.
+      // `anchorDecisionOfSync` and B stays at 5000.
       await inbound(LATER_NOTE, LATER_CENTS, []);
       expect(await refunded()).toEqual({ A: PAID_CENTS, B: PART_CENTS });
     });

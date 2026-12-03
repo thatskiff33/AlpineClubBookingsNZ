@@ -196,32 +196,42 @@ export async function readNoteOwners(creditNoteIds: readonly string[], store: St
 }
 
 /**
- * #5466 D1: whether the sync of an edit's note decides its anchor too, read
+ * #5466 D1: what the sync of an edit's note must do about its anchor, read
  * from what is stored, never from what one attempt changed: a removal or a
  * void commits before the sync's recount, so a retried event finds nothing
- * left to change and must still decide the anchor. True when any allocation
- * link of the note, on or off, is on an invoice that names a payment other
- * than the anchor (`paymentsOfInvoices`, an older invoice included); when a
- * switched-off one is on an invoice naming the anchor itself (the removal
- * decides a bank anchor without following its spills, and a card anchor not
- * at all, so its other notes' spill recipients must follow its recount); or
- * when the note's own edit link reads cancelled. A live note whose every
- * allocation is on, and on its anchor's own invoice, never is (#3979). Reads
- * only; no lock.
+ * left to change and must still act the same way.
+ *
+ * - `"recount"`: decide the anchor. Some allocation link of the note, on or
+ *   off, is on an invoice that names a payment other than the anchor
+ *   (`paymentsOfInvoices`, an older invoice included), or the note's own edit
+ *   link reads cancelled.
+ * - `"follow-spills"`: recount only the payments the anchor's other notes
+ *   spill into (sixth review). A switched-off allocation link is on an invoice
+ *   naming the anchor itself: the removal already decided a bank anchor under
+ *   its row, and a card anchor's total cannot fall from Xero, but what the
+ *   anchor's clamp or cap leaves over for its other notes moved. Deciding the
+ *   anchor again would raise its floor alert a second time in one sync, and
+ *   again at every later sync (#4449, `INV-ADDPAY-021`).
+ * - `"none"`: a live note whose every allocation link is on and on the
+ *   anchor's own invoice, or names no payment (#3979).
+ *
+ * Reads only; no lock.
  */
-export async function syncDecidesAnchor(creditNoteId: string, anchorPaymentId: string, store: Store): Promise<boolean> {
+export async function anchorDecisionOfSync(creditNoteId: string, anchorPaymentId: string, store: Store): Promise<"recount" | "follow-spills" | "none"> {
   const allocations = await readNoteAllocationLinks([creditNoteId], store, { includeInactive: true });
   const invoiceOf = (link: { metadata: unknown }) => readString(asRecord(link.metadata)?.invoiceId);
   const named = await paymentsOfInvoices(allocations.flatMap((link) => invoiceOf(link) ?? []), store, { decisionInvoiceOnly: false });
-  for (const link of allocations) {
+  const paymentsNamed = allocations.flatMap((link) => {
     const paymentId = named.get(invoiceOf(link) ?? "");
-    if (paymentId !== undefined && (paymentId !== anchorPaymentId || !link.active)) return true;
-  }
+    return paymentId === undefined ? [] : [{ paymentId, active: link.active }];
+  });
+  if (paymentsNamed.some(({ paymentId }) => paymentId !== anchorPaymentId)) return "recount";
   const noteLinks = await store.xeroObjectLink.findMany({
     where: { xeroObjectType: "CREDIT_NOTE", role: MODIFICATION_CREDIT_NOTE_ROLE, active: true, xeroObjectId: creditNoteId },
     select: { metadata: true },
   });
-  return noteLinks.some((link) => !isIncludedRefundCreditNoteStatus(asRecord(link.metadata)?.status));
+  if (noteLinks.some((link) => !isIncludedRefundCreditNoteStatus(asRecord(link.metadata)?.status))) return "recount";
+  return paymentsNamed.some(({ active }) => !active) ? "follow-spills" : "none";
 }
 
 /** The edit notes anchored on these bookings (a `Booking` link or one on any of their edits), in note order. */
@@ -244,7 +254,7 @@ export async function readEditNoteIdsOfBookings(bookingIds: readonly string[], s
 /**
  * Every active clearing allocation link of these notes, on any local object,
  * in a fixed order (two readings compare equal); with `includeInactive`, the
- * switched-off ones too (`syncDecidesAnchor` reads what a removal left).
+ * switched-off ones too (`anchorDecisionOfSync` reads what a removal left).
  */
 export async function readNoteAllocationLinks(
   creditNoteIds: readonly string[],

@@ -1,12 +1,14 @@
 # File-size allowances for #5466 (PR #5647)
 
 file: src/lib/xero-inbound/credit-note-repairs.ts
-lines: 1022
+lines: 1035
 reason: the recount asks the one shared-note rule (`shared-note-owner.ts`)
   which payment counts the note being synced, reads an edit's note from its
   links on its own booking's payment (D1), decides that anchor too when its
-  stored links say the note reaches past it (`syncDecidesAnchor`, so a
-  retried sync still does), and after it recounts once the payments that booking's
+  stored links say the note reaches past it (`anchorDecisionOfSync`, so a
+  retried sync still does), or recounts only that anchor's spill recipients,
+  reports what it decides so the sync raises one floor alert per payment
+  (`onRecount`), and after it recounts once the payments that booking's
   notes spill into (D2, `recountSpillRecipients`), which must call this
   module's own recount. The rule, the counting test and the spill arithmetic
   live in `shared-note-owner.ts` and `linked-refunded-total.ts`; what stays

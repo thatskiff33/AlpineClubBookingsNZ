@@ -8881,20 +8881,26 @@ transaction decides B; it writes only B.
 Who recounts what, after its own commit:
 
 - **The note's own sync** decides a bank-transfer recipient under its row (the
-  allocation write, the removal, the status write) and then recounts the
-  anchor, lock-free, when it names another payment or when what is stored says
-  the note reaches past the anchor (`syncDecidesAnchor`): an allocation link of
-  the note, on or off, on an invoice that names another payment, an older one
-  included; a switched-off one on an invoice naming the anchor itself (the
-  removal decides a bank anchor without following its spills, and a card
-  anchor not at all); or the note's own link reading cancelled. Stored, never
-  what one attempt changed, so the retry of an event whose recount failed after
-  its removal or void committed still decides the anchor. A sync that names no
-  payment, of a live note whose every allocation link is on and on its anchor's
-  own invoice, decides nothing (#3979). The cost is one more recount, of the
-  anchor, at each sync of a note that ever had an allocation on another
-  payment's invoice, was ever unallocated from its anchor's own, or is
-  cancelled.
+  allocation write, the removal, the status write) and then, lock-free, acts
+  on the anchor from what is stored (`anchorDecisionOfSync`). It recounts the
+  anchor when the sync names another payment, when an allocation link of the
+  note, on or off, is on an invoice that names another payment (an older one
+  included), or when the note's own link reads cancelled. When the only such
+  link is a switched-off one on an invoice naming the anchor itself, it
+  recounts just the payments the anchor's other notes spill into: the removal
+  already decided a bank anchor under its row, and a card anchor's total
+  cannot fall from Xero. Stored, never what one attempt changed, so the retry
+  of an event whose recount failed after its removal or void committed acts
+  the same way. A sync that names no payment, of a live note whose every
+  allocation link is on and on its anchor's own invoice, does nothing (#3979).
+  The sync raises a payment's floor alert once (#4449, `INV-ADDPAY-021`): the
+  recount reports the payments it decides, the anchor included, before it
+  decides them (`onRecount`), and the alerts the writes held for those are
+  dropped; an anchor unallocated only from its own invoice is never decided
+  again, so neither that sync nor its retry alerts it twice. The cost is one
+  more recount, of the anchor or of its spill recipients, at each sync of a
+  note that ever had an allocation on another payment's invoice or on its
+  anchor's own one later switched off, or is cancelled.
 - **Any recount of an anchor** (`repairRefundedPaymentBusinessState`, the
   inbound sync's and every writer's) then recounts the payments its notes spill
   into, once, with `followSpills: false` so a chain of notes never loops, for
@@ -8952,7 +8958,7 @@ $400. The window runs from B's commit to the recount's claim on A in the same
 sync, normally milliseconds; if that recount fails, until the event's retry
 after its backoff. The recount (its claim lost to the cancellation, then its
 one re-run) or, failing it, the retry, which decides A from the stored links
-(`syncDecidesAnchor`), sets A's stored figure from what both writers left. Cash
+(`anchorDecisionOfSync`), sets A's stored figure from what both writers left. Cash
 already refunded is not taken back, and nothing alerts today: in the added
 case A's links read $450 and are clamped to $400 with only a warning in the
 log; in the removal case A ends at $350 refunded on a cancelled $400 booking,
