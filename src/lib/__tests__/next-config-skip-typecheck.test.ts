@@ -78,6 +78,15 @@ describe("next.config.ts turns Next's type check off only for the exact value 1 
     const code = stripComments(source);
     expect(code.split("ignoreBuildErrors").length - 1).toBe(1);
   });
+
+  it("never points Next at another TypeScript project: `tsconfigPath` is not named in next.config.ts, outside comments", () => {
+    // `Production build`'s log guard shows the check was not skipped and finished, not that it read the app: Next prints
+    // "Finished TypeScript in" even when it is given no files. A `typescript.tsconfigPath` behind a production-only
+    // condition (invisible here, where NODE_ENV=test) could aim the check at an empty project, so the key is not used.
+    // MUTATION: a `tsconfigPath` in code fails here.
+    const source = readFileSync(path.join(process.cwd(), "next.config.ts"), "utf8");
+    expect(stripComments(source)).not.toContain("tsconfigPath");
+  });
 });
 
 describe("the lever is the one the installed Next.js honours (#5675)", () => {

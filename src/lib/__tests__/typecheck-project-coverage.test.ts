@@ -335,26 +335,33 @@ function trackedFiles(): string[] {
  * The Docker build context's exclusions, read from `.dockerignore` itself
  * (#5675). Patterns are anchored at the repository root and a directory's
  * exclusion covers everything under it; `*` and `?` stay inside one path
- * segment, `**` crosses segments, and a later `!` line re-includes. That is the
- * subset of Docker's rules this file uses; a pattern outside it throws so the
- * reader cannot quietly stop matching.
+ * segment, `**` crosses segments (`**` plus a slash stands for zero or more
+ * directories, so a pattern such as `**` plus `/foo` also matches a root `foo`),
+ * and a later `!` line re-includes. That is the subset of Docker's rules this
+ * file uses; a pattern outside it, including one that starts with a dot and a
+ * slash, throws so the reader cannot quietly stop matching.
+ * `source` is `.dockerignore`'s text, a parameter so the reader can be tested.
  */
-function dockerIgnoreMatcher(): (file: string) => boolean {
-  const rules = readFileSync(path.join(ROOT, ".dockerignore"), "utf8")
+function dockerIgnoreMatcher(
+  source = readFileSync(path.join(ROOT, ".dockerignore"), "utf8"),
+): (file: string) => boolean {
+  const rules = source
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter((line) => line !== "" && !line.startsWith("#"))
     .map((line) => {
       const negated = line.startsWith("!");
       const pattern = (negated ? line.slice(1) : line).replace(/^\/+|\/+$/g, "");
-      if (/[\\[\]{}()+^$|]/.test(pattern)) {
+      if (/[\\[\]{}()+^$|]/.test(pattern) || pattern.startsWith("./")) {
         throw new Error(`.dockerignore pattern outside the supported subset: ${line}`);
       }
-      const source = pattern
-        .split("**")
-        .map((part) => part.replace(/[.]/g, "\\.").replace(/\*/g, "[^/]*").replace(/\?/g, "[^/]"))
-        .join(".*");
-      return { negated, regex: new RegExp(`^${source}$`) };
+      const segment = (part: string) =>
+        part.replace(/[.]/g, "\\.").replace(/\*/g, "[^/]*").replace(/\?/g, "[^/]");
+      const regexSource = pattern
+        .split("**/")
+        .map((chunk) => chunk.split("**").map(segment).join(".*"))
+        .join("(?:.*/)?");
+      return { negated, regex: new RegExp(`^${regexSource}$`) };
     });
   return (file) => {
     const parts = file.split("/");
@@ -605,6 +612,12 @@ describe("typecheck project coverage", () => {
     expect(excluded(".env.local")).toBe(true);
     expect(excluded(".env.example")).toBe(false);
     expect(excluded("src/lib/club-time.ts")).toBe(false);
+    // `**/` is zero or more directories, so a root name is excluded too; a longer name is not.
+    const anywhere = dockerIgnoreMatcher("**/fixtures\n");
+    for (const file of ["fixtures/a.ts", "a/fixtures/b.ts", "a/b/fixtures"]) expect(anywhere(file), file).toBe(true);
+    for (const file of ["fixtures-extra/a.ts", "a/myfixtures/b.ts", "src/lib/a.ts"]) expect(anywhere(file), file).toBe(false);
+    // A leading `./` is not cleaned the way Docker cleans it, so it is refused rather than silently never matching.
+    expect(() => dockerIgnoreMatcher("./e2e\n")).toThrow(/outside the supported subset/);
   }, AST_CENSUS_TIMEOUT_MS);
 
   it("names every JavaScript Vitest test, and keeps each out of every project", () => {

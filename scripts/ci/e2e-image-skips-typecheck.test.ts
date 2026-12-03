@@ -154,7 +154,7 @@ describe("nothing else sets the argument (#5675)", () => {
 
   it("is not a documented deployment setting: .env.example, the compose files and CONFIGURATION.md never list it", () => {
     const settingFiles = files.filter((entry) => !entry.includes("/") && /^(?:docker-compose|compose|\.env)|\.example$|^(?:CONFIGURATION|DEPLOYMENT)\.md$/i.test(entry));
-    // The census is not vacuous: it reaches both example files and both kinds of Compose file name.
+    // The census is not vacuous: it reaches both example files, the two docs and `docker-compose.yml`.
     expect(settingFiles).toEqual(expect.arrayContaining([".env.example", ".env.staging.example", "CONFIGURATION.md", "DEPLOYMENT.md", "docker-compose.yml"]));
     for (const file of settingFiles) expect(occurrences(read(file)), file).toBe(0);
   });
@@ -191,7 +191,7 @@ describe("the required Typecheck and Production build jobs still check the types
     expect(build?.if).toBeUndefined();
   });
 
-  describe("and proves from the build's own log that the check ran", () => {
+  describe("and shows from the build's own log that the check was not skipped and finished", () => {
     const build = stepsOf(".github/workflows/ci.yml", "build").find((step) => step.name === "Build");
     const lines = (build?.run ?? "").split("\n").map((line) => line.trim()).filter(Boolean);
 
@@ -214,6 +214,13 @@ describe("the required Typecheck and Production build jobs still check the types
       // "Finished TypeScript config validation in" instead, which is not the second string.
       expect(typeCheck).toContain("_log.info('Skipping validation of types');");
       expect(typeCheck).toContain("`Finished TypeScript${ignoreTypeScriptErrors ? ' config validation' : ''} in ");
+      // Where the line is printed: with no TTY (CI), Next's spinner logs `<prefix> <text> ...` with console.log.
+      // MUTATION: an upgrade that stops printing spinner text without a TTY fails here, not in the required job.
+      const spinner = readFileSync(path.join(nextRoot, "dist", "build", "spinner.js"), "utf8");
+      expect(spinner).toContain("function createSpinner(text, options = {}, logFn = console.log) {");
+      expect(spinner).toContain("let prefixText = `${_log.prefixes.info} ${text} `;");
+      expect(spinner).toContain("if (process.stdout.isTTY) {");
+      expect(spinner).toContain("logFn(prefixText ? prefixText + '...' : text);");
       expect(guard).toContain('"Skipping validation of types"');
       expect(guard).toContain('"Finished TypeScript in"');
     });

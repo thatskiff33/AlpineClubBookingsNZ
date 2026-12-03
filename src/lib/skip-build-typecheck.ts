@@ -14,11 +14,11 @@
  * that pin the workflow and the `Dockerfile` share the one name (`INV-SSOT`).
  * It is a build-time switch, not a deployment setting: do not add it to
  * `.env.example`, `docker-compose.yml` or `CONFIGURATION.md`'s settings tables.
- * Next loads `.env`, `.env.production` and `.env.local` before it evaluates
- * `next.config.ts`, so a value in one of them would reach a `next build` run on
- * a host (a Docker build never sees them: `.dockerignore` leaves them out). Do
- * not put it there. The required `Production build` job fails if its own build
- * log shows the check skipped (`scripts/ci/check-build-type-checked.sh`).
+ * Next loads `.env` files before it evaluates `next.config.ts`, so a value in
+ * one would reach a `next build` run on a host (a Docker build never sees
+ * them). See "Limits" in the doc above; do not put it there. The required
+ * `Production build` job fails if its own build log shows the check skipped
+ * (`scripts/ci/check-build-type-checked.sh`).
  */
 export const SKIP_BUILD_TYPECHECK_ENV_VAR = "SKIP_BUILD_TYPECHECK";
 
