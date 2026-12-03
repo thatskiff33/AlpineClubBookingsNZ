@@ -871,6 +871,7 @@ export async function applyStripeRefundNoteLinkRepairs(
         const { recountEditNotesOfBookingAfterCommit } = await import("@/lib/xero-inbound/shared-note-recount");
         sharedNoteRecountProblems.push(...(await recountEditNotesOfBookingAfterCommit(plan.bookingId, "stripe-refund-note-link-repair")));
       } catch (error) {
+        logger.error({ err: error, bookingId: plan.bookingId, writer: "stripe-refund-note-link-repair" }, "Could not start the recount of the payments a booking's edit notes reach; their next recount catches up (#5466)");
         sharedNoteRecountProblems.push({ creditNoteId: "unknown", reason: `booking ${plan.bookingId}'s recount could not start: ${error instanceof Error ? error.message : String(error)}` });
       }
     }

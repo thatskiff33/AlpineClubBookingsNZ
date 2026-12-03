@@ -532,6 +532,9 @@ describe("the link repair reads the enqueue's figures (#3635 C3)", () => {
     const result = await applyStripeRefundNoteLinkRepairs(CLUB_FORMAT_TEST, { paymentIds: ["pay_1"] });
     expect(result).toMatchObject({ appliedPayments: 1, reactivatedLinks: 1 });
     expect(result.sharedNoteRecountProblems).toEqual([{ creditNoteId: "unknown", reason: "booking book_1's recount could not start: module failed to load" }]);
+    // Logged at error too, as the shared recount logs its own failures.
+    const logger = (await import("@/lib/logger")).default;
+    expect(logger.error).toHaveBeenCalledWith(expect.objectContaining({ bookingId: "book_1", writer: "stripe-refund-note-link-repair" }), expect.stringMatching(/Could not start the recount/));
   });
 
   it("a payment the apply skips recounts nothing (#5466)", async () => {

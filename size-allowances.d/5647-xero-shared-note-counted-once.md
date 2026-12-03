@@ -13,7 +13,7 @@ reason: the recount asks the one shared-note rule (`shared-note-owner.ts`)
   here is which payments to recount and the one follow-on recount.
 
 file: src/lib/xero-refund-note-link-repair.ts
-lines: 931
+lines: 932
 reason: after each payment's commit the repair runs the shared-note recount
   for its booking's edit notes and returns what did not settle. The recount
   itself lives in `shared-note-recount.ts`; what stays here is the call after
