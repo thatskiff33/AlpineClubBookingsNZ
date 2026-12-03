@@ -483,7 +483,7 @@ A run used to take ~29 minutes: each of the two E2E jobs built the app image
 
 | Job | What it does |
 | --- | --- |
-| `E2E app image` | builds the image once and uploads it (`docker save`, zstd) as a run artifact. Turbopack's build cache (`.next/cache`, a BuildKit cache mount in the `Dockerfile`) is restored from the last push to `main` before the build and, on a push, saved after it (`scripts/ci/next-build-cache.sh`). The Docker layer cache is exported after the upload and only on a push (to `main` or an `epic/**` branch; #5675): the matrix shards wait for this whole job to end, so on a pull request no step follows the upload |
+| `E2E app image` | builds the image once and uploads it (`docker save`, zstd) as a run artifact. The type checker's build file (`.next/cache/.tsbuildinfo`, from the BuildKit cache mount in the `Dockerfile`) is restored from the last push to `main` before the build and, on a push, saved after it (`scripts/ci/next-build-cache.sh`; only that file, not Turbopack's cache beside it: [below](#the-type-checkers-build-file-5675)). The Docker layer cache is exported after the upload and only on a push (to `main` or an `epic/**` branch; #5675): the matrix shards wait for this whole job to end, so on a pull request no step follows the upload |
 | `E2E seeded database` | in parallel: migrates, runs the single-lodge seeds and dumps the result with its club day (`scripts/e2e-stack.sh snapshot`). It holds **no secrets**: the dump is downloadable from a public repository, so Stripe test credentials are seeded on each runner after the restore |
 | `Playwright E2E` | **required check.** Runs shard 1 itself (`E2E_SHARD=1/4`, with `mobile` and `pre-setup`), then requires `E2E shard (2/4)`, `(3/4)` and `(4/4)` to pass (`scripts/ci/require-test-shards.mjs --from 2`, the gate `verify` uses for the unit shards; its wait: [CONTRIBUTING.md](../CONTRIBUTING.md#branch-protection)) |
 | `E2E shard (2/4)` to `(4/4)` | the other three quarters of the `chromium` spec files, each on its own stack (four shards since #5671) |
@@ -566,6 +566,34 @@ bug (#1628). A red run blocks a (non-admin) merge exactly like `Playwright
 E2E`; check its log and its `playwright-report-<run>-multi-lodge` artifact when
 it goes red. It stays a separate job so the second-lodge seed never reaches
 the single-lodge stack the main suite asserts on.
+
+### The type checker's build file (#5675)
+
+`next build` leaves two reusable things in `.next/cache`: Turbopack's compile cache (`turbopack/`, which sat in a 3.5 GB cache entry holding the whole directory) and the type checker's incremental file, `.tsbuildinfo`. Next.js writes the second at `<distDir>/cache/.tsbuildinfo` (`lib/typescript/runTypeCheck.js` and `runTypeCheckCli.js` in the installed `next`), because `tsconfig.json` sets `incremental`. The image job used to carry the whole directory between runners. It now carries only that file: `scripts/ci/next-build-cache.sh seed` empties the builder's mount and copies the file in if there is one, and `export` copies only the file out. `scripts/ci/next-build-cache.test.ts` pins the file name against the installed Next.js, that both directions copy nothing else, and the workflow's cache path and key prefix (`e2e-tsbuildinfo-`). Once every branch runs this workflow, the old `e2e-next-build-` entries are never restored again, so they age out unused.
+
+What the saved logs of 2 Dec 2026 show, three `E2E app image` runs with the whole 3.5 GB restored (jobs 46927130421 and 46927655487, and the run of pull request 5677):
+
+| Run | Restore | Seed | Compile | Type check | Build app image |
+| --- | --- | --- | --- | --- | --- |
+| 46927130421 | 36 s | 54 s | 2.9 min | 50 s | 395 s |
+| 46927655487 | 37 s | 53 s | 2.3 min | 56 s | 410 s |
+| pull request 5677 | 34 s | 47 s | 93 s | 16.7 s | 319 s |
+
+In the first two logs Turbopack reports writing its cache (12.3 s and 10.4 s) after the type check has started; the third log has no such line. Those logs have no run without a restored cache, so they cannot separate what the type checker's file saves from what Turbopack's cache saves: that the file is where the saving comes from is an assumption, not a measurement. The decision rests on the cost, which is measured: restoring and seeding took 81 to 90 s a run, more than the compile gain the logs can show if a cold compile is the 111 s the findings on #5675 reported (not in the saved logs). The build still writes Turbopack's cache into the mount (the `Dockerfile` is unchanged), which is thrown away with the builder.
+
+What the first runs must show, in the `E2E app image` log:
+
+1. First run of this change, a pull request: nothing has the new prefix yet. `Restore` logs `Cache not found for input keys: e2e-tsbuildinfo-...`, `Seed` logs `no .tsbuildinfo to seed`, and `Build app image` logs the cold `Compiled successfully in` and `Finished TypeScript in` figures. Restore and seed take seconds, not 81 to 90.
+2. First push to `main` after the merge: `Export` logs an `ls -l` line for `.tsbuildinfo` (its size), and `Save` logs `Cache saved with key: e2e-tsbuildinfo-...`.
+3. The next pull request: `Restore` logs `Cache restored from key: e2e-tsbuildinfo-...`, `Seed` logs the file, and `Finished TypeScript in` can be compared with run 1.
+
+The file earns its place if run 3's type check is shorter than run 1's by more than that run's restore and seed times. If it is not shorter, or shorter by less than restore and seed, remove the restore, seed, export and save steps and carry nothing.
+
+Judge the Turbopack question on samples, not single runs. After this change every run compiles with a cold Turbopack cache, so every run after the merge is a sample.
+
+1. Compile: take the median `Compiled successfully in` of the first five runs after the merge and compare it with the restored median in the table above. That median is 138 s (the three restored runs: 93 s, 2.3 min and 2.9 min; the 2.3 min is a rounded log figure, measured 2 Dec 2026). The runs vary a lot (93 s to 2.9 min with the same cache), so one slow run decides nothing.
+2. Type check: compare the type check's share of each run's own compile time, cold against restored, with at least two runs of each. Restored shares from the table: 50 s of 2.9 min, 56 s of 2.3 min and 16.7 s of 93 s (measured, 2 Dec 2026). The type check alone ranged from 16.7 s to 56 s across those three runs.
+3. Bring the whole-directory carry back only if the saving exceeds that run's restore and seed time, which was 81 to 90 s a run (measured, 2 Dec 2026). A cold median longer than the restored median by less than that does not justify it.
 
 ## Harness stability (keep-alive socket race)
 

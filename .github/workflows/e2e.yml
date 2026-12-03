@@ -102,24 +102,30 @@ jobs:
         if: steps.scope.outputs.needed != 'false'
         run: bash scripts/ci/reclaim-runner-disk.sh
 
-      # Turbopack's build cache, carried between runs (scripts/ci/next-build-cache.sh).
-      # A code change always re-runs `next build`, and the layer cache below
-      # cannot help with that; this cache can. Saved only on a push (the last
-      # step of this job), so pull requests read main's and never add entries
-      # that would evict the layer cache from the repository's cache quota.
+      # The type checker's build file, carried between runs
+      # (scripts/ci/next-build-cache.sh; #5675). Only `.next/cache/.tsbuildinfo`,
+      # not the whole 3.5 GB `.next/cache` directory: restoring and seeding that
+      # took 81 to 90 seconds a run on 2 Dec 2026, and whether it shortened the
+      # compile is unmeasured (docs/E2E_PLAYWRIGHT.md). The `e2e-tsbuildinfo-`
+      # prefix is new on purpose: once every branch runs this workflow, no run
+      # reads an older `e2e-next-build-` entry, so those age out unused.
+      # Saved only on a push (the last step of this job), so pull requests read
+      # main's and never add entries. A pull request's first run after this
+      # lands finds none, and builds cold, until a push to `main` saves one.
       # Every cache step may fail without failing the job: the image is correct
       # without any of them, only slower to build.
-      - name: Restore the Next.js build cache
+      - name: Restore the type checker's build file
         if: steps.scope.outputs.needed != 'false'
+        continue-on-error: true
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: .artifacts/next-build-cache
-          key: e2e-next-build-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
+          path: .artifacts/next-build-cache/.tsbuildinfo
+          key: e2e-tsbuildinfo-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
           restore-keys: |
-            e2e-next-build-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-
-            e2e-next-build-${{ runner.os }}-
+            e2e-tsbuildinfo-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-
+            e2e-tsbuildinfo-${{ runner.os }}-
 
-      - name: Seed the Next.js build cache into the builder
+      - name: Seed the type checker's build file into the builder
         if: steps.scope.outputs.needed != 'false'
         continue-on-error: true
         run: bash scripts/ci/next-build-cache.sh seed .artifacts/next-build-cache
@@ -198,18 +204,18 @@ jobs:
             NODE_OPTIONS=${{ env.NODE_BUILD_OPTIONS }}
           cache-to: type=gha,mode=max,scope=alpineclubbookingsnz-e2e
 
-      - name: Export the Next.js build cache
+      - name: Export the type checker's build file
         if: steps.scope.outputs.needed != 'false' && github.event_name == 'push'
         continue-on-error: true
         run: bash scripts/ci/next-build-cache.sh export .artifacts/next-build-cache
 
-      - name: Save the Next.js build cache
+      - name: Save the type checker's build file
         if: steps.scope.outputs.needed != 'false' && github.event_name == 'push'
         continue-on-error: true
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: .artifacts/next-build-cache
-          key: e2e-next-build-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
+          path: .artifacts/next-build-cache/.tsbuildinfo
+          key: e2e-tsbuildinfo-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
 
   # Deliberately NO secrets in this job: its dump is an artifact anyone can
   # download from a public repository. Credentials are seeded on each runner,

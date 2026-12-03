@@ -126,8 +126,9 @@ RUN pnpm exec prisma generate
 # `.next/cache` is a BuildKit cache mount so Turbopack's build cache
 # (`.next/cache/turbopack`, on by default since Next 16.3) carries from one
 # build to the next instead of starting cold in a fresh layer. A rebuild on the
-# same machine reuses it; CI carries it between runners with
-# scripts/ci/next-build-cache.sh. `sharing=locked` keeps two concurrent builds
+# same machine reuses it. CI carries only the type checker's `.tsbuildinfo`
+# between runners (scripts/ci/next-build-cache.sh, #5675), not Turbopack's
+# cache. `sharing=locked` keeps two concurrent builds
 # from writing it at once. Nothing in the mount reaches the image: the runner
 # stage copies only `.next/standalone` and `.next/static`.
 RUN --mount=type=cache,id=tacbookings-next-build,target=/app/.next/cache,sharing=locked \
