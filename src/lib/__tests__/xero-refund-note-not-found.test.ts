@@ -481,7 +481,7 @@ describe("the reading's link rule for the inbound sync (creditNoteReadingLinks, 
       creditNoteId: NOTE, creditNoteNumber: NUMBER, snapshotFor: (row) => ({ status: "AUTHORISED", for: row.localId }),
       readAccountCreditPaymentIds: async () => ["payment-credited", "payment-new-credit"],
     });
-    expect(links.map((row) => `${row.localId}:${row.role}:${String(row.metadata?.for)}`)).toEqual([
+    expect(links.map((row) => `${row.localId}:${row.role}:${String((row.metadata as { for?: string } | undefined)?.for)}`)).toEqual([
       `${PAYMENT}:REFUND_CREDIT_NOTE:${PAYMENT}`,
       "payment-credited:ACCOUNT_CREDIT_NOTE:payment-credited",
       "payment-pointer:REFUND_CREDIT_NOTE:payment-pointer",
