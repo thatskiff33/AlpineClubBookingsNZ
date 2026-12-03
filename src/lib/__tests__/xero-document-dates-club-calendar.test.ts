@@ -695,7 +695,9 @@ describe.each(CLUB_DAY_CASES)(
           booking: { findUnique: async () => ({ status: "PAID" }) },
           memberCredit: {
             // #3836: the engine's one batch predicate, read from the same aggregate mock.
-            groupBy: async ({ where }: { where: { appliedToBookingId: { in: string[] } } }) => {
+            groupBy: async ({ by, where }: { by: string[]; where: { appliedToBookingId: { in: string[] } } }) => {
+              // #5204: the lot loader also reads each member's noteless deductions. None here.
+              if (by[0] === "memberId") return [];
               const { _sum } = await mocks.memberCreditAggregate();
               return where.appliedToBookingId.in.map((appliedToBookingId) => ({ appliedToBookingId, _sum }));
             },
