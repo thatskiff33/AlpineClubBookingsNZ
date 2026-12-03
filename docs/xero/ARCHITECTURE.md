@@ -2292,9 +2292,11 @@ before deploy; #5466).**
   note, so A reads $20 and B $30. **The cost:** B cancelled alone reads $50
   refunded, so its member is paid $350, not $400, and the treasurer returns
   the other $50 by hand. **The limit:** a card recipient's own Stripe cap
-  hides the leftover. Card A and card B, Stripe refunded nothing on either:
-  A reads $0 and B reads $0, so cancelling both refunds $800 against $750
-  paid. And a card total is never lowered from Xero (the raise-only floor),
+  can hide the leftover, because it shows no more than Stripe refunded on it,
+  so cancelling both bookings can refund more in total than was paid. By how
+  much turns on what Stripe captured on the recipient where part of its
+  invoice was met by the note, which this rule never reads, so no figure is
+  given. And a card total is never lowered from Xero (the raise-only floor),
   so a card recipient that did show a leftover keeps it after the allocation
   is removed or the note voided; it shows no more than Stripe refunded on it.
 - **Any other note** (not an edit's, or one whose anchors name two bookings or
