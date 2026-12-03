@@ -249,10 +249,11 @@ describe("a refused membership-cancellation approval", () => {
 
     await approveTheParticipant();
 
-    await waitFor(() =>
-      expect(screen.getByRole("alert").textContent).toContain(REFUSAL),
-    );
-    const banner = screen.getByRole("alert").textContent ?? "";
+    // The refusal's own alert; the queue also says its failed read, in its own.
+    const refusalAlert = () =>
+      screen.getAllByRole("alert").find((alert) => alert.textContent?.includes(REFUSAL));
+    await waitFor(() => expect(refusalAlert()).toBeDefined());
+    const banner = refusalAlert()?.textContent ?? "";
     // Both facts, not just the refusal: the queue below is stale and says why.
     expect(banner).toContain("could not be reloaded");
     expect(banner).toContain("The queue could not be read.");

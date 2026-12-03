@@ -10,6 +10,7 @@
  * back, and a slower read for a page the officer has left never replaces the
  * list now shown.
  */
+import "@testing-library/jest-dom/vitest";
 import { act, fireEvent, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -80,6 +81,8 @@ interface Queue {
   total: number;
   /** Answer a page later than the others, by resolving the returned gate. */
   hold?: (page: number) => Promise<void> | null;
+  /** Answer a page with a server error. */
+  fail?: (page: number, url: URL) => boolean;
 }
 
 function lifecycleRow(id: string, targetName: string) {
@@ -108,6 +111,7 @@ function installFetch(queues: Record<string, Queue>) {
     const page = Number(url.searchParams.get("page") ?? "1");
     const gate = queue.hold?.(page);
     if (gate) await gate;
+    if (queue.fail?.(page, url)) return new Response("{}", { status: 503 });
     return new Response(
       JSON.stringify({
         requests: queue.rows(page),
@@ -264,5 +268,130 @@ describe("paging both deletion queues (INV-OPS-020)", () => {
     expect(screen.getByText("Record on page 1")).not.toBeNull();
     expect(screen.queryByText("Record on page 2")).toBeNull();
     expect(screen.getByText("Showing 1–25 of 30")).not.toBeNull();
+  });
+});
+
+describe("a failed read on a deletion queue (#5361)", () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("a failed second-page read drops page 1's rows and range, and leaves the other queue alone", async () => {
+    installFetch({
+      [SELF_SERVICE]: { rows: () => [], total: 60 },
+      [ADMIN_INITIATED]: {
+        rows: (page) => [lifecycleRow(`del-${page}`, `Record on page ${page}`)],
+        total: 30,
+        fail: (page) => page === 2,
+      },
+    });
+    render(<DeletionRequestsClient sessionMemberId="admin-1" />);
+    await screen.findByText("Record on page 1");
+    await screen.findByText("Showing 1–25 of 30");
+
+    fireEvent.click(adminInitiatedPager().getByRole("button", { name: "Next page" }));
+
+    expect(await adminInitiatedPager().findByText("Page 2 of 2")).toBeInTheDocument();
+    expect(screen.queryByText("Record on page 1")).not.toBeInTheDocument();
+    expect(adminInitiatedPager().queryByText(/^Showing /)).not.toBeInTheDocument();
+    expect(screen.getByText("Failed to load admin-initiated deletion requests.")).toBeInTheDocument();
+    expect(selfServicePager().getByText("Showing 1–25 of 60")).toBeInTheDocument();
+  });
+
+  // PR #5658 review: a failed read is said with the shared "Try again" in
+  // place of the list, so the officer is never left with a blank queue.
+  it("a failed first read of the self-service queue says so, and Try again reads it again", async () => {
+    let reads = 0;
+    installFetch({
+      [SELF_SERVICE]: { rows: () => [], total: 0, fail: () => ++reads === 1 },
+      [ADMIN_INITIATED]: { rows: () => [], total: 0 },
+    });
+    render(<DeletionRequestsClient sessionMemberId="admin-1" />);
+
+    const error = await screen.findByTestId("deletion-requests-load-error");
+    expect(error).toHaveTextContent("Failed to load deletion requests.");
+    expect(screen.queryByRole("button", { name: "Dismiss" })).not.toBeInTheDocument();
+    expect(screen.queryByText("No pending deletion requests.")).not.toBeInTheDocument();
+
+    fireEvent.click(within(error).getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("No pending deletion requests.")).toBeInTheDocument();
+    expect(screen.queryByTestId("deletion-requests-load-error")).not.toBeInTheDocument();
+    expect(reads).toBe(2);
+  });
+
+  it("a failed first read of the admin-initiated queue says so, and Try again shows its rows", async () => {
+    let reads = 0;
+    installFetch({
+      [SELF_SERVICE]: { rows: () => [], total: 0 },
+      [ADMIN_INITIATED]: {
+        rows: (page) => [lifecycleRow(`del-${page}`, `Record on page ${page}`)],
+        total: 30,
+        fail: () => ++reads === 1,
+      },
+    });
+    render(<DeletionRequestsClient sessionMemberId="admin-1" />);
+
+    const error = await screen.findByTestId("admin-initiated-deletion-requests-load-error");
+    expect(error).toHaveTextContent("Failed to load admin-initiated deletion requests.");
+    expect(screen.queryByText("Record on page 1")).not.toBeInTheDocument();
+    expect(screen.queryByText(/No pending admin-initiated deletion requests\./)).not.toBeInTheDocument();
+
+    fireEvent.click(within(error).getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Record on page 1")).toBeInTheDocument();
+    expect(screen.getByText("Showing 1–25 of 30")).toBeInTheDocument();
+    expect(screen.queryByTestId("admin-initiated-deletion-requests-load-error")).not.toBeInTheDocument();
+    expect(reads).toBe(2);
+  });
+
+  it("a failed second page of the admin-initiated queue can be tried again from that page", async () => {
+    let secondPageReads = 0;
+    installFetch({
+      [SELF_SERVICE]: { rows: () => [], total: 0 },
+      [ADMIN_INITIATED]: {
+        rows: (page) => [lifecycleRow(`del-${page}`, `Record on page ${page}`)],
+        total: 30,
+        fail: (page) => page === 2 && ++secondPageReads === 1,
+      },
+    });
+    render(<DeletionRequestsClient sessionMemberId="admin-1" />);
+    await screen.findByText("Record on page 1");
+
+    fireEvent.click(adminInitiatedPager().getByRole("button", { name: "Next page" }));
+    const error = await screen.findByTestId("admin-initiated-deletion-requests-load-error");
+    expect(adminInitiatedPager().getByText("Page 2 of 2")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Dismiss" })).not.toBeInTheDocument();
+
+    fireEvent.click(within(error).getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Record on page 2")).toBeInTheDocument();
+    expect(screen.getByText("Showing 26–30 of 30")).toBeInTheDocument();
+    expect(secondPageReads).toBe(2);
+  });
+
+  // PR #5658 review: a total belongs to the filter it was read for, so it is
+  // not drawn beside an error, or beside the next filter's read.
+  it("draws no total beside a failed read, nor the previous filter's total", async () => {
+    installFetch({
+      [SELF_SERVICE]: {
+        rows: () => [],
+        total: 60,
+        fail: (_page, url) => url.searchParams.get("status") === "ALL",
+      },
+      [ADMIN_INITIATED]: {
+        rows: (page) => [lifecycleRow(`del-${page}`, `Record on page ${page}`)],
+        total: 30,
+        fail: (_page, url) => url.searchParams.get("status") === "ALL",
+      },
+    });
+    render(<DeletionRequestsClient sessionMemberId="admin-1" />);
+    expect(await screen.findByText("60 total")).toBeInTheDocument();
+    expect(await screen.findByText(/ 30 total/)).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Filter by status"), { target: { value: "ALL" } });
+
+    await screen.findByTestId("deletion-requests-load-error");
+    await screen.findByTestId("admin-initiated-deletion-requests-load-error");
+    expect(screen.queryByText("60 total")).not.toBeInTheDocument();
+    expect(screen.queryByText(/ 30 total/)).not.toBeInTheDocument();
+    expect(screen.queryByText("Loading...")).not.toBeInTheDocument();
   });
 });
