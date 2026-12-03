@@ -6,6 +6,7 @@ import { buildAdminUrlRules } from "./src/lib/admin-hubs";
 import { ADMIN_HUBS_LIVE } from "./src/lib/admin-hubs/release";
 import { PUBLIC_WEBSITE_NONCE_SEED_ENV_VAR } from "./src/lib/release-nonce-seed";
 import { APP_VERSION_ENV_VAR } from "./src/lib/app-version";
+import { SKIP_BUILD_TYPECHECK_ENV_VAR, SKIP_BUILD_TYPECHECK_ON } from "./src/lib/skip-build-typecheck";
 import { version } from "./package.json";
 
 /**
@@ -74,6 +75,19 @@ const nextConfig: NextConfig = {
     [PUBLIC_WEBSITE_NONCE_SEED_ENV_VAR]: resolvePublicWebsiteNonceSeed(),
     [APP_VERSION_ENV_VAR]: version,
   },
+  /**
+   * Skip Next's own type check when the build is the E2E test image's (#5675).
+   * Only the exact value `1` of the `Dockerfile`'s `SKIP_BUILD_TYPECHECK` build
+   * argument turns it on; anything else, including unset, leaves Next's default
+   * (check on), so every other build still type checks. `ignoreBuildErrors` only
+   * skips the check: Next still validates `tsconfig.json`, writes `next-env.d.ts`
+   * and compiles identically (`type-check.js`, "Skipping validation of types").
+   * The required `Typecheck` and `Production build` jobs check the same types.
+   * `docs/E2E_PLAYWRIGHT.md`: "The test image skips Next's type check (#5675)".
+   */
+  ...(process.env[SKIP_BUILD_TYPECHECK_ENV_VAR] === SKIP_BUILD_TYPECHECK_ON
+    ? { typescript: { ignoreBuildErrors: true } }
+    : {}),
   images: {
     deviceSizes: [640, 750, 828, 1080, 1200, 1536, 1920, 2048, 3840],
   },
