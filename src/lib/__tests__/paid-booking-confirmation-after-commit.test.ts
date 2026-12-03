@@ -73,6 +73,16 @@ describe("queueInvoiceAndDeliverPaidConfirmation (#5433)", () => {
     expect(log.error).toHaveBeenCalledWith({ bookingId: "booking-1", job: "door-x" }, expect.stringContaining("without the settle being asked to owe it"));
   });
 
+  // #5470: the officer who started the charge chose not to notify; the settle recorded nothing, and nothing is an error.
+  it("sends nothing, and logs no error, for a fresh PAID the officer's \"do not notify\" withheld, and still queues the invoice", async () => {
+    await run({ outcome: "paid", paidConfirmation: "withheld" });
+
+    expect(queueInvoice).toHaveBeenCalledTimes(1);
+    expect(confirmation.deliver).not.toHaveBeenCalled();
+    expect(confirmation.sendUnrecorded).not.toHaveBeenCalled();
+    expect(log.error).not.toHaveBeenCalled();
+  });
+
   it("sends nothing when the door settled nothing (null), and still queues the invoice", async () => {
     await run(null);
 

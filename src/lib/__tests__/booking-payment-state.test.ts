@@ -69,14 +69,14 @@ describe("booking payment state helpers", () => {
         paymentId: "payment-1",
         payment: { source: "INTERNET_BANKING" },
         booking: { status: "PAID", payment: captured("STRIPE") },
-      }),
+      }, { hasStripeRecord: true }),
     ).toBe(true);
     expect(
       editReviewRefundIsPaidBackByHand({
         paymentId: "payment-1",
         payment: { source: "STRIPE" },
         booking: { status: "PAID", payment: captured("INTERNET_BANKING") },
-      }),
+      }, { hasStripeRecord: true }),
     ).toBe(false);
     // With none stored, the booking's captured payment is re-asked now.
     expect(
@@ -84,7 +84,7 @@ describe("booking payment state helpers", () => {
         paymentId: null,
         payment: null,
         booking: { status: "PAID", payment: captured("INTERNET_BANKING") },
-      }),
+      }, { hasStripeRecord: true }),
     ).toBe(true);
     // Nothing captured: the refund becomes account credit, never a hand-back.
     expect(
@@ -92,7 +92,7 @@ describe("booking payment state helpers", () => {
         paymentId: null,
         payment: null,
         booking: { status: "PAID", payment: { ...captured("INTERNET_BANKING"), status: "PENDING" } },
-      }),
+      }, { hasStripeRecord: true }),
     ).toBe(false);
   });
 
@@ -102,15 +102,19 @@ describe("booking payment state helpers", () => {
     // added later lands on one side of both, never on opposite sides.
     const sources: Array<string | null> = [...Object.values(PaymentSource), null];
     for (const source of sources) {
-      const byHand = editReviewRefundIsPaidBackByHand({
-        paymentId: "payment-1",
-        payment: source === null ? null : { source },
-        booking: { status: "PAID", payment: null },
-      });
-      expect(byHand).toBe(!editReviewRefundGoesBackOnCard({ source }));
+      for (const hasStripeRecord of [true, false]) {
+        const byHand = editReviewRefundIsPaidBackByHand({
+          paymentId: "payment-1",
+          payment: source === null ? null : { source },
+          booking: { status: "PAID", payment: null },
+        }, { hasStripeRecord });
+        expect(byHand).toBe(!editReviewRefundGoesBackOnCard({ source, hasStripeRecord }));
+      }
     }
-    expect(editReviewRefundGoesBackOnCard({ source: PaymentSource.STRIPE })).toBe(true);
-    expect(editReviewRefundGoesBackOnCard({ source: null })).toBe(false);
+    expect(editReviewRefundGoesBackOnCard({ source: PaymentSource.STRIPE, hasStripeRecord: true })).toBe(true);
+    expect(editReviewRefundGoesBackOnCard({ source: null, hasStripeRecord: true })).toBe(false);
+    // #5290: a card payment Stripe holds no record of has no card to refund, so it is paid back by hand.
+    expect(editReviewRefundGoesBackOnCard({ source: PaymentSource.STRIPE, hasStripeRecord: false })).toBe(false);
   });
 
   it("trusts a refund mirror as capture evidence on a STRIPE payment only (#1473/#1491)", () => {

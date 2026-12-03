@@ -1,10 +1,11 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { describe, expect, it } from "vitest";
 
 import { collectAnchors } from "../check-doc-links.mjs";
+import { isRateLimited } from "../lib/github-rate-limit.mjs";
 import {
   blameCommitCounts,
   changedOldRanges,
@@ -14,7 +15,6 @@ import {
   isBlameIgnoredPath,
   isExcludedEarlierCommit,
   isFixPr,
-  isRateLimited,
   issueNumbersFromBranch,
   normaliseScope,
   parseFixScope,
@@ -23,6 +23,9 @@ import {
   refFromArgs,
   repeatMentions,
   revertedCommit,
+  keepRateLimitMargin,
+  limitedWaitMs,
+  RATE_LIMIT_MAX_WAIT_MS,
   withRateLimitRetries,
 } from "./fragility-lib.mjs";
 import { AREAS, areasForPair } from "./fragility-areas.mjs";
@@ -209,6 +212,61 @@ describe("GitHub rate limits", () => {
     const replies = ["limited", "limited", "ok"];
     const result = await withRateLimitRetries(async () => replies.shift(), (value) => value === "limited", async () => {});
     expect(result).toEqual({ value: "ok", gaveUp: false });
+  });
+});
+
+describe("GitHub rate-limit waits (#5362 review)", () => {
+  // The clock is the answer's own Date header; the sleep is recorded, never taken.
+  const sent = "Tue, 01 Dec 2026 21:00:00 GMT";
+  const reset = String(Date.parse(sent) / 1000 + 600);
+
+  it("keeps its margin on a successful answer by sleeping until the reset, though budget is left", async () => {
+    const sleeps = [];
+    const sleep = async (ms) => { sleeps.push(ms); };
+    const headers = new Headers({ "x-ratelimit-remaining": "12", "x-ratelimit-reset": reset, date: sent });
+    expect(await keepRateLimitMargin(headers, 20, sleep)).toBe(602_000);
+    expect(sleeps).toEqual([602_000]);
+  });
+
+  it("does not sleep while the margin holds, or when the answer carries no budget", async () => {
+    const sleeps = [];
+    const sleep = async (ms) => { sleeps.push(ms); };
+    expect(await keepRateLimitMargin(new Headers({ "x-ratelimit-remaining": "20", "x-ratelimit-reset": reset, date: sent }), 20, sleep)).toBe(0);
+    expect(await keepRateLimitMargin(new Headers(), 20, sleep)).toBe(0);
+    expect(sleeps).toEqual([]);
+  });
+
+  it("falls back to a minute when an answer gives no reset to measure", async () => {
+    const sleeps = [];
+    await keepRateLimitMargin(new Headers({ "x-ratelimit-remaining": "3" }), 20, async (ms) => { sleeps.push(ms); });
+    expect(sleeps).toEqual([60_000]);
+  });
+
+  it("never sleeps longer than the hour the primary limit resets within", async () => {
+    const far = String(Date.parse(sent) / 1000 + 6 * 60 * 60);
+    const absurd = "9".repeat(400);
+    for (const value of [far, absurd]) {
+      const sleeps = [];
+      const headers = new Headers({ "x-ratelimit-remaining": "3", "x-ratelimit-reset": value, date: sent });
+      expect(await keepRateLimitMargin(headers, 20, async (ms) => { sleeps.push(ms); })).toBe(RATE_LIMIT_MAX_WAIT_MS);
+      expect(sleeps).toEqual([RATE_LIMIT_MAX_WAIT_MS]);
+    }
+    expect(RATE_LIMIT_MAX_WAIT_MS).toBe(60 * 60_000 + 2000);
+    expect(limitedWaitMs(new Headers({ "retry-after": String(24 * 60 * 60) }))).toBe(RATE_LIMIT_MAX_WAIT_MS);
+  });
+
+  it("is what the collector calls for both waits, with the answer's headers", () => {
+    // The collector's page loop is not driven here; this pins its two call
+    // sites, so neither wait can be dropped or handed the wrong arguments unseen.
+    const source = readFileSync(new URL("./fragility-collect.mjs", import.meta.url), "utf8");
+    expect(source).toContain("(_attempt, limited) => pause(limitedWaitMs(limited.headers))");
+    expect(source).toContain("await keepRateLimitMargin(response.headers, reserve, pause);");
+  });
+
+  it("waits what a limited answer asks for, with the margin", () => {
+    expect(limitedWaitMs(new Headers({ "retry-after": "30" }))).toBe(32_000);
+    expect(limitedWaitMs(new Headers({ "x-ratelimit-remaining": "0", "x-ratelimit-reset": reset, date: sent }))).toBe(602_000);
+    expect(limitedWaitMs(new Headers())).toBe(60_000);
   });
 });
 
