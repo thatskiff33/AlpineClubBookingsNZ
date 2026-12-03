@@ -3,8 +3,10 @@
 import { useCallback, useEffect, useState } from "react";
 import { Camera, CheckCircle2, Trash2, Wrench } from "lucide-react";
 
+import { AdminLoadError } from "@/components/admin/admin-load-error";
 import { Pagination } from "@/components/admin/admin-pagination";
 import { useAdminQueuePage } from "@/components/admin/use-admin-queue-page";
+import { ADMIN_LOAD_NETWORK_ERROR, adminLoadErrorMessage } from "@/lib/admin-query-error";
 import {
   AdminViewOnlySectionBanner,
   ViewOnlyActionButton,
@@ -200,6 +202,64 @@ function MaintenanceQueueRow({
   );
 }
 
+/**
+ * The queue's list read for one set of filters (INV-OPS-020). The queue pages
+ * through the shared hook, so a filter change returns to page 1, a page a
+ * triage emptied steps back one, and a slower read for a page or filter left
+ * behind never replaces the one shown. The page stays in memory, as the
+ * filters do. `setActionError` clears the section's action error as each read
+ * starts.
+ */
+function useMaintenanceQueueList(
+  { status, lodgeId, source }: {
+    status: QueueReport["status"] | "ALL";
+    lodgeId: string;
+    source: QueueReport["source"] | "ALL";
+  },
+  setActionError: (message: string) => void,
+) {
+  const queuePage = useAdminQueuePage({
+    filterKey: `${status}|${lodgeId}|${source}`,
+  });
+  const { page, receive, fail, beginLoad } = queuePage;
+
+  const [payload, setPayload] = useState<ListPayload | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  const load = useCallback(async () => {
+    const isCurrent = beginLoad();
+    setLoading(true);
+    setActionError("");
+    try {
+      const params = new URLSearchParams({ status, source, page: String(page) });
+      if (lodgeId !== "ALL") params.set("lodgeId", lodgeId);
+      const res = await fetch(`/api/admin/maintenance-reports?${params.toString()}`);
+      if (!isCurrent()) return; // a newer read owns the list
+      if (!res.ok) {
+        const message = await adminLoadErrorMessage(res);
+        if (!isCurrent()) return;
+        fail(message);
+        return;
+      }
+      const body = (await res.json()) as ListPayload;
+      if (!isCurrent()) return;
+      setPayload(body);
+      receive(body, Array.isArray(body?.reports) ? body.reports.length : 0);
+    } catch {
+      if (!isCurrent()) return;
+      fail(ADMIN_LOAD_NETWORK_ERROR);
+    } finally {
+      if (isCurrent()) setLoading(false);
+    }
+  }, [beginLoad, receive, fail, setActionError, status, lodgeId, source, page]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  return { queuePage, payload, loading, load };
+}
+
 export function MaintenanceQueueSection() {
   const formatStamp = useMaintenanceStampFormatter();
   const canEdit = useAdminAreaEditAccess("lodge");
@@ -208,48 +268,16 @@ export function MaintenanceQueueSection() {
   const [lodgeId, setLodgeId] = useState("ALL");
   const [source, setSource] = useState<QueueReport["source"] | "ALL">("ALL");
 
-  // INV-OPS-020: the queue pages through the shared hook, so a filter change
-  // returns to page 1, a page a triage emptied steps back one, and a slower read
-  // for a page or filter left behind never replaces the one shown. The page
-  // stays in memory, as the filters do.
-  const queuePage = useAdminQueuePage({
-    filterKey: `${status}|${lodgeId}|${source}`,
-  });
-  const { page, receive, beginLoad } = queuePage;
-
-  const [payload, setPayload] = useState<ListPayload | null>(null);
-  const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const { queuePage, payload, loading, load } = useMaintenanceQueueList(
+    { status, lodgeId, source },
+    setError,
+  );
 
   const [detail, setDetail] = useState<DetailReport | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
-
-  const load = useCallback(async () => {
-    const isCurrent = beginLoad();
-    setLoading(true);
-    setError("");
-    try {
-      const params = new URLSearchParams({ status, source, page: String(page) });
-      if (lodgeId !== "ALL") params.set("lodgeId", lodgeId);
-      const res = await fetch(`/api/admin/maintenance-reports?${params.toString()}`);
-      if (!res.ok) throw new Error("Failed to load the maintenance queue");
-      const body = (await res.json()) as ListPayload;
-      if (!isCurrent()) return; // a newer read owns the list
-      setPayload(body);
-      receive(body, Array.isArray(body?.reports) ? body.reports.length : 0);
-    } catch {
-      if (!isCurrent()) return;
-      setError("The maintenance queue could not be loaded. Please try again.");
-    } finally {
-      if (isCurrent()) setLoading(false);
-    }
-  }, [beginLoad, receive, status, lodgeId, source, page]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
 
   async function openDetail(id: string) {
     setDetailLoading(true);
@@ -299,7 +327,7 @@ export function MaintenanceQueueSection() {
     }
   }
 
-  const reports = payload?.reports ?? [];
+  const reports = queuePage.rowsFor(payload?.reports ?? []);
 
   return (
     <div>
@@ -318,7 +346,7 @@ export function MaintenanceQueueSection() {
         <CardHeader>
           <CardTitle headingLevel={2}>Reported faults</CardTitle>
           <CardDescription>
-            {payload
+            {payload && !queuePage.loadError
               ? `${payload.outstandingCount} still to deal with across all lodges.`
               : "Faults members and lodge visitors have reported."}
           </CardDescription>
@@ -382,7 +410,17 @@ export function MaintenanceQueueSection() {
             </div>
           </div>
 
-          {loading ? (
+          {/* #4961, #5361: the hook holds the failed page's error, so it goes
+              when the officer moves page and stays through its own retry
+              (AdminLoadError); rows show only once the page asked for is in. */}
+          {queuePage.loadError ? (
+            <AdminLoadError
+              title="The maintenance queue could not be loaded"
+              message={queuePage.loadError}
+              onRetry={() => load()}
+              data-testid="maintenance-queue-load-error"
+            />
+          ) : loading || reports === null ? (
             <div className="py-8 text-center"><Spinner /></div>
           ) : reports.length === 0 ? (
             <EmptyState

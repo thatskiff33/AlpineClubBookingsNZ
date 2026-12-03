@@ -49,6 +49,70 @@ const SITES: ReadonlyArray<{ file: string; guards: ReadonlyArray<{ gate: string;
     file: "src/app/(admin)/admin/messages/communications/_components/send-history-card.tsx",
     guards: [{ gate: "loadError ? (", empty: "No bulk communications sent yet." }],
   },
+  {
+    // #5361: a failed page read is said in place of the rows.
+    file: "src/components/admin/maintenance/maintenance-queue-section.tsx",
+    guards: [{ gate: "queuePage.loadError ? (", empty: 'title="Nothing to deal with"' }],
+  },
+  {
+    // #5361 (PR #5658 review): the other officer queues say a failed page read
+    // the same way, with the same Try again.
+    file: "src/components/admin/booking-requests/booking-approvals-panel.tsx",
+    guards: [{ gate: "queuePage.loadError ? (", empty: "booking reviews found." }],
+  },
+  {
+    file: "src/components/admin/booking-requests/booking-change-requests-panel.tsx",
+    guards: [{ gate: "loadError ? (", empty: "booking change requests found." }],
+  },
+  {
+    file: "src/components/admin/booking-requests/public-booking-requests-panel.tsx",
+    guards: [{ gate: "queuePage.loadError ? (", empty: "No booking requests found for this filter." }],
+  },
+  {
+    file: "src/components/admin/booking-requests/policy-exception-requests-panel.tsx",
+    guards: [{ gate: "queuePage.loadError ? (", empty: "exception requests." }],
+  },
+  {
+    file: "src/app/(admin)/admin/finance/refund-requests/page.tsx",
+    guards: [{ gate: "loadError ? (", empty: "refund appeals or credit approvals found." }],
+  },
+  {
+    file: "src/app/(admin)/admin/membership/member-applications/page.tsx",
+    guards: [{ gate: "loadError ? (", empty: "No applications match this filter." }],
+  },
+  {
+    // Two queues on one page, each behind its own hook's error. The gate is
+    // the negated error in the condition that shows the rows or the empty line.
+    file: "src/app/(admin)/admin/membership/deletion-requests/deletion-requests-client.tsx",
+    guards: [
+      {
+        gate: "!requestsPage.loadError && !loading",
+        empty: "!requestsPage.loadError && !loading && shownData && shownData.requests.length === 0",
+      },
+      {
+        gate: "!queuePage.loadError && !loading",
+        empty: "!queuePage.loadError && !loading && shownData && shownData.requests.length === 0",
+      },
+    ],
+  },
+  {
+    // The two queues each say their own failed read, from their own hook.
+    file: "src/app/(admin)/admin/membership/membership-cancellations/page.tsx",
+    guards: [
+      {
+        gate: "!archivePage.loadError && !archiveLoading",
+        empty: "!archivePage.loadError && !archiveLoading && shownArchive?.requests.length === 0",
+      },
+      {
+        gate: "!cancellationPage.loadError && !loading",
+        empty: "!cancellationPage.loadError && !loading && shownData?.requests.length === 0",
+      },
+    ],
+  },
+  {
+    file: "src/app/(admin)/admin/system/ai-connections/ai-connections-client.tsx",
+    guards: [{ gate: "queuePage.loadError ? (", empty: "No AI apps are connected." }],
+  },
 ];
 
 /** How far before its empty state a gate may sit and still be the same JSX branch chain. */
@@ -102,7 +166,7 @@ describe("#4961: admin pages that load data render AdminLoadError, never the emp
           expect(gateAt, `${site.file} renders "${empty}" without first checking \`${gate}\``).toBeGreaterThan(-1);
           expect(
             emptyAt - gateAt,
-            `\`${gate}\` sits ${emptyAt - gateAt} characters before "${empty}" in ${site.file}; it is no longer the branch guarding it`,
+            `\`${gate}\` sits ${emptyAt - gateAt} characters before "${empty}" in ${site.file}, past the ${GATE_WINDOW} the census allows for one branch chain. Move the gate closer to the empty state, or shorten what sits between them (the AdminLoadError props on one line, a shorter comment); do not widen the window.`,
           ).toBeLessThanOrEqual(GATE_WINDOW);
         });
       }

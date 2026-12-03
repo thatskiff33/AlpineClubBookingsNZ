@@ -363,7 +363,7 @@ Screen: `/admin/communications`.
 
 Shows: Member communication composition and audience selection.
 
-Journey: Choose recipients (the help line says who each reaches), choose the kind of message (club notice or club newsletter, nothing preselected; a live count shows who it reaches and who is left out) and compose a message; Send to Members opens a confirmation naming the recipient count, audience, kind and subject, with Cancel focused; confirm to send. The result is announced in a status region.
+Journey: Choose recipients, choose the kind of message (club notice or club newsletter; a live count shows who it reaches and who is left out) and compose a message; Send to Members opens a confirmation naming the recipient count, audience, kind and subject; confirm to send. Send history pages 25 sends, newest first (INV-OPS-020).
 
 [Guide](guides/communications.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
 
@@ -587,7 +587,7 @@ Journey: Choose a lodge, open its settings, and manage only that lodge’s confi
 
 Screen: `/admin/maintenance-reports`.
 
-Shows: Lodge faults, their descriptions and resolution state.
+Shows: Lodge faults, their descriptions and resolution state. Pages 25 reports; Open and In progress list the oldest first (INV-OPS-020).
 
 Journey: Filter faults by lodge and status, inspect a report, then record the next action.
 

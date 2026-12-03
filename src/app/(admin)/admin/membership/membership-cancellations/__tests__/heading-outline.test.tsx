@@ -211,7 +211,8 @@ describe("/admin/membership/membership-cancellations heading outline, Requests t
   it("the queues failed to load", async () => {
     serve(down);
     render(<MembershipCancellationsPage />);
-    await screen.findByText("Cancellations are unavailable");
+    // Each queue says its own failed read, in place of its list.
+    expect(await screen.findAllByText("Cancellations are unavailable")).toHaveLength(2);
     expectRequestsTab();
   });
 });
