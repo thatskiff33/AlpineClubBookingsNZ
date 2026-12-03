@@ -19,8 +19,9 @@
 # Restoring and seeding the whole directory (a 3.5 GB cache entry) took 81 to
 # 90 seconds per run on 2 Dec 2026; the evidence and what the first runs must
 # show are in docs/E2E_PLAYWRIGHT.md. The type checker re-checks any source
-# file whose content differs from the file's record, and starts afresh if the
-# file is unusable, so a stale file costs time, never correctness.
+# file whose content differs from the file's record, and an unusable file
+# makes it start cold, so a stale file costs time. The required Typecheck and
+# Production build jobs check types without the carried file.
 #
 # Both directions are throwaway builds on the current buildx builder, the one
 # the image build uses. The cache-bust argument makes the copy run every time
@@ -34,7 +35,15 @@ cd "$(dirname "$0")/../.."
 # The one file carried, relative to `.next/cache`. The test in
 # next-build-cache.test.mjs checks it against the name Next.js itself writes.
 CARRIED_FILE=".tsbuildinfo"
-MOUNT="type=cache,id=tacbookings-next-build,target=/app/.next/cache,sharing=locked"
+# The Dockerfile's own `.next/cache` mount, read from it so the seed and the
+# export always use the mount the image build does (INV-SSOT). It must be found
+# exactly once: a rename or a second match stops here rather than seeding a
+# different mount and silently carrying nothing.
+MOUNT="$(sed -n 's/^RUN --mount=\(type=cache,[^ ]*target=\/app\/\.next\/cache[^ ]*\) .*$/\1/p' Dockerfile)"
+if [[ -z "$MOUNT" || "$MOUNT" == *$'\n'* ]]; then
+  echo "next-build-cache: could not find exactly one .next/cache mount in Dockerfile." >&2
+  exit 1
+fi
 # The Dockerfile's own base image, so these builds pull nothing the image build
 # does not.
 BASE_IMAGE="$(sed -n 's/^FROM \([^ ]*\) AS base$/\1/p' Dockerfile)"
@@ -61,7 +70,8 @@ RUN --mount=$MOUNT --mount=type=bind,source=.,target=/seed \\
   set -e; \\
   find /app/.next/cache -mindepth 1 -delete; \\
   if [ -f /seed/$CARRIED_FILE ]; then \\
-    cp -p /seed/$CARRIED_FILE /app/.next/cache/$CARRIED_FILE && ls -l /app/.next/cache/$CARRIED_FILE; \\
+    cp -p /seed/$CARRIED_FILE /app/.next/cache/$CARRIED_FILE; \\
+    ls -l /app/.next/cache/$CARRIED_FILE; \\
   else echo "next-build-cache: no $CARRIED_FILE to seed"; fi; \\
   du -sh /app/.next/cache
 EOF
@@ -78,7 +88,8 @@ RUN --mount=$MOUNT \\
   set -e; \\
   mkdir /out; \\
   if [ -f /app/.next/cache/$CARRIED_FILE ]; then \\
-    cp -p /app/.next/cache/$CARRIED_FILE /out/$CARRIED_FILE && ls -l /out/$CARRIED_FILE; \\
+    cp -p /app/.next/cache/$CARRIED_FILE /out/$CARRIED_FILE; \\
+    ls -l /out/$CARRIED_FILE; \\
   else echo "next-build-cache: no $CARRIED_FILE in the cache mount to export"; fi; \\
   du -sh /out
 FROM scratch

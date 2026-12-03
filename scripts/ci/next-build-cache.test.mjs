@@ -101,6 +101,19 @@ describe("the carried file is the one Next.js writes (#5675)", () => {
     expect(dockerfile).toContain("--mount=type=cache,id=tacbookings-next-build,target=/app/.next/cache,sharing=locked");
   });
 
+  it("builds its seed and export on the very mount the Dockerfile's image build declares", () => {
+    const dockerfile = readFileSync(path.join(root, "Dockerfile"), "utf8");
+    const mounts = [...dockerfile.matchAll(/^RUN --mount=(type=cache,[^ ]*target=\/app\/\.next\/cache[^ ]*) /gm)].map((m) => m[1]);
+    expect(mounts).toHaveLength(1);
+    // MUTATION: renaming the mount id in the Dockerfile only makes the script follow it; a script that
+    // hard-codes its own copy fails here.
+    for (const mode of ["seed", "export"]) {
+      withTempDir((workdir) => {
+        expect(runScript(mode, workdir).dockerfile, mode).toContain(`--mount=${mounts[0]}`);
+      });
+    }
+  });
+
   it("is turned on by the project's own incremental setting, which `next build` honours", () => {
     const tsconfig = readFileSync(path.join(root, "tsconfig.json"), "utf8");
     expect(tsconfig).toMatch(/"incremental":\s*true/);
@@ -120,7 +133,7 @@ describe("next-build-cache.sh seed copies in only the type checker's file (#5675
 
   it("leaves the mount holding exactly `.tsbuildinfo`, whatever else the restored directory or the mount held", () => {
     withTempDir((workdir) => {
-      const { dockerfile, dir } = runScript("seed", workdir);
+      const { dockerfile, dir, args } = runScript("seed", workdir);
       const cache = path.join(workdir, "cache");
       const seed = path.join(workdir, "seed");
       // A restored directory from the old layout (Turbopack's cache beside the file) must not be carried in.
@@ -133,7 +146,9 @@ describe("next-build-cache.sh seed copies in only the type checker's file (#5675
       // MUTATION: `cp -a /seed/. /app/.next/cache/` (the old whole-directory copy) leaves turbopack/ and images/ here.
       expect(listing(cache)).toEqual([CARRIED]);
       expect(readFileSync(path.join(cache, CARRIED), "utf8")).toBe("type-checker-state");
-      expect(dir).toContain("carried");
+      // The seed's build context (the last argument) is the restored directory, not the repository.
+      // MUTATION: changing "$dir" to "." in the script's seed build fails here.
+      expect(args.trim().split("\n").at(-1)).toBe(dir);
     });
   });
 
@@ -145,7 +160,8 @@ describe("next-build-cache.sh seed copies in only the type checker's file (#5675
       populate(seed, { "turbopack/data.sst": "compile-cache" });
       populate(cache, { "turbopack/stale.sst": "stale" });
       const run = spawnSync("sh", ["-c", runInstructionShell(dockerfile, { cache, seed })], { encoding: "utf8" });
-      // MUTATION: dropping the `if [ -f ... ]` guard makes the copy fail under `set -e`.
+      // MUTATION: dropping the `if [ -f ... ]` guard makes the `cp` of a missing file fail, and the
+      // `cp` is its own command so `set -e` stops the shell there (status is not 0).
       expect(run.status, run.stderr).toBe(0);
       expect(listing(cache)).toEqual([]);
       expect(run.stdout).toContain(`no ${CARRIED} to seed`);
