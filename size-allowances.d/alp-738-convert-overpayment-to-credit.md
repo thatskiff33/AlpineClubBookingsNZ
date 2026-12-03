@@ -7,7 +7,7 @@ the two-person adjustment that already decides the same thing for a grant
 account.
 
 file: src/lib/member-credit.ts
-lines: 1236
+lines: 1238
 reason: the request and its approval store, check and stamp the converted
   document in the same transaction and under the same member key that already
   validate and write the adjustment; the fresh Xero read sits just before that
