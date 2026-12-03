@@ -8,6 +8,7 @@ import {
   isProductionFile,
   isRatchetExcludedTestFile,
 } from "../../../scripts/lib/file-size-budget";
+import { escapeRegExp } from "@/lib/escape-regexp";
 import { AST_CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
 
 /**
@@ -355,8 +356,12 @@ function dockerIgnoreMatcher(
       if (/[\\[\]{}()+^$|]/.test(pattern) || pattern.startsWith("./")) {
         throw new Error(`.dockerignore pattern outside the supported subset: ${line}`);
       }
+      // Every literal run goes through the one escaper (INV-SSOT); only `*` and `?` become wildcards.
       const segment = (part: string) =>
-        part.replace(/[.]/g, "\\.").replace(/\*/g, "[^/]*").replace(/\?/g, "[^/]");
+        part
+          .split(/([*?])/)
+          .map((piece) => (piece === "*" ? "[^/]*" : piece === "?" ? "[^/]" : escapeRegExp(piece)))
+          .join("");
       const regexSource = pattern
         .split("**/")
         .map((chunk) => chunk.split("**").map(segment).join(".*"))
