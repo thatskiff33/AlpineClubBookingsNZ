@@ -3737,6 +3737,14 @@ model PaymentTransaction {
   /// settle raises (reason `deposit_balance`); NULL on every other row. The
   /// balance's amount is the row's own `amountCents`, never a second copy.
   balanceDueOn          DateTime?              @db.Date
+  /// #5470: on a saved-card charge attempt, true when the officer who started it
+  /// (confirm-pending-guests) chose not to email the member. Whichever settle
+  /// marks the booking paid with this attempt's intent, the route's or the Stripe
+  /// webhook's, reads it and records no owed confirmation
+  /// (`paid-booking-confirmation-owed.ts`). Kept across a released claim;
+  /// cleared only when the payment passes to the member
+  /// (`handPaidConfirmationToMember`). False on every other row.
+  paidConfirmationWithheld Boolean             @default(false)
   createdAt             DateTime               @default(now())
   /// #4132 (INV-PAY-133): the order rows were inserted in, from an owned
   /// INTEGER sequence. Rows written in one transaction share a `createdAt`, so

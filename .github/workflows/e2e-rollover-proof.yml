@@ -441,7 +441,18 @@ jobs:
           sudo timedatectl set-ntp false || true
           sudo systemctl stop systemd-timesyncd || true
           sudo date -u -s "$TARGET"
-          echo "target=$TARGET" >> "$GITHUB_OUTPUT"
+          # Where the clock was parked, on the wall clock and on uptime (which
+          # no wall-clock change moves), read together straight after the
+          # shift, for the end-of-run check (#5362). The wall clock is read,
+          # not worked out from $TARGET: a relative instant such as
+          # "+1 month" would resolve against the already-shifted clock.
+          PARKED_EPOCH="$(date -u +%s)"
+          read -r PARKED_UPTIME _ < /proc/uptime
+          {
+            echo "target=$TARGET"
+            echo "parked_epoch=$PARKED_EPOCH"
+            echo "parked_uptime=$PARKED_UPTIME"
+          } >> "$GITHUB_OUTPUT"
 
       # A proof whose clock shift silently failed would report green while
       # proving nothing — the same vacuous pass the unit canary guards against.
@@ -497,6 +508,19 @@ jobs:
           else
             bash scripts/e2e-stack.sh run "${ARGS[@]}"
           fi
+
+      # Both lines that stop time syncing end in `|| true`, so on an image that
+      # keeps time another way they do nothing and still succeed, and the clock
+      # can be put back part-way through the suite. The check after the shift
+      # cannot see that; this one, at the end and before the restore, can
+      # (#5362). It runs even when the suite failed, so the verdict says
+      # whether the clock held, and only when the clock was parked.
+      - name: Prove the parked clock held for the whole run
+        if: always() && steps.shift.outcome == 'success'
+        env:
+          PARKED_EPOCH_SECONDS: ${{ steps.shift.outputs.parked_epoch }}
+          PARKED_UPTIME_SECONDS: ${{ steps.shift.outputs.parked_uptime }}
+        run: node scripts/ci/check-parked-clock.mjs
 
       # ---------------------------------------------------------------------
       # The clock goes back HERE, before anything touches the network again.

@@ -53,3 +53,18 @@ export function stepBlock(scope: string, stepName: string): string {
   const rest = scope.slice(start + 1).indexOf("- name: ");
   return rest > -1 ? scope.slice(start, start + 1 + rest) : scope.slice(start);
 }
+
+/**
+ * #5672: the id of the `ci.yml` job that runs the advisory-lock race protocol
+ * (`concurrency-lock-races.realdb.test.ts`) against a race service of its own.
+ * One name for every guard that pins a step in that job (INV-SSOT), the
+ * TypeScript guards and `scripts/ci/require-test-shards.test.mjs` alike. The
+ * job's display name, which `verify` polls, is read from the workflow by the
+ * guards; the few places that state it are deliberate pins that fail if the
+ * name drifts from the poll: `race-protocol-ci-job.test.ts`,
+ * `require-test-shards.test.mjs` and `deployment-image-contracts.test.ts`.
+ */
+export const RACE_PROTOCOL_JOB_ID = "advisory-lock-races";
+
+/** The one step of that job that runs the protocol file. */
+export const RACE_PROTOCOL_STEP_NAME = "Test advisory-lock race protocol against dedicated PostgreSQL";

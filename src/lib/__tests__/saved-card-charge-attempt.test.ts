@@ -1557,6 +1557,34 @@ describe("settleSavedCardChargeAttempt", () => {
   });
 });
 
+describe("#5470: an answer that waits on the member hands an officer's \"do not notify\" back (case (a), handPaidConfirmationToMember)", () => {
+  const cleared = (id: string) => ({ where: { id, paidConfirmationWithheld: true }, data: { paidConfirmationWithheld: false } });
+
+  it.each(["requires_action", "requires_payment_method", "requires_confirmation"] as const)("%s, recorded on the attempt's row: cleared in the same write", async (status) => {
+    const attempt = await begin();
+
+    await settle(attempt.attemptRowId, { id: "pi_x", status, amount: 10000, payment_method: null });
+
+    expect(ledger.paymentTransaction.updateMany).toHaveBeenCalledWith(cleared(attempt.attemptRowId));
+  });
+
+  it.each(["processing", "succeeded"] as const)("%s needs nothing from the member: the choice holds", async (status) => {
+    const attempt = await begin();
+
+    await settle(attempt.attemptRowId, { id: "pi_x", status, amount: 10000, payment_method: "pm_1" });
+
+    expect(ledger.paymentTransaction.updateMany).not.toHaveBeenCalledWith(cleared(attempt.attemptRowId));
+  });
+
+  it("an answer the row has already moved past (a webhook won) writes nothing, the choice included", async () => {
+    const attempt = await begin();
+    Object.assign(row(attempt.attemptRowId), { status: PaymentStatus.SUCCEEDED, stripePaymentIntentId: "pi_x" });
+
+    expect(await settle(attempt.attemptRowId, { id: "pi_x", status: "requires_action", amount: 10000, payment_method: null })).toMatchObject({ moved: false });
+    expect(ledger.paymentTransaction.updateMany).not.toHaveBeenCalledWith(cleared(attempt.attemptRowId));
+  });
+});
+
 describe("adoptSavedCardChargeAttemptForIntent (a webhook for an intent the ledger does not know — the lost-response recovery)", () => {
   const capture = { id: "pi_lost", status: "succeeded" as const, amount: 10000, payment_method: "pm_1" };
   /** What the attempt's own POST sent, as Stripe echoes it on the intent. */

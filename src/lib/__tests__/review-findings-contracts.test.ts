@@ -10,7 +10,7 @@ import { tmpdir } from "os";
 import path from "path";
 import { execFile, spawnSync } from "child_process";
 import { describe, expect, it } from "vitest";
-import { jobBlock, stepBlock } from "./helpers/ci-workflow";
+import { jobBlock, RACE_PROTOCOL_JOB_ID, RACE_PROTOCOL_STEP_NAME, stepBlock } from "./helpers/ci-workflow";
 
 // #1881 — the lock/key assertions below scan source with indexOf/toContain. The
 // literal `pg_advisory_xact_lock(1)` also appears in CODE COMMENTS (e.g.
@@ -1075,21 +1075,26 @@ describe("review finding source/schema contracts", () => {
     expect(workflow).toContain(
       "CONCURRENCY_RACE_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:${{ job.services.concurrency-race-postgres.ports[5432] }}/concurrency_race_1881"
     );
-    const migrateStep = workflow.indexOf(
+    // #5672: the protocol file runs in the job `advisory-lock-races`, scoped here
+    // to that job (a whole-file `indexOf` would also find `migration-drift`'s own
+    // copy of the migrate step and pass with the step moved to a job with no
+    // database behind it). That the job is required through `verify` is pinned in
+    // `race-protocol-ci-job.test.ts`.
+    const job = jobBlock(workflow, RACE_PROTOCOL_JOB_ID);
+    expect(job, `ci.yml has no ${RACE_PROTOCOL_JOB_ID} job`).not.toBe("");
+    const migrateStep = job.indexOf(
       "name: Migrate dedicated advisory-lock race database"
     );
-    const raceStep = workflow.indexOf(
-      "name: Test advisory-lock race protocol against dedicated PostgreSQL"
-    );
+    const raceStep = job.indexOf(`name: ${RACE_PROTOCOL_STEP_NAME}`);
     expect(migrateStep).toBeGreaterThan(-1);
     expect(raceStep).toBeGreaterThan(migrateStep);
-    const migrationBlock = workflow.slice(migrateStep, raceStep);
+    const migrationBlock = job.slice(migrateStep, raceStep);
     expect(migrationBlock).toContain(
       "DATABASE_URL: ${{ env.CONCURRENCY_RACE_DATABASE_URL }}"
     );
     expect(migrationBlock).toContain("run: pnpm exec prisma migrate deploy");
     expect(migrationBlock).not.toContain("drift_main");
-    expect(workflow).toContain(
+    expect(job).toContain(
       "pnpm exec vitest run src/lib/__tests__/concurrency-lock-races.realdb.test.ts"
     );
   });

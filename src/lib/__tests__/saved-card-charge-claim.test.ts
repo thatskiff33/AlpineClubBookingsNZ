@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const db = vi.hoisted(() => ({
   booking: { findMany: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn() },
+  // #5470: present so a write to the payment rows would be seen; a release makes none.
+  paymentTransaction: { updateMany: vi.fn() },
   $executeRaw: vi.fn(),
   $transaction: vi.fn(),
 }));
@@ -35,6 +37,16 @@ beforeEach(() => {
 });
 
 describe("saved-card claim recovery", () => {
+  // #5470 (lane decision, 2 Dec 2026): an officer's "do not notify" holds for
+  // the charge they started across a release, by their route or by recovery;
+  // only `handPaidConfirmationToMember` or a later officer's "notify" clears it.
+  it("#5470: neither a release nor a stale-claim recovery touches an officer's \"do not notify\"", async () => {
+    await runSavedCardClaimRelease((tx) => releaseSavedCardChargeClaim(tx, { bookingId: "booking", restoreHoldUntil: null, previousRange: range }), context);
+    expect(db.booking.updateMany).toHaveBeenCalled();
+    expect(await recoverStaleSavedCardClaims(now)).toEqual({ recoveredBookingIds: ["booking"], failedBookingIds: [] });
+    expect(db.paymentTransaction.updateMany).not.toHaveBeenCalled();
+  });
+
   it("releases a stranded claim with its marker as the elapsed hold and leaves the attempt ledger alone", async () => {
     expect(await recoverStaleSavedCardClaims(now)).toEqual({ recoveredBookingIds: ["booking"], failedBookingIds: [] });
     expect(db.booking.updateMany).toHaveBeenCalledWith({

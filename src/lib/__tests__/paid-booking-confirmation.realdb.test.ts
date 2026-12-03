@@ -448,8 +448,11 @@ let webhookEventSequence = 0;
       const ids = CASES.suppressed;
       await seedBooking(ids);
       const settled = await settleOwingConfirmation(ids);
+      // An owed marker, not null (unkeyable) or "withheld" (#5470), before it is delivered.
+      const marker = settled.paidConfirmation;
+      if (typeof marker !== "object" || marker === null) throw new Error(`expected an owed marker, got ${String(marker)}`);
 
-      await notice.deliverPaidBookingConfirmation(settled.paidConfirmation!, CLUB_FORMAT_TEST, "race-5433c");
+      await notice.deliverPaidBookingConfirmation(marker, CLUB_FORMAT_TEST, "race-5433c");
 
       const after = await rows(ids);
       expect(after.markers).toEqual([]);

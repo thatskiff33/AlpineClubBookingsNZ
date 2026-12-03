@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Disposable, loopback-only PostgreSQL proof for #4324, #3403, #4930, #4069, #5239, #5298, #5297, #5391, #4910, #5419, #5517, #5204, #5268 and #5290 in Sekreton.
+# Disposable, loopback-only PostgreSQL proof for #4324, #3403, #4930, #4069, #5239, #5298, #5297, #5391, #4910, #5419, #5517, #5204, #5268, #5290 and #5470 in Sekreton.
 set -euo pipefail
 
 # The cluster start lives in one sourced helper (INV-SSOT); it sets pg_dir,
@@ -69,6 +69,9 @@ files=(
   # #5517: a bounce read from the club's mailbox, through the real job, rule,
   # settings and credential store, with the IMAP connection faked.
   src/lib/email/__tests__/bounce-mailbox.realdb.test.ts
+  # #5470: an officer's notify choice on a confirm-pending-guests charge, both
+  # orders of the route and the webhook, through the real route and webhook.
+  src/lib/__tests__/confirm-pending-guests-notify-choice.realdb.test.ts
   # #5233: retiring a refund-note link Xero cannot find, against its void twin.
   src/lib/__tests__/xero-refund-note-not-found.realdb.test.ts
   # #5268: the developer's repair of a dead card refund no button can settle.
