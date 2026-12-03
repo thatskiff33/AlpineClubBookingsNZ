@@ -24,7 +24,7 @@ const notifyXeroSyncError = vi.fn();
 vi.mock("@/lib/xero-inbound/credit-note", () => ({ reconcileXeroCreditNote: (id: string) => reconcileXeroCreditNote(id) }));
 vi.mock("@/lib/xero-error-alert", () => ({ notifyXeroSyncError: (input: unknown) => notifyXeroSyncError(input) }));
 
-const { prepareBankRefundVoidAnswer, reconcileHandMadeNoteAfterRecording, recordHandMadeRefundNoteLink, verifyHandMadeRefundNote } = await import(
+const { prepareBankRefundVoidAnswer, reconcileHandMadeNoteAfterRecording, recordBankRefundVoidAnswerInTransaction, recordHandMadeRefundNoteLink, verifyHandMadeRefundNote } = await import(
   "@/lib/bank-refund-void-answer"
 );
 const { CLUB_FORMAT_TEST } = await import("@/lib/__tests__/support/club-format-fixture");
@@ -326,6 +326,27 @@ describe("the follow-up's copy (#4162)", () => {
     expect(copy.bankRefundVoidAnswerRequiredMessage(true)).toContain("its Xero credit note was retired because Xero does not hold it.");
     expect(copy.bankRefundVoidAnswerRequiredMessage(true)).not.toContain("voided");
     expect(copy.bankRefundVoidAnswerRequiredMessage(false)).toContain("its Xero credit note was found voided.");
+  });
+
+  it("#5233: completing a follow-up without an answer is refused in its own note's wording, and an answer to a task that asked none is refused", async () => {
+    const context = { voidedCreditNoteId: "cn-1", voidedCreditNoteNumber: "CN-0456", voidedAt: "2026-06-30T00:00:00.000Z", originalTaskId: "t", reversedLineId: "l" };
+    const task = (reviewContext: unknown, occurrenceKey = "bank-refund-void:pay-1:cn-1:line-1") => ({
+      id: "task-1", kind: "CANCELLED_BOOKING_HAND_BACK" as const, occurrenceKey, reviewContext, booking: { payment: { xeroInvoiceId: "inv-1" } },
+    });
+    const refusal = async (input: { task: ReturnType<typeof task>; answer?: null | { answer: "fresh-note"; amountCents: number } }) => {
+      const error = await recordBankRefundVoidAnswerInTransaction({ task: input.task, route: null, answer: (input.answer ?? null) as never, actingMemberId: "officer-1", store: {} as never })
+        .then(() => null, (thrown: { message: string; status: number }) => thrown);
+      return error && { message: error.message, status: error.status };
+    };
+    expect(await refusal({ task: task(copy.bankRefundVoidFollowUpReviewContext({ ...context, retiredNotFoundInXero: true })) }))
+      .toEqual({ message: copy.bankRefundVoidAnswerRequiredMessage(true), status: 400 });
+    // A follow-up stored before #5233, or with no readable context, was voided in Xero.
+    expect(await refusal({ task: task({ bankRefundVoidFollowUp: context }) })).toEqual({ message: copy.bankRefundVoidAnswerRequiredMessage(false), status: 400 });
+    expect(await refusal({ task: task(null) })).toEqual({ message: copy.bankRefundVoidAnswerRequiredMessage(false), status: 400 });
+    expect(await refusal({ task: task(null, "hand-back:pay-1"), answer: { answer: "fresh-note", amountCents: 20_000 } }))
+      .toEqual({ message: copy.BANK_REFUND_VOID_ANSWER_NOT_ASKED_MESSAGE, status: 400 });
+    // An ordinary task with no answer is not this writer's to refuse.
+    expect(await refusal({ task: task(null, "hand-back:pay-1") })).toBeNull();
   });
 });
 

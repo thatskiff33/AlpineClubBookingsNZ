@@ -22,7 +22,7 @@ vi.mock("@/lib/xero-inbound/contact", () => ({ reconcileXeroContact: h.contact }
 vi.mock("@/lib/xero-inbound/invoice", () => ({ reconcileXeroInvoice: h.invoice }));
 vi.mock("@/lib/xero-inbound/credit-note", () => ({ reconcileXeroCreditNote: h.note, XeroCreditNoteNotFoundError: class extends Error { constructor(readonly creditNoteId: string) { super("not found"); } } }));
 vi.mock("@/lib/xero-cron-runner", () => ({ runXeroInboundCronCycle: h.cron }));
-import { syncBookingFromXeroNow, syncMemberFromXeroNow, syncClubFromXeroNow } from "@/lib/xero-sync-now";
+import { syncBookingFromXeroNow, syncMemberFromXeroNow, syncClubFromXeroNow, XeroSyncNowError, xeroSyncNowRefusal } from "@/lib/xero-sync-now";
 import { XeroCreditNoteNotFoundError } from "@/lib/xero-inbound/credit-note";
 import { REFUND_NOTE_LINK_ROLES } from "@/lib/xero-refund-note-status";
 const CONTACT = "44320000-0000-4000-8000-000000000001";
@@ -178,5 +178,19 @@ describe("missing refund notes (#5233)", () => {
     h.getInvoices.mockResolvedValue({ body: { invoices: [] } });
     h.getCreditNotes.mockResolvedValue({ body: { creditNotes: [{ creditNoteID: "missing" }] } });
     await expect(syncMemberFromXeroNow("member")).rejects.toThrow("not found");
+  });
+});
+
+describe("xeroSyncNowRefusal: the answer a sync-now route or the retirement beside it gives (#5233)", () => {
+  it("passes a sync-now refusal's own sentence and status through", () => {
+    expect(xeroSyncNowRefusal(new XeroSyncNowError("Xero has this note; use Sync from Xero now.", 409), "Could not retire the link."))
+      .toEqual({ message: "Xero has this note; use Sync from Xero now.", status: 409 });
+  });
+  it("answers a handled Xero failure with Xero's guidance and status", () => {
+    expect(xeroSyncNowRefusal(Object.assign(new Error("limit"), { name: "XeroDailyLimitError" }), "Could not retire the link."))
+      .toEqual({ message: "Xero daily API limit reached. Please try again tomorrow.", status: 429 });
+  });
+  it("answers anything else with the caller's fallback as a 500, never the raw error", () => {
+    expect(xeroSyncNowRefusal(new Error("connect ECONNREFUSED"), "Could not retire the link.")).toEqual({ message: "Could not retire the link.", status: 500 });
   });
 });
