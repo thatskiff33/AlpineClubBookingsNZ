@@ -129,6 +129,11 @@ const ALLOWED_PREFIXES = [
   // #3853: required-workflow and npm install configuration must be reviewed.
   "/.github/workflows/",
   "/.npmrc",
+  // #5673: the required secret scan's scripts and rule set, which moved the
+  // pull request's range logic out of the workflow the line above owns.
+  "/scripts/ci/gitleaks-",
+  "/.gitleaks.toml",
+  "/.gitleaksignore",
 ];
 // #4459 raised this from 40 to 41: the two money-test workflows are CI
 // configuration the `/.github/workflows/` pattern already owns, not a widened glob.
@@ -141,7 +146,9 @@ const ALLOWED_PREFIXES = [
 // three files, and minus three more that #4998 stopped owning when it named the
 // manual-refund-task routes instead of globbing them, which had left the
 // ceiling three above the count.
-const MAX_OWNED_OUTSIDE_SRC_LIB = 40;
+// #5673 raised it by six to 46: the four `scripts/ci/gitleaks-*.sh` scripts,
+// `.gitleaks.toml` and `.gitleaksignore`, the required secret scan's own files.
+const MAX_OWNED_OUTSIDE_SRC_LIB = 46;
 
 /**
  * THE REVERSE CHECK: modules known to move money, which must stay owned. A
@@ -312,6 +319,15 @@ describe(".github/CODEOWNERS covers the money surface, dependency-audit and CI-c
       expect(owned(file), `${file} must be code-owned, or a PR can weaken CI security unreviewed`).toBe(true);
     }
     expect(owned("package.json"), "#3853 deliberately leaves package.json unowned").toBe(false);
+  });
+
+  it("owns the required secret scan's scripts and rule set (#5673)", () => {
+    const owned = (file: string) => rules().some((rule) => matcher(rule.pattern).test(file));
+    const scripts = tracked.filter((file) => /^scripts\/ci\/gitleaks-[^/]+\.sh$/.test(file));
+    expect(scripts).toContain("scripts/ci/gitleaks-pr-range.sh");
+    for (const file of [...scripts, "scripts/ci/gitleaks-any-future.sh", ".gitleaks.toml", ".gitleaksignore"]) {
+      expect(owned(file), `${file} must be code-owned: it decides what the required secret scan reads`).toBe(true);
+    }
   });
 
   it("owns every module known to move money, including every money seam", () => {
