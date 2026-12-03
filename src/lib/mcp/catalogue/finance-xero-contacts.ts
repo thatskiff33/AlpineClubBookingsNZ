@@ -105,7 +105,7 @@ export const FINANCE_XERO_CONTACTS_MCP_ACTIONS: readonly McpAction[] = [
     id: "list_xero_cash_credits",
     title: "List open Xero overpayments and prepayments",
     summary:
-      "The unallocated Xero overpayments and prepayments the app last read, oldest first, each with its total and remaining amount in integer cents and the member whose contact holds it, and when they were last refreshed. Reads no Xero data live.",
+      "The unallocated Xero overpayments and prepayments the app last read, oldest first, each with its total and remaining amount in integer cents, the member whose contact holds it, how much can be converted to credit, and each problem or mismatch with the app (a mismatch may split into parts, each with its own cents and advice), and when they were last refreshed. Reads no Xero data live.",
     method: "GET",
     path: "/api/admin/xero/cash-credits",
     kind: "read",

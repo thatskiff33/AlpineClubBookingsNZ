@@ -1199,6 +1199,20 @@ const SCOPED_ADVISORY_LOCK_INVENTORY: Record<string, number> = {
   // partner-share lodge 409, not a wait, so it adds no lodge-after-member edge.
   "src/lib/lodge-capacity-lock.ts": 2,
   "src/lib/member-credit.ts": 1,
+  // #5204 (`INV-PAY-173`): `lockXeroCashCreditDocument` takes
+  // `pg_advisory_xact_lock(hashtext('xero-cash-credit-document'), hashtext(<XeroCashCredit.id>))`
+  // - a NEW keyspace in its own namespace, keyed on one Xero overpayment or
+  // prepayment. It caps converting the document into member credit at Xero's
+  // balance less the credit already converted from it: the member's credit
+  // ledger key alone cannot, because a member merge can leave the document's
+  // credit with two members, whose approvals would each fit under one balance.
+  // ONE writer takes it, the conversion's approval in `reviewAdminAdjustmentRequest`,
+  // LAST: after its `lockMemberCreditLedger(memberId)` and the request's status
+  // checks, before the PENDING -> APPROVED claim; no global or lodge key. No
+  // other writer takes it, so it adds no edge any writer could reverse. The Xero
+  // read runs before the transaction. Raced in
+  // `xero-cash-credit-conversion-race.realdb.test.ts`.
+  "src/lib/xero-cash-credit-conversion.ts": 1,
   "src/lib/member-lifecycle-actions.ts": 2,
   // #2593: one canonical helper mints member-lifecycle:{memberId}; it
   // de-duplicates and sorts ids before acquisition. Deletion, bulk update,

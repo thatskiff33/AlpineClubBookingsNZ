@@ -124,7 +124,8 @@ export const XERO_CONTACT_SEARCH_CONNECTION_SHAPE = connectionShapeFor<{
 
 /**
  * One open overpayment or prepayment, in cents, with the member whose contact
- * holds it and any spend or return of its credit that needs finance (#5204).
+ * holds it, any spend or return of its credit that needs finance, and where the
+ * app and Xero disagree about it, with each part's cents and advice (#5204).
  */
 const CASH_CREDIT_QUEUE_FIELDS = {
   rows: {
@@ -136,6 +137,9 @@ const CASH_CREDIT_QUEUE_FIELDS = {
     remainingCents: true,
     member: { id: true, name: true },
     problems: { kind: true, bookingId: true, cents: true, message: true, operationId: true },
+    mismatches: { kind: true, cents: true, message: true, parts: { cents: true, message: true } },
+    convertibleCents: true,
+    convertLimitedBy: true,
   },
   refreshedAt: true,
 } as const satisfies ConnectionShapeFor<XeroCashCreditQueue>;

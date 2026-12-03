@@ -2269,7 +2269,7 @@ export async function processQueuedXeroOutboxOperations(options?: {
       } else if (payload?.queueType === XERO_OUTBOX_BOOKING_INVOICE_TYPE) {
         await createXeroInvoiceForBooking(payload.bookingId, {
           createdByMemberId: queuedOperation.createdByMemberId ?? undefined,
-          syncOperation: claimed,
+          syncOperation: claimed, allocationWaitReturnsToQueue: true, // #5204: a waiting card allocation comes back to this catch
         });
       } else if (payload?.queueType === XERO_OUTBOX_BOOKING_INVOICE_UPDATE_TYPE) {
         await updateXeroBookingInvoiceForBooking(payload.bookingId, {

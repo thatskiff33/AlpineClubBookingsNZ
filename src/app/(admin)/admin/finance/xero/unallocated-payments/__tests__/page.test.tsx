@@ -20,8 +20,8 @@ import XeroUnallocatedPaymentsPage from "@/app/(admin)/admin/finance/xero/unallo
 const QUEUE = {
   refreshedAt: "2026-06-30T14:00:00.000Z",
   rows: [
-    { id: "a", kind: "OVERPAYMENT", xeroDocumentId: "op-1", xeroContactId: "contact-1", currencyCode: "NZD", documentDate: "2026-06-20", totalCents: 20_000, remainingCents: 12_345, member: { id: "member-1", name: "Cash Credit" }, problems: [] },
-    { id: "b", kind: "PREPAYMENT", xeroDocumentId: "pp-1", xeroContactId: "contact-2", currencyCode: "AUD", documentDate: null, totalCents: 5_000, remainingCents: 5_000, member: null, problems: [] },
+    { id: "a", kind: "OVERPAYMENT", xeroDocumentId: "op-1", xeroContactId: "contact-1", currencyCode: "NZD", documentDate: "2026-06-20", totalCents: 20_000, remainingCents: 12_345, member: { id: "member-1", name: "Cash Credit" }, problems: [], mismatches: [], convertibleCents: 10_000, convertLimitedBy: "ALREADY_CREDIT" },
+    { id: "b", kind: "PREPAYMENT", xeroDocumentId: "pp-1", xeroContactId: "contact-2", currencyCode: "AUD", documentDate: null, totalCents: 5_000, remainingCents: 5_000, member: null, problems: [], mismatches: [], convertibleCents: 5_000, convertLimitedBy: null },
   ],
 };
 
@@ -143,5 +143,85 @@ describe("XeroUnallocatedPaymentsPage", () => {
     fireEvent.click(screen.getByRole("button", { name: /Refresh from Xero/ }));
     expect(await screen.findByText("No unallocated payments")).toBeInTheDocument();
     expect(screen.getByText("Refreshed from Xero.")).toBeInTheDocument();
+  });
+
+  // #5204: Convert asks for the two-person credit adjustment naming the document.
+  it("sends a linked member's document for approval as credit, never more than is left to convert", async () => {
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === "/api/admin/xero/organisation") return json(200, { shortCode: null });
+      if (url === "/api/admin/members/member-1/credits") return json(200, { success: true, requestId: "req-1", requestStatus: "PENDING", replayed: false });
+      return json(200, QUEUE);
+    });
+    render(<XeroUnallocatedPaymentsPage />);
+    const [, first, second] = await screen.findAllByRole("row");
+    // No member linked: the control stays off, and the AUD row is never offered either.
+    expect(within(second!).queryByRole("button", { name: "Convert to credit" })).not.toBeInTheDocument();
+    expect(within(second!).getByText("No member linked")).toBeInTheDocument();
+    expect(within(second!).getByText("Link the contact to a member to convert")).toBeInTheDocument();
+
+    fireEvent.click(within(first!).getByRole("button", { name: "Convert to credit" }));
+    const amount = within(first!).getByLabelText("Amount ($)");
+    expect(amount).toHaveValue("100.00");
+    fireEvent.change(amount, { target: { value: "100.01" } });
+    fireEvent.click(within(first!).getByRole("button", { name: "Send for approval" }));
+    expect(await within(first!).findByRole("alert")).toHaveTextContent(/At most .*100\.00/);
+
+    fireEvent.change(amount, { target: { value: "60.00" } });
+    fireEvent.click(within(first!).getByRole("button", { name: "Send for approval" }));
+    expect(await screen.findByText(/Conversion of .*60\.00 for Cash Credit sent for approval/)).toBeInTheDocument();
+    const post = fetchMock.mock.calls.find(([url]) => url === "/api/admin/members/member-1/credits")!;
+    expect(JSON.parse(String((post[1] as RequestInit).body))).toMatchObject({ amountCents: 6_000, xeroCashCreditId: "a", idempotencyKey: expect.any(String) });
+    expect(JSON.parse(String((post[1] as RequestInit).body))).not.toHaveProperty("grantAccount");
+  });
+
+  it("disables Convert for a finance view-only officer", async () => {
+    session.finance = "view";
+    render(<XeroUnallocatedPaymentsPage />);
+    await screen.findByText("Cash Credit");
+    expect(screen.getByRole("button", { name: "Convert to credit" })).toBeDisabled();
+  });
+
+  it("lists documents out of step with the app, both ways, with their cents", async () => {
+    const outOfStep = {
+      ...QUEUE,
+      rows: [
+        { ...QUEUE.rows[0]!, mismatches: [{ kind: "APP_HOLDS_LESS", cents: 2_000, message: "Credit from this overpayment was deducted in the app, but Xero still holds the money on the overpayment." }] },
+        { ...QUEUE.rows[1]!, remainingCents: 0, convertibleCents: 0, mismatches: [{ kind: "XERO_HOLDS_LESS", cents: 5_000, message: "Xero shows nothing left on this prepayment, but the app still holds credit backed by it." }] },
+      ],
+    };
+    fetchMock.mockImplementation(async (url: string) => (url === "/api/admin/xero/organisation" ? json(200, { shortCode: null }) : json(200, outOfStep)));
+    render(<XeroUnallocatedPaymentsPage />);
+    const [deducted, used] = within(await screen.findByRole("region", { name: "Out of step with the app" })).getAllByRole("listitem");
+    expect(deducted).toHaveTextContent(/deducted in the app.*20\.00 on the overpayment of .*2026, Cash Credit/);
+    expect(used).toHaveTextContent(/nothing left on this prepayment.*50\.00 on the prepayment$/);
+    expect(screen.queryByRole("region", { name: "Needs attention" })).not.toBeInTheDocument();
+  });
+
+  // #5204 review: the page offers Convert only where the conversion's cap would allow it (`conversionRoom`).
+  it("does not offer Convert while credit is returning, or where an earlier ordinary grant may be the same money", async () => {
+    const held = {
+      ...QUEUE,
+      rows: [
+        { ...QUEUE.rows[0]!, convertibleCents: 0, convertLimitedBy: "RETURNING" },
+        { ...QUEUE.rows[0]!, id: "c", xeroDocumentId: "op-2", convertibleCents: 0, convertLimitedBy: "EARLIER_OWN_MONEY_GRANT", mismatches: [{ kind: "EARLIER_OWN_MONEY_GRANT", cents: 12_345, message: "Since this overpayment's date the member was granted ordinary credit that may be the same money.", parts: [{ cents: 12_345, message: "Held back from conversion to cover the grant." }] }] },
+        { ...QUEUE.rows[0]!, id: "d", xeroDocumentId: "op-3", convertibleCents: 2_345, convertLimitedBy: "EARLIER_OWN_MONEY_GRANT" },
+        { ...QUEUE.rows[0]!, id: "e", xeroDocumentId: "op-4", convertibleCents: 0, convertLimitedBy: "BACKING_CHANGING" },
+      ],
+    };
+    fetchMock.mockImplementation(async (url: string) => (url === "/api/admin/xero/organisation" ? json(200, { shortCode: null }) : json(200, held)));
+    render(<XeroUnallocatedPaymentsPage />);
+    const [, returning, granted, partly, changing] = await screen.findAllByRole("row");
+    expect(within(changing!).getByText(/reload to try again/)).toBeInTheDocument();
+    expect(within(returning!).queryByRole("button", { name: "Convert to credit" })).not.toBeInTheDocument();
+    expect(within(returning!).getByText(/being returned to it/)).toBeInTheDocument();
+    expect(within(granted!).queryByRole("button", { name: "Convert to credit" })).not.toBeInTheDocument();
+    expect(within(granted!).getByText("May already be credit: see Out of step with the app")).toBeInTheDocument();
+    const [flag, part] = within(await screen.findByRole("region", { name: "Out of step with the app" })).getAllByRole("listitem");
+    expect(flag).toHaveTextContent(/may be the same money.*123\.45/);
+    // #5204 second delta review, item 2: each part of the flag carries its own amount and advice.
+    expect(part).toHaveTextContent(/123\.45: Held back from conversion to cover the grant\./);
+    fireEvent.click(within(partly!).getByRole("button", { name: "Convert to credit" }));
+    expect(within(partly!).getByLabelText("Amount ($)")).toHaveValue("23.45");
+    expect(within(partly!).getByText(/may be the same money, and it counts in full.*applies the rest by hand in Xero/)).toBeInTheDocument();
   });
 });

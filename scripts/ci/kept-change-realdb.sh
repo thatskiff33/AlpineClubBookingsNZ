@@ -58,6 +58,9 @@ files=(
   # #5204: overpayment-backed credit spent, returned and raced over the Xero fake.
   src/lib/__tests__/xero-cash-credit-allocation.realdb.test.ts
   src/lib/__tests__/xero-cash-credit-spend-race.realdb.test.ts
+  # #5204: two approvals converting one overpayment, capped under its document key.
+  src/lib/__tests__/xero-cash-credit-conversion-race.realdb.test.ts
+  src/lib/__tests__/xero-cash-credit-own-money-grant.realdb.test.ts
   # #5419: an officer's Retry of a released joining fee invoice row sends the queued amount.
   src/lib/__tests__/xero-stuck-queued-request.realdb.test.ts
   # #5290: an edit's hand-back on a card payment Stripe has no record of, marked paid back.

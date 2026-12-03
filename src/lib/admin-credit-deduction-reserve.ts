@@ -2,7 +2,7 @@
 import { CreditType, type MemberCredit, type Prisma } from "@prisma/client";
 import { adminGrantCreditNoteOperationWhere } from "@/lib/admin-grant-credit-note";
 import { buildAdminCreditDeductionPayload } from "@/lib/admin-credit-deduction-payload";
-import { planAdminCreditDeduction, type DeductionLot } from "@/lib/admin-credit-deduction-plan";
+import { planAdminCreditDeduction, type CashBackedCredit, type DeductionLot } from "@/lib/admin-credit-deduction-plan";
 import { MemberCreditValidationError } from "@/lib/policies/member-credit";
 import { loadFreeCreditLots } from "@/lib/xero-applied-credit-lots";
 import { fundingLotWhere } from "@/lib/xero-applied-credit-slice-lookup";
@@ -16,6 +16,7 @@ export interface CreditRowLinks {
   approvalRequestId?: string;
   xeroCreditNoteId?: string;
   outsideSpendConvergedAt?: Date;
+  xeroCashCreditId?: string;
 }
 
 export interface DeductionRequest {
@@ -71,15 +72,20 @@ export async function reserveNotedCreditDeduction(
   // #5204: the balance's overpayment-backed cents are what the backed lots still hold free, plus
   // cents on their way back from a cancelled booking. Cents held on a booking left the balance
   // with their applied row, and the row a restore wrote carries no backing of its own.
-  const cashBackedCents = free.reduce((sum, lot) => sum + (lot.xeroCashCreditId ? lot.remainingCents : 0), 0) + (cashReturning._sum.returningCents ?? 0);
-  const plan = planAdminCreditDeduction(-request.amountCents, balance._sum.amountCents ?? 0, cashBackedCents, lots);
+  const cash: CashBackedCredit = {
+    lots: free.flatMap((lot) => (lot.xeroCashCreditId ? [{ memberCreditId: lot.memberCreditId, xeroCashCreditId: lot.xeroCashCreditId, remainingCents: lot.remainingCents }] : [])),
+    returningCents: cashReturning._sum.returningCents ?? 0,
+  };
+  const plan = planAdminCreditDeduction(-request.amountCents, balance._sum.amountCents ?? 0, cash, lots);
   let firstCredit: MemberCredit | undefined;
-  const writeCredit = async (amountCents: number, noteId?: string) => {
+  const writeCredit = async (amountCents: number, backing: { noteId?: string; xeroCashCreditId?: string } = {}) => {
     // Links only, typed so the spread cannot carry money; the row is a literal ADMIN_ADJUSTMENT and
     // names no booking, so it has no booking-ledger leg to sync (INV-MONEY-035).
     const links: CreditRowLinks = {};
     if (!firstCredit) links.approvalRequestId = request.id;
-    if (noteId) Object.assign(links, { xeroCreditNoteId: noteId, outsideSpendConvergedAt: new Date() });
+    if (backing.noteId) Object.assign(links, { xeroCreditNoteId: backing.noteId, outsideSpendConvergedAt: new Date() });
+    // #5204: the document's stamp makes this a deduction of its credit (`CASH_CREDIT_DEDUCTION_WHERE`).
+    if (backing.xeroCashCreditId) links.xeroCashCreditId = backing.xeroCashCreditId;
     const row = await tx.memberCredit.create({ data: {
       ...links,
       memberId: request.memberId, amountCents: -amountCents, type: CreditType.ADMIN_ADJUSTMENT,
@@ -89,12 +95,14 @@ export async function reserveNotedCreditDeduction(
     return row;
   };
   if (plan.notelessCents > 0) await writeCredit(plan.notelessCents);
+  // Nothing goes to Xero: the money stays on the document and the finance queue flags it.
+  for (const line of plan.cashLines) await writeCredit(line.amountCents, { xeroCashCreditId: line.xeroCashCreditId });
   let correctionId: string | null = null;
   if (plan.lines.length > 0) {
     const correction = await tx.adminCreditDeductionCorrection.create({ data: { requestId: request.id, memberId: request.memberId } });
     correctionId = correction.id;
     for (const line of plan.lines) {
-      const row = await writeCredit(line.amountCents, line.xeroCreditNoteId);
+      const row = await writeCredit(line.amountCents, { noteId: line.xeroCreditNoteId });
       await tx.adminCreditDeductionCorrectionLine.create({ data: {
         correctionId, memberCreditId: row.id, sourceMemberCreditId: line.memberCreditId,
         xeroCreditNoteId: line.xeroCreditNoteId, amountCents: line.amountCents, mode: line.mode,

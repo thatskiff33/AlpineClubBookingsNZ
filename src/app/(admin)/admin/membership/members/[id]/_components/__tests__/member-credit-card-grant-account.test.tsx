@@ -145,6 +145,25 @@ describe("MemberCreditCard grant account (#4431)", () => {
     fireEvent.click(reject[1]);
     expect(onReviewAdjustment).toHaveBeenCalledWith("req-old", "REJECT");
   });
+
+  // #5204: a conversion names its Xero document, not an account, and is approvable.
+  it("shows a conversion of a Xero overpayment to the approver and offers Approve", () => {
+    const onReviewAdjustment = vi.fn();
+    render(
+      <MemberCreditCard
+        {...props({
+          showAdjustmentForm: false,
+          onReviewAdjustment,
+          pendingAdjustmentRequests: [pending({ id: "req-convert", grantAccount: null, xeroCashCredit: { kind: "OVERPAYMENT" } })],
+        })}
+      />,
+    );
+
+    expect(screen.getByText("From a Xero overpayment (no credit note)")).toBeTruthy();
+    expect(screen.queryByText(GRANT_ACCOUNT_MISSING_MESSAGE)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    expect(onReviewAdjustment).toHaveBeenCalledWith("req-convert", "APPROVE");
+  });
 });
 
 it("shows a reserved deduction and lets an officer cancel it", () => {

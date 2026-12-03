@@ -243,6 +243,29 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     expect(liveCashAllocations()).toHaveLength(1);
   });
 
+  // #5204 review: a noteless deduction leaves no stale noteless lot ahead of the backed one.
+  it("after an officer deducted an older noteless lot, spends the backed lot from its overpayment and mints no note", async () => {
+    // The member's own 60.00 from an old cancellation, then deducted by an officer (noteless: nothing sent to Xero).
+    await db.memberCredit.create({
+      data: { id: `${P}-old-lot`, memberId: MEMBER_ID, amountCents: APPLIED_CENTS, type: "CANCELLATION_REFUND", description: "Old cancellation credit", createdAt: new Date("2026-01-01T00:00:00.000Z") },
+    });
+    await db.memberCredit.create({
+      data: { memberId: MEMBER_ID, amountCents: -APPLIED_CENTS, type: "ADMIN_ADJUSTMENT", description: "Officer deduction", createdAt: new Date("2026-01-02T00:00:00.000Z") },
+    });
+    await seed();
+    const free = (await lots.loadFreeCreditLots(db as never, [MEMBER_ID])).get(MEMBER_ID)!.lots;
+    expect(free.map((lot) => [lot.memberCreditId, lot.remainingCents])).toEqual([[LOT_ID, LOT_CENTS]]);
+
+    await engine.allocateAppliedCreditForBooking(BOOKING_ID);
+
+    // Without the write-down the planner filled from the old lot first, minted a 60.00 note and left the overpayment open.
+    expect(xero().creditNotes).toEqual([]);
+    expect(liveCashAllocations().map((allocation) => allocation.amountCents)).toEqual([APPLIED_CENTS]);
+    expect(overpayment().remainingCents).toBe(LOT_CENTS - APPLIED_CENTS);
+    expect(await slice()).toMatchObject({ heldCents: APPLIED_CENTS, xeroAllocationId: liveCashAllocations()[0]!.allocationID });
+    await expect(db.memberCreditNoteAllocation.count({ where: { appliedToBookingId: BOOKING_ID } })).resolves.toBe(0);
+  });
+
   it("never reads its own overpayment allocation as money paid towards the invoice, while an operator's still is", async () => {
     await seed();
     await engine.allocateAppliedCreditForBooking(BOOKING_ID);
