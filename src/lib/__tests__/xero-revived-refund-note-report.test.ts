@@ -367,6 +367,22 @@ describe("#4336 revived refund-note report: Xero limits and the breaker", () => 
     expect(result.resumeFrom).toBe(ids[1]);
   });
 
+  it("#5233: a reader pinned to a tenant refuses another tenant's session before reading, and reads its own under the caller's meter name", async () => {
+    const { ids, xero } = await oneOfEach(1);
+    await expect(reader.createXeroCreditNoteReader({ expectedTenantId: "tenant-elsewhere", workflow: "xeroRefundNoteRetireNotFound" })(ids[0]))
+      .rejects.toBeInstanceOf(reader.XeroCreditNoteReaderTenantChangedError);
+    expect(xero.getCreditNote).not.toHaveBeenCalled();
+    expect(usage.record).not.toHaveBeenCalled();
+    // The session's own tenant, as the unpinned report reads it.
+    expect(await reader.createXeroCreditNoteReader()(ids[0])).toMatchObject({ status: "VOIDED" });
+    const sessionTenantId = xero.getCreditNote.mock.calls[0][0];
+    const pinned = reader.createXeroCreditNoteReader({ expectedTenantId: sessionTenantId, workflow: "xeroRefundNoteRetireNotFound" });
+    expect(await pinned(ids[0])).toMatchObject({ status: "VOIDED" });
+    expect(usage.record.mock.calls.at(-1)?.[0].workflow).toBe("xeroRefundNoteRetireNotFound");
+    // A note the organisation never held reads as absent, which the retirement takes as Xero not holding it.
+    expect(await pinned("note-never-held")).toBeNull();
+  });
+
   it("stops before any call when the app's share of today's Xero calls is used up", async () => {
     const { links, xero } = await oneOfEach(2);
     usage.budgetAllows.mockResolvedValue(false);

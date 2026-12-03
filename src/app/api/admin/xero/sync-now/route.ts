@@ -13,17 +13,14 @@ import {
 } from "@/lib/transaction-contended-response";
 import { checkRateLimit, rateLimitedResponse } from "@/lib/rate-limit";
 import { createAuditLog } from "@/lib/audit";
-import { getXeroApiErrorInfo } from "@/lib/xero-api-errors";
 import {
-  syncMemberFromXeroNow, syncBookingFromXeroNow, syncClubFromXeroNow, XeroSyncNowError,
+  syncMemberFromXeroNow, syncBookingFromXeroNow, syncClubFromXeroNow, xeroSyncNowRefusal, XERO_SYNC_NOW_RATE_LIMIT,
 } from "@/lib/xero-sync-now";
-
-const limiter = { id: "xero-sync-now", limit: 3, windowSeconds: 60 };
 
 export async function POST(request: Request) {
   const guard = await requireAdmin({ permission: { area: "finance", level: "edit" } });
   if (!guard.ok) return guard.response;
-  const limit = await checkRateLimit(limiter, guard.session.user.id);
+  const limit = await checkRateLimit(XERO_SYNC_NOW_RATE_LIMIT, guard.session.user.id);
   if (!limit.success) return rateLimitedResponse(limit);
   const jsonBody = await parseJsonRequestBody(request, {
     error: "Invalid JSON.",
@@ -50,8 +47,7 @@ export async function POST(request: Request) {
       scope.scope === "club" ? XERO_SYNC_NOW_CLUB_CONNECTION_SHAPE : XERO_SYNC_NOW_RECORD_CONNECTION_SHAPE,
     );
   } catch (error) {
-    const info = getXeroApiErrorInfo(error, "Sync could not finish. Some records may have updated; it is safe to retry.");
-    const message = error instanceof XeroSyncNowError ? error.message : info.clientMessage;
+    const { message, status } = xeroSyncNowRefusal(error, "Sync could not finish. Some records may have updated; it is safe to retry.");
     await createAuditLog({
       action: "XERO_SYNC_NOW", category: "xero", memberId: guard.session.user.id,
       targetId, entityType, entityId, outcome: "failure", summary: message, metadata: { scope: scope.scope },
@@ -63,6 +59,6 @@ export async function POST(request: Request) {
       { message: TRANSACTION_CONTENDED_STATUS_CHECK_MESSAGE, context: { scope: scope.scope, entityId } },
     );
     if (contended) return contended;
-    return NextResponse.json({ error: message }, { status: error instanceof XeroSyncNowError ? error.status : info.handled ? info.status : 500 });
+    return NextResponse.json({ error: message }, { status });
   }
 }

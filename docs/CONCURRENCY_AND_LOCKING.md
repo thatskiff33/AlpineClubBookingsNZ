@@ -138,6 +138,7 @@ the legacy `hashtext(<memberId>)` contact-link key's in
 [voided bank transfer (#4162)](#voided-bank-transfer-refund-note-follow-up-4162) ·
 [resolve by hand (#4421)](#resolve-by-hand-records-the-refund-note-lock1-then-the-payment-row-4421) ·
 [racing a void (#4195)](#refund-note-link-writes-racing-a-void-4195-4223) ·
+[retiring a note Xero cannot find (#5233)](#retiring-a-refund-note-xero-cannot-find-5233) ·
 [account-credit notes (#4347)](#refund-note-link-writes-racing-a-void-4195-4223) ·
 [metadata merge (#4445)](#the-link-funnels-metadata-merge-one-statement-no-lock-4445).
 
@@ -9019,6 +9020,51 @@ or DELETED) takes that same order (#4200): the Payment row
 transaction uses the Payment row's budget. The heal still takes the link and
 then the Payment row `NOWAIT`, so a void that already holds the Payment row
 defers the heal instead of waiting on it.
+
+## Retiring a refund note Xero cannot find (#5233)
+
+The operator's **Retire** on a note **Sync from Xero now** could not find
+(`retireRefundNoteXeroCannotFind`, `src/lib/xero-refund-note-not-found.ts`,
+`INV-PAY-172`) adds no lock and no lock key (`INV-LOCK-001`, `INV-LOCK-003`
+unchanged). Its connection check and its one live read of the note run before
+any transaction (`INV-INT-003`). It then records a DELETED reading through the
+inbound sync's own writers, so it races only counterparts a void already
+races. The links are the void's own (`creditNoteReadingLinks`; not #4347's
+account-credit links), and `writeCreditNoteLinks` writes them. A
+`REFUND_CREDIT_NOTE` link, the operator's own or another payment's (one that
+shares the note, or whose pointer alone names it), goes through the funnel's
+explicit-void path in its own transaction: that payment's row through
+`lockPaymentForRefundedTotal`, then the link `FOR UPDATE`, the pointer released
+in that transaction (`INV-LOCK-002`). A `REFUND_REQUEST_CREDIT_NOTE` link is
+not an explicit void (`explicitRefundCreditNoteVoid`): it takes its own link
+row only (`keepStoredRefundNoteVoid`). A modification note's link is written
+under the Payment row of every bank-transfer payment its allocations name,
+each total decided again under its row (#5251). As the sync does, a second
+pass (`refundLinksForUncoveredPayments`) writes a `REFUND_CREDIT_NOTE` link the
+same way for a payment whose pointer was set to the note after the links were
+listed. Then `recountAfterCreditNoteReading`, the same function the inbound
+sync calls:
+`retireUnlistedCreditNoteAllocations` turns the note's allocation links off
+(each payment's row, then its link; #5289 A), and
+`repairRefundedPaymentBusinessState`, with its own claims, recounts the linked
+payments, those whose mirror the void turned off and those the removal
+decided. `judgeRefundNoteWrite` applies DELETED over any stored status. A retry
+repeats the same writes and recount; nothing new is claimed. A retry whose
+recount is owed may confirm another tenant after a reconnect; it takes the
+same live read there first and the same locks. Once the recount
+finishes, the closing write repeats the same DELETED writes for every link the
+retirement marked, through `writeCreditNoteLinks` with the same locks per
+role, flagged recounted.
+
+A later write of a marked modification link (`keepRetiredModificationNote`,
+called from the funnel's normaliser) reads the row, and only for a marked one
+calls `keepStoredRefundNoteVoid`, which locks that link row in the write's own
+transaction before judging: no new statement, and after any Payment row the
+caller holds (`INV-LOCK-002`). Stated limits: the marker check reads before
+that lock, so a live reading racing the retirement's own first write can
+still land; it would contradict the not-found read the retirement just made.
+Two operators retiring the same note at once both write the same DELETED
+links; the marker keeps the later one's actor.
 
 ## Retiring a deleted Xero payment's link (#4531)
 

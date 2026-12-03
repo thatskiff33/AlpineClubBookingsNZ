@@ -456,6 +456,41 @@ describe("Resolve by hand records the officer's note on a refund credit-note cre
     expect(mocks.writeHandMadeRefundNoteLink).not.toHaveBeenCalled();
   });
 
+  it("MUTATION (#5233, PR #5648 review): a note retired on this payment because Xero did not hold it is refused as retired, never as another refund's or voided, and writes nothing", async () => {
+    const retired = { status: "DELETED", retiredNotFoundInXero: { tenantId: "tenant-other", organisationName: "Another org", actorId: "officer-1", recounted: true } };
+    for (const link of [
+      // This row's own link, withdrawn and then retired: the shared writer would keep DELETED and call it voided.
+      resolveLink({ active: false, metadata: { ...(resolveLink().metadata as object), ...retired } }),
+      // Another row's or the answer's link on this payment, retired: not another refund's note.
+      resolveLink({ id: "link_other_row", active: false, metadata: { resolvedOperationId: "op_elsewhere", ...retired } }),
+    ]) {
+      state.rows.clear();
+      state.links.length = 0;
+      state.calls.length = 0;
+      state.rows.set("op_note", refundNoteRow());
+      state.links.push(link);
+      const response = await resolve(withNumber);
+      expect(response.status).toBe(409);
+      const error = (await response.json()).error as string;
+      expect(error).toBe(
+        "Credit note CN-0123 was retired here because Xero did not hold it when it was checked, but Xero holds it now, so it cannot record this refund and nothing was recorded. Do not make a new credit note in Xero for this refund: a second note would record the one refund twice. Leave this job unresolved and ask a maintainer (#5678), who can check MAINTENANCE.md for a refund note Xero cannot find.",
+      );
+      expect(error).not.toMatch(/voided|another refund|resolve with its number|cn-hand/);
+      expect(state.rows.get("op_note")).toMatchObject(unresolved);
+      expect(state.calls).not.toContain("claim row");
+      expect(state.calls).toContain("ROLLBACK");
+    }
+    expect(mocks.writeHandMadeRefundNoteLink).not.toHaveBeenCalled();
+    // MUTATION: drop the pre-check's own-payment test and another payment's retired link reads as retired here too.
+    state.rows.clear();
+    state.links.length = 0;
+    state.rows.set("op_note", refundNoteRow());
+    state.links.push(resolveLink({ id: "link_other_payment", localId: "pay_2", active: false, metadata: { resolvedOperationId: "op_elsewhere", ...retired } }));
+    const elsewhere = await resolve(withNumber);
+    expect(elsewhere.status).toBe(409);
+    expect((await elsewhere.json()).error).toMatch(/CN-0123 is already recorded against another refund or booking here/);
+  });
+
   it("MUTATION: takes back the link THIS row wrote and a withdrawal retired, so a withdrawn officer can resolve again with the same note", async () => {
     state.rows.set("op_note", refundNoteRow());
     state.links.push(resolveLink({ active: false }));

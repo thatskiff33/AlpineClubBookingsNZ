@@ -68,7 +68,7 @@ export async function POST(
     }
     if (isPostgresLockNotAvailable(error)) {
       return NextResponse.json(
-        { error: "This voided refund note is being updated right now. Try again in a minute." },
+        { error: "This refund note is being updated right now. Try again in a minute." },
         { status: 409 },
       );
     }

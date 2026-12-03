@@ -264,6 +264,8 @@ export const AUDIT_WRITE_SITES: Readonly<Record<string, AuditWriteSiteLedgerEntr
   "src/app/api/admin/xero/operations/[id]/retry/route.ts::POST#0": {"category":"xero","sink":"logAudit","action":"XERO_OPERATION_RETRY","reviewed":["2581-applied"]},
   "src/app/api/admin/xero/operations/reset-stale-running/route.ts::POST.count#0": {"category":"xero","sink":"createAuditLog","action":"XERO_OPERATIONS_RESET_STALE_RUNNING","reviewed":["2581-applied","2581-no-entity-id"]},
   "src/app/api/admin/xero/operations/retry-all/route.ts::POST#0": {"category":"xero","sink":"logAudit","action":"XERO_OPERATION_RETRY_ALL","reviewed":["2581-applied","2581-no-entity-id"]},
+  "src/app/api/admin/xero/refund-notes/retire-not-found/route.ts::POST#0": {"category":"xero","sink":"createAuditLog","action":"xero.refund_note.retired_not_found"},
+  "src/app/api/admin/xero/refund-notes/retire-not-found/route.ts::POST#1": {"category":"xero","sink":"createAuditLog","action":"xero.refund_note.retired_not_found"},
   "src/app/api/admin/xero/sync-now/route.ts::POST#0": {"category":"xero","sink":"createAuditLog","action":"XERO_SYNC_NOW"},
   "src/app/api/admin/xero/sync-now/route.ts::POST#1": {"category":"xero","sink":"createAuditLog","action":"XERO_SYNC_NOW"},
   "src/app/api/admin/xero/webhook-health/route.ts::PUT#0": {"category":"xero","sink":"createAuditLog","action":"XERO_WEBHOOK_THRESHOLD_UPDATED"},

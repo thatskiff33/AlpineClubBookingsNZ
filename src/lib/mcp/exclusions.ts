@@ -506,6 +506,9 @@ const PERMANENT_ROUTES: ReadonlyArray<{
   // reading bounces shows in the health action's background jobs.
   { reason: "website-flow", routes: ["GET /api/admin/email-bounce-mailbox"] },
 
+  // The Retire dialog's own read of the connected Xero organisation (#5233),
+  // which only matters beside its retire, fresh-proof through `STEP_UP_ROUTES`.
+  { reason: "website-flow", routes: ["GET /api/admin/xero/refund-notes/retire-not-found"] },
   // Answers with a redirect into the old finance dashboard, not with data.
   { reason: "website-flow", routes: ["GET /api/finance/legacy-dashboard/auth"] },
   // The paid-booking import screen's own reads (#5005): the batches and one
