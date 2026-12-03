@@ -1410,8 +1410,10 @@ Verified controls already present and intentionally preserved:
   repository's own rules (`.semgrep/rules/`) alongside the four registry packs;
   gitleaks runs the container pinned in `scripts/ci/gitleaks-image.sh`, through
   the one invocation in `scripts/ci/gitleaks-scan.sh`, over the pull-request
-  commit range, the history of `main` and the checked-out tree in the required
-  gate's single job, and over every branch's history in the advisory scheduled
+  commit range (pull requests; worked out fail-closed by
+  `scripts/ci/gitleaks-pr-range.sh`, #5673), the history of `main` (pushes) and
+  the checked-out tree (both) in the required gate's single job, and over every
+  branch's history in the advisory scheduled
   sweep (#2852); and the Dockerfile uses `node:24.15-alpine`. The version
   literal is deliberately not repeated here — a copy of it is a second home a
   bump can miss.
@@ -1464,9 +1466,9 @@ Verified controls already present and intentionally preserved:
   commit, and roughly a third of this repository's 7,510 commits are merges, so
   a scan without `--diff-merges=first-parent` never looked at them — and a
   credential written into a file WHILE RESOLVING A CONFLICT exists only in the
-  merge commit. The workflow passes the flag on both patch scopes and adds a
-  tree scan, and `scripts/ci/gitleaks-selftest.sh` re-proves all three on every
-  run.
+  merge commit. `gitleaks-scan.sh` adds the flag to every git scan (#5673), the
+  gate adds a tree scan, and `scripts/ci/gitleaks-selftest.sh` re-proves all
+  three on every run.
 - CodeQL runs as advisory analysis through GitHub code scanning **default
   setup** (repository settings, no `codeql.yml`): languages `actions`,
   `javascript`, `javascript-typescript` and `typescript`, default query suite,

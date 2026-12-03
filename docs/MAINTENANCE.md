@@ -74,8 +74,9 @@ CI also runs independent static and container checks:
   code, and interpolated SQL reaching `$queryRawUnsafe`/`$executeRawUnsafe`.
   Each custom rule ships must-fail and must-pass fixtures in `.semgrep/tests/`,
   which the same job runs before the scan (#2686)
-- gitleaks in one pinned container over **three** scopes — the pull request's own
-  commits, the history of `main`, and the checked-out tree — preceded by
+- gitleaks in one pinned container over **three** scopes: the pull request's own
+  commits (on a pull request), the history of `main` (on every push; #5673 took
+  it off pull requests), and the checked-out tree (always). They are preceded by
   `scripts/ci/gitleaks-selftest.sh`, which plants a credential and proves the
   scanner still reports it. `Secret scan (gitleaks)` (#2686; **pending** as a
   required check, see `AGENTS.md` for the rollout order)
@@ -749,7 +750,7 @@ difference is the scope, not the scanner:
 | | `Secret scan (gitleaks)` | `Scheduled secret sweep` |
 | --- | --- | --- |
 | Runs on | every pull request and push | weekly, plus `workflow_dispatch` |
-| Scope | this pull request's commits, the history of `main`, the checked-out tree | **every** branch's history (`--all`), plus the tree |
+| Scope | on a pull request, the commits it adds; on a push, the history of `main`; the checked-out tree on both (#5673) | **every** branch's history (`--all`), plus the tree |
 | A finding | blocks the merge | opens a task; blocks nothing |
 | Branch protection | required context | no context at all — it has no `pull_request` or `push` trigger |
 
@@ -800,7 +801,7 @@ Run the sweep yourself, exactly as the scheduled job does:
 
 ```bash
 GITLEAKS_SCAN_LABEL="every branch's history" \
-GITLEAKS_LOG_OPTS="--diff-merges=first-parent --all" \
+GITLEAKS_LOG_OPTS="--all" \
   bash scripts/ci/gitleaks-scan.sh git
 ```
 

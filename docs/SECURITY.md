@@ -1269,3 +1269,17 @@ When reviewing observability dashboards or proxy access logs that are
 exported outside of the application process, confirm that the source
 also redacts these token-bearing path segments. The application-level
 redaction does not protect logs that the application does not emit.
+
+## Secret scanning in CI (#5673)
+
+What the required `Secret scan (gitleaks)` gate and the weekly sweep scan, on
+which event, and the commands that reproduce each scope locally, live in the
+root [`SECURITY.md`](../SECURITY.md#the-scheduled-sweep-is-a-different-job-with-a-different-remit),
+beside the other CI gates, so they have one home.
+
+In short: a pull request's run scans the commits that pull request adds, never
+the history of `main` again, and fails or falls back to the head's whole
+history when that range cannot be worked out
+(`scripts/ci/gitleaks-pr-range.sh`); every push scans the whole history of
+`main`; the weekly sweep scans every branch. Every event also scans the
+checked-out tree.
