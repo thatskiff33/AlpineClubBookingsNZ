@@ -1,7 +1,7 @@
 # File-size allowances for #5466 (PR #5647)
 
 file: src/lib/xero-inbound/credit-note-repairs.ts
-lines: 1037
+lines: 1045
 reason: the recount asks the one shared-note rule (`shared-note-owner.ts`)
   which payment counts the note being synced, reads an edit's note from its
   links on its own booking's payment (D1), decides that anchor too when its

@@ -188,14 +188,18 @@ export async function repairRefundedPaymentBusinessState(input: {
   const paymentIds =
     input.retryPaymentIds ??
     (anchorDecision === "recount" ? [...namedPaymentIds.filter((paymentId) => paymentId !== currentNoteAnchorPaymentId), currentNoteAnchorPaymentId!] : namedPaymentIds);
-  if (paymentIds.length === 0) {
-    // "follow-spills" names no payment (an anchor the sync named is recounted, and follows its own spills).
-    const spill = anchorDecision === "follow-spills" ? await recountAnchorSpillRecipients(currentNoteAnchorPaymentId!) : { unsettledPaymentIds: [] };
-    return { matchedPayments: 0, updatedPayments: 0, ...(spill.unsettledPaymentIds.length > 0 ? { unsettledPaymentIds: spill.unsettledPaymentIds } : {}) };
+  // "follow-spills" names no payment (an anchor the sync named is recounted, and follows its own spills): nothing is
+  // decided here, and the anchor's spill recipients are recounted at the end, after every send below.
+  const followsAnchorSpills = anchorDecision === "follow-spills";
+  if (paymentIds.length === 0 && !followsAnchorSpills) {
+    return {
+      matchedPayments: 0,
+      updatedPayments: 0,
+    };
   }
-  if (!input.retryPaymentIds) input.onRecount?.(paymentIds);
+  if (!input.retryPaymentIds && paymentIds.length > 0) input.onRecount?.(paymentIds);
 
-  const payments = await prisma.payment.findMany({
+  const payments = paymentIds.length === 0 ? [] : await prisma.payment.findMany({
     where: {
       id: {
         in: paymentIds,
@@ -214,7 +218,7 @@ export async function repairRefundedPaymentBusinessState(input: {
       booking: { select: { organiserSettled: true } },
     },
   });
-  if (payments.length === 0) return { matchedPayments: 0, updatedPayments: 0 };
+  if (payments.length === 0 && !followsAnchorSpills) return { matchedPayments: 0, updatedPayments: 0 };
 
   // #4449 (`INV-PAY-126`): what each payment's links record, less the note being synced (`decideLinkedRefundedTotalCents`),
   // read AFTER the payment rows, so a request paid back in between (#4215, `INV-PAY-118`) loses the claim below.
@@ -382,6 +386,10 @@ export async function repairRefundedPaymentBusinessState(input: {
   if (input.followSpills !== false && !input.retryPaymentIds) {
     const spillNoteIds = [...new Set([...linkedRefundedCentsByPaymentId.values()].flatMap((linked) => linked.spillNoteIds ?? []))];
     const spill = await recountSpillRecipients(spillNoteIds, paymentIds);
+    unsettledPaymentIds = [...new Set([...unsettledPaymentIds, ...spill.unsettledPaymentIds])];
+  }
+  if (followsAnchorSpills) {
+    const spill = await recountAnchorSpillRecipients(currentNoteAnchorPaymentId!);
     unsettledPaymentIds = [...new Set([...unsettledPaymentIds, ...spill.unsettledPaymentIds])];
   }
 
