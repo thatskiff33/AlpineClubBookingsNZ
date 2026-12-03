@@ -320,7 +320,7 @@ describe("membership queues show no rows after a failed read (#5361)", () => {
         }
         const isArchive = url.pathname === "/api/admin/member-lifecycle-action-requests";
         const row = isArchive ? archiveRequest(`a${page}`) : cancellationRequest(`c${page}`);
-        return { ok: true, json: async () => envelope([row], page, 100, isArchive ? 100 : 0) };
+        return { ok: true, json: async () => envelope([row], page, 100, isArchive ? 100 : 7) };
       }),
     );
   }
@@ -440,5 +440,45 @@ describe("membership queues show no rows after a failed read (#5361)", () => {
     // Try again succeeds, and the total comes back.
     fireEvent.click(within(screen.getByTestId(errorIds.cancellation)).getByRole("button", { name: "Try again" }));
     expect(await screen.findByText("100 requests")).toBeInTheDocument();
+  });
+
+  // PR #5658 review: the header's summary states a queue's count only while
+  // that queue's read stands; a failed read is neither a count nor "none".
+  const summary = () => screen.getByRole("heading", { name: "Requests" }).parentElement as HTMLElement;
+
+  it("the header says nothing is waiting only when both queues have been read", async () => {
+    serve(() => true);
+    render(<MembershipCancellationsPage />);
+    await screen.findByTestId(errorIds.cancellation);
+    await screen.findByTestId(errorIds.archive);
+
+    expect(screen.queryByText(/No membership lifecycle requests awaiting review/)).not.toBeInTheDocument();
+    expect(summary()).not.toHaveTextContent(/awaiting review/);
+    expect(summary()).not.toHaveTextContent(/Loading/);
+  });
+
+  it("the header states only the queue that was read, and not a failed queue's last count", async () => {
+    serve((readPath, _page, read) => readPath === "/api/admin/membership-cancellation-requests" && read > 1);
+    render(<MembershipCancellationsPage />);
+    await waitFor(() => expect(summary()).toHaveTextContent("7 cancellation requests and 100 archive requests awaiting review"));
+
+    // The next filter's read fails: the 7 from the Open filter's read goes,
+    // and the archive queue's 100 stays, without implying the other is empty.
+    fireEvent.change(screen.getByLabelText("Filter requests"), { target: { value: "COMPLETED" } });
+    await screen.findByTestId(errorIds.cancellation);
+    expect(summary()).toHaveTextContent("100 archive requests awaiting review");
+    expect(summary()).not.toHaveTextContent(/cancellation request/);
+    expect(summary()).not.toHaveTextContent(/No membership lifecycle/);
+  });
+
+  it("the header drops a failed archive queue's count and does not say the other is empty", async () => {
+    serve((readPath, _page, read) => readPath === "/api/admin/member-lifecycle-action-requests" && read > 1);
+    render(<MembershipCancellationsPage />);
+    await waitFor(() => expect(summary()).toHaveTextContent("7 cancellation requests and 100 archive requests awaiting review"));
+
+    fireEvent.click(screen.getByRole("button", { name: "Refresh membership lifecycle requests" }));
+    await screen.findByTestId(errorIds.archive);
+    expect(summary()).toHaveTextContent("7 cancellation requests awaiting review");
+    expect(summary()).not.toHaveTextContent(/archive request/);
   });
 });

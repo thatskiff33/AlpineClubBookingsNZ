@@ -184,6 +184,27 @@ describe("MaintenanceQueueSection paging", () => {
     expect(fetches.pages()).toEqual(["1", "2", "2"]);
   });
 
+  it("states the outstanding count only while the read stands, not beside a failed read (PR #5658 review)", async () => {
+    let fail = false;
+    installFetch((url) =>
+      fail
+        ? jsonResponse({ error: "The queue is unavailable." }, 503)
+        : envelope([report(`r-${pageOf(url)}`, `Fault ${pageOf(url)}`)], pageOf(url), 40),
+    );
+    render(<MaintenanceQueueSection />);
+    expect(await screen.findByText("40 still to deal with across all lodges.")).toBeInTheDocument();
+
+    fail = true;
+    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+    await screen.findByTestId("maintenance-queue-load-error");
+    expect(screen.queryByText(/still to deal with/)).not.toBeInTheDocument();
+    expect(screen.getByText("Faults members and lodge visitors have reported.")).toBeInTheDocument();
+
+    fail = false;
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("40 still to deal with across all lodges.")).toBeInTheDocument();
+  });
+
   it("says the role cannot view the list for a bare 403, never the word Forbidden", async () => {
     installFetch(() => jsonResponse({ error: "Forbidden" }, 403));
     render(<MaintenanceQueueSection />);

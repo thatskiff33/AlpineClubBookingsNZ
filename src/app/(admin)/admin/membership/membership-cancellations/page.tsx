@@ -417,9 +417,14 @@ function MembershipCancellationRequests() {
   } | null>(null);
   const [notifyDialogOpen, setNotifyDialogOpen] = useState(false);
 
+  // A queue's count is stated only while its read for this view stands. One
+  // that failed, or has not yet returned, is neither a count nor "none".
+  const cancellationKnown = cancellationPage.total !== null && !cancellationPage.loadError;
+  const archiveKnown = archivePage.total !== null && !archivePage.loadError;
+  const anyFailed = Boolean(cancellationPage.loadError || archivePage.loadError);
   const pendingSummary = useMemo(() => {
-    const cancellationCount = data?.pendingCount ?? 0;
-    const archiveCount = archiveData?.pendingCount ?? 0;
+    const cancellationCount = cancellationKnown ? (data?.pendingCount ?? 0) : 0;
+    const archiveCount = archiveKnown ? (archiveData?.pendingCount ?? 0) : 0;
     const parts = [
       cancellationCount > 0
         ? `${cancellationCount} cancellation request${
@@ -431,12 +436,12 @@ function MembershipCancellationRequests() {
         : null,
     ].filter(Boolean);
 
-    if (parts.length === 0) {
+    if (parts.length > 0) return `${parts.join(" and ")} awaiting review`;
+    if (cancellationKnown && archiveKnown) {
       return "No membership lifecycle requests awaiting review";
     }
-
-    return `${parts.join(" and ")} awaiting review`;
-  }, [archiveData?.pendingCount, data?.pendingCount]);
+    return anyFailed ? null : "Loading membership lifecycle requests";
+  }, [anyFailed, archiveData?.pendingCount, archiveKnown, cancellationKnown, data?.pendingCount]);
 
   const queueParams = new URLSearchParams(searchParams.toString());
   for (const key of QUEUE_SEARCH_KEYS) queueParams.delete(key);
@@ -815,7 +820,12 @@ function MembershipCancellationRequests() {
         <CardContent>
           {/* #5361: a failed read is said in place of the rows, with Try again. */}
           {archivePage.loadError && (
-            <AdminLoadError title="Archive requests could not be loaded" message={archivePage.loadError} onRetry={() => loadArchiveRequests()} data-testid="archive-requests-load-error" />
+            <AdminLoadError
+              title="Archive requests could not be loaded"
+              message={archivePage.loadError}
+              onRetry={() => loadArchiveRequests()}
+              data-testid="archive-requests-load-error"
+            />
           )}
 
           {!archivePage.loadError && archiveLoading && (
@@ -972,7 +982,12 @@ function MembershipCancellationRequests() {
         <CardContent>
           {/* #5361: as the archive queue above. */}
           {cancellationPage.loadError && (
-            <AdminLoadError title="Cancellation requests could not be loaded" message={cancellationPage.loadError} onRetry={() => loadRequests()} data-testid="cancellation-requests-load-error" />
+            <AdminLoadError
+              title="Cancellation requests could not be loaded"
+              message={cancellationPage.loadError}
+              onRetry={() => loadRequests()}
+              data-testid="cancellation-requests-load-error"
+            />
           )}
 
           {!cancellationPage.loadError && loading && (

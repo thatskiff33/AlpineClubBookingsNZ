@@ -21,14 +21,14 @@ reason: the admin-initiated queue's failed-read branch has to sit in the list
   chain it guards, before its loading and empty branches.
 
 file: src/app/(admin)/admin/membership/membership-cancellations/page.tsx
-lines: 1303
+lines: 1318
 reason: the cancellation and archive queues each gain a failed-read branch with
   Try again beside their own loading and empty branches, so one queue's read
   no longer clears the other's error; the shared component holds the markup,
   and splitting the page is a refactor of its own.
 
 function: src/app/(admin)/admin/membership/membership-cancellations/page.tsx#MembershipCancellationRequests
-lines: 940
+lines: 955
 reason: each queue's failed-read branch has to sit in the list chain it
   guards, before its loading and empty branches.
 
@@ -41,3 +41,14 @@ function: src/components/admin/booking-requests/booking-change-requests-panel.ts
 lines: 564
 reason: the failed-read branch has to sit in the list chain it guards, before
   the panel's loading and empty branches.
+
+file: src/app/(admin)/admin/membership/member-applications/page.tsx
+lines: 897
+reason: the failed-read branch replaces the page's own alert region and sits in
+  the list chain it guards, and the pending count is shown only while a read
+  stands; splitting the page is a refactor of its own.
+
+function: src/app/(admin)/admin/membership/member-applications/page.tsx#MemberApplicationsPage
+lines: 724
+reason: the failed-read branch and the gated pending count belong inside the
+  page's own render, beside the list chain they guard.

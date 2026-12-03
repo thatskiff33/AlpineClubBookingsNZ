@@ -188,7 +188,8 @@ export default function MemberApplicationsPage() {
   });
   const { page, setPage, receive, fail, beginLoad, loadError } = queuePage;
   const [applications, setApplications] = useState<ApplicationRecord[]>([]);
-  const [pendingCount, setPendingCount] = useState(0);
+  // `null` until a read has returned: 0 is a count, not "not read yet".
+  const [pendingCount, setPendingCount] = useState<number | null>(null);
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [replacementQueries, setReplacementQueries] = useState<Record<string, string>>({});
   const [replacementResults, setReplacementResults] = useState<Record<string, MemberSearchResult[]>>({});
@@ -613,9 +614,11 @@ export default function MemberApplicationsPage() {
           <h1 className="text-3xl font-bold tracking-tight text-foreground">
             {getAdminPage("member-applications").label}
           </h1>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Pending committee review: <strong>{pendingCount}</strong>
-          </p>
+          {pendingCount === null || loadError ? null : (
+            <p className="mt-1 text-sm text-muted-foreground">
+              Pending committee review: <strong>{pendingCount}</strong>
+            </p>
+          )}
         </div>
 
         <div className="flex flex-wrap gap-2">
@@ -653,7 +656,12 @@ export default function MemberApplicationsPage() {
 
       {/* #5361: a failed read is said in place of the rows, with Try again. */}
       {loadError ? (
-        <AdminLoadError title="Member applications could not be loaded" message={loadError} onRetry={() => loadApplications()} data-testid="applications-load-error" />
+        <AdminLoadError
+          title="Member applications could not be loaded"
+          message={loadError}
+          onRetry={() => loadApplications()}
+          data-testid="applications-load-error"
+        />
       ) : loading ? (
         <Card>
           <CardContent className="pt-6 text-sm text-muted-foreground">

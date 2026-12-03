@@ -743,4 +743,37 @@ describe("MemberApplicationsPage paging (#4960)", () => {
     expect(screen.queryByText(/Applications are unavailable\./)).toBeNull();
     expect(secondPageReads).toBe(2);
   });
+
+  // PR #5658 review: the pending count is stated only while a read stands.
+  it("states the pending count only while the read stands, never 0 for a read that failed", async () => {
+    let reads = 0;
+    fetchMock.mockImplementation(async (input: string) => {
+      const url = new URL(input, "http://localhost");
+      if (url.pathname !== "/api/admin/member-applications") {
+        return { ok: true, json: async () => ({}) };
+      }
+      reads += 1;
+      const page = Number(url.searchParams.get("page"));
+      if (reads === 1) {
+        return { ok: false, status: 503, json: async () => ({ error: "Applications are unavailable." }) };
+      }
+      const applications = [
+        baseApplication({ id: `app-${page}`, applicantFirstName: `Applicant${page}x0`, status: "PENDING_ADMIN" }),
+      ];
+      return {
+        ok: true,
+        json: async () => ({ applications, pendingCount: 100, page, pageSize: 25, total: 100, totalPages: 4 }),
+      };
+    });
+    render(<MemberApplicationsPage />);
+
+    // The first read failed: no "0" stands in for a count nobody has read.
+    await screen.findByText(/Applications are unavailable\.|Could not load member applications\./);
+    const pendingLine = (_text: string, element: Element | null) =>
+      element?.tagName === "P" && /^Pending committee review:/.test(element.textContent ?? "");
+    expect(screen.queryByText(pendingLine)).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText(pendingLine)).toHaveTextContent("Pending committee review: 100");
+  });
 });

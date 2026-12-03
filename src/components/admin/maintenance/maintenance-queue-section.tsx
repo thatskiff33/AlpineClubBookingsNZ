@@ -346,7 +346,7 @@ export function MaintenanceQueueSection() {
         <CardHeader>
           <CardTitle headingLevel={2}>Reported faults</CardTitle>
           <CardDescription>
-            {payload
+            {payload && !queuePage.loadError
               ? `${payload.outstandingCount} still to deal with across all lodges.`
               : "Faults members and lodge visitors have reported."}
           </CardDescription>

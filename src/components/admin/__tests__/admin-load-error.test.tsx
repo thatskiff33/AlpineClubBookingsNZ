@@ -121,4 +121,35 @@ describe("AdminLoadError retry", () => {
     unmount();
     expect(document.body).toHaveFocus();
   });
+
+  it("moves nothing when the alert goes after a retry that failed", async () => {
+    const read = deferred();
+    function StillFailing({ shown }: { shown: boolean }) {
+      return (
+        <main>
+          {shown ? (
+            <AdminLoadError
+              title="Things could not be loaded"
+              message="Because."
+              onRetry={() => read.promise}
+            />
+          ) : null}
+        </main>
+      );
+    }
+    const { rerender } = render(<StillFailing shown />);
+    const button = screen.getByRole("button", { name: "Try again" });
+    button.focus();
+    fireEvent.click(button);
+    await act(async () => { read.settle(); await read.promise; });
+    expect(screen.getByRole("status")).toHaveTextContent("Still could not be loaded.");
+
+    // The officer clicks blank page: focus goes to the body. The alert then
+    // goes (a page change), and no retry succeeded, so focus is not pulled.
+    button.blur();
+    expect(document.body).toHaveFocus();
+    rerender(<StillFailing shown={false} />);
+    expect(document.body).toHaveFocus();
+    expect(screen.getByRole("main")).not.toHaveFocus();
+  });
 });

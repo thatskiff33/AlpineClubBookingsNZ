@@ -578,7 +578,12 @@ export function PolicyExceptionRequestsPanel({
 
         {/* #5361: a failed read is said in place of the rows, with Try again. */}
         {queuePage.loadError ? (
-          <AdminLoadError title="Booking-policy exceptions could not be loaded" message={queuePage.loadError} onRetry={() => fetchItems()} data-testid="policy-exceptions-load-error" />
+          <AdminLoadError
+            title="Booking-policy exceptions could not be loaded"
+            message={queuePage.loadError}
+            onRetry={() => fetchItems()}
+            data-testid="policy-exceptions-load-error"
+          />
         ) : loading || shownItems === null ? (
           <div className="py-8 text-center">Loading...</div>
         ) : shownItems.length === 0 ? (

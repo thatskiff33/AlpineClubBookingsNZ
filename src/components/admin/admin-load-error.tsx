@@ -33,7 +33,8 @@ import { captureFocusReturn, returnFocus, type FocusReturnAnchor } from "@/hooks
  * leave a keyboard or screen-reader user on `<body>` (#5361, PR #5658 review).
  * So the click records where focus was, as every in-place action does
  * (`captureFocusReturn`), and the unmount hands it back through `returnFocus`:
- * to the section or main region around the button, since the button is gone.
+ * to the control if it is still there, else the nearest section or region
+ * around the button, else the main region.
  * `returnFocus` moves nothing when focus is anywhere else, so a page that
  * placed focus itself, or a user who moved on, is left alone.
  */
@@ -67,6 +68,13 @@ export function AdminLoadError({
     },
     [],
   );
+  // A retry that failed has nothing to hand focus back for: the alert is still
+  // here, and a later unmount (a page change) is not the retry's success. This
+  // is an effect on the failed state, not a line in `handleRetry`'s `finally`,
+  // which would also run when a success is about to unmount the alert.
+  useEffect(() => {
+    if (retry === "failed") anchorRef.current = null;
+  }, [retry]);
 
   async function handleRetry() {
     if (running) return;
