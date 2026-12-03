@@ -123,14 +123,35 @@ ENV RELEASE_ID=$RELEASE_ID
 ARG NODE_OPTIONS=""
 
 RUN pnpm exec prisma generate
+
+# Skip Next's own type check during `next build` (#5675). OFF by default: empty,
+# so the published image, the image security gate, `Production build` and every
+# build an adopter runs type check exactly as before. Only the exact value `1`
+# turns it on (`next.config.ts` then sets `typescript.ignoreBuildErrors`, which
+# prints "Skipping validation of types"); `true`, `yes` or a stray space leave
+# the check on. It is for the E2E test image alone (.github/workflows/e2e.yml),
+# whose type check repeats what the required `Typecheck` and `Production build`
+# jobs already prove. Why, and what was measured:
+# docs/E2E_PLAYWRIGHT.md, "The test image skips Next's type check (#5675)".
+#
+# Declared here, directly before the build step, on purpose: Docker counts an
+# ARG as an input of every RUN after it, so every layer before this line has the
+# same cache key whether the argument is set or not. (The test image's builds
+# already differ from the published image's earlier than this, in
+# GIT_COMMIT_SHA and KNOWLEDGE_BUNDLE_OBSERVED_AT, which only the publish build
+# passes.) Not mapped from `.env` or `docker-compose.yml`, and not documented as
+# a deployment setting, because a deployment should never set it. Like
+# NODE_OPTIONS above, an ARG reaches the RUN as an environment variable with no
+# ENV needed, and the runner stage, which is what ships, never sees it.
+ARG SKIP_BUILD_TYPECHECK=""
 # `.next/cache` is a BuildKit cache mount so Turbopack's build cache
 # (`.next/cache/turbopack`, on by default since Next 16.3) carries from one
 # build to the next instead of starting cold in a fresh layer. A rebuild on the
-# same machine reuses it. CI carries only the type checker's `.tsbuildinfo`
-# between runners (scripts/ci/next-build-cache.sh, #5675), not Turbopack's
-# cache. `sharing=locked` keeps two concurrent builds
-# from writing it at once. Nothing in the mount reaches the image: the runner
-# stage copies only `.next/standalone` and `.next/static`.
+# same machine reuses it. CI carries nothing between runners: a hosted runner
+# builds with an empty mount (docs/E2E_PLAYWRIGHT.md, #5675). `sharing=locked`
+# keeps two concurrent builds from writing it at once. Nothing in the mount
+# reaches the image: the runner stage copies only `.next/standalone` and
+# `.next/static`.
 RUN --mount=type=cache,id=tacbookings-next-build,target=/app/.next/cache,sharing=locked \
   pnpm run build
 

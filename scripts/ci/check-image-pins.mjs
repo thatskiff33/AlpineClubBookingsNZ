@@ -29,8 +29,6 @@ export function shellImagePinProblems(source) {
     // These app inputs are validated by the deploy's first-party image contract.
     if (["APP_IMAGE", "MIGRATE_IMAGE"].includes(name) && /^"\$\{(?:APP_IMAGE|MIGRATE_IMAGE):-\}"\s*$/.test(assignment)) continue;
     if (["APP_IMAGE", "MIGRATE_IMAGE"].includes(name) && assignment === ('"${GHCR_' + name + '_REPOSITORY}:${RESOLVED_REF}"')) continue;
-    // next-build-cache reads the already pinned Dockerfile base, never a tag.
-    if (name === "BASE_IMAGE" && assignment === '"$(sed -n \'s/^FROM \\([^ ]*\\) AS base$/\\1/p\' Dockerfile)"') continue;
     const value = tokenizeShellCommands(assignment)[0]?.[0]?.text;
     checkReference(value, `${name} assignment`, problems);
   }

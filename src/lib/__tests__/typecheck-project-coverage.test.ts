@@ -8,6 +8,7 @@ import {
   isProductionFile,
   isRatchetExcludedTestFile,
 } from "../../../scripts/lib/file-size-budget";
+import { escapeRegExp } from "@/lib/escape-regexp";
 import { AST_CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
 
 /**
@@ -331,6 +332,54 @@ function trackedFiles(): string[] {
     .filter(Boolean);
 }
 
+/**
+ * The Docker build context's exclusions, read from `.dockerignore` itself
+ * (#5675). Patterns are anchored at the repository root and a directory's
+ * exclusion covers everything under it; `*` and `?` stay inside one path
+ * segment, `**` crosses segments (`**` plus a slash stands for zero or more
+ * directories, so a pattern such as `**` plus `/foo` also matches a root `foo`),
+ * and a later `!` line re-includes. That is the subset of Docker's rules this
+ * file uses; a pattern outside it, including one that starts with a dot and a
+ * slash, throws so the reader cannot quietly stop matching.
+ * `source` is `.dockerignore`'s text, a parameter so the reader can be tested.
+ */
+function dockerIgnoreMatcher(
+  source = readFileSync(path.join(ROOT, ".dockerignore"), "utf8"),
+): (file: string) => boolean {
+  const rules = source
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line !== "" && !line.startsWith("#"))
+    .map((line) => {
+      const negated = line.startsWith("!");
+      const pattern = (negated ? line.slice(1) : line).replace(/^\/+|\/+$/g, "");
+      if (/[\\[\]{}()+^$|]/.test(pattern) || pattern.startsWith("./")) {
+        throw new Error(`.dockerignore pattern outside the supported subset: ${line}`);
+      }
+      // Every literal run goes through the one escaper (INV-SSOT); only `*` and `?` become wildcards.
+      const segment = (part: string) =>
+        part
+          .split(/([*?])/)
+          .map((piece) => (piece === "*" ? "[^/]*" : piece === "?" ? "[^/]" : escapeRegExp(piece)))
+          .join("");
+      const regexSource = pattern
+        .split("**/")
+        .map((chunk) => chunk.split("**").map(segment).join(".*"))
+        .join("(?:.*/)?");
+      return { negated, regex: new RegExp(`^${regexSource}$`) };
+    });
+  return (file) => {
+    const parts = file.split("/");
+    let excluded = false;
+    for (const { negated, regex } of rules) {
+      // The file itself, or any directory above it, matching excludes it.
+      const hit = parts.some((_, index) => regex.test(parts.slice(0, index + 1).join("/")));
+      if (hit) excluded = !negated;
+    }
+    return excluded;
+  };
+}
+
 function isVitestTestFile(file: string): boolean {
   return /\.(?:test|spec)\.(?:[cm]?[jt]sx?)$/.test(file);
 }
@@ -476,7 +525,11 @@ describe("typecheck project coverage", () => {
 
   // A whole TypeScript program over every production root: 29s alone under
   // `--coverage` on a 2-CPU sandbox, and over 30s on main's coverage shards.
-  it("keeps ratchet-excluded test paths out of the production source graph", () => {
+  // Built once and shared by the cases below.
+  let moduleGraph: ts.Program | undefined;
+  let fullAppGraph: ts.Program | undefined;
+  const appModuleGraph = (): ts.Program => {
+    if (moduleGraph !== undefined) return moduleGraph;
     const productionRoots = tracked
       .filter(isProductionFile)
       .map((file) => path.join(ROOT, file));
@@ -495,12 +548,35 @@ describe("typecheck project coverage", () => {
     expect(graphOptions.allowJs).toBe(true);
     expect(graphOptions.checkJs).toBe(false);
 
-    const program = ts.createProgram({
+    moduleGraph = ts.createProgram({
       rootNames: productionRoots,
       options: graphOptions,
       projectReferences: app.projectReferences,
     });
-    const importedTestPaths = program
+    return moduleGraph;
+  };
+  // The same graph widened to every root `tsconfig.json` lists (`scripts/`,
+  // `prisma/`, root files), which the size ratchet's `src/` roots leave out.
+  // `oldProgram` reuses the parsed files, so this costs a fraction of the first.
+  const wholeAppGraph = (): ts.Program => {
+    if (fullAppGraph !== undefined) return fullAppGraph;
+    const first = appModuleGraph();
+    fullAppGraph = ts.createProgram({
+      rootNames: [
+        ...new Set([
+          ...first.getRootFileNames(),
+          ...[...app.files].map((file) => path.join(ROOT, file)),
+        ]),
+      ],
+      options: first.getCompilerOptions(),
+      projectReferences: app.projectReferences,
+      oldProgram: first,
+    });
+    return fullAppGraph;
+  };
+
+  it("keeps ratchet-excluded test paths out of the production source graph", () => {
+    const importedTestPaths = appModuleGraph()
       .getSourceFiles()
       .map((sourceFile) => repoRelative(sourceFile.fileName))
       .filter(isRatchetExcludedTestFile)
@@ -510,6 +586,43 @@ describe("typecheck project coverage", () => {
       importedTestPaths,
       "production app roots import these test-path modules, but the file-size ratchet excludes them from production debt",
     ).toEqual([]);
+  }, AST_CENSUS_TIMEOUT_MS);
+
+  // #5675: the E2E test image's `next build` skips Next's own type check, so
+  // the required `Typecheck` and `Production build` jobs, which run in a full
+  // checkout, are the only place the app project's types are checked before a
+  // merge. The Docker build context leaves paths out (`.dockerignore`), and an
+  // app file that needs one of them type checks in the checkout and fails in the
+  // image build (#4466 was exactly this). So the app program may hold no tracked
+  // file, root or imported, under a path the context excludes.
+  it("keeps every file of the app project's program inside the Docker build context", () => {
+    const excluded = dockerIgnoreMatcher();
+    const trackedSet = new Set(tracked);
+    const outside = wholeAppGraph()
+      .getSourceFiles()
+      .map((sourceFile) => repoRelative(sourceFile.fileName))
+      // Generated or installed files (`.next/types`, `node_modules`) are not
+      // tracked, and the build produces its own inside the context.
+      .filter((file) => trackedSet.has(file) && excluded(file))
+      .sort();
+
+    expect(
+      outside,
+      "these files are in the app project's program but the Docker build context excludes them, so the type check the test image skips would fail there (#4466)",
+    ).toEqual([]);
+    // The reader is not vacuous: it excludes what `.dockerignore` names today.
+    expect(excluded("e2e/helpers/modules.ts")).toBe(true);
+    expect(excluded("playwright.config.ts")).toBe(true);
+    expect(excluded("scripts/e2e-contracts/axe.ts")).toBe(true);
+    expect(excluded(".env.local")).toBe(true);
+    expect(excluded(".env.example")).toBe(false);
+    expect(excluded("src/lib/club-time.ts")).toBe(false);
+    // `**/` is zero or more directories, so a root name is excluded too; a longer name is not.
+    const anywhere = dockerIgnoreMatcher("**/fixtures\n");
+    for (const file of ["fixtures/a.ts", "a/fixtures/b.ts", "a/b/fixtures"]) expect(anywhere(file), file).toBe(true);
+    for (const file of ["fixtures-extra/a.ts", "a/myfixtures/b.ts", "src/lib/a.ts"]) expect(anywhere(file), file).toBe(false);
+    // A leading `./` is not cleaned the way Docker cleans it, so it is refused rather than silently never matching.
+    expect(() => dockerIgnoreMatcher("./e2e\n")).toThrow(/outside the supported subset/);
   }, AST_CENSUS_TIMEOUT_MS);
 
   it("names every JavaScript Vitest test, and keeps each out of every project", () => {

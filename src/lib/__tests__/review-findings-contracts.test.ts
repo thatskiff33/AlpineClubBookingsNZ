@@ -1639,7 +1639,8 @@ describe("review finding source/schema contracts", () => {
     // The step this one replaced also asserted, incidentally, that `verify`
     // RUNS Typecheck at all — and that was the only assertion in the tree doing
     // so. Kept, because losing it here is how it would go unnoticed: `next
-    // build` type-checks the app project on its own (no `ignoreBuildErrors`),
+    // build` type-checks the app project on its own (no `ignoreBuildErrors`,
+    // except the E2E test image's build, which skips it on purpose: #5675),
     // so deleting this step would still fail on an app error. What would vanish
     // silently is `tsconfig.test.json` and `tsconfig.e2e.json`, the two
     // projects the build never reads — which is precisely the gap #2875 was

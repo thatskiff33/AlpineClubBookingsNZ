@@ -174,11 +174,16 @@ describe("verify's typecheck, lint and build jobs (#4425)", () => {
     expect(job["continue-on-error"]).toBeUndefined();
     expect(job.strategy).toBeUndefined();
     expect(job.env).toEqual(workflow.jobs.verify.env);
-    const step = job.steps.find((item) => item.run === command);
+    // #5675: `Production build`'s step also proves from the build's log that the type check ran, so its `run` is
+    // the build command piped through `tee` plus the check: it has a line that starts with the command. Every other
+    // job's step stays exactly the command, so `pnpm run lint || true` still fails here.
+    const runs = (item) => (id === "build" ? (item.run ?? "").split("\n").some((line) => line === command || line.startsWith(`${command} `)) : item.run === command);
+    const step = job.steps.find(runs);
     expect(step, command).toBeDefined();
     expect(step.if).toBeUndefined();
     expect(step["continue-on-error"]).toBeUndefined();
-    expect(workflow.jobs.verify.steps.some((item) => item.run === command)).toBe(false);
+    // `verify` must not run it too, however it is written.
+    expect(workflow.jobs.verify.steps.some((item) => (item.run ?? "").split("\n").some((line) => line === command || line.startsWith(`${command} `)))).toBe(false);
   });
 
   // #4752: the test project's tsc program measured 9.0 GB on main, so an 8 GB

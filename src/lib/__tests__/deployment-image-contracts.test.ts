@@ -837,7 +837,9 @@ describe("deployment image contracts", () => {
         expect(start, `the ${jobId} job is missing`).toBeGreaterThan(-1);
         const rest = workflow.slice(start + 1).search(/\n {2}[a-z][a-z0-9-]*:\n/);
         const job = directivesOnly(workflow.slice(start, start + 1 + rest));
-        expect(job, `the ${jobId} job no longer runs \`${step}\``).toContain(step);
+        // #5675: the build job's step pipes the command through `tee` (to prove from its log that the type
+        // check ran), so it is no longer the whole line; the command itself is still there.
+        expect(job, `the ${jobId} job no longer runs \`${step}\``).toContain(jobId === "build" ? "pnpm run build" : step);
         expect(verify, `verify runs \`${step}\` as well as its own job`).not.toContain(step);
       }
     });
