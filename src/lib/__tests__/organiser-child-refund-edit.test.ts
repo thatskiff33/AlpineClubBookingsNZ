@@ -133,7 +133,7 @@ describe("an organiser child's reduction at the edit door (#3653)", () => {
   });
 
   it("MUTATION (#5212): the child's own mirror holds no Stripe intent, and the refund is still the organiser's card's", async () => {
-    // Drop `paidByOrganiserCard` from `editRefundHasCardToReturnTo` and this
+    // Drop `paidByOrganiserCard` from `bookingHasCardToRefund` and this
     // reduction is handed to the treasurer although the combined payment can refund it.
     const booking = child();
     expect(booking.payment?.stripePaymentIntentId).toBeNull();

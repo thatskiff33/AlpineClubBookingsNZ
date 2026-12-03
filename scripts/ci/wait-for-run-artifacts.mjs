@@ -1,6 +1,17 @@
 import { performance } from "node:perf_hooks";
 
-import { UPSTREAM_JOB_NAME, assertUpstreamSucceeded, getAttemptJobs, getRunApiJson, parseMaxWaitMinutes } from "./require-test-shards.mjs";
+import {
+  JOB_COMPLETED,
+  STARTED_STATUSES,
+  UPSTREAM_JOB_NAME,
+  assertUpstreamSucceeded,
+  findJob,
+  getAttemptJobs,
+  getRunApiJson,
+  nextPollDelayMs,
+  parseMaxWaitMinutes,
+  retryTransientApiFailure,
+} from "./require-test-shards.mjs";
 import { isMainModule } from "../lib/is-main-module.mjs";
 
 // #4397: lets a REQUIRED job use another job's output without a `needs:`
@@ -12,8 +23,9 @@ import { isMainModule } from "../lib/is-main-module.mjs";
 // job ends in anything but success, or when the wait times out. Doing their
 // own shard of the suite afterwards, instead of a separate idle gate job,
 // halved the runner-minutes a pull request holds (run 40248216639 queued its
-// runners 25 minutes behind two polling gates).
-const POLL_INTERVAL_MS = 15_000;
+// runners 25 minutes behind two polling gates). It polls on the shard gate's
+// schedule (`waitingGatePollIntervalMs`, #5362): each e2e run has two of these
+// waits, and each poll can make two calls against the shared token budget.
 const DEFAULT_MAX_WAIT_MS = 45 * 60_000;
 
 /** `--artifact <name>` and `--upstream <job name>` (both repeatable), `--max-wait-minutes <n>`. */
@@ -48,8 +60,20 @@ export function classifyArtifactWait({ artifacts, jobs, wanted, upstream }) {
   assertUpstreamSucceeded(jobs, upstream);
   const present = new Set(artifacts.filter((item) => item && item.expired !== true).map((item) => item.name));
   const missing = wanted.filter((name) => !present.has(name));
-  const upstreamDone = upstream.length > 0 && upstream.every((name) => jobs.find((item) => item?.name === name)?.status === "completed");
+  const upstreamDone = upstream.length > 0 && upstream.every((name) => findJob(jobs, name)?.status === JOB_COMPLETED);
   return { missing, upstreamDone };
+}
+
+/**
+ * #5362: whether this run can hold a wanted artifact yet. The named upstream
+ * jobs are the ones that upload them (the workflow tests pin that), and none
+ * can upload before it starts, so while every one is still queued or not yet
+ * listed the artifacts read cannot change the outcome and is skipped. With no
+ * upstream named, nothing is known, so the read always happens.
+ */
+export function artifactsCanExist(jobs, upstream) {
+  if (upstream.length === 0) return true;
+  return upstream.some((name) => STARTED_STATUSES.includes(findJob(jobs, name)?.status));
 }
 
 async function getRunArtifacts(context) {
@@ -66,20 +90,25 @@ export async function waitForRunArtifacts({
   maxWaitMs = DEFAULT_MAX_WAIT_MS,
   now = () => performance.now(),
   sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-  intervalMs = POLL_INTERVAL_MS,
+  pollIntervalMs,
+  onRetry,
 }) {
   const start = now();
+  // #5362: a transient API failure is retried, within this wait only.
+  const retry = { now, sleep, deadline: start + maxWaitMs, onRetry };
   let missingAfterUpstreamDone = 0;
   while (true) {
     // Jobs first: an artifact uploaded before its job finished is then
     // listed by the time the artifacts are read.
-    const jobs = await loadJobs();
-    const { missing, upstreamDone } = classifyArtifactWait({ artifacts: await loadArtifacts(), jobs, wanted, upstream });
+    const jobs = await retryTransientApiFailure(loadJobs, retry);
+    if (!Array.isArray(jobs)) throw new Error("GitHub returned no jobs array");
+    const artifacts = artifactsCanExist(jobs, upstream) ? await retryTransientApiFailure(loadArtifacts, retry) : [];
+    const { missing, upstreamDone } = classifyArtifactWait({ artifacts, jobs, wanted, upstream });
     if (missing.length === 0) return;
     missingAfterUpstreamDone = upstreamDone ? missingAfterUpstreamDone + 1 : 0;
     if (missingAfterUpstreamDone >= 2) throw new Error(`Every upstream job finished but ${missing.join(", ")} never appeared`);
     if (now() - start >= maxWaitMs) throw new Error(`Timed out waiting for artifacts: ${missing.join(", ")}`);
-    await sleep(intervalMs);
+    await sleep(nextPollDelayMs({ elapsedMs: now() - start, remainingMs: start + maxWaitMs - now(), pollIntervalMs }));
   }
 }
 

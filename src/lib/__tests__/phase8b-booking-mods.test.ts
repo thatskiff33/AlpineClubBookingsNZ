@@ -204,6 +204,8 @@ vi.mock("@/lib/payment-transactions", () => ({
   lockPaymentForRefundedTotal: vi.fn(),
   upsertPaymentIntentTransaction: (...args: unknown[]) =>
     mockUpsertPaymentIntentTransaction(...args),
+  // #5290 (PR #5650 review): the raise's intentless-row writer; the realdb suites prove what it writes.
+  seedUnevidencedCardCapture: vi.fn(async () => null),
 }));
 vi.mock("@/lib/audit", () => ({ logAudit: vi.fn() }));
 vi.mock("@/lib/email", () => ({
@@ -2684,6 +2686,7 @@ describe("DELETE /api/bookings/[id]/guests/[guestId]", () => {
       undefined,
       expect.anything(),
       "p1",
+      expect.anything(), // #5290: the edit's journal context
     );
   });
 

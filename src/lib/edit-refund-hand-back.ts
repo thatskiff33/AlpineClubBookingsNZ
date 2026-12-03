@@ -27,6 +27,8 @@ import { bankTransferRefundPayee, type BankTransferRefundPayee } from "@/lib/gro
 import { GroupCancelInProgressError, groupCancelInProgress } from "@/lib/group-cancel-in-progress";
 import { disputedEditRefundHandBackReason, editRefundHandBackReason, refundRequestHandBackReason } from "@/lib/manual-refund-task-copy";
 import { paymentDisputedCaptureCents, type HoldingDispute } from "@/lib/stripe-dispute-hold";
+import { bookingNoCardRefundAtRaiseContext, noCardRefundAtRaiseContext } from "@/lib/hand-back-no-card-refund-at-raise";
+import { seedUnevidencedCardCapture } from "@/lib/payment-transactions";
 
 /**
  * #3827 (owner decision D-3813-6, `INV-PAY-117`): AN EDIT'S REFUND THAT THE
@@ -52,7 +54,7 @@ import { paymentDisputedCaptureCents, type HoldingDispute } from "@/lib/stripe-d
  * not the card's to return (`hasSucceededPayment`, the same test that decides
  * whether a Stripe refund runs): it was not captured through Stripe, or
  * (#5212, `INV-PAY-160`) it was a card payment Stripe holds no intent for
- * (`editRefundHasCardToReturnTo`). Or (#5061 follow-up, `INV-PAY-154`) it is
+ * (`bookingHasCardToRefund`). Or (#5061 follow-up, `INV-PAY-154`) it is
  * the card's, but a Stripe dispute holds it (`refundHeldForDispute`), so the
  * treasurer settles it. The one spelling for every door.
  */
@@ -147,6 +149,8 @@ export async function raiseEditRefundHandBackIfOwed(
         raisedAmountCents: adjusted.refundAmountCents,
         kind: ManualRefundTaskKind.CANCELLED_BOOKING_HAND_BACK,
         occurrenceKey: editRefundHandBackOccurrenceKey(bookingModificationId),
+        // #5290: raised because no card could carry it, unless a dispute holds a card refund; its close's bank line reads it.
+        reviewContext: noCardRefundAtRaiseContext(!adjusted.refundHeldForDispute),
         reason: (adjusted.refundHeldForDispute
           ? disputedEditRefundHandBackReason({ bookingId, editLabel, disputes: await editRefundHoldingDisputes(tx, paymentId) })
           : editRefundHandBackReason({ bookingId, editLabel, payee })).slice(0, MANUAL_REFUND_TASK_REASON_MAX),
@@ -162,6 +166,9 @@ export async function raiseEditRefundHandBackIfOwed(
   if (params.journal && task.amountCents) {
     await postHandBackObligation(tx, params.journal, { bookingId, taskId: task.id, amountCents: task.amountCents, origin: "APP", actorMemberId: params.actorMemberId ?? null, debtorRead: "booking-row" });
   }
+  // #5290 (PR #5650 review): raised because no card could carry it, the card money Stripe has no record of gets its
+  // captured row and receipt now, so a card captured before the close is counted beside it, never instead of it.
+  if (params.journal && payee === "member" && !adjusted.refundHeldForDispute) await seedUnevidencedCardCapture(tx, params.journal, paymentId);
   return true;
 }
 
@@ -212,6 +219,9 @@ export async function raiseRefundRequestHandBack(
         raisedAmountCents: amountCents,
         kind: ManualRefundTaskKind.CANCELLED_BOOKING_HAND_BACK,
         occurrenceKey: refundRequestHandBackOccurrenceKey(refundRequestId),
+        // #5290 (PR #5650 review): whether no card could carry it, fixed here, so its close's bank refund line never
+        // re-reads a card that appeared since (the same record an edit's and a cancel's hand-back keep).
+        reviewContext: await bookingNoCardRefundAtRaiseContext(tx, bookingId),
         reason: refundRequestHandBackReason({ bookingId, payee }).slice(0, MANUAL_REFUND_TASK_REASON_MAX),
       },
     ],

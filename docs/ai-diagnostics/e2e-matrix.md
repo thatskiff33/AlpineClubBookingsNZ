@@ -13,7 +13,8 @@ because the tiers do not prove the same thing:
   rather than truncated. It cannot prove anything about PostgreSQL's own behaviour or
   a real model's response.
 - **real-Postgres** — a `*.realdb.test.ts` suite run in CI's **Migration drift
-  check** job (opt-in `RUN_CONCURRENCY_RACE_TESTS=1`, dedicated loopback database).
+  check** job, its **Advisory-lock race protocol** job or a **Real-PostgreSQL
+  suites** shard (opt-in `RUN_CONCURRENCY_RACE_TESTS=1`, dedicated loopback database).
   It proves claims about the database server itself — that a `REVOKE` really took,
   that a role really cannot write.
 - **Playwright E2E** — `e2e/ai-diagnostics.spec.ts`, driving the **real** route and

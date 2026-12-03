@@ -140,6 +140,26 @@ describe("ConfirmPendingGuestsButton", () => {
     );
   });
 
+  // #5470 (PR #5649 review): "Confirm without emailing" governs only a charge
+  // the click started; the route says so, and the toast tells the truth.
+  it.each([
+    [true, "Pending guests confirmed. The member was not emailed."],
+    [false, "Pending guests confirmed. This payment was not started by your click, so the member gets their usual confirmation."],
+  ])("#5470: after \"Confirm without emailing\", notifyChoiceHeld %s shows the matching toast", async (notifyChoiceHeld, message) => {
+    stubFetch({ ok: true, body: { success: true, status: "PAID", charged: true, notifyChoiceHeld } });
+    render(
+      <ConfirmPendingGuestsButton
+        bookingId="b1"
+        hasSavedPaymentMethod
+        savedCardChargeCents={10000}
+      />
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Confirm pending guests" }));
+    fireEvent.click(screen.getByRole("button", { name: "Charge and confirm" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Confirm without emailing" }));
+    await waitFor(() => expect(toastSuccess).toHaveBeenCalledWith(message));
+  });
+
   it("POSTs directly with no email-choice dialog on the payment-owed branch (#1769b)", async () => {
     const fetchMock = stubFetch({ ok: true, body: { success: true } });
     render(

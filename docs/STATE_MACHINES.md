@@ -4874,8 +4874,59 @@ they sent before #5433; for the three card recovery doors it is new, as they
 sent nothing before. A caller that did not ask gets no `paidConfirmation` at
 all, and the after-commit sequence then logs an error and sends nothing, so a
 door that forgets the flag never sends a confirmation the sweep cannot see. An
-officer's confirm-pending-guests sends one only on the officer's choice and
-records none, as before (#5470). After its commit each door runs the one
+officer's confirm-pending-guests charge asks for it unless the officer's own
+"do not notify" governs the charge it settles (#5470,
+`officerWithholdsConfirmation`). The choice is stamped on the saved-card charge
+attempt before the card is charged (`PaymentTransaction.paidConfirmationWithheld`),
+and the settle reads it from the row of the intent it settles: on "do not
+notify" it records nothing and hands back `paidConfirmation: "withheld"`, so
+the member is sent nothing whether the route or the Stripe webhook settled
+first. With "notify" on, the member is sent one confirmation, by whichever
+settled; before #5470 a webhook that settled first sent its own, ignoring the
+officer's choice, and the route then sent a second. A later run that settles
+the same attempt while the claim stands (the Stripe webhook finishing a
+promotion the route could not) reads the same choice. The choice holds for the
+charge the officer started whatever happens to their claim: Stripe answering
+`processing`, a timed-out call that did charge the card, or a stopped request
+the confirm-pending job's recovery hands back each releases the claim, and a
+later capture of that charge, by the webhook or a replay of the same attempt,
+still sends nothing. "Do not notify" governs only a charge the click started:
+the fresh attempt it created, settled with its own intent. On any other charge
+the route asks for the confirmation and that charge's own row decides, as it
+does for the webhook, so the outcome is the same whichever settles first. That
+covers a click that replays an earlier charge (another officer's or the job's
+attempt, the member's own `/pay` or link intent on the same card, or an attempt
+already handed to the member), which never stamps it; and a click whose claim
+ended an earlier attempt (the card was replaced) and whose charge step then
+settles with that attempt's still-processing or captured intent instead of
+charging the new card, removing the click's own attempt row
+(`keepExistingRow`): that earlier attempt's own choice stands. The choice is
+not copied onto it because the app cannot tell whether the member completed
+that earlier charge themselves (for example by approving it with their bank
+after the pay door handed it to them), which the decision says earns them a
+confirmation. So an officer who first charged with "notify" and re-clicks
+"without emailing" on the same charge does not stop the member's
+confirmation. One exception keeps the officer's choice: a replay of an attempt
+that had no intent yet (its first call timed out), when the pre-record of
+Stripe's answer fails, leaves the settle a new row without the flag, so the
+route asks only if the officer chose to notify. That is the one order-dependent
+case left, and it needs a database failure between Stripe's answer and the
+settle: if the replayed attempt did not carry "do not notify", the member is
+confirmed only when the webhook settles first. The choice is cleared in two
+ways. When the payment passes to the member (`handPaidConfirmationToMember`):
+the attempt's answer recorded as needing the member (`requires_action`,
+`requires_payment_method`, `requires_confirmation`), in the transaction that
+records it; or the member's own pay door (their payment link, or `/pay`)
+handing them that intent, a write on its own. The member's payment is then
+confirmed as usual (lane decision on #5470, 2 Dec 2026). And when a later
+officer clicks with "notify" on (`recordPaidConfirmationChoice`): the clear
+reaches the click's own attempt and every earlier attempt its claim ended,
+before Stripe is called, so it holds whichever of them ends up settled; a later
+"do not notify" never overrides an earlier "notify". After "do not notify" the
+route's success response says whether the choice held (`notifyChoiceHeld`,
+from its own settle or from the row the winning settle read), the audit
+records the suppression only when it held, and the officer's message says when
+the member still gets their usual confirmation. After its commit each door runs the one
 sequence `queueInvoiceAndDeliverPaidConfirmation`, as does the confirm-pending
 job's zero-balance confirmation (below): it queues the booking's Xero invoice
 first and then delivers the marker (the invoice queue is one outbox row, then

@@ -27,6 +27,9 @@ const CAPTURED_CARD_RECOVERY_MESSAGE =
   "The saved card was charged, but the booking could not be finalised yet. Do not charge again. Reload the booking and check its payment status before taking another payment action.";
 const CANCELLED_REFUND_RECOVERY_MESSAGE =
   "The booking was cancelled because lodge capacity was no longer available. The saved-card charge was captured, but its refund could not be confirmed and automatic refund recovery is pending. Do not charge again. Reload the booking and check the refund status; contact the lodge administrator if it is not confirmed.";
+// #5470: after "Confirm without emailing", when the charge it settled was one the click did not start.
+const NOTIFY_CHOICE_NOT_HELD_MESSAGE =
+  "Pending guests confirmed. This payment was not started by your click, so the member gets their usual confirmation.";
 
 type PaymentRecoveryKind = "finalisation-pending" | "refund-pending" | "charge-returning";
 
@@ -137,11 +140,16 @@ export function ConfirmPendingGuestsButton({
       );
 
       if (res.ok) {
+        // #5470: "Confirm without emailing" governs only a charge this click
+        // started; the route says when it did not (`notifyChoiceHeld: false`).
+        const ok = (await res.json().catch(() => ({}))) as { notifyChoiceHeld?: boolean };
         toast.success(
           noEmails
             ? "Pending guests confirmed. Emails are off for this booking, so nothing was sent."
             : notifyMember === false
-              ? "Pending guests confirmed. The member was not emailed."
+              ? ok.notifyChoiceHeld === false
+                ? NOTIFY_CHOICE_NOT_HELD_MESSAGE
+                : "Pending guests confirmed. The member was not emailed."
               : "Pending guests confirmed."
         );
         router.refresh();

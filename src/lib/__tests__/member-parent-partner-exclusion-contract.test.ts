@@ -3,7 +3,7 @@ import path from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { jobBlock, stepBlock } from "./helpers/ci-workflow";
+import { jobBlock, RACE_PROTOCOL_JOB_ID, RACE_PROTOCOL_STEP_NAME, stepBlock } from "./helpers/ci-workflow";
 import {
   MEMBER_PARENT_PARTNER_EXCLUSION_CONSTRAINT,
   MEMBER_PARENT_PARTNER_EXCLUSION_DATABASE_MESSAGE,
@@ -186,11 +186,10 @@ describe("parent/partner database backstop contract (#3292)", () => {
 
   it("runs the named real-PostgreSQL races in required blocking CI", () => {
     const workflow = read(".github/workflows/ci.yml");
-    const job = jobBlock(workflow, "migration-drift");
-    const step = stepBlock(
-      job,
-      "Test advisory-lock race protocol against dedicated PostgreSQL",
-    );
+    // #5672: the protocol file runs in its own job, which `verify` requires.
+    const job = jobBlock(workflow, RACE_PROTOCOL_JOB_ID);
+    const step = stepBlock(job, RACE_PROTOCOL_STEP_NAME);
+    expect(job, `ci.yml has no ${RACE_PROTOCOL_JOB_ID} job`).not.toBe("");
     expect(job).toContain("image: postgres:16-alpine");
     expect(step).toContain('RUN_CONCURRENCY_RACE_TESTS: "1"');
     expect(step).not.toContain("CONCURRENCY_RACE_DATABASE_URL:");
