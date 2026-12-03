@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { CreditNote } from "xero-node";
 
 // #4449 (`INV-ADDPAY-021`), #5466: one floor alert per payment per credit-note reading. The writes and the removal
 // hold their alerts; `withHeldFloorAlerts` sends them only for the payments the recount does not decide. An edit
@@ -33,7 +34,7 @@ import { recountAfterCreditNoteReading } from "@/lib/xero-inbound/credit-note-re
 
 const reading = () =>
   recountAfterCreditNoteReading({
-    creditNoteId: "cn-1", creditNote: { status: "AUTHORISED" }, readingMetadata: {}, priorSnapshots: [], isModificationNote: true,
+    creditNoteId: "cn-1", creditNote: { status: CreditNote.StatusEnum.AUTHORISED }, readingMetadata: {}, priorSnapshots: [], isModificationNote: true,
     allocationTargets: [], allocationLinks: [], linkedPaymentIds: [], statusFloorAlerts: [],
   });
 
