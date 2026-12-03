@@ -469,9 +469,10 @@ no developer is needed.
 
 ### Pick the refund a voided bank refund note recorded
 
-**Voided bank refund notes to answer** (finance view to see it, finance edit to
-act; #4162) lists bank refunds whose Xero credit note was voided where the app
-could not tell which refund the note was for. Each row shows the booking, the
+**Voided or retired bank refund notes to answer** (finance view to see it,
+finance edit to act; #4162) lists bank refunds whose Xero credit note was voided
+in Xero, or retired because Xero does not hold it (#5233), where the app could
+not tell which refund the note was for. Each row shows the booking, the
 note's amount, its number and the day the app found it voided.
 
 1. Press **Pick the refund**. The dialog lists the payment's bank refunds that
@@ -507,6 +508,14 @@ If Stripe failed that refund later and the app sent it again, the voided note
 may also have stood for the refund sent in its place: check whether that
 refund has a credit note of its own in Xero for its full amount, and if not,
 raise one by hand for what is missing.
+A **retired** note (an operator retired it because Xero did not hold it, #5233)
+is always called retired on its row, never voided. Its rows never ask you to
+raise a note again: a card refund's row says "Do not raise another credit note
+for it: ask a maintainer (#5678), who can check MAINTENANCE.md for a refund note
+Xero cannot find", and a refund that still has a live note in part says only to
+record the answer. Leave the row until the maintainer answers; no way to restore
+the note's links exists yet (#5678).
+
 Any other row with nothing to pick says why in one line -
 no bank refund left that the note could have recorded, the payment's records no
 longer holding it, or a credit note resolved by hand in Xero with no amount the

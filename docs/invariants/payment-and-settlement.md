@@ -4881,3 +4881,36 @@ edit's by-hand refund).
   `member-money-receipts.test.ts`, `member-money-capture-writer-census.test.ts`,
   `modification-refund-prepersist.realdb.test.ts` and
   `dispute-loss-hand-backs.realdb.test.ts`.
+
+## INV-PAY-172
+
+**Related:** **`INV-ADDPAY-041`** (a void is terminal; `judgeRefundNoteWrite`),
+**`INV-LOCK-002`** (Payment, then the link), **`INV-INT-003`** (no provider
+call in a transaction).
+
+- **Only an operator retires a refund-note link whose note Xero cannot find**
+  (#5233, owner decision 18 Nov 2026), never a sync or report. **Sync from
+  Xero now** lists such a note (either role on the booking's payment); Finance
+  edit retires it after a fresh sign-in (`retireRefundNoteXeroCannotFind`).
+- **The operator confirms the organisation**: confirm stays off until they
+  tick that the named, connected organisation is the club's. The retirement
+  refuses unless the tenant still equals the one confirmed and one live read
+  there answers not found. Finish recount after a reconnect may confirm
+  another tenant, on the same read.
+- **It is recorded as a void, by the void's code.** `creditNoteReadingLinks`
+  and the shared second pass (`refundLinksForUncoveredPayments`) pick the
+  links, not #4347's account-credit ones; `writeCreditNoteLinks` writes them
+  DELETED; then `recountAfterCreditNoteReading`. Each carries
+  `retiredNotFoundInXero`. Every #4162 sentence about such a note says it was
+  retired because Xero does not hold it, never voided
+  (`bankRefundVoidNoteEnded`). No new lock key.
+- **It is final**: a later live reading leaves a marked link retired; the app
+  has no undo. A sync passes over the note, or offers Finish recount.
+- Each attempt reaching the retirement writes an important `xero` audit row: ids, role, counted cents,
+  both tenants on a Finish recount after a reconnect, and the totals and cover
+  before and after of the operator's payment and each other payment whose
+  figures moved or that only the recount reached (no earlier figures).
+- Proven by `xero-refund-note-not-found.realdb.test.ts` (against the void
+  twin), `xero-refund-note-not-found-route.test.ts`, `xero-sync-now.test.ts`,
+  `bank-refund-void-follow-up.test.ts`, `bank-refund-void-answer.test.ts`,
+  `xero-resolve-refund-note.test.ts` and `bank-refund-void-list-intros.test.tsx`.

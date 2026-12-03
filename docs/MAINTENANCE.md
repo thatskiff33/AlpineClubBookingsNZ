@@ -3427,12 +3427,59 @@ argument.
 **Could not read.** A read that failed is retried by the next run (above). A
 note Xero sent without a status is reported and not retried: ask a
 maintainer. A note **Xero says does not exist** will never be readable, so do
-not wait for it. First check that Xero is connected to the organisation the
-note was raised in (**Admin → Finance → Xero Sync**). If it is, the app's link
-points at nothing: **Sync from Xero now** on that booking fails, reporting
-the note was not found, and no tool in the app retires such a link yet
-(#5233, which needs an owner decision on the rule). Ask a maintainer to look
-at it, giving the payment and note ids privately.
+not wait for it. The link keeps counting the note toward the payment's
+refunded total and refund-note cover until it is retired (#5233):
+
+1. Check that Xero is connected to the club's own organisation
+   (**Admin → Finance → Xero Sync**). If it is connected to another one,
+   reconnect the right organisation and run the report again; do not retire
+   anything.
+2. Open the booking the `--list` line names and use **Sync from Xero now**.
+   It lists each refund note Xero cannot find, "Xero has no such note", with
+   a **Retire** button. An invoice Xero cannot find is named too and passed
+   over.
+3. Choose **Retire**. The dialog names the connected organisation; tick that
+   it is the club's and the note is not in it, then confirm. You may be asked
+   to sign in again first.
+
+The app checks that the connection has not changed and reads the note once
+more. If Xero now has it, nothing is retired: run **Sync from Xero now**
+again. Otherwise every link to the note is recorded as DELETED and marked as
+retired, and the refunded total, the refund-note cover and the refund-note
+pointer of every payment it reaches are recounted as for a voided note; on a
+bank transfer the nightly follow-up then handles it as a voided note (#4162),
+its audit saying the note was retired, not voided. An important audit row
+records who confirmed which organisation, and each changed payment's totals.
+It needs Finance edit access. If the recount could not finish, **Sync from
+Xero now** lists the note again with **Finish recount**; confirm it the same
+way.
+
+Retiring is final: a later reading cannot bring back the note's refund-note or
+modification links, and the app has no undo. If the note turns up in the
+connected organisation afterwards (you retired against the wrong one), stop
+and ask a maintainer (#5678); do not raise a replacement note. **No procedure
+to restore the links exists yet**: it is the open question of #5678, and
+anything waiting on the note stays open until #5678 is decided.
+
+By then, on a bank transfer, the nightly voided-note follow-up (#4162, with
+`XERO_ENABLE_BANK_REFUND_VOID_WRITES` on) may already have taken the bank
+refund back out of the payment's records and put a **Refund to re-confirm**
+item on the treasurer's refund list. It says the note "was retired ...
+because Xero does not hold it" and asks whether the money has gone to the
+member. The member was paid once: do not pay them again, and leave the item
+open. Neither answer fits yet. **Yes, raise a fresh credit note** would put a
+second credit note in Xero for the one refund. **Yes, I already recorded it in
+Xero myself** with the original note's number is refused, and so is
+**Resolve by hand** on a failed refund-note job of the same payment given that
+number. Each says the credit note "was retired here because Xero did not hold
+it when it was checked, but Xero holds it now, so it cannot record this refund
+and nothing was recorded", tells you not to make a new credit note, to leave
+the item open (or the job unresolved) and to "ask a maintainer (#5678), who can
+check MAINTENANCE.md for a refund note Xero cannot find". On **Stuck States**
+the note's row says "Do not raise another credit note for it". Which answer is
+right once the links are restored is the open question of #5678: ask the
+maintainer, giving the booking and note number privately, and leave the item
+open until #5678 is decided.
 
 **Privacy.** The output names members' payments and refunds by id and amount.
 It goes to your terminal only. Never post it in an issue, a pull request or

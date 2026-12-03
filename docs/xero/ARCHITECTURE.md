@@ -1540,6 +1540,31 @@ names each payment only that lookup found. That is for the recount only, so the 
 mirror retired while its note was live, or a read of the note as live, resolves
 nothing.
 
+A refund-note link whose note the connected Xero organisation does not hold
+(a note raised in another organisation before a reconnect) is never retired
+automatically (#5233, owner decision 18 Nov 2026). **Sync from Xero now** on
+the booking lists it instead of failing (an invoice Xero cannot find is named
+and passed over, so the list still appears), and an operator with Finance edit
+access retires it from there after a fresh sign-in and ticking that the named,
+connected organisation is the club's (`retireRefundNoteXeroCannotFind`,
+`src/lib/xero-refund-note-not-found.ts`). The retirement refuses unless the
+connection's tenant still matches the one confirmed and one more live read of
+the note answers not found. It then records a DELETED reading through the
+inbound sync's own path: the note's links chosen by the void's own rule
+(`creditNoteReadingLinks`: its active links, a payment whose pointer alone
+names it, modification links recovered from outbound operations; not
+account-credit ones, #4347), written by `writeCreditNoteLinks`, then
+`recountAfterCreditNoteReading`, which `reconcileXeroCreditNote` also calls, so
+allocations are turned off, pointers released and every payment recounted
+exactly as after a void. A refund request's note
+(`REFUND_REQUEST_CREDIT_NOTE`) recounts no payment, as its void does not. Every
+link it writes carries `retiredNotFoundInXero`, which the #4162 follow-up reads
+to word its audit ("retired", not "voided"). It is final: a later live reading
+cannot revive the refund-note link (`judgeRefundNoteWrite`) or a marked
+modification link (`keepRetiredModificationNote`), and a later sync passes
+over the retired note (or offers to finish a recount that did not finish).
+`INV-PAY-172`.
+
 A link write that names no Xero status (a retry recording the note as its
 cover, the enqueue's existing-note branch, a repair) can race the void: it
 read the note as live, and the void commits before its write. Every

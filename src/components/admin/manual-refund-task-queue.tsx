@@ -47,7 +47,7 @@ import type { ClubFormat } from "@/lib/club-format";
 import { useClubFormat } from "@/components/club-format-provider";
 import { PartPaymentReviewXeroPaidLine } from "@/components/admin/part-payment-review-xero-paid-line";
 import { BankRefundVoidAnswerChoice } from "@/components/admin/bank-refund-void-answer-choice";
-import { bankRefundVoidQuestion, type BankRefundVoidAnswer } from "@/lib/bank-refund-void-follow-up-copy";
+import { BANK_REFUND_VOID_NOTES_ENDED, bankRefundVoidQuestion, type BankRefundVoidAnswer } from "@/lib/bank-refund-void-follow-up-copy";
 import { formatBookingReference } from "@/lib/booking-reference";
 import { AutomaticRefundNoticesCard, type AutoRefundedNotice } from "@/components/admin/automatic-refund-notices-card";
 import { notifyAdminQueueChanged } from "@/lib/admin-queue-events";
@@ -99,7 +99,7 @@ interface ManualRefundTask {
   cardShortfallHandBack?: boolean;
   cardShortfallCheck?: boolean;
   /** #4162: a bank refund back on the list because Xero voided its credit note. Optional, as above. */
-  bankRefundVoidFollowUp?: { voidedCreditNoteNumber: string | null; voidedAt: string } | null;
+  bankRefundVoidFollowUp?: { voidedCreditNoteNumber: string | null; voidedAt: string; retiredNotFoundInXero?: boolean } | null;
   /**
    * #3643 (`INV-PAY-108`): Xero reported the review's invoice paid after the
    * cancel, and the invoice's cash then. Optional, as above.
@@ -685,8 +685,8 @@ export function ManualRefundTaskQueue() {
                 className="text-sm text-muted-foreground"
                 data-testid="manual-refund-task-bank-refund-void-intro"
               >
-                Some of these are bank refunds the club had recorded as paid,
-                whose Xero credit note has since been voided. The app has taken
+                Some of these are bank refunds the club had recorded as paid. Since then, the credit note that recorded
+                each one {BANK_REFUND_VOID_NOTES_ENDED}. The app has taken
                 each back out of the payment&apos;s records until you say what
                 happened. If the money has gone to the member, say so and choose
                 how Xero records it. If it has not gone yet, leave it here. If
@@ -896,7 +896,7 @@ export function ManualRefundTaskQueue() {
                             amount: formatCents(task.amountCents, format),
                             memberName: task.memberName,
                             creditNoteNumber: task.bankRefundVoidFollowUp.voidedCreditNoteNumber,
-                            voidedOn: clubTime.instantDate(new Date(task.bankRefundVoidFollowUp.voidedAt)),
+                            voidedOn: clubTime.instantDate(new Date(task.bankRefundVoidFollowUp.voidedAt)), retiredNotFoundInXero: task.bankRefundVoidFollowUp.retiredNotFoundInXero === true,
                           })}
                         </p>
                       ) : null}

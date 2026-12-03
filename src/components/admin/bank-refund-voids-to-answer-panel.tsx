@@ -2,6 +2,13 @@
 import { fetchWithRecentAuth } from "@/components/confirm-its-you";
 
 import { adminHref } from "@/lib/admin-hubs";
+import {
+  BANK_REFUND_VOID_NOTES_ENDED,
+  BANK_REFUND_VOIDS_TITLE,
+  bankRefundVoidNoteEnded,
+  bankRefundVoidNoteKind,
+  RETIRED_NOTE_NO_NEW_NOTE,
+} from "@/lib/bank-refund-void-follow-up-copy";
 import { useId, useState } from "react";
 import Link from "next/link";
 import { Landmark } from "lucide-react";
@@ -48,6 +55,8 @@ export interface BankRefundVoidToAnswerRow {
   remainingCents: number | null;
   /** When the app found the note voided - not Xero's own void time. */
   foundVoidedAt: string;
+  /** #5233: an operator retired the note because Xero does not hold it; Xero never voided it. */
+  retiredNotFoundInXero?: boolean;
   /** Why it is here: unmatched (a reason), or `deferred` too long. */
   reason: string;
   /** The payment's live bank refunds a person may pick as one the note recorded; `matchesNote` when it is exactly what is left. */
@@ -56,9 +65,13 @@ export interface BankRefundVoidToAnswerRow {
   partlyCoveredLines: ReadonlyArray<{ lineId: string; amountCents: number; coveredCents: number; recordedAt: string | null }>;
 }
 
+const CARD_REFUND_STAYS = "It recorded a card refund made through Stripe, which stays recorded: there is no bank refund to take back.";
+
 /**
  * Final review (security low 3): why an unmatched note has no bank refund to
- * pick, in one line. A card refund's record has its own fuller line below.
+ * pick, in one line. A card refund's record has its own fuller line below,
+ * which tells the officer to raise its note again: for a retired note
+ * (#5233, `INV-PAY-172`) that is replaced by `retiredCardRefundReason`.
  */
 const NOTHING_TO_PICK_REASONS: Record<string, string> = {
   "no-line": "No bank refund on this payment is left that this note could have recorded.",
@@ -68,8 +81,20 @@ const NOTHING_TO_PICK_REASONS: Record<string, string> = {
   "coverage-unknown": "A credit note resolved by hand in Xero has no amount the app can read, so the app cannot tell what Xero still records.",
   "amount-unknown": "Its amount cannot be read, and no bank refund on this payment is left to pick.",
   "card-refund":
-    "It recorded a card refund made through Stripe, which stays recorded: there is no bank refund to take back. The app never raises its credit note again, not even after a later refund of the same payment, so raise one by hand in Xero if that refund should still show there. If Stripe failed that refund later and the app sent it again, this note may also have stood for the refund sent in its place: check whether that refund has a credit note of its own in Xero for its full amount, and if not, raise one by hand for what is missing.",
+    `${CARD_REFUND_STAYS} The app never raises its credit note again, not even after a later refund of the same payment, so raise one by hand in Xero if that refund should still show there. If Stripe failed that refund later and the app sent it again, this note may also have stood for the refund sent in its place: check whether that refund has a credit note of its own in Xero for its full amount, and if not, raise one by hand for what is missing.`,
 };
+
+/** A retired row's card-refund line: the record stays, and no second note is raised while no restore exists (#5678). */
+const retiredCardRefundReason = `${CARD_REFUND_STAYS} ${RETIRED_NOTE_NO_NEW_NOTE}`;
+
+/** Why the row has nothing to pick, for its kind of note (#5233): a retired row is never told to raise a note again. */
+function nothingToPickReason(row: BankRefundVoidToAnswerRow): string {
+  if (row.reason === "card-refund" && row.retiredNotFoundInXero === true) return retiredCardRefundReason;
+  return NOTHING_TO_PICK_REASONS[row.reason] ?? "No bank refund on this payment is left to pick for it.";
+}
+
+/** "voided" or "retired" for the row's note (`bankRefundVoidNoteKind`), as every per-row phrase names it. */
+const kindOf = (row: BankRefundVoidToAnswerRow) => bankRefundVoidNoteKind(row.retiredNotFoundInXero === true);
 
 type Target = { row: BankRefundVoidToAnswerRow; mode: "pick" | "answer" };
 
@@ -112,7 +137,7 @@ export function BankRefundVoidsToAnswerPanel({
   const current = target === null ? null : (rows.find((row) => row.linkId === target.row.linkId) ?? null);
   if (target !== null && current === null && !busy) {
     setTarget(null);
-    setListNotice("That voided refund note no longer needs anything here, so its dialog was closed. The list is up to date.");
+    setListNotice(`That ${kindOf(target.row)} refund note no longer needs anything here, so its dialog was closed. The list is up to date.`);
   }
   if (rows.length === 0 && listNotice === "") return null;
 
@@ -150,7 +175,7 @@ export function BankRefundVoidsToAnswerPanel({
           ? "Done. The refund was taken back out of the payment's records and is on Money to settle to re-confirm."
           : "Answer recorded. Nothing in the club's records moved.",
       );
-      setListNotice(`The voided refund note on booking ${target.row.bookingReference} was dealt with.`);
+      setListNotice(`The ${kindOf(target.row)} refund note on booking ${target.row.bookingReference} was dealt with.`);
       setTarget(null);
       router.refresh();
     } catch {
@@ -168,14 +193,14 @@ export function BankRefundVoidsToAnswerPanel({
       <CardHeader>
         <CardTitle headingLevel={2} className="flex items-center gap-2 text-lg">
           <Landmark className="h-5 w-5 text-muted-foreground" />
-          Voided bank refund notes to answer
+          {BANK_REFUND_VOIDS_TITLE}
         </CardTitle>
       </CardHeader>
       <CardContent className="space-y-3">
         <AdminViewOnlySectionBanner canEdit={canEdit} />
-        <p className="text-sm text-muted-foreground">
-          Xero voided the credit note that recorded each of these bank refunds, and the app could not tell which refund
-          it was for. Pick the refund the note recorded: the app takes it back out of the payment&apos;s records and puts
+        <p className="text-sm text-muted-foreground" data-testid="bank-refund-voids-intro">
+          The credit note that recorded each of these bank refunds {BANK_REFUND_VOID_NOTES_ENDED}, and the app could
+          not tell which refund it was for. Pick the refund the note recorded: the app takes it back out of the payment&apos;s records and puts
           it on Money to settle, where you answer whether the money went to the member.
         </p>
         {writesEnabled ? null : (
@@ -187,7 +212,7 @@ export function BankRefundVoidsToAnswerPanel({
         <p role="status" className="text-sm text-muted-foreground empty:hidden">
           {listNotice}
         </p>
-        <ul className="space-y-2" aria-label="Voided bank refund notes to answer">
+        <ul className="space-y-2" aria-label={BANK_REFUND_VOIDS_TITLE}>
           {rows.map((row) => {
             const deferred = row.reason === "deferred";
             const pickable = row.pickableLines.length > 0;
@@ -202,7 +227,7 @@ export function BankRefundVoidsToAnswerPanel({
                     {amountOf(row.amountCents)}
                   </div>
                   <div className="text-xs text-muted-foreground">
-                    Credit note {row.creditNoteNumber ?? "(no number)"} found voided {foundOn(row)}
+                    Credit note {row.creditNoteNumber ?? "(no number)"} {bankRefundVoidNoteEnded(row.retiredNotFoundInXero === true, foundOn(row))}
                   </div>
                   {deferred ? (
                     <div className="text-xs text-muted-foreground">
@@ -211,12 +236,13 @@ export function BankRefundVoidsToAnswerPanel({
                     </div>
                   ) : row.reason === "paid-another-way" ? (
                     <div className="text-xs text-muted-foreground">
-                      It recorded a card refund the club paid back another way. That refund stays recorded: raise its
-                      credit note again from the Xero repair tool, then record the answer here.
+                      {row.retiredNotFoundInXero === true
+                        ? `It recorded a card refund the club paid back another way. That refund stays recorded. ${RETIRED_NOTE_NO_NEW_NOTE}`
+                        : "It recorded a card refund the club paid back another way. That refund stays recorded: raise its credit note again from the Xero repair tool, then record the answer here."}
                     </div>
                   ) : !pickable ? (
                     <div className="text-xs text-muted-foreground">
-                      {NOTHING_TO_PICK_REASONS[row.reason] ?? "No bank refund on this payment is left to pick for it."} Check
+                      {nothingToPickReason(row)} Check
                       the payment in Xero, then record what you found.
                     </div>
                   ) : row.amountCents === null ? (
@@ -232,8 +258,10 @@ export function BankRefundVoidsToAnswerPanel({
                     <div key={line.lineId} className="text-xs text-muted-foreground">
                       {formatCents(line.coveredCents, format)} of the {formatCents(line.amountCents, format)} refund
                       {line.recordedAt ? ` marked paid back ${clubTime.instantDate(new Date(line.recordedAt))}` : ""} still has a
-                      live note in Xero, so it is not offered here. If the voided note recorded the rest of it, check Xero and
-                      record the answer.
+                      live note in Xero, so it is not offered here.{" "}
+                      {row.retiredNotFoundInXero === true
+                        ? "If the retired note recorded the rest of it, record the answer."
+                        : "If the voided note recorded the rest of it, check Xero and record the answer."}
                     </div>
                   ))}
                 </div>
@@ -243,7 +271,7 @@ export function BankRefundVoidsToAnswerPanel({
                     describeReason={false}
                     variant="outline"
                     size="sm"
-                    aria-label={`${pickable ? "Pick the refund for" : "Answer"} the voided refund note on booking ${row.bookingReference}`}
+                    aria-label={`${pickable ? "Pick the refund for" : "Answer"} the ${kindOf(row)} refund note on booking ${row.bookingReference}`}
                     onClick={() => open(row, pickable ? "pick" : "answer")}
                   >
                     {pickable ? "Pick the refund" : "Record the answer"}
@@ -262,7 +290,7 @@ export function BankRefundVoidsToAnswerPanel({
               </DialogTitle>
               <DialogDescription>
                 {target
-                  ? `Booking ${target.row.bookingReference}: Xero credit note ${target.row.creditNoteNumber ?? "(no number)"} for ${amountOf(target.row.amountCents)} was found voided ${foundOn(target.row)}.`
+                  ? `Booking ${target.row.bookingReference}: Xero credit note ${target.row.creditNoteNumber ?? "(no number)"} for ${amountOf(target.row.amountCents)} ${bankRefundVoidNoteEnded(target.row.retiredNotFoundInXero === true, foundOn(target.row))}.`
                   : null}
               </DialogDescription>
             </DialogHeader>
@@ -309,7 +337,7 @@ export function BankRefundVoidsToAnswerPanel({
                   aria-required="true"
                   maxLength={MANUAL_PAYMENT_NOTE_MAX}
                   placeholder={
-                    target?.row.reason === "paid-another-way"
+                    target?.row.reason === "paid-another-way" && target.row.retiredNotFoundInXero !== true
                       ? "For example: re-raised the card refund's credit note from the Xero repair tool"
                       : "For example: what you checked in Xero, and what you found"
                   }
