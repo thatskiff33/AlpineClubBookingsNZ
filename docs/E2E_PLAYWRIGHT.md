@@ -571,7 +571,7 @@ the single-lodge stack the main suite asserts on.
 
 `next build` leaves two reusable things in `.next/cache`: Turbopack's compile cache (`turbopack/`, a 3.5 GB cache entry) and the type checker's incremental file, `.tsbuildinfo`. Next.js writes the second at `<distDir>/cache/.tsbuildinfo` (`lib/typescript/runTypeCheck.js` and `runTypeCheckCli.js` in the installed `next`), because `tsconfig.json` sets `incremental`. The image job used to carry the whole directory between runners. It now carries only that file: `scripts/ci/next-build-cache.sh seed` empties the builder's mount and copies the file in if there is one, and `export` copies only the file out. `scripts/ci/next-build-cache.test.mjs` pins the file name against the installed Next.js, that both directions copy nothing else, and the workflow's cache path and key prefix (`e2e-tsbuildinfo-`). The old `e2e-next-build-` entries are never restored again, so they age out unused.
 
-What the saved logs of 2 Dec 2026 show, three runs with the whole 3.5 GB restored (`E2E app image`, job 46927130421 and 46927655487 of one push, and the run of pull request 5677):
+What the saved logs of 2 Dec 2026 show, three `E2E app image` runs with the whole 3.5 GB restored (jobs 46927130421 and 46927655487, and the run of pull request 5677):
 
 | Run | Restore | Seed | Compile | Type check | Build app image |
 | --- | --- | --- | --- | --- | --- |
@@ -579,7 +579,7 @@ What the saved logs of 2 Dec 2026 show, three runs with the whole 3.5 GB restore
 | 46927655487 | 37 s | 53 s | 2.3 min | 56 s | 410 s |
 | pull request 5677 | 34 s | 47 s | 93 s | 16.7 s | 319 s |
 
-The first two logs show Turbopack writing its cache during the type-check phase (12.3 s and 10.4 s); the third does not. Those logs have no run without a restored cache, so they cannot separate what the type checker's file saves from what Turbopack's cache saves: that the file is where the saving comes from is an assumption, not a measurement. The decision rests on the cost, which is measured: restoring and seeding took 81 to 90 s a run, more than the compile gain the logs can show if a cold compile is the 111 s the findings on #5675 reported (not in the saved logs). The build still writes Turbopack's cache into the mount (the `Dockerfile` is unchanged), which is thrown away with the builder.
+In the first two logs Turbopack reports writing its cache (12.3 s and 10.4 s) after the type check has started; the third log has no such line. Those logs have no run without a restored cache, so they cannot separate what the type checker's file saves from what Turbopack's cache saves: that the file is where the saving comes from is an assumption, not a measurement. The decision rests on the cost, which is measured: restoring and seeding took 81 to 90 s a run, more than the compile gain the logs can show if a cold compile is the 111 s the findings on #5675 reported (not in the saved logs). The build still writes Turbopack's cache into the mount (the `Dockerfile` is unchanged), which is thrown away with the builder.
 
 What the first runs must show, in the `E2E app image` log:
 
