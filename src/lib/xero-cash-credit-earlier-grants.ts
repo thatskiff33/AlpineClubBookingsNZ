@@ -120,9 +120,14 @@ export async function assertOwnMoneyGrantNotConverted(
   request: { memberId: string; amountCents: number; grantAccount: string | null; xeroCashCreditId: string | null },
 ): Promise<void> {
   if (request.amountCents <= 0 || request.xeroCashCreditId || request.grantAccount !== OWN_MONEY_ACCOUNT) return;
-  const lot = { select: { xeroCashCredit: { select: { kind: true, xeroDocumentId: true } } }, orderBy: [{ createdAt: "asc" as const }, { id: "asc" as const }] };
   // The credit the member holds, wherever it came from; failing that, credit their current contact's documents back.
-  const held = await tx.memberCredit.findFirst({ where: { ...CONVERTED_LOT_WHERE, memberId: request.memberId }, ...lot });
+  // Each read writes its select and orderBy inline, so the credit-lot order census (`INV-PAY-127`) can read them. The
+  // order only makes the lot the refusal names the same every time; no lot is used from it, so it is by id alone.
+  const held = await tx.memberCredit.findFirst({
+    where: { ...CONVERTED_LOT_WHERE, memberId: request.memberId },
+    select: { xeroCashCredit: { select: { kind: true, xeroDocumentId: true } } },
+    orderBy: { id: "asc" },
+  });
   if (held?.xeroCashCredit) {
     throw new MemberCreditValidationError(ownMoneyGrantRefusal(KIND_WORD[held.xeroCashCredit.kind], held.xeroCashCredit.xeroDocumentId, "MEMBER"));
   }
@@ -130,7 +135,8 @@ export async function assertOwnMoneyGrantNotConverted(
   if (!member?.xeroContactId) return;
   const onContact = await tx.memberCredit.findFirst({
     where: { ...CONVERTED_LOT_WHERE, xeroCashCredit: { is: { xeroContactId: member.xeroContactId } } },
-    ...lot,
+    select: { xeroCashCredit: { select: { kind: true, xeroDocumentId: true } } },
+    orderBy: { id: "asc" },
   });
   if (!onContact?.xeroCashCredit) return;
   throw new MemberCreditValidationError(ownMoneyGrantRefusal(KIND_WORD[onContact.xeroCashCredit.kind], onContact.xeroCashCredit.xeroDocumentId, "CONTACT"));

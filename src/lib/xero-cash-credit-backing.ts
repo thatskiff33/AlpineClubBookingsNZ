@@ -22,6 +22,7 @@
  */
 import type { Prisma } from "@prisma/client";
 import { loadFreeCreditLots } from "@/lib/xero-applied-credit-lots";
+import { compareOrdinal } from "@/lib/ordinal-order";
 import { CASH_CREDIT_DEDUCTION_WHERE, CONVERTED_LOT_WHERE } from "@/lib/xero-cash-credit-deductions";
 import { earlierOwnMoneyGrantCentsByDocument } from "@/lib/xero-cash-credit-earlier-grants";
 
@@ -112,7 +113,7 @@ type BackingSlice = {
 };
 
 const sliceStamp = (slices: readonly BackingSlice[]) =>
-  JSON.stringify([...slices].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+  JSON.stringify([...slices].sort((a, b) => compareOrdinal(a.id, b.id))
     .map((slice) => [slice.id, slice.heldCents, slice.returningCents, slice.generation, slice.xeroAllocationId, slice.updatedAt.getTime()]));
 
 /**
