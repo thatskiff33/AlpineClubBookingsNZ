@@ -1,12 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { bookingsAdminSession, contentAdminSession, financeAdminSession } from "./helpers/admin-area-gate-sessions";
 import { evaluateRequireAdminMock } from "./helpers/require-admin-mock";
-const h = vi.hoisted(() => ({ auth: vi.fn(), guard: vi.fn(), rate: vi.fn(), audit: vi.fn(), refresh: vi.fn(), list: vi.fn() }));
+const h = vi.hoisted(() => ({ auth: vi.fn(), guard: vi.fn(), rate: vi.fn(), audit: vi.fn(), logError: vi.fn(), refresh: vi.fn(), list: vi.fn() }));
 vi.mock("@/lib/auth", () => ({ auth: h.auth }));
 vi.mock("@/lib/session-guards", () => ({ requireAdmin: h.guard, requireActiveSessionUser: async () => null }));
 vi.mock("@/lib/rate-limit", () => ({ checkRateLimit: h.rate, rateLimitedResponse: () => new Response("Too many requests", { status: 429 }) }));
-vi.mock("@/lib/audit", () => ({ createAuditLog: h.audit }));
-vi.mock("@/lib/xero-api-errors", () => ({ getXeroApiErrorInfo: () => ({ handled: true, status: 503, clientMessage: "Xero is not connected." }) }));
+// The real best-effort audit writer and Xero error mapping run; only the row
+// insert and the logger are stubbed, so a failed audit write is seen logged.
+vi.mock("@/lib/prisma", () => ({ prisma: { auditLog: { create: h.audit } } }));
+vi.mock("@/lib/logger", () => ({ default: { error: h.logError, warn: vi.fn(), info: vi.fn(), debug: vi.fn() } }));
 vi.mock("@/lib/xero-cash-credits", () => ({
   refreshXeroCashCredits: h.refresh,
   listXeroCashCreditQueue: h.list,
@@ -16,12 +18,15 @@ vi.mock("@/lib/xero-cash-credits", () => ({
 }));
 import { NextRequest } from "next/server";
 import { GET as getQueue, POST as postRefresh } from "@/app/api/admin/xero/cash-credits/route";
-import { XeroCashCreditReadError, XeroCashCreditSnapshotError } from "@/lib/xero-cash-credits";
+import { XeroCashCreditReadError, XeroCashCreditSnapshotError, XeroCashCreditStoredListError } from "@/lib/xero-cash-credits";
 
 const queue = { refreshedAt: null, rows: [] };
 const CASH_CREDITS_URL = "http://localhost/api/admin/xero/cash-credits";
 const GET = () => getQueue(new NextRequest(CASH_CREDITS_URL));
 const POST = () => postRefresh(new NextRequest(CASH_CREDITS_URL, { method: "POST" }));
+/** The audit rows the route asked to write, as the insert received them. */
+const audited = () => h.audit.mock.calls.map(([arg]) => (arg as { data: Record<string, unknown> }).data);
+const AUDIT_FAILURE_LOG = [{ err: expect.objectContaining({ message: "audit unavailable" }) }, "Failed to write audit log"];
 
 describe("Xero cash-credit queue route (#5204)", () => {
   beforeEach(() => {
@@ -30,7 +35,7 @@ describe("Xero cash-credit queue route (#5204)", () => {
     h.guard.mockImplementation(evaluateRequireAdminMock);
     h.rate.mockResolvedValue({ success: true });
     h.list.mockResolvedValue(queue);
-    h.audit.mockResolvedValue(undefined);
+    h.audit.mockResolvedValue({});
     h.refresh.mockResolvedValue({ open: 2, written: 2, zeroed: 1, current: true });
   });
 
@@ -67,10 +72,10 @@ describe("Xero cash-credit queue route (#5204)", () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ result: { open: 2, written: 2, zeroed: 1, current: true }, queue });
     expect(h.refresh).toHaveBeenCalledOnce();
-    expect(h.audit).toHaveBeenCalledWith(expect.objectContaining({
+    expect(audited()).toEqual([expect.objectContaining({
       action: "XERO_CASH_CREDITS_REFRESH", category: "xero", memberId: "officer", metadata: { open: 2, written: 2, zeroed: 1, current: true },
-    }));
-    expect(h.audit.mock.calls[0]?.[0]).not.toHaveProperty("outcome");
+    })]);
+    expect(audited()[0]?.outcome ?? "success").toBe("success");
   });
 
   it("reports and audits an unreadable Xero page as a failure, never as success", async () => {
@@ -78,7 +83,7 @@ describe("Xero cash-credit queue route (#5204)", () => {
     const response = await POST();
     expect(response.status).toBe(502);
     expect(await response.json()).toEqual({ error: "Xero returned an overpayment the app cannot read (x); nothing was refreshed." });
-    expect(h.audit).toHaveBeenCalledWith(expect.objectContaining({ action: "XERO_CASH_CREDITS_REFRESH", outcome: "failure" }));
+    expect(audited()).toEqual([expect.objectContaining({ action: "XERO_CASH_CREDITS_REFRESH", outcome: "failure" })]);
   });
 
   it("never reports a fault after the snapshot was saved as a failed refresh", async () => {
@@ -86,8 +91,9 @@ describe("Xero cash-credit queue route (#5204)", () => {
     const response = await POST();
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ result: { current: true }, queue: null });
-    expect(h.audit).toHaveBeenCalledOnce();
-    expect(h.audit.mock.calls[0]?.[0]).not.toHaveProperty("outcome");
+    expect(audited()).toHaveLength(1);
+    expect(audited()[0]?.outcome ?? "success").toBe("success");
+    expect(h.logError).toHaveBeenCalledWith({ err: expect.objectContaining({ message: "queue read failed" }) }, "Could not reload the saved Xero cash-credit queue");
   });
 
   it("returns the saved queue even if its audit failed", async () => {
@@ -95,21 +101,41 @@ describe("Xero cash-credit queue route (#5204)", () => {
     const response = await POST();
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ result: { current: true }, queue });
+    expect(h.logError).toHaveBeenCalledWith(...AUDIT_FAILURE_LOG);
   });
 
-  it("reports an uncertain snapshot write even if its failure audit also fails", async () => {
-    h.refresh.mockRejectedValue(new XeroCashCreditSnapshotError());
+  it("reports an uncertain snapshot write, without claiming a lost response, even if its failure audit also fails", async () => {
+    h.refresh.mockRejectedValue(new XeroCashCreditSnapshotError("Could not verify the Xero cash-credit snapshot write: connection lost"));
     h.audit.mockRejectedValueOnce(new Error("audit unavailable"));
     const response = await POST();
     expect(response.status).toBe(500);
-    expect((await response.json()).error).toContain("could not verify whether the refresh from Xero was saved");
+    const UNCONFIRMED = "We could not confirm whether the refresh from Xero was saved. Reload the page to see the list as it is now.";
+    expect(await response.json()).toEqual({ error: UNCONFIRMED });
+    expect(audited()).toEqual([expect.objectContaining({ outcome: "failure", summary: UNCONFIRMED })]);
+    expect(h.logError).toHaveBeenCalledWith(...AUDIT_FAILURE_LOG);
   });
 
-  it("reports a provider failure with the shared Xero error answer", async () => {
-    h.refresh.mockRejectedValue(new Error("not connected"));
+  it("reports an unreadable stored list with its own message: nothing was written", async () => {
+    const message = "The stored list could not be read. Nothing was changed; it is safe to try again.";
+    h.refresh.mockRejectedValue(new XeroCashCreditStoredListError(message));
     const response = await POST();
-    expect(response.status).toBe(503);
-    expect(await response.json()).toEqual({ error: "Xero is not connected." });
-    expect(h.audit).toHaveBeenCalledWith(expect.objectContaining({ outcome: "failure", summary: "Xero is not connected." }));
+    expect(response.status).toBe(500);
+    expect(await response.json()).toEqual({ error: message });
+    expect(audited()).toEqual([expect.objectContaining({ outcome: "failure", summary: message })]);
+  });
+
+  it("keeps \"Nothing was changed\" for a Xero read failure only, word for word", async () => {
+    h.refresh.mockRejectedValue(new Error("socket hang up"));
+    const response = await POST();
+    expect(response.status).toBe(500);
+    expect(await response.json()).toEqual({ error: "Xero could not be read. Nothing was changed; it is safe to try again." });
+  });
+
+  it("reports a recognised provider failure with the shared Xero error answer", async () => {
+    h.refresh.mockRejectedValue(Object.assign(new Error("expired"), { name: "XeroReconnectRequiredError" }));
+    const response = await POST();
+    expect(response.status).toBe(401);
+    expect(await response.json()).toEqual({ error: "Xero connection expired. Please reconnect Xero from the admin panel." });
+    expect(audited()).toEqual([expect.objectContaining({ outcome: "failure", summary: "Xero connection expired. Please reconnect Xero from the admin panel." })]);
   });
 });

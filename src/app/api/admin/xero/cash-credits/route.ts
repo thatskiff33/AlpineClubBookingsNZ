@@ -6,9 +6,9 @@ import {
 import { connectionJson } from "@/lib/mcp-connection-request";
 import { requireAdmin } from "@/lib/session-guards";
 import { checkRateLimit, rateLimitedResponse } from "@/lib/rate-limit";
-import { createAuditLog } from "@/lib/audit";
+import { logAudit } from "@/lib/audit";
 import logger from "@/lib/logger";
-import { unverifiedCashCreditRefresh } from "@/lib/unverified-write-copy";
+import { unconfirmedCashCreditRefresh } from "@/lib/unverified-write-copy";
 import { getXeroApiErrorInfo } from "@/lib/xero-api-errors";
 import {
   listXeroCashCreditQueue,
@@ -23,12 +23,8 @@ import {
 // finance:edit, like the other officer-run Xero reads.
 const limiter = { id: "xero-cash-credits-refresh-post", limit: 3, windowSeconds: 60 };
 
-function reportAuditFailure(err: unknown) {
-  logger.error({ err }, "Could not audit the Xero cash-credit refresh");
-}
-
 function refreshFailure(error: unknown) {
-  if (error instanceof XeroCashCreditSnapshotError) return { status: 500, message: unverifiedCashCreditRefresh };
+  if (error instanceof XeroCashCreditSnapshotError) return { status: 500, message: unconfirmedCashCreditRefresh };
   if (error instanceof XeroCashCreditStoredListError) return { status: 500, message: error.message };
   if (error instanceof XeroCashCreditReadError) return { status: 502, message: error.message };
   const info = getXeroApiErrorInfo(error, "Xero could not be read. Nothing was changed; it is safe to try again.");
@@ -51,21 +47,21 @@ export async function POST(request: NextRequest) {
     result = await refreshXeroCashCredits();
   } catch (error) {
     const { message, status } = refreshFailure(error);
-    await createAuditLog({
+    await logAudit({
       action: "XERO_CASH_CREDITS_REFRESH", category: "xero", memberId: guard.session.user.id,
       entityType: "Xero", entityId: "cash-credits", outcome: "failure", summary: message,
-    }).catch(reportAuditFailure);
+    });
     return NextResponse.json({ error: message }, { status });
   }
   // Saved from here on: a later fault is never reported as "nothing was changed".
-  await createAuditLog({
+  await logAudit({
     action: "XERO_CASH_CREDITS_REFRESH", category: "xero", memberId: guard.session.user.id,
     entityType: "Xero", entityId: "cash-credits",
     summary: result.current
       ? `Refreshed ${result.open} open Xero overpayment(s) and prepayment(s).`
       : "A refresh that started later had already been saved; nothing was changed.",
     metadata: { ...result },
-  }).catch(reportAuditFailure);
+  });
   const queue = await listXeroCashCreditQueue().catch((err: unknown) => {
     logger.error({ err }, "Could not reload the saved Xero cash-credit queue");
     return null;

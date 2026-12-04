@@ -504,6 +504,18 @@ describe("mandatory audit category (#2581)", () => {
     );
   });
 
+  it("logAudit's promise resolves after a failed write and logs it, so a caller can await it (#5359)", async () => {
+    await expect(
+      logAudit({ action: "contract.awaited", category: "nope" as never }),
+    ).resolves.toBeUndefined();
+
+    expect(vi.mocked(prisma.auditLog.create)).not.toHaveBeenCalled();
+    expect(vi.mocked(logger.error)).toHaveBeenCalledWith(
+      expect.objectContaining({ err: expect.any(AuditCategoryError) }),
+      "Failed to write audit log",
+    );
+  });
+
   it("rolls a transaction back rather than committing a change it cannot record", async () => {
     // The behaviour that must NOT change: an audit failure inside a transaction
     // already aborts it, so the row and the change it describes commit together.
