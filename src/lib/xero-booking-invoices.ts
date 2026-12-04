@@ -1386,7 +1386,6 @@ export async function updateXeroBookingInvoiceForBooking(
     getHutFeeItemCodeMap(),
     resolveXeroTaxRendering({ kind: "booking", bookingId }),
   ]);
-  const incomeCode = hutFeeMapping.code ?? DEFAULT_HUT_FEE_ACCOUNT_CODE;
   const checkIn = new Date(booking.checkIn);
   const checkOut = new Date(booking.checkOut);
   const nights = getStayNights(checkIn, checkOut).length;
@@ -1406,7 +1405,7 @@ export async function updateXeroBookingInvoiceForBooking(
     checkIn,
     checkOut,
     nights,
-    incomeCode,
+    hutFeeMapping.code ?? DEFAULT_HUT_FEE_ACCOUNT_CODE,
     hutFeeMapping.itemCode,
     hutFeeMapping.codeExplicitlyConfigured,
     hutFeeItemCodeMap,
