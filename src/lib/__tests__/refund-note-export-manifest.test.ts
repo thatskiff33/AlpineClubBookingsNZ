@@ -7,7 +7,7 @@
  * sent: a conflict or a failed write still completes the operation.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { PaymentSource } from "@prisma/client";
+import { PaymentSource, Prisma } from "@prisma/client";
 
 const mocks = vi.hoisted(() => ({
   paymentFindUnique: vi.fn(),
@@ -165,6 +165,7 @@ import { hutFeeRefundLine } from "@/lib/xero-hut-fee-line-codes";
 import { BASELINE_XERO_TAX_RENDERING, type XeroTaxRendering } from "@/lib/xero-tax-rendering";
 import { resolveXeroTaxRendering } from "@/lib/xero-tax-anchors";
 import { memberMoneyChainKey, memberMoneyEventKeys } from "@/lib/member-money/internal/keys";
+import logger from "@/lib/logger";
 
 const BOOKING_ID = "cmbooking0001xyz";
 const PAYMENT_ID = "cmpayment0001xyz";
@@ -287,6 +288,9 @@ function configureInvoicesDue(dueByInvoiceId: Record<string, number>) {
 function written(role?: string) {
   return mocks.writeExportManifest.mock.calls.map((call) => call[1]).filter((row) => !role || row.documentRole === role);
 }
+
+/** The unique coverage key refusing a write that lost the race for it, as Prisma raises it. */
+const coverageRaceLost = () => new Prisma.PrismaClientKnownRequestError("Unique constraint failed", { code: "P2002", clientVersion: "test" });
 
 /** The refund debts the stubbed journal holds, read by key (`memberMoneyObligation.findUnique`). */
 const obligations = new Map<string, unknown>();
@@ -464,6 +468,41 @@ describe("recordRefundNoteManifest", () => {
     expect(written()).toEqual([expect.objectContaining({ outcome: "CONFLICT", reason: "ALREADY_COVERED", coverage: [] })]);
   });
 
+  it("a COVERED note that loses the coverage race retries once, sees the winner and records ALREADY_COVERED (#5553)", async () => {
+    mocks.memberMoneyEventFindUnique.mockResolvedValue(cardRefundEvent({ obligationKey: DEBT, faceCents: 5000 }, 5000));
+    // The precheck saw no cover; the winner committed before this write, so the insert lost. The retry's precheck sees it.
+    mocks.coverageFindFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({ chargeIdentity: DEBT });
+    mocks.writeExportManifest.mockRejectedValueOnce(coverageRaceLost());
+
+    await recordRefundNoteManifest(built({ cardRefundId: "re_1" }));
+
+    expect(written().map((row) => [row.outcome, row.reason, row.coverage.length])).toEqual([
+      ["COVERED", null, 1],
+      ["CONFLICT", "ALREADY_COVERED", 0],
+    ]);
+    expect(logger.error).not.toHaveBeenCalled();
+  });
+
+  it("a race lost twice is logged as the first row standing, with no third attempt", async () => {
+    mocks.memberMoneyEventFindUnique.mockResolvedValue(cardRefundEvent({ obligationKey: DEBT, faceCents: 5000 }, 5000));
+    mocks.writeExportManifest.mockRejectedValue(coverageRaceLost());
+
+    await expect(recordRefundNoteManifest(built({ cardRefundId: "re_1" }))).resolves.toBeUndefined();
+
+    expect(written()).toHaveLength(2);
+    expect(logger.info).toHaveBeenCalledWith(expect.objectContaining({ role: "REFUND_NOTE" }), expect.stringContaining("the first row stands"));
+    expect(logger.error).not.toHaveBeenCalled();
+  });
+
+  it("a conflict plan that meets the unique key is not retried: it claims no cover to lose", async () => {
+    mocks.memberMoneyEventFindUnique.mockResolvedValue(cardRefundEvent({ obligationKey: DEBT, faceCents: 6000 }, 5000));
+    mocks.writeExportManifest.mockRejectedValue(coverageRaceLost());
+
+    await recordRefundNoteManifest(built({ cardRefundId: "re_1" }));
+
+    expect(written().map((row) => [row.outcome, row.reason])).toEqual([["CONFLICT", "CENTS"]]);
+  });
+
   it("a note this booking already recorded under another key is left as it stands", async () => {
     mocks.manifestFindFirst.mockResolvedValue({ id: "manifest_1" });
     await recordRefundNoteManifest(built({ cardRefundId: "re_1" }));
@@ -534,6 +573,21 @@ describe("the refund note's payment manifest", () => {
       documentRole: "REFUND_NOTE_PAYMENT", legacyKey: "pay-key", outcome: "COVERED", providerInvoiceId: "pay_1",
       coverage: [{ account: "STRIPE_CLEARING", chargeIdentity: "refund:re_1", coveredCents: 5000, taxCode: null }],
     })]);
+  });
+
+  it("a COVERED payment that loses the race for its cash slice retries once and records ALREADY_COVERED (#5553)", async () => {
+    mocks.operationFindUnique.mockResolvedValue({ requestPayload: { cardRefundId: "re_1" } });
+    mocks.memberMoneyEventFindUnique.mockImplementation(async ({ where }: { where: { eventKey: string } }) =>
+      where.eventKey === "refund:re_1" ? cardRefundEvent({ obligationKey: DEBT, faceCents: 5000 }, 5000) : null);
+    mocks.coverageFindFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({ chargeIdentity: "refund:re_1" });
+    mocks.writeExportManifest.mockRejectedValueOnce(coverageRaceLost());
+
+    await recordRefundNotePaymentManifest({ paymentId: PAYMENT_ID, creditNoteId: "cn_1", operationId: "op_1", refundMethod: "card", legacyKey: "pay-key", sent });
+
+    expect(written().map((row) => [row.documentRole, row.outcome, row.reason])).toEqual([
+      ["REFUND_NOTE_PAYMENT", "COVERED", null],
+      ["REFUND_NOTE_PAYMENT", "CONFLICT", "ALREADY_COVERED"],
+    ]);
   });
 
   const HAND_BACK_DEBT = "refund-obligation|hand-back|task_1";

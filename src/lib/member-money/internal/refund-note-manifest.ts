@@ -31,9 +31,11 @@ import { writeExportManifest } from "./store";
  * provider object already recorded under this booking is not recorded again
  * under another key; and a component an earlier document of the same role
  * already covers is recorded as CONFLICT `ALREADY_COVERED`, with no coverage,
- * so a reissue after a void never counts its debt twice. The unique
- * `(documentRole, account, chargeIdentity)` is the last word; a race that
- * loses to it (P2002) is swallowed.
+ * so a reissue after a void never counts its debt twice. The unique coverage
+ * key is the last word: a COVERED document that loses a race to it (P2002)
+ * retries once in a fresh transaction, so its precheck sees the winner and it
+ * records `ALREADY_COVERED` (#5553, as the edit credit note does since #5537);
+ * a second P2002 is logged and swallowed.
  *
  * No advisory lock: the manifest changes no booking status, capacity or
  * settlement money, so it joins neither `pg_advisory_xact_lock(1)` nor the
@@ -218,16 +220,42 @@ async function writeRefundExportManifest(db: Db, input: {
   return { result, plan: settled };
 }
 
-/** Run one recording, logging and swallowing every failure (a P2002 race lost is the first row standing). */
+/** Run one recording, logging and swallowing every failure (a P2002 that outlives the retry is the first row standing). */
 async function recordSafely(role: MemberMoneyExportDocumentRole, context: Record<string, unknown>, run: () => Promise<void>): Promise<void> {
   try {
     await run();
   } catch (error) {
     if (isPrismaKnownUniqueConstraintError(error)) {
-      logger.info({ ...context, role }, "Another run recorded this refund document's manifest first; the first row stands");
+      logger.info({ ...context, role }, "Another run recorded this refund document's manifest, or covered its component, first; the first row stands");
       return;
     }
     logger.error({ err: error, ...context, role }, "Could not record a refund document's export manifest; the send is unchanged");
+  }
+}
+
+/**
+ * Plan and write one manifest in a short transaction of its own. A COVERED plan
+ * that lost the race for its coverage key rolled back whole, leaving the
+ * document with no manifest: once more, in a fresh transaction, the precheck
+ * now sees the winner and the document records `ALREADY_COVERED` (#5553).
+ */
+async function recordInOwnTransaction(input: {
+  role: MemberMoneyExportDocumentRole;
+  bookingId: string;
+  providerObjectId: string;
+  plan: (tx: Db) => Promise<RefundExportPlan>;
+}): Promise<Awaited<ReturnType<typeof writeRefundExportManifest>>> {
+  let plannedCover = false;
+  const attempt = () => prisma.$transaction(async (tx) => {
+    const plan = await input.plan(tx);
+    plannedCover = plan.outcome === "COVERED";
+    return writeRefundExportManifest(tx, { role: input.role, bookingId: input.bookingId, providerObjectId: input.providerObjectId, plan });
+  });
+  try {
+    return await attempt();
+  } catch (error) {
+    if (!plannedCover || !isPrismaKnownUniqueConstraintError(error)) throw error;
+    return attempt();
   }
 }
 
@@ -279,12 +307,12 @@ export async function recordRefundNoteManifest(input: {
       : await readStoredRefundNote(input.paymentId, input.creditNoteId, input.source.operationId);
     if (!stored) return;
     const source = input.source.kind === "BUILT" ? "BUILT" : "STORED_REQUEST";
-    const written = await prisma.$transaction(async (tx) => writeRefundExportManifest(tx, {
+    const written = await recordInOwnTransaction({
       role: "REFUND_NOTE",
       bookingId: input.bookingId,
       providerObjectId: input.creditNoteId,
-      plan: planRefundNote({ lines: stored.lines, legacyKey: stored.legacyKey, source, lineAmountTypes: stored.lineAmountTypes, obligation: await resolveRefundNoteObligation(tx, stored.door) }),
-    }));
+      plan: async (tx) => planRefundNote({ lines: stored.lines, legacyKey: stored.legacyKey, source, lineAmountTypes: stored.lineAmountTypes, obligation: await resolveRefundNoteObligation(tx, stored.door) }),
+    });
     logOutcome("REFUND_NOTE", context, written);
   });
 }
@@ -318,11 +346,11 @@ export async function recordRefundNotePaymentManifest(input: {
     ]);
     if (!payment) return;
     const door = refundNoteDoorOfPayload(operation?.requestPayload);
-    const written = await prisma.$transaction(async (tx) => writeRefundExportManifest(tx, {
+    const written = await recordInOwnTransaction({
       role: "REFUND_NOTE_PAYMENT",
       bookingId: payment.bookingId,
       providerObjectId: input.sent.xeroPaymentId,
-      plan: planRefundNotePayment({
+      plan: async (tx) => planRefundNotePayment({
         paymentId: input.paymentId,
         creditNoteId: input.creditNoteId,
         amountCents: input.sent.amountCents,
@@ -332,7 +360,7 @@ export async function recordRefundNotePaymentManifest(input: {
         legacyKey: input.legacyKey,
         cash: await resolveRefundNoteCash(tx, door),
       }),
-    }));
+    });
     logOutcome("REFUND_NOTE_PAYMENT", context, written);
   });
 }
@@ -406,18 +434,18 @@ export async function recordFailedLaterRefundReversalManifest(input: {
       : await readStoredReversal(input.source.operationId);
     if (!stored) return;
     const source = input.source.kind === "BUILT" ? "BUILT" : "STORED_REQUEST";
-    const written = await prisma.$transaction(async (tx) => writeRefundExportManifest(tx, {
+    const written = await recordInOwnTransaction({
       role: "FAILED_LATER_REFUND_REVERSAL",
       bookingId: input.bookingId,
       providerObjectId: input.invoiceId,
-      plan: planFailedLaterRefundReversal({
+      plan: async (tx) => planFailedLaterRefundReversal({
         lines: stored.lines,
         legacyKey: input.legacyKey,
         source,
         lineAmountTypes: stored.lineAmountTypes,
         reversal: await resolveFailedLaterRefundReversal(tx, input.closeTaskId),
       }),
-    }));
+    });
     logOutcome("FAILED_LATER_REFUND_REVERSAL", context, written);
   });
 }
