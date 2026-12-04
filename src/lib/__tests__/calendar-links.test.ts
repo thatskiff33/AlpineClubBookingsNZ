@@ -8,7 +8,9 @@ import {
   bookingIcsDownloadUrl,
   buildBookingIcs,
   googleCalendarUrl,
+  bookingAddToCalendarHtmlRow,
   outlookCalendarUrl,
+  replaceBookingAddToCalendarHtmlRows,
   verifyBookingCalendarToken,
 } from "@/lib/calendar-links";
 import { parseDateOnly } from "@/lib/date-only";
@@ -339,5 +341,74 @@ describe("the {{ical}} block", () => {
           "https://outlook.live.com/calendar/0/deeplink/compose?path=%2Fcalendar%2Faction%2Fcompose&rru=addevent&allday=true&subject=Example+Lodge+stay&startdt=2026-08-01&enddt=2026-08-06",
       }),
     );
+  });
+});
+
+describe("the {{ical}} HTML icon row and its reader (#5717)", () => {
+  const ROW_LINKS = {
+    icsUrl: "https://bookings.example.org/api/booking-calendar/bkg_1?token=t&exp=1",
+    googleUrl: "https://calendar.google.com/calendar/render?action=TEMPLATE&text=A+B",
+    outlookUrl: "https://outlook.live.com/calendar/0/deeplink/compose?rru=addevent&allday=true",
+  };
+  // The row exactly as it was composed before #5717: the plain-text fix must
+  // not change a byte of the HTML part.
+  const ROW_HTML = [
+    '<span style="display: inline-block; margin-right: 10px; color: #17231c;">Add this stay to your calendar:</span>',
+    '<a href="https://bookings.example.org/api/booking-calendar/bkg_1?token=t&amp;exp=1" target="_blank" title="Calendar file" style="display: inline-block; margin: 0 10px 0 0; text-decoration: none;">',
+    '<img src="https://bookings.example.org/branding/calendar/ics.png" alt="Calendar file" width="28" height="28" style="display: inline-block; width: 28px; height: 28px; vertical-align: middle; border: 0;"></a>',
+    '<a href="https://calendar.google.com/calendar/render?action=TEMPLATE&amp;text=A+B" target="_blank" title="Google Calendar" style="display: inline-block; margin: 0 10px 0 0; text-decoration: none;">',
+    '<img src="https://bookings.example.org/branding/calendar/google-calendar.png" alt="Google Calendar" width="28" height="28" style="display: inline-block; width: 28px; height: 28px; vertical-align: middle; border: 0;"></a>',
+    '<a href="https://outlook.live.com/calendar/0/deeplink/compose?rru=addevent&amp;allday=true" target="_blank" title="Outlook.com" style="display: inline-block; margin: 0 10px 0 0; text-decoration: none;">',
+    '<img src="https://bookings.example.org/branding/calendar/outlook.png" alt="Outlook.com" width="28" height="28" style="display: inline-block; width: 28px; height: 28px; vertical-align: middle; border: 0;"></a>',
+  ].join("");
+
+  it("composes the HTML row byte for byte", () => {
+    expect(bookingAddToCalendarHtmlRow(ROW_LINKS)).toBe(ROW_HTML);
+  });
+
+  // The reader's pattern spells the row's markup separately from the
+  // composer; this round trip is what keeps the two in step.
+  it("reads the composer's own row back to the links it was built from", () => {
+    const read: unknown[] = [];
+    const out = replaceBookingAddToCalendarHtmlRows(
+      `<p>${bookingAddToCalendarHtmlRow(ROW_LINKS)}</p>`,
+      (links) => {
+        read.push(links);
+        return "ROW";
+      },
+    );
+    expect(out).toBe("<p>ROW</p>");
+    expect(read).toEqual([ROW_LINKS]);
+  });
+
+  it("reads each of two rows in one message", () => {
+    const second = {
+      icsUrl: "https://bookings.example.org/api/booking-calendar/bkg_2?token=u&exp=2",
+      googleUrl: "https://calendar.google.com/calendar/render?action=TEMPLATE&text=C+D",
+      outlookUrl: "https://outlook.live.com/calendar/0/deeplink/compose?rru=addevent&allday=false",
+    };
+    const read: unknown[] = [];
+    const out = replaceBookingAddToCalendarHtmlRows(
+      `<p>${bookingAddToCalendarHtmlRow(ROW_LINKS)}</p><p>${bookingAddToCalendarHtmlRow(second)}</p>`,
+      (links) => {
+        read.push(links);
+        return `ROW${read.length}`;
+      },
+    );
+    expect(out).toBe("<p>ROW1</p><p>ROW2</p>");
+    expect(read).toEqual([ROW_LINKS, second]);
+  });
+
+  it("decodes only &amp; in a read-back href", () => {
+    const read: Array<{ icsUrl: string }> = [];
+    replaceBookingAddToCalendarHtmlRows(
+      bookingAddToCalendarHtmlRow({ ...ROW_LINKS, icsUrl: `${ROW_LINKS.icsUrl}&q=%3Cx%3E` })
+        .replace("%3Cx%3E", "&lt;x&gt;"),
+      (links) => {
+        read.push(links);
+        return "";
+      },
+    );
+    expect(read[0]?.icsUrl).toBe(`${ROW_LINKS.icsUrl}&q=&lt;x&gt;`);
   });
 });
