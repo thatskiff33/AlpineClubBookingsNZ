@@ -140,6 +140,7 @@ export const CREDIT_APPROVALS_CONNECTION_SHAPE = connectionShapeFor<{ requests: 
     description: true,
     grantAccount: true,
     xeroCashCredit: { kind: true },
+    ownMoneyReceiptAccount: true,
     status: true,
     requestedById: true,
     reviewedById: true,
@@ -148,7 +149,7 @@ export const CREDIT_APPROVALS_CONNECTION_SHAPE = connectionShapeFor<{ requests: 
     member: { id: true, firstName: true, lastName: true },
     requestedBy: { id: true, firstName: true, lastName: true },
     reviewedBy: { id: true, firstName: true, lastName: true },
-    approvedCredit: { id: true, createdAt: true },
+    approvedCredit: { id: true, createdAt: true, receiptStatus: true },
   },
 });
 
@@ -168,6 +169,8 @@ export const MEMBER_CREDITS_CONNECTION_SHAPE = connectionShapeFor<{
     requestedBy: CreditPerson | null;
     approvedBy: CreditPerson | null;
     approvalRequest: { createdAt: Date; reviewedAt: Date | null } | null;
+    /** #5527: where a credit of the member's own money stands in Xero, or null for any other row. */
+    receiptStatus: string | null;
   }>;
   pendingCorrections: Array<{
     id: string;
@@ -176,12 +179,14 @@ export const MEMBER_CREDITS_CONNECTION_SHAPE = connectionShapeFor<{
     description: string;
     createdAt: Date;
   }>;
+  ownMoneyReceiptAccounts: { MEMBER_RECEIPTS_BANK: string | null; STRIPE_BANK: string | null };
   pendingRequests: Array<{
     id: string;
     amountCents: number;
     description: string;
     grantAccount: string | null;
     xeroCashCredit: { kind: string } | null;
+    ownMoneyReceiptAccount: string | null;
     status: string;
     requestedById: string;
     createdAt: Date;
@@ -200,6 +205,7 @@ export const MEMBER_CREDITS_CONNECTION_SHAPE = connectionShapeFor<{
     requestedBy: { id: true, firstName: true, lastName: true },
     approvedBy: { id: true, firstName: true, lastName: true },
     approvalRequest: { createdAt: true, reviewedAt: true },
+    receiptStatus: true,
   },
   pendingCorrections: { id: true, requestId: true, amountCents: true, description: true, createdAt: true },
   pendingRequests: {
@@ -208,11 +214,14 @@ export const MEMBER_CREDITS_CONNECTION_SHAPE = connectionShapeFor<{
     description: true,
     grantAccount: true,
     xeroCashCredit: { kind: true },
+    ownMoneyReceiptAccount: true,
     status: true,
     requestedById: true,
     createdAt: true,
     requestedBy: { id: true, firstName: true, lastName: true },
   },
+  /** #5527: each receipt account's Xero code, or null while unmapped (that choice is unavailable). */
+  ownMoneyReceiptAccounts: { MEMBER_RECEIPTS_BANK: true, STRIPE_BANK: true },
 });
 
 /** `PATCH /api/admin/members/[id]/credits/[requestId]`: the decision and the member's balance after it. */

@@ -15,10 +15,14 @@ import { Radio } from "@/components/ui/radio"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import {
   ADMIN_CREDIT_GRANT_ACCOUNTS,
-  adjustmentAwaitsAccount,
+  adjustmentApprovalBlock,
   adjustmentSourceLabel,
   adminCreditGrantAccountLabel,
+  OWN_MONEY_RECEIPT_ACCOUNT_LABEL,
+  OWN_MONEY_RECEIPT_ACCOUNTS,
+  OWN_MONEY_RECEIPT_STATUS_LABEL,
   type AdminCreditGrantAccount,
+  type OwnMoneyReceiptAccount,
 } from "@/lib/admin-credit-grant-account"
 import { formatAdminName } from "@/lib/admin-member-detail-helpers"
 import { parseSignedDecimalDollarsToCents } from "@/lib/money-input"
@@ -28,6 +32,7 @@ import { formatCents, formatSignedCents } from "@/lib/utils"
 import { useClubFormat } from "@/components/club-format-provider"
 import type {
   CreditHistoryItem,
+  OwnMoneyReceiptAccountCodes,
   PendingCreditAdjustmentItem,
   PendingCreditDeductionCorrectionItem,
 } from "../_types"
@@ -40,6 +45,8 @@ interface MemberCreditCardProps {
   creditError: string
   pendingAdjustmentRequests: PendingCreditAdjustmentItem[]
   pendingCorrections: PendingCreditDeductionCorrectionItem[]
+  /** #5527: each receipt account's Xero code, or null while unmapped. */
+  ownMoneyReceiptAccounts: OwnMoneyReceiptAccountCodes
   cancellingCorrectionId: string | null
   onCancelCorrection: (correctionId: string) => void
   reviewingAdjustmentId: string | null
@@ -51,7 +58,7 @@ interface MemberCreditCardProps {
   onToggleAdjustmentForm: () => void
   onChangeAdjustmentAmount: (value: string) => void
   onChangeAdjustmentDescription: (value: string) => void
-  onSubmitAdjustment: (grantAccount: AdminCreditGrantAccount | null) => void
+  onSubmitAdjustment: (grantAccount: AdminCreditGrantAccount | null, ownMoneyReceiptAccount: OwnMoneyReceiptAccount | null) => void
   onReviewAdjustment: (requestId: string, decision: "APPROVE" | "REJECT") => void
   className?: string
 }
@@ -63,6 +70,7 @@ export function MemberCreditCard({
   creditError,
   pendingAdjustmentRequests,
   pendingCorrections,
+  ownMoneyReceiptAccounts,
   cancellingCorrectionId,
   onCancelCorrection,
   reviewingAdjustmentId,
@@ -96,11 +104,17 @@ export function MemberCreditCard({
   // view-only finance admin sees the balance but cannot request/approve (#1997).
   const canEditFinance = useAdminAreaEditAccess("finance")
   const [grantAccount, setGrantAccount] = useState<AdminCreditGrantAccount | null>(null)
+  // #5527: where a member's own money arrived; the app records the Xero receipt there on approval.
+  const [receiptAccount, setReceiptAccount] = useState<OwnMoneyReceiptAccount | null>(null)
   const adjustmentCents = parseSignedDecimalDollarsToCents(adjustmentAmount)
   const asksForAccount = adjustmentCents !== null && adjustmentCents > 0
+  const asksForReceipt = asksForAccount && grantAccount === "MEMBER_OWN_MONEY"
   useEffect(() => {
     if (!showAdjustmentForm || !asksForAccount) setGrantAccount(null)
   }, [showAdjustmentForm, asksForAccount])
+  useEffect(() => {
+    if (!asksForReceipt) setReceiptAccount(null)
+  }, [asksForReceipt])
 
   return (
     <Card id="account-credit" className={className}>
@@ -178,14 +192,46 @@ export function MemberCreditCard({
                 ))}
               </fieldset>
             )}
+            {asksForReceipt && (
+              <fieldset className="space-y-2" aria-describedby="adj-receipt-account-hint">
+                <legend className="text-sm font-medium">Where did the money arrive?</legend>
+                {OWN_MONEY_RECEIPT_ACCOUNTS.map((account) => {
+                  const code = ownMoneyReceiptAccounts[account]
+                  return (
+                    <label
+                      key={account}
+                      htmlFor={`adj-receipt-account-${account}`}
+                      className={`flex items-start gap-2 text-sm ${code ? "" : "text-muted-foreground"}`}
+                    >
+                      <Radio
+                        id={`adj-receipt-account-${account}`}
+                        name="adj-receipt-account"
+                        className="mt-0.5"
+                        value={account}
+                        disabled={!code}
+                        checked={receiptAccount === account}
+                        onChange={() => setReceiptAccount(account)}
+                      />
+                      <span>
+                        {OWN_MONEY_RECEIPT_ACCOUNT_LABEL[account]}
+                        {code ? ` (Xero account ${code})` : " (not available: no Xero account is mapped for it)"}
+                      </span>
+                    </label>
+                  )
+                })}
+                <p id="adj-receipt-account-hint" className="text-xs text-muted-foreground">
+                  On approval the app records this money in Xero as an overpayment received into that account; no credit note is raised. The treasurer then matches the bank line to it and never creates a second one. If Xero already shows this money as an overpayment or prepayment, do not use this: convert it from Xero Unallocated Payments instead.
+                </p>
+              </fieldset>
+            )}
             <p className="text-xs text-muted-foreground">
               A different admin must approve this request before the member&apos;s credit balance changes.
             </p>
             <ViewOnlyActionButton
               canEdit={canEditFinance}
               size="sm"
-              onClick={() => onSubmitAdjustment(asksForAccount ? grantAccount : null)}
-              disabled={adjustmentSaving || (asksForAccount && grantAccount === null)}
+              onClick={() => onSubmitAdjustment(asksForAccount ? grantAccount : null, asksForReceipt ? receiptAccount : null)}
+              disabled={adjustmentSaving || (asksForAccount && grantAccount === null) || (asksForReceipt && receiptAccount === null)}
             >
               {adjustmentSaving ? "Saving..." : "Submit for Approval"}
             </ViewOnlyActionButton>
@@ -221,7 +267,8 @@ export function MemberCreditCard({
                     {pendingAdjustmentRequests.map((item) => {
                       const isOwnRequest = currentAdminId === item.requestedBy.id
                       const isReviewing = reviewingAdjustmentId === item.id
-                      const accountMissing = adjustmentAwaitsAccount(item)
+                      // #5527: a request from before receipts, or one with no account, can only be rejected.
+                      const approvalBlock = adjustmentApprovalBlock(item)
                       return (
                         <TableRow key={item.id}>
                           <TableCell className="text-sm">{formatPayloadInstantDate(clubTime, item.createdAt)}</TableCell>
@@ -233,6 +280,9 @@ export function MemberCreditCard({
                           <TableCell className="text-sm text-muted-foreground max-w-[260px] truncate">{item.description}</TableCell>
                           <TableCell className="text-sm max-w-[220px]">
                             {adjustmentSourceLabel(item) ?? "—"}
+                            {approvalBlock && approvalBlock !== adjustmentSourceLabel(item) ? (
+                              <span className="block text-xs text-warning-11">{approvalBlock}</span>
+                            ) : null}
                           </TableCell>
                           <TableCell className="text-sm">{formatAdminName(item.requestedBy)}</TableCell>
                           <TableCell className="text-right">
@@ -240,7 +290,7 @@ export function MemberCreditCard({
                               <span className="text-xs text-warning-11">Needs another admin</span>
                             ) : (
                               <div className="flex items-center justify-end gap-2">
-                                {!accountMissing && (
+                                {!approvalBlock && (
                                   <ViewOnlyActionButton
                                     canEdit={canEditFinance}
                                     size="sm"
@@ -307,7 +357,14 @@ export function MemberCreditCard({
                       <TableCell
                         className={`font-medium ${item.amountCents > 0 ? "text-success-11" : "text-danger-11"}`}
                       >{formatSignedCents(item.amountCents, format)}</TableCell>
-                      <TableCell className="text-sm text-muted-foreground max-w-[200px] truncate">{item.description}</TableCell>
+                      <TableCell className="text-sm text-muted-foreground max-w-[200px]">
+                        <span className="block truncate">{item.description}</span>
+                        {item.receiptStatus ? (
+                          <span className={`block text-xs ${item.receiptStatus === "NEEDS_FINANCE" ? "text-danger-11" : item.receiptStatus === "WAITING" ? "text-warning-11" : "text-muted-foreground"}`}>
+                            {OWN_MONEY_RECEIPT_STATUS_LABEL[item.receiptStatus]}
+                          </span>
+                        ) : null}
+                      </TableCell>
                       <TableCell className="text-xs text-muted-foreground">
                         {item.type === "ADMIN_ADJUSTMENT" && (item.requestedBy || item.approvedBy) ? (
                           <div className="space-y-1">

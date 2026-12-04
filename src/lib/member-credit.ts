@@ -28,9 +28,16 @@ import {
   GRANT_ACCOUNT_MISSING_MESSAGE,
   LEGACY_OWN_MONEY_GRANT_MESSAGE,
   ownMoneyReceiptAuditClause,
+  type OwnMoneyReceiptStatus,
 } from "@/lib/admin-credit-grant-account";
 import { enqueueAdminGrantCreditNote } from "@/lib/admin-grant-credit-note";
-import { assertNoIdenticalPendingReceiptRequest, enqueueOwnMoneyOverpayment, readReceiptBeforeApproval, resolveOwnMoneyReceiptAccountCode } from "@/lib/own-money-receipt";
+import {
+  assertNoIdenticalPendingReceiptRequest,
+  enqueueOwnMoneyOverpayment,
+  ownMoneyReceiptStatuses,
+  readReceiptBeforeApproval,
+  resolveOwnMoneyReceiptAccountCode,
+} from "@/lib/own-money-receipt";
 import { readClubTimeZoneThrough } from "@/lib/club-time-zone-runtime";
 import { xeroDocumentDateForClubToday } from "@/lib/xero-provider-dates";
 import { assertConversionApprovable, assertConversionRequestable, conversionAuditClause, readConversionBeforeApproval } from "@/lib/xero-cash-credit-conversion";
@@ -132,10 +139,13 @@ const adminAdjustmentRequestListSelect = {
   },
 } satisfies Prisma.AdminCreditAdjustmentRequestSelect;
 
-export type AdminAdjustmentRequestListItem =
-  Prisma.AdminCreditAdjustmentRequestGetPayload<{
-    select: typeof adminAdjustmentRequestListSelect;
-  }>;
+type AdminAdjustmentRequestListRow = Prisma.AdminCreditAdjustmentRequestGetPayload<{
+  select: typeof adminAdjustmentRequestListSelect;
+}>;
+
+export type AdminAdjustmentRequestListItem = Omit<AdminAdjustmentRequestListRow, "approvedCredit"> & {
+  approvedCredit: (NonNullable<AdminAdjustmentRequestListRow["approvedCredit"]> & { receiptStatus: OwnMoneyReceiptStatus | null }) | null;
+};
 
 /**
  * Get a member's available credit balance (sum of all credit entries).
@@ -743,7 +753,7 @@ export async function getMemberCreditHistory(memberId: string) {
  * Get credit transaction history for a member, including admin approval metadata.
  */
 export async function getAdminMemberCreditHistory(memberId: string) {
-  return prisma.memberCredit.findMany({
+  const history = await prisma.memberCredit.findMany({
     where: { memberId },
     include: {
       sourceBooking: {
@@ -764,6 +774,9 @@ export async function getAdminMemberCreditHistory(memberId: string) {
     },
     orderBy: { createdAt: "desc" },
   });
+  // #5527: where each credit of the member's own money stands in Xero.
+  const receipts = await ownMoneyReceiptStatuses(prisma, history.map((row) => row.id));
+  return history.map((row) => ({ ...row, receiptStatus: receipts.get(row.id) ?? null }));
 }
 
 /**
@@ -791,7 +804,7 @@ export async function getPendingAdminAdjustmentRequests(memberId: string) {
 export async function getAdminAdjustmentRequests(
   status: AdminCreditAdjustmentRequestStatus | "ALL" = AdminCreditAdjustmentRequestStatus.PENDING
 ): Promise<AdminAdjustmentRequestListItem[]> {
-  return prisma.adminCreditAdjustmentRequest.findMany({
+  const requests = await prisma.adminCreditAdjustmentRequest.findMany({
     where:
       status === "ALL"
         ? undefined
@@ -801,6 +814,12 @@ export async function getAdminAdjustmentRequests(
     select: adminAdjustmentRequestListSelect,
     orderBy: { createdAt: "desc" },
   });
+  // #5527: an approved credit of the member's own money shows where its Xero receipt stands.
+  const receipts = await ownMoneyReceiptStatuses(prisma, requests.flatMap((request) => request.approvedCredit?.id ?? []));
+  return requests.map((request) => ({
+    ...request,
+    approvedCredit: request.approvedCredit ? { ...request.approvedCredit, receiptStatus: receipts.get(request.approvedCredit.id) ?? null } : null,
+  }));
 }
 
 /**

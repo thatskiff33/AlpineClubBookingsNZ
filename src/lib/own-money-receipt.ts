@@ -17,7 +17,12 @@
  * reversal.
  */
 import type { OwnMoneyReceiptAccount, Prisma } from "@prisma/client";
-import { OWN_MONEY_RECEIPT_MAPPING_KEY, OWN_MONEY_RECEIPT_PENDING_MESSAGE, ownMoneyReceiptAccountUnmappedMessage } from "@/lib/admin-credit-grant-account";
+import {
+  OWN_MONEY_RECEIPT_MAPPING_KEY,
+  OWN_MONEY_RECEIPT_PENDING_MESSAGE,
+  ownMoneyReceiptAccountUnmappedMessage,
+  type OwnMoneyReceiptStatus,
+} from "@/lib/admin-credit-grant-account";
 import { buildOwnMoneyOverpaymentPayload, XERO_OUTBOX_OWN_MONEY_OVERPAYMENT_TYPE } from "@/lib/own-money-overpayment-payload";
 import { MemberCreditValidationError } from "@/lib/policies/member-credit";
 import { prisma } from "@/lib/prisma";
@@ -200,3 +205,36 @@ export function ownMoneyOverpaymentOperationWhere(creditIds: readonly string[]) 
     queueType: XERO_OUTBOX_OWN_MONEY_OVERPAYMENT_TYPE,
   } satisfies Prisma.XeroSyncOperationWhereInput;
 }
+
+/**
+ * Where each receipt lot's Xero receipt stands, for the officer screens: in
+ * Xero and linked; waiting for the outbox; or failed, partial or withdrawn,
+ * so finance must look (the lot stays unspendable meanwhile). Lots that are
+ * not receipt lots are left out.
+ */
+export async function ownMoneyReceiptStatuses(
+  db: Pick<Prisma.TransactionClient, "memberCredit" | "xeroSyncOperation">,
+  creditIds: readonly string[],
+): Promise<Map<string, OwnMoneyReceiptStatus>> {
+  const statuses = new Map<string, OwnMoneyReceiptStatus>();
+  if (creditIds.length === 0) return statuses;
+  const lots = await db.memberCredit.findMany({
+    where: { id: { in: [...creditIds] }, amountCents: { gt: 0 }, approvalRequest: { is: { ownMoneyReceiptAccount: { not: null } } } },
+    select: { id: true, xeroCashCreditId: true },
+  });
+  const waiting = lots.filter((lot) => !lot.xeroCashCreditId).map((lot) => lot.id);
+  const operations = waiting.length === 0 ? [] : await db.xeroSyncOperation.findMany({
+    where: ownMoneyOverpaymentOperationWhere(waiting),
+    select: { localId: true, status: true },
+  });
+  for (const lot of lots) {
+    if (lot.xeroCashCreditId) {
+      statuses.set(lot.id, "RECORDED");
+      continue;
+    }
+    const stuck = operations.some((operation) => operation.localId === lot.id && ["FAILED", "PARTIAL", "CANCELLED"].includes(operation.status));
+    statuses.set(lot.id, stuck ? "NEEDS_FINANCE" : "WAITING");
+  }
+  return statuses;
+}
+

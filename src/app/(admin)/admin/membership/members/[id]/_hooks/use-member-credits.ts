@@ -9,10 +9,11 @@ import {
   refusalMessageOr,
   readApiObjectOrEmpty,
 } from "@/lib/api-error-message";
-import type { AdminCreditGrantAccount } from "@/lib/admin-credit-grant-account";
+import type { AdminCreditGrantAccount, OwnMoneyReceiptAccount } from "@/lib/admin-credit-grant-account";
 import { parseSignedDecimalDollarsToCents } from "@/lib/money-input";
 import type {
   CreditHistoryItem,
+  OwnMoneyReceiptAccountCodes,
   PendingCreditAdjustmentItem,
   PendingCreditDeductionCorrectionItem,
 } from "../_types";
@@ -25,6 +26,8 @@ export function useMemberCredits(id: string) {
   >([]);
   const [pendingCorrections, setPendingCorrections] = useState<PendingCreditDeductionCorrectionItem[]>([]);
   const [cancellingCorrectionId, setCancellingCorrectionId] = useState<string | null>(null);
+  // #5527: which receipt accounts have a Xero code; an unmapped one cannot be chosen.
+  const [ownMoneyReceiptAccounts, setOwnMoneyReceiptAccounts] = useState<OwnMoneyReceiptAccountCodes>({ MEMBER_RECEIPTS_BANK: null, STRIPE_BANK: null });
   const [creditLoading, setCreditLoading] = useState(true);
   const [creditError, setCreditError] = useState("");
   const [showAdjustmentForm, setShowAdjustmentForm] = useState(false);
@@ -53,6 +56,7 @@ export function useMemberCredits(id: string) {
       setCreditHistory(data.history);
       setPendingAdjustmentRequests(data.pendingRequests ?? []);
       setPendingCorrections(data.pendingCorrections ?? []);
+      setOwnMoneyReceiptAccounts(data.ownMoneyReceiptAccounts ?? { MEMBER_RECEIPTS_BANK: null, STRIPE_BANK: null });
     } catch {
       setCreditError("Failed to load credits");
     } finally {
@@ -60,7 +64,10 @@ export function useMemberCredits(id: string) {
     }
   };
 
-  const handleAdjustmentSubmit = async (grantAccount: AdminCreditGrantAccount | null) => {
+  const handleAdjustmentSubmit = async (
+    grantAccount: AdminCreditGrantAccount | null,
+    ownMoneyReceiptAccount: OwnMoneyReceiptAccount | null = null,
+  ) => {
     /*
       #2685: the exact parser, and the SIGNED one — a credit adjustment can be a
       debit, so "-25.00" is a real amount here. `parseFloat` used to accept a
@@ -87,6 +94,10 @@ export function useMemberCredits(id: string) {
       setAdjustmentError("Choose which account this credit belongs to.");
       return;
     }
+    if (cents > 0 && grantAccount === "MEMBER_OWN_MONEY" && !ownMoneyReceiptAccount) {
+      setAdjustmentError("Choose where the member's money arrived: the bank account or the Stripe account.");
+      return;
+    }
     const idempotencyKey = adjustmentIdempotencyKey ?? crypto.randomUUID();
     if (!adjustmentIdempotencyKey) {
       setAdjustmentIdempotencyKey(idempotencyKey);
@@ -102,6 +113,8 @@ export function useMemberCredits(id: string) {
           description: adjustmentDescription.trim(),
           idempotencyKey,
           ...(cents > 0 ? { grantAccount } : {}),
+          // #5527: a member's own money says where it arrived; the app records the Xero receipt there.
+          ...(cents > 0 && grantAccount === "MEMBER_OWN_MONEY" ? { ownMoneyReceiptAccount } : {}),
         }),
       });
       const data = await readApiObjectOrEmpty(res);
@@ -183,6 +196,7 @@ export function useMemberCredits(id: string) {
     creditHistory,
     pendingAdjustmentRequests,
     pendingCorrections,
+    ownMoneyReceiptAccounts,
     cancellingCorrectionId,
     handleCancelCorrection,
     creditLoading,

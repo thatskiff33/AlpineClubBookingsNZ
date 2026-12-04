@@ -10,6 +10,8 @@
 
 import type { OwnMoneyReceiptAccount, XeroCashCreditKind } from "@prisma/client";
 
+export type { OwnMoneyReceiptAccount };
+
 export const ADMIN_CREDIT_GRANT_ACCOUNTS = ["MEMBER_OWN_MONEY", "GOODWILL"] as const;
 
 export type AdminCreditGrantAccount = (typeof ADMIN_CREDIT_GRANT_ACCOUNTS)[number];
@@ -61,6 +63,16 @@ export function ownMoneyReceiptAccountUnmappedMessage(account: OwnMoneyReceiptAc
  */
 export const LEGACY_OWN_MONEY_GRANT_MESSAGE =
   "This request was made before officers chose where the member's money arrived; reject it and ask for a new one, choosing the bank or Stripe account.";
+
+/** Where a credit of a member's own money stands in Xero (`ownMoneyReceiptStatuses`). */
+export type OwnMoneyReceiptStatus = "WAITING" | "NEEDS_FINANCE" | "RECORDED";
+
+/** The officer's words for each: what the member can do with the credit, and who acts. */
+export const OWN_MONEY_RECEIPT_STATUS_LABEL: Record<OwnMoneyReceiptStatus, string> = {
+  WAITING: "Xero receipt being recorded: the credit can be spent once it is",
+  NEEDS_FINANCE: "Xero receipt not recorded: finance must check it in Xero operations and retry. The credit cannot be spent until then; never create the receipt by hand",
+  RECORDED: "Recorded in Xero as an overpayment: the treasurer matches the bank line to it",
+};
 
 /** What a credit-of-own-money lot shows while its Xero receipt is still being recorded. */
 export const OWN_MONEY_RECEIPT_PENDING_MESSAGE =
