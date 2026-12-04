@@ -649,16 +649,15 @@ never change; only how much of each price is GST does.
 
 The Xero health check warns if the tax code in force is missing or inactive in
 Xero, its rate differs, Xero's GST registration disagrees with the card, a
-mapped tax category's rate has gone, the **Opening Credits** account is
-mapped while a GST-registered club has no usable **Exempt** rate, the
-**Opening Credits** account is stored on the Xero account another mapping
-uses, or **Hut Fee Refunds** or **Goodwill & Write-Offs** is on an expense
-account and Xero says the tax code in force cannot be used on expenses. The
-account mapping refuses to
-save a shared **Opening Credits** account, so that warning appears only for
-mappings stored before the refusal existed; choose an account for **Opening
-Credits** that no other mapping uses. How
-it works: [Tax treatment](../xero/ARCHITECTURE.md#tax-treatment).
+mapped tax category's rate has gone, the **Opening Credits** account is mapped
+while a GST-registered club has no usable **Exempt** rate, the **Opening
+Credits** account is stored on the Xero account another mapping uses, or **Hut
+Fee Refunds** or **Goodwill & Write-Offs** is on an expense account and Xero
+says the tax code in force cannot be used on expenses. The account mapping
+refuses to save a shared **Opening Credits** account, so that warning appears
+only for mappings stored before the refusal existed; choose an account for
+**Opening Credits** that no other mapping uses. How it works: [Tax
+treatment](../xero/ARCHITECTURE.md#tax-treatment).
 
 **The Goodwill & Write-Offs warning** (#5563). A goodwill credit note carries
 the club's own GST code onto the **Goodwill & Write-Offs** account, or onto the
@@ -681,10 +680,10 @@ The check reads the chart of accounts the app last stored, not Xero, so use
 in Xero. It says nothing about an account that chart does not list, or a line
 whose account comes from a Xero item.
 
-The tax code check looks only at today's treatment. Bookings made under an earlier treatment
-still use that treatment's tax code on their later edits, credit notes and
-refunds, so keep an earlier code active in Xero while such bookings remain:
-archiving it makes those documents fail in Xero.
+The tax code check looks only at today's treatment. Bookings made under an
+earlier treatment still use that treatment's tax code on their later edits,
+credit notes and refunds, so keep an earlier code active in Xero while such
+bookings remain: archiving it makes those documents fail in Xero.
 
 ### Map the club's tax categories (Xero Setup)
 
