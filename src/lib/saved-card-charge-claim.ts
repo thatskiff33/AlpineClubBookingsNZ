@@ -79,7 +79,7 @@ export function describeUnreleasedClaim(outcome: Exclude<SavedCardReleaseOutcome
   if (outcome.kind === "deferred") return SAVED_CARD_CLAIM_RELEASE_DEFERRED_NOTICE;
   if (outcome.statusFound === BookingStatus.PAID) return "The booking was already paid.";
   if (outcome.statusFound === null) return "The booking could not be found.";
-  return `The booking was found ${bookingStatusLabel(outcome.statusFound)} and was left as it is.`;
+  return `The booking was left as it is: its status is "${bookingStatusLabel(outcome.statusFound)}".`;
 }
 
 export const SAVED_CARD_CLAIM_RELEASE_FAILED_AUDIT_ACTION =

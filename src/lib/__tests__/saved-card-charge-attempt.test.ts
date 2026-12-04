@@ -1849,8 +1849,8 @@ describe("ledgerStatusForPaymentIntent / describeUnsettledPaymentIntent", () => 
       "The booking could not be returned to pending just now. The next scheduled pending-booking run, within a few hours, checks the payment and may charge the saved card again, so the booking may then be paid rather than pending — check it again then.",
     ],
     ["a booking the webhook settled first", { kind: "not-ours", statusFound: "PAID" }, "The booking was already paid."],
-    ["a booking another actor cancelled", { kind: "not-ours", statusFound: "CANCELLED" }, "The booking was found Cancelled and was left as it is."],
-    ["a guarded update that matched no row", { kind: "not-ours", statusFound: "CONFIRMED" }, "The booking was found Confirmed (Unpaid) and was left as it is."],
+    ["a booking another actor cancelled", { kind: "not-ours", statusFound: "CANCELLED" }, 'The booking was left as it is: its status is "Cancelled".'],
+    ["a guarded update that matched no row", { kind: "not-ours", statusFound: "CONFIRMED" }, 'The booking was left as it is: its status is "Confirmed (Unpaid)".'],
     ["a booking that is gone", { kind: "not-ours", statusFound: null }, "The booking could not be found."],
   ] as const)("says what the release found for %s, never that the booking is pending or stays confirmed", (_label, release, found) => {
     const text = describeUnsettledPaymentIntent("processing", release);
