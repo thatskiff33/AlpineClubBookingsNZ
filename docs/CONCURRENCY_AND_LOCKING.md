@@ -9702,7 +9702,11 @@ through the same write as a removal (its payment's `Payment` row, then the
 link, then the decision below); the payments it decided join the sync's
 recount (`held.recountedPaymentIds`, one floor alert per sync attempt). The
 links are found by `active: true` (`bankTransferPaymentsOfNoteAllocations`), so
-a sync stopped after the first of two finishes the second on its retry.
+a sync stopped after the first of two finishes the second on its retry. #5562:
+a card payment on an allocated invoice takes no lock there; after the removal,
+a plain read of every allocation link of the note, on or off
+(`readPaymentsCountingNoteAllocations`), names it, and it joins the same
+recount, which decides it under its own claim (raise-only floor, #1353).
 
 **The allocation write decides a bank-transfer total (#4449).** For a
 modification note, an allocation write, turning a link on or (review item 4)
