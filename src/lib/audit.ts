@@ -925,12 +925,8 @@ export async function createStructuredAuditLog(
 }
 
 /**
- * Log a sensitive action for audit trail purposes.
- * Fire-and-forget: failures are logged but don't block the calling operation.
- * The returned promise never rejects; most callers ignore it, and a caller
- * whose reply should follow the write may await it (#5359, the Xero
- * cash-credit refresh). Never a substitute for `createAuditLog(params, tx)`
- * where the record must commit with the change.
+ * Log an audit row; a failure is logged, never thrown. Await it where the reply
+ * follows the write (#5359); use `createAuditLog(params, tx)` to commit with it.
  */
 export function logAudit(params: AuditLogParams): Promise<void> {
   return createAuditLog(params)
