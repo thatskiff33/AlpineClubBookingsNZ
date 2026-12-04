@@ -327,7 +327,9 @@ export async function refreshXeroCashCredits(
   try {
     return await applyXeroCashCreditSnapshot(documents, readStartedAt, deps.db);
   } catch (cause) {
-    throw new XeroCashCreditSnapshotError("Could not verify the Xero cash-credit snapshot write", { cause });
+    // Cron health records only `error.message`, so the cause's message travels in it.
+    const detail = cause instanceof Error ? cause.message : String(cause);
+    throw new XeroCashCreditSnapshotError(`Could not verify the Xero cash-credit snapshot write: ${detail}`, { cause });
   }
 }
 
