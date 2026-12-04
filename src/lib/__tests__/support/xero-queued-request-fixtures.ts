@@ -118,10 +118,8 @@ export async function runOutboxRow(prisma: PrismaClient, operationId: string, pr
   return processQueuedXeroOutboxOperations({ limit: 1 });
 }
 
-/** A card-paid booking settled through the real settle, and its queued primary invoice row. */
-export async function paidCardBooking(prisma: PrismaClient, names: HistoryNames, bookingId: string, priceCents: number) {
-  await createHistoryBooking(prisma, names, bookingId, { payment: { amountCents: priceCents, source: "STRIPE", intent: `pi_${bookingId}` } });
-  await settleHistoryByCard(bookingId, priceCents);
+/** The settled booking's queued primary invoice row: the settle's own, else one from the real enqueue. */
+async function queuedBookingInvoiceRow(prisma: PrismaClient, bookingId: string) {
   const paymentId = `${bookingId}-payment`;
   const queued = await prisma.xeroSyncOperation.findFirst({
     where: { localModel: "Payment", localId: paymentId, queueType: "BOOKING_INVOICE", status: "PENDING" },
@@ -131,6 +129,32 @@ export async function paidCardBooking(prisma: PrismaClient, names: HistoryNames,
   const { enqueueXeroBookingInvoiceOperation } = await import("@/lib/xero-operation-outbox");
   const enqueued = await enqueueXeroBookingInvoiceOperation(bookingId, { invoiceEmailDelivery: null });
   return { bookingId, paymentId, invoiceRow: enqueued.queueOperationId! };
+}
+
+/** A card-paid booking settled through the real settle, and its queued primary invoice row. */
+export async function paidCardBooking(prisma: PrismaClient, names: HistoryNames, bookingId: string, priceCents: number) {
+  await createHistoryBooking(prisma, names, bookingId, { payment: { amountCents: priceCents, source: "STRIPE", intent: `pi_${bookingId}` } });
+  await settleHistoryByCard(bookingId, priceCents);
+  return queuedBookingInvoiceRow(prisma, bookingId);
+}
+
+/**
+ * A booking part-paid from account credit and the rest by card (#5368): the credit is a lot a Xero credit note
+ * backs, applied by the real writer before the real card settle, so the booking's invoice bills the full price and
+ * the real allocation engine has the note to allocate against it. Returns the queued primary invoice row and the
+ * lot's note.
+ */
+export async function paidCardBookingWithAppliedCredit(prisma: PrismaClient, names: HistoryNames, bookingId: string, priceCents: number, creditCents: number) {
+  const creditNoteId = `${bookingId}-credit-note`;
+  await prisma.memberCredit.create({
+    data: { memberId: names.memberId, amountCents: creditCents, type: "CANCELLATION_REFUND", description: `${bookingId} credit lot`, xeroCreditNoteId: creditNoteId },
+  });
+  await createHistoryBooking(prisma, names, bookingId, { payment: { amountCents: priceCents - creditCents, source: "STRIPE", intent: `pi_${bookingId}` } });
+  const credit = await import("@/lib/member-credit");
+  await prisma.$transaction((tx) => credit.applyCreditToBooking(names.memberId, creditCents, bookingId, tx, CLUB_FORMAT_TEST));
+  await prisma.payment.update({ where: { id: `${bookingId}-payment` }, data: { creditAppliedCents: creditCents } });
+  await settleHistoryByCard(bookingId, priceCents - creditCents);
+  return { ...(await queuedBookingInvoiceRow(prisma, bookingId)), creditNoteId };
 }
 
 /**
