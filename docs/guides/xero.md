@@ -329,6 +329,14 @@ or credit note the edit raises. With an expense account, an edit that removes
 some nights and adds others therefore shows the removed nights as a cost and
 the added nights as income, not one net figure.
 
+The finance dashboard's **Xero vs booking reconciliation** takes refunds off
+hut fee income either way, because booking revenue already leaves out refunded
+nights. A refund on a separate account is shown beside the income it reduces,
+and a refund on the income account itself is already netted in by Xero. So a
+correctly posted refund does not show as a variance, and a real gap still does.
+Keep the refund account for hut fee refunds only: anything else coded to it is
+read as a refund ([reconciliation contract](../finance-dashboard/finance-revenue-reconciliation-contract.md#gross-income-versus-refunds)).
+
 Which is right is your treasurer's or accountant's call. Either way the credit
 note carries the same GST as the invoice it refunds. Xero decides which tax
 rates may be used on an expense account, so when a GST-registered club chooses

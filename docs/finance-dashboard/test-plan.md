@@ -46,7 +46,7 @@ This initiative needs both automated and manual verification. Finance changes ar
 - daily sync runs on schedule
 - failures are visible in app diagnostics
 - repeated syncs are overlap-safe
-- revenue reconciliation ties/variance/unavailable behaviour and GL-code vs label matching
+- revenue reconciliation ties/variance/unavailable behaviour, GL-code vs label matching, and hut-fee refunds on the income account, a separate revenue account or a separate expense account (#5564)
 
 ## PR Gate Checklist
 

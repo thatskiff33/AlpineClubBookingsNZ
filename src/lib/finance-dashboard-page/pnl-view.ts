@@ -12,7 +12,10 @@ import {
 } from "@/lib/finance-ratio-insights";
 import { financeFinancialYearBuckets } from "@/lib/finance-ratio-shared";
 import type { FinanceMappedPnlCategorySummary } from "@/lib/finance-report-mappings";
-import { buildFinanceRevenueReconciliation } from "@/lib/finance-revenue-reconciliation";
+import {
+  buildFinanceRevenueReconciliation,
+  type FinanceRevenueReconciliation,
+} from "@/lib/finance-revenue-reconciliation";
 import { xeroReportsSourceLink } from "@/lib/finance-dashboard-page/xero-reports-source-note";
 import { formatCents, formatSignedCents } from "@/lib/utils";
 import {
@@ -310,6 +313,28 @@ export async function appendFinancialYearsPanel(
   }
 }
 
+/**
+ * One reconciliation row's working: the net Xero figure compared, and, when
+ * refunds post to their own account, the income and refunds it is made of
+ * (#5564), so the reader can see a refund was taken off rather than missed.
+ */
+function reconciliationDetail(
+  period: FinanceRevenueReconciliation["periods"][number],
+  format: ClubFormat
+): string {
+  const booking = `Booking ${formatCents(period.bookingHutFeesCents, format)}`;
+  if (period.xeroNetHutFeesCents === null) {
+    return `Xero — · ${booking}`;
+  }
+  const net = `Xero ${formatCents(period.xeroNetHutFeesCents, format)}`;
+  if (period.xeroHutFeeRefundsCents === null) {
+    return `${net} · ${booking}`;
+  }
+  const income = formatCents(period.xeroHutFeesIncomeCents ?? 0, format);
+  const refunds = formatCents(period.xeroHutFeeRefundsCents, format);
+  return `${net} (income ${income} less refunds ${refunds}) · ${booking}`;
+}
+
 export async function buildRevenueDashboard(selection: FinanceDashboardSelection, format: ClubFormat) {
   const mapped = await buildMappedPnlDashboard({
     selection,
@@ -326,7 +351,7 @@ export async function buildRevenueDashboard(selection: FinanceDashboardSelection
     mapped.statusPanels.push({
       title: "Xero vs booking reconciliation",
       description:
-        "Hut-fee income from Xero compared with booking-system hut fee revenue. Exact cents, for tie-out.",
+        "Hut-fee income from Xero, less refunds on a separate refund account, compared with booking-system hut fee revenue. Exact cents, for tie-out.",
       badgeLabel:
         reconciliation.overallStatus === "TIES"
           ? "Ties"
@@ -345,7 +370,7 @@ export async function buildRevenueDashboard(selection: FinanceDashboardSelection
           period.varianceCents === null
             ? "Unavailable"
             : formatSignedCents(period.varianceCents, format),
-        detail: `Xero ${period.xeroHutFeesIncomeCents === null ? "—" : formatCents(period.xeroHutFeesIncomeCents, format)} · Booking ${formatCents(period.bookingHutFeesCents, format)}`,
+        detail: reconciliationDetail(period, format),
       })),
     });
   } catch {

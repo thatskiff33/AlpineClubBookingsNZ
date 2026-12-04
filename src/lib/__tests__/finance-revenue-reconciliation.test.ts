@@ -34,6 +34,7 @@ vi.mock("@/lib/prisma", () => ({
 
 const ACCOUNT_CODE_DEFAULTS: Record<string, string> = {
   hutFeesIncome: "200",
+  hutFeeRefunds: "200",
   subscriptionIncome: "203",
 };
 
@@ -125,6 +126,44 @@ function incomePayloadWithAccounts(
         ],
       },
     ],
+  };
+}
+
+type SectionLine = [label: string, amount: string, accountId: string];
+
+/**
+ * A whole profit and loss in Xero's shape: account sections, each a list of
+ * account rows carrying their AccountID, then a summary row.
+ */
+function profitAndLossPayload(
+  sections: Array<{ title: string; lines: SectionLine[]; total: string }>
+) {
+  return {
+    reportDate: "2026-04-30",
+    reportTitles: ["Profit and Loss", "For the month ended 30 April 2026"],
+    fields: [{ fieldId: "period", description: "Period", value: "April 2026" }],
+    rows: sections.map(({ title, lines, total }) => ({
+      rowType: "Section",
+      title,
+      cells: [],
+      rows: [
+        ...lines.map(([label, amount, accountId]) => ({
+          rowType: "Row",
+          title: null,
+          cells: [
+            { value: label, attributes: [{ id: "account", value: accountId }] },
+            { value: amount },
+          ],
+          rows: [],
+        })),
+        {
+          rowType: "SummaryRow",
+          title: null,
+          cells: [{ value: `Total ${title}` }, { value: total }],
+          rows: [],
+        },
+      ],
+    })),
   };
 }
 
@@ -388,5 +427,231 @@ describe("finance revenue reconciliation", () => {
     // "Annual Subs" is missed. This brittleness is why GL-code matching is preferred.
     expect(period.xeroSubscriptionIncomeCents).toBe(-60_000);
     expect(mockGetAccountMapping).not.toHaveBeenCalled();
+    // Label matching cannot find a refund account, so it does not claim one.
+    expect(period.refundAccount).toBe("NOT_IDENTIFIED");
+    expect(period.xeroHutFeeRefundsCents).toBeNull();
+  });
+
+  /**
+   * Gross income versus refunds (#5564). The booking nights are net of refunds
+   * (a cancelled booking's nights leave the sum), so Xero is compared net too,
+   * however the club codes its refunds. Each case pairs a tie with a genuine
+   * $1,000 gap that must still be reported.
+   */
+  describe("hut-fee refunds", () => {
+    const CHART = chartSnapshot([
+      { accountId: "acc-200", code: "200" },
+      { accountId: "acc-205", code: "205" },
+      { accountId: "acc-210", code: "210" },
+      { accountId: "acc-480", code: "480" },
+      { accountId: "acc-subs", code: "203" },
+    ]);
+
+    function withMappings(codes: Record<string, string>) {
+      mockGetAccountMapping.mockImplementation(
+        async (key: string) => codes[key] ?? ACCOUNT_CODE_DEFAULTS[key] ?? null
+      );
+    }
+
+    function withProfitAndLoss(payload: unknown) {
+      mockListFinanceSnapshots.mockImplementation(
+        async (args?: { snapshotType?: string }) =>
+          args?.snapshotType === "CHART_OF_ACCOUNTS"
+            ? [CHART]
+            : [pnlSnapshot(payload)]
+      );
+    }
+
+    async function reconcile(bookingCents: number) {
+      mockHutFees(bookingCents, 0);
+      const result = await buildFinanceRevenueReconciliation(CLUB_FORMAT_TEST, {
+        now: new Date("2026-04-30T10:00:00.000Z"),
+      });
+      return result.periods[0];
+    }
+
+    // $10,000 invoiced, $2,000 refunded on a refund credit note posted to the
+    // same account: Xero's line is already the net $8,000.
+    const NET_ON_ONE_ACCOUNT = (accountId: string) =>
+      profitAndLossPayload([
+        { title: "Income", lines: [["Hut Fees", "8,000.00", accountId]], total: "8,000.00" },
+      ]);
+
+    it("takes the shared default code 200 as already net, and does not subtract refunds twice", async () => {
+      withProfitAndLoss(NET_ON_ONE_ACCOUNT("acc-200"));
+
+      const ties = await reconcile(800_000);
+      expect(ties).toMatchObject({
+        refundAccount: "SAME_ACCOUNT_AS_INCOME",
+        xeroHutFeesIncomeCents: 800_000,
+        xeroHutFeeRefundsCents: null,
+        xeroNetHutFeesCents: 800_000,
+        varianceCents: 0,
+        status: "TIES",
+      });
+
+      const gap = await reconcile(900_000);
+      expect(gap).toMatchObject({ varianceCents: -100_000, status: "DOES_NOT_TIE" });
+    });
+
+    it("takes refunds mapped to the club's own income account as already net", async () => {
+      withMappings({ hutFeesIncome: "205", hutFeeRefunds: "205" });
+      withProfitAndLoss(NET_ON_ONE_ACCOUNT("acc-205"));
+
+      expect(await reconcile(800_000)).toMatchObject({
+        refundAccount: "SAME_ACCOUNT_AS_INCOME",
+        xeroNetHutFeesCents: 800_000,
+        status: "TIES",
+      });
+      expect(await reconcile(700_000)).toMatchObject({
+        varianceCents: 100_000,
+        status: "DOES_NOT_TIE",
+      });
+    });
+
+    it("takes a separate revenue refund account off gross income", async () => {
+      withMappings({ hutFeeRefunds: "210" });
+      withProfitAndLoss(
+        profitAndLossPayload([
+          {
+            title: "Income",
+            lines: [
+              ["Hut Fees", "10,000.00", "acc-200"],
+              ["Hut Fee Refunds", "-2,000.00", "acc-210"],
+            ],
+            total: "8,000.00",
+          },
+        ])
+      );
+
+      const ties = await reconcile(800_000);
+      expect(ties).toMatchObject({
+        refundAccount: "SEPARATE_ACCOUNT",
+        xeroHutFeesIncomeCents: 1_000_000,
+        xeroHutFeeRefundsCents: 200_000,
+        xeroNetHutFeesCents: 800_000,
+        varianceCents: 0,
+        status: "TIES",
+      });
+
+      const gap = await reconcile(700_000);
+      expect(gap).toMatchObject({ varianceCents: 100_000, status: "DOES_NOT_TIE" });
+    });
+
+    it("takes a separate expense refund account off gross income", async () => {
+      withMappings({ hutFeeRefunds: "480" });
+      withProfitAndLoss(
+        profitAndLossPayload([
+          { title: "Income", lines: [["Hut Fees", "10,000.00", "acc-200"]], total: "10,000.00" },
+          {
+            title: "Less Operating Expenses",
+            lines: [["Hut Fee Refunds", "2,000.00", "acc-480"]],
+            total: "2,000.00",
+          },
+        ])
+      );
+
+      const ties = await reconcile(800_000);
+      expect(ties).toMatchObject({
+        refundAccount: "SEPARATE_ACCOUNT",
+        xeroHutFeesIncomeCents: 1_000_000,
+        xeroHutFeeRefundsCents: 200_000,
+        xeroNetHutFeesCents: 800_000,
+        varianceCents: 0,
+        status: "TIES",
+      });
+
+      // Without the refund the gross $10,000 would have looked like a $2,000
+      // gap; a real one of $1,000 still shows.
+      const gap = await reconcile(900_000);
+      expect(gap).toMatchObject({ varianceCents: -100_000, status: "DOES_NOT_TIE" });
+    });
+
+    it("subtracts refunds left on code 200 when hut-fee income has moved to another account", async () => {
+      // Hut Fees Income re-mapped to 205; Hut Fee Refunds still on its default
+      // 200, so refund credit notes post to 200 and are a separate account.
+      withMappings({ hutFeesIncome: "205" });
+      withProfitAndLoss(
+        profitAndLossPayload([
+          {
+            title: "Income",
+            lines: [
+              ["Hut Fees", "10,000.00", "acc-205"],
+              ["Sales", "-2,000.00", "acc-200"],
+            ],
+            total: "8,000.00",
+          },
+        ])
+      );
+
+      expect(await reconcile(800_000)).toMatchObject({
+        refundAccount: "SEPARATE_ACCOUNT",
+        xeroHutFeeRefundsCents: 200_000,
+        xeroNetHutFeesCents: 800_000,
+        status: "TIES",
+      });
+      expect(await reconcile(1_000_000)).toMatchObject({
+        varianceCents: -200_000,
+        status: "DOES_NOT_TIE",
+      });
+    });
+
+    it("reports a refund-only month against the bookings rather than as unavailable", async () => {
+      withMappings({ hutFeeRefunds: "480" });
+      withProfitAndLoss(
+        profitAndLossPayload([
+          { title: "Income", lines: [["Annual Subs", "300.00", "acc-subs"]], total: "300.00" },
+          {
+            title: "Less Operating Expenses",
+            lines: [["Hut Fee Refunds", "500.00", "acc-480"]],
+            total: "500.00",
+          },
+        ])
+      );
+
+      expect(await reconcile(0)).toMatchObject({
+        xeroHutFeesIncomeCents: null,
+        xeroHutFeeRefundsCents: 50_000,
+        xeroNetHutFeesCents: -50_000,
+        varianceCents: -50_000,
+        status: "DOES_NOT_TIE",
+      });
+    });
+
+    it("sizes the tolerance on the net figure, so large gross income cannot hide a gap", async () => {
+      withMappings({ hutFeeRefunds: "480" });
+      withProfitAndLoss(
+        profitAndLossPayload([
+          { title: "Income", lines: [["Hut Fees", "100,000.00", "acc-200"]], total: "100,000.00" },
+          {
+            title: "Less Operating Expenses",
+            lines: [["Hut Fee Refunds", "95,000.00", "acc-480"]],
+            total: "95,000.00",
+          },
+        ])
+      );
+
+      // Net $5,000 against $4,500 booked: $500 is inside 1% of the $100,000
+      // gross, but well outside the $50 band the net figure allows.
+      expect(await reconcile(450_000)).toMatchObject({
+        varianceCents: 50_000,
+        status: "DOES_NOT_TIE",
+      });
+    });
+
+    it("still reports Xero unavailable when neither hut-fee account has a row", async () => {
+      withMappings({ hutFeeRefunds: "480" });
+      withProfitAndLoss(
+        profitAndLossPayload([
+          { title: "Income", lines: [["Annual Subs", "300.00", "acc-subs"]], total: "300.00" },
+        ])
+      );
+
+      expect(await reconcile(500_000)).toMatchObject({
+        xeroNetHutFeesCents: null,
+        varianceCents: null,
+        status: "XERO_UNAVAILABLE",
+      });
+    });
   });
 });

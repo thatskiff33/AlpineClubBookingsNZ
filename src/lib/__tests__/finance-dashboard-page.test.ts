@@ -504,6 +504,8 @@ describe("finance dashboard page model", () => {
           periodLabel: "May 2026",
           varianceCents: 0,
           xeroHutFeesIncomeCents: 100_000,
+          xeroHutFeeRefundsCents: null,
+          xeroNetHutFeesCents: 100_000,
           bookingHutFeesCents: 100_000,
         },
       ],
@@ -716,6 +718,43 @@ describe("finance dashboard page model", () => {
     const subheading = panel?.items.find((item) => item.emphasis);
     expect(subheading).toMatchObject({ label: "Operating", value: "$1,000" });
     expect(panel?.items.some((item) => item.label === "Hut Fees")).toBe(true);
+  });
+
+  it("shows the income and refunds behind a net Xero hut-fee figure (#5564)", async () => {
+    mockBuildFinanceRevenueReconciliation.mockResolvedValue({
+      overallStatus: "TIES",
+      periods: [
+        {
+          periodLabel: "May 2026",
+          varianceCents: 0,
+          xeroHutFeesIncomeCents: 100_000,
+          xeroHutFeeRefundsCents: 20_000,
+          xeroNetHutFeesCents: 80_000,
+          bookingHutFeesCents: 80_000,
+        },
+        {
+          periodLabel: "April 2026",
+          varianceCents: null,
+          xeroHutFeesIncomeCents: null,
+          xeroHutFeeRefundsCents: null,
+          xeroNetHutFeesCents: null,
+          bookingHutFeesCents: 50_000,
+        },
+      ],
+    });
+
+    const model = await buildFinanceDashboardPageModel({
+      member: financeManager(),
+      searchParams: { view: "revenue" },
+    });
+
+    const panel = model.statusPanels.find(
+      (statusPanel) => statusPanel.title === "Xero vs booking reconciliation",
+    );
+    expect(panel?.items.map((item) => item.detail)).toEqual([
+      "Xero $800.00 (income $1,000.00 less refunds $200.00) · Booking $800.00",
+      "Xero — · Booking $500.00",
+    ]);
   });
 
   it("derives manager-only dashboard actions from access role rows", async () => {

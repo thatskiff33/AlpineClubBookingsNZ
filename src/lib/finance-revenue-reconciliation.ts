@@ -17,8 +17,37 @@
  * is kept as a fallback for when the chart-of-accounts snapshot is unavailable or
  * a profit-and-loss snapshot predates account-id capture.
  *
- * Reconciling items to expect: stay-night recognition vs Xero invoice/accrual
- * timing, refunds/discounts (booking nights are gross), and any non-NZD lines.
+ * GROSS INCOME VERSUS REFUNDS (#5564). The booking figure is NET of refunds:
+ * a cancelled booking's nights leave the sum when its status leaves the realised
+ * list, and an edit that removes nights deletes or reprices them. So the Xero
+ * side is compared net as well: hut-fee income less hut-fee refunds. Where the
+ * refunds land depends on the `hutFeeRefunds` mapping, which a club may point
+ * at a revenue or an expense account (#5235):
+ *
+ * - SAME CODE AS INCOME (the default, both `200`). Xero nets each refund credit
+ *   note into the income account's balance, so that one line is already net
+ *   and nothing further is subtracted. Subtracting it again would count every
+ *   refund twice.
+ * - A SEPARATE REVENUE ACCOUNT (a contra-income line such as "Hut Fee Refunds").
+ *   Its row sits in an income section, usually negative, and is added as
+ *   reported.
+ * - A SEPARATE EXPENSE ACCOUNT. Its row sits in a cost or expense section as a
+ *   positive cost and is subtracted.
+ *
+ * The side is read from the profit and loss section the row sits in, which is
+ * Xero's own statement of how that account was reported for the period. The
+ * gross income and the separate refunds are reported alongside the net figure,
+ * so the reader can see which account each part came from. Nothing here moves
+ * a figure towards the booking total: a genuine gap (a missing invoice, an
+ * unrecorded refund, goodwill or a kept cancellation fee) still shows as
+ * variance in every case. The refund account must hold hut-fee refunds only;
+ * any other entry coded to it reads as a refund. Label matching, the fallback
+ * below, cannot identify the refund account, so it compares what the hut-fee
+ * label keywords find in the first income section, as before.
+ *
+ * Other reconciling items to expect: stay-night recognition vs Xero
+ * invoice/accrual timing, goodwill coded to the income or refund account
+ * (which reduces Xero income but not the booking nights), and any non-NZD lines.
  */
 
 import { FinanceSnapshotType, SubscriptionStatus } from "@prisma/client";
@@ -34,9 +63,13 @@ import {
   extractPnlLineItems,
   extractPnlSectionTotalCents,
   findPnlSection,
+  findPnlSections,
+  PNL_EXPENSE_SECTION_KEYWORDS,
+  PNL_INCOME_SECTION_KEYWORDS,
   readPnlPeriodLabel,
   readPnlReportPayload,
   type PnlLineItem,
+  type PnlReportRow,
 } from "@/lib/finance-pnl-snapshot";
 import {
   calendarDateOfDateOnlyInstant,
@@ -46,7 +79,6 @@ import {
 } from "@/lib/club-time";
 import { formatDateOnly, formatMonthOnly } from "@/lib/date-only";
 
-const INCOME_SECTION_KEYWORDS = ["income", "revenue"];
 const INCOME_SUMMARY_KEYWORDS = ["total income", "total revenue"];
 const HUT_FEE_LABEL_KEYWORDS = ["hut fee", "hut fees", "accommodation"];
 const SUBSCRIPTION_LABEL_KEYWORDS = ["subscription", "membership"];
@@ -54,12 +86,28 @@ const SUBSCRIPTION_LABEL_KEYWORDS = ["subscription", "membership"];
 /** How a period's Xero income figures were matched to the booking categories. */
 type FinanceIncomeMatchStrategy = "GL_CODE" | "LABEL";
 
+/**
+ * Where the period's hut-fee refunds were looked for (#5564):
+ * - `SAME_ACCOUNT_AS_INCOME`: the refund and income codes are the same, so the
+ *   income line is already net of refunds;
+ * - `SEPARATE_ACCOUNT`: refunds post to their own account, read from the
+ *   profit and loss and taken off the income figure;
+ * - `NOT_IDENTIFIED`: label matching, or no refund code, so no separate refund
+ *   account could be read.
+ */
+type FinanceHutFeeRefundAccount =
+  | "SAME_ACCOUNT_AS_INCOME"
+  | "SEPARATE_ACCOUNT"
+  | "NOT_IDENTIFIED";
+
 /** Resolved GL codes + AccountID-to-code map used for GL-code matching. */
 interface ChartOfAccountsContext {
   /** Xero AccountID -> GL code, from the latest chart-of-accounts snapshot. */
   accountCodeById: Map<string, string>;
   /** Configured GL code for hut-fee income (default 200). */
   hutFeesCode: string | null;
+  /** Configured GL code for hut-fee refunds (default 200, shared with income). */
+  hutFeeRefundsCode: string | null;
   /** Configured GL code for subscription income (default 203). */
   subscriptionCode: string | null;
 }
@@ -79,7 +127,16 @@ interface FinanceReconciliationPeriod {
   periodLabel: string;
   periodStart: string;
   periodEnd: string;
+  /** What the hut-fee income account holds for the period, as Xero reports it. */
   xeroHutFeesIncomeCents: number | null;
+  /**
+   * Refunds on a SEPARATE hut-fee refund account, positive for money given
+   * back; null when there is none (`refundAccount` says why).
+   */
+  xeroHutFeeRefundsCents: number | null;
+  /** Income less separate refunds: the figure compared with the bookings. */
+  xeroNetHutFeesCents: number | null;
+  refundAccount: FinanceHutFeeRefundAccount;
   xeroSubscriptionIncomeCents: number | null;
   xeroTotalIncomeCents: number | null;
   bookingHutFeesCents: number;
@@ -198,33 +255,116 @@ function sumByGlCode(
   return matched.reduce((total, item) => total + item.amountCents, 0);
 }
 
-function parseXeroIncome(
-  snapshot: FinanceSnapshotRecord,
-  chart: ChartOfAccountsContext
-): {
+interface XeroHutFeeIncome {
   hutFeesCents: number | null;
+  refundsCents: number | null;
+  netHutFeesCents: number | null;
+  refundAccount: FinanceHutFeeRefundAccount;
   subscriptionCents: number | null;
   totalCents: number | null;
   strategy: FinanceIncomeMatchStrategy;
-} {
-  const payload = readPnlReportPayload(snapshot.payload);
-  if (!payload) {
+}
+
+const NO_XERO_INCOME: XeroHutFeeIncome = {
+  hutFeesCents: null,
+  refundsCents: null,
+  netHutFeesCents: null,
+  refundAccount: "NOT_IDENTIFIED",
+  subscriptionCents: null,
+  totalCents: null,
+  strategy: "LABEL",
+};
+
+/**
+ * Refunds on a separate hut-fee refund account, positive for money given back,
+ * or null when that account has no row this period. A revenue (contra-income)
+ * row is reported negative, so it is negated; an expense row is already the
+ * positive cost. See the module comment for why the side comes from the section.
+ */
+function sumSeparateRefunds(
+  incomeLines: PnlLineItem[],
+  expenseLines: PnlLineItem[],
+  accountCodeById: Map<string, string>,
+  refundsCode: string
+): number | null {
+  const onIncome = sumByGlCode(incomeLines, accountCodeById, refundsCode);
+  const onExpense = sumByGlCode(expenseLines, accountCodeById, refundsCode);
+  if (onIncome === null && onExpense === null) {
+    return null;
+  }
+  return (onExpense ?? 0) - (onIncome ?? 0);
+}
+
+/** Hut-fee income by GL code, net of any separate refund account (#5564). */
+function matchByGlCode(
+  rows: PnlReportRow[],
+  chart: ChartOfAccountsContext,
+  totalCents: number | null
+): XeroHutFeeIncome {
+  // Every income section, not only the first: a mapping may name an
+  // other-income account, which Xero lists under "Other Income".
+  const incomeLines = findPnlSections(rows, PNL_INCOME_SECTION_KEYWORDS).flatMap(
+    extractPnlLineItems
+  );
+  const hutFeesCents = sumByGlCode(
+    incomeLines,
+    chart.accountCodeById,
+    chart.hutFeesCode
+  );
+  const subscriptionCents = sumByGlCode(
+    incomeLines,
+    chart.accountCodeById,
+    chart.subscriptionCode
+  );
+  const base = { subscriptionCents, totalCents, strategy: "GL_CODE" as const };
+
+  const refundsCode = chart.hutFeeRefundsCode;
+  if (!refundsCode || refundsCode === chart.hutFeesCode) {
     return {
-      hutFeesCents: null,
-      subscriptionCents: null,
-      totalCents: null,
-      strategy: "LABEL",
+      ...base,
+      hutFeesCents,
+      refundsCents: null,
+      netHutFeesCents: hutFeesCents,
+      refundAccount: refundsCode ? "SAME_ACCOUNT_AS_INCOME" : "NOT_IDENTIFIED",
     };
   }
 
-  const incomeSection = findPnlSection(payload.rows, INCOME_SECTION_KEYWORDS);
+  const expenseLines = findPnlSections(rows, PNL_EXPENSE_SECTION_KEYWORDS).flatMap(
+    extractPnlLineItems
+  );
+  const refundsCents = sumSeparateRefunds(
+    incomeLines,
+    expenseLines,
+    chart.accountCodeById,
+    refundsCode
+  );
+  // A month with refunds but no new hut-fee income still has a Xero figure: the
+  // refunds alone. Only when neither account has a row is Xero unavailable.
+  const netHutFeesCents =
+    hutFeesCents === null && refundsCents === null
+      ? null
+      : (hutFeesCents ?? 0) - (refundsCents ?? 0);
+  return {
+    ...base,
+    hutFeesCents,
+    refundsCents,
+    netHutFeesCents,
+    refundAccount: "SEPARATE_ACCOUNT",
+  };
+}
+
+function parseXeroIncome(
+  snapshot: FinanceSnapshotRecord,
+  chart: ChartOfAccountsContext
+): XeroHutFeeIncome {
+  const payload = readPnlReportPayload(snapshot.payload);
+  if (!payload) {
+    return NO_XERO_INCOME;
+  }
+
+  const incomeSection = findPnlSection(payload.rows, PNL_INCOME_SECTION_KEYWORDS);
   if (!incomeSection) {
-    return {
-      hutFeesCents: null,
-      subscriptionCents: null,
-      totalCents: null,
-      strategy: "LABEL",
-    };
+    return NO_XERO_INCOME;
   }
 
   const lineItems = extractPnlLineItems(incomeSection);
@@ -240,20 +380,15 @@ function parseXeroIncome(
     chart.accountCodeById.size > 0 && lineItems.some((item) => item.accountId);
 
   if (canUseGlCodes) {
-    return {
-      hutFeesCents: sumByGlCode(lineItems, chart.accountCodeById, chart.hutFeesCode),
-      subscriptionCents: sumByGlCode(
-        lineItems,
-        chart.accountCodeById,
-        chart.subscriptionCode
-      ),
-      totalCents,
-      strategy: "GL_CODE",
-    };
+    return matchByGlCode(payload.rows, chart, totalCents);
   }
 
+  const hutFeesCents = sumMatchingLineItems(lineItems, HUT_FEE_LABEL_KEYWORDS);
   return {
-    hutFeesCents: sumMatchingLineItems(lineItems, HUT_FEE_LABEL_KEYWORDS),
+    hutFeesCents,
+    refundsCents: null,
+    netHutFeesCents: hutFeesCents,
+    refundAccount: "NOT_IDENTIFIED",
     subscriptionCents: sumMatchingLineItems(lineItems, SUBSCRIPTION_LABEL_KEYWORDS),
     totalCents,
     strategy: "LABEL",
@@ -295,15 +430,21 @@ async function loadChartOfAccountsContext(): Promise<ChartOfAccountsContext> {
 
   const accountCodeById = parseChartOfAccountsMap(snapshots[0]?.payload);
   if (accountCodeById.size === 0) {
-    return { accountCodeById, hutFeesCode: null, subscriptionCode: null };
+    return {
+      accountCodeById,
+      hutFeesCode: null,
+      hutFeeRefundsCode: null,
+      subscriptionCode: null,
+    };
   }
 
-  const [hutFeesCode, subscriptionCode] = await Promise.all([
+  const [hutFeesCode, hutFeeRefundsCode, subscriptionCode] = await Promise.all([
     getAccountMapping("hutFeesIncome"),
+    getAccountMapping("hutFeeRefunds"),
     getAccountMapping("subscriptionIncome"),
   ]);
 
-  return { accountCodeById, hutFeesCode, subscriptionCode };
+  return { accountCodeById, hutFeesCode, hutFeeRefundsCode, subscriptionCode };
 }
 
 /**
@@ -375,18 +516,20 @@ async function loadBookingHutFees(
 }
 
 function resolveStatus(
-  xeroHutFeesCents: number | null,
+  xeroNetHutFeesCents: number | null,
   varianceCents: number | null,
   toleranceCents: number,
   tolerancePct: number
 ): FinanceReconciliationStatus {
-  if (xeroHutFeesCents === null || varianceCents === null) {
+  if (xeroNetHutFeesCents === null || varianceCents === null) {
     return "XERO_UNAVAILABLE";
   }
 
+  // Tolerance scales with the figure compared, the net one, so a large gross
+  // income cannot widen the band enough to hide a refund-sized gap.
   const allowed = Math.max(
     toleranceCents,
-    Math.round(Math.abs(xeroHutFeesCents) * tolerancePct)
+    Math.round(Math.abs(xeroNetHutFeesCents) * tolerancePct)
   );
   return Math.abs(varianceCents) <= allowed ? "TIES" : "DOES_NOT_TIE";
 }
@@ -413,20 +556,22 @@ async function buildPeriod(
     },
   });
 
+  const xeroNet = xero.netHutFeesCents;
   const varianceCents =
-    xero.hutFeesCents === null
-      ? null
-      : xero.hutFeesCents - bookingHutFees.total;
+    xeroNet === null ? null : xeroNet - bookingHutFees.total;
   const variancePct =
-    xero.hutFeesCents === null || xero.hutFeesCents === 0
+    xeroNet === null || xeroNet === 0
       ? null
-      : Number(((varianceCents ?? 0) / xero.hutFeesCents).toFixed(4));
+      : Number(((varianceCents ?? 0) / xeroNet).toFixed(4));
 
   return {
     periodLabel,
     periodStart: formatDateOnly(start),
     periodEnd: formatDateOnly(end),
     xeroHutFeesIncomeCents: xero.hutFeesCents,
+    xeroHutFeeRefundsCents: xero.refundsCents,
+    xeroNetHutFeesCents: xeroNet,
+    refundAccount: xero.refundAccount,
     xeroSubscriptionIncomeCents: xero.subscriptionCents,
     xeroTotalIncomeCents: xero.totalCents,
     bookingHutFeesCents: bookingHutFees.total,
@@ -436,7 +581,7 @@ async function buildPeriod(
     varianceCents,
     variancePct,
     status: resolveStatus(
-      xero.hutFeesCents,
+      xeroNet,
       varianceCents,
       toleranceCents,
       tolerancePct
