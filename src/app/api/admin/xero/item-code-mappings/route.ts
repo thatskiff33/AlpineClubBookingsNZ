@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { isPrismaKnownUniqueConstraintError } from "@/lib/prisma-known-errors";
 import { parseJsonRequestBody } from "@/lib/api-json";
@@ -7,14 +8,8 @@ import logger from "@/lib/logger";
 import { prisma } from "@/lib/prisma";
 import { logAudit } from "@/lib/audit";
 import { holdsHutRateRows } from "@/lib/membership-type-rate-coverage";
-import {
-  AGE_TIERS,
-  FLAT_KEY,
-  parseHutFeeKey,
-  readCurrentItemCodeMappings,
-  readLeftBehindHutFeeCells,
-  type HutFeeKeyParts,
-} from "@/lib/xero-item-code-mapping-rows";
+import { AGE_TIERS, FLAT_KEY, parseHutFeeKey, type HutFeeKeyParts } from "@/lib/xero-hut-fee-cell-key";
+import { readCurrentItemCodeMappings, readLeftBehindHutFeeCells } from "@/lib/xero-item-code-mapping-rows";
 
 const ENTRANCE_FEE_CATEGORIES = ["ADULT", "YOUTH", "CHILD", "FAMILY"] as const;
 
@@ -140,9 +135,9 @@ export async function PUT(request: NextRequest) {
     hutFeeWrites.push({ compositeKey, key, value });
   }
 
-  // Cells of a membership type that no longer exists, sent back unchanged by a
-  // form that loaded them before the type was deleted (#5628). They are not
-  // written and do not fail the save.
+  // Cells of a membership type that no longer exists whose stored row is still
+  // there (#5628). Only a database the #5628 migration has not reached holds
+  // such a row; its form sends them back, so they are skipped, not refused.
   const leftBehindKeys = new Set<string>();
   try {
     // Referenced membership types must exist and must own hut rate rows: every
@@ -158,10 +153,10 @@ export async function PUT(request: NextRequest) {
         select: { id: true, key: true, name: true, bookingBehavior: true },
       });
       const typeById = new Map(types.map((type) => [type.id, type]));
-      // An unknown type id is forgiven only when the cell repeats a stored row
-      // of that id, item code and all: that is a deleted type's row coming
-      // back, not something an officer typed. A new or changed cell for an
-      // unknown type is still refused.
+      // An unknown type id is forgiven only when the cell repeats a stored
+      // left-behind row of that id, item code and all. Any other cell for an
+      // unknown type (a typed id, or a tab that loaded before a delete whose
+      // rows the foreign key has since removed) is still refused.
       const missingTypeIds = referencedTypeIds.filter((id) => !typeById.has(id));
       const leftBehind = await readLeftBehindHutFeeCells(missingTypeIds);
       for (const { compositeKey, key, value } of hutFeeWrites) {
@@ -303,6 +298,14 @@ export async function PUT(request: NextRequest) {
     if (isPrismaKnownUniqueConstraintError(error)) {
       return NextResponse.json(
         { error: "Duplicate hut fee mapping for the same membership type, season, and age tier." },
+        { status: 400 }
+      );
+    }
+    // A type deleted after the check above: its foreign key refuses the write
+    // (#5628). `membershipTypeId` is the table's only foreign key.
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2003") {
+      return NextResponse.json(
+        { error: "A membership type was deleted while you were editing. Reload the page and save again." },
         { status: 400 }
       );
     }

@@ -363,8 +363,9 @@ target keeps its own, so map any cell it is missing on purpose. The database
 enforces this, so no item code can name a type that no longer exists. Before
 this release a deleted or merged type's codes were left behind and every later
 save of **Account mapping** was refused with "Unknown membership type"; the
-upgrade deletes those left-behind codes, and until it runs the form ignores
-them and saves.
+upgrade deletes those left-behind codes. If those were the only hut-fee item
+codes the club had, hut-fee lines afterwards use the single hut-fee item code
+from the account mappings, as they would if every cell had been cleared.
 
 ### Subscribe to Xero webhooks, including credit notes
 
@@ -766,7 +767,7 @@ keeps the pause on until it is checked too. How it works:
 
 | Symptom | Likely cause | Fix |
 | --- | --- | --- |
-| Saving **Account mapping** says **Unknown membership type** | The save names a membership type that no longer exists: it was deleted or merged, in another tab or by another officer, after this page loaded | Reload the page and save again. The reloaded form has no cells for the deleted type, whose item codes went with it (#5628) |
+| Saving **Account mapping** says **Unknown membership type**, or that a membership type was deleted while you were editing | The save names a membership type that no longer exists: it was deleted or merged, in another tab or by another officer, after this page loaded | Reload the page and save again. The reloaded form has no cells for the deleted type, whose item codes went with it (#5628) |
 | Only the Connection panel shows | Xero is not connected | Click **Connect Xero**; the sync/health panels appear once connected |
 | Xero Setup's **Connect** step cannot confirm the organisation name | The one read that fetches the name failed — Xero was busy, briefly unreachable, or the authorisation is no longer accepted | The step now says which of those it was and what to do. **Xero needs re-authorising**: disconnect and connect again (no button is offered, because retrying cannot fix it). **Xero's daily limit reached**: the cap resets at midnight UTC (about midday in New Zealand); **Try again** is still offered, since the reset may land while you are on the page. **Per-minute limit / could not reach Xero**: press **Try again**. Each press makes at most one fresh call — nothing retries by itself, so it never spends Xero calls you did not ask for |
 | The Connect step says **your admin role cannot read the Xero organisation details** | Your role has no finance access | Ask a full admin to finish the step, or to give your role finance access. No **Try again** is offered, because it cannot help |

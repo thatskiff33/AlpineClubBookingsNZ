@@ -21,6 +21,7 @@ const h = vi.hoisted(() => ({
     },
     membershipTypeAgeTier: { deleteMany: vi.fn(), createMany: vi.fn() },
     seasonalMembershipAssignment: { findMany: vi.fn(), updateMany: vi.fn() },
+    xeroItemCodeMapping: { deleteMany: vi.fn() },
     subscriptionCategory: {
       findUnique: vi.fn(),
       findFirst: vi.fn(),

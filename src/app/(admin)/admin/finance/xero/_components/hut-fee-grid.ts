@@ -9,6 +9,7 @@
  */
 
 import { selectTypesRequiringHutRates } from "@/lib/membership-type-rate-coverage";
+import { parseHutFeeKey } from "@/lib/xero-hut-fee-cell-key";
 import type { HutFeeMap } from "./types";
 
 export const HUT_FEE_FLAT_KEY = "FLAT";
@@ -82,8 +83,8 @@ export function hutFeeMappingsForTypes(
   const typeIds = new Set(types.map((type) => type.id));
   return Object.fromEntries(
     Object.entries(mappings).filter(([key]) => {
-      const [typeId = ""] = key.split("_", 1);
-      return typeIds.has(typeId);
+      const typeId = parseHutFeeKey(key)?.membershipTypeId;
+      return typeId !== undefined && typeIds.has(typeId);
     }),
   );
 }

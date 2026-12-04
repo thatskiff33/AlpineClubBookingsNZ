@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
+import { Prisma } from "@prisma/client";
 import {
   contentAdminSession,
   financeAdminSession,
@@ -621,6 +622,24 @@ describe("Xero item-code mappings route", () => {
       expect(res.status).toBe(400);
       expect((await res.json()).error).toBe("Unknown membership type: type-deleted");
     });
+  });
+
+  it("PUT answers a type deleted mid-save, refused by the foreign key, with a reload message rather than a 500", async () => {
+    mockPrisma.xeroItemCodeMapping.upsert.mockRejectedValueOnce(
+      new Prisma.PrismaClientKnownRequestError("Foreign key constraint violated", {
+        code: "P2003",
+        clientVersion: "test",
+      }),
+    );
+
+    const res = await putItemCodeMappings(
+      makePutRequest({ hutFees: { [`${FULL_TYPE.id}_WINTER_ADULT`]: { itemCode: "HUTFEE-001" } } }),
+    );
+
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toBe(
+      "A membership type was deleted while you were editing. Reload the page and save again.",
+    );
   });
 
   it("PUT rejects an unknown membership type with a friendly 400 and writes nothing", async () => {
