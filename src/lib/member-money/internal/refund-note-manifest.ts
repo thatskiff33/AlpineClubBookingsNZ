@@ -220,7 +220,11 @@ async function writeRefundExportManifest(db: Db, input: {
   return { result, plan: settled };
 }
 
-/** Run one recording, logging and swallowing every failure (a P2002 that outlives the retry is the first row standing). */
+/**
+ * Run one recording, logging and swallowing every failure. A P2002 here is the
+ * first row standing, or a coverage race lost twice, which
+ * `retryLostCoverageRace` has already warned of.
+ */
 async function recordSafely(role: MemberMoneyExportDocumentRole, context: Record<string, unknown>, run: () => Promise<void>): Promise<void> {
   try {
     await run();
@@ -244,13 +248,19 @@ async function recordInOwnTransaction(input: {
   providerObjectId: string;
   plan: (tx: Db) => Promise<RefundExportPlan>;
 }): Promise<Awaited<ReturnType<typeof writeRefundExportManifest>>> {
-  let plannedCover = false;
+  let planned: RefundExportPlan | null = null;
   const attempt = () => prisma.$transaction(async (tx) => {
     const plan = await input.plan(tx);
-    plannedCover = plan.outcome === "COVERED";
+    planned = plan;
     return writeRefundExportManifest(tx, { role: input.role, bookingId: input.bookingId, providerObjectId: input.providerObjectId, plan });
   });
-  return retryLostCoverageRace(attempt, () => plannedCover);
+  const keysOf = (plan: RefundExportPlan | null) => ({
+    legacyKey: plan?.legacyKey ?? null,
+    chargeIdentities: plan?.outcome === "COVERED" ? plan.coverage.map((c) => c.chargeIdentity) : [],
+  });
+  return retryLostCoverageRace(attempt, () => (planned as RefundExportPlan | null)?.outcome === "COVERED", () => ({
+    role: input.role, bookingId: input.bookingId, providerObjectId: input.providerObjectId, ...keysOf(planned),
+  }));
 }
 
 function logOutcome(role: MemberMoneyExportDocumentRole, context: Record<string, unknown>, written: Awaited<ReturnType<typeof writeRefundExportManifest>>) {

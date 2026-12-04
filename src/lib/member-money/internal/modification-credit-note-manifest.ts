@@ -26,7 +26,7 @@ import { retryLostCoverageRace, writeExportManifest } from "./store";
  * note that loses a race to it (P2002) retries once in a fresh transaction, so
  * its precheck sees the winner and it records `ALREADY_COVERED`
  * (`retryLostCoverageRace`, shared with the refund note since #5553); a second
- * P2002 is logged and swallowed.
+ * P2002 leaves no manifest row, is warned of there, and is swallowed here.
  *
  * No advisory lock: the manifest changes no booking status, capacity or
  * settlement money, so it joins neither `pg_advisory_xact_lock(1)` nor the
@@ -117,7 +117,10 @@ export async function recordModificationCreditNoteManifest(input: {
       });
       return { plan: settled, result: written };
     });
-    const { plan, result } = await retryLostCoverageRace(record, () => built.outcome === "COVERED");
+    const { plan, result } = await retryLostCoverageRace(record, () => built.outcome === "COVERED", () => ({
+      role: "MODIFICATION_CREDIT_NOTE", bookingId, providerObjectId: providerCreditNoteId, legacyKey: built.legacyKey,
+      chargeIdentities: built.outcome === "COVERED" ? built.coverage.map((c) => c.chargeIdentity) : [],
+    }));
     if (plan.outcome === "CONFLICT" && result === "WRITTEN") {
       const message = plan.reason === "ALREADY_COVERED"
         ? "Another edit credit note already returns this slice; this note's manifest records a conflict with no coverage and the note still sent"

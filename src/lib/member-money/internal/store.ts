@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import logger from "../../logger";
 import type {
   MemberMoneyAccount,
   MemberMoneyExportConflictReason,
@@ -601,15 +602,29 @@ export async function isCoverableConflict(db: Db, role: MemberMoneyExportDocumen
  * race for its unique coverage key (P2002). The loser rolled back whole, so it
  * would be left with no manifest; the fresh transaction's precheck sees the
  * winner and records CONFLICT `ALREADY_COVERED` (#5537, #5553). A second P2002
- * is the caller's to log. `plannedCover` is read after the attempt fails, so a
+ * means this document has no manifest row: it is warned here, with `context`
+ * (its role and keys), and rethrown. `plannedCover` and `context` are read
+ * after the attempt fails, so a
  * plan made inside the transaction can report itself.
  */
-export async function retryLostCoverageRace<T>(attempt: () => Promise<T>, plannedCover: () => boolean): Promise<T> {
+export async function retryLostCoverageRace<T>(
+  attempt: () => Promise<T>,
+  plannedCover: () => boolean,
+  context: () => { role: MemberMoneyExportDocumentRole } & Record<string, unknown>,
+): Promise<T> {
   try {
     return await attempt();
   } catch (error) {
     if (!plannedCover() || !isPrismaKnownUniqueConstraintError(error)) throw error;
-    return attempt();
+  }
+  try {
+    return await attempt();
+  } catch (error) {
+    if (isPrismaKnownUniqueConstraintError(error)) {
+      logger.warn({ ...context(), err: error },
+        "An export document lost its coverage race twice; no manifest row was recorded for it (#5553)");
+    }
+    throw error;
   }
 }
 

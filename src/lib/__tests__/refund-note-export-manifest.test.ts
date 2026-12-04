@@ -483,14 +483,17 @@ describe("recordRefundNoteManifest", () => {
     expect(logger.error).not.toHaveBeenCalled();
   });
 
-  it("a race lost twice is logged as the first row standing, with no third attempt", async () => {
+  it("a race lost twice warns that no manifest was recorded, with its keys, and makes no third attempt", async () => {
     mocks.memberMoneyEventFindUnique.mockResolvedValue(cardRefundEvent({ obligationKey: DEBT, faceCents: 5000 }, 5000));
     mocks.writeExportManifest.mockRejectedValue(coverageRaceLost());
 
     await expect(recordRefundNoteManifest(built({ cardRefundId: "re_1" }))).resolves.toBeUndefined();
 
     expect(written()).toHaveLength(2);
-    expect(logger.info).toHaveBeenCalledWith(expect.objectContaining({ role: "REFUND_NOTE" }), expect.stringContaining("the first row stands"));
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.objectContaining({ role: "REFUND_NOTE", bookingId: BOOKING_ID, providerObjectId: "cn_1", legacyKey: expect.any(String), chargeIdentities: [DEBT] }),
+      expect.stringContaining("lost its coverage race twice; no manifest row was recorded"),
+    );
     expect(logger.error).not.toHaveBeenCalled();
   });
 
