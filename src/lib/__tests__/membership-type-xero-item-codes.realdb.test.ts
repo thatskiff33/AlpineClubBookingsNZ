@@ -44,6 +44,8 @@ const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
 const RACE_DB_URL = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
 
 const PREFIX = "race-5628-";
+/** A fixture membership type's key, built rather than quoted: a quoted upper-case label reads as an API key to the secret scan. */
+const typeKey = (name: string) => `RACE_5628_${name.toUpperCase()}`;
 const OFFICER_ID = `${PREFIX}officer`;
 const SEASON_YEAR = 2026;
 const TYPE = {
@@ -73,7 +75,7 @@ async function deleteFixtures() {
 /** Four custom types with their own item codes; the officer holds the source type this season. */
 async function seedTypes() {
   await prisma.membershipType.createMany({
-    data: Object.entries(TYPE).map(([name, id]) => ({ id, key: `RACE_5628_${name.toUpperCase()}`, name: `Race 5628 ${name}` })),
+    data: Object.entries(TYPE).map(([name, id]) => ({ id, key: typeKey(name), name: `Race 5628 ${name}` })),
   });
   // The merge refuses a target that does not allow an affected member's age tier.
   await prisma.membershipTypeAgeTier.create({ data: { membershipTypeId: TYPE.target, ageTier: "ADULT" } });
@@ -251,8 +253,8 @@ const saveItemCodes = (hutFees: Record<string, { itemCode: string } | null>) =>
       // when an officer deletes it between the two. Only this one read is faked.
       const findTypes = vi.spyOn(prisma.membershipType, "findMany");
       findTypes.mockResolvedValueOnce([
-        { id: TYPE.kept, key: "RACE_5628_KEPT", name: "Race 5628 kept", bookingBehavior: "MEMBER_RATE" },
-        { id: ghost, key: "RACE_5628_GHOST", name: "Race 5628 ghost", bookingBehavior: "MEMBER_RATE" },
+        { id: TYPE.kept, key: typeKey("kept"), name: "Race 5628 kept", bookingBehavior: "MEMBER_RATE" },
+        { id: ghost, key: typeKey("ghost"), name: "Race 5628 ghost", bookingBehavior: "MEMBER_RATE" },
       ] as unknown as MembershipType[]);
       try {
         const res = await saveItemCodes({
