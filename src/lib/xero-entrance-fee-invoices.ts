@@ -47,7 +47,7 @@ import {
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import { requireInstant } from "@/lib/club-time";
 import { DEFAULT_HUT_FEE_ACCOUNT_CODE } from "@/lib/xero-account-mapping-keys";
-import { applyHutFeeLineCodes } from "@/lib/xero-hut-fee-line-codes";
+import { applyHutFeeLineCodes } from "@/lib/xero-hut-fee-account-rule";
 import { BASELINE_XERO_TAX_RENDERING, xeroLineTax, type XeroTaxRendering } from "@/lib/xero-tax-rendering";
 import { resolveXeroTaxRendering } from "@/lib/xero-tax-anchors";
 import { xeroDocumentDateForClubToday } from "@/lib/xero-provider-dates";

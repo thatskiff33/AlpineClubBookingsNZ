@@ -30,7 +30,7 @@ import {
   invoicedPartyContactRepair,
 } from "@/lib/organisation-xero-contacts";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
-import { hutFeeMappingLineCodes } from "@/lib/xero-hut-fee-line-codes";
+import { hutFeeMappingLineCodes } from "@/lib/xero-hut-fee-account-rule";
 import { xeroLineTax } from "@/lib/xero-tax-rendering";
 import { resolveXeroTaxRendering } from "@/lib/xero-tax-anchors";
 import { xeroDocumentDateForClubToday } from "@/lib/xero-provider-dates";

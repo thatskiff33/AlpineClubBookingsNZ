@@ -54,12 +54,8 @@ import {
   type HutFeeItemCodeResolver,
   type ResolvedAccountMapping,
 } from "./xero-mappings";
-import {
-  applyHutFeeLineCodes,
-  hutFeeMappingLineCodes,
-  resolveHutFeeLineItemCode,
-  resolvePromoLineCodes,
-} from "@/lib/xero-hut-fee-line-codes";
+import { applyHutFeeLineCodes, hutFeeMappingLineCodes } from "@/lib/xero-hut-fee-account-rule";
+import { resolveHutFeeLineItemCode, resolvePromoLineCodes } from "@/lib/xero-hut-fee-line-codes";
 import { DEFAULT_HUT_FEE_ACCOUNT_CODE } from "@/lib/xero-account-mapping-keys";
 import {
   editReviewSettledShareTaskSelect,

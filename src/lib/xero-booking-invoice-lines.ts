@@ -18,10 +18,8 @@ import {
   describeGuestRateMembershipLabel,
   type HutFeeItemCodeResolver,
 } from "./xero-mappings";
-import {
-  applyHutFeeLineCodes,
-  resolveHutFeeLineItemCode,
-} from "@/lib/xero-hut-fee-line-codes";
+import { applyHutFeeLineCodes } from "@/lib/xero-hut-fee-account-rule";
+import { resolveHutFeeLineItemCode } from "@/lib/xero-hut-fee-line-codes";
 import { DEFAULT_HUT_FEE_ACCOUNT_CODE } from "@/lib/xero-account-mapping-keys";
 import { formatDateOnly } from "@/lib/date-only";
 import { buildGuestInvoiceLines, type GuestInvoiceLineGuest } from "@/lib/booking-guest-invoice-lines";

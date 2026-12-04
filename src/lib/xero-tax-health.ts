@@ -5,7 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { normalizeXeroAccountClass } from "@/lib/xero-account-class";
 import { MAPPING_LABELS, normalizeMappingCode } from "@/lib/xero-account-mapping-keys";
 import { readLastStoredChartOfAccounts } from "@/lib/xero-admin-cache";
-import { hutFeeMappingLineCodes } from "@/lib/xero-hut-fee-line-codes";
+import { hutFeeMappingLineCodes } from "@/lib/xero-hut-fee-account-rule";
 import { getResolvedAccountMapping } from "@/lib/xero-mappings";
 import { expenseRefundRateReason, rateRefusedOnExpenses, readRefundableTaxTypes } from "@/lib/xero-refund-expense-tax";
 import {

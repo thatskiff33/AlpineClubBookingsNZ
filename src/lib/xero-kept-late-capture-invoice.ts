@@ -67,7 +67,7 @@ import {
   findOrCreateXeroContactForInvoicedParty,
   invoicedPartyContactRepair,
 } from "@/lib/organisation-xero-contacts";
-import { hutFeeMappingLineCodes } from "@/lib/xero-hut-fee-line-codes";
+import { hutFeeMappingLineCodes } from "@/lib/xero-hut-fee-account-rule";
 import { xeroDocumentDateFromInstant } from "@/lib/xero-provider-dates";
 import { readStripeCaptureDocumentDate } from "@/lib/stripe-capture-date";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";

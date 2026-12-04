@@ -55,7 +55,8 @@ import {
   getAuthenticatedXeroClient,
 } from "./xero-api-client";
 import { getResolvedAccountMapping } from "./xero-mappings";
-import { hutFeeMappingLineCodes, hutFeeRefundLine } from "@/lib/xero-hut-fee-line-codes";
+import { hutFeeMappingLineCodes } from "@/lib/xero-hut-fee-account-rule";
+import { hutFeeRefundLine } from "@/lib/xero-hut-fee-line-codes";
 import { retryXeroWriteWithContactRepair, type FindOrCreateXeroContactOptions } from "./xero-contacts";
 import {
   findOrCreateXeroContactForInvoicedParty,
