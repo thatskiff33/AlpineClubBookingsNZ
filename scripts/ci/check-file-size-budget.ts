@@ -39,7 +39,10 @@
  * merges declaring an allowance for one file; an allowance a later merge made
  * unneeded), so each merge is checked out and judged alone, against its own
  * first parent, by the same two phases below. One merge is judged exactly as
- * without the flag. The rules live in `scripts/lib/main-push-budget.ts`.
+ * without the flag, with one exception: the flag first refuses a shallow
+ * checkout (exit 1), even for one merge, because it cannot prove the range is
+ * whole. CI's checkout is full. The rules live in
+ * `scripts/lib/main-push-budget.ts`.
  *
  * The rule, in one sentence and unchanged: current size debt may stay, but new
  * debt and debt growth may not appear silently. A file that was not over its
@@ -86,6 +89,7 @@ import {
 import {
   evaluateComputedRatchet,
   type ComputedFinding,
+  git,
 } from "../lib/file-size-base";
 import {
   ALLOWANCE_DIR,
@@ -345,10 +349,23 @@ export function run(root: string, argv: readonly string[]): number {
       root,
       baseRef,
       (tree, parent) => judgeChange(tree, parent, upstreamRef.ref),
-      upstreamRef.ref === null ? [] : ["--upstream-ref", upstreamRef.ref],
+      upstreamRef.ref === null ? [] : ["--upstream-ref", reproducibleUpstream(root, upstreamRef.ref)],
     );
   }
   return judgeChange(root, baseRef, upstreamRef.ref);
+}
+
+/**
+ * The upstream ref as the commit it names, for a reproduce line: CI's ref
+ * (`refs/remotes/budget-upstream/main` on a fork) is one a developer will not
+ * have. Left as given when it does not resolve; the judgement reports that.
+ */
+function reproducibleUpstream(root: string, ref: string): string {
+  try {
+    return git(root, ["rev-parse", "--verify", `${ref}^{commit}`]).trim().slice(0, 12);
+  } catch {
+    return ref;
+  }
 }
 
 /** Both ratchets over one change: the tree at `root` against `baseRef`. */

@@ -970,7 +970,10 @@ merge trimmed. So on a push to `main` the wrapper adds `--main-push`, and the
 ratchet walks `main`'s first-parent history from the base: each merge is
 checked out into a scratch worktree and judged alone, against its own first
 parent, with only the allowance fragments in that merge's own diff counted as
-live. A run of commits pushed straight to `main` between merges counts as one
+live. A fragment counts as in the merge's diff when the merge adds, copies,
+modifies, renames or changes its type, so a merge that rewords an earlier
+fragment and keeps its entry is judged with that entry live; trimming it to
+prose or deleting it is not. A run of commits pushed straight to `main` between merges counts as one
 change. The run fails if any one change would fail alone; the output heads
 each change's findings with the merge it is for, and the closing summary names
 each failed merge with a command to reproduce it. A merge that grew something
@@ -981,7 +984,13 @@ plain message, even for one merge (CI's checkout is full). Past that, a range
 with one change (the usual case) is judged exactly as before, and a range git
 cannot list or check out fails closed; a base that is not on `HEAD`'s
 first-parent history is judged as one change, as before, and the output says
-so. `scripts/lib/main-push-budget.ts` holds the rules.
+so. One limit: each merge's files are judged by the checking code at the
+newest commit, not the code at that merge. If a later merge in the range
+changes the ratchets' own rules, an earlier merge is judged by the newer rules
+and can be red where its own run would have been green (the next push clears
+it). The run prints one line when the range changes the ratchets' own sources,
+so such a red can be read correctly. `scripts/lib/main-push-budget.ts` holds
+the rules.
 
 Most of the time that run says exactly what the pull-request run already said,
 against exactly the same base — for a branch that was up to date, the merge

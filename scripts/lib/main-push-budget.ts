@@ -17,9 +17,20 @@
  * checked out into a scratch worktree, against its own first parent. Nothing
  * about the rule is restated here (INV-SSOT). "Live" stays what it always
  * meant, a fragment in the judged change's own diff, and the diff is now one
- * merge's. The run is red if any change would be red on its own, and green
- * only if every one is green on its own, so the verdict for a merge is the one
- * its own uncancelled push run would have given.
+ * merge's ("in its diff" means any added, copied, modified, renamed or
+ * type-changed fragment, so a merge that rewords an earlier fragment and keeps
+ * its entry has that entry live; trimming it to prose or deleting it does not).
+ * The run is red if any change would be red on its own, and green only if
+ * every one is green on its own.
+ *
+ * ONE LIMIT. Every change's files are judged by the checking code at the
+ * newest commit, the code this run is executing, not the code at that change.
+ * If a later merge in the range changes the ratchets' own rules (say, tightens
+ * the allowance parser), an earlier merge is judged by the newer rules and can
+ * be red where its own push run would have been green; the next push clears
+ * it. Rewinding the code per change would mean running an older gate, so the
+ * mechanism stays, and the run prints one line when the range touches the
+ * ratchets' own sources, so a red run can be read correctly.
  *
  * That is stricter than the whole-range verdict in one way, deliberately: a
  * merge that grew a file with no allowance stays red even when a later merge
@@ -69,11 +80,23 @@ export interface MainPushChange {
 export type MainPushRange =
   /** Judge the checkout as it is, against the base as given. */
   | { kind: "one-change"; note: string | null }
-  | { kind: "changes"; base: string; changes: MainPushChange[] }
+  | { kind: "changes"; base: string; changes: MainPushChange[]; gateSources: string[] }
   | { kind: "unreadable"; error: string };
 
 /** Judges one change: the tree at `root` against `baseRef`. Returns the exit code. */
 export type JudgeChange = (root: string, baseRef: string) => number;
+
+/**
+ * The ratchets' own sources. A range that changes one is judged by the newest
+ * commit's version of the rules for every change in it, and the run says so.
+ */
+export const RATCHET_SOURCE_PATHSPECS: readonly string[] = [
+  "scripts/ci/check-file-size-budget.ts",
+  "scripts/lib/file-size-*",
+  "scripts/lib/function-length*",
+  "scripts/lib/budget-*",
+  "scripts/lib/main-push-budget.ts",
+];
 
 /** A range that could not be read or checked out, as distinct from a judgement that threw. */
 class MainPushUnreadable extends Error {}
@@ -105,8 +128,7 @@ export function readMainPushRange(root: string, baseRef: string): MainPushRange 
   }
 
   // An unresolvable base is the ordinary judgement's finding, with its remedies.
-  const resolved = resolveBaseRef(root, baseRef);
-  if (!resolved.ok) return { kind: "one-change", note: null };
+  if (!resolveBaseRef(root, baseRef).ok) return { kind: "one-change", note: null };
 
   let base: string;
   let lines: string[];
@@ -137,11 +159,10 @@ export function readMainPushRange(root: string, baseRef: string): MainPushRange 
   }
   if (commits.length <= 1) return { kind: "one-change", note: null };
 
-  // `resolved.sha` is the merge base: anything but the base itself means HEAD
-  // does not contain the base. The oldest commit's first parent being the base
-  // is what puts the base on the first-parent chain rather than down a side
-  // branch some merge brought in.
-  if (resolved.sha !== base || commits[0]?.parents[0] !== base) {
+  // The oldest commit's first parent being the base is what puts the base on
+  // the first-parent chain rather than down a side branch some merge brought
+  // in; a base HEAD does not contain fails this too.
+  if (commits[0]?.parents[0] !== base) {
     return {
       kind: "one-change",
       note:
@@ -172,7 +193,19 @@ export function readMainPushRange(root: string, baseRef: string): MainPushRange 
     run = merge ? null : change;
   }
   if (changes.length === 1) return { kind: "one-change", note: null };
-  return { kind: "changes", base, changes };
+
+  let gateSources: string[];
+  try {
+    gateSources = git(root, ["diff", "--name-only", base, "HEAD", "--", ...RATCHET_SOURCE_PATHSPECS])
+      .split("\n")
+      .filter(Boolean);
+  } catch (error) {
+    return {
+      kind: "unreadable",
+      error: `git could not diff the commits since \`${baseRef}\` (${firstLine(error)}).`,
+    };
+  }
+  return { kind: "changes", base, changes, gateSources };
 }
 
 function describe(change: MainPushChange): string {
@@ -259,6 +292,13 @@ export function judgeMainPush(
         "Each is judged on its own, against its own first parent, with only its own " +
         "allowances live (#5686).\n",
     );
+    if (range.gateSources.length > 0) {
+      process.stdout.write(
+        `Size ratchets: this push changes the ratchets' own code (${range.gateSources.join(", ")}), ` +
+          `and every change in it is judged by that code as it is at ${short(range.changes[range.changes.length - 1]?.sha ?? "")}, ` +
+          "so an earlier merge's findings may come from a later merge's rules.\n",
+      );
+    }
     failed = judgeEachChange(root, range.changes, judgeChange);
     if (failed.length === 0) {
       process.stdout.write(
@@ -277,6 +317,12 @@ export function judgeMainPush(
         "",
         "  Each one's findings are above, under its own heading. A change is judged",
         "  alone, so a later merge that undoes the growth does not clear it.",
+        ...(reproduceArgs.includes("--upstream-ref")
+          ? [
+              "  --upstream-ref names the upstream commit this run trusted: fetch it",
+              "  first, as scripts/ci/run-budget-gate.mjs does.",
+            ]
+          : []),
         "",
       ].join("\n"),
     );

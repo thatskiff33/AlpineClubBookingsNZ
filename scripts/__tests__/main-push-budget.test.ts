@@ -225,10 +225,13 @@ describe("a main push covering several merges: each judged on its own (#5686)", 
     expect(perMerge.stdout).toContain("src/lib/big.ts  ->  1350 LOC");
   });
 
-  it("fails a merge that edits a spent fragment and leaves its entry, as its pull request would", () => {
-    // Not weakened: the fragment is in this merge's diff, so its entry is live
-    // again, and nothing this merge did needs it. The merge alone, judged the
-    // way its pull request was, says the same.
+  it("fails a merge that rewords a spent fragment and keeps its entry: a touched fragment is live", () => {
+    // "Live" means a fragment this merge's diff touches (added, copied,
+    // modified, renamed or type-changed), not only one it added: that is what
+    // the merge's own pull request run says. So a merge that rewords an
+    // earlier fragment and keeps its entry is judged with that entry live, and
+    // nothing this merge did needs it. Trimming it to prose or deleting it is
+    // not live (the two cases above).
     const { repo, base } = overBudgetRepo();
     const first = repo.merge("lane-a", () => {
       repo.write("src/lib/big.ts", 1300);
@@ -270,7 +273,7 @@ describe("a main push covering several merges: each judged on its own (#5686)", 
     expect(perMerge.stdout).not.toContain("passes on its own");
   });
 
-  it("repeats a trusted --upstream-ref in the reproduce line, so it gives CI's verdict", () => {
+  it("repeats a trusted --upstream-ref in the reproduce line as the commit it names", () => {
     const { repo, base } = overBudgetRepo();
     git(repo.root, "branch", "upstream", base);
     const first = repo.merge("lane-a", () => repo.write("src/lib/keep.ts", 20));
@@ -285,8 +288,30 @@ describe("a main push covering several merges: each judged on its own (#5686)", 
     ]);
     expect(perMerge.code).toBe(1);
     expect(perMerge.stderr).toContain(
-      `reproduce: git checkout ${short(second)} && pnpm run quality:budget --base ${short(first)} --upstream-ref upstream`,
+      `reproduce: git checkout ${short(second)} && pnpm run quality:budget --base ${short(first)} --upstream-ref ${short(base)}`,
     );
+    expect(perMerge.stderr).toContain("fetch it\n  first, as scripts/ci/run-budget-gate.mjs does.");
+  });
+
+  it("says when the range changes the ratchets' own code, and not otherwise", () => {
+    // Every change is judged by the newest commit's rules, so a red earlier
+    // merge may be red under a later merge's rules: the run says so.
+    const { repo, base } = overBudgetRepo();
+    repo.merge("lane-a", () => repo.write("src/lib/keep.ts", 20));
+    const head = repo.merge("lane-b", () => repo.write("scripts/lib/budget-rules.ts", 5));
+
+    const touched = captureRun(repo.root, ["--base", base, MAIN_PUSH_FLAG]);
+    expect(touched.code).toBe(0);
+    expect(touched.stdout).toContain(
+      "Size ratchets: this push changes the ratchets' own code (scripts/lib/budget-rules.ts), " +
+        `and every change in it is judged by that code as it is at ${short(head)}`,
+    );
+
+    repo.merge("lane-c", () => repo.write("src/lib/keep.ts", 30));
+    repo.merge("lane-d", () => repo.write("src/lib/keep.ts", 40));
+    const untouched = captureRun(repo.root, ["--base", head, MAIN_PUSH_FLAG]);
+    expect(untouched.stdout).toContain("covers 2 changes");
+    expect(untouched.stdout).not.toContain("ratchets' own code");
   });
 
   it("fails growth split across two merges when neither allows it", () => {
@@ -479,6 +504,7 @@ describe("splitting the range into changes (#5686)", () => {
         { sha: second, parent: first, subject: "Merge lane-b", merge: true, commits: 1 },
         { sha: last, parent: second, subject: "direct three", merge: false, commits: 1 },
       ],
+      gateSources: [],
     });
 
     const perMerge = captureRun(repo.root, ["--base", base, MAIN_PUSH_FLAG]);
