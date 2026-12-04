@@ -20,7 +20,7 @@ import {
   registeredNowOrLater,
 } from "@/lib/xero-tax-category-prerequisites";
 import type { XeroTaxRateOption } from "@/lib/xero-tax-rate-options";
-import { readXeroTaxRates } from "@/lib/xero-tax-rates";
+import { readXeroTaxRatesForMappings, XeroTaxRatesOrganisationMismatchError } from "@/lib/xero-tax-rates";
 
 /**
  * WHAT THE SETTINGS SCREENS REFUSE SO THE EXEMPT LINE CAN ALWAYS BE SENT
@@ -127,7 +127,8 @@ function codesAfterSave(
 /**
  * `exemptPrerequisiteProblem` over what is stored now. Xero's rates are read
  * fresh, and only when they are needed. `ratesUnreadable` says the problem is
- * that Xero could not be asked, which a retry may cure.
+ * that Xero could not be asked, or was reconnected to another organisation
+ * during the save (#5368), which a retry may cure.
  */
 async function readExemptPrerequisiteProblem(): Promise<{ problem: string | null; ratesUnreadable: boolean }> {
   const [schedule, zone, mappings] = await Promise.all([
@@ -139,11 +140,13 @@ async function readExemptPrerequisiteProblem(): Promise<{ problem: string | null
   const exemptTaxType = mappedTaxTypeFor(mappings, "EXEMPT");
   let rates: XeroTaxRateOption[] | null = null;
   let ratesUnreadable = false;
-  if (exemptTaxType !== null && mappings.tenantId !== null && registeredNowOrLater(schedule, today)) {
+  const { tenantId } = mappings;
+  if (exemptTaxType !== null && tenantId !== null && registeredNowOrLater(schedule, today)) {
     try {
-      // #5368: judged only against the mapping's own organisation; a reconnect in between reads as unreadable.
-      rates = await readXeroTaxRates({ fresh: true, tenantId: mappings.tenantId });
-    } catch {
+      // #5368: judged only against the mapping's own organisation.
+      rates = await readXeroTaxRatesForMappings({ tenantId }, { fresh: true });
+    } catch (error) {
+      if (error instanceof XeroTaxRatesOrganisationMismatchError) return { problem: EXEMPT_CHECK_RECONNECTED, ratesUnreadable: true };
       ratesUnreadable = true;
     }
   }
@@ -197,6 +200,9 @@ export async function openingCreditsMappingSaveRefusal({
 }
 
 const OPENING_CREDITS_NEEDS_EXEMPT = "Opening Credits needs the Exempt tax category.";
+// #5368: a reconnect between the mapping read and the rates read; a retry after a reload can pass.
+const EXEMPT_CHECK_RECONNECTED =
+  "Xero was reconnected to a different organisation while this was being saved, so the Exempt tax category cannot be checked. Reload the page and try again.";
 
 /**
  * What a card booking does where another booking's spent opening credit waits

@@ -58,7 +58,10 @@ describe("a mapped category's rate is read from the mapping's own Xero organisat
 
   it("sends the mapped code when both reads see the mapping's organisation", async () => {
     h.connection.mockResolvedValue(connectedTo("tenant-a"));
-    await expect(resolveXeroCategoryLineTax(ANCHOR, "EXEMPT")).resolves.toEqual({ taxType: "EXEMPTCODE" });
+    await expect(resolveXeroCategoryLineTax(ANCHOR, "EXEMPT")).resolves.toEqual({
+      lineTax: { taxType: "EXEMPTCODE" },
+      judged: { category: "EXEMPT", tenantId: "tenant-a" },
+    });
   });
 
   it("refuses the line when Xero is reconnected to another organisation between the mapping read and a fresh rates read", async () => {
