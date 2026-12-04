@@ -264,13 +264,11 @@ implement → review → fix → verify-fix → validate → PR → CI-green →
 
 ## Completion and Merge
 
-1. **Open the PR** from `.github/pull_request_template.md`: write the body to a
-   file and run `pnpm run pr:check <body-file>` first (a body edit does not
-   re-run Actions); copy headings and labels verbatim. No base: `git fetch
-   origin main` or `--base <ref>` (an exception epic's child: its branch).
-   A builder whose descriptions get rewritten (Sekreton) also commits
-   `## Plan Deviation` and `## Concurrency And Lock Impact` as
-   [`pr-notes/<branch>.md`](pr-notes/README.md); the description wins.
+1. **Open the PR** from `.github/pull_request_template.md`, headings and labels
+   verbatim: run `pnpm run pr:check <body-file>` first (a body edit does not
+   re-run Actions). Sekreton commits its plan-deviation and concurrency
+   sections as `pr-notes/<branch>.md`. No base: `git fetch origin main` or
+   `--base <ref>` (an exception epic's child: its branch).
 2. **CI green on the exact head SHA**: every required check present and
    passing on the current head; an empty failure list is not a pass (#2641).
    Pre-existing failures, required checks and protection:
