@@ -31,6 +31,7 @@ import {
   XERO_CASH_CREDIT_PAGE_SIZE,
   XeroCashCreditReadError,
   XeroCashCreditSnapshotError,
+  XeroCashCreditStoredListError,
   xeroCashCreditDocumentFrom,
   type XeroCashCreditReader,
 } from "@/lib/xero-cash-credits";
@@ -291,6 +292,12 @@ describe("refreshXeroCashCredits with a stubbed database (#5204)", () => {
     reader.readPage.mockRejectedValueOnce(new Error("Xero page failed"));
     await expect(refreshXeroCashCredits({ db: stub, reader, now: () => READ_AT })).rejects.toThrow("Xero page failed");
     expect($transaction).not.toHaveBeenCalled();
+  });
+
+  it("does not blame Xero for a local read failure before the transaction", async () => {
+    h.findMany.mockRejectedValueOnce(new Error("local read failed"));
+    const reader = readerOf({ OVERPAYMENT: [fullPage(overpayment, "op")] });
+    await expect(refreshXeroCashCredits({ db, reader })).rejects.toBeInstanceOf(XeroCashCreditStoredListError);
   });
 });
 

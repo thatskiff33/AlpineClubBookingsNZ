@@ -12,6 +12,7 @@ vi.mock("@/lib/xero-cash-credits", () => ({
   listXeroCashCreditQueue: h.list,
   XeroCashCreditReadError: class XeroCashCreditReadError extends Error {},
   XeroCashCreditSnapshotError: class XeroCashCreditSnapshotError extends Error {},
+  XeroCashCreditStoredListError: class XeroCashCreditStoredListError extends Error {},
 }));
 import { NextRequest } from "next/server";
 import { GET as getQueue, POST as postRefresh } from "@/app/api/admin/xero/cash-credits/route";

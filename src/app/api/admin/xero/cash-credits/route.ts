@@ -15,6 +15,7 @@ import {
   refreshXeroCashCredits,
   XeroCashCreditReadError,
   XeroCashCreditSnapshotError,
+  XeroCashCreditStoredListError,
 } from "@/lib/xero-cash-credits";
 
 // #5204: the finance queue of unallocated Xero overpayments and prepayments.
@@ -24,6 +25,14 @@ const limiter = { id: "xero-cash-credits-refresh-post", limit: 3, windowSeconds:
 
 function reportAuditFailure(err: unknown) {
   logger.error({ err }, "Could not audit the Xero cash-credit refresh");
+}
+
+function refreshFailure(error: unknown) {
+  if (error instanceof XeroCashCreditSnapshotError) return { status: 500, message: unverifiedCashCreditRefresh };
+  if (error instanceof XeroCashCreditStoredListError) return { status: 500, message: error.message };
+  if (error instanceof XeroCashCreditReadError) return { status: 502, message: error.message };
+  const info = getXeroApiErrorInfo(error, "Xero could not be read. Nothing was changed; it is safe to try again.");
+  return { status: info.handled ? info.status : 500, message: info.clientMessage };
 }
 
 export async function GET(request: NextRequest) {
@@ -41,14 +50,12 @@ export async function POST(request: NextRequest) {
   try {
     result = await refreshXeroCashCredits();
   } catch (error) {
-    const info = getXeroApiErrorInfo(error, "Xero could not be read. Nothing was changed; it is safe to try again.");
-    const snapshotFailed = error instanceof XeroCashCreditSnapshotError;
-    const message = snapshotFailed ? unverifiedCashCreditRefresh : error instanceof XeroCashCreditReadError ? error.message : info.clientMessage;
+    const { message, status } = refreshFailure(error);
     await createAuditLog({
       action: "XERO_CASH_CREDITS_REFRESH", category: "xero", memberId: guard.session.user.id,
       entityType: "Xero", entityId: "cash-credits", outcome: "failure", summary: message,
     }).catch(reportAuditFailure);
-    return NextResponse.json({ error: message }, { status: snapshotFailed ? 500 : error instanceof XeroCashCreditReadError ? 502 : info.handled ? info.status : 500 });
+    return NextResponse.json({ error: message }, { status });
   }
   // Saved from here on: a later fault is never reported as "nothing was changed".
   await createAuditLog({

@@ -68,6 +68,7 @@ export class XeroCashCreditReadError extends Error {
 }
 
 export class XeroCashCreditSnapshotError extends Error {}
+export class XeroCashCreditStoredListError extends Error {}
 
 /** One open document as the snapshot stores it. */
 export interface XeroCashCreditDocument {
@@ -229,6 +230,8 @@ export async function readXeroCashCreditDocuments(
       where: { kind, remainingCents: { gt: 0 }, xeroDocumentId: { notIn: [...documents.keys()] } },
       select: { xeroDocumentId: true },
       orderBy: { xeroDocumentId: "asc" },
+    }).catch((cause: unknown) => {
+      throw new XeroCashCreditStoredListError("The stored list could not be read. Nothing was changed; it is safe to try again.", { cause });
     });
     for (const { xeroDocumentId } of unlisted) {
       const raw = await reader.readOne(kind, xeroDocumentId);
