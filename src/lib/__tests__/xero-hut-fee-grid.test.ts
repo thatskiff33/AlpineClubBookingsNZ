@@ -2,19 +2,13 @@ import { describe, expect, it } from "vitest";
 import {
   allHutFeeCellKeys,
   filterHutFeeRateTypes,
-  mappingsForTypes,
   HUT_FEE_FLAT_KEY,
   hutFeeCellKey,
   hutFeeCellsForType,
+  hutFeeMappingsForTypes,
 } from "@/app/(admin)/admin/finance/xero/_components/hut-fee-grid";
 
 const TIERS = ["INFANT", "CHILD", "YOUTH", "ADULT"] as const;
-
-it("keeps only current rows in the form's save payload", () => {
-  const cell = { itemCode: "SHARED" };
-  expect(mappingsForTypes({ a_SUMMER_FLAT: cell, ab_SUMMER_FLAT: cell }, [{ id: "a" }]))
-    .toEqual({ a_SUMMER_FLAT: cell });
-});
 
 const full = {
   id: "type-full",
@@ -83,5 +77,22 @@ describe("hut-fee item-code grid model (#1930, E4)", () => {
     expect(keys).toContain("type-school_WINTER_FLAT");
     expect(keys).toContain("type-school_SUMMER_FLAT");
     expect(new Set(keys).size).toBe(keys.length);
+  });
+
+  it("keeps only the cells of the types the grid shows, so a deleted type's cell is never sent back (#5628)", () => {
+    const cell = { itemCode: "SHARED" };
+    expect(
+      hutFeeMappingsForTypes(
+        {
+          "type-full_WINTER_ADULT": cell,
+          "type-school_SUMMER_FLAT": cell,
+          "type-deleted_WINTER_ADULT": cell,
+          // An id that only starts like a shown type's is a different type.
+          "type-full2_WINTER_ADULT": cell,
+        },
+        [full, schoolFlat],
+      ),
+    ).toEqual({ "type-full_WINTER_ADULT": cell, "type-school_SUMMER_FLAT": cell });
+    expect(hutFeeMappingsForTypes(undefined, [full])).toEqual({});
   });
 });

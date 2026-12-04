@@ -112,14 +112,25 @@ function buildResponseBody(rows: ItemCodeMappingRow[]) {
   return { hutFees, entranceFees };
 }
 
+/**
+ * Every stored mapping in the response shape, less any hut-fee row whose
+ * membership type no longer exists (#5628). Deleting or merging a type used to
+ * leave its rows behind; the form then sent them back and the save below
+ * refused them. The foreign key added with #5628 deletes a type's rows with it,
+ * so this filter matters only to a database that still holds such a row.
+ */
 async function readCurrentMappings() {
   const rows = await prisma.xeroItemCodeMapping.findMany({ select: ITEM_CODE_MAPPING_SELECT });
-  const typeIds = [...new Set(rows.flatMap(row => row.membershipTypeId ? [row.membershipTypeId] : []))];
-  const types = typeIds.length ? await prisma.membershipType.findMany({
-    where: { id: { in: typeIds } }, select: { id: true },
-  }) : [];
-  const liveIds = new Set(types.map(type => type.id));
-  return buildResponseBody(rows.filter(row => !row.membershipTypeId || liveIds.has(row.membershipTypeId)));
+  const typeIds = [
+    ...new Set(rows.flatMap((row) => (row.membershipTypeId ? [row.membershipTypeId] : []))),
+  ];
+  const types = typeIds.length
+    ? await prisma.membershipType.findMany({ where: { id: { in: typeIds } }, select: { id: true } })
+    : [];
+  const liveTypeIds = new Set(types.map((type) => type.id));
+  return buildResponseBody(
+    rows.filter((row) => !row.membershipTypeId || liveTypeIds.has(row.membershipTypeId)),
+  );
 }
 
 /**
@@ -235,7 +246,10 @@ export async function PUT(request: NextRequest) {
     hutFeeWrites.push({ compositeKey, key, value });
   }
 
-  const skippedKeys = new Set<string>();
+  // Cells of a membership type that no longer exists, sent back unchanged by a
+  // form that loaded them before the type was deleted (#5628). They are not
+  // written and do not fail the save.
+  const leftBehindKeys = new Set<string>();
   try {
     // Referenced membership types must exist and must own hut rate rows: every
     // MEMBER_RATE type plus the two the engine resolves BY KEY (NON_MEMBER,
@@ -250,19 +264,28 @@ export async function PUT(request: NextRequest) {
         select: { id: true, key: true, name: true, bookingBehavior: true },
       });
       const typeById = new Map(types.map((type) => [type.id, type]));
-      const missing = referencedTypeIds.filter(id => !typeById.has(id));
-      const orphans = missing.length ? buildResponseBody(await prisma.xeroItemCodeMapping.findMany({
-        where: { category: "HUT_FEE", membershipTypeId: { in: missing } }, select: ITEM_CODE_MAPPING_SELECT,
-      })).hutFees : {};
-      for (const { compositeKey, key: { membershipTypeId: id }, value } of hutFeeWrites) {
-        const type = typeById.get(id);
+      // An unknown type id is forgiven only when the cell repeats a stored row
+      // of that id, item code and all: that is a deleted type's row coming
+      // back, not something an officer typed. A new or changed cell for an
+      // unknown type is still refused.
+      const missingTypeIds = referencedTypeIds.filter((id) => !typeById.has(id));
+      const leftBehind = missingTypeIds.length
+        ? buildResponseBody(
+            await prisma.xeroItemCodeMapping.findMany({
+              where: { category: "HUT_FEE", membershipTypeId: { in: missingTypeIds } },
+              select: ITEM_CODE_MAPPING_SELECT,
+            }),
+          ).hutFees
+        : {};
+      for (const { compositeKey, key, value } of hutFeeWrites) {
+        const type = typeById.get(key.membershipTypeId);
         if (!type) {
-          if (value && orphans[compositeKey]?.itemCode === value.itemCode) {
-            skippedKeys.add(compositeKey);
+          if (value && leftBehind[compositeKey]?.itemCode === value.itemCode) {
+            leftBehindKeys.add(compositeKey);
             continue;
           }
           return NextResponse.json(
-            { error: `Unknown membership type: ${id}` },
+            { error: `Unknown membership type: ${key.membershipTypeId}` },
             { status: 400 }
           );
         }
@@ -280,7 +303,7 @@ export async function PUT(request: NextRequest) {
     // it does an app-side find-then-write — races are backstopped by the
     // raw-SQL HUT_FEE flat partial unique index (P2002 -> friendly 400 below).
     for (const { compositeKey, key, value } of hutFeeWrites) {
-      if (skippedKeys.has(compositeKey)) continue;
+      if (leftBehindKeys.has(compositeKey)) continue;
       const { membershipTypeId, seasonType, ageTier } = key;
       if (value === null) {
         await prisma.xeroItemCodeMapping.deleteMany({
@@ -378,7 +401,13 @@ export async function PUT(request: NextRequest) {
       action: "xero_item_code_mappings_updated",
       category: "xero",
       memberId: session.user.id,
-      details: JSON.stringify({ hutFees, entranceFees }),
+      // Only what was applied: a left-behind cell was not written.
+      details: JSON.stringify({
+        hutFees:
+          hutFees &&
+          Object.fromEntries(Object.entries(hutFees).filter(([key]) => !leftBehindKeys.has(key))),
+        entranceFees,
+      }),
     });
 
     // Return the full updated set (reuse GET logic)

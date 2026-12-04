@@ -11,11 +11,6 @@
 import { selectTypesRequiringHutRates } from "@/lib/membership-type-rate-coverage";
 import type { HutFeeMap } from "./types";
 
-export function mappingsForTypes(mappings: HutFeeMap = {}, types: readonly { id: string }[]): HutFeeMap {
-  const ids = new Set(types.map(type => type.id));
-  return Object.fromEntries(Object.entries(mappings).filter(([key]) => ids.has(key.split("_", 1)[0])));
-}
-
 export const HUT_FEE_FLAT_KEY = "FLAT";
 export const HUT_FEE_SEASON_TYPES = ["WINTER", "SUMMER"] as const;
 
@@ -73,4 +68,19 @@ export function allHutFeeCellKeys(
     }
   }
   return keys;
+}
+
+/**
+ * The stored mappings the grid can show: those of the given rate types. A cell
+ * of any other type (one deleted since, #5628) is left out of the form, so a
+ * save never sends back a cell the officer cannot see.
+ */
+export function hutFeeMappingsForTypes(
+  mappings: HutFeeMap = {},
+  types: ReadonlyArray<Pick<HutFeeRateType, "id">>,
+): HutFeeMap {
+  const typeIds = new Set(types.map((type) => type.id));
+  return Object.fromEntries(
+    Object.entries(mappings).filter(([key]) => typeIds.has(key.split("_", 1)[0])),
+  );
 }

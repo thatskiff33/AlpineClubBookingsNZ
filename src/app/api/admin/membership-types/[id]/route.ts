@@ -432,6 +432,8 @@ export async function DELETE(
   }
 
   await prisma.$transaction(async (tx) => {
+    // The type's Xero hut-fee item codes go with it (#5628). The foreign key's
+    // cascade would remove them too; naming them here keeps the rule readable.
     await tx.xeroItemCodeMapping.deleteMany({ where: { membershipTypeId: existing.id } });
     await tx.membershipType.delete({ where: { id: existing.id } });
     await tx.auditLog.create(

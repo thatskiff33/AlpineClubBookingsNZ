@@ -18,11 +18,11 @@ import { useAutoLoadOncePerOpening } from "./use-auto-load-once-per-opening"
 import {
   allHutFeeCellKeys,
   filterHutFeeRateTypes,
-  mappingsForTypes,
   HUT_FEE_FLAT_KEY,
   HUT_FEE_SEASON_TYPES,
   hutFeeCellKey,
   hutFeeCellsForType,
+  hutFeeMappingsForTypes,
   type HutFeeRateType,
 } from "./hut-fee-grid"
 import { useClubTime } from "@/components/club-time-provider"
@@ -144,7 +144,8 @@ export function MappingsPanel({
       setXeroItems(items.items ?? [])
       setItemCacheMeta(items.cache ?? null)
       const currentTypes = filterHutFeeRateTypes(membershipTypes.membershipTypes ?? [])
-      const hutFees = mappingsForTypes(itemCodes.hutFees, currentTypes)
+      // Only cells the grid shows are kept, so a save sends back nothing else (#5628).
+      const hutFees = hutFeeMappingsForTypes(itemCodes.hutFees, currentTypes)
       setHutFeeItemCodes(hutFees)
       setSavedHutFeeItemCodes(hutFees)
       setEntranceFeeItemCodes(toItemCodeOnly(itemCodes.entranceFees))
@@ -215,7 +216,7 @@ export function MappingsPanel({
       )
       setAccountMappings(savedAccounts)
       setSavedMappings(savedAccounts)
-      const hutFees = mappingsForTypes(savedItemCodes.hutFees, rateTypes)
+      const hutFees = hutFeeMappingsForTypes(savedItemCodes.hutFees, rateTypes)
       setHutFeeItemCodes(hutFees)
       setSavedHutFeeItemCodes(hutFees)
       setEntranceFeeItemCodes(toItemCodeOnly(savedItemCodes.entranceFees))
