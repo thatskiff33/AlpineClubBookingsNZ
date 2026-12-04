@@ -970,10 +970,9 @@ merge trimmed. So on a push to `main` the wrapper adds `--main-push`, and the
 ratchet walks `main`'s first-parent history from the base: each merge is
 checked out into a scratch worktree and judged alone, against its own first
 parent, with only the allowance fragments in that merge's own diff counted as
-live. A
-run of commits pushed straight to `main` between merges counts as one change.
-The run fails if any one change would fail alone; the output heads each
-change's findings with the merge it is for, and the closing summary names
+live. A run of commits pushed straight to `main` between merges counts as one
+change. The run fails if any one change would fail alone; the output heads
+each change's findings with the merge it is for, and the closing summary names
 each failed merge with a command to reproduce it. A merge that grew something
 without its own allowance stays red even if a later merge in the range shrinks
 it back, and growth split across two merges, neither allowing it, is red at
