@@ -6,6 +6,7 @@ import { reconcileBedAllocationsForBookingWithGlobalLockHeld } from "@/lib/bed-a
 import { acquireLodgeCapacityLock } from "@/lib/capacity";
 import { getDefaultLodgeId } from "@/lib/lodges";
 import logger from "@/lib/logger";
+import { bookingStatusLabel } from "@/lib/status-colors";
 import { isCapturedTransactionStatus } from "@/lib/payment-transaction-status";
 import { prisma } from "@/lib/prisma";
 import { isTransactionContention } from "@/lib/prisma-errors";
@@ -40,15 +41,28 @@ const RELEASE_BUDGET = { maxWait: 5_000, timeout: 10_000 } as const;
 const RELEASE_ATTEMPTS = 2;
 const RELEASE_RETRY_DELAY_MS = 250;
 
-/**
- * What a person is told when a release returned `{ ok: false }` (#5279): the
- * booking is still CONFIRMED with its marker, and only the confirm-pending
- * job's recovery hands it back — a run every three hours, for a marker older
- * than `SAVED_CARD_CLAIM_RECOVERY_AGE_MS` — so "returned to pending" would be
- * untrue, and so would "in a few minutes".
- */
 export const SAVED_CARD_CLAIM_RELEASE_DEFERRED_NOTICE =
-  "The booking could not be returned to pending just now; it stays confirmed but unpaid until the next scheduled pending-booking run returns it to pending automatically, within a few hours — check it again then.";
+  "The booking could not be returned to pending just now. The scheduled pending-booking run can check or retry the charge, so check the booking again in a few hours.";
+
+type ReleaseTransactionResult<T> = { ok: true; value: T } | { ok: false };
+export type SavedCardReleaseOutcome =
+  | { kind: "released" }
+  | { kind: "deferred" }
+  | { kind: "not-ours"; statusFound: BookingStatus | null };
+
+export function savedCardReleaseOutcome(
+  result: ReleaseTransactionResult<Awaited<ReturnType<typeof releaseSavedCardChargeClaim>>>,
+): SavedCardReleaseOutcome {
+  if (!result.ok) return { kind: "deferred" };
+  return result.value.released ? { kind: "released" } : { kind: "not-ours", statusFound: result.value.statusFound };
+}
+
+export function describeUnreleasedClaim(outcome: Exclude<SavedCardReleaseOutcome, { kind: "released" }>): string {
+  if (outcome.kind === "deferred") return SAVED_CARD_CLAIM_RELEASE_DEFERRED_NOTICE;
+  if (outcome.statusFound === BookingStatus.PAID) return "The booking was already paid.";
+  if (outcome.statusFound === null) return "The booking could not be found.";
+  return `The release found the booking marked ${bookingStatusLabel(outcome.statusFound)} and left it unchanged.`;
+}
 
 export const SAVED_CARD_CLAIM_RELEASE_FAILED_AUDIT_ACTION =
   "booking.saved_card_claim_release_failed";
@@ -116,7 +130,7 @@ export async function releaseSavedCardChargeClaim(
 export async function runSavedCardClaimRelease<T>(
   work: (tx: Prisma.TransactionClient) => Promise<T>,
   context: ClaimLockContext,
-): Promise<{ ok: true; value: T } | { ok: false }> {
+): Promise<ReleaseTransactionResult<T>> {
   let failure: unknown;
   for (let attempt = 1; attempt <= RELEASE_ATTEMPTS; attempt++) {
     try {

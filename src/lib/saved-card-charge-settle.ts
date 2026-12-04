@@ -1,7 +1,7 @@
 import { isCapturedTransactionStatus } from "@/lib/payment-transaction-status";
 import { postBookingReceipts, type BookingJournalContext } from "@/lib/member-money/doors";
 import { receiptCaptureTime } from "@/lib/stripe-capture-date";
-import { SAVED_CARD_CLAIM_RELEASE_DEFERRED_NOTICE } from "@/lib/saved-card-charge-claim";
+import { describeUnreleasedClaim, type SavedCardReleaseOutcome } from "@/lib/saved-card-charge-claim";
 import { recordCaptureAwaitingSettle } from "@/lib/unsettled-capture-marker";
 import { handPaidConfirmationToMember, intentAwaitsMember } from "@/lib/paid-booking-confirmation-owed";
 /**
@@ -83,22 +83,16 @@ export function ledgerStatusForPaymentIntent(
 /**
  * Plain English for an operator when an answered intent did not capture — the
  * admin route's and charge-saved-method's response bodies and alerts share it,
- * so the two cannot describe one Stripe status two ways. `claimReleased: false`
- * is the rare answer whose claim release did not land (#5279): every status
- * sentence below says the booking stays pending or can be retried now, and
- * neither is true while it is still CONFIRMED awaiting the job's recovery.
+ * so the two cannot describe one Stripe status two ways. If release fails,
+ * its payment writes roll back too: a processing answer need not leave a
+ * PROCESSING aggregate for recovery to skip.
  */
 export function describeUnsettledPaymentIntent(
   status: Stripe.PaymentIntent.Status,
-  { claimReleased = true }: { claimReleased?: boolean } = {}
+  release: SavedCardReleaseOutcome,
 ): string {
-  if (!claimReleased) {
-    // Recovery skips a payment still processing (it may yet capture), so the
-    // general deferred notice's "returns it to pending" holds only if it fails.
-    if (status === "processing") {
-      return "The charge is still being processed by the card network, and the booking could not be returned to pending just now. It stays confirmed until the payment finishes: if it succeeds the booking is paid; if it fails, the next scheduled pending-booking run returns it to pending automatically.";
-    }
-    return `The charge did not complete (Stripe reports the payment as "${status}"). ${SAVED_CARD_CLAIM_RELEASE_DEFERRED_NOTICE}`;
+  if (release.kind !== "released") {
+    return `Stripe reported the payment as "${status}". ${describeUnreleasedClaim(release)}`;
   }
   switch (status) {
     case "requires_action":
