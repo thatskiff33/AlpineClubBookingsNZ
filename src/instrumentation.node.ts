@@ -363,8 +363,6 @@ export async function register() {
     let isXeroLinkCleanupCronRunning = false;
     let isXeroReportCronRunning = false;
     let isXeroReplayCronRunning = false;
-    let isXeroCreditSyncCronRunning = false;
-    let isXeroCashCreditRefreshCronRunning = false;
     let isPaymentsCronRunning = false;
     let isWaitlistCronRunning = false;
 
@@ -641,77 +639,22 @@ export async function register() {
     // BookingApp's stamped applied credit against Xero's live invoice
     // allocations and warns admins on drift. Read-only, fail-safe, and
     // internally throttled to ~daily, so a mid-cycle overlap simply skips.
-    cron.default.schedule("45 2 * * *", async () => {
-      if (isXeroCreditSyncCronRunning) {
-        logger.info({ job: XERO_CRON_JOB_NAMES["credit-sync"] }, "Already running, skipping");
-        return;
-      }
-      isXeroCreditSyncCronRunning = true;
-      logger.info({ job: XERO_CRON_JOB_NAMES["credit-sync"] }, "Reconciling BookingApp credit against Xero allocations");
+    const { scheduleDailyXeroTask } = await import("./lib/xero-daily-cron");
+    const dailyXeroDeps = { cron, Sentry, logger, reportCronError, timezone: cronTimeZone(), monitorConfig: sentryCronMonitorConfig };
+    scheduleDailyXeroTask(dailyXeroDeps, {
+      task: "credit-sync", schedule: "45 2 * * *", resultKey: "creditSyncCheck",
+      name: "Xero credit-sync check", starting: "Reconciling BookingApp credit against Xero allocations",
+      failure: "Error in the Xero credit-sync check",
+    });
 
-      const checkInId = Sentry.captureCheckIn(
-        { monitorSlug: XERO_CRON_JOB_NAMES["credit-sync"], status: "in_progress" },
-        sentryCronMonitorConfig("45 2 * * *", { checkinMargin: 10, maxRuntime: 30 })
-      );
-
-      try {
-        const { runXeroCronTasks } = await import("./lib/xero-cron-runner");
-        const result = await runXeroCronTasks("credit-sync");
-        logger.info(
-          { job: XERO_CRON_JOB_NAMES["credit-sync"], result: result.creditSyncCheck },
-          "Xero credit-sync check complete"
-        );
-        Sentry.captureCheckIn({ checkInId, monitorSlug: XERO_CRON_JOB_NAMES["credit-sync"], status: "ok" });
-      } catch (err) {
-        reportCronError({ tag: XERO_CRON_JOB_NAMES["credit-sync"], err, message: "Error in the Xero credit-sync check" });
-        Sentry.captureCheckIn({ checkInId, monitorSlug: XERO_CRON_JOB_NAMES["credit-sync"], status: "error" });
-      } finally {
-        isXeroCreditSyncCronRunning = false;
-      }
-    }, { timezone: cronTimeZone() });
-
-    logger.info(
-      { job: XERO_CRON_JOB_NAMES["credit-sync"] },
-      `Scheduled Xero credit-sync check (daily at 2:45 AM ${cronTimeZone()})`
-    );
-
-    // #5204, #5359: Xero overpayment and prepayment refresh (daily at 2:50 AM
-    // club time), the finance queue's snapshot. It has its own slot and Sentry
-    // monitor so a failed or slow Xero read alerts under its own name and never
-    // counts against the credit-sync check's.
-    cron.default.schedule(XERO_CASH_CREDIT_REFRESH_CRON_SCHEDULE, async () => {
-      if (isXeroCashCreditRefreshCronRunning) {
-        logger.info({ job: XERO_CRON_JOB_NAMES["cash-credits"] }, "Already running, skipping");
-        return;
-      }
-      isXeroCashCreditRefreshCronRunning = true;
-      logger.info({ job: XERO_CRON_JOB_NAMES["cash-credits"] }, "Refreshing unallocated Xero overpayments and prepayments");
-
-      const checkInId = Sentry.captureCheckIn(
-        { monitorSlug: XERO_CRON_JOB_NAMES["cash-credits"], status: "in_progress" },
-        sentryCronMonitorConfig(XERO_CASH_CREDIT_REFRESH_CRON_SCHEDULE, { checkinMargin: 10, maxRuntime: 30 })
-      );
-
-      try {
-        const { runXeroCronTasks } = await import("./lib/xero-cron-runner");
-        const result = await runXeroCronTasks("cash-credits");
-        logger.info(
-          { job: XERO_CRON_JOB_NAMES["cash-credits"], result: result.cashCreditRefresh },
-          "Xero overpayment and prepayment refresh complete"
-        );
-        Sentry.captureCheckIn({ checkInId, monitorSlug: XERO_CRON_JOB_NAMES["cash-credits"], status: "ok" });
-      } catch (err) {
-        reportCronError({ tag: XERO_CRON_JOB_NAMES["cash-credits"], err, message: "Error refreshing Xero overpayments and prepayments" });
-        Sentry.captureCheckIn({ checkInId, monitorSlug: XERO_CRON_JOB_NAMES["cash-credits"], status: "error" });
-      } finally {
-        isXeroCashCreditRefreshCronRunning = false;
-      }
-    }, { timezone: cronTimeZone() });
-
-    logger.info(
-      { job: XERO_CRON_JOB_NAMES["cash-credits"] },
-      `Scheduled Xero overpayment and prepayment refresh (daily at 2:50 AM ${cronTimeZone()})`
-    );
+    // #5204, #5359: the finance queue's snapshot of unallocated Xero
+    // overpayments and prepayments, five minutes later under its own Sentry
+    // monitor, so a failed or slow Xero read alerts under its own name.
+    scheduleDailyXeroTask(dailyXeroDeps, {
+      task: "cash-credits", schedule: XERO_CASH_CREDIT_REFRESH_CRON_SCHEDULE, resultKey: "cashCreditRefresh",
+      name: "Xero overpayment and prepayment refresh", starting: "Refreshing unallocated Xero overpayments and prepayments",
+      failure: "Error refreshing Xero overpayments and prepayments",
+    });
 
     // Xero outbox and replay workers (every 15 minutes)
     cron.default.schedule("*/15 * * * *", async () => {
