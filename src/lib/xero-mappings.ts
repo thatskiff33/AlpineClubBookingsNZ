@@ -13,6 +13,7 @@ import { getEffectiveJoiningFee } from "@/lib/authoritative-fees";
 import { clubToday, dateOnlyInstantOf } from "@/lib/club-time";
 import { lodgeNullTolerantScope } from "@/lib/lodges";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
+import { hutFeeCellKey } from "@/lib/xero-hut-fee-cell-key";
 import {
   JOINING_FEE_EXEMPT_MESSAGE,
   resolveMemberJoiningFeeClassification,
@@ -277,14 +278,6 @@ export interface HutFeeItemCodeResolver {
   size: number;
 }
 
-function hutFeeItemCodeKey(
-  membershipTypeId: string,
-  seasonType: string,
-  ageTier: string | null,
-): string {
-  return `${membershipTypeId}_${seasonType}_${ageTier ?? "FLAT"}`;
-}
-
 /**
  * The season type the hut-fee item codes are keyed on, for a stay starting on
  * `checkIn` at the booking's own lodge (#2913: lodges may run different season
@@ -341,7 +334,7 @@ export async function getHutFeeItemCodeMap(): Promise<HutFeeItemCodeResolver> {
   for (const row of rows) {
     if (row.membershipTypeId && row.seasonType && row.itemCode) {
       byKey.set(
-        hutFeeItemCodeKey(row.membershipTypeId, row.seasonType, row.ageTier),
+        hutFeeCellKey(row.membershipTypeId, row.seasonType, row.ageTier),
         row.itemCode,
       );
     }
@@ -401,8 +394,8 @@ export function resolveHutFeeItemCode(
     (guest.isMember ? resolver.fullTypeId : resolver.nonMemberTypeId);
   if (!typeId) return null;
   return (
-    resolver.byKey.get(hutFeeItemCodeKey(typeId, seasonType, guest.ageTier)) ??
-    resolver.byKey.get(hutFeeItemCodeKey(typeId, seasonType, null)) ??
+    resolver.byKey.get(hutFeeCellKey(typeId, seasonType, guest.ageTier)) ??
+    resolver.byKey.get(hutFeeCellKey(typeId, seasonType, null)) ??
     null
   );
 }

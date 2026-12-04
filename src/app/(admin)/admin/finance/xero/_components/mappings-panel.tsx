@@ -18,13 +18,11 @@ import { useAutoLoadOncePerOpening } from "./use-auto-load-once-per-opening"
 import {
   allHutFeeCellKeys,
   filterHutFeeRateTypes,
-  HUT_FEE_FLAT_KEY,
-  HUT_FEE_SEASON_TYPES,
-  hutFeeCellKey,
   hutFeeCellsForType,
   hutFeeMappingsForTypes,
   type HutFeeRateType,
 } from "./hut-fee-grid"
+import { FLAT_KEY, SEASON_TYPES, hutFeeCellKey } from "@/lib/xero-hut-fee-cell-key"
 import { useClubTime } from "@/components/club-time-provider"
 import {
   ACCOUNT_MAPPING_KEYS,
@@ -451,10 +449,10 @@ function HutFeeTable({
             </thead>
             <tbody>
               {rateTypes.flatMap((type) =>
-                HUT_FEE_SEASON_TYPES.map((season, seasonIndex) => (
+                SEASON_TYPES.map((season, seasonIndex) => (
                   <tr key={`${type.id}_${season}`} className="border-b last:border-0">
                     {seasonIndex === 0 ? (
-                      <td className="p-2 align-top font-medium text-foreground" rowSpan={HUT_FEE_SEASON_TYPES.length}>
+                      <td className="p-2 align-top font-medium text-foreground" rowSpan={SEASON_TYPES.length}>
                         {type.name}
                         {!type.ageGroupsApply ? <span className="block text-xs font-normal text-muted-foreground">Flat rate (all ages)</span> : null}
                       </td>
@@ -464,12 +462,12 @@ function HutFeeTable({
                       <td
                         key={cell}
                         className="p-2"
-                        colSpan={cell === HUT_FEE_FLAT_KEY ? ageTiers.length : 1}
+                        colSpan={cell === FLAT_KEY ? ageTiers.length : 1}
                       >
                         {renderCell(
                           hutFeeCellKey(type.id, season, cell),
                           `${type.name}, ${season === "WINTER" ? "Winter" : "Summer"}, ${
-                            cell === HUT_FEE_FLAT_KEY
+                            cell === FLAT_KEY
                               ? "all ages"
                               : ageTiers.find((t) => t.tier === cell)?.label ?? cell
                           }`,

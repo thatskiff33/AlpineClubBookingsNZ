@@ -9,7 +9,8 @@ export const SEASON_TYPES = ["WINTER", "SUMMER"] as const;
 export const FLAT_KEY = "FLAT";
 
 type AgeTierValue = (typeof AGE_TIERS)[number];
-type SeasonTypeValue = (typeof SEASON_TYPES)[number];
+export type HutFeeSeasonType = (typeof SEASON_TYPES)[number];
+type SeasonTypeValue = HutFeeSeasonType;
 
 // One parsed hut-fee composite key (#1930, E4):
 // `${membershipTypeId}_${seasonType}_${ageTier|FLAT}`. `ageTier` null = the
@@ -45,8 +46,12 @@ export function parseHutFeeKey(compositeKey: string): HutFeeKeyParts | null {
   };
 }
 
-/** Build the cell key the parser above reads back; `ageTier` null is the FLAT cell. */
-export function formatHutFeeKey(
+/**
+ * Build a hut-fee cell key: the one builder the grid, the mappings route and
+ * the invoice resolver share, and the shape `parseHutFeeKey` reads back.
+ * `ageTier` null (or `FLAT_KEY`) is the flat all-ages cell.
+ */
+export function hutFeeCellKey(
   membershipTypeId: string,
   seasonType: string,
   ageTier: string | null,

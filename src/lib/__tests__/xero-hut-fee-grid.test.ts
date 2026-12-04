@@ -2,11 +2,16 @@ import { describe, expect, it } from "vitest";
 import {
   allHutFeeCellKeys,
   filterHutFeeRateTypes,
-  HUT_FEE_FLAT_KEY,
-  hutFeeCellKey,
   hutFeeCellsForType,
   hutFeeMappingsForTypes,
 } from "@/app/(admin)/admin/finance/xero/_components/hut-fee-grid";
+import {
+  AGE_TIERS,
+  FLAT_KEY,
+  SEASON_TYPES,
+  hutFeeCellKey,
+  parseHutFeeKey,
+} from "@/lib/xero-hut-fee-cell-key";
 
 const TIERS = ["INFANT", "CHILD", "YOUTH", "ADULT"] as const;
 
@@ -60,12 +65,12 @@ describe("hut-fee item-code grid model (#1930, E4)", () => {
 
   it("an age-keyed type gets one cell per tier; a flat type gets the single FLAT cell", () => {
     expect(hutFeeCellsForType(full, TIERS)).toEqual([...TIERS]);
-    expect(hutFeeCellsForType(schoolFlat, TIERS)).toEqual([HUT_FEE_FLAT_KEY]);
+    expect(hutFeeCellsForType(schoolFlat, TIERS)).toEqual([FLAT_KEY]);
   });
 
   it("cell keys use the route's composite `${membershipTypeId}_${seasonType}_${ageTier|FLAT}` shape", () => {
     expect(hutFeeCellKey(full.id, "WINTER", "ADULT")).toBe("type-full_WINTER_ADULT");
-    expect(hutFeeCellKey(schoolFlat.id, "SUMMER", HUT_FEE_FLAT_KEY)).toBe("type-school_SUMMER_FLAT");
+    expect(hutFeeCellKey(schoolFlat.id, "SUMMER", FLAT_KEY)).toBe("type-school_SUMMER_FLAT");
   });
 
   it("copy-to-all enumerates every cell across seasons, tiers, and flat types", () => {
@@ -94,5 +99,20 @@ describe("hut-fee item-code grid model (#1930, E4)", () => {
       ),
     ).toEqual({ "type-full_WINTER_ADULT": cell, "type-school_SUMMER_FLAT": cell });
     expect(hutFeeMappingsForTypes(undefined, [full])).toEqual({});
+  });
+
+  it("every cell key the builder makes parses back to the same parts, for each season and the flat cell (INV-SSOT)", () => {
+    for (const season of SEASON_TYPES) {
+      for (const tier of [...AGE_TIERS, null]) {
+        const key = hutFeeCellKey("type-x", season, tier);
+        expect(parseHutFeeKey(key)).toEqual({
+          membershipTypeId: "type-x",
+          seasonType: season,
+          ageTier: tier,
+        });
+      }
+      // FLAT_KEY passed explicitly builds the same key as null.
+      expect(hutFeeCellKey("type-x", season, FLAT_KEY)).toBe(hutFeeCellKey("type-x", season, null));
+    }
   });
 });

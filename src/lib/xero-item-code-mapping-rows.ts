@@ -6,7 +6,7 @@
  * out of the form (#5628).
  */
 import { prisma } from "@/lib/prisma";
-import { formatHutFeeKey } from "@/lib/xero-hut-fee-cell-key";
+import { hutFeeCellKey } from "@/lib/xero-hut-fee-cell-key";
 
 type ItemCodeMappingRow = {
   category: string;
@@ -49,7 +49,7 @@ function buildResponseBody(rows: ItemCodeMappingRow[]) {
       row.seasonType &&
       row.itemCode
     ) {
-      hutFees[formatHutFeeKey(row.membershipTypeId, row.seasonType, row.ageTier)] = {
+      hutFees[hutFeeCellKey(row.membershipTypeId, row.seasonType, row.ageTier)] = {
         itemCode: row.itemCode,
       };
     } else if (row.category === "JOINING_FEE" && row.entranceFeeCategory) {

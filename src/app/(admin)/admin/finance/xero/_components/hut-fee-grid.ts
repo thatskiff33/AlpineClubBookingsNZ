@@ -9,14 +9,15 @@
  */
 
 import { selectTypesRequiringHutRates } from "@/lib/membership-type-rate-coverage";
-import { FLAT_KEY, SEASON_TYPES, formatHutFeeKey, parseHutFeeKey } from "@/lib/xero-hut-fee-cell-key";
+// The cell key, its season types and its FLAT cell have one home, shared with
+// the mappings route and the invoice resolver (INV-SSOT).
+import {
+  FLAT_KEY,
+  SEASON_TYPES,
+  hutFeeCellKey,
+  parseHutFeeKey,
+} from "@/lib/xero-hut-fee-cell-key";
 import type { HutFeeMap } from "./types";
-
-// The key format and its parts have one home, shared with the mappings route.
-export const HUT_FEE_FLAT_KEY = FLAT_KEY;
-export const HUT_FEE_SEASON_TYPES = SEASON_TYPES;
-
-export type HutFeeSeasonType = (typeof HUT_FEE_SEASON_TYPES)[number];
 
 export interface HutFeeRateType {
   id: string;
@@ -24,15 +25,6 @@ export interface HutFeeRateType {
   name: string;
   bookingBehavior: "MEMBER_RATE" | "NON_MEMBER_RATE" | "BLOCK_BOOKING";
   ageGroupsApply: boolean;
-}
-
-/** Composite cell key: `${membershipTypeId}_${seasonType}_${ageTier|FLAT}`. */
-export function hutFeeCellKey(
-  membershipTypeId: string,
-  seasonType: HutFeeSeasonType,
-  ageTier: string | typeof HUT_FEE_FLAT_KEY,
-): string {
-  return formatHutFeeKey(membershipTypeId, seasonType, ageTier);
 }
 
 /**
@@ -52,8 +44,8 @@ export function filterHutFeeRateTypes<
 export function hutFeeCellsForType(
   type: Pick<HutFeeRateType, "ageGroupsApply">,
   tiers: readonly string[],
-): Array<string | typeof HUT_FEE_FLAT_KEY> {
-  return type.ageGroupsApply ? [...tiers] : [HUT_FEE_FLAT_KEY];
+): Array<string | typeof FLAT_KEY> {
+  return type.ageGroupsApply ? [...tiers] : [FLAT_KEY];
 }
 
 /** Every cell key across the grid (used by "copy first item to all"). */
@@ -63,7 +55,7 @@ export function allHutFeeCellKeys(
 ): string[] {
   const keys: string[] = [];
   for (const type of types) {
-    for (const season of HUT_FEE_SEASON_TYPES) {
+    for (const season of SEASON_TYPES) {
       for (const cell of hutFeeCellsForType(type, tiers)) {
         keys.push(hutFeeCellKey(type.id, season, cell));
       }
