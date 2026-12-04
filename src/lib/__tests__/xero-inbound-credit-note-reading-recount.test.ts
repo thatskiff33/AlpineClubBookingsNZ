@@ -41,7 +41,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   h.writeCurrent.mockResolvedValue(undefined);
   // #5562: the removal also names a card payment its allocations reached, which only the recount decides.
-  h.retireUnlisted.mockResolvedValue({ retired: 1, decidedPaymentIds: ["payment-removed"], cardPaymentIds: ["payment-removed", "payment-card"] });
+  h.retireUnlisted.mockResolvedValue({ retired: 1, decidedPaymentIds: ["payment-removed"], cardPaymentIds: ["payment-card"] });
   h.mirrors.mockResolvedValue(["payment-mirror"]);
   h.modificationRefunds.mockResolvedValue(new Map([["payment-modified", 1_500]]));
   h.repair.mockResolvedValue({ matchedPayments: 4, updatedPayments: 2 });

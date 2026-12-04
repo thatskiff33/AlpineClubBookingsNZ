@@ -2272,6 +2272,7 @@ Pinned by `xero-credit-note-repairs.test.ts`,
 `retire-unlisted-credit-note-allocations.test.ts`,
 `ib-settle-from-cash.realdb.test.ts`,
 `voided-modification-note-recount.realdb.test.ts`,
+`voided-modification-note-card-recount.realdb.test.ts`,
 `card-refund-ledger-never-lowered.realdb.test.ts`,
 `bank-transfer-payment-of-invoice.test.ts`,
 `xero-refunded-columns.test.ts` and

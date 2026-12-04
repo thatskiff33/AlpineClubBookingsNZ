@@ -156,11 +156,6 @@ type RefundedPaymentRepairInput = {
    * floor alerts its writes held for them (`withHeldFloorAlerts`): one alert per payment per sync. Not on the re-run.
    */
   onRecount?: RecountedPaymentsListener;
-  /**
-   * Internal (#5714): the decisions of the one top-level recount, its retry and spill passes included, whose floor alerts
-   * it sends once at the end, each payment's last (`sendLastDecisionFloorAlerts`). Not given: this call is the top level.
-   */
-  decidedFloorAlerts?: DecidedFloorAlerts[];
 };
 
 /**
@@ -170,7 +165,6 @@ type RefundedPaymentRepairInput = {
  * The sync's held alerts (`withHeldFloorAlerts`) are dropped for these payments through `onRecount`, as before.
  */
 export async function repairRefundedPaymentBusinessState(input: RefundedPaymentRepairInput): Promise<RefundedPaymentBusinessStateRepairResult> {
-  if (input.decidedFloorAlerts) return repairRefundedPaymentsDeciding(input, input.decidedFloorAlerts);
   const decidedFloorAlerts: DecidedFloorAlerts[] = [];
   try {
     return await repairRefundedPaymentsDeciding(input, decidedFloorAlerts);
@@ -186,6 +180,7 @@ export async function repairRefundedPaymentBusinessState(input: RefundedPaymentR
   }
 }
 
+/** The recount itself; its retry and spill passes call it again with the same `decidedFloorAlerts`, sending nothing. */
 async function repairRefundedPaymentsDeciding(
   input: RefundedPaymentRepairInput,
   decidedFloorAlerts: DecidedFloorAlerts[],
@@ -399,14 +394,13 @@ async function repairRefundedPaymentsDeciding(
       const amounts = input.recomputeModificationRefundAmounts
         ? await input.recomputeModificationRefundAmounts()
         : input.modificationRefundAmountsByPaymentId;
-      const retry = await repairRefundedPaymentBusinessState({
+      const retry = await repairRefundedPaymentsDeciding({
         ...input,
-        decidedFloorAlerts,
         modificationRefundAmountsByPaymentId: new Map(
           [...amounts].filter(([paymentId]) => lostPaymentIds.includes(paymentId)),
         ),
         retryPaymentIds: lostPaymentIds,
-      });
+      }, decidedFloorAlerts);
       updatedPayments += retry.updatedPayments;
       unsettledPaymentIds = retry.unsettledPaymentIds ?? [];
     }
@@ -460,15 +454,14 @@ async function recountSpillRecipients(
   const anchors = new Set(reached.anchorPaymentIds.filter((paymentId) => decidedPaymentIds.includes(paymentId)));
   const recipients = reached.recipientPaymentIds.filter((paymentId) => !anchors.has(paymentId));
   if (recipients.length === 0) return { unsettledPaymentIds: [] };
-  const repair = await repairRefundedPaymentBusinessState({
+  const repair = await repairRefundedPaymentsDeciding({
     creditNoteId: null,
     creditNote: {},
     directPaymentIds: recipients,
     modificationRefundAmountsByPaymentId: new Map(),
     followSpills: false,
     onRecount,
-    decidedFloorAlerts,
-  });
+  }, decidedFloorAlerts);
   return { unsettledPaymentIds: repair.unsettledPaymentIds ?? [] };
 }
 

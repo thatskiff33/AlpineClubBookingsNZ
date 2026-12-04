@@ -9705,8 +9705,14 @@ links are found by `active: true` (`bankTransferPaymentsOfNoteAllocations`), so
 a sync stopped after the first of two finishes the second on its retry. #5562:
 a card payment on an allocated invoice takes no lock there; after the removal,
 a plain read of every allocation link of the note, on or off
-(`readPaymentsCountingNoteAllocations`), names it, and it joins the same
-recount, which decides it under its own claim (raise-only floor, #1353).
+(`readCardPaymentsCountingNoteAllocations`), names the card payments only, and
+they join the same recount, which decides each under its own claim
+(raise-only floor, #1353). A bank-transfer payment is not named there, so a
+retry that finds its link already off recounts and alerts it no more than
+before. #5714: a recount that decides one payment twice (its main pass, then
+the spill pass after an anchor whose figure moves that payment's share) sends
+that payment's floor alert once, with its last decision
+(`sendLastDecisionFloorAlerts`).
 
 **The allocation write decides a bank-transfer total (#4449).** For a
 modification note, an allocation write, turning a link on or (review item 4)

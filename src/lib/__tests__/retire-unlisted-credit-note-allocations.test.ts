@@ -20,7 +20,7 @@ const mocks = vi.hoisted(() => ({
   sendFloorAlert: vi.fn(),
   refundedTotalStatus: vi.fn(),
   paymentsOfInvoices: vi.fn(),
-  countingPayments: vi.fn(),
+  cardPayments: vi.fn(),
 }));
 
 vi.mock("@/lib/prisma", () => ({
@@ -54,7 +54,7 @@ vi.mock("@/lib/xero-inbound/bank-transfer-payment-of-invoice", () => ({
   },
 }));
 // #5562: the payments a note's allocations reach, on or off, pinned against PostgreSQL in voided-modification-note-card-recount.
-vi.mock("@/lib/xero-inbound/shared-note-owner", () => ({ readCardPaymentsCountingNoteAllocations: mocks.countingPayments }));
+vi.mock("@/lib/xero-inbound/shared-note-owner", () => ({ readCardPaymentsCountingNoteAllocations: mocks.cardPayments }));
 // The one status rule (`refundedTotalStatus`) is pinned in xero-refunded-columns.test.ts and the recount's suite.
 vi.mock("@/lib/xero-inbound/modification-note-refunds", () => ({ refundedTotalStatus: mocks.refundedTotalStatus }));
 vi.mock("@/lib/club-format-settings", () => ({ getClubFormat: vi.fn(async () => ({ timeZone: "Pacific/Auckland" })) }));
@@ -510,7 +510,7 @@ describe("the allocation write decides its bank-transfer payment's refunded tota
       expect(steps).toEqual(["lock Payment", "lock allocation", "write allocation"]);
       expect(paymentUpdate).toHaveBeenCalledWith({ where: asRead, data: { refundedAmountCents: 0, status: "SUCCEEDED", updatedAt: expect.any(Date) } });
       // A live reading hands the recount no allocated payment: the note still counts where it is allocated.
-      expect(mocks.countingPayments).not.toHaveBeenCalled();
+      expect(mocks.cardPayments).not.toHaveBeenCalled();
     });
 
     it("#4449 verify, nit 3: a removal's floor alert names its note, read from the link before the removal rewrites it", async () => {
@@ -532,15 +532,15 @@ describe("the allocation write decides its bank-transfer payment's refunded tota
 
     it.each(["VOIDED", "DELETED"])("MUTATION (#5289 A, D1): a %s reading of a modification note lists nothing: every active link goes off under its payment's Payment row, the total decided", async (status) => {
       mocks.decideLinked.mockResolvedValue(new Map([["pay-1", { cents: 0, correctionCents: 0 }]]));
-      // #5562: every payment the note's allocations reached, a card payment's included, read after the removal.
-      mocks.countingPayments.mockImplementationOnce(async () => {
-        steps.push("read allocated payments");
-        return ["pay-1", "pay-card"];
+      // #5562: every card payment the note's allocations reached, read after the removal.
+      mocks.cardPayments.mockImplementationOnce(async () => {
+        steps.push("read card payments");
+        return ["pay-card"];
       });
       // Even an invoice the cancelled reading still named stays listed for nothing.
-      await expect(retireRemoved(true, status)).resolves.toEqual({ retired: 1, decidedPaymentIds: ["pay-1"], cardPaymentIds: ["pay-1", "pay-card"] });
-      expect(mocks.countingPayments).toHaveBeenCalledWith(NOTE, expect.anything());
-      expect(steps).toEqual(["lock Payment", "lock allocation", "write allocation", "read allocated payments"]);
+      await expect(retireRemoved(true, status)).resolves.toEqual({ retired: 1, decidedPaymentIds: ["pay-1"], cardPaymentIds: ["pay-card"] });
+      expect(mocks.cardPayments).toHaveBeenCalledWith(NOTE, expect.anything());
+      expect(steps).toEqual(["lock Payment", "lock allocation", "write allocation", "read card payments"]);
       expect(mocks.upsert).toHaveBeenCalledWith(
         expect.objectContaining({ xeroObjectId: removedLink.xeroObjectId, active: false, metadata: { providerUpdatedAt: LATE }, mergeMetadata: true }),
         { store: expect.anything() },
