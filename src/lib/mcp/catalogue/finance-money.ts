@@ -24,7 +24,7 @@ import {
   adminCreditAdjustmentReviewSchema,
   adminCreditApprovalsQuerySchema,
 } from "@/lib/admin-credit-adjustment-schemas";
-import { ADMIN_CREDIT_GRANT_ACCOUNTS } from "@/lib/admin-credit-grant-account";
+import { ADMIN_CREDIT_GRANT_ACCOUNTS, OWN_MONEY_RECEIPT_ACCOUNTS } from "@/lib/admin-credit-grant-account";
 import { adminPaymentsFilterFields } from "@/lib/admin-payments-query";
 import { adminRefundRequestsQuerySchema } from "@/lib/admin-refund-requests-query";
 import { adminReportQuerySchema } from "@/lib/admin-reports-query";
@@ -103,7 +103,7 @@ export const FINANCE_MONEY_MCP_ACTIONS: readonly McpAction[] = [
     id: "request_credit_adjustment",
     title: "Request a credit adjustment",
     summary:
-      `Asks for a manual change to one member's account credit, in integer cents: positive adds credit and must name \`grantAccount\` (${ADMIN_CREDIT_GRANT_ACCOUNTS.map((account) => `\`${account}\``).join(" or ")}), negative deducts and names none. \`MEMBER_OWN_MONEY\` must also name \`ownMoneyReceiptAccount\` (\`MEMBER_RECEIPTS_BANK\` or \`STRIPE_BANK\`), the account the money arrived in: approval records it in Xero as an overpayment there, not a credit note. Nothing changes until a different officer approves it, and the requester can neither withdraw, approve nor reject it, so it cannot be undone from the app. \`idempotencyKey\` is a new UUID for each request; sending the same one again does not make a second request.`,
+      `Asks for a manual change to one member's account credit, in integer cents: positive adds credit and must name \`grantAccount\` (${ADMIN_CREDIT_GRANT_ACCOUNTS.map((account) => `\`${account}\``).join(" or ")}), negative deducts and names none. \`MEMBER_OWN_MONEY\` must also name \`ownMoneyReceiptAccount\` (${OWN_MONEY_RECEIPT_ACCOUNTS.map((account) => `\`${account}\``).join(" or ")}), the account the money arrived in: approval records it in Xero as an overpayment there, not a credit note. Nothing changes until a different officer approves it, and the requester can neither withdraw, approve nor reject it, so it cannot be undone from the app. \`idempotencyKey\` is a new UUID for each request; sending the same one again does not make a second request.`,
     method: "POST",
     path: "/api/admin/members/[id]/credits",
     params: routeIdParamsSchema,
