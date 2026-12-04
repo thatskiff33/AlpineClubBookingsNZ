@@ -9,7 +9,8 @@
  *
  * The report changes nothing, and ends with the exact `--release` command for
  * the rows it can release. `--release` takes the ids that were reviewed (#5368)
- * and refuses, releasing nothing, unless they are exactly the rows stuck now:
+ * and refuses, releasing nothing, unless they are exactly the rows it can
+ * release now (stuck, and not claimed by a run):
  * a row stranded since the review is never released unreviewed. It moves them
  * from PENDING to FAILED with `QUEUED_REQUEST_RELEASED` in one transaction, all
  * or none; it keeps each row's request, response, Xero ids and keys, makes no

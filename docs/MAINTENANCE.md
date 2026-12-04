@@ -3539,8 +3539,8 @@ pnpm run xero:stuck-queued-report --release <id> <id> ...   # fails exactly the 
    rows. The output names members' payments, so never post it publicly.
 2. **Release.** Copy the command the report printed and run it. `--release`
    needs the ids of the rows you reviewed; without them it changes nothing and
-   says how to pass them. It releases only if the rows stuck now are exactly
-   those ids (#5368). If a row was stranded since your review, or a row you
+   says how to pass them. It releases only if the rows it can release now
+   (stuck, and not claimed by a run) are exactly those ids (#5368). If a row was stranded since your review, or a row you
    reviewed is no longer stuck (claimed, resolved, cancelled or changed), it
    releases nothing, names each difference and exits with an error: run the
    report again, review what it lists, and use its new command. When the ids

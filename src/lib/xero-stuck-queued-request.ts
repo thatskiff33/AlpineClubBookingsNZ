@@ -150,12 +150,15 @@ export async function releaseReviewedStuckQueuedRequestRows(
   }
 }
 
-const USAGE = "Usage: pnpm run xero:stuck-queued-report [--release <id> <id> ...]";
+const COMMAND = "pnpm run xero:stuck-queued-report";
 
 /** The command that releases exactly `ids`: what the report prints and `--release` accepts. */
 function releaseCommand(ids: readonly string[]): string {
-  return `pnpm run xero:stuck-queued-report --release ${ids.join(" ")}`;
+  return `${COMMAND} --release ${ids.join(" ")}`;
 }
+
+const ID_PLACEHOLDERS = ["<id>", "<id>", "..."];
+const USAGE = `Usage: ${COMMAND} [--release ${ID_PLACEHOLDERS.join(" ")}]`;
 
 /**
  * The command line (`scripts/xero-stuck-queued-request-report.ts`): the list by
@@ -182,7 +185,7 @@ export async function runStuckQueuedRequestReportCli(
   if (release) {
     if (ids.length === 0) {
       io.err(
-        "Nothing was changed: --release needs the ids of the rows you reviewed. Run the report without --release, check each row, then copy the command it prints: pnpm run xero:stuck-queued-report --release <id> <id> ...",
+        `Nothing was changed: --release needs the ids of the rows you reviewed. Run the report without --release, check each row, then copy the command it prints: ${releaseCommand(ID_PLACEHOLDERS)}`,
       );
       return 1;
     }
@@ -211,12 +214,13 @@ async function releaseReviewed(ids: readonly string[], io: Parameters<typeof run
     for (const id of outcome.released) io.out(`released ${id}`);
     return 0;
   }
-  io.err("Nothing was released: the rows stuck now are not the rows you reviewed.");
   if (outcome.refused === "list-differs") {
-    for (const id of outcome.unreviewed) io.err(`not reviewed: ${id} is stuck now but was not given`);
+    io.err("Nothing was released: the rows that can be released now are not the rows you reviewed.");
+    for (const id of outcome.unreviewed) io.err(`not reviewed: ${id} can be released now but was not given`);
+    // The words of RELEASABLE_WHERE: stuck (STUCK_WHERE) and never claimed.
     for (const id of outcome.noLongerReleasable) io.err(`no longer stuck: ${id} was given but is not an unclaimed, unresolved PENDING row holding no queued request`);
   } else {
-    io.err("A reviewed row changed while it was being released, so the release was undone.");
+    io.err("Nothing was released: a reviewed row changed while it was being released, so the release was undone.");
   }
   io.err("Run the report again, review what it lists, and use the command it prints.");
   return 1;

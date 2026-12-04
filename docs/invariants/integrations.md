@@ -1007,7 +1007,7 @@ alerts.
   whose request names no queue type (`NAMES_NO_QUEUE_TYPE`), so nothing waits
   behind it; the run counts it (`unclaimableRequest`) and the cron run warns.
   The owner's `pnpm run xero:stuck-queued-report --release <ids>` fails
-  the reviewed rows only if exactly those are stuck
+  the reviewed rows only if exactly those are releasable
   (`QUEUED_REQUEST_RELEASED`), keeping request, response, Xero ids and keys. A
   refund note's Retry bills only what is uncovered.
 - **No new lock.** Each write is a status- and claim-guarded compare-and-set

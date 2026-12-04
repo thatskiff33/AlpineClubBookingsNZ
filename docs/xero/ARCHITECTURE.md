@@ -1242,9 +1242,9 @@ note.
    an amber cron warning), and the owner's
    `pnpm run xero:stuck-queued-report` lists them and prints the command that
    fails them; `--release <ids>` fails exactly the reviewed ids, and refuses,
-   releasing nothing, unless they are exactly the rows stuck then (#5368), for
-   an officer's Retry, which bills only what is still
-   uncovered (`xero-stuck-queued-request.realdb.test.ts`,
+   releasing nothing, unless they are exactly the releasable rows then
+   (#5368), for an officer's Retry, which bills only what is still uncovered
+   (`xero-stuck-queued-request.realdb.test.ts`,
    `xero-released-refund-current-cap.realdb.test.ts`; runbook in
    [`MAINTENANCE.md`](../MAINTENANCE.md#release-xero-outbox-rows-stuck-without-a-queued-request-5228)).
 

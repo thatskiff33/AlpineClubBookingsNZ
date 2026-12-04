@@ -359,12 +359,20 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     });
 
     it("the command line reports without changing anything and prints the --release command for exactly those rows; --release takes them and nothing else", async () => {
-      const { noteRow } = await stuckRefundNote();
+      const { noteRow, paymentId } = await stuckRefundNote();
+      // Stuck but claimed by a run: listed and marked, never in the command, never blocking it.
+      const claimed = await prisma.xeroSyncOperation.create({
+        data: {
+          direction: "OUTBOUND", entityType: "CREDIT_NOTE", operationType: "CREATE", localModel: "Payment", localId: paymentId, status: "PENDING",
+          startedAt: new Date(), queueType: "REFUND_CREDIT_NOTE", requestPayload: (await readRow(noteRow)).requestPayload!,
+        },
+      });
       const out: string[] = [];
       const io = { db: prisma, now: () => RELEASED_AT, out: (text: string) => void out.push(text), err: (text: string) => void out.push(`ERR ${text}`) };
 
       expect(await stuck.runStuckQueuedRequestReportCli([], io)).toBe(0);
       expect(out.join("\n")).toContain(noteRow);
+      expect(out.find((line) => line.startsWith(claimed.id))).toMatch(/claimed by a run: not released by this command/);
       expect((await readRow(noteRow)).status).toBe("PENDING");
       const command = out.find((line) => line.startsWith("pnpm run xero:stuck-queued-report --release "));
       expect(command).toBeDefined();
@@ -395,6 +403,7 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
       expect(await stuck.runStuckQueuedRequestReportCli(printedArgs, io)).toBe(0);
       expect(out.join("\n")).toMatch(/Released 1 row\(s\) to FAILED/);
       expect((await readRow(noteRow)).status).toBe("FAILED");
+      expect((await readRow(claimed.id)).status).toBe("PENDING");
     });
   },
 );
