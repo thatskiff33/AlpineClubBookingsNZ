@@ -108,12 +108,20 @@ function changesAgainst(base) {
 /**
  * The current branch's notes file as CI will read it (#5308): from HEAD, under
  * the name of the checked-out branch, and only when this branch changed it.
- * `null` when there is none to read, which a detached HEAD or an unresolved
- * diff also gives: CI's own read needs the branch name and both ends of the
- * range. A file that exists but cannot be read is a failure CI would report
- * too, so it is recorded rather than thrown.
+ * Returned as a reader the gates call only when the body lacks their section,
+ * as CI's do (`sectionSource`); it reads once. It gives `null` when there is
+ * none to read, which a detached HEAD also gives, and throws, failing the gate
+ * that needed it, when a file exists but cannot be read.
  */
-function committedPrNotes(base, failures) {
+function committedPrNotes(base) {
+  let read;
+  return () => {
+    read ??= { notes: readCommittedPrNotes(base) };
+    return read.notes;
+  };
+}
+
+function readCommittedPrNotes(base) {
   let branch;
   try {
     branch = execFileSync("git", ["branch", "--show-current"], { encoding: "utf8" }).trim();
@@ -122,23 +130,15 @@ function committedPrNotes(base, failures) {
   }
   const path = prNotesPath(branch);
   if (path === null) return null;
-  try {
-    // CI reads the commit. An edit still in the working tree would otherwise
-    // pass or fail here on text that `verify` never sees.
-    const uncommitted = execFileSync(
-      "git",
-      ["--literal-pathspecs", "status", "--porcelain", "--", path],
-      { encoding: "utf8" },
-    );
-    if (uncommitted.trim() !== "") {
-      console.warn(`! ${path} has uncommitted changes. CI reads the committed file, and so does this check.`);
-    }
-    return readPrNotes({ branch, base, head: "HEAD", warn: (message) => console.warn(`! ${message}`) });
-  } catch (error) {
-    failures.push(`PR notes file: ${error.message}`);
-    console.log("  FAIL  PR notes file");
-    return null;
+  // CI reads the commit. An edit still in the working tree would otherwise
+  // pass or fail here on text that `verify` never sees.
+  const uncommitted = execFileSync("git", ["--literal-pathspecs", "status", "--porcelain", "--", path], {
+    encoding: "utf8",
+  });
+  if (uncommitted.trim() !== "") {
+    console.warn(`! ${path} has uncommitted changes. CI reads the committed file, and so does this check.`);
   }
+  return readPrNotes({ branch, base, head: "HEAD", warn: (message) => console.warn(`! ${message}`) });
 }
 
 const { file, base } = parseArgs(process.argv.slice(2));
@@ -181,7 +181,7 @@ const diffSummary = diffKnown
   ? `${changedFiles.length} changed file(s) vs ${base}`
   : `an unresolved diff vs ${base}, so no diff context`;
 const failures = [];
-const notes = diffKnown ? committedPrNotes(base, failures) : null;
+const notes = diffKnown ? committedPrNotes(base) : null;
 // Only these two gates read the notes file, so only their lines name a source.
 const from = (source) => ` (${describeSectionSource(source)})`;
 
@@ -242,9 +242,18 @@ try {
   // An unresolved base is reported once already by `changesAgainst`, and the
   // size verdict says it could not measure — a WARN, never a PASS.
 }
-const planDeviation = planDeviationVerdict(body, { changedFiles, notes });
+let planDeviation;
+let planDeviationSuffix;
+try {
+  planDeviation = planDeviationVerdict(body, { changedFiles, notes });
+  planDeviationSuffix = from(planDeviation.source);
+} catch (error) {
+  // A notes file that exists but cannot be read fails the gate, as in CI.
+  planDeviation = { status: "fail", message: error.message };
+  planDeviationSuffix = "";
+}
 for (const [label, verdict, suffix] of [
-  ["Plan deviation", planDeviation, from(planDeviation.source)],
+  ["Plan deviation", planDeviation, planDeviationSuffix],
   ["PR size", prSizeVerdict(body, size), ""],
 ]) {
   if (verdict.status === "fail") {

@@ -315,9 +315,10 @@ function fieldValuePattern(field) {
  * (#5038). Omitted, there is no content evidence and every name-matched file is
  * sensitive, which is the gate's behaviour before the narrowing.
  *
- * `notes` is the pull request's notes file (`readPrNotes`), read only when
- * `body` has no section (#5308). Every rule below, the diff-keyed ones
- * included, then judges the file's section as it would the description's.
+ * `notes` is the pull request's notes file (`readPrNotes`), or a function
+ * returning it, read only when `body` has no section (#5308). Every rule
+ * below, the diff-keyed ones included, then judges the file's section as it
+ * would the description's.
  * Returns `{ outcome, source }`, `source` naming the text that was judged
  * (`sectionSource`); the #2726 waiver judged none and carries no `source`. A
  * failure throws a `ConcurrencyDeclarationError` carrying the same `source`,
@@ -486,12 +487,14 @@ if (isMainModule(import.meta.url)) {
     // Content is read from git objects over the same range as the diff. With no
     // range there is no diff either, and the validator never consults a reader.
     const contentsOf = base && head ? gitContentsReader({ base, head }) : null;
-    const notes = readPrNotes({
-      branch: process.env.PR_HEAD_REF,
-      base,
-      head,
-      warn: (message) => console.warn(`${GATE_LABEL}: ${message}`),
-    });
+    // Read only if the description lacks the section (`sectionSource`).
+    const notes = () =>
+      readPrNotes({
+        branch: process.env.PR_HEAD_REF,
+        base,
+        head,
+        warn: (message) => console.warn(`${GATE_LABEL}: ${message}`),
+      });
     const { outcome, source } = validateConcurrencyDeclaration(body, changedFiles, { contentsOf, notes });
     console.log(`PR concurrency declaration check passed: ${withSectionSource(OUTCOME_MESSAGES[outcome], source)}`);
   } catch (error) {

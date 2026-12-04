@@ -52,6 +52,7 @@ import process from "node:process";
 import { execFileSync } from "node:child_process";
 import { ALLOWANCE_DIR, isReservedAllowanceName, isSafeAllowanceName } from "../lib/allowance-dir.mjs";
 import { deployFragmentProblems, isDeployFragmentName, parseDeployFragment } from "../lib/deploy-fragments.mjs";
+import { isRegularFileEntry, parseTreeEntry } from "../lib/git-tree-entry.mjs";
 import { isMainModule } from "../lib/is-main-module.mjs";
 import { PR_NOTES_DIR } from "../lib/pr-notes.mjs";
 import { FRAGMENTS_DIRNAME, rebaseFragmentLinks } from "./fragment-links.mjs";
@@ -319,10 +320,9 @@ function retiredMergedPaths(repoRoot, { dirname, label }) {
 
   const paths = [];
   for (const entry of tracked.split("\0").filter(Boolean)) {
-    const separator = entry.indexOf("\t");
-    if (separator < 0) throw new Error(`Malformed ${MERGED_ALLOWANCE_REF} ${label} tree entry.`);
-    const [mode, type] = entry.slice(0, separator).split(" ");
-    const relative = entry.slice(separator + 1);
+    const parsed = parseTreeEntry(entry);
+    if (parsed === null) throw new Error(`Malformed ${MERGED_ALLOWANCE_REF} ${label} tree entry.`);
+    const relative = parsed.path;
     const parts = relative.split("/");
     if (parts[0] !== dirname || parts.length !== 2) {
       throw new Error(`Unsafe ${label} path in ${MERGED_ALLOWANCE_REF}: ${relative}`);
@@ -332,7 +332,7 @@ function retiredMergedPaths(repoRoot, { dirname, label }) {
     if (!isSafeAllowanceName(name)) {
       throw new Error(`Unsafe ${label} filename in ${MERGED_ALLOWANCE_REF}: ${relative}`);
     }
-    if (type !== "blob" || !["100644", "100755"].includes(mode)) {
+    if (!isRegularFileEntry(parsed)) {
       throw new Error(`Committed ${label} must not be a symlink: ${relative}`);
     }
     try {

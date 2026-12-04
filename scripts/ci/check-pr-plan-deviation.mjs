@@ -248,10 +248,11 @@ const OUTCOME_MESSAGES = {
  * both states; every caller leaves it to the constant. `changedFiles` comes
  * from the shared diff parser; null means unknown and never grants a waiver.
  *
- * `notes` is the pull request's notes file (`readPrNotes`), read only when
- * `body` has no section (#5308). `source` on the verdict says which text was
- * judged, and a verdict reached from the notes file names it in `message`; a
- * dependency-only pass judged neither and carries no `source`.
+ * `notes` is the pull request's notes file (`readPrNotes`), or a function
+ * returning it, read only when `body` has no section (#5308). `source` on the
+ * verdict says which text was judged, and a verdict reached from the notes
+ * file names it in `message`; a dependency-only pass judged neither and
+ * carries no `source`.
  */
 export function planDeviationVerdict(
   body,
@@ -282,12 +283,14 @@ if (isMainModule(import.meta.url)) {
       : null;
     const fetchedBody = await fetchLivePrBody(GATE_LABEL);
     const body = selectPrBody({ fetchedBody, eventBody: readEventPrBody() });
-    const notes = readPrNotes({
-      branch: process.env.PR_HEAD_REF,
-      base,
-      head,
-      warn: (message) => console.warn(`${GATE_LABEL}: ${message}`),
-    });
+    // Read only if the description lacks the section (`sectionSource`).
+    const notes = () =>
+      readPrNotes({
+        branch: process.env.PR_HEAD_REF,
+        base,
+        head,
+        warn: (message) => console.warn(`${GATE_LABEL}: ${message}`),
+      });
     const verdict = planDeviationVerdict(body, { changedFiles, notes });
     if (verdict.status === "pass") {
       console.log(`PR plan deviation check passed: ${verdict.message}`);

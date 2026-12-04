@@ -38,8 +38,9 @@ file. The one definition of the rule is `prNotesPath` in
 - **Same rules.** A section read from the file is judged exactly as one in the
   description, and a failure message ends `(section read from pr-notes/...)`.
 - **Head commit only.** `verify` reads the file from the pull request's head
-  commit, never the working tree, and only under its own branch's name. A
-  symlink or other non-regular file there fails the gate.
+  commit, never the working tree, only under its own branch's name, and only
+  when the description lacks the section. A symlink or other non-regular file
+  there fails a gate that needs it.
 - **Changed by this pull request.** A file identical to the one at the merge
   base belongs to an earlier pull request that used the same name, so it is not
   read; rewrite it to have it count.

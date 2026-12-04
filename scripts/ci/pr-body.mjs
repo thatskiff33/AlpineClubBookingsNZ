@@ -15,6 +15,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 
 import { escapeRegex } from "./escape-regex.mjs";
+import { isRegularFileEntry, parseTreeEntry } from "../lib/git-tree-entry.mjs";
 import { prNotesPath } from "../lib/pr-notes.mjs";
 
 /**
@@ -107,6 +108,11 @@ export const SECTION_MISSING = "none";
  * whose section is wrong fails even beside a correct notes file, so the last
  * word stays with whoever edits the description on GitHub.
  *
+ * `notes` is the notes file (`{ path, text }` or `null`), or a function
+ * returning one. A function is called only when the description lacks the
+ * section, so a description that answers never depends on the file being
+ * readable: an unreadable file fails the gate only when the gate needed it.
+ *
  * Returns `{ text, source }`. `source` is `SECTION_FROM_DESCRIPTION`, the
  * notes file's path, or `SECTION_MISSING`. The caller validates `text` with
  * the rule it applies to a description; this only chooses.
@@ -114,7 +120,8 @@ export const SECTION_MISSING = "none";
 export function sectionSource({ description, notes = null, find }) {
   const body = description ?? "";
   if (find(body) !== null) return { text: body, source: SECTION_FROM_DESCRIPTION };
-  if (notes && find(notes.text) !== null) return { text: notes.text, source: notes.path };
+  const file = typeof notes === "function" ? notes() : notes;
+  if (file && find(file.text) !== null) return { text: file.text, source: file.path };
   return { text: body, source: SECTION_MISSING };
 }
 
@@ -175,20 +182,21 @@ export function readPrNotes({ branch, base, head, cwd, warn = console.warn } = {
       stdio: ["ignore", "pipe", "pipe"],
       ...(cwd ? { cwd } : {}),
     });
-  // The tree entry at one commit, as `{ mode, type, oid }`, or null. The
+  // The tree entry at one commit (`parseTreeEntry`), or null. The
   // commit is peeled explicitly so a value that is not a commit is an error
   // rather than a different tree; `--` and `--literal-pathspecs` keep the path
   // a literal path.
   const entryAt = (commit) => {
     const listed = git(["--literal-pathspecs", "ls-tree", "-z", `${commit}^{commit}`, "--", path]);
     if (listed === "") return null;
-    const [mode, type, oid] = listed.slice(0, listed.indexOf("\t")).split(" ");
-    return { mode, type, oid };
+    const entry = parseTreeEntry(listed);
+    if (entry === null) throw new Error(`git ls-tree printed a malformed entry for ${commit}`);
+    return entry;
   };
   try {
     const atHead = entryAt(head);
     if (atHead === null) return null;
-    if (atHead.type !== "blob" || !["100644", "100755"].includes(atHead.mode)) {
+    if (!isRegularFileEntry(atHead)) {
       throw new Error("it must be a regular file, not a symlink, directory or submodule");
     }
     const atBase = entryAt(git(["merge-base", base, head]).trim());

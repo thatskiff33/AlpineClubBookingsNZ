@@ -374,6 +374,17 @@ describe("the notes-file fallback (#5308)", () => {
     expect(verdict.message).not.toContain("pr-notes");
   });
 
+  it("reads the notes file only when the description lacks the section", () => {
+    const unreadable = () => {
+      throw new Error("PR notes file pr-notes/x.md could not be read");
+    };
+    expect(planDeviationVerdict(body("- None"), { repository: REPO, notes: unreadable })).toMatchObject({
+      status: "pass",
+      source: "description",
+    });
+    expect(() => planDeviationVerdict("no section", { repository: REPO, notes: unreadable })).toThrow(/could not be read/);
+  });
+
   it("fails with today's message when neither text has the section", () => {
     const description = "## Summary\n\n- a thing\n";
     const verdict = planDeviationVerdict(description, { repository: REPO, notes: notes("# Notes\n\nnothing here\n") });
@@ -470,13 +481,17 @@ describe("readPrNotes (#5308)", () => {
     }
   });
 
-  it("gets the branch name from the workflow's env, never interpolated into run", () => {
+  it("gets the branch name from the workflow's env, never interpolated into a script", () => {
     const workflow = readFileSync(join(repoRoot, ".github/workflows/ci.yml"), "utf8");
     for (const name of ["Validate PR plan deviation", "Validate PR concurrency declaration"]) {
       const step = workflow.split(`- name: ${name}`)[1].split("\n      - name:")[0];
       expect([name, step.includes("PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}")]).toEqual([name, true]);
-      expect([name, /run:[^\n]*head\.ref/.test(step)]).toEqual([name, false]);
     }
+    // The branch name is the author's text: every use in the workflow is an
+    // `env:` value, so none can reach a shell line, `run: |` blocks included.
+    const uses = workflow.split("\n").filter((line) => line.includes("head.ref"));
+    expect(uses.length).toBeGreaterThan(0);
+    for (const line of uses) expect(line).toMatch(/^\s+PR_HEAD_REF: \$\{\{ github\.event\.pull_request\.head\.ref \}\}$/);
   });
 
   it("throws on a git failure rather than reading nothing", () => {

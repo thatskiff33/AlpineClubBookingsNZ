@@ -905,6 +905,19 @@ describe("PR concurrency declaration gate: the notes-file fallback (#5308)", () 
     expect(error.message).not.toContain("pr-notes");
   });
 
+  it("reads the notes file only when the description lacks the section", () => {
+    const unreadable = () => {
+      throw new Error("PR notes file pr-notes/x.md could not be read");
+    };
+    expect(validateConcurrencyDeclaration(complete, SENSITIVE, { notes: unreadable })).toEqual({
+      outcome: "complete",
+      source: "description",
+    });
+    expect(() => validateConcurrencyDeclaration("## Summary\n", SENSITIVE, { notes: unreadable })).toThrow(
+      /could not be read/,
+    );
+  });
+
   it("fails with today's message when neither text has the section", () => {
     const withNotes = failureOf(() =>
       validateConcurrencyDeclaration("## Summary\n", SENSITIVE, { notes: notes("# Notes\n") }),
