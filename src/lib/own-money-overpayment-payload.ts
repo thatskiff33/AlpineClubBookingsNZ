@@ -31,7 +31,12 @@ export interface OwnMoneyOverpaymentPayload {
   bankAccountCode: string;
   /** The club's date the credit was approved, `YYYY-MM-DD`: the receipt's date in Xero. */
   receivedOn: string;
-  /** The member's linked Xero contact at approval, or null when none was linked yet. */
+  /**
+   * The member's linked Xero contact at approval, or null when none was linked
+   * yet: the record of who the money came from. The worker records the receipt
+   * on the contact of whoever holds the lot when it is posted, so a merge before
+   * then moves it with the credit.
+   */
   approvedContactId: string | null;
 }
 
