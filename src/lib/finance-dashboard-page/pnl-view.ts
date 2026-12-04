@@ -327,12 +327,18 @@ function reconciliationDetail(
     return `Xero — · ${booking}`;
   }
   const net = `Xero ${formatCents(period.xeroNetHutFeesCents, format)}`;
+  if (period.refundAccount === "ITEM_ACCOUNT_UNKNOWN") {
+    return `${net} · ${booking} · refunds post to the Xero item's own account, which the app cannot see, so none are taken off`;
+  }
   if (period.xeroHutFeeRefundsCents === null) {
     return `${net} · ${booking}`;
   }
   const income = formatCents(period.xeroHutFeesIncomeCents ?? 0, format);
   const refunds = formatCents(period.xeroHutFeeRefundsCents, format);
-  return `${net} (income ${income} less refunds ${refunds}) · ${booking}`;
+  const working = `${net} (income ${income} less refunds ${refunds}) · ${booking}`;
+  return period.refundAccountHasCredit
+    ? `${working} · the refund account has a credit balance; check it`
+    : working;
 }
 
 export async function buildRevenueDashboard(selection: FinanceDashboardSelection, format: ClubFormat) {
@@ -352,8 +358,9 @@ export async function buildRevenueDashboard(selection: FinanceDashboardSelection
       title: "Xero vs booking reconciliation",
       description:
         "Hut-fee income from Xero, less refunds on a separate refund account, compared with booking-system hut fee revenue. Exact cents, for tie-out.",
-      badgeLabel:
-        reconciliation.overallStatus === "TIES"
+      badgeLabel: reconciliation.periods.some((period) => period.refundAccountHasCredit)
+        ? "Check refund account"
+        : reconciliation.overallStatus === "TIES"
           ? "Ties"
           : reconciliation.overallStatus === "DOES_NOT_TIE"
             ? "Variance"

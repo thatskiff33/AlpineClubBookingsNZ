@@ -757,6 +757,48 @@ describe("finance dashboard page model", () => {
     ]);
   });
 
+  it("flags a refund account with a credit balance, and refunds on an item's own account (#5564)", async () => {
+    mockBuildFinanceRevenueReconciliation.mockResolvedValue({
+      overallStatus: "DOES_NOT_TIE",
+      periods: [
+        {
+          periodLabel: "May 2026",
+          varianceCents: 0,
+          xeroHutFeesIncomeCents: 100_000,
+          xeroHutFeeRefundsCents: -30_000,
+          xeroNetHutFeesCents: 130_000,
+          refundAccount: "SEPARATE_ACCOUNT",
+          refundAccountHasCredit: true,
+          bookingHutFeesCents: 130_000,
+        },
+        {
+          periodLabel: "April 2026",
+          varianceCents: 0,
+          xeroHutFeesIncomeCents: 50_000,
+          xeroHutFeeRefundsCents: null,
+          xeroNetHutFeesCents: 50_000,
+          refundAccount: "ITEM_ACCOUNT_UNKNOWN",
+          refundAccountHasCredit: false,
+          bookingHutFeesCents: 50_000,
+        },
+      ],
+    });
+
+    const model = await buildFinanceDashboardPageModel({
+      member: financeManager(),
+      searchParams: { view: "revenue" },
+    });
+
+    const panel = model.statusPanels.find(
+      (statusPanel) => statusPanel.title === "Xero vs booking reconciliation",
+    );
+    expect(panel).toMatchObject({ badgeLabel: "Check refund account", badgeTone: "warning" });
+    expect(panel?.items.map((item) => item.detail)).toEqual([
+      "Xero $1,300.00 (income $1,000.00 less refunds -$300.00) · Booking $1,300.00 · the refund account has a credit balance; check it",
+      "Xero $500.00 · Booking $500.00 · refunds post to the Xero item's own account, which the app cannot see, so none are taken off",
+    ]);
+  });
+
   it("derives manager-only dashboard actions from access role rows", async () => {
     const managerModel = await buildFinanceDashboardPageModel({
       member: financeManager(),

@@ -34,6 +34,18 @@
  * - A SEPARATE EXPENSE ACCOUNT. Its row sits in a cost or expense section as a
  *   positive cost and is subtracted.
  *
+ * Which account a refund line names is decided once, by the posting rule
+ * `hutFeeRefundLineCodes` (`INV-SSOT-002`). When that rule sends no account
+ * code (an item code is set and the account is left on its default), Xero
+ * codes the line to the item's own account, which the app cannot see: nothing
+ * is netted on a guess, and the period says so (`ITEM_ACCOUNT_UNKNOWN`).
+ *
+ * A separate refund account normally holds money given back. When it shows a
+ * net CREDIT for the period (refunds read as negative), something other than
+ * refunds is on it, and adding that credit could cancel a genuine gap. Such a
+ * period never ties: it is reported as not tying and flagged
+ * (`refundAccountHasCredit`) so the reader checks the account.
+ *
  * The side is read from the profit and loss section the row sits in, which is
  * Xero's own statement of how that account was reported for the period. The
  * gross income and the separate refunds are reported alongside the net figure,
@@ -41,7 +53,8 @@
  * the booking total, so a genuine gap (a missing invoice, an
  * unrecorded refund, goodwill or a kept cancellation fee) still shows as
  * variance in every case. The refund account must hold hut-fee refunds only;
- * any other entry coded to it reads as a refund. Label matching, the fallback
+ * any other entry coded to it reads as a refund (a net credit is flagged, as
+ * above, but a smaller debit-side entry is not). Label matching, the fallback
  * below, cannot identify the refund account, so it compares what the hut-fee
  * label keywords find in the first income section, as before: a revenue line
  * named like "Hut Fee Refunds" is netted in, an expense one is not.
@@ -55,7 +68,8 @@ import { FinanceSnapshotType, SubscriptionStatus } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { FINANCE_REALIZED_BOOKING_STATUSES } from "@/lib/finance-booking-metrics";
 import { buildBookingDeletedWhere } from "@/lib/booking-delete-visibility";
-import { getAccountMapping } from "@/lib/xero-mappings";
+import { getAccountMapping, getResolvedAccountMapping } from "@/lib/xero-mappings";
+import { hutFeeRefundLineCodes } from "@/lib/xero-hut-fee-line-codes";
 import {
   DEFAULT_FINANCE_SNAPSHOT_SCOPE,
   listFinanceSnapshots,
@@ -93,12 +107,16 @@ type FinanceIncomeMatchStrategy = "GL_CODE" | "LABEL";
  *   income line is already net of refunds;
  * - `SEPARATE_ACCOUNT`: refunds post to their own account, read from the
  *   profit and loss and taken off the income figure;
+ * - `ITEM_ACCOUNT_UNKNOWN`: refund lines carry an item code and no account
+ *   code, so Xero uses the item's own account, which the app cannot see;
+ *   nothing is taken off the income figure;
  * - `NOT_IDENTIFIED`: label matching, or no refund code, so no separate refund
  *   account could be read.
  */
 type FinanceHutFeeRefundAccount =
   | "SAME_ACCOUNT_AS_INCOME"
   | "SEPARATE_ACCOUNT"
+  | "ITEM_ACCOUNT_UNKNOWN"
   | "NOT_IDENTIFIED";
 
 /** Resolved GL codes + AccountID-to-code map used for GL-code matching. */
@@ -107,8 +125,13 @@ interface ChartOfAccountsContext {
   accountCodeById: Map<string, string>;
   /** Configured GL code for hut-fee income (default 200). */
   hutFeesCode: string | null;
-  /** Configured GL code for hut-fee refunds (default 200, shared with income). */
+  /**
+   * The GL code refund lines are posted to, from the posting rule (default
+   * 200, shared with income); null when there is none.
+   */
   hutFeeRefundsCode: string | null;
+  /** True when refund lines take the Xero item's own account (no code sent). */
+  hutFeeRefundsOnItemAccount: boolean;
   /** Configured GL code for subscription income (default 203). */
   subscriptionCode: string | null;
 }
@@ -138,6 +161,11 @@ interface FinanceReconciliationPeriod {
   /** Income less separate refunds: the figure compared with the bookings. */
   xeroNetHutFeesCents: number | null;
   refundAccount: FinanceHutFeeRefundAccount;
+  /**
+   * The separate refund account shows a net credit (refunds read negative):
+   * something other than refunds is on it, so the period never ties.
+   */
+  refundAccountHasCredit: boolean;
   xeroSubscriptionIncomeCents: number | null;
   xeroTotalIncomeCents: number | null;
   bookingHutFeesCents: number;
@@ -319,6 +347,18 @@ function matchByGlCode(
   );
   const base = { subscriptionCents, totalCents, strategy: "GL_CODE" as const };
 
+  if (chart.hutFeeRefundsOnItemAccount) {
+    // Refunds land on the item's own account, which the app cannot see: compare
+    // the income account as reported, and net nothing on a guess.
+    return {
+      ...base,
+      hutFeesCents,
+      refundsCents: null,
+      netHutFeesCents: hutFeesCents,
+      refundAccount: "ITEM_ACCOUNT_UNKNOWN",
+    };
+  }
+
   const refundsCode = chart.hutFeeRefundsCode;
   if (!refundsCode || refundsCode === chart.hutFeesCode) {
     return {
@@ -364,24 +404,29 @@ function parseXeroIncome(
   }
 
   const incomeSection = findPnlSection(payload.rows, PNL_INCOME_SECTION_KEYWORDS);
-  if (!incomeSection) {
-    return NO_XERO_INCOME;
-  }
-
-  const lineItems = extractPnlLineItems(incomeSection);
-  const totalCents = extractPnlSectionTotalCents(
-    incomeSection,
-    INCOME_SUMMARY_KEYWORDS
-  );
+  const lineItems = incomeSection ? extractPnlLineItems(incomeSection) : [];
+  const totalCents = incomeSection
+    ? extractPnlSectionTotalCents(incomeSection, INCOME_SUMMARY_KEYWORDS)
+    : null;
 
   // Prefer deterministic GL-code matching when the chart-of-accounts snapshot is
   // available and the P&L rows carry account ids. Otherwise fall back to label
-  // keyword matching (older snapshots, or no chart snapshot synced yet).
+  // keyword matching (older snapshots, or no chart snapshot synced yet). A month
+  // with no income section is still read by code, so refunds on an expense
+  // account are not dropped: the module comment's refund-only month.
+  const accountRows = incomeSection
+    ? lineItems
+    : findPnlSections(payload.rows, PNL_EXPENSE_SECTION_KEYWORDS).flatMap(
+        extractPnlLineItems
+      );
   const canUseGlCodes =
-    chart.accountCodeById.size > 0 && lineItems.some((item) => item.accountId);
+    chart.accountCodeById.size > 0 && accountRows.some((item) => item.accountId);
 
   if (canUseGlCodes) {
     return matchByGlCode(payload.rows, chart, totalCents);
+  }
+  if (!incomeSection) {
+    return NO_XERO_INCOME;
   }
 
   const hutFeesCents = sumMatchingLineItems(lineItems, HUT_FEE_LABEL_KEYWORDS);
@@ -435,17 +480,27 @@ async function loadChartOfAccountsContext(): Promise<ChartOfAccountsContext> {
       accountCodeById,
       hutFeesCode: null,
       hutFeeRefundsCode: null,
+      hutFeeRefundsOnItemAccount: false,
       subscriptionCode: null,
     };
   }
 
-  const [hutFeesCode, hutFeeRefundsCode, subscriptionCode] = await Promise.all([
+  const [hutFeesCode, refundMapping, subscriptionCode] = await Promise.all([
     getAccountMapping("hutFeesIncome"),
-    getAccountMapping("hutFeeRefunds"),
+    getResolvedAccountMapping("hutFeeRefunds"),
     getAccountMapping("subscriptionIncome"),
   ]);
+  // The account a refund line is posted to, by the same rule posting uses
+  // (INV-SSOT-002); no account code means Xero takes the item's own account.
+  const refundLine = hutFeeRefundLineCodes(refundMapping);
 
-  return { accountCodeById, hutFeesCode, hutFeeRefundsCode, subscriptionCode };
+  return {
+    accountCodeById,
+    hutFeesCode,
+    hutFeeRefundsCode: refundLine.accountCode ?? null,
+    hutFeeRefundsOnItemAccount: !refundLine.accountCode,
+    subscriptionCode,
+  };
 }
 
 /**
@@ -519,11 +574,17 @@ async function loadBookingHutFees(
 function resolveStatus(
   xeroNetHutFeesCents: number | null,
   varianceCents: number | null,
+  refundAccountHasCredit: boolean,
   toleranceCents: number,
   tolerancePct: number
 ): FinanceReconciliationStatus {
   if (xeroNetHutFeesCents === null || varianceCents === null) {
     return "XERO_UNAVAILABLE";
+  }
+  // A credit on the refund account is not a refund; netting it in could cancel
+  // a genuine gap, so the period never ties (see the module comment).
+  if (refundAccountHasCredit) {
+    return "DOES_NOT_TIE";
   }
 
   // Tolerance scales with the figure compared, the net one, so a large gross
@@ -558,6 +619,7 @@ async function buildPeriod(
   });
 
   const xeroNet = xero.netHutFeesCents;
+  const refundAccountHasCredit = (xero.refundsCents ?? 0) < 0;
   const varianceCents =
     xeroNet === null ? null : xeroNet - bookingHutFees.total;
   const variancePct =
@@ -573,6 +635,7 @@ async function buildPeriod(
     xeroHutFeeRefundsCents: xero.refundsCents,
     xeroNetHutFeesCents: xeroNet,
     refundAccount: xero.refundAccount,
+    refundAccountHasCredit,
     xeroSubscriptionIncomeCents: xero.subscriptionCents,
     xeroTotalIncomeCents: xero.totalCents,
     bookingHutFeesCents: bookingHutFees.total,
@@ -584,6 +647,7 @@ async function buildPeriod(
     status: resolveStatus(
       xeroNet,
       varianceCents,
+      refundAccountHasCredit,
       toleranceCents,
       tolerancePct
     ),

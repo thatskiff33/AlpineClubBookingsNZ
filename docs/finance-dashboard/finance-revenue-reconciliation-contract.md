@@ -41,7 +41,7 @@ P&L income lines are matched to hut-fee and subscription income by GL code:
   brittle (for example the account "Annual Subs" matches neither "subscription"
   nor "membership"), which is why GL-code matching is preferred.
 
-Each reconciliation period records `incomeMatchStrategy` as `GL_CODE` or
+Each reconciliation period reports `incomeMatchStrategy` as `GL_CODE` or
 `LABEL` so it is clear which path was used.
 
 ## Gross income versus refunds
@@ -51,14 +51,18 @@ sum when its status leaves the realised list, and an edit that removes nights
 deletes or reprices them. So the Xero side is compared net as well, as
 `xeroNetHutFeesCents`: hut-fee income less hut-fee refunds (#5564). Where the
 refunds are depends on the **Hut Fee Refunds** mapping, which may be a revenue
-or an expense account (#5235). Each period records which case applied as
-`refundAccount`:
+or an expense account (#5235). The account a refund line names is decided by
+the same rule posting uses (`hutFeeRefundLineCodes` in
+`src/lib/xero-hut-fee-line-codes.ts`), so the two cannot disagree. Each period
+reports which case applied as `refundAccount`; it is worked out on each read,
+not stored:
 
 | Case | `refundAccount` | How the net figure is formed |
 | --- | --- | --- |
 | Refunds and income share one code (the default `200`, or any code both mappings name) | `SAME_ACCOUNT_AS_INCOME` | Xero nets each refund credit note into the income account, so its line is already net. Nothing more is taken off, or refunds would count twice. |
 | Refunds on a separate revenue account (a contra-income line) | `SEPARATE_ACCOUNT` | The row sits in an income section, usually negative, and is added as reported. |
 | Refunds on a separate expense account | `SEPARATE_ACCOUNT` | The row sits in a cost or expense section as a positive cost and is subtracted. |
+| Refund lines carry a Xero item code and the account is left on its default, so no account code is sent | `ITEM_ACCOUNT_UNKNOWN` | Xero codes the line to the item's own account, which the app cannot see. Nothing is taken off the income figure, and the dashboard's detail line says so. |
 | Label matching (no chart of accounts, or rows without account ids) | `NOT_IDENTIFIED` | No refund account can be read. The hut-fee label keywords are matched in the first income section, as before, so a revenue line whose name contains "hut fee" (such as "Hut Fee Refunds") is netted in, but refunds on an expense account are not. |
 
 Which side a separate refund row is on comes from the profit and loss section
@@ -71,26 +75,38 @@ is read as the separate refund account.
 `xeroHutFeeRefundsCents` the separate refunds (positive for money given back,
 null when there is no separate account or no row), so the dashboard shows the
 working. A month with refunds and no new hut-fee income still has a Xero figure:
-the refunds alone.
+the refunds alone, even when the month's profit and loss has no income section.
+
+A separate refund account normally shows money given back. When it shows a net
+credit for the month (`xeroHutFeeRefundsCents` negative), something other than
+refunds is on it, and adding that credit could cancel a genuine gap. Such a
+period reports `refundAccountHasCredit: true` and is always `DOES_NOT_TIE`,
+however close the sums; the dashboard's badge reads **Check refund account**
+and the detail line says the refund account has a credit balance.
 
 A refund is matched only in the month Xero records it. A booking invoiced in
 one month and refunded in the next shows as variance in both, in opposite
 directions, like any other timing difference.
 
 The adjustment reads only what Xero records on the two mapped accounts, never
-the booking total, so a genuine gap still shows as variance in every case: for example a missing invoice, a refund
-recorded in the app but not in Xero, goodwill, or a cancellation fee the club
-kept on a cancelled booking. Two limits:
+the booking total, so a genuine gap still shows as variance in every case: for
+example a missing invoice, a refund recorded in the app but not in Xero,
+goodwill coded to the income or refund account, or a cancellation fee the club
+kept on a cancelled booking. Goodwill on its own **Goodwill & Write-Offs**
+account is not read, so it shows no gap. Limits:
 
 - the refund account must hold hut-fee refunds only. Anything else coded to it
   reads as a refund. That includes goodwill while **Goodwill & Write-Offs** is
   unset, and spent opening credit while **Opening Credits** is unset, since both
-  fall back to it. A negative refund figure means more was coded back to the
-  account than was refunded, for example a failed card refund's reversal
-  invoice, or other income sitting on it; check it before accepting a tie;
-- the reconciliation reads the mapped account code. If the refund mapping
-  carries a Xero item whose own account is used instead (the code left on its
-  default), the refunds sit where that item sends them and show as variance.
+  fall back to it, and credit a member had already paid for, which always
+  posts there. A net credit on the account is flagged as above, but a smaller
+  non-refund entry that leaves it a net debit is not;
+- the refund account is not read when refund lines take a Xero item's own
+  account (`ITEM_ACCOUNT_UNKNOWN`). The same gap exists for **Hut Fees Income**:
+  its mapped code is read even when invoice lines take an item's account;
+- today's mappings are applied to every past month. After the refund account
+  is changed, an earlier month's refunds sit on the old account, which is no
+  longer read, so that month shows a false gap equal to its refunds.
 
 ## Membership income
 
@@ -106,10 +122,11 @@ Status:
 - `TIES` when the absolute variance is within tolerance (the greater of $50 or
   1% of the Xero net hut-fee figure, so a large gross income cannot widen the
   band).
-- `DOES_NOT_TIE` when the variance exceeds tolerance.
+- `DOES_NOT_TIE` when the variance exceeds tolerance, or the separate refund
+  account shows a net credit (`refundAccountHasCredit`), whatever the variance.
 - `XERO_UNAVAILABLE` when no hut-fee income can be identified from the snapshot
-  (no snapshot, no income section, or no row on either the income or a separate
-  refund account). Booking-system figures
+  (no snapshot, or no row on either the income or a separate refund account;
+  with label matching, no income section). Booking-system figures
   are still reported for context.
 
 The overall status is `DOES_NOT_TIE` if any period does not tie, else
