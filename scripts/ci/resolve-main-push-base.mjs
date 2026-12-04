@@ -52,6 +52,10 @@ import { CI_WORKFLOW_FILE } from "../lib/ci-workflow.mjs";
 import { isMainModule } from "../lib/is-main-module.mjs";
 
 const MAIN_REF = "refs/heads/main";
+
+export function isMainPush(env) {
+  return env.GITHUB_EVENT_NAME === "push" && env.GITHUB_REF === MAIN_REF;
+}
 const PAGE_SIZE = 100;
 /** A full commit id: the only `head_sha` this passes to git or writes to `$GITHUB_OUTPUT`. */
 const COMMIT_SHA = /^[0-9a-f]{40}$/;
@@ -186,7 +190,7 @@ export function parseArgs(argv) {
 /** The CLI: resolve and write `sha=` for a push to `main`; write nothing for any other event. */
 export async function main({ argv = process.argv.slice(2), env = process.env, fetchImpl = fetch, isAncestor = gitIsAncestor, log = console } = {}) {
   const { job, jobWas, steps } = parseArgs(argv);
-  if (env.GITHUB_EVENT_NAME !== "push" || env.GITHUB_REF !== MAIN_REF) {
+  if (!isMainPush(env)) {
     log.log(`Not a push to main (${env.GITHUB_EVENT_NAME ?? "no event"} on ${env.GITHUB_REF ?? "no ref"}); the step keeps its own base.`);
     return 0;
   }

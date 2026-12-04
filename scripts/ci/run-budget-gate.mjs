@@ -20,6 +20,7 @@
 import { spawnSync } from "node:child_process";
 
 import { isMainModule } from "../lib/is-main-module.mjs";
+import { isMainPush } from "./resolve-main-push-base.mjs";
 
 /** Where the fetched upstream `main` lands, and the ref the gate is handed. */
 export const UPSTREAM_LOCAL_REF = "refs/remotes/budget-upstream/main";
@@ -42,6 +43,7 @@ export function planBudgetGate(env) {
     command: "pnpm",
     args: ["run", "quality:budget", "--base", env.BUDGET_BASE ?? ""],
   };
+  if (isMainPush(env)) gate.args.push("--main-push");
   const repo = env.BUDGET_UPSTREAM_REPO ?? "";
   if (repo === "") return { ok: true, fetch: null, gate };
   if (!REPO_PATTERN.test(repo) || repo.split("/").some((part) => /^\.+$/.test(part))) {

@@ -94,6 +94,8 @@ import {
 } from "../lib/budget-upstream-ref";
 import type { TrustedUpstreamSummary } from "../lib/file-size-base";
 import { isMainModule } from "../lib/is-main-module.mjs";
+import { judgeMainPush } from "../lib/main-push-budget";
+import type { AllowanceRead } from "../lib/file-size-allowances";
 
 /** The ref a change is judged against unless told otherwise. */
 export { DEFAULT_BASE_REF };
@@ -328,16 +330,28 @@ export function run(root: string, argv: readonly string[]): number {
     return 1;
   }
   const baseRef = baseRefFrom(argv);
-  const upstream = upstreamTrustFor(root, baseRef, upstreamRef.ref);
+  if (argv.includes("--main-push")) {
+    return judgeMainPush(root, baseRef, (tree, parent, added) => judge(tree, parent, upstreamRef.ref, added));
+  }
+  return judge(root, baseRef, upstreamRef.ref);
+}
+
+function judge(root: string, baseRef: string, upstreamRef: string | null, added?: ReadonlySet<string>): number {
+  const declared = readSizeAllowances(root);
+  if (added) {
+    declared.allowances = declared.allowances.filter(entry => added.has(entry.source));
+    declared.functionAllowances = declared.functionAllowances.filter(entry => added.has(entry.source));
+  }
+  const upstream = upstreamTrustFor(root, baseRef, upstreamRef);
   // Said once, before both phases, which then run exactly as without trust.
   if (upstream?.kind === "ignored-head") {
     process.stdout.write(`${UPSTREAM_IGNORED_LINE}\n`);
   }
-  const fileSize = runFileSizeRatchet(root, baseRef, upstream);
+  const fileSize = runFileSizeRatchet(root, baseRef, upstream, declared);
   // Run even when the file-size phase failed, so one push shows both answers.
   // A base that cannot be resolved is reported by both phases, which is noisy
   // but honest: neither has evidence for a pass.
-  const functionLength = runFunctionLengthRatchet(root, baseRef, upstream);
+  const functionLength = runFunctionLengthRatchet(root, baseRef, upstream, declared);
   return Math.max(fileSize, functionLength);
 }
 
@@ -345,6 +359,7 @@ function runFileSizeRatchet(
   root: string,
   baseRef: string,
   upstream: UpstreamTrust | undefined,
+  declared: AllowanceRead,
 ): number {
   // The scan is no longer where the comparison comes from — it is here for the
   // scope audit, which asks a question about the WHOLE tree rather than about
@@ -361,7 +376,6 @@ function runFileSizeRatchet(
     return 1;
   }
 
-  const declared = readSizeAllowances(root);
   const result = evaluateComputedRatchet({
     root,
     baseRef,
@@ -452,8 +466,8 @@ function runFunctionLengthRatchet(
   root: string,
   baseRef: string,
   upstream: UpstreamTrust | undefined,
+  declared: AllowanceRead,
 ): number {
-  const declared = readSizeAllowances(root);
   const result = evaluateFunctionLengthRatchet({
     root,
     baseRef,

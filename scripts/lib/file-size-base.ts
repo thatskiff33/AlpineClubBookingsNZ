@@ -114,7 +114,7 @@ function countLinesOfBuffer(buf: Buffer): number {
   return count;
 }
 
-function git(root: string, args: string[]): string {
+export function git(root: string, args: string[]): string {
   return execFileSync("git", args, {
     encoding: "utf8",
     cwd: root,
