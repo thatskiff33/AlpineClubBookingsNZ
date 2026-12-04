@@ -37,13 +37,14 @@
  * The side is read from the profit and loss section the row sits in, which is
  * Xero's own statement of how that account was reported for the period. The
  * gross income and the separate refunds are reported alongside the net figure,
- * so the reader can see which account each part came from. Nothing here moves
- * a figure towards the booking total: a genuine gap (a missing invoice, an
+ * so the reader can see which account each part came from. Nothing here reads
+ * the booking total, so a genuine gap (a missing invoice, an
  * unrecorded refund, goodwill or a kept cancellation fee) still shows as
  * variance in every case. The refund account must hold hut-fee refunds only;
  * any other entry coded to it reads as a refund. Label matching, the fallback
  * below, cannot identify the refund account, so it compares what the hut-fee
- * label keywords find in the first income section, as before.
+ * label keywords find in the first income section, as before: a revenue line
+ * named like "Hut Fee Refunds" is netted in, an expense one is not.
  *
  * Other reconciling items to expect: stay-night recognition vs Xero
  * invoice/accrual timing, goodwill coded to the income or refund account

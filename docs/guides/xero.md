@@ -333,7 +333,8 @@ The finance dashboard's **Xero vs booking reconciliation** takes refunds off
 hut fee income either way, because booking revenue already leaves out refunded
 nights. A refund on a separate account is shown beside the income it reduces,
 and a refund on the income account itself is already netted in by Xero. So a
-correctly posted refund does not show as a variance, and a real gap still does.
+correctly posted refund does not show as a variance in a month that also holds
+the invoice it refunds, and a real gap still does.
 Keep the refund account for hut fee refunds only: anything else coded to it is
 read as a refund ([reconciliation contract](../finance-dashboard/finance-revenue-reconciliation-contract.md#gross-income-versus-refunds)).
 

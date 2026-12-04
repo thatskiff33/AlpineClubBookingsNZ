@@ -59,7 +59,7 @@ or an expense account (#5235). Each period records which case applied as
 | Refunds and income share one code (the default `200`, or any code both mappings name) | `SAME_ACCOUNT_AS_INCOME` | Xero nets each refund credit note into the income account, so its line is already net. Nothing more is taken off, or refunds would count twice. |
 | Refunds on a separate revenue account (a contra-income line) | `SEPARATE_ACCOUNT` | The row sits in an income section, usually negative, and is added as reported. |
 | Refunds on a separate expense account | `SEPARATE_ACCOUNT` | The row sits in a cost or expense section as a positive cost and is subtracted. |
-| Label matching (no chart of accounts, or rows without account ids) | `NOT_IDENTIFIED` | No refund account can be read. The hut-fee label keywords are matched in the first income section, as before. |
+| Label matching (no chart of accounts, or rows without account ids) | `NOT_IDENTIFIED` | No refund account can be read. The hut-fee label keywords are matched in the first income section, as before, so a revenue line whose name contains "hut fee" (such as "Hut Fee Refunds") is netted in, but refunds on an expense account are not. |
 
 Which side a separate refund row is on comes from the profit and loss section
 it sits in, the same section keywords the revenue and costs report pages use
@@ -73,14 +73,21 @@ null when there is no separate account or no row), so the dashboard shows the
 working. A month with refunds and no new hut-fee income still has a Xero figure:
 the refunds alone.
 
-The adjustment never moves a figure towards the booking total. A genuine gap
-still shows as variance in every case: for example a missing invoice, a refund
+A refund is matched only in the month Xero records it. A booking invoiced in
+one month and refunded in the next shows as variance in both, in opposite
+directions, like any other timing difference.
+
+The adjustment reads only what Xero records on the two mapped accounts, never
+the booking total, so a genuine gap still shows as variance in every case: for example a missing invoice, a refund
 recorded in the app but not in Xero, goodwill, or a cancellation fee the club
 kept on a cancelled booking. Two limits:
 
-- the refund account must hold hut-fee refunds only. Anything else coded to it,
-  including goodwill while **Goodwill & Write-Offs** falls back to it, reads as
-  a refund;
+- the refund account must hold hut-fee refunds only. Anything else coded to it
+  reads as a refund. That includes goodwill while **Goodwill & Write-Offs** is
+  unset, and spent opening credit while **Opening Credits** is unset, since both
+  fall back to it. A negative refund figure means more was coded back to the
+  account than was refunded, for example a failed card refund's reversal
+  invoice, or other income sitting on it; check it before accepting a tie;
 - the reconciliation reads the mapped account code. If the refund mapping
   carries a Xero item whose own account is used instead (the code left on its
   default), the refunds sit where that item sends them and show as variance.

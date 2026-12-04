@@ -639,6 +639,30 @@ describe("finance revenue reconciliation", () => {
       });
     });
 
+    it("finds hut-fee income and refunds on Other Income accounts", async () => {
+      withMappings({ hutFeesIncome: "205", hutFeeRefunds: "210" });
+      withProfitAndLoss(
+        profitAndLossPayload([
+          { title: "Income", lines: [["Annual Subs", "300.00", "acc-subs"]], total: "300.00" },
+          {
+            title: "Other Income",
+            lines: [
+              ["Hut Fees", "10,000.00", "acc-205"],
+              ["Hut Fee Refunds", "-2,000.00", "acc-210"],
+            ],
+            total: "8,000.00",
+          },
+        ])
+      );
+
+      expect(await reconcile(800_000)).toMatchObject({
+        xeroHutFeesIncomeCents: 1_000_000,
+        xeroHutFeeRefundsCents: 200_000,
+        xeroSubscriptionIncomeCents: 30_000,
+        status: "TIES",
+      });
+    });
+
     it("still reports Xero unavailable when neither hut-fee account has a row", async () => {
       withMappings({ hutFeeRefunds: "480" });
       withProfitAndLoss(
