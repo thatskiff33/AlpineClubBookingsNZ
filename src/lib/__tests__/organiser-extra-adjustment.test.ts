@@ -94,6 +94,7 @@ describe("organiser extra adjustment provider execution", () => {
     await execute(payload(), claim);
     expect(mocks.updateInvoice).not.toHaveBeenCalled();
     expect(mocks.createCreditNotes.mock.calls[0]?.[1]).toMatchObject({ creditNotes: [{ contact: { contactID: "organiser" }, lineItems: [{ unitAmount: 40, accountCode: "219" }] }] });
+    // #5565: the mapping here has an item, and a waiver's line never carries it.
     expect(mocks.createCreditNotes.mock.calls[0]?.[1].creditNotes[0].lineItems[0]).not.toHaveProperty("itemCode");
     // #4632: the note's line carries the anchor's tax type, as the invoice it credits does.
     expect(mocks.createCreditNotes.mock.calls[0]?.[1]).toMatchObject({ creditNotes: [{ lineAmountTypes: "Inclusive", lineItems: [{ taxType: "OUTPUT2" }] }] });
@@ -354,10 +355,12 @@ describe("organiser extra adjustment provider execution", () => {
     expect(mocks.settle).toHaveBeenCalledOnce();
   });
   it.each([
-    { mapping: { code: "410", itemCode: null, codeExplicitlyConfigured: true }, codes: { accountCode: "410" } },
-    { mapping: { code: "200", itemCode: "REFUND", codeExplicitlyConfigured: false }, codes: { itemCode: "REFUND" } },
-    { mapping: { code: "200", itemCode: "REFUND", codeExplicitlyConfigured: true }, codes: { itemCode: "REFUND", accountCode: "200" } },
-  ])("codes the organiser refund as $codes under the booking's anchored tax treatment", async ({ mapping, codes }) => {
+    // #5235 review (M22): the mapped account is used whether it is revenue or expense.
+    { configured: "an account alone", mapping: { code: "410", itemCode: null, codeExplicitlyConfigured: true }, codes: { accountCode: "410" } },
+    // #5565: the item is honoured, and alone it leaves the account to Xero's item.
+    { configured: "an item alone", mapping: { code: "200", itemCode: "REFUND", codeExplicitlyConfigured: false }, codes: { itemCode: "REFUND" } },
+    { configured: "an item and an explicit account", mapping: { code: "200", itemCode: "REFUND", codeExplicitlyConfigured: true }, codes: { itemCode: "REFUND", accountCode: "200" } },
+  ])("codes the organiser refund from Hut Fee Refunds with $configured, under the booking's anchored tax treatment", async ({ mapping, codes }) => {
     const { getResolvedAccountMapping } = await import("@/lib/xero-mappings");
     const { resolveXeroTaxRendering } = await import("@/lib/xero-tax-anchors");
     vi.mocked(getResolvedAccountMapping).mockResolvedValueOnce(mapping);

@@ -329,11 +329,6 @@ or credit note the edit raises. With an expense account, an edit that removes
 some nights and adds others therefore shows the removed nights as a cost and
 the added nights as income, not one net figure.
 
-If you set a **Hut Fee Refunds** item without choosing an account, Xero uses
-the item's account for a bank refund to a group organiser. If you choose both,
-the refund carries the item and uses your chosen account. Waiving an unpaid
-organiser extra still uses the refunds account without the item.
-
 Which is right is your treasurer's or accountant's call. Either way the credit
 note carries the same GST as the invoice it refunds. Xero decides which tax
 rates may be used on an expense account, so when a GST-registered club chooses
@@ -345,6 +340,13 @@ account instead, or ask your accountant which account and rate to use. The Xero
 check on [System Health](health.md) warns if that changes later in Xero. A
 failed card refund's reversal invoice is coded like the card refund note it
 undoes, even if the mapping has changed since.
+
+A **Hut Fee Refunds** item, if you set one, goes on the credit note for a bank
+refund to a group organiser, as it does on other refund notes (#5565). With an
+item and no account chosen, Xero uses the item's own account; with both, the
+line carries the item and your chosen account. Waiving an unpaid organiser
+extra is not a refund: its credit note uses the refunds account without the
+item.
 
 **Save refuses the wrong kind of account.** When you set or change a mapping,
 the app checks the code against your chart of accounts, reading it from Xero

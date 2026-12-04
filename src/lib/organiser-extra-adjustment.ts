@@ -139,6 +139,9 @@ export async function executeOrganiserExtraAdjustment(
     // treatment (`booking-tax-anchor.ts`), as its extra invoice did; its note matches.
     const taxRendering = await resolveXeroTaxRendering({ kind: "booking", bookingId: payload.bookingId });
     const reference = `Booking ${payload.bookingId} — ${waive ? "unpaid extra waived" : "organiser bank-transfer refund"} (${invoice.invoiceNumber ?? extraInvoiceId})`;
+    // #5565 (`INV-SSOT`): a refund is coded as every hut-fee refund line is,
+    // by item and account. A waiver releases a charge nobody paid, so it keeps
+    // the refunds account alone and never carries the item.
     const created = await callXeroApi(
       () => xero.accountingApi.createCreditNotes(tenantId, { creditNotes: [{
         type: CreditNote.TypeEnum.ACCRECCREDIT, contact: { contactID: invoice.contact!.contactID }, date,
