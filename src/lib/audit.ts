@@ -925,11 +925,11 @@ export async function createStructuredAuditLog(
 }
 
 /**
- * Log an audit row; a failure is logged, never thrown. Await it where the reply
- * follows the write (#5359); use `createAuditLog(params, tx)` to commit with it.
+ * Log a sensitive action for audit trail purposes.
+ * Fire-and-forget: failures are logged but don't block the calling operation.
  */
-export function logAudit(params: AuditLogParams): Promise<void> {
-  return createAuditLog(params)
+export function logAudit(params: AuditLogParams): void {
+  void createAuditLog(params)
     .catch((err) => {
       logger.error({ err }, "Failed to write audit log");
     });

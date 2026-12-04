@@ -5,7 +5,7 @@ const h = vi.hoisted(() => ({ auth: vi.fn(), guard: vi.fn(), rate: vi.fn(), audi
 vi.mock("@/lib/auth", () => ({ auth: h.auth }));
 vi.mock("@/lib/session-guards", () => ({ requireAdmin: h.guard, requireActiveSessionUser: async () => null }));
 vi.mock("@/lib/rate-limit", () => ({ checkRateLimit: h.rate, rateLimitedResponse: () => new Response("Too many requests", { status: 429 }) }));
-// The real best-effort audit writer and Xero error mapping run; only the row
+// The real audit writer and Xero error mapping run; only the row
 // insert and the logger are stubbed, so a failed audit write is seen logged.
 vi.mock("@/lib/prisma", () => ({ prisma: { auditLog: { create: h.audit } } }));
 vi.mock("@/lib/logger", () => ({ default: { error: h.logError, warn: vi.fn(), info: vi.fn(), debug: vi.fn() } }));
@@ -26,7 +26,7 @@ const GET = () => getQueue(new NextRequest(CASH_CREDITS_URL));
 const POST = () => postRefresh(new NextRequest(CASH_CREDITS_URL, { method: "POST" }));
 /** The audit rows the route asked to write, as the insert received them. */
 const audited = () => h.audit.mock.calls.map(([arg]) => (arg as { data: Record<string, unknown> }).data);
-const AUDIT_FAILURE_LOG = [{ err: expect.objectContaining({ message: "audit unavailable" }) }, "Failed to write audit log"];
+const AUDIT_FAILURE_LOG = [{ err: expect.objectContaining({ message: "audit unavailable" }) }, "Could not audit the Xero cash-credit refresh"];
 
 describe("Xero cash-credit queue route (#5204)", () => {
   beforeEach(() => {

@@ -6,7 +6,7 @@ import {
 import { connectionJson } from "@/lib/mcp-connection-request";
 import { requireAdmin } from "@/lib/session-guards";
 import { checkRateLimit, rateLimitedResponse } from "@/lib/rate-limit";
-import { logAudit } from "@/lib/audit";
+import { createAuditLog } from "@/lib/audit";
 import logger from "@/lib/logger";
 import { unconfirmedCashCreditRefresh } from "@/lib/unverified-write-copy";
 import { getXeroApiErrorInfo } from "@/lib/xero-api-errors";
@@ -22,6 +22,12 @@ import {
 // Reading it is finance:view and touches no provider; Refresh reads Xero and is
 // finance:edit, like the other officer-run Xero reads.
 const limiter = { id: "xero-cash-credits-refresh-post", limit: 3, windowSeconds: 60 };
+
+// Not `logAudit`: this route must know the audit write was attempted before it
+// answers, and `logAudit` is deliberately fire-and-forget for every other caller.
+function reportAuditFailure(err: unknown) {
+  logger.error({ err }, "Could not audit the Xero cash-credit refresh");
+}
 
 function refreshFailure(error: unknown) {
   if (error instanceof XeroCashCreditSnapshotError) return { status: 500, message: unconfirmedCashCreditRefresh };
@@ -47,21 +53,21 @@ export async function POST(request: NextRequest) {
     result = await refreshXeroCashCredits();
   } catch (error) {
     const { message, status } = refreshFailure(error);
-    await logAudit({
+    await createAuditLog({
       action: "XERO_CASH_CREDITS_REFRESH", category: "xero", memberId: guard.session.user.id,
       entityType: "Xero", entityId: "cash-credits", outcome: "failure", summary: message,
-    });
+    }).catch(reportAuditFailure);
     return NextResponse.json({ error: message }, { status });
   }
   // Saved from here on: a later fault is never reported as "nothing was changed".
-  await logAudit({
+  await createAuditLog({
     action: "XERO_CASH_CREDITS_REFRESH", category: "xero", memberId: guard.session.user.id,
     entityType: "Xero", entityId: "cash-credits",
     summary: result.current
       ? `Refreshed ${result.open} open Xero overpayment(s) and prepayment(s).`
       : "A refresh that started later had already been saved; nothing was changed.",
     metadata: { ...result },
-  });
+  }).catch(reportAuditFailure);
   const queue = await listXeroCashCreditQueue().catch((err: unknown) => {
     logger.error({ err }, "Could not reload the saved Xero cash-credit queue");
     return null;
