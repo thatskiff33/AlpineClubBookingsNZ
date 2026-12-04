@@ -22,11 +22,20 @@
  * Changed files default to the diff against the merge-base with origin/main,
  * which is what both gates key their "is this sensitive / code-bearing?"
  * decisions on.
+ *
+ * #5308: the concurrency declaration and the plan deviation may instead be
+ * committed as `pr-notes/<branch>.md`, which the gates read when the body lacks
+ * the section. This runner reads that file as CI will, from the current
+ * branch's HEAD commit and not the working tree, and every line for those two
+ * gates says where its section came from: `(from description)`,
+ * `(from pr-notes/<branch>.md)`, `(missing)`, or `(not required)` when the diff
+ * owes none.
  */
 import { readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 
 import {
+  ConcurrencyDeclarationError,
   gitContentsReader,
   validateConcurrencyDeclaration,
 } from "./check-pr-concurrency-declaration.mjs";
@@ -34,7 +43,8 @@ import { validateChangelogFragment } from "./check-pr-changelog-fragment.mjs";
 import { validateDeployFragment } from "./check-pr-deploy-fragment.mjs";
 import { planDeviationVerdict } from "./check-pr-plan-deviation.mjs";
 import { measurePrSize, prSizeVerdict } from "./check-pr-size.mjs";
-import { gitDiffChangedFiles, parseNameStatus } from "./pr-body.mjs";
+import { describeSectionSource, gitDiffChangedFiles, parseNameStatus, readPrNotes } from "./pr-body.mjs";
+import { prNotesPath } from "../lib/pr-notes.mjs";
 
 function parseArgs(argv) {
   const args = { file: null, base: "origin/main" };
@@ -95,6 +105,42 @@ function changesAgainst(base) {
   }
 }
 
+/**
+ * The current branch's notes file as CI will read it (#5308): from HEAD, under
+ * the name of the checked-out branch, and only when this branch changed it.
+ * `null` when there is none to read, which a detached HEAD or an unresolved
+ * diff also gives: CI's own read needs the branch name and both ends of the
+ * range. A file that exists but cannot be read is a failure CI would report
+ * too, so it is recorded rather than thrown.
+ */
+function committedPrNotes(base, failures) {
+  let branch;
+  try {
+    branch = execFileSync("git", ["branch", "--show-current"], { encoding: "utf8" }).trim();
+  } catch {
+    return null;
+  }
+  const path = prNotesPath(branch);
+  if (path === null) return null;
+  try {
+    // CI reads the commit. An edit still in the working tree would otherwise
+    // pass or fail here on text that `verify` never sees.
+    const uncommitted = execFileSync(
+      "git",
+      ["--literal-pathspecs", "status", "--porcelain", "--", path],
+      { encoding: "utf8" },
+    );
+    if (uncommitted.trim() !== "") {
+      console.warn(`! ${path} has uncommitted changes. CI reads the committed file, and so does this check.`);
+    }
+    return readPrNotes({ branch, base, head: "HEAD", warn: (message) => console.warn(`! ${message}`) });
+  } catch (error) {
+    failures.push(`PR notes file: ${error.message}`);
+    console.log("  FAIL  PR notes file");
+    return null;
+  }
+}
+
 const { file, base } = parseArgs(process.argv.slice(2));
 
 if (!file) {
@@ -135,11 +181,14 @@ const diffSummary = diffKnown
   ? `${changedFiles.length} changed file(s) vs ${base}`
   : `an unresolved diff vs ${base}, so no diff context`;
 const failures = [];
+const notes = diffKnown ? committedPrNotes(base, failures) : null;
+// Only these two gates read the notes file, so only their lines name a source.
+const from = (source) => ` (${describeSectionSource(source)})`;
 
 for (const [label, run] of [
   [
     "Concurrency declaration",
-    () => validateConcurrencyDeclaration(body, changedFiles, { contentsOf }),
+    () => from(validateConcurrencyDeclaration(body, changedFiles, { contentsOf, notes }).source),
   ],
   [
     "Changelog fragment",
@@ -158,25 +207,26 @@ for (const [label, run] of [
             "diff readable (fetch the base branch, or pass --base <ref>) and run this again.",
         );
       }
-      return validateChangelogFragment(body, changes);
+      validateChangelogFragment(body, changes);
     },
   ],
   [
     "After-deploy steps",
     // #5379: the same refusal as the changelog gate on an unknown diff. The
     // validator refuses `null` itself, as CI does with no PR_BASE_SHA/PR_HEAD_SHA.
-    () => validateDeployFragment(body, changes, { contentsOf }),
+    () => {
+      validateDeployFragment(body, changes, { contentsOf });
+    },
   ],
 ]) {
   try {
-    run();
-    console.log(`  PASS  ${label}`);
+    console.log(`  PASS  ${label}${run() ?? ""}`);
   } catch (error) {
     // Report EVERY gate rather than stopping at the first. Each CI run only
     // ever tells you about one failure, which is what makes the remote loop so
     // slow; there is no reason to reproduce that here.
     failures.push(`${label}: ${error.message}`);
-    console.log(`  FAIL  ${label}`);
+    console.log(`  FAIL  ${label}${error instanceof ConcurrencyDeclarationError ? from(error.source) : ""}`);
   }
 }
 
@@ -192,18 +242,19 @@ try {
   // An unresolved base is reported once already by `changesAgainst`, and the
   // size verdict says it could not measure — a WARN, never a PASS.
 }
-for (const [label, verdict] of [
-  ["Plan deviation", planDeviationVerdict(body, { changedFiles })],
-  ["PR size", prSizeVerdict(body, size)],
+const planDeviation = planDeviationVerdict(body, { changedFiles, notes });
+for (const [label, verdict, suffix] of [
+  ["Plan deviation", planDeviation, from(planDeviation.source)],
+  ["PR size", prSizeVerdict(body, size), ""],
 ]) {
   if (verdict.status === "fail") {
     failures.push(`${label}: ${verdict.message}`);
-    console.log(`  FAIL  ${label}`);
+    console.log(`  FAIL  ${label}${suffix}`);
   } else if (verdict.status === "warn") {
     warnings.push(`${label}: ${verdict.message}`);
-    console.log(`  WARN  ${label}`);
+    console.log(`  WARN  ${label}${suffix}`);
   } else {
-    console.log(`  PASS  ${label}`);
+    console.log(`  PASS  ${label}${suffix}`);
   }
 }
 

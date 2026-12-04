@@ -6,8 +6,11 @@ import {
   gitDiffChangedFiles,
   parseNameStatus,
   readEventPrBody,
+  readPrNotes,
   sectionAfterHeading,
+  sectionSource,
   selectPrBody,
+  withSectionSource,
 } from "./pr-body.mjs";
 import { isMainModule } from "../lib/is-main-module.mjs";
 
@@ -311,20 +314,50 @@ function fieldValuePattern(field) {
  * `contentsOf` is the reader `isConcurrencySensitiveChange` narrows with
  * (#5038). Omitted, there is no content evidence and every name-matched file is
  * sensitive, which is the gate's behaviour before the narrowing.
+ *
+ * `notes` is the pull request's notes file (`readPrNotes`), read only when
+ * `body` has no section (#5308). Every rule below, the diff-keyed ones
+ * included, then judges the file's section as it would the description's.
+ * Returns `{ outcome, source }`, `source` naming the text that was judged
+ * (`sectionSource`); the #2726 waiver judged none and carries no `source`. A
+ * failure throws a `ConcurrencyDeclarationError` carrying the same `source`,
+ * its message naming the notes file when the section came from there.
  */
-export function validateConcurrencyDeclaration(body, changedFiles = null, { contentsOf = null } = {}) {
+export function validateConcurrencyDeclaration(body, changedFiles = null, { contentsOf = null, notes = null } = {}) {
+  const { text, source } = sectionSource({ description: body, notes, find: declarationSection });
+  try {
+    const outcome = declarationOutcome(text, changedFiles, contentsOf);
+    return outcome === "no-sensitive-paths" ? { outcome } : { outcome, source };
+  } catch (error) {
+    if (!(error instanceof ConcurrencyDeclarationError)) throw error;
+    throw new ConcurrencyDeclarationError(withSectionSource(error.message, source), source);
+  }
+}
+
+/** A declaration the gate refuses. `source` is set by `validateConcurrencyDeclaration`. */
+export class ConcurrencyDeclarationError extends Error {
+  constructor(message, source = null) {
+    super(message);
+    this.source = source;
+  }
+}
+
+// Anchor to the START OF A LINE (`sectionAfterHeading`). A plain indexOf also
+// matches the heading text quoted inside prose or a code span — and a PR body
+// that explains this gate will quote it. When that mention comes first, the
+// "section" starts there and runs to the next `## `, so the real declaration
+// below is never read and every field reports missing. Found exactly that
+// way: this gate's own PR body.
+const declarationSection = (text) => sectionAfterHeading(text, HEADING);
+
+/** The outcome for one text, the description or the notes file, or a thrown refusal. */
+function declarationOutcome(body, changedFiles, contentsOf) {
   const diffKnown = Array.isArray(changedFiles);
   const sensitiveFiles = (diffKnown ? changedFiles : []).filter((file) =>
     isConcurrencySensitiveChange(file, contentsOf),
   );
 
-  // Anchor to the START OF A LINE (`sectionAfterHeading`). A plain indexOf also
-  // matches the heading text quoted inside prose or a code span — and a PR body
-  // that explains this gate will quote it. When that mention comes first, the
-  // "section" starts there and runs to the next `## `, so the real declaration
-  // below is never read and every field reports missing. Found exactly that
-  // way: this gate's own PR body.
-  const section = sectionAfterHeading(body, HEADING);
+  const section = declarationSection(body);
   if (section === null) {
     // #2726: when the diff is KNOWN and holds no sensitive file (#5038 narrowed
     // that from "non-test file on a sensitive path" to one that can also write,
@@ -347,9 +380,9 @@ export function validateConcurrencyDeclaration(body, changedFiles = null, { cont
     // would wave through a bot PR bumping `@prisma/client` or `stripe` while
     // still failing a human's docs-only PR.
     if (diffKnown && sensitiveFiles.length === 0) {
-      return { outcome: "no-sensitive-paths" };
+      return "no-sensitive-paths";
     }
-    throw new Error(
+    throw new ConcurrencyDeclarationError(
       `PR body must include ${HEADING}.` +
         (sensitiveFiles.length > 0
           ? ` It is required because this PR changes concurrency-sensitive files: ${sensitiveFiles.join(", ")}.${EXEMPTION_HINT}`
@@ -364,7 +397,7 @@ export function validateConcurrencyDeclaration(body, changedFiles = null, { cont
     // because nothing sensitive changed, and accepting it here would leave the
     // gate's most consequential answer resting on a list nobody produced.
     if (!diffKnown) {
-      throw new Error(
+      throw new ConcurrencyDeclarationError(
         "Concurrency declaration cannot use N/A here: the PR diff could not be resolved, " +
           "so there is no evidence that no sensitive path changed. Make the diff readable " +
           "(fetch the base branch, or pass --base <ref> to pnpm run pr:check), or complete " +
@@ -372,11 +405,11 @@ export function validateConcurrencyDeclaration(body, changedFiles = null, { cont
       );
     }
     if (sensitiveFiles.length > 0) {
-      throw new Error(
+      throw new ConcurrencyDeclarationError(
         `Concurrency declaration cannot use N/A for sensitive paths: ${sensitiveFiles.join(", ")}.${EXEMPTION_HINT}`,
       );
     }
-    return { outcome: "declared-n-a" };
+    return "declared-n-a";
   }
 
   for (const field of REQUIRED_FIELDS) {
@@ -391,7 +424,7 @@ export function validateConcurrencyDeclaration(body, changedFiles = null, { cont
         `^[^\\S\\r\\n]*-[^\\S\\r\\n]*${escapeRegex(field)}:`,
         "m",
       ).test(section);
-      throw new Error(
+      throw new ConcurrencyDeclarationError(
         labelPresent
           ? `Concurrency declaration field "${field}:" has no value on its own line. ` +
             "Put the value on the SAME line as the label — a value wrapped onto the " +
@@ -407,12 +440,12 @@ export function validateConcurrencyDeclaration(body, changedFiles = null, { cont
 
   const compatibilityEvidence = section.match(fieldValuePattern(REQUIRED_FIELDS[3]))?.[1] ?? "";
   if (!/#\d+/.test(compatibilityEvidence)) {
-    throw new Error(
+    throw new ConcurrencyDeclarationError(
       "Concurrency compatibility evidence must identify at least one reviewed open or last-10 PR number.",
     );
   }
 
-  return { outcome: "complete" };
+  return "complete";
 }
 
 // Why a passing run passed. Mirrors `OUTCOME_MESSAGES` in the changelog gate:
@@ -453,8 +486,14 @@ if (isMainModule(import.meta.url)) {
     // Content is read from git objects over the same range as the diff. With no
     // range there is no diff either, and the validator never consults a reader.
     const contentsOf = base && head ? gitContentsReader({ base, head }) : null;
-    const { outcome } = validateConcurrencyDeclaration(body, changedFiles, { contentsOf });
-    console.log(`PR concurrency declaration check passed: ${OUTCOME_MESSAGES[outcome]}`);
+    const notes = readPrNotes({
+      branch: process.env.PR_HEAD_REF,
+      base,
+      head,
+      warn: (message) => console.warn(`${GATE_LABEL}: ${message}`),
+    });
+    const { outcome, source } = validateConcurrencyDeclaration(body, changedFiles, { contentsOf, notes });
+    console.log(`PR concurrency declaration check passed: ${withSectionSource(OUTCOME_MESSAGES[outcome], source)}`);
   } catch (error) {
     console.error(`${GATE_LABEL} failed: ${error.message}`);
     process.exitCode = 1;

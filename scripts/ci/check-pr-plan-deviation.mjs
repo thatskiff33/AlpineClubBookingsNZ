@@ -31,6 +31,12 @@
  * section; #4720, #4716, #4677 and #4635 had it. Recheck open PRs before
  * merging on or after 8 Nov so authors can update their descriptions.
  *
+ * The section may instead sit in the pull request's notes file,
+ * `pr-notes/<branch>.md`, committed on its branch (#5308): a tool that rewrites
+ * the description cannot delete it there. The description wins when it has the
+ * section (`sectionSource`), and the file's section is judged by the same
+ * `validatePlanDeviation`.
+ *
  * Runs before `pnpm install --frozen-lockfile` in the `verify` job, so it uses
  * Node built-ins only.
  */
@@ -44,9 +50,12 @@ import {
   gitDiffChangedFiles,
   parseNameStatus,
   readEventPrBody,
+  readPrNotes,
   sectionAfterHeading,
+  sectionSource,
   selectPrBody,
   stripNonAnswerText,
+  withSectionSource,
 } from "./pr-body.mjs";
 import { isMainModule } from "../lib/is-main-module.mjs";
 
@@ -238,18 +247,27 @@ const OUTCOME_MESSAGES = {
  * `fail` once it is true. `enforced` is a parameter only so tests can drive
  * both states; every caller leaves it to the constant. `changedFiles` comes
  * from the shared diff parser; null means unknown and never grants a waiver.
+ *
+ * `notes` is the pull request's notes file (`readPrNotes`), read only when
+ * `body` has no section (#5308). `source` on the verdict says which text was
+ * judged, and a verdict reached from the notes file names it in `message`; a
+ * dependency-only pass judged neither and carries no `source`.
  */
-export function planDeviationVerdict(body, { enforced = PLAN_DEVIATION_ENFORCED, repository, changedFiles = null } = {}) {
+export function planDeviationVerdict(
+  body,
+  { enforced = PLAN_DEVIATION_ENFORCED, repository, changedFiles = null, notes = null } = {},
+) {
   // Unknown and empty diffs cannot establish a dependency-only update.
   if (changedFiles?.length > 0 && changedFiles.every((file) => DEPENDENCY_FILES.has(file))) {
     return { status: "pass", outcome: "dependency-only", message: OUTCOME_MESSAGES["dependency-only"] };
   }
+  const { text, source } = sectionSource({ description: body, notes, find: planDeviationSection });
   try {
-    const { outcome } = validatePlanDeviation(body, repository === undefined ? {} : { repository });
-    return { status: "pass", outcome, message: OUTCOME_MESSAGES[outcome] };
+    const { outcome } = validatePlanDeviation(text, repository === undefined ? {} : { repository });
+    return { status: "pass", outcome, source, message: withSectionSource(OUTCOME_MESSAGES[outcome], source) };
   } catch (error) {
     if (!(error instanceof PlanDeviationError)) throw error;
-    return { status: enforced ? "fail" : "warn", message: error.message };
+    return { status: enforced ? "fail" : "warn", source, message: withSectionSource(error.message, source) };
   }
 }
 
@@ -264,7 +282,13 @@ if (isMainModule(import.meta.url)) {
       : null;
     const fetchedBody = await fetchLivePrBody(GATE_LABEL);
     const body = selectPrBody({ fetchedBody, eventBody: readEventPrBody() });
-    const verdict = planDeviationVerdict(body, { changedFiles });
+    const notes = readPrNotes({
+      branch: process.env.PR_HEAD_REF,
+      base,
+      head,
+      warn: (message) => console.warn(`${GATE_LABEL}: ${message}`),
+    });
+    const verdict = planDeviationVerdict(body, { changedFiles, notes });
     if (verdict.status === "pass") {
       console.log(`PR plan deviation check passed: ${verdict.message}`);
     } else {
