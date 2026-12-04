@@ -27,10 +27,15 @@ import { assertSafeRaceDbUrl } from "./support/race-db-url";
  *
  * DATABASE_URL must point at the race database before any import builds the Prisma client.
  */
-vi.hoisted(() => {
+const APP_NAME = vi.hoisted(() => {
+  // This file's sessions carry their own application_name, so the barrier counts only this test's waiting inserts.
+  const name = "race-5553-recorders";
   if (process.env.RUN_CONCURRENCY_RACE_TESTS === "1" && process.env.CONCURRENCY_RACE_DATABASE_URL) {
-    process.env.DATABASE_URL = process.env.CONCURRENCY_RACE_DATABASE_URL;
+    const url = new URL(process.env.CONCURRENCY_RACE_DATABASE_URL);
+    url.searchParams.set("application_name", name);
+    process.env.DATABASE_URL = url.toString();
   }
+  return name;
 });
 
 /** The one shared double: the LAST file to register a factory wins, so every realdb file registers this same one. */
@@ -87,12 +92,19 @@ async function refundRequestOwed(): Promise<string> {
   return memberMoneyEventKeys.refundObligation("refund-request", REFUND_REQUEST_ID);
 }
 
-/** Wait until `count` sessions are queued on a lock of the coverage table. */
+/**
+ * Wait until `count` of this file's sessions (its application_name) are queued
+ * on a lock of the coverage table; another file's waiting insert never counts.
+ */
 async function untilWaitingOnCoverage(observer: Client, count: number): Promise<void> {
   for (let tries = 0; tries < 200; tries++) {
     const { rows } = await observer.query<{ waiting: number }>(
-      `SELECT count(*)::int AS waiting FROM pg_locks l JOIN pg_class c ON c.oid = l.relation
-        WHERE c.relname = 'MemberMoneyExportCoverage' AND NOT l.granted AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database())`,
+      `SELECT count(DISTINCT l.pid)::int AS waiting FROM pg_locks l
+         JOIN pg_class c ON c.oid = l.relation
+         JOIN pg_stat_activity a ON a.pid = l.pid
+        WHERE c.relname = 'MemberMoneyExportCoverage' AND NOT l.granted AND a.application_name = $1
+          AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database())`,
+      [APP_NAME],
     );
     if (rows[0]!.waiting >= count) return;
     await new Promise((resolve) => setTimeout(resolve, 50));
@@ -105,7 +117,6 @@ async function untilWaitingOnCoverage(observer: Client, count: number): Promise<
 
   beforeAll(async () => {
     assertSafeRaceDbUrl(RACE_DB_URL, "Refund-note manifest race");
-    process.env.DATABASE_URL = RACE_DB_URL;
     ({ prisma: db } = await import("@/lib/prisma"));
     await cleanHistories(db, PREFIX);
     await seedHistoryFixtures(db, PREFIX);
@@ -126,6 +137,10 @@ async function untilWaitingOnCoverage(observer: Client, count: number): Promise<
       source: { kind: "BUILT", lines: [line], legacyKey: `${PREFIX}note-${key}`, door: { refundRequestId: REFUND_REQUEST_ID }, taxRendering: BASELINE_XERO_TAX_RENDERING },
     });
 
+    // The recorder's transactions run on this same client: two first attempts and exactly one retry prove the loser
+    // met the unique key and retried, rather than reading the winner's row through the ordinary precheck.
+    const transactions = vi.spyOn(db, "$transaction");
+
     // Both recorders plan and precheck while inserts into the coverage table wait; then both insert at once.
     await blocker.query("BEGIN");
     await blocker.query(`LOCK TABLE "MemberMoneyExportCoverage" IN EXCLUSIVE MODE`);
@@ -136,6 +151,8 @@ async function untilWaitingOnCoverage(observer: Client, count: number): Promise<
       await blocker.query("COMMIT");
     }
     await both;
+    expect(transactions).toHaveBeenCalledTimes(3);
+    transactions.mockRestore();
 
     const manifests = await db.memberMoneyExportManifest.findMany({
       where: { bookingId: BOOKING_ID, documentRole: "REFUND_NOTE" },
