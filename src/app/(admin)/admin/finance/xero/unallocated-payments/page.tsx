@@ -14,7 +14,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { MoneyInput } from "@/components/ui/money-input";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useActionFailure } from "@/hooks/use-action-failure";
 import { useAdminAreaEditAccess, useCanOpenAdminPath } from "@/hooks/use-admin-area-edit-access";
 import { useXeroOrgShortCode } from "@/hooks/use-xero-org-short-code";
@@ -33,6 +33,10 @@ type QueueRow = XeroCashCreditQueueRow;
 type Queue = Omit<XeroCashCreditQueue, "refreshedAt"> & { refreshedAt: string | null };
 
 const KIND_LABEL: Record<QueueRow["kind"], string> = { OVERPAYMENT: "Overpayment", PREPAYMENT: "Prepayment" };
+
+function documentAmount(cents: number, row: QueueRow, format: ClubFormat) {
+  return row.currencyCode === format.currencyCode ? formatCents(cents, format) : `${row.currencyCode} ${formatCentsPlain(cents)}`;
+}
 
 /**
  * #5204: money a contact paid the club in Xero that no invoice has taken yet.
@@ -209,6 +213,7 @@ export default function XeroUnallocatedPaymentsPage() {
           <Card>
             <CardContent className="overflow-x-auto p-0">
               <Table>
+                <TableCaption className="sr-only">Unallocated Xero overpayments and prepayments</TableCaption>
                 <TableHeader>
                   <TableRow>
                     <TableHead>Type</TableHead>
@@ -225,13 +230,9 @@ export default function XeroUnallocatedPaymentsPage() {
                       <TableCell>{KIND_LABEL[row.kind]}</TableCell>
                       <TableCell className="whitespace-nowrap">{formatStayDateOrNull(row.documentDate, format) ?? "No date"}</TableCell>
                       <TableCell className="whitespace-nowrap text-right">
-                        <span className="font-medium">{formatCents(row.remainingCents, format)}</span>
-                        {row.currencyCode !== format.currencyCode ? (
-                          // Xero holds the cents in the document's own currency.
-                          <span className="block text-xs text-warning">in {row.currencyCode}</span>
-                        ) : null}
+                        <span className="font-medium">{documentAmount(row.remainingCents, row, format)}</span>
                         {row.remainingCents !== row.totalCents ? (
-                          <span className="block text-xs text-muted-foreground">of {formatCents(row.totalCents, format)}</span>
+                          <span className="block text-xs text-muted-foreground">of {documentAmount(row.totalCents, row, format)}</span>
                         ) : null}
                       </TableCell>
                       <TableCell>
@@ -248,6 +249,7 @@ export default function XeroUnallocatedPaymentsPage() {
                             the contact's page lists it. */}
                         <a href={buildXeroContactUrl(row.xeroContactId, { shortCode })} target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">
                           Open contact in Xero
+                          <span className="sr-only"> for {row.member ? `${row.member.name}, ` : ""}{KIND_LABEL[row.kind].toLowerCase()} {row.xeroDocumentId} (opens in a new tab)</span>
                         </a>
                       </TableCell>
                       <TableCell>

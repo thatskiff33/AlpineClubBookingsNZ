@@ -21,7 +21,7 @@ const QUEUE = {
   refreshedAt: "2026-06-30T14:00:00.000Z",
   rows: [
     { id: "a", kind: "OVERPAYMENT", xeroDocumentId: "op-1", xeroContactId: "contact-1", currencyCode: "NZD", documentDate: "2026-06-20", totalCents: 20_000, remainingCents: 12_345, member: { id: "member-1", name: "Cash Credit" }, problems: [], mismatches: [], convertibleCents: 10_000, convertLimitedBy: "ALREADY_CREDIT" },
-    { id: "b", kind: "PREPAYMENT", xeroDocumentId: "pp-1", xeroContactId: "contact-2", currencyCode: "AUD", documentDate: null, totalCents: 5_000, remainingCents: 5_000, member: null, problems: [], mismatches: [], convertibleCents: 5_000, convertLimitedBy: null },
+    { id: "b", kind: "PREPAYMENT", xeroDocumentId: "pp-1", xeroContactId: "contact-2", currencyCode: "AUD", documentDate: null, totalCents: 8_000, remainingCents: 5_000, member: null, problems: [], mismatches: [], convertibleCents: 5_000, convertLimitedBy: null },
   ],
 };
 
@@ -54,9 +54,10 @@ describe("XeroUnallocatedPaymentsPage", () => {
     expect(within(second!).getByText("No member linked")).toBeInTheDocument();
     expect(within(second!).getByText("No date")).toBeInTheDocument();
     expect(within(first!).queryByText(/^in /)).not.toBeInTheDocument();
-    expect(within(second!).getByText("in AUD")).toBeInTheDocument();
-    expect(within(second!).queryByText(/^of /)).not.toBeInTheDocument();
-    expect(within(second!).getByRole("link", { name: "Open contact in Xero" })).toHaveAttribute("href", expect.stringContaining("contact-2"));
+    expect(screen.getByRole("table", { name: "Unallocated Xero overpayments and prepayments" })).toBeInTheDocument();
+    expect(within(second!).getByText("AUD 50.00")).toBeInTheDocument();
+    expect(within(second!).getByText("of AUD 80.00")).toBeInTheDocument();
+    expect(within(second!).getByRole("link", { name: /Open contact in Xero for prepayment pp-1 \(opens in a new tab\)/ })).toHaveAttribute("href", expect.stringContaining("contact-2"));
   });
 
   it("shows above the list what went wrong returning or applying a document's credit, in the stored words", async () => {
