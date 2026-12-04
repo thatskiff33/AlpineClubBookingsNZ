@@ -56,9 +56,11 @@ import {
 } from "./xero-mappings";
 import {
   applyHutFeeLineCodes,
+  hutFeeMappingLineCodes,
   resolveHutFeeLineItemCode,
   resolvePromoLineCodes,
 } from "@/lib/xero-hut-fee-line-codes";
+import { DEFAULT_HUT_FEE_ACCOUNT_CODE } from "@/lib/xero-account-mapping-keys";
 import {
   editReviewSettledShareTaskSelect,
   editReviewSettledShareTaskWhere,
@@ -95,18 +97,13 @@ export function changeFeeLineItem(
   /** The booking's tax treatment (#4632), as its document's other lines carry it. */
   taxRendering: XeroTaxRendering,
 ): LineItem {
-  const incomeCode = incomeMapping.code ?? "200";
-  const li: LineItem = {
+  return {
     description: CHANGE_FEE_LINE_DESCRIPTION,
     quantity: 1,
     unitAmount: changeFeeCents / 100,
     ...xeroLineTax(taxRendering),
+    ...hutFeeMappingLineCodes(incomeMapping),
   };
-  if (incomeMapping.itemCode) li.itemCode = incomeMapping.itemCode;
-  if (!incomeMapping.itemCode || incomeCode !== "200" || incomeMapping.codeExplicitlyConfigured) {
-    li.accountCode = incomeCode;
-  }
-  return li;
 }
 
 /** A settled review share's words: the officer's note, or the bare sentence. */
@@ -255,8 +252,8 @@ export function buildModificationDocumentLineItems(args: {
   // +1 renders the stored sign as it is (an invoice bills what was added);
   // -1 inverts it (a credit note returns what was removed).
   const orientation = document === "SUPPLEMENTARY_INVOICE" ? 1 : -1;
-  const incomeCode = context.incomeMapping.code ?? "200";
-  const refundCode = context.refundMapping.code ?? "200";
+  const incomeCode = context.incomeMapping.code ?? DEFAULT_HUT_FEE_ACCOUNT_CODE;
+  const refundCode = context.refundMapping.code ?? DEFAULT_HUT_FEE_ACCOUNT_CODE;
 
   const items: LineItem[] = lines.map((line): LineItem => {
     const base: LineItem = {

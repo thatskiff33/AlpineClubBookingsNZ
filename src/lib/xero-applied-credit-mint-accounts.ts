@@ -14,7 +14,7 @@ import { CreditType } from "@prisma/client";
 import type { LineItem } from "xero-node";
 import { xeroLineTax, type XeroTaxRendering } from "./xero-tax-rendering";
 import type { XeroTaxCategoryKey } from "./xero-tax-categories";
-import { OPENING_CREDITS_MAPPING_KEY } from "./xero-account-mapping-keys";
+import { DEFAULT_HUT_FEE_ACCOUNT_CODE, OPENING_CREDITS_MAPPING_KEY } from "./xero-account-mapping-keys";
 import type { ResolvedAccountMappingWithFallback } from "./xero-mappings";
 
 /**
@@ -138,9 +138,12 @@ export interface MintLineCoding {
 
 /**
  * Apply the pre-#2717 line-coding rule to one resolved mapping. Unchanged,
- * operand for operand: the default "200" is left OFF the line when an item code
- * carries the account and the club never chose a code of its own, so Xero takes
- * the account from the item exactly as it did before.
+ * operand for operand: the default hut-fee account is left OFF the line when an
+ * item code carries the account and the club never chose a code of its own, so
+ * Xero takes the account from the item exactly as it did before. It is the
+ * rule `hutFeeMappingLineCodes` applies; it is restated here rather than called
+ * because that module reads mappings at runtime and this one stays free of
+ * Prisma (#5703).
  *
  * THE EXEMPT LINE (#4988; owner decisions of 17 Nov 2026, `INV-PAY-162`). A
  * share is in the Exempt tax category when, and only when, the Opening Credits
@@ -155,14 +158,14 @@ export function codeMintLine(
   mapping: ResolvedAccountMappingWithFallback,
   amountCents: number,
 ): MintLineCoding {
-  const accountCode = mapping.code ?? "200";
+  const accountCode = mapping.code ?? DEFAULT_HUT_FEE_ACCOUNT_CODE;
   const coding: MintLineCoding = { amountCents };
   if (mapping.itemCode) {
     coding.itemCode = mapping.itemCode;
   }
   if (
     !mapping.itemCode ||
-    accountCode !== "200" ||
+    accountCode !== DEFAULT_HUT_FEE_ACCOUNT_CODE ||
     mapping.codeExplicitlyConfigured
   ) {
     coding.accountCode = accountCode;

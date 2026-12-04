@@ -51,6 +51,7 @@ import {
   getHutFeeSeasonType,
   getResolvedAccountMapping,
 } from "./xero-mappings";
+import { DEFAULT_HUT_FEE_ACCOUNT_CODE } from "@/lib/xero-account-mapping-keys";
 import { buildInvoiceLineItems } from "@/lib/xero-booking-invoice-lines";
 import { buildPrimaryInvoiceLines } from "@/lib/xero-primary-invoice-lines";
 import {
@@ -1385,7 +1386,7 @@ export async function updateXeroBookingInvoiceForBooking(
     getHutFeeItemCodeMap(),
     resolveXeroTaxRendering({ kind: "booking", bookingId }),
   ]);
-  const incomeCode = hutFeeMapping.code ?? "200";
+  const incomeCode = hutFeeMapping.code ?? DEFAULT_HUT_FEE_ACCOUNT_CODE;
   const checkIn = new Date(booking.checkIn);
   const checkOut = new Date(booking.checkOut);
   const nights = getStayNights(checkIn, checkOut).length;

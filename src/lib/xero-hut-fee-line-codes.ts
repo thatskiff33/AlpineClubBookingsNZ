@@ -48,9 +48,16 @@ export function resolveHutFeeLineItemCode(
     : (context.itemCode ?? null);
 }
 
-type RefundLineMapping = { itemCode?: string | null; code?: string | null; codeExplicitlyConfigured: boolean };
+type MappingLineCodes = { itemCode?: string | null; code?: string | null; codeExplicitlyConfigured: boolean };
 
-export function hutFeeRefundLineCodes(mapping: RefundLineMapping): Pick<LineItem, "itemCode" | "accountCode"> {
+/**
+ * The codes for a line coded straight from one resolved mapping: its item
+ * code, and its account or the default hut-fee account under the rule in
+ * `applyHutFeeLineCodes` (#5703). The refund and account-credit notes, the
+ * applied-credit mint, the change-fee and price-adjustment lines and the kept
+ * late-capture invoice all code a line this way.
+ */
+export function hutFeeMappingLineCodes(mapping: MappingLineCodes): Pick<LineItem, "itemCode" | "accountCode"> {
   return applyHutFeeLineCodes({}, {
     itemCode: mapping.itemCode,
     accountCode: mapping.code ?? DEFAULT_HUT_FEE_ACCOUNT_CODE,
@@ -66,10 +73,10 @@ export function hutFeeRefundLineCodes(mapping: RefundLineMapping): Pick<LineItem
 export function hutFeeRefundLine(
   description: string,
   amountCents: number,
-  mapping: RefundLineMapping,
+  mapping: MappingLineCodes,
   taxRendering: XeroTaxRendering,
 ): LineItem {
-  return hutFeeRefundLineCodedAs(description, amountCents, hutFeeRefundLineCodes(mapping), taxRendering);
+  return hutFeeRefundLineCodedAs(description, amountCents, hutFeeMappingLineCodes(mapping), taxRendering);
 }
 
 /**

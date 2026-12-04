@@ -46,6 +46,8 @@ import {
 } from "@/lib/date-only";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import { requireInstant } from "@/lib/club-time";
+import { DEFAULT_HUT_FEE_ACCOUNT_CODE } from "@/lib/xero-account-mapping-keys";
+import { applyHutFeeLineCodes } from "@/lib/xero-hut-fee-line-codes";
 import { BASELINE_XERO_TAX_RENDERING, xeroLineTax, type XeroTaxRendering } from "@/lib/xero-tax-rendering";
 import { resolveXeroTaxRendering } from "@/lib/xero-tax-anchors";
 import { xeroDocumentDateForClubToday } from "@/lib/xero-provider-dates";
@@ -188,7 +190,7 @@ function entranceFeeInvoiceIsAdoptable(
 export function buildEntranceFeeLineItem(
   categoryLabel: string,
   amountCents: number,
-  accountCode: string = "200",
+  accountCode: string = DEFAULT_HUT_FEE_ACCOUNT_CODE,
   itemCode?: string | null,
   accountCodeExplicitlyConfigured: boolean = false,
   descriptionOverride?: string | null,
@@ -211,11 +213,8 @@ export function buildEntranceFeeLineItem(
     lineItem.description = description || buildJoiningFeeNarration(categoryLabel);
   }
 
-  if (!itemCode || accountCode !== "200" || accountCodeExplicitlyConfigured) {
-    lineItem.accountCode = accountCode;
-  }
-
-  return lineItem;
+  // The hut-fee account rule; the item code it re-applies is the one set above.
+  return applyHutFeeLineCodes(lineItem, { itemCode, accountCode, accountCodeExplicitlyConfigured });
 }
 
 export async function createXeroEntranceFeeInvoice(
@@ -355,7 +354,7 @@ export async function createXeroEntranceFeeInvoice(
       tenantId,
     });
     const incomeMapping = await getResolvedAccountMapping("hutFeesIncome");
-    const incomeCode = incomeMapping.code ?? "200";
+    const incomeCode = incomeMapping.code ?? DEFAULT_HUT_FEE_ACCOUNT_CODE;
     // #4632: no charge row stands behind the fee, so its anchor is its queued
     // operation's creation, or now on a direct write, which creates one below.
     const taxRendering = await resolveXeroTaxRendering(

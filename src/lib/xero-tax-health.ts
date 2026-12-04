@@ -5,7 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { normalizeXeroAccountClass } from "@/lib/xero-account-class";
 import { MAPPING_LABELS, normalizeMappingCode } from "@/lib/xero-account-mapping-keys";
 import { readLastStoredChartOfAccounts } from "@/lib/xero-admin-cache";
-import { hutFeeRefundLineCodes } from "@/lib/xero-hut-fee-line-codes";
+import { hutFeeMappingLineCodes } from "@/lib/xero-hut-fee-line-codes";
 import { getResolvedAccountMapping } from "@/lib/xero-mappings";
 import { expenseRefundRateReason, rateRefusedOnExpenses, readRefundableTaxTypes } from "@/lib/xero-refund-expense-tax";
 import {
@@ -92,7 +92,7 @@ export async function readXeroTaxHealth(): Promise<XeroTaxHealth> {
 
 /**
  * HUT FEE REFUNDS ON AN EXPENSE ACCOUNT (#5235). Reported when the account the
- * refund line names (`hutFeeRefundLineCodes`) is an expense account in the
+ * refund line names (`hutFeeMappingLineCodes`) is an expense account in the
  * chart last stored and Xero says one of the tax codes a refund note can still
  * carry cannot be used on expenses (`readRefundableTaxTypes`: every registered
  * period refundable bookings can still anchor to, not only today's). The
@@ -117,7 +117,7 @@ async function hutFeeRefundsExpenseAccountProblem(
     getResolvedAccountMapping("hutFeeRefunds"),
     readLastStoredChartOfAccounts(),
   ]);
-  const lineAccount = normalizeMappingCode(hutFeeRefundLineCodes(mapping).accountCode);
+  const lineAccount = normalizeMappingCode(hutFeeMappingLineCodes(mapping).accountCode);
   const account = chart?.find((row) => normalizeMappingCode(row.code) === lineAccount);
   if (!lineAccount || !account || normalizeXeroAccountClass(account.class) !== "EXPENSE") return null;
   return `${MAPPING_LABELS.hutFeeRefunds} is mapped to an expense account. ${expenseRefundRateReason(rate)} Map ${MAPPING_LABELS.hutFeeRefunds} to a revenue account, or ask your accountant which account and tax rate refunds should use.`;
