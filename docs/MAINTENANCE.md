@@ -973,8 +973,8 @@ parent, with only the allowance fragments in that merge's own diff counted as
 live. A fragment counts as in the merge's diff when the merge adds, copies,
 modifies, renames or changes its type, so a merge that rewords an earlier
 fragment and keeps its entry is judged with that entry live; trimming it to
-prose or deleting it is not. A run of commits pushed straight to `main` between merges counts as one
-change. The run fails if any one change would fail alone; the output heads
+prose or deleting it is not. A run of commits pushed straight to `main`
+between merges counts as one change. The run fails if any one change would fail alone; the output heads
 each change's findings with the merge it is for, and the closing summary names
 each failed merge with a command to reproduce it. A merge that grew something
 without its own allowance stays red even if a later merge in the range shrinks

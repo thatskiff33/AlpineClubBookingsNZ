@@ -1,5 +1,14 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -8,7 +17,7 @@ import { run } from "../ci/check-file-size-budget";
 import { MAIN_PUSH_FLAG } from "../lib/budget-base-ref.mjs";
 import { ALLOWANCE_DIR } from "../lib/file-size-allowances";
 import { FUNCTION_LENGTH_LIMIT } from "../lib/function-length-ratchet";
-import { readMainPushRange } from "../lib/main-push-budget";
+import { RATCHET_SOURCE_PATHSPECS, readMainPushRange } from "../lib/main-push-budget";
 
 /**
  * A push to `main` that covers several merges (#5686).
@@ -586,5 +595,53 @@ describe("a range that cannot be read fails closed (#5686)", () => {
     expect(result.stderr).toContain(`git could not check out merge ${short(first)}`);
     expect(result.stdout).not.toContain("passes on its own");
     expect(git(repo.root, "worktree", "list").trim().split("\n")).toHaveLength(1);
+  });
+});
+
+describe("RATCHET_SOURCE_PATHSPECS", () => {
+  const REPO_ROOT = path.resolve(__dirname, "..", "..");
+  const ENTRY = "scripts/ci/check-file-size-budget.ts";
+  const LOCAL_IMPORT = /(?:\bfrom\s*|\bimport\s*\(?\s*)["'](\.{1,2}\/[^"']+)["']/g;
+
+  /** The repo-relative file a relative specifier names, as Node or TypeScript resolves it. */
+  function resolveLocal(fromFile: string, specifier: string): string {
+    const bare = path.join(path.dirname(fromFile), specifier);
+    const candidates = [
+      bare,
+      `${bare}.ts`,
+      bare.replace(/\.m?js$/, ".ts"),
+      path.join(bare, "index.ts"),
+    ];
+    const isFile = (file: string) =>
+      existsSync(path.join(REPO_ROOT, file)) && statSync(path.join(REPO_ROOT, file)).isFile();
+    const found = candidates.find(isFile);
+    if (!found) throw new Error(`${fromFile}: cannot resolve ${specifier}`);
+    return found;
+  }
+
+  function reachedFrom(entry: string): string[] {
+    const seen = new Set<string>();
+    const queue = [entry];
+    while (queue.length > 0) {
+      const file = queue.pop() as string;
+      if (seen.has(file)) continue;
+      seen.add(file);
+      const source = readFileSync(path.join(REPO_ROOT, file), "utf8");
+      for (const match of source.matchAll(LOCAL_IMPORT)) queue.push(resolveLocal(file, match[1]));
+    }
+    return [...seen].sort();
+  }
+
+  it("covers every local module the entry point reaches", () => {
+    // A helper added to the ratchets' import graph without a pathspec would let
+    // a range change the rules without the run saying so (#5699 review).
+    const reached = reachedFrom(ENTRY).filter((file) => file.startsWith("scripts/"));
+    expect(reached).toContain("scripts/lib/allowance-dir.mjs");
+    expect(reached).toContain("scripts/lib/ts-unwrap.ts");
+    // git matches the pathspecs here exactly as `readMainPushRange` does.
+    const covered = new Set(
+      git(REPO_ROOT, "ls-files", "--", ...RATCHET_SOURCE_PATHSPECS).trim().split("\n"),
+    );
+    expect(reached.filter((file) => !covered.has(file))).toEqual([]);
   });
 });

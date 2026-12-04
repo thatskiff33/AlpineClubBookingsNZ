@@ -87,8 +87,10 @@ export type MainPushRange =
 export type JudgeChange = (root: string, baseRef: string) => number;
 
 /**
- * The ratchets' own sources. A range that changes one is judged by the newest
- * commit's version of the rules for every change in it, and the run says so.
+ * The ratchets' own sources: every local module the entry point reaches. A
+ * range that changes one is judged by the newest commit's version of the rules
+ * for every change in it, and the run says so. `main-push-budget.test.ts`
+ * walks the entry point's relative imports and fails if one is missing here.
  */
 export const RATCHET_SOURCE_PATHSPECS: readonly string[] = [
   "scripts/ci/check-file-size-budget.ts",
@@ -96,6 +98,9 @@ export const RATCHET_SOURCE_PATHSPECS: readonly string[] = [
   "scripts/lib/function-length*",
   "scripts/lib/budget-*",
   "scripts/lib/main-push-budget.ts",
+  "scripts/lib/allowance-dir.*",
+  "scripts/lib/ts-unwrap.ts",
+  "scripts/lib/is-main-module.*",
 ];
 
 /** A range that could not be read or checked out, as distinct from a judgement that threw. */
