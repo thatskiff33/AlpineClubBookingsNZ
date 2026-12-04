@@ -7,7 +7,7 @@ import { providerAmountToCents } from "@/lib/money-provider-amount";
 import { getResolvedAccountMapping } from "@/lib/xero-mappings";
 import { xeroDocumentDateForClubToday } from "@/lib/xero-provider-dates";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
-import { xeroLineTax } from "@/lib/xero-tax-rendering";
+import { hutFeeRefundLine } from "@/lib/xero-hut-fee-line-codes";
 import { resolveXeroTaxRendering } from "@/lib/xero-tax-anchors";
 import { settleRefundNoteFromXero } from "@/lib/xero-refund-note-settlement";
 import { syncOrganiserExtraInvoiceCash } from "@/lib/organiser-extra-receipt";
@@ -132,7 +132,7 @@ export async function executeOrganiserExtraAdjustment(
   // #4672 review N2: the completion writes the number too, so carry it rather than blank the recorded one.
   let noteNumber = operation.xeroObjectNumber;
   if (!noteId) {
-    const account = await getResolvedAccountMapping("hutFeeRefunds");
+    const mapping = await getResolvedAccountMapping("hutFeeRefunds");
     if (!invoice.contact?.contactID) throw new Error("Organiser invoice has no Xero contact");
     const waive = payload.purpose === "waive";
     // #4632: a group place's documents carry its organiser's booking's
@@ -143,7 +143,10 @@ export async function executeOrganiserExtraAdjustment(
       () => xero.accountingApi.createCreditNotes(tenantId, { creditNotes: [{
         type: CreditNote.TypeEnum.ACCRECCREDIT, contact: { contactID: invoice.contact!.contactID }, date,
         status: CreditNote.StatusEnum.AUTHORISED, lineAmountTypes: taxRendering.lineAmountTypes, reference,
-        lineItems: [{ description: waive ? WAIVER_LINE : REFUND_LINE, quantity: 1, unitAmount: amountCents / 100, ...xeroLineTax(taxRendering), accountCode: account.code ?? "200" }],
+        lineItems: [hutFeeRefundLine(
+          waive ? WAIVER_LINE : REFUND_LINE, amountCents,
+          waive ? { ...mapping, itemCode: null } : mapping, taxRendering,
+        )],
       }] }, undefined, undefined, `${key}:credit-note`),
       { operation: "createCreditNotes", resourceType: "CREDIT_NOTE", workflow: "organiserExtraAdjustment", context: `credit organiser invoice ${extraInvoiceId}` },
     );

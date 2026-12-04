@@ -329,6 +329,11 @@ or credit note the edit raises. With an expense account, an edit that removes
 some nights and adds others therefore shows the removed nights as a cost and
 the added nights as income, not one net figure.
 
+If you set a **Hut Fee Refunds** item without choosing an account, Xero uses
+the item's account for a bank refund to a group organiser. If you choose both,
+the refund carries the item and uses your chosen account. Waiving an unpaid
+organiser extra still uses the refunds account without the item.
+
 Which is right is your treasurer's or accountant's call. Either way the credit
 note carries the same GST as the invoice it refunds. Xero decides which tax
 rates may be used on an expense account, so when a GST-registered club chooses
