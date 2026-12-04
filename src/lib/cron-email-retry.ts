@@ -636,6 +636,11 @@ export async function retryFailedEmails(): Promise<{
         to: emailLog.to,
         subject: emailLog.subject,
         html: deliveryHtml,
+        // The shared derivation every send path reads (#5717). No message this
+        // worker replays carries the add-to-calendar row today: only
+        // booking-confirmed renders it, and that template is in
+        // SENSITIVE_EMAIL_LOG_TEMPLATES, so no body is kept to retry. The
+        // census in booking-confirmed-plain-text-send.test.ts pins this call.
         text: emailPlainTextFromHtml(deliveryHtml),
         attachments,
         ...serviceTag.mailOptions,
