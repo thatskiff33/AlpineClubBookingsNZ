@@ -18,6 +18,7 @@ import { useAutoLoadOncePerOpening } from "./use-auto-load-once-per-opening"
 import {
   allHutFeeCellKeys,
   filterHutFeeRateTypes,
+  mappingsForTypes,
   HUT_FEE_FLAT_KEY,
   HUT_FEE_SEASON_TYPES,
   hutFeeCellKey,
@@ -142,11 +143,13 @@ export function MappingsPanel({
       setAccountCacheMeta(accounts.cache ?? null)
       setXeroItems(items.items ?? [])
       setItemCacheMeta(items.cache ?? null)
-      setHutFeeItemCodes(itemCodes.hutFees ?? {})
-      setSavedHutFeeItemCodes(itemCodes.hutFees ?? {})
+      const currentTypes = filterHutFeeRateTypes(membershipTypes.membershipTypes ?? [])
+      const hutFees = mappingsForTypes(itemCodes.hutFees, currentTypes)
+      setHutFeeItemCodes(hutFees)
+      setSavedHutFeeItemCodes(hutFees)
       setEntranceFeeItemCodes(toItemCodeOnly(itemCodes.entranceFees))
       setSavedEntranceFeeItemCodes(toItemCodeOnly(itemCodes.entranceFees))
-      setRateTypes(filterHutFeeRateTypes(membershipTypes.membershipTypes ?? []))
+      setRateTypes(currentTypes)
       const bookableTierSettings = (ageTierSettings.settings ?? []).filter(
         // NOT_APPLICABLE is the organisation/school classification — never a
         // hut-fee item-code column (#1440).
@@ -212,8 +215,9 @@ export function MappingsPanel({
       )
       setAccountMappings(savedAccounts)
       setSavedMappings(savedAccounts)
-      setHutFeeItemCodes(savedItemCodes.hutFees ?? {})
-      setSavedHutFeeItemCodes(savedItemCodes.hutFees ?? {})
+      const hutFees = mappingsForTypes(savedItemCodes.hutFees, rateTypes)
+      setHutFeeItemCodes(hutFees)
+      setSavedHutFeeItemCodes(hutFees)
       setEntranceFeeItemCodes(toItemCodeOnly(savedItemCodes.entranceFees))
       setSavedEntranceFeeItemCodes(toItemCodeOnly(savedItemCodes.entranceFees))
       setEditing(false)

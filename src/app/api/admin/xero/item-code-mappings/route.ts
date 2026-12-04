@@ -112,6 +112,16 @@ function buildResponseBody(rows: ItemCodeMappingRow[]) {
   return { hutFees, entranceFees };
 }
 
+async function readCurrentMappings() {
+  const rows = await prisma.xeroItemCodeMapping.findMany({ select: ITEM_CODE_MAPPING_SELECT });
+  const typeIds = [...new Set(rows.flatMap(row => row.membershipTypeId ? [row.membershipTypeId] : []))];
+  const types = typeIds.length ? await prisma.membershipType.findMany({
+    where: { id: { in: typeIds } }, select: { id: true },
+  }) : [];
+  const liveIds = new Set(types.map(type => type.id));
+  return buildResponseBody(rows.filter(row => !row.membershipTypeId || liveIds.has(row.membershipTypeId)));
+}
+
 /**
  * GET /api/admin/xero/item-code-mappings
  * Returns all granular Xero item code mappings grouped by category. Hut-fee
@@ -123,10 +133,7 @@ export async function GET() {
   });
   if (!guard.ok) return guard.response;
   try {
-    const rows = await prisma.xeroItemCodeMapping.findMany({
-      select: ITEM_CODE_MAPPING_SELECT,
-    });
-    return NextResponse.json(buildResponseBody(rows));
+    return NextResponse.json(await readCurrentMappings());
   } catch (error) {
     logger.error({ err: error }, "Failed to fetch item code mappings");
     return NextResponse.json({ error: "Failed to fetch item code mappings" }, { status: 500 });
@@ -199,6 +206,7 @@ export async function PUT(request: NextRequest) {
   // Parse + validate every hut-fee key BEFORE any write, so a bad payload
   // never half-applies.
   const hutFeeWrites: Array<{
+    compositeKey: string;
     key: HutFeeKeyParts;
     value: { itemCode: string } | null;
   }> = [];
@@ -224,9 +232,10 @@ export async function PUT(request: NextRequest) {
       );
     }
     seenHutFeeCells.add(cell);
-    hutFeeWrites.push({ key, value });
+    hutFeeWrites.push({ compositeKey, key, value });
   }
 
+  const skippedKeys = new Set<string>();
   try {
     // Referenced membership types must exist and must own hut rate rows: every
     // MEMBER_RATE type plus the two the engine resolves BY KEY (NON_MEMBER,
@@ -241,9 +250,17 @@ export async function PUT(request: NextRequest) {
         select: { id: true, key: true, name: true, bookingBehavior: true },
       });
       const typeById = new Map(types.map((type) => [type.id, type]));
-      for (const id of referencedTypeIds) {
+      const missing = referencedTypeIds.filter(id => !typeById.has(id));
+      const orphans = missing.length ? buildResponseBody(await prisma.xeroItemCodeMapping.findMany({
+        where: { category: "HUT_FEE", membershipTypeId: { in: missing } }, select: ITEM_CODE_MAPPING_SELECT,
+      })).hutFees : {};
+      for (const { compositeKey, key: { membershipTypeId: id }, value } of hutFeeWrites) {
         const type = typeById.get(id);
         if (!type) {
+          if (value && orphans[compositeKey]?.itemCode === value.itemCode) {
+            skippedKeys.add(compositeKey);
+            continue;
+          }
           return NextResponse.json(
             { error: `Unknown membership type: ${id}` },
             { status: 400 }
@@ -262,7 +279,8 @@ export async function PUT(request: NextRequest) {
     // (NULL-ageTier) cell cannot use a compound-unique selector with null, so
     // it does an app-side find-then-write — races are backstopped by the
     // raw-SQL HUT_FEE flat partial unique index (P2002 -> friendly 400 below).
-    for (const { key, value } of hutFeeWrites) {
+    for (const { compositeKey, key, value } of hutFeeWrites) {
+      if (skippedKeys.has(compositeKey)) continue;
       const { membershipTypeId, seasonType, ageTier } = key;
       if (value === null) {
         await prisma.xeroItemCodeMapping.deleteMany({
@@ -364,10 +382,7 @@ export async function PUT(request: NextRequest) {
     });
 
     // Return the full updated set (reuse GET logic)
-    const rows = await prisma.xeroItemCodeMapping.findMany({
-      select: ITEM_CODE_MAPPING_SELECT,
-    });
-    return NextResponse.json(buildResponseBody(rows));
+    return NextResponse.json(await readCurrentMappings());
   } catch (error) {
     if (isPrismaKnownUniqueConstraintError(error)) {
       return NextResponse.json(

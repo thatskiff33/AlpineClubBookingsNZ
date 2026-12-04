@@ -9,6 +9,12 @@
  */
 
 import { selectTypesRequiringHutRates } from "@/lib/membership-type-rate-coverage";
+import type { HutFeeMap } from "./types";
+
+export function mappingsForTypes(mappings: HutFeeMap = {}, types: readonly { id: string }[]): HutFeeMap {
+  const ids = new Set(types.map(type => type.id));
+  return Object.fromEntries(Object.entries(mappings).filter(([key]) => ids.has(key.split("_", 1)[0])));
+}
 
 export const HUT_FEE_FLAT_KEY = "FLAT";
 export const HUT_FEE_SEASON_TYPES = ["WINTER", "SUMMER"] as const;

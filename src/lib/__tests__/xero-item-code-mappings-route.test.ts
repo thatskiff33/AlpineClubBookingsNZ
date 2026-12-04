@@ -365,6 +365,7 @@ describe("Xero item-code mappings route", () => {
         amountCents: null,
       },
       // Residual un-keyed legacy row (no membershipTypeId): hidden.
+      { category: "HUT_FEE", membershipTypeId: "deleted", seasonType: "WINTER", ageTier: null, itemCode: "OLD" },
       {
         category: "HUT_FEE",
         membershipTypeId: null,
@@ -543,6 +544,19 @@ describe("Xero item-code mappings route", () => {
     expect(mockPrisma.xeroItemCodeMapping.upsert).not.toHaveBeenCalled();
     expect(mockPrisma.xeroItemCodeMapping.create).not.toHaveBeenCalled();
     expect(mockPrisma.xeroItemCodeMapping.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it("saves live changes without rewriting a deleted type's echoed cell", async () => {
+    mockPrisma.xeroItemCodeMapping.findMany.mockResolvedValue([
+      { category: "HUT_FEE", membershipTypeId: "deleted", seasonType: "WINTER", ageTier: null, itemCode: "OLD" },
+    ]);
+    const res = await putItemCodeMappings(makePutRequest({
+      hutFees: { deleted_WINTER_FLAT: { itemCode: "OLD" }, [`${FULL_TYPE.id}_WINTER_ADULT`]: { itemCode: "NEW" } },
+    }));
+    expect(res.status).toBe(200);
+    expect((await res.json()).hutFees).not.toHaveProperty("deleted_WINTER_FLAT");
+    expect(mockPrisma.xeroItemCodeMapping.upsert).toHaveBeenCalledTimes(1);
+    expect(mockPrisma.xeroItemCodeMapping.create).not.toHaveBeenCalled();
   });
 
   it("PUT rejects an unknown membership type with a friendly 400 and writes nothing", async () => {

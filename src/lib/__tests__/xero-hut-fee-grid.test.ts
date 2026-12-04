@@ -2,12 +2,19 @@ import { describe, expect, it } from "vitest";
 import {
   allHutFeeCellKeys,
   filterHutFeeRateTypes,
+  mappingsForTypes,
   HUT_FEE_FLAT_KEY,
   hutFeeCellKey,
   hutFeeCellsForType,
 } from "@/app/(admin)/admin/finance/xero/_components/hut-fee-grid";
 
 const TIERS = ["INFANT", "CHILD", "YOUTH", "ADULT"] as const;
+
+it("keeps only current rows in the form's save payload", () => {
+  const cell = { itemCode: "SHARED" };
+  expect(mappingsForTypes({ a_SUMMER_FLAT: cell, ab_SUMMER_FLAT: cell }, [{ id: "a" }]))
+    .toEqual({ a_SUMMER_FLAT: cell });
+});
 
 const full = {
   id: "type-full",
