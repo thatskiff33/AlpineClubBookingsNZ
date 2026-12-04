@@ -1,0 +1,2 @@
+- **One PDF-library dependency moves to its fixed version, so the dependency audit passes again (#5695).**
+  `dompurify` goes from 3.4.17 to 3.5.0, which fixes a high advisory (GHSA-hrxw-jjj6-2g2j) and a moderate one (GHSA-qm7q-q8h9-jg8q), both about its `SAFE_FOR_TEMPLATES` option. It arrives only as an optional part of `jspdf`, the library behind the report and invoice PDFs. The app does not use that part, so nothing a member or officer does was exposed, and nothing changes on screen.
