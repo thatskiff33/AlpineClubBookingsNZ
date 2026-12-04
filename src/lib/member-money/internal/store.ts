@@ -9,6 +9,7 @@ import type {
   Prisma,
 } from "@prisma/client";
 import { MAX_INTEGER_CENTS } from "../../money-input";
+import { isPrismaKnownUniqueConstraintError } from "../../prisma-known-errors";
 import { capProblem } from "./cap-problems";
 import { applicationRoleOf, sameApplicationDebtor, memberMoneyConservationProblems, memberMoneyApplicationTotals, refundFamilyKey, type ApplicationState } from "./application-state";
 import { lockMemberMoneyPayment, readMemberMoneyApplicationState } from "./application-read";
@@ -593,6 +594,23 @@ export async function isCoverableConflict(db: Db, role: MemberMoneyExportDocumen
     select: { id: true },
   });
   return successor === null;
+}
+
+/**
+ * Run a manifest's short transaction, and once more if a COVERED plan lost the
+ * race for its unique coverage key (P2002). The loser rolled back whole, so it
+ * would be left with no manifest; the fresh transaction's precheck sees the
+ * winner and records CONFLICT `ALREADY_COVERED` (#5537, #5553). A second P2002
+ * is the caller's to log. `plannedCover` is read after the attempt fails, so a
+ * plan made inside the transaction can report itself.
+ */
+export async function retryLostCoverageRace<T>(attempt: () => Promise<T>, plannedCover: () => boolean): Promise<T> {
+  try {
+    return await attempt();
+  } catch (error) {
+    if (!plannedCover() || !isPrismaKnownUniqueConstraintError(error)) throw error;
+    return attempt();
+  }
 }
 
 /**

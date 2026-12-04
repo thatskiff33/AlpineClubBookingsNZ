@@ -8,7 +8,7 @@ import type { XeroTaxRendering } from "../../xero-tax-rendering";
 import { planModificationCreditNote, type ModificationCreditNoteAnchor, type ModificationCreditNotePlan } from "./modification-credit-note-plan";
 import { readItemisedShareSliceEvents, readReviewClosure, readSupplementarySliceEvent } from "./supplementary-invoice-manifest";
 import type { SliceEvent } from "./supplementary-invoice-plan";
-import { writeExportManifest } from "./store";
+import { retryLostCoverageRace, writeExportManifest } from "./store";
 
 /**
  * AN EDIT'S CREDIT NOTE'S EXPORT MANIFEST, FOR THE SENDER (#4525, Ledger M13;
@@ -24,8 +24,9 @@ import { writeExportManifest } from "./store";
  * does (`refund-note-manifest.ts`): a second note for the same reduction never
  * returns it twice. The unique coverage key is the last word: a COVERED
  * note that loses a race to it (P2002) retries once in a fresh transaction, so
- * its precheck sees the winner and it records `ALREADY_COVERED`; a second P2002
- * is logged and swallowed.
+ * its precheck sees the winner and it records `ALREADY_COVERED`
+ * (`retryLostCoverageRace`, shared with the refund note since #5553); a second
+ * P2002 is logged and swallowed.
  *
  * No advisory lock: the manifest changes no booking status, capacity or
  * settlement money, so it joins neither `pg_advisory_xact_lock(1)` nor the
@@ -116,17 +117,7 @@ export async function recordModificationCreditNoteManifest(input: {
       });
       return { plan: settled, result: written };
     });
-    let recorded: Awaited<ReturnType<typeof record>>;
-    try {
-      recorded = await record();
-    } catch (error) {
-      // A COVERED plan that lost the race for its slice rolled back whole. Once
-      // more, in a fresh transaction: the precheck now sees the winner and the
-      // note records ALREADY_COVERED, so it is never left with no manifest.
-      if (built.outcome !== "COVERED" || !isPrismaKnownUniqueConstraintError(error)) throw error;
-      recorded = await record();
-    }
-    const { plan, result } = recorded;
+    const { plan, result } = await retryLostCoverageRace(record, () => built.outcome === "COVERED");
     if (plan.outcome === "CONFLICT" && result === "WRITTEN") {
       const message = plan.reason === "ALREADY_COVERED"
         ? "Another edit credit note already returns this slice; this note's manifest records a conflict with no coverage and the note still sent"

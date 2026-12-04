@@ -15,7 +15,7 @@ import { appliedObligationsOfEvents, cardRefundAppliedObligations } from "./refu
 import { planFailedLaterRefundReversal, planRefundNote, type RefundExportComponent, type RefundExportPlan, type RefundExportProblem } from "./refund-note-plan";
 import { planRefundNotePayment } from "./refund-payment-plan";
 import type { XeroTaxRendering } from "../../xero-tax-rendering";
-import { writeExportManifest } from "./store";
+import { retryLostCoverageRace, writeExportManifest } from "./store";
 
 /**
  * A REFUND NOTE'S, ITS PAYMENT'S AND A FAILED-LATER REFUND REVERSAL'S EXPORT
@@ -234,10 +234,9 @@ async function recordSafely(role: MemberMoneyExportDocumentRole, context: Record
 }
 
 /**
- * Plan and write one manifest in a short transaction of its own. A COVERED plan
- * that lost the race for its coverage key rolled back whole, leaving the
- * document with no manifest: once more, in a fresh transaction, the precheck
- * now sees the winner and the document records `ALREADY_COVERED` (#5553).
+ * Plan and write one manifest in a short transaction of its own, planned afresh
+ * in a second one if a COVERED plan lost the race for its coverage key
+ * (`retryLostCoverageRace`, #5553).
  */
 async function recordInOwnTransaction(input: {
   role: MemberMoneyExportDocumentRole;
@@ -251,12 +250,7 @@ async function recordInOwnTransaction(input: {
     plannedCover = plan.outcome === "COVERED";
     return writeRefundExportManifest(tx, { role: input.role, bookingId: input.bookingId, providerObjectId: input.providerObjectId, plan });
   });
-  try {
-    return await attempt();
-  } catch (error) {
-    if (!plannedCover || !isPrismaKnownUniqueConstraintError(error)) throw error;
-    return attempt();
-  }
+  return retryLostCoverageRace(attempt, () => plannedCover);
 }
 
 function logOutcome(role: MemberMoneyExportDocumentRole, context: Record<string, unknown>, written: Awaited<ReturnType<typeof writeRefundExportManifest>>) {
