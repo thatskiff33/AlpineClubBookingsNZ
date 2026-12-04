@@ -29,11 +29,6 @@ export const XERO_CRON_TASKS = [
 
 export type XeroCronTask = (typeof XERO_CRON_TASKS)[number];
 
-export const XERO_CREDIT_JOB_TIMES = {
-  "credit-sync": { schedule: "45 2 * * *", localTime: "02:45" },
-  "cash-credits": { schedule: "50 2 * * *", localTime: "02:50" },
-} as const;
-
 export const XERO_CRON_JOB_NAMES = {
   memberships: "xero-membership-refresh",
   outbox: "xero-outbox",
@@ -49,3 +44,10 @@ export const XERO_CRON_JOB_NAMES = {
   "credit-note-mirror": "xero-credit-note-outside-spend-mirror",
   "cash-credits": "xero-cash-credit-refresh",
 } as const satisfies Record<XeroCronTask, string>;
+
+/**
+ * #5359: the cash-credit refresh's own daily slot, five minutes after the
+ * credit-sync check's 02:45. The scheduler, its Sentry monitor and admin cron
+ * health all read it from here.
+ */
+export const XERO_CASH_CREDIT_REFRESH_CRON_SCHEDULE = "50 2 * * *";

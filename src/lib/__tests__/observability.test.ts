@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { APP_VERSION_ENV_VAR, getAppVersion } from "@/lib/app-version";
+import { XERO_CASH_CREDIT_REFRESH_CRON_SCHEDULE } from "@/lib/xero-cron-jobs";
 import {
   BOOKING_MONEY_CENSUS_CRON_SCHEDULE,
   BOOKING_MONEY_CENSUS_JOB_NAME,
@@ -142,11 +143,10 @@ vi.mock("@/lib/xero-waiting-invoice-reaper", () => ({
     paymentsCycleTasks.reapStaleWaitingPaymentXeroOutboxOperations,
 }));
 
-const xeroCron = vi.hoisted(() => ({ runXeroCronTaskList: vi.fn() }));
+const xeroCron = vi.hoisted(() => ({ runXeroCronTasks: vi.fn() }));
 vi.mock("@/lib/xero-cron-runner", () => xeroCron);
 
 vi.mock("@sentry/nextjs", () => ({
-  withMonitor: vi.fn((_slug: string, run: () => Promise<void>) => run()),
   captureCheckIn: vi.fn(() => "check-in-id"),
   captureException: vi.fn(),
   init: vi.fn(),
@@ -417,19 +417,36 @@ describe("OBS-03: cron job run recording", { timeout: 30_000 }, () => {
     resetInstrumentationEnv();
   });
 
-  it("checks in each scheduled Xero credit task under its own monitor", async () => {
+  // #5359: a failed or slow refresh used to alert as the credit-sync check.
+  it("runs the Xero cash-credit refresh in its own 02:50 slot and checks in under its own monitor", async () => {
     await registerCronJobs();
     const sentry = await import("@sentry/nextjs");
-    for (const [schedule, task, slug] of [
-      ["45 2 * * *", "credit-sync", "xero-credit-sync-check"],
-      ["50 2 * * *", "cash-credits", "xero-cash-credit-refresh"],
-    ]) {
-      const job = scheduledCronJobs.find((entry) => entry.expression === schedule);
-      expect(job).toBeDefined();
-      await job!.callback();
-      expect(sentry.withMonitor).toHaveBeenLastCalledWith(slug, expect.any(Function), expect.objectContaining({ schedule: { type: "crontab", value: schedule } }));
-      expect(xeroCron.runXeroCronTaskList).toHaveBeenLastCalledWith([task], { taskLabel: task });
-    }
+    const jobAt = (schedule: string) => scheduledCronJobs.find((job) => job.expression === schedule);
+    const checkIns = () =>
+      vi.mocked(sentry.captureCheckIn).mock.calls.map(([checkIn]) => [checkIn.monitorSlug, checkIn.status]);
+    expect(XERO_CASH_CREDIT_REFRESH_CRON_SCHEDULE).toBe("50 2 * * *");
+
+    xeroCron.runXeroCronTasks.mockResolvedValueOnce({ creditSyncCheck: { skipped: true } });
+    await jobAt("45 2 * * *")!.callback();
+    expect(xeroCron.runXeroCronTasks.mock.calls).toEqual([["credit-sync"]]);
+    expect(checkIns()).toEqual([
+      ["xero-credit-sync-check", "in_progress"],
+      ["xero-credit-sync-check", "ok"],
+    ]);
+
+    vi.mocked(sentry.captureCheckIn).mockClear();
+    xeroCron.runXeroCronTasks.mockClear();
+    xeroCron.runXeroCronTasks.mockRejectedValueOnce(new Error("Xero page 2 failed"));
+    await jobAt(XERO_CASH_CREDIT_REFRESH_CRON_SCHEDULE)!.callback();
+    expect(xeroCron.runXeroCronTasks.mock.calls).toEqual([["cash-credits"]]);
+    expect(checkIns()).toEqual([
+      ["xero-cash-credit-refresh", "in_progress"],
+      ["xero-cash-credit-refresh", "error"],
+    ]);
+    expect(sentry.captureCheckIn).toHaveBeenCalledWith(
+      { monitorSlug: "xero-cash-credit-refresh", status: "in_progress" },
+      expect.objectContaining({ schedule: { type: "crontab", value: "50 2 * * *" } }),
+    );
   });
 
   it("records draft cleanup success summaries", async () => {
