@@ -313,9 +313,10 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
       // The row closes on the card payment the first pass sent, kept on the row through the give-back.
       expect(await fullRow(invoiceRow)).toMatchObject({ status: "SUCCEEDED", xeroObjectId: invoiceId, responsePayload: { payment: { paymentID: paid[0]!.paymentID } } });
       expect(await links(paymentId, "PRIMARY_INVOICE")).toEqual([expect.objectContaining({ xeroObjectId: invoiceId })]);
-      // A known gap, pinned as it stands (runtime unchanged here): the row closes with no INVOICE_PAYMENT link for that
-      // card payment. Only the first run's final completion writes the link (`createXeroInvoiceForBooking`'s
+      // Known gap, #5721, pinned as it stands (runtime unchanged here): the row closes with no INVOICE_PAYMENT link for
+      // that card payment. Only the first run's final completion writes the link (`createXeroInvoiceForBooking`'s
       // `extraLinks`), that run threw at the allocation before it, and the replay that closes the row writes none.
+      // When #5721 is fixed this assertion changes to expect the one link.
       expect(await links(paymentId, "INVOICE_PAYMENT")).toEqual([]);
       expect([await allocations("SUCCEEDED"), await allocations("FAILED")]).toEqual([1, 1]);
       // The first pass's refused allocation row stays FAILED, but the failures panel reads it as repaired, not active.

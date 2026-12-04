@@ -149,9 +149,9 @@ import { clubFormatValues } from "@/lib/club-format-server";
  * the classification rather than an accident of which queue types happen to
  * re-drive safely today: only a refusal raised before `fn()` ran is returned to
  * PENDING; every attempted failure — including a Xero-returned 429/day — keeps
- * the replayable FAILED path. A pre-HTTP refusal sent nothing, so there is no
- * invoice, credit note or allocation to duplicate and no provider-side state for
- * a re-drive to collide with, whatever the queue type. `XeroTransientOutageError`
+ * the replayable FAILED path. On a pre-HTTP refusal the refused call sent
+ * nothing, so it left no invoice, credit note or allocation to duplicate and no
+ * provider-side state for a re-drive to collide with, whatever the queue type. `XeroTransientOutageError`
  * has only the pre-HTTP construction site, but is marked and checked the same
  * way for symmetry and to stay safe if a post-HTTP use is ever added.
  *
