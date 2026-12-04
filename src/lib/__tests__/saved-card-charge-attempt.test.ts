@@ -1853,8 +1853,21 @@ describe("ledgerStatusForPaymentIntent / describeUnsettledPaymentIntent", () => 
     ["a guarded update that matched no row", { kind: "not-ours", statusFound: "CONFIRMED" }, 'The booking was left as it is: its status is "Confirmed (Unpaid)".'],
     ["a booking that is gone", { kind: "not-ours", statusFound: null }, "The booking could not be found."],
   ] as const)("says what the release found for %s, never that the booking is pending or stays confirmed", (_label, release, found) => {
-    const text = describeUnsettledPaymentIntent("processing", release);
-    expect(text).toBe(`Stripe reported the payment as "processing". ${found}`);
+    const text = describeUnsettledPaymentIntent("requires_action", release);
+    expect(text).toBe(`Stripe reported the payment as "requires_action". ${found}`);
     expect(text).not.toMatch(/was returned to pending|stays pending|stays confirmed/i);
+  });
+
+  // #5346 review: recovery skips an aggregate an earlier release left
+  // PROCESSING, so a deferred "processing" answer says the booking stays unpaid
+  // until Stripe reports, and promises neither pending nor confirmed.
+  it("adds the processing sentence to a deferred release only", () => {
+    expect(describeUnsettledPaymentIntent("processing", { kind: "deferred" })).toBe(
+      'Stripe reported the payment as "processing". The booking could not be returned to pending just now. The next scheduled pending-booking run, within a few hours, checks the payment and may charge the saved card again, so the booking may then be paid rather than pending — check it again then. If Stripe is still processing it then, the booking stays unpaid until Stripe reports the outcome.',
+    );
+    expect(describeUnsettledPaymentIntent("processing", { kind: "not-ours", statusFound: "PAID" })).toBe(
+      'Stripe reported the payment as "processing". The booking was already paid.',
+    );
+    expect(describeUnsettledPaymentIntent("requires_action", { kind: "deferred" })).not.toContain("If Stripe is still processing");
   });
 });

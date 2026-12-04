@@ -3,6 +3,7 @@
 // to keep it under its size ceiling (#5145). The schema and the overbooked-night
 // reader moved verbatim; `lockedClaimRefusalBody` is the 409 body both locked
 // branches (the $0 confirm and the charge claim) used to spell out in full.
+import { BookingStatus } from "@prisma/client";
 import { z } from "zod";
 
 import type { NightAvailability } from "@/lib/capacity";
@@ -47,7 +48,17 @@ export function lockedClaimRefusalBody(refusal: {
   };
 }
 
-export const chargeFailedMessage = (release: SavedCardReleaseOutcome): string =>
-  release.kind === "released"
-    ? "The card charge failed; the booking was returned to pending and admins have been alerted."
-    : `The card charge failed and admins have been alerted. ${describeUnreleasedClaim(release)}`;
+/**
+ * The 502 when the charge threw. A booking the release found PAID was settled
+ * by the webhook, so a charge that threw without an answer (a dropped
+ * connection) may have captured: "failed" would be untrue there (#5346).
+ */
+export function chargeFailedMessage(release: SavedCardReleaseOutcome): string {
+  if (release.kind === "released") {
+    return "The card charge failed; the booking was returned to pending and admins have been alerted.";
+  }
+  if (release.kind === "not-ours" && release.statusFound === BookingStatus.PAID) {
+    return "The card charge returned an error, but the booking is already paid; admins have been alerted.";
+  }
+  return `The card charge failed and admins have been alerted. ${describeUnreleasedClaim(release)}`;
+}

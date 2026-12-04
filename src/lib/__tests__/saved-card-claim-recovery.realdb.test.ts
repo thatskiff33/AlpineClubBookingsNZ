@@ -362,6 +362,8 @@ const AN_HOUR = 60 * 60 * 1000;
     // #5346: the PROCESSING write shares the release's transaction, so a lost
     // release rolls it back and the attempt row is still PENDING. Recovery does
     // not skip it, so the answer must not promise the booking stays confirmed.
+    // (A replayed attempt's PROCESSING aggregate is skipped, so the processing
+    // sentence promises only that the booking stays unpaid.)
     it("a processing answer whose release loses both attempts promises nothing recovery can break: the attempt row is still PENDING and the claim is recovered", async () => {
       stripeRaceHooks.charge = async () => ({ id: `${INTENT_PREFIX}processing`, status: "processing", amount: PRICE_CENTS, payment_method: CARD });
       const claims = await import("@/lib/saved-card-charge-claim");
@@ -379,7 +381,7 @@ const AN_HOUR = 60 * 60 * 1000;
         expect(response.status).toBe(409);
         const { error } = await response.json();
         expect(error).toBe(
-          'Stripe reported the payment as "processing". The booking could not be returned to pending just now. The next scheduled pending-booking run, within a few hours, checks the payment and may charge the saved card again, so the booking may then be paid rather than pending — check it again then.',
+          'Stripe reported the payment as "processing". The booking could not be returned to pending just now. The next scheduled pending-booking run, within a few hours, checks the payment and may charge the saved card again, so the booking may then be paid rather than pending — check it again then. If Stripe is still processing it then, the booking stays unpaid until Stripe reports the outcome.',
         );
         expect(error).not.toMatch(/stays confirmed|stays pending|until the payment finishes/i);
         expect(release).toHaveBeenCalledTimes(2);

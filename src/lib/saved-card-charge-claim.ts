@@ -49,6 +49,10 @@ const RELEASE_RETRY_DELAY_MS = 250;
  * `SAVED_CARD_CLAIM_RECOVERY_AGE_MS`. That run hands the booking back and the
  * same run's pending pass charges it again by replaying the attempt, so this
  * promises neither "pending" nor "confirmed": the officer may find it paid.
+ * Recovery skips a payment whose aggregate an earlier committed release left
+ * PROCESSING (`RECOVERABLE_CLAIM_PAYMENT_STATUSES`), so for a "processing"
+ * answer `describeUnsettledPaymentIntent` adds that the booking stays unpaid
+ * until Stripe reports the outcome.
  */
 export const SAVED_CARD_CLAIM_RELEASE_DEFERRED_NOTICE =
   "The booking could not be returned to pending just now. The next scheduled pending-booking run, within a few hours, checks the payment and may charge the saved card again, so the booking may then be paid rather than pending — check it again then.";

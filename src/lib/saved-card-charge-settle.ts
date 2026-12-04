@@ -88,15 +88,24 @@ export function ledgerStatusForPaymentIntent(
  * only of a booking this release handed back; any other outcome (#5346) gets
  * what Stripe answered and what the release found instead. That holds for
  * "processing" too: a release that lost rolled back the PROCESSING write made
- * inside it, so the attempt row is still PENDING and recovery may hand the
- * booking back and replay the charge while the intent is still processing.
+ * inside it, so the rows keep whatever an earlier committed release wrote. A
+ * fresh attempt's row and its aggregate are still PENDING, and recovery hands
+ * the booking back and replays the charge while the intent may still be
+ * processing; a replayed attempt's aggregate is already PROCESSING, which
+ * recovery skips (`INV-PAY-158`), so the booking stays CONFIRMED with its
+ * marker until the webhook settles it. Neither leaves the booking paid while
+ * Stripe is processing, so the deferred "processing" sentence promises only
+ * that it stays unpaid.
  */
 export function describeUnsettledPaymentIntent(
   status: Stripe.PaymentIntent.Status,
   release: SavedCardReleaseOutcome,
 ): string {
   if (release.kind !== "released") {
-    return `Stripe reported the payment as "${status}". ${describeUnreleasedClaim(release)}`;
+    const unreleased = `Stripe reported the payment as "${status}". ${describeUnreleasedClaim(release)}`;
+    return status === "processing" && release.kind === "deferred"
+      ? `${unreleased} If Stripe is still processing it then, the booking stays unpaid until Stripe reports the outcome.`
+      : unreleased;
   }
   switch (status) {
     case "requires_action":
