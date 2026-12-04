@@ -978,6 +978,7 @@ describe("POST /api/payments/charge-saved-method", () => {
       const response = await POST(makeRequest());
 
       expect(response.status).toBe(409);
+      expect((await response.json()).error).toBe('Stripe reported the payment as "processing". The booking was already paid.');
       // The settle was attempted under the release's locks, with the unresolved guard...
       expect(settleCall("pi_race")?.[0].where).toEqual({ id: ATTEMPT_ROW_ID, status: { in: ["PENDING", "PROCESSING"] } });
       // ...and refused, so no reconcile ran and the claim was NOT handed back
@@ -1431,11 +1432,9 @@ describe("POST /api/payments/charge-saved-method", () => {
       expect(response.headers.get("Retry-After")).toBeNull();
       const body = await response.json();
       expect(JSON.stringify(body)).not.toContain(TRANSACTION_CONTENDED_CODE);
-      // #5279: the booking is still CONFIRMED, so it is not called pending; the
-      // answer says the job's recovery returns it automatically.
       expect(body.error).not.toMatch(/stays pending/);
       expect(body.error).toContain(SAVED_CARD_CLAIM_RELEASE_DEFERRED_NOTICE);
-      expect(SAVED_CARD_CLAIM_RELEASE_DEFERRED_NOTICE).toMatch(/returns it to pending automatically/);
+      expect(body.error).toContain("check or retry the charge");
       expect(mockPrismaTransaction).toHaveBeenCalledTimes(3);
       expect(releaseCall()).toBeUndefined();
       expect(mockCreateAuditLog).toHaveBeenCalledWith(

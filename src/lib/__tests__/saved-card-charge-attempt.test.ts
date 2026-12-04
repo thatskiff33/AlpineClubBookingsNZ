@@ -302,7 +302,6 @@ const {
   ledgerStatusForPaymentIntent,
   settleSavedCardChargeAttempt,
 } = await import("../saved-card-charge-settle");
-const { SAVED_CARD_CLAIM_RELEASE_DEFERRED_NOTICE } = await import("../saved-card-charge-claim");
 
 const tx = ledger as unknown as Prisma.TransactionClient;
 const BOOKING = "bk_1";
@@ -1834,22 +1833,19 @@ describe("ledgerStatusForPaymentIntent / describeUnsettledPaymentIntent", () => 
   });
 
   it("describes each non-captured status in plain English, naming the status it does not know", () => {
-    expect(describeUnsettledPaymentIntent("requires_action")).toContain("3D Secure");
-    expect(describeUnsettledPaymentIntent("processing")).toContain("still being processed");
-    expect(describeUnsettledPaymentIntent("canceled")).toContain("cancelled");
-    expect(describeUnsettledPaymentIntent("requires_payment_method")).toContain("failed at the card issuer");
-    expect(describeUnsettledPaymentIntent("requires_capture")).toContain('"requires_capture"');
+    expect(describeUnsettledPaymentIntent("requires_action", { kind: "released" })).toContain("3D Secure");
+    expect(describeUnsettledPaymentIntent("processing", { kind: "released" })).toContain("still being processed");
+    expect(describeUnsettledPaymentIntent("canceled", { kind: "released" })).toContain("cancelled");
+    expect(describeUnsettledPaymentIntent("requires_payment_method", { kind: "released" })).toContain("failed at the card issuer");
+    expect(describeUnsettledPaymentIntent("requires_capture", { kind: "released" })).toContain('"requires_capture"');
   });
 
-  it("#5279: a processing payment whose release lost is not promised a return to pending — it may yet be paid", () => {
-    const text = describeUnsettledPaymentIntent("processing", { claimReleased: false });
-    expect(text).toBe(
-      "The charge is still being processed by the card network, and the booking could not be returned to pending just now. It stays confirmed until the payment finishes: if it succeeds the booking is paid; if it fails, the next scheduled pending-booking run returns it to pending automatically."
+  it("reports the observed booking status without claiming the guarded release changed it", () => {
+    expect(describeUnsettledPaymentIntent("processing", { kind: "not-ours", statusFound: "CONFIRMED" })).toContain(
+      "The release found the booking marked Confirmed (Unpaid) and left it unchanged."
     );
-    expect(text).not.toContain(SAVED_CARD_CLAIM_RELEASE_DEFERRED_NOTICE);
-    // Other statuses after a lost release keep the general deferred notice.
-    expect(describeUnsettledPaymentIntent("requires_action", { claimReleased: false })).toContain(
-      SAVED_CARD_CLAIM_RELEASE_DEFERRED_NOTICE
+    expect(describeUnsettledPaymentIntent("processing", { kind: "not-ours", statusFound: null })).toContain(
+      "The booking could not be found."
     );
   });
 });

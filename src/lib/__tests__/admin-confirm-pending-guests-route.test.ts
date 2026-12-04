@@ -831,6 +831,17 @@ describe("POST /api/admin/bookings/[id]/confirm-pending-guests", () => {
     expect(mocks.sendConfirmedEmail).not.toHaveBeenCalled();
   });
 
+  it("reports an already paid booking when the charge throws but the webhook won the release race", async () => {
+    primeBooking(makeBooking(), "PAID");
+    mocks.chargePaymentMethod.mockRejectedValue(new Error("card_declined"));
+
+    const response = await POST(makeRequest(), { params });
+
+    expect(response.status).toBe(502);
+    expect((await response.json()).error).toBe("The card charge failed and admins have been alerted. The booking was already paid.");
+    expect(releaseCall()).toBeUndefined();
+  });
+
   it("releases the claim and alerts when the Stripe charge itself fails (#1418)", async () => {
     primeBooking(makeBooking());
     mocks.chargePaymentMethod.mockRejectedValue(new Error("card_declined"));
@@ -893,12 +904,10 @@ describe("POST /api/admin/bookings/[id]/confirm-pending-guests", () => {
     const body = await res.json();
 
     expect(res.status).toBe(502);
-    // #5279: the booking is still CONFIRMED, so the officer is not told it was
-    // returned to pending — only that the job's recovery will return it.
     expect(body.error).toMatch(/^The card charge failed/);
     expect(body.error).not.toMatch(/was returned to pending/);
     expect(body.error).toContain(SAVED_CARD_CLAIM_RELEASE_DEFERRED_NOTICE);
-    expect(SAVED_CARD_CLAIM_RELEASE_DEFERRED_NOTICE).toMatch(/returns it to pending automatically/);
+    expect(body.error).toContain("check or retry the charge");
     const releaseBudgets = mocks.transaction.mock.calls.filter(
       ([, options]) => (options as { maxWait?: number } | undefined)?.maxWait === 5_000,
     );
@@ -1059,6 +1068,7 @@ describe("POST /api/admin/bookings/[id]/confirm-pending-guests", () => {
     const res = await POST(makeRequest(), { params });
 
     expect(res.status).toBe(409);
+    expect((await res.json()).error).toBe('Stripe reported the payment as "processing". The booking was already paid.');
     expect(settleCall("pi_race")?.[0].where).toEqual({ id: ATTEMPT_ROW_ID, status: { in: ["PENDING", "PROCESSING"] } });
     expect(mocks.reconcilePaymentAggregates).not.toHaveBeenCalled();
     expect(releaseCall()).toBeUndefined();

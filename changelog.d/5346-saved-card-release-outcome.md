@@ -1,0 +1,1 @@
+- Saved-card charge messages now say when the booking was already paid instead of saying it went back to pending. If the release fails, the message explains that scheduled recovery can check or retry the charge. (#5346)

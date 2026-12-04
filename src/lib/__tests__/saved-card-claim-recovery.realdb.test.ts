@@ -139,6 +139,16 @@ async function seed(): Promise<void> {
 
 type SentCharge = { idempotencyKey: string; metadata: Record<string, string>; amountCents: number };
 
+function postCharge() {
+  return chargeRoute.POST(
+    new Request("http://localhost/api/payments/charge-saved-method", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ bookingId: BOOKING_ID }),
+    }) as never,
+  );
+}
+
 /**
  * The member presses "pay with my saved card"; Stripe takes the POST, but the
  * connection drops before its answer arrives, so the attempt row stays PENDING
@@ -151,13 +161,7 @@ async function chargeWithLostAnswer(): Promise<{ sent: SentCharge; attemptRowId:
     sent.push({ idempotencyKey: args.idempotencyKey!, metadata: { ...args.metadata }, amountCents: args.amountCents });
     throw Object.assign(new Error("socket hang up"), { code: "ECONNRESET" });
   };
-  const response = await chargeRoute.POST(
-    new Request("http://localhost/api/payments/charge-saved-method", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ bookingId: BOOKING_ID }),
-    }) as never,
-  );
+  const response = await postCharge();
   expect(response.status).toBeGreaterThanOrEqual(500);
   stripeRaceHooks.charge = null;
   expect(sent).toHaveLength(1);
@@ -352,6 +356,31 @@ const AN_HOUR = 60 * 60 * 1000;
         }) as never,
       );
       expect(claimed).toMatchObject({ status: "CONFIRMED", savedCardClaimAt: expect.any(Date) });
+      expect(await bookingState()).toMatchObject({ status: "PENDING", savedCardClaimAt: null });
+    });
+
+    it("can recover a processing charge after both release transactions roll back", async () => {
+      stripeRaceHooks.charge = async () => ({ id: `${INTENT_PREFIX}processing`, status: "processing", amount: PRICE_CENTS, payment_method: CARD });
+      const claims = await import("@/lib/saved-card-charge-claim");
+      const contention = Object.assign(new Error("release contention"), { code: "P2034" });
+      const release = vi.spyOn(claims, "releaseSavedCardChargeClaim")
+        .mockRejectedValueOnce(contention).mockRejectedValueOnce(contention);
+      try {
+        const response = await postCharge();
+        expect(response.status).toBe(409);
+        const { error } = await response.json();
+        expect(error).toContain('Stripe reported the payment as "processing"');
+        expect(error).toContain("check or retry the charge");
+        expect(error).not.toMatch(/stays confirmed/i);
+        expect(release).toHaveBeenCalledTimes(2);
+      } finally {
+        release.mockRestore();
+      }
+      expect(await prisma.payment.findUniqueOrThrow({ where: { id: PAYMENT_ID } })).toMatchObject({ status: "PENDING" });
+      expect(await prisma.paymentTransaction.findMany({ where: { paymentId: PAYMENT_ID } })).toMatchObject([{ status: "PENDING" }]);
+      const { savedCardClaimAt } = await bookingState();
+      expect(savedCardClaimAt).toBeInstanceOf(Date);
+      expect(await recoverStaleSavedCardClaims(new Date(savedCardClaimAt!.getTime() + AN_HOUR))).toEqual({ recoveredBookingIds: [BOOKING_ID], failedBookingIds: [] });
       expect(await bookingState()).toMatchObject({ status: "PENDING", savedCardClaimAt: null });
     });
 

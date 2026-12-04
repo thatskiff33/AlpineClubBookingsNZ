@@ -506,9 +506,7 @@ export async function POST(request: NextRequest) {
       // The intent exists but did not capture (3DS challenge outstanding, still
       // processing, or — on a replay — an earlier attempt that has since died).
       // Record what Stripe answered on the attempt row inside the locked
-      // release, forward only, then hand the claim back if it is still ours:
-      // PENDING with its hold restored (or, if the release lost, CONFIRMED until
-      // the cron's recovery, #5279), and the webhook or next attempt resolves it.
+      // release, forward only, then hand the claim back if it is still ours.
       const release = await releaseChargeClaim({
         attemptRowId: claim.attempt.attemptRowId,
         paymentIntent,
