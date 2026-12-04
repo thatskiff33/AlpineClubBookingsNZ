@@ -634,6 +634,19 @@ codes of the payment's latest live card refund note
 note can be read.
 `xero-refund-method-documents.test.ts` pins the line for both kinds of account.
 
+**A goodwill line on an expense account** (#5563). `goodwillWriteOffs` accepts
+expense accounts only, and its line takes its tax type from the club's
+treatment in the same way. `codeMintLine` codes it for both senders: a grant's
+own note, anchored on its operation (`xero-admin-grant-credit-note.ts`), and a
+legacy grant's share of a booking's remainder note, anchored on the booking
+(`xero-applied-credit-allocation.ts`). So a goodwill note can carry the codes
+`readRefundableTaxTypes` returns, and Xero rejects it when one of them cannot
+sit on expenses. No save refuses that mapping (a warning only, #5563):
+`readXeroTaxHealth` reports it, judging the account the line names against the
+chart last stored. While the mapping is unset that is the `hutFeeRefunds`
+line's account (`INV-INT-021`), and the warning says so.
+`xero-tax-health.test.ts` pins the mapped and the fallback case.
+
 ### The journal's GST on each line (#5208)
 
 **The member-money journal's GST is the figure of record** for a booking's

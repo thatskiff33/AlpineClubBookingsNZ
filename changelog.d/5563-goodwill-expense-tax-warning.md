@@ -1,0 +1,1 @@
+- Xero tax health now warns when the club's output tax rate cannot be used on the expense account for Goodwill & Write-Offs, including when goodwill falls back to Hut Fee Refunds.
