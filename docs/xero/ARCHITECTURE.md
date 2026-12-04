@@ -5439,8 +5439,10 @@ links on the lot, written as soon as a receipt is known, are used next. Failing
 those, Xero is searched by reference before any write, so a lost reply after
 the idempotency key has expired adopts the receipt Xero already has. One exact
 match (type, contact, cents, account, reference, both ids) is adopted; several,
-a removed one, any difference, or a contact changed since approval end the
-operation PARTIAL, linking and creating nothing. The operation cannot be marked
+only removed ones, or any difference end the operation PARTIAL, linking and
+creating nothing. A receipt not yet posted follows the lot's owner (a merge
+before then moves it with the credit); a posted one on another contact is
+never moved. The operation cannot be marked
 resolved; finance fixes the cause in Xero and retries.
 
 **The stamp.** The snapshot row is written first with the lot and the bank

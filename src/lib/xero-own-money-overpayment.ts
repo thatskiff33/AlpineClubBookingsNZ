@@ -93,12 +93,15 @@ function readReceipt(raw: BankTransaction | undefined): ReceiptRead | null {
   };
 }
 
+/** Bank transaction statuses Xero gives a receipt that has been taken back out of the books. */
+const RECEIPT_REMOVED_STATUSES: readonly string[] = ["DELETED", "VOIDED"];
+
 /** Why a receipt Xero holds is not exactly this one, or null when it is. */
 export function receiptMismatch(
   read: ReceiptRead,
   expected: { contactId: string; cents: number; bankAccountCode: string; reference: string },
 ): string | null {
-  if (read.status === "DELETED" || read.status === "VOIDED") return "it has been removed in Xero";
+  if (RECEIPT_REMOVED_STATUSES.includes(read.status)) return "it has been removed in Xero";
   if (read.type !== String(BankTransaction.TypeEnum.RECEIVEOVERPAYMENT)) return "it is not a receive overpayment";
   if (!read.overpaymentId) return "Xero gave no overpayment for it";
   if (read.contactId !== expected.contactId) return "it is on another Xero contact";
@@ -209,6 +212,11 @@ async function receiptDocumentRow(
     });
     row = await prisma.xeroCashCredit.findUniqueOrThrow({ where: { id: row.id } });
   }
+  if (row.xeroContactId !== contactId) {
+    throw new OwnMoneyReceiptNeedsFinanceError(
+      `Xero overpayment ${receipt.overpaymentId} is on another Xero contact than the member who holds this credit now (after a merge or a contact change), so the app did not link it: a posted receipt is never moved. Finance needs to resolve the contact in Xero, then retry.`,
+    );
+  }
   if (row.appReceiptMemberCreditId !== payload.memberCreditId || row.xeroBankTransactionId !== receipt.bankTransactionId) {
     throw new OwnMoneyReceiptNeedsFinanceError(
       `Xero overpayment ${receipt.overpaymentId} is already recorded in the app for something else, so this credit was not linked to it. Finance needs to check the receipt in Xero.`,
@@ -296,14 +304,9 @@ export async function createOwnMoneyOverpayment(input: {
 
     const operation = await prisma.xeroSyncOperation.findUnique({ where: { id: claim.id }, select: { idempotencyKey: true, createdByMemberId: true } });
     if (!operation?.idempotencyKey) throw new Error("This receipt operation has no idempotency key.");
+    // The contact of the member who holds the lot now: a merge before anything is posted moves the receipt with
+    // the credit, so it can be spent on that member's invoices. A receipt already posted is never moved (below).
     const contactId = await findOrCreateXeroContact(lot.memberId, { createdByMemberId: operation.createdByMemberId ?? undefined });
-    if (payload.approvedContactId && payload.approvedContactId !== contactId) {
-      await leaveForFinance(
-        claim,
-        "The member's Xero contact changed after this credit was approved, so its receipt was not created. Finance needs to check which contact the money came from, then reject and request the credit again if it should be on the new contact.",
-      );
-      return;
-    }
     const reference = ownMoneyOverpaymentReference(payload.memberCreditId);
     const expected = { contactId, cents: payload.amountCents, bankAccountCode: payload.bankAccountCode, reference };
 
@@ -312,12 +315,21 @@ export async function createOwnMoneyOverpayment(input: {
     let currencyCode: string | null = null;
     if (!receipt) {
       const found = await findReceiptsInXero(reference);
-      if (found.length > 1) {
-        await leaveForFinance(claim, `Xero holds ${found.length} receipts with the reference "${reference}", so the app cannot tell which is this credit's. Finance needs to remove the extra one in Xero, then retry.`);
+      // A receipt finance removed in Xero is not this credit's; the live ones are what can be adopted.
+      const live = found.filter((candidate) => !RECEIPT_REMOVED_STATUSES.includes(candidate.status));
+      if (live.length > 1) {
+        await leaveForFinance(claim, `Xero holds ${live.length} receipts with the reference "${reference}", so the app cannot tell which is this credit's. Finance needs to remove the extra one in Xero, then retry.`);
+        return;
+      }
+      if (live.length === 0 && found.length > 0) {
+        await leaveForFinance(
+          claim,
+          `The receipt with the reference "${reference}" was removed in Xero, so the app will not record it again by itself and the credit stays unspendable. If the money did arrive, finance needs to restore the receipt in Xero (same reference, contact, amount and account), then retry.`,
+        );
         return;
       }
       // 4. Nothing found: create it, under the operation's key.
-      const read = found[0] ?? await createReceiptInXero(payload, contactId, reference, `Member's own money held as account credit: ${lot.description}`, operation.idempotencyKey);
+      const read = live[0] ?? await createReceiptInXero(payload, contactId, reference, `Member's own money held as account credit: ${lot.description}`, operation.idempotencyKey);
       const mismatch = receiptMismatch(read, expected);
       if (mismatch) {
         await leaveForFinance(claim, `A receipt with the reference "${reference}" is in Xero, but ${mismatch}, so the app did not link it or create another. Finance needs to check it in Xero.`);

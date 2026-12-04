@@ -227,6 +227,45 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     expect(await credit.getMemberCreditBalance(MEMBER, db as never)).toBe(4_000 + CENTS);
   });
 
+  it("adopts the one receipt left once finance removes the extra one in Xero", async () => {
+    const { request } = await ask();
+    const { credit: lot } = await approve(request.id);
+    const reference = `App credit ${lot!.id}`;
+    const kept = fake.createReceiveOverpayment(`${P}-hand-a`, contactId, BANK_CODE, CENTS, "2026-07-01", reference);
+    const extra = fake.createReceiveOverpayment(`${P}-hand-b`, contactId, BANK_CODE, CENTS, "2026-07-02", reference);
+    await runWorker();
+    expect((await receiptOperation()).lastErrorMessage).toContain("cannot tell which");
+
+    fake.deleteBankTransaction(extra.bankTransactionID);
+    await runWorker();
+    expect((await receiptOperation()).status).toBe("SUCCEEDED");
+    expect((await db.memberCredit.findUniqueOrThrow({ where: { id: lot!.id }, include: { xeroCashCredit: true } })).xeroCashCredit?.xeroBankTransactionId).toBe(kept.bankTransactionID);
+  });
+
+  it("stops for finance, creating nothing, while the only receipt with its reference has been removed", async () => {
+    const { request } = await ask();
+    const { credit: lot } = await approve(request.id);
+    const removed = fake.createReceiveOverpayment(`${P}-hand-c`, contactId, BANK_CODE, CENTS, "2026-07-01", `App credit ${lot!.id}`);
+    fake.deleteBankTransaction(removed.bankTransactionID);
+    await runWorker();
+    const operation = await receiptOperation();
+    expect(operation.status).toBe("PARTIAL");
+    expect(operation.lastErrorMessage).toContain("was removed in Xero");
+    expect(fake.snapshot().bankTransactions).toHaveLength(1);
+  });
+
+  it("records the receipt on the new holder's contact when a merge moves the credit before anything is posted", async () => {
+    const { request } = await ask();
+    const { credit: lot } = await approve(request.id);
+    const otherContact = fake.createContact(`${P}-merged-${++sequence}`, SECOND_APPROVER).contactID;
+    await db.member.update({ where: { id: SECOND_APPROVER }, data: { xeroContactId: otherContact } });
+    await db.memberCredit.update({ where: { id: lot!.id }, data: { memberId: SECOND_APPROVER } });
+
+    await runWorker();
+    expect((await receiptOperation()).status).toBe("SUCCEEDED");
+    expect(fake.snapshot().bankTransactions).toEqual([expect.objectContaining({ contactID: otherContact })]);
+  });
+
   it("refuses the same receipt asked for twice while the first waits", async () => {
     await ask();
     await expect(ask()).rejects.toThrow("already waiting for approval");
@@ -326,7 +365,7 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     await runWorker();
     const operation = await receiptOperation();
     expect(operation.status).toBe("PARTIAL");
-    expect(operation.lastErrorMessage).toContain("contact changed");
+    expect(operation.lastErrorMessage).toContain("another Xero contact");
     expect(fake.snapshot().bankTransactions).toHaveLength(1);
     expect((await db.memberCredit.findUniqueOrThrow({ where: { id: lot!.id } })).xeroCashCreditId).toBeNull();
   });

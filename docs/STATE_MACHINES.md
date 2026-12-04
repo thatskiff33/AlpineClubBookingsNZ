@@ -3470,7 +3470,7 @@ outbox's statuses:
 approved -> PENDING (lot waiting; spend, mint and deduction refused)
 PENDING -> RUNNING -> SUCCEEDED   receipt created or adopted (one exact match by reference), lot stamped, in one transaction
 RUNNING -> FAILED                 Xero refused or could not be reached; the lot keeps waiting; Retry searches before it writes
-RUNNING -> PARTIAL                several or a mismatched receipt with the reference, a removed one, or the member's contact changed: nothing linked or created; finance fixes it in Xero and retries
+RUNNING -> PARTIAL                several live receipts with the reference, only removed ones, or one that differs (a posted one on another contact than the lot's holder included): nothing linked or created; finance fixes it in Xero and retries
 FAILED/PARTIAL -> PENDING         officer's Retry, the same key and request
 SUCCEEDED (replayed)              the stamped lot is found; nothing sent
 ```

@@ -8033,8 +8033,9 @@ no booking status or settlement money changes):
 Order is member, then document (`INV-LOCK-002`), as the conversion's approval
 takes them; no writer takes them the other way. A lost claim writes nothing
 locally. A merge between the read and the lock is a retry under the new
-owner's key; a contact changed since approval ends PARTIAL, and the posted
-receipt is never moved. The conversion's cap reads, under the member key, a
+owner's key; a receipt not yet posted follows the new owner's contact, and
+one already posted on another contact ends PARTIAL: a posted receipt is never
+moved. The conversion's cap reads, under the member key, a
 lot waiting for its receipt on the document's contact (refused) and, under the
 document key, the receipt's identity (refused), so in either order of the stamp
 and a conversion of the same document only one lot is ever backed by it. The

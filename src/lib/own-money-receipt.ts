@@ -33,12 +33,20 @@ import { readClubTimeZoneThrough } from "@/lib/club-time-zone-runtime";
 import { xeroDocumentDateForClubToday } from "@/lib/xero-provider-dates";
 import { buildXeroIdempotencyKey, startXeroSyncOperation } from "@/lib/xero-sync";
 
-/** A positive lot approved from a receipt request that has no overpayment yet. */
-export const PENDING_RECEIPT_LOT_WHERE = {
+/** A positive lot approved from a receipt request, stamped or not. */
+const RECEIPT_LOT_WHERE = {
   amountCents: { gt: 0 },
-  xeroCashCreditId: null,
   approvalRequest: { is: { ownMoneyReceiptAccount: { not: null } } },
 } as const satisfies Prisma.MemberCreditWhereInput;
+
+/** A receipt lot that has no overpayment yet. */
+export const PENDING_RECEIPT_LOT_WHERE = {
+  ...RECEIPT_LOT_WHERE,
+  xeroCashCreditId: null,
+} as const satisfies Prisma.MemberCreditWhereInput;
+
+/** A receipt operation in these statuses needs finance before its lot can be spent; the outbox will not run it again by itself. */
+const RECEIPT_NEEDS_FINANCE_STATUSES = ["FAILED", "PARTIAL", "CANCELLED"];
 
 /**
  * The Xero code of the account the officer chose, or a refusal naming the
@@ -195,7 +203,7 @@ export async function assertPlannedLotsHaveReceipts(
   if (waiting.length === 0) return;
   // A receipt that needs finance can wait days: the scan spaces the booking's retries out, as a failed grant note's.
   const stuck = await tx.xeroSyncOperation.findFirst({
-    where: { ...ownMoneyOverpaymentOperationWhere(waiting), status: { in: ["FAILED", "PARTIAL", "CANCELLED"] } },
+    where: { ...ownMoneyOverpaymentOperationWhere(waiting), status: { in: RECEIPT_NEEDS_FINANCE_STATUSES } },
     select: { status: true },
   });
   if (stuck) {
@@ -232,7 +240,7 @@ export async function ownMoneyReceiptStatuses(
   const statuses = new Map<string, OwnMoneyReceiptStatus>();
   if (creditIds.length === 0) return statuses;
   const lots = await db.memberCredit.findMany({
-    where: { id: { in: [...creditIds] }, amountCents: { gt: 0 }, approvalRequest: { is: { ownMoneyReceiptAccount: { not: null } } } },
+    where: { ...RECEIPT_LOT_WHERE, id: { in: [...creditIds] } },
     select: { id: true, xeroCashCreditId: true },
   });
   const waiting = lots.filter((lot) => !lot.xeroCashCreditId).map((lot) => lot.id);
@@ -245,7 +253,7 @@ export async function ownMoneyReceiptStatuses(
       statuses.set(lot.id, "RECORDED");
       continue;
     }
-    const stuck = operations.some((operation) => operation.localId === lot.id && ["FAILED", "PARTIAL", "CANCELLED"].includes(operation.status));
+    const stuck = operations.some((operation) => operation.localId === lot.id && RECEIPT_NEEDS_FINANCE_STATUSES.includes(operation.status));
     statuses.set(lot.id, stuck ? "NEEDS_FINANCE" : "WAITING");
   }
   return statuses;

@@ -4976,8 +4976,9 @@ backed credit), **`INV-PAY-168`** (what finance sees).
   (`PENDING_RECEIPT_LOT_WHERE`), whatever the operation's status; it is never
   marked resolved.
 - **The worker** searches Xero by reference (`App credit <lot>`) before
-  writing and adopts one exact match. Several, a removed one, a mismatch or a
-  changed contact end PARTIAL for finance; nothing is created to clear doubt.
+  writing and adopts one exact live match. Several, only removed ones, or a
+  mismatch (a posted one on another contact included) end PARTIAL for
+  finance; nothing is created to clear doubt.
 - **The stamp** writes the snapshot row with the lot and bank transaction
   first, then, under the owner's credit key then the document's, re-reads and
   stamps null -> id with the completion, all or nothing.
