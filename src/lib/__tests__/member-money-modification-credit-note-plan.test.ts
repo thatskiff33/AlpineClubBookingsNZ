@@ -262,6 +262,7 @@ describe("recordModificationCreditNoteManifest (ALP-753)", () => {
     await expect(record({ lines: [noteLine(9999)] })).resolves.toBeUndefined();
     expect(mocks.writeExportManifest).toHaveBeenCalledTimes(1);
     expect(mocks.logInfo).toHaveBeenCalledWith(expect.objectContaining({ bookingId: BOOKING }), expect.stringContaining("first row stands"));
+    expect(mocks.logWarn).not.toHaveBeenCalledWith(expect.anything(), expect.stringContaining("no manifest row was recorded"));
   });
 
   it("never throws: a unique-key race lost twice is warned of as leaving no manifest, any other failure logged", async () => {
@@ -272,6 +273,8 @@ describe("recordModificationCreditNoteManifest (ALP-753)", () => {
       expect.objectContaining({ role: "MODIFICATION_CREDIT_NOTE", bookingId: BOOKING, legacyKey: expect.any(String) }),
       expect.stringContaining("no manifest row was recorded"),
     );
+    // No first row of this note stands, so the harmless-duplicate line must not contradict the warning.
+    expect(mocks.logInfo).not.toHaveBeenCalledWith(expect.anything(), expect.stringContaining("first row stands"));
     mocks.findMany.mockRejectedValueOnce(new Error("database gone"));
     await expect(record()).resolves.toBeUndefined();
     expect(mocks.logError).toHaveBeenCalledWith(expect.objectContaining({ bookingId: BOOKING }), expect.stringContaining("the note is unchanged"));

@@ -494,6 +494,8 @@ describe("recordRefundNoteManifest", () => {
       expect.objectContaining({ role: "REFUND_NOTE", bookingId: BOOKING_ID, providerObjectId: "cn_1", legacyKey: expect.any(String), chargeIdentities: [DEBT] }),
       expect.stringContaining("lost its coverage race twice; no manifest row was recorded"),
     );
+    // No first row of this note stands, so the harmless-duplicate line must not contradict the warning.
+    expect(logger.info).not.toHaveBeenCalledWith(expect.anything(), expect.stringContaining("first row stands"));
     expect(logger.error).not.toHaveBeenCalled();
   });
 
@@ -504,6 +506,9 @@ describe("recordRefundNoteManifest", () => {
     await recordRefundNoteManifest(built({ cardRefundId: "re_1" }));
 
     expect(written().map((row) => [row.outcome, row.reason])).toEqual([["CONFLICT", "CENTS"]]);
+    // The ordinary harmless duplicate: the first row stands, and nothing is warned of as lost.
+    expect(logger.info).toHaveBeenCalledWith(expect.objectContaining({ role: "REFUND_NOTE" }), expect.stringContaining("first row stands"));
+    expect(logger.warn).not.toHaveBeenCalledWith(expect.anything(), expect.stringContaining("lost its coverage race twice"));
   });
 
   it("a note this booking already recorded under another key is left as it stands", async () => {

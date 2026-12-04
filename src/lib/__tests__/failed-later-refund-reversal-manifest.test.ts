@@ -286,6 +286,17 @@ describe("recordFailedLaterRefundReversalManifest", () => {
       expect.objectContaining({ role: "FAILED_LATER_REFUND_REVERSAL", bookingId: BOOKING_ID, providerObjectId: "inv_1", legacyKey: LEGACY_KEY }),
       expect.stringContaining("lost its coverage race twice; no manifest row was recorded"),
     );
+    // No first row of this reversal stands, so the harmless-duplicate line must not contradict the warning.
+    expect(mocks.logger.info).not.toHaveBeenCalledWith(expect.anything(), expect.stringContaining("first row stands"));
     expect(mocks.logger.error).not.toHaveBeenCalled();
+  });
+
+  it("a harmless duplicate (a conflict plan meeting the unique key) is logged as the first row standing, with no retry", async () => {
+    mocks.writeExportManifest.mockRejectedValueOnce(raceLost());
+    await expect(record([line(3_000)])).resolves.toBeUndefined();
+    expect(mocks.writeExportManifest).toHaveBeenCalledTimes(1);
+    expect(mocks.logger.info).toHaveBeenCalledWith(
+      expect.objectContaining({ role: "FAILED_LATER_REFUND_REVERSAL" }), expect.stringContaining("first row stands"));
+    expect(mocks.logger.warn).not.toHaveBeenCalledWith(expect.anything(), expect.stringContaining("lost its coverage race twice"));
   });
 });

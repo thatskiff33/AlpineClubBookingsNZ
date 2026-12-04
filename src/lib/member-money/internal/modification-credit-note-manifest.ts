@@ -8,7 +8,7 @@ import type { XeroTaxRendering } from "../../xero-tax-rendering";
 import { planModificationCreditNote, type ModificationCreditNoteAnchor, type ModificationCreditNotePlan } from "./modification-credit-note-plan";
 import { readItemisedShareSliceEvents, readReviewClosure, readSupplementarySliceEvent } from "./supplementary-invoice-manifest";
 import type { SliceEvent } from "./supplementary-invoice-plan";
-import { retryLostCoverageRace, writeExportManifest } from "./store";
+import { isCoverageRaceLostTwice, retryLostCoverageRace, writeExportManifest } from "./store";
 
 /**
  * AN EDIT'S CREDIT NOTE'S EXPORT MANIFEST, FOR THE SENDER (#4525, Ledger M13;
@@ -132,6 +132,8 @@ export async function recordModificationCreditNoteManifest(input: {
     }
   } catch (error) {
     if (isPrismaKnownUniqueConstraintError(error)) {
+      // A race lost twice was already warned of as leaving no manifest row.
+      if (isCoverageRaceLostTwice(error)) return;
       logger.info({ bookingId, providerCreditNoteId }, "Another run recorded the edit's credit note's manifest, or covered its slice, first; the first row stands");
       return;
     }

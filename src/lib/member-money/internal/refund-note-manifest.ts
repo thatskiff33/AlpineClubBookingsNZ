@@ -15,7 +15,7 @@ import { appliedObligationsOfEvents, cardRefundAppliedObligations } from "./refu
 import { planFailedLaterRefundReversal, planRefundNote, type RefundExportComponent, type RefundExportPlan, type RefundExportProblem } from "./refund-note-plan";
 import { planRefundNotePayment } from "./refund-payment-plan";
 import type { XeroTaxRendering } from "../../xero-tax-rendering";
-import { retryLostCoverageRace, writeExportManifest } from "./store";
+import { isCoverageRaceLostTwice, retryLostCoverageRace, writeExportManifest } from "./store";
 
 /**
  * A REFUND NOTE'S, ITS PAYMENT'S AND A FAILED-LATER REFUND REVERSAL'S EXPORT
@@ -223,13 +223,14 @@ async function writeRefundExportManifest(db: Db, input: {
 /**
  * Run one recording, logging and swallowing every failure. A P2002 here is the
  * first row standing, or a coverage race lost twice, which
- * `retryLostCoverageRace` has already warned of.
+ * `retryLostCoverageRace` has already warned of and is not logged again.
  */
 async function recordSafely(role: MemberMoneyExportDocumentRole, context: Record<string, unknown>, run: () => Promise<void>): Promise<void> {
   try {
     await run();
   } catch (error) {
     if (isPrismaKnownUniqueConstraintError(error)) {
+      if (isCoverageRaceLostTwice(error)) return;
       logger.info({ ...context, role }, "Another run recorded this refund document's manifest, or covered its component, first; the first row stands");
       return;
     }
