@@ -62,7 +62,8 @@ acceptance sections carry the fields a Codex-ready issue has always needed:
 - Residual-risk reporting requirements
 
 Model and effort are not issue fields: the orchestrator chooses them at
-dispatch (`AGENTS.md` → "Model selection").
+dispatch (`AGENTS.md` → "Model selection"), so a choice written months earlier
+does not bind a later run.
 
 Use the internal `.github/ISSUE_TEMPLATE/internal_codex_task.yml` template for
 implementation issues and the internal
@@ -98,10 +99,10 @@ Open the PR from `.github/pull_request_template.md`, copying headings and labels
 verbatim with values on the label's line.
 [The diff decides](../../CONTRIBUTING.md#branch-protection) when the changelog
 and `## Concurrency And Lock Impact` sections are required, but fill the whole
-template regardless. `Closes #NNN` works only in the PR description. That
-section and `## Plan Deviation` may instead be committed as
-[`pr-notes/<branch>.md`](../../pr-notes/README.md) for a builder that rewrites
-descriptions; the description wins, and `pnpm run pr:check` names each source.
+template regardless. `Closes #NNN` works only in the PR description.
+`## Concurrency And Lock Impact` and `## Plan Deviation` may instead be
+committed as [`pr-notes/<branch>.md`](../../pr-notes/README.md); the
+description wins.
 
 Before hand-over, the PR's author, human or agent, writes each step to do after
 deploy as a [`.deploy.md` fragment](../../changelog.d/README.md#after-deploy-steps-the-deploymd-suffix)

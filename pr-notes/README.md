@@ -30,6 +30,12 @@ holding anything outside letters, digits, `.`, `_`, `/` and `-` has no notes
 file. The one definition of the rule is `prNotesPath` in
 [`scripts/lib/pr-notes.mjs`](../scripts/lib/pr-notes.mjs).
 
+The name that counts is the branch's name on GitHub (the pull request's head
+ref), which a tool that pushes for you may choose. A gate that finds a section
+nowhere names any other notes file the pull request writes and the file it
+expected. A path here that is not a `.md` file directly inside `pr-notes/`
+fails the plan-deviation check, because the release step refuses it.
+
 ## How the gates read it
 
 - **The description wins.** When the description has the section, that section
@@ -45,10 +51,12 @@ file. The one definition of the rule is `prNotesPath` in
   base belongs to an earlier pull request that used the same name, so it is not
   read; rewrite it to have it count.
 
-`pnpm run pr:check <body-file>` reads the committed file on the current branch
-the same way and prints where each of the two sections came from:
-`(from description)`, `(from pr-notes/<branch>.md)`, `(missing)` or
-`(not required)` when the diff owes none.
+`pnpm run pr:check <body-file>` reads the committed file the same way. It
+takes the branch name from `--branch <name>`, else the upstream's name on its
+remote, else the current branch, and prints it with where each of the two
+sections came from: `(from description; branch x)`,
+`(from pr-notes/x.md; branch x)`, `(missing; branch x)` or
+`(not required; branch x)` when the diff owes none.
 
 ## Clean-up
 

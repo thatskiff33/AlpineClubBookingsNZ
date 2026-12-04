@@ -38,3 +38,54 @@ export function prNotesPath(branch) {
   if (isReservedAllowanceName(name) || !isSafeAllowanceName(name)) return null;
   return `${PR_NOTES_DIR}/${name}`;
 }
+
+/** Changed paths under `PR_NOTES_DIR` that the pull request adds or edits (not deletes). */
+function writtenNotesPaths(changes) {
+  return (Array.isArray(changes) ? changes : [])
+    .filter(({ status, path }) => status !== "D" && typeof path === "string" && path.startsWith(`${PR_NOTES_DIR}/`))
+    .map(({ path }) => path);
+}
+
+/**
+ * Whether the release compiler can retire `path` once it merges: a direct child
+ * of `PR_NOTES_DIR` whose name is the reserved `README.md` or a safe `.md`
+ * name. The same rule as `retiredMergedPaths` in
+ * `scripts/release/compile-changelog.mjs`, which refuses any other merged path
+ * and so stops the next release preparation.
+ */
+export function isRetirablePrNotesPath(path) {
+  const parts = path.split("/");
+  return (
+    parts.length === 2 &&
+    parts[0] === PR_NOTES_DIR &&
+    (isReservedAllowanceName(parts[1]) || isSafeAllowanceName(parts[1]))
+  );
+}
+
+/**
+ * The `pr-notes/` paths this pull request writes that the release compiler
+ * would refuse once merged (nested, not `.md`, or an unportable name), from
+ * `parseNameStatus` records. A deletion never counts: removing such a file is
+ * the fix.
+ */
+export function unretirablePrNotesPaths(changes) {
+  return writtenNotesPaths(changes).filter((path) => !isRetirablePrNotesPath(path));
+}
+
+/**
+ * A sentence for a gate that found its section nowhere, when the pull request
+ * writes a notes file under a name other than its branch's (`prNotesPath`), or
+ * `""`. It changes only the message, never the verdict: a misnamed file is
+ * still not read.
+ */
+export function misnamedPrNotesHint({ changes, branch }) {
+  const expected = prNotesPath(branch);
+  const others = writtenNotesPaths(changes).filter(
+    (path) => path !== expected && !isReservedAllowanceName(path.slice(PR_NOTES_DIR.length + 1)),
+  );
+  if (others.length === 0) return "";
+  const own = expected
+    ? `this branch's file is ${expected}`
+    : `this branch's name (${branch ? JSON.stringify(branch) : "unknown"}) cannot have a notes file`;
+  return ` Found ${others.join(", ")}; ${own}.`;
+}

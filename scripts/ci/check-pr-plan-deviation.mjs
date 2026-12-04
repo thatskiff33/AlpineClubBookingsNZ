@@ -52,12 +52,14 @@ import {
   readEventPrBody,
   readPrNotes,
   sectionAfterHeading,
+  SECTION_MISSING,
   sectionSource,
   selectPrBody,
   stripNonAnswerText,
   withSectionSource,
 } from "./pr-body.mjs";
 import { isMainModule } from "../lib/is-main-module.mjs";
+import { misnamedPrNotesHint, PR_NOTES_DIR, unretirablePrNotesPaths } from "../lib/pr-notes.mjs";
 
 /** The warning rollout is complete; invalid answers now fail both runners. */
 export const PLAN_DEVIATION_ENFORCED = true;
@@ -252,15 +254,38 @@ const OUTCOME_MESSAGES = {
  * returning it, read only when `body` has no section (#5308). `source` on the
  * verdict says which text was judged, and a verdict reached from the notes
  * file names it in `message`; a dependency-only pass judged neither and
- * carries no `source`.
+ * carries no `source`. `notesHint` (`misnamedPrNotesHint`) is appended to
+ * the failure for a section found nowhere; it never changes the verdict.
+ *
+ * `changes` is the diff as `parseNameStatus` records. A pull request that
+ * writes a `pr-notes/` path the release compiler cannot retire (nested, not
+ * `.md`) fails here, whatever its description says: merged, that path would
+ * stop the next release preparation (`unretirablePrNotesPaths`).
  */
 export function planDeviationVerdict(
   body,
-  { enforced = PLAN_DEVIATION_ENFORCED, repository, changedFiles = null, notes = null } = {},
+  {
+    enforced = PLAN_DEVIATION_ENFORCED,
+    repository,
+    changedFiles = null,
+    changes = null,
+    notes = null,
+    notesHint = "",
+  } = {},
 ) {
   // Unknown and empty diffs cannot establish a dependency-only update.
   if (changedFiles?.length > 0 && changedFiles.every((file) => DEPENDENCY_FILES.has(file))) {
     return { status: "pass", outcome: "dependency-only", message: OUTCOME_MESSAGES["dependency-only"] };
+  }
+  const unretirable = unretirablePrNotesPaths(changes);
+  if (unretirable.length > 0) {
+    return {
+      status: enforced ? "fail" : "warn",
+      message:
+        `${unretirable.join(", ")} cannot be a notes file: ${PR_NOTES_DIR}/ holds only <branch>.md files ` +
+        `directly inside it (${PR_NOTES_DIR}/README.md, "Naming"), and the release step refuses anything else. ` +
+        "Move the sections to this branch's notes file and delete the path.",
+    };
   }
   const { text, source } = sectionSource({ description: body, notes, find: planDeviationSection });
   try {
@@ -268,7 +293,8 @@ export function planDeviationVerdict(
     return { status: "pass", outcome, source, message: withSectionSource(OUTCOME_MESSAGES[outcome], source) };
   } catch (error) {
     if (!(error instanceof PlanDeviationError)) throw error;
-    return { status: enforced ? "fail" : "warn", source, message: withSectionSource(error.message, source) };
+    const hint = source === SECTION_MISSING ? notesHint : "";
+    return { status: enforced ? "fail" : "warn", source, message: withSectionSource(error.message, source) + hint };
   }
 }
 
@@ -278,9 +304,8 @@ if (isMainModule(import.meta.url)) {
     const head = process.env.PR_HEAD_SHA;
     // Reuse the shared parser so a rename out of any other path cannot hide
     // behind a manifest destination. A failed git diff reaches the catch below.
-    const changedFiles = base && head
-      ? parseNameStatus(gitDiffChangedFiles(base, head)).map((change) => change.path)
-      : null;
+    const changes = base && head ? parseNameStatus(gitDiffChangedFiles(base, head)) : null;
+    const changedFiles = changes ? changes.map((change) => change.path) : null;
     const fetchedBody = await fetchLivePrBody(GATE_LABEL);
     const body = selectPrBody({ fetchedBody, eventBody: readEventPrBody() });
     // Read only if the description lacks the section (`sectionSource`).
@@ -291,7 +316,8 @@ if (isMainModule(import.meta.url)) {
         head,
         warn: (message) => console.warn(`${GATE_LABEL}: ${message}`),
       });
-    const verdict = planDeviationVerdict(body, { changedFiles, notes });
+    const notesHint = misnamedPrNotesHint({ changes, branch: process.env.PR_HEAD_REF });
+    const verdict = planDeviationVerdict(body, { changedFiles, changes, notes, notesHint });
     if (verdict.status === "pass") {
       console.log(`PR plan deviation check passed: ${verdict.message}`);
     } else {

@@ -8,11 +8,13 @@ import {
   readEventPrBody,
   readPrNotes,
   sectionAfterHeading,
+  SECTION_MISSING,
   sectionSource,
   selectPrBody,
   withSectionSource,
 } from "./pr-body.mjs";
 import { isMainModule } from "../lib/is-main-module.mjs";
+import { misnamedPrNotesHint } from "../lib/pr-notes.mjs";
 
 const HEADING = "## Concurrency And Lock Impact";
 
@@ -316,22 +318,60 @@ function fieldValuePattern(field) {
  * sensitive, which is the gate's behaviour before the narrowing.
  *
  * `notes` is the pull request's notes file (`readPrNotes`), or a function
- * returning it, read only when `body` has no section (#5308). Every rule
- * below, the diff-keyed ones included, then judges the file's section as it
- * would the description's.
+ * returning it, read only when `body` has no section AND the diff is not
+ * waived (#5308): the waiver is decided from the diff alone, before any notes
+ * file is read, so a pull request that owes no declaration never depends on
+ * one. Every rule below, the diff-keyed ones included, then judges the file's
+ * section as it would the description's. `notesHint` (`misnamedPrNotesHint`)
+ * is appended to the failure for a section found nowhere; it never changes the
+ * verdict.
  * Returns `{ outcome, source }`, `source` naming the text that was judged
  * (`sectionSource`); the #2726 waiver judged none and carries no `source`. A
  * failure throws a `ConcurrencyDeclarationError` carrying the same `source`,
  * its message naming the notes file when the section came from there.
  */
-export function validateConcurrencyDeclaration(body, changedFiles = null, { contentsOf = null, notes = null } = {}) {
+export function validateConcurrencyDeclaration(
+  body,
+  changedFiles = null,
+  { contentsOf = null, notes = null, notesHint = "" } = {},
+) {
+  const diffKnown = Array.isArray(changedFiles);
+  const sensitiveFiles = (diffKnown ? changedFiles : []).filter((file) =>
+    isConcurrencySensitiveChange(file, contentsOf),
+  );
+  // #2726: when the diff is KNOWN and holds no sensitive file (#5038 narrowed
+  // that from "non-test file on a sensitive path" to one that can also write,
+  // lock or reach a writer), a missing section is not a failure — the same short-circuit the
+  // changelog gate has had since #2452 (`isCodeBearing`), keyed on the very
+  // condition this gate already uses to decide whether `N/A` is acceptable.
+  //
+  // This loses no enforcement, and the proof is exact rather than approximate:
+  // the set of PRs newly allowed to omit the section is the SAME set that the
+  // `N/A` branch in `declarationOutcome` already accepts (`sensitiveFiles.length === 0`), so
+  // every PR this waives is one the gate would have passed anyway the moment
+  // the author pasted a heading and ticked a box. Nothing that must produce a
+  // real declaration — booking, capacity, payment, refund, credit,
+  // settlement, waitlist, webhook, cron, Xero, Stripe, membership, lifecycle,
+  // `prisma/schema.prisma`, `prisma/migrations/` — changes by one byte.
+  //
+  // Every Dependabot PR failed here permanently before this: Dependabot writes
+  // its own body and cannot use `.github/pull_request_template.md`. The fix
+  // deliberately keys off the DIFF, never off the author — an actor exemption
+  // would wave through a bot PR bumping `@prisma/client` or `stripe` while
+  // still failing a human's docs-only PR.
+  //
+  // #5308: decided BEFORE the notes file is read, so an unreadable notes path
+  // cannot fail a pull request that owes no declaration, as on main.
+  if (diffKnown && sensitiveFiles.length === 0 && declarationSection(body ?? "") === null) {
+    return { outcome: "no-sensitive-paths" };
+  }
   const { text, source } = sectionSource({ description: body, notes, find: declarationSection });
   try {
-    const outcome = declarationOutcome(text, changedFiles, contentsOf);
-    return outcome === "no-sensitive-paths" ? { outcome } : { outcome, source };
+    return { outcome: declarationOutcome(text, diffKnown, sensitiveFiles), source };
   } catch (error) {
     if (!(error instanceof ConcurrencyDeclarationError)) throw error;
-    throw new ConcurrencyDeclarationError(withSectionSource(error.message, source), source);
+    const hint = source === SECTION_MISSING ? notesHint : "";
+    throw new ConcurrencyDeclarationError(withSectionSource(error.message, source) + hint, source);
   }
 }
 
@@ -351,38 +391,14 @@ export class ConcurrencyDeclarationError extends Error {
 // way: this gate's own PR body.
 const declarationSection = (text) => sectionAfterHeading(text, HEADING);
 
-/** The outcome for one text, the description or the notes file, or a thrown refusal. */
-function declarationOutcome(body, changedFiles, contentsOf) {
-  const diffKnown = Array.isArray(changedFiles);
-  const sensitiveFiles = (diffKnown ? changedFiles : []).filter((file) =>
-    isConcurrencySensitiveChange(file, contentsOf),
-  );
-
+/**
+ * The outcome for one text, the description or the notes file, or a thrown
+ * refusal. The #2726 waiver has already been applied by the caller, so a
+ * missing section here always fails.
+ */
+function declarationOutcome(body, diffKnown, sensitiveFiles) {
   const section = declarationSection(body);
   if (section === null) {
-    // #2726: when the diff is KNOWN and holds no sensitive file (#5038 narrowed
-    // that from "non-test file on a sensitive path" to one that can also write,
-    // lock or reach a writer), a missing section is not a failure — the same short-circuit the
-    // changelog gate has had since #2452 (`isCodeBearing`), keyed on the very
-    // condition this gate already uses to decide whether `N/A` is acceptable.
-    //
-    // This loses no enforcement, and the proof is exact rather than approximate:
-    // the set of PRs newly allowed to omit the section is the SAME set that the
-    // `N/A` branch below already accepts (`sensitiveFiles.length === 0`), so
-    // every PR this waives is one the gate would have passed anyway the moment
-    // the author pasted a heading and ticked a box. Nothing that must produce a
-    // real declaration — booking, capacity, payment, refund, credit,
-    // settlement, waitlist, webhook, cron, Xero, Stripe, membership, lifecycle,
-    // `prisma/schema.prisma`, `prisma/migrations/` — changes by one byte.
-    //
-    // Every Dependabot PR failed here permanently before this: Dependabot writes
-    // its own body and cannot use `.github/pull_request_template.md`. The fix
-    // deliberately keys off the DIFF, never off the author — an actor exemption
-    // would wave through a bot PR bumping `@prisma/client` or `stripe` while
-    // still failing a human's docs-only PR.
-    if (diffKnown && sensitiveFiles.length === 0) {
-      return "no-sensitive-paths";
-    }
     throw new ConcurrencyDeclarationError(
       `PR body must include ${HEADING}.` +
         (sensitiveFiles.length > 0
@@ -474,14 +490,8 @@ if (isMainModule(import.meta.url)) {
     // destination, which let a PR move `src/lib/payment-settlement.ts` to
     // `src/lib/ledger.ts`, edit it, and match no sensitive path at all — and
     // made CI and the offline runner reach opposite verdicts on one diff.
-    const changedFiles =
-      base && head
-        ? [
-            ...new Set(
-              parseNameStatus(gitDiffChangedFiles(base, head)).map((change) => change.path),
-            ),
-          ]
-        : null;
+    const changes = base && head ? parseNameStatus(gitDiffChangedFiles(base, head)) : null;
+    const changedFiles = changes ? [...new Set(changes.map((change) => change.path))] : null;
     const fetchedBody = await fetchLivePrBody(GATE_LABEL);
     const body = selectPrBody({ fetchedBody, eventBody: readEventPrBody() });
     // Content is read from git objects over the same range as the diff. With no
@@ -495,7 +505,8 @@ if (isMainModule(import.meta.url)) {
         head,
         warn: (message) => console.warn(`${GATE_LABEL}: ${message}`),
       });
-    const { outcome, source } = validateConcurrencyDeclaration(body, changedFiles, { contentsOf, notes });
+    const notesHint = misnamedPrNotesHint({ changes, branch: process.env.PR_HEAD_REF });
+    const { outcome, source } = validateConcurrencyDeclaration(body, changedFiles, { contentsOf, notes, notesHint });
     console.log(`PR concurrency declaration check passed: ${withSectionSource(OUTCOME_MESSAGES[outcome], source)}`);
   } catch (error) {
     console.error(`${GATE_LABEL} failed: ${error.message}`);

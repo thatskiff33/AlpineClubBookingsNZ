@@ -265,10 +265,10 @@ implement → review → fix → verify-fix → validate → PR → CI-green →
 ## Completion and Merge
 
 1. **Open the PR** from `.github/pull_request_template.md`, headings and labels
-   verbatim: run `pnpm run pr:check <body-file>` first (a body edit does not
-   re-run Actions). Sekreton commits its plan-deviation and concurrency
-   sections as `pr-notes/<branch>.md`. No base: `git fetch origin main` or
-   `--base <ref>` (an exception epic's child: its branch).
+   verbatim: run `pnpm run pr:check <body-file>` first (body edits do not
+   re-run Actions); Sekreton commits two sections as
+   [`pr-notes/<branch>.md`](pr-notes/README.md). No base: `git fetch origin
+   main` or `--base <ref>` (an exception epic's child: its branch).
 2. **CI green on the exact head SHA**: every required check present and
    passing on the current head; an empty failure list is not a pass (#2641).
    Pre-existing failures, required checks and protection:

@@ -20,6 +20,7 @@ import {
   validatePlanDeviation as validateFor,
 } from "./check-pr-plan-deviation.mjs";
 import { readPrNotes } from "./pr-body.mjs";
+import { isRetirablePrNotesPath, misnamedPrNotesHint, unretirablePrNotesPaths } from "../lib/pr-notes.mjs";
 
 const repoRoot = resolve(import.meta.dirname, "..", "..");
 const gate = join(repoRoot, "scripts", "ci", "check-pr-plan-deviation.mjs");
@@ -392,6 +393,33 @@ describe("the notes-file fallback (#5308)", () => {
     expect(verdict.message).toBe(planDeviationVerdict(description, { repository: REPO }).message);
   });
 
+  it("appends the misnamed-file hint only to a section found nowhere", () => {
+    const notesHint = " Found pr-notes/alp-1.md; this branch's file is pr-notes/lane--x.md.";
+    const missing = planDeviationVerdict("no section", { repository: REPO, notesHint });
+    expect(missing).toMatchObject({ status: "fail", source: "none" });
+    expect(missing.message).toBe(`${planDeviationVerdict("no section", { repository: REPO }).message}${notesHint}`);
+    expect(planDeviationVerdict(body("- Added a column"), { repository: REPO, notesHint }).message).not.toContain(
+      "Found pr-notes",
+    );
+    expect(planDeviationVerdict(body("- None"), { repository: REPO, notesHint })).toMatchObject({ status: "pass" });
+  });
+
+  it("fails a notes path the release step cannot retire, whatever the description says", () => {
+    for (const path of ["pr-notes/sub/x.md", "pr-notes/x.txt"]) {
+      const verdict = planDeviationVerdict(body("- None"), { repository: REPO, changes: [{ status: "A", path }] });
+      expect(verdict.status).toBe("fail");
+      expect(verdict.message).toContain(`${path} cannot be a notes file`);
+    }
+    // Deleting one is the fix, and well-formed names and the README pass.
+    for (const change of [
+      { status: "D", path: "pr-notes/sub/x.md" },
+      { status: "A", path: "pr-notes/lane--x.md" },
+      { status: "M", path: "pr-notes/README.md" },
+    ]) {
+      expect(planDeviationVerdict(body("- None"), { repository: REPO, changes: [change] }).status).toBe("pass");
+    }
+  });
+
   it("judges an invalid section in the file exactly as one in the description", () => {
     const section = body("- Added a column");
     const fromDescription = planDeviationVerdict(section, { repository: REPO });
@@ -479,6 +507,8 @@ describe("readPrNotes (#5308)", () => {
       expect(failed.status).toBe(1);
       expect(failed.stderr).toContain("must include ## Plan Deviation");
     }
+    // A misnamed file is pointed at, never read.
+    expect(gateAt("lane/y").stderr).toContain("Found pr-notes/lane--x.md; this branch's file is pr-notes/lane--y.md.");
   });
 
   it("gets the branch name from the workflow's env, never interpolated into a script", () => {
@@ -497,5 +527,34 @@ describe("readPrNotes (#5308)", () => {
   it("throws on a git failure rather than reading nothing", () => {
     const range = repoWith({ "pr-notes/x.md": "notes\n" });
     expect(() => read("x", { ...range, head: "0".repeat(40) })).toThrow(/could not be read/);
+  });
+});
+
+describe("pr-notes path helpers (#5710 review)", () => {
+  it("hints at a written notes file other than the branch's own, and ignores deletions and the README", () => {
+    const changes = [
+      { status: "A", path: "pr-notes/alp-842.md" },
+      { status: "D", path: "pr-notes/old.md" },
+      { status: "M", path: "pr-notes/README.md" },
+      { status: "A", path: "src/thing.ts" },
+    ];
+    expect(misnamedPrNotesHint({ changes, branch: "task/club/alp-842" })).toBe(
+      " Found pr-notes/alp-842.md; this branch's file is pr-notes/task--club--alp-842.md.",
+    );
+    expect(misnamedPrNotesHint({ changes, branch: "alp-842" })).toBe("");
+    expect(misnamedPrNotesHint({ changes, branch: undefined })).toBe(
+      " Found pr-notes/alp-842.md; this branch's name (unknown) cannot have a notes file.",
+    );
+    expect(misnamedPrNotesHint({ changes: null, branch: "x" })).toBe("");
+  });
+
+  it("accepts exactly the paths the release compiler retires", () => {
+    for (const path of ["pr-notes/x.md", "pr-notes/a--b.md", "pr-notes/README.md"]) expect(isRetirablePrNotesPath(path)).toBe(true);
+    for (const path of ["pr-notes/a/b.md", "pr-notes/x.txt", "pr-notes/CON.md", "pr-notes/x.md."]) {
+      expect(isRetirablePrNotesPath(path)).toBe(false);
+    }
+    expect(unretirablePrNotesPaths([{ status: "A", path: "pr-notes/a/b.md" }, { status: "D", path: "pr-notes/c/d.md" }])).toEqual([
+      "pr-notes/a/b.md",
+    ]);
   });
 });

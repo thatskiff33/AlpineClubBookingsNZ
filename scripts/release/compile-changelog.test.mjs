@@ -15,10 +15,12 @@ import {
   releaseHeadingDate,
   releaseSection,
   retiredAllowancePaths,
+  retiredPrNotesPaths,
   releaseDateToday,
   toLines,
 } from "./compile-changelog.mjs";
 import { rebaseFragmentLink, rebaseFragmentLinks } from "./fragment-links.mjs";
+import { isRetirablePrNotesPath } from "../lib/pr-notes.mjs";
 
 const NOTE_BODY = "Entries for the next release live in `changelog.d/` — one file per PR.";
 /** The note exactly as CHANGELOG.md carries it: prose inside its sentinels. */
@@ -702,6 +704,23 @@ describe("compile-changelog", () => {
     expect(() => compileChangelog({ repoRoot: root, version: "0.14.0", date: "2026-08-04", log: silentLog() }))
       .toThrow(/Unsafe allowance filename/);
     expect(read(root)).toBe(before);
+  });
+
+  // #5710 review: the plan-deviation gate refuses a pull request that writes one
+  // of these (`unretirablePrNotesPaths`); the release step still fails closed
+  // if one reaches main, and the two agree on which paths those are.
+  it.each([
+    ["pr-notes/sub/x.md", /Unsafe PR note path/],
+    ["pr-notes/x.txt", /Unsafe PR note filename/],
+  ])("refuses merged notes path %s, as the PR gate does", (relative, refusal) => {
+    const root = makeTrackedAllowanceRepo({ fragments: { "2452-release.md": "- **Release entry (#2452).**\n" } });
+    fs.mkdirSync(path.dirname(path.join(root, relative)), { recursive: true });
+    fs.writeFileSync(path.join(root, relative), "## Plan Deviation\n\n- None\n");
+    git(root, "add", relative);
+    git(root, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-qm", "bad note");
+    git(root, "update-ref", "refs/remotes/origin/main", "HEAD");
+    expect(isRetirablePrNotesPath(relative)).toBe(false);
+    expect(() => retiredPrNotesPaths(root)).toThrow(refusal);
   });
 
   it("fails closed on a nested Git path before writing the changelog", () => {

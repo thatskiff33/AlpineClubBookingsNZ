@@ -935,15 +935,42 @@ describe("PR concurrency declaration gate: the notes-file fallback (#5308)", () 
     expect(fromNotes.message).toBe(`${fromDescription.message} (section read from pr-notes/lane--x.md)`);
   });
 
-  it("refuses an N/A from the file on a sensitive diff, and takes it on a clean one", () => {
+  it("refuses an N/A from the file on a sensitive diff", () => {
     const refused = failureOf(() =>
       validateConcurrencyDeclaration("## Summary\n", SENSITIVE, { notes: notes(naDeclaration) }),
     );
     expect(refused.message).toMatch(/cannot use N\/A for sensitive paths: prisma\/schema\.prisma/);
     expect(refused.source).toBe("pr-notes/lane--x.md");
+  });
+
+  // Review of #5710: the #2726 waiver is decided from the diff before the notes
+  // file is read, so a docs-only pull request passes as on main even when its
+  // notes path cannot be read.
+  it("waives a clean diff without reading the notes file", () => {
+    let reads = 0;
+    const unreadable = () => {
+      reads += 1;
+      throw new Error("PR notes file pr-notes/x.md could not be read");
+    };
+    expect(validateConcurrencyDeclaration("## Summary\n", ["docs/x.md"], { notes: unreadable })).toEqual({
+      outcome: "no-sensitive-paths",
+    });
     expect(validateConcurrencyDeclaration("## Summary\n", ["docs/x.md"], { notes: notes(naDeclaration) })).toEqual({
-      outcome: "declared-n-a",
-      source: "pr-notes/lane--x.md",
+      outcome: "no-sensitive-paths",
+    });
+    expect(reads).toBe(0);
+  });
+
+  it("appends the misnamed-file hint only to a section found nowhere", () => {
+    const notesHint = " Found pr-notes/alp-1.md; this branch's file is pr-notes/lane--x.md.";
+    const missing = failureOf(() => validateConcurrencyDeclaration("## Summary\n", SENSITIVE, { notesHint }));
+    const without = failureOf(() => validateConcurrencyDeclaration("## Summary\n", SENSITIVE));
+    expect(missing.message).toBe(`${without.message}${notesHint}`);
+    const judged = failureOf(() => validateConcurrencyDeclaration(incomplete, SENSITIVE, { notesHint }));
+    expect(judged.message).not.toContain("Found pr-notes");
+    expect(validateConcurrencyDeclaration(complete, SENSITIVE, { notesHint })).toEqual({
+      outcome: "complete",
+      source: "description",
     });
   });
 
@@ -973,6 +1000,7 @@ describe("PR concurrency declaration gate: the notes-file fallback (#5308)", () 
       const other = spawnSync(process.execPath, [gateScript], { cwd: root, encoding: "utf8", env: { ...env, PR_HEAD_REF: "lane/y" } });
       expect(other.status).toBe(1);
       expect(other.stderr).toContain(`must include ${heading}`);
+      expect(other.stderr).toContain("Found pr-notes/lane--x.md; this branch's file is pr-notes/lane--y.md.");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
