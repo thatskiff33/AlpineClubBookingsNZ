@@ -365,7 +365,7 @@ this release a deleted or merged type's codes were left behind and every later
 save of **Account mapping** was refused with "Unknown membership type"; the
 upgrade deletes those left-behind codes. If those were the only hut-fee item
 codes the club had, hut-fee lines afterwards use the single hut-fee item code
-from the account mappings, as they would if every cell had been cleared.
+from the account mappings, as for a club that never mapped any cell.
 
 ### Subscribe to Xero webhooks, including credit notes
 
