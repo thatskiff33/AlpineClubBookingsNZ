@@ -59,3 +59,7 @@ export function unverifiedWriteMessage(
 ): string {
   return `The service response could not be read, so we could not verify whether ${outcome}. ${howToCheck}`;
 }
+
+export const unverifiedCashCreditRefresh = unverifiedWriteMessage(
+  "the refresh from Xero was saved", "Reload the page to see the list as it is now.",
+);

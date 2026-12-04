@@ -30,6 +30,7 @@ import {
   XERO_CASH_CREDIT_MAX_PAGES,
   XERO_CASH_CREDIT_PAGE_SIZE,
   XeroCashCreditReadError,
+  XeroCashCreditSnapshotError,
   xeroCashCreditDocumentFrom,
   type XeroCashCreditReader,
 } from "@/lib/xero-cash-credits";
@@ -271,6 +272,11 @@ describe("applyXeroCashCreditSnapshot with a stubbed database (#5204)", () => {
 });
 
 describe("refreshXeroCashCredits with a stubbed database (#5204)", () => {
+  it("distinguishes a transaction rejection from a failed provider read", async () => {
+    const { $transaction, db: stub } = snapshotDb(1);
+    $transaction.mockRejectedValueOnce(new Error("commit reply lost"));
+    await expect(refreshXeroCashCredits({ db: stub, reader: readerOf({}) })).rejects.toBeInstanceOf(XeroCashCreditSnapshotError);
+  });
   it("stamps every write with the time the read began", async () => {
     const { tx, db: stub } = snapshotDb(1);
     const reader = readerOf({ OVERPAYMENT: [[overpayment("op-1")]] });

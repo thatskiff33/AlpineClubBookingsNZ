@@ -23,7 +23,7 @@ import { apiErrorMessageFromBody, readApiObjectOrEmpty } from "@/lib/api-error-m
 import type { ClubFormat } from "@/lib/club-format";
 import { formatStayDateOrNull, requireInstant } from "@/lib/club-time";
 import { parseDecimalDollarsToCents } from "@/lib/money-input";
-import { unverifiedWriteMessage } from "@/lib/unverified-write-copy";
+import { unverifiedCashCreditRefresh, unverifiedWriteMessage } from "@/lib/unverified-write-copy";
 import { formatCents, formatCentsPlain } from "@/lib/utils";
 import { buildXeroContactUrl } from "@/lib/xero-links";
 import type { XeroCashCreditQueue, XeroCashCreditQueueRow } from "@/lib/xero-cash-credits";
@@ -82,14 +82,21 @@ export default function XeroUnallocatedPaymentsPage() {
       const res = await fetch("/api/admin/xero/cash-credits", { method: "POST" });
       const body = await readApiObjectOrEmpty(res);
       if (!res.ok) {
-        failAction(apiErrorMessageFromBody(body, "Could not refresh from Xero."));
+        failAction(apiErrorMessageFromBody(body, unverifiedCashCreditRefresh));
         return;
       }
-      setQueue(body.queue as Queue);
-      setRefreshStatus("Refreshed from Xero.");
+      if (body.queue) {
+        setQueue(body.queue as Queue);
+        setLoadError(null);
+        setRefreshStatus("Refreshed from Xero.");
+      } else if (body.result) {
+        setRefreshStatus("Refresh saved. Reload the page to see the list.");
+      } else {
+        failAction(unverifiedCashCreditRefresh);
+      }
     } catch {
       // The server may have saved the refresh before the reply was lost (#2668).
-      failAction(unverifiedWriteMessage("the refresh from Xero was saved", "Reload the page to see the list as it is now."));
+      failAction(unverifiedCashCreditRefresh);
     } finally {
       setRefreshing(false);
     }

@@ -11,10 +11,11 @@ vi.mock("@/lib/xero-cash-credits", () => ({
   refreshXeroCashCredits: h.refresh,
   listXeroCashCreditQueue: h.list,
   XeroCashCreditReadError: class XeroCashCreditReadError extends Error {},
+  XeroCashCreditSnapshotError: class XeroCashCreditSnapshotError extends Error {},
 }));
 import { NextRequest } from "next/server";
 import { GET as getQueue, POST as postRefresh } from "@/app/api/admin/xero/cash-credits/route";
-import { XeroCashCreditReadError } from "@/lib/xero-cash-credits";
+import { XeroCashCreditReadError, XeroCashCreditSnapshotError } from "@/lib/xero-cash-credits";
 
 const queue = { refreshedAt: null, rows: [] };
 const CASH_CREDITS_URL = "http://localhost/api/admin/xero/cash-credits";
@@ -28,6 +29,7 @@ describe("Xero cash-credit queue route (#5204)", () => {
     h.guard.mockImplementation(evaluateRequireAdminMock);
     h.rate.mockResolvedValue({ success: true });
     h.list.mockResolvedValue(queue);
+    h.audit.mockResolvedValue(undefined);
     h.refresh.mockResolvedValue({ open: 2, written: 2, zeroed: 1, current: true });
   });
 
@@ -80,9 +82,26 @@ describe("Xero cash-credit queue route (#5204)", () => {
 
   it("never reports a fault after the snapshot was saved as a failed refresh", async () => {
     h.list.mockRejectedValue(new Error("queue read failed"));
-    await expect(POST()).rejects.toThrow("queue read failed");
+    const response = await POST();
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ result: { current: true }, queue: null });
     expect(h.audit).toHaveBeenCalledOnce();
     expect(h.audit.mock.calls[0]?.[0]).not.toHaveProperty("outcome");
+  });
+
+  it("returns the saved queue even if its audit failed", async () => {
+    h.audit.mockRejectedValueOnce(new Error("audit unavailable"));
+    const response = await POST();
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ result: { current: true }, queue });
+  });
+
+  it("reports an uncertain snapshot write even if its failure audit also fails", async () => {
+    h.refresh.mockRejectedValue(new XeroCashCreditSnapshotError());
+    h.audit.mockRejectedValueOnce(new Error("audit unavailable"));
+    const response = await POST();
+    expect(response.status).toBe(500);
+    expect((await response.json()).error).toContain("could not verify whether the refresh from Xero was saved");
   });
 
   it("reports a provider failure with the shared Xero error answer", async () => {

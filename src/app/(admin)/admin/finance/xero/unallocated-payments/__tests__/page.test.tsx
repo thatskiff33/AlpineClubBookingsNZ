@@ -145,6 +145,15 @@ describe("XeroUnallocatedPaymentsPage", () => {
     expect(screen.getByText("Refreshed from Xero.")).toBeInTheDocument();
   });
 
+  it("keeps the previous list when the snapshot was saved but the list could not reload", async () => {
+    render(<XeroUnallocatedPaymentsPage />);
+    await screen.findByText("Cash Credit");
+    fetchMock.mockResolvedValueOnce(json(200, { result: { current: true }, queue: null }));
+    fireEvent.click(screen.getByRole("button", { name: /Refresh from Xero/ }));
+    expect(await screen.findByText("Refresh saved. Reload the page to see the list.")).toHaveAttribute("role", "status");
+    expect(screen.getByText("Cash Credit")).toBeInTheDocument();
+  });
+
   // #5204: Convert asks for the two-person credit adjustment naming the document.
   it("sends a linked member's document for approval as credit, never more than is left to convert", async () => {
     fetchMock.mockImplementation(async (url: string) => {
