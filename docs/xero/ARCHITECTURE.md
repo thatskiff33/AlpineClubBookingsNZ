@@ -5336,8 +5336,16 @@ linking or unlinking a contact shows at once. A contact no member is linked to
 task `cash-credits` (job `xero-cash-credit-refresh`, recorded in cron health,
 skipped when Xero is not connected), and on demand from the queue page's
 **Refresh from Xero** (`POST /api/admin/xero/cash-credits`: finance edit, three
-a minute per officer, audited as `XERO_CASH_CREDITS_REFRESH` whether it succeeds
-or fails). Reading the queue (`GET`, finance view) makes no Xero call.
+a minute per officer). Each officer refresh writes an audit row
+`XERO_CASH_CREDITS_REFRESH`, success or failure, before it answers; the write is
+best effort (`logAudit`, awaited), so if it fails the failure is logged and the
+answer is unchanged. A refresh that was saved always answers as saved: if the
+list cannot then be reloaded, the answer carries `queue: null` and the page asks
+the officer to reload. A database fault once the snapshot transaction has begun
+answers "We could not confirm whether the refresh from Xero was saved";
+"Nothing was changed" is said only when Xero, or the stored list a multi-page
+read checks, could not be read before anything was written (#5359). Reading the
+queue (`GET`, finance view) makes no Xero call.
 
 **The link into Xero** opens the document's contact. Xero documents no web
 address for an overpayment or prepayment by its own id; an overpayment is shown

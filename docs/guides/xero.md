@@ -415,7 +415,8 @@ member's contact. **Finance → Xero Unallocated Payments**
 (`/admin/xero/unallocated-payments`) lists every one that still has a balance:
 
 - its type, date and balance left (and the original amount when some has been
-  used), marked with its currency when that is not the club's;
+  used), shown with its currency's code (for example AUD 50.00) when that is
+  not the club's;
 - the member whose Xero contact it is, or **No member linked** when no member is
   linked to that contact (an organisation, or a contact not yet linked);
 - a link to the contact in Xero, where the document is listed.
@@ -423,7 +424,20 @@ member's contact. **Finance → Xero Unallocated Payments**
 The list refreshes nightly. **Refresh from Xero** reads it again now (finance
 edit only, a few times a minute at most). A refresh reads every page from Xero
 before it changes anything, so a failed read leaves the list as it was and says
-so. A document that is fully used or voided in Xero drops off the list at the
+"Xero could not be read. Nothing was changed; it is safe to try again." What the
+page says otherwise:
+
+- **Refreshed from Xero.** The new list is shown.
+- **Refresh saved. Reload the page to see the list.** The refresh was saved but
+  the new list could not be loaded with it; reloading the page shows it.
+- **We could not confirm whether the refresh from Xero was saved.** Something
+  failed while the new list was being saved. Reload the page to see the list as
+  it is now; refreshing again is safe.
+- **The service response could not be read, so we could not verify whether the
+  refresh from Xero was saved.** The reply was lost on the way back. Reload the
+  page to check.
+
+A document that is fully used or voided in Xero drops off the list at the
 next refresh.
 
 **Convert to credit.** A finance editor can turn a document into the linked
