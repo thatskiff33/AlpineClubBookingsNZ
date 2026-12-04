@@ -23,18 +23,19 @@
  * holding back: finance applies what the cap holds back by hand in Xero, as
  * before #5204; there is no in-app override.
  *
- * The other order is refused at its source: an own-money grant is not
- * approved, nor asked for, while the member holds a lot converted from any
- * document, or their contact has one converted, whatever the document's date
- * ({@link assertOwnMoneyGrantNotConverted}). Both checks run under the
- * member's credit-ledger key, which a conversion's request and approval take
- * too, so neither can pass the other unseen (`INV-LOCK-001`).
+ * The other order no longer arises (#5527, owner decision F1): a new credit
+ * of a member's own money is a receive overpayment the app creates and links
+ * to its lot, so it cannot become credit a second time by conversion
+ * (`conversionRoom`'s APP_RECEIPT), and a "Member's own money" request from
+ * before then can no longer be approved (`adjustmentIsLegacyOwnMoneyGrant`).
+ * The blanket refusal #5641 put on own-money grants while the member, or
+ * their contact, held converted credit is retired with it: earlier converted
+ * credit is not evidence that a new receipt is the same money. What the app
+ * can see of a receipt recorded twice is `own-money-receipt-findings.ts`.
+ * This hold-back stays for the grants approved before #5527.
  */
 import type { AdminCreditGrantAccount, Prisma } from "@prisma/client";
 import { calendarDateOfDateOnlyInstant, clubCalendarDateOf, compareCalendarDates } from "@/lib/club-time";
-import { MemberCreditValidationError } from "@/lib/policies/member-credit";
-import { CONVERTED_LOT_WHERE } from "@/lib/xero-cash-credit-deductions";
-import { XERO_CASH_CREDIT_KIND_WORD as KIND_WORD } from "@/lib/xero-cash-credit-problems";
 import { readClubTimeZoneThrough, type ClubTimeSettingsDelegate } from "@/lib/club-time-zone-runtime";
 
 /** A document as the earlier-grant count reads it: its contact and its date in Xero. */
@@ -44,7 +45,7 @@ export interface EarlierGrantDocument {
   documentDate: Date | null;
 }
 
-/** The grant account for a member's own money: the one account both checks here read (`INV-SSOT`). */
+/** The grant account for a member's own money, as grants before #5527 named it. */
 const OWN_MONEY_ACCOUNT = "MEMBER_OWN_MONEY" as const satisfies AdminCreditGrantAccount;
 
 /** Approved or pending grants that may be for money a document holds: not a conversion, own money or no account chosen. */
@@ -52,6 +53,9 @@ export const EARLIER_OWN_MONEY_GRANT_WHERE = {
   status: { in: ["APPROVED", "PENDING"] },
   amountCents: { gt: 0 },
   xeroCashCreditId: null,
+  // #5527: a receipt request has its own overpayment in Xero; a document like it is checked by
+  // `own-money-receipt-findings.ts` instead.
+  ownMoneyReceiptAccount: null,
   OR: [{ grantAccount: OWN_MONEY_ACCOUNT }, { grantAccount: null }],
 } as const satisfies Prisma.AdminCreditAdjustmentRequestWhereInput;
 
@@ -99,60 +103,4 @@ export async function earlierOwnMoneyGrantCentsByDocument(
     byDocument.set(document.id, counted);
   }
   return byDocument;
-}
-
-/**
- * Refuse a "Member's own money" grant, at request and at approval, while the
- * member holds a lot converted from a Xero overpayment or prepayment (a merge
- * may have moved it to them), or their Xero contact has one converted, held by
- * whoever holds it now: the grant may be that same money. The document's date
- * does not matter here, because once converted the member has the money. A lot
- * counts however much of it was since spent or deducted; nothing in the app
- * lifts the refusal (#5527 is to change how such grants are recorded). The
- * caller holds the member's credit-ledger key (`lockMemberCreditLedger`), the
- * key a conversion's request and approval take first, so a conversion cannot
- * land between this read and the grant's write. A member merge takes other
- * keys, so a grant approved while a merge commits reads the lot where it was
- * (`CONCURRENCY_AND_LOCKING.md`, a stated limit).
- */
-export async function assertOwnMoneyGrantNotConverted(
-  tx: Prisma.TransactionClient,
-  request: { memberId: string; amountCents: number; grantAccount: string | null; xeroCashCreditId: string | null },
-): Promise<void> {
-  if (request.amountCents <= 0 || request.xeroCashCreditId || request.grantAccount !== OWN_MONEY_ACCOUNT) return;
-  // The credit the member holds, wherever it came from; failing that, credit their current contact's documents back.
-  // Each read writes its select and orderBy inline, so the credit-lot order census (`INV-PAY-127`) can read them. The
-  // order only makes the lot the refusal names the same every time; no lot is used from it, so it is by id alone.
-  const held = await tx.memberCredit.findFirst({
-    where: { ...CONVERTED_LOT_WHERE, memberId: request.memberId },
-    select: { xeroCashCredit: { select: { kind: true, xeroDocumentId: true } } },
-    orderBy: { id: "asc" },
-  });
-  if (held?.xeroCashCredit) {
-    throw new MemberCreditValidationError(ownMoneyGrantRefusal(KIND_WORD[held.xeroCashCredit.kind], held.xeroCashCredit.xeroDocumentId, "MEMBER"));
-  }
-  const member = await tx.member.findUnique({ where: { id: request.memberId }, select: { xeroContactId: true } });
-  if (!member?.xeroContactId) return;
-  const onContact = await tx.memberCredit.findFirst({
-    where: { ...CONVERTED_LOT_WHERE, xeroCashCredit: { is: { xeroContactId: member.xeroContactId } } },
-    select: { xeroCashCredit: { select: { kind: true, xeroDocumentId: true } } },
-    orderBy: { id: "asc" },
-  });
-  if (!onContact?.xeroCashCredit) return;
-  throw new MemberCreditValidationError(ownMoneyGrantRefusal(KIND_WORD[onContact.xeroCashCredit.kind], onContact.xeroCashCredit.xeroDocumentId, "CONTACT"));
-}
-
-/**
- * What the officer is told when an own-money grant may repeat converted credit: `MEMBER` when the grant's member
- * holds the lot, `CONTACT` when another member does, through a document on this member's Xero contact. The other
- * member is not named, as before (the acting officer may not be allowed to see them): the document is enough to find it.
- */
-export function ownMoneyGrantRefusal(word: string, xeroDocumentId: string, holder: "MEMBER" | "CONTACT"): string {
-  const opening = holder === "MEMBER"
-    ? `This member holds credit converted from Xero ${word} ${xeroDocumentId}, so a "Member's own money" grant cannot be asked for or approved for them: it may give them the same money twice.`
-    : `Another member holds credit converted from Xero ${word} ${xeroDocumentId}, which is on this member's Xero contact, so a "Member's own money" grant cannot be asked for or approved for this member: it may give the same money twice.`;
-  const forThatPayment = holder === "MEMBER"
-    ? `If the grant is for that payment, reject or drop this request: the member already has the credit converted from it, and once this request is gone any part of that payment Xero Unallocated Payments still offers to convert can be converted there.`
-    : `If the grant is for that payment, reject or drop this request: that payment's credit is already in the app, and once this request is gone any part of it Xero Unallocated Payments still offers to convert can be converted there.`;
-  return `${opening} This applies even after that credit is spent or deducted, until a later app update changes how such grants are recorded. ${forThatPayment} If it is for other money that Xero holds as an overpayment or prepayment, convert that from Xero Unallocated Payments instead. For any other money, such as a double card charge, finance records it directly in Xero; the app will not show it as credit the member can spend.`;
 }

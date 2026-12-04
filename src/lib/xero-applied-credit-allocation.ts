@@ -61,6 +61,7 @@ import logger from "@/lib/logger";
 import { getClubFormat } from "@/lib/club-format-settings";
 import { formatCents } from "@/lib/utils";
 import { assertMintSlicesWaitForAdminGrantNotes } from "./admin-grant-credit-note";
+import { assertPlannedLotsHaveReceipts } from "./own-money-receipt";
 import {
   assertNoAppliedCreditDeallocationFence,
 } from "./xero-applied-credit-operation-serialization";
@@ -480,6 +481,8 @@ export async function allocateAppliedCreditForBooking(
     // #5204: overpayment cents on their way back cannot fund this draw yet.
     await assertCashReturnsLeaveEnough(tx, creditOwnerMemberId, lots, left.appliedCents, format, left);
     const planned = planAppliedCreditAllocation(lots, left.appliedCents, format, left);
+    // #5527: a lot waiting for its Xero receipt is never spent as unbacked credit; nothing is recorded.
+    await assertPlannedLotsHaveReceipts(tx, planned.mintSlices);
     // #4013: a retry must keep what an earlier attempt committed; refuse before any write.
     const committed = await tx.memberCreditNoteAllocation.findMany({ where: { appliedToBookingId: bookingId }, select: { memberCreditId: true, xeroCreditNoteId: true, amountCents: true } });
     assertPlanKeepsCommittedSlices(bookingId, [...committed, ...(left.answeredFor ? [] : await committedCashSlices(tx, bookingId))], planned, format);

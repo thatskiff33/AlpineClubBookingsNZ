@@ -40,6 +40,9 @@ const prismaMock = {
   // #5204: a conversion's document and the member whose contact it must be.
   xeroCashCredit: { findUnique: vi.fn(), findMany: vi.fn(async () => []) },
   member: { findUnique: vi.fn(), findMany: vi.fn(async () => []) },
+  // #5527: the receipt account's Xero code, and the club's calendar for the receipt's date.
+  xeroAccountMapping: { findUnique: vi.fn(async () => ({ code: "090", itemCode: null })) },
+  clubTimeSettings: { findUnique: vi.fn(async () => ({ timeZone: "Pacific/Auckland" })) },
   cancellationPolicy: {
     findMany: vi.fn().mockResolvedValue([]),
   },
@@ -138,6 +141,7 @@ type PendingAdjustmentRequest = {
   requestedById: string;
   grantAccount: "MEMBER_OWN_MONEY" | "GOODWILL" | null;
   xeroCashCreditId: string | null;
+  ownMoneyReceiptAccount: "MEMBER_RECEIPTS_BANK" | "STRIPE_BANK" | null;
   reviewedById?: string;
   reviewedAt?: Date;
 };
@@ -155,6 +159,7 @@ function pendingRequest(
     requestedById: "admin-requester",
     grantAccount: "GOODWILL",
     xeroCashCreditId: null,
+    ownMoneyReceiptAccount: null,
     ...overrides,
   };
 }
@@ -1704,11 +1709,12 @@ describe("admin grant credit note (#4431)", () => {
     mockKickQueuedXeroOutbox.mockResolvedValue(null);
   });
 
-  it("approves a member's-own-money grant as one credit and one hut-fee note", async () => {
+  it("#5527: approves a member's-own-money credit as one lot and one Xero receipt, with no credit note", async () => {
     const { prisma } = await import("@/lib/prisma");
     vi.mocked(prisma.adminCreditAdjustmentRequest.findUnique).mockResolvedValue(
-      pendingRequest({ grantAccount: "MEMBER_OWN_MONEY", description: "Double charge" }) as any,
+      pendingRequest({ grantAccount: null, ownMoneyReceiptAccount: "MEMBER_RECEIPTS_BANK", description: "Double charge" }) as any,
     );
+    vi.mocked(prisma.member.findUnique).mockResolvedValue({ xeroContactId: "contact-1" } as any);
     vi.mocked(prisma.adminCreditAdjustmentRequest.updateMany).mockResolvedValue({ count: 1 } as any);
     vi.mocked(prisma.memberCredit.create).mockResolvedValue({ id: "credit-own" } as any);
     vi.mocked(prisma.auditLog.create).mockResolvedValue({} as any);
@@ -1716,19 +1722,83 @@ describe("admin grant credit note (#4431)", () => {
     const { reviewAdminAdjustmentRequest } = await import("@/lib/member-credit");
     await reviewAdminAdjustmentRequest("member-1", "req-1", "APPROVE", "admin-approver");
 
+    // One operation, keyed on the lot, its cents and the account's code; the frozen 1 Jul 2026 is 1 Jul in New Zealand.
     expect(mockStartXeroSyncOperation).toHaveBeenCalledTimes(1);
     expect(mockStartXeroSyncOperation).toHaveBeenCalledWith(
       expect.objectContaining({
-        idempotencyKey: "member-credit:credit-own:admin-grant-credit-note:2500:hutFeeRefunds:v1",
-        requestPayload: expect.objectContaining({ mappingKey: "hutFeeRefunds", memberCreditId: "credit-own" }),
+        entityType: "BANK_TRANSACTION",
+        idempotencyKey: "member-credit:credit-own:own-money-overpayment:2500:090:v1",
+        requestPayload: {
+          queueType: "OWN_MONEY_OVERPAYMENT",
+          memberCreditId: "credit-own",
+          amountCents: 2500,
+          receiptAccount: "MEMBER_RECEIPTS_BANK",
+          bankAccountCode: "090",
+          receivedOn: "2026-07-01",
+          approvedContactId: "contact-1",
+        },
       }),
     );
+    const audit = vi.mocked(prisma.auditLog.create).mock.calls.at(-1)![0] as any;
+    expect(audit.data.details).toContain("recorded in Xero as an overpayment");
+  });
+
+  it("#5527: refuses a receipt into an account with no Xero code, before writing anything", async () => {
+    const { prisma } = await import("@/lib/prisma");
+    vi.mocked(prisma.adminCreditAdjustmentRequest.findUnique).mockResolvedValue(
+      pendingRequest({ grantAccount: null, ownMoneyReceiptAccount: "MEMBER_RECEIPTS_BANK" }) as any,
+    );
+    vi.mocked(prisma.xeroAccountMapping.findUnique).mockResolvedValueOnce(null as any);
+
+    const { reviewAdminAdjustmentRequest } = await import("@/lib/member-credit");
+    await expect(reviewAdminAdjustmentRequest("member-1", "req-1", "APPROVE", "admin-approver")).rejects.toThrow("Member Money Received at Bank");
+    expect(prisma.adminCreditAdjustmentRequest.updateMany).not.toHaveBeenCalled();
+    expect(mockStartXeroSyncOperation).not.toHaveBeenCalled();
+  });
+
+  it("#5527: refuses a \"Member's own money\" request from before receipts and leaves it pending", async () => {
+    const { prisma } = await import("@/lib/prisma");
+    vi.mocked(prisma.adminCreditAdjustmentRequest.findUnique).mockResolvedValue(
+      pendingRequest({ grantAccount: "MEMBER_OWN_MONEY", description: "Double charge" }) as any,
+    );
+
+    const { reviewAdminAdjustmentRequest } = await import("@/lib/member-credit");
+    await expect(reviewAdminAdjustmentRequest("member-1", "req-1", "APPROVE", "admin-approver")).rejects.toThrow("reject it and ask for a new one");
+    expect(prisma.adminCreditAdjustmentRequest.updateMany).not.toHaveBeenCalled();
+    expect(prisma.memberCredit.create).not.toHaveBeenCalled();
+    expect(mockStartXeroSyncOperation).not.toHaveBeenCalled();
+  });
+
+  it("#5527: refuses a second identical receipt request while the first waits, but not converted credit", async () => {
+    const { prisma } = await import("@/lib/prisma");
+    vi.mocked(prisma.adminCreditAdjustmentRequest.findUnique).mockResolvedValue(null);
+    const created = pendingRequest({ id: "req-2", grantAccount: null, ownMoneyReceiptAccount: "STRIPE_BANK", requestedById: "admin-1" });
+    vi.mocked(prisma.adminCreditAdjustmentRequest.create).mockResolvedValue(created as any);
+    vi.mocked(prisma.auditLog.create).mockResolvedValue({} as any);
+    const findFirst = vi.fn(async () => ({ id: "req-1" }));
+    (prisma.adminCreditAdjustmentRequest as any).findFirst = findFirst;
+
+    const { createAdminAdjustmentRequest } = await import("@/lib/member-credit");
+    await expect(
+      createAdminAdjustmentRequest("member-1", 2500, "Double charge", "admin-1", "9a13b0af-7ffc-451b-a50b-81f6fb8630f4", { ownMoneyReceiptAccount: "STRIPE_BANK" }),
+    ).rejects.toThrow("already waiting for approval");
+    expect(findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ id: { not: "req-2" }, memberId: "member-1", amountCents: 2500, ownMoneyReceiptAccount: "STRIPE_BANK", status: "PENDING" }),
+    }));
+
+    findFirst.mockResolvedValueOnce(null as any);
+    await expect(
+      createAdminAdjustmentRequest("member-1", 2500, "Double charge", "admin-1", "9a13b0af-7ffc-451b-a50b-81f6fb8630f4", { ownMoneyReceiptAccount: "STRIPE_BANK" }),
+    ).resolves.toMatchObject({ replayed: false });
+    // #5641's blanket refusal is gone: nothing asks whether the member holds converted credit.
+    expect(prisma.memberCredit.findFirst).not.toHaveBeenCalled();
   });
 
   it("a second approve adds nothing", async () => {
     const { prisma } = await import("@/lib/prisma");
-    // Each approval reads the request before its transaction too (#5204: is it a conversion?).
+    // Each approval reads the request before its transaction too (#5204: is it a conversion? #5527: a receipt?).
     vi.mocked(prisma.adminCreditAdjustmentRequest.findUnique)
+      .mockResolvedValueOnce(pendingRequest({ grantAccount: "GOODWILL" }) as any)
       .mockResolvedValueOnce(pendingRequest({ grantAccount: "GOODWILL" }) as any)
       .mockResolvedValueOnce(pendingRequest({ grantAccount: "GOODWILL" }) as any)
       .mockResolvedValue(pendingRequest({ grantAccount: "GOODWILL", status: "APPROVED" }) as any);
@@ -1858,9 +1928,13 @@ describe("admin grant credit note (#4431)", () => {
         "Goodwill credit",
         "admin-1",
         "9a13b0af-7ffc-451b-a50b-81f6fb8630f4",
-        "MEMBER_OWN_MONEY",
+        { ownMoneyReceiptAccount: "MEMBER_RECEIPTS_BANK" },
       ),
     ).rejects.toThrow("different adjustment request");
+    // #5527: a new "Member's own money" grant must say where the money arrived.
+    await expect(
+      createAdminAdjustmentRequest("member-1", 2000, "Goodwill credit", "admin-1", "9a13b0af-7ffc-451b-a50b-81f6fb8630f4", "MEMBER_OWN_MONEY"),
+    ).rejects.toThrow("Choose where the member's money arrived");
   });
 });
 

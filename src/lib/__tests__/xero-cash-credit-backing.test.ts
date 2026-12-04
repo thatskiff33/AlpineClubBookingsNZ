@@ -13,15 +13,15 @@ type Row = Record<string, unknown>;
 const READ_AT = new Date("2026-07-01T00:00:00.000Z");
 const lot = (id: string, memberId: string, amountCents: number, xeroCashCreditId: string | null): Row => ({
   id, memberId, amountCents, type: "ADMIN_ADJUSTMENT", xeroCreditNoteId: null, openingCreditBatchId: null, xeroCashCreditId,
-  outsideSpendConvergedAt: null, openingCreditBatch: null, createdAt: READ_AT,
+  outsideSpendConvergedAt: null, openingCreditBatch: null, createdAt: READ_AT, approvalRequest: null,
 });
 const slice = (memberCreditId: string, heldCents: number, xeroAllocationId: string | null, updatedAt: Date): Row => ({
   id: `slice-${memberCreditId}-${heldCents}`, memberCreditId, xeroCashCreditId: "P", appliedToBookingId: `booking-${memberCreditId}`, heldCents, returningCents: 0,
   generation: 1, xeroAllocationId, updatedAt,
 });
 const DOCUMENTS: Row[] = [
-  { id: "P", xeroContactId: "contact-1", documentDate: new Date("2026-06-10T00:00:00.000Z") },
-  { id: "Q", xeroContactId: "contact-2", documentDate: null },
+  { id: "P", kind: "OVERPAYMENT", xeroContactId: "contact-1", documentDate: new Date("2026-06-10T00:00:00.000Z"), totalCents: 9_000, appReceiptMemberCreditId: null, bankReconciled: null },
+  { id: "Q", kind: "OVERPAYMENT", xeroContactId: "contact-2", documentDate: null, totalCents: 4_000, appReceiptMemberCreditId: null, bankReconciled: null },
 ];
 
 interface StubOptions {
@@ -128,7 +128,7 @@ describe("loadXeroCashCreditBacking: a slice that changes between its reads (#52
 describe("earlier member's-own-money grants (#5204, named acceptance item of 22 Nov 2026)", () => {
   const members = [{ id: "m1", xeroContactId: "contact-1" }];
   const grant = (id: string, amountCents: number, reviewedAt: string, extra: Row = {}): Row => ({
-    id, memberId: "m1", amountCents, status: "APPROVED", xeroCashCreditId: null, grantAccount: "MEMBER_OWN_MONEY", reviewedAt: new Date(reviewedAt), createdAt: new Date(reviewedAt), ...extra,
+    id, memberId: "m1", amountCents, status: "APPROVED", xeroCashCreditId: null, grantAccount: "MEMBER_OWN_MONEY", ownMoneyReceiptAccount: null, reviewedAt: new Date(reviewedAt), createdAt: new Date(reviewedAt), ...extra,
   });
   const grants = [
     grant("own-money", 30_000, "2026-06-09T13:00:00.000Z"), // 10 Jun 01:00 in New Zealand: on the document's date
@@ -139,6 +139,8 @@ describe("earlier member's-own-money grants (#5204, named acceptance item of 22 
     grant("rejected", 1_200, "2026-06-20T00:00:00.000Z", { status: "REJECTED" }),
     grant("a-conversion", 1_300, "2026-06-20T00:00:00.000Z", { grantAccount: null, xeroCashCreditId: "P" }),
     grant("a-deduction", -1_500, "2026-06-20T00:00:00.000Z", { grantAccount: null }),
+    // #5527: a receipt request has its own overpayment; a document like it is checked as a possible duplicate instead.
+    grant("a-receipt", 1_700, "2026-06-20T00:00:00.000Z", { grantAccount: null, ownMoneyReceiptAccount: "MEMBER_RECEIPTS_BANK" }),
   ];
 
   it("counts own-money and pre-choice grants to the contact's member, approved or pending, from on or after the document's date in the club's calendar", async () => {
@@ -186,5 +188,39 @@ describe("loadFreeCreditLots for a retry, with a backed deduction (#5204)", () =
       (await loadFreeCreditLots(stub(credits, slices), ["m1"], options)).get("m1")!.lots.map((l) => [l.memberCreditId, l.remainingCents]);
     expect(await free()).toEqual([["l2", 2_000]]);
     expect(await free({ exceptBookingId: "booking-b" })).toEqual([["l1", 5_000], ["l2", 2_000]]);
+  });
+});
+
+describe("the app's own receipts (#5527)", () => {
+  const members = [{ id: "m1", xeroContactId: "contact-1" }];
+  const receiptDocument: Row = {
+    id: "R", kind: "OVERPAYMENT", xeroContactId: "contact-1", documentDate: new Date("2026-06-20T00:00:00.000Z"),
+    totalCents: 9_000, appReceiptMemberCreditId: "receipt-lot", bankReconciled: null,
+  };
+  const withDocuments = (documents: Row[], credits: Row[] = []) => {
+    const db = stub(credits, [], { members });
+    const pickDocuments = (where: unknown) => documents.filter((row) => matchesWhere(row, where as Record<string, unknown>));
+    return { ...db, xeroCashCredit: { findMany: async ({ where }: { where: unknown }) => pickDocuments(where) } } as unknown as Prisma.TransactionClient;
+  };
+
+  it("never converts the overpayment the app created for a credit, even once the credit is deducted", async () => {
+    const credits = [lot("receipt-lot", "m1", 9_000, "R"), { ...lot("deduction", "m1", -9_000, "R") }];
+    const backing = (await loadXeroCashCreditBacking(withDocuments([receiptDocument], credits), ["R"])).get("R")!;
+    expect(conversionRoom(9_000, backing)).toEqual({ cents: 0, limitedBy: "APP_RECEIPT", unconvertedCents: 9_000 });
+  });
+
+  it("converts nothing on the contact while a credit's receipt is still being recorded", async () => {
+    const pendingLot = { ...lot("waiting", "m1", 5_000, null), approvalRequest: { ownMoneyReceiptAccount: "STRIPE_BANK" } };
+    const backing = (await loadXeroCashCreditBacking(withDocuments([DOCUMENTS[0]!], [pendingLot]), ["P"])).get("P")!;
+    expect(conversionRoom(9_000, backing)).toEqual({ cents: 0, limitedBy: "RECEIPT_PENDING", unconvertedCents: 9_000 });
+  });
+
+  it("holds back a like overpayment near an app receipt's date, and not one outside the window or for other cents", async () => {
+    const twin = (id: string, date: string, totalCents = 9_000): Row => ({ ...receiptDocument, id, appReceiptMemberCreditId: null, documentDate: new Date(`${date}T00:00:00.000Z`), totalCents });
+    const documents = [receiptDocument, twin("near", "2026-07-04"), twin("far", "2026-07-05"), twin("other-cents", "2026-06-21", 9_001)];
+    const backings = await loadXeroCashCreditBacking(withDocuments(documents), ["near", "far", "other-cents"]);
+    expect(conversionRoom(9_000, backings.get("near")).limitedBy).toBe("POSSIBLE_RECEIPT_DUPLICATE");
+    expect(conversionRoom(9_000, backings.get("far")).limitedBy).toBeNull();
+    expect(conversionRoom(9_001, backings.get("other-cents")).limitedBy).toBeNull();
   });
 });

@@ -212,10 +212,31 @@ describe("admin member credit routes", () => {
         description: "Goodwill credit",
         idempotencyKey: "9a13b0af-7ffc-451b-a50b-81f6fb8630f4",
         grantAccount: "MEMBER_OWN_MONEY",
+        ownMoneyReceiptAccount: "MEMBER_RECEIPTS_BANK",
       }),
     });
     const response = await createAdjustmentRequest(request, { params: Promise.resolve({ id: "member-1" }) });
     expect(response.status).toBe(409);
+  });
+
+  // #5527: a member's own money names where it arrived, and the route passes that, not the note account.
+  it("forwards where a member's own money arrived, and refuses own money that does not say", async () => {
+    const post = (body: Record<string, unknown>) => createAdjustmentRequest(new NextRequest("http://localhost/api/admin/members/member-1/credits", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-forwarded-for": "127.0.0.1" },
+      body: JSON.stringify({ amountCents: 2500, description: "Paid twice", idempotencyKey: "9a13b0af-7ffc-451b-a50b-81f6fb8630f4", ...body }),
+    }), { params: Promise.resolve({ id: "member-1" }) });
+    mocks.createAdminAdjustmentRequest.mockResolvedValue({ request: { id: "req-1", status: "PENDING" }, replayed: false });
+
+    expect((await post({ grantAccount: "MEMBER_OWN_MONEY", ownMoneyReceiptAccount: "STRIPE_BANK" })).status).toBe(200);
+    expect(mocks.createAdminAdjustmentRequest).toHaveBeenCalledWith(
+      "member-1", 2500, "Paid twice", "admin-1", "9a13b0af-7ffc-451b-a50b-81f6fb8630f4", { ownMoneyReceiptAccount: "STRIPE_BANK" }, "127.0.0.1",
+    );
+    mocks.createAdminAdjustmentRequest.mockClear();
+    expect((await post({ grantAccount: "MEMBER_OWN_MONEY" })).status).toBe(400);
+    expect((await post({ grantAccount: "GOODWILL", ownMoneyReceiptAccount: "STRIPE_BANK" })).status).toBe(400);
+    expect((await post({ amountCents: -2500, ownMoneyReceiptAccount: "STRIPE_BANK" })).status).toBe(400);
+    expect(mocks.createAdminAdjustmentRequest).not.toHaveBeenCalled();
   });
 
   it("passes the idempotency key through and returns replay metadata", async () => {

@@ -8,7 +8,7 @@
  * one place a screen or a request reads them.
  */
 
-import type { XeroCashCreditKind } from "@prisma/client";
+import type { OwnMoneyReceiptAccount, XeroCashCreditKind } from "@prisma/client";
 
 export const ADMIN_CREDIT_GRANT_ACCOUNTS = ["MEMBER_OWN_MONEY", "GOODWILL"] as const;
 
@@ -18,6 +18,58 @@ export const ADMIN_CREDIT_GRANT_ACCOUNT_LABEL: Record<AdminCreditGrantAccount, s
   MEMBER_OWN_MONEY: "Member's own money (overpayment, double charge)",
   GOODWILL: "Goodwill",
 };
+
+/**
+ * #5527 (owner decision F1): where a member's own money arrived, which the
+ * officer asking for its credit chooses. The app records it in Xero as a
+ * receive overpayment into that account, so no credit note is raised. Money
+ * that arrived by card was paid into the club's Stripe account.
+ */
+export const OWN_MONEY_RECEIPT_ACCOUNTS = ["MEMBER_RECEIPTS_BANK", "STRIPE_BANK"] as const satisfies readonly OwnMoneyReceiptAccount[];
+
+export function isOwnMoneyReceiptAccount(value: unknown): value is OwnMoneyReceiptAccount {
+  return typeof value === "string" && OWN_MONEY_RECEIPT_ACCOUNTS.some((account) => account === value);
+}
+
+export const OWN_MONEY_RECEIPT_ACCOUNT_LABEL: Record<OwnMoneyReceiptAccount, string> = {
+  MEMBER_RECEIPTS_BANK: "Bank account (internet banking or deposit)",
+  STRIPE_BANK: "Stripe account (card payment)",
+};
+
+/** The mapping each receipt account reads its Xero code from (`INV-CONFIG-001`): no default for the bank. */
+export const OWN_MONEY_RECEIPT_MAPPING_KEY = {
+  MEMBER_RECEIPTS_BANK: "memberOwnMoneyReceiptAccount",
+  STRIPE_BANK: "stripeBankAccount",
+} as const satisfies Record<OwnMoneyReceiptAccount, string>;
+
+/** Asked of a "Member's own money" grant that does not say where the money arrived. */
+export const OWN_MONEY_RECEIPT_ACCOUNT_REQUIRED_MESSAGE =
+  "Choose where the member's money arrived: the bank account or the Stripe account.";
+
+/** The chosen account has no Xero code mapped, so there is nowhere to record the receipt. */
+export function ownMoneyReceiptAccountUnmappedMessage(account: OwnMoneyReceiptAccount): string {
+  return account === "MEMBER_RECEIPTS_BANK"
+    ? 'No Xero bank account is set for "Member Money Received at Bank", so this credit cannot be recorded. Set it under Xero account mappings, or choose the Stripe account if the money arrived by card.'
+    : 'No Xero bank account is set for "Stripe Bank Account", so this credit cannot be recorded. Set it under Xero account mappings.';
+}
+
+/**
+ * A "Member's own money" request stored before #5527, naming the credit-note
+ * account and no receipt account. Approving it would raise a credit note the
+ * owner has replaced with a receipt, and guessing the account would record the
+ * money where it may not have arrived.
+ */
+export const LEGACY_OWN_MONEY_GRANT_MESSAGE =
+  "This request was made before officers chose where the member's money arrived; reject it and ask for a new one, choosing the bank or Stripe account.";
+
+/** What a credit-of-own-money lot shows while its Xero receipt is still being recorded. */
+export const OWN_MONEY_RECEIPT_PENDING_MESSAGE =
+  "This credit's Xero receipt is still being recorded. It can be spent or deducted once Xero has it.";
+
+/** The officer audit line names where the money arrived. Empty when the request has none. */
+export function ownMoneyReceiptAuditClause(account: OwnMoneyReceiptAccount | null): string {
+  return account ? ` Member's own money, received in: ${OWN_MONEY_RECEIPT_ACCOUNT_LABEL[account]}; recorded in Xero as an overpayment.` : "";
+}
 
 /** Shown when a positive request was stored before an account was chosen. */
 export const GRANT_ACCOUNT_MISSING_MESSAGE =
@@ -49,6 +101,9 @@ export function adminCreditGrantAuditClause(account: AdminCreditGrantAccount | n
  * `MEMBER_OWN_MONEY` posts to `hutFeeRefunds`. `GOODWILL` posts to
  * `goodwillWriteOffs`, which still falls back to `hutFeeRefunds` while unset
  * (`INV-INT-021`). The worker copies this key; it does not read the description.
+ * Since #5527 only a goodwill grant is approved onto a note: a new own-money
+ * grant is a receipt, and `MEMBER_OWN_MONEY` stays here for notes queued
+ * before then, which a retry still raises as they were queued.
  */
 export function adminCreditGrantMappingKey(
   account: AdminCreditGrantAccount,
@@ -69,6 +124,8 @@ export const XERO_CASH_CREDIT_SOURCE_LABEL: Record<XeroCashCreditKind, string> =
 export interface AdjustmentSourceFields {
   amountCents: number;
   grantAccount: AdminCreditGrantAccount | null;
+  /** #5527: where a member's own money arrived. */
+  ownMoneyReceiptAccount?: OwnMoneyReceiptAccount | null;
   xeroCashCreditId?: string | null;
   xeroCashCredit?: { kind: XeroCashCreditKind } | null;
 }
@@ -78,12 +135,27 @@ export interface AdjustmentSourceFields {
  * be approved. The approval refuses it and the screens withhold Approve on it.
  */
 export function adjustmentAwaitsAccount(request: AdjustmentSourceFields): boolean {
-  return request.amountCents > 0 && !request.grantAccount && !request.xeroCashCreditId && !request.xeroCashCredit;
+  return request.amountCents > 0 && !request.grantAccount && !request.xeroCashCreditId && !request.xeroCashCredit && !request.ownMoneyReceiptAccount;
+}
+
+/** #5527: a "Member's own money" request from before receipts, which cannot be approved now. */
+export function adjustmentIsLegacyOwnMoneyGrant(request: AdjustmentSourceFields): boolean {
+  return request.amountCents > 0 && request.grantAccount === "MEMBER_OWN_MONEY";
+}
+
+/** Why the approval screens withhold Approve on a request, or null when it can be decided. */
+export function adjustmentApprovalBlock(request: AdjustmentSourceFields): string | null {
+  if (adjustmentAwaitsAccount(request)) return GRANT_ACCOUNT_MISSING_MESSAGE;
+  if (adjustmentIsLegacyOwnMoneyGrant(request)) return LEGACY_OWN_MONEY_GRANT_MESSAGE;
+  return null;
 }
 
 /** What the approval screens show as a request's account: the account, the document, or why it cannot be approved. */
 export function adjustmentSourceLabel(request: AdjustmentSourceFields): string | null {
   if (request.amountCents <= 0) return null;
   if (request.xeroCashCredit) return XERO_CASH_CREDIT_SOURCE_LABEL[request.xeroCashCredit.kind];
+  if (request.ownMoneyReceiptAccount) {
+    return `${ADMIN_CREDIT_GRANT_ACCOUNT_LABEL.MEMBER_OWN_MONEY}, received in: ${OWN_MONEY_RECEIPT_ACCOUNT_LABEL[request.ownMoneyReceiptAccount]} (recorded in Xero as an overpayment)`;
+  }
   return request.grantAccount ? adminCreditGrantAccountLabel(request.grantAccount) : GRANT_ACCOUNT_MISSING_MESSAGE;
 }

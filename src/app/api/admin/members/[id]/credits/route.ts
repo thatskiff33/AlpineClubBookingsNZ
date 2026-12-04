@@ -87,9 +87,12 @@ export async function POST(
 
     const grantAccount = parsed.data.grantAccount ?? null;
     // #5204: a conversion names its Xero overpayment or prepayment instead of an account.
+    // #5527: a member's own money names the account it arrived in; the server checks that account is mapped.
     const source = parsed.data.xeroCashCreditId
       ? { xeroCashCreditId: parsed.data.xeroCashCreditId }
-      : grantAccount && isAdminCreditGrantAccount(grantAccount) ? grantAccount : null;
+      : parsed.data.ownMoneyReceiptAccount
+        ? { ownMoneyReceiptAccount: parsed.data.ownMoneyReceiptAccount }
+        : grantAccount && isAdminCreditGrantAccount(grantAccount) ? grantAccount : null;
     const result = await createAdminAdjustmentRequest(
       id,
       parsed.data.amountCents,

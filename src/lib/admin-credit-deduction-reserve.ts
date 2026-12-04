@@ -1,6 +1,7 @@
 /** Reserve a manual deduction on the caller's member-credit ledger lock (#5241). */
 import { CreditType, type MemberCredit, type Prisma } from "@prisma/client";
 import { adminGrantCreditNoteOperationWhere } from "@/lib/admin-grant-credit-note";
+import { assertNoPendingReceiptLots } from "@/lib/own-money-receipt";
 import { buildAdminCreditDeductionPayload } from "@/lib/admin-credit-deduction-payload";
 import { planAdminCreditDeduction, type CashBackedCredit, type DeductionLot } from "@/lib/admin-credit-deduction-plan";
 import { MemberCreditValidationError } from "@/lib/policies/member-credit";
@@ -46,6 +47,8 @@ export async function reserveNotedCreditDeduction(
       where: adminGrantCreditNoteOperationWhere(notelessIds), select: { id: true },
     });
     if (queued) throw new MemberCreditValidationError("This credit's Xero note is still being raised; approve once its Xero note is raised.");
+    // #5527: a credit of the member's own money waits for its Xero receipt the same way.
+    await assertNoPendingReceiptLots(tx, notelessIds);
   }
   const noteIds = [...new Set(free.flatMap((lot) => lot.xeroCreditNoteId ?? []))];
   const [balance, cashReturning, sources, slices, funded] = await Promise.all([
