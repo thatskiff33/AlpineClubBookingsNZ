@@ -4,9 +4,9 @@
  * failure.
  */
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -19,6 +19,7 @@ import {
   thisRepository,
   validatePlanDeviation as validateFor,
 } from "./check-pr-plan-deviation.mjs";
+import { readPrNotes } from "./pr-body.mjs";
 
 const repoRoot = resolve(import.meta.dirname, "..", "..");
 const gate = join(repoRoot, "scripts", "ci", "check-pr-plan-deviation.mjs");
@@ -277,7 +278,7 @@ describe("the CI entrypoint", () => {
     const file = join(dir, "pr-body.md");
     writeFileSync(file, text);
     const env = { ...process.env, PR_BODY_FILE: file };
-    for (const key of ["GITHUB_TOKEN", "GH_TOKEN", "PR_NUMBER", "GITHUB_REPOSITORY", "PR_BODY", "PR_BASE_SHA", "PR_HEAD_SHA"]) delete env[key];
+    for (const key of ["GITHUB_TOKEN", "GH_TOKEN", "PR_NUMBER", "GITHUB_REPOSITORY", "PR_BODY", "PR_BASE_SHA", "PR_HEAD_SHA", "PR_HEAD_REF"]) delete env[key];
     return spawnSync(process.execPath, [gate], { encoding: "utf8", env: { ...env, ...diffEnv }, cwd });
   };
 
@@ -341,5 +342,145 @@ describe("the CI entrypoint", () => {
     expect(result.status).toBe(0);
     expect(result.stdout).toContain("PR plan deviation check passed");
     expect(result.stdout).not.toContain("::warning");
+  });
+});
+
+/**
+ * #5308: the section may come from the pull request's notes file,
+ * `pr-notes/<branch>.md`, read at its head commit. The description wins when it
+ * has the section (owner decision D2), and the file's section is judged by the
+ * same rules.
+ */
+describe("the notes-file fallback (#5308)", () => {
+  const notes = (text, path = "pr-notes/lane--x.md") => ({ path, text });
+
+  it("judges the description alone when there is no notes file", () => {
+    expect(planDeviationVerdict(body("- None"), { repository: REPO })).toMatchObject({
+      status: "pass",
+      source: "description",
+    });
+  });
+
+  it("passes a description without the section when the notes file answers it", () => {
+    const verdict = planDeviationVerdict("## Summary\n\n- a thing\n", { repository: REPO, notes: notes(body("- None")) });
+    expect(verdict).toMatchObject({ status: "pass", outcome: "none", source: "pr-notes/lane--x.md" });
+    expect(verdict.message).toContain("(section read from pr-notes/lane--x.md)");
+  });
+
+  it("lets the description win even when its section is wrong and the file's is right", () => {
+    const verdict = planDeviationVerdict(body("- Added a column"), { repository: REPO, notes: notes(body("- None")) });
+    expect(verdict).toMatchObject({ status: "fail", source: "description" });
+    expect(verdict.message).toMatch(/do not link/);
+    expect(verdict.message).not.toContain("pr-notes");
+  });
+
+  it("fails with today's message when neither text has the section", () => {
+    const description = "## Summary\n\n- a thing\n";
+    const verdict = planDeviationVerdict(description, { repository: REPO, notes: notes("# Notes\n\nnothing here\n") });
+    expect(verdict).toMatchObject({ status: "fail", source: "none" });
+    expect(verdict.message).toBe(planDeviationVerdict(description, { repository: REPO }).message);
+  });
+
+  it("judges an invalid section in the file exactly as one in the description", () => {
+    const section = body("- Added a column");
+    const fromDescription = planDeviationVerdict(section, { repository: REPO });
+    const fromNotes = planDeviationVerdict("no section", { repository: REPO, notes: notes(section) });
+    expect(fromNotes.status).toBe("fail");
+    expect(fromNotes.message).toBe(`${fromDescription.message} (section read from pr-notes/lane--x.md)`);
+  });
+});
+
+describe("readPrNotes (#5308)", () => {
+  let root;
+  afterEach(() => {
+    if (root) rmSync(root, { recursive: true, force: true });
+    root = undefined;
+  });
+
+  /** A repo with a `main` commit and a branch commit holding `files` ({ path: text | { symlink } }). */
+  const repoWith = (files, { baseFiles = {} } = {}) => {
+    root = mkdtempSync(join(tmpdir(), "pr-notes-"));
+    const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+    git("init", "--quiet", "--initial-branch", "main");
+    git("config", "user.email", "gate-test@example.invalid");
+    git("config", "user.name", "Gate Test");
+    git("config", "commit.gpgsign", "false");
+    const write = (entries) => {
+      for (const [path, contents] of Object.entries(entries)) {
+        mkdirSync(dirname(join(root, path)), { recursive: true });
+        if (typeof contents === "string") writeFileSync(join(root, path), contents);
+        else symlinkSync(contents.symlink, join(root, path));
+      }
+      git("add", "-A");
+    };
+    writeFileSync(join(root, "seed.txt"), "seed\n");
+    write(baseFiles);
+    git("commit", "--quiet", "-m", "base");
+    const base = git("rev-parse", "HEAD");
+    write(files);
+    git("commit", "--quiet", "--allow-empty", "-m", "head");
+    return { base, head: git("rev-parse", "HEAD"), git };
+  };
+  const read = (branch, range) => readPrNotes({ branch, ...range, cwd: root, warn: () => {} });
+
+  it("maps / to -- and reads only the head commit, not the working tree", () => {
+    const range = repoWith({ "pr-notes/lane--x.md": "committed\n" });
+    writeFileSync(join(root, "pr-notes", "lane--x.md"), "edited, not committed\n");
+    expect(read("lane/x", range)).toEqual({ path: "pr-notes/lane--x.md", text: "committed\n" });
+  });
+
+  it("ignores another branch's notes file", () => {
+    const range = repoWith({ "pr-notes/other.md": body("- None") });
+    expect(read("mine", range)).toBeNull();
+  });
+
+  it("returns null with no branch name or one that cannot be a file name", () => {
+    const range = repoWith({ "pr-notes/x.md": "notes\n" });
+    for (const branch of [undefined, "", "a b", "a;rm", "README"]) expect(read(branch, range)).toBeNull();
+  });
+
+  it("refuses a symlink, so the gate fails closed", () => {
+    const range = repoWith({ "target.md": body("- None"), "pr-notes/x.md": { symlink: "../target.md" } });
+    expect(() => read("x", range)).toThrow(/must be a regular file/);
+  });
+
+  it("does not read a file this pull request left as an earlier one merged it", () => {
+    const range = repoWith({}, { baseFiles: { "pr-notes/x.md": body("- None") } });
+    const warnings = [];
+    expect(readPrNotes({ branch: "x", ...range, cwd: root, warn: (m) => warnings.push(m) })).toBeNull();
+    expect(warnings.join("\n")).toMatch(/unchanged from the base branch/);
+  });
+
+  it("lets the CI entrypoint pass on the notes file named by PR_HEAD_REF", () => {
+    const { base, head } = repoWith({ "pr-notes/lane--x.md": body("- None"), "src/thing.ts": "export {};\n" });
+    const bodyFile = join(root, "body.md");
+    writeFileSync(bodyFile, "## Summary\n\n- a thing\n");
+    const env = { ...process.env, PR_BODY_FILE: bodyFile, PR_BASE_SHA: base, PR_HEAD_SHA: head };
+    for (const key of ["GITHUB_TOKEN", "GH_TOKEN", "PR_NUMBER", "GITHUB_REPOSITORY", "PR_BODY", "PR_HEAD_REF"]) delete env[key];
+    const gateAt = (ref) =>
+      spawnSync(process.execPath, [gate], { encoding: "utf8", cwd: root, env: ref ? { ...env, PR_HEAD_REF: ref } : env });
+    const passed = gateAt("lane/x");
+    expect(passed.status, passed.stderr).toBe(0);
+    expect(passed.stdout).toContain("(section read from pr-notes/lane--x.md)");
+    // Another branch's name, or none, finds no section: the gate fails as before.
+    for (const ref of ["lane/y", undefined]) {
+      const failed = gateAt(ref);
+      expect(failed.status).toBe(1);
+      expect(failed.stderr).toContain("must include ## Plan Deviation");
+    }
+  });
+
+  it("gets the branch name from the workflow's env, never interpolated into run", () => {
+    const workflow = readFileSync(join(repoRoot, ".github/workflows/ci.yml"), "utf8");
+    for (const name of ["Validate PR plan deviation", "Validate PR concurrency declaration"]) {
+      const step = workflow.split(`- name: ${name}`)[1].split("\n      - name:")[0];
+      expect([name, step.includes("PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}")]).toEqual([name, true]);
+      expect([name, /run:[^\n]*head\.ref/.test(step)]).toEqual([name, false]);
+    }
+  });
+
+  it("throws on a git failure rather than reading nothing", () => {
+    const range = repoWith({ "pr-notes/x.md": "notes\n" });
+    expect(() => read("x", { ...range, head: "0".repeat(40) })).toThrow(/could not be read/);
   });
 });

@@ -303,6 +303,47 @@ describe("pr:check offline gate runner", () => {
   });
 
   /*
+    #5308: both sections may come from the branch's committed notes file. The
+    fixture's branch is `work`, so the file is `pr-notes/work.md`.
+  */
+  it("passes on the committed notes file alone and names each section's source", () => {
+    const sections = BODY_WITHOUT_FRAGMENT.slice(BODY_WITHOUT_FRAGMENT.indexOf("## Plan Deviation"));
+    const summaryOnly = "## Summary\n\n- documents a thing\n";
+    root = makeRepo({ "docs/note.md": "note\n", "pr-notes/work.md": sections });
+    let result = runGate(root, summaryOnly);
+    expect(result.output).toContain("PASS  Concurrency declaration (from pr-notes/work.md)");
+    expect(result.output).toContain("PASS  Plan deviation (from pr-notes/work.md)");
+    expect(result.status, result.output).toBe(0);
+
+    result = runGate(root, BODY_WITHOUT_FRAGMENT);
+    expect(result.output).toContain("PASS  Concurrency declaration (from description)");
+    expect(result.output).toContain("PASS  Plan deviation (from description)");
+
+    // CI reads the commit, so an uncommitted edit to the file changes nothing.
+    writeFileSync(join(root, "pr-notes", "work.md"), "# emptied\n");
+    result = runGate(root, summaryOnly);
+    expect(result.output).toContain("PASS  Plan deviation (from pr-notes/work.md)");
+  });
+
+  it("never takes a changelog marker from the notes file", () => {
+    root = makeRepo({
+      "src/lib/thing.ts": "export const value = 1;\n",
+      "pr-notes/work.md": `${BODY_WITHOUT_FRAGMENT}\nchangelog: none — internal refactor\n`,
+    });
+    const { status, output } = runGate(root, BODY_WITHOUT_FRAGMENT);
+    expect(output).toContain("FAIL  Changelog fragment");
+    expect(status).toBe(1);
+  });
+
+  it("reports a section found nowhere as missing", () => {
+    root = makeRepo({ "prisma/schema.prisma": "model A { id Int @id }\n", "pr-notes/other.md": BODY_WITHOUT_FRAGMENT });
+    const result = runGate(root, "## Summary\n\n- changes the schema\n\nchangelog: none — test fixture\n");
+    expect(result.output).toContain("FAIL  Concurrency declaration (missing)");
+    expect(result.output).toContain("FAIL  Plan deviation (missing)");
+    expect(result.status).toBe(1);
+  });
+
+  /*
     #5038: one definition of "sensitive", reached by both runners. The offline
     runner and the `verify` entrypoint each turn a git range into paths and a
     content reader on their own, so the place they could come apart is that

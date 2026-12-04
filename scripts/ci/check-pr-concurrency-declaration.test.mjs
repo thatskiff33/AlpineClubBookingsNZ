@@ -43,6 +43,7 @@ function runGateEntrypoint(root, { body, base, head }) {
       GITHUB_TOKEN: "",
       GH_TOKEN: "",
       GITHUB_REPOSITORY: "",
+      PR_HEAD_REF: "",
     },
   });
   return { ...result, output: `${result.stdout ?? ""}${result.stderr ?? ""}` };
@@ -860,5 +861,107 @@ describe("PR concurrency declaration gate: import graph (#5038)", () => {
     const lying = graph({ [FILE]: forwarder, "src/lib/booking-settle.ts": CLEAN });
     expect(isConcurrencySensitiveChange(FILE, lying)).toBe(false);
     expect(isConcurrencySensitiveChange(FILE, real)).toBe(true);
+  });
+});
+
+/**
+ * #5308: the declaration may come from the pull request's notes file,
+ * `pr-notes/<branch>.md`. The description wins when it has the section (owner
+ * decision D2), and every rule, the diff-keyed ones included, judges the file's
+ * section as it would the description's.
+ */
+describe("PR concurrency declaration gate: the notes-file fallback (#5308)", () => {
+  const SENSITIVE = ["prisma/schema.prisma"];
+  const notes = (text) => ({ path: "pr-notes/lane--x.md", text });
+  const naDeclaration = `${heading}
+
+- [x] N/A — no transaction, lifecycle, capacity, settlement, credit, webhook,
+      cron, or concurrency-sensitive writer changed.
+`;
+  const incomplete = `${heading}\n\n- Writer class(es), canonical lock key(s), and acquisition order: cancel\n`;
+  const failureOf = (run) => {
+    try {
+      run();
+    } catch (error) {
+      return error;
+    }
+    throw new Error("expected the gate to refuse");
+  };
+
+  it("judges the description alone when there is no notes file", () => {
+    expect(validateConcurrencyDeclaration(complete, SENSITIVE)).toEqual({ outcome: "complete", source: "description" });
+  });
+
+  it("passes a description without the section when the notes file completes it", () => {
+    expect(validateConcurrencyDeclaration("## Summary\n", SENSITIVE, { notes: notes(complete) })).toEqual({
+      outcome: "complete",
+      source: "pr-notes/lane--x.md",
+    });
+  });
+
+  it("lets the description win even when its section is wrong and the file's is right", () => {
+    const error = failureOf(() => validateConcurrencyDeclaration(incomplete, SENSITIVE, { notes: notes(complete) }));
+    expect(error.source).toBe("description");
+    expect(error.message).not.toContain("pr-notes");
+  });
+
+  it("fails with today's message when neither text has the section", () => {
+    const withNotes = failureOf(() =>
+      validateConcurrencyDeclaration("## Summary\n", SENSITIVE, { notes: notes("# Notes\n") }),
+    );
+    const without = failureOf(() => validateConcurrencyDeclaration("## Summary\n", SENSITIVE));
+    expect(withNotes.source).toBe("none");
+    expect(withNotes.message).toBe(without.message);
+  });
+
+  it("judges an invalid section in the file exactly as one in the description", () => {
+    const fromDescription = failureOf(() => validateConcurrencyDeclaration(incomplete, SENSITIVE));
+    const fromNotes = failureOf(() =>
+      validateConcurrencyDeclaration("## Summary\n", SENSITIVE, { notes: notes(incomplete) }),
+    );
+    expect(fromNotes.message).toBe(`${fromDescription.message} (section read from pr-notes/lane--x.md)`);
+  });
+
+  it("refuses an N/A from the file on a sensitive diff, and takes it on a clean one", () => {
+    const refused = failureOf(() =>
+      validateConcurrencyDeclaration("## Summary\n", SENSITIVE, { notes: notes(naDeclaration) }),
+    );
+    expect(refused.message).toMatch(/cannot use N\/A for sensitive paths: prisma\/schema\.prisma/);
+    expect(refused.source).toBe("pr-notes/lane--x.md");
+    expect(validateConcurrencyDeclaration("## Summary\n", ["docs/x.md"], { notes: notes(naDeclaration) })).toEqual({
+      outcome: "declared-n-a",
+      source: "pr-notes/lane--x.md",
+    });
+  });
+
+  it("reads the file the CI entrypoint finds at the head commit under PR_HEAD_REF", () => {
+    const root = mkdtempSync(join(tmpdir(), "concurrency-notes-"));
+    const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+    try {
+      git("init", "--quiet");
+      git("config", "user.email", "gate-test@example.invalid");
+      git("config", "user.name", "Gate Test");
+      git("config", "commit.gpgsign", "false");
+      writeFileSync(join(root, "seed.txt"), "seed\n");
+      git("add", "-A");
+      git("commit", "--quiet", "-m", "seed");
+      const base = git("rev-parse", "HEAD");
+      mkdirSync(join(root, "prisma"));
+      writeFileSync(join(root, "prisma", "schema.prisma"), "model A { id Int @id }\n");
+      mkdirSync(join(root, "pr-notes"));
+      writeFileSync(join(root, "pr-notes", "lane--x.md"), complete);
+      git("add", "-A");
+      git("commit", "--quiet", "-m", "work");
+      const head = git("rev-parse", "HEAD");
+      const env = { ...process.env, PR_BODY: "## Summary\n", PR_BASE_SHA: base, PR_HEAD_SHA: head, PR_NUMBER: "", GITHUB_TOKEN: "", GH_TOKEN: "", GITHUB_REPOSITORY: "" };
+      const passed = spawnSync(process.execPath, [gateScript], { cwd: root, encoding: "utf8", env: { ...env, PR_HEAD_REF: "lane/x" } });
+      expect(passed.status, passed.stderr).toBe(0);
+      expect(passed.stdout).toContain("(section read from pr-notes/lane--x.md)");
+      const other = spawnSync(process.execPath, [gateScript], { cwd: root, encoding: "utf8", env: { ...env, PR_HEAD_REF: "lane/y" } });
+      expect(other.status).toBe(1);
+      expect(other.stderr).toContain(`must include ${heading}`);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });

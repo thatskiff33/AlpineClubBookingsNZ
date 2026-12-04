@@ -66,13 +66,22 @@ function git(root, ...args) {
   return execFileSync("git", ["-C", root, ...args], { encoding: "utf8" }).trim();
 }
 
-function makeTrackedAllowanceRepo({ fragments = {}, allowances = {} } = {}) {
+function makeTrackedAllowanceRepo({ fragments = {}, allowances = {}, prNotes = null } = {}) {
   const root = makeRepo({ fragments });
   const dir = path.join(root, "size-allowances.d");
   fs.mkdirSync(dir);
   fs.writeFileSync(path.join(dir, "README.md"), "# Allowance convention\n");
   for (const [name, body] of Object.entries(allowances)) {
     fs.writeFileSync(path.join(dir, name), body);
+  }
+  // #5308: `pr-notes/` is retired on the same terms, so the fixture can hold it too.
+  if (prNotes) {
+    const notesDir = path.join(root, "pr-notes");
+    fs.mkdirSync(notesDir);
+    fs.writeFileSync(path.join(notesDir, "README.md"), "# Pull request notes\n");
+    for (const [name, body] of Object.entries(prNotes)) {
+      fs.writeFileSync(path.join(notesDir, name), body);
+    }
   }
   git(root, "init", "-q");
   git(root, "config", "core.autocrlf", "false");
@@ -379,6 +388,44 @@ describe("compile-changelog", () => {
     expect(allowanceFiles(root)).toEqual(["README.md", "next-local.md"]);
     expect(read(root)).toContain("## 0.14.0 - 2026-08-04");
     expect(log.text()).toContain("Retired 2 committed size-allowance fragment(s)");
+  });
+
+  it("deletes merged PR notes files with a real release, keeping README, branch-only and untracked ones", () => {
+    const root = makeTrackedAllowanceRepo({
+      fragments: { "2452-release.md": "- **Release entry (#2452).**\n" },
+      prNotes: { "lane--5308.md": "## Plan Deviation\n\n- None\n", "alp-842.md": "## Plan Deviation\n\n- None\n" },
+    });
+    const notesDir = path.join(root, "pr-notes");
+    fs.writeFileSync(path.join(notesDir, "branch-only.md"), "release-prep branch note\n");
+    git(root, "add", "pr-notes/branch-only.md");
+    git(root, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-qm", "branch-only note");
+    fs.writeFileSync(path.join(notesDir, "untracked.md"), "draft\n");
+    const log = silentLog();
+
+    const result = compileChangelog({ repoRoot: root, version: "0.14.0", date: "2026-08-04", log });
+
+    expect(result.retiredPrNotes).toEqual(["pr-notes/alp-842.md", "pr-notes/lane--5308.md"]);
+    expect(fs.readdirSync(notesDir).sort()).toEqual(["README.md", "branch-only.md", "untracked.md"]);
+    expect(log.text()).toContain("Deleted 2 merged PR notes file(s)");
+  });
+
+  it("refuses a merged PR notes file with local edits, and lists notes in a dry run", () => {
+    const root = makeTrackedAllowanceRepo({
+      fragments: { "2452-release.md": "- **Release entry (#2452).**\n" },
+      prNotes: { "lane--5308.md": "original\n" },
+    });
+    const log = silentLog();
+    const planned = compileChangelog({ repoRoot: root, version: "0.14.0", date: "2026-08-04", dryRun: true, log });
+    expect(planned.retiredPrNotes).toEqual(["pr-notes/lane--5308.md"]);
+    expect(log.text()).toContain("pr-notes/lane--5308.md (spent PR notes; would be deleted)");
+
+    fs.writeFileSync(path.join(root, "pr-notes", "lane--5308.md"), "edited\n");
+    const before = read(root);
+    expect(() =>
+      compileChangelog({ repoRoot: root, version: "0.14.0", date: "2026-08-04", log: silentLog() }),
+    ).toThrow(/Committed PR note has local edits/);
+    expect(read(root)).toBe(before);
+    expect(fs.readFileSync(path.join(root, "pr-notes", "lane--5308.md"), "utf8")).toBe("edited\n");
   });
 
   it("shows allowance retirement in dry-run without changing any files", () => {
