@@ -33,6 +33,14 @@ vi.mock("@/lib/xero-api-usage", async (importOriginal) => ({
   recordXeroApiUsage: async () => undefined,
 }));
 
+// #5527: an approved receipt credit kicks the outbox after commit, which would record its receipt in the
+// background and race this suite's clean-up. These cases test approval only; the worker is
+// `xero-own-money-receipt.realdb.test.ts`'s.
+vi.mock("@/lib/xero-operation-outbox", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/xero-operation-outbox")),
+  kickQueuedXeroOutboxOperationsIfConnected: async () => undefined,
+}));
+
 const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
 const DB_URL = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
 const P = "race-5204-grant";
@@ -59,6 +67,10 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     const owners = [MEMBER_ID, LOSER_ID];
     const ids = (await db.memberCredit.findMany({ where: { memberId: { in: owners } }, select: { id: true } })).map((row) => row.id);
     await db.xeroSyncOperation.deleteMany({ where: { localModel: "MemberCredit", localId: { in: ids } } });
+    await db.xeroObjectLink.deleteMany({ where: { localModel: "MemberCredit", localId: { in: ids } } });
+    // A receipt row names its lot (#5527): unlink the lots, then drop the rows, then the lots.
+    await db.memberCredit.updateMany({ where: { memberId: { in: owners } }, data: { xeroCashCreditId: null } });
+    await db.xeroCashCredit.deleteMany({ where: { appReceiptMemberCreditId: { in: ids } } });
     await db.memberCredit.deleteMany({ where: { memberId: { in: owners } } });
     await db.adminCreditAdjustmentRequest.deleteMany({ where: { memberId: { in: owners } } });
     const people = [...owners, REQUESTER_ID, APPROVER_ID];
