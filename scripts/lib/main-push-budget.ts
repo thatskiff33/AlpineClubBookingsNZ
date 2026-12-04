@@ -36,7 +36,8 @@
  * allowance its first one needed.
  *
  * A range with a single change, the usual case, is handed to the ordinary
- * judgement in place, with nothing printed and nothing checked out.
+ * judgement in place, with nothing printed and nothing checked out, once the
+ * checkout is known not to be shallow (CI's is not: `fetch-depth: 0`).
  *
  * FAILS CLOSED. A shallow checkout cannot prove the range is whole, and a
  * range git cannot list or a merge it cannot check out is not evidence of a
@@ -48,7 +49,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { git, resolveBaseRef } from "./file-size-base";
+import { firstLine, git, resolveBaseRef } from "./file-size-base";
 import { CHECK_COMMAND } from "./file-size-budget";
 
 /** One change `main` took: a merge, or a run of commits pushed straight to it. */
@@ -76,10 +77,6 @@ export type JudgeChange = (root: string, baseRef: string) => number;
 
 /** A range that could not be read or checked out, as distinct from a judgement that threw. */
 class MainPushUnreadable extends Error {}
-
-function firstLine(error: unknown): string {
-  return error instanceof Error ? (error.message.split("\n")[0] ?? "") : String(error);
-}
 
 const short = (sha: string): string => sha.slice(0, 12);
 
@@ -237,9 +234,16 @@ function judgeEachChange(
 /**
  * The size ratchets for a push to `main`: `judgeChange` once per change the
  * push covers. Returns the exit code, 1 if any change failed or the range
- * could not be read.
+ * could not be read. `reproduceArgs` are the run's other arguments (a trusted
+ * `--upstream-ref`), repeated in each failed change's reproduce line so that
+ * line gives the verdict CI gave.
  */
-export function judgeMainPush(root: string, baseRef: string, judgeChange: JudgeChange): number {
+export function judgeMainPush(
+  root: string,
+  baseRef: string,
+  judgeChange: JudgeChange,
+  reproduceArgs: readonly string[] = [],
+): number {
   const range = readMainPushRange(root, baseRef);
   if (range.kind === "one-change") {
     if (range.note) process.stdout.write(`${range.note}\n`);
@@ -268,7 +272,7 @@ export function judgeMainPush(root: string, baseRef: string, judgeChange: JudgeC
           "changes would fail on its own.",
         ...failed.flatMap((change) => [
           `  ${describe(change)}`,
-          `      reproduce: git checkout ${short(change.sha)} && ${CHECK_COMMAND} --base ${short(change.parent)}`,
+          `      reproduce: git checkout ${short(change.sha)} && ${CHECK_COMMAND} --base ${[short(change.parent), ...reproduceArgs].join(" ")}`,
         ]),
         "",
         "  Each one's findings are above, under its own heading. A change is judged",

@@ -977,9 +977,10 @@ change's findings with the merge it is for, and the closing summary names
 each failed merge with a command to reproduce it. A merge that grew something
 without its own allowance stays red even if a later merge in the range shrinks
 it back, and growth split across two merges, neither allowing it, is red at
-the merge that crosses the line. A range with one change (the usual case) is
-judged exactly as before. A shallow checkout, or a range git cannot list or
-check out, fails closed with a plain message; a base that is not on `HEAD`'s
+the merge that crosses the line. A shallow checkout fails closed first, with a
+plain message, even for one merge (CI's checkout is full). Past that, a range
+with one change (the usual case) is judged exactly as before, and a range git
+cannot list or check out fails closed; a base that is not on `HEAD`'s
 first-parent history is judged as one change, as before, and the output says
 so. `scripts/lib/main-push-budget.ts` holds the rules.
 

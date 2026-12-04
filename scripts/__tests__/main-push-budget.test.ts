@@ -270,6 +270,25 @@ describe("a main push covering several merges: each judged on its own (#5686)", 
     expect(perMerge.stdout).not.toContain("passes on its own");
   });
 
+  it("repeats a trusted --upstream-ref in the reproduce line, so it gives CI's verdict", () => {
+    const { repo, base } = overBudgetRepo();
+    git(repo.root, "branch", "upstream", base);
+    const first = repo.merge("lane-a", () => repo.write("src/lib/keep.ts", 20));
+    const second = repo.merge("lane-b", () => repo.write("src/lib/big.ts", 1300));
+
+    const perMerge = captureRun(repo.root, [
+      "--base",
+      base,
+      MAIN_PUSH_FLAG,
+      "--upstream-ref",
+      "upstream",
+    ]);
+    expect(perMerge.code).toBe(1);
+    expect(perMerge.stderr).toContain(
+      `reproduce: git checkout ${short(second)} && pnpm run quality:budget --base ${short(first)} --upstream-ref upstream`,
+    );
+  });
+
   it("fails growth split across two merges when neither allows it", () => {
     const { repo, base } = overBudgetRepo();
     const first = repo.merge("lane-a", () => repo.write("src/lib/big.ts", 1250));

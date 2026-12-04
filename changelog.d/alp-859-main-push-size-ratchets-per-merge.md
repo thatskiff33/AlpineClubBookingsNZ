@@ -8,5 +8,5 @@
   allowances counted, and the run fails if any one merge would fail alone,
   naming that merge. A merge that grows a file or function without its own
   allowance still fails. The usual single-merge push and pull-request runs are
-  unchanged; a shallow checkout or an unreadable range fails rather than
-  passing. Nothing changes for clubs or operators.
+  unchanged; on a push to `main`, a shallow checkout or an unreadable range
+  fails rather than passing. Nothing changes for clubs or operators.

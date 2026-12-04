@@ -341,8 +341,11 @@ export function run(root: string, argv: readonly string[]): number {
   }
   const baseRef = baseRefFrom(argv);
   if (argv.includes(MAIN_PUSH_FLAG)) {
-    return judgeMainPush(root, baseRef, (tree, parent) =>
-      judgeChange(tree, parent, upstreamRef.ref),
+    return judgeMainPush(
+      root,
+      baseRef,
+      (tree, parent) => judgeChange(tree, parent, upstreamRef.ref),
+      upstreamRef.ref === null ? [] : ["--upstream-ref", upstreamRef.ref],
     );
   }
   return judgeChange(root, baseRef, upstreamRef.ref);

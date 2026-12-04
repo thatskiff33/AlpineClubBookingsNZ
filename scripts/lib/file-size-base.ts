@@ -114,6 +114,11 @@ function countLinesOfBuffer(buf: Buffer): number {
   return count;
 }
 
+/** The first line of a thrown error's message: git's own reason, without its usage dump. */
+export function firstLine(error: unknown): string {
+  return error instanceof Error ? (error.message.split("\n")[0] ?? "") : String(error);
+}
+
 /** `git` in `root`, as text. Throws when git exits non-zero. */
 export function git(root: string, args: string[]): string {
   return execFileSync("git", args, {
