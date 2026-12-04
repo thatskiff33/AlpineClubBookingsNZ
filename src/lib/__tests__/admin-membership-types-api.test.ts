@@ -20,7 +20,6 @@ const mocks = vi.hoisted(() => ({
   seasonalMembershipAssignmentUpdateMany: vi.fn(),
   auditLogCreate: vi.fn(),
   transaction: vi.fn(),
-  deleteItemCodes: vi.fn(),
   buildStructuredAuditLogCreateArgs: vi.fn((event) => ({ data: event })),
   getAuditRequestContext: vi.fn(() => ({
     id: "req-1",
@@ -201,7 +200,6 @@ describe("Admin membership types API", () => {
     mocks.auditLogCreate.mockResolvedValue({});
     mocks.transaction.mockImplementation(async (callback) =>
       callback({
-        xeroItemCodeMapping: { deleteMany: mocks.deleteItemCodes },
         membershipType: {
           create: mocks.membershipTypeCreate,
           update: mocks.membershipTypeUpdate,
@@ -870,7 +868,6 @@ describe("Admin membership types API", () => {
     expect(mocks.membershipTypeDelete).toHaveBeenCalledWith({
       where: { id: "type-custom" },
     });
-    expect(mocks.deleteItemCodes.mock.calls).toEqual([[{ where: { membershipTypeId: "type-custom" } }]]);
     expect(mocks.auditLogCreate).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({ action: "MEMBERSHIP_TYPE_DELETED" }),
@@ -977,7 +974,6 @@ describe("Admin membership types API", () => {
       expect(mocks.membershipTypeDelete).toHaveBeenCalledWith({
         where: { id: "type-source" },
       });
-      expect(mocks.deleteItemCodes.mock.calls).toEqual([[{ where: { membershipTypeId: "type-source" } }]]);
       expect(mocks.auditLogCreate).toHaveBeenCalledWith(
         expect.objectContaining({
           data: expect.objectContaining({

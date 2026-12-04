@@ -82,18 +82,3 @@ export async function readCurrentItemCodeMappings() {
     rows.filter((row) => !row.membershipTypeId || liveTypeIds.has(row.membershipTypeId)),
   );
 }
-
-/**
- * The stored hut-fee cells of membership types that no longer exist, in the
- * response shape (#5628). The save forgives such a cell only when it repeats
- * one of these exactly: that is a deleted type's row a form sent back, not
- * something an officer typed.
- */
-export async function readLeftBehindHutFeeCells(missingTypeIds: readonly string[]) {
-  if (missingTypeIds.length === 0) return {};
-  const rows = await prisma.xeroItemCodeMapping.findMany({
-    where: { category: "HUT_FEE", membershipTypeId: { in: [...missingTypeIds] } },
-    select: ITEM_CODE_MAPPING_SELECT,
-  });
-  return buildResponseBody(rows).hutFees;
-}

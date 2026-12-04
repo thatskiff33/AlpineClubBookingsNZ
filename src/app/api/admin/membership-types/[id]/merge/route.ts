@@ -261,9 +261,7 @@ export async function POST(
     );
 
     // Source now has zero assignments, so the DELETE constraint (no seasonal
-    // assignments) is satisfied — reuse the exact delete semantics, Xero
-    // hut-fee item codes included: the target keeps its own, inherits none (#5628).
-    await tx.xeroItemCodeMapping.deleteMany({ where: { membershipTypeId: sourceId } });
+    // assignments) is satisfied — reuse the exact delete semantics.
     await tx.membershipType.delete({ where: { id: sourceId } });
     await tx.auditLog.create(
       buildStructuredAuditLogCreateArgs({

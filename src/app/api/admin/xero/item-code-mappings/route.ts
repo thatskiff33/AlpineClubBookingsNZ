@@ -6,10 +6,10 @@ import { parseJsonRequestBody } from "@/lib/api-json";
 import { requireAdmin } from "@/lib/session-guards";
 import logger from "@/lib/logger";
 import { prisma } from "@/lib/prisma";
-import { logAudit } from "@/lib/audit";
+import { createAuditLog } from "@/lib/audit";
 import { holdsHutRateRows } from "@/lib/membership-type-rate-coverage";
 import { AGE_TIERS, FLAT_KEY, parseHutFeeKey, type HutFeeKeyParts } from "@/lib/xero-hut-fee-cell-key";
-import { readCurrentItemCodeMappings, readLeftBehindHutFeeCells } from "@/lib/xero-item-code-mapping-rows";
+import { readCurrentItemCodeMappings } from "@/lib/xero-item-code-mapping-rows";
 
 const ENTRANCE_FEE_CATEGORIES = ["ADULT", "YOUTH", "CHILD", "FAMILY"] as const;
 
@@ -135,10 +135,6 @@ export async function PUT(request: NextRequest) {
     hutFeeWrites.push({ compositeKey, key, value });
   }
 
-  // Cells of a membership type that no longer exists whose stored row is still
-  // there (#5628). Only a database the #5628 migration has not reached holds
-  // such a row; its form sends them back, so they are skipped, not refused.
-  const leftBehindKeys = new Set<string>();
   try {
     // Referenced membership types must exist and must own hut rate rows: every
     // MEMBER_RATE type plus the two the engine resolves BY KEY (NON_MEMBER,
@@ -153,19 +149,9 @@ export async function PUT(request: NextRequest) {
         select: { id: true, key: true, name: true, bookingBehavior: true },
       });
       const typeById = new Map(types.map((type) => [type.id, type]));
-      // An unknown type id is forgiven only when the cell repeats a stored
-      // left-behind row of that id, item code and all. Any other cell for an
-      // unknown type (a typed id, or a tab that loaded before a delete whose
-      // rows the foreign key has since removed) is still refused.
-      const missingTypeIds = referencedTypeIds.filter((id) => !typeById.has(id));
-      const leftBehind = await readLeftBehindHutFeeCells(missingTypeIds);
-      for (const { compositeKey, key, value } of hutFeeWrites) {
+      for (const { key } of hutFeeWrites) {
         const type = typeById.get(key.membershipTypeId);
         if (!type) {
-          if (value && leftBehind[compositeKey]?.itemCode === value.itemCode) {
-            leftBehindKeys.add(compositeKey);
-            continue;
-          }
           return NextResponse.json(
             { error: `Unknown membership type: ${key.membershipTypeId}` },
             { status: 400 }
@@ -180,117 +166,124 @@ export async function PUT(request: NextRequest) {
       }
     }
 
-    // Hut-fee writes. Tiered cells upsert on the composite unique; the flat
-    // (NULL-ageTier) cell cannot use a compound-unique selector with null, so
-    // it does an app-side find-then-write — races are backstopped by the
-    // raw-SQL HUT_FEE flat partial unique index (P2002 -> friendly 400 below).
-    for (const { compositeKey, key, value } of hutFeeWrites) {
-      if (leftBehindKeys.has(compositeKey)) continue;
-      const { membershipTypeId, seasonType, ageTier } = key;
-      if (value === null) {
-        await prisma.xeroItemCodeMapping.deleteMany({
-          where: { category: "HUT_FEE", membershipTypeId, seasonType, ageTier },
-        });
-      } else if (ageTier !== null) {
-        await prisma.xeroItemCodeMapping.upsert({
-          where: {
-            category_membershipTypeId_seasonType_ageTier: {
-              category: "HUT_FEE",
-              membershipTypeId,
-              seasonType,
-              ageTier,
-            },
-          },
-          update: { itemCode: value.itemCode },
-          create: {
-            category: "HUT_FEE",
-            membershipTypeId,
-            seasonType,
-            ageTier,
-            itemCode: value.itemCode,
-          },
-          select: ITEM_CODE_MAPPING_WRITE_SELECT,
-        });
-      } else {
-        const existing = await prisma.xeroItemCodeMapping.findFirst({
-          where: { category: "HUT_FEE", membershipTypeId, seasonType, ageTier: null },
-          select: { id: true },
-        });
-        if (existing) {
-          await prisma.xeroItemCodeMapping.update({
-            where: { id: existing.id },
-            data: { itemCode: value.itemCode },
-            select: ITEM_CODE_MAPPING_WRITE_SELECT,
-          });
-        } else {
-          await prisma.xeroItemCodeMapping.create({
-            data: {
-              category: "HUT_FEE",
-              membershipTypeId,
-              seasonType,
-              ageTier: null,
-              itemCode: value.itemCode,
-            },
-            select: ITEM_CODE_MAPPING_WRITE_SELECT,
-          });
+    // One transaction for every write and the audit row (#5628): a type
+    // deleted after the check above makes its cell's write fail on the foreign
+    // key (P2003, below), and nothing of the save is kept. No advisory lock:
+    // the foreign key, the unique indexes and the row locks the writes take
+    // are the whole fence (docs/CONCURRENCY_AND_LOCKING.md).
+    await prisma.$transaction(
+      async (tx) => {
+        // Hut-fee writes. Tiered cells upsert on the composite unique; the flat
+        // (NULL-ageTier) cell cannot use a compound-unique selector with null, so
+        // it does an app-side find-then-write — races are backstopped by the
+        // raw-SQL HUT_FEE flat partial unique index (P2002 -> friendly 400 below).
+        for (const { key, value } of hutFeeWrites) {
+          const { membershipTypeId, seasonType, ageTier } = key;
+          if (value === null) {
+            await tx.xeroItemCodeMapping.deleteMany({
+              where: { category: "HUT_FEE", membershipTypeId, seasonType, ageTier },
+            });
+          } else if (ageTier !== null) {
+            await tx.xeroItemCodeMapping.upsert({
+              where: {
+                category_membershipTypeId_seasonType_ageTier: {
+                  category: "HUT_FEE",
+                  membershipTypeId,
+                  seasonType,
+                  ageTier,
+                },
+              },
+              update: { itemCode: value.itemCode },
+              create: {
+                category: "HUT_FEE",
+                membershipTypeId,
+                seasonType,
+                ageTier,
+                itemCode: value.itemCode,
+              },
+              select: ITEM_CODE_MAPPING_WRITE_SELECT,
+            });
+          } else {
+            const existing = await tx.xeroItemCodeMapping.findFirst({
+              where: { category: "HUT_FEE", membershipTypeId, seasonType, ageTier: null },
+              select: { id: true },
+            });
+            if (existing) {
+              await tx.xeroItemCodeMapping.update({
+                where: { id: existing.id },
+                data: { itemCode: value.itemCode },
+                select: ITEM_CODE_MAPPING_WRITE_SELECT,
+              });
+            } else {
+              await tx.xeroItemCodeMapping.create({
+                data: {
+                  category: "HUT_FEE",
+                  membershipTypeId,
+                  seasonType,
+                  ageTier: null,
+                  itemCode: value.itemCode,
+                },
+                select: ITEM_CODE_MAPPING_WRITE_SELECT,
+              });
+            }
+          }
         }
-      }
-    }
 
-    // Joining fee entries: item-code writes only unless an amount is sent
-    // explicitly (#1931, E5 — amounts are authoritative in JoiningFee and the
-    // panel no longer edits them; an omitted amountCents must never overwrite
-    // the stored historical value).
-    for (const [category, value] of Object.entries(entranceFees ?? {})) {
-      const entranceFeeCategory = category as typeof ENTRANCE_FEE_CATEGORIES[number];
-      if (!ENTRANCE_FEE_CATEGORIES.includes(entranceFeeCategory)) continue;
+        // Joining fee entries: item-code writes only unless an amount is sent
+        // explicitly (#1931, E5 — amounts are authoritative in JoiningFee and the
+        // panel no longer edits them; an omitted amountCents must never overwrite
+        // the stored historical value).
+        for (const [category, value] of Object.entries(entranceFees ?? {})) {
+          const entranceFeeCategory = category as typeof ENTRANCE_FEE_CATEGORIES[number];
+          if (!ENTRANCE_FEE_CATEGORIES.includes(entranceFeeCategory)) continue;
 
-      if (value === null || (value.itemCode === null && value.amountCents === null)) {
-        await prisma.xeroItemCodeMapping.deleteMany({
-          where: { category: "JOINING_FEE", entranceFeeCategory },
-        });
-      } else if (value.itemCode === null && value.amountCents === undefined) {
-        // Item-code-only clear: blank the code but keep the row (and its
-        // frozen historical amount, still exported by config transfer).
-        await prisma.xeroItemCodeMapping.updateMany({
-          where: { category: "JOINING_FEE", entranceFeeCategory },
-          data: { itemCode: null },
-        });
-      } else {
-        const write: { itemCode: string | null; amountCents?: number | null } = {
-          itemCode: value.itemCode,
-        };
-        if (value.amountCents !== undefined) write.amountCents = value.amountCents;
-        await prisma.xeroItemCodeMapping.upsert({
-          where: {
-            category_entranceFeeCategory: {
-              category: "JOINING_FEE",
-              entranceFeeCategory,
-            },
+          if (value === null || (value.itemCode === null && value.amountCents === null)) {
+            await tx.xeroItemCodeMapping.deleteMany({
+              where: { category: "JOINING_FEE", entranceFeeCategory },
+            });
+          } else if (value.itemCode === null && value.amountCents === undefined) {
+            // Item-code-only clear: blank the code but keep the row (and its
+            // frozen historical amount, still exported by config transfer).
+            await tx.xeroItemCodeMapping.updateMany({
+              where: { category: "JOINING_FEE", entranceFeeCategory },
+              data: { itemCode: null },
+            });
+          } else {
+            const write: { itemCode: string | null; amountCents?: number | null } = {
+              itemCode: value.itemCode,
+            };
+            if (value.amountCents !== undefined) write.amountCents = value.amountCents;
+            await tx.xeroItemCodeMapping.upsert({
+              where: {
+                category_entranceFeeCategory: {
+                  category: "JOINING_FEE",
+                  entranceFeeCategory,
+                },
+              },
+              update: write,
+              create: {
+                category: "JOINING_FEE",
+                entranceFeeCategory,
+                ...write,
+              },
+              select: ITEM_CODE_MAPPING_WRITE_SELECT,
+            });
+          }
+        }
+
+        await createAuditLog(
+          {
+            action: "xero_item_code_mappings_updated",
+            category: "xero",
+            memberId: session.user.id,
+            details: JSON.stringify({ hutFees, entranceFees }),
           },
-          update: write,
-          create: {
-            category: "JOINING_FEE",
-            entranceFeeCategory,
-            ...write,
-          },
-          select: ITEM_CODE_MAPPING_WRITE_SELECT,
-        });
-      }
-    }
-
-    await logAudit({
-      action: "xero_item_code_mappings_updated",
-      category: "xero",
-      memberId: session.user.id,
-      // Only what was applied: a left-behind cell was not written.
-      details: JSON.stringify({
-        hutFees:
-          hutFees &&
-          Object.fromEntries(Object.entries(hutFees).filter(([key]) => !leftBehindKeys.has(key))),
-        entranceFees,
-      }),
-    });
+          tx,
+        );
+      },
+      // A full grid sends every cell, each one or two statements.
+      { timeout: 30_000 },
+    );
 
     // Return the full updated set (reuse GET logic)
     return NextResponse.json(await readCurrentItemCodeMappings());
@@ -302,7 +295,8 @@ export async function PUT(request: NextRequest) {
       );
     }
     // A type deleted after the check above: its foreign key refuses the write
-    // (#5628). `membershipTypeId` is the table's only foreign key.
+    // and the transaction rolls the whole save back (#5628).
+    // `membershipTypeId` is the table's only foreign key.
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2003") {
       return NextResponse.json(
         { error: "A membership type was deleted while you were editing. Reload the page and save again." },

@@ -4,12 +4,16 @@
  * form's next save.
  *
  * - deleting a custom type through the admin route removes its item codes and
- *   nobody else's;
+ *   nobody else's, in the delete's own transaction, by the foreign key's
+ *   cascade (no route statement deletes them);
  * - merging a type into another removes the source's item codes; the target
  *   keeps exactly its own and inherits none;
  * - after a delete, the form's read returns no cell for the deleted type and
  *   its save is accepted; a cell of the deleted type sent by a tab that loaded
  *   before the delete is refused and writes nothing;
+ * - a save whose second cell's type vanishes after the route's type check
+ *   fails on the foreign key and keeps nothing: the first cell is unchanged
+ *   and no audit row is written;
  * - the rule is the database's own: a type deleted without the route's
  *   statement (as the release before #5628 deletes one) still takes its item
  *   codes with it, and a row naming a type that does not exist is refused.
@@ -24,7 +28,7 @@
  * loopback PostgreSQL (#1881), and owns and cleans its own `race-5628-` rows.
  */
 import { NextRequest } from "next/server";
-import { Role, type PrismaClient } from "@prisma/client";
+import { Role, type MembershipType, type PrismaClient } from "@prisma/client";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
@@ -239,6 +243,35 @@ const saveItemCodes = (hutFees: Record<string, { itemCode: string } | null>) =>
         }),
       ).rejects.toMatchObject({ code: "P2003" });
       expect(await itemCodesOf(TYPE.deleted)).toEqual([]);
+    });
+
+    it("a save that hits the foreign key on its second cell keeps nothing: the first cell is unchanged and no audit row is written", async () => {
+      const ghost = `${PREFIX}ghost`;
+      // The route's type check passes for a type that is gone by the write, as
+      // when an officer deletes it between the two. Only this one read is faked.
+      const findTypes = vi.spyOn(prisma.membershipType, "findMany");
+      findTypes.mockResolvedValueOnce([
+        { id: TYPE.kept, key: "RACE_5628_KEPT", name: "Race 5628 kept", bookingBehavior: "MEMBER_RATE" },
+        { id: ghost, key: "RACE_5628_GHOST", name: "Race 5628 ghost", bookingBehavior: "MEMBER_RATE" },
+      ] as unknown as MembershipType[]);
+      try {
+        const res = await saveItemCodes({
+          [`${TYPE.kept}_WINTER_ADULT`]: { itemCode: "HUT-KEPT-ROLLED-BACK" },
+          [`${ghost}_WINTER_ADULT`]: { itemCode: "HUT-GHOST" },
+        });
+
+        expect(res.status).toBe(400);
+        expect(await res.json()).toEqual({
+          error: "A membership type was deleted while you were editing. Reload the page and save again.",
+        });
+      } finally {
+        findTypes.mockRestore();
+      }
+      expect(await itemCodesOf(TYPE.kept)).toEqual(["WINTER/ADULT=HUT-KEPT-WINTER"]);
+      expect(await itemCodesOf(ghost)).toEqual([]);
+      expect(
+        await prisma.auditLog.count({ where: { memberId: OFFICER_ID, action: "xero_item_code_mappings_updated" } }),
+      ).toBe(0);
     });
   },
 );

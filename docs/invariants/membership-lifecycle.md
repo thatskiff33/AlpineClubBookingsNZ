@@ -555,8 +555,8 @@ groups; reassigned members reconcile through the existing periodic/mismatch Xero
 tooling, and the admin is warned before confirming when the source and target
 Xero rules differ.
 Deleting or merging a type deletes its Xero hut-fee item codes in the same
-transaction, enforced by a cascading foreign key; a merge target keeps its own
-codes and inherits none (#5628).
+transaction through a cascading foreign key, not a route statement; a merge
+target keeps its own codes and inherits none (#5628).
 
 ## INV-LIFE-073
 
