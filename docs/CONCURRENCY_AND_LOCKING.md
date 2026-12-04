@@ -118,6 +118,7 @@ the legacy `hashtext(<memberId>)` contact-link key's in
 [credit note in Xero (#4270)](#a-credit-note-spent-or-un-spent-in-xero-the-members-credit-ledger-only-4270) ·
 [overpayment-backed credit (#5204)](#overpayment-backed-credit-the-hand-back-the-spend-and-the-return-under-the-members-credit-ledger-5204) ·
 [converting an overpayment (#5204)](#converting-an-overpayment-into-credit-the-member-key-then-the-documents-key-5204) ·
+[a member's own money as a Xero receipt (#5527)](#a-members-own-money-as-a-xero-receipt-the-owners-key-then-the-documents-key-5527) ·
 [released credit (#4253)](#a-request-for-released-credit-the-recovery-claim-and-one-global-key-close-4253) ·
 [cancellation credit notes (#2400)](#membership-cancellation-credit-notes-one-per-invoice-structurally-2400) ·
 [paid another way (#3372)](#closing-a-dead-card-refund-as-paid-another-way-3372) ·
@@ -1027,7 +1028,7 @@ are the literal `1`.
 | **Per-trip hosting coverage** | `hashtext("hosting-coverage-group"), hashtext(<GroupBooking.id>)` | `lockHostingCoverageGroup` / `lockHostingCoverageGroups`, with `tryLockHostingCoverageGroup(s)` tried first (`adult-member-hosting-coverage-lock.ts`) | cross-account | Serialises `SAME_GROUP_TRIP` coverage (#3039, epic #2943). The owner key cannot do this job: it is `Booking.memberId`, the DEPENDENT's own account, while every Group Trip source belongs to somebody else — so two writers changing two bookings in one trip hold two DIFFERENT owner keys and are not serialised at all. Not the lodge key either: one lodge holds many unrelated trips. Taken immediately BEFORE the sorted owner keys, because the trip's membership is what decides which owners the reconciliation fan-out will name. Several trips are taken in sorted order, and EVERY acquisition is tried with `pg_try_advisory_xact_lock` before the blocking form — one transaction can discover two trip keys (a booking in one trip whose same-owner dependent sits in another), so sorting within a call cannot order keys discovered in two, and a conflict rolls the whole outer transaction back with the stable `HOSTING_COVERAGE_PARTICIPANT_RETRY` 409 rather than waiting inside a booking transaction. Taken only where the lodge has `SAME_GROUP_TRIP` enabled AND the booking is in a trip. |
 | **Per-owner hosting coverage** | `hashtext("hosting-coverage-owner"), hashtext(<Booking.memberId>)` | `lockHostingCoverageOwner` / `lockHostingCoverageOwners` (`adult-member-hosting-coverage-lock.ts`) | cross-booking | Serialises `SAME_BOOKING_OWNER` coverage (#2576 §9): one booking's compliance depends on another booking of the SAME owner, so the key remains authoritative even though #2600 made allocation-participating confirmation and cancellation compose global → lodge. Taken LAST among the application lock families a caller composes, EXCEPT that since #3039 the per-TRIP hosting coverage key above sits immediately before it — so it is the second of the last two rather than the last. Roster-aware modification paths take global → lodge → roster-date → any applicable member keys → sorted queue-participant `Member FOR KEY SHARE NOWAIT` rows → coverage-group → coverage-owner; queued incident reconciliation takes hosting policy-set → sorted claimed member-lifecycle keys → sorted claimed `Member FOR KEY SHARE` rows → coverage-group (only where the reconciled booking is in a Group Trip at a lodge with `SAME_GROUP_TRIP` on; the evaluator takes it fail-fast before it reads a sibling as cover) → coverage-owner. Paths that do not use roster or member keys omit those tiers. Ordinary producers try sorted owner keys before re-entering the blocking helper, while merge takes its sorted owner keys only after it holds its participant rows `FOR UPDATE` (taken all at once, never holding one while waiting for another, #4855). The key is taken only when the lodge actually has the scope enabled. |
 | **Per-member credit ledger** | `hashtext("member-credit-ledger"), hashtext(<memberId>)` | `lockMemberCreditLedger(memberId, tx)` (`member-credit.ts`) | — | A member's credit-ledger balance operations (spend, negative-adjustment validation, orphan-restore repair, every applied-credit restore (`restoreCreditFromBooking`, taken inside the caller's transaction after its `lock(1)` and lodge locks, #3792), the Xero inbound applied-credit repair, and the F20 pre-payment-reduction applied-credit clamp `clampAppliedCreditToBookingPrice`, taken inside the modification transaction only when the booking carries applied credit, through its give-back `giveBackAppliedCredit`, which a credit-paid booking's review share also goes through (#3791), taken inside an `EDIT_FINANCIAL_REVIEW` completion after its `lock(1)`, its claim and its re-price, only on the account-credit route with no captured payment, and by a paid booking's price reduction (#3809, `giveBackPaidReductionCredit`), taken inside the batch, date-change and guest-removal transactions (the consent decline and expiry included) in `applyPaymentAdjustments`, after `lock(1)`, the lodge key and any roster-date keys and before any `Payment` row write, only on a PAID or COMPLETED booking with credit applied and a reduction the captured money's basis cannot return, and the #2265 stored-election consumption `consumeStoredCreditElection`, taken inside the `create-payment-intent` pay transaction and the Internet Banking switch transaction only when the booking carries an outstanding election)., and the member whole-lodge approval's credit application (`approveMemberWholeLodgeRequest`, #4019: `applyCreditToBooking` under this lock inside the approval transaction after its `lock(1)` and lodge key and BEFORE the adult-member-hosting reconcile that may take Member rows and the coverage keys), and the opening-credit batch's post and reversal (#4988, `INV-PAY-162`: every member's key, sorted, inside the batch transaction: the post before the batch row's claim, so it counts the members' deductions under the keys, the reversal before its `reversedAt` claim, so it reads the lots and re-checks spend under the keys; no global or lodge key), and an officer's credit deduction and its Xero correction (#5241, `INV-INT-045`: the approval reserves the cents under this key after the request's status-guarded `updateMany` (`reserveNotedCreditDeduction`); the outbox handler takes it, outside any Xero call, to set its "a write may have landed" fence, to record each corrected line, and for the guarded RESERVED -> COMPLETED claim; the cancel takes it for the operation's PENDING/FAILED -> CANCELLED claim and the guarded RESERVED -> CANCELLED claim before writing the restore rows; the outside-spend mirror and the spent-outside converge skip a note while its correction is RESERVED; no global or lodge key), and overpayment-backed credit (#5204, `INV-PAY-167`: the plan and the hand-back write a slice under the key their transaction already holds; the return's guarded clear takes this key alone, after its Xero calls). |
-| **Per-document cash credit** | `hashtext("xero-cash-credit-document"), hashtext(<XeroCashCredit.id>)` | `lockXeroCashCreditDocument(tx, id)` (`xero-cash-credit-conversion.ts`) | — | #5204, `INV-PAY-173`: the approval of a conversion of one Xero overpayment or prepayment into credit, so two approvals cannot both fit under one balance. Taken last, after `lockMemberCreditLedger(memberId)`; nothing else takes it. [Section](#converting-an-overpayment-into-credit-the-member-key-then-the-documents-key-5204). |
+| **Per-document cash credit** | `hashtext("xero-cash-credit-document"), hashtext(<XeroCashCredit.id>)` | `lockXeroCashCreditDocument(tx, id)` (`xero-cash-credit-conversion.ts`) | — | #5204, `INV-PAY-173`: the approval of a conversion of one Xero overpayment or prepayment into credit, so two approvals cannot both fit under one balance. #5527, `INV-PAY-174`: the stamp of the app's own receipt on its lot. Each takes it last, after `lockMemberCreditLedger(memberId)`; nothing else takes it. [Conversion](#converting-an-overpayment-into-credit-the-member-key-then-the-documents-key-5204), [receipt](#a-members-own-money-as-a-xero-receipt-the-owners-key-then-the-documents-key-5527). |
 | **Member lifecycle** | `hashtext("member-lifecycle:<memberId>")` | inline (`member-lifecycle-actions.ts`, `app/api/admin/deletion-requests/[id]/route.ts`, `nomination.ts` approval mapping, `admin-family-group-requests-service.ts`, `member-merge.ts`, `adult-member-hosting-coverage-drain.ts`); `member-unarchive.ts` through `acquireMemberLifecycleLocks` | — | Archive/delete of one member; a Full Admin's unarchive of one member (#5540: this key alone, then a re-read and a claim guarded on `archivedAt`, so it serialises with archive approval and with merge and account deletion of the same member); account-deletion approval (the #1756 partner-share prefix — global cohort `lock(1)` + every affected lodge, sorted — and only then member lifecycle → shared standing-subject `Member FOR UPDATE NOWAIT` → exact queue-participant `Member FOR KEY SHARE NOWAIT` rows → coverage-owner before deactivation and guest unlink); overwrite of one member by application-approval mapping (E10, #1936); linking/removing one member into/from a family group on admin request review; **member merge** (dual-lock on master + loser, E11 #1937, see below — merge takes the merge-only partner-share prefix, so every affected lodge key is held BEFORE this tier while the global cohort key is deliberately NOT taken at all, and the two `member-partner-link:` keys immediately AFTER it, #2595); and the queue-drain handshake that prevents a claimed hosting item from using identities while merge re-points them. |
 | **Membership application** | `hashtext(<application key>)` | `membershipApplicationLockKey` (`nomination.ts`) | — | State transitions of one membership application. |
 | **Membership applicant** | `hashtext(<applicant-email key>)` | `membershipApplicationApplicantLockKey` (`nomination.ts`) | — | Per-email applicant dedup at submit time. |
@@ -8006,32 +8007,45 @@ PostgreSQL by `xero-cash-credit-conversion-race.realdb.test.ts`: two approvals
 at once that fit, two that do not (one is refused, nothing is over-converted),
 and an approval that waits while another transaction holds the document key.
 
-**An own-money grant against a conversion** (delta review A, second delta
-review). A "Member's own money" grant's request and approval read, under the
-same `lockMemberCreditLedger(memberId)` they already take first, whether the
-member holds a converted lot or their current contact's documents have one
-(`assertOwnMoneyGrantNotConverted`), and refuse if so; a conversion's request
-and approval read approved and pending own-money grants under that key before
-its document key. At conversion the document's contact is the converting
-member's linked contact, which is unique to one member, so a conversion and a
-grant to that member take the same member key and one of them sees the other.
-After a member merge or a contact re-link that no longer holds: the lot sits
-with the merged member, or the member is on another contact. The refusal then
-still finds the lot through the member who holds it, read under that member's
-key. A merge itself takes the member-lifecycle keys, not the credit-ledger key,
-so a grant approved while a merge is committing reads the lot where it was
-before; one approved after the merge commits sees it. That window is a stated
-limit: the same money can be credited twice (a member granted $300 as the
-merge moves a $300 lot to them holds $600), and no flag counts it, as the queue
-sees only credit on another contact. Closing it needs the merge to take both
-members' credit-ledger keys, a lock change with its own writer-index and
-inventory review. Finance checks a merged member's credit against the document
-after a merge ([Xero guide](guides/xero.md)). No new key, no new order,
-no new participant. Proved by `xero-cash-credit-own-money-grant.realdb.test.ts`,
-including both approvals started together behind a held member key and the
-requests' rows, with the grant asked for before the document's date so only
-the key orders them: exactly one succeeds, and both succeed if the approval
-does not take the key. It also covers a merge and a re-link after conversion.
+**An own-money grant against a conversion.** A "Member's own money" grant
+approved before #5527 is held back from a later conversion under the member key
+(the earlier-grant count, read under that key before the document key). The
+refusal #5641 put on own-money grants while the member, or their contact, held
+converted credit (`assertOwnMoneyGrantNotConverted`) is retired: a new
+own-money credit is the app's own receipt, linked to its lot, so it cannot be
+converted a second time, and a legacy own-money request can no longer be
+approved. The merge window that refusal named no longer matters for new
+grants; for legacy grants a merged member's credit is still checked by
+finance against the document ([Xero guide](guides/xero.md)). Proved by
+`xero-cash-credit-own-money-grant.realdb.test.ts`.
+
+## A member's own money as a Xero receipt: the owner's key, then the document's key (#5527)
+
+`INV-PAY-174`. Three writers, none with a global or lodge key (`INV-LOCK-001`:
+no booking status or settlement money changes):
+
+| Writer | Locks and claims |
+| --- | --- |
+| Request (`createAdminAdjustmentRequest`) | `lockMemberCreditLedger(memberId)` first, as every adjustment; the mapping read and its refusal run before the transaction |
+| Approval (`reviewAdminAdjustmentRequest`) | the member key first; the receipt account's code is read before the transaction; after the guarded PENDING -> APPROVED `updateMany`, one transaction writes the lot and its one `OWN_MONEY_OVERPAYMENT` operation, so two approvals write one of each |
+| Worker (`createOwnMoneyOverpayment`) | outside every transaction: the Xero search, the create, the two links and the snapshot row (found, created, or given the lot and bank transaction by a guarded `updateMany` where unset), so its id is known before any lock and no row write lock is carried in. Then one transaction: the claim is re-checked (`ownRunningClaim`), `lockMemberCreditLedger(owner read before)`, `lockXeroCashCreditDocument(row id)`, the lot re-read (owner unchanged, else retried), no other lot on the document, the guarded null -> id stamp, and the completion under the same claim, all or nothing |
+
+Order is member, then document (`INV-LOCK-002`), as the conversion's approval
+takes them; no writer takes them the other way. A lost claim writes nothing
+locally. A merge between the read and the lock is a retry under the new
+owner's key; a contact changed since approval ends PARTIAL, and the posted
+receipt is never moved. The conversion's cap reads, under the member key, a
+lot waiting for its receipt on the document's contact (refused) and, under the
+document key, the receipt's identity (refused), so in either order of the stamp
+and a conversion of the same document only one lot is ever backed by it. The
+spend planner, deductions and the opening-credit reversal read the waiting lot
+under the member key they already hold and refuse it. No new key and no new
+lock site (`INV-LOCK-003`); the stamp's order is pinned in
+`advisory-lock-guard.test.ts`. Reconciled with #5641 (conversion, its earlier
+grants and the cash slices) and #5647 (shared-note owner recounts, which no
+receipt passes through). Proved by `xero-own-money-receipt.realdb.test.ts`:
+both orders, both together behind a held member key, replays, a lost reply,
+and a moved lot.
 
 ## A request for released credit: the recovery claim, and one global-key close (#4253)
 

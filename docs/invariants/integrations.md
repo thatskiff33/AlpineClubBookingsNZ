@@ -378,7 +378,7 @@ legitimately depend on being offered an out-of-service lodge.
 - **`goodwillWriteOffs` is the first instance**: whole EXPENSE class, falling
   back to `hutFeeRefunds`, reclassifying nothing. Only a noteless legacy
   `ADMIN_ADJUSTMENT` mint, or a Goodwill grant while unset, routes to it.
-  Member's own money stays on `hutFeeRefunds` (`INV-PAY-023`). Pinned by
+  Own money is a receipt now (`INV-PAY-174`). Pinned by
   `xero-account-mapping-registry.test.ts`,
   `goodwill-write-off-account.test.ts`.
 
