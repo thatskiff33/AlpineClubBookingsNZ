@@ -26,6 +26,7 @@
  */
 import { PaymentSource, PaymentStatus, type Prisma } from "@prisma/client";
 import type { ClubFormat } from "@/lib/club-format";
+import { getClubFormat } from "@/lib/club-format-settings";
 import logger from "@/lib/logger";
 import { capCardRefundedTotalAtStripeRefunds } from "@/lib/organiser-child-refund";
 import { formatCents } from "@/lib/utils";
@@ -128,11 +129,19 @@ export type DecidedFloorAlerts = Pick<XeroRefundedColumns, "floorAlert" | "cardF
  * (its retry, or the spill pass after the payment whose figure moved its
  * share) sends that payment's floor alerts once, those of its LAST decision,
  * which read what the earlier ones left. A last decision with no alert sends
- * none. Sent outside any transaction.
+ * none. Sent outside any transaction; a failure to send is logged, never
+ * thrown, so it cannot mask the recount's own error.
  */
-export async function sendLastDecisionFloorAlerts(decisions: readonly DecidedFloorAlerts[], format: ClubFormat): Promise<void> {
-  for (const decision of lastPerPayment(decisions)) {
-    if (decision.floorAlert) await sendBankTransferFloorAlert(decision.floorAlert, format);
-    if (decision.cardFloorAlert) await sendCardLedgerFloorAlert(decision.cardFloorAlert, format);
+export async function sendLastDecisionFloorAlerts(decisions: readonly DecidedFloorAlerts[]): Promise<void> {
+  const last = lastPerPayment(decisions).filter((decision) => decision.floorAlert || decision.cardFloorAlert);
+  if (last.length === 0) return;
+  try {
+    const format = await getClubFormat();
+    for (const decision of last) {
+      if (decision.floorAlert) await sendBankTransferFloorAlert(decision.floorAlert, format);
+      if (decision.cardFloorAlert) await sendCardLedgerFloorAlert(decision.cardFloorAlert, format);
+    }
+  } catch (err) {
+    logger.error({ err, paymentIds: last.map((decision) => decision.paymentId) }, "Failed to send the recount's floor alerts (#5714)");
   }
 }

@@ -1,13 +1,12 @@
 import { APPLIED_CREDIT_ALLOCATION_ROLE } from "@/lib/xero-applied-credit-link-roles";
 import { storedShortBookingId } from "@/lib/booking-reference";
-import { type CreditNote as XeroCreditNote } from "xero-node";
 import { CreditType, PaymentStatus } from "@prisma/client";
 import { bookingOwner } from "@/lib/booking-owner";
 import { syncBookingLedgerCredits } from "@/lib/booking-ledger-credit-sync";
 import { prisma } from "@/lib/prisma";
 import { lockPaymentForRefundedTotal, PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS } from "@/lib/payment-transactions";
 import logger from "@/lib/logger";
-import { type AccountCreditAllocationRepairResult, type AccountCreditAllocationTarget, type RefundedPaymentBusinessStateRepairResult } from "./types";
+import { type AccountCreditAllocationRepairResult, type AccountCreditAllocationTarget, type RecountedPaymentsListener, type RefundedPaymentBusinessStateRepairResult, type RefundedPaymentRepairInput } from "./types";
 import { getCreditNoteAmountCents, getJsonRecord } from "./amounts";
 import { isIncludedRefundCreditNoteStatus } from "@/lib/xero-refund-note-status";
 import { accountCreditNoteReadingIsCurrent, type CountedNoteRow, countedNoteRowsCount, readCountedNoteRows } from "@/lib/xero-account-credit-note-reading";
@@ -126,65 +125,21 @@ async function includeDeletedAppliedCreditAllocationTargets(
   return [...targetsByInvoiceId.values()];
 }
 
-/** #4288: named so this recount is not read as a transaction wrapper - it opens one, but this callback never runs in it. */
-type RecomputeModificationRefundAmounts = () => Promise<Map<string, number>>;
-/** #4449, #5466: named for the same reason; the recount calls it before it decides, outside any transaction. */
-type RecountedPaymentsListener = (paymentIds: readonly string[]) => void;
-
-type RefundedPaymentRepairInput = {
-  creditNoteId: string | null; // #4095: null for a recount with no note being synced; every note then counts from its links as read here
-  creditNote: Pick<XeroCreditNote, "status" | "total" | "appliedAmount" | "remainingCredit" | "creditNoteNumber">;
-  directPaymentIds: string[];
-  modificationRefundAmountsByPaymentId: Map<string, number>;
-  /**
-   * #3979: how the caller derived `modificationRefundAmountsByPaymentId`, so a
-   * repair that lost its claim to a concurrent writer recomputes it too - an
-   * invoice correction's count depends on the payment's receipt, which that
-   * writer (the inbound settle) may just have recorded.
-   */
-  recomputeModificationRefundAmounts?: RecomputeModificationRefundAmounts;
-  /** Internal: the one re-run, for the payments whose claims were lost. */
-  retryPaymentIds?: string[];
-  /**
-   * #5466 D2: false for the recount of the payments another payment's edit
-   * notes spill into (`recountSpillRecipients`), so that recount follows no
-   * further. Default true.
-   */
-  followSpills?: boolean;
-  /**
-   * #4449 (`INV-ADDPAY-021`): told the payments this recount decides, before it decides them, so the sync drops the
-   * floor alerts its writes held for them (`withHeldFloorAlerts`): one alert per payment per sync. Not on the re-run.
-   */
-  onRecount?: RecountedPaymentsListener;
-};
-
 /**
- * #5714 (`INV-ADDPAY-021`): one floor alert per payment per recount. Every decision of this recount, its retry and its
- * spill passes (which can decide a payment the main pass decided, rightly, once another payment's figure moved its share)
- * is recorded, and each payment's LAST decision's alerts are sent once, after the recount, whether it returns or throws.
- * The sync's held alerts (`withHeldFloorAlerts`) are dropped for these payments through `onRecount`, as before.
+ * #5714 (`INV-ADDPAY-021`): one floor alert per payment per recount. Its main, retry and spill passes record each decision,
+ * and each payment's LAST decision's alerts are sent once at the end (`sendLastDecisionFloorAlerts`), returned or thrown.
  */
 export async function repairRefundedPaymentBusinessState(input: RefundedPaymentRepairInput): Promise<RefundedPaymentBusinessStateRepairResult> {
   const decidedFloorAlerts: DecidedFloorAlerts[] = [];
   try {
     return await repairRefundedPaymentsDeciding(input, decidedFloorAlerts);
   } finally {
-    // A failure to send is logged, never thrown: it must not mask the recount's own error.
-    if (decidedFloorAlerts.some((decision) => decision.floorAlert || decision.cardFloorAlert)) {
-      try {
-        await sendLastDecisionFloorAlerts(decidedFloorAlerts, await getClubFormat());
-      } catch (err) {
-        logger.error({ err, paymentIds: decidedFloorAlerts.map((decision) => decision.paymentId) }, "Failed to send the recount's floor alerts (#5714)");
-      }
-    }
+    await sendLastDecisionFloorAlerts(decidedFloorAlerts);
   }
 }
 
-/** The recount itself; its retry and spill passes call it again with the same `decidedFloorAlerts`, sending nothing. */
-async function repairRefundedPaymentsDeciding(
-  input: RefundedPaymentRepairInput,
-  decidedFloorAlerts: DecidedFloorAlerts[],
-): Promise<RefundedPaymentBusinessStateRepairResult> {
+/** The recount; its retry and spill passes call it again with the same `decidedFloorAlerts`. */
+async function repairRefundedPaymentsDeciding(input: RefundedPaymentRepairInput, decidedFloorAlerts: DecidedFloorAlerts[]): Promise<RefundedPaymentBusinessStateRepairResult> {
   const directPaymentIds = Array.from(
     new Set(
       input.directPaymentIds.filter(
@@ -290,7 +245,6 @@ async function repairRefundedPaymentsDeciding(
   }
 
   let updatedPayments = 0;
-
   type RepairedPayment = (typeof payments)[number];
   const repairOne = async (payment: RepairedPayment): Promise<"updated" | "unchanged" | "lost" | "recount"> => {
     const currentDirectRefundContributionCents = (countsCurrentNoteDirectly(payment.id) ? currentCreditNoteAmountCents(payment.id) : null) ?? 0;
@@ -422,15 +376,9 @@ async function repairRefundedPaymentsDeciding(
 }
 
 /** #5466 (sixth review): the payments an anchor's edit notes spill into, recounted without deciding the anchor itself. */
-async function recountAnchorSpillRecipients(
-  anchorPaymentId: string,
-  onRecount: RecountedPaymentsListener | undefined,
-  decidedFloorAlerts: DecidedFloorAlerts[],
-): Promise<{ unsettledPaymentIds: string[] }> {
+async function recountAnchorSpillRecipients(anchorPaymentId: string, onRecount: RecountedPaymentsListener | undefined, decided: DecidedFloorAlerts[]): Promise<{ unsettledPaymentIds: string[] }> {
   const anchor = await prisma.payment.findUnique({ where: { id: anchorPaymentId }, select: { bookingId: true } });
-  return anchor
-    ? recountSpillRecipients(await readEditNoteIdsOfBookings([anchor.bookingId], prisma), [anchorPaymentId], onRecount, decidedFloorAlerts)
-    : { unsettledPaymentIds: [] };
+  return anchor ? recountSpillRecipients(await readEditNoteIdsOfBookings([anchor.bookingId], prisma), [anchorPaymentId], onRecount, decided) : { unsettledPaymentIds: [] };
 }
 
 /**
@@ -438,16 +386,14 @@ async function recountAnchorSpillRecipients(
  * `decidedPaymentIds` that are the notes' own anchors (just decided). Each
  * follows no further (`followSpills: false`), so a chain of notes never loops.
  * `onRecount` is passed on, so the sync drops the floor alert its writes held
- * for a recipient this recount decides (#4449), and so is the top-level
- * recount's `decidedFloorAlerts`: a recipient the main pass already decided is
- * decided again here (its share follows the anchor's new figure), and only
- * this, its last decision, alerts (#5714): one alert per payment.
+ * for a recipient this recount decides (#4449), and the recount's decisions:
+ * a recipient decided again here alerts with this last decision (#5714).
  */
 async function recountSpillRecipients(
   spillNoteIds: readonly string[],
   decidedPaymentIds: readonly string[],
   onRecount: RecountedPaymentsListener | undefined,
-  decidedFloorAlerts: DecidedFloorAlerts[],
+  decided: DecidedFloorAlerts[],
 ): Promise<{ unsettledPaymentIds: string[] }> {
   if (spillNoteIds.length === 0) return { unsettledPaymentIds: [] };
   const reached = await readPaymentsReachedByNotes(spillNoteIds);
@@ -461,7 +407,7 @@ async function recountSpillRecipients(
     modificationRefundAmountsByPaymentId: new Map(),
     followSpills: false,
     onRecount,
-  }, decidedFloorAlerts);
+  }, decided);
   return { unsettledPaymentIds: repair.unsettledPaymentIds ?? [] };
 }
 
