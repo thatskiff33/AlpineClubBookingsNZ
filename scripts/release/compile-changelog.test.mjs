@@ -526,7 +526,7 @@ describe("compile-changelog", () => {
     expect(() => compileChangelog({
       repoRoot: root, version: "0.14.0", date: "2026-08-04", log: silentLog(),
       beforeApplySnapshot() { fs.writeFileSync(allowance, "concurrent allowance edit\n"); },
-    })).toThrow(/Merged allowance changed during release preflight/);
+    })).toThrow(/Merged allowance or PR note changed during release preflight/);
     expect(read(root)).toBe(before);
     expect(fs.readFileSync(allowance, "utf8")).toBe("concurrent allowance edit\n");
     expect(fragmentFiles(root)).toEqual(["2452-release.md"]);

@@ -490,6 +490,7 @@ describe("PR concurrency declaration gate: content narrowing (#5038)", () => {
     expect(isConcurrencySensitiveChange(FILE, contentsOf)).toBe(false);
     expect(validateConcurrencyDeclaration(naBody, [FILE], { contentsOf })).toEqual({
       outcome: "declared-n-a",
+      source: "description",
     });
     // And the #2726 waiver follows the same definition: no section is owed.
     expect(validateConcurrencyDeclaration("no headings here", [FILE], { contentsOf })).toEqual({
@@ -836,7 +837,7 @@ describe("PR concurrency declaration gate: import graph (#5038)", () => {
       "src/lib/booking-settle.ts": WRITER,
     });
     expect(isConcurrencySensitiveChange(FILE, contentsOf)).toBe(false);
-    expect(validateConcurrencyDeclaration(naBody, [FILE], { contentsOf })).toEqual({ outcome: "declared-n-a" });
+    expect(validateConcurrencyDeclaration(naBody, [FILE], { contentsOf })).toEqual({ outcome: "declared-n-a", source: "description" });
   });
 
   it("fails closed on an unresolvable import or a reader that cannot follow imports", () => {

@@ -12,10 +12,8 @@ reaches them, and whoever picks it up months later when everybody who discussed
 it has forgotten. So the body opens with what a person needs, and the execution
 contract sits underneath it.
 
-This corrects an August 2026 cleanup that rewrote issue bodies for the
-implementing agent and dropped the human half: they came out precise and
-unreadable, with no way for a person to judge whether to build the thing. Do not
-thin the technical brief; put the explanation above it.
+An August 2026 cleanup dropped the human half and left bodies precise but
+unreadable. Keep the technical brief; put the explanation above it.
 
 **Write a new or materially rewritten issue in this order.** A section that does
 not apply is left out, not padded.
@@ -63,9 +61,8 @@ acceptance sections carry the fields a Codex-ready issue has always needed:
 - Dependencies or blockers
 - Residual-risk reporting requirements
 
-The model and effort are not issue fields: the orchestrator chooses them at
-dispatch (`AGENTS.md` → "Model selection"), so a choice written months earlier
-does not bind a later run.
+Model and effort are not issue fields: the orchestrator chooses them at
+dispatch (`AGENTS.md` → "Model selection").
 
 Use the internal `.github/ISSUE_TEMPLATE/internal_codex_task.yml` template for
 implementation issues and the internal
@@ -101,7 +98,10 @@ Open the PR from `.github/pull_request_template.md`, copying headings and labels
 verbatim with values on the label's line.
 [The diff decides](../../CONTRIBUTING.md#branch-protection) when the changelog
 and `## Concurrency And Lock Impact` sections are required, but fill the whole
-template regardless. `Closes #NNN` works only in the PR description.
+template regardless. `Closes #NNN` works only in the PR description. That
+section and `## Plan Deviation` may instead be committed as
+[`pr-notes/<branch>.md`](../../pr-notes/README.md) for a builder that rewrites
+descriptions; the description wins, and `pnpm run pr:check` names each source.
 
 Before hand-over, the PR's author, human or agent, writes each step to do after
 deploy as a [`.deploy.md` fragment](../../changelog.d/README.md#after-deploy-steps-the-deploymd-suffix)

@@ -1,0 +1,56 @@
+# Pull request notes
+
+**Audience: developer and agent.**
+
+A pull request may commit two of its description's sections as a file here,
+`pr-notes/<branch-name>.md`, instead of (or as well as) writing them in the
+description (#5308). The `verify` job reads the file when the description lacks
+the section. It exists because some builders (Sekreton) rewrite a pull
+request's description after the agent writes it, and a gate section deleted
+that way failed `verify` on otherwise finished work.
+
+## Which sections
+
+Only these two, copied from
+[`.github/pull_request_template.md`](../.github/pull_request_template.md) with
+the heading and field labels unchanged:
+
+- `## Plan Deviation`
+- `## Concurrency And Lock Impact`
+
+Everything else stays in the description. In particular a `changelog: none`
+line or a `large-pr:` reason in this file counts for nothing: the changelog,
+after-deploy and size gates read the description only.
+
+## Naming
+
+The file name is the pull request's branch name with each `/` written `--`, so
+branch `lane/issue-5308` uses `pr-notes/lane--issue-5308.md`. A branch name
+holding anything outside letters, digits, `.`, `_`, `/` and `-` has no notes
+file. The one definition of the rule is `prNotesPath` in
+[`scripts/lib/pr-notes.mjs`](../scripts/lib/pr-notes.mjs).
+
+## How the gates read it
+
+- **The description wins.** When the description has the section, that section
+  is judged and the file is ignored, even when the description's section is
+  wrong and the file's is right (owner decision D2, 29 Nov 2026).
+- **Same rules.** A section read from the file is judged exactly as one in the
+  description, and a failure message ends `(section read from pr-notes/...)`.
+- **Head commit only.** `verify` reads the file from the pull request's head
+  commit, never the working tree, and only under its own branch's name. A
+  symlink or other non-regular file there fails the gate.
+- **Changed by this pull request.** A file identical to the one at the merge
+  base belongs to an earlier pull request that used the same name, so it is not
+  read; rewrite it to have it count.
+
+`pnpm run pr:check <body-file>` reads the committed file on the current branch
+the same way and prints where each of the two sections came from:
+`(from description)`, `(from pr-notes/<branch>.md)`, `(missing)` or
+`(not required)` when the diff owes none.
+
+## Clean-up
+
+Merged notes files stay on `main` until the next release:
+`pnpm run release:cut prepare` deletes them with the consumed changelog
+fragments (owner decision D3, 29 Nov 2026). This README is never deleted.
