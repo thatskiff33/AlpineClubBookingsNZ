@@ -358,6 +358,29 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
       expect(await readRow(raced.noteRow)).toMatchObject({ status: "PENDING", manuallyResolvedAt: expect.any(Date) });
     });
 
+    it("MUTATION: the report's printed --release command names exactly the rows the release accepts, claimed rows left out", async () => {
+      const notes = [await stuckRefundNote(), await stuckRefundNote()];
+      // Stuck but claimed by a run: stuck by STUCK_WHERE, not releasable by RELEASABLE_WHERE.
+      const claimed = await prisma.xeroSyncOperation.create({
+        data: {
+          direction: "OUTBOUND", entityType: "CREDIT_NOTE", operationType: "CREATE", localModel: "Payment", localId: notes[0]!.paymentId, status: "PENDING",
+          startedAt: new Date(), queueType: "REFUND_CREDIT_NOTE", requestPayload: (await readRow(notes[0]!.noteRow)).requestPayload!,
+        },
+      });
+      expect((await reported()).map((row) => row.id).sort()).toEqual([...notes.map((note) => note.noteRow), claimed.id].sort());
+
+      const out: string[] = [];
+      const io = { db: prisma, now: () => RELEASED_AT, out: (text: string) => void out.push(text), err: (text: string) => void out.push(`ERR ${text}`) };
+      expect(await stuck.runStuckQueuedRequestReportCli([], io)).toBe(0);
+      const command = out.find((line) => line.startsWith("pnpm run xero:stuck-queued-report --release "));
+      const printedIds = command!.replace("pnpm run xero:stuck-queued-report --release ", "").split(" ");
+
+      const outcome = await release(printedIds);
+      expect(outcome).toEqual({ released: printedIds });
+      expect([...printedIds].sort()).toEqual(notes.map((note) => note.noteRow).sort());
+      expect((await readRow(claimed.id)).status).toBe("PENDING");
+    });
+
     it("the command line reports without changing anything and prints the --release command for exactly those rows; --release takes them and nothing else", async () => {
       const { noteRow, paymentId } = await stuckRefundNote();
       // Stuck but claimed by a run: listed and marked, never in the command, never blocking it.
@@ -395,7 +418,7 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
       out.length = 0;
       expect(await stuck.runStuckQueuedRequestReportCli(["--release", "not-a-row"], io)).toBe(1);
       expect(out.join("\n")).toContain(`not reviewed: ${noteRow}`);
-      expect(out.join("\n")).toContain("no longer stuck: not-a-row");
+      expect(out.join("\n")).toContain("not releasable now: not-a-row");
       expect((await readRow(noteRow)).status).toBe("PENDING");
 
       // The printed command, as copied.

@@ -68,7 +68,11 @@ export const NAMES_NO_QUEUE_TYPE = {
 /** Stuck: left out of every scan and not resolved by an officer, whose resolve makes it done (`INV-INT-025`). */
 const STUCK_WHERE = { ...OUTBOX_PENDING_WHERE, manuallyResolvedAt: null, ...NAMES_NO_QUEUE_TYPE } satisfies Prisma.XeroSyncOperationWhereInput;
 
-/** Releasable: stuck, and never claimed. */
+/**
+ * Releasable: stuck, and never claimed. The ONE definition (`INV-SSOT`): the
+ * release selects and guards by it, and the report marks its rows by the same
+ * filter, so the command the report prints is one the release accepts.
+ */
 const RELEASABLE_WHERE = { ...STUCK_WHERE, startedAt: null } satisfies Prisma.XeroSyncOperationWhereInput;
 
 export interface StuckQueuedRequestRow {
@@ -77,7 +81,7 @@ export interface StuckQueuedRequestRow {
   localModel: string | null;
   localId: string | null;
   createdAt: Date;
-  /** Never claimed (`startedAt` null): what `--release` can move. A claimed one is left to an officer. */
+  /** Matched by `RELEASABLE_WHERE` (never claimed): what `--release` can move. A claimed one is left to an officer. */
   releasable: boolean;
 }
 
@@ -89,14 +93,21 @@ export function countStuckQueuedRequestRows(db: OperationStore): Promise<number>
   return db.xeroSyncOperation.count({ where: STUCK_WHERE });
 }
 
-/** Read-only: every stuck row, oldest first. */
+/**
+ * Read-only: every stuck row, oldest first, each marked by whether
+ * `RELEASABLE_WHERE` matches it. Two reads, so a row can change between them;
+ * the release re-reads and compares inside its own transaction regardless.
+ */
 export async function findStuckQueuedRequestRows(db: OperationStore): Promise<StuckQueuedRequestRow[]> {
   const rows = await db.xeroSyncOperation.findMany({
     where: STUCK_WHERE,
-    select: { id: true, queueType: true, localModel: true, localId: true, createdAt: true, startedAt: true },
+    select: { id: true, queueType: true, localModel: true, localId: true, createdAt: true },
     orderBy: [{ createdAt: "asc" }, { id: "asc" }],
   });
-  return rows.flatMap(({ startedAt, ...row }) => (row.queueType ? [{ ...row, queueType: row.queueType, releasable: startedAt === null }] : []));
+  const releasable = new Set(
+    (await db.xeroSyncOperation.findMany({ where: RELEASABLE_WHERE, select: { id: true } })).map((row) => row.id),
+  );
+  return rows.flatMap((row) => (row.queueType ? [{ ...row, queueType: row.queueType, releasable: releasable.has(row.id) }] : []));
 }
 
 export type StuckQueuedRequestRelease =
@@ -217,10 +228,10 @@ async function releaseReviewed(ids: readonly string[], io: Parameters<typeof run
   if (outcome.refused === "list-differs") {
     io.err("Nothing was released: the rows that can be released now are not the rows you reviewed.");
     for (const id of outcome.unreviewed) io.err(`not reviewed: ${id} can be released now but was not given`);
-    // The words of RELEASABLE_WHERE: stuck (STUCK_WHERE) and never claimed.
-    for (const id of outcome.noLongerReleasable) io.err(`no longer stuck: ${id} was given but is not an unclaimed, unresolved PENDING row holding no queued request`);
+    // The words of RELEASABLE_WHERE: stuck (STUCK_WHERE) and never claimed. Also an id that never existed.
+    for (const id of outcome.noLongerReleasable) io.err(`not releasable now: ${id} was given but is not an unclaimed, unresolved PENDING row holding no queued request`);
   } else {
-    io.err("Nothing was released: a reviewed row changed while it was being released, so the release was undone.");
+    io.err("Nothing was released: a reviewed row changed while it was being released, or another release took it, so the release was undone.");
   }
   io.err("Run the report again, review what it lists, and use the command it prints.");
   return 1;

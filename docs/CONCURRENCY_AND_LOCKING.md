@@ -895,10 +895,13 @@ participant to register. Proven against real PostgreSQL by
 `xero-stuck-queued-request.realdb.test.ts`; reconciled against #4356, #4373,
 #4673, #4686 and #4687, whose claim guards it keeps unchanged, and, for the
 reviewed-id release (#5368), against the outbox claim
-(`claimXeroSyncOperationToRunning`, which never selects a stuck row because the
-scan excludes `NAMES_NO_QUEUE_TYPE`) and the officer's Retry claim
-(`runWithClaimedOriginal`, which claims only FAILED or PARTIAL, so it can only
-follow a committed release).
+(`claimXeroSyncOperationToRunning`; only the outbox scan leaves stuck rows out,
+by `NAMES_NO_QUEUE_TYPE`, and at the edge the claim's status compare-and-set,
+PENDING to RUNNING, and the release's guarded PENDING-to-FAILED `updateMany`
+cannot both match one row, so whichever commits second writes nothing and the
+release rolls back) and the officer's Retry claim (`runWithClaimedOriginal`,
+which claims only FAILED or PARTIAL, so it can only follow a committed
+release).
 
 ### The Xero token refresh uses a row lease (#3454, #3806)
 
