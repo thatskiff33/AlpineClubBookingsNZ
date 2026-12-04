@@ -645,7 +645,11 @@ sit on expenses. No save refuses that mapping (a warning only, #5563):
 `readXeroTaxHealth` reports it, judging the account the line names against the
 chart last stored. While the mapping is unset that is the `hutFeeRefunds`
 line's account (`INV-INT-021`), and the warning says so.
-`xero-tax-health.test.ts` pins the mapped and the fallback case.
+`xero-tax-health.test.ts` pins the mapped and the fallback case. A grant's
+note takes its code from its operation's `createdAt`, but the check judges
+only what `readRefundableTaxTypes` returns (refundable bookings and today
+onward), so a grant queued under an earlier registration and retried after the
+club's registration changed is not judged.
 
 ### The journal's GST on each line (#5208)
 
