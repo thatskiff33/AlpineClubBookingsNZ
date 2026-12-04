@@ -150,4 +150,30 @@ describe("UsagePanel — a refresh token above 0 adds no load on opening (#5359)
     await settle();
     expect(usageRequests()).toBe(2);
   });
+
+  it("reopening after a token change while closed loads the figures again, once; with no change, not at all", async () => {
+    mockFetchJson.mockResolvedValue(USAGE);
+    const { rerender } = render(panel(true, true, 1));
+    await screen.findByText("Calls Today");
+    await settle();
+    expect(usageRequests()).toBe(1);
+
+    // Closed, then the admin does other Xero actions on the page.
+    rerender(panel(false, true, 1));
+    await settle();
+    rerender(panel(false, true, 2));
+    rerender(panel(false, true, 3));
+    await settle();
+    expect(usageRequests()).toBe(1);
+    rerender(panel(true, true, 3));
+    await settle();
+    expect(usageRequests()).toBe(2);
+
+    // Nothing has changed since: the loaded figures stand.
+    rerender(panel(false, true, 3));
+    await settle();
+    rerender(panel(true, true, 3));
+    await settle();
+    expect(usageRequests()).toBe(2);
+  });
 });

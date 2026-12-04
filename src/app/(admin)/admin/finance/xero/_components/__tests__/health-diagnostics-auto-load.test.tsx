@@ -263,5 +263,10 @@ describe.each(LISTS)("$name — a refresh token above 0 adds no load on opening 
     rerender(panels(list, false, true, 3));
     await settle();
     expect(requests("fetchJson", list.url)).toBe(2);
+
+    // The change made while closed is picked up on the next opening, once.
+    rerender(panels(list, true, true, 3));
+    await settle();
+    expect(requests("fetchJson", list.url)).toBe(3);
   });
 });

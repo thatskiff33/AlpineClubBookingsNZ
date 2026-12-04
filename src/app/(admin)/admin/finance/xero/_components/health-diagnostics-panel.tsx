@@ -30,7 +30,7 @@ import {
   type ToggleSection,
 } from "./shared"
 import { xeroSectionId } from "./types"
-import { useAutoLoadOncePerOpening, useReloadOnRefreshToken } from "./use-auto-load-once-per-opening"
+import { useAutoLoadOncePerOpening } from "./use-auto-load-once-per-opening"
 import type {
   ContactGroupMismatchResponse,
   ContactLinkMismatchResponse,
@@ -177,15 +177,11 @@ export function HealthAndDiagnosticsPanels({
   }, [])
 
   // Each list auto-loads once per opening, so a failed read stays shown until
-  // the admin presses its refresh instead of re-firing as it settles (#5276).
-  useAutoLoadOncePerOpening({ active: connected && healthOpen, needed: !health, busy: loadingHealth, load: fetchHealth })
-  useAutoLoadOncePerOpening({ active: connected && contactGroupMismatchesOpen, needed: !groupMismatches, busy: loadingGroupMismatches || resyncingGroupMismatches, load: fetchGroupMismatches })
-  useAutoLoadOncePerOpening({ active: connected && contactLinkMismatchesOpen, needed: !linkMismatches, busy: loadingLinkMismatches || resyncingLinkMismatches, load: fetchLinkMismatches })
-
-  // A diagnostics refresh reloads each open list once; opening is the latch's alone (#5359).
-  useReloadOnRefreshToken({ active: connected && healthOpen, token: refreshToken, load: fetchHealth })
-  useReloadOnRefreshToken({ active: connected && contactGroupMismatchesOpen, token: refreshToken, load: fetchGroupMismatches })
-  useReloadOnRefreshToken({ active: connected && contactLinkMismatchesOpen, token: refreshToken, load: fetchLinkMismatches })
+  // the admin presses its refresh instead of re-firing as it settles (#5276),
+  // and once when a diagnostics refresh raises the token (#5359).
+  useAutoLoadOncePerOpening({ active: connected && healthOpen, needed: !health, busy: loadingHealth, load: fetchHealth, refreshToken })
+  useAutoLoadOncePerOpening({ active: connected && contactGroupMismatchesOpen, needed: !groupMismatches, busy: loadingGroupMismatches || resyncingGroupMismatches, load: fetchGroupMismatches, refreshToken })
+  useAutoLoadOncePerOpening({ active: connected && contactLinkMismatchesOpen, needed: !linkMismatches, busy: loadingLinkMismatches || resyncingLinkMismatches, load: fetchLinkMismatches, refreshToken })
 
   useEffect(() => {
     if (!connected) {

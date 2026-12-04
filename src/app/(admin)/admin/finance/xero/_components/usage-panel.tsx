@@ -7,7 +7,7 @@ import { requireInstant } from "@/lib/club-time"
 import { fetchJson } from "./api"
 import { BudgetStatusChip, budgetTone, SectionCard, toneFillClass, type ToggleSection } from "./shared"
 import { xeroSectionId } from "./types"
-import { useAutoLoadOncePerOpening, useReloadOnRefreshToken } from "./use-auto-load-once-per-opening"
+import { useAutoLoadOncePerOpening } from "./use-auto-load-once-per-opening"
 import type { XeroUsageSummary } from "./types"
 
 export function UsagePanel({
@@ -48,9 +48,8 @@ export function UsagePanel({
     needed: !usage,
     busy: loading,
     load: fetchUsage,
+    refreshToken,
   })
-
-  useReloadOnRefreshToken({ active: connected && open, token: refreshToken, load: fetchUsage })
 
   return (
     <SectionCard

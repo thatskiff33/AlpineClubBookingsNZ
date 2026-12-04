@@ -10,48 +10,38 @@ import { useCallback, useEffect, useRef } from "react"
  * the effect re-fired each time `busy` settled, so a failing read looped. The
  * latch re-arms when the section closes or Xero disconnects; the returned
  * `rearm` lets a control that clears the data (Reset) ask for one more load.
+ *
+ * `refreshToken` (#5359): the page raises it when what a section shows may
+ * have changed. A section also loads, once, when the token differs from the
+ * one its last load started under: at once if it is open (after any load in
+ * flight settles), or on its next opening if the change came while it was
+ * closed. So an opening is still at most one automatic request, and a reopen
+ * never shows figures older than the page's last refresh.
  */
 export function useAutoLoadOncePerOpening(input: {
   active: boolean
   needed: boolean
   busy: boolean
   load: () => Promise<void>
+  refreshToken?: number
 }): { rearm: () => void } {
-  const { active, needed, busy, load } = input
+  const { active, needed, busy, load, refreshToken = 0 } = input
   const attemptedRef = useRef(false)
+  const loadedTokenRef = useRef(refreshToken)
   useEffect(() => {
     if (!active) {
       attemptedRef.current = false
       return
     }
-    if (attemptedRef.current || !needed || busy) return
+    if (busy) return
+    const stale = loadedTokenRef.current !== refreshToken
+    if (!stale && (attemptedRef.current || !needed)) return
     attemptedRef.current = true
+    loadedTokenRef.current = refreshToken
     void load()
-  }, [active, busy, load, needed])
+  }, [active, busy, load, needed, refreshToken])
   const rearm = useCallback(() => {
     attemptedRef.current = false
   }, [])
   return { rearm }
-}
-
-/**
- * The companion to `useAutoLoadOncePerOpening` for a page-level refresh token
- * (#5359): loads once each time `token` changes while the section is `active`.
- * Opening a section never loads here, so the opening load stays the latch's
- * alone; before this, a token above 0 made every opening request twice (and a
- * failing read twice more on each reopen). A change made while the section is
- * closed is absorbed: the next opening's latch decides whether to load.
- */
-export function useReloadOnRefreshToken(input: {
-  active: boolean
-  token: number
-  load: () => Promise<void>
-}): void {
-  const { active, token, load } = input
-  const seenRef = useRef(token)
-  useEffect(() => {
-    if (seenRef.current === token) return
-    seenRef.current = token
-    if (active) void load()
-  }, [active, load, token])
 }
