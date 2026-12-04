@@ -20,11 +20,11 @@ import { useAdminAreaEditAccess, useCanOpenAdminPath } from "@/hooks/use-admin-a
 import { useXeroOrgShortCode } from "@/hooks/use-xero-org-short-code";
 import { adminHref } from "@/lib/admin-hubs";
 import { apiErrorMessageFromBody, readApiObjectOrEmpty } from "@/lib/api-error-message";
-import type { ClubFormat } from "@/lib/club-format";
+import { normaliseClubCurrencyCode, type ClubFormat } from "@/lib/club-format";
 import { formatStayDateOrNull, requireInstant } from "@/lib/club-time";
 import { parseDecimalDollarsToCents } from "@/lib/money-input";
 import { unverifiedCashCreditRefresh, unverifiedWriteMessage } from "@/lib/unverified-write-copy";
-import { formatCents, formatCentsPlain } from "@/lib/utils";
+import { formatCents, formatCentsPlain, formatCentsWithCurrencyCode } from "@/lib/utils";
 import { buildXeroContactUrl } from "@/lib/xero-links";
 import type { XeroCashCreditQueue, XeroCashCreditQueueRow } from "@/lib/xero-cash-credits";
 
@@ -35,7 +35,9 @@ type Queue = Omit<XeroCashCreditQueue, "refreshedAt"> & { refreshedAt: string | 
 const KIND_LABEL: Record<QueueRow["kind"], string> = { OVERPAYMENT: "Overpayment", PREPAYMENT: "Prepayment" };
 
 function documentAmount(cents: number, row: QueueRow, format: ClubFormat) {
-  return row.currencyCode === format.currencyCode ? formatCents(cents, format) : `${row.currencyCode} ${formatCentsPlain(cents)}`;
+  if (row.currencyCode === format.currencyCode) return formatCents(cents, format);
+  const currencyCode = normaliseClubCurrencyCode(row.currencyCode);
+  return currencyCode ? formatCentsWithCurrencyCode(cents, { ...format, currencyCode }) : `${row.currencyCode} ${formatCentsPlain(cents)}`;
 }
 
 /**
@@ -247,9 +249,9 @@ export default function XeroUnallocatedPaymentsPage() {
                       <TableCell>
                         {/* Xero documents no web address for an overpayment or prepayment;
                             the contact's page lists it. */}
-                        <a href={buildXeroContactUrl(row.xeroContactId, { shortCode })} target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">
+                        <a href={buildXeroContactUrl(row.xeroContactId, { shortCode })} target="_blank" rel="noopener noreferrer" className="text-primary hover:underline"
+                          aria-label={`Open contact in Xero for ${row.member ? `${row.member.name}, ` : ""}${KIND_LABEL[row.kind].toLowerCase()} ${row.xeroDocumentId} (opens in a new tab)`}>
                           Open contact in Xero
-                          <span className="sr-only"> for {row.member ? `${row.member.name}, ` : ""}{KIND_LABEL[row.kind].toLowerCase()} {row.xeroDocumentId} (opens in a new tab)</span>
                         </a>
                       </TableCell>
                       <TableCell>
