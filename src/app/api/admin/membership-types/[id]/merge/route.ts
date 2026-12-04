@@ -262,6 +262,7 @@ export async function POST(
 
     // Source now has zero assignments, so the DELETE constraint (no seasonal
     // assignments) is satisfied — reuse the exact delete semantics.
+    await tx.xeroItemCodeMapping.deleteMany({ where: { membershipTypeId: sourceId } });
     await tx.membershipType.delete({ where: { id: sourceId } });
     await tx.auditLog.create(
       buildStructuredAuditLogCreateArgs({

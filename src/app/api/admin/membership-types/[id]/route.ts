@@ -432,6 +432,7 @@ export async function DELETE(
   }
 
   await prisma.$transaction(async (tx) => {
+    await tx.xeroItemCodeMapping.deleteMany({ where: { membershipTypeId: existing.id } });
     await tx.membershipType.delete({ where: { id: existing.id } });
     await tx.auditLog.create(
       buildStructuredAuditLogCreateArgs({
