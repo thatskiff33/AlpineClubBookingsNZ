@@ -191,7 +191,7 @@ export function buildRevenueSeries(
 }
 
 /** The CSV heading of each revenue period's start as an ISO date (#5348). */
-export const REVENUE_PERIOD_START_CSV_HEADING = "Period start (ISO)";
+const REVENUE_PERIOD_START_CSV_HEADING = "Period start (ISO)";
 
 /**
  * The reports CSV's booked-revenue table: a heading row, then one row per
