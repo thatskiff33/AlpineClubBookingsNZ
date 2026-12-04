@@ -41,6 +41,16 @@ function documentAmount(cents: number, row: QueueRow, format: ClubFormat) {
 }
 
 /**
+ * The "Open contact in Xero" link's accessible name (#5359): its visible text
+ * first (WCAG 2.5.3), then what the row itself shows, and the new tab.
+ */
+function contactLinkName(row: QueueRow, format: ClubFormat) {
+  const date = formatStayDateOrNull(row.documentDate, format);
+  const document = `${KIND_LABEL[row.kind].toLowerCase()}${date ? ` of ${date}` : " with no date"}`;
+  return `Open contact in Xero for ${document}, ${row.member ? row.member.name : "no member linked"} (opens in a new tab)`;
+}
+
+/**
  * #5204: money a contact paid the club in Xero that no invoice has taken yet.
  * Finance sees each document and who it belongs to, and finance edit can
  * refresh the list from Xero. Above the list sits anything that went wrong
@@ -250,7 +260,7 @@ export default function XeroUnallocatedPaymentsPage() {
                         {/* Xero documents no web address for an overpayment or prepayment;
                             the contact's page lists it. */}
                         <a href={buildXeroContactUrl(row.xeroContactId, { shortCode })} target="_blank" rel="noopener noreferrer" className="text-primary hover:underline"
-                          aria-label={`Open contact in Xero for ${row.member ? `${row.member.name}, ` : ""}${KIND_LABEL[row.kind].toLowerCase()} ${row.xeroDocumentId} (opens in a new tab)`}>
+                          aria-label={contactLinkName(row, format)}>
                           Open contact in Xero
                         </a>
                       </TableCell>
