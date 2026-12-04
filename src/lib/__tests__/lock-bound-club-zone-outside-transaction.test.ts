@@ -534,6 +534,9 @@ const TRANSACTION_OPENERS = [
   // #5005 (child B): the manual reversal runs its caller's `beforeReverse`
   // under its locks (a paid-booking import's batch reversal claims its row).
   "reverseManualBookingPayment(",
+  // #5553: a refund document's manifest is planned by its caller's callback in
+  // the short transaction that writes it, and once more if it lost a race.
+  "recordInOwnTransaction(",
 ] as const;
 
 /**
