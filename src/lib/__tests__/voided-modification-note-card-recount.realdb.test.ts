@@ -42,6 +42,7 @@ const INVOICE_ID = `${P}-invoice`;
 const NOTE_ID = `${P}-note`;
 const MODIFICATION_ID = `${P}-modification`;
 const PAYMENT_CENTS = 50_000;
+const BANK_REFUND_CENTS = 6_000;
 const NOTE_CENTS = 10_000;
 const ALLOCATION_LINK_ID = `${NOTE_ID}:${INVOICE_ID}:${NOTE_CENTS}`;
 const CHECK_IN = new Date("2027-12-01T00:00:00.000Z");
@@ -101,11 +102,11 @@ let prisma: (typeof import("@/lib/prisma"))["prisma"];
     });
 
     /**
-     * A $500 card payment on its own invoice, and an edit's $100 correction on
+     * A $500 card payment (or, given, a bank transfer) on its own invoice, and an edit's $100 correction on
      * another booking with no payment, synced AUTHORISED and allocated to the
      * card payment's invoice, so the card payment shows $100 refunded.
      */
-    async function seed() {
+    async function seed(source: "STRIPE" | "INTERNET_BANKING" = "STRIPE") {
       for (const id of BOOKING_IDS) {
         await prisma.booking.create({
           data: { id, memberId: MEMBER_ID, lodgeId: LODGE_ID, checkIn: CHECK_IN, checkOut: CHECK_OUT, status: "PAID", totalPriceCents: 40_000, finalPriceCents: 40_000 },
@@ -113,10 +114,19 @@ let prisma: (typeof import("@/lib/prisma"))["prisma"];
       }
       await prisma.payment.create({
         data: {
-          id: PAYMENT_ID, bookingId: CARD_BOOKING_ID, amountCents: PAYMENT_CENTS, source: "STRIPE", status: "PARTIALLY_REFUNDED", refundedAmountCents: NOTE_CENTS,
-          stripePaymentIntentId: `pi_${P}`, xeroInvoiceId: INVOICE_ID, xeroInvoiceNumber: "INV-5562",
+          id: PAYMENT_ID, bookingId: CARD_BOOKING_ID, amountCents: PAYMENT_CENTS, source, status: "PARTIALLY_REFUNDED", refundedAmountCents: NOTE_CENTS,
+          ...(source === "STRIPE" ? { stripePaymentIntentId: `pi_${P}` } : {}), xeroInvoiceId: INVOICE_ID, xeroInvoiceNumber: "INV-5562",
         },
       });
+      if (source === "INTERNET_BANKING") {
+        // $60 handed back by bank transfer and recorded: the floor a void cannot take the total below.
+        await prisma.paymentTransaction.create({
+          data: {
+            id: `${PAYMENT_ID}-txn`, paymentId: PAYMENT_ID, kind: "PRIMARY", source, amountCents: PAYMENT_CENTS, status: "SUCCEEDED",
+            refundedAmountCents: BANK_REFUND_CENTS, createdAt: new Date("2026-05-01T00:00:00.000Z"),
+          },
+        });
+      }
       await prisma.bookingModification.create({
         data: { id: MODIFICATION_ID, bookingId: EDITED_BOOKING_ID, memberId: MEMBER_ID, modificationType: "BATCH_MODIFY", previousData: {}, newData: {}, priceDiffCents: -NOTE_CENTS, changeFeeCents: 0 },
       });
@@ -185,6 +195,21 @@ let prisma: (typeof import("@/lib/prisma"))["prisma"];
       expect(await recountedDirectly(() => syncCancelled("VOIDED"))).toEqual([[PAYMENT_ID]]);
       expect(await payment()).toEqual({ refundedAmountCents: NOTE_CENTS, status: "PARTIALLY_REFUNDED" });
       expect(alerts).toHaveLength(1);
+    });
+
+    it("MUTATION (#5714, card payments only): a retried sync leaves a bank-transfer payment the removal already decided alone, and alerts nothing", async () => {
+      await seed("INTERNET_BANKING");
+      // The removal decides the transfer under its row: Xero now shows nothing, so the total falls to the $60 recorded.
+      expect(await recountedDirectly(() => syncCancelled("VOIDED"))).toEqual([[PAYMENT_ID]]);
+      expect(await payment()).toEqual({ refundedAmountCents: BANK_REFUND_CENTS, status: "PARTIALLY_REFUNDED" });
+      expect(alerts).toHaveLength(1);
+      alerts = [];
+
+      // The retry finds no link left on: the transfer is not recounted and not alerted again (#4449).
+      // MUTATION: drop the internet-banking filter from `readCardPaymentsCountingNoteAllocations` and it is, alerting again.
+      expect(await recountedDirectly(() => syncCancelled("VOIDED"))).toEqual([[]]);
+      expect(await payment()).toEqual({ refundedAmountCents: BANK_REFUND_CENTS, status: "PARTIALLY_REFUNDED" });
+      expect(alerts).toHaveLength(0);
     });
   },
 );
