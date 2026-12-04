@@ -40,7 +40,7 @@ export interface OwnMoneyOverpaymentPayload {
   approvedContactId: string | null;
 }
 
-/** The one builder of the queued request (`INV-SSOT`): approval stores it, a contact repair keeps it. */
+/** The one builder of the queued request (`INV-SSOT`): approval stores it, the outbox and a retry read it back. */
 export function buildOwnMoneyOverpaymentPayload(
   receipt: Omit<OwnMoneyOverpaymentPayload, "queueType">,
 ): OwnMoneyOverpaymentPayload {

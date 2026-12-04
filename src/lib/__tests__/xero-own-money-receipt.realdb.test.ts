@@ -369,4 +369,23 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     expect(fake.snapshot().bankTransactions).toHaveLength(1);
     expect((await db.memberCredit.findUniqueOrThrow({ where: { id: lot!.id } })).xeroCashCreditId).toBeNull();
   });
+  it("links recorded without the overpayment's row are checked in Xero again, so a merge since never moves the receipt", async () => {
+    const { request } = await ask();
+    const { credit: lot } = await approve(request.id);
+    await runWorker();
+    // As a run that recorded the links and then failed before the row leaves it.
+    await db.memberCredit.update({ where: { id: lot!.id }, data: { xeroCashCreditId: null } });
+    await db.xeroCashCredit.deleteMany({ where: { appReceiptMemberCreditId: lot!.id } });
+    await db.xeroSyncOperation.update({ where: { id: (await receiptOperation()).id }, data: { status: "FAILED" } });
+    const otherContact = fake.createContact(`${P}-merged-${++sequence}`, SECOND_APPROVER).contactID;
+    await db.member.update({ where: { id: SECOND_APPROVER }, data: { xeroContactId: otherContact } });
+    await db.memberCredit.update({ where: { id: lot!.id }, data: { memberId: SECOND_APPROVER } });
+
+    await runWorker();
+    const operation = await receiptOperation();
+    expect(operation.status).toBe("PARTIAL");
+    expect(operation.lastErrorMessage).toContain("another Xero contact");
+    expect(await db.xeroCashCredit.count({ where: { xeroContactId: otherContact } })).toBe(0);
+    expect((await db.memberCredit.findUniqueOrThrow({ where: { id: lot!.id } })).xeroCashCreditId).toBeNull();
+  });
 });

@@ -7,8 +7,9 @@
  * ONE RECEIPT PER LOT, WHATEVER HAPPENS TO A REPLY:
  * 1. A lot already stamped with its own receipt is a replay: the operation
  *    completes, and nothing is sent.
- * 2. A receipt this operation already recorded (its two links on the lot) is
- *    used as it is.
+ * 2. A receipt this operation already recorded (its two links on the lot,
+ *    and the overpayment's snapshot row) is used as it is; links without the
+ *    row are checked in Xero again, as in 3.
  * 3. Otherwise Xero is searched by the receipt's reference before anything is
  *    written. One exact match is adopted. More than one, a removed one, or one
  *    that differs in contact, type, cents, account or reference is left for
@@ -312,6 +313,11 @@ export async function createOwnMoneyOverpayment(input: {
 
     // 2. A receipt this operation already recorded; 3. else search before any write.
     let receipt = await recordedReceipt(payload.memberCreditId);
+    // Links recorded without the snapshot row say nothing of the receipt's contact: a merge since then must not
+    // put it on the new holder's, so Xero is read again before the row is written.
+    if (receipt && !(await prisma.xeroCashCredit.findUnique({ where: { xeroDocumentId: receipt.overpaymentId }, select: { id: true } }))) {
+      receipt = null;
+    }
     let currencyCode: string | null = null;
     if (!receipt) {
       const found = await findReceiptsInXero(reference);
