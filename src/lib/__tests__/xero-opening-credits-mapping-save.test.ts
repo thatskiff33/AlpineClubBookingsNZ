@@ -233,7 +233,7 @@ describe("a GST-registered club maps Exempt before it maps Opening Credits (#498
   it("saves once Exempt is mapped to a rate Xero carries at 0%, checked against a fresh read", async () => {
     mapExempt();
     expect((await save({ openingCredits: { code: "2100" } })).status).toBe(200);
-    expect(h.readXeroTaxRates).toHaveBeenCalledWith({ fresh: true });
+    expect(h.readXeroTaxRates).toHaveBeenCalledWith({ fresh: true, tenantId: "tenant-1" });
   });
 
   it("refuses when the mapped rate is no longer 0% in Xero, or Xero's rates cannot be read", async () => {

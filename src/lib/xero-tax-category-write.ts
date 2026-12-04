@@ -70,7 +70,8 @@ export async function mapXeroTaxCategory({
 
   let rates;
   try {
-    rates = await readXeroTaxRates({ fresh: true });
+    // #5368: only rates from the organisation the mapping is saved for (a reconnect in between is a retry).
+    rates = await readXeroTaxRates({ fresh: true, tenantId });
   } catch {
     return { refused: "xero-unreadable" };
   }

@@ -25,7 +25,10 @@ vi.mock("@/lib/club-tax-settings", async (importOriginal) => ({
   loadClubTaxSchedule: h.schedule,
 }));
 vi.mock("@/lib/xero-connection", () => ({ readXeroConnection: h.connection }));
-vi.mock("@/lib/xero-tax-rates", () => ({ readXeroTaxRates: h.rates }));
+vi.mock("@/lib/xero-tax-rates", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/xero-tax-rates")),
+  readXeroTaxRates: h.rates,
+}));
 
 import { XeroTaxCategoryUnavailableError } from "@/lib/xero-tax-categories";
 import { loadXeroTaxCategoryMappings, resolveXeroCategoryLineTax } from "@/lib/xero-tax-category-mappings";
@@ -70,6 +73,8 @@ describe("resolveXeroCategoryLineTax (#5209)", () => {
   ] as const)("gives %s its mapped code", async (category, taxType) => {
     h.rows.mockResolvedValue([mapping(category, taxType)]);
     await expect(resolveXeroCategoryLineTax(ANCHOR, category)).resolves.toEqual({ taxType });
+    // #5368: the rates are asked for the organisation the mapping was read for.
+    expect(h.rates).toHaveBeenCalledWith({ tenantId: TENANT });
   });
 
   it("names no tax type for any category while the anchor's period is unregistered", async () => {

@@ -23,13 +23,21 @@ import type { XeroTaxRateOption } from "@/lib/xero-tax-rate-options";
  * was read from, and a cached read checks the connection first: after a
  * reconnect to another organisation the old organisation's rates are a miss,
  * never an answer about the new one.
+ *
+ * A CALLER JUDGING A STORED MAPPING NAMES ITS ORGANISATION (#5368). The
+ * mapping read and this read each read the connection, so a reconnect between
+ * them could judge one organisation's mapping against another's rates. A
+ * caller passes the tenant its mapping was read for (`tenantId`), and rates
+ * read from any other organisation, cached or fresh, are refused with
+ * `XeroTaxRatesOrganisationMismatchError`, never returned. The check lives here
+ * only (`INV-SSOT`).
  */
 
 const CACHE_TTL_MS = 15 * 60 * 1000;
 let cached: { rates: XeroTaxRateOption[]; fetchedAt: number; tenantId: string } | null = null;
 
 /** The cached rates, when they are recent and were read from the organisation connected now. */
-async function cachedRatesForConnectedTenant(): Promise<XeroTaxRateOption[] | null> {
+async function cachedRatesForConnectedTenant(): Promise<{ rates: XeroTaxRateOption[]; tenantId: string } | null> {
   if (!cached || Date.now() - cached.fetchedAt >= CACHE_TTL_MS) return null;
   const entry = cached;
   let connectedTenantId: string | null;
@@ -38,7 +46,7 @@ async function cachedRatesForConnectedTenant(): Promise<XeroTaxRateOption[] | nu
   } catch {
     return null; // Unknown organisation: read Xero again rather than trust the cache.
   }
-  return connectedTenantId === entry.tenantId ? entry.rates : null;
+  return connectedTenantId === entry.tenantId ? entry : null;
 }
 /**
  * The degrading reader's last failure. For a minute after one it answers null
@@ -62,15 +70,31 @@ function rateOf(rate: TaxRate): XeroTaxRateOption | null {
   };
 }
 
+/** Thrown when the rates were read from another Xero organisation than the one the caller named. */
+export class XeroTaxRatesOrganisationMismatchError extends Error {
+  constructor() {
+    super("Xero's tax rates were read from a different Xero organisation from the one the tax category mapping was read for.");
+    this.name = "XeroTaxRatesOrganisationMismatchError";
+  }
+}
+
+/** The rates, only when they came from the organisation the caller named (or it named none). */
+function fromExpectedTenant(read: { rates: XeroTaxRateOption[]; tenantId: string }, expected: string | undefined): XeroTaxRateOption[] {
+  if (expected !== undefined && read.tenantId !== expected) throw new XeroTaxRatesOrganisationMismatchError();
+  return read.rates;
+}
+
 /**
  * Every tax rate in the connected organisation. Throws when Xero cannot be read
  * (not connected, rate-limited, down): a caller decides what an unknown answer
- * means, and the writer refuses rather than guess.
+ * means, and the writer refuses rather than guess. With `tenantId`, throws
+ * `XeroTaxRatesOrganisationMismatchError` when the rates came from any other
+ * organisation.
  */
-export async function readXeroTaxRates(options: { fresh?: boolean } = {}): Promise<XeroTaxRateOption[]> {
+export async function readXeroTaxRates(options: { fresh?: boolean; tenantId?: string } = {}): Promise<XeroTaxRateOption[]> {
   if (!options.fresh) {
     const hit = await cachedRatesForConnectedTenant();
-    if (hit) return hit;
+    if (hit) return fromExpectedTenant(hit, options.tenantId);
   }
   // The E2E mock harness serves no tax rates; production-inert.
   if (isXeroMockActive()) throw new Error("The Xero mock harness serves no tax rates.");
@@ -90,7 +114,7 @@ export async function readXeroTaxRates(options: { fresh?: boolean } = {}): Promi
     .filter((rate): rate is XeroTaxRateOption => rate !== null)
     .sort((a, b) => a.taxType.localeCompare(b.taxType));
   cached = { rates, fetchedAt: Date.now(), tenantId };
-  return rates;
+  return fromExpectedTenant(cached, options.tenantId);
 }
 
 /** The same read, or null with the failure logged: for a screen or a health check that degrades. */

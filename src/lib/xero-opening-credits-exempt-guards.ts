@@ -139,9 +139,10 @@ async function readExemptPrerequisiteProblem(): Promise<{ problem: string | null
   const exemptTaxType = mappedTaxTypeFor(mappings, "EXEMPT");
   let rates: XeroTaxRateOption[] | null = null;
   let ratesUnreadable = false;
-  if (exemptTaxType !== null && registeredNowOrLater(schedule, today)) {
+  if (exemptTaxType !== null && mappings.tenantId !== null && registeredNowOrLater(schedule, today)) {
     try {
-      rates = await readXeroTaxRates({ fresh: true });
+      // #5368: judged only against the mapping's own organisation; a reconnect in between reads as unreadable.
+      rates = await readXeroTaxRates({ fresh: true, tenantId: mappings.tenantId });
     } catch {
       ratesUnreadable = true;
     }

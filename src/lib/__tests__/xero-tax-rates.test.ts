@@ -18,7 +18,12 @@ vi.mock("@/lib/xero-connection", () => ({
 vi.mock("@/lib/xero-mock-endpoint", () => ({ isXeroMockActive: () => false }));
 vi.mock("@/lib/logger", () => ({ default: { warn: vi.fn(), error: vi.fn(), info: vi.fn(), debug: vi.fn() } }));
 
-import { readXeroTaxRates, readXeroTaxRatesOrNull, resetXeroTaxRatesCacheForTests } from "@/lib/xero-tax-rates";
+import {
+  readXeroTaxRates,
+  readXeroTaxRatesOrNull,
+  resetXeroTaxRatesCacheForTests,
+  XeroTaxRatesOrganisationMismatchError,
+} from "@/lib/xero-tax-rates";
 
 function serve(taxRates: Partial<TaxRate>[]) {
   live.getTaxRates.mockResolvedValue({ body: { taxRates } });
@@ -77,6 +82,19 @@ describe("readXeroTaxRates (#4632)", () => {
     live.connectedTenantId = null;
     await readXeroTaxRates();
     expect(live.getTaxRates).toHaveBeenCalledTimes(3);
+  });
+
+  it("with a named organisation, refuses rates read from any other, cached or fresh, and still caches them for their own (#5368)", async () => {
+    serve([{ taxType: "EXEMPTB", effectiveRate: 0, status: TaxRate.StatusEnum.ACTIVE }]);
+    live.tenantId = "tenant-2";
+    live.connectedTenantId = "tenant-2";
+
+    await expect(readXeroTaxRates({ fresh: true, tenantId: "tenant-1" })).rejects.toBeInstanceOf(XeroTaxRatesOrganisationMismatchError);
+    await expect(readXeroTaxRates({ tenantId: "tenant-1" })).rejects.toBeInstanceOf(XeroTaxRatesOrganisationMismatchError);
+    expect(live.getTaxRates).toHaveBeenCalledTimes(1);
+
+    await expect(readXeroTaxRates({ tenantId: "tenant-2" })).resolves.toEqual([expect.objectContaining({ taxType: "EXEMPTB" })]);
+    expect(live.getTaxRates).toHaveBeenCalledTimes(1);
   });
 
   it("throws when Xero cannot be read, and the degrading reader answers null instead", async () => {

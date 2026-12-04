@@ -82,7 +82,7 @@ describe("mapXeroTaxCategory", () => {
     await expect(
       mapXeroTaxCategory({ category: "EXEMPT", taxType: " EXEMPTOUTPUT ", actingMemberId: ACTOR, request }),
     ).resolves.toEqual({ changed: true });
-    expect(h.readXeroTaxRates).toHaveBeenCalledWith({ fresh: true });
+    expect(h.readXeroTaxRates).toHaveBeenCalledWith({ fresh: true, tenantId: TENANT });
     expect(h.tx.xeroTaxCategoryMapping.upsert).toHaveBeenCalledWith({
       where: { category: "EXEMPT" },
       create: { category: "EXEMPT", taxType: "EXEMPTOUTPUT", xeroTenantId: TENANT, updatedByMemberId: ACTOR },
