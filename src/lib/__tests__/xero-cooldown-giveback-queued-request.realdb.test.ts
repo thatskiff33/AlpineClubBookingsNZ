@@ -303,7 +303,8 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
       expect(second).toEqual({ found: 1, processed: 1, succeeded: 1, failed: 0, skipped: 0 });
       expect(refuse.size, "the second pass reached for a second card payment").toBe(1);
       expect(sent).toEqual(oneInvoice);
-      expect(await fullRow(invoiceRow)).toMatchObject({ status: "SUCCEEDED", xeroObjectId: invoiceId });
+      // The row closes on the card payment the first pass sent, kept on the row through the give-back.
+      expect(await fullRow(invoiceRow)).toMatchObject({ status: "SUCCEEDED", xeroObjectId: invoiceId, responsePayload: { payment: { paymentID: expect.any(String) } } });
       expect(await links(paymentId, "PRIMARY_INVOICE")).toEqual([expect.objectContaining({ xeroObjectId: invoiceId })]);
       expect([await allocations("SUCCEEDED"), await allocations("FAILED")]).toEqual([1, 1]);
       expect(await prisma.xeroObjectLink.findMany({ where: { localModel: "MemberCreditNoteAllocation", role: "APPLIED_CREDIT_ALLOCATION", xeroObjectId: { contains: creditNoteId } }, select: { metadata: true } }))
