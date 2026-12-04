@@ -15,6 +15,8 @@ import { CLUB_FORMAT_TEST } from "./club-format-fixture";
 import { assertNoForeignPendingXeroOperations } from "./race-harness-outbox-guard";
 
 export type SentDocument = { operation: "createInvoices" | "createCreditNotes"; cents: number };
+/** A payment the fake Xero recorded, and the id it answered with. */
+export type SentPayment = { operation: "createPayment" | "createPayments"; cents: number; paymentID: string };
 
 /** Xero's ids, unique across a run as Xero's own are. */
 let documents = 0;
@@ -26,10 +28,11 @@ const linesCents = (lines: Lines) => lines.reduce((sum, line) => sum + Math.roun
  * The real senders against a fake Xero: the client, the invoiced party's
  * contact, the contact-repair wrapper and the refund settlement are stood in
  * for, and each create records what it was sent. `refuse` maps a create to the
- * error `callXeroApi` raises for it, once, before any call. Returns the undo of
- * its own stand-ins, for a suite that cannot restore every mock.
+ * error `callXeroApi` raises for it, once, before any call. `paid`, when given,
+ * records each payment sent. Returns the undo of its own stand-ins, for a suite
+ * that cannot restore every mock.
  */
-export async function fakeXero(prefix: string, sent: SentDocument[], refuse: Map<string, () => Error>): Promise<() => void> {
+export async function fakeXero(prefix: string, sent: SentDocument[], refuse: Map<string, () => Error>, paid: SentPayment[] = []): Promise<() => void> {
   const apiClient = await import("@/lib/xero-api-client");
   const contacts = await import("@/lib/xero-contacts");
   const invoicedParty = await import("@/lib/organisation-xero-contacts");
@@ -53,8 +56,16 @@ export async function fakeXero(prefix: string, sent: SentDocument[], refuse: Map
       if (!invoice) throw new Error(`The fake Xero holds no invoice ${invoiceId}`);
       return { body: { invoices: [invoice] } };
     },
-    createPayment: async () => ({ body: { payments: [{ paymentID: `${prefix}xero-payment-${++documents}` }] } }),
-    createPayments: async () => ({ body: { payments: [{ paymentID: `${prefix}xero-payment-${++documents}` }] } }),
+    createPayment: async (_tenant: string, body: { amount?: number }) => {
+      const paymentID = `${prefix}xero-payment-${++documents}`;
+      paid.push({ operation: "createPayment", cents: Math.round((body.amount ?? 0) * 100), paymentID });
+      return { body: { payments: [{ paymentID }] } };
+    },
+    createPayments: async (_tenant: string, body: { payments?: Array<{ amount?: number }> }) => {
+      const paymentID = `${prefix}xero-payment-${++documents}`;
+      paid.push({ operation: "createPayments", cents: Math.round((body.payments?.[0]?.amount ?? 0) * 100), paymentID });
+      return { body: { payments: [{ paymentID }] } };
+    },
     createCreditNotes: async (_tenant: string, body: { creditNotes: Array<{ lineItems: Lines }> }) => {
       const cents = linesCents(body.creditNotes[0]!.lineItems);
       sent.push({ operation: "createCreditNotes", cents });

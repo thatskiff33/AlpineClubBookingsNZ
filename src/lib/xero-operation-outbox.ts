@@ -2520,7 +2520,11 @@ export async function processQueuedXeroOutboxOperations(options?: {
         // be no safer — so the contained guard here is the more robust fix.)
         //
         // Returning the row to PENDING is idempotency-neutral: nothing was sent,
-        // so the next cron simply drives the same queued work. It is deliberately
+        // so the next cron simply drives the same queued work. One exception
+        // (#5368): a booking invoice refused at its applied-credit allocation is
+        // given back with the invoice already raised, and the replay reuses that
+        // invoice through `Payment.xeroInvoiceId` rather than raising another.
+        // It is deliberately
         // BEFORE the subscription-charge error exposure below, so a genuinely
         // un-attempted operation leaves its charge exactly as the enqueue left it
         // (QUEUED / INVOICE_CREATED, errors cleared), which is the truth.

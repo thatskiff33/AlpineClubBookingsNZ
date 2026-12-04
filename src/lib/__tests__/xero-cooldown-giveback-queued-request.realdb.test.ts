@@ -21,14 +21,15 @@
  *   handler completes it PARTIAL, naming the document, so no second pass can
  *   raise the document again; an officer's Retry then sends the payment.
  * - A booking invoice's applied-credit allocation (one case). This row IS given
- *   back, with the invoice already in Xero: the one give-back after a create
- *   that landed. The second pass meets that invoice, raises no other, allocates
- *   the credit and closes the row.
+ *   back, with the invoice already in Xero: the one cooldown give-back after a
+ *   create that landed. The second pass meets that invoice, raises no other,
+ *   allocates the credit and closes the row.
  *
  * What is driven through the app's own writers, and what is seeded:
  * - SEEDED: the booking and group histories (`booking-ledger-history`,
  *   `booking-ledger-group-history`), a card refund as the webhook records it,
- *   an account-credit lot with its Xero credit note.
+ *   an account-credit lot with its Xero credit note, and the payment's
+ *   `creditAppliedCents`, written by hand to match the credit applied.
  * - REAL: the card settle (which enqueues the booking invoice), the credit's
  *   application to a booking, the refund-note and group-invoice enqueues, the
  *   outbox worker and the real handlers (`createXeroInvoiceForBooking` and its
@@ -63,6 +64,7 @@ import {
   recordCardRefund,
   runOutboxRow,
   type SentDocument,
+  type SentPayment,
 } from "./support/xero-queued-request-fixtures";
 
 const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
@@ -108,11 +110,13 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
 
     const sent: SentDocument[] = [];
     const refuse = new Map<string, () => Error>();
+    const paid: SentPayment[] = [];
     beforeEach(async () => {
       vi.setSystemTime(new Date(FROZEN_TEST_CLOCK_BASE_ISO));
       sent.length = 0;
+      paid.length = 0;
       refuse.clear();
-      await fakeXero(PREFIX, sent, refuse);
+      await fakeXero(PREFIX, sent, refuse, paid);
     });
 
     afterEach(async () => {
@@ -275,7 +279,7 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
         .toEqual({ status: "SUCCEEDED", lastErrorMessage: null });
     });
 
-    // The one give-back after a create that landed (#5368): the invoice and its card payment are in Xero when the
+    // The one cooldown give-back after a create that landed (#5368): the invoice and its card payment are in Xero when the
     // breaker refuses the applied-credit allocation, and that refusal is thrown, not caught. The row returns to PENDING
     // with its queued request, so the next pass claims it; that pass must find the invoice the first one raised.
     it("a booking invoice whose applied-credit allocation the breaker refuses after the invoice's create landed is given back with its queued request, and the second pass allocates the credit and closes the row - one invoice, one allocation", async () => {
@@ -290,6 +294,8 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
       expect(first).toEqual({ found: 1, processed: 1, succeeded: 0, failed: 0, skipped: 1, cooldownDeferred: 1 });
       expect(refuse.size, "the allocation call was never reached").toBe(0);
       expect(sent).toEqual(oneInvoice);
+      const cardPayment: SentPayment[] = [{ operation: "createPayment", cents: PRICE - CREDIT, paymentID: expect.any(String) }];
+      expect(paid, "the first pass sent the card payment once").toEqual(cardPayment);
       const given = await row(invoiceRow);
       expect(given).toMatchObject({ status: "PENDING", startedAt: null, completedAt: null, lastErrorCode: null });
       expect(given.requestPayload).toMatchObject({ queueType: "BOOKING_INVOICE", bookingId });
@@ -303,10 +309,19 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
       expect(second).toEqual({ found: 1, processed: 1, succeeded: 1, failed: 0, skipped: 0 });
       expect(refuse.size, "the second pass reached for a second card payment").toBe(1);
       expect(sent).toEqual(oneInvoice);
+      expect(paid, "no second card payment").toEqual(cardPayment);
       // The row closes on the card payment the first pass sent, kept on the row through the give-back.
-      expect(await fullRow(invoiceRow)).toMatchObject({ status: "SUCCEEDED", xeroObjectId: invoiceId, responsePayload: { payment: { paymentID: expect.any(String) } } });
+      expect(await fullRow(invoiceRow)).toMatchObject({ status: "SUCCEEDED", xeroObjectId: invoiceId, responsePayload: { payment: { paymentID: paid[0]!.paymentID } } });
       expect(await links(paymentId, "PRIMARY_INVOICE")).toEqual([expect.objectContaining({ xeroObjectId: invoiceId })]);
+      // A known gap, pinned as it stands (runtime unchanged here): the row closes with no INVOICE_PAYMENT link for that
+      // card payment. Only the first run's final completion writes the link (`createXeroInvoiceForBooking`'s
+      // `extraLinks`), that run threw at the allocation before it, and the replay that closes the row writes none.
+      expect(await links(paymentId, "INVOICE_PAYMENT")).toEqual([]);
       expect([await allocations("SUCCEEDED"), await allocations("FAILED")]).toEqual([1, 1]);
+      // The first pass's refused allocation row stays FAILED, but the failures panel reads it as repaired, not active.
+      const leftover = await prisma.xeroSyncOperation.findFirstOrThrow({ where: { entityType: "ALLOCATION", status: "FAILED", requestPayload: { path: ["appliedCreditContext", "bookingId"], equals: bookingId } } });
+      const { resolveFailedXeroOperationStates } = await import("@/lib/xero-admin-failures");
+      expect((await resolveFailedXeroOperationStates([leftover])).get(leftover.id)?.state).toBe("REPAIRED");
       expect(await prisma.xeroObjectLink.findMany({ where: { localModel: "MemberCreditNoteAllocation", role: "APPLIED_CREDIT_ALLOCATION", xeroObjectId: { contains: creditNoteId } }, select: { metadata: true } }))
         .toEqual([{ metadata: { creditNoteId, invoiceId, amountCents: CREDIT } }]);
       expect(await prisma.memberCredit.findMany({ where: { appliedToBookingId: bookingId, type: "BOOKING_APPLIED" }, select: { amountCents: true, xeroCreditNoteId: true } }))

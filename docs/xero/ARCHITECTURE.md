@@ -1196,7 +1196,10 @@ note.
    process-global cooldown refused **before any HTTP** is no longer failed at
    all (#2423 review): it returns to PENDING with `startedAt: null`, the same
    un-claim the applied-credit busy collision uses, so the next cron re-drives
-   work that never reached Xero. Otherwise the first failing operation of a
+   work that never reached Xero. The exception is a booking invoice refused at
+   its applied-credit allocation: it is given back with the invoice already
+   raised, and the replay reuses that invoice through `Payment.xeroInvoiceId`
+   rather than raising another (#5368). Otherwise the first failing operation of a
    batch armed the breaker and condemned operations 2..N of that same batch,
    un-attempted, to wait for an admin's Requeue. The give-back also restores
    the queued request the handler saved its execution request over (#5228);
