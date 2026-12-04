@@ -100,7 +100,7 @@ export const RATCHET_SOURCE_PATHSPECS: readonly string[] = [
   "scripts/lib/main-push-budget.ts",
   "scripts/lib/allowance-dir.*",
   "scripts/lib/ts-unwrap.ts",
-  "scripts/lib/is-main-module.*",
+  "scripts/lib/is-main-module.mjs",
 ];
 
 /** A range that could not be read or checked out, as distinct from a judgement that threw. */

@@ -635,7 +635,9 @@ describe("RATCHET_SOURCE_PATHSPECS", () => {
   it("covers every local module the entry point reaches", () => {
     // A helper added to the ratchets' import graph without a pathspec would let
     // a range change the rules without the run saying so (#5699 review).
-    const reached = reachedFrom(ENTRY).filter((file) => file.startsWith("scripts/"));
+    // Every reached file counts, wherever it lives: a helper imported from
+    // outside `scripts/` would change the rules just the same.
+    const reached = reachedFrom(ENTRY);
     expect(reached).toContain("scripts/lib/allowance-dir.mjs");
     expect(reached).toContain("scripts/lib/ts-unwrap.ts");
     // git matches the pathspecs here exactly as `readMainPushRange` does.
