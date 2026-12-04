@@ -45,7 +45,12 @@ vi.mock("@/lib/email-message-settings", () => ({
   buildEmailTemplateGlobalData: vi.fn(() => ({})),
 }));
 
-import { bookingCalendarLinks } from "@/lib/calendar-links";
+import {
+  bookingAddToCalendarBlock,
+  bookingAddToCalendarHtmlRow,
+  bookingCalendarLinks,
+} from "@/lib/calendar-links";
+import { htmlToPlainText } from "@/lib/email-text";
 import { prepareEmailMessage } from "@/lib/email-message-renderer";
 import { sendBookingConfirmedEmail } from "@/lib/email/booking";
 import { emailPlainTextFromHtml } from "@/lib/email/plain-text";
@@ -161,6 +166,32 @@ describe("booking-confirmed plain-text part writes each calendar link on its own
       await renderBookingConfirmed({
         bodyHtml: "<h2>Booking Confirmed</h2><p>Hi {{firstName}}.</p><p>{{ical}}</p><p>See you soon.</p>",
       }),
+    );
+  });
+
+  it("leaves a different email's plain part exactly as the generic conversion writes it", () => {
+    const html = [
+      "<h2>Tom &amp; Jerry&#39;s &quot;stay&quot;</h2>",
+      "<p>Fees &lt;$50&gt; apply&nbsp;today.</p>",
+      '<p><a href="https://example.org/pay?a=1&amp;b=2">Pay now</a> or',
+      ' <a href="https://example.org/help">https://example.org/help</a></p>',
+    ].join("");
+    expect(emailPlainTextFromHtml(html)).toBe(htmlToPlainText(html));
+  });
+
+  it("writes each of two calendar rows as its own block", () => {
+    const first = expectedLinks();
+    const second = {
+      icsUrl: "https://bookings.example.org/api/booking-calendar/bk_two?token=t&exp=1",
+      googleUrl: "https://calendar.google.com/calendar/render?action=TEMPLATE&text=Two",
+      outlookUrl: "https://outlook.live.com/calendar/0/deeplink/compose?rru=addevent&subject=Two",
+    };
+    const text = emailPlainTextFromHtml(
+      `<p>First</p><p>${bookingAddToCalendarHtmlRow(first)}</p>` +
+        `<p>Second</p><p>${bookingAddToCalendarHtmlRow(second)}</p>`,
+    );
+    expect(text).toBe(
+      ["First", bookingAddToCalendarBlock(first), "Second", bookingAddToCalendarBlock(second)].join("\n"),
     );
   });
 
