@@ -6,10 +6,10 @@ import { reconcileBedAllocationsForBookingWithGlobalLockHeld } from "@/lib/bed-a
 import { acquireLodgeCapacityLock } from "@/lib/capacity";
 import { getDefaultLodgeId } from "@/lib/lodges";
 import logger from "@/lib/logger";
-import { bookingStatusLabel } from "@/lib/status-colors";
 import { isCapturedTransactionStatus } from "@/lib/payment-transaction-status";
 import { prisma } from "@/lib/prisma";
 import { isTransactionContention } from "@/lib/prisma-errors";
+import { bookingStatusLabel } from "@/lib/status-colors";
 
 /*
  * The durable side of the saved-card charge claim (#4993, `INV-PAY-158`).
@@ -41,10 +41,27 @@ const RELEASE_BUDGET = { maxWait: 5_000, timeout: 10_000 } as const;
 const RELEASE_ATTEMPTS = 2;
 const RELEASE_RETRY_DELAY_MS = 250;
 
+/**
+ * What a person is told when a release lost both attempts (#5279, #5346). The
+ * release transaction rolled back, with any attempt-row write made inside it,
+ * so the booking keeps its marker and only the confirm-pending job's recovery
+ * moves it: a run every three hours, for a marker older than
+ * `SAVED_CARD_CLAIM_RECOVERY_AGE_MS`. That run hands the booking back and the
+ * same run's pending pass charges it again by replaying the attempt, so this
+ * promises neither "pending" nor "confirmed": the officer may find it paid.
+ */
 export const SAVED_CARD_CLAIM_RELEASE_DEFERRED_NOTICE =
-  "The booking could not be returned to pending just now. The scheduled pending-booking run can check or retry the charge, so check the booking again in a few hours.";
+  "The booking could not be returned to pending just now. The next scheduled pending-booking run, within a few hours, checks the payment and may charge the saved card again, so the booking may then be paid rather than pending — check it again then.";
 
 type ReleaseTransactionResult<T> = { ok: true; value: T } | { ok: false };
+
+/**
+ * What a route's claim release actually did (#5346). A committed release
+ * transaction is not a hand-back: `not-ours` is the commit that found the
+ * booking no longer this charge's to release — settled PAID by the webhook,
+ * cancelled, or the guarded update matching no row — with the status it read
+ * under the locks. `deferred` is the release that lost both attempts.
+ */
 export type SavedCardReleaseOutcome =
   | { kind: "released" }
   | { kind: "deferred" }
@@ -57,11 +74,12 @@ export function savedCardReleaseOutcome(
   return result.value.released ? { kind: "released" } : { kind: "not-ours", statusFound: result.value.statusFound };
 }
 
+/** The sentence both routes append when the booking was not handed back, so neither can call it pending. */
 export function describeUnreleasedClaim(outcome: Exclude<SavedCardReleaseOutcome, { kind: "released" }>): string {
   if (outcome.kind === "deferred") return SAVED_CARD_CLAIM_RELEASE_DEFERRED_NOTICE;
   if (outcome.statusFound === BookingStatus.PAID) return "The booking was already paid.";
   if (outcome.statusFound === null) return "The booking could not be found.";
-  return `The release found the booking marked ${bookingStatusLabel(outcome.statusFound)} and left it unchanged.`;
+  return `The booking was found ${bookingStatusLabel(outcome.statusFound)} and was left as it is.`;
 }
 
 export const SAVED_CARD_CLAIM_RELEASE_FAILED_AUDIT_ACTION =

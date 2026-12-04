@@ -1434,7 +1434,7 @@ describe("POST /api/payments/charge-saved-method", () => {
       expect(JSON.stringify(body)).not.toContain(TRANSACTION_CONTENDED_CODE);
       expect(body.error).not.toMatch(/stays pending/);
       expect(body.error).toContain(SAVED_CARD_CLAIM_RELEASE_DEFERRED_NOTICE);
-      expect(body.error).toContain("check or retry the charge");
+      expect(body.error).toContain("may charge the saved card again");
       expect(mockPrismaTransaction).toHaveBeenCalledTimes(3);
       expect(releaseCall()).toBeUndefined();
       expect(mockCreateAuditLog).toHaveBeenCalledWith(

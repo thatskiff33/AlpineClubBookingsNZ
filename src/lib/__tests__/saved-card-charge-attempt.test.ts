@@ -1840,12 +1840,21 @@ describe("ledgerStatusForPaymentIntent / describeUnsettledPaymentIntent", () => 
     expect(describeUnsettledPaymentIntent("requires_capture", { kind: "released" })).toContain('"requires_capture"');
   });
 
-  it("reports the observed booking status without claiming the guarded release changed it", () => {
-    expect(describeUnsettledPaymentIntent("processing", { kind: "not-ours", statusFound: "CONFIRMED" })).toContain(
-      "The release found the booking marked Confirmed (Unpaid) and left it unchanged."
-    );
-    expect(describeUnsettledPaymentIntent("processing", { kind: "not-ours", statusFound: null })).toContain(
-      "The booking could not be found."
-    );
+  // #5346: only a booking the release handed back is called pending, and a
+  // lost release promises nothing about where the booking ends up.
+  it.each([
+    [
+      "a release that lost both attempts",
+      { kind: "deferred" },
+      "The booking could not be returned to pending just now. The next scheduled pending-booking run, within a few hours, checks the payment and may charge the saved card again, so the booking may then be paid rather than pending — check it again then.",
+    ],
+    ["a booking the webhook settled first", { kind: "not-ours", statusFound: "PAID" }, "The booking was already paid."],
+    ["a booking another actor cancelled", { kind: "not-ours", statusFound: "CANCELLED" }, "The booking was found Cancelled and was left as it is."],
+    ["a guarded update that matched no row", { kind: "not-ours", statusFound: "CONFIRMED" }, "The booking was found Confirmed (Unpaid) and was left as it is."],
+    ["a booking that is gone", { kind: "not-ours", statusFound: null }, "The booking could not be found."],
+  ] as const)("says what the release found for %s, never that the booking is pending or stays confirmed", (_label, release, found) => {
+    const text = describeUnsettledPaymentIntent("processing", release);
+    expect(text).toBe(`Stripe reported the payment as "processing". ${found}`);
+    expect(text).not.toMatch(/was returned to pending|stays pending|stays confirmed/i);
   });
 });

@@ -83,9 +83,13 @@ export function ledgerStatusForPaymentIntent(
 /**
  * Plain English for an operator when an answered intent did not capture — the
  * admin route's and charge-saved-method's response bodies and alerts share it,
- * so the two cannot describe one Stripe status two ways. If release fails,
- * its payment writes roll back too: a processing answer need not leave a
- * PROCESSING aggregate for recovery to skip.
+ * so the two cannot describe one Stripe status two ways. Every status sentence
+ * below says the booking stays pending or can be retried now, which is true
+ * only of a booking this release handed back; any other outcome (#5346) gets
+ * what Stripe answered and what the release found instead. That holds for
+ * "processing" too: a release that lost rolled back the PROCESSING write made
+ * inside it, so the attempt row is still PENDING and recovery may hand the
+ * booking back and replay the charge while the intent is still processing.
  */
 export function describeUnsettledPaymentIntent(
   status: Stripe.PaymentIntent.Status,

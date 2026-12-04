@@ -907,7 +907,7 @@ describe("POST /api/admin/bookings/[id]/confirm-pending-guests", () => {
     expect(body.error).toMatch(/^The card charge failed/);
     expect(body.error).not.toMatch(/was returned to pending/);
     expect(body.error).toContain(SAVED_CARD_CLAIM_RELEASE_DEFERRED_NOTICE);
-    expect(body.error).toContain("check or retry the charge");
+    expect(body.error).toContain("may charge the saved card again");
     const releaseBudgets = mocks.transaction.mock.calls.filter(
       ([, options]) => (options as { maxWait?: number } | undefined)?.maxWait === 5_000,
     );

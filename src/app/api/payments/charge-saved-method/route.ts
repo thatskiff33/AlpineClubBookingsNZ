@@ -515,7 +515,7 @@ export async function POST(request: NextRequest) {
       const account = describeUnsettledPaymentIntent(paymentIntent.status, release);
       logger.warn(
         { bookingId, piStatus: paymentIntent.status, release, memberId: bookingOwner(booking).memberId },
-        "Off-session charge did not capture; recording the claim release outcome"
+        "Off-session charge did not capture; `release` is what the claim release found, and only `released` put the booking back to PENDING (#3267, #5346)"
       );
       // Alert admins so they can contact the member to complete payment
       // manually — with the amount that was actually asked for (the post-lock
