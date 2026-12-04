@@ -1,0 +1,328 @@
+/**
+ * Real-PostgreSQL proof for #5527 (owner decisions F1 and F2): a credit of a
+ * member's own money is recorded in Xero as ONE receive overpayment the app
+ * creates, against the stateful Xero fake, whatever happens to the reply.
+ *
+ * - approve, run the worker twice: one receipt, one stamped lot, one completed
+ *   operation, and the overpayment can never be converted;
+ * - the reply lost after Xero applied the write, then Xero's idempotency key
+ *   expired: the retry finds the receipt by its reference and adopts it;
+ * - two receipts with the reference in Xero: left for finance, nothing linked
+ *   or created, the lot still unspendable;
+ * - the member already holds credit converted from another overpayment: a
+ *   genuinely new receipt is still granted (#5641's blanket refusal lifted);
+ * - two approvals of one request at once: one lot and one operation;
+ * - the refresh finding the receipt before the stamp: the overpayment cannot be
+ *   converted in the gap, and the stamp then adopts that row.
+ *
+ *   RUN_CONCURRENCY_RACE_TESTS=1 \
+ *   CONCURRENCY_RACE_DATABASE_URL=postgresql://user:pass@127.0.0.1:55442/concurrency_race_1881 \
+ *   pnpm exec vitest run src/lib/__tests__/xero-own-money-receipt.realdb.test.ts
+ */
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import type { XeroClient } from "xero-node";
+import { XeroFake } from "@/test/providers/xero-fake";
+import { xeroTransport } from "@/test/providers/xero-transport";
+import { assertSafeRaceDbUrl } from "./support/race-db-url";
+import type { SuiteEnvironmentRoleDeclaration } from "./helpers/environment-role";
+
+vi.mock("@/lib/xero-api-usage", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/xero-api-usage")),
+  recordXeroApiUsage: async () => undefined,
+  xeroDailyBudgetAllowsDeferrableCall: async () => true,
+}));
+
+// The approval kicks the outbox after commit; each test runs the worker itself instead.
+vi.mock("@/lib/xero-operation-outbox", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/xero-operation-outbox")),
+  kickQueuedXeroOutboxOperationsIfConnected: async () => undefined,
+}));
+
+const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
+const DB_URL = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
+const P = "race-5527";
+const MEMBER = `${P}-member`;
+const REQUESTER = `${P}-requester`;
+const APPROVER = `${P}-approver`;
+const SECOND_APPROVER = `${P}-approver-2`;
+const PEOPLE = [MEMBER, REQUESTER, APPROVER, SECOND_APPROVER];
+const BANK_CODE = "091";
+const CENTS = 12_500;
+
+let db: (typeof import("@/lib/prisma"))["prisma"];
+let credit: typeof import("@/lib/member-credit");
+let worker: typeof import("@/lib/xero-own-money-overpayment");
+let payloads: typeof import("@/lib/own-money-overpayment-payload");
+let claim: typeof import("@/lib/xero-operation-claim");
+let cashCredits: typeof import("@/lib/xero-cash-credits");
+let override: typeof import("@/lib/xero-test-client-override");
+let resetRateLimits: () => void;
+let role: SuiteEnvironmentRoleDeclaration | undefined;
+
+(RUN ? describe : describe.skip)("#5527: a member's own money recorded as one Xero receipt - real PostgreSQL", { timeout: 60_000 }, () => {
+  let fake: XeroFake;
+  let session: ReturnType<typeof xeroTransport>;
+  let contactId: string;
+  let sequence = 0;
+
+  async function clean() {
+    const lots = (await db.memberCredit.findMany({ where: { memberId: { in: PEOPLE } }, select: { id: true } })).map((row) => row.id);
+    await db.xeroObjectLink.deleteMany({ where: { localModel: "MemberCredit", localId: { in: lots } } });
+    await db.xeroSyncOperation.deleteMany({ where: { localModel: "MemberCredit", localId: { in: lots } } });
+    await db.memberCredit.updateMany({ where: { memberId: { in: PEOPLE } }, data: { xeroCashCreditId: null } });
+    await db.adminCreditAdjustmentRequest.deleteMany({ where: { memberId: { in: PEOPLE } } });
+    await db.xeroCashCredit.deleteMany({ where: { OR: [{ appReceiptMemberCreditId: { in: lots } }, { xeroDocumentId: { startsWith: P } }] } });
+    await db.memberCredit.deleteMany({ where: { memberId: { in: PEOPLE } } });
+    await db.auditLog.deleteMany({ where: { OR: [{ memberId: { in: PEOPLE } }, { targetId: MEMBER }, { actorMemberId: { in: PEOPLE } }] } });
+    await db.member.deleteMany({ where: { id: { in: PEOPLE } } });
+    await db.xeroAccountMapping.deleteMany({ where: { key: "memberOwnMoneyReceiptAccount" } });
+    await db.xeroSyncCursor.deleteMany({ where: { resourceType: "XERO_CASH_CREDITS" } });
+  }
+
+  async function seed() {
+    await clean();
+    await db.member.createMany({
+      data: PEOPLE.map((id) => ({ id, email: `${id}@example.invalid`, passwordHash: "x", firstName: id, lastName: "Receipt", role: id === MEMBER ? "USER" : "ADMIN", ageTier: "ADULT" })),
+    });
+    contactId = fake.createContact(`${P}-contact-${++sequence}`, MEMBER).contactID;
+    await db.member.update({ where: { id: MEMBER }, data: { xeroContactId: contactId } });
+    await db.xeroAccountMapping.create({ data: { key: "memberOwnMoneyReceiptAccount", code: BANK_CODE } });
+  }
+
+  const ask = (approverKey = `${P}-key-${++sequence}`) =>
+    credit.createAdminAdjustmentRequest(MEMBER, CENTS, "Paid the June invoice twice", REQUESTER, approverKey, { ownMoneyReceiptAccount: "MEMBER_RECEIPTS_BANK" });
+  const approve = (requestId: string, approver = APPROVER) => credit.reviewAdminAdjustmentRequest(MEMBER, requestId, "APPROVE", approver);
+  const receiptOperation = () => db.xeroSyncOperation.findFirstOrThrow({ where: { queueType: "OWN_MONEY_OVERPAYMENT", localModel: "MemberCredit" } });
+
+  /** One outbox pass over the receipt, as the queue (or an officer's Retry of a failed one) runs it. */
+  async function runWorker() {
+    const operation = await receiptOperation();
+    if (operation.status === "FAILED" || operation.status === "PARTIAL") await db.xeroSyncOperation.update({ where: { id: operation.id }, data: { status: "PENDING" } });
+    const claimed = await claim.claimXeroSyncOperationToRunning(operation.id, { direction: "OUTBOUND" });
+    if (!claimed) return;
+    const payload = payloads.readOwnMoneyOverpaymentPayload(operation.requestPayload);
+    if (!payload) throw new Error("the stored receipt request is unreadable");
+    await worker.createOwnMoneyOverpayment({ syncOperation: claimed, payload }).catch(() => undefined);
+  }
+
+  /** Refresh the overpayment snapshot from the fake, as the nightly refresh does. */
+  const refresh = () => cashCredits.refreshXeroCashCredits();
+
+  beforeAll(async () => {
+    assertSafeRaceDbUrl(DB_URL, "Own-money receipt");
+    process.env.DATABASE_URL = DB_URL;
+    ({ prisma: db } = await import("@/lib/prisma"));
+    const { declareEnvironmentRoleForSuite } = await import("./helpers/environment-role");
+    role = declareEnvironmentRoleForSuite("non-production");
+    credit = await import("@/lib/member-credit");
+    worker = await import("@/lib/xero-own-money-overpayment");
+    payloads = await import("@/lib/own-money-overpayment-payload");
+    claim = await import("@/lib/xero-operation-claim");
+    cashCredits = await import("@/lib/xero-cash-credits");
+    override = await import("@/lib/xero-test-client-override");
+    ({ resetXeroRateLimitStateForTests: resetRateLimits } = await import("@/lib/xero-api-client"));
+  });
+
+  beforeEach(async () => {
+    fake = new XeroFake(`${P}-`);
+    session = xeroTransport(fake);
+    override.setXeroClientForTests({ tenantId: session.tenantId, xero: session.xero as XeroClient });
+    await seed();
+  });
+
+  afterEach(() => {
+    override.resetXeroClientForTests();
+    resetRateLimits();
+  });
+
+  afterAll(async () => {
+    try {
+      if (typeof db !== "undefined") await clean();
+    } finally {
+      role?.restore();
+    }
+  });
+
+  it("approves into one lot, creates one receipt however often the worker runs, and never converts it", async () => {
+    const { request } = await ask();
+    const { credit: lot } = await approve(request.id);
+    // Until the receipt is in Xero the lot is unstamped and its operation waits.
+    expect((await db.memberCredit.findUniqueOrThrow({ where: { id: lot!.id } })).xeroCashCreditId).toBeNull();
+
+    await runWorker();
+    await runWorker();
+
+    const xero = fake.snapshot();
+    expect(xero.bankTransactions).toHaveLength(1);
+    expect(xero.bankTransactions[0]).toMatchObject({
+      contactID: contactId, bankAccountCode: BANK_CODE, totalCents: CENTS, reference: `App credit ${lot!.id}`, date: "2026-07-01",
+    });
+    const stamped = await db.memberCredit.findUniqueOrThrow({ where: { id: lot!.id }, include: { xeroCashCredit: true } });
+    expect(stamped.xeroCashCredit).toMatchObject({
+      kind: "OVERPAYMENT", xeroDocumentId: xero.bankTransactions[0]!.overpaymentID, xeroBankTransactionId: xero.bankTransactions[0]!.bankTransactionID,
+      appReceiptMemberCreditId: lot!.id, totalCents: CENTS, xeroContactId: contactId,
+    });
+    expect((await receiptOperation()).status).toBe("SUCCEEDED");
+    expect(await db.xeroCashCredit.count({ where: { appReceiptMemberCreditId: lot!.id } })).toBe(1);
+
+    // A refresh keeps the receipt's identity, and the queue offers none of it to convert.
+    await refresh();
+    const row = (await cashCredits.listXeroCashCreditQueue(db)).rows.find((r) => r.id === stamped.xeroCashCreditId)!;
+    expect(row).toMatchObject({ convertibleCents: 0, convertLimitedBy: "APP_RECEIPT" });
+    expect((await db.xeroCashCredit.findUniqueOrThrow({ where: { id: stamped.xeroCashCreditId! } })).appReceiptMemberCreditId).toBe(lot!.id);
+  });
+
+  it("after a lost reply and an expired idempotency key, adopts the receipt Xero already has", async () => {
+    const { request } = await ask();
+    const { credit: lot } = await approve(request.id);
+    session.failAfterApply("createBankTransactions", { statusCode: 400, body: { Message: "reply lost" } });
+    await runWorker();
+    expect((await receiptOperation()).status).toBe("FAILED");
+    expect(fake.snapshot().bankTransactions).toHaveLength(1);
+
+    fake.expireIdempotencyKeys();
+    await runWorker();
+    expect(fake.snapshot().bankTransactions).toHaveLength(1);
+    expect((await receiptOperation()).status).toBe("SUCCEEDED");
+    const stamped = await db.memberCredit.findUniqueOrThrow({ where: { id: lot!.id }, include: { xeroCashCredit: true } });
+    expect(stamped.xeroCashCredit?.xeroBankTransactionId).toBe(fake.snapshot().bankTransactions[0]!.bankTransactionID);
+  });
+
+  it("leaves two receipts with its reference for finance, linking and creating nothing", async () => {
+    const { request } = await ask();
+    const { credit: lot } = await approve(request.id);
+    const reference = `App credit ${lot!.id}`;
+    fake.createReceiveOverpayment(`${P}-hand-1`, contactId, BANK_CODE, CENTS, "2026-07-01", reference);
+    fake.createReceiveOverpayment(`${P}-hand-2`, contactId, BANK_CODE, CENTS, "2026-07-02", reference);
+
+    await runWorker();
+    const operation = await receiptOperation();
+    expect(operation.status).toBe("PARTIAL");
+    expect(operation.lastErrorMessage).toContain("cannot tell which");
+    expect(fake.snapshot().bankTransactions).toHaveLength(2);
+    expect((await db.memberCredit.findUniqueOrThrow({ where: { id: lot!.id } })).xeroCashCreditId).toBeNull();
+    // Still unspendable: a deduction of it is refused while its receipt is unresolved.
+    const { request: deduction } = await credit.createAdminAdjustmentRequest(MEMBER, -CENTS, "Remove", REQUESTER, `${P}-deduct`, null);
+    await expect(approve(deduction.id)).rejects.toThrow("Xero receipt is still being recorded");
+  });
+
+  it("grants a new receipt to a member who already holds credit converted from another overpayment", async () => {
+    // A converted lot from an earlier 40.00 overpayment, months before.
+    const earlier = fake.createCashCredit(`${P}-earlier`, "OVERPAYMENT", contactId, 4_000, "2026-03-01");
+    const document = await db.xeroCashCredit.create({ data: {
+      kind: "OVERPAYMENT", xeroDocumentId: earlier.cashCreditID, xeroContactId: contactId, currencyCode: "NZD",
+      documentDate: new Date("2026-03-01T00:00:00.000Z"), totalCents: 4_000, remainingCents: 4_000, syncedAt: new Date("2026-07-01T00:00:00.000Z"),
+    } });
+    await db.memberCredit.create({ data: { memberId: MEMBER, amountCents: 4_000, type: "ADMIN_ADJUSTMENT", description: "Converted", xeroCashCreditId: document.id } });
+
+    const { request } = await ask();
+    const { credit: lot } = await approve(request.id);
+    await runWorker();
+    expect((await db.memberCredit.findUniqueOrThrow({ where: { id: lot!.id }, include: { xeroCashCredit: true } })).xeroCashCredit?.appReceiptMemberCreditId).toBe(lot!.id);
+    expect(await credit.getMemberCreditBalance(MEMBER, db as never)).toBe(4_000 + CENTS);
+  });
+
+  it("refuses the same receipt asked for twice while the first waits", async () => {
+    await ask();
+    await expect(ask()).rejects.toThrow("already waiting for approval");
+  });
+
+  it("two approvals of one request at once write one lot and one operation", async () => {
+    const { request } = await ask();
+    const outcomes = await Promise.allSettled([approve(request.id, APPROVER), approve(request.id, SECOND_APPROVER)]);
+    expect(outcomes.filter((outcome) => outcome.status === "fulfilled")).toHaveLength(1);
+    expect(await db.memberCredit.count({ where: { memberId: MEMBER } })).toBe(1);
+    expect(await db.xeroSyncOperation.count({ where: { queueType: "OWN_MONEY_OVERPAYMENT" } })).toBe(1);
+  });
+
+  it("a refresh that finds the receipt before the stamp cannot open it to conversion, and the stamp adopts that row", async () => {
+    const { request } = await ask();
+    const { credit: lot } = await approve(request.id);
+    session.failAfterApply("createBankTransactions", { statusCode: 400, body: { Message: "reply lost" } });
+    await runWorker();
+    await refresh();
+    const found = await db.xeroCashCredit.findUniqueOrThrow({ where: { xeroDocumentId: fake.snapshot().bankTransactions[0]!.overpaymentID } });
+    expect(found.appReceiptMemberCreditId).toBeNull();
+    const row = (await cashCredits.listXeroCashCreditQueue(db)).rows.find((r) => r.id === found.id)!;
+    expect(row).toMatchObject({ convertibleCents: 0, convertLimitedBy: "RECEIPT_PENDING" });
+    await expect(
+      credit.createAdminAdjustmentRequest(MEMBER, CENTS, "Convert it", REQUESTER, `${P}-convert`, { xeroCashCreditId: found.id }),
+    ).rejects.toThrow("still being recorded in Xero");
+
+    await runWorker();
+    const stamped = await db.memberCredit.findUniqueOrThrow({ where: { id: lot!.id } });
+    expect(stamped.xeroCashCreditId).toBe(found.id);
+    expect((await db.xeroCashCredit.findUniqueOrThrow({ where: { id: found.id } })).appReceiptMemberCreditId).toBe(lot!.id);
+    expect(fake.snapshot().bankTransactions).toHaveLength(1);
+  });
+
+  /** A receipt Xero applied but whose reply was lost, found by the refresh, and a conversion of it asked for as if before. */
+  async function receiptFoundBeforeStamp() {
+    const { request } = await ask();
+    const { credit: lot } = await approve(request.id);
+    session.failAfterApply("createBankTransactions", { statusCode: 400, body: { Message: "reply lost" } });
+    await runWorker();
+    await refresh();
+    const found = await db.xeroCashCredit.findUniqueOrThrow({ where: { xeroDocumentId: fake.snapshot().bankTransactions[0]!.overpaymentID } });
+    const conversion = await db.adminCreditAdjustmentRequest.create({
+      data: { memberId: MEMBER, amountCents: CENTS, description: "Convert it", idempotencyKey: `${P}-convert-${++sequence}`, requestedById: REQUESTER, xeroCashCreditId: found.id },
+    });
+    return { lotId: lot!.id, documentId: found.id, conversionId: conversion.id };
+  }
+  const backedLots = (documentId: string) => db.memberCredit.count({ where: { xeroCashCreditId: documentId, amountCents: { gt: 0 } } });
+
+  it("conversion first, then the stamp: the conversion is refused and the stamp lands", async () => {
+    const { lotId, documentId, conversionId } = await receiptFoundBeforeStamp();
+    await expect(approve(conversionId)).rejects.toThrow("still being recorded in Xero");
+    await runWorker();
+    expect(await backedLots(documentId)).toBe(1);
+    expect((await db.memberCredit.findUniqueOrThrow({ where: { id: lotId } })).xeroCashCreditId).toBe(documentId);
+  });
+
+  it("the stamp first, then the conversion: the conversion is refused as the app's own receipt", async () => {
+    const { documentId, conversionId } = await receiptFoundBeforeStamp();
+    await runWorker();
+    await expect(approve(conversionId)).rejects.toThrow("is the receipt the app recorded");
+    expect(await backedLots(documentId)).toBe(1);
+  });
+
+  it("the stamp and the conversion queued together on the member's key: one backed lot and no deadlock", async () => {
+    const { documentId, conversionId } = await receiptFoundBeforeStamp();
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => { release = resolve; });
+    let held!: () => void;
+    const holding = new Promise<void>((resolve) => { held = resolve; });
+    const holder = db.$transaction(async (tx) => {
+      await credit.lockMemberCreditLedger(MEMBER, tx);
+      held();
+      await released;
+    }, { timeout: 30_000 });
+    await holding;
+    const runs = [runWorker(), approve(conversionId)];
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    release();
+    await holder;
+    const [stamp, conversion] = await Promise.allSettled(runs);
+    expect(stamp!.status).toBe("fulfilled");
+    expect(conversion!.status).toBe("rejected");
+    expect(await backedLots(documentId)).toBe(1);
+    expect((await receiptOperation()).status).toBe("SUCCEEDED");
+  });
+
+  it("a lot moved to a member on another contact before the stamp stops for finance and never moves the receipt", async () => {
+    const { request } = await ask();
+    const { credit: lot } = await approve(request.id);
+    session.failAfterApply("createBankTransactions", { statusCode: 400, body: { Message: "reply lost" } });
+    await runWorker();
+    // As a merge leaves it: the lot now belongs to another member, on a contact of their own.
+    await db.member.update({ where: { id: SECOND_APPROVER }, data: { xeroContactId: fake.createContact(`${P}-merged-${++sequence}`, SECOND_APPROVER).contactID } });
+    await db.memberCredit.update({ where: { id: lot!.id }, data: { memberId: SECOND_APPROVER } });
+
+    await runWorker();
+    const operation = await receiptOperation();
+    expect(operation.status).toBe("PARTIAL");
+    expect(operation.lastErrorMessage).toContain("contact changed");
+    expect(fake.snapshot().bankTransactions).toHaveLength(1);
+    expect((await db.memberCredit.findUniqueOrThrow({ where: { id: lot!.id } })).xeroCashCreditId).toBeNull();
+  });
+});
