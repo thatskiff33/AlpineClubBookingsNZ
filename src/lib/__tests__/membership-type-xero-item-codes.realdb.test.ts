@@ -32,7 +32,7 @@ import { raceSession } from "./support/race-session-double";
 
 vi.mock("@/lib/auth", async () => (await import("./support/race-session-double")).raceAuthDouble());
 vi.mock("next/cache", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("next/cache")>()),
+  ...((await importOriginal()) as typeof import("next/cache")),
   revalidatePath: vi.fn(),
 }));
 
