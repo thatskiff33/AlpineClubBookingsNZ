@@ -646,8 +646,8 @@ whose cents differ is `CENTS`; one naming no single debt (a watermark note) or a
 missing R05 or R12 is `COMPONENT_UNUSABLE`; a debt an earlier note already
 covers is `ALREADY_COVERED`. The coverage key refuses a race that loses; the
 losing document retries once, sees the winner and records `ALREADY_COVERED`, so
-it still has a manifest (#5553; all three roles here). A bank note's R14 is read from what is posted:
-`paidAnotherWay(record)` for a close, else `handBackPaid(task)` for a hand-back
+it still has a manifest (#5553; all three roles here). A bank note's R14 is
+read from what is posted: `paidAnotherWay(record)` for a close, else `handBackPaid(task)` for a hand-back
 (including a cancellation noted on its own record, a card-shortfall part and a
 review closed by hand), each at its live chain tip, so a reversed R14 is never
 covered. A hand-back paid "In cash" posts its R14 on CASH while its Xero
