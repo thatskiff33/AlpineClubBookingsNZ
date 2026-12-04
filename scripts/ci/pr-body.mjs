@@ -15,7 +15,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 
 import { escapeRegex } from "./escape-regex.mjs";
-import { isRegularFileEntry, parseTreeEntry } from "../lib/git-tree-entry.mjs";
+import { gitTreeEntryAt, isRegularFileEntry } from "../lib/git-tree-entry.mjs";
 import { prNotesPath } from "../lib/pr-notes.mjs";
 
 /**
@@ -182,17 +182,7 @@ export function readPrNotes({ branch, base, head, cwd, warn = console.warn } = {
       stdio: ["ignore", "pipe", "pipe"],
       ...(cwd ? { cwd } : {}),
     });
-  // The tree entry at one commit (`parseTreeEntry`), or null. The
-  // commit is peeled explicitly so a value that is not a commit is an error
-  // rather than a different tree; `--` and `--literal-pathspecs` keep the path
-  // a literal path.
-  const entryAt = (commit) => {
-    const listed = git(["--literal-pathspecs", "ls-tree", "-z", `${commit}^{commit}`, "--", path]);
-    if (listed === "") return null;
-    const entry = parseTreeEntry(listed);
-    if (entry === null) throw new Error(`git ls-tree printed a malformed entry for ${commit}`);
-    return entry;
-  };
+  const entryAt = (commit) => gitTreeEntryAt({ commit, path, cwd });
   try {
     const atHead = entryAt(head);
     if (atHead === null) return null;

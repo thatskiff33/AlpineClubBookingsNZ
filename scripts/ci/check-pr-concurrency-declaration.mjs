@@ -318,11 +318,11 @@ function fieldValuePattern(field) {
  * sensitive, which is the gate's behaviour before the narrowing.
  *
  * `notes` is the pull request's notes file (`readPrNotes`), or a function
- * returning it, read only when `body` has no section AND the diff is not
- * waived (#5308): the waiver is decided from the diff alone, before any notes
- * file is read, so a pull request that owes no declaration never depends on
- * one. Every rule below, the diff-keyed ones included, then judges the file's
- * section as it would the description's. `notesHint` (`misnamedPrNotesHint`)
+ * returning it, read only when `body` has no section (#5308). On a diff the
+ * #2726 waiver covers, a notes file that cannot be read is ignored, so a pull
+ * request that owes no declaration never depends on one; a notes file that has
+ * the section is still validated. Every rule below, the diff-keyed ones
+ * included, judges the file's section as it would the description's. `notesHint` (`misnamedPrNotesHint`)
  * is appended to the failure for a section found nowhere; it never changes the
  * verdict.
  * Returns `{ outcome, source }`, `source` naming the text that was judged
@@ -360,10 +360,19 @@ export function validateConcurrencyDeclaration(
   // would wave through a bot PR bumping `@prisma/client` or `stripe` while
   // still failing a human's docs-only PR.
   //
-  // #5308: decided BEFORE the notes file is read, so an unreadable notes path
-  // cannot fail a pull request that owes no declaration, as on main.
+  // #5308: an unreadable notes path cannot fail a pull request that owes no
+  // declaration, as on main. But a notes file that HAS the section is judged
+  // exactly as the same section in the description would be ("exactly the
+  // same validation"), so an invalid one fails here too.
   if (diffKnown && sensitiveFiles.length === 0 && declarationSection(body ?? "") === null) {
-    return { outcome: "no-sensitive-paths" };
+    let file = null;
+    try {
+      file = typeof notes === "function" ? notes() : notes;
+    } catch {
+      file = null;
+    }
+    if (!file || declarationSection(file.text) === null) return { outcome: "no-sensitive-paths" };
+    notes = file;
   }
   const { text, source } = sectionSource({ description: body, notes, find: declarationSection });
   try {

@@ -20,7 +20,12 @@ import {
   validatePlanDeviation as validateFor,
 } from "./check-pr-plan-deviation.mjs";
 import { readPrNotes } from "./pr-body.mjs";
-import { isRetirablePrNotesPath, misnamedPrNotesHint, unretirablePrNotesPaths } from "../lib/pr-notes.mjs";
+import {
+  isRetirablePrNotesPath,
+  misnamedPrNotesHint,
+  nonRegularPrNotesPaths,
+  unretirablePrNotesPaths,
+} from "../lib/pr-notes.mjs";
 
 const repoRoot = resolve(import.meta.dirname, "..", "..");
 const gate = join(repoRoot, "scripts", "ci", "check-pr-plan-deviation.mjs");
@@ -511,6 +516,23 @@ describe("readPrNotes (#5308)", () => {
     expect(gateAt("lane/y").stderr).toContain("Found pr-notes/lane--x.md; this branch's file is pr-notes/lane--y.md.");
   });
 
+  // Review of #5710: a symlink under pr-notes/ at another name is never read,
+  // but merged it would stop the release step, so the PR fails here instead.
+  it("fails the CI entrypoint when another pr-notes/ path is a symlink", () => {
+    const { base, head } = repoWith({
+      "target.md": "x\n",
+      "pr-notes/other.md": { symlink: "../target.md" },
+      "src/thing.ts": "export {};\n",
+    });
+    const bodyFile = join(root, "body.md");
+    writeFileSync(bodyFile, body("- None"));
+    const env = { ...process.env, PR_BODY_FILE: bodyFile, PR_BASE_SHA: base, PR_HEAD_SHA: head, PR_HEAD_REF: "lane/x" };
+    for (const key of ["GITHUB_TOKEN", "GH_TOKEN", "PR_NUMBER", "GITHUB_REPOSITORY", "PR_BODY"]) delete env[key];
+    const failed = spawnSync(process.execPath, [gate], { encoding: "utf8", cwd: root, env });
+    expect(failed.status).toBe(1);
+    expect(failed.stderr).toContain("pr-notes/other.md must be a regular file");
+  });
+
   it("gets the branch name from the workflow's env, never interpolated into a script", () => {
     const workflow = readFileSync(join(repoRoot, ".github/workflows/ci.yml"), "utf8");
     for (const name of ["Validate PR plan deviation", "Validate PR concurrency declaration"]) {
@@ -556,5 +578,30 @@ describe("pr-notes path helpers (#5710 review)", () => {
     expect(unretirablePrNotesPaths([{ status: "A", path: "pr-notes/a/b.md" }, { status: "D", path: "pr-notes/c/d.md" }])).toEqual([
       "pr-notes/a/b.md",
     ]);
+  });
+
+  it("names written pr-notes/ paths that are not a regular file at the head, and only those", () => {
+    const entries = {
+      "pr-notes/link.md": { mode: "120000", type: "blob" },
+      "pr-notes/ok.md": { mode: "100644", type: "blob" },
+      "pr-notes/dir.md": { mode: "040000", type: "tree" },
+    };
+    const entryAt = (path) => entries[path] ?? null;
+    const changes = [
+      { status: "A", path: "pr-notes/link.md" },
+      { status: "M", path: "pr-notes/ok.md" },
+      { status: "A", path: "pr-notes/dir.md" },
+      { status: "A", path: "pr-notes/gone.md" },
+      { status: "D", path: "pr-notes/old.md" },
+      { status: "A", path: "src/link.ts" },
+    ];
+    expect(nonRegularPrNotesPaths({ changes, entryAt })).toEqual(["pr-notes/link.md", "pr-notes/dir.md", "pr-notes/gone.md"]);
+    const verdict = planDeviationVerdict(body("- None"), { enforced: true, repository: REPO, changes, notesEntryAt: entryAt });
+    expect(verdict.status).toBe("fail");
+    expect(verdict.message).toMatch(/^pr-notes\/link\.md, pr-notes\/dir\.md, pr-notes\/gone\.md must be a regular file/);
+    expect(
+      planDeviationVerdict(body("- None"), { enforced: true, repository: REPO, changes: changes.slice(1, 2), notesEntryAt: entryAt })
+        .status,
+    ).toBe("pass");
   });
 });

@@ -311,8 +311,9 @@ describe("pr:check offline gate runner", () => {
     const summaryOnly = "## Summary\n\n- documents a thing\n";
     root = makeRepo({ "docs/note.md": "note\n", "pr-notes/work.md": sections });
     let result = runGate(root, summaryOnly);
-    // A docs-only diff owes no declaration, so the notes file is not even read for it.
-    expect(result.output).toContain("PASS  Concurrency declaration (not required; branch work)");
+    // A docs-only diff owes no declaration, but a notes file that has one is
+    // still judged, exactly as the description's would be.
+    expect(result.output).toContain("PASS  Concurrency declaration (from pr-notes/work.md; branch work)");
     expect(result.output).toContain("PASS  Plan deviation (from pr-notes/work.md; branch work)");
     expect(result.status, result.output).toBe(0);
 

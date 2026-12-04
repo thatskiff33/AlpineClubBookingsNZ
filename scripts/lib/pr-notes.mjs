@@ -10,7 +10,8 @@
  * `pnpm install` in the `verify` job, so it uses nothing outside this
  * directory's dependency-free modules.
  */
-import { isReservedAllowanceName, isSafeAllowanceName } from "./allowance-dir.mjs";
+import { isReservedAllowanceName, isSafeAllowanceName, retirablePathProblem } from "./allowance-dir.mjs";
+import { isRegularFileEntry } from "./git-tree-entry.mjs";
 
 /** The one directory used by the PR-body gates and the release compiler. */
 export const PR_NOTES_DIR = "pr-notes";
@@ -49,17 +50,12 @@ function writtenNotesPaths(changes) {
 /**
  * Whether the release compiler can retire `path` once it merges: a direct child
  * of `PR_NOTES_DIR` whose name is the reserved `README.md` or a safe `.md`
- * name. The same rule as `retiredMergedPaths` in
- * `scripts/release/compile-changelog.mjs`, which refuses any other merged path
- * and so stops the next release preparation.
+ * name. `retiredMergedPaths` in `scripts/release/compile-changelog.mjs` applies
+ * the same `retirablePathProblem` and refuses any other merged path, which
+ * stops the next release preparation.
  */
 export function isRetirablePrNotesPath(path) {
-  const parts = path.split("/");
-  return (
-    parts.length === 2 &&
-    parts[0] === PR_NOTES_DIR &&
-    (isReservedAllowanceName(parts[1]) || isSafeAllowanceName(parts[1]))
-  );
+  return retirablePathProblem(path, PR_NOTES_DIR) === null;
 }
 
 /**
@@ -70,6 +66,20 @@ export function isRetirablePrNotesPath(path) {
  */
 export function unretirablePrNotesPaths(changes) {
   return writtenNotesPaths(changes).filter((path) => !isRetirablePrNotesPath(path));
+}
+
+/**
+ * The `pr-notes/` paths this pull request writes that are not a regular file at
+ * its head commit: a symlink, directory or submodule, or a path the head does
+ * not hold. `entryAt(path)` returns the head's tree entry (`gitTreeEntryAt`) or
+ * `null`. The release compiler refuses any such entry once merged
+ * (`retiredMergedPaths`), so the pull request fails here instead.
+ */
+export function nonRegularPrNotesPaths({ changes, entryAt }) {
+  return writtenNotesPaths(changes).filter((path) => {
+    const entry = entryAt(path);
+    return entry === null || !isRegularFileEntry(entry);
+  });
 }
 
 /**

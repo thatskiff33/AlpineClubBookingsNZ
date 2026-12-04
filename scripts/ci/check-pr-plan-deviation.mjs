@@ -59,7 +59,8 @@ import {
   withSectionSource,
 } from "./pr-body.mjs";
 import { isMainModule } from "../lib/is-main-module.mjs";
-import { misnamedPrNotesHint, PR_NOTES_DIR, unretirablePrNotesPaths } from "../lib/pr-notes.mjs";
+import { gitTreeEntryAt } from "../lib/git-tree-entry.mjs";
+import { misnamedPrNotesHint, nonRegularPrNotesPaths, PR_NOTES_DIR, unretirablePrNotesPaths } from "../lib/pr-notes.mjs";
 
 /** The warning rollout is complete; invalid answers now fail both runners. */
 export const PLAN_DEVIATION_ENFORCED = true;
@@ -260,7 +261,10 @@ const OUTCOME_MESSAGES = {
  * `changes` is the diff as `parseNameStatus` records. A pull request that
  * writes a `pr-notes/` path the release compiler cannot retire (nested, not
  * `.md`) fails here, whatever its description says: merged, that path would
- * stop the next release preparation (`unretirablePrNotesPaths`).
+ * stop the next release preparation (`unretirablePrNotesPaths`). With
+ * `notesEntryAt(path)` (the head commit's tree entry, `gitTreeEntryAt`), one
+ * that writes a `pr-notes/` path that is not a regular file fails the same way
+ * (`nonRegularPrNotesPaths`).
  */
 export function planDeviationVerdict(
   body,
@@ -271,6 +275,7 @@ export function planDeviationVerdict(
     changes = null,
     notes = null,
     notesHint = "",
+    notesEntryAt = null,
   } = {},
 ) {
   // Unknown and empty diffs cannot establish a dependency-only update.
@@ -285,6 +290,15 @@ export function planDeviationVerdict(
         `${unretirable.join(", ")} cannot be a notes file: ${PR_NOTES_DIR}/ holds only <branch>.md files ` +
         `directly inside it (${PR_NOTES_DIR}/README.md, "Naming"), and the release step refuses anything else. ` +
         "Move the sections to this branch's notes file and delete the path.",
+    };
+  }
+  const nonRegular = typeof notesEntryAt === "function" ? nonRegularPrNotesPaths({ changes, entryAt: notesEntryAt }) : [];
+  if (nonRegular.length > 0) {
+    return {
+      status: enforced ? "fail" : "warn",
+      message:
+        `${nonRegular.join(", ")} must be a regular file: ${PR_NOTES_DIR}/ cannot hold a symlink, directory or ` +
+        "submodule, and the release step refuses one. Replace it with an ordinary file or delete it.",
     };
   }
   const { text, source } = sectionSource({ description: body, notes, find: planDeviationSection });
@@ -317,7 +331,8 @@ if (isMainModule(import.meta.url)) {
         warn: (message) => console.warn(`${GATE_LABEL}: ${message}`),
       });
     const notesHint = misnamedPrNotesHint({ changes, branch: process.env.PR_HEAD_REF });
-    const verdict = planDeviationVerdict(body, { changedFiles, changes, notes, notesHint });
+    const notesEntryAt = head ? (path) => gitTreeEntryAt({ commit: head, path }) : null;
+    const verdict = planDeviationVerdict(body, { changedFiles, changes, notes, notesHint, notesEntryAt });
     if (verdict.status === "pass") {
       console.log(`PR plan deviation check passed: ${verdict.message}`);
     } else {

@@ -5,6 +5,7 @@
  * disagree about what a committed file is. Node built-ins only: the `verify`
  * job runs its readers before `pnpm install`.
  */
+import { execFileSync } from "node:child_process";
 
 /**
  * `"<mode> <type> <oid>\t<path>"`, with any trailing NUL, as
@@ -21,4 +22,22 @@ export function parseTreeEntry(entry) {
 /** A blob with an ordinary file mode: never a symlink, directory or submodule. */
 export function isRegularFileEntry({ mode, type }) {
   return type === "blob" && (mode === "100644" || mode === "100755");
+}
+
+/**
+ * The tree entry for `path` at `commit` (`parseTreeEntry`), or `null` when the
+ * commit has no such path. The commit is peeled explicitly so a value that is
+ * not a commit is an error rather than a different tree; `--` and
+ * `--literal-pathspecs` keep the path a literal path. A git failure throws.
+ */
+export function gitTreeEntryAt({ commit, path, cwd }) {
+  const listed = execFileSync("git", ["--literal-pathspecs", "ls-tree", "-z", `${commit}^{commit}`, "--", path], {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+    ...(cwd ? { cwd } : {}),
+  });
+  if (listed === "") return null;
+  const entry = parseTreeEntry(listed);
+  if (entry === null) throw new Error(`git ls-tree printed a malformed entry for ${commit}`);
+  return entry;
 }

@@ -48,6 +48,7 @@ import { validateDeployFragment } from "./check-pr-deploy-fragment.mjs";
 import { planDeviationVerdict } from "./check-pr-plan-deviation.mjs";
 import { measurePrSize, prSizeVerdict } from "./check-pr-size.mjs";
 import { describeSectionSource, gitDiffChangedFiles, parseNameStatus, readPrNotes } from "./pr-body.mjs";
+import { gitTreeEntryAt } from "../lib/git-tree-entry.mjs";
 import { misnamedPrNotesHint, prNotesPath } from "../lib/pr-notes.mjs";
 
 function parseArgs(argv) {
@@ -288,8 +289,10 @@ try {
 let planDeviation;
 let planDeviationSuffix;
 try {
-  planDeviation = planDeviationVerdict(body, { changedFiles, changes, notes, notesHint });
-  // A refusal that judged no section (an unretirable notes path) names only the branch.
+  // The same head-commit entry check as CI, at the commit this runner checks.
+  const notesEntryAt = (path) => gitTreeEntryAt({ commit: "HEAD", path });
+  planDeviation = planDeviationVerdict(body, { changedFiles, changes, notes, notesHint, notesEntryAt });
+  // A refusal that judged no section (an unretirable or non-regular notes path) names only the branch.
   planDeviationSuffix =
     planDeviation.source === undefined && planDeviation.status !== "pass"
       ? ` (${branchLabel})`

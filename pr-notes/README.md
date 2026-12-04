@@ -33,8 +33,15 @@ file. The one definition of the rule is `prNotesPath` in
 The name that counts is the branch's name on GitHub (the pull request's head
 ref), which a tool that pushes for you may choose. A gate that finds a section
 nowhere names any other notes file the pull request writes and the file it
-expected. A path here that is not a `.md` file directly inside `pr-notes/`
-fails the plan-deviation check, because the release step refuses it.
+expected. A path here that is not a regular `.md` file directly inside
+`pr-notes/` (a symlink, say) fails the plan-deviation check, because the release
+step refuses it.
+
+A Sekreton task names its file from the branch's name on GitHub, which may
+differ from the local branch name: `task/<team>/alp-NNN` gives
+`pr-notes/task--<team>--alp-NNN.md`. Check it before pushing with
+`pnpm run pr:check <body-file> --branch <name on GitHub>`; if the name is
+wrong, the failing check names the file it expected.
 
 ## How the gates read it
 
@@ -56,7 +63,8 @@ takes the branch name from `--branch <name>`, else the upstream's name on its
 remote, else the current branch, and prints it with where each of the two
 sections came from: `(from description; branch x)`,
 `(from pr-notes/x.md; branch x)`, `(missing; branch x)` or
-`(not required; branch x)` when the diff owes none.
+`(not required; branch x)` when the diff owes none and the file has no such
+section. A file that has one is judged even then.
 
 ## Clean-up
 

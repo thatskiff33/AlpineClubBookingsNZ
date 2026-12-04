@@ -1,19 +1,21 @@
 <!-- #5308: this pull request's notes file, named from its head ref
      `task/tokoroa-alpine-club-incorporated/alp-842`. `verify` reads it only
-     for a section the description lacks; the concurrency gate waives this
-     diff (no concurrency-sensitive file), so it never reads that section
-     here. pr-notes/README.md is the format. -->
+     for a section the description lacks. This diff owes no concurrency
+     declaration, but a section here is still judged by the same rules.
+     pr-notes/README.md is the format. -->
 
 ## Plan Deviation
 
 No owner decision changed. Engineering choices made inside the plan: a notes
 file unchanged from the merge base is not read; the file is read only when the
-description lacks the section, and the concurrency waiver is decided before
-it; `pnpm run pr:check` names the file from the upstream branch or
+description lacks the section, and on a diff that owes no concurrency
+declaration an unreadable notes path is ignored while a section in the file is
+still validated; `pnpm run pr:check` names the file from the upstream branch or
 `--branch`; a misnamed notes file is pointed at in the failure; a notes path
-the release cannot delete fails the plan-deviation check; `pr-notes/` is out
-of E2E scope; docs/agents/ISSUE_WORKFLOW.md was compacted to stay under its
-3,400-word ceiling.
+the release cannot delete (nested, not `.md`, or not a regular file) fails the
+plan-deviation check, using the same path rule as the release step;
+`pr-notes/` is out of E2E scope; docs/agents/ISSUE_WORKFLOW.md was compacted to
+stay under its 3,400-word ceiling.
 
 - None — built to the plan in #5308 (owner decisions D1 to D3, 29 Nov 2026).
 

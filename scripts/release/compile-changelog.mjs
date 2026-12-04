@@ -50,7 +50,7 @@ import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { execFileSync } from "node:child_process";
-import { ALLOWANCE_DIR, isReservedAllowanceName, isSafeAllowanceName } from "../lib/allowance-dir.mjs";
+import { ALLOWANCE_DIR, isReservedAllowanceName, retirablePathProblem } from "../lib/allowance-dir.mjs";
 import { deployFragmentProblems, isDeployFragmentName, parseDeployFragment } from "../lib/deploy-fragments.mjs";
 import { isRegularFileEntry, parseTreeEntry } from "../lib/git-tree-entry.mjs";
 import { isMainModule } from "../lib/is-main-module.mjs";
@@ -323,15 +323,11 @@ function retiredMergedPaths(repoRoot, { dirname, label }) {
     const parsed = parseTreeEntry(entry);
     if (parsed === null) throw new Error(`Malformed ${MERGED_ALLOWANCE_REF} ${label} tree entry.`);
     const relative = parsed.path;
-    const parts = relative.split("/");
-    if (parts[0] !== dirname || parts.length !== 2) {
-      throw new Error(`Unsafe ${label} path in ${MERGED_ALLOWANCE_REF}: ${relative}`);
-    }
-    const name = parts[1];
+    // The same rule the PR-time `pr-notes/` check applies (`retirablePathProblem`).
+    const problem = retirablePathProblem(relative, dirname);
+    if (problem !== null) throw new Error(`Unsafe ${label} ${problem} in ${MERGED_ALLOWANCE_REF}: ${relative}`);
+    const name = path.basename(relative);
     if (isReservedAllowanceName(name)) continue;
-    if (!isSafeAllowanceName(name)) {
-      throw new Error(`Unsafe ${label} filename in ${MERGED_ALLOWANCE_REF}: ${relative}`);
-    }
     if (!isRegularFileEntry(parsed)) {
       throw new Error(`Committed ${label} must not be a symlink: ${relative}`);
     }

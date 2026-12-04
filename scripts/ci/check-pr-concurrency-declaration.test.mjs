@@ -943,22 +943,44 @@ describe("PR concurrency declaration gate: the notes-file fallback (#5308)", () 
     expect(refused.source).toBe("pr-notes/lane--x.md");
   });
 
-  // Review of #5710: the #2726 waiver is decided from the diff before the notes
-  // file is read, so a docs-only pull request passes as on main even when its
-  // notes path cannot be read.
-  it("waives a clean diff without reading the notes file", () => {
-    let reads = 0;
-    const unreadable = () => {
-      reads += 1;
-      throw new Error("PR notes file pr-notes/x.md could not be read");
-    };
-    expect(validateConcurrencyDeclaration("## Summary\n", ["docs/x.md"], { notes: unreadable })).toEqual({
-      outcome: "no-sensitive-paths",
+  // Review of #5710: on a diff the #2726 waiver covers, an unreadable notes
+  // path still waives, as on main, but a notes file that HAS the section is
+  // validated exactly as the description's would be.
+  describe("on a diff that owes no declaration", () => {
+    const CLEAN = ["docs/x.md"];
+
+    it("passes a valid section in the notes file, naming the file", () => {
+      expect(validateConcurrencyDeclaration("## Summary\n", CLEAN, { notes: notes(naDeclaration) })).toEqual({
+        outcome: "declared-n-a",
+        source: "pr-notes/lane--x.md",
+      });
+      expect(validateConcurrencyDeclaration("## Summary\n", CLEAN, { notes: () => notes(complete) })).toEqual({
+        outcome: "complete",
+        source: "pr-notes/lane--x.md",
+      });
     });
-    expect(validateConcurrencyDeclaration("## Summary\n", ["docs/x.md"], { notes: notes(naDeclaration) })).toEqual({
-      outcome: "no-sensitive-paths",
+
+    it("fails an invalid section in the notes file with the description's message and the source", () => {
+      const fromDescription = failureOf(() => validateConcurrencyDeclaration(incomplete, CLEAN));
+      const fromNotes = failureOf(() =>
+        validateConcurrencyDeclaration("## Summary\n", CLEAN, { notes: () => notes(incomplete) }),
+      );
+      expect(fromNotes.message).toBe(`${fromDescription.message} (section read from pr-notes/lane--x.md)`);
+      expect(fromNotes.source).toBe("pr-notes/lane--x.md");
     });
-    expect(reads).toBe(0);
+
+    it("waives when the notes path cannot be read, or the file has no section", () => {
+      const unreadable = () => {
+        throw new Error("PR notes file pr-notes/x.md could not be read");
+      };
+      expect(validateConcurrencyDeclaration("## Summary\n", CLEAN, { notes: unreadable })).toEqual({
+        outcome: "no-sensitive-paths",
+      });
+      expect(validateConcurrencyDeclaration("## Summary\n", CLEAN, { notes: notes("# Notes\n") })).toEqual({
+        outcome: "no-sensitive-paths",
+      });
+      expect(validateConcurrencyDeclaration("## Summary\n", CLEAN)).toEqual({ outcome: "no-sensitive-paths" });
+    });
   });
 
   it("appends the misnamed-file hint only to a section found nowhere", () => {
