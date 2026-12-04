@@ -33,3 +33,25 @@ export function useAutoLoadOncePerOpening(input: {
   }, [])
   return { rearm }
 }
+
+/**
+ * The companion to `useAutoLoadOncePerOpening` for a page-level refresh token
+ * (#5359): loads once each time `token` changes while the section is `active`.
+ * Opening a section never loads here, so the opening load stays the latch's
+ * alone; before this, a token above 0 made every opening request twice (and a
+ * failing read twice more on each reopen). A change made while the section is
+ * closed is absorbed: the next opening's latch decides whether to load.
+ */
+export function useReloadOnRefreshToken(input: {
+  active: boolean
+  token: number
+  load: () => Promise<void>
+}): void {
+  const { active, token, load } = input
+  const seenRef = useRef(token)
+  useEffect(() => {
+    if (seenRef.current === token) return
+    seenRef.current = token
+    if (active) void load()
+  }, [active, load, token])
+}

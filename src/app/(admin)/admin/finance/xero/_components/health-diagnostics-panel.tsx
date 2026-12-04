@@ -30,7 +30,7 @@ import {
   type ToggleSection,
 } from "./shared"
 import { xeroSectionId } from "./types"
-import { useAutoLoadOncePerOpening } from "./use-auto-load-once-per-opening"
+import { useAutoLoadOncePerOpening, useReloadOnRefreshToken } from "./use-auto-load-once-per-opening"
 import type {
   ContactGroupMismatchResponse,
   ContactLinkMismatchResponse,
@@ -182,12 +182,10 @@ export function HealthAndDiagnosticsPanels({
   useAutoLoadOncePerOpening({ active: connected && contactGroupMismatchesOpen, needed: !groupMismatches, busy: loadingGroupMismatches || resyncingGroupMismatches, load: fetchGroupMismatches })
   useAutoLoadOncePerOpening({ active: connected && contactLinkMismatchesOpen, needed: !linkMismatches, busy: loadingLinkMismatches || resyncingLinkMismatches, load: fetchLinkMismatches })
 
-  useEffect(() => {
-    if (!connected || refreshToken === 0) return
-    if (healthOpen) void fetchHealth()
-    if (contactGroupMismatchesOpen) void fetchGroupMismatches()
-    if (contactLinkMismatchesOpen) void fetchLinkMismatches()
-  }, [connected, contactGroupMismatchesOpen, contactLinkMismatchesOpen, fetchGroupMismatches, fetchHealth, fetchLinkMismatches, healthOpen, refreshToken])
+  // A diagnostics refresh reloads each open list once; opening is the latch's alone (#5359).
+  useReloadOnRefreshToken({ active: connected && healthOpen, token: refreshToken, load: fetchHealth })
+  useReloadOnRefreshToken({ active: connected && contactGroupMismatchesOpen, token: refreshToken, load: fetchGroupMismatches })
+  useReloadOnRefreshToken({ active: connected && contactLinkMismatchesOpen, token: refreshToken, load: fetchLinkMismatches })
 
   useEffect(() => {
     if (!connected) {

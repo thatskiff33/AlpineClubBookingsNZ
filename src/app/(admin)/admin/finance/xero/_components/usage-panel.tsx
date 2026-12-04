@@ -1,13 +1,13 @@
 "use client"
 
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { useClubTime } from "@/components/club-time-provider"
 import { requireInstant } from "@/lib/club-time"
 import { fetchJson } from "./api"
 import { BudgetStatusChip, budgetTone, SectionCard, toneFillClass, type ToggleSection } from "./shared"
 import { xeroSectionId } from "./types"
-import { useAutoLoadOncePerOpening } from "./use-auto-load-once-per-opening"
+import { useAutoLoadOncePerOpening, useReloadOnRefreshToken } from "./use-auto-load-once-per-opening"
 import type { XeroUsageSummary } from "./types"
 
 export function UsagePanel({
@@ -50,9 +50,7 @@ export function UsagePanel({
     load: fetchUsage,
   })
 
-  useEffect(() => {
-    if (connected && open && refreshToken !== 0) void fetchUsage()
-  }, [connected, fetchUsage, open, refreshToken])
+  useReloadOnRefreshToken({ active: connected && open, token: refreshToken, load: fetchUsage })
 
   return (
     <SectionCard

@@ -18,6 +18,7 @@ vi.mock("../api", () => ({
 }));
 
 import { UsagePanel } from "../usage-panel";
+import type { XeroUsageSummary } from "../types";
 
 const USAGE_URL = "/api/admin/xero/usage";
 
@@ -25,9 +26,19 @@ function usageRequests(): number {
   return mockFetchJson.mock.calls.filter(([url]) => String(url).startsWith(USAGE_URL)).length;
 }
 
-function panel(open: boolean, connected = true) {
-  return <UsagePanel connected={connected} open={open} onToggle={() => {}} refreshToken={0} />;
+function panel(open: boolean, connected = true, refreshToken = 0) {
+  return <UsagePanel connected={connected} open={open} onToggle={() => {}} refreshToken={refreshToken} />;
 }
+
+const USAGE: XeroUsageSummary = {
+  budget: { limit: 5000, thresholds: [] },
+  today: {
+    usageDate: "2026-07-01", totalCalls: 12, successfulCalls: 12, failedCalls: 0,
+    dayRateLimitHits: 0, minuteRateLimitHits: 0, lastRateLimitCategory: null, lastRateLimitAt: null,
+    usagePercent: 0, budgetStatus: "healthy",
+  },
+  byOperation: [], topWorkflows: [], recentFailures: [], lastDailyLimitEvent: null,
+};
 
 // Let any effect re-run that a settled load would trigger get its chance.
 async function settle() {
@@ -80,6 +91,62 @@ describe("UsagePanel — auto-load runs once per opening (#5276)", () => {
     await settle();
     expect(usageRequests()).toBe(1);
     rerender(panel(true, true));
+    await settle();
+    expect(usageRequests()).toBe(2);
+  });
+});
+
+// #5359: with a non-zero refresh token, opening the panel used to request
+// twice. Before numbers are the review's measurement recorded on #5370: a
+// failing read 2 on the first opening and 4 after a close and reopen; a
+// successful read 2 and 3.
+describe("UsagePanel — a refresh token above 0 adds no load on opening (#5359)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("a failing read makes one request per opening (was 2, then 4)", async () => {
+    mockFetchJson.mockRejectedValue(new Error("Xero usage is unreachable"));
+    const { rerender } = render(panel(true, true, 1));
+    await screen.findByText("Xero usage is unreachable");
+    await settle();
+    expect(usageRequests()).toBe(1);
+
+    rerender(panel(false, true, 1));
+    await settle();
+    rerender(panel(true, true, 1));
+    await settle();
+    expect(usageRequests()).toBe(2);
+  });
+
+  it("a successful read makes one request, and a reopen makes none (was 2, then 3)", async () => {
+    mockFetchJson.mockResolvedValue(USAGE);
+    const { rerender } = render(panel(true, true, 1));
+    await screen.findByText("Calls Today");
+    await settle();
+    expect(usageRequests()).toBe(1);
+
+    rerender(panel(false, true, 1));
+    await settle();
+    rerender(panel(true, true, 1));
+    await settle();
+    expect(usageRequests()).toBe(1);
+  });
+
+  it("a token change while open reloads once; a change while closed loads nothing", async () => {
+    mockFetchJson.mockRejectedValue(new Error("Xero usage is unreachable"));
+    const { rerender } = render(panel(true, true, 1));
+    await screen.findByText("Xero usage is unreachable");
+    await settle();
+    expect(usageRequests()).toBe(1);
+
+    rerender(panel(true, true, 2));
+    await settle();
+    expect(usageRequests()).toBe(2);
+
+    rerender(panel(false, true, 2));
+    await settle();
+    rerender(panel(false, true, 3));
     await settle();
     expect(usageRequests()).toBe(2);
   });
