@@ -48,6 +48,22 @@ function writtenNotesPaths(changes) {
 }
 
 /**
+ * The paths this pull request adds or edits that `git diff --name-status`
+ * printed QUOTED under `PR_NOTES_DIR`, as git printed them. Without `-z`, git
+ * wraps a path in double quotes when it holds a double quote, a backslash, a
+ * tab or another control character (`core.quotePath=false` does not stop
+ * that), so the record starts `"pr-notes/` and `writtenNotesPaths` never sees
+ * it. Every such character is one `isSafeAllowanceName` refuses, so the
+ * release compiler would refuse the merged file: any quoted path here is not
+ * allowed. A deletion never counts: removing such a file is the fix.
+ */
+export function quotedPrNotesPaths(changes) {
+  return (Array.isArray(changes) ? changes : [])
+    .filter(({ status, path }) => status !== "D" && typeof path === "string" && path.startsWith(`"${PR_NOTES_DIR}/`))
+    .map(({ path }) => path);
+}
+
+/**
  * Whether the release compiler can retire `path` once it merges: a direct child
  * of `PR_NOTES_DIR` whose name is the reserved `README.md` or a safe `.md`
  * name. `retiredMergedPaths` in `scripts/release/compile-changelog.mjs` applies

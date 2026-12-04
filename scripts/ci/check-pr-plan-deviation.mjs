@@ -60,7 +60,13 @@ import {
 } from "./pr-body.mjs";
 import { isMainModule } from "../lib/is-main-module.mjs";
 import { gitTreeEntryAt } from "../lib/git-tree-entry.mjs";
-import { misnamedPrNotesHint, nonRegularPrNotesPaths, PR_NOTES_DIR, unretirablePrNotesPaths } from "../lib/pr-notes.mjs";
+import {
+  misnamedPrNotesHint,
+  nonRegularPrNotesPaths,
+  PR_NOTES_DIR,
+  quotedPrNotesPaths,
+  unretirablePrNotesPaths,
+} from "../lib/pr-notes.mjs";
 
 /** The warning rollout is complete; invalid answers now fail both runners. */
 export const PLAN_DEVIATION_ENFORCED = true;
@@ -264,7 +270,8 @@ const OUTCOME_MESSAGES = {
  * stop the next release preparation (`unretirablePrNotesPaths`). With
  * `notesEntryAt(path)` (the head commit's tree entry, `gitTreeEntryAt`), one
  * that writes a `pr-notes/` path that is not a regular file fails the same way
- * (`nonRegularPrNotesPaths`).
+ * (`nonRegularPrNotesPaths`). So does one that writes a path git prints
+ * quoted under `pr-notes/` (`quotedPrNotesPaths`).
  */
 export function planDeviationVerdict(
   body,
@@ -281,6 +288,16 @@ export function planDeviationVerdict(
   // Unknown and empty diffs cannot establish a dependency-only update.
   if (changedFiles?.length > 0 && changedFiles.every((file) => DEPENDENCY_FILES.has(file))) {
     return { status: "pass", outcome: "dependency-only", message: OUTCOME_MESSAGES["dependency-only"] };
+  }
+  const quoted = quotedPrNotesPaths(changes);
+  if (quoted.length > 0) {
+    return {
+      status: enforced ? "fail" : "warn",
+      message:
+        `${quoted.join(", ")} (as git prints it) has a quote, backslash, tab or other control character in its ` +
+        `name, which ${PR_NOTES_DIR}/ does not allow and the release step refuses. Rename it to this branch's ` +
+        "notes file or delete it.",
+    };
   }
   const unretirable = unretirablePrNotesPaths(changes);
   if (unretirable.length > 0) {

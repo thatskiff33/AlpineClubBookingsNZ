@@ -12,8 +12,8 @@ description lacks the section, and on a diff that owes no concurrency
 declaration an unreadable notes path is ignored while a section in the file is
 still validated; `pnpm run pr:check` names the file from the upstream branch or
 `--branch`; a misnamed notes file is pointed at in the failure; a notes path
-the release cannot delete (nested, not `.md`, or not a regular file) fails the
-plan-deviation check, using the same path rule as the release step;
+the release cannot delete (nested, not `.md`, not a regular file, or a name
+git prints quoted) fails the plan-deviation check, using the same path rule as the release step;
 `pr-notes/` is out of E2E scope; docs/agents/ISSUE_WORKFLOW.md was compacted to
 stay under its 3,400-word ceiling.
 

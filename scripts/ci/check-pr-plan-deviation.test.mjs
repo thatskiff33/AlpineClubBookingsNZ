@@ -24,6 +24,7 @@ import {
   isRetirablePrNotesPath,
   misnamedPrNotesHint,
   nonRegularPrNotesPaths,
+  quotedPrNotesPaths,
   unretirablePrNotesPaths,
 } from "../lib/pr-notes.mjs";
 
@@ -531,6 +532,45 @@ describe("readPrNotes (#5308)", () => {
     const failed = spawnSync(process.execPath, [gate], { encoding: "utf8", cwd: root, env });
     expect(failed.status).toBe(1);
     expect(failed.stderr).toContain("pr-notes/other.md must be a regular file");
+  });
+
+  // #5710 review D: without -z, git prints such a path quoted ("pr-notes/...),
+  // which once slipped past both path checks and stopped the release step.
+  const runGate = ({ base, head }) => {
+    const bodyFile = join(root, "body.md");
+    writeFileSync(bodyFile, body("- None"));
+    const env = { ...process.env, PR_BODY_FILE: bodyFile, PR_BASE_SHA: base, PR_HEAD_SHA: head, PR_HEAD_REF: "lane/x" };
+    for (const key of ["GITHUB_TOKEN", "GH_TOKEN", "PR_NUMBER", "GITHUB_REPOSITORY", "PR_BODY"]) delete env[key];
+    return spawnSync(process.execPath, [gate], { encoding: "utf8", cwd: root, env });
+  };
+
+  it.each([
+    ['a double quote', 'pr-notes/a"b.md', '"pr-notes/a\\"b.md"'],
+    ["a tab", "pr-notes/a\tb.md", '"pr-notes/a\\tb.md"'],
+  ])("fails the CI entrypoint when a pr-notes/ path has %s in its name", (_label, path, printed) => {
+    const failed = runGate(repoWith({ [path]: "x\n", "src/thing.ts": "export {};\n" }));
+    expect(failed.status, failed.stdout).toBe(1);
+    expect(failed.stderr).toContain(`${printed} (as git prints it) has a quote, backslash, tab or other control character`);
+  });
+
+  it("passes the CI entrypoint for a pull request that deletes such paths", () => {
+    const paths = ['pr-notes/a"b.md', "pr-notes/a\tb.md"];
+    const { base, git } = repoWith({}, { baseFiles: Object.fromEntries(paths.map((path) => [path, "x\n"])) });
+    git("rm", "--quiet", "--", ...paths);
+    git("commit", "--quiet", "-m", "delete");
+    const passed = runGate({ base, head: git("rev-parse", "HEAD") });
+    expect(passed.status, passed.stderr).toBe(0);
+  });
+
+  it("names quoted pr-notes/ paths the pull request writes, and only those", () => {
+    const changes = [
+      { status: "A", path: '"pr-notes/a\\"b.md"' },
+      { status: "D", path: '"pr-notes/c\\tb.md"' },
+      { status: "A", path: '"src/a\\"b.ts"' },
+      { status: "A", path: "pr-notes/ok.md" },
+    ];
+    expect(quotedPrNotesPaths(changes)).toEqual(['"pr-notes/a\\"b.md"']);
+    expect(quotedPrNotesPaths(changes.slice(1))).toEqual([]);
   });
 
   it("gets the branch name from the workflow's env, never interpolated into a script", () => {
