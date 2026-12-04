@@ -18,7 +18,7 @@ import {
   PRIVACY_DATA_PRUNE_JOB_NAME,
 } from "@/lib/privacy-retention-shared";
 import { PAYMENTS_CRON_JOB_NAMES, type PaymentsCronTask } from "@/lib/payments-cron-jobs";
-import { XERO_CRON_JOB_NAMES } from "@/lib/xero-cron-jobs";
+import { XERO_CREDIT_JOB_TIMES, XERO_CRON_JOB_NAMES } from "@/lib/xero-cron-jobs";
 
 const DAILY_STALE_AFTER_MINUTES = 36 * 60;
 const THREE_HOURLY_STALE_AFTER_MINUTES = 6 * 60 + 30;
@@ -444,21 +444,20 @@ export function getAdminCronJobDefinitions(
       {
         jobName: XERO_CRON_JOB_NAMES["credit-sync"],
         label: "Xero credit-sync check",
-        schedule: "45 2 * * *",
+        schedule: XERO_CREDIT_JOB_TIMES["credit-sync"].schedule,
         timezone: clubTimeZone,
-        expectedLocalTime: `02:45 daily in ${clubTimeZone}`,
+        expectedLocalTime: `${XERO_CREDIT_JOB_TIMES["credit-sync"].localTime} daily in ${clubTimeZone}`,
         staleAfterMinutes: DAILY_STALE_AFTER_MINUTES,
       },
       globalDisabledReason
     ),
     defineCronJob(
       {
-        // #5204: runs in the credit-sync slot, right after it.
         jobName: XERO_CRON_JOB_NAMES["cash-credits"],
         label: "Xero overpayments and prepayments",
-        schedule: "45 2 * * *",
+        schedule: XERO_CREDIT_JOB_TIMES["cash-credits"].schedule,
         timezone: clubTimeZone,
-        expectedLocalTime: `02:45 daily in ${clubTimeZone}`,
+        expectedLocalTime: `${XERO_CREDIT_JOB_TIMES["cash-credits"].localTime} daily in ${clubTimeZone}`,
         staleAfterMinutes: DAILY_STALE_AFTER_MINUTES,
       },
       globalDisabledReason

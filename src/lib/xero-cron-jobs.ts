@@ -29,6 +29,11 @@ export const XERO_CRON_TASKS = [
 
 export type XeroCronTask = (typeof XERO_CRON_TASKS)[number];
 
+export const XERO_CREDIT_JOB_TIMES = {
+  "credit-sync": { schedule: "45 2 * * *", localTime: "02:45" },
+  "cash-credits": { schedule: "50 2 * * *", localTime: "02:50" },
+} as const;
+
 export const XERO_CRON_JOB_NAMES = {
   memberships: "xero-membership-refresh",
   outbox: "xero-outbox",

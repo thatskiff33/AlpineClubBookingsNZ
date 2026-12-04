@@ -142,7 +142,11 @@ vi.mock("@/lib/xero-waiting-invoice-reaper", () => ({
     paymentsCycleTasks.reapStaleWaitingPaymentXeroOutboxOperations,
 }));
 
+const xeroCron = vi.hoisted(() => ({ runXeroCronTaskList: vi.fn() }));
+vi.mock("@/lib/xero-cron-runner", () => xeroCron);
+
 vi.mock("@sentry/nextjs", () => ({
+  withMonitor: vi.fn((_slug: string, run: () => Promise<void>) => run()),
   captureCheckIn: vi.fn(() => "check-in-id"),
   captureException: vi.fn(),
   init: vi.fn(),
@@ -411,6 +415,21 @@ describe("OBS-03: cron job run recording", { timeout: 30_000 }, () => {
 
   afterEach(() => {
     resetInstrumentationEnv();
+  });
+
+  it("checks in each scheduled Xero credit task under its own monitor", async () => {
+    await registerCronJobs();
+    const sentry = await import("@sentry/nextjs");
+    for (const [schedule, task, slug] of [
+      ["45 2 * * *", "credit-sync", "xero-credit-sync-check"],
+      ["50 2 * * *", "cash-credits", "xero-cash-credit-refresh"],
+    ]) {
+      const job = scheduledCronJobs.find((entry) => entry.expression === schedule);
+      expect(job).toBeDefined();
+      await job!.callback();
+      expect(sentry.withMonitor).toHaveBeenLastCalledWith(slug, expect.any(Function), expect.objectContaining({ schedule: { type: "crontab", value: schedule } }));
+      expect(xeroCron.runXeroCronTaskList).toHaveBeenLastCalledWith([task], { taskLabel: task });
+    }
   });
 
   it("records draft cleanup success summaries", async () => {

@@ -1,5 +1,5 @@
 import { PAYMENTS_CRON_SENTRY_MONITOR_SLUG } from "@/lib/payments-cron-jobs";
-import { XERO_CRON_JOB_NAMES } from "@/lib/xero-cron-jobs";
+import { XERO_CREDIT_JOB_TIMES, XERO_CRON_JOB_NAMES } from "@/lib/xero-cron-jobs";
 
 /**
  * THE CLUB'S CIVIL-TIME ZONE FOR EVERY SCHEDULED JOB (CT-5, #2869; epic #2988).
@@ -363,7 +363,6 @@ export async function register() {
     let isXeroLinkCleanupCronRunning = false;
     let isXeroReportCronRunning = false;
     let isXeroReplayCronRunning = false;
-    let isXeroCreditSyncCronRunning = false;
     let isPaymentsCronRunning = false;
     let isWaitlistCronRunning = false;
 
@@ -636,45 +635,26 @@ export async function register() {
       `Scheduled Xero reconciliation report (daily at 2:35 AM ${cronTimeZone()})`
     );
 
-    // #2501: Xero credit-sync checker (daily at 2:45 AM club time). Reconciles
-    // BookingApp's stamped applied credit against Xero's live invoice
-    // allocations and warns admins on drift. Read-only, fail-safe, and
-    // internally throttled to ~daily, so a mid-cycle overlap simply skips.
-    cron.default.schedule("45 2 * * *", async () => {
-      if (isXeroCreditSyncCronRunning) {
-        logger.info({ job: XERO_CRON_JOB_NAMES["credit-sync"] }, "Already running, skipping");
-        return;
-      }
-      isXeroCreditSyncCronRunning = true;
-      logger.info({ job: XERO_CRON_JOB_NAMES["credit-sync"] }, "Reconciling BookingApp credit against Xero allocations");
-
-      const checkInId = Sentry.captureCheckIn(
-        { monitorSlug: XERO_CRON_JOB_NAMES["credit-sync"], status: "in_progress" },
-        sentryCronMonitorConfig("45 2 * * *", { checkinMargin: 10, maxRuntime: 30 })
-      );
-
-      try {
-        const { runXeroCronTaskList } = await import(
-          "./lib/xero-cron-runner"
-        );
-        const result = await runXeroCronTaskList(["credit-sync", "cash-credits"], { taskLabel: "credit-sync" });
-        logger.info(
-          { job: XERO_CRON_JOB_NAMES["credit-sync"], result: result.creditSyncCheck, cashCredits: result.cashCreditRefresh },
-          "Xero credit-sync check complete"
-        );
-        Sentry.captureCheckIn({ checkInId, monitorSlug: XERO_CRON_JOB_NAMES["credit-sync"], status: "ok" });
-      } catch (err) {
-        reportCronError({ tag: XERO_CRON_JOB_NAMES["credit-sync"], err, message: "Error in the Xero credit-sync check or cash-credit refresh" });
-        Sentry.captureCheckIn({ checkInId, monitorSlug: XERO_CRON_JOB_NAMES["credit-sync"], status: "error" });
-      } finally {
-        isXeroCreditSyncCronRunning = false;
-      }
-    }, { timezone: cronTimeZone() });
-
-    logger.info(
-      { job: XERO_CRON_JOB_NAMES["credit-sync"] },
-      `Scheduled Xero credit-sync check (daily at 2:45 AM ${cronTimeZone()})`
-    );
+    for (const task of ["credit-sync", "cash-credits"] as const) {
+      const monitorSlug = XERO_CRON_JOB_NAMES[task];
+      const { schedule, localTime } = XERO_CREDIT_JOB_TIMES[task];
+      let running = false;
+      cron.default.schedule(schedule, async () => {
+        if (running) return;
+        running = true;
+        try {
+          await Sentry.withMonitor(monitorSlug, async () => {
+            const { runXeroCronTaskList } = await import("./lib/xero-cron-runner");
+            await runXeroCronTaskList([task], { taskLabel: task });
+          }, sentryCronMonitorConfig(schedule, { checkinMargin: 10, maxRuntime: 30 }));
+        } catch (err) {
+          reportCronError({ tag: monitorSlug, err, message: `Error running ${monitorSlug}` });
+        } finally {
+          running = false;
+        }
+      }, { timezone: cronTimeZone() });
+      logger.info({ job: monitorSlug }, `Scheduled ${monitorSlug} (daily at ${localTime} ${cronTimeZone()})`);
+    }
 
     // Xero outbox and replay workers (every 15 minutes)
     cron.default.schedule("*/15 * * * *", async () => {
