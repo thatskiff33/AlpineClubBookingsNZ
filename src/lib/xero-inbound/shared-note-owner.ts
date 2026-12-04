@@ -275,6 +275,20 @@ export async function readNoteAllocationLinks(
 }
 
 /**
+ * #5562: the payments that would count a cent of this note's allocations
+ * (`paymentsOfInvoices`, decision invoice only: a card payment's own invoice,
+ * or the invoice a bank transfer's total reads), through every allocation link
+ * the note has, on or off: a cancelled reading's removal reads them after
+ * turning its links off, and a retried sync after that removal committed. In
+ * invoice order. Read on the caller's client; no lock.
+ */
+export async function readPaymentsCountingNoteAllocations(creditNoteId: string, store: Store): Promise<string[]> {
+  const allocations = await readNoteAllocationLinks([creditNoteId], store, { includeInactive: true });
+  const named = await paymentsOfInvoices(allocations.flatMap((link) => readString(asRecord(link.metadata)?.invoiceId) ?? []), store, { decisionInvoiceOnly: true });
+  return [...new Set(named.values())];
+}
+
+/**
  * The payments a note reaches: its anchor, each payment with a row for it
  * (counting or not), and the payment each invoice it is allocated to names
  * (`paymentsOfInvoices`: an older invoice still names its transfer, so this

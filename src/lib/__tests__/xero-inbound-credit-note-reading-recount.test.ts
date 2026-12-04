@@ -40,7 +40,8 @@ const alert = (paymentId: string) => ({ paymentId, bookingId: `booking-of-${paym
 beforeEach(() => {
   vi.clearAllMocks();
   h.writeCurrent.mockResolvedValue(undefined);
-  h.retireUnlisted.mockResolvedValue({ retired: 1, decidedPaymentIds: ["payment-removed"] });
+  // #5562: the removal also names a card payment its allocations reached, which only the recount decides.
+  h.retireUnlisted.mockResolvedValue({ retired: 1, decidedPaymentIds: ["payment-removed"], allocatedPaymentIds: ["payment-removed", "payment-card"] });
   h.mirrors.mockResolvedValue(["payment-mirror"]);
   h.modificationRefunds.mockResolvedValue(new Map([["payment-modified", 1_500]]));
   h.repair.mockResolvedValue({ matchedPayments: 4, updatedPayments: 2 });
@@ -48,7 +49,7 @@ beforeEach(() => {
 });
 
 describe("recountAfterCreditNoteReading (#5233)", () => {
-  it("decides again, for a cancelled modification note, its linked payments, those whose mirror a void turned off and those the removal decided", async () => {
+  it("decides again, for a cancelled modification note, its linked payments, those whose mirror a void turned off and those the removal decided or found allocated", async () => {
     const result = await recountAfterCreditNoteReading({
       creditNoteId: NOTE, creditNote: { status: CreditNote.StatusEnum.DELETED, creditNoteNumber: "CN-0042" }, readingMetadata: { status: "DELETED" },
       priorSnapshots: [{ status: "AUTHORISED" }], isModificationNote: true, allocationTargets: [], allocationLinks: [],
@@ -58,12 +59,12 @@ describe("recountAfterCreditNoteReading (#5233)", () => {
     expect(result).toEqual({
       refundedPaymentRepair: { matchedPayments: 4, updatedPayments: 2 },
       voidedMirrorPaymentIds: ["payment-mirror"],
-      recountedPaymentIds: ["payment-linked", "payment-mirror", "payment-removed", "payment-modified"],
+      recountedPaymentIds: ["payment-linked", "payment-mirror", "payment-removed", "payment-card", "payment-modified"],
     });
     // A cancelled reading lists no invoice, so the removal is told none, and judges against the snapshots stored before.
     expect(h.retireUnlisted.mock.calls[0][0]).toMatchObject({ creditNoteId: NOTE, isModificationNote: true, status: "DELETED", priorSnapshots: [{ status: "AUTHORISED" }], listedInvoiceIds: new Set() });
     expect(h.repair.mock.calls[0][0]).toMatchObject({
-      directPaymentIds: ["payment-linked", "payment-mirror", "payment-removed"], modificationRefundAmountsByPaymentId: new Map([["payment-modified", 1_500]]),
+      directPaymentIds: ["payment-linked", "payment-mirror", "payment-removed", "payment-card"], modificationRefundAmountsByPaymentId: new Map([["payment-modified", 1_500]]),
     });
     // The held alert for a payment the recount decided is dropped; the other still goes out, once.
     expect(h.sendAlert).toHaveBeenCalledTimes(1);

@@ -16,7 +16,7 @@ import type { AccountCreditAllocationTarget, RefundedPaymentBusinessStateRepairR
  * Under held floor alerts (#4449, seeded with the status writes' own, #5251): the reading's allocation writes, the
  * removal of the invoices it no longer lists (#4447; #5289 A: every one for a cancelled modification note, each
  * payment decided under its row), then the recount (`repairRefundedPaymentBusinessState`) of the linked payments,
- * those whose mirror a void turned off (#4291) and those the removal decided.
+ * those whose mirror a void turned off (#4291), and those the removal decided or found allocated (#5562: a card payment).
  */
 export async function recountAfterCreditNoteReading(input: {
   creditNoteId: string;
@@ -55,9 +55,11 @@ export async function recountAfterCreditNoteReading(input: {
     // concurrent event's void that committed meanwhile is seen here.
     const voidedMirrorPaymentIds = isIncludedRefundCreditNoteStatus(creditNote.status) ? [] : await findPaymentIdsWithCancelledRefundNoteMirror(creditNoteId);
 
-    // #5289 A: a cancelled reading's removed payments are found nowhere else; the recount decides them again.
+    // #5289 A: a cancelled reading's removed payments are found nowhere else; the recount decides them again,
+    // #5562: a card payment its allocations reached among them.
     const directPaymentIds = directRecountPaymentIds({
-      linkedPaymentIds: input.linkedPaymentIds, voidedMirrorPaymentIds, status: creditNote.status, removedPaymentIds: removal.decidedPaymentIds,
+      linkedPaymentIds: input.linkedPaymentIds, voidedMirrorPaymentIds, status: creditNote.status,
+      removedPaymentIds: [...removal.decidedPaymentIds, ...removal.allocatedPaymentIds],
     });
     held.recountedPaymentIds = new Set([...directPaymentIds, ...modificationRefundAmountsByPaymentId.keys()]);
     const refundedPaymentRepair = await repairRefundedPaymentBusinessState({

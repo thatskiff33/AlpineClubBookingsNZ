@@ -9,9 +9,10 @@
  * sets the link inactive.
  *
  * A voided reading of a modification note turns off every link it still has
- * (#5289 A), deciding each bank-transfer payment's total as a removal does; a
- * voided reading of any other note turns nothing off, since the recount
- * already leaves a voided note out. A live reading that a stored snapshot of
+ * (#5289 A), deciding each bank-transfer payment's total as a removal does,
+ * and names every payment its allocations reached, a card payment's included,
+ * for the sync's recount (#5562); a voided reading of any other note turns
+ * nothing off, since the recount already leaves a voided note out. A live reading that a stored snapshot of
  * the note refuses — a newer one, or a void — turns nothing off either. And a link whose own
  * stamp is newer than this reading is left as the newer write recorded it,
  * under that link's row lock. That covers the write for an invoice this
@@ -37,6 +38,7 @@ import { type BankTransferFloorAlert, sendBankTransferFloorAlert } from "./credi
 import { decideLinkedRefundedTotalCents } from "./linked-refunded-total";
 import { bankTransferPaymentIdsOfInvoices, bankTransferPaymentsOfNoteAllocations } from "./bank-transfer-payment-of-invoice";
 import { decideXeroRefundedColumns } from "./xero-refunded-columns";
+import { readPaymentsCountingNoteAllocations } from "./shared-note-owner";
 
 /** #4449: the bank-transfer payment an allocation write decides, its invoice, and the note the alert names. */
 export type DecidedPayment = { id: string; invoiceId: string; creditNoteId: string | null };
@@ -314,15 +316,21 @@ export async function writeCurrentCreditNoteAllocations(
   await sendFloorAlerts(floorAlerts);
 }
 
-/** What a removal pass did: the links it turned off, and (#5289 A) the payments whose totals it decided. */
-export type RetiredAllocations = { retired: number; decidedPaymentIds: string[] };
+/**
+ * What a removal pass did: the links it turned off, (#5289 A) the payments
+ * whose totals it decided, and (#5562) for a cancelled reading the payments
+ * its allocations reached, whose totals only the recount decides.
+ */
+export type RetiredAllocations = { retired: number; decidedPaymentIds: string[]; allocatedPaymentIds: string[] };
+
+const retiredNothing = (): RetiredAllocations => ({ retired: 0, decidedPaymentIds: [], allocatedPaymentIds: [] });
 
 /**
  * The payments a note's sync hands its recount by id
  * (`repairRefundedPaymentBusinessState`): those the note links, those whose
  * mirror its void turned off (#4291), and, #5289 A, for a cancelled reading
- * the payments its removal decided, which nothing else finds once their
- * links are off. Each once.
+ * the payments its removal decided or its allocations reached (#5562), which
+ * nothing else finds once their links are off. Each once.
  */
 export function directRecountPaymentIds(input: {
   linkedPaymentIds: readonly string[];
@@ -348,6 +356,17 @@ export function directRecountPaymentIds(input: {
  * other note turns nothing off: the recount already leaves a voided note out.
  * Nor does a reading that carries no status: it says neither which invoices
  * the note still credits nor that it was cancelled.
+ *
+ * #5562: a card payment on an allocated invoice is not decided here: its total
+ * is Stripe-led and only the recount decides it, through the same step
+ * (`decideXeroRefundedColumns`: the raise-only floor of #1353, its
+ * `refund-ledger-divergence` alert, the status rule). So a cancelled reading
+ * also returns every payment the note's allocations reached
+ * (`readPaymentsCountingNoteAllocations`), read after the removal from every
+ * link on or off, so a retried sync that finds none left on still hands them
+ * to the recount. Without it, a card payment that is not the note's anchor
+ * keeps a total Xero no longer supports, unchecked, until another writer
+ * decides it.
  */
 export async function retireUnlistedCreditNoteAllocations(input: {
   creditNoteId: string;
@@ -360,12 +379,12 @@ export async function retireUnlistedCreditNoteAllocations(input: {
   priorSnapshots: readonly unknown[];
   listedInvoiceIds: ReadonlySet<string>;
 }): Promise<RetiredAllocations> {
-  if (typeof input.status !== "string") return { retired: 0, decidedPaymentIds: [] };
+  if (typeof input.status !== "string") return retiredNothing();
   const cancelled = !isIncludedRefundCreditNoteStatus(input.status);
-  if (cancelled && !input.isModificationNote) return { retired: 0, decidedPaymentIds: [] };
+  if (cancelled && !input.isModificationNote) return retiredNothing();
   const currentSnapshots = await readStoredCreditNoteSnapshots(input.creditNoteId);
   if (!readingMayRetireAllocations(input.readingMetadata, [...input.priorSnapshots, ...currentSnapshots])) {
-    return { retired: 0, decidedPaymentIds: [] };
+    return retiredNothing();
   }
 
   // One order, so a removal that fails part-way has turned off a known prefix. #4449, #5289 C: each
@@ -395,5 +414,6 @@ export async function retireUnlistedCreditNoteAllocations(input: {
     holdOrCollect(floorAlert, input.heldFloorAlerts, floorAlerts);
   }
   await sendFloorAlerts(floorAlerts);
-  return { retired, decidedPaymentIds: [...decidedPaymentIds] };
+  const allocatedPaymentIds = cancelled ? await readPaymentsCountingNoteAllocations(input.creditNoteId, prisma) : [];
+  return { retired, decidedPaymentIds: [...decidedPaymentIds], allocatedPaymentIds };
 }
