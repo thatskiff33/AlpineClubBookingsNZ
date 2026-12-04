@@ -81,6 +81,9 @@ export function hutFeeMappingsForTypes(
 ): HutFeeMap {
   const typeIds = new Set(types.map((type) => type.id));
   return Object.fromEntries(
-    Object.entries(mappings).filter(([key]) => typeIds.has(key.split("_", 1)[0])),
+    Object.entries(mappings).filter(([key]) => {
+      const [typeId = ""] = key.split("_", 1);
+      return typeIds.has(typeId);
+    }),
   );
 }
