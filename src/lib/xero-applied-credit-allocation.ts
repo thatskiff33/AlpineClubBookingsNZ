@@ -54,10 +54,7 @@ import {
 import { bookingOwner } from "@/lib/booking-owner";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import { resolveXeroTaxRendering } from "@/lib/xero-tax-anchors";
-import {
-  assertXeroLineTaxSentToJudgedOrganisation,
-  resolveXeroCategoryLineTax,
-} from "@/lib/xero-tax-category-mappings";
+import { assertXeroLineTaxSentToJudgedOrganisation, resolveXeroCategoryLineTax } from "@/lib/xero-tax-category-mappings";
 import { OPENING_CREDITS_MAPPING_KEY } from "@/lib/xero-account-mapping-keys";
 import { xeroDocumentDateForClubToday } from "@/lib/xero-provider-dates";
 import logger from "@/lib/logger";
@@ -257,8 +254,7 @@ async function mintAppliedCreditRemainderNote(params: {
   );
 
   const { xero, tenantId } = await getAuthenticatedXeroClient();
-  // #5368: the Exempt code was judged in one organisation; authenticating read
-  // the connection again, so a reconnect in between sends nothing.
+  // #5368: a reconnect since the Exempt code was judged sends nothing.
   if (exemptLine) assertXeroLineTaxSentToJudgedOrganisation(exemptLine, tenantId);
   const contactId = await findOrCreateXeroContact(memberId, { createdByMemberId });
 
