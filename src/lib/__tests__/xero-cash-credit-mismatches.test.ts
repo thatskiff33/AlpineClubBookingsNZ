@@ -12,7 +12,8 @@ const document = (remainingCents: number, overrides: Partial<XeroCashCreditMisma
   kind: "OVERPAYMENT", xeroContactId: "contact-1", remainingCents, syncedAt: REFRESHED, ...overrides,
 });
 const backing = (overrides: Partial<XeroCashCreditBacking> = {}): XeroCashCreditBacking => ({
-  freeCentsByMember: new Map([["m1", 3_000]]), unallocatedHeldCents: 0, deductedCents: 0, lastSliceChangeAt: null, returningCents: 0, earlierOwnMoneyGrantCents: 0, earlierPendingOwnMoneyGrantCents: 0, ...overrides,
+  freeCentsByMember: new Map([["m1", 3_000]]), unallocatedHeldCents: 0, deductedCents: 0, lastSliceChangeAt: null, returningCents: 0, earlierOwnMoneyGrantCents: 0, earlierPendingOwnMoneyGrantCents: 0,
+  appReceipt: false, receiptPendingOnContact: false, possibleReceiptDuplicate: false, ...overrides,
 });
 const contacts = new Map([["m1", "contact-1"], ["m2", "contact-2"]]);
 const kinds = (doc: XeroCashCreditMismatchDocument, b: XeroCashCreditBacking) =>
@@ -99,7 +100,7 @@ describe("xeroCashCreditMismatches", () => {
     // $200 converted: the member holds $200 of the $300 they paid, and the request holds $100 back.
     const [flag] = xeroCashCreditMismatches(document(30_000), backing({ freeCentsByMember: new Map([["m1", 20_000]]), ...asked }), contacts);
     expect(flag).toMatchObject({ kind: "EARLIER_OWN_MONEY_GRANT", cents: 10_000 });
-    expect(flag!.parts).toEqual([{ cents: 10_000, message: expect.stringMatching(/request still waiting for approval; the member does not have this money yet\. If the request is for this overpayment, reject it, then convert what the page then offers\. If it is for other money and the app refuses to approve it, reject it, record that money directly in Xero, then convert what the page then offers/) }]);
+    expect(flag!.parts).toEqual([{ cents: 10_000, message: expect.stringMatching(/request still waiting for approval; the member does not have this money yet\. A "Member's own money" request made before officers chose where money arrived can no longer be approved: reject it\. If it was for this overpayment, convert what the page then offers\. If it was for other money, ask for it again choosing the account it arrived in/) }]);
     expect(JSON.stringify(flag!.parts)).not.toMatch(/already has|deduct/);
   });
 
@@ -131,7 +132,7 @@ describe("xeroCashCreditMismatches", () => {
     expect(flag).toMatchObject({ kind: "EARLIER_OWN_MONEY_GRANT", cents: 20_000 });
     expect(flag!.parts).toEqual([
       { cents: 10_000, message: expect.stringMatching(/^Held back from conversion to cover an approved grant\..*do not convert it/) },
-      { cents: 10_000, message: expect.stringMatching(/from a request still waiting for approval.*so reject it: if it is for this overpayment, that money is already in the app; if it is for other money, finance records it directly in Xero\./) },
+      { cents: 10_000, message: expect.stringMatching(/from a request still waiting for approval.*so reject it: if it is for this overpayment, that money is already in the app; if it is for other money, ask for it again choosing the account it arrived in/) },
     ]);
     // No part asks for a deduction, whichever money the request is for: the officer rejects it either way.
     expect(JSON.stringify(flag!.parts)).not.toMatch(/deduct this amount/);
@@ -147,7 +148,7 @@ describe("xeroCashCreditMismatches", () => {
   it("tells the officer to reject a pending request beyond the hold-back, never to deduct for it", () => {
     // Converted in full, then a $100 request counted (after a contact re-link, say): it cannot be approved.
     const [flag] = xeroCashCreditMismatches(document(30_000), backing({ freeCentsByMember: new Map([["m1", 30_000]]), earlierOwnMoneyGrantCents: 10_000, earlierPendingOwnMoneyGrantCents: 10_000 }), contacts);
-    expect(flag!.parts).toEqual([{ cents: 10_000, message: expect.stringMatching(/request still waiting for approval.*cannot be approved while credit converted from this overpayment exists, so reject it/) }]);
+    expect(flag!.parts).toEqual([{ cents: 10_000, message: expect.stringMatching(/request still waiting for approval.*can no longer be approved, so reject it/) }]);
     expect(JSON.stringify(flag!.parts)).not.toMatch(/deduct/);
   });
 
@@ -242,3 +243,32 @@ describe("xeroCashCreditMismatches", () => {
     );
   });
 });
+
+// #5527: the app's own receipts for a member's own money.
+describe("xeroCashCreditMismatches: the app's receipts", () => {
+  const receipt = (overrides: Partial<XeroCashCreditMismatchDocument> = {}) => document(3_000, {
+    id: "receipt", totalCents: 3_000, documentDate: new Date("2026-05-01T00:00:00.000Z"), appReceiptMemberCreditId: "lot", bankReconciled: false, ...overrides,
+  });
+
+  it("flags a receipt still not matched to its bank line 30 days after its date, and never one Xero has not said of", () => {
+    const flagged = (doc: XeroCashCreditMismatchDocument, today: string) =>
+      xeroCashCreditMismatches(doc, backing({ appReceipt: true }), contacts, today as never).map((m) => m.kind);
+    expect(flagged(receipt(), "2026-05-31")).toEqual(["RECEIPT_UNMATCHED"]);
+    expect(flagged(receipt(), "2026-05-30")).toEqual([]);
+    expect(flagged(receipt({ bankReconciled: null }), "2026-07-01")).toEqual([]);
+    expect(flagged(receipt({ bankReconciled: true }), "2026-07-01")).toEqual([]);
+  });
+
+  it("says all of a deduction Xero still holds is for finance, and never to convert the receipt again", () => {
+    const [flag] = xeroCashCreditMismatches(receipt({ bankReconciled: true }), backing({ appReceipt: true, deductedCents: 1_000, freeCentsByMember: new Map([["m1", 2_000]]) }), contacts);
+    expect(flag).toMatchObject({ kind: "APP_HOLDS_LESS", cents: 1_000 });
+    expect(flag!.message).toMatch(/cannot be converted to credit again/);
+  });
+
+  it("flags a like overpayment as possibly the receipt recorded twice, without advising a deduction", () => {
+    const [flag] = xeroCashCreditMismatches(document(3_000), backing({ possibleReceiptDuplicate: true, freeCentsByMember: new Map() }), contacts);
+    expect(flag).toMatchObject({ kind: "POSSIBLE_RECEIPT_DUPLICATE", cents: 3_000 });
+    expect(flag!.message).toMatch(/Do not deduct/);
+  });
+});
+

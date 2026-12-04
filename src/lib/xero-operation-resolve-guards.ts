@@ -3,6 +3,7 @@
 // route stays a thin handler and the reads have one home.
 import { XERO_ACTIVE_OPERATION_STATUSES } from "./xero-active-operation-statuses";
 import { XERO_OUTBOX_ADMIN_CREDIT_DEDUCTION_CORRECTION_TYPE } from "@/lib/admin-credit-deduction-payload";
+import { XERO_OUTBOX_OWN_MONEY_OVERPAYMENT_TYPE } from "@/lib/own-money-overpayment-payload";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { buildXeroOperationRequeueCorrelationKey } from "@/lib/xero-operation-queue";
@@ -249,6 +250,11 @@ export async function resolvePrecheckRefusal(operation: {
 }): Promise<string | null> {
   if (operation.queueType === XERO_OUTBOX_ADMIN_CREDIT_DEDUCTION_CORRECTION_TYPE) {
     return "A credit deduction correction cannot be marked resolved. Retry it, or cancel an untouched correction from the member’s credit history.";
+  }
+  // #5527: only the worker links a receipt to its credit; a mark would leave the credit unspendable,
+  // and invites a second receipt made by hand.
+  if (operation.queueType === XERO_OUTBOX_OWN_MONEY_OVERPAYMENT_TYPE) {
+    return "A receipt for a member’s own money cannot be marked resolved: the app links the receipt in Xero to the credit itself. Fix the cause in Xero (for example, remove a duplicate receipt), then retry it. Never create a second receipt by hand.";
   }
   // #3635 decision 3: a retry that claimed the operation itself.
   if (operation.status === "RUNNING") return retryRunningRefusal(operation);

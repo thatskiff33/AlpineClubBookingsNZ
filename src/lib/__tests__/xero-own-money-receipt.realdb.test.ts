@@ -170,6 +170,11 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     const row = (await cashCredits.listXeroCashCreditQueue(db)).rows.find((r) => r.id === stamped.xeroCashCreditId)!;
     expect(row).toMatchObject({ convertibleCents: 0, convertLimitedBy: "APP_RECEIPT" });
     expect((await db.xeroCashCredit.findUniqueOrThrow({ where: { id: stamped.xeroCashCreditId! } })).appReceiptMemberCreditId).toBe(lot!.id);
+    // The refresh read the bank transaction: not reconciled yet; once the treasurer matches the bank line, it says so.
+    expect((await db.xeroCashCredit.findUniqueOrThrow({ where: { id: stamped.xeroCashCreditId! } })).bankReconciled).toBe(false);
+    fake.reconcileBankTransaction(xero.bankTransactions[0]!.bankTransactionID);
+    await refresh();
+    expect((await db.xeroCashCredit.findUniqueOrThrow({ where: { id: stamped.xeroCashCreditId! } })).bankReconciled).toBe(true);
   });
 
   it("after a lost reply and an expired idempotency key, adopts the receipt Xero already has", async () => {
