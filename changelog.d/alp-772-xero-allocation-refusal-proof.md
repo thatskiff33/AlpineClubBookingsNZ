@@ -1,0 +1,2 @@
+- **Xero: a booking invoice whose credit allocation is refused after the invoice reached Xero is proven to send once (#5368).**
+  A new real-database test covers the one case where a queued booking invoice goes back to the queue after Xero already holds the invoice: the club's Xero limiter refuses the account-credit allocation that follows it. The test shows the next run reuses that invoice, allocates the credit once and closes the row, with no second invoice or card payment. Nothing a club sees changes.
