@@ -277,8 +277,9 @@ its own; like every block token, it renders complete lines or nothing at all.
 In your own override wording the token renders exactly as the built-in
 message does: three tappable icons (a calendar-file tile, Google Calendar,
 Outlook.com) after the "Add this stay to your calendar:" lead-in. A mail app
-that blocks images shows the three service names instead — members never see
-the written-out addresses. Place the token on its own line inside your
+that blocks images shows the three service names instead. A mail app that
+shows only the plain-text version of the message lists each link on its own
+line with its name, as written addresses (#5717). Place the token on its own line inside your
 wording and Preview to see the row in place.
 
 When a booking whose confirmation offered those calendar links is later

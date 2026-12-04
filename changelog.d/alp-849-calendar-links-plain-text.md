@@ -1,0 +1,2 @@
+- **The plain-text version of the booking confirmation now lists each calendar link on its own line (#5717).**
+  A member whose mail program shows the plain-text version used to see the three "Add this stay to your calendar" links run together as one broken address. Each now appears on its own line with its name: the calendar file, Google Calendar and Outlook.com. This applies to the built-in message and to a club's own wording that uses `{{ical}}`, and to messages sent again by the retry job. The HTML version and the links themselves are unchanged.

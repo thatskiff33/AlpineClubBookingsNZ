@@ -1,7 +1,7 @@
 import type { EmailLog, Prisma } from "@prisma/client";
 import { prisma } from "./prisma";
 import { EMAIL_FROM, formatEmailFromAddress } from "./email-sender";
-import { htmlToPlainText } from "./email-text";
+import { emailPlainTextFromHtml } from "@/lib/email/plain-text";
 import logger from "@/lib/logger";
 import {
   getEmailTransporter,
@@ -636,7 +636,7 @@ export async function retryFailedEmails(): Promise<{
         to: emailLog.to,
         subject: emailLog.subject,
         html: deliveryHtml,
-        text: htmlToPlainText(deliveryHtml),
+        text: emailPlainTextFromHtml(deliveryHtml),
         attachments,
         ...serviceTag.mailOptions,
       });
