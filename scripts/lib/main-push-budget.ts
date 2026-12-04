@@ -1,52 +1,288 @@
+/**
+ * A push to `main` that covers several merges, judged one merge at a time
+ * (#5686).
+ *
+ * Both size ratchets judge one change: the tree against a base, with the
+ * allowance fragments that change's diff carries counted as live. On a push to
+ * `main` the base is the last commit `main` was judged at (INV-OPS-021), and a
+ * newer merge cancels an in-progress `main` run (#5589), so one run can cover
+ * several merges. Judged as ONE change, that range fails where every merge in
+ * it passed: two merges each declare an allowance for the same file ("one
+ * file, one allowance"), or a later merge shortens a file an earlier one had
+ * an allowance to grow, leaving that allowance unused. Each pull request was
+ * green and `main` is red, with no way for a lane to check before merging.
+ *
+ * So this splits the range along `main`'s first-parent history and hands each
+ * change to the SAME judgement a pull request gets, unchanged: its own tree,
+ * checked out into a scratch worktree, against its own first parent. Nothing
+ * about the rule is restated here (INV-SSOT). "Live" stays what it always
+ * meant, a fragment in the judged change's own diff, and the diff is now one
+ * merge's. The run is red if any change would be red on its own, and green
+ * only if every one is green on its own, so the verdict for a merge is the one
+ * its own uncancelled push run would have given.
+ *
+ * That is stricter than the whole-range verdict in one way, deliberately: a
+ * merge that grew a file with no allowance stays red even when a later merge
+ * in the range shrinks it back. Growth split across two merges, neither
+ * allowing it, is red at the merge that crosses the line.
+ *
+ * WHAT ONE CHANGE IS. A merge commit on the first-parent chain is one change:
+ * this repository lands every pull request with a merge commit (AGENTS.md,
+ * "Completion and Merge", step 4), so that is one pull request. A run of
+ * commits pushed straight to `main` between merges is one change too, judged
+ * from the commit before the run to its last commit, as it always has been:
+ * git cannot say where one direct push ended and the next began, and judging
+ * each of those commits alone would fail a push whose second commit adds the
+ * allowance its first one needed.
+ *
+ * A range with a single change, the usual case, is handed to the ordinary
+ * judgement in place, with nothing printed and nothing checked out.
+ *
+ * FAILS CLOSED. A shallow checkout cannot prove the range is whole, and a
+ * range git cannot list or a merge it cannot check out is not evidence of a
+ * pass: each exits 1 with one plain line. A base that is not on HEAD's
+ * first-parent history (a rewritten `main`) cannot be split, so it gets the
+ * whole-range judgement it got before this existed, and a line says so.
+ */
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+
 import { git, resolveBaseRef } from "./file-size-base";
-import { ALLOWANCE_DIR } from "./file-size-allowances";
+import { CHECK_COMMAND } from "./file-size-budget";
 
-type Judge = (root: string, base: string, added?: ReadonlySet<string>) => number;
+/** One change `main` took: a merge, or a run of commits pushed straight to it. */
+export interface MainPushChange {
+  /** The commit whose tree is judged: the merge, or the last commit of a run. */
+  sha: string;
+  /** What it is judged against: the first parent of the change's oldest commit. */
+  parent: string;
+  /** The subject of `sha`, so a verdict names the merge in words. */
+  subject: string;
+  /** Whether `sha` is a merge commit. */
+  merge: boolean;
+  /** How many first-parent commits the change holds: 1 for a merge. */
+  commits: number;
+}
 
-export function judgeMainPush(root: string, base: string, judge: Judge): number {
+export type MainPushRange =
+  /** Judge the checkout as it is, against the base as given. */
+  | { kind: "one-change"; note: string | null }
+  | { kind: "changes"; base: string; changes: MainPushChange[] }
+  | { kind: "unreadable"; error: string };
+
+/** Judges one change: the tree at `root` against `baseRef`. Returns the exit code. */
+export type JudgeChange = (root: string, baseRef: string) => number;
+
+/** A range that could not be read or checked out, as distinct from a judgement that threw. */
+class MainPushUnreadable extends Error {}
+
+function firstLine(error: unknown): string {
+  return error instanceof Error ? (error.message.split("\n")[0] ?? "") : String(error);
+}
+
+const short = (sha: string): string => sha.slice(0, 12);
+
+/**
+ * The changes between the base and `HEAD`, oldest first.
+ *
+ * `one-change` covers every case the ordinary judgement already answers: one
+ * change, an empty range, a base it will report as unresolvable itself, and a
+ * base the range cannot be split from (with a note saying which).
+ */
+export function readMainPushRange(root: string, baseRef: string): MainPushRange {
+  let shallow: string;
   try {
-    if (git(root, ["rev-parse", "--is-shallow-repository"]).trim() !== "false") {
-      throw new Error("a shallow checkout cannot prove the push range; fetch full history");
-    }
-    const resolved = resolveBaseRef(root, base);
-    if (!resolved.ok) throw new Error(resolved.error);
-    const history = git(root, ["rev-list", "--reverse", "--first-parent", "--parents", `${base}..HEAD`]).trim();
-    const commits = history.split("\n").map(line => line.split(" "));
-    if (!history || commits[0]?.[1] !== resolved.sha || resolved.sha !== git(root, ["rev-parse", `${base}^{commit}`]).trim()) {
-      throw new Error(`expected ${base} to precede HEAD on main's first-parent history`);
-    }
-    if (commits.length === 1) return judge(root, base);
-    return judgeSnapshots(root, commits, judge);
+    shallow = git(root, ["rev-parse", "--is-shallow-repository"]).trim();
+  } catch {
+    // Not a git checkout at all: the ordinary judgement says so, and fails.
+    return { kind: "one-change", note: null };
+  }
+  if (shallow !== "false") {
+    return {
+      kind: "unreadable",
+      error:
+        "this is a shallow checkout, so the merges this push covers cannot all be read.\n" +
+        "  Fix with:  git fetch --unshallow (in CI, check out with fetch-depth: 0)",
+    };
+  }
+
+  // An unresolvable base is the ordinary judgement's finding, with its remedies.
+  const resolved = resolveBaseRef(root, baseRef);
+  if (!resolved.ok) return { kind: "one-change", note: null };
+
+  let base: string;
+  let lines: string[];
+  try {
+    base = git(root, ["rev-parse", "--verify", `${baseRef}^{commit}`]).trim();
+    lines = git(root, [
+      "log",
+      "--first-parent",
+      "--reverse",
+      "--format=%H%x00%P%x00%s",
+      `${base}..HEAD`,
+    ])
+      .split("\n")
+      .filter(Boolean);
   } catch (error) {
-    process.stderr.write(`Size ratchets: could not judge the main push: ${error instanceof Error ? error.message : error}\n`);
-    return 1;
+    return {
+      kind: "unreadable",
+      error: `git could not list the commits since \`${baseRef}\` (${firstLine(error)}).`,
+    };
+  }
+
+  const commits = lines.map((line) => {
+    const [sha = "", parents = "", subject = ""] = line.split("\0");
+    return { sha, parents: parents.split(" ").filter(Boolean), subject };
+  });
+  if (commits.some((commit) => !/^[0-9a-f]{40,64}$/.test(commit.sha))) {
+    return { kind: "unreadable", error: `git listed a commit since \`${baseRef}\` it could not name.` };
+  }
+  if (commits.length <= 1) return { kind: "one-change", note: null };
+
+  // `resolved.sha` is the merge base: anything but the base itself means HEAD
+  // does not contain the base. The oldest commit's first parent being the base
+  // is what puts the base on the first-parent chain rather than down a side
+  // branch some merge brought in.
+  if (resolved.sha !== base || commits[0]?.parents[0] !== base) {
+    return {
+      kind: "one-change",
+      note:
+        `Size ratchets: \`${baseRef}\` is not on HEAD's first-parent history, so the ` +
+        `${commits.length} commits since it cannot be told apart as merges and are judged ` +
+        "together, as one change.",
+    };
+  }
+
+  const changes: MainPushChange[] = [];
+  let run: MainPushChange | null = null;
+  for (const commit of commits) {
+    const merge = commit.parents.length > 1;
+    if (!merge && run) {
+      run.sha = commit.sha;
+      run.subject = commit.subject;
+      run.commits += 1;
+      continue;
+    }
+    const change = {
+      sha: commit.sha,
+      parent: commit.parents[0] as string,
+      subject: commit.subject,
+      merge,
+      commits: 1,
+    };
+    changes.push(change);
+    run = merge ? null : change;
+  }
+  if (changes.length === 1) return { kind: "one-change", note: null };
+  return { kind: "changes", base, changes };
+}
+
+function describe(change: MainPushChange): string {
+  const named = `${short(change.sha)} "${change.subject}"`;
+  if (change.merge) return `merge ${named}`;
+  if (change.commits === 1) return `commit ${named}`;
+  return `${change.commits} commits pushed straight to main, ending at ${named}`;
+}
+
+/**
+ * Check each change out in turn and judge it there.
+ *
+ * One scratch worktree, moved from change to change: the judgement reads the
+ * working tree (line counts, the function parser, the allowance directory), so
+ * it needs real files, and a worktree shares the object store and refs with
+ * the checkout it came from, including a fetched `--upstream-ref`.
+ */
+function judgeEachChange(
+  root: string,
+  changes: readonly MainPushChange[],
+  judgeChange: JudgeChange,
+): MainPushChange[] {
+  const scratch = mkdtempSync(path.join(tmpdir(), "main-push-budget-"));
+  const tree = path.join(scratch, "tree");
+  const failed: MainPushChange[] = [];
+  try {
+    try {
+      git(root, ["worktree", "add", "--quiet", "--detach", "--no-checkout", tree, "HEAD"]);
+    } catch (error) {
+      throw new MainPushUnreadable(`git could not add a scratch worktree (${firstLine(error)}).`);
+    }
+    changes.forEach((change, index) => {
+      const heading = `Change ${index + 1} of ${changes.length}: ${describe(change)}`;
+      process.stdout.write(`\n${heading}, against ${short(change.parent)}\n`);
+      try {
+        // A sparse checkout would hide files from a scan that must see them all.
+        git(tree, ["-c", "core.sparseCheckout=false", "reset", "--quiet", "--hard", change.sha]);
+      } catch (error) {
+        throw new MainPushUnreadable(
+          `git could not check out ${describe(change)} (${firstLine(error)}).`,
+        );
+      }
+      if (judgeChange(tree, change.parent) === 0) return;
+      failed.push(change);
+      // On stderr, after the findings it attributes, for a reader of that stream alone.
+      process.stderr.write(`Size ratchets: the findings above are for ${heading}.\n\n`);
+    });
+    return failed;
+  } finally {
+    try {
+      git(root, ["worktree", "remove", "--force", tree]);
+    } catch {
+      // Never added, or already gone: removing the directory below is enough.
+    }
+    rmSync(scratch, { recursive: true, force: true });
   }
 }
 
-function judgeSnapshots(root: string, commits: string[][], judge: Judge): number {
-  const scratch = mkdtempSync(path.join(tmpdir(), "main-push-budget-"));
-  const tree = path.join(scratch, "tree");
+/**
+ * The size ratchets for a push to `main`: `judgeChange` once per change the
+ * push covers. Returns the exit code, 1 if any change failed or the range
+ * could not be read.
+ */
+export function judgeMainPush(root: string, baseRef: string, judgeChange: JudgeChange): number {
+  const range = readMainPushRange(root, baseRef);
+  if (range.kind === "one-change") {
+    if (range.note) process.stdout.write(`${range.note}\n`);
+    return judgeChange(root, baseRef);
+  }
+
+  let failed: MainPushChange[];
   try {
-    git(root, ["worktree", "add", "--detach", "--no-checkout", tree, "HEAD"]);
-    try {
-      let status = 0;
-      for (const [commit, parent] of commits) {
-        if (!commit || !parent) throw new Error("missing first parent in push range");
-        process.stdout.write(`Checking main commit ${commit} against ${parent}\n`);
-        git(tree, ["-c", "core.sparseCheckout=false", "reset", "--hard", commit]);
-        const added = git(tree, ["diff", "--name-only", "--diff-filter=A", "-M", "-z", parent, commit, "--", ALLOWANCE_DIR]);
-        const result = judge(tree, parent, new Set(added.split("\0")));
-        if (result !== 0) process.stderr.write(`Size ratchets failed for main commit ${commit}\n`);
-        status = Math.max(status, result);
-      }
-      return status;
-    } finally {
-      git(root, ["worktree", "remove", "--force", tree]);
+    if (range.kind === "unreadable") throw new MainPushUnreadable(range.error);
+    const count = range.changes.length;
+    process.stdout.write(
+      `Size ratchets: this push to main covers ${count} changes since ${short(range.base)}. ` +
+        "Each is judged on its own, against its own first parent, with only its own " +
+        "allowances live (#5686).\n",
+    );
+    failed = judgeEachChange(root, range.changes, judgeChange);
+    if (failed.length === 0) {
+      process.stdout.write(
+        `\nSize ratchets OK for this push to main: each of its ${count} changes passes on its own.\n`,
+      );
+      return 0;
     }
-  } finally {
-    rmSync(scratch, { recursive: true, force: true });
+    process.stderr.write(
+      [
+        `Size ratchets FAILED for this push to main: ${failed.length} of its ${count} ` +
+          "changes would fail on its own.",
+        ...failed.flatMap((change) => [
+          `  ${describe(change)}`,
+          `      reproduce: git checkout ${short(change.sha)} && ${CHECK_COMMAND} --base ${short(change.parent)}`,
+        ]),
+        "",
+        "  Each one's findings are above, under its own heading. A change is judged",
+        "  alone, so a later merge that undoes the growth does not clear it.",
+        "",
+      ].join("\n"),
+    );
+    return 1;
+  } catch (error) {
+    if (!(error instanceof MainPushUnreadable)) throw error;
+    process.stderr.write(
+      `Size ratchets: could not judge this push to main: ${error.message}\n` +
+        "  Nothing was checked, so this fails rather than passing.\n",
+    );
+    return 1;
   }
 }

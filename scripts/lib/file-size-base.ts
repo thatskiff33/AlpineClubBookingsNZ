@@ -114,6 +114,7 @@ function countLinesOfBuffer(buf: Buffer): number {
   return count;
 }
 
+/** `git` in `root`, as text. Throws when git exits non-zero. */
 export function git(root: string, args: string[]): string {
   return execFileSync("git", args, {
     encoding: "utf8",

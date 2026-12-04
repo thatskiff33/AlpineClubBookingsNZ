@@ -52,10 +52,6 @@ import { CI_WORKFLOW_FILE } from "../lib/ci-workflow.mjs";
 import { isMainModule } from "../lib/is-main-module.mjs";
 
 const MAIN_REF = "refs/heads/main";
-
-export function isMainPush(env) {
-  return env.GITHUB_EVENT_NAME === "push" && env.GITHUB_REF === MAIN_REF;
-}
 const PAGE_SIZE = 100;
 /** A full commit id: the only `head_sha` this passes to git or writes to `$GITHUB_OUTPUT`. */
 const COMMIT_SHA = /^[0-9a-f]{40}$/;
@@ -185,6 +181,16 @@ export function parseArgs(argv) {
   }
   if (!parsed.job || parsed.steps.length === 0) throw new MainPushBaseError("Name the gate with --job and at least one --step");
   return parsed;
+}
+
+/**
+ * Whether a step's environment is a push to `main`: the one event whose base
+ * is the last judged commit rather than a branch's own.
+ *
+ * @param {Record<string, string | undefined>} env
+ */
+export function isMainPush(env) {
+  return env.GITHUB_EVENT_NAME === "push" && env.GITHUB_REF === MAIN_REF;
 }
 
 /** The CLI: resolve and write `sha=` for a push to `main`; write nothing for any other event. */
