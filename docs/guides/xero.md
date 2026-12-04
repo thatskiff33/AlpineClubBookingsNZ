@@ -424,9 +424,12 @@ member's contact. **Finance → Xero Unallocated Payments**
 The list refreshes nightly. **Refresh from Xero** reads it again now (finance
 edit only, a few times a minute at most). A refresh reads every page from Xero
 before it changes anything, so a failed read leaves the list as it was and says
-"Xero could not be read. Nothing was changed; it is safe to try again." What the
-page says otherwise:
+so. What the page says:
 
+- **Xero could not be read. Nothing was changed; it is safe to try again.** Xero
+  failed in a way the app has no more specific message for. A known cause (Xero
+  not connected, its rate limit, a document the app cannot read) says that
+  instead; in each case nothing was changed.
 - **Refreshed from Xero.** The new list is shown.
 - **Refresh saved. Reload the page to see the list.** The refresh was saved but
   the new list could not be loaded with it; reloading the page shows it.
