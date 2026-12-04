@@ -1,9 +1,9 @@
 /**
  * Real-PostgreSQL proof of #5228's repair for rows already stuck: the
  * read-only report lists every PENDING outbox row holding no request the
- * outbox can send, the owner's release moves exactly those rows to FAILED -
- * skipping any that changed since the report - and an officer's Retry then
- * sends the document.
+ * outbox can send, the owner's release moves exactly the rows reviewed, named
+ * by id, to FAILED - and refuses, releasing nothing, when the rows stuck then
+ * are not those ids (#5368) - and an officer's Retry then sends the document.
  *
  * What is driven through the app's own writers, and what is seeded:
  * - SEEDED: the booking history, a card refund as the webhook records it, and
@@ -23,7 +23,7 @@
  * too, #5419); it owns and cleans its own `race-5228s-`
  * fixtures.
  */
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { cleanHistories, historyNames, seedHistoryFixtures } from "./support/booking-ledger-history";
@@ -64,6 +64,17 @@ const readRow = (id: string) => prisma.xeroSyncOperation.findUniqueOrThrow({ whe
 /** Only this suite's rows: the report reads the whole table, which other suites share. */
 async function reported() {
   return (await stuck.findStuckQueuedRequestRows(prisma)).filter((row) => row.localId?.startsWith(PREFIX));
+}
+
+/**
+ * Release `ids`. The release compares against every releasable row in the
+ * table (#5368), so first prove no other suite left one behind: a stray row
+ * would refuse the release for a reason this suite does not test.
+ */
+async function release(ids: readonly string[]) {
+  const foreign = (await stuck.findStuckQueuedRequestRows(prisma)).filter((row) => row.releasable && !row.localId?.startsWith(PREFIX));
+  expect(foreign, "another suite left a releasable stuck row in the shared database").toEqual([]);
+  return stuck.releaseReviewedStuckQueuedRequestRows(prisma, ids, RELEASED_AT);
 }
 
 let sequence = 0;
@@ -137,7 +148,7 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
         },
       });
       expect(await reported()).toEqual([
-        { id: noteRow, queueType: "REFUND_CREDIT_NOTE", localModel: "Payment", localId: paymentId, createdAt: expect.any(Date) },
+        { id: noteRow, queueType: "REFUND_CREDIT_NOTE", localModel: "Payment", localId: paymentId, createdAt: expect.any(Date), releasable: true },
       ]);
       expect((await reported()).map((row) => row.id)).not.toContain(invoiceRow);
       expect(await readRow(noteRow)).toEqual(before);
@@ -161,12 +172,12 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
       expect(await prisma.xeroSyncOperation.count({ where: { id: { in: stuckRows.map((row) => row.id) }, status: "PENDING", startedAt: null } })).toBe(11);
     });
 
-    it("release moves exactly the reported row to FAILED and keeps everything else on it; a second release changes nothing; an officer's Retry sends the note once", async () => {
+    it("release moves exactly the reviewed row to FAILED and keeps everything else on it; a second release changes nothing; an officer's Retry sends the note once", async () => {
       const { noteRow } = await stuckRefundNote();
       const before = await readRow(noteRow);
-      const report = await reported();
+      expect((await reported()).map((row) => row.id)).toEqual([noteRow]);
 
-      expect(await stuck.releaseStuckQueuedRequestRows(prisma, report, RELEASED_AT)).toEqual({ released: [noteRow], skipped: [] });
+      expect(await release([noteRow])).toEqual({ released: [noteRow] });
       const released = await readRow(noteRow);
       expect(released).toEqual({
         ...before,
@@ -177,11 +188,8 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
       expect(sent).toEqual([]);
       expect(await reported()).toEqual([]);
 
-      // Repeat: the row is no longer PENDING, so it is skipped and left as it is.
-      expect(await stuck.releaseStuckQueuedRequestRows(prisma, report, RELEASED_AT)).toEqual({
-        released: [],
-        skipped: [{ id: noteRow, why: expect.stringContaining("no longer") }],
-      });
+      // Repeat: the row is no longer PENDING, so the release is refused and it is left as it is.
+      expect(await release([noteRow])).toEqual({ refused: "list-differs", unreviewed: [], noLongerReleasable: [noteRow] });
       expect(await readRow(noteRow)).toEqual(released);
 
       // The officer's Retry, queued and drained as the button and the cron run it.
@@ -204,10 +212,9 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
       await strandAsBeforeTheFix(prisma, operationId, refuse, "createInvoices", PREFIX);
       expect(sent).toEqual([]);
       const before = await readRow(operationId);
-      const report = (await reported()).filter((row) => row.id === operationId);
-      expect(report).toEqual([expect.objectContaining({ id: operationId, queueType: expected.queueType })]);
+      expect(await reported()).toEqual([expect.objectContaining({ id: operationId, queueType: expected.queueType, releasable: true })]);
 
-      expect(await stuck.releaseStuckQueuedRequestRows(prisma, report, RELEASED_AT)).toEqual({ released: [operationId], skipped: [] });
+      expect(await release([operationId])).toEqual({ released: [operationId] });
       expect(await readRow(operationId)).toEqual({ ...before, status: "FAILED", completedAt: RELEASED_AT, lastErrorCode: "QUEUED_REQUEST_RELEASED" });
       expect(sent).toEqual([]);
 
@@ -276,27 +283,82 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
       });
     });
 
-    it("MUTATION: release skips, and leaves exactly as it is, a reported row that a run claimed, that was resolved, or whose request changed since the report", async () => {
-      const claimed = await stuckRefundNote();
-      const resolved = await stuckRefundNote();
-      const rewritten = await stuckRefundNote();
-      const report = await reported();
-      expect(report.map((row) => row.id).sort()).toEqual([claimed.noteRow, resolved.noteRow, rewritten.noteRow].sort());
+    // #5368: --release takes the reviewed ids and refuses unless they are exactly the releasable rows now.
 
-      // Each change lands between the report and the release.
-      await prisma.xeroSyncOperation.update({ where: { id: claimed.noteRow }, data: { status: "RUNNING", startedAt: new Date() } });
-      await prisma.xeroSyncOperation.update({ where: { id: resolved.noteRow }, data: { manuallyResolvedAt: new Date() } });
-      const queued = { queueType: "REFUND_CREDIT_NOTE", refundAmountCents: 5_000 };
-      await prisma.xeroSyncOperation.update({ where: { id: rewritten.noteRow }, data: { requestPayload: queued } });
-      const after = await Promise.all([claimed.noteRow, resolved.noteRow, rewritten.noteRow].map(readRow));
+    it("a row stranded between the review and the release refuses the release, and nothing is released", async () => {
+      const first = await stuckRefundNote();
+      const reviewed = (await reported()).map((row) => row.id);
+      expect(reviewed).toEqual([first.noteRow]);
+      // Stranded after the review, as an old build might during a blue-green overlap.
+      const late = await stuckRefundNote();
+      const before = await Promise.all([first.noteRow, late.noteRow].map(readRow));
 
-      const release = await stuck.releaseStuckQueuedRequestRows(prisma, report, RELEASED_AT);
-      expect(release.released).toEqual([]);
-      expect(release.skipped.map((skip) => skip.id).sort()).toEqual([claimed.noteRow, resolved.noteRow, rewritten.noteRow].sort());
-      expect(await Promise.all([claimed.noteRow, resolved.noteRow, rewritten.noteRow].map(readRow))).toEqual(after);
+      expect(await release(reviewed)).toEqual({ refused: "list-differs", unreviewed: [late.noteRow], noLongerReleasable: [] });
+      expect(await Promise.all([first.noteRow, late.noteRow].map(readRow))).toEqual(before);
     });
 
-    it("the command line reports without changing anything, and --release releases what it listed", async () => {
+    it("MUTATION: a reviewed row that is no longer stuck - claimed, resolved, or its request changed - refuses the release, and nothing is released", async () => {
+      for (const change of [
+        { status: "RUNNING", startedAt: new Date() },
+        { manuallyResolvedAt: new Date() },
+        { requestPayload: { queueType: "REFUND_CREDIT_NOTE", refundAmountCents: 5_000 } },
+      ] satisfies Prisma.XeroSyncOperationUpdateInput[]) {
+        const kept = await stuckRefundNote();
+        const changed = await stuckRefundNote();
+        const reviewed = (await reported()).map((row) => row.id).sort();
+        expect(reviewed).toEqual([kept.noteRow, changed.noteRow].sort());
+        await prisma.xeroSyncOperation.update({ where: { id: changed.noteRow }, data: change });
+        const before = await Promise.all([kept.noteRow, changed.noteRow].map(readRow));
+
+        expect(await release(reviewed)).toEqual({ refused: "list-differs", unreviewed: [], noLongerReleasable: [changed.noteRow] });
+        expect(await Promise.all([kept.noteRow, changed.noteRow].map(readRow))).toEqual(before);
+        await prisma.xeroSyncOperation.deleteMany({ where: { id: { in: [kept.noteRow, changed.noteRow] } } });
+      }
+    });
+
+    it("the reviewed ids, when they are exactly the stuck rows, release exactly those rows", async () => {
+      const rows = [await stuckRefundNote(), await stuckRefundNote(), await stuckRefundNote()].map((row) => row.noteRow);
+      const reviewed = (await reported()).map((row) => row.id);
+      expect([...reviewed].sort()).toEqual([...rows].sort());
+      const before = await Promise.all(rows.map(readRow));
+
+      const outcome = await release([...reviewed].reverse());
+      expect("released" in outcome && [...outcome.released].sort()).toEqual([...rows].sort());
+      expect(await Promise.all(rows.map(readRow))).toEqual(
+        before.map((row) => ({ ...row, status: "FAILED", completedAt: RELEASED_AT, lastErrorCode: "QUEUED_REQUEST_RELEASED" })),
+      );
+      expect(sent).toEqual([]);
+    });
+
+    it("MUTATION: a reviewed row changed after the release read it, before it wrote, rolls the whole release back", async () => {
+      const kept = await stuckRefundNote();
+      const raced = await stuckRefundNote();
+      const reviewed = [kept.noteRow, raced.noteRow];
+      const before = await readRow(kept.noteRow);
+      // The resolve commits on its own connection between the release's read and its write.
+      const racing: Pick<PrismaClient, "$transaction"> = {
+        $transaction: ((fn: (tx: Prisma.TransactionClient) => Promise<unknown>) =>
+          prisma.$transaction((tx) =>
+            fn(new Proxy(tx, {
+              get: (target, key) => key !== "xeroSyncOperation" ? Reflect.get(target, key) : {
+                ...target.xeroSyncOperation,
+                findMany: async (args: Prisma.XeroSyncOperationFindManyArgs) => {
+                  const read = await target.xeroSyncOperation.findMany(args);
+                  await prisma.xeroSyncOperation.update({ where: { id: raced.noteRow }, data: { manuallyResolvedAt: new Date() } });
+                  return read;
+                },
+                updateMany: (args: Prisma.XeroSyncOperationUpdateManyArgs) => target.xeroSyncOperation.updateMany(args),
+              },
+            })),
+          )) as PrismaClient["$transaction"],
+      };
+
+      expect(await stuck.releaseReviewedStuckQueuedRequestRows(racing, reviewed, RELEASED_AT)).toEqual({ refused: "changed-during-release" });
+      expect(await readRow(kept.noteRow)).toEqual(before);
+      expect(await readRow(raced.noteRow)).toMatchObject({ status: "PENDING", manuallyResolvedAt: expect.any(Date) });
+    });
+
+    it("the command line reports without changing anything and prints the --release command for exactly those rows; --release takes them and nothing else", async () => {
       const { noteRow } = await stuckRefundNote();
       const out: string[] = [];
       const io = { db: prisma, now: () => RELEASED_AT, out: (text: string) => void out.push(text), err: (text: string) => void out.push(`ERR ${text}`) };
@@ -304,13 +366,34 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
       expect(await stuck.runStuckQueuedRequestReportCli([], io)).toBe(0);
       expect(out.join("\n")).toContain(noteRow);
       expect((await readRow(noteRow)).status).toBe("PENDING");
+      const command = out.find((line) => line.startsWith("pnpm run xero:stuck-queued-report --release "));
+      expect(command).toBeDefined();
+      const printedArgs = command!.replace("pnpm run xero:stuck-queued-report ", "").split(" ");
+      expect(printedArgs).toEqual(["--release", noteRow]);
 
-      expect(await stuck.runStuckQueuedRequestReportCli(["--relase"], io)).toBe(1);
-      expect((await readRow(noteRow)).status).toBe("PENDING");
+      // Refused, changing nothing: a mistyped flag, --release with no ids, ids without --release.
+      for (const argv of [["--relase"], ["--release"], [noteRow]]) {
+        out.length = 0;
+        expect(await stuck.runStuckQueuedRequestReportCli(argv, io)).toBe(1);
+        expect((await readRow(noteRow)).status).toBe("PENDING");
+      }
+      expect(out.join("\n")).toMatch(/only with --release/);
 
       out.length = 0;
-      expect(await stuck.runStuckQueuedRequestReportCli(["--release"], io)).toBe(0);
-      expect(out.join("\n")).toMatch(/Released \d+ row\(s\) to FAILED/);
+      expect(await stuck.runStuckQueuedRequestReportCli(["--release"], io)).toBe(1);
+      expect(out.join("\n")).toMatch(/needs the ids of the rows you reviewed.*--release <id> <id>/);
+
+      // A different list is refused and named.
+      out.length = 0;
+      expect(await stuck.runStuckQueuedRequestReportCli(["--release", "not-a-row"], io)).toBe(1);
+      expect(out.join("\n")).toContain(`not reviewed: ${noteRow}`);
+      expect(out.join("\n")).toContain("no longer stuck: not-a-row");
+      expect((await readRow(noteRow)).status).toBe("PENDING");
+
+      // The printed command, as copied.
+      out.length = 0;
+      expect(await stuck.runStuckQueuedRequestReportCli(printedArgs, io)).toBe(0);
+      expect(out.join("\n")).toMatch(/Released 1 row\(s\) to FAILED/);
       expect((await readRow(noteRow)).status).toBe("FAILED");
     });
   },
