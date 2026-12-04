@@ -6,7 +6,7 @@
  * out of the form (#5628).
  */
 import { prisma } from "@/lib/prisma";
-import { FLAT_KEY } from "@/lib/xero-hut-fee-cell-key";
+import { formatHutFeeKey } from "@/lib/xero-hut-fee-cell-key";
 
 type ItemCodeMappingRow = {
   category: string;
@@ -32,7 +32,6 @@ const ITEM_CODE_MAPPING_SELECT = {
   amountCents: true,
 } as const;
 
-
 /**
  * Serialise DB rows into the response shape. Hut fees are keyed by membership
  * type (#1930, E4); `membershipTypeId`-less HUT_FEE rows are hidden. The #2130
@@ -50,8 +49,9 @@ function buildResponseBody(rows: ItemCodeMappingRow[]) {
       row.seasonType &&
       row.itemCode
     ) {
-      const key = `${row.membershipTypeId}_${row.seasonType}_${row.ageTier ?? FLAT_KEY}`;
-      hutFees[key] = { itemCode: row.itemCode };
+      hutFees[formatHutFeeKey(row.membershipTypeId, row.seasonType, row.ageTier)] = {
+        itemCode: row.itemCode,
+      };
     } else if (row.category === "JOINING_FEE" && row.entranceFeeCategory) {
       entranceFees[row.entranceFeeCategory] = {
         itemCode: row.itemCode ?? null,

@@ -9,11 +9,12 @@
  */
 
 import { selectTypesRequiringHutRates } from "@/lib/membership-type-rate-coverage";
-import { parseHutFeeKey } from "@/lib/xero-hut-fee-cell-key";
+import { FLAT_KEY, SEASON_TYPES, formatHutFeeKey, parseHutFeeKey } from "@/lib/xero-hut-fee-cell-key";
 import type { HutFeeMap } from "./types";
 
-export const HUT_FEE_FLAT_KEY = "FLAT";
-export const HUT_FEE_SEASON_TYPES = ["WINTER", "SUMMER"] as const;
+// The key format and its parts have one home, shared with the mappings route.
+export const HUT_FEE_FLAT_KEY = FLAT_KEY;
+export const HUT_FEE_SEASON_TYPES = SEASON_TYPES;
 
 export type HutFeeSeasonType = (typeof HUT_FEE_SEASON_TYPES)[number];
 
@@ -31,7 +32,7 @@ export function hutFeeCellKey(
   seasonType: HutFeeSeasonType,
   ageTier: string | typeof HUT_FEE_FLAT_KEY,
 ): string {
-  return `${membershipTypeId}_${seasonType}_${ageTier}`;
+  return formatHutFeeKey(membershipTypeId, seasonType, ageTier);
 }
 
 /**

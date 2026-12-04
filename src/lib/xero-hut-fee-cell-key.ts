@@ -5,7 +5,7 @@
  */
 
 export const AGE_TIERS = ["INFANT", "CHILD", "YOUTH", "ADULT"] as const;
-const SEASON_TYPES = ["WINTER", "SUMMER"] as const;
+export const SEASON_TYPES = ["WINTER", "SUMMER"] as const;
 export const FLAT_KEY = "FLAT";
 
 type AgeTierValue = (typeof AGE_TIERS)[number];
@@ -43,4 +43,13 @@ export function parseHutFeeKey(compositeKey: string): HutFeeKeyParts | null {
     seasonType: seasonTypeStr as SeasonTypeValue,
     ageTier: tierStr === FLAT_KEY ? null : (tierStr as AgeTierValue),
   };
+}
+
+/** Build the cell key the parser above reads back; `ageTier` null is the FLAT cell. */
+export function formatHutFeeKey(
+  membershipTypeId: string,
+  seasonType: string,
+  ageTier: string | null,
+): string {
+  return `${membershipTypeId}_${seasonType}_${ageTier ?? FLAT_KEY}`;
 }
