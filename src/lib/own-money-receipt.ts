@@ -28,6 +28,8 @@ import { MemberCreditValidationError } from "@/lib/policies/member-credit";
 import { prisma } from "@/lib/prisma";
 import { XeroAppliedCreditOperationBusyError } from "@/lib/xero-applied-credit-operation-serialization";
 import { getResolvedAccountMapping } from "@/lib/xero-mappings";
+import { readClubTimeZoneThrough } from "@/lib/club-time-zone-runtime";
+import { xeroDocumentDateForClubToday } from "@/lib/xero-provider-dates";
 import { buildXeroIdempotencyKey, startXeroSyncOperation } from "@/lib/xero-sync";
 
 /** A positive lot approved from a receipt request that has no overpayment yet. */
@@ -119,38 +121,37 @@ export async function assertNoIdenticalPendingReceiptRequest(
 
 /**
  * Queue the receipt for an approved lot, in the approval's transaction, after
- * its PENDING -> APPROVED claim. The key is the lot, its cents and the code:
- * the operation's identity, sent on every attempt.
+ * its PENDING -> APPROVED claim and under the member's key. Frozen here: the
+ * account's code read before the transaction, the member's linked contact and
+ * the club's date. The key is the lot, its cents and the code: the
+ * operation's identity, sent on every attempt.
  */
 export async function enqueueOwnMoneyOverpayment(
   tx: Prisma.TransactionClient,
-  receipt: {
-    memberCreditId: string;
-    amountCents: number;
-    receiptAccount: OwnMoneyReceiptAccount;
-    bankAccountCode: string;
-    receivedOn: string;
-    approvedContactId: string | null;
-  },
+  lot: { memberCreditId: string; memberId: string; amountCents: number; ownMoneyReceiptAccount: OwnMoneyReceiptAccount | null },
+  receipt: ReceiptReading,
 ): Promise<void> {
-  const idempotencyKey = buildXeroIdempotencyKey(
-    "member-credit",
-    receipt.memberCreditId,
-    "own-money-overpayment",
-    receipt.amountCents,
-    receipt.bankAccountCode,
-    "v1",
-  );
+  if (lot.ownMoneyReceiptAccount !== receipt.account) throw new MemberCreditValidationError("This request changed while it was being approved. Nothing was changed; try again.");
+  const member = await tx.member.findUnique({ where: { id: lot.memberId }, select: { xeroContactId: true } });
+  const payload = buildOwnMoneyOverpaymentPayload({
+    memberCreditId: lot.memberCreditId,
+    amountCents: lot.amountCents,
+    receiptAccount: receipt.account,
+    bankAccountCode: receipt.bankAccountCode,
+    receivedOn: xeroDocumentDateForClubToday(await readClubTimeZoneThrough(tx)),
+    approvedContactId: member?.xeroContactId ?? null,
+  });
+  const idempotencyKey = buildXeroIdempotencyKey("member-credit", payload.memberCreditId, "own-money-overpayment", payload.amountCents, payload.bankAccountCode, "v1");
   await startXeroSyncOperation({
     direction: "OUTBOUND",
     entityType: "BANK_TRANSACTION",
     operationType: "CREATE",
     localModel: "MemberCredit",
-    localId: receipt.memberCreditId,
+    localId: payload.memberCreditId,
     status: "PENDING",
     idempotencyKey,
     correlationKey: idempotencyKey,
-    requestPayload: buildOwnMoneyOverpaymentPayload(receipt),
+    requestPayload: payload,
     store: tx,
   });
 }

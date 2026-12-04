@@ -21,25 +21,9 @@ import logger from "@/lib/logger";
 import { formatCents } from "@/lib/utils";
 import { clubFormatValues } from "@/lib/club-format-server";
 import type { ClubFormat } from "@/lib/club-format";
-import {
-  adjustmentAwaitsAccount,
-  adjustmentIsLegacyOwnMoneyGrant,
-  adminCreditGrantAuditClause,
-  GRANT_ACCOUNT_MISSING_MESSAGE,
-  LEGACY_OWN_MONEY_GRANT_MESSAGE,
-  ownMoneyReceiptAuditClause,
-  type OwnMoneyReceiptStatus,
-} from "@/lib/admin-credit-grant-account";
+import { adjustmentAwaitsAccount, adjustmentIsLegacyOwnMoneyGrant, adminCreditGrantAuditClause, GRANT_ACCOUNT_MISSING_MESSAGE, LEGACY_OWN_MONEY_GRANT_MESSAGE, ownMoneyReceiptAuditClause, type OwnMoneyReceiptStatus } from "@/lib/admin-credit-grant-account";
 import { enqueueAdminGrantCreditNote } from "@/lib/admin-grant-credit-note";
-import {
-  assertNoIdenticalPendingReceiptRequest,
-  enqueueOwnMoneyOverpayment,
-  ownMoneyReceiptStatuses,
-  readReceiptBeforeApproval,
-  resolveOwnMoneyReceiptAccountCode,
-} from "@/lib/own-money-receipt";
-import { readClubTimeZoneThrough } from "@/lib/club-time-zone-runtime";
-import { xeroDocumentDateForClubToday } from "@/lib/xero-provider-dates";
+import { assertNoIdenticalPendingReceiptRequest, enqueueOwnMoneyOverpayment, ownMoneyReceiptStatuses, readReceiptBeforeApproval, resolveOwnMoneyReceiptAccountCode } from "@/lib/own-money-receipt";
 import { assertConversionApprovable, assertConversionRequestable, conversionAuditClause, readConversionBeforeApproval } from "@/lib/xero-cash-credit-conversion";
 import { buildXeroIdempotencyKey, startXeroSyncOperation } from "@/lib/xero-sync";
 import { XERO_OUTBOX_APPLIED_CREDIT_DEALLOCATION_TYPE } from "@/lib/xero-operation-outbox-payload";
@@ -1207,17 +1191,7 @@ export async function reviewAdminAdjustmentRequest(
     }
 
     // #5527 (F1): the lot and its receipt in one transaction; the lot cannot be spent until Xero has the receipt.
-    if (request.amountCents > 0 && request.ownMoneyReceiptAccount && receipt) {
-      const member = await tx.member.findUnique({ where: { id: request.memberId }, select: { xeroContactId: true } });
-      await enqueueOwnMoneyOverpayment(tx, {
-        memberCreditId: credit.id,
-        amountCents: request.amountCents,
-        receiptAccount: request.ownMoneyReceiptAccount,
-        bankAccountCode: receipt.bankAccountCode,
-        receivedOn: xeroDocumentDateForClubToday(await readClubTimeZoneThrough(tx)),
-        approvedContactId: member?.xeroContactId ?? null,
-      });
-    }
+    if (request.amountCents > 0 && receipt) await enqueueOwnMoneyOverpayment(tx, { ...request, memberCreditId: credit.id }, receipt);
 
     if (!correctionId) await createAuditLog(
       {

@@ -11,15 +11,10 @@ import { FieldHint, useFieldHint } from "@/components/ui/field-hint"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { MoneyInput } from "@/components/ui/money-input"
-import { Radio } from "@/components/ui/radio"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import {
-  ADMIN_CREDIT_GRANT_ACCOUNTS,
   adjustmentApprovalBlock,
   adjustmentSourceLabel,
-  adminCreditGrantAccountLabel,
-  OWN_MONEY_RECEIPT_ACCOUNT_LABEL,
-  OWN_MONEY_RECEIPT_ACCOUNTS,
   OWN_MONEY_RECEIPT_STATUS_LABEL,
   type AdminCreditGrantAccount,
   type OwnMoneyReceiptAccount,
@@ -37,6 +32,7 @@ import type {
   PendingCreditDeductionCorrectionItem,
 } from "../_types"
 import { PendingCreditCorrections } from "./pending-credit-corrections"
+import { GrantAccountChoice, OwnMoneyReceiptChoice } from "./credit-grant-account-choice"
 
 interface MemberCreditCardProps {
   creditBalance: number
@@ -170,59 +166,9 @@ export function MemberCreditCard({
                 />
               </div>
             </div>
-            {asksForAccount && (
-              <fieldset className="space-y-2">
-                <legend className="text-sm font-medium">Xero account</legend>
-                {ADMIN_CREDIT_GRANT_ACCOUNTS.map((account) => (
-                  <label
-                    key={account}
-                    htmlFor={`adj-grant-account-${account}`}
-                    className="flex items-start gap-2 text-sm"
-                  >
-                    <Radio
-                      id={`adj-grant-account-${account}`}
-                      name="adj-grant-account"
-                      className="mt-0.5"
-                      value={account}
-                      checked={grantAccount === account}
-                      onChange={() => setGrantAccount(account)}
-                    />
-                    <span>{adminCreditGrantAccountLabel(account)}</span>
-                  </label>
-                ))}
-              </fieldset>
-            )}
+            {asksForAccount && <GrantAccountChoice value={grantAccount} onChange={setGrantAccount} />}
             {asksForReceipt && (
-              <fieldset className="space-y-2" aria-describedby="adj-receipt-account-hint">
-                <legend className="text-sm font-medium">Where did the money arrive?</legend>
-                {OWN_MONEY_RECEIPT_ACCOUNTS.map((account) => {
-                  const code = ownMoneyReceiptAccounts[account]
-                  return (
-                    <label
-                      key={account}
-                      htmlFor={`adj-receipt-account-${account}`}
-                      className={`flex items-start gap-2 text-sm ${code ? "" : "text-muted-foreground"}`}
-                    >
-                      <Radio
-                        id={`adj-receipt-account-${account}`}
-                        name="adj-receipt-account"
-                        className="mt-0.5"
-                        value={account}
-                        disabled={!code}
-                        checked={receiptAccount === account}
-                        onChange={() => setReceiptAccount(account)}
-                      />
-                      <span>
-                        {OWN_MONEY_RECEIPT_ACCOUNT_LABEL[account]}
-                        {code ? ` (Xero account ${code})` : " (not available: no Xero account is mapped for it)"}
-                      </span>
-                    </label>
-                  )
-                })}
-                <p id="adj-receipt-account-hint" className="text-xs text-muted-foreground">
-                  On approval the app records this money in Xero as an overpayment received into that account; no credit note is raised. The treasurer then matches the bank line to it and never creates a second one. If Xero already shows this money as an overpayment or prepayment, do not use this: convert it from Xero Unallocated Payments instead.
-                </p>
-              </fieldset>
+              <OwnMoneyReceiptChoice value={receiptAccount} onChange={setReceiptAccount} accountCodes={ownMoneyReceiptAccounts} />
             )}
             <p className="text-xs text-muted-foreground">
               A different admin must approve this request before the member&apos;s credit balance changes.
