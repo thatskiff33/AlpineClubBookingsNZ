@@ -27,6 +27,7 @@ import { buildOwnMoneyOverpaymentPayload, XERO_OUTBOX_OWN_MONEY_OVERPAYMENT_TYPE
 import { MemberCreditValidationError } from "@/lib/policies/member-credit";
 import { prisma } from "@/lib/prisma";
 import { XeroAppliedCreditOperationBusyError } from "@/lib/xero-applied-credit-operation-serialization";
+import { ADMIN_GRANT_NOTE_AWAITING_RETRY_CODE } from "@/lib/xero-operation-error-codes";
 import { getResolvedAccountMapping } from "@/lib/xero-mappings";
 import { readClubTimeZoneThrough } from "@/lib/club-time-zone-runtime";
 import { xeroDocumentDateForClubToday } from "@/lib/xero-provider-dates";
@@ -187,15 +188,26 @@ export async function assertNoPendingReceiptLots(
  * is stamped the plan spends it from its overpayment instead.
  */
 export async function assertPlannedLotsHaveReceipts(
-  tx: Pick<Prisma.TransactionClient, "memberCredit">,
+  tx: Pick<Prisma.TransactionClient, "memberCredit" | "xeroSyncOperation">,
   mintSlices: readonly { memberCreditId: string }[],
 ): Promise<void> {
   const waiting = await pendingReceiptLotIds(tx, [...new Set(mintSlices.map((slice) => slice.memberCreditId))]);
-  if (waiting.length > 0) {
+  if (waiting.length === 0) return;
+  // A receipt that needs finance can wait days: the scan spaces the booking's retries out, as a failed grant note's.
+  const stuck = await tx.xeroSyncOperation.findFirst({
+    where: { ...ownMoneyOverpaymentOperationWhere(waiting), status: { in: ["FAILED", "PARTIAL", "CANCELLED"] } },
+    select: { status: true },
+  });
+  if (stuck) {
     throw new XeroAppliedCreditOperationBusyError(
-      "This credit's Xero receipt is still being recorded. Allocation continues once the receipt is in Xero.",
+      "Retry the member's own money receipt for this credit before allocating it. A credit note in its place would record the money twice.",
+      stuck.status,
+      ADMIN_GRANT_NOTE_AWAITING_RETRY_CODE,
     );
   }
+  throw new XeroAppliedCreditOperationBusyError(
+    "This credit's Xero receipt is still being recorded. Allocation continues once the receipt is in Xero.",
+  );
 }
 
 /** The receipt operations of these lots, any status: the officer screens show where each stands. */
