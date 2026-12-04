@@ -41,7 +41,7 @@ vi.mock("@/lib/prisma", () => ({
 // are fixed, with a club and lodge name that differ from the defaults so the
 // rewrite has something to replace.
 vi.mock("@/lib/email-message-settings", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@/lib/email-message-settings")>();
+  const actual = (await importOriginal()) as typeof import("@/lib/email-message-settings");
   const settings = async () => ({
     ...actual.normalizeEmailMessageSettings(null),
     clubName: "Ridge Club",
@@ -57,7 +57,7 @@ vi.mock("@/lib/email-message-settings", async (importOriginal) => {
 });
 
 vi.mock("@/lib/email-theme", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/email-theme")>()),
+  ...((await importOriginal()) as typeof import("@/lib/email-theme")),
   ensureEmailPaletteReady: async () => ({ source: "club-theme" as const }),
   renderEmailHtml: async <T,>(build: () => T) => build(),
 }));
@@ -68,7 +68,7 @@ vi.mock("@/lib/email-suppression", () => ({
 }));
 
 vi.mock("@/lib/email/internal", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/email/internal")>()),
+  ...((await importOriginal()) as typeof import("@/lib/email/internal")),
   getEmailTransporter: () => ({
     transporter: { sendMail: mocks.sendMail },
     modeLabel: "test",
@@ -90,7 +90,7 @@ vi.mock("@/lib/booking-confirmation-credit", () => ({
 }));
 
 vi.mock("@/lib/booking-email-authority", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/booking-email-authority")>()),
+  ...((await importOriginal()) as typeof import("@/lib/booking-email-authority")),
   resolveBookingEmailLink: mocks.resolveBookingEmailLink,
 }));
 
