@@ -42,12 +42,14 @@ function documentAmount(cents: number, row: QueueRow, format: ClubFormat) {
 
 /**
  * The "Open contact in Xero" link's accessible name (#5359): its visible text
- * first (WCAG 2.5.3), then what the row itself shows, and the new tab.
+ * first (WCAG 2.5.3), then what the row itself shows (the balance as the row
+ * shows it keeps two links for the same date and member apart), and the new tab.
  */
 function contactLinkName(row: QueueRow, format: ClubFormat) {
   const date = formatStayDateOrNull(row.documentDate, format);
   const document = `${KIND_LABEL[row.kind].toLowerCase()}${date ? ` of ${date}` : " with no date"}`;
-  return `Open contact in Xero for ${document}, ${row.member ? row.member.name : "no member linked"} (opens in a new tab)`;
+  const balance = documentAmount(row.remainingCents, row, format);
+  return `Open contact in Xero for ${document}, balance ${balance}, ${row.member ? row.member.name : "no member linked"} (opens in a new tab)`;
 }
 
 /**

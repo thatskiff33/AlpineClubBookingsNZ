@@ -67,12 +67,27 @@ describe("XeroUnallocatedPaymentsPage", () => {
     // The date as the row's Date column shows it, in the club's date format.
     const date = within(first!).getAllByRole("cell")[1]!.textContent;
     expect(date).toMatch(/20.*2026/);
-    const linked = within(first!).getByRole("link", { name: `Open contact in Xero for overpayment of ${date}, Cash Credit (opens in a new tab)` });
+    // The balance as the row's Balance column shows it.
+    const balance = within(first!).getByText(/123\.45/).textContent;
+    const linked = within(first!).getByRole("link", { name: `Open contact in Xero for overpayment of ${date}, balance ${balance}, Cash Credit (opens in a new tab)` });
     expect(linked).toHaveAttribute("href", expect.stringContaining("contact-1"));
     expect(linked).toHaveAttribute("target", "_blank");
-    const unlinked = within(second!).getByRole("link", { name: "Open contact in Xero for prepayment with no date, no member linked (opens in a new tab)" });
+    // Intl may space the code with a no-break space, so the expected name takes the row's own text.
+    const foreign = within(second!).getByText("AUD 50.00").textContent;
+    expect(foreign?.replace(/\s/g, " ")).toBe("AUD 50.00");
+    const unlinked = within(second!).getByRole("link", { name: `Open contact in Xero for prepayment with no date, balance ${foreign}, no member linked (opens in a new tab)` });
     expect(unlinked).toHaveAttribute("href", expect.stringContaining("contact-2"));
     for (const link of [linked, unlinked]) expect(link.getAttribute("aria-label")).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-/);
+  });
+
+  it("gives two documents of the same kind, date and member distinct link names", async () => {
+    const twin = { ...QUEUE, rows: [QUEUE.rows[0]!, { ...QUEUE.rows[0]!, id: "a2", xeroDocumentId: "9d0b3f7e-2c41-4a8e-b6d5-1e7f0a9c3b28", remainingCents: 4_500 }] };
+    fetchMock.mockImplementation(async (url: string) => (url === "/api/admin/xero/organisation" ? json(200, { shortCode: null }) : json(200, twin)));
+    render(<XeroUnallocatedPaymentsPage />);
+    await screen.findAllByText("Cash Credit");
+    const names = screen.getAllByRole("link", { name: /^Open contact in Xero for/ }).map((link) => link.getAttribute("aria-label"));
+    expect(names).toHaveLength(2);
+    expect(new Set(names).size).toBe(2);
   });
 
   it("shows a currency code it cannot format as written, before the plain amount", async () => {
