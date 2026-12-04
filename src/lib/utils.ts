@@ -53,9 +53,11 @@ export function formatCents(cents: number, format: ClubFormat): string {
 
 /**
  * `formatCents` with the currency's ISO code in place of its symbol (`zł` ->
- * `PLN`, `₹` -> `INR`), in the club's locale (#5066). Only for a surface that
+ * `PLN`, `₹` -> `INR`), in the club's locale (#5066). For a surface that
  * cannot draw the symbol — the generated invoice PDF falls back to it when a
- * formatted amount has a character its font lacks.
+ * formatted amount has a character its font lacks — and for an amount in a
+ * currency other than the club's, where a symbol would read as the club's own
+ * (#5359, the Xero unallocated payments queue).
  */
 export function formatCentsWithCurrencyCode(cents: number, format: ClubFormat): string {
   return clubMoneyFormatter(format, "centsCode").format((cents === 0 ? 0 : cents) / 100);

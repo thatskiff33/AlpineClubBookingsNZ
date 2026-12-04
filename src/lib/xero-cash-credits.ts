@@ -67,8 +67,15 @@ export class XeroCashCreditReadError extends Error {
   }
 }
 
-export class XeroCashCreditSnapshotError extends Error {}
-export class XeroCashCreditStoredListError extends Error {}
+/** #5359: the snapshot transaction failed once begun; whether it committed is unknown. */
+export class XeroCashCreditSnapshotError extends Error {
+  override name = "XeroCashCreditSnapshotError";
+}
+
+/** #5359: the stored list a multi-page read checks could not be read; nothing was written. */
+export class XeroCashCreditStoredListError extends Error {
+  override name = "XeroCashCreditStoredListError";
+}
 
 /** One open document as the snapshot stores it. */
 export interface XeroCashCreditDocument {
