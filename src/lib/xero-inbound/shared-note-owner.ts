@@ -42,7 +42,7 @@
  * bookings, and no way for a booking that has an edit's note to lose its
  * payment: the last rule covers the shapes only hand edits make.
  */
-import type { Prisma } from "@prisma/client";
+import { PaymentSource, type Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { COUNTED_NOTE_ROLES, countedNoteRowsCount, type CountedNoteRow } from "@/lib/xero-account-credit-note-reading";
 import { MODIFICATION_CREDIT_NOTE_ROLE } from "@/lib/xero-booking-credit-note-link-roles";
@@ -53,6 +53,9 @@ import { getRefundContributionCentsFromCreditNoteMetadata } from "./amounts";
 import { paymentsOfInvoices } from "./bank-transfer-payment-of-invoice";
 
 type Store = Pick<Prisma.TransactionClient, "xeroObjectLink" | "bookingModification" | "payment">;
+
+/** The invoice an allocation link records. */
+const invoiceOf = (link: { metadata: unknown }) => readString(asRecord(link.metadata)?.invoiceId);
 
 /**
  * What a payment's own rows for one note count, or null when they count
@@ -218,9 +221,7 @@ export async function readNoteOwners(creditNoteIds: readonly string[], store: St
  * Reads only; no lock.
  */
 export async function anchorDecisionOfSync(creditNoteId: string, anchorPaymentId: string, store: Store): Promise<"recount" | "follow-spills" | "none"> {
-  const allocations = await readNoteAllocationLinks([creditNoteId], store, { includeInactive: true });
-  const invoiceOf = (link: { metadata: unknown }) => readString(asRecord(link.metadata)?.invoiceId);
-  const named = await paymentsOfInvoices(allocations.flatMap((link) => invoiceOf(link) ?? []), store, { decisionInvoiceOnly: false });
+  const { allocations, named } = await readNoteAllocationPayments([creditNoteId], store, { includeInactive: true, decisionInvoiceOnly: false });
   const paymentsNamed = allocations.flatMap((link) => {
     const paymentId = named.get(invoiceOf(link) ?? "");
     return paymentId === undefined ? [] : [{ paymentId, active: link.active }];
@@ -275,17 +276,36 @@ export async function readNoteAllocationLinks(
 }
 
 /**
- * #5562: the payments that would count a cent of this note's allocations
- * (`paymentsOfInvoices`, decision invoice only: a card payment's own invoice,
- * or the invoice a bank transfer's total reads), through every allocation link
- * the note has, on or off: a cancelled reading's removal reads them after
- * turning its links off, and a retried sync after that removal committed. In
- * invoice order. Read on the caller's client; no lock.
+ * These notes' allocation links (`readNoteAllocationLinks`) and the payment
+ * each one's invoice names (`paymentsOfInvoices`), keyed by invoice id.
  */
-export async function readPaymentsCountingNoteAllocations(creditNoteId: string, store: Store): Promise<string[]> {
-  const allocations = await readNoteAllocationLinks([creditNoteId], store, { includeInactive: true });
-  const named = await paymentsOfInvoices(allocations.flatMap((link) => readString(asRecord(link.metadata)?.invoiceId) ?? []), store, { decisionInvoiceOnly: true });
-  return [...new Set(named.values())];
+async function readNoteAllocationPayments(
+  creditNoteIds: readonly string[],
+  store: Store,
+  options: { includeInactive: boolean; decisionInvoiceOnly: boolean },
+) {
+  const allocations = await readNoteAllocationLinks(creditNoteIds, store, { includeInactive: options.includeInactive });
+  const named = await paymentsOfInvoices(allocations.flatMap((link) => invoiceOf(link) ?? []), store, { decisionInvoiceOnly: options.decisionInvoiceOnly });
+  return { allocations, named };
+}
+
+/**
+ * #5562: the card payments (any source but internet banking) that would count
+ * a cent of this note's allocations (`paymentsOfInvoices`, decision invoice
+ * only: a card payment's own invoice), through every allocation link the note
+ * has, on or off: a cancelled reading's removal reads them after turning its
+ * links off, and a retried sync after that removal committed. A bank transfer
+ * is left out: the removal decides it under its row while its link is still
+ * on, so a retry that finds its link off recounts it no more than before
+ * (#4449). In invoice order. Read on the caller's client; no lock.
+ */
+export async function readCardPaymentsCountingNoteAllocations(creditNoteId: string, store: Store): Promise<string[]> {
+  const { named } = await readNoteAllocationPayments([creditNoteId], store, { includeInactive: true, decisionInvoiceOnly: true });
+  const paymentIds = [...new Set(named.values())];
+  if (paymentIds.length === 0) return [];
+  const cards = await store.payment.findMany({ where: { id: { in: paymentIds }, source: { not: PaymentSource.INTERNET_BANKING } }, select: { id: true } });
+  const cardIds = new Set(cards.map((payment) => payment.id));
+  return paymentIds.filter((paymentId) => cardIds.has(paymentId));
 }
 
 /**
@@ -303,9 +323,7 @@ export async function readPaymentsReachedByNotes(creditNoteIds: readonly string[
     where: { localModel: "Payment", xeroObjectType: "CREDIT_NOTE", xeroObjectId: { in: noteIds }, role: { in: [...COUNTED_NOTE_ROLES] } },
     select: { localId: true },
   });
-  const allocations = await readNoteAllocationLinks(noteIds, prisma);
-  const invoiceIds = allocations.flatMap((link) => readString(asRecord(link.metadata)?.invoiceId) ?? []);
-  const named = await paymentsOfInvoices(invoiceIds, prisma, { decisionInvoiceOnly: false });
+  const { named } = await readNoteAllocationPayments(noteIds, prisma, { includeInactive: false, decisionInvoiceOnly: false });
   return {
     anchorPaymentIds: [...new Set([...owners.values()].flatMap((owner) => (owner.anchorPaymentId ? [owner.anchorPaymentId] : [])))],
     directPaymentIds: [...new Set(directRows.map((row) => row.localId))],

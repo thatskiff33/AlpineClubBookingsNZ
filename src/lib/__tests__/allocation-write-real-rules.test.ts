@@ -110,7 +110,7 @@ describe("the allocation write and its removal through the real floor and status
         priorSnapshots: [],
         listedInvoiceIds: new Set(),
       }),
-    ).resolves.toEqual({ retired: 1, decidedPaymentIds: ["pay-1"], allocatedPaymentIds: [] });
+    ).resolves.toEqual({ retired: 1, decidedPaymentIds: ["pay-1"], cardPaymentIds: [] });
 
     expect(updateMany).toHaveBeenCalledWith({
       where: { id: "pay-1", status: "PARTIALLY_REFUNDED", refundedAmountCents: 3_000, updatedAt: STORED_AT },

@@ -65,7 +65,7 @@ vi.mock("@/lib/xero-inbound/retire-unlisted-credit-note-allocations", () => ({
   creditNoteAllocationSnapshotStamp: () => ({}),
   directRecountPaymentIds: ({ linkedPaymentIds }: { linkedPaymentIds: string[] }) => [...new Set(linkedPaymentIds)],
   readStoredCreditNoteSnapshots: async () => [],
-  retireUnlistedCreditNoteAllocations: async () => ({ retired: 0, decidedPaymentIds: [], allocatedPaymentIds: [] }),
+  retireUnlistedCreditNoteAllocations: async () => ({ retired: 0, decidedPaymentIds: [], cardPaymentIds: [] }),
   withHeldFloorAlerts: async (run: (held: { alerts: unknown[]; recountedPaymentIds?: Set<string> }) => unknown) => run({ alerts: [] }),
   writeCurrentCreditNoteAllocations: async () => undefined,
 }));

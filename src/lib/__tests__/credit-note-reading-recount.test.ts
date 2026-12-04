@@ -22,7 +22,7 @@ vi.mock("@/lib/xero-inbound/retire-unlisted-credit-note-allocations", () => ({
   // The removal decided the anchor's bank payment under its row and held its floor alert.
   retireUnlistedCreditNoteAllocations: async (input: { heldFloorAlerts: unknown[] }) => {
     input.heldFloorAlerts.push({ paymentId: "pay-a" });
-    return { retired: 1, decidedPaymentIds: ["pay-a"], allocatedPaymentIds: [] };
+    return { retired: 1, decidedPaymentIds: ["pay-a"], cardPaymentIds: [] };
   },
   directRecountPaymentIds: (input: { linkedPaymentIds: readonly string[] }) => [...input.linkedPaymentIds],
 }));
