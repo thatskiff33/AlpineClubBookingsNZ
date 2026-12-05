@@ -72,6 +72,8 @@ export function isDisputeLossHandBack(task: HandBackFacts): boolean {
 /** A task on the same payment, as the once-only allocation reads it: any status, its amounts and its age. */
 export type PaymentHandBackTask = HandBackFacts & {
   id: string; paymentId: string | null; status: string; createdAt: Date; amountCents: number | null; raisedAmountCents: number | null;
+  /** #5355: what a four-way dismissal recorded; absent or null on every other row. */
+  dismissalOutcome?: ManualRefundTaskDismissalOutcome | null;
 };
 
 /** What the dispute rules read for one task: the disputes on its booking and every task on its payment. */
@@ -81,11 +83,12 @@ export const NO_HAND_BACK_DISPUTES: HandBackDisputeContext = { disputes: [], pay
 /**
  * Lost cents one task has already taken off what the club owes: a dismissed one all it was raised for (the documented
  * step after a lost dispute was always to dismiss it, #5061), any other its reductions (raised less still owed, the
- * only change these tasks' amounts take).
+ * only change these tasks' amounts take). #5355: a four-way dismissal (`dismissalOutcome` set: the member declined it,
+ * or it was raised in error) was never a lost dispute's, so it took only its reductions.
  */
-export function lossAppliedByTask(task: Pick<PaymentHandBackTask, "status" | "amountCents" | "raisedAmountCents">): number {
+export function lossAppliedByTask(task: Pick<PaymentHandBackTask, "status" | "amountCents" | "raisedAmountCents" | "dismissalOutcome">): number {
   const raised = handBackRaisedCents(task);
-  return task.status === "DISMISSED" ? raised : Math.max(0, raised - (task.amountCents ?? 0));
+  return task.status === "DISMISSED" && !task.dismissalOutcome ? raised : Math.max(0, raised - (task.amountCents ?? 0));
 }
 
 /** What a task was raised for: a legacy row with no `raisedAmountCents` was never reduced, so its amount. */
@@ -126,7 +129,8 @@ export async function readPaymentHandBackTasks(db: Pick<Prisma.TransactionClient
   if (paymentIds.length === 0) return [];
   return db.manualRefundTask.findMany({
     where: { paymentId: { in: [...paymentIds] } },
-    select: { id: true, paymentId: true, status: true, createdAt: true, amountCents: true, raisedAmountCents: true, kind: true, occurrenceKey: true, partPaymentReviewPaymentId: true, reason: true },
+    select: { id: true, paymentId: true, status: true, createdAt: true, amountCents: true, raisedAmountCents: true, kind: true, occurrenceKey: true, partPaymentReviewPaymentId: true, reason: true,
+      dismissalOutcome: true },
     orderBy: [{ createdAt: "asc" }, { id: "asc" }],
   });
 }
