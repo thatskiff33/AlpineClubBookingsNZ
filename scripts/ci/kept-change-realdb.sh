@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Disposable, loopback-only PostgreSQL proof for #4324, #3403, #4930, #4069, #5239, #5298, #5297, #5391, #4910, #5419, #5517, #5204, #5268, #5290, #5470, #5466, #5562, #5346 and #5628 in Sekreton.
+# Disposable, loopback-only PostgreSQL proof for #4324, #3403, #4930, #4069, #5239, #5298, #5297, #5391, #4910, #5419, #5517, #5204, #5268, #5290, #5470, #5466, #5562, #5346, #5628 and #5355 in Sekreton.
 set -euo pipefail
 
 # The cluster start lives in one sourced helper (INV-SSOT); it sets pg_dir,
@@ -87,6 +87,10 @@ files=(
   src/lib/__tests__/saved-card-claim-recovery.realdb.test.ts
   # #5628: a deleted or merged membership type's Xero item codes go with it.
   src/lib/__tests__/membership-type-xero-item-codes.realdb.test.ts
+  # #5355: the four-way Dismiss of a bank or cash hand-back: each answer, reopen, netting and races.
+  src/lib/__tests__/hand-back-dismiss-reasons.realdb.test.ts
+  # #5355: the hand-back suites whose dismissal now needs a reason.
+  src/lib/__tests__/member-money-hand-backs.realdb.test.ts
 )
 # An explicit report plus the existing validator rejects green describe.skip.
 pnpm exec vitest run --maxWorkers=1 --reporter=json --outputFile="$race_dir/report.json" "${files[@]}"
