@@ -45,7 +45,9 @@ describe("a member's own money receipt is never marked resolved in Xero (#5527)"
     await expect(resolvePrecheckRefusal({
       id: "operation", status: "PARTIAL", startedAt: null, queueType: "OWN_MONEY_OVERPAYMENT", requestPayload: {},
       correlationKey: null, entityType: "BANK_TRANSACTION", operationType: "CREATE", lastErrorCode: null, manuallyResolvedAt: null, xeroObjectId: null,
-    })).resolves.toMatch(/cannot be marked resolved.*retry it\. Never create a second receipt/);
+    })).resolves.toBe(
+      "A receipt for a member’s own money cannot be marked resolved. Retry after fixing it in Xero. If no live receipt remains, record the receipt again here, or withdraw wholly unspent credit for money that never arrived. Never create a second receipt by hand.",
+    );
   });
 });
 
