@@ -366,15 +366,21 @@ describe("describeTerminalSavedCardChargeFailure (#3268)", () => {
     expect(text).toContain("Stripe's own message was not kept for this delayed alert (code card_declined, decline stolen_card).");
   });
 
-  it("says the booking is stuck confirmed-unpaid when the claim release itself failed, never 'stays pending'", () => {
+  it("says the booking is stuck confirmed-unpaid when the claim release itself failed, that the next run's recovery returns it, and asks for an administrator only if it does not", () => {
     const text = describeTerminalSavedCardChargeFailure(
       { reason: "payment_method_unusable", stripeCode: null, declineCode: null, message: INCIDENT_MESSAGE },
       { kind: "deferred" },
     );
+    expect(text).toBe(
+      "The saved card for this booking was found unusable: Stripe reported the saved card can no longer be charged. " +
+        "It has been removed from the booking. A separate email asks the owner to save a new card, unless this booking's emails are turned off; " +
+        'if that email does not reach them, officers are sent a "Booking email not sent" alert. ' +
+        "The booking could NOT be returned to pending after the failed charge and is still marked confirmed but unpaid, with no card on file. " +
+        "The next scheduled run should return it to pending; it will not be charged again until a card is saved. " +
+        "If it is still confirmed and unpaid after that run, it needs an administrator to correct it. " +
+        `Stripe said: "${INCIDENT_MESSAGE}".`,
+    );
     expect(text).not.toContain("stays pending");
-    expect(text).toContain("could NOT be returned to pending");
-    expect(text).toContain("still marked confirmed but unpaid");
-    expect(text).toContain("needs an administrator");
   });
 
   it.each([

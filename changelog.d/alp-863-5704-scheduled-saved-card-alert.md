@@ -1,1 +1,0 @@
-- **The admin alert for a saved card the scheduled run gives up on now says what actually happened to the booking (#5704).** If the booking was already paid or cancelled by the time the charge failed, the alert says so instead of saying the booking stays pending. Who gets the alert, and when, is unchanged.

@@ -117,7 +117,12 @@ export interface UnusableSavedCardFacts {
  * word it (`describeUnreleasedClaim`), so the alert never calls a paid or
  * cancelled booking pending. A deferred release leaves the booking CONFIRMED
  * and unpaid with no card: the routes' deferred notice promises a charge the
- * removed card cannot make, so the alert says that instead.
+ * removed card cannot make, so the alert says that instead. The marker stays,
+ * so the next run's `recoverStaleSavedCardClaims` hands it back and its pending
+ * pass takes the no-card path. The one exception is a payment aggregate an
+ * earlier committed release left PROCESSING, which recovery skips
+ * (`INV-PAY-158`); only then is an administrator needed, and the alert says so
+ * conditionally rather than reading the aggregate (wording only, #5704).
  *
  * #5433 PR 4: the owner's email is an owed notice of its own, so this alert
  * can go before it, or without it reaching the owner. It says what is true in
@@ -140,7 +145,7 @@ export function describeTerminalSavedCardChargeFailure(facts: UnusableSavedCardF
     (release.kind === "released"
       ? "The booking stays pending; no further automatic charge will be attempted until a card is saved. "
       : release.kind === "deferred"
-        ? "The booking could NOT be returned to pending after the failed charge and is still marked confirmed but unpaid, with no card on file — it needs an administrator to correct it. "
+        ? "The booking could NOT be returned to pending after the failed charge and is still marked confirmed but unpaid, with no card on file. The next scheduled run should return it to pending; it will not be charged again until a card is saved. If it is still confirmed and unpaid after that run, it needs an administrator to correct it. "
         : `${describeUnreleasedClaim(release)} `) +
     (facts.message !== null
       ? `Stripe said: "${facts.message}"${stripeDetail ? ` (${stripeDetail})` : ""}.`
