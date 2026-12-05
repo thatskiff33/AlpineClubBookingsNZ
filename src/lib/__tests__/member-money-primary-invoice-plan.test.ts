@@ -395,7 +395,7 @@ describe("the primary planner's output is unchanged by #5473's shared core", () 
         postedLegs: [leg("BOOKING_REVENUE", STAY, 20_000, { taxCode: null }), leg("FEE_REVENUE", "fee:a", 2500, { taxCode: null })] }))),
       conflict: recorded(planPrimaryBookingInvoice(golden({ postedLegs: [taxedLeg("BOOKING_REVENUE", STAY, 19_999), taxedLeg("FEE_REVENUE", "fee:a", 2500)] }))),
     };
-    expect(plans.on.lines.map((line) => (line as { taxAmount?: number }).taxAmount)).toEqual([10.44, 10.43, 5.22, 3.26]);
+    expect((plans.on.lines as Array<{ taxAmount?: number }>).map((line) => line.taxAmount)).toEqual([10.44, 10.43, 5.22, 3.26]);
     await expect(`${JSON.stringify(plans, null, 2)}\n`).toMatchFileSnapshot("./fixtures/primary-invoice-journal-tax.json");
   });
 });

@@ -377,7 +377,7 @@ describe("the journal's GST on a supplementary invoice (#5473)", () => {
   describe("confirmBilledSliceDocument", () => {
     const plan = () => planSupplementaryBookingInvoice(taxed());
     const replan = (lines: LineItem[]) => planSupplementaryBookingInvoice(taxed({ lines, taxOverrides: null }));
-    const stored = (lines: LineItem[]) => sanitizeForJson(lines) as LineItem[];
+    const stored = (lines: LineItem[]) => sanitizeForJson(lines) as unknown as LineItem[];
     /** Xero's own figure on each line, as a create without `TaxAmount` would come back. */
     const xeroOwn = (lines: LineItem[]) => lines.map((line) => ({ ...line, taxAmount: splitTaxInclusiveGross(Math.round((line.unitAmount ?? 0) * 100), treatment)!.taxCents / 100 }));
 
