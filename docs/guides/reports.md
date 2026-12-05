@@ -60,7 +60,11 @@ date-only lodge nights, interpreted in the club time zone.
    (by week)**, **Member vs Non-Member Guests**, and **Booking Status
    Breakdown**. The charts' date labels, and the revenue period column in the
    CSV, are written in the club's date format
-   ([Club Currency & Locale](club-format.md)).
+   ([Club Currency & Locale](club-format.md)). In the CSV that column comes
+   after **Period start (ISO)**: the first day of each period as a
+   `YYYY-MM-DD` date (the day itself, the Monday of the week, or the first of
+   the month), which is the same in every date format, so the table sorts and
+   imports into a spreadsheet or accounts package cleanly.
 
 ### Export
 

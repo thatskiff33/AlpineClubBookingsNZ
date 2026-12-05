@@ -139,6 +139,16 @@ async function seed(): Promise<void> {
 
 type SentCharge = { idempotencyKey: string; metadata: Record<string, string>; amountCents: number };
 
+function postCharge() {
+  return chargeRoute.POST(
+    new Request("http://localhost/api/payments/charge-saved-method", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ bookingId: BOOKING_ID }),
+    }) as never,
+  );
+}
+
 /**
  * The member presses "pay with my saved card"; Stripe takes the POST, but the
  * connection drops before its answer arrives, so the attempt row stays PENDING
@@ -151,13 +161,7 @@ async function chargeWithLostAnswer(): Promise<{ sent: SentCharge; attemptRowId:
     sent.push({ idempotencyKey: args.idempotencyKey!, metadata: { ...args.metadata }, amountCents: args.amountCents });
     throw Object.assign(new Error("socket hang up"), { code: "ECONNRESET" });
   };
-  const response = await chargeRoute.POST(
-    new Request("http://localhost/api/payments/charge-saved-method", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ bookingId: BOOKING_ID }),
-    }) as never,
-  );
+  const response = await postCharge();
   expect(response.status).toBeGreaterThanOrEqual(500);
   stripeRaceHooks.charge = null;
   expect(sent).toHaveLength(1);
@@ -352,6 +356,44 @@ const AN_HOUR = 60 * 60 * 1000;
         }) as never,
       );
       expect(claimed).toMatchObject({ status: "CONFIRMED", savedCardClaimAt: expect.any(Date) });
+      expect(await bookingState()).toMatchObject({ status: "PENDING", savedCardClaimAt: null });
+    });
+
+    // #5346: the PROCESSING write shares the release's transaction, so a lost
+    // release rolls it back and the attempt row is still PENDING. Recovery does
+    // not skip it, so the answer must not promise the booking stays confirmed.
+    // (A replayed attempt's PROCESSING aggregate is skipped, so the processing
+    // sentence promises only that the booking stays unpaid.)
+    it("a processing answer whose release loses both attempts promises nothing recovery can break: the attempt row is still PENDING and the claim is recovered", async () => {
+      stripeRaceHooks.charge = async () => ({ id: `${INTENT_PREFIX}processing`, status: "processing", amount: PRICE_CENTS, payment_method: CARD });
+      const claims = await import("@/lib/saved-card-charge-claim");
+      const contention = Object.assign(new Error("release contention"), { code: "P2034" });
+      // Each attempt fails inside the release transaction, after the settle
+      // wrote PROCESSING there: what the transaction saw is kept to prove it.
+      const writtenInsideRelease: string[] = [];
+      const release = vi.spyOn(claims, "releaseSavedCardChargeClaim").mockImplementation(async (tx) => {
+        const rows = await tx.paymentTransaction.findMany({ where: { paymentId: PAYMENT_ID }, select: { status: true } });
+        writtenInsideRelease.push(...rows.map((row) => row.status));
+        throw contention;
+      });
+      try {
+        const response = await postCharge();
+        expect(response.status).toBe(409);
+        const { error } = await response.json();
+        expect(error).toBe(
+          'Stripe reported the payment as "processing". The booking could not be returned to pending just now. The next scheduled pending-booking run, within a few hours, checks the payment and may charge the saved card again, so the booking may then be paid rather than pending — check it again then. If Stripe is still processing it then, the booking stays unpaid until Stripe reports the outcome.',
+        );
+        expect(error).not.toMatch(/stays confirmed|stays pending|until the payment finishes/i);
+        expect(release).toHaveBeenCalledTimes(2);
+      } finally {
+        release.mockRestore();
+      }
+      expect(writtenInsideRelease).toEqual(["PROCESSING", "PROCESSING"]);
+      expect(await prisma.payment.findUniqueOrThrow({ where: { id: PAYMENT_ID } })).toMatchObject({ status: "PENDING" });
+      expect(await prisma.paymentTransaction.findMany({ where: { paymentId: PAYMENT_ID } })).toMatchObject([{ status: "PENDING" }]);
+      const stranded = await bookingState();
+      expect(stranded).toMatchObject({ status: "CONFIRMED", savedCardClaimAt: expect.any(Date) });
+      expect(await recoverStaleSavedCardClaims(new Date(stranded.savedCardClaimAt!.getTime() + AN_HOUR))).toEqual({ recoveredBookingIds: [BOOKING_ID], failedBookingIds: [] });
       expect(await bookingState()).toMatchObject({ status: "PENDING", savedCardClaimAt: null });
     });
 

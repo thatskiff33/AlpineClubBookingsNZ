@@ -9,6 +9,7 @@ import logger from "@/lib/logger";
 import { isCapturedTransactionStatus } from "@/lib/payment-transaction-status";
 import { prisma } from "@/lib/prisma";
 import { isTransactionContention } from "@/lib/prisma-errors";
+import { bookingStatusLabel } from "@/lib/status-colors";
 
 /*
  * The durable side of the saved-card charge claim (#4993, `INV-PAY-158`).
@@ -41,14 +42,49 @@ const RELEASE_ATTEMPTS = 2;
 const RELEASE_RETRY_DELAY_MS = 250;
 
 /**
- * What a person is told when a release returned `{ ok: false }` (#5279): the
- * booking is still CONFIRMED with its marker, and only the confirm-pending
- * job's recovery hands it back — a run every three hours, for a marker older
- * than `SAVED_CARD_CLAIM_RECOVERY_AGE_MS` — so "returned to pending" would be
- * untrue, and so would "in a few minutes".
+ * What a person is told when a release lost both attempts (#5279, #5346). The
+ * release transaction rolled back, with any attempt-row write made inside it,
+ * so the booking keeps its marker and only the confirm-pending job's recovery
+ * moves it: a run every three hours, for a marker older than
+ * `SAVED_CARD_CLAIM_RECOVERY_AGE_MS`. That run hands the booking back and the
+ * same run's pending pass charges it again by replaying the attempt, so this
+ * promises neither "pending" nor "confirmed": the officer may find it paid.
+ * Recovery skips a payment whose aggregate an earlier committed release left
+ * PROCESSING (`RECOVERABLE_CLAIM_PAYMENT_STATUSES`), so for a "processing"
+ * answer `describeUnsettledPaymentIntent` adds that the booking stays unpaid
+ * until Stripe reports the outcome.
  */
 export const SAVED_CARD_CLAIM_RELEASE_DEFERRED_NOTICE =
-  "The booking could not be returned to pending just now; it stays confirmed but unpaid until the next scheduled pending-booking run returns it to pending automatically, within a few hours — check it again then.";
+  "The booking could not be returned to pending just now. The next scheduled pending-booking run, within a few hours, checks the payment and may charge the saved card again, so the booking may then be paid rather than pending — check it again then.";
+
+type ReleaseTransactionResult<T> = { ok: true; value: T } | { ok: false };
+
+/**
+ * What a route's claim release actually did (#5346). A committed release
+ * transaction is not a hand-back: `not-ours` is the commit that found the
+ * booking no longer this charge's to release — settled PAID by the webhook,
+ * cancelled, or the guarded update matching no row — with the status it read
+ * under the locks. `deferred` is the release that lost both attempts.
+ */
+export type SavedCardReleaseOutcome =
+  | { kind: "released" }
+  | { kind: "deferred" }
+  | { kind: "not-ours"; statusFound: BookingStatus | null };
+
+export function savedCardReleaseOutcome(
+  result: ReleaseTransactionResult<Awaited<ReturnType<typeof releaseSavedCardChargeClaim>>>,
+): SavedCardReleaseOutcome {
+  if (!result.ok) return { kind: "deferred" };
+  return result.value.released ? { kind: "released" } : { kind: "not-ours", statusFound: result.value.statusFound };
+}
+
+/** The sentence both routes append when the booking was not handed back, so neither can call it pending. */
+export function describeUnreleasedClaim(outcome: Exclude<SavedCardReleaseOutcome, { kind: "released" }>): string {
+  if (outcome.kind === "deferred") return SAVED_CARD_CLAIM_RELEASE_DEFERRED_NOTICE;
+  if (outcome.statusFound === BookingStatus.PAID) return "The booking was already paid.";
+  if (outcome.statusFound === null) return "The booking could not be found.";
+  return `The booking was left as it is: its status is "${bookingStatusLabel(outcome.statusFound)}".`;
+}
 
 export const SAVED_CARD_CLAIM_RELEASE_FAILED_AUDIT_ACTION =
   "booking.saved_card_claim_release_failed";
@@ -116,7 +152,7 @@ export async function releaseSavedCardChargeClaim(
 export async function runSavedCardClaimRelease<T>(
   work: (tx: Prisma.TransactionClient) => Promise<T>,
   context: ClaimLockContext,
-): Promise<{ ok: true; value: T } | { ok: false }> {
+): Promise<ReleaseTransactionResult<T>> {
   let failure: unknown;
   for (let attempt = 1; attempt <= RELEASE_ATTEMPTS; attempt++) {
     try {
