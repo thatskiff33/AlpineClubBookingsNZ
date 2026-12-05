@@ -1,0 +1,2 @@
+- **The Reports guide's screenshot shows the report charts' new date labels (#5348).**
+  The picture of the Reports page in [the reports guide](../docs/guides/reports.md) was taken before the charts started writing dates in the club's date format, so it still showed axis labels such as "Jul 4" and "Sep 2026". It has been retaken, and on the default `en-NZ` format it now matches what treasurers see: "4 Sept" on the axes and "Sept 2026" under the monthly revenue bars. The site itself is unchanged.

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Disposable, loopback-only PostgreSQL proof for #4324, #3403, #4930, #4069, #5239, #5298, #5297, #5391, #4910, #5419, #5517, #5204, #5268, #5290, #5470, #5466 and #5562 in Sekreton.
+# Disposable, loopback-only PostgreSQL proof for #4324, #3403, #4930, #4069, #5239, #5298, #5297, #5391, #4910, #5419, #5517, #5204, #5268, #5290, #5470, #5466, #5562 and #5346 in Sekreton.
 set -euo pipefail
 
 # The cluster start lives in one sourced helper (INV-SSOT); it sets pg_dir,
@@ -83,6 +83,8 @@ files=(
   src/lib/__tests__/xero-shared-note-counted-once.realdb.test.ts
   # #5562: an edit's note voided in Xero hands the card payment on its invoice to the recount.
   src/lib/__tests__/voided-modification-note-card-recount.realdb.test.ts
+  # #5346: a lost release after a "processing" answer, still recoverable, and its officer wording.
+  src/lib/__tests__/saved-card-claim-recovery.realdb.test.ts
 )
 # An explicit report plus the existing validator rejects green describe.skip.
 pnpm exec vitest run --maxWorkers=1 --reporter=json --outputFile="$race_dir/report.json" "${files[@]}"
