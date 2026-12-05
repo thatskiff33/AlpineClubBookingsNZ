@@ -2252,8 +2252,10 @@ charge throws -> release claim (unchanged)
              -> both clears and the two notices' owed markers in ONE
                 transaction (#5433 PR 4; no advisory lock, as before)
              -> ONE member email (saved-card-charge-failed) + ONE admin alert
-                (which says "stays pending" only when the claim release itself
-                succeeded; otherwise that the booking is stuck confirmed-unpaid),
+                (worded from the release's outcome, #5704: "stays pending" only
+                when it handed the booking back; "already paid" or "left as it
+                is" when it found the booking paid or cancelled; stuck
+                confirmed-unpaid when the release failed),
                 each sent after the commit or by a later run's sweep
              -> next run: split child -> #1967 payment-link path;
                           plain booking -> missing_payment_method (log only)
