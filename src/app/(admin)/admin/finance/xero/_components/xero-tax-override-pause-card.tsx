@@ -131,8 +131,8 @@ export function XeroTaxOverridePauseCard() {
         <CardHeader>
           <CardTitle headingLevel={2}>GST overrides</CardTitle>
           <CardDescription>
-            New invoices and edit credit notes send the club&apos;s own GST figure on each line, so Xero&apos;s GST
-            matches the club&apos;s records to the cent. If Xero changes it, sending is paused here until finance checks.
+            Booking invoices, supplementary invoices and edit credit notes can use the GST recorded in the club&apos;s
+            journal. If Xero changes a figure, the app still sends documents, but Xero calculates their GST until finance resumes.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
