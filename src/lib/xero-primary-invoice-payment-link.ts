@@ -25,8 +25,7 @@
  * under this one. Both links are written by the operation's completion through
  * `upsertXeroObjectLink`; the replay's is create-only (`createOnly`).
  */
-import { primaryInvoicePaymentKey } from "@/lib/capture-receipt-senders";
-import { readCaptureReceiptManifestPayment } from "@/lib/member-money/doors";
+import { readRecordedPrimaryInvoicePayment } from "@/lib/capture-receipt-senders";
 import { INVOICE_PAYMENT_ROLE } from "@/lib/xero-inbound/object-links";
 import { asRecord, readNumber, readString } from "@/lib/xero-json";
 import type { XeroObjectLinkInput } from "@/lib/xero-sync";
@@ -71,7 +70,7 @@ export async function replayedPrimaryInvoicePaymentLinks(
   const keptPaymentId = readString(kept?.paymentID);
   const keptInvoiceId = readString(asRecord(kept?.invoice)?.invoiceID);
   if (keptPaymentId && keptInvoiceId) return keptInvoiceId === invoiceId ? createOnly(primaryInvoicePaymentLinks(payment, invoiceId, kept)) : [];
-  const receipt = await readCaptureReceiptManifestPayment(primaryInvoicePaymentKey(payment.id));
+  const receipt = await readRecordedPrimaryInvoicePayment(payment.id);
   if (keptPaymentId) {
     // Kept without its invoice: the receipt, where it records this payment, says which invoice it was sent against.
     if (receipt?.providerPaymentId === keptPaymentId && receipt.invoiceId !== invoiceId) return [];
