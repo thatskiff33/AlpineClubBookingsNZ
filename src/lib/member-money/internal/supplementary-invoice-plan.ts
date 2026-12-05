@@ -201,8 +201,9 @@ export function sliceDocumentConflict(input: SliceDocumentInput, reason: MemberM
  * A slice document that covers what it bills or returns, with the journal's tax
  * on its lines when the overrides apply (#5473): the stay slices' summed tax
  * across the stay lines, the fee's across the fee line. The one rendering a
- * supplementary invoice and an edit's credit note share (`INV-SSOT`); the
- * allocation is the primary invoice's (`taxLinesFromJournal`).
+ * supplementary invoice and an edit's credit note share (`INV-SSOT`), through
+ * the primary invoice's renderer (`taxLinesFromJournal`), each group at the rate
+ * its journal tax code records, so each line takes its own split first.
  */
 export function coveredSliceDocument(
   input: SliceDocumentInput,

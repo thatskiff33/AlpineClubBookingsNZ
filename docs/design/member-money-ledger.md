@@ -612,7 +612,10 @@ pauses the overrides for later invoices until finance clears it
 (`docs/xero/ARCHITECTURE.md#the-journals-gst-on-each-line-5208`). Money already
 posted and invoices already sent are untouched. #5473 extends it to the
 supplementary invoice and the edit's credit note below: each carries the tax
-its slices moved, through the same allocator and safeguard.
+its slices moved, behind the same safeguard. Their lines can net added and
+removed nights, so each line takes its own GST at the rate the journal's tax
+code records and only the residual moves, a cent at most a line
+(`allocateTaxByLineSplit`); more is a `TAX_CENTS` conflict.
 
 The next cohort (ALP-436) adds two roles to the same manifest, still as
 observers: `XeroSyncOperation` keeps sending. `SUPPLEMENTARY_BOOKING_INVOICE`
@@ -837,7 +840,8 @@ invoice. The sender has no replay, so a manifest that failed to write stays
 unwritten until the same operation runs again. Since #5473 the manifest is held
 to the lines sent and the lines Xero returned (`confirmBilledSliceDocument`):
 when Xero answers a repeated key with a document an earlier attempt raised
-under other line tax, it is planned from that attempt's stored lines and frozen
+under other line tax (its operation names the document and its lines bill the
+same total), it is planned from that attempt's stored lines and frozen
 `taxAllocation: "EARLIER_ATTEMPT"`. The shared match also
 refuses a reversed share closure for both documents, which the reader already
 drops (`readReviewClosure`).
@@ -1091,7 +1095,8 @@ have that recorded from the admin card on `/admin/finance/xero`.
 decision 18 Nov 2026, Option A): the journal's. It splits a component once;
 Xero would round each invoice line, up to half a cent apart per line. New
 primary invoices, and since #5473 supplementary invoices and edit credit notes,
-therefore carry the journal's tax shared across their lines, behind a live
+therefore carry the journal's tax across their lines (the slice documents
+each line's own split plus a residual of at most a cent), behind a live
 safeguard that pauses on any line Xero changes
 (`docs/xero/ARCHITECTURE.md#the-journals-gst-on-each-line-5208`). The issue does
 not assert how GST must be rounded; that treatment is the club's to confirm

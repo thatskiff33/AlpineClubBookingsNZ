@@ -5775,7 +5775,10 @@ stateDiagram-v2
   document's lines (`INV-LOCK-004`); a run already past that read still sends
   with overrides. Clearing re-sends nothing.
 - A create Xero answers with an earlier attempt's document, sent under other
-  line tax, records no row (`earlierAttemptSentOtherLineTax`).
+  line tax, records no row (`earlierAttemptSentOtherLineTax`). Only an attempt
+  whose operation names the document Xero raised, billing the same total,
+  counts (`readEarlierSentLines`); one refused or lost before that is compared
+  as a first send.
 
 Pinned by `xero-tax-override-safeguard.test.ts`, `xero-booking-invoice.test.ts`,
 `xero-supplementary-invoices.test.ts`, `xero-refund-method-documents.test.ts`
