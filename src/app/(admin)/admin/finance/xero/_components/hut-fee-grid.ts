@@ -81,3 +81,21 @@ export function hutFeeMappingsForTypes(
     }),
   );
 }
+
+/**
+ * The `hutFees` body a save sends (#5707): every cell the grid holds, and an
+ * explicit `null` for each cell that was saved and is now unset, which the
+ * route deletes. The route leaves a cell the body does not name untouched, so
+ * a cleared cell that was simply left out came back on reload. "Clear all"
+ * therefore sends `null` for every saved cell.
+ */
+export function hutFeeSaveBody(
+  saved: HutFeeMap,
+  current: HutFeeMap,
+): Record<string, { itemCode: string } | null> {
+  const body: Record<string, { itemCode: string } | null> = { ...current };
+  for (const key of Object.keys(saved)) {
+    if (!Object.hasOwn(current, key)) body[key] = null;
+  }
+  return body;
+}

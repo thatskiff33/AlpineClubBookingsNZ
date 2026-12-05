@@ -20,6 +20,7 @@ import {
   filterHutFeeRateTypes,
   hutFeeCellsForType,
   hutFeeMappingsForTypes,
+  hutFeeSaveBody,
   type HutFeeRateType,
 } from "./hut-fee-grid"
 import { FLAT_KEY, SEASON_TYPES, hutFeeCellKey } from "@/lib/xero-hut-fee-cell-key"
@@ -209,7 +210,7 @@ export function MappingsPanel({
       )
       const savedItemCodes = await fetchJson<ItemCodeResponse>(
         "/api/admin/xero/item-code-mappings",
-        { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ hutFees: hutFeeItemCodes, entranceFees: entranceFeeItemCodes }) },
+        { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ hutFees: hutFeeSaveBody(savedHutFeeItemCodes, hutFeeItemCodes), entranceFees: entranceFeeItemCodes }) },
         "Failed to save item code mappings"
       )
       setAccountMappings(savedAccounts)
@@ -533,6 +534,8 @@ function ItemSelect({ currentCode, items, onChange, label }: { currentCode: stri
   )
 }
 
+// "Not set" drops the cell from the grid; the save names it as cleared
+// (`hutFeeSaveBody`, #5707).
 function updateHutFeeMap(prev: HutFeeMap, mapKey: string, value: string): HutFeeMap {
   const next = { ...prev }
   if (value === "__none__") delete next[mapKey]

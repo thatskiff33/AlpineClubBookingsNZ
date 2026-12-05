@@ -4,6 +4,7 @@ import {
   filterHutFeeRateTypes,
   hutFeeCellsForType,
   hutFeeMappingsForTypes,
+  hutFeeSaveBody,
 } from "@/app/(admin)/admin/finance/xero/_components/hut-fee-grid";
 import {
   AGE_TIERS,
@@ -114,5 +115,33 @@ describe("hut-fee item-code grid model (#1930, E4)", () => {
       // FLAT_KEY passed explicitly builds the same key as null.
       expect(hutFeeCellKey("type-x", season, FLAT_KEY)).toBe(hutFeeCellKey("type-x", season, null));
     }
+  });
+
+  it("names each saved cell that is now unset with an explicit null, so the save deletes it (#5707)", () => {
+    const saved = {
+      "type-full_WINTER_ADULT": { itemCode: "HUT-A" },
+      "type-full_SUMMER_ADULT": { itemCode: "HUT-B" },
+      "type-school_WINTER_FLAT": { itemCode: "HUT-C" },
+    };
+    // One cell cleared, one changed, one newly set.
+    expect(
+      hutFeeSaveBody(saved, {
+        "type-full_SUMMER_ADULT": { itemCode: "HUT-B2" },
+        "type-school_WINTER_FLAT": { itemCode: "HUT-C" },
+        "type-full_WINTER_CHILD": { itemCode: "HUT-D" },
+      }),
+    ).toEqual({
+      "type-full_WINTER_ADULT": null,
+      "type-full_SUMMER_ADULT": { itemCode: "HUT-B2" },
+      "type-school_WINTER_FLAT": { itemCode: "HUT-C" },
+      "type-full_WINTER_CHILD": { itemCode: "HUT-D" },
+    });
+    // "Clear all": every saved cell is named null; a cell never saved is not sent.
+    expect(hutFeeSaveBody(saved, {})).toEqual({
+      "type-full_WINTER_ADULT": null,
+      "type-full_SUMMER_ADULT": null,
+      "type-school_WINTER_FLAT": null,
+    });
+    expect(hutFeeSaveBody({}, {})).toEqual({});
   });
 });

@@ -320,7 +320,7 @@ describe("Xero item-code mappings route", () => {
 
     expect(res.status).toBe(200);
     expect(mockPrisma.xeroItemCodeMapping.updateMany).toHaveBeenCalledWith({
-      where: { category: "JOINING_FEE", entranceFeeCategory: "ADULT" },
+      where: { category: "JOINING_FEE", entranceFeeCategory: "ADULT", itemCode: { not: null } },
       data: { itemCode: null },
     });
     expect(mockPrisma.xeroItemCodeMapping.deleteMany).not.toHaveBeenCalled();
@@ -536,6 +536,67 @@ describe("Xero item-code mappings route", () => {
         seasonType: "SUMMER",
         ageTier: null,
       },
+    });
+  });
+
+  it("PUT leaves a hut fee cell the body does not name as stored: only an explicit null deletes (#5707)", async () => {
+    const res = await putItemCodeMappings(
+      makePutRequest({
+        hutFees: { [`${FULL_TYPE.id}_WINTER_ADULT`]: { itemCode: "HUTFEE-001" } },
+      })
+    );
+
+    expect(res.status).toBe(200);
+    // The FULL type's other cells, and every other type's, are not touched.
+    expect(mockPrisma.xeroItemCodeMapping.deleteMany).not.toHaveBeenCalled();
+    expect(mockPrisma.xeroItemCodeMapping.upsert).toHaveBeenCalledTimes(1);
+  });
+
+  it("PUT deletes a cleared cell and records it in the audit row, both on the save's transaction (#5707)", async () => {
+    // The tiered cell had a stored row; the flat cell had none, so its null
+    // removes nothing and it is not listed as cleared.
+    mockPrisma.xeroItemCodeMapping.deleteMany
+      .mockResolvedValueOnce({ count: 1 })
+      .mockResolvedValueOnce({ count: 0 })
+      .mockResolvedValueOnce({ count: 1 });
+    const transactionClient = { ...mockPrisma, xeroItemCodeMapping: { ...mockPrisma.xeroItemCodeMapping } };
+    mockPrisma.$transaction.mockImplementation(async (fn: (tx: unknown) => unknown) => fn(transactionClient));
+    const body = {
+      hutFees: {
+        [`${FULL_TYPE.id}_WINTER_ADULT`]: null,
+        [`${SCHOOL_FLAT_TYPE.id}_SUMMER_FLAT`]: null,
+        [`${FULL_TYPE.id}_SUMMER_ADULT`]: { itemCode: "HUTFEE-002" },
+      },
+      entranceFees: { YOUTH: null, ADULT: { itemCode: null } },
+    };
+    mockPrisma.xeroItemCodeMapping.updateMany.mockResolvedValueOnce({ count: 1 });
+
+    const res = await putItemCodeMappings(makePutRequest(body));
+
+    expect(res.status).toBe(200);
+    expect(mockPrisma.xeroItemCodeMapping.deleteMany).toHaveBeenNthCalledWith(1, {
+      where: { category: "HUT_FEE", membershipTypeId: FULL_TYPE.id, seasonType: "WINTER", ageTier: "ADULT" },
+    });
+    expect(createAuditLog).toHaveBeenCalledTimes(1);
+    const [audit, auditClient] = vi.mocked(createAuditLog).mock.calls[0];
+    expect(auditClient).toBe(transactionClient);
+    expect(JSON.parse(audit.details as string)).toEqual({
+      ...body,
+      clearedHutFeeCells: [`${FULL_TYPE.id}_WINTER_ADULT`],
+      clearedJoiningFeeCategories: ["YOUTH", "ADULT"],
+    });
+  });
+
+  it("PUT lists no joining fee as cleared when its code was already blank", async () => {
+    mockPrisma.xeroItemCodeMapping.updateMany.mockResolvedValueOnce({ count: 0 });
+
+    const res = await putItemCodeMappings(makePutRequest({ entranceFees: { ADULT: { itemCode: null } } }));
+
+    expect(res.status).toBe(200);
+    const [audit] = vi.mocked(createAuditLog).mock.calls[0];
+    expect(JSON.parse(audit.details as string)).toMatchObject({
+      clearedHutFeeCells: [],
+      clearedJoiningFeeCategories: [],
     });
   });
 

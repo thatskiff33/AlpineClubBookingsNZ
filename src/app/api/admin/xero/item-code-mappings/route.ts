@@ -78,7 +78,9 @@ const UpdateItemCodeMappingsSchema = z.object({
  * Hut-fee keys must reference a rate-bearing membership type (a MEMBER_RATE
  * type or the built-in NON_MEMBER type — the D2 invariant). The `FLAT` tier is
  * the single all-ages cell of an ageGroupsApply=false type. Sending null for a
- * key deletes that mapping. For joining fees, `amountCents` is optional and
+ * key deletes that mapping; a key the body leaves out is left as stored, so a
+ * partial body changes only the cells it names (the admin form names each cell
+ * the officer cleared, #5707). For joining fees, `amountCents` is optional and
  * deprecated (#1931 — amounts are authoritative in the JoiningFee schedule):
  * omitting it leaves the stored value untouched; sending both `itemCode` and
  * `amountCents` as explicit nulls clears the row; a null `itemCode` with no
@@ -173,16 +175,23 @@ export async function PUT(request: NextRequest) {
     // are the whole fence (docs/CONCURRENCY_AND_LOCKING.md).
     await prisma.$transaction(
       async (tx) => {
+        // The cells whose stored code this save removed, for the audit row
+        // (#5707). A null for a cell with no stored row removes nothing and is
+        // not listed.
+        const clearedHutFeeCells: string[] = [];
+        const clearedJoiningFeeCategories: string[] = [];
+
         // Hut-fee writes. Tiered cells upsert on the composite unique; the flat
         // (NULL-ageTier) cell cannot use a compound-unique selector with null, so
         // it does an app-side find-then-write — races are backstopped by the
         // raw-SQL HUT_FEE flat partial unique index (P2002 -> friendly 400 below).
-        for (const { key, value } of hutFeeWrites) {
+        for (const { compositeKey, key, value } of hutFeeWrites) {
           const { membershipTypeId, seasonType, ageTier } = key;
           if (value === null) {
-            await tx.xeroItemCodeMapping.deleteMany({
+            const { count } = await tx.xeroItemCodeMapping.deleteMany({
               where: { category: "HUT_FEE", membershipTypeId, seasonType, ageTier },
             });
+            if (count > 0) clearedHutFeeCells.push(compositeKey);
           } else if (ageTier !== null) {
             await tx.xeroItemCodeMapping.upsert({
               where: {
@@ -238,16 +247,19 @@ export async function PUT(request: NextRequest) {
           if (!ENTRANCE_FEE_CATEGORIES.includes(entranceFeeCategory)) continue;
 
           if (value === null || (value.itemCode === null && value.amountCents === null)) {
-            await tx.xeroItemCodeMapping.deleteMany({
+            const { count } = await tx.xeroItemCodeMapping.deleteMany({
               where: { category: "JOINING_FEE", entranceFeeCategory },
             });
+            if (count > 0) clearedJoiningFeeCategories.push(entranceFeeCategory);
           } else if (value.itemCode === null && value.amountCents === undefined) {
             // Item-code-only clear: blank the code but keep the row (and its
-            // frozen historical amount, still exported by config transfer).
-            await tx.xeroItemCodeMapping.updateMany({
-              where: { category: "JOINING_FEE", entranceFeeCategory },
+            // frozen historical amount, still exported by config transfer). A
+            // code already blank is left as it is, so it is not listed as cleared.
+            const { count } = await tx.xeroItemCodeMapping.updateMany({
+              where: { category: "JOINING_FEE", entranceFeeCategory, itemCode: { not: null } },
               data: { itemCode: null },
             });
+            if (count > 0) clearedJoiningFeeCategories.push(entranceFeeCategory);
           } else {
             const write: { itemCode: string | null; amountCents?: number | null } = {
               itemCode: value.itemCode,
@@ -276,7 +288,12 @@ export async function PUT(request: NextRequest) {
             action: "xero_item_code_mappings_updated",
             category: "xero",
             memberId: session.user.id,
-            details: JSON.stringify({ hutFees, entranceFees }),
+            details: JSON.stringify({
+              hutFees,
+              entranceFees,
+              clearedHutFeeCells,
+              clearedJoiningFeeCategories,
+            }),
           },
           tx,
         );
