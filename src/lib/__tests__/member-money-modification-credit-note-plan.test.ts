@@ -252,6 +252,15 @@ describe("the journal's GST on an edit's credit note (#5473)", () => {
     expect(lineTax(plan.lines)).toEqual([splitTaxInclusiveGross(15_000, treatment)!.taxCents - splitTaxInclusiveGross(14_000, treatment)!.taxCents]);
   });
 
+  it("gives each line of a note that swaps nights its own GST, the one cent of journal tax on the line rounded furthest down (#5473 review)", () => {
+    // 200.07 to 200.06 returned as 50.01 and −50.00: the journal moved 0.01 of GST,
+    // which a share in proportion to the net would have put as 50.01 and −50.00.
+    const plan = planModificationCreditNote(taxed({ lines: [taxedLine(5001), taxedLine(-5000)], sliceEvent: taxedReduction(EVENT, 20_007, 20_006) }));
+    expect(plan.outcome).toBe("COVERED");
+    expect(lineTax(plan.lines)).toEqual([653, -652]);
+    expect(splitTaxInclusiveGross(20_007, treatment)!.taxCents - splitTaxInclusiveGross(20_006, treatment)!.taxCents).toBe(1);
+  });
+
   it("keeps Xero's own tax on a give-back note, a netted note, while paused and when unregistered", () => {
     const giveBack = planModificationCreditNote(taxed({ anchor: { kind: "OTHER_SCOPE", modificationId: MOD, scope: giveBackNoteScope("task-t") } }));
     expect(giveBack.lines).toEqual(taxed().lines);
@@ -268,7 +277,10 @@ describe("the journal's GST on an edit's credit note (#5473)", () => {
 
 describe("recordModificationCreditNoteManifest (ALP-753)", () => {
   const journals = [
-    { event: { eventKey: EVENT }, reversedBy: null, lines: reduction(EVENT, 14000, 9500).legs },
+    // At 15%: 140.00 carries 18.26 of GST and 95.00 12.39, so the 45.00 note returns 5.87.
+    { event: { eventKey: EVENT }, reversedBy: null, lines: [
+      leg("BOOKING_REVENUE", STAY, -14000, { netCents: 12174, taxCents: 1826 }), leg("BOOKING_REVENUE", STAY, 9500, { netCents: 8261, taxCents: 1239 }),
+    ] },
   ];
   const record = (overrides: Partial<Parameters<typeof recordModificationCreditNoteManifest>[0]> = {}) => {
     // Sent as built and returned as sent, unless a case says otherwise.
@@ -324,11 +336,11 @@ describe("recordModificationCreditNoteManifest (ALP-753)", () => {
   });
 
   it("records the journal's tax the note was sent with, and a Xero change to it as TAX_CENTS with no coverage (#5473)", async () => {
-    const sent = [{ ...noteLine(4500), taxAmount: 0 }]; // the mocked journal posts no tax
+    const sent = [{ ...noteLine(4500), taxAmount: 5.87 }];
     await record({ taxOverrides: "ON", sentLines: sent, billedLines: sent });
-    expect(written()).toMatchObject({ outcome: "COVERED", payloadHash: primaryInvoicePayloadHash(sent), frozenMapping: { taxAllocation: { lineTaxCents: [0] } } });
+    expect(written()).toMatchObject({ outcome: "COVERED", payloadHash: primaryInvoicePayloadHash(sent), frozenMapping: { taxAllocation: { lineTaxCents: [587] } } });
 
-    await record({ taxOverrides: "ON", sentLines: sent, billedLines: [{ ...noteLine(4500), taxAmount: 5.87 }] });
+    await record({ taxOverrides: "ON", sentLines: sent, billedLines: [{ ...noteLine(4500), taxAmount: 5.88 }] });
     expect(written()).toMatchObject({ outcome: "CONFLICT", reason: "TAX_CENTS", coverage: [] });
     // The conflict covers nothing, so it is never retried for a slice race.
     expect(mocks.coverageFindFirst).toHaveBeenCalledTimes(1);

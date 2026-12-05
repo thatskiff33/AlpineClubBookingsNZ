@@ -16,6 +16,7 @@ import {
   type TaxAllocation,
   type XeroTaxOverrides,
 } from "./primary-invoice-plan";
+import { clubTaxRateOfCode } from "../../club-tax-settings";
 import { taxLinesFromJournal } from "./tax";
 
 /**
@@ -58,12 +59,14 @@ import { taxLinesFromJournal } from "./tax";
  *
  * THE JOURNAL'S GST ON EACH LINE (#5473, after #5208). A COVERED plan for a
  * registered club, with overrides ON, carries each line's `taxAmount`: the
- * summed tax of the stay slices shared across the stay lines and the edit's fee
+ * summed tax of the stay slices across the stay lines and the edit's fee
  * component's tax on the fee line (`taxLinesFromJournal`). A slice's tax is what
- * its event moved the stay charge's tax by, tax(new stay) − tax(old stay), so a
- * document can differ from Xero's own per-line figure by a cent, not just half a
- * cent a line. PAUSED, unregistered and every conflict send the builders' lines
- * byte for byte. The sender sends the plan's `lines`; the recorder re-plans and
+ * its event moved the stay charge's tax by, tax(new stay) − tax(old stay), and an
+ * edit's lines can net added and removed nights to a small slice, so the figure
+ * is never shared in proportion: each line takes its own GST at the journal's
+ * rate and only the residual moves, a cent at most a line
+ * (`allocateTaxByLineSplit`). A residual larger than that is TAX_CENTS. PAUSED,
+ * unregistered and every conflict send the builders' lines byte for byte. The sender sends the plan's `lines`; the recorder re-plans and
  * holds the result to what was sent and what Xero returned
  * (`confirmBilledSliceDocument`).
  */
@@ -215,9 +218,20 @@ export function coveredSliceDocument(
   }
   const positions = lines.map((_, index) => index);
   const isFee = (index: number) => isChangeFeeLine(lines[index]!);
+  // Each group's lines take their own GST at the one rate the journal charged what they cover (`allocateTaxByLineSplit`).
+  const rateOf = (account: SupplementaryInvoiceCoverage["account"], hasLines: boolean) => {
+    const rates = new Set(coverage.filter((c) => c.account === account).map((c) => clubTaxRateOfCode(c.taxCode!)));
+    if (!hasLines) return 0;
+    return rates.size === 1 ? [...rates][0]! : null;
+  };
+  const stayRate = rateOf("BOOKING_REVENUE", positions.some((index) => !isFee(index)));
+  const feeRate = rateOf("FEE_REVENUE", positions.some(isFee));
+  if (stayRate === null || feeRate === null) {
+    return sliceDocumentConflict(input, "TAX_CENTS", "the journal records no one rate for what the document's lines bill");
+  }
   const taxed = taxLinesFromJournal(lines, lines.map(lineCents), [
-    { indexes: positions.filter((index) => !isFee(index)), taxCents: journalTax.stayTaxCents, label: "the stay slices' tax cannot be shared across their lines" },
-    { indexes: positions.filter(isFee), taxCents: journalTax.feeTaxCents, label: "the change fee's tax cannot be shared across its line" },
+    { indexes: positions.filter((index) => !isFee(index)), taxCents: journalTax.stayTaxCents, rateBasisPoints: stayRate, label: "the stay slices' tax cannot be shared across their lines" },
+    { indexes: positions.filter(isFee), taxCents: journalTax.feeTaxCents, rateBasisPoints: feeRate, label: "the change fee's tax cannot be shared across its line" },
   ]);
   if ("problem" in taxed) return sliceDocumentConflict(input, "TAX_CENTS", taxed.problem);
   return {

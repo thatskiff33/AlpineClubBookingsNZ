@@ -332,13 +332,51 @@ describe("the journal's GST on a supplementary invoice (#5473)", () => {
     expect(plan.frozenMapping.taxAllocation).toEqual({ method: "JOURNAL_LARGEST_REMAINDER", lineTaxCents: [521, 261] });
   });
 
-  it("shares the slice's tax across the stay lines only, signed on a removed night", () => {
+  it("shares the slice's tax across the stay lines only, each within a cent of its own GST, signed on a removed night", () => {
     const lines = [taxedLine("Night added", 9000), changeFeeLineItem(2000, mapping, BASELINE), taxedLine("Night removed", -5000)];
     const plan = planSupplementaryBookingInvoice(taxed({ lines }));
-    const [added, fee, removed] = lineTax(plan.lines) as number[];
-    expect(added! + removed!).toBe(521);
-    expect(removed).toBeLessThan(0);
-    expect(fee).toBe(261);
+    // Own splits 11.74 and −6.52 sum to 5.22; the journal's 5.21 takes the cent from −6.52, rounded furthest up.
+    expect(lineTax(plan.lines)).toEqual([1174, 261, -653]);
+  });
+
+  /**
+   * #5473 review: an edit that swaps nights nets large lines to a small slice.
+   * Shared in proportion to the net, the figure's rounding is multiplied by
+   * line over net; each line instead takes its own GST and only the residual
+   * moves, a cent at most.
+   */
+  describe("an edit that adds and removes nights", () => {
+    const swap = (fromCents: number, toCents: number, lineCents: number[]) => planSupplementaryBookingInvoice(taxed({
+      lines: lineCents.map((cents) => taxedLine(cents < 0 ? "Night removed" : "Night added", cents)),
+      sliceEvent: { eventKey: EVENT, reversed: false, legs: [taxedLeg("BOOKING_REVENUE", STAY, -fromCents), taxedLeg("BOOKING_REVENUE", STAY, toCents)] },
+      postedLegs: [],
+    }));
+    const own = (cents: number) => (cents < 0 ? -1 : 1) * splitTaxInclusiveGross(Math.abs(cents), treatment)!.taxCents;
+
+    it.each([
+      // 200.06 to 201.06 as +51.00 and −50.00: 0.14 of GST, shared in proportion 7.14 and −7.00.
+      { from: 20_006, to: 20_106, lines: [5100, -5000], expected: [666, -652] },
+      // 200.05 to 205.05 as +105.00 and −100.00: 0.66, shared in proportion 13.86 and −13.20.
+      { from: 20_005, to: 20_505, lines: [10_500, -10_000], expected: [1370, -1304] },
+      // 200.06 to 200.07 as +50.01 and −50.00: 0.01, shared in proportion 50.01 and −50.00.
+      { from: 20_006, to: 20_007, lines: [5001, -5000], expected: [653, -652] },
+    ])("puts $expected on $lines when the stay goes from $from to $to", ({ from, to, lines, expected }) => {
+      const plan = swap(from, to, lines);
+      expect(plan.outcome).toBe("COVERED");
+      expect(lineTax(plan.lines)).toEqual(expected);
+      const journal = splitTaxInclusiveGross(to, treatment)!.taxCents - splitTaxInclusiveGross(from, treatment)!.taxCents;
+      expect(expected.reduce((sum, cents) => sum + cents, 0)).toBe(journal);
+      for (const [index, cents] of lines.entries()) expect(Math.abs(expected[index]! - own(cents))).toBeLessThanOrEqual(1);
+    });
+
+    it("is TAX_CENTS, sending the builders' lines, when the journal's tax is more than a cent a line from the lines' own GST", () => {
+      const lines = [taxedLine("Night added", 5100), taxedLine("Night removed", -5000)];
+      // A stay leg recording 0.03 more tax than its split: four cents of residual over two lines.
+      const event = { eventKey: EVENT, reversed: false, legs: [taxedLeg("BOOKING_REVENUE", STAY, -20_006), { ...taxedLeg("BOOKING_REVENUE", STAY, 20_106), taxCents: 2626, netCents: 17_480, amountCents: 17_480 }] };
+      const plan = planSupplementaryBookingInvoice(taxed({ lines, sliceEvent: event }));
+      expect(plan).toMatchObject({ outcome: "CONFLICT", reason: "TAX_CENTS" });
+      expect(plan.lines).toEqual(lines);
+    });
   });
 
   it("bills a second ask's closure with its own tax and no fee", () => {
@@ -529,7 +567,8 @@ describe("recordSupplementaryInvoiceManifest (ALP-436)", () => {
   // in every case below; only what the sent lines itemise differs.
   const CLOSE_T = "review-close:task-t:line-1";
   const journals: Record<string, { event: { eventKey: string }; reversedBy: null; lines: PostedRevenueLeg[] }> = {
-    [EVENT]: { event: { eventKey: EVENT }, reversedBy: null, lines: [leg("BOOKING_REVENUE", STAY, 4500), leg("FEE_REVENUE", FEE, 2000)] },
+    // At 15%: 45.00 carries 5.87 of GST and the 20.00 fee 2.61.
+    [EVENT]: { event: { eventKey: EVENT }, reversedBy: null, lines: [leg("BOOKING_REVENUE", STAY, 4500, { netCents: 3913, taxCents: 587 }), leg("FEE_REVENUE", FEE, 2000, { netCents: 1739, taxCents: 261 })] },
     [CLOSE_T]: { event: { eventKey: CLOSE_T }, reversedBy: null, lines: [leg("BOOKING_REVENUE", STAY, 1500)] },
   };
   const singleLine = (cents: number): LineItem => ({ description: "Booking modification - price adjustment (Booking booking-)", quantity: 1, unitAmount: cents / 100, taxType: "OUTPUT2", accountCode: "201" });
@@ -564,7 +603,7 @@ describe("recordSupplementaryInvoiceManifest (ALP-436)", () => {
     });
     mocks.loadShares.mockResolvedValue([{ taskId: "task-t", sign: 1, amountCents: 1500, note: null }]);
     mocks.readBookingChargeLegs.mockResolvedValue([
-      leg("BOOKING_REVENUE", STAY, 14000), leg("BOOKING_REVENUE", STAY, 4500), leg("FEE_REVENUE", FEE, 2000), leg("BOOKING_REVENUE", STAY, 1500),
+      leg("BOOKING_REVENUE", STAY, 14000), leg("BOOKING_REVENUE", STAY, 4500), leg("FEE_REVENUE", FEE, 2000, { netCents: 1739, taxCents: 261 }), leg("BOOKING_REVENUE", STAY, 1500),
     ]);
     mocks.writeExportManifest.mockResolvedValue("WRITTEN");
   });
@@ -629,9 +668,9 @@ describe("recordSupplementaryInvoiceManifest (ALP-436)", () => {
 
   it("re-plans under the mode the send used and records the journal's tax it sent (#5473)", async () => {
     const built = [stayLine(4500), changeFeeLineItem(2000, mapping, BASELINE)];
-    const sent = built.map((line) => ({ ...line, taxAmount: 0 })); // the mocked journal posts no tax
+    const sent = [{ ...built[0]!, taxAmount: 5.87 }, { ...built[1]!, taxAmount: 2.61 }]; // the edit's event's own tax
     await record({ lines: built, taxOverrides: "ON", sentLines: sent, billedLines: sent });
-    expect(written()).toMatchObject({ outcome: "COVERED", payloadHash: primaryInvoicePayloadHash(sent), frozenMapping: { taxAllocation: { lineTaxCents: [0, 0] } } });
+    expect(written()).toMatchObject({ outcome: "COVERED", payloadHash: primaryInvoicePayloadHash(sent), frozenMapping: { taxAllocation: { lineTaxCents: [587, 261] } } });
 
     // The journal's tax moved after the send: the lines sent no longer carry it.
     const stale = sent.map((line, index) => (index === 0 ? { ...line, taxAmount: 0.01 } : line));

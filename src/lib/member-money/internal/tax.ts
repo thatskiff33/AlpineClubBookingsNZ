@@ -70,6 +70,49 @@ export function allocateTaxAcrossLines(componentTaxCents: number, lineGrossCents
   return { lineTaxCents: shares.map((share) => Number(share.floor)) };
 }
 
+/**
+ * Share a journal tax figure across lines that each take their own GST first
+ * (#5473 review): every line's own tax-inclusive split at the rate the journal
+ * charged (`splitTaxInclusiveGross`, signed, so a removed night takes negative
+ * tax), then only the residual, the figure less the sum of those splits, one
+ * cent at a time to the lines whose own split rounded furthest the other way,
+ * the earliest line first on a tie. So the shares sum to the figure exactly and
+ * every line is within a cent of its own split.
+ *
+ * Why not the proportional share (`allocateTaxAcrossLines`): a slice document
+ * nets added and removed nights, so its lines can be large against a small
+ * net, and a proportional share multiplies the figure's rounding by line over
+ * net (+51.00 and −50.00 sharing 14 cents put 7.14 of GST on the 51.00 line).
+ *
+ * A problem, never a throw, when the residual is more than a cent a line (some
+ * line would move further than a cent from its own split), or a value is not
+ * integer cents. BigInt throughout (`INV-MONEY-003`).
+ */
+export function allocateTaxByLineSplit(taxCents: number, lineGrossCents: readonly number[], rateBasisPoints: number): MemberMoneyLineTaxAllocation {
+  if (!Number.isSafeInteger(taxCents) || !lineGrossCents.every((cents) => Number.isSafeInteger(cents) && cents <= MAX_INTEGER_CENTS && -cents <= MAX_INTEGER_CENTS)) {
+    return { problem: "a tax or line amount is not integer cents" };
+  }
+  const treatment: ClubTaxTreatment = { registered: true, rateBasisPoints, taxCode: "", xeroTaxType: "" };
+  const ownSplit = (gross: number) => (gross < 0 ? -splitTaxInclusiveGross(-gross, treatment)!.taxCents : splitTaxInclusiveGross(gross, treatment)!.taxCents);
+  const shares = lineGrossCents.map((gross, index) => {
+    const own = ownSplit(gross);
+    // How far the exact tax lies above the rounded split, scaled by (10000 + rate) to stay whole.
+    const above = BigInt(gross) * BigInt(rateBasisPoints) - BigInt(own) * (10_000n + BigInt(rateBasisPoints));
+    return { index, cents: own, above };
+  });
+  let residual = taxCents - shares.reduce((sum, share) => sum + share.cents, 0);
+  if (residual > shares.length || -residual > shares.length) return { problem: "the journal's tax is more than a cent a line from the lines' own GST" };
+  const step = residual > 0 ? 1 : -1;
+  // A cent up goes where the exact tax lies furthest above the split; a cent down, furthest below.
+  const order = [...shares].sort((a, b) => (a.above === b.above ? a.index - b.index : (a.above > b.above ? -step : step)));
+  for (const share of order) {
+    if (residual === 0) break;
+    share.cents += step;
+    residual -= step;
+  }
+  return { lineTaxCents: shares.map((share) => share.cents) };
+}
+
 /** The lines that bill one journal component (or one slice of it), and the journal tax they share. */
 export interface JournalTaxGroup {
   /** Positions in the document's lines; every line belongs to exactly one group. */
@@ -77,14 +120,24 @@ export interface JournalTaxGroup {
   taxCents: number;
   /** What the group is, for a problem's words: "the stay's tax cannot be shared across its lines". */
   label: string;
+  /**
+   * The rate the journal charged the group at (`clubTaxRateOfCode`): set, each
+   * line takes its own split and only the residual is shared
+   * (`allocateTaxByLineSplit`). The slice documents set it, because their lines
+   * net added and removed nights. Absent, the tax is shared in proportion
+   * (`allocateTaxAcrossLines`): the primary invoice's allocation, frozen by #5208
+   * and unchanged.
+   */
+  rateBasisPoints?: number;
 }
 
 /**
  * A document's lines with the journal's tax on each (#5208, #5473): each group's
- * tax shared across its lines by `allocateTaxAcrossLines`, the one allocator,
- * and set as the line's `taxAmount` in dollars, as Xero takes it. The primary
- * invoice, the supplementary invoice and an edit's credit note all render their
- * tax through here. Pure. A problem, never a throw, when a group cannot be
+ * tax shared across its lines, in proportion (`allocateTaxAcrossLines`) or by
+ * each line's own split (`allocateTaxByLineSplit`) as the group says, and set
+ * as the line's `taxAmount` in dollars, as Xero takes it. The primary invoice,
+ * the supplementary invoice and an edit's credit note all render their tax
+ * through here. Pure. A problem, never a throw, when a group cannot be
  * shared or the groups do not cover every line exactly once.
  */
 export function taxLinesFromJournal<Line extends object>(
@@ -95,7 +148,10 @@ export function taxLinesFromJournal<Line extends object>(
   if (lineGrossCents.length !== lines.length) return { problem: "every line needs its gross" };
   const lineTaxCents: Array<number | undefined> = lines.map(() => undefined);
   for (const group of groups) {
-    const shared = allocateTaxAcrossLines(group.taxCents, group.indexes.map((index) => lineGrossCents[index] ?? Number.NaN));
+    const gross = group.indexes.map((index) => lineGrossCents[index] ?? Number.NaN);
+    const shared = group.rateBasisPoints === undefined
+      ? allocateTaxAcrossLines(group.taxCents, gross)
+      : allocateTaxByLineSplit(group.taxCents, gross, group.rateBasisPoints);
     if ("problem" in shared) return { problem: `${group.label}: ${shared.problem}` };
     for (const [position, index] of group.indexes.entries()) {
       if (lineTaxCents[index] !== undefined || index < 0 || index >= lines.length) return { problem: "a line is in no group or in more than one" };
