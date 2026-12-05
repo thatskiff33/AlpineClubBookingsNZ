@@ -559,9 +559,16 @@ describe("Xero item-code mappings route", () => {
     // transaction would be seen on the global client's instead.
     const txDeleteMany = vi.fn().mockResolvedValueOnce({ count: 1 }).mockResolvedValueOnce({ count: 0 }).mockResolvedValueOnce({ count: 1 });
     const txUpdateMany = vi.fn().mockResolvedValue({ count: 1 });
+    // The code the tiered cell held, read on the transaction before the delete.
+    const txFindFirst = vi.fn().mockResolvedValueOnce({ itemCode: "HUTFEE-OLD" }).mockResolvedValue(null);
     const transactionClient = {
       ...mockPrisma,
-      xeroItemCodeMapping: { ...mockPrisma.xeroItemCodeMapping, deleteMany: txDeleteMany, updateMany: txUpdateMany },
+      xeroItemCodeMapping: {
+        ...mockPrisma.xeroItemCodeMapping,
+        findFirst: txFindFirst,
+        deleteMany: txDeleteMany,
+        updateMany: txUpdateMany,
+      },
     };
     mockPrisma.$transaction.mockImplementation(async (fn: (tx: unknown) => unknown) => fn(transactionClient));
     const body = {
@@ -579,6 +586,11 @@ describe("Xero item-code mappings route", () => {
     expect(txDeleteMany).toHaveBeenNthCalledWith(1, {
       where: { category: "HUT_FEE", membershipTypeId: FULL_TYPE.id, seasonType: "WINTER", ageTier: "ADULT" },
     });
+    expect(txFindFirst).toHaveBeenNthCalledWith(1, {
+      where: { category: "HUT_FEE", membershipTypeId: FULL_TYPE.id, seasonType: "WINTER", ageTier: "ADULT" },
+      select: { itemCode: true },
+    });
+    expect(mockPrisma.xeroItemCodeMapping.findFirst).not.toHaveBeenCalled();
     expect(mockPrisma.xeroItemCodeMapping.deleteMany).not.toHaveBeenCalled();
     expect(mockPrisma.xeroItemCodeMapping.updateMany).not.toHaveBeenCalled();
     expect(createAuditLog).toHaveBeenCalledTimes(1);
@@ -586,7 +598,7 @@ describe("Xero item-code mappings route", () => {
     expect(auditClient).toBe(transactionClient);
     expect(JSON.parse(audit.details as string)).toEqual(body);
     expect(audit.metadata).toEqual({
-      clearedHutFeeCells: { [FULL_TYPE.id]: [`${FULL_TYPE.id}_WINTER_ADULT`] },
+      clearedHutFeeCells: { [FULL_TYPE.id]: { [`${FULL_TYPE.id}_WINTER_ADULT`]: "HUTFEE-OLD" } },
       clearedJoiningFeeCategories: ["YOUTH", "ADULT"],
     });
   });
@@ -598,11 +610,14 @@ describe("Xero item-code mappings route", () => {
     const cleared = Object.fromEntries(
       typeIds.map((typeId) => [
         typeId,
-        ["WINTER", "SUMMER"].flatMap((season) =>
-          ["INFANT", "CHILD", "YOUTH", "ADULT"].map((tier) => `${typeId}_${season}_${tier}`),
+        Object.fromEntries(
+          ["WINTER", "SUMMER"].flatMap((season) =>
+            ["INFANT", "CHILD", "YOUTH", "ADULT"].map((tier) => [`${typeId}_${season}_${tier}`, "HUTFEE-OLD"]),
+          ),
         ),
       ]),
     );
+    mockPrisma.xeroItemCodeMapping.findFirst.mockResolvedValue({ itemCode: "HUTFEE-OLD" });
     // The real writer, on a client that keeps what it would store.
     const realAudit = (await vi.importActual("@/lib/audit")) as typeof import("@/lib/audit");
     let storedRow: { metadata?: unknown } = {};
@@ -612,7 +627,7 @@ describe("Xero item-code mappings route", () => {
     );
 
     const res = await putItemCodeMappings(
-      makePutRequest({ hutFees: Object.fromEntries(Object.values(cleared).flat().map((cell) => [cell, null])) }),
+      makePutRequest({ hutFees: Object.fromEntries(Object.values(cleared).flatMap(Object.keys).map((cell) => [cell, null])) }),
     );
 
     expect(res.status).toBe(200);
@@ -621,6 +636,7 @@ describe("Xero item-code mappings route", () => {
 
   it("PUT accepts a clear for a type that is gone or no longer carries hut fees: nothing to refuse (#5707)", async () => {
     mockPrisma.xeroItemCodeMapping.deleteMany.mockResolvedValueOnce({ count: 0 }).mockResolvedValueOnce({ count: 1 });
+    mockPrisma.xeroItemCodeMapping.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({ itemCode: "HUTFEE-OLD" });
 
     const res = await putItemCodeMappings(
       makePutRequest({
@@ -636,7 +652,7 @@ describe("Xero item-code mappings route", () => {
     expect(mockPrisma.xeroItemCodeMapping.deleteMany).toHaveBeenCalledTimes(2);
     const [audit] = vi.mocked(createAuditLog).mock.calls[0];
     expect(audit.metadata).toMatchObject({
-      clearedHutFeeCells: { [BLOCKED_TYPE.id]: [`${BLOCKED_TYPE.id}_WINTER_ADULT`] },
+      clearedHutFeeCells: { [BLOCKED_TYPE.id]: { [`${BLOCKED_TYPE.id}_WINTER_ADULT`]: "HUTFEE-OLD" } },
     });
   });
 

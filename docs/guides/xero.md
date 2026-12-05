@@ -396,10 +396,12 @@ mappings, as for a club that never mapped any cell. **Clear all** clears every
 stored code of the membership types the grid lists, including a code the grid
 has no column for: an all-ages code left on a type that now prices by age
 group, or the reverse, or a code for an age group the club no longer uses.
+When there are such codes, the form says how many the save will also remove.
 Setting one cell to **Not set** clears that cell only. A membership type the
 grid does not list keeps its stored codes, and they still count as mapped
 cells. Invoices and credit notes already in Xero are not changed. The save's
-audit entry lists the cells it cleared. Clearing a joining-fee item code
+audit entry lists the cells it cleared and the item code each held, so a code
+cleared by mistake can be set again. Clearing a joining-fee item code
 already worked: it blanks the code and joining-fee lines use the single
 joining-fee item code from the account mappings.
 

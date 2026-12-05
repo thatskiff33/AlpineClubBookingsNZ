@@ -80,7 +80,8 @@ const UpdateItemCodeMappingsSchema = z.object({
  * the single all-ages cell of an ageGroupsApply=false type. Sending null for a
  * key deletes that mapping; a key the body leaves out is left as stored, so a
  * partial body changes only the cells it names (the admin form names each cell
- * the officer cleared, #5707). For joining fees, `amountCents` is optional and
+ * the officer cleared, #5707). A null for a cell that is not stored is accepted
+ * and not recorded as cleared. For joining fees, `amountCents` is optional and
  * deprecated (#1931 — amounts are authoritative in the JoiningFee schedule):
  * omitting it leaves the stored value untouched; sending both `itemCode` and
  * `amountCents` as explicit nulls clears the row; a null `itemCode` with no
@@ -178,9 +179,10 @@ export async function PUT(request: NextRequest) {
     await prisma.$transaction(
       async (tx) => {
         // The cells whose stored code (or joining-fee row) this save removed,
-        // for the audit row (#5707). Hut-fee cells are listed per membership
-        // type, because the audit writer cuts one long list short.
-        const clearedHutFeeCells = new Map<string, string[]>();
+        // for the audit row (#5707). Each hut-fee cell is listed with the code
+        // it held, so a clear made by mistake can be put back, and per
+        // membership type, because the audit writer cuts one long list short.
+        const clearedHutFeeCells = new Map<string, Record<string, string | null>>();
         const clearedJoiningFeeCategories: string[] = [];
 
         // Hut-fee writes. Tiered cells upsert on the composite unique; the flat
@@ -190,10 +192,13 @@ export async function PUT(request: NextRequest) {
         for (const { compositeKey, key, value } of hutFeeWrites) {
           const { membershipTypeId, seasonType, ageTier } = key;
           if (value === null) {
-            const { count } = await tx.xeroItemCodeMapping.deleteMany({
-              where: { category: "HUT_FEE", membershipTypeId, seasonType, ageTier },
-            });
-            if (count > 0) clearedHutFeeCells.set(membershipTypeId, [...(clearedHutFeeCells.get(membershipTypeId) ?? []), compositeKey]);
+            const where = { category: "HUT_FEE", membershipTypeId, seasonType, ageTier } as const;
+            const stored = await tx.xeroItemCodeMapping.findFirst({ where, select: { itemCode: true } });
+            const { count } = await tx.xeroItemCodeMapping.deleteMany({ where });
+            if (count > 0) {
+              const ofType = clearedHutFeeCells.get(membershipTypeId) ?? {};
+              clearedHutFeeCells.set(membershipTypeId, { ...ofType, [compositeKey]: stored?.itemCode ?? null });
+            }
           } else if (ageTier !== null) {
             await tx.xeroItemCodeMapping.upsert({
               where: {
