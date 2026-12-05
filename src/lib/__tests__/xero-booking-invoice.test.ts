@@ -39,8 +39,9 @@ const mocks = vi.hoisted(() => {
     paymentTransaction: { findMany: vi.fn().mockResolvedValue([]) },
     // #4525 (M13): the primary invoice's export manifest, written after its link.
     memberMoneyExportManifest: { findUnique: vi.fn().mockResolvedValue(null), createMany: vi.fn().mockResolvedValue({ count: 1 }) },
+    memberMoneyLine: { findMany: vi.fn().mockResolvedValue([]) },
     // #4525 (ALP-437): no released generation of any component, so each row is generation 0.
-    memberMoneyExportCoverage: { createMany: vi.fn().mockResolvedValue({ count: 1 }), findFirst: vi.fn().mockResolvedValue(null) },
+    memberMoneyExportCoverage: { createMany: vi.fn().mockResolvedValue({ count: 1 }), findFirst: vi.fn().mockResolvedValue(null), findMany: vi.fn().mockResolvedValue([]) },
     // #5208: a GST mismatch Xero returned, recorded beside its audit row.
     xeroTaxOverrideMismatch: { findFirst: vi.fn().mockResolvedValue(null), create: vi.fn().mockResolvedValue({ id: "mismatch_1" }) },
     auditLog: { create: vi.fn().mockResolvedValue({}) },
@@ -105,9 +106,7 @@ const mocks = vi.hoisted(() => {
       updateMany: vi.fn(),
     },
     // #4525 (M13): the booking's posted charge legs the manifest plans against; none unless a test says.
-    memberMoneyLine: {
-      findMany: vi.fn().mockResolvedValue([]),
-    },
+    memberMoneyLine: tx.memberMoneyLine,
     // ALP-436: the primary invoice update reads the primary's manifest on the global client.
     memberMoneyExportManifest: tx.memberMoneyExportManifest,
     // #5208: the GST-override pause, read before the lines are planned; open unless a test says.
