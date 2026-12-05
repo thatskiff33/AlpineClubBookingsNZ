@@ -1,13 +1,14 @@
 import type { LineItem } from "xero-node";
 import type { MemberMoneyExportConflictReason } from "@prisma/client";
 import { modificationChangeFeeKey } from "../../booking-ledger-posting-keys";
-import { CHANGE_FEE_LINE_DESCRIPTION, invoiceLineItemsTotalCents } from "../../xero-modification-line-items";
+import { invoiceLineItemsTotalCents } from "../../xero-modification-line-items";
 import { billsTheSameLines, earlierAttemptSentOtherLineTax, lineTaxAmountsMatch, lineTaxMismatches } from "../../xero-line-tax-mismatches";
 import type { XeroTaxRendering } from "../../xero-tax-rendering";
 import { bookingChargeIdentity } from "./booking-charges";
 import { componentKey, liveComponentGross, liveComponentSplit, movedComponents, type PostedRevenueLeg } from "./components";
 import {
   frozenLineCodes,
+  isChangeFeeLine,
   lineCents,
   primaryInvoicePayloadHash,
   splitStayAndFeeCents,
@@ -213,7 +214,7 @@ export function coveredSliceDocument(
     return sliceDocumentConflict(input, "TAX_CENTS", "the journal records no tax on a slice the document's lines are taxed under");
   }
   const positions = lines.map((_, index) => index);
-  const isFee = (index: number) => lines[index]!.description === CHANGE_FEE_LINE_DESCRIPTION;
+  const isFee = (index: number) => isChangeFeeLine(lines[index]!);
   const taxed = taxLinesFromJournal(lines, lines.map(lineCents), [
     { indexes: positions.filter((index) => !isFee(index)), taxCents: journalTax.stayTaxCents, label: "the stay slices' tax cannot be shared across their lines" },
     { indexes: positions.filter(isFee), taxCents: journalTax.feeTaxCents, label: "the change fee's tax cannot be shared across its line" },

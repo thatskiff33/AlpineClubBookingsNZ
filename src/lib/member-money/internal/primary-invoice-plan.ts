@@ -169,12 +169,14 @@ export function frozenLineCodes(
  * `changeFeeLineItem` gives it. The one split every invoice planner uses.
  */
 export function splitStayAndFeeCents(lines: ReadonlyArray<LineItem>): { stayCents: number; feeCents: number } {
-  const isFee = (line: LineItem) => line.description === CHANGE_FEE_LINE_DESCRIPTION;
   return {
-    stayCents: invoiceLineItemsTotalCents(lines.filter((line) => !isFee(line))),
-    feeCents: invoiceLineItemsTotalCents(lines.filter(isFee)),
+    stayCents: invoiceLineItemsTotalCents(lines.filter((line) => !isChangeFeeLine(line))),
+    feeCents: invoiceLineItemsTotalCents(lines.filter(isChangeFeeLine)),
   };
 }
+
+/** Whether a built line is the change-fee line: the one test the stay/fee split and the slice documents' tax groups share. */
+export const isChangeFeeLine = (line: LineItem) => line.description === CHANGE_FEE_LINE_DESCRIPTION;
 
 /**
  * Hold a built plan to the invoice Xero returned (#4525 review). A create replayed
