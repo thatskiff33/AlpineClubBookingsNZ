@@ -53,7 +53,10 @@ vi.mock("@/lib/prisma", () => ({ prisma: h.prisma }));
 vi.mock("@/lib/club-time-zone-runtime", () => ({ readClubTimeZoneOutsideRequest: async () => "Pacific/Auckland" }));
 vi.mock("@/lib/xero-tax-rates", () => ({
   readXeroTaxRates: h.readXeroTaxRates,
+  readXeroTaxRatesForMappings: h.readXeroTaxRates,
   readXeroTaxRatesOrNull: async () => h.readXeroTaxRates().catch(() => null),
+  readXeroTaxRatesForMappingsOrNull: async () => h.readXeroTaxRates().catch(() => null),
+  XeroTaxRatesOrganisationMismatchError: class extends Error {},
 }));
 vi.mock("next/headers", () => ({
   headers: async () =>
