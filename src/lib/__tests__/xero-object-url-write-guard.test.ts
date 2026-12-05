@@ -53,6 +53,9 @@ const TEST_FILE = /\.(?:test|spec)\.[^./]+$/;
 const WRITE_CALL =
   /\.\s*(xeroObjectLink|xeroSyncOperation)\s*\.\s*(create|createMany|createManyAndReturn|update|updateMany|updateManyAndReturn|upsert)\s*\(/g;
 
+/** Any module specifier naming the link funnel's create-only insert (#5721). */
+const CREATE_ONLY_IMPORT = /["'][^"'\n]*\/xero-object-link-create-only(?:\.[jt]s)?["']/;
+
 /** The strip helper, spelled once. */
 const STRIP = "stripXeroOrgShortCode(";
 
@@ -218,9 +221,16 @@ function loadWriteSites() {
   const sites: WriteSite[] = [];
   const sources = new Map<string, string>();
   const createOnlyImporters: string[] = [];
+  // #5721: the create-only insert has one importer, the link funnel. Scripts
+  // import library modules too, so they are read for this check as well.
+  for (const file of collectSourceFiles(join(root, "scripts"), [])) {
+    if (CREATE_ONLY_IMPORT.test(readFileSync(file, "utf8"))) {
+      createOnlyImporters.push(relative(root, file).replace(/\\/g, "/"));
+    }
+  }
   for (const file of collectSourceFiles(join(root, "src"), [])) {
     const source = readFileSync(file, "utf8");
-    if (/["'][^"'\n]*\/xero-object-link-create-only(?:\.js)?["']/.test(source)) {
+    if (CREATE_ONLY_IMPORT.test(source)) {
       createOnlyImporters.push(relative(root, file).replace(/\\/g, "/"));
     }
     if (!source.includes("xeroObjectLink") && !source.includes("xeroSyncOperation")) {
