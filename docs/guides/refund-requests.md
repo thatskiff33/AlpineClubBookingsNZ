@@ -135,12 +135,27 @@ payment not yet made (being retried, or stopped and listed on [Stuck States](stu
    the requester chose (the member's own money, or goodwill). You cannot change
    it. A grant requested before that choice existed has to be rejected and asked
    for again. An approved adjustment is applied to the member's credit ledger. A
-   grant also queues its Xero credit note at that moment.
+   goodwill grant also queues its Xero credit note at that moment.
+   A credit of the **member's own money** (#5527) also shows where the money
+   arrived, the bank account or the Stripe account, as the requester chose it:
+   on approval the app records it in Xero as an overpayment received into that
+   account, not a credit note ([how](xero.md#unallocated-payments)). The member
+   can use it straight away. Xero applies it once the receipt is recorded; if
+   it is stuck the booking invoice stays short until finance acts in **Xero operations**.
+   A "Member's own money" request made before officers chose where the money
+   arrived cannot be approved: reject it and ask again. Credit the member
+   already holds from a converted overpayment does not stop a new receipt. Both
+   officers see existing open or converted documents; the approver must confirm
+   this grant is for different money. A receipt the app recorded whose credit
+   is used up is not listed. For the same money, convert the existing document
+   instead.
 2. A deduction takes credit that has no Xero note first. If it must take credit
    that already has a Xero credit note, approving it also corrects Xero
    ([how](#deducting-credit-that-has-a-xero-note)). A deduction is refused while
-   the credit's own Xero note is still being raised: approve it once the note
-   exists.
+   the credit's own Xero note is still being raised, or its own-money receipt is
+   still being recorded: approve it once Xero has it. Once recorded, an
+   own-money credit is deducted like converted credit (step 4), and is never
+   converted again.
 3. A conversion of a Xero overpayment or prepayment shows "From a Xero
    overpayment (no credit note)" in place of an account
    ([how conversions work](xero.md#unallocated-payments)). Approving it reads

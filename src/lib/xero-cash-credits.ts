@@ -28,6 +28,12 @@
  * and a read that began before the one already written writes nothing. The row
  * writes repeat the same condition on `syncedAt`. No advisory lock is taken.
  *
+ * #5527: AFTER A COMPLETE REFRESH, the app's own receipts not yet known to be
+ * reconciled are read by their bank transaction, so the queue can flag one
+ * the treasurer has not matched to its bank line. A read that fails leaves the
+ * row as it was: unknown is never "not reconciled". The snapshot's upserts
+ * never name a receipt's columns, so its identity survives every refresh.
+ *
  * THE MEMBER IS MATCHED WHEN THE QUEUE IS READ, through `Member.xeroContactId`
  * (unique), never stored on the snapshot, so a contact linked or unlinked after
  * a refresh shows correctly at once.
@@ -45,6 +51,9 @@ import { loadBackingMemberContacts, xeroCashCreditMismatches, type XeroCashCredi
 import { getXeroErrorStatusCode } from "@/lib/xero-error-shape";
 import { xeroCalendarDateAsDateOnly } from "@/lib/xero-provider-dates";
 import { DEFAULT_XERO_SYNC_SCOPE as CURSOR_SCOPE } from "@/lib/xero-sync-cursors";
+import { clubToday } from "@/lib/club-time";
+import { readClubTimeZoneThrough } from "@/lib/club-time-zone-runtime";
+import logger from "@/lib/logger";
 
 /** Xero's page size for both lists; a shorter page is the last one. */
 export const XERO_CASH_CREDIT_PAGE_SIZE = 100;
@@ -94,6 +103,11 @@ export interface XeroCashCreditReader {
   readPage(kind: XeroCashCreditKind, page: number): Promise<Array<Overpayment | Prepayment>>;
   /** One document by id, or null when Xero has none. */
   readOne(kind: XeroCashCreditKind, xeroDocumentId: string): Promise<Overpayment | Prepayment | null>;
+  /**
+   * #5527: what Xero says of a bank transaction: reconciled or not, removed
+   * (`DELETED`, a final state), or null when it does not say.
+   */
+  readBankTransactionReconciled?(bankTransactionId: string): Promise<boolean | typeof BANK_TRANSACTION_DELETED | null>;
 }
 
 const callOptions = (kind: XeroCashCreditKind, context: string) => ({
@@ -153,7 +167,75 @@ const liveReader: XeroCashCreditReader = {
       throw error;
     }
   },
+  async readBankTransactionReconciled(bankTransactionId) {
+    const { xero, tenantId } = await getAuthenticatedXeroClient();
+    const response = await callXeroApi(
+      () => xero.accountingApi.getBankTransaction(tenantId, bankTransactionId),
+      { operation: "getBankTransaction", resourceType: "BANK_TRANSACTION", workflow: "xeroCashCreditRefresh", context: `xeroCashCreditRefresh(receipt ${bankTransactionId})`, armTransientBreaker: false },
+    );
+    const transaction = response.body.bankTransactions?.[0];
+    if (transaction && String(transaction.status) === BANK_TRANSACTION_DELETED) return BANK_TRANSACTION_DELETED;
+    const reconciled = transaction?.isReconciled;
+    return typeof reconciled === "boolean" ? reconciled : null;
+  },
 };
+
+/** Receipts read for reconciliation per refresh, at most. */
+const RECEIPT_RECONCILIATION_BATCH = 50;
+const RECEIPT_RECONCILIATION_MAX_AGE_MS = 90 * 24 * 60 * 60 * 1000;
+/** Xero's status for a removed bank transaction. */
+const BANK_TRANSACTION_DELETED = "DELETED" as const;
+
+/**
+ * #5527: read the app's receipts not yet known to be reconciled, oldest check
+ * first, whether or not their overpayment is still open: a receipt spent in
+ * full is PAID in Xero and leaves the open list, and is exactly the one whose
+ * money may never have arrived. A receipt stops being read once it is
+ * reconciled, once Xero says its bank transaction is DELETED (stored, final),
+ * or 90 days after the app first recorded it. Each failed read is logged and
+ * leaves its row unknown.
+ */
+async function refreshReceiptReconciliation(reader: XeroCashCreditReader, db: typeof prisma, readStartedAt: Date): Promise<void> {
+  if (!reader.readBankTransactionReconciled) return;
+  const receipts = await db.xeroCashCredit.findMany({
+    where: {
+      xeroBankTransactionId: { not: null },
+      bankTransactionDeletedAt: null,
+      createdAt: { gte: new Date(readStartedAt.getTime() - RECEIPT_RECONCILIATION_MAX_AGE_MS) },
+      OR: [{ bankReconciled: null }, { bankReconciled: false }],
+    },
+    select: { id: true, xeroBankTransactionId: true },
+    orderBy: [{ bankReconciliationCheckedAt: { sort: "asc", nulls: "first" } }, { id: "asc" }],
+    take: RECEIPT_RECONCILIATION_BATCH,
+  });
+  for (const receipt of receipts) {
+    try {
+      const reconciled = await reader.readBankTransactionReconciled(receipt.xeroBankTransactionId!);
+      if (reconciled === null) continue;
+      if (reconciled === BANK_TRANSACTION_DELETED) {
+        // Removed in Xero: never "not matched" again. The overpayment went with
+        // it, so the queue's "Xero holds less than the app's credit" flag shows it.
+        await db.xeroCashCredit.updateMany({
+          where: { id: receipt.id, OR: [{ bankReconciled: null }, { bankReconciled: false }] },
+          data: { bankReconciled: null, bankTransactionDeletedAt: readStartedAt, bankReconciliationCheckedAt: readStartedAt },
+        });
+        continue;
+      }
+      await db.xeroCashCredit.updateMany({
+        where: {
+          id: receipt.id,
+          AND: [
+            { OR: [{ bankReconciliationCheckedAt: null }, { bankReconciliationCheckedAt: { lte: readStartedAt } }] },
+            { OR: [{ bankReconciled: null }, { bankReconciled: false }] },
+          ],
+        },
+        data: { bankReconciled: reconciled, bankReconciliationCheckedAt: readStartedAt },
+      });
+    } catch (error) {
+      logger.warn({ err: error, xeroCashCreditId: receipt.id }, "Could not read a receipt's reconciliation from Xero; it stays unknown");
+    }
+  }
+}
 
 function documentIdOf(kind: XeroCashCreditKind, document: Overpayment | Prepayment) {
   return kind === "OVERPAYMENT"
@@ -322,15 +404,26 @@ export interface XeroCashCreditRefreshDeps {
 export async function refreshXeroCashCredits(
   deps: XeroCashCreditRefreshDeps = {},
 ): Promise<XeroCashCreditSnapshotResult> {
-  const readStartedAt = (deps.now ?? (() => new Date()))();
+  const now = deps.now ?? (() => new Date());
+  const readStartedAt = now();
   const documents = await readXeroCashCreditDocuments(deps.reader, deps.db);
+  let result: XeroCashCreditSnapshotResult;
   try {
-    return await applyXeroCashCreditSnapshot(documents, readStartedAt, deps.db);
+    result = await applyXeroCashCreditSnapshot(documents, readStartedAt, deps.db);
   } catch (cause) {
     // Cron health records only `error.message`, so the cause's message travels in it.
     const detail = cause instanceof Error ? cause.message : String(cause);
     throw new XeroCashCreditSnapshotError(`Could not verify the Xero cash-credit snapshot write: ${detail}`, { cause });
   }
+  // #5527, after the snapshot is saved. A fault reading the receipts to check must
+  // not report a saved refresh as "nothing was changed" (#5359): it is logged, and
+  // every receipt's reconciliation is read again on the next refresh.
+  try {
+    await refreshReceiptReconciliation(deps.reader ?? liveReader, deps.db ?? prisma, readStartedAt);
+  } catch (error) {
+    logger.error({ err: error }, "Could not refresh receipt reconciliation after the Xero cash-credit snapshot was saved; it is read again on the next refresh");
+  }
+  return result;
 }
 
 /** One thing finance has to look at on a document's credit, as the queue shows it. */
@@ -432,9 +525,10 @@ export async function listXeroCashCreditQueue(db: typeof prisma = prisma): Promi
     backings = null;
   }
   const contactByMember = backings ? await loadBackingMemberContacts(db, backings.values()) : new Map<string, string | null>();
+  const today = clubToday(await readClubTimeZoneThrough(db)); // #5527: for the unmatched-receipt check
   const mismatchesById = new Map(backings ? candidates.map((document) => [
     document.id,
-    xeroCashCreditMismatches(document, backings.get(document.id)!, contactByMember),
+    xeroCashCreditMismatches(document, backings.get(document.id)!, contactByMember, today),
   ] as const) : []);
   const flaggable = new Set(flaggableIds);
   const problemIds = new Set(problems.map((problem) => problem.xeroCashCreditId));

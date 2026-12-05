@@ -919,6 +919,7 @@ module every provider call goes through (`INV-OPS-013`). Shared JSON-guard micro
 | `xero-resolve-refund-note` | "Resolve by hand" on a FAILED payment refund-note create that names no note (#4421, `INV-INT-028`): which rows ask for the Xero note's number (`refundNoteResolveShape`, `resolveCreditNotePrompt`), the note's check (reusing `verifyHandMadeRefundNote`), the `lock(1)`-then-Payment-row claim that records it on the row and as the payment's link (`writeHandMadeRefundNoteLink`), refusing a retry that ran or a note any other create row or link records, and the withdrawal that retires both (alerting if it fails). It also carries the resolve route's refund-note half (`resolveRecordingRefundNote`, `withdrawRecordedNoteOrAlert`, `answerExistingResolveMark`), and `xero-operation-resolve-guards.ts` its other pre-mark checks and plain mark writes, so the route stays a thin handler. Its words live in `bank-refund-void-follow-up-copy.ts`; the operator reason bounds in `xero-operation-resolution.ts`. |
 | `xero-credit-sync-checker` | #2501 detect-and-warn reconciliation of **applied account credit**: compares each booking's stamped `BOOKING_APPLIED` sum (BookingApp's known credit, the same figure the #2483 email nets from) against its live Xero invoice `amountCredited`, and warns admins on drift with the exact per-booking amount. Read-only, idempotent, fail-safe. See "Credit-sync drift checker" below. |
 | `xero-cash-credit-conversion`, `xero-cash-credit-backing`, `xero-cash-credit-mismatches`, `xero-cash-credit-deductions` | #5204: turning a document into credit (the cap, the fresh Xero read, the document key), what each document still backs, the queue's out-of-step flags, and an officer's deduction of backed credit. See "Turning a document into credit (#5204)" below. |
+| `own-money-receipt`, `own-money-overpayment-payload`, `xero-own-money-overpayment`, `own-money-receipt-findings` | #5527: a member's own money recorded as a Xero receive overpayment: the waiting-lot rule and the queueing, the outbox payload, the worker that creates or adopts the receipt and stamps the lot, and the unmatched and possible-duplicate checks. See "A member's own money recorded as a receipt (#5527)" below. |
 | `xero-cash-credits` | #5204: the snapshot of unallocated receive overpayments and prepayments (`XeroCashCredit`) and the finance queue read from it. Read-only toward Xero; a refresh reads every page before it writes, and an older read never overwrites a newer one. See "Unallocated overpayments and prepayments (#5204)" below. |
 | `xero-cash-credit-slices`, `xero-cash-credit-allocation`, `xero-cash-credit-refusal`, `xero-cash-credit-problems`, `xero-cash-credit-return-payload`, `xero-applied-credit-removal-outbox` | #5204: credit backed by one of those documents. The ledger side of a spend and a hand-back (slices, return records, the queued return), the Xero side (allocate at spend, remove at return), the refusal codes and words, the one judgement of what needs finance that the queue and the repair check both read, the return's outbox payload, and the outbox's one branch for a deallocation or a return. See "Spending and returning backed credit (#5204)" below. |
 | `xero-cron-runner` | Maps each Xero cron task to its worker above, records `CronJobRun` rows, gates on module + connection. |
@@ -960,7 +961,7 @@ module every provider call goes through (`INV-OPS-013`). Shared JSON-guard micro
 | `ProcessedWebhookEvent` | Provider-scoped processing dedupe (`source`+`eventId` unique); the inbound worker claims a row before reconciling and releases it on failure. |
 | `WebhookValidationReceipt` | One row per provider recording the last valid intent-to-receive (ITR) validation ping (#2081): `validatedAt` + a non-reversible SHA-256 `keyFingerprint` of the webhook key that signed it (never the key). Drives the wizard's freshness-scoped, key-bound webhook Verify and the persistent amber "webhooks not configured" badge. |
 | `XeroSyncCursor` | Incremental checkpoints per (`resourceType`, `scope`) for contact/membership/invoice reconciliation. |
-| `XeroCashCredit` | #5204: one row per Xero receive overpayment or prepayment the refresh has seen, with its contact, currency, date, total and remaining balance in cents (in that currency) and when the read that wrote it began (`syncedAt`). Never deleted; a document Xero no longer lists as open keeps a zero balance. |
+| `XeroCashCredit` | #5204: one row per Xero receive overpayment or prepayment the refresh has seen, with its contact, currency, date, total and remaining balance in cents (in that currency) and when the read that wrote it began (`syncedAt`). Never deleted; a document Xero no longer lists as open keeps a zero balance. #5527: on the app's own receipt, the lot (`appReceiptMemberCreditId`) and bank transaction (`xeroBankTransactionId`), set together and never by the refresh, and the last reconciliation read (`bankReconciled`, null while unknown; `bankTransactionDeletedAt` once Xero says the bank transaction is deleted, after which it is not read again). |
 | `XeroContactCache`, `XeroContactGroupCache`, `XeroContactGroupMembershipCache` | Local snapshots of Xero contacts and group memberships (feed admin tooling, member import, group sync). |
 | `XeroApiUsageDaily`, `XeroApiUsageEvent` | Metered API usage vs. the daily budget; rate-limit hit tracking. |
 | `XeroAdminCache` | TTL cache of chart-of-accounts and items per tenant. |
@@ -5431,15 +5432,14 @@ from before grants named an account, approved or pending, to the member
 linked to the document's contact on or after the document's date counts in
 full against the document and is held back from conversion. There is no
 in-app override (lane decision, 2 Dec 2026): for other money, finance applies
-the document by hand in Xero. The other order is refused at source: under the
-member's credit-ledger key, the key a conversion takes first, an own-money
-grant is neither requested nor approved while the member holds a lot
-converted from any document (a merge may have moved it to them) or their
-current contact has one, whatever the document's date and however much of it
-was since spent or deducted. Nothing in the app lifts the refusal until #5527
-changes how such grants are recorded; a grant to another member, such as a
-family member, not linked to the document's contact is not detected either
-way. The document's contact must still be the member's linked contact at
+the document by hand in Xero. Receipt grants count too, even for a different
+amount. The app's own receipt is never converted. In the opposite order, the
+approver must confirm that the grant is different money from the open or
+converted documents on the contact and every document behind a lot the member
+holds; an app receipt with no balance left is not listed, and one function
+builds the list and its snapshot. A grant to another member,
+such as a family member, not linked to the document's contact is not detected.
+The document's contact must still be the member's linked contact at
 conversion. Approval writes
 one positive lot stamped with the document and queues nothing for Xero.
 
@@ -5462,6 +5462,61 @@ stale behind a later spend. Nothing is corrected automatically; each clears when
 **No expiry, no pay-out.** Member credit has no expiry and the app has no path
 that pays credit out to a member, so backed credit leaves only by a spend, an
 officer's deduction or a member merge, each covered above.
+
+### A member's own money recorded as a receipt (#5527)
+
+`INV-PAY-174` is the rule (owner decisions F1 and F2). A positive "Member's
+own money" request names where the money arrived: the bank
+(`memberOwnMoneyReceiptAccount`, no default and no fallback, so the choice is
+unavailable while unset) or the Stripe account (`stripeBankAccount`). Approval
+writes the lot and one `OWN_MONEY_OVERPAYMENT` operation in one transaction,
+freezing the account's code, the member's contact and the club's date
+(`own-money-receipt.ts`, `own-money-overpayment-payload.ts`).
+
+**Identity.** The operation's key is `member-credit:<lot>:own-money-overpayment:<cents>:<code>:v1`,
+the receipt's reference `App credit <lot>`. The worker
+(`xero-own-money-overpayment.ts`) creates a `RECEIVE-OVERPAYMENT` bank
+transaction into that account, NoTax, one line, no sales account. Xero gives
+it two ids: the bank transaction's (`XeroCashCredit.xeroBankTransactionId`)
+and the overpayment's (`xeroDocumentId`, which allocations name).
+
+**Replay.** A stamped lot completes the operation and sends nothing. The two
+links on the lot, written as soon as a receipt is known, are used next. Failing
+those, Xero is searched by reference before any write, so a lost reply after
+the idempotency key has expired adopts the receipt Xero already has. One exact
+match (type, contact, cents, account, reference, both ids) is adopted; several,
+only removed ones, or any difference end the operation PARTIAL, linking and
+creating nothing. A receipt not yet posted follows the lot's owner (a merge
+before then moves it with the credit); a posted one on another contact is
+never moved. The operation cannot be marked
+resolved; finance fixes the cause in Xero and retries.
+
+**The stamp.** The snapshot row is written first with the lot and the bank
+transaction on it (a refresh may already have written the row: they are added
+only where unset). One transaction then re-checks the claim, takes the lot
+owner's credit-ledger key then the document's key, and stamps the lot with the
+completion ([locking guide](../CONCURRENCY_AND_LOCKING.md#a-members-own-money-as-a-xero-receipt-the-owners-key-then-the-documents-key-5527)).
+The member can spend immediately. Until the stamp, Xero allocation waits:
+the invoice stays short by that amount and no substitute credit note is minted.
+
+**Conversion cap.** `conversionRoom` is none for the app's own receipt, even
+after a deduction (`APP_RECEIPT`), none on a contact with a receipt not yet
+stamped (`RECEIPT_PENDING`), and none for another overpayment on the contact
+with the same total dated within 14 days of a receipt
+(`POSSIBLE_RECEIPT_DUPLICATE`), which the queue flags without advising a
+deduction. The refresh reads each receipt's reconciliation, open or spent in
+full (PAID), until it is reconciled, its bank transaction reads DELETED
+(`bankTransactionDeletedAt`, final) or 90 days pass; one Xero still says is
+unreconciled 30 days after its date is flagged `RECEIPT_UNMATCHED`
+(`own-money-receipt-findings.ts`, one derivation for both).
+
+**No revenue until an invoice.** The receipt sits in Accounts Receivable.
+Spending the credit allocates the overpayment to the booking's invoice as any
+backed credit is spent (below), so the income is the invoice's sales account.
+
+**Not converted here.** Own-money grants already raised as credit notes on
+`hutFeeRefunds` stay as posted: changing posted Xero documents is an owner
+question (#5527), not built.
 
 ### Spending and returning backed credit (#5204)
 

@@ -1211,8 +1211,8 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
   cancel of an allocated-credit booking the restored credit is local-only (the
   cancelled invoice consumed its funding note); the local ledger is authoritative
   and Xero catches up on next use, via the mint-fresh branch. A new
-  manual grant carries the note queued at approval, and spend allocates it. Only a
-  noteless legacy `ADMIN_ADJUSTMENT` is still minted, to
+  goodwill grant's queued note is allocated, as is own money's overpayment
+  ([INV-PAY-174]). Only a noteless legacy `ADMIN_ADJUSTMENT` is still minted, to
   `goodwillWriteOffs` (falling back to `hutFeeRefunds` while unset, `INV-INT-021`).
   Opening credit mints to `openingCredits` (`INV-PAY-162`); other shares stay
   on `hutFeeRefunds`.
@@ -4936,12 +4936,11 @@ call in a transaction).
   less earlier own-money grants; none while credit is returning. It writes one
   backed lot, queuing nothing.
 - **Earlier grants** (`xero-cash-credit-earlier-grants.ts`): every approved or
-  pending "Member's own money" or account-less grant to the contact's member
-  on or after the document's date counts in full. No override (other money:
-  by hand in Xero). Under the member's key, an own-money grant is neither
-  requested nor approved while the member or their contact holds
-  converted credit, any date, even spent (until #5527); a concurrent merge
-  slips past unflagged (stated limit).
+  pending own-money grant (including receipt and legacy account-less grants) to the
+  contact's member on or after the document's date counts in full. No
+  override (other money: by hand in Xero). A legacy own-money request is no
+  longer approved. The app's own receipts are [INV-PAY-174]'s: never
+  converted, and nothing on the contact converts while one is unrecorded.
 - **A deduction may take backed credit** (owner decision 3): last, as a
   document-stamped row; nothing goes to Xero. Returning cents are not
   deductible; no request both corrects a note and takes backed credit.
@@ -4954,6 +4953,40 @@ call in a transaction).
   merge.
 - Pinned by `member-credit.test.ts`, `admin-credit-deduction-plan.test.ts`,
   `xero-cash-credit-mismatches.test.ts`,
-  `xero-cash-credit-earlier-grants.test.ts`,
+  `xero-cash-credit-backing.test.ts`,
   `xero-cash-credit-conversion-race.realdb.test.ts` and
   `xero-cash-credit-own-money-grant.realdb.test.ts`.
+
+## INV-PAY-174
+
+**Related:** **`INV-PAY-173`** (converting), **`INV-PAY-167`** (spending
+backed credit), **`INV-PAY-168`** (what finance sees).
+
+- **A credit of a member's own money is one receive overpayment the app
+  creates in Xero, never a credit note** (#5527; owner decisions F1 and F2).
+  Goodwill grants keep their note.
+- **The request** names where the money arrived: the bank
+  (`memberOwnMoneyReceiptAccount`, no default) or Stripe
+  (`stripeBankAccount`). Both require explicit mapping. Identical pending requests are refused.
+- **Approval**, under the member's credit key after the PENDING -> APPROVED
+  claim, writes the lot and one `OWN_MONEY_OVERPAYMENT` operation keyed on the
+  lot, cents and code, freezing account code, contact and club date. Open or
+  converted documents require a current, audited different-money confirmation.
+- **The member can spend immediately.** Until stamped, Xero allocation waits;
+  no note is minted or deduction allowed. A stuck receipt leaves the booking
+  invoice short until finance acts.
+- **The worker** searches Xero by reference (`App credit <lot>`) before
+  writing and adopts one exact live match. Several, only removed ones, or a
+  mismatch (a posted one on another contact included) end PARTIAL for
+  finance; nothing is created to clear doubt.
+- **The stamp** writes the snapshot row with the lot and bank transaction
+  first, then, under the owner's credit key then the document's, re-reads and
+  stamps null -> id with the completion, all or nothing.
+- **Spent like converted credit** ([INV-PAY-167]); no income at the grant.
+  Never converted, even after a deduction; finance resolves that in Xero.
+- **Flagged, not fixed**: a receipt unreconciled 30 days after its date; a
+  like overpayment on the contact, same total, within 14 days, held back.
+- Pinned by `xero-own-money-receipt.realdb.test.ts`,
+  `xero-cash-credit-own-money-grant.realdb.test.ts`,
+  `own-money-overpayment-payload.test.ts`, `member-credit.test.ts` and
+  `xero-cash-credit-mismatches.test.ts`.
