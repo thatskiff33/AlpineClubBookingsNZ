@@ -2,7 +2,7 @@ import { readFileSync, readdirSync } from "fs";
 import path from "path";
 import { describe, expect, it } from "vitest";
 
-import { unverifiedWriteMessage } from "@/lib/unverified-write-copy";
+import { unconfirmedServerWriteMessage, unverifiedWriteMessage } from "@/lib/unverified-write-copy";
 
 import { stripComments } from "./support/strip-comments";
 import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
@@ -600,5 +600,11 @@ describe("unverified-write copy contract (#2668)", () => {
     ).toBe(
       "The service response could not be read, so we could not verify whether this offer was confirmed. Reload the booking and check its current status before trying again.",
     );
+  });
+
+  it("the server-side sibling keeps the same advice without claiming a lost response (#5359)", () => {
+    expect(
+      unconfirmedServerWriteMessage("the refresh from Xero was saved", "Reload the page to see the list as it is now."),
+    ).toBe("We could not confirm whether the refresh from Xero was saved. Reload the page to see the list as it is now.");
   });
 });

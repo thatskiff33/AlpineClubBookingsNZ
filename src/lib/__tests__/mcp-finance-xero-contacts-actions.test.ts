@@ -161,6 +161,9 @@ const WITHHELD = /@example\.org|xero-contact-uuid|xero-doc-uuid|xero-group-uuid|
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // The real createAuditLog returns a promise, and the cash-credit refresh awaits
+  // it and handles its rejection (#5359); a bare vi.fn() would return undefined.
+  h.createAuditLog.mockResolvedValue(undefined);
   h.requireAdmin.mockResolvedValue({ ok: true, session: financeOfficer });
   h.getXeroOrgShortCode.mockResolvedValue("!abc12");
   h.getAuthenticatedXeroClient.mockResolvedValue({ xero: {}, tenantId: "tenant-1" });

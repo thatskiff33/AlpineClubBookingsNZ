@@ -75,6 +75,12 @@ const STUCK_WHERE = { ...OUTBOX_PENDING_WHERE, manuallyResolvedAt: null, ...NAME
  */
 const RELEASABLE_WHERE = { ...STUCK_WHERE, startedAt: null } satisfies Prisma.XeroSyncOperationWhereInput;
 
+/**
+ * The one order stuck rows are read in: oldest first, then id. The report lists
+ * them this way and the release answers in the same order (`INV-SSOT`, #5742).
+ */
+const STUCK_ROW_ORDER = [{ createdAt: "asc" }, { id: "asc" }] satisfies Prisma.XeroSyncOperationOrderByWithRelationInput[];
+
 export interface StuckQueuedRequestRow {
   id: string;
   queueType: string;
@@ -102,7 +108,7 @@ export async function findStuckQueuedRequestRows(db: OperationStore): Promise<St
   const rows = await db.xeroSyncOperation.findMany({
     where: STUCK_WHERE,
     select: { id: true, queueType: true, localModel: true, localId: true, createdAt: true },
-    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    orderBy: STUCK_ROW_ORDER,
   });
   const releasable = new Set(
     (await db.xeroSyncOperation.findMany({ where: RELEASABLE_WHERE, select: { id: true } })).map((row) => row.id),
@@ -132,7 +138,13 @@ export async function releaseReviewedStuckQueuedRequestRows(
   const reviewed = new Set(reviewedIds);
   try {
     return await db.$transaction(async (tx) => {
-      const rows = await tx.xeroSyncOperation.findMany({ where: RELEASABLE_WHERE, select: { id: true, queueType: true, requestPayload: true } });
+      // Read in the report's order (oldest first, then id), so the ids answered
+      // and the lines the command prints come out the same every time (#5742).
+      const rows = await tx.xeroSyncOperation.findMany({
+        where: RELEASABLE_WHERE,
+        select: { id: true, queueType: true, requestPayload: true },
+        orderBy: STUCK_ROW_ORDER,
+      });
       const found = new Set(rows.map((row) => row.id));
       const unreviewed = rows.filter((row) => !reviewed.has(row.id)).map((row) => row.id);
       const noLongerReleasable = [...reviewed].filter((id) => !found.has(id));
