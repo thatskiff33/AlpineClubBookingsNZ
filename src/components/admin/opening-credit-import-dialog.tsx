@@ -116,7 +116,7 @@ export function OpeningCreditImportDialog({
       <DialogHeader>
         <DialogTitle>Import opening credits</DialogTitle>
         <DialogDescription>
-          One row per member: a Member ID or Email column, an Amount in dollars (or Amount Cents), and an optional
+          One row per member: a Member ID or Email column, an Amount such as 25.50 (or Amount Cents), and an optional
           Description. Every row must match a member before the batch can be posted.
         </DialogDescription>
       </DialogHeader>

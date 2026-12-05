@@ -1,6 +1,6 @@
 "use client"
 
-import { invalidAmountMessage } from "@/lib/amount-field-copy";
+import { amountFieldLabel, invalidAmountMessage } from "@/lib/amount-field-copy";
 import { useState, useEffect } from "react"
 import { toast } from "sonner"
 import { humanizeStatus } from "@/lib/status-colors"
@@ -236,17 +236,14 @@ export function RefundAppealButton({
             </div>
 
             <div className="space-y-2">
-              <Label htmlFor="amount">Requested amount (optional)</Label>
-              <div className="flex items-center gap-2">
-                <span className="text-sm">$</span>
-                <MoneyInput
-                  id="amount"
-                  value={requestedAmount}
-                  onValueChange={setRequestedAmount}
-                  className="w-32"
-                  {...amountHint.fieldProps}
-                />
-              </div>
+              <Label htmlFor="amount">{amountFieldLabel("Requested amount", format, "optional")}</Label>
+              <MoneyInput
+                id="amount"
+                value={requestedAmount}
+                onValueChange={setRequestedAmount}
+                className="w-32"
+                {...amountHint.fieldProps}
+              />
               <FieldHint {...amountHint.hintProps}>
                 Example: 0.00 — maximum {formatCents(maxRefundableCents, format)}
               </FieldHint>

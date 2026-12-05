@@ -219,21 +219,18 @@ export function CancellationRulesEditor({
                 </div>
               </TableCell>
               <TableCell>
-                <div className="flex items-center space-x-2">
-                  <span className="text-sm text-muted-foreground">$</span>
-                  <MoneyInput
-                    value={feeValue(index, "fixedFeeCents")}
-                    onValueChange={(value) => handleFeeChange(index, "fixedFeeCents", value)}
-                    aria-invalid={feeErrors[feeKey(index, "fixedFeeCents")] ? true : undefined}
-                    aria-describedby={
-                      feeErrors[feeKey(index, "fixedFeeCents")]
-                        ? feeErrorId(index, "fixedFeeCents")
-                        : undefined
-                    }
-                    className={`w-24 ${disabled ? "bg-muted text-muted-foreground" : ""}`}
-                    disabled={disabled}
-                  />
-                </div>
+                <MoneyInput
+                  value={feeValue(index, "fixedFeeCents")}
+                  onValueChange={(value) => handleFeeChange(index, "fixedFeeCents", value)}
+                  aria-invalid={feeErrors[feeKey(index, "fixedFeeCents")] ? true : undefined}
+                  aria-describedby={
+                    feeErrors[feeKey(index, "fixedFeeCents")]
+                      ? feeErrorId(index, "fixedFeeCents")
+                      : undefined
+                  }
+                  className={`w-24 ${disabled ? "bg-muted text-muted-foreground" : ""}`}
+                  disabled={disabled}
+                />
                 {feeErrors[feeKey(index, "fixedFeeCents")] && (
                   <p
                     id={feeErrorId(index, "fixedFeeCents")}
@@ -245,25 +242,22 @@ export function CancellationRulesEditor({
                 )}
               </TableCell>
               <TableCell>
-                <div className="flex items-center space-x-2">
-                  <span className="text-sm text-muted-foreground">$</span>
-                  <MoneyInput
-                    value={feeValue(index, "creditFixedFeeCents")}
-                    onValueChange={(value) =>
-                      handleFeeChange(index, "creditFixedFeeCents", value)
-                    }
-                    aria-invalid={
-                      feeErrors[feeKey(index, "creditFixedFeeCents")] ? true : undefined
-                    }
-                    aria-describedby={
-                      feeErrors[feeKey(index, "creditFixedFeeCents")]
-                        ? feeErrorId(index, "creditFixedFeeCents")
-                        : undefined
-                    }
-                    className={`w-24 ${disabled ? "bg-muted text-muted-foreground" : ""}`}
-                    disabled={disabled}
-                  />
-                </div>
+                <MoneyInput
+                  value={feeValue(index, "creditFixedFeeCents")}
+                  onValueChange={(value) =>
+                    handleFeeChange(index, "creditFixedFeeCents", value)
+                  }
+                  aria-invalid={
+                    feeErrors[feeKey(index, "creditFixedFeeCents")] ? true : undefined
+                  }
+                  aria-describedby={
+                    feeErrors[feeKey(index, "creditFixedFeeCents")]
+                      ? feeErrorId(index, "creditFixedFeeCents")
+                      : undefined
+                  }
+                  className={`w-24 ${disabled ? "bg-muted text-muted-foreground" : ""}`}
+                  disabled={disabled}
+                />
                 {feeErrors[feeKey(index, "creditFixedFeeCents")] && (
                   <p
                     id={feeErrorId(index, "creditFixedFeeCents")}

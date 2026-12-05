@@ -1258,7 +1258,7 @@ export function PublicBookingRequestsPanel({
         if (priceRaw != null && priceRaw.trim() !== "") {
           const cents = dollarsToCents(priceRaw);
           if (cents == null) {
-            throw new Error("Enter the price override as a dollar amount");
+            throw new Error(invalidAmountMessage(format, { what: "the price override" }));
           }
           payload.priceOverrideCents = cents;
         }

@@ -49,11 +49,11 @@ describe("MoneyInput", () => {
     render(<Harness value="12.34" />);
     const input = screen.getByRole("textbox");
 
-    fireEvent.click(screen.getByRole("button", { name: "Increase Nightly rate by one dollar" }));
+    fireEvent.click(screen.getByRole("button", { name: "Increase Nightly rate by 1.00" }));
     expect(input).toHaveProperty("value", "13.34");
     fireEvent.keyDown(input, { key: "ArrowDown" });
     expect(input).toHaveProperty("value", "12.34");
-    fireEvent.click(screen.getByRole("button", { name: "Decrease Nightly rate by one dollar" }));
+    fireEvent.click(screen.getByRole("button", { name: "Decrease Nightly rate by 1.00" }));
     expect(input).toHaveProperty("value", "11.34");
   });
 
@@ -82,20 +82,20 @@ describe("MoneyInput", () => {
     const { rerender } = render(
       <MoneyInput value="0.00" onValueChange={onValueChange} minCents={0} maxCents={0} />,
     );
-    fireEvent.click(screen.getByRole("button", { name: "Decrease amount by one dollar" }));
+    fireEvent.click(screen.getByRole("button", { name: "Decrease amount by 1.00" }));
     fireEvent.keyDown(screen.getByRole("textbox"), { key: "ArrowUp" });
     expect(onValueChange).not.toHaveBeenCalled();
-    expect((screen.getByRole("button", { name: "Increase amount by one dollar" }) as HTMLButtonElement).disabled).toBe(true);
-    expect((screen.getByRole("button", { name: "Decrease amount by one dollar" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Increase amount by 1.00" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Decrease amount by 1.00" }) as HTMLButtonElement).disabled).toBe(true);
 
     rerender(<MoneyInput value="bad" onValueChange={onValueChange} />);
-    fireEvent.click(screen.getByRole("button", { name: "Increase amount by one dollar" }));
+    fireEvent.click(screen.getByRole("button", { name: "Increase amount by 1.00" }));
     expect(onValueChange).not.toHaveBeenCalled();
-    expect((screen.getByRole("button", { name: "Increase amount by one dollar" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Increase amount by 1.00" }) as HTMLButtonElement).disabled).toBe(true);
 
     rerender(<MoneyInput value="21474836.47" onValueChange={onValueChange} />);
-    expect((screen.getByRole("button", { name: "Increase amount by one dollar" }) as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.click(screen.getByRole("button", { name: "Increase amount by one dollar" }));
+    expect((screen.getByRole("button", { name: "Increase amount by 1.00" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Increase amount by 1.00" }));
     expect(onValueChange).not.toHaveBeenCalled();
   });
 
@@ -109,7 +109,7 @@ describe("MoneyInput", () => {
 
     rerender(<MoneyInput value="1.00" onValueChange={onValueChange} disabled />);
     expect((screen.getByRole("textbox") as HTMLInputElement).disabled).toBe(true);
-    expect((screen.getByRole("button", { name: "Increase amount by one dollar" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Increase amount by 1.00" }) as HTMLButtonElement).disabled).toBe(true);
 
     rerender(<MoneyInput value="1.00" onValueChange={onValueChange} readOnly />);
     expect((screen.getByRole("textbox") as HTMLInputElement).readOnly).toBe(true);
@@ -124,7 +124,7 @@ describe("MoneyInput", () => {
         value="invalid"
         onValueChange={vi.fn()}
         aria-describedby="rate-help"
-        error="Enter dollars and cents, up to 2 decimal places"
+        error="Enter an amount with up to 2 decimal places"
       />,
     );
     const input = screen.getByRole("textbox", { name: "Rate" });

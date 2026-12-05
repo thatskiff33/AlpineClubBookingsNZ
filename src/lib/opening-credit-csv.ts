@@ -7,7 +7,7 @@
  * Columns, matched case- and punctuation-insensitively:
  *  - a member: `Member ID`, or `Email` (narrowed by `First Name` / `Last Name`
  *    when several members share the address);
- *  - an amount: `Amount` in dollars (`25`, `25.50`, `$1,200.00`) or
+ *  - an amount: `Amount` in whole units (`25`, `25.50`, `$1,200.00`) or
  *    `Amount Cents` in whole cents — one or the other, never both;
  *  - an optional `Description`, defaulting to `OPENING_CREDIT_DEFAULT_DESCRIPTION`.
  *
@@ -94,7 +94,7 @@ export function parseOpeningCreditCsv(text: string): OpeningCreditCsvParseResult
     return { ok: false, error: "The CSV needs a Member ID or an Email column" };
   }
   if (columns.has("amountDollars") === columns.has("amountCents")) {
-    return { ok: false, error: "The CSV needs exactly one amount column: Amount (dollars) or Amount Cents" };
+    return { ok: false, error: "The CSV needs exactly one amount column: Amount or Amount Cents" };
   }
   if (parsed.data.rows.length > OPENING_CREDIT_MAX_ROWS) {
     return { ok: false, error: `The CSV has ${parsed.data.rows.length} rows; one batch holds at most ${OPENING_CREDIT_MAX_ROWS}` };
@@ -122,7 +122,7 @@ export function parseOpeningCreditCsv(text: string): OpeningCreditCsvParseResult
         errors.push(
           columns.has("amountCents")
             ? `"${rawAmount}" is not a whole number of cents`
-            : `"${rawAmount}" is not an amount in dollars, such as 25 or 25.50`,
+            : `"${rawAmount}" is not an amount, such as 25 or 25.50`,
         );
       }
     }

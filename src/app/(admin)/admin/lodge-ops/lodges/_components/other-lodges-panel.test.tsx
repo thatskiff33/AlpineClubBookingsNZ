@@ -538,10 +538,10 @@ describe("Other lodges edit popup (triyder/AlpineClubBookingsNZ#51, opened throu
         const name = `${season} rate, ${ageGroup}`;
         expect(within(dialog).getByLabelText(name)).toBeTruthy();
         // MoneyInput names its buttons from the field's <label>: without the
-        // season in it, "Increase Adult by one dollar" would appear twice.
+        // season in it, "Increase Adult by 1.00" would appear twice.
         await waitFor(() =>
           expect(
-            within(dialog).getByRole("button", { name: `Increase ${name} by one dollar` }),
+            within(dialog).getByRole("button", { name: `Increase ${name} by 1.00` }),
           ).toBeTruthy(),
         );
       }

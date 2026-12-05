@@ -67,7 +67,7 @@ export function OtherLodgeRateGrid({
                       twice over in this dialog. It must be IN the label, not
                       an aria-label: `MoneyInput` names its step buttons from
                       the field's <label>, so this is what makes them read
-                      "Increase Winter rate, Adult by one dollar". */}
+                      "Increase Winter rate, Adult by 1.00". */}
                   <label
                     htmlFor={`other-lodge-${field}`}
                     className="block text-xs text-muted-foreground"

@@ -1169,19 +1169,13 @@ export function PromoCodesPageClient({
                 {type === "FIXED_AMOUNT" && (
                   <div className="space-y-2">
                     <Label htmlFor="valueDollars">{amountFieldLabel("Amount off per individual", format)}</Label>
-                    <div className="relative">
-                      <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground">
-                        $
-                      </span>
-                      <MoneyInput
-                        id="valueDollars"
-                        className="pl-7"
-                        value={valueDollars}
-                        onValueChange={setValueDollars}
-                        required
-                        {...valueDollarsHint.fieldProps}
-                      />
-                    </div>
+                    <MoneyInput
+                      id="valueDollars"
+                      value={valueDollars}
+                      onValueChange={setValueDollars}
+                      required
+                      {...valueDollarsHint.fieldProps}
+                    />
                     <FieldHint {...valueDollarsHint.hintProps}>
                       Each eligible guest receives this amount off, capped at their stay total.
                       Example: 25.00
@@ -1238,19 +1232,13 @@ export function PromoCodesPageClient({
                       <Label htmlFor="fixedNightlyPrice">
                         {amountFieldLabel("Fixed nightly price per eligible individual", format)}
                       </Label>
-                      <div className="relative">
-                        <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground">
-                          $
-                        </span>
-                        <MoneyInput
-                          id="fixedNightlyPrice"
-                          className="pl-7"
-                          value={fixedNightlyPriceDollars}
-                          onValueChange={setFixedNightlyPriceDollars}
-                          required
-                          {...fixedNightlyPriceHint.fieldProps}
-                        />
-                      </div>
+                      <MoneyInput
+                        id="fixedNightlyPrice"
+                        value={fixedNightlyPriceDollars}
+                        onValueChange={setFixedNightlyPriceDollars}
+                        required
+                        {...fixedNightlyPriceHint.fieldProps}
+                      />
                       <FieldHint {...fixedNightlyPriceHint.hintProps}>
                         Applied to each eligible guest-night. When assigned to members, the &quot;how
                         the code applies&quot; choice below decides whether it prices the whole group
@@ -1284,18 +1272,12 @@ export function PromoCodesPageClient({
                   <Label htmlFor="maxNightlyValue">
                     {amountFieldLabel("Maximum nightly value covered", format, "optional")}
                   </Label>
-                  <div className="relative">
-                    <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground">
-                      $
-                    </span>
-                    <MoneyInput
-                      id="maxNightlyValue"
-                      className="pl-7"
-                      value={maxNightlyValueDollars}
-                      onValueChange={setMaxNightlyValueDollars}
-                      placeholder="Unlimited"
-                    />
-                  </div>
+                  <MoneyInput
+                    id="maxNightlyValue"
+                    value={maxNightlyValueDollars}
+                    onValueChange={setMaxNightlyValueDollars}
+                    placeholder="Unlimited"
+                  />
                   <p className="text-xs text-muted-foreground">
                     Caps the discount applied to any single night. Guest pays any excess.
                   </p>

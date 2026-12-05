@@ -133,7 +133,7 @@ describe("the server owns the number (#2378 decision 3)", () => {
     fireEvent.change(input, { target: { value: "$25.00" } });
     fireEvent.change(input, { target: { value: "$25.001" } });
     expect(input).toHaveProperty("value", "$25.00");
-    fireEvent.click(screen.getByRole("button", { name: "Increase Monthly budget by one dollar" }));
+    fireEvent.click(screen.getByRole("button", { name: "Increase Monthly budget by 1.00" }));
     expect(input).toHaveProperty("value", "26.00");
     fireEvent.keyDown(input, { key: "ArrowDown" });
     expect(input).toHaveProperty("value", "25.00");
