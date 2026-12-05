@@ -534,6 +534,10 @@ const TRANSACTION_OPENERS = [
   // #5005 (child B): the manual reversal runs its caller's `beforeReverse`
   // under its locks (a paid-booking import's batch reversal claims its row).
   "reverseManualBookingPayment(",
+  // #4993, #5346: a saved-card claim release runs its caller's work under
+  // global then lodge locks. Its inline return-type braces hid it from the
+  // wrapper scan until #5346 named the type.
+  "runSavedCardClaimRelease(",
 ] as const;
 
 /**

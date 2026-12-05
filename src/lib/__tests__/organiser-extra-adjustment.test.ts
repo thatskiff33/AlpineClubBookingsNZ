@@ -47,7 +47,7 @@ vi.mock("@/lib/xero-sync", () => ({ completeXeroSyncOperation: mocks.complete, s
 vi.mock("@/lib/xero-refund-note-settlement", () => ({ settleRefundNoteFromXero: mocks.settle }));
 // #4655: the note's record on the row has its own suite (`organiser-extra-note-record.test.ts`).
 vi.mock("@/lib/organiser-extra-note-record", () => ({ recordCreatedOrganiserNote: mocks.record, traceOrganiserRunStoodDown: mocks.stoodDown, traceOrganiserVoidStoodDown: mocks.voidStoodDown }));
-vi.mock("@/lib/xero-mappings", () => ({ getResolvedAccountMapping: vi.fn(async () => ({ code: "219" })) }));
+vi.mock("@/lib/xero-mappings", () => ({ getResolvedAccountMapping: vi.fn(async () => ({ code: "219", itemCode: "REFUND", codeExplicitlyConfigured: true })) }));
 vi.mock("@/lib/club-time-zone-runtime", () => ({ readClubTimeZoneOutsideRequest: vi.fn(async () => "Pacific/Auckland") }));
 
 import { executeOrganiserExtraAdjustment } from "@/lib/organiser-extra-adjustment";
@@ -94,6 +94,8 @@ describe("organiser extra adjustment provider execution", () => {
     await execute(payload(), claim);
     expect(mocks.updateInvoice).not.toHaveBeenCalled();
     expect(mocks.createCreditNotes.mock.calls[0]?.[1]).toMatchObject({ creditNotes: [{ contact: { contactID: "organiser" }, lineItems: [{ unitAmount: 40, accountCode: "219" }] }] });
+    // #5565: the mapping here has an item, and a waiver's line never carries it.
+    expect(mocks.createCreditNotes.mock.calls[0]?.[1].creditNotes[0].lineItems[0]).not.toHaveProperty("itemCode");
     // #4632: the note's line carries the anchor's tax type, as the invoice it credits does.
     expect(mocks.createCreditNotes.mock.calls[0]?.[1]).toMatchObject({ creditNotes: [{ lineAmountTypes: "Inclusive", lineItems: [{ taxType: "OUTPUT2" }] }] });
     expect(mocks.createCreditNoteAllocation.mock.calls[0]?.[2]).toEqual({ allocations: [{ invoice: { invoiceID: "extra" }, amount: 40, date: "2026-07-01" }] });
@@ -352,18 +354,26 @@ describe("organiser extra adjustment provider execution", () => {
     expect(mocks.createCreditNotes).toHaveBeenCalledOnce();
     expect(mocks.settle).toHaveBeenCalledOnce();
   });
-  it("#5235 review (M22): the refund note is coded to the Hut Fee Refunds mapping, expense account or not, under the booking's anchored treatment", async () => {
+  it.each([
+    // #5235 review (M22): the mapped account is used whether it is revenue or expense.
+    { configured: "an account alone", mapping: { code: "410", itemCode: null, codeExplicitlyConfigured: true }, codes: { accountCode: "410" } },
+    // #5565: the item is honoured, and alone it leaves the account to Xero's item.
+    { configured: "an item alone", mapping: { code: "200", itemCode: "REFUND", codeExplicitlyConfigured: false }, codes: { itemCode: "REFUND" } },
+    { configured: "an item and an explicit account", mapping: { code: "200", itemCode: "REFUND", codeExplicitlyConfigured: true }, codes: { itemCode: "REFUND", accountCode: "200" } },
+  ])("codes the organiser refund from Hut Fee Refunds with $configured, under the booking's anchored tax treatment", async ({ mapping, codes }) => {
     const { getResolvedAccountMapping } = await import("@/lib/xero-mappings");
     const { resolveXeroTaxRendering } = await import("@/lib/xero-tax-anchors");
-    vi.mocked(getResolvedAccountMapping).mockImplementationOnce(async (key: string) =>
-      ({ code: key === "hutFeeRefunds" ? "410" : "200", itemCode: null, codeExplicitlyConfigured: true }) as never);
+    vi.mocked(getResolvedAccountMapping).mockResolvedValueOnce(mapping);
     mocks.invoice = { ...mocks.invoice, amountPaid: 60, amountDue: 0, status: Invoice.StatusEnum.PAID };
     await execute(payload({ purpose: "refund", amountCents: 500, cashAtPlanCents: 6_000, handBackTaskId: "hand-back" }), claim);
     expect(getResolvedAccountMapping).toHaveBeenCalledWith("hutFeeRefunds");
     expect(vi.mocked(resolveXeroTaxRendering)).toHaveBeenCalledWith({ kind: "booking", bookingId: "child" });
     expect(mocks.createCreditNotes.mock.calls[0]?.[1]).toMatchObject({
-      creditNotes: [{ type: "ACCRECCREDIT", lineAmountTypes: "Inclusive", lineItems: [{ unitAmount: 5, accountCode: "410", taxType: "OUTPUT2" }] }],
+      creditNotes: [{ type: "ACCRECCREDIT", lineAmountTypes: "Inclusive" }],
     });
+    expect(mocks.createCreditNotes.mock.calls[0]?.[1].creditNotes[0].lineItems).toEqual([
+      { description: "Refund paid back to the group organiser by bank transfer", quantity: 1, unitAmount: 5, taxType: "OUTPUT2", ...codes },
+    ]);
   });
   it("pays out a settled invoice's refund note using the completed bank-transfer record", async () => {
     mocks.invoice = { ...mocks.invoice, amountPaid: 60, amountDue: 0, status: Invoice.StatusEnum.PAID };
