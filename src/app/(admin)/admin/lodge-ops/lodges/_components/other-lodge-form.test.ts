@@ -1,3 +1,4 @@
+import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -10,7 +11,7 @@ import {
   formFromLodge,
   formPayload,
   formRequestBody,
-  formProblem,
+  formProblem as validateForm,
   RATE_FIELD_NAMES,
   type OtherLodgeFormState,
   type OtherLodgeRecord,
@@ -20,6 +21,8 @@ import {
 // cents by the exact parser (INV-MONEY-003), refused before a save when they
 // would not parse — `formPayload` turns an unparseable rate into null, so the
 // refusal in `formProblem` is what stops a typo silently clearing a rate.
+
+const formProblem = (form: OtherLodgeFormState) => validateForm(form, CLUB_FORMAT_TEST);
 
 function withRate(value: string): OtherLodgeFormState {
   return {
@@ -49,13 +52,13 @@ describe("other-lodge form: non-member rates", () => {
 
   it.each(["45.555", "-1", "abc", "4,5", "$45"])("refuses %s before saving", (typed) => {
     expect(formProblem(withRate(typed))).toBe(
-      "Winter rate, Adult must be dollars and cents, for example 45 or 45.50.",
+      "Enter the winter rate, adult. For $45.50, enter 45.50.",
     );
   });
 
   it("refuses more than the central server holds", () => {
     expect(formProblem(withRate("100000"))).toBe(
-      "Winter rate, Adult can be at most $99999.99.",
+      "Winter rate, Adult can be at most $99,999.99.",
     );
   });
 
@@ -120,7 +123,7 @@ describe("other-lodge form: rates from the Fees page (#77)", () => {
     expect(formProblem(form)).toBeNull();
     expect(formPayload(form).ratesFromFees).toBe(true);
     // Off, the same form is refused as before.
-    expect(formProblem({ ...form, ratesFromFees: false })).toMatch(/must be dollars and cents/);
+    expect(formProblem({ ...form, ratesFromFees: false })).toMatch(/Enter the winter rate/);
   });
 
   it("sends no rates or dates while the switch is on, so a stale typed value cannot fail the save", () => {

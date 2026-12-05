@@ -34,6 +34,7 @@
  * being kept or dropped and why.
  */
 
+import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 
@@ -161,7 +162,7 @@ function givenPayments(rows: Candidate[]) {
 }
 
 async function runQuery(params: Record<string, string>) {
-  const query = adminPaymentsQuerySchema.parse(params);
+  const query = adminPaymentsQuerySchema(CLUB_FORMAT_TEST).parse(params);
   const result = await listAdminPayments(query);
   return result.body as { total: number; data: Array<{ id: string }> };
 }

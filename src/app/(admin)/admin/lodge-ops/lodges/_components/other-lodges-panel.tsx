@@ -1,5 +1,6 @@
 "use client";
 
+import { useClubFormat } from "@/components/club-format-provider";
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Building, EyeOff, Pencil, Plus, X } from "lucide-react";
@@ -82,6 +83,7 @@ export function OtherLodgesPanel({
 }) {
   // Same edit gate as the club's own lodges: the write route enforces lodge:edit,
   // so a lodge:view admin sees this panel read-only.
+  const format = useClubFormat();
   const canEdit = useAdminAreaEditAccess("lodge");
   const [lodges, setLodges] = useState<OtherLodgeRecord[]>([]);
   // Which lodges are THIS club's own, as the central server last said (triyder/AlpineClubBookingsNZ#52):
@@ -181,7 +183,7 @@ export function OtherLodgesPanel({
   }
 
   async function submitForm() {
-    const problem = formProblem(form);
+    const problem = formProblem(form, format);
     if (problem) {
       setError(problem);
       return;

@@ -1,3 +1,4 @@
+import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
@@ -76,7 +77,7 @@ beforeEach(() => {
 
 describe("the payments list reads credit issued from a booking, not credit given back", () => {
   it("MUTATION: asks every query for the issued credit types only", async () => {
-    await listAdminPayments(adminPaymentsQuerySchema.parse({ sort: "settlement" }));
+    await listAdminPayments(adminPaymentsQuerySchema(CLUB_FORMAT_TEST).parse({ sort: "settlement" }));
 
     expect(mocks.paymentFindMany).toHaveBeenCalledTimes(2);
     // The relation's `where`, wherever the query hangs the booking (`select` on

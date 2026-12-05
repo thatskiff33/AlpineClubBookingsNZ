@@ -1,4 +1,5 @@
 "use client";
+import { invalidAmountMessage } from "@/lib/amount-field-copy";
 import { fetchWithRecentAuth } from "@/components/confirm-its-you";
 
 import { adminHref } from "@/lib/admin-hubs";
@@ -205,7 +206,7 @@ export function DeadCardRefundsPanel({
     target === null || paidBack !== "partial"
       ? null
       : partialCents === null || partialCents === 0
-        ? "Enter the amount paid back, in dollars and cents."
+        ? invalidAmountMessage(format, { what: "the amount paid back" })
         : partialCents >= target.owedCents
           ? `Part of it must be less than the ${formatCents(target.owedCents, format)} still owed. If all of it was paid back, choose Paid back in full.`
           : null;

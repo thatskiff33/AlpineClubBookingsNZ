@@ -1,5 +1,6 @@
 "use client";
 
+import { invalidAmountMessage } from "@/lib/amount-field-copy";
 import { useCallback, useEffect, useId, useState } from "react";
 import Link from "next/link";
 
@@ -232,7 +233,7 @@ export function DiagnosticsBudgetCard({
       // parser sees it, so it is not listed; a thousands separator and a leading
       // zero are refused and were previously unexplained (#2685 review).
       setSaveError(
-        "Enter an amount in dollars and cents, for example 25.00 — no thousands separator or leading zero.",
+        invalidAmountMessage(format, { refuses: "no thousands separator or leading zero" }),
       );
       return;
     }

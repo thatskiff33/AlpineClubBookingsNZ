@@ -1,7 +1,7 @@
+import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
 import { describe, expect, it } from "vitest";
 import { readAdminQueryErrorMessage } from "@/lib/admin-query-error";
 import {
-  AMOUNT_FILTER_GRAMMAR_MESSAGE,
   AMOUNT_FILTER_RANGE_MESSAGE,
   adminPaymentsQuerySchema,
 } from "@/lib/admin-payments-service";
@@ -22,7 +22,7 @@ import { DATE_ONLY_INVALID_MESSAGE } from "@/lib/date-only-schema";
 const FALLBACK = "fallback sentence";
 
 function refusalBody(query: Record<string, string>) {
-  const parsed = adminPaymentsQuerySchema.safeParse(query);
+  const parsed = adminPaymentsQuerySchema(CLUB_FORMAT_TEST).safeParse(query);
   if (parsed.success) throw new Error("expected the schema to refuse this query");
   return { error: "Invalid query parameters", details: parsed.error.flatten() };
 }
@@ -45,7 +45,7 @@ describe("readAdminQueryErrorMessage", () => {
       FALLBACK,
     );
 
-    expect(message).toBe(AMOUNT_FILTER_GRAMMAR_MESSAGE);
+    expect(message).toBe("Enter an amount. For $125.00, enter 125.00 — no currency symbol, thousands separator, or leading zero.");
     expect(message).not.toContain("outside the supported range");
   });
 
@@ -83,7 +83,7 @@ describe("readAdminQueryErrorMessage", () => {
     // And the two refusals are genuinely different sentences — the whole point
     // of the fix is that a leading zero stopped being reported as a range
     // problem (#2685 review).
-    expect(AMOUNT_FILTER_RANGE_MESSAGE).not.toBe(AMOUNT_FILTER_GRAMMAR_MESSAGE);
+    expect(AMOUNT_FILTER_RANGE_MESSAGE).not.toBe("Enter an amount. For $125.00, enter 125.00 — no currency symbol, thousands separator, or leading zero.");
   });
 
   // #4467 (review F4): this reader is now `readValidationDetails`, the one

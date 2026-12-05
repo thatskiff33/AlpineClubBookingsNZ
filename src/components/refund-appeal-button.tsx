@@ -1,5 +1,6 @@
 "use client"
 
+import { invalidAmountMessage } from "@/lib/amount-field-copy";
 import { useState, useEffect } from "react"
 import { toast } from "sonner"
 import { humanizeStatus } from "@/lib/status-colors"
@@ -105,7 +106,7 @@ export function RefundAppealButton({
         */
         const cents = parseDecimalDollarsToCents(requestedAmount)
         if (cents === null) {
-          setError("Enter an amount in dollars and cents, for example 45.00.")
+          setError(invalidAmountMessage(format, { exampleCents: 4_500 }))
           return
         }
         /*

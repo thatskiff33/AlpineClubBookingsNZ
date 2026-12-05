@@ -1,4 +1,5 @@
 "use client";
+import { amountFieldLabel, invalidAmountMessage } from "@/lib/amount-field-copy";
 import { fetchWithRecentAuth } from "@/components/confirm-its-you";
 
 import { adminHref } from "@/lib/admin-hubs";
@@ -395,7 +396,6 @@ export function PublicBookingRequestsPanel({
     New Zealand dollars was shown NZD here whatever it had configured.
   */
   const format = useClubFormat();
-  const { currencyCode } = format;
   const formatDateTime = useInstantFormatter();
   const { hutLeaderLabel } = useClubIdentity();
   const searchParams = useSearchParams();
@@ -890,7 +890,7 @@ export function PublicBookingRequestsPanel({
         if (pricingMode === "OVERALL_TOTAL") {
           const totalCents = dollarsToCents(optionTotalInputValue(request, optionId));
           if (totalCents == null) {
-            throw new Error(`Enter ${optionLabel(optionId).toLowerCase()} total in dollars and cents, up to 2 decimal places`);
+            throw new Error(invalidAmountMessage(format, { what: `${optionLabel(optionId).toLowerCase()} total` }));
           }
           return {
             id: optionId,
@@ -908,7 +908,7 @@ export function PublicBookingRequestsPanel({
           );
           if (rateCents == null) {
             throw new Error(
-              `Enter ${optionLabel(optionId).toLowerCase()} ${combo.ageTier} ${combo.isMember ? "member" : "non-member"} rate in dollars and cents, up to 2 decimal places`
+              invalidAmountMessage(format, { what: `${optionLabel(optionId).toLowerCase()} ${combo.ageTier} ${combo.isMember ? "member" : "non-member"} rate` })
             );
           }
           return { ...combo, rateCents };
@@ -2064,7 +2064,7 @@ export function PublicBookingRequestsPanel({
                                 <div className="mt-2 flex flex-wrap items-end gap-3">
                                   <div className="space-y-1">
                                     <Label htmlFor={`price-${request.id}-${optionId}`}>
-                                      Total ({currencyCode})
+                                      {amountFieldLabel("Total", format)}
                                     </Label>
                                     <MoneyInput
                                       id={`price-${request.id}-${optionId}`}

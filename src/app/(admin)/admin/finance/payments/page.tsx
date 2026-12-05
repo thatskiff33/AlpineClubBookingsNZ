@@ -1002,7 +1002,7 @@ export default function PaymentsPage() {
                 </div>
               </div>
               <FieldHint id={PAYMENT_AMOUNT_HINT_ID}>
-                Amounts in dollars, matched against the gross amount captured —
+                Amounts in {format.currencyCode}, matched against the gross amount captured —
                 before any refund. Example: 125.00
               </FieldHint>
               {/* The refusal sits with the boxes that cause it, not in a banner

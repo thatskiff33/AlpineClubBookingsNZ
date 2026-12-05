@@ -1,3 +1,5 @@
+import { invalidAmountMessage } from "@/lib/amount-field-copy";
+import type { ClubFormat } from "@/lib/club-format";
 import { isSafeHttpUrl, SAFE_HTTP_URL_MESSAGE } from "@/lib/http-url";
 import {
   OTHER_LODGE_RATE_TIERS,
@@ -8,7 +10,7 @@ import {
 } from "@/lib/other-lodge-rate-tiers";
 import { seasonDatesProblem } from "@/lib/other-lodge-seasons";
 import { parseDecimalDollarsToCents } from "@/lib/money-input";
-import { formatCentsPlain } from "@/lib/utils";
+import { formatCents, formatCentsPlain } from "@/lib/utils";
 import {
   OTHER_LODGE_BOUNDS,
   OTHER_LODGE_ROOM_TYPES,
@@ -250,7 +252,7 @@ export function siteUrlBroken(value: string): boolean {
   return address !== "" && !isSafeHttpUrl(address);
 }
 
-export function formProblem(form: OtherLodgeFormState): string | null {
+export function formProblem(form: OtherLodgeFormState, format: ClubFormat): string | null {
   // The name is editable for a lodge that can be renamed (triyder/AlpineClubBookingsNZ#64) and read-only,
   // so always the stored one, otherwise; either way it must be there and fit.
   const name = form.name.trim();
@@ -275,10 +277,10 @@ export function formProblem(form: OtherLodgeFormState): string | null {
     if (value === "") continue;
     const cents = parseDecimalDollarsToCents(value);
     if (cents === null) {
-      return `${rateFieldLabel(field)} must be dollars and cents, for example 45 or 45.50.`;
+      return invalidAmountMessage(format, { what: `the ${rateFieldLabel(field).toLowerCase()}`, exampleCents: 4_550 });
     }
     if (cents > OTHER_LODGE_BOUNDS.rateCentsMax) {
-      return `${rateFieldLabel(field)} can be at most $${formatCentsPlain(OTHER_LODGE_BOUNDS.rateCentsMax)}.`;
+      return `${rateFieldLabel(field)} can be at most ${formatCents(OTHER_LODGE_BOUNDS.rateCentsMax, format)}.`;
     }
   }
   // The season rules the save and the central server apply (triyder/AlpineClubBookingsNZ#75).

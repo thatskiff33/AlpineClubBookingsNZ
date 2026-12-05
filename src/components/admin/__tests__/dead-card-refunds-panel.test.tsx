@@ -263,7 +263,7 @@ describe("the Paid another way dialog", () => {
     expect(amountAlerts()).toHaveLength(0);
     expect(amountBox()).not.toHaveAttribute("aria-invalid");
     // The disabled button still says why, beside it - as a hint, not an alert.
-    const hint = screen.getByText("Enter the amount paid back, in dollars and cents.");
+    const hint = screen.getByText("Enter the amount paid back. For $25.00, enter 25.00.");
     expect(closeButton()).toHaveAttribute("aria-describedby", hint.id);
 
     fireEvent.blur(amountBox());

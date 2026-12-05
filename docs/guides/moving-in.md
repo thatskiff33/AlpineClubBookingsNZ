@@ -214,7 +214,7 @@ can have other names: the import asks which column is which.
 
 - **Check Out is the morning the guests leave**, not their last night. If you
   fill Nights, it must match.
-- **Amount Paid** is dollars and cents. Either give every guest row its own
+- **Amount Paid** takes a plain amount in the club’s currency, for example `25.50`. Either give every guest row its own
   amount, or give only the first row of a booking its total (the import shares
   it across the booking's guest-nights). A mix is refused. A blank amount is
   missing, not zero: a free stay says `0.00`.

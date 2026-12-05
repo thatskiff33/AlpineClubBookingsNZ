@@ -1,5 +1,7 @@
 "use client"
 
+import { amountFieldLabel, invalidAmountMessage } from "@/lib/amount-field-copy";
+import { useClubFormat } from "@/components/club-format-provider";
 import { useEffect, useId, useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -8,9 +10,6 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { parseDecimalDollarsToCents } from "@/lib/money-input"
 import { formatCentsPlain } from "@/lib/utils"
 import type { PolicyRule } from "./types"
-
-/** What a refused fixed-fee box says (#2685). */
-const FEE_FIELD_ERROR = "Enter a fee in dollars and cents, for example 25.00."
 
 type FeeField = "fixedFeeCents" | "creditFixedFeeCents"
 
@@ -34,6 +33,7 @@ export function CancellationRulesEditor({
    */
   onInvalidAmountsChange?: (hasInvalidAmounts: boolean) => void
 }) {
+  const format = useClubFormat()
   /*
     #2685: the raw text of each fixed-fee box, and the complaint for any box
     whose text is not an amount.
@@ -110,7 +110,7 @@ export function CancellationRulesEditor({
     // An empty box is a deliberate "no fee", not a mistake.
     const cents = value.trim() === "" ? 0 : parseDecimalDollarsToCents(value)
     if (cents === null) {
-      setFeeErrors((prev) => ({ ...prev, [key]: FEE_FIELD_ERROR }))
+      setFeeErrors((prev) => ({ ...prev, [key]: invalidAmountMessage(format, { what: "a fee" }) }))
       return
     }
 
@@ -163,8 +163,8 @@ export function CancellationRulesEditor({
             <TableHead>Days Before Stay (min)</TableHead>
             <TableHead>Card Refund %</TableHead>
             <TableHead>Credit Refund %</TableHead>
-            <TableHead>Card Fixed Fee ($)</TableHead>
-            <TableHead>Credit Fixed Fee ($)</TableHead>
+            <TableHead>{amountFieldLabel("Card Fixed Fee", format)}</TableHead>
+            <TableHead>{amountFieldLabel("Credit Fixed Fee", format)}</TableHead>
             <TableHead className="w-20"></TableHead>
           </TableRow>
         </TableHeader>

@@ -1,5 +1,6 @@
 "use client";
 
+import { amountFieldLabel, invalidAmountMessage } from "@/lib/amount-field-copy";
 import { useEffect, useState, useCallback } from "react";
 import { Button } from "@/components/ui/button";
 import {
@@ -167,7 +168,6 @@ export function PromoCodesPageClient({
     New Zealand dollars was shown NZD here whatever it had configured.
   */
   const format = useClubFormat();
-  const { currencyCode } = format;
   // The Xero reference data (chart-of-accounts + items) is finance area, fetched
   // only when the create/edit form opens. Gate it at finance `view` so a viewer
   // with promo (bookings) access but not finance never fetches into a 403; the
@@ -595,7 +595,7 @@ export function PromoCodesPageClient({
         // amount produces the identical string, and the banner is ~630 lines of
         // markup above the button, so it has to re-announce and re-scroll each
         // time rather than sit there unchanged (#2685 review).
-        raiseError(`Enter ${label} in dollars and cents, for example 25.00.`);
+        raiseError(invalidAmountMessage(format, { what: label }));
         // The caller returns straight away, so release the Save button here.
         setSaving(false);
       }
@@ -1168,7 +1168,7 @@ export function PromoCodesPageClient({
 
                 {type === "FIXED_AMOUNT" && (
                   <div className="space-y-2">
-                    <Label htmlFor="valueDollars">Amount off per individual ({currencyCode})</Label>
+                    <Label htmlFor="valueDollars">{amountFieldLabel("Amount off per individual", format)}</Label>
                     <div className="relative">
                       <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground">
                         $
@@ -1236,7 +1236,7 @@ export function PromoCodesPageClient({
                   <>
                     <div className="space-y-2">
                       <Label htmlFor="fixedNightlyPrice">
-                        Fixed nightly price per eligible individual ({currencyCode})
+                        {amountFieldLabel("Fixed nightly price per eligible individual", format)}
                       </Label>
                       <div className="relative">
                         <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground">
@@ -1282,7 +1282,7 @@ export function PromoCodesPageClient({
               {type !== "FIXED_AMOUNT" && type !== "FIXED_NIGHTLY_PRICE" && (
                 <div className="space-y-2 max-w-md">
                   <Label htmlFor="maxNightlyValue">
-                    Maximum nightly value covered (optional, {currencyCode})
+                    {amountFieldLabel("Maximum nightly value covered", format, "optional")}
                   </Label>
                   <div className="relative">
                     <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground">

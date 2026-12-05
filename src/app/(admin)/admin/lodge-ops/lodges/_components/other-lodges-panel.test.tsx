@@ -8,7 +8,7 @@ import {
   screen,
   waitFor,
   within,
-} from "@testing-library/react";
+} from "@/lib/__tests__/support/club-time-render";
 
 // The panel reads the session permission matrix for view-only gating (#1940).
 // `lodgeLevel` is switched per test so both an editing and a view-only admin
