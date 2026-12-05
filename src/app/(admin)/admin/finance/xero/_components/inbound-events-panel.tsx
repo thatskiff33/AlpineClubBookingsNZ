@@ -195,10 +195,6 @@ export function InboundEventsPanel({
     setPage(1)
   }
 
-  // A press of the header's Refresh is an action, so its failure takes focus
-  // in the alert above the card and the press clears the previous action's
-  // failure. A load the panel runs itself (opening, a filter or page change,
-  // the page's refresh token, after a replay) stays a passive notice (#4975).
   // The list request's query string: what the filters and page ask for.
   const eventsQuery = useMemo(() => xeroListQuery({
     status: statusFilter,
@@ -210,6 +206,10 @@ export function InboundEventsPanel({
     eventType: eventTypeFilter,
   }, page, createdFrom, createdTo), [categoryFilter, createdFrom, createdTo, eventTypeFilter, localIdFilter, localModelFilter, page, resourceIdFilter, statusFilter])
 
+  // A press of the header's Refresh is an action, so its failure takes focus
+  // in the alert above the card and the press clears the previous action's
+  // failure. A load the panel runs itself (opening, a filter or page change,
+  // the page's refresh token, after a replay) stays a passive notice (#4975).
   const fetchEvents = useCallback(async (options?: { pressed?: boolean }) => {
     setLoading(true)
     if (options?.pressed) clearActionError()
