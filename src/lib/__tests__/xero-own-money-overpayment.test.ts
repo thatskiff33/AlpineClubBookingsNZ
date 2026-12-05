@@ -513,9 +513,13 @@ describe("the stamp, all or nothing", () => {
 
   it("runs the completion's post-commit step only after the stamp commits", async () => {
     readyToStamp();
-    mocks.postCommit.mockImplementation(async () => { mocks.events.push(`post-commit, lot stamped: ${String(lot().xeroCashCreditId)}`); });
+    // The store writes in place, so the stamped lot alone cannot tell "after commit"
+    // from "inside the transaction": the open-transaction count can.
+    mocks.postCommit.mockImplementation(async () => {
+      mocks.events.push(`post-commit, lot stamped: ${String(lot().xeroCashCreditId)}, open transactions: ${store.openTransactions()}`);
+    });
     await run();
-    expect(mocks.events.at(-1)).toBe("post-commit, lot stamped: doc-row");
+    expect(mocks.events.at(-1)).toBe("post-commit, lot stamped: doc-row, open transactions: 0");
   });
 });
 

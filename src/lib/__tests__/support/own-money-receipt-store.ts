@@ -11,7 +11,10 @@
  * as PostgreSQL's would), and `$transaction` as all or nothing: a callback that
  * throws leaves every table as it was. The one relation read is a lot's
  * `xeroCashCredit`, resolved through its foreign key; a lot's `approvalRequest`
- * is carried on the row. `select` is not applied: a reader gets the whole row.
+ * is carried on the row and does NOT follow `approvalRequestId`: after a write
+ * clears the id (a withdrawal), a read through that relation still sees the
+ * request, which PostgreSQL would not, so no test may lean on it. `select` is
+ * not applied: a reader gets the whole row.
  *
  * What it does not model: locks, isolation between concurrent transactions and
  * the unique keys other than `XeroCashCredit.xeroDocumentId`. The realdb suites
@@ -106,5 +109,7 @@ export function createOwnMoneyReceiptStore(seed: Partial<OwnMoneyReceiptTables> 
     write(tables);
     for (const snapshot of snapshots) write(snapshot);
   };
-  return { tables, client, committedElsewhere };
+  /** How many transactions are open now: a stand-in asserts 0 to prove its call ran outside any transaction. */
+  const openTransactions = () => snapshots.length;
+  return { tables, client, committedElsewhere, openTransactions };
 }

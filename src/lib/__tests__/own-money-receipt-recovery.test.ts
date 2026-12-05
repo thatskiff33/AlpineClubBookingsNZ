@@ -125,8 +125,14 @@ describe("record the receipt again", () => {
   });
 
   it("claims under the member's ledger key, checks Xero outside any transaction, and writes under the key again before sending", async () => {
+    // The order alone cannot tell a Xero call made between the two transactions from
+    // one made at the end of the first: the open-transaction count can.
+    const openAt: Record<string, number> = {};
+    mocks.assertNoLive.mockImplementation(async () => { mocks.events.push("check Xero"); openAt.check = store.openTransactions(); });
+    mocks.send.mockImplementation(async () => { mocks.events.push("send receipt"); openAt.send = store.openTransactions(); });
     await recover("record-again");
     expect(mocks.events).toEqual(["lock member", "check Xero", "lock member", "send receipt"]);
+    expect(openAt).toEqual({ check: 0, send: 0 });
     expect(mocks.assertNoLive).toHaveBeenCalledExactlyOnceWith(payloadOf());
   });
 
