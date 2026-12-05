@@ -1,3 +1,4 @@
+import type { CreditNote as XeroCreditNote } from "xero-node";
 import type { DeletedPaymentRecheckOutcome } from "./deleted-payment-links";
 
 
@@ -121,3 +122,36 @@ export class XeroInboundReplayError extends Error {
     this.status = status;
   }
 }
+
+/** #4288: named so this recount is not read as a transaction wrapper - it opens one, but this callback never runs in it. */
+type RecomputeModificationRefundAmounts = () => Promise<Map<string, number>>;
+/** #4449, #5466: named for the same reason; the recount calls it before it decides, outside any transaction. */
+export type RecountedPaymentsListener = (paymentIds: readonly string[]) => void;
+
+/** `repairRefundedPaymentBusinessState`'s input (`credit-note-repairs.ts`). */
+export type RefundedPaymentRepairInput = {
+  creditNoteId: string | null; // #4095: null for a recount with no note being synced; every note then counts from its links as read here
+  creditNote: Pick<XeroCreditNote, "status" | "total" | "appliedAmount" | "remainingCredit" | "creditNoteNumber">;
+  directPaymentIds: string[];
+  modificationRefundAmountsByPaymentId: Map<string, number>;
+  /**
+   * #3979: how the caller derived `modificationRefundAmountsByPaymentId`, so a
+   * repair that lost its claim to a concurrent writer recomputes it too - an
+   * invoice correction's count depends on the payment's receipt, which that
+   * writer (the inbound settle) may just have recorded.
+   */
+  recomputeModificationRefundAmounts?: RecomputeModificationRefundAmounts;
+  /** Internal: the one re-run, for the payments whose claims were lost. */
+  retryPaymentIds?: string[];
+  /**
+   * #5466 D2: false for the recount of the payments another payment's edit
+   * notes spill into (`recountSpillRecipients`), so that recount follows no
+   * further. Default true.
+   */
+  followSpills?: boolean;
+  /**
+   * #4449 (`INV-ADDPAY-021`): told the payments this recount decides, before it decides them, so the sync drops the
+   * floor alerts its writes held for them (`withHeldFloorAlerts`): one alert per payment per sync. Not on the re-run.
+   */
+  onRecount?: RecountedPaymentsListener;
+};

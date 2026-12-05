@@ -41,7 +41,7 @@ describe("the hand-opened sync description", () => {
   it("passes both gates against a diff full of sensitive paths, with the declaration completed", () => {
     const body = renderHand();
     const files = HOSTILE_CHANGES.map((change) => change.path);
-    expect(validateConcurrencyDeclaration(body, files)).toEqual({ outcome: "complete" });
+    expect(validateConcurrencyDeclaration(body, files)).toEqual({ outcome: "complete", source: "description" });
     expect(validateChangelogFragment(body, HOSTILE_CHANGES)).toEqual({ outcome: "none-marker" });
     expect(body).not.toMatch(/^\s*-\s*\[[xX]\]\s*N\/A\b/m);
     // #4463: passes the plan-deviation section as it will be once enforced.

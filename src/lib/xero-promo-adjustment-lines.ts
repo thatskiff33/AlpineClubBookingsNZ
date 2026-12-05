@@ -40,10 +40,8 @@ import {
   combinedPromoRedemptionEvidence,
   deriveNightAdjustmentState,
 } from "@/lib/night-adjustment-write";
-import {
-  applyHutFeeLineCodes,
-  resolvePromoLineCodes,
-} from "@/lib/xero-hut-fee-line-codes";
+import { applyHutFeeLineCodes } from "@/lib/xero-hut-fee-account-rule";
+import { resolvePromoLineCodes } from "@/lib/xero-hut-fee-line-codes";
 
 /** A promo code as an invoice line names and codes it. */
 export type PromoLineCode = {

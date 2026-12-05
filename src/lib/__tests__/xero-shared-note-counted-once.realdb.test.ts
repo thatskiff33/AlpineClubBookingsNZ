@@ -90,7 +90,7 @@ let refundCreatedSeconds = 0;
   "a credit note two payments reach counts once: an edit's note on its own booking's payment, what its cap leaves out on the invoice it paid - real PostgreSQL (#5466)",
   { timeout: 60_000 },
   () => {
-    let alerts: Array<{ errorType: string; errorMessage: string }> = [];
+    let alerts: Array<{ errorType: string; errorMessage: string; operation?: string }> = [];
     /** Each note's Xero `UpdatedDateUTC`, advanced per reading so a later one is never refused as stale (#4288). */
     let xeroClock = 0;
 
@@ -154,8 +154,8 @@ let refundCreatedSeconds = 0;
       alerts = [];
       xeroClock = 0;
       const errorAlerts = await import("@/lib/xero-error-alert");
-      vi.spyOn(errorAlerts, "notifyXeroSyncError").mockImplementation((async (alert: { errorType: string; errorMessage: string }) => {
-        alerts.push({ errorType: alert.errorType, errorMessage: alert.errorMessage });
+      vi.spyOn(errorAlerts, "notifyXeroSyncError").mockImplementation((async (alert: { errorType: string; errorMessage: string; operation?: string }) => {
+        alerts.push({ errorType: alert.errorType, errorMessage: alert.errorMessage, operation: alert.operation });
       }) as never);
     });
 
@@ -708,6 +708,44 @@ let refundCreatedSeconds = 0;
       await inbound(LATER_NOTE, LATER_CENTS, []);
       expect(await refunded()).toEqual({ A: PAID_CENTS, B: 6_000 });
       expect(alerts.filter((alert) => alert.errorType === "refund-ledger-divergence" && alert.errorMessage.includes(B.payment))).toHaveLength(1);
+    });
+
+    /**
+     * #5714 (`INV-ADDPAY-021`): A paid $400 by bank transfer and was refunded $370; A's two edit notes, N1 ($30) and N2
+     * ($50), are both on B's invoice, and B has $60 handed back that Xero does not show. N1 read VOIDED: the recount decides
+     * B (a card payment N1 reached, or a bank transfer the removal decided), then A as the notes' anchor, and A's figure
+     * moves what N2 spills into B, so B is decided again. B's floor alert goes out once, with that last decision.
+     */
+    describe.each([
+      ["card", "STRIPE"],
+      ["bank", "INTERNET_BANKING"],
+    ] as const)("#5714: a voided edit note whose anchor's recount decides %s B again", (label, source) => {
+      it(`MUTATION: one floor alert for ${label} B, its last decision's, and B keeps its $60`, async () => {
+        await seedPayments({ A: "INTERNET_BANKING", B: source });
+        await linkOnPayment(A.payment, CANCEL_NOTE_A, "REFUND_CREDIT_NOTE", { cents: PAID_CENTS - LATER_CENTS });
+        if (source === "STRIPE") {
+          await stripeRefunded(B, [["re_race_5466_b_floor", 6_000]]);
+        } else {
+          await prisma.paymentTransaction.update({ where: { id: `${B.payment}-txn` }, data: { refundedAmountCents: 6_000 } });
+          await prisma.payment.update({ where: { id: B.payment }, data: { refundedAmountCents: 6_000, status: "PARTIALLY_REFUNDED" } });
+        }
+        await linkAsEditNote(EDIT_A, LATER_NOTE, LATER_CENTS);
+        await linkAsEditNote(EDIT_A, SHARED_NOTE, SHARED_CENTS);
+        await inbound(SHARED_NOTE, SHARED_CENTS, [[B.invoice, SHARED_CENTS]]);
+        await inbound(LATER_NOTE, LATER_CENTS, [[B.invoice, LATER_CENTS]]);
+        expect(await refunded()).toEqual({ A: PAID_CENTS, B: 6_000 });
+        alerts = [];
+
+        // MUTATION: send every decision's alerts (drop `lastPerPayment` from `sendLastDecisionFloorAlerts`) and B is
+        // alerted twice, the main pass's under the note and the spill pass's under `recount:B`.
+        await inbound(LATER_NOTE, LATER_CENTS, [], { status: "VOIDED" });
+        expect(await refunded()).toEqual({ A: PAID_CENTS, B: 6_000 });
+        expect((await prisma.payment.findUniqueOrThrow({ where: { id: B.payment }, select: { status: true } })).status).toBe("PARTIALLY_REFUNDED");
+        const bAlerts = alerts.filter((alert) => alert.errorType === "refund-ledger-divergence" && alert.errorMessage.includes(B.payment));
+        expect(bAlerts).toHaveLength(1);
+        // The last decision is the spill pass's, a recount with no note being synced.
+        expect(bAlerts[0].operation).toBe(`inbound-credit-note-repair:recount:${B.payment}`);
+      });
     });
 
     /** A's two edit notes: N1 ($30) on A's own invoice, N2 ($50) on bank B's. */
