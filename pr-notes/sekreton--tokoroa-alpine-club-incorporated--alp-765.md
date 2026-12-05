@@ -4,23 +4,11 @@
 
 ## Plan Deviation
 
-No owner decision changed. Built to the 22 Nov 2026 engineering decision on
-#5351 (parts D and E). Engineering choices made inside it: the policy is
-applied from `vitest.setup.ts` with `vi.setConfig`, not a `projects` split
-(which collected no files when tried); `vitest.global-setup.ts` hands the run's
-own limits to the workers so the policy raises a limit but never lowers a
-`--testTimeout`/`--hookTimeout` flag; `isRealdbTestFile` moved to
-`realdb-timeouts.ts` so the global setup loads it without `pg`, and its callers
-import it from there; `concurrency-lock-races` could not be measured cold in the
-sandbox (out of memory at Node's default heap), a stated limit recorded in
-`docs/REALDB_COLD_TIMINGS.md`. #5349's removal of the per-file scratch
-constants is not in this pull request.
-
-- None — built to the plan in #5351.
+- The Vitest `projects` spike collected no files. For #5351 the policy lives in `realdb-timeouts.ts`, applied by `vitest.setup.ts` using the run's resolved limits from `vitest.global-setup.ts`. The sizing rule gives 20 s each; the chosen floors are 30 s per test for slower runners and 60 s per hook for whole-database setup.
 
 ## Concurrency And Lock Impact
 
-- [ ] N/A — no transaction, lifecycle, capacity, settlement, credit, webhook,
+- [x] N/A — no transaction, lifecycle, capacity, settlement, credit, webhook,
       cron, or concurrency-sensitive writer changed.
 - Writer class(es), canonical lock key(s), and acquisition order: None changed. Test support only: `realdb-file-serialisation.ts` keeps its per-file session advisory lock `REALDB_FILE_LOCK_KEY` [4367, 1] and its wait with no hook timeout (`REALDB_FILE_WAIT_TIMEOUT = 0`, pinned by `realdb-timeouts.test.ts`); only where `isRealdbTestFile` is imported from changed. No product writer, transaction or lock key is touched.
 - Immutable pre-lock key source and mutable under-lock re-read: None; no product lock site changed.

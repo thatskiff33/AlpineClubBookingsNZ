@@ -23,9 +23,14 @@ are in [`TESTING.md`](TESTING.md#realdb-timeout-policy). Issue: #5351.
   own 600 s limit is not mistaken for one on the run's limit. The tests in
   `load-volume-seed` and `demo-seed-rerun` were corrected by hand to show
   their own 600 s limit.)
-- **Result:** 266 files. 264 passed, `booking-ledger-history-seed` skipped
+- **Original result:** 266 files. 264 passed, `booking-ledger-history-seed` skipped
   (quarantined), and `concurrency-lock-races` could not finish (see below).
   4,521 tests in about 34 minutes; the median file took 5.3 s.
+- **Repeat-run evidence:** the first standalone `xero-sync-now` run on 5 Dec
+  measured 6,028 ms for its first test (own limit then: 60 s). The full-run
+  row below is a different observation, not the maximum across those runs.
+- **After merging `main` (`e704cb0370`):** 269 matching files. The three new
+  files passed cold on disposable PostgreSQL 17; their rows are included below.
 
 <!-- realdb-cold-max test-ms=6028 hook-ms=4823 -->
 
@@ -45,8 +50,7 @@ within 80% of it, and none failed. The slowest were:
 **Over a default without its own limit: the Xero sync-now suite.**
 `xero-sync-now` had its own 60 s limit, which this change removes. Its first
 test took 6.0 s on the first cold run of the day and 3.3 to 5.0 s on four
-later cold runs, so a stand-alone run fails the 5 s default about as often as
-it passes. It is the one case the policy has to cover, so it counts in the
+later cold runs. The first observation exceeds the 5 s default, so it counts in the
 sizing. With the policy in place and its own limit removed, a cold run with
 no command-line flags passed (first test 3.8 s), and so did
 `xero-inbound-run-claim` (6 tests, 5.8 s in all).
@@ -62,6 +66,7 @@ pass because they already set a larger limit:
 | `xero-refund-note-record-gaps` | test 36.4 s | 120 s |
 | `adult-member-hosting-queue-merge` | test 10.0 s | 90 s |
 | `xero-cooldown-giveback-queued-request` | test 7.4 s | 180 s |
+| `voided-modification-note-card-recount` | test 7.5 s | 60 s |
 | `bed-allocation-removal-races` | test 6.8 s | 30 s |
 | `payment-lock-before-rebuild` | test 6.6 s | 30 s |
 | `subscription-billing-role-default-and-refresh` | test 6.6 s | 60 s |
@@ -123,17 +128,20 @@ No test ran past 80% of its own limit, so no file's own limit needed raising.
 
 ## Sizing
 
-Each policy value is 3 × the cold maximum among tests and hooks that will
-rely on the policy, rounded up to 10 s, and never less than 60 s:
+Three times the cold maximum, rounded up to the next 10 s, gives 20 s for
+both tests (6,028 ms) and hooks (4,823 ms). The higher floors are judgement
+calls: **30 s per test** is about five times the Xero maximum; **60 s per
+hook** allows for whole-database setup and the observed CI slowdown. A hung
+test costs 30 s instead of 5 s; a hung hook costs 60 s instead of 10 s.
+With roughly 14 minutes of slack per shard, about 28 consecutive hung tests
+or 14 hung hooks can exhaust the job before Vitest reports them.
 
-- test: 3 × 6.0 s (`xero-sync-now`) = 18.1 s, rounded up to 20 s, so the
-  60 s floor applies;
-- hook: 3 × 4.8 s (`late-capture-approval-refund-race`) = 14.5 s, rounded up
-  to 20 s, so the 60 s floor applies.
-
-Tests and hooks with a larger limit of their own keep it and are left out of
-the sizing, so the 600 s and 900 s outliers do not set the limit for every
-file. The marker comment above holds the two maxima. The pin test
+Explicit limits win even below the policy; a suite needing longer states its
+own limit. The script prints a marker with the measured default-test and raw
+hook maxima. For the sizing marker above, include the repeat Xero observation
+now that it relies on the policy, and curate the hook maximum by hand: the
+reporter cannot see a hook's own limit. Checking those declarations excludes
+the 600 s and 900 s outliers. The pin test
 `src/lib/__tests__/realdb-timeouts.test.ts` fails if either policy value
 drops below 3 × the matching maximum.
 
@@ -147,6 +155,9 @@ startup included.
 
 | File | Result | Wall s | Slowest test s | Slowest hook s | Flags |
 | --- | --- | ---: | ---: | ---: | --- |
+| `src/lib/__tests__/voided-modification-note-card-recount.realdb.test.ts` | pass | 9.8 | 7.5 (own 60.0) | 3.7 beforeEach | |
+| `src/lib/__tests__/refund-note-manifest-race.realdb.test.ts` | pass | 4.4 | 0.4 (own 120.0) | 0.2 beforeAll | |
+| `src/lib/__tests__/xero-hut-fee-item-code-clear.realdb.test.ts` | pass | 2.3 | 0.4 (own 60.0) | 0.3 beforeAll | |
 | `src/lib/__tests__/load-volume-seed.realdb.test.ts` | pass | 310.1 | 302.3 (own 600.0) | 301.3 beforeAll (load volume seed (#4940)) | hook over 10 s |
 | `src/lib/__tests__/concurrency-lock-races.realdb.test.ts` | fail | 145.5 | 10.0 (own 90.0) | 3.7 beforeAll (Xero inbound shared run claim, real PostgreSQL) | error: unhandled: [vitest-pool]: Worker forks emitted error. |
 | `src/lib/__tests__/xero-refund-note-record-gaps.realdb.test.ts` | pass | 80.5 | 36.4 (own 120.0) | 2.2 beforeEach (the refund-note create's record checks its note fresh under the Payment row a… |  |
