@@ -139,13 +139,12 @@ describe("earlier member's-own-money grants (#5204, named acceptance item of 22 
     grant("rejected", 1_200, "2026-06-20T00:00:00.000Z", { status: "REJECTED" }),
     grant("a-conversion", 1_300, "2026-06-20T00:00:00.000Z", { grantAccount: null, xeroCashCreditId: "P" }),
     grant("a-deduction", -1_500, "2026-06-20T00:00:00.000Z", { grantAccount: null }),
-    // #5527: a receipt request has its own overpayment; a document like it is checked as a possible duplicate instead.
     grant("a-receipt", 1_700, "2026-06-20T00:00:00.000Z", { grantAccount: null, ownMoneyReceiptAccount: "MEMBER_RECEIPTS_BANK" }),
   ];
 
   it("counts own-money and pre-choice grants to the contact's member, approved or pending, from on or after the document's date in the club's calendar", async () => {
     const backings = await loadXeroCashCreditBacking(stub([], [], { members, grants }), ["P", "Q"]);
-    expect(backings.get("P")!.earlierOwnMoneyGrantCents).toBe(31_600);
+    expect(backings.get("P")!.earlierOwnMoneyGrantCents).toBe(33_300);
     // Of those, the one still asked for, which the queue words apart (PR #5641 review A).
     expect(backings.get("P")!.earlierPendingOwnMoneyGrantCents).toBe(1_100);
     // Another contact's document counts none of them.

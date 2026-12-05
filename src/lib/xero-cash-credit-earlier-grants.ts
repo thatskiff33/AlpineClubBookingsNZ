@@ -23,16 +23,8 @@
  * holding back: finance applies what the cap holds back by hand in Xero, as
  * before #5204; there is no in-app override.
  *
- * The other order no longer arises (#5527, owner decision F1): a new credit
- * of a member's own money is a receive overpayment the app creates and links
- * to its lot, so it cannot become credit a second time by conversion
- * (`conversionRoom`'s APP_RECEIPT), and a "Member's own money" request from
- * before then can no longer be approved (`adjustmentIsLegacyOwnMoneyGrant`).
- * The blanket refusal #5641 put on own-money grants while the member, or
- * their contact, held converted credit is retired with it: earlier converted
- * credit is not evidence that a new receipt is the same money. What the app
- * can see of a receipt recorded twice is `own-money-receipt-findings.ts`.
- * This hold-back stays for the grants approved before #5527.
+ * A grant with its own Xero receipt still counts against older documents on
+ * the contact. Its own receipt is protected separately by APP_RECEIPT.
  */
 import type { AdminCreditGrantAccount, Prisma } from "@prisma/client";
 import { calendarDateOfDateOnlyInstant, clubCalendarDateOf, compareCalendarDates } from "@/lib/club-time";
@@ -53,9 +45,6 @@ export const EARLIER_OWN_MONEY_GRANT_WHERE = {
   status: { in: ["APPROVED", "PENDING"] },
   amountCents: { gt: 0 },
   xeroCashCreditId: null,
-  // #5527: a receipt request has its own overpayment in Xero; a document like it is checked by
-  // `own-money-receipt-findings.ts` instead.
-  ownMoneyReceiptAccount: null,
   OR: [{ grantAccount: OWN_MONEY_ACCOUNT }, { grantAccount: null }],
 } as const satisfies Prisma.AdminCreditAdjustmentRequestWhereInput;
 
