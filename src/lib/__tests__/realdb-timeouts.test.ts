@@ -13,6 +13,7 @@ import {
   REALDB_HOOK_TIMEOUT_MS,
   REALDB_TEST_TIMEOUT_MS,
 } from "./support/realdb-timeouts";
+import { stripComments } from "./support/strip-comments";
 
 const ROOT = join(__dirname, "../../..");
 const read = (path: string) => readFileSync(join(ROOT, path), "utf8");
@@ -48,7 +49,18 @@ describe("realdb timeout policy", () => {
     expect(setConfig).toHaveBeenCalledExactlyOnceWith({ testTimeout: 600_000, hookTimeout: REALDB_HOOK_TIMEOUT_MS });
   });
 
+  it.each([0, -1, Infinity])("preserves unlimited test and hook limits (%s)", (value) => {
+    const limits = { testTimeout: value, hookTimeout: value };
+    expect(applyRealdbTimeouts("a.realdb.test.ts", limits, vi.fn())).toEqual(limits);
+  });
+
+  it("names the missing global setup", () => {
+    expect(() => applyRealdbTimeouts("a.realdb.test.ts", undefined, vi.fn())).toThrow("vitest.global-setup.ts");
+  });
+
   it("is at least 3 × the recorded cold maximum, and lets a hook outlive Vitest's 10 s default", () => {
+    expect(REALDB_TEST_TIMEOUT_MS).toBe(30_000);
+    expect(REALDB_HOOK_TIMEOUT_MS).toBe(60_000);
     // The hand-checked maxima the policy was sized from; the script's run and
     // the exclusions are in the same document.
     const marker = /<!-- realdb-cold-max test-ms=(\d+) hook-ms=(\d+) -->/.exec(read("docs/REALDB_COLD_TIMINGS.md"));
@@ -61,13 +73,13 @@ describe("realdb timeout policy", () => {
   });
 
   it("is applied to every file by the setup file, whatever the race env, from the run's resolved limits", () => {
-    const setup = read("vitest.setup.ts");
+    const setup = stripComments(read("vitest.setup.ts"));
     // At the top level, not inside the `RUN_CONCURRENCY_RACE_TESTS` blocks: a
     // realdb file run without the env still self-skips inside the limits.
     expect(setup).toMatch(
       /^applyRealdbTimeouts\(expect\.getState\(\)\.testPath, inject\(RESOLVED_TIMEOUTS_KEY\), \(limits\) => vi\.setConfig\(limits\)\);$/m,
     );
-    expect(read("vitest.global-setup.ts")).toMatch(/project\.provide\(RESOLVED_TIMEOUTS_KEY,/);
+    expect(stripComments(read("vitest.global-setup.ts"))).toMatch(/^  project\.provide\(RESOLVED_TIMEOUTS_KEY, \{$/m);
   });
 
   it("does not put a limit on a file's wait for its turn on the race database", () => {
