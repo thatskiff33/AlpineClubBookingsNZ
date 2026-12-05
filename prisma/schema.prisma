@@ -1595,6 +1595,7 @@ model MembershipType {
   seasonRates           MembershipTypeSeasonRate[]
   joiningFees           JoiningFee[]
   noticeAudiences       NoticeAudience[]
+  xeroItemCodeMappings  XeroItemCodeMapping[]
 
   @@index([isActive, sortOrder])
   @@index([sortOrder])
@@ -8187,6 +8188,12 @@ model XeroItemCodeMapping {
   amountCents         Int? // ENTRANCE_FEE only (per-category pricing)
   createdAt           DateTime             @default(now())
   updatedAt           DateTime             @updatedAt
+
+  // A membership type's hut-fee item codes are deleted with it (#5628). Before
+  // the key existed, deleting or merging a type left its rows behind and the
+  // account-mapping form's next save was refused over them. A merge does not
+  // move the source's rows to the target: an officer maps the target on purpose.
+  membershipType MembershipType? @relation(fields: [membershipTypeId], references: [id], onDelete: Cascade)
 
   // Explicit map: the Prisma default constraint name (68 bytes) exceeds
   // Postgres's 63-byte identifier limit and would be silently truncated,
