@@ -44,8 +44,9 @@ within 80% of it, and none failed. The slowest were:
 
 **Over a default without its own limit: the Xero sync-now suite.**
 `xero-sync-now` had its own 60 s limit, which this change removes. Its first
-test took 6.0 s on the first cold run of the day and 3.3 to 3.8 s on later
-cold runs. It is the one case the policy has to cover, so it counts in the
+test took 6.0 s on the first cold run of the day and 3.3 to 5.0 s on four
+later cold runs, so a stand-alone run fails the 5 s default about as often as
+it passes. It is the one case the policy has to cover, so it counts in the
 sizing. With the policy in place and its own limit removed, a cold run with
 no command-line flags passed (first test 3.8 s), and so did
 `xero-inbound-run-claim` (6 tests, 5.8 s in all).

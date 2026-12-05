@@ -249,7 +249,7 @@ function measureFile(file, port, quarantined) {
   const run = spawnSync(
     "pnpm",
     ["exec", "vitest", "run", file, `--testTimeout=${MEASURE_TIMEOUT_MS}`, `--hookTimeout=${MEASURE_TIMEOUT_MS}`,
-      "--reporter=./scripts/ci/realdb-cold-timings.mjs"],
+      `--reporter=${fileURLToPath(import.meta.url)}`],
     {
       cwd: REPO_ROOT,
       encoding: "utf8",
