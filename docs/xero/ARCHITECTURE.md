@@ -961,7 +961,7 @@ module every provider call goes through (`INV-OPS-013`). Shared JSON-guard micro
 | `ProcessedWebhookEvent` | Provider-scoped processing dedupe (`source`+`eventId` unique); the inbound worker claims a row before reconciling and releases it on failure. |
 | `WebhookValidationReceipt` | One row per provider recording the last valid intent-to-receive (ITR) validation ping (#2081): `validatedAt` + a non-reversible SHA-256 `keyFingerprint` of the webhook key that signed it (never the key). Drives the wizard's freshness-scoped, key-bound webhook Verify and the persistent amber "webhooks not configured" badge. |
 | `XeroSyncCursor` | Incremental checkpoints per (`resourceType`, `scope`) for contact/membership/invoice reconciliation. |
-| `XeroCashCredit` | #5204: one row per Xero receive overpayment or prepayment the refresh has seen, with its contact, currency, date, total and remaining balance in cents (in that currency) and when the read that wrote it began (`syncedAt`). Never deleted; a document Xero no longer lists as open keeps a zero balance. #5527: on the app's own receipt, the lot (`appReceiptMemberCreditId`) and bank transaction (`xeroBankTransactionId`), set together and never by the refresh, and the last reconciliation read (`bankReconciled`, null while unknown). |
+| `XeroCashCredit` | #5204: one row per Xero receive overpayment or prepayment the refresh has seen, with its contact, currency, date, total and remaining balance in cents (in that currency) and when the read that wrote it began (`syncedAt`). Never deleted; a document Xero no longer lists as open keeps a zero balance. #5527: on the app's own receipt, the lot (`appReceiptMemberCreditId`) and bank transaction (`xeroBankTransactionId`), set together and never by the refresh, and the last reconciliation read (`bankReconciled`, null while unknown; `bankTransactionDeletedAt` once Xero says the bank transaction is deleted, after which it is not read again). |
 | `XeroContactCache`, `XeroContactGroupCache`, `XeroContactGroupMembershipCache` | Local snapshots of Xero contacts and group memberships (feed admin tooling, member import, group sync). |
 | `XeroApiUsageDaily`, `XeroApiUsageEvent` | Metered API usage vs. the daily budget; rate-limit hit tracking. |
 | `XeroAdminCache` | TTL cache of chart-of-accounts and items per tenant. |
@@ -5489,8 +5489,10 @@ after a deduction (`APP_RECEIPT`), none on a contact with a receipt not yet
 stamped (`RECEIPT_PENDING`), and none for another overpayment on the contact
 with the same total dated within 14 days of a receipt
 (`POSSIBLE_RECEIPT_DUPLICATE`), which the queue flags without advising a
-deduction. The refresh reads each receipt's reconciliation; one Xero still
-says is unreconciled 30 days after its date is flagged `RECEIPT_UNMATCHED`
+deduction. The refresh reads each receipt's reconciliation, open or spent in
+full (PAID), until it is reconciled, its bank transaction reads DELETED
+(`bankTransactionDeletedAt`, final) or 90 days pass; one Xero still says is
+unreconciled 30 days after its date is flagged `RECEIPT_UNMATCHED`
 (`own-money-receipt-findings.ts`, one derivation for both).
 
 **No revenue until an invoice.** The receipt sits in Accounts Receivable.
