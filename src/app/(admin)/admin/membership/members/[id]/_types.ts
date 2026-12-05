@@ -1,3 +1,5 @@
+import type { OwnMoneyReceiptAccount, OwnMoneyReceiptStatus } from "@/lib/admin-credit-grant-account";
+export type { OwnMoneyReceiptAccountCodes } from "@/lib/admin-credit-grant-account";
 import type {
   FinanceAccessLevel,
   Gender,
@@ -383,6 +385,8 @@ export interface CreditHistoryItem {
   requestedBy: AdminActor | null;
   approvedBy: AdminActor | null;
   approvalRequest: { createdAt: string; reviewedAt: string | null } | null;
+  /** #5527: where a credit of the member's own money stands in Xero; null on any other row. */
+  receiptStatus?: OwnMoneyReceiptStatus | null;
   sourceBooking: { id: string; checkIn: string; checkOut: string } | null;
   appliedToBooking: { id: string; checkIn: string; checkOut: string } | null;
 }
@@ -395,8 +399,12 @@ export interface PendingCreditAdjustmentItem {
   grantAccount: "MEMBER_OWN_MONEY" | "GOODWILL" | null;
   /** #5204: set when the request converts a Xero overpayment or prepayment. */
   xeroCashCredit?: { kind: "OVERPAYMENT" | "PREPAYMENT" } | null;
+  /** #5527: where a member's own money arrived, for a credit recorded as a Xero receipt. */
+  ownMoneyReceiptAccount?: OwnMoneyReceiptAccount | null;
   requestedBy: AdminActor;
 }
+
+/** #5527: each receipt account's Xero code, or null while it is not mapped. */
 
 /** An approved deduction whose Xero correction is still reserved. */
 export interface PendingCreditDeductionCorrectionItem {

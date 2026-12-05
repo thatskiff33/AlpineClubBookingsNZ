@@ -1,3 +1,5 @@
+import { CLUB_CURRENCY_FALLBACK } from "@/lib/club-format";
+
 import { createReplayWriter } from "./replay-write";
 
 /** Stateful, cent-based subset of Xero Accounting. No transport or credentials. */
@@ -17,6 +19,15 @@ type Allocation = { allocationID: string; creditNoteID: string; invoiceID: strin
 type CashCredit = {
   cashCreditID: string; kind: "OVERPAYMENT" | "PREPAYMENT"; contactID: string; date: string;
   totalCents: number; remainingCents: number; status: "AUTHORISED" | "PAID" | "VOIDED";
+};
+/**
+ * #5527: a receive-overpayment bank transaction: money into a bank account that
+ * Xero holds as an overpayment for the contact. Two ids, as in Xero: the bank
+ * transaction's own, and the overpayment's, which allocations name.
+ */
+type BankTransaction = {
+  bankTransactionID: string; overpaymentID: string; contactID: string; bankAccountCode: string; date: string;
+  reference: string; totalCents: number; status: "AUTHORISED" | "DELETED"; isReconciled: boolean; currencyCode: string;
 };
 /** #5204: part of an overpayment or prepayment applied to one invoice. */
 type CashAllocation = { allocationID: string; cashCreditID: string; invoiceID: string; amountCents: number };
@@ -41,9 +52,15 @@ export class XeroFake {
   private allocations = new Map<string, Allocation>();
   private cashCredits = new Map<string, CashCredit>();
   private cashAllocations = new Map<string, CashAllocation>();
+  private bankTransactions = new Map<string, BankTransaction>();
   /** #5204: while set, Xero refuses to change an allocation, as after a lock date or a closed period. */
   private periodLocked = false;
-  private readonly write = createReplayWriter(() => new XeroValidationError("Idempotency key reused with different parameters"));
+  private write = createReplayWriter(() => new XeroValidationError("Idempotency key reused with different parameters"));
+
+  /** #5527: Xero forgets every idempotency key, as it does after its window: a resent key is a new request. */
+  expireIdempotencyKeys() {
+    this.write = createReplayWriter(() => new XeroValidationError("Idempotency key reused with different parameters"));
+  }
 
   private cents(value: number) {
     if (!Number.isSafeInteger(value) || value <= 0) throw new XeroValidationError("Amount must be positive integer cents");
@@ -190,6 +207,48 @@ export class XeroFake {
     });
   }
 
+  /**
+   * #5527: a receive overpayment into a bank account, as a RECEIVE-OVERPAYMENT
+   * bank transaction makes it: the overpayment and the bank line together.
+   */
+  createReceiveOverpayment(key: string, contactID: string, bankAccountCode: string, totalCents: number, date: string, reference: string) {
+    return this.write(key, ["receive-overpayment", contactID, bankAccountCode, totalCents, date, reference], () => {
+      this.get(this.contacts, contactID);
+      this.cents(totalCents);
+      if (!bankAccountCode.trim()) throw new XeroValidationError("A bank account must be specified");
+      const cashCredit: CashCredit = {
+        cashCreditID: `${this.idPrefix}overpayment-${this.cashCredits.size + 1}`,
+        kind: "OVERPAYMENT", contactID, date, totalCents, remainingCents: totalCents, status: "AUTHORISED",
+      };
+      this.cashCredits.set(cashCredit.cashCreditID, cashCredit);
+      const transaction: BankTransaction = {
+        bankTransactionID: `${this.idPrefix}bank-transaction-${this.bankTransactions.size + 1}`, overpaymentID: cashCredit.cashCreditID,
+        contactID, bankAccountCode, date, reference, totalCents, status: "AUTHORISED", isReconciled: false, currencyCode: CLUB_CURRENCY_FALLBACK,
+      };
+      this.bankTransactions.set(transaction.bankTransactionID, transaction);
+      return transaction;
+    });
+  }
+
+  /** #5527: the treasurer matches the bank statement line to this transaction. */
+  reconcileBankTransaction(bankTransactionID: string) {
+    this.get(this.bankTransactions, bankTransactionID).isReconciled = true;
+  }
+
+  editBankTransaction(bankTransactionID: string, changes: Partial<Pick<BankTransaction, "bankAccountCode" | "reference" | "currencyCode">>) {
+    Object.assign(this.get(this.bankTransactions, bankTransactionID), changes);
+  }
+
+  /** #5527: the treasurer deletes the transaction, and its overpayment with it. */
+  deleteBankTransaction(bankTransactionID: string) {
+    const transaction = this.get(this.bankTransactions, bankTransactionID);
+    const cashCredit = this.get(this.cashCredits, transaction.overpaymentID);
+    if (cashCredit.remainingCents !== cashCredit.totalCents) throw new XeroValidationError("Overpayment has allocations");
+    transaction.status = "DELETED";
+    cashCredit.status = "VOIDED";
+    cashCredit.remainingCents = 0;
+  }
+
   voidCashCredit(cashCreditID: string) {
     const cashCredit = this.get(this.cashCredits, cashCreditID);
     if (cashCredit.remainingCents !== cashCredit.totalCents) throw new XeroValidationError("Overpayment has allocations");
@@ -247,6 +306,7 @@ export class XeroFake {
   snapshot() {
     return structuredClone({
       contacts: [...this.contacts.values()], cashCredits: [...this.cashCredits.values()], cashAllocations: [...this.cashAllocations.values()], payments: [...this.payments.values()], allocations: [...this.allocations.values()],
+      bankTransactions: [...this.bankTransactions.values()],
       invoices: [...this.invoices.values()].map(i => ({ ...i, amountPaidCents: this.paid(i.invoiceID), amountCreditedCents: this.credited(i.invoiceID), amountDueCents: i.status === "VOIDED" ? 0 : i.totalCents - this.paid(i.invoiceID) - this.credited(i.invoiceID) })),
       creditNotes: [...this.creditNotes.values()].map(n => ({ ...n, remainingCreditCents: n.status === "VOIDED" ? 0 : this.remaining(n) })),
     });

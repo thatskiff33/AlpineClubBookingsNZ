@@ -21,9 +21,10 @@ import logger from "@/lib/logger";
 import { formatCents } from "@/lib/utils";
 import { clubFormatValues } from "@/lib/club-format-server";
 import type { ClubFormat } from "@/lib/club-format";
-import { adjustmentAwaitsAccount, adminCreditGrantAuditClause, GRANT_ACCOUNT_MISSING_MESSAGE } from "@/lib/admin-credit-grant-account";
+import { adjustmentAwaitsAccount, adjustmentIsLegacyOwnMoneyGrant, adminCreditGrantAuditClause, GRANT_ACCOUNT_MISSING_MESSAGE, LEGACY_OWN_MONEY_GRANT_MESSAGE, ownMoneyReceiptAuditClause, type OwnMoneyReceiptStatus } from "@/lib/admin-credit-grant-account";
 import { enqueueAdminGrantCreditNote } from "@/lib/admin-grant-credit-note";
-import { assertOwnMoneyGrantNotConverted } from "@/lib/xero-cash-credit-earlier-grants";
+import { assertNoIdenticalPendingReceiptRequest, confirmOwnMoneyGrant, enqueueOwnMoneyOverpayment, ownMoneyGrantDocumentNotice, ownMoneyReceiptStatuses, readReceiptBeforeApproval, resolveOwnMoneyReceiptAccountCode } from "@/lib/own-money-receipt";
+import { OWN_MONEY_RECEIPT_AUDIT_ACTION, OWN_MONEY_RECEIPT_REQUEST_CHANGED_MESSAGE, type OwnMoneyDocumentNotice, type OwnMoneyGrantConfirmation } from "@/lib/admin-credit-grant-account";
 import { assertConversionApprovable, assertConversionRequestable, conversionAuditClause, readConversionBeforeApproval } from "@/lib/xero-cash-credit-conversion";
 import { buildXeroIdempotencyKey, startXeroSyncOperation } from "@/lib/xero-sync";
 import { XERO_OUTBOX_APPLIED_CREDIT_DEALLOCATION_TYPE } from "@/lib/xero-operation-outbox-payload";
@@ -56,6 +57,7 @@ const adminAdjustmentRequestSelect = {
   description: true,
   grantAccount: true,
   xeroCashCreditId: true,
+  ownMoneyReceiptAccount: true, // #5527
   idempotencyKey: true,
   status: true,
   requestedById: true,
@@ -86,6 +88,8 @@ const adminAdjustmentRequestListSelect = {
   description: true,
   grantAccount: true,
   xeroCashCredit: { select: { kind: true } }, // #5204: what a conversion turns into credit
+  ownMoneyReceiptAccount: true, // #5527: where a member's own money arrived
+  ownMoneyGrantConfirmation: true,
   status: true,
   requestedById: true,
   reviewedById: true,
@@ -121,10 +125,17 @@ const adminAdjustmentRequestListSelect = {
   },
 } satisfies Prisma.AdminCreditAdjustmentRequestSelect;
 
-export type AdminAdjustmentRequestListItem =
-  Prisma.AdminCreditAdjustmentRequestGetPayload<{
-    select: typeof adminAdjustmentRequestListSelect;
-  }>;
+type AdminAdjustmentRequestListRow = Prisma.AdminCreditAdjustmentRequestGetPayload<{
+  select: typeof adminAdjustmentRequestListSelect;
+}>;
+
+export type AdminAdjustmentRequestListItem = Omit<AdminAdjustmentRequestListRow, "approvedCredit"> & {
+  /** #5527: today's documents, for a pending receipt request only; a decided one shows its stored confirmation. */
+  ownMoneyDocumentNotice: OwnMoneyDocumentNotice | null;
+  /** #5527: finance withdrew the approved receipt credit (its audit row names this request). */
+  receiptWithdrawn: boolean;
+  approvedCredit: (NonNullable<AdminAdjustmentRequestListRow["approvedCredit"]> & { receiptStatus: OwnMoneyReceiptStatus | null }) | null;
+};
 
 /**
  * Get a member's available credit balance (sum of all credit entries).
@@ -732,7 +743,7 @@ export async function getMemberCreditHistory(memberId: string) {
  * Get credit transaction history for a member, including admin approval metadata.
  */
 export async function getAdminMemberCreditHistory(memberId: string) {
-  return prisma.memberCredit.findMany({
+  const history = await prisma.memberCredit.findMany({
     where: { memberId },
     include: {
       sourceBooking: {
@@ -753,6 +764,9 @@ export async function getAdminMemberCreditHistory(memberId: string) {
     },
     orderBy: { createdAt: "desc" },
   });
+  // #5527: where each credit of the member's own money stands in Xero.
+  const receipts = await ownMoneyReceiptStatuses(prisma, history.map((row) => row.id));
+  return history.map((row) => ({ ...row, receiptStatus: receipts.get(row.id) ?? null }));
 }
 
 /**
@@ -780,7 +794,7 @@ export async function getPendingAdminAdjustmentRequests(memberId: string) {
 export async function getAdminAdjustmentRequests(
   status: AdminCreditAdjustmentRequestStatus | "ALL" = AdminCreditAdjustmentRequestStatus.PENDING
 ): Promise<AdminAdjustmentRequestListItem[]> {
-  return prisma.adminCreditAdjustmentRequest.findMany({
+  const requests = await prisma.adminCreditAdjustmentRequest.findMany({
     where:
       status === "ALL"
         ? undefined
@@ -790,6 +804,25 @@ export async function getAdminAdjustmentRequests(
     select: adminAdjustmentRequestListSelect,
     orderBy: { createdAt: "desc" },
   });
+  // #5527: an approved credit of the member's own money shows where its Xero receipt stands.
+  const receipts = await ownMoneyReceiptStatuses(prisma, requests.flatMap((request) => request.approvedCredit?.id ?? []));
+  // A withdrawal unlinks the lot from its request, so the request is read as withdrawn from the
+  // withdrawal's audit row, which names it by id (a later merge moves the request, never the audit row).
+  const unlinked = requests.filter((request) => request.status === AdminCreditAdjustmentRequestStatus.APPROVED && request.ownMoneyReceiptAccount && !request.approvedCredit);
+  const withdrawn = new Set(unlinked.length === 0 ? [] : (await prisma.auditLog.findMany({
+    where: { action: OWN_MONEY_RECEIPT_AUDIT_ACTION.withdraw, OR: unlinked.map((request) => ({ metadata: { path: ["approvalRequestId"], equals: request.id } })) },
+    select: { metadata: true },
+  })).flatMap(({ metadata }) => {
+    const id = metadata && typeof metadata === "object" && "approvalRequestId" in metadata ? metadata.approvalRequestId : null;
+    return typeof id === "string" ? [id] : [];
+  }));
+  // Today's documents only for a request still waiting: a decided one shows what was confirmed then.
+  return Promise.all(requests.map(async (request) => ({
+    ...request,
+    ownMoneyDocumentNotice: request.ownMoneyReceiptAccount && request.status === AdminCreditAdjustmentRequestStatus.PENDING ? await ownMoneyGrantDocumentNotice(request.memberId) : null,
+    receiptWithdrawn: withdrawn.has(request.id),
+    approvedCredit: request.approvedCredit ? { ...request.approvedCredit, receiptStatus: receipts.get(request.approvedCredit.id) ?? null } : null,
+  })));
 }
 
 /**
@@ -916,7 +949,7 @@ export async function createAdminAdjustmentRequest(
   ipAddress?: string
 ) {
   validateAdjustmentAmount(amountCents);
-  const { grantAccount: storedGrantAccount, xeroCashCreditId } = resolveAdjustmentSource(amountCents, source);
+  const { grantAccount: storedGrantAccount, xeroCashCreditId, ownMoneyReceiptAccount } = resolveAdjustmentSource(amountCents, source);
 
   const existingRequest = await findAdminAdjustmentRequestByIdempotencyKey(
     adminId,
@@ -931,6 +964,7 @@ export async function createAdminAdjustmentRequest(
       requestedById: adminId,
       grantAccount: storedGrantAccount,
       xeroCashCreditId,
+      ownMoneyReceiptAccount,
     });
 
     logger.info(
@@ -954,6 +988,8 @@ export async function createAdminAdjustmentRequest(
   // business inside it, and the balance check and the audit line below both
   // render money.
   const format = await clubFormatValues();
+  // #5527: an account with no Xero code mapped cannot take a receipt; refused before anything is written.
+  if (ownMoneyReceiptAccount) await resolveOwnMoneyReceiptAccountCode(ownMoneyReceiptAccount);
 
   try {
     const request = await prisma.$transaction(async (tx) => {
@@ -966,6 +1002,7 @@ export async function createAdminAdjustmentRequest(
           description,
           grantAccount: storedGrantAccount,
           xeroCashCreditId,
+          ownMoneyReceiptAccount,
           idempotencyKey,
           requestedById: adminId,
         },
@@ -974,8 +1011,8 @@ export async function createAdminAdjustmentRequest(
 
       await validateNegativeAdjustmentBalance(memberId, amountCents, format, tx);
       if (xeroCashCreditId) await assertConversionRequestable(tx, { memberId, xeroCashCreditId, amountCents }, format);
-      // #5204 review: an own-money grant after a conversion may be the same money (`INV-PAY-173`).
-      await assertOwnMoneyGrantNotConverted(tx, { memberId, amountCents, grantAccount: storedGrantAccount, xeroCashCreditId });
+      // #5527: the same receipt asked for twice is refused; credit converted earlier is not evidence of a repeat.
+      if (ownMoneyReceiptAccount) await assertNoIdenticalPendingReceiptRequest(tx, createdRequest);
 
       await createAuditLog(
         {
@@ -985,7 +1022,7 @@ export async function createAdminAdjustmentRequest(
           entityId: createdRequest.id,
           memberId: adminId,
           targetId: memberId,
-          details: `Requested admin credit adjustment ${createdRequest.id}: ${formatAdjustmentAmount(amountCents, format)}. Reason: ${description}.${adminCreditGrantAuditClause(storedGrantAccount)}${conversionAuditClause(xeroCashCreditId)}`,
+          details: `Requested admin credit adjustment ${createdRequest.id}: ${formatAdjustmentAmount(amountCents, format)}. Reason: ${description}.${adminCreditGrantAuditClause(storedGrantAccount)}${ownMoneyReceiptAuditClause(ownMoneyReceiptAccount)}${conversionAuditClause(xeroCashCreditId)}`,
           ipAddress,
         },
         tx
@@ -1018,6 +1055,7 @@ export async function createAdminAdjustmentRequest(
           requestedById: adminId,
           grantAccount: storedGrantAccount,
           xeroCashCreditId,
+          ownMoneyReceiptAccount,
         });
 
         logger.info(
@@ -1051,11 +1089,14 @@ export async function reviewAdminAdjustmentRequest(
   requestId: string,
   decision: "APPROVE" | "REJECT",
   adminId: string,
-  ipAddress?: string
+  ipAddress?: string,
+  ownMoneyConfirmation?: OwnMoneyGrantConfirmation,
 ) {
   // Before the transaction and its ledger lock (#3565).
   const format = await clubFormatValues();
   const conversion = decision === "APPROVE" ? await readConversionBeforeApproval({ requestId, memberId, adminId }) : null;
+  // #5527: the receipt account's Xero code, read before the transaction like every settings read.
+  const receipt = decision === "APPROVE" ? await readReceiptBeforeApproval(requestId) : null;
 
   const result = await prisma.$transaction(async (tx) => {
     await lockMemberCreditLedger(memberId, tx);
@@ -1081,6 +1122,14 @@ export async function reviewAdminAdjustmentRequest(
       throw new MemberCreditValidationError(GRANT_ACCOUNT_MISSING_MESSAGE);
     }
 
+    if (decision === "APPROVE" && adjustmentIsLegacyOwnMoneyGrant(request)) {
+      throw new MemberCreditValidationError(LEGACY_OWN_MONEY_GRANT_MESSAGE);
+    }
+
+    if (decision === "APPROVE" && request.ownMoneyReceiptAccount && receipt?.account !== request.ownMoneyReceiptAccount) {
+      throw new MemberCreditValidationError(OWN_MONEY_RECEIPT_REQUEST_CHANGED_MESSAGE);
+    }
+
     if (decision === "APPROVE") {
       validateAdjustmentAmount(request.amountCents);
       await validateNegativeAdjustmentBalance(
@@ -1090,10 +1139,12 @@ export async function reviewAdminAdjustmentRequest(
         tx
       );
       if (request.xeroCashCreditId) await assertConversionApprovable(tx, { ...request, xeroCashCreditId: request.xeroCashCreditId }, conversion, format);
-      await assertOwnMoneyGrantNotConverted(tx, request);
     }
 
     const reviewedAt = new Date();
+    const confirmation = decision === "APPROVE" && request.ownMoneyReceiptAccount
+      ? await confirmOwnMoneyGrant(tx, request.memberId, adminId, ownMoneyConfirmation, reviewedAt)
+      : undefined;
     const updated = await tx.adminCreditAdjustmentRequest.updateMany({
       where: {
         id: request.id,
@@ -1107,6 +1158,7 @@ export async function reviewAdminAdjustmentRequest(
             : AdminCreditAdjustmentRequestStatus.REJECTED,
         reviewedById: adminId,
         reviewedAt,
+        ownMoneyGrantConfirmation: confirmation,
       },
     });
 
@@ -1123,7 +1175,7 @@ export async function reviewAdminAdjustmentRequest(
           entityId: request.id,
           memberId: adminId,
           targetId: memberId,
-          details: `Rejected admin credit adjustment ${request.id}: ${formatAdjustmentAmount(request.amountCents, format)}. Requested by ${request.requestedById}. Reason: ${request.description}.${adminCreditGrantAuditClause(request.grantAccount)}`,
+          details: `Rejected admin credit adjustment ${request.id}: ${formatAdjustmentAmount(request.amountCents, format)}. Requested by ${request.requestedById}. Reason: ${request.description}.${adminCreditGrantAuditClause(request.grantAccount)}${ownMoneyReceiptAuditClause(request.ownMoneyReceiptAccount)}`,
           ipAddress,
         },
         tx
@@ -1162,6 +1214,9 @@ export async function reviewAdminAdjustmentRequest(
       });
     }
 
+    // #5527 (F1): spendable immediately; Xero allocation waits for the receipt.
+    if (request.amountCents > 0 && receipt) await enqueueOwnMoneyOverpayment(tx, { ...request, memberCreditId: credit.id }, receipt);
+
     if (!correctionId) await createAuditLog(
       {
         action: "member.credit.adjustment.approve",
@@ -1170,7 +1225,7 @@ export async function reviewAdminAdjustmentRequest(
         entityId: request.id,
         memberId: adminId,
         targetId: memberId,
-        details: `Approved admin credit adjustment ${request.id} as credit ${credit.id}: ${formatAdjustmentAmount(request.amountCents, format)}. Requested by ${request.requestedById}. Reason: ${request.description}.${adminCreditGrantAuditClause(request.grantAccount)}${conversionAuditClause(request.xeroCashCreditId, conversion)}`,
+        details: `Approved admin credit adjustment ${request.id} as credit ${credit.id}: ${formatAdjustmentAmount(request.amountCents, format)}. Requested by ${request.requestedById}. Reason: ${request.description}.${adminCreditGrantAuditClause(request.grantAccount)}${ownMoneyReceiptAuditClause(request.ownMoneyReceiptAccount)}${conversionAuditClause(request.xeroCashCreditId, conversion)}${confirmation ? ` Different-money confirmation: ${JSON.stringify(confirmation)}.` : ""}`,
         // #2695 (`INV-PRIV-018`) — DECLARED MEMBER-FACING, owner decision of
         // 9 August 2026. The only explanation a member ever gets for why their
         // credit balance moved, which is why both fixes the issue originally

@@ -10,6 +10,7 @@ import { getXeroOperationRetryMeta } from "@/lib/xero-operation-retry";
 import { readAppliedCreditLedgerQueueType } from "@/lib/xero-applied-credit-operation-serialization";
 import { XERO_OUTBOX_APPLIED_CREDIT_CASH_RETURN_TYPE } from "@/lib/xero-cash-credit-return-payload";
 import logger from "@/lib/logger";
+import { readOwnMoneyOverpaymentPayload } from "@/lib/own-money-overpayment-payload";
 
 export async function POST(
   request: NextRequest,
@@ -53,6 +54,13 @@ export async function POST(
     if (readAppliedCreditLedgerQueueType(operation) === XERO_OUTBOX_APPLIED_CREDIT_CASH_RETURN_TYPE) {
       return NextResponse.json(
         { error: "An overpayment return cannot be marked non-replayable: the booking's clearing notes wait for it. Resolve the cause in Xero, then retry it." },
+        { status: 409 }
+      );
+    }
+
+    if (readOwnMoneyOverpaymentPayload(operation.requestPayload)) {
+      return NextResponse.json(
+        { error: "An own-money receipt cannot be marked non-replayable. Retry it, record the receipt again, or withdraw the unspent credit." },
         { status: 409 }
       );
     }

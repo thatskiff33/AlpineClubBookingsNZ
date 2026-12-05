@@ -403,6 +403,7 @@ Prefix `INV-PAY`.
 | `INV-PAY-171` | An edit hand-back with no Stripe record closes by Mark paid back |
 | `INV-PAY-172` | An operator retires a refund note Xero cannot find, as a void |
 | `INV-PAY-173` | An overpayment becomes credit by two-person approval, capped, noteless |
+| `INV-PAY-174` | Member's own money credit is one app-created Xero overpayment |
 | `INV-PAY-031` | Organiser-pays settlement applies only if payment matches the settleable children |
 | `INV-PAY-032` | Group children confirmed before payment have a reaper releasing beds and notifying |
 | `INV-PAY-033` | Reverted group children end terminally: a second reap window cancels once |

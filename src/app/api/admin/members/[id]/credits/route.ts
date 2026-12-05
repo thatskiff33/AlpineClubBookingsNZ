@@ -14,6 +14,7 @@ import {
   createAdminAdjustmentRequest,
 } from "@/lib/member-credit";
 import { getPendingCreditDeductionCorrections } from "@/lib/admin-credit-deduction-queries";
+import { ownMoneyGrantDocumentNotice, ownMoneyReceiptAccountCodes } from "@/lib/own-money-receipt";
 import { getClientIp } from "@/lib/rate-limit";
 import logger from "@/lib/logger";
 import { formatCentsPlain } from "@/lib/utils";
@@ -38,16 +39,18 @@ export async function GET(
     if (!guard.ok) return guard.response;
     const { id } = await params;
 
-    const [balanceCents, history, pendingRequests, pendingCorrections] = await Promise.all([
+    const [balanceCents, history, pendingRequests, pendingCorrections, ownMoneyReceiptAccounts, ownMoneyDocumentNotice] = await Promise.all([
       getMemberCreditBalance(id),
       getAdminMemberCreditHistory(id),
       getPendingAdminAdjustmentRequests(id),
       getPendingCreditDeductionCorrections(id),
+      ownMoneyReceiptAccountCodes(), // #5527: which receipt accounts can be chosen
+      ownMoneyGrantDocumentNotice(id),
     ]);
 
     return connectionJson(
       request,
-      { balanceCents, history, pendingRequests, pendingCorrections },
+      { balanceCents, history, pendingRequests, pendingCorrections, ownMoneyReceiptAccounts, ownMoneyDocumentNotice },
       MEMBER_CREDITS_CONNECTION_SHAPE,
     );
   } catch (error) {
@@ -87,9 +90,12 @@ export async function POST(
 
     const grantAccount = parsed.data.grantAccount ?? null;
     // #5204: a conversion names its Xero overpayment or prepayment instead of an account.
+    // #5527: a member's own money names the account it arrived in; the server checks that account is mapped.
     const source = parsed.data.xeroCashCreditId
       ? { xeroCashCreditId: parsed.data.xeroCashCreditId }
-      : grantAccount && isAdminCreditGrantAccount(grantAccount) ? grantAccount : null;
+      : parsed.data.ownMoneyReceiptAccount
+        ? { ownMoneyReceiptAccount: parsed.data.ownMoneyReceiptAccount }
+        : grantAccount && isAdminCreditGrantAccount(grantAccount) ? grantAccount : null;
     const result = await createAdminAdjustmentRequest(
       id,
       parsed.data.amountCents,
