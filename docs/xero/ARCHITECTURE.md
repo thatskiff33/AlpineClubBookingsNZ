@@ -1218,7 +1218,10 @@ note.
    batch armed the breaker and condemned operations 2..N of that same batch,
    un-attempted, to wait for an admin's Requeue. The give-back also restores
    the queued request the handler saved its execution request over (#5228);
-   with no queued request to leave, the row is failed instead.
+   with no queued request to leave, the row is failed instead. The exception is
+   a booking invoice refused at its applied-credit allocation: it is given back
+   with the invoice already raised, and the replay reuses that invoice through
+   `Payment.xeroInvoiceId` rather than raising another (#5368).
 
    **What a PENDING outbox row holds (#5228, `INV-INT-041`).** The outbox
    claims a PENDING row from its `queueType` column and sends what
