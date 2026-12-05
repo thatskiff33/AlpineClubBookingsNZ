@@ -3564,23 +3564,30 @@ Running the report is safe at any time. **`--release` on a live site is the
 owner's to run.**
 
 ```bash
-pnpm run xero:stuck-queued-report             # read-only: lists the rows, changes nothing
-pnpm run xero:stuck-queued-report --release   # fails exactly the rows it has just listed
+pnpm run xero:stuck-queued-report                          # read-only: lists the rows, changes nothing
+pnpm run xero:stuck-queued-report --release <id> <id> ...   # fails exactly the rows you reviewed
 ```
 
 1. **Inspect.** Run the report. Each line names the row, its queue type, the
    record it belongs to (`Payment:<id>`, `GroupBookingSettlement:<id>`, ...),
    and when it was queued; every row listed holds a request that names no
-   queue type. Look the records up before going on. The output
-   names members' payments, so never post it publicly.
-2. **Release.** Run it again with `--release`. It lists the rows again and
-   moves exactly those from PENDING to FAILED with
-   `QUEUED_REQUEST_RELEASED`, each only while it is still an unclaimed,
-   unresolved PENDING row with the same queue type and stored request; any
-   other is skipped and named. It keeps each row's request, response, Xero ids
-   and keys, makes no Xero call and rewrites nothing already posted.
-3. **Check the counts.** "Released N; skipped M." A second run lists nothing
-   and releases nothing.
+   queue type. A row marked "claimed by a run" is not released by this
+   command: check it in Xero Operations instead. Look the records up before
+   going on. The report ends with the exact `--release` command for the other
+   rows. The output names members' payments, so never post it publicly.
+2. **Release.** Copy the command the report printed and run it. `--release`
+   needs the ids of the rows you reviewed; without them it changes nothing and
+   says how to pass them. It releases only if the rows it can release now
+   (stuck, and not claimed by a run) are exactly those ids (#5368). If a row
+   was stranded since your review, or a row you reviewed is no longer stuck
+   (claimed, resolved, cancelled or changed), it releases nothing, names each
+   difference and exits with an error: run the report again, review what it
+   lists, and use its new command. When the ids match, it moves all of them
+   from PENDING to FAILED with `QUEUED_REQUEST_RELEASED` in one transaction, or
+   none if one changes while it writes. It keeps each row's request, response,
+   Xero ids and keys, makes no Xero call and rewrites nothing already posted.
+3. **Check the counts.** "Released N row(s) to FAILED", then each id. A second
+   report lists none of them.
 4. **Retry.** The rows are now in Xero Operations as Failed. For each, an
    officer checks Xero for the document, then uses Retry (or resolves it by
    hand if it is there). A refund note's Retry bills only what the payment

@@ -55,6 +55,7 @@ vi.mock("@/lib/club-time-zone-runtime", () => ({ readClubTimeZoneOutsideRequest:
 vi.mock("@/lib/xero-tax-rates", () => ({
   readXeroTaxRates: h.readXeroTaxRates,
   readXeroTaxRatesOrNull: async () => h.readXeroTaxRates().catch(() => null),
+  readXeroTaxRatesForMappingsOrNull: async () => h.readXeroTaxRates().catch(() => null),
 }));
 vi.mock("next/headers", () => ({
   headers: async () =>
