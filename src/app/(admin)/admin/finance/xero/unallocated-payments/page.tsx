@@ -353,7 +353,8 @@ function ConvertToCredit({
   const submit = async () => {
     const cents = parseDecimalDollarsToCents(amount);
     if (cents === null || cents <= 0) {
-      setError("Enter an amount in dollars and cents, for example 25.00.");
+      const exampleCents = 2_500;
+      setError(`Enter a positive amount. For ${formatCents(exampleCents, format)}, enter ${formatCentsPlain(exampleCents)}.`);
       return;
     }
     if (cents > row.convertibleCents) {
@@ -400,7 +401,7 @@ function ConvertToCredit({
   return (
     <div className="min-w-[16rem] space-y-2" role="group" aria-label={`Convert this ${word} to credit`}>
       <div className="space-y-1">
-        <Label htmlFor={`${formId}-amount`}>Amount ($)</Label>
+        <Label htmlFor={`${formId}-amount`}>Amount ({format.currencyCode})</Label>
         <MoneyInput id={`${formId}-amount`} value={amount} onValueChange={setAmount} />
       </div>
       <div className="space-y-1">
