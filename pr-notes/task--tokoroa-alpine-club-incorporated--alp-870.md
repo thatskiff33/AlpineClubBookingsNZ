@@ -4,7 +4,7 @@
 
 ## Plan Deviation
 
-Built to the plan in #5721. Engineering choices made inside it: the link is built by one new helper, `primaryInvoicePaymentLinks` (`src/lib/xero-primary-invoice-payment-link.ts`), which the first run's completion and the replay's completion both use, so `xero-booking-invoices.ts` shrinks rather than growing past its size allowance; the real-database file is added to Sekreton's `kept-change-realdb.sh` list so the sandbox check runs it. No repair is built (plan step 4): the inbound invoice sync already rebuilds a missing link, so none is warranted.
+Built to the plan in #5721. Engineering choices made inside it: the link is built by one new helper, `primaryInvoicePaymentLinks` (`src/lib/xero-primary-invoice-payment-link.ts`), which the first run's completion and the replay's completion both use (the replay through `unrecordedPrimaryInvoicePaymentLinks`, which leaves a link already recorded for that payment untouched, so a link the inbound sync retired is never reactivated), so `xero-booking-invoices.ts` shrinks rather than growing past its size allowance; the real-database file is added to Sekreton's `kept-change-realdb.sh` list so the sandbox check runs it. No repair is built (plan step 4): the inbound invoice sync already rebuilds a missing link, so none is warranted.
 
 - None — built to the plan in #5721.
 
