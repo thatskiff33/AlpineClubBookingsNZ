@@ -748,10 +748,24 @@ stated limit of those older rows. A built plan is also held to the lines Xero
 says the invoice bills, line by line in the order sent (#5479): the count, each
 line's trimmed description, quantity and unit amount in cents, after the
 primary invoice's own cents and tax check
-(`confirmBilledCombinedGroupInvoice`). The first difference is a conflict,
-`STAY_CENTS` on a stay line, `FEE_CENTS` on a change-fee line, so two children's
-lines swapped at the same total cover nothing. This relies on Xero echoing the
-descriptions it was sent; any other difference is a visible conflict.
+(`confirmBilledCombinedGroupInvoice`). The order is the sender's own
+(`combinedGroupInvoiceLines`, one function for both). The first difference is a
+`LINES_DIFFER` conflict covering nothing: every cents total agrees, so it is no
+stay or fee cents conflict, but the manifest cannot say which child each line
+bills. This relies on Xero echoing the descriptions it was sent; any difference
+beyond the ends' whitespace is a visible conflict, the safe direction. Finance
+learns of one as of any manifest conflict today: the recorder's warning log
+line and the manifest row itself (`outcome = 'CONFLICT'`), since no officer
+screen lists manifest conflicts yet. What they do: open the invoice in Xero and
+compare its lines with the group's bookings; if each child is billed what its
+booking holds, nothing needs changing in Xero, and the conflict records only
+that the manifest could not vouch for the invoice. The replay is not held to
+Xero's lines: a rerun of the same attempt overwrites the stored request
+(`createXeroInvoiceForGroupSettlement`) while Xero, deduplicating by the
+attempt's key, returns the first run's invoice, so a replay after a failed
+first recording plans the rerun's children against that invoice. A stated
+limit: the replay has only the stored request to read, and the lines Xero
+returned are not stored.
 
 A primary invoice and a combined invoice never both live-cover one component
 (a partial unique index). A group child can still get a primary invoice of its
@@ -762,27 +776,56 @@ That primary's recorder reads live invoice cover (`readLiveInvoiceCoverage`)
 in its own transaction and plans `ALREADY_COVERED` against it
 (`alreadyCoveredPlan`, the rule the combined invoice's plan uses too), so it
 records a visible conflict row with no coverage instead of meeting the index
-(#5478). A COVERED plan that loses the race for its coverage key retries once
-(`retryLostCoverageRace`) and then sees the winner. Cover on release extends to
-the primary: its conflict's successor, under the primary key plus
-`|after-release`, covers the components at the next generation once the
-combined cover is released. The recorder tries it after its own row; every
-release of a combined invoice's cover tries it, once the release commits, for
-each child its released manifests froze (`coverPrimaryConflictAfterRelease`),
-re-planning from the stored lines of the CREATE operation that names the
-conflict's invoice (the recorder of a just-built invoice uses the plan it
-holds: its CREATE names the invoice only on completion). A crash between the two, or an old-colour release while
-the colours overlap, is healed by the cover sweep below, which also re-plans
-every primary `ALREADY_COVERED` conflict with no successor
-(`sweepCoverablePrimaryConflicts`). An update of that invoice stands on the
-successor. While the combined invoice carries money and keeps its cover, the
-conflict stays. The successor is planned from the child's journal as it is
-then: a child whose charges changed after its primary invoice was raised
-plans a cents conflict, so no successor is written and the conflict stays
-visible. The refund roles' own cover read does not yet
-skip released cover (`release: { is: null }`); that is #5724, separate from
-this. Primaries refused before this release have no row, and none is
-backfilled; a read-only query lists them:
+(#5478). Its problem text names the invoice that held the cover when the row
+was written; that invoice may be void since. A COVERED plan that loses the
+race for its coverage key retries once (`retryLostCoverageRace`) and then sees
+the winner.
+
+Cover on release extends to the primary: its conflict's successor, under the
+primary key plus `|after-release`, covers the components at the next
+generation once the combined cover is released
+(`coverPrimaryConflictAfterRelease`). Three writers try it, each after its own
+commit: the recorder after its row; every release of a combined invoice's
+cover, for each child its released manifests froze, after retrying the
+settlement's bound replacement invoice (main's order); and the payments
+cycle's sweep below. The successor is planned from the stored request of the
+child's primary CREATE operation that linked the conflict's invoice. That
+operation records the invoice it linked in its request in the same transaction
+as the payment's link, before the recorder runs, so it is found while still
+RUNNING, after it FAILED, and after an operator resolved it by hand; only an
+operation from before that record existed is found by the `xeroObjectId` its
+completion sets. Whichever of the recorder and a release commits second
+therefore sees the other.
+
+The replacement and a child's own primary never claim one child: a child gets
+a primary invoice only from a card settlement, which first clears the invoice
+the settlement was bound to and leaves the child paid, and a combined invoice
+bills only children not yet settled.
+
+The sweep (`sweepCoverablePrimaryConflicts`) re-plans every primary
+`ALREADY_COVERED` conflict that is not released and has no successor: the same
+rule as `isCoverableConflict`, held to the same rows by the real-PostgreSQL
+test. A run reads at most 1,000 (ten pages of 100), starting at a random
+manifest id and wrapping round, so conflicts that stay blocked never starve the
+rest; a conflict whose re-plan throws is counted and makes the cycle's run a
+warning. While the combined invoice carries money and keeps its cover, the
+conflict stays.
+
+What the ledger holds when the child's invoice or charges change before the
+release (#5478 review): the successor covers the invoice as created, planned
+against the child's journal as it is when the cover is released. If the stay
+charge changed meanwhile (an edit took it from 4,500c to 7,500c while the
+invoice still bills 4,500c), no plan covers the charge whole, so no successor
+is written: the conflict stays visible, and in the sweep's work set, rather
+than the ledger claiming a cover the invoice does not bill. The edit's
+difference is billed by its own supplementary invoice. An update of the
+child's invoice stands on the successor once it exists; an update recorded
+before then stood on a conflict, so its row is `PRIMARY_UNMATCHED` and stays
+so (manifests are write-once). It loses nothing: an update copies the issued
+invoice's amounts and covers no component. The refund roles' own cover read
+does not yet skip released cover (`release: { is: null }`); that is #5724,
+separate from this. Primaries refused before this release have no row, and
+none is backfilled; a read-only query lists them:
 
 ```sql
 SELECT o."id", o."localId" AS "paymentId", p."bookingId", o."xeroObjectId"
