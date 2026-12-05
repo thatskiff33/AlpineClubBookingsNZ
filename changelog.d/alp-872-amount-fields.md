@@ -1,0 +1,1 @@
+- **Amount fields show the club’s currency (#5748).** Refunds, credits, fees, rates and budget forms now show a local example alongside the plain number to type. For example, a club using euros can see “For 25,00 €, enter 25.00.”
