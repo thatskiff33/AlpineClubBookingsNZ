@@ -249,6 +249,15 @@ describe("coverPrimaryConflictAfterRelease (#5478)", () => {
     expect(mocks.logger.error).toHaveBeenCalledOnce();
   });
 
+  it("says UNCHANGED, never FAILED, when another writer took the successor's key first", async () => {
+    await conflictRecorded();
+    mocks.tx.xeroSyncOperation.findMany.mockResolvedValue([createRow("inv-a")]);
+    mocks.tx.memberMoneyExportCoverage.createMany.mockRejectedValue(uniqueError());
+    await expect(coverPrimaryConflictAfterRelease(BOOKING)).resolves.toBe("UNCHANGED");
+    expect(committed.has(SUCCESSOR_KEY)).toBe(false);
+    expect(mocks.logger.error).not.toHaveBeenCalled();
+  });
+
   it("writes nothing for a booking with no ALREADY_COVERED conflict, or none whose invoice a CREATE names", async () => {
     await coverPrimaryConflictAfterRelease("child-none");
     expect(mocks.tx.xeroSyncOperation.findMany).not.toHaveBeenCalled();
