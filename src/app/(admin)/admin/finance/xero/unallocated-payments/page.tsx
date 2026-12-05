@@ -349,7 +349,8 @@ function ConvertToCredit({
   const submit = async () => {
     const cents = parseDecimalDollarsToCents(amount);
     if (cents === null || cents <= 0) {
-      setError(`Enter a positive amount. For ${formatCents(2_500, format)}, enter ${formatCentsPlain(2_500)}.`);
+      const exampleCents = 2_500;
+      setError(`Enter a positive amount. For ${formatCents(exampleCents, format)}, enter ${formatCentsPlain(exampleCents)}.`);
       return;
     }
     if (cents > row.convertibleCents) {
