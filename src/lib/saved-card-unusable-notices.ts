@@ -409,7 +409,7 @@ export function savedCardUnusableBookingMovedOn(booking: Pick<SavedCardSweepBook
  * could not find. It does not see `deletedAt` or a card saved since, which only
  * the sweep reads.
  */
-export function savedCardUnusableReleaseMovedOn(release: SavedCardReleaseOutcome): string | null {
+function savedCardUnusableReleaseMovedOn(release: SavedCardReleaseOutcome): string | null {
   if (release.kind !== "not-ours") return null;
   return release.statusFound === null ? "the booking could not be found" : savedCardUnusableStatusMovedOn(release.statusFound);
 }
