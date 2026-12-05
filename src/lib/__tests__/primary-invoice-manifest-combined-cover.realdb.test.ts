@@ -149,7 +149,7 @@ async function readAllCoverablePrimaryConflicts() {
 async function postStayIncrease(c: Case, cents: number): Promise<void> {
   const booking = { bookingId: c.child, lodgeId: names.lodgeId };
   const debtor = { kind: "MEMBER" as const, memberId: names.memberId };
-  const eventKey = `${memberMoneyEventKeys.bookingCharge(c.child)}:edit-1`;
+  const eventKey = memberMoneyEventKeys.modification(`${c.child}-edit-1`);
   // A second charge of a posted component is written under the global key, as every edit's writer holds it.
   await db.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
