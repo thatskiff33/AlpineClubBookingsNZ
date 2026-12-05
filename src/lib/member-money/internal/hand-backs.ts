@@ -79,6 +79,8 @@ export async function restoreHandBackObligation(tx: Db, context: BookingJournalC
   amountCents: number;
   origin: MemberMoneyOrigin;
   actorMemberId: string | null;
+  /** #5480: an approved appeal's bank part, posted again with its concession legs as its raise posted it. */
+  concession?: boolean;
   reason: string;
 }): Promise<"reposted" | "rest-restored" | null> {
   if (isBookingJournalInactive(context)) return null;
@@ -89,7 +91,7 @@ export async function restoreHandBackObligation(tx: Db, context: BookingJournalC
     // The chain moved past its base only by reversing a posted R05: a debt that was never posted stays unposted.
     if (chain.next === memberMoneyEventKeys.refundObligation("hand-back", input.taskId)) return null;
     await postRefundObligation(tx, context, { bookingId: input.bookingId, scope: "hand-back", id: input.taskId, amountCents: input.amountCents,
-      origin: input.origin, actorMemberId: input.actorMemberId, debtorRead: "booking-row", reason: input.reason });
+      origin: input.origin, actorMemberId: input.actorMemberId, debtorRead: "booking-row", concession: input.concession, reason: input.reason });
     return "reposted";
   }
   const rest = await memberMoneyChainTip(tx, memberMoneyEventKeys.handBackRestWithdrawn(input.taskId));

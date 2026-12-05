@@ -7,7 +7,7 @@
 import { describe, expect, it, vi } from "vitest";
 import logger from "@/lib/logger";
 import { memberMoneyEventKeys as keys, postMemberMoneyEvent, type MemberMoneyDebtor } from "@/lib/member-money";
-import { postBookingReceipts, postHandBackObligation, postHandBackPayment, postKeptCapture, reverseKeptCapture, withdrawRefundObligation } from "@/lib/member-money/doors";
+import { postBookingReceipts, postHandBackObligation, postHandBackPayment, postKeptCapture, restoreHandBackObligation, reverseKeptCapture, withdrawRefundObligation } from "@/lib/member-money/doors";
 import { memberMoneyApplicationTotals, memberMoneyConservationProblems } from "@/lib/member-money/internal/application-state";
 import { MemberMoneyMemoryDb } from "./support/member-money-memory-db";
 import { memberMoneyTestContext, MEMBER_MONEY_TEST_TAX_ANCHOR } from "./support/member-money-fixtures";
@@ -187,6 +187,22 @@ describe("an approved appeal's bank part (#4516 review A)", () => {
     await appeal(t, "appeal-task-2", true); // the re-approval raises a new task
     expect(balance(t, "GOODWILL")).toBe(10_000);
     expect(balance(t, "REFUND_PAYABLE")).toBe(-10_000);
+    expect(t.caps()).toEqual([]);
+  });
+
+  it("#5480: put back on the queue after its debt was withdrawn, it posts again with its concession, so the member still owes nothing", async () => {
+    const t = await setup();
+    await t.capture(10_000);
+    await appeal(t, "appeal-task", true);
+    t.db.globalLockHeld = true;
+    await withdrawRefundObligation(t.db.tx, context, { bookingId: t.id, scope: "hand-back", id: "appeal-task", reason: "dismissed", senderKeyPrefix: "hand-back-dismiss:appeal-task" });
+    const restore = (concession: boolean) => restoreHandBackObligation(t.db.tx, context, { bookingId: t.id, taskId: "appeal-task", amountCents: 10_000,
+      origin: "OFFICER", actorMemberId: OFFICER, concession, reason: "Hand-back put back on the queue by an officer: the refund is owed again" });
+    // MUTATION: dropping `concession` from the repost leaves the member owing the whole appeal here.
+    expect(await restore(true)).toBe("reposted");
+    expect(balance(t, "GOODWILL")).toBe(10_000);
+    expect(balance(t, "REFUND_PAYABLE")).toBe(-10_000);
+    expect(balance(t, "MEMBER_RECEIVABLE")).toBe(0);
     expect(t.caps()).toEqual([]);
   });
 });
