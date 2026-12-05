@@ -114,7 +114,7 @@ export async function recordPrimaryInvoiceManifest(source: PrimaryInvoiceManifes
           const plan = await planOwn(tx);
           if (!plan) return null;
           const live = plan.outcome === "COVERED" ? await readLiveInvoiceCoverage(tx, plan.coverage) : [];
-          const settled = plan;
+          const settled = alreadyCoveredPlan(plan, live, providerInvoiceId);
           attempted.plan = settled;
           return { plan: settled, takenBy: coverTakenBy(plan, live, providerInvoiceId), result: await writePrimaryManifest(tx, bookingId, settled, providerInvoiceId) };
         }),
