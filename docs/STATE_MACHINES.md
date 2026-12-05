@@ -2256,7 +2256,10 @@ charge throws -> release claim (unchanged)
                 when it handed the booking back; "already paid" or "left as it
                 is" when it found the booking paid or cancelled; stuck
                 confirmed-unpaid when the release failed),
-                each sent after the commit or by a later run's sweep
+                each sent after the commit or by a later run's sweep. When the
+                release found the booking paid, cancelled or gone (#5727) the
+                member email is not sent and its marker is cleared; the admin
+                alert still goes, without the line about the member email
              -> next run: split child -> #1967 payment-link path;
                           plain booking -> missing_payment_method (log only)
 ```
@@ -2909,7 +2912,7 @@ now" is OPEN -> OPEN, writing only the set-aside columns. A missing reason is
 refused (400), task OPEN; a keep whose open debt differs from the task is
 refused (409). DISMISSED -> OPEN clears `dismissalOutcome` and any set-aside,
 and undoes what it posted: a close-out is reversed, a withdrawn debt restored. See
-[`INV-PAY-174`](invariants/payment-and-settlement.md#inv-pay-174). Every other
+[`INV-PAY-175`](invariants/payment-and-settlement.md#inv-pay-175). Every other
 kind keeps its dismissal.
 
 **A card shortfall's part to check keeps its dismissal** (a capacity race's
@@ -3441,7 +3444,8 @@ approved, not by card -> OPEN officer refund task -> COMPLETED records the refun
 admin credit requested -> approved/rejected -> MemberCredit created/applied
 admin deduction of noted credit approved -> reserved -> Xero correction COMPLETED (or CANCELLED and restored)
 Xero overpayment conversion requested -> approved (Xero balance re-read, capped, earlier own-money grants held back; backed lot, no note) / rejected (#5204)
-"Member's own money" grant requested or approved while the member's contact has converted credit -> refused (#5204)
+"Member's own money" credit requested (receipt account chosen) -> approved: usable credit + one OWN_MONEY_OVERPAYMENT queued / rejected (#5527)
+"Member's own money" request made before #5527 (no receipt account) -> approval refused; rejected only (#5527)
 admin deduction of overpayment-backed credit approved -> applied at once, nothing sent to Xero, queue flags the overpayment (#5204)
 MemberCredit available -> applied to booking -> ledger remains linked
 ```
@@ -3475,6 +3479,29 @@ completed, the correction can only be retried.
 Known limit (owner decision, 28 Nov 2026): if a later note is then changed in
 Xero so it can never be corrected, the correction stays `RESERVED` for good;
 the voided-note alert still fires. The officer guide has the manual steps.
+
+### A member's own money receipt (#5527)
+
+The lot has no status column: it is waiting while its approval request named a
+receipt account and it has no `xeroCashCreditId` (`PENDING_RECEIPT_LOT_WHERE`,
+`INV-PAY-174`). The `OWN_MONEY_OVERPAYMENT` operation moves through the
+outbox's statuses:
+
+```text
+approved -> PENDING (member can spend; Xero allocation waits, no note minted)
+PENDING -> RUNNING -> SUCCEEDED   receipt created or adopted (one exact match by reference), lot stamped, in one transaction
+RUNNING -> FAILED                 Xero refused or could not be reached; the lot keeps waiting; Retry searches before it writes
+RUNNING -> PARTIAL                several live receipts with the reference, only removed ones, or one that differs (a posted one on another contact than the lot's holder included): nothing linked or created; finance fixes it in Xero and retries
+FAILED/PARTIAL -> PENDING         officer's Retry, the same key and request
+FAILED/PARTIAL -> RUNNING         Record the receipt again: check all previous references and known bank transactions in Xero. No live receipt: advance the reference and key together, then record it
+FAILED/PARTIAL -> RUNNING -> CANCELLED   Withdraw this credit: no live receipt, lot unstamped and wholly unspent. Record the deduction and officer's reason in the same transaction
+SUCCEEDED (replayed)              the stamped lot is found; nothing sent
+```
+
+It cannot be marked resolved or non-replayable. If a merge moves the lot
+between read and lock, the operation fails without stamping. An officer must
+press Retry; that attempt reads the new owner. Until finance records a stuck
+receipt, a booking that used the credit remains short by that amount in Xero.
 
 ## Waitlist Lifecycle
 

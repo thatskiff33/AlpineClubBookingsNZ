@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Invoice, LineAmountTypes } from "xero-node";
+import { REDACTED_SECRET } from "@/lib/redact-sensitive-json";
 
 const mocks = vi.hoisted(() => ({
   chargeFind: vi.fn(),
@@ -180,6 +181,23 @@ describe("subscription invoice delivery behavior", () => {
     expect(mocks.complete).toHaveBeenLastCalledWith(expect.objectContaining({ id: "op-2" }), expect.objectContaining({ xeroObjectId: "invoice-1" }));
   });
 
+  // #5718: the row is stored through `sanitizeForJson`, which blanks every key
+  // whose name says "email"; this workflow's `email` and `emailError` were.
+  it("stores the email's outcome, sent or failed, under keys that survive the real payload redactor", async () => {
+    const { sanitizeForJson } = (await vi.importActual("@/lib/xero-sync")) as typeof import("@/lib/xero-sync");
+    const storedCompletion = () => sanitizeForJson(mocks.complete.mock.calls.at(-1)?.[1].responsePayload);
+    mocks.chargeFind
+      .mockResolvedValueOnce(charge())
+      .mockResolvedValueOnce(charge({ xeroInvoiceId: "invoice-1", xeroInvoiceNumber: "INV-1", invoicePersistedAt: new Date("2026-07-13T00:00:00.000Z") }));
+    mocks.emailInvoice.mockRejectedValueOnce(new Error("mail unavailable")).mockResolvedValueOnce({ body: { sent: true, email: "member@example.test" } });
+
+    await createXeroMembershipSubscriptionInvoice({ chargeId: "charge-1", syncOperation: xeroClaim("op-1") });
+    expect(storedCompletion()).toMatchObject({ invoiceSendAccepted: false, invoiceSendError: "mail unavailable" });
+
+    await createXeroMembershipSubscriptionInvoice({ chargeId: "charge-1", syncOperation: xeroClaim("op-2") });
+    expect(storedCompletion()).toMatchObject({ invoiceSendAccepted: true, invoiceSendResponse: { sent: true, email: REDACTED_SECRET }, invoiceSendError: null });
+  });
+
   // #3971: a FAILED row retried from Xero Operations can be claimed after
   // another attempt for the same charge already invoiced and emailed it.
   it("does nothing for a charge already invoiced and emailed, and records the invoice on the row", async () => {
@@ -239,7 +257,7 @@ describe("subscription invoice delivery behavior", () => {
     expect(mocks.complete).toHaveBeenLastCalledWith(expect.objectContaining({ id: "op-1" }), expect.objectContaining({
       status: "SUCCEEDED",
       responsePayload: expect.objectContaining({
-        emailError: null,
+        invoiceSendError: null,
         invoiceSendWithheldForEnvironment: true,
       }),
     }));
@@ -259,7 +277,7 @@ describe("subscription invoice delivery behavior", () => {
     expect(mocks.complete).toHaveBeenLastCalledWith(expect.objectContaining({ id: "op-1" }), expect.objectContaining({
       status: "PARTIAL",
       responsePayload: expect.objectContaining({
-        emailError: expect.any(String),
+        invoiceSendError: expect.any(String),
         invoiceSendWithheldForEnvironment: false,
       }),
     }));
@@ -383,7 +401,7 @@ describe("subscription invoice delivery behavior", () => {
     });
     expect(mocks.complete).toHaveBeenCalledWith(expect.objectContaining({ id: "op-1" }), expect.objectContaining({
       status: "PARTIAL",
-      responsePayload: expect.objectContaining({ conflict: "STRAY_INVOICE_AFTER_CLOSE", email: null }),
+      responsePayload: expect.objectContaining({ conflict: "STRAY_INVOICE_AFTER_CLOSE" }),
       xeroObjectId: "invoice-1",
       xeroObjectNumber: "INV-1",
     }));

@@ -563,7 +563,7 @@ const GLOBAL_LOCK_SITE_REGISTRY: readonly RegisteredGlobalLockSite[] = [
     site: "resolveManualRefundTask#1",
     tier: "GLOBAL",
     reason:
-      "#3582: an EDIT_FINANCIAL_REVIEW closure posts booking-ledger lines, and whether the booking is confirmed on the ledger must be asked under the key the settle asks it under, or a closure and a first settle could both see 'not yet' and both post. Taken for that task kind, a group organiser's hand-back, a non-cancellation hand-back, a late-capture approval and a journal hand-back (#4516 M4d), as the transaction's first lock — before the booking row (edit review, late-capture approval and journal hand-back), the claim, the payment-row allocation and the re-price's promotion key — so it orders global before anything narrower as every edit door does; the Stripe refund and the Xero leg run after the commit, so it is never held across a provider round trip. Order: global → member-credit (#3791, account-credit route only) → the per-anchor xero-supplementary-invoice key LAST (#3947, owner decision 22 Oct 2026: an invoice-route review charge queues its edit's supplementary invoice in this transaction through enqueueEditReviewChargeInvoiceInTransaction, so the next share, behind it on this key, sees it; only the outbox row is written, the kick runs after the commit, and no holder of that key takes another). #4042: also taken for a group organiser's hand-back, which each later joiner's claim grows under this key while it is OPEN, so a growth and a completion never interleave. #5355 (INV-PAY-174): the four-way Dismiss of a journal hand-back is this transaction too - 'member declined' (a close-out) and 'raised in error' (the debt withdrawn) take this key, the booking row, then the Payment row, then the status-guarded claim, and post only after a won claim; 'paid another way' is the completion itself. A settlement-money transition that must exclude Mark paid, so global (INV-LOCK-001). #3949 (INV-PAY-137): an edit's or appeal's hand-back on a joiner the organiser paid for by Internet Banking then takes the child's Payment row (lockPaymentForRefundedTotal) before its cap read and holds it to the mirror write - global, then the row.",
+      "#3582: an EDIT_FINANCIAL_REVIEW closure posts booking-ledger lines, and whether the booking is confirmed on the ledger must be asked under the key the settle asks it under, or a closure and a first settle could both see 'not yet' and both post. Taken for that task kind, a group organiser's hand-back, a non-cancellation hand-back, a late-capture approval and a journal hand-back (#4516 M4d), as the transaction's first lock — before the booking row (edit review, late-capture approval and journal hand-back), the claim, the payment-row allocation and the re-price's promotion key — so it orders global before anything narrower as every edit door does; the Stripe refund and the Xero leg run after the commit, so it is never held across a provider round trip. Order: global → member-credit (#3791, account-credit route only) → the per-anchor xero-supplementary-invoice key LAST (#3947, owner decision 22 Oct 2026: an invoice-route review charge queues its edit's supplementary invoice in this transaction through enqueueEditReviewChargeInvoiceInTransaction, so the next share, behind it on this key, sees it; only the outbox row is written, the kick runs after the commit, and no holder of that key takes another). #4042: also taken for a group organiser's hand-back, which each later joiner's claim grows under this key while it is OPEN, so a growth and a completion never interleave. #5355 (INV-PAY-175): the four-way Dismiss of a journal hand-back is this transaction too - 'member declined' (a close-out) and 'raised in error' (the debt withdrawn) take this key, the booking row, then the Payment row, then the status-guarded claim, and post only after a won claim; 'paid another way' is the completion itself. A settlement-money transition that must exclude Mark paid, so global (INV-LOCK-001). #3949 (INV-PAY-137): an edit's or appeal's hand-back on a joiner the organiser paid for by Internet Banking then takes the child's Payment row (lockPaymentForRefundedTotal) before its cap read and holds it to the mirror write - global, then the row.",
     invariant: "INV-LOCK-002",
   },
   {
@@ -1206,12 +1206,15 @@ const SCOPED_ADVISORY_LOCK_INVENTORY: Record<string, number> = {
   // balance less the credit already converted from it: the member's credit
   // ledger key alone cannot, because a member merge can leave the document's
   // credit with two members, whose approvals would each fit under one balance.
-  // ONE writer takes it, the conversion's approval in `reviewAdminAdjustmentRequest`,
-  // LAST: after its `lockMemberCreditLedger(memberId)` and the request's status
-  // checks, before the PENDING -> APPROVED claim; no global or lodge key. No
-  // other writer takes it, so it adds no edge any writer could reverse. The Xero
-  // read runs before the transaction. Raced in
-  // `xero-cash-credit-conversion-race.realdb.test.ts`.
+  // TWO writers take it through this one helper, each LAST, after
+  // `lockMemberCreditLedger`: the conversion's approval in
+  // `reviewAdminAdjustmentRequest` (after the request's status checks, before
+  // the PENDING -> APPROVED claim), and #5527's stamp of the app's own receipt
+  // (`xero-own-money-overpayment.ts`, after the lot owner's key; its order is
+  // pinned below). No global or lodge key, and no writer takes them the other
+  // way round, so no edge can reverse. Their Xero calls run before the
+  // transaction. Raced in `xero-cash-credit-conversion-race.realdb.test.ts`
+  // and `xero-own-money-receipt.realdb.test.ts`.
   "src/lib/xero-cash-credit-conversion.ts": 1,
   "src/lib/member-lifecycle-actions.ts": 2,
   // #2593: one canonical helper mints member-lifecycle:{memberId}; it
@@ -2229,6 +2232,42 @@ describe("advisory lock guard (#182 / H1 regression class)", { timeout: CENSUS_T
     const repairs = text("src/lib/xero-inbound/credit-note-repairs.ts");
     inOrder(repairs, ["await lockPaymentForRefundedTotal(tx, payment.id);", "readCountedNoteRows(input.creditNoteId, [payment.id], tx)"]);
     inOrder(repairs, ["await lockMemberCreditLedger(creditLedgerMemberId, tx);", "accountCreditNoteReadingIsCurrent(creditNoteId, readingMetadata, tx)", "assertNoAppliedCreditDeallocationFence(payment.id, tx)"]);
+  });
+
+  // #5527 (INV-LOCK-001, INV-LOCK-002, INV-LOCK-003): the receipt stamp takes no
+  // global or lodge key. Inside one transaction it checks its claim first, then
+  // the lot owner's credit-ledger key, then the document's key (the order a
+  // conversion's approval takes them), re-reads the lot, and only then stamps
+  // and completes; the Xero calls and the snapshot row's write come before the
+  // transaction, so no row write lock is carried into the keys.
+  it("keeps the own-money receipt stamp on claim -> member key -> document key -> re-read -> guarded stamp -> completion", () => {
+    const text = stripComments(sources.find(({ rel }) => rel === "src/lib/xero-own-money-overpayment.ts")?.text ?? "");
+    const inOrder = (body: string, markers: string[]) => {
+      const at = markers.map((marker) => body.indexOf(marker));
+      markers.forEach((marker, i) => expect(at[i], `${marker} is missing`).toBeGreaterThanOrEqual(0));
+      for (let i = 1; i < at.length; i += 1) expect(at[i], `${markers[i]} must follow ${markers[i - 1]}`).toBeGreaterThan(at[i - 1]);
+    };
+    expect(text).not.toMatch(/pg_advisory|acquireLodgeCapacityLock|lockGlobal/);
+    const stamp = text.slice(text.indexOf("async function stampReceipt("), text.indexOf("async function leaveForFinance("));
+    inOrder(stamp, [
+      "prisma.$transaction(",
+      "ownRunningClaim(claim)",
+      "await lockMemberCreditLedger(ownerAtRead, tx);",
+      "await lockXeroCashCreditDocument(tx, documentRowId);",
+      "tx.memberCredit.findUnique(",
+      "tx.memberCredit.updateMany({ where: { id: payload.memberCreditId, xeroCashCreditId: null }",
+      "completeXeroSyncOperation(claim,",
+    ]);
+    const run = text.slice(text.indexOf("export async function createOwnMoneyOverpayment("));
+    inOrder(run, ["findReceiptsInXero(reference)", "createReceiptInXero(", "receiptDocumentRow(", "stampReceipt("]);
+    // Approval queues the receipt only after its guarded PENDING -> APPROVED claim, under the member key it took first.
+    const credit = stripComments(sources.find(({ rel }) => rel === "src/lib/member-credit.ts")?.text ?? "");
+    const review = credit.slice(credit.indexOf("export async function reviewAdminAdjustmentRequest("));
+    inOrder(review, ["await lockMemberCreditLedger(memberId, tx);", "await confirmOwnMoneyGrant(tx,", "status: AdminCreditAdjustmentRequestStatus.PENDING,", "await enqueueOwnMoneyOverpayment(tx,"]);
+    const recovery = stripComments(sources.find(({ rel }) => rel === "src/lib/own-money-receipt-recovery.ts")?.text ?? "");
+    const [take = "", finish = ""] = recovery.split("await assertNoLiveOwnMoneyReceipts(payload);");
+    inOrder(take, ["prisma.$transaction(", "await lockMemberCreditLedger(", "tx.memberCredit.findUnique(", "tx.xeroSyncOperation.updateMany("]);
+    inOrder(finish, ["prisma.$transaction(", "await lockMemberCreditLedger(", "tx.memberCredit.findUnique(", "tx.memberCredit.updateMany(", "ownRunningClaim(claim)", "await writeNotelessCreditDeduction(tx,", "await createAuditLog("]);
   });
 
   // #4449 (INV-LOCK-002, INV-LOCK-003): the credit-note allocation write is a

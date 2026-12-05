@@ -351,7 +351,7 @@ function answerRefundsAsStripeWould(params: { paymentIntentId: string; amountCen
       expect(await refunded()).toBe(0);
       expect(await prisma.bookingLedgerLine.count({ where: { bookingId: BOOKING_ID, kind: "BANK_REFUND" } })).toBe(0);
       if (dismissAndReopen) {
-        // #5355 (`INV-PAY-174`): a bank hand-back's Dismiss asks why; with no reason it is refused and nothing moves.
+        // #5355 (`INV-PAY-175`): a bank hand-back's Dismiss asks why; with no reason it is refused and nothing moves.
         // "Raised in error" withdraws the debt and moves no cash, which is what this case needs.
         const { resolveManualRefundTask } = await import("@/lib/manual-refund-task-resolution");
         const dismiss = (dismissReason?: "raised-in-error") => resolveManualRefundTask({

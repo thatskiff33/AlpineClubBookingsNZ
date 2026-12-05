@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Overpayment, Prepayment } from "xero-node";
 import type { XeroCashCreditKind } from "@prisma/client";
+import { matchesWhere } from "./support/prisma-where";
 
 // #5204: the cash-credit refresh and queue with the provider and the database
 // stubbed. The real-database write and race cases are
@@ -30,6 +31,8 @@ import {
   XERO_CASH_CREDIT_MAX_PAGES,
   XERO_CASH_CREDIT_PAGE_SIZE,
   XeroCashCreditReadError,
+  XeroCashCreditSnapshotError,
+  XeroCashCreditStoredListError,
   xeroCashCreditDocumentFrom,
   type XeroCashCreditReader,
 } from "@/lib/xero-cash-credits";
@@ -271,6 +274,15 @@ describe("applyXeroCashCreditSnapshot with a stubbed database (#5204)", () => {
 });
 
 describe("refreshXeroCashCredits with a stubbed database (#5204)", () => {
+  it("distinguishes a transaction rejection from a failed provider read", async () => {
+    const { $transaction, db: stub } = snapshotDb(1);
+    $transaction.mockRejectedValueOnce(new Error("commit reply lost"));
+    const error = await refreshXeroCashCredits({ db: stub, reader: readerOf({}) }).catch((err: unknown) => err);
+    expect(error).toBeInstanceOf(XeroCashCreditSnapshotError);
+    // Cron health records only the message, so the cause has to be in it (#5359).
+    expect((error as Error).message).toBe("Could not verify the Xero cash-credit snapshot write: commit reply lost");
+    expect((error as Error).name).toBe("XeroCashCreditSnapshotError");
+  });
   it("stamps every write with the time the read began", async () => {
     const { tx, db: stub } = snapshotDb(1);
     const reader = readerOf({ OVERPAYMENT: [[overpayment("op-1")]] });
@@ -285,6 +297,123 @@ describe("refreshXeroCashCredits with a stubbed database (#5204)", () => {
     reader.readPage.mockRejectedValueOnce(new Error("Xero page failed"));
     await expect(refreshXeroCashCredits({ db: stub, reader, now: () => READ_AT })).rejects.toThrow("Xero page failed");
     expect($transaction).not.toHaveBeenCalled();
+  });
+
+  it("does not blame Xero for a local read failure before the transaction", async () => {
+    h.findMany.mockRejectedValueOnce(new Error("local read failed"));
+    const reader = readerOf({ OVERPAYMENT: [fullPage(overpayment, "op")] });
+    const error = await refreshXeroCashCredits({ db, reader }).catch((err: unknown) => err);
+    expect(error).toBeInstanceOf(XeroCashCreditStoredListError);
+    expect((error as Error).name).toBe("XeroCashCreditStoredListError");
+  });
+});
+
+describe("receipt reconciliation refresh (#5527)", () => {
+  function receiptDb(rows: Array<Record<string, unknown>>) {
+    const snapshot = snapshotDb(1);
+    const snapshotUpdate = snapshot.tx.xeroCashCredit.updateMany;
+    snapshot.tx.xeroCashCredit.findMany.mockImplementation(async (args?: unknown) => {
+      const { where } = args as { where: Record<string, unknown> };
+      return rows.filter((row) => matchesWhere(row, where)) as never;
+    });
+    const updateMany = vi.fn(async (args: { where: Record<string, unknown>; data: Record<string, unknown> }) => {
+      if (!args.where.id) return snapshotUpdate(args as never);
+      const matching = rows.filter((row) => matchesWhere(row, args.where));
+      for (const row of matching) Object.assign(row, args.data);
+      return { count: matching.length };
+    });
+    return { db: { ...snapshot.db as object, xeroCashCredit: { ...snapshot.tx.xeroCashCredit, updateMany } } as never, updateMany };
+  }
+
+  const receipt = (id: string, extra: Record<string, unknown> = {}) => ({
+    id, xeroDocumentId: id, xeroBankTransactionId: `bank-${id}`, createdAt: new Date("2026-06-01T00:00:00.000Z"),
+    bankReconciled: null, bankReconciliationCheckedAt: null, bankTransactionDeletedAt: null, ...extra,
+  });
+
+  it("reads every unreconciled receipt first stored within 90 days, open in Xero or not, and stops at a deleted one", async () => {
+    const rows = [
+      receipt("open"), receipt("paid"), receipt("deleted"),
+      receipt("old", { createdAt: new Date("2026-04-01T23:59:59.999Z") }),
+      receipt("boundary", { createdAt: new Date("2026-04-02T00:00:00.000Z") }),
+      receipt("matched", { bankReconciled: true }), receipt("external", { xeroBankTransactionId: null }),
+      receipt("removed-before", { bankTransactionDeletedAt: new Date("2026-06-20T00:00:00.000Z") }),
+    ];
+    const { db: stub } = receiptDb(rows);
+    // "paid" and "deleted" are not in Xero's open list: spent in full (PAID), or removed.
+    const reader = {
+      ...readerOf({ OVERPAYMENT: [["open", "old", "boundary", "matched", "external"].map((id) => overpayment(id))] }),
+      readBankTransactionReconciled: vi.fn(async (id: string) => (id === "bank-deleted" ? "DELETED" as const : false)),
+    };
+
+    await refreshXeroCashCredits({ db: stub, reader, now: () => READ_AT });
+
+    expect(reader.readBankTransactionReconciled.mock.calls.map(([id]) => id).sort()).toEqual(["bank-boundary", "bank-deleted", "bank-open", "bank-paid"]);
+    expect(rows.find((row) => row.id === "paid")).toMatchObject({ bankReconciled: false, bankReconciliationCheckedAt: READ_AT });
+    expect(rows.find((row) => row.id === "deleted")).toMatchObject({ bankReconciled: null, bankTransactionDeletedAt: READ_AT });
+
+    reader.readBankTransactionReconciled.mockClear();
+    await refreshXeroCashCredits({ db: stub, reader, now: () => new Date("2026-07-01T01:00:00.000Z") });
+    expect(reader.readBankTransactionReconciled.mock.calls.map(([id]) => id)).not.toContain("bank-deleted");
+  });
+
+  it("clears a spent receipt's not-matched answer once the treasurer reconciles it, though Xero lists it PAID", async () => {
+    const row = receipt("paid", { bankReconciled: false, bankReconciliationCheckedAt: new Date("2026-06-30T00:00:00.000Z") });
+    const { db: stub } = receiptDb([row]);
+    const reader = { ...readerOf({ OVERPAYMENT: [[]] }), readBankTransactionReconciled: vi.fn(async () => true) };
+    await refreshXeroCashCredits({ db: stub, reader, now: () => READ_AT });
+    expect(row).toMatchObject({ bankReconciled: true, bankReconciliationCheckedAt: READ_AT });
+  });
+
+  it("#5359: a fault listing the receipts to check does not fail a refresh whose snapshot was saved", async () => {
+    // The route reports any error from the refresh as "nothing was changed" unless it is
+    // the snapshot write's own. The reconciliation read runs after that write is saved.
+    const { db: stub } = receiptDb([receipt("open")]);
+    const listReceipts = vi.fn(async () => { throw new Error("receipt list failed"); });
+    (stub as unknown as { xeroCashCredit: { findMany: typeof listReceipts } }).xeroCashCredit.findMany = listReceipts;
+    const reader = { ...readerOf({ OVERPAYMENT: [[]] }), readBankTransactionReconciled: vi.fn(async () => true) };
+    await expect(refreshXeroCashCredits({ db: stub, reader, now: () => READ_AT })).resolves.toMatchObject({ current: true });
+    expect(listReceipts).toHaveBeenCalledTimes(1);
+    expect(reader.readBankTransactionReconciled).not.toHaveBeenCalled();
+  });
+
+  it.each([null, "failed"])("keeps reconciliation unknown when Xero answers %s", async (answer) => {
+    const row = receipt("open");
+    const { db: stub } = receiptDb([row]);
+    const reader = {
+      ...readerOf({ OVERPAYMENT: [[overpayment("open")]] }),
+      readBankTransactionReconciled: vi.fn(async () => {
+        if (answer === "failed") throw new Error("offline");
+        return null;
+      }),
+    };
+    await refreshXeroCashCredits({ db: stub, reader, now: () => READ_AT });
+    expect(row.bankReconciled).toBeNull();
+    expect(row.bankReconciliationCheckedAt).toBeNull();
+  });
+
+  it.each([false, true])("an older delayed false cannot overwrite a newer %s or its check timestamp", async (newerAnswer) => {
+    const row = receipt("open");
+    const { db: stub } = receiptDb([row]);
+    let release!: (value: boolean) => void;
+    let entered!: () => void;
+    const enteredRead = new Promise<void>((resolve) => { entered = resolve; });
+    const delayedRead = new Promise<boolean>((resolve) => { release = resolve; });
+    const olderReader = {
+      ...readerOf({ OVERPAYMENT: [[overpayment("open")]] }),
+      readBankTransactionReconciled: vi.fn(() => { entered(); return delayedRead; }),
+    };
+    const older = refreshXeroCashCredits({ db: stub, reader: olderReader, now: () => READ_AT });
+    await enteredRead;
+    const newerAt = new Date("2026-07-01T00:01:00.000Z");
+    await refreshXeroCashCredits({ db: stub, reader: {
+      ...readerOf({ OVERPAYMENT: [[overpayment("open")]] }),
+      readBankTransactionReconciled: async () => newerAnswer,
+    }, now: () => newerAt });
+    release(false);
+    await older;
+
+    expect(row.bankReconciled).toBe(newerAnswer);
+    expect(row.bankReconciliationCheckedAt).toEqual(newerAt);
   });
 });
 

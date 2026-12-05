@@ -31,7 +31,7 @@ const CONFIRM_LABEL: Readonly<Record<HandBackDismissReason, string>> = {
 };
 
 /**
- * #5355 (`INV-PAY-174`, owner decisions of 14 and 15 Nov 2026 on #4516): THE FOUR-WAY DISMISS of a real bank or cash
+ * #5355 (`INV-PAY-175`, owner decisions of 14 and 15 Nov 2026 on #4516): THE FOUR-WAY DISMISS of a real bank or cash
  * hand-back. The row offers it only when the server's own rule does (`dismissReasons` in the payload, from
  * `handBackDismissReasons`), listing just the reasons that rule offers this task. Each needs a note; "already paid
  * another way" also asks how the money went back, as that answer is recorded exactly as Mark paid back records it.

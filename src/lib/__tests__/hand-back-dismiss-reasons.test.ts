@@ -1,5 +1,5 @@
 /**
- * #5355 (`INV-PAY-174`, owner decisions of 14 and 15 Nov 2026 on #4516): which reasons a task's Dismiss offers
+ * #5355 (`INV-PAY-175`, owner decisions of 14 and 15 Nov 2026 on #4516): which reasons a task's Dismiss offers
  * (`handBackDismissReasons`), the one rule the queue payload and the doors ask, per sub-kind. The doors' locks and
  * writes are `manual-refund-task.test.ts` and, on PostgreSQL, `hand-back-dismiss-reasons.realdb.test.ts`.
  */

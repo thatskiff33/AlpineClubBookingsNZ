@@ -26,6 +26,8 @@ const h = vi.hoisted(() => ({
   getAdminMemberCreditHistory: vi.fn(),
   getPendingAdminAdjustmentRequests: vi.fn(),
   getPendingCreditDeductionCorrections: vi.fn(),
+  ownMoneyReceiptAccountCodes: vi.fn(),
+  ownMoneyGrantDocumentNotice: vi.fn(),
   reviewAdminAdjustmentRequest: vi.fn(),
   listOpeningCreditBatches: vi.fn(),
   generateAdminPaymentInvoice: vi.fn(),
@@ -168,6 +170,10 @@ vi.mock("@/lib/member-credit", () => ({
   createAdminAdjustmentRequest: h.createAdminAdjustmentRequest,
   getAdminAdjustmentRequests: h.getAdminAdjustmentRequests,
   reviewAdminAdjustmentRequest: h.reviewAdminAdjustmentRequest,
+}));
+vi.mock("@/lib/own-money-receipt", () => ({
+  ownMoneyReceiptAccountCodes: h.ownMoneyReceiptAccountCodes,
+  ownMoneyGrantDocumentNotice: h.ownMoneyGrantDocumentNotice,
 }));
 vi.mock("@/lib/opening-credit-batch", () => ({ listOpeningCreditBatches: h.listOpeningCreditBatches }));
 vi.mock("@/lib/rate-limit", () => ({ getClientIp: vi.fn(() => "203.0.113.9") }));
@@ -334,6 +340,11 @@ describe("request_credit_adjustment", () => {
 const AROHA = { id: "member-7", firstName: "Aroha", lastName: "Ngata", email: "aroha@example.org" };
 const TREASURER = { id: "treasurer-1", firstName: "Tama", lastName: "Reti" };
 const SECRETARY = { id: "secretary-2", firstName: "Mere", lastName: "Hohaia" };
+// #5527: the open Xero money an approver of a member's own-money grant is shown.
+const NOTICE = {
+  snapshot: "snapshot-hash",
+  documents: [{ id: "cash-credit-row", xeroDocumentId: "xero-op-uuid", kind: "OVERPAYMENT", documentDate: "2026-06-01", totalCents: 5_000, remainingCents: 1_000, convertedCents: 4_000, currencyCode: "NZD" }],
+};
 
 describe("list_credit_adjustment_requests", () => {
   const REQUESTS = [
@@ -345,6 +356,11 @@ describe("list_credit_adjustment_requests", () => {
       // #5204: the shape is checked against a filled entry, so this one converted a Xero overpayment.
       grantAccount: null,
       xeroCashCredit: { kind: "OVERPAYMENT" },
+      // #5527: filled so the receipt fields are checked; the stored confirmation and withdrawal stay off the connection.
+      ownMoneyReceiptAccount: "MEMBER_RECEIPTS_BANK",
+      ownMoneyDocumentNotice: NOTICE,
+      ownMoneyGrantConfirmation: { confirmedAt: "2026-06-30T02:00:00.000Z", documents: NOTICE.documents },
+      receiptWithdrawn: false,
       status: "APPROVED",
       requestedById: "treasurer-1",
       reviewedById: "secretary-2",
@@ -354,7 +370,7 @@ describe("list_credit_adjustment_requests", () => {
       member: AROHA,
       requestedBy: TREASURER,
       reviewedBy: SECRETARY,
-      approvedCredit: { id: "credit-1", createdAt: "2026-06-30T02:00:00.000Z" },
+      approvedCredit: { id: "credit-1", createdAt: "2026-06-30T02:00:00.000Z", receiptStatus: "RECORDED" },
     },
   ];
 
@@ -399,6 +415,7 @@ describe("get_member_credits", () => {
       requestedBy: TREASURER,
       approvedBy: SECRETARY,
       approvalRequest: { createdAt: "2026-06-29T01:00:00.000Z", reviewedAt: "2026-06-30T01:00:00.000Z" },
+      receiptStatus: "RECORDED",
     },
   ];
   const PENDING = [
@@ -409,6 +426,7 @@ describe("get_member_credits", () => {
       description: "Ski pass refund",
       grantAccount: null,
       xeroCashCredit: { kind: "PREPAYMENT" },
+      ownMoneyReceiptAccount: null,
       status: "PENDING",
       requestedById: "treasurer-1",
       idempotencyKey: "4b1c2d3e-5f6a-4b7c-8d9e-0f1a2b3c4d5e",
@@ -424,6 +442,7 @@ describe("get_member_credits", () => {
       description: "Overpaid subscription",
       grantAccount: null,
       xeroCashCredit: { kind: "OVERPAYMENT" },
+      ownMoneyReceiptAccount: null,
       status: "PENDING",
       requestedById: "treasurer-1",
       idempotencyKey: "5c2d3e4f-6a7b-4c8d-9e0f-1a2b3c4d5e6f",
@@ -439,15 +458,18 @@ describe("get_member_credits", () => {
     h.getPendingAdminAdjustmentRequests.mockResolvedValue(PENDING);
     const corrections = [{ id: "correction-1", requestId: "adj-3", amountCents: -2_500, description: "Granted by mistake", createdAt: "2026-06-30T04:00:00.000Z" }];
     h.getPendingCreditDeductionCorrections.mockResolvedValue(corrections);
+    const receiptAccounts = { MEMBER_RECEIPTS_BANK: "090", STRIPE_BANK: null };
+    h.ownMoneyReceiptAccountCodes.mockResolvedValue(receiptAccounts);
+    h.ownMoneyGrantDocumentNotice.mockResolvedValue(NOTICE);
     const { connection, browser } = await expectActionContract({
       actionId: "get_member_credits",
       handler: getMemberCredits,
       args: { id: "member-7" },
     });
     expect(JSON.stringify(connection)).not.toMatch(/xero-cn-uuid|cash-credit-row|4b1c2d3e/);
-    expect(browser).toEqual({ balanceCents: 4_000, history: HISTORY, pendingRequests: PENDING, pendingCorrections: corrections });
+    expect(browser).toEqual({ balanceCents: 4_000, history: HISTORY, pendingRequests: PENDING, pendingCorrections: corrections, ownMoneyReceiptAccounts: receiptAccounts, ownMoneyDocumentNotice: NOTICE });
     // Each read is for the member the app named, not the officer calling.
-    for (const read of [h.getMemberCreditBalance, h.getAdminMemberCreditHistory, h.getPendingAdminAdjustmentRequests, h.getPendingCreditDeductionCorrections]) {
+    for (const read of [h.getMemberCreditBalance, h.getAdminMemberCreditHistory, h.getPendingAdminAdjustmentRequests, h.getPendingCreditDeductionCorrections, h.ownMoneyGrantDocumentNotice]) {
       expect(read).toHaveBeenCalledWith("member-7");
     }
   });
@@ -471,6 +493,7 @@ describe("review_credit_adjustment", () => {
       "APPROVE",
       "treasurer-1",
       "203.0.113.9",
+      undefined, // #5527: no own-money confirmation was sent
     );
   });
 

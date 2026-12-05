@@ -493,6 +493,8 @@ type MappingValue = {
 export type AccountMappings = Record<XeroMappingWritableKey, MappingValue>
 
 export type HutFeeMap = Record<string, { itemCode: string }>
+// The `hutFees` body of a save: a cell's item code, or `null` to delete the cell (#5707).
+export type HutFeeSaveBody = Record<string, HutFeeMap[string] | null>
 // Item-code-only since #1931 (E5): joining-fee amounts live in the JoiningFee
 // schedule (fee-configuration page), not on Xero item-code mapping rows.
 export type EntranceFeeMap = Record<string, { itemCode: string | null }>

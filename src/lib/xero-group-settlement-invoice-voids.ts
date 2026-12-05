@@ -31,6 +31,7 @@ import { GroupBookingStatus } from "@prisma/client";
 import { prisma } from "./prisma";
 import logger from "@/lib/logger";
 import { buildXeroInvoiceUrl } from "@/lib/xero-links";
+import { storedXeroInvoiceSendSkipped } from "@/lib/xero-booking-invoice-outcome";
 import { completeXeroSyncOperation, upsertXeroObjectLink } from "@/lib/xero-sync";
 import { callXeroApi, getAuthenticatedXeroClient } from "./xero-api-client";
 import { providerAmountToCents } from "@/lib/money-provider-amount";
@@ -193,7 +194,8 @@ export async function voidCancelledGroupSettlementInvoice(params: {
           ...groupSettlementInvoiceVoidEndedPayload("cancelledAfterInvoiceCreation"),
           createInvoice: params.createResponse ?? null,
           voidInvoice: response.body ?? null,
-          invoiceEmailSuppressed: true,
+          // #5718: never emailed, under a key the redactor keeps (`INV-INT-026`).
+          ...storedXeroInvoiceSendSkipped(),
         },
         xeroObjectType: "INVOICE",
         xeroObjectId: params.invoiceId,

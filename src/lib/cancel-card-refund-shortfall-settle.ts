@@ -70,7 +70,7 @@ export const CARD_SHORTFALL_BANK_PART_FIRST_MESSAGE =
 
 /**
  * #4154 review (M3): an officer marks first and pays after, so a refusal says what to do with money still owed. The
- * bank-transfer part's: its Dismiss asks why (#5355, `INV-PAY-174`), so a refund recorded elsewhere is raised in error.
+ * bank-transfer part's: its Dismiss asks why (#5355, `INV-PAY-175`), so a refund recorded elsewhere is raised in error.
  */
 export const CARD_SHORTFALL_NOTHING_TO_ALLOCATE_MESSAGE =
   "The payment's records show nothing left to refund for this - it may already have gone back. Check Stripe and the bank: if the member has been refunded and that refund is recorded, dismiss this task as raised in error. If it really is owed, take it to the treasurer before paying anything: the app cannot record it, so dismiss it as not now meanwhile.";

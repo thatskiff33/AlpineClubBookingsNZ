@@ -61,9 +61,10 @@ const MONEY_SHAPES = {
   /** Whole units with separators, e.g. `$446,675`. */
   dollars: { minimumFractionDigits: 0, maximumFractionDigits: 0 },
   /**
-   * `cents` with the ISO code for the symbol, e.g. `PLN -1234,50` style
-   * (#5066): for a surface whose font cannot draw the club's currency symbol,
-   * the generated invoice PDF's built-in Helvetica.
+   * `cents` with the ISO code for the symbol, e.g. `PLN -1234,50` style: for a
+   * surface whose font cannot draw the club's currency symbol, the generated
+   * invoice PDF's built-in Helvetica (#5066), and for an amount in a currency
+   * other than the club's, where a symbol would read as the club's own (#5359).
    */
   centsCode: { minimumFractionDigits: 2, maximumFractionDigits: 2, currencyDisplay: "code" },
 } as const satisfies Record<string, Intl.NumberFormatOptions>;

@@ -533,6 +533,7 @@ export const AUDIT_WRITE_SITES: Readonly<Record<string, AuditWriteSiteLedgerEntr
   "src/lib/organiser-extra-note-record.ts::traceStandDown#0": {"category":"xero","sink":"createAuditLog","action":"(dynamic) ORGANISER_RUN_STOOD_DOWN_ACTION"},
   "src/lib/orphaned-applied-credit-backfill.ts::healOrphanedAppliedCredits.outcome#0": {"category":"payment","sink":"createAuditLog","action":"member.credit.orphan-restore.backfill"},
   "src/lib/other-lodge-fees-sync.ts::syncOwnOtherLodgesFromFees#0": {"category":"lodge","sink":"createAuditLog","action":"OTHER_LODGE_RATES_FROM_FEES"},
+  "src/lib/own-money-receipt-recovery.ts::recoverOwnMoneyReceipt#0": {"category":"payment","sink":"createAuditLog","action":"(dynamic) OWN_MONEY_RECEIPT_AUDIT_ACTION[input.action]"},
   "src/lib/partner-invite-token.ts::cancelOwnPartnerInviteToken#0": {"category":"family","sink":"logAudit","action":"FAMILY_GROUP_PARTNER_INVITE_CANCELLED"},
   "src/lib/partner-invite-token.ts::claimPartnerInviteToken#0": {"category":"family","sink":"logAudit","action":"FAMILY_GROUP_PARTNER_INVITE_CLAIMED"},
   "src/lib/partner-invite-token.ts::claimPartnerInviteToken#1": {"category":"family","sink":"logAudit","action":"MEMBER_PARTNER_LINK_CONFIRMED"},

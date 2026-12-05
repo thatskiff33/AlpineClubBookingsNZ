@@ -397,6 +397,14 @@ enum AdminCreditGrantAccount {
   GOODWILL
 }
 
+/// #5527: where the club received a member's own money that a manual credit
+/// records: its bank account for member receipts, or its Stripe account. The
+/// app records the receipt in Xero as an overpayment against that account.
+enum OwnMoneyReceiptAccount {
+  MEMBER_RECEIPTS_BANK
+  STRIPE_BANK
+}
+
 enum BookingChangeRequestStatus {
   REQUESTED
   APPROVED
@@ -3444,7 +3452,7 @@ enum ManualRefundTaskStatus {
   DISMISSED
 }
 
-/// #5355 (`INV-PAY-174`): what an officer's dismissal of a bank or cash hand-back
+/// #5355 (`INV-PAY-175`): what an officer's dismissal of a bank or cash hand-back
 /// recorded in the member-money journal. `CLUB_KEEPS`: the member declined the
 /// refund, so its debt is closed out to booking revenue. `RAISED_IN_ERROR`: a
 /// duplicate or a refund recorded elsewhere, so its debt is withdrawn exactly.
@@ -3680,7 +3688,7 @@ model ManualRefundTask {
   completedByMemberId String?
   completedAt         DateTime?
   note                String?                @db.VarChar(500)
-  /// #5355 (`INV-PAY-174`, owner decision 14 Nov 2026 on #4516): why an officer
+  /// #5355 (`INV-PAY-175`, owner decision 14 Nov 2026 on #4516): why an officer
   /// dismissed a bank or cash hand-back, where the answer records something in
   /// the member-money journal: the member declined it so the club keeps it (a
   /// close-out), or it was raised in error (its debt withdrawn exactly). NULL on
@@ -3689,7 +3697,7 @@ model ManualRefundTask {
   /// Written in the dismissal's status claim and cleared in the reopen's. No
   /// CHECK during the colour overlap: the previous app version never names it.
   dismissalOutcome    ManualRefundTaskDismissalOutcome?
-  /// #5355 (`INV-PAY-174`, owner decision 15 Nov 2026 on #4516): the last "not
+  /// #5355 (`INV-PAY-175`, owner decision 15 Nov 2026 on #4516): the last "not
   /// now" an officer recorded on this OPEN hand-back: when, who and why. It
   /// moves no money and changes no status; the queue shows it. Overwritten by a
   /// later "not now", and left as history once the task closes.
@@ -8356,6 +8364,8 @@ model MemberCredit {
   // a slice back.
   cashAllocations           MemberCreditCashAllocation[]  @relation("CreditLotCashAllocations")
   cashReturns               MemberCreditCashReturn[]      @relation("CreditCashReturnRestoration")
+  // #5527: the overpayment the app created in Xero for this lot, if any.
+  appReceipt                XeroCashCredit?               @relation("AppReceiptLot")
   openingCreditBatch        OpeningCreditBatch?           @relation(fields: [openingCreditBatchId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   // #5190 PR 3: the age-up credit this lot was posted for, if any.
   ageUpAdjustment           MemberSubscriptionAgeUpAdjustment?
@@ -8448,6 +8458,14 @@ model AdminCreditAdjustmentRequest {
   /// or whose credit a deduction takes. Never set with `grantAccount`
   /// (CHECK `admin_credit_request_backing_or_grant_account`).
   xeroCashCreditId String?
+  /// #5527: a grant of the member's own money that the app records in Xero as
+  /// a receive overpayment into this account, instead of raising a credit
+  /// note. Set only on a positive request with no `grantAccount` and no
+  /// `xeroCashCreditId` (CHECK `admin_credit_request_own_money_receipt`), so
+  /// the release before this one, which refuses to approve a positive request
+  /// naming neither, never raises a note for it.
+  ownMoneyReceiptAccount OwnMoneyReceiptAccount?
+  ownMoneyGrantConfirmation Json?
   idempotencyKey String
   status         AdminCreditAdjustmentRequestStatus @default(PENDING)
   requestedById  String
@@ -8500,12 +8518,28 @@ model XeroCashCredit {
   totalCents     Int
   remainingCents Int
   syncedAt       DateTime
+  /// #5527: the credit lot whose approval made the app create this overpayment
+  /// in Xero, with the bank transaction that received the money. Both null on
+  /// a document somebody recorded in Xero, and set together, on an overpayment
+  /// only (CHECK `xero_cash_credit_app_receipt_identity`). The refresh never
+  /// writes them. `xeroDocumentId` stays the OverpaymentID, which allocations
+  /// name; the bank transaction has an id of its own.
+  appReceiptMemberCreditId String?  @unique
+  xeroBankTransactionId    String?  @unique
+  /// #5527: whether Xero says the app's bank transaction is reconciled, and
+  /// when that was last read. Null is not yet known, never "not reconciled".
+  /// `bankTransactionDeletedAt`: when the refresh read the bank transaction as
+  /// DELETED in Xero, after which it is never read again.
+  bankReconciled               Boolean?
+  bankReconciliationCheckedAt  DateTime?
+  bankTransactionDeletedAt     DateTime?
   createdAt      DateTime           @default(now())
   updatedAt      DateTime           @updatedAt
 
   backedCredits      MemberCredit[]
   conversionRequests AdminCreditAdjustmentRequest[]
   cashAllocations    MemberCreditCashAllocation[]
+  appReceiptLot      MemberCredit?  @relation("AppReceiptLot", fields: [appReceiptMemberCreditId], references: [id], onDelete: Restrict, onUpdate: Restrict)
 
   @@index([xeroContactId])
   @@index([remainingCents])

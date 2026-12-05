@@ -14,17 +14,17 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { MoneyInput } from "@/components/ui/money-input";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useActionFailure } from "@/hooks/use-action-failure";
 import { useAdminAreaEditAccess, useCanOpenAdminPath } from "@/hooks/use-admin-area-edit-access";
 import { useXeroOrgShortCode } from "@/hooks/use-xero-org-short-code";
 import { adminHref } from "@/lib/admin-hubs";
 import { apiErrorMessageFromBody, readApiObjectOrEmpty } from "@/lib/api-error-message";
-import type { ClubFormat } from "@/lib/club-format";
+import { normaliseClubCurrencyCode, type ClubFormat } from "@/lib/club-format";
 import { formatStayDateOrNull, requireInstant } from "@/lib/club-time";
 import { parseDecimalDollarsToCents } from "@/lib/money-input";
-import { unverifiedWriteMessage } from "@/lib/unverified-write-copy";
-import { formatCents, formatCentsPlain } from "@/lib/utils";
+import { unverifiedCashCreditRefresh, unverifiedWriteMessage } from "@/lib/unverified-write-copy";
+import { formatCents, formatCentsPlain, formatCentsWithCurrencyCode } from "@/lib/utils";
 import { buildXeroContactUrl } from "@/lib/xero-links";
 import type { XeroCashCreditQueue, XeroCashCreditQueueRow } from "@/lib/xero-cash-credits";
 
@@ -33,6 +33,24 @@ type QueueRow = XeroCashCreditQueueRow;
 type Queue = Omit<XeroCashCreditQueue, "refreshedAt"> & { refreshedAt: string | null };
 
 const KIND_LABEL: Record<QueueRow["kind"], string> = { OVERPAYMENT: "Overpayment", PREPAYMENT: "Prepayment" };
+
+function documentAmount(cents: number, row: QueueRow, format: ClubFormat) {
+  if (row.currencyCode === format.currencyCode) return formatCents(cents, format);
+  const currencyCode = normaliseClubCurrencyCode(row.currencyCode);
+  return currencyCode ? formatCentsWithCurrencyCode(cents, { ...format, currencyCode }) : `${row.currencyCode} ${formatCentsPlain(cents)}`;
+}
+
+/**
+ * The "Open contact in Xero" link's accessible name (#5359): its visible text
+ * first (WCAG 2.5.3), then what the row itself shows (the balance as the row
+ * shows it keeps two links for the same date and member apart), and the new tab.
+ */
+function contactLinkName(row: QueueRow, format: ClubFormat) {
+  const date = formatStayDateOrNull(row.documentDate, format);
+  const document = `${KIND_LABEL[row.kind].toLowerCase()}${date ? ` of ${date}` : " with no date"}`;
+  const balance = documentAmount(row.remainingCents, row, format);
+  return `Open contact in Xero for ${document}, balance ${balance}, ${row.member ? row.member.name : "no member linked"} (opens in a new tab)`;
+}
 
 /**
  * #5204: money a contact paid the club in Xero that no invoice has taken yet.
@@ -82,14 +100,21 @@ export default function XeroUnallocatedPaymentsPage() {
       const res = await fetch("/api/admin/xero/cash-credits", { method: "POST" });
       const body = await readApiObjectOrEmpty(res);
       if (!res.ok) {
-        failAction(apiErrorMessageFromBody(body, "Could not refresh from Xero."));
+        failAction(apiErrorMessageFromBody(body, unverifiedCashCreditRefresh));
         return;
       }
-      setQueue(body.queue as Queue);
-      setRefreshStatus("Refreshed from Xero.");
+      if (body.queue) {
+        setQueue(body.queue as Queue);
+        setLoadError(null);
+        setRefreshStatus("Refreshed from Xero.");
+      } else if (body.result) {
+        setRefreshStatus("Refresh saved. Reload the page to see the list.");
+      } else {
+        failAction(unverifiedCashCreditRefresh);
+      }
     } catch {
       // The server may have saved the refresh before the reply was lost (#2668).
-      failAction(unverifiedWriteMessage("the refresh from Xero was saved", "Reload the page to see the list as it is now."));
+      failAction(unverifiedCashCreditRefresh);
     } finally {
       setRefreshing(false);
     }
@@ -202,6 +227,7 @@ export default function XeroUnallocatedPaymentsPage() {
           <Card>
             <CardContent className="overflow-x-auto p-0">
               <Table>
+                <TableCaption className="sr-only">Unallocated Xero overpayments and prepayments</TableCaption>
                 <TableHeader>
                   <TableRow>
                     <TableHead>Type</TableHead>
@@ -218,13 +244,9 @@ export default function XeroUnallocatedPaymentsPage() {
                       <TableCell>{KIND_LABEL[row.kind]}</TableCell>
                       <TableCell className="whitespace-nowrap">{formatStayDateOrNull(row.documentDate, format) ?? "No date"}</TableCell>
                       <TableCell className="whitespace-nowrap text-right">
-                        <span className="font-medium">{formatCents(row.remainingCents, format)}</span>
-                        {row.currencyCode !== format.currencyCode ? (
-                          // Xero holds the cents in the document's own currency.
-                          <span className="block text-xs text-warning">in {row.currencyCode}</span>
-                        ) : null}
+                        <span className="font-medium">{documentAmount(row.remainingCents, row, format)}</span>
                         {row.remainingCents !== row.totalCents ? (
-                          <span className="block text-xs text-muted-foreground">of {formatCents(row.totalCents, format)}</span>
+                          <span className="block text-xs text-muted-foreground">of {documentAmount(row.totalCents, row, format)}</span>
                         ) : null}
                       </TableCell>
                       <TableCell>
@@ -239,7 +261,8 @@ export default function XeroUnallocatedPaymentsPage() {
                       <TableCell>
                         {/* Xero documents no web address for an overpayment or prepayment;
                             the contact's page lists it. */}
-                        <a href={buildXeroContactUrl(row.xeroContactId, { shortCode })} target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">
+                        <a href={buildXeroContactUrl(row.xeroContactId, { shortCode })} target="_blank" rel="noopener noreferrer" className="text-primary hover:underline"
+                          aria-label={contactLinkName(row, format)}>
                           Open contact in Xero
                         </a>
                       </TableCell>
@@ -278,6 +301,10 @@ function convertBlockedReason(row: XeroCashCreditQueueRow, format: ClubFormat): 
   if (row.convertLimitedBy === "BACKING_CHANGING") return "Its credit was changing as the list loaded; reload to try again";
   if (row.convertLimitedBy === "RETURNING") return "Credit is being returned to it; convert once that finishes";
   if (row.convertLimitedBy === "EARLIER_OWN_MONEY_GRANT") return "May already be credit: see Out of step with the app";
+  // #5527: the app's own receipts for a member's own money.
+  if (row.convertLimitedBy === "APP_RECEIPT") return "The app's receipt for a member's credit: already credit in the app";
+  if (row.convertLimitedBy === "RECEIPT_PENDING") return "A receipt for this member's credit is still being recorded; convert once it is";
+  if (row.convertLimitedBy === "POSSIBLE_RECEIPT_DUPLICATE") return "May be the app's receipt recorded twice: see Out of step with the app";
   return "Already credit in the app";
 }
 

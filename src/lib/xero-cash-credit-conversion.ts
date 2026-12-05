@@ -36,8 +36,9 @@ const DOCUMENT_LOCK_NAMESPACE = "xero-cash-credit-document";
 
 /**
  * The per-document key: `hashtext('xero-cash-credit-document'), hashtext(<XeroCashCredit.id>)`.
- * Taken only by a conversion's approval, after the member's credit-ledger key,
- * so it is always the last key its transaction takes.
+ * Taken by a conversion's approval and by the stamp of the app's own receipt
+ * (#5527, `xero-own-money-overpayment.ts`), each after the member's
+ * credit-ledger key, so it is always the last key either transaction takes.
  */
 export async function lockXeroCashCreditDocument(tx: Prisma.TransactionClient, xeroCashCreditId: string): Promise<void> {
   await tx.$executeRaw`
@@ -87,6 +88,12 @@ async function assertConversionFits(
 
 /** Why the room is short, in the words the officer sees (the queue says the same of a row it will not offer). */
 function conversionRefusal(word: string, room: ReturnType<typeof conversionRoom>, format: ClubFormat): string {
+  if (room.limitedBy === "APP_RECEIPT") {
+    return `This ${word} is the receipt the app recorded for a credit of the member's own money, so it is that credit already and cannot be converted.`;
+  }
+  if (room.limitedBy === "RECEIPT_PENDING") {
+    return `A credit of this member's own money is still being recorded in Xero as an overpayment, so nothing on their Xero contact can be converted until it is: the app cannot yet tell that receipt from this ${word}. Try again once the receipt is recorded.`;
+  }
   if (room.limitedBy === "RETURNING") {
     return `Credit from this ${word} is still being returned to it after a cancellation. Convert it once the return has finished.`;
   }

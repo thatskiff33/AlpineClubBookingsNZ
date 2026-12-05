@@ -114,7 +114,7 @@ export type ManualRefundTaskResolution =
        */
       refuseIfGuestRemovedSinceRaised?: boolean;
       /**
-       * #5355 (`INV-PAY-174`): set when this completion is the four-way Dismiss's "already paid another way" on a
+       * #5355 (`INV-PAY-175`): set when this completion is the four-way Dismiss's "already paid another way" on a
        * bank or cash hand-back. It records exactly what Mark paid records; the reason is refused on any other task,
        * under the completion's locks, and is written to the closure's audit entry.
        */
@@ -147,7 +147,7 @@ export type ManualRefundTaskResolution =
       /** #4343: a dismissal moves no money, so it is never refused for a later removal. */
       refuseIfGuestRemovedSinceRaised?: never;
       /**
-       * #5355 (`INV-PAY-174`): why a real bank or cash hand-back is dismissed, and what that records. REQUIRED on
+       * #5355 (`INV-PAY-175`): why a real bank or cash hand-back is dismissed, and what that records. REQUIRED on
        * such a task, refused on any other (`decideJournalHandBackDismissal`). "Paid another way" is a completion and
        * "not now" leaves the task open (`manual-refund-task-dismiss-reason.ts`), so neither arrives here.
        */

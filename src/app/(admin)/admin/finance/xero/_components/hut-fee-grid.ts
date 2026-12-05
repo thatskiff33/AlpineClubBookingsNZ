@@ -17,7 +17,7 @@ import {
   hutFeeCellKey,
   parseHutFeeKey,
 } from "@/lib/xero-hut-fee-cell-key";
-import type { HutFeeMap } from "./types";
+import type { HutFeeMap, HutFeeSaveBody } from "./types";
 
 export interface HutFeeRateType {
   id: string;
@@ -80,4 +80,36 @@ export function hutFeeMappingsForTypes(
       return typeId !== undefined && typeIds.has(typeId);
     }),
   );
+}
+
+/**
+ * The `hutFees` body a save sends (#5707): every cell the grid holds, and an
+ * explicit `null` for each cell that was saved and is now unset, which the
+ * route deletes. The route leaves a cell the body does not name untouched, so
+ * a cleared cell that was simply left out came back on reload. "Clear all"
+ * therefore sends `null` for every saved cell.
+ */
+export function hutFeeSaveBody(saved: HutFeeMap, current: HutFeeMap): HutFeeSaveBody {
+  const body: HutFeeSaveBody = { ...current };
+  for (const key of Object.keys(saved)) {
+    if (!Object.hasOwn(current, key)) body[key] = null;
+  }
+  return body;
+}
+
+/**
+ * How many saved cells a save would delete that the grid has no column for
+ * (#5707): an all-ages code on a type that now prices by age group, or a code
+ * for an age group no longer used. Only "Clear all" unsets one, so the form
+ * says how many before the save. Counted from the save body itself, so the
+ * notice and the request cannot disagree.
+ */
+export function hiddenHutFeeClearCount(
+  saved: HutFeeMap,
+  current: HutFeeMap,
+  types: ReadonlyArray<Pick<HutFeeRateType, "id" | "ageGroupsApply">>,
+  tiers: readonly string[],
+): number {
+  const shown = new Set(allHutFeeCellKeys(types, tiers));
+  return Object.entries(hutFeeSaveBody(saved, current)).filter(([key, value]) => value === null && !shown.has(key)).length;
 }

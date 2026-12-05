@@ -7,7 +7,7 @@
  */
 import { z } from "zod";
 
-import { ADMIN_CREDIT_GRANT_ACCOUNTS } from "@/lib/admin-credit-grant-account";
+import { ADMIN_CREDIT_GRANT_ACCOUNTS, OWN_MONEY_RECEIPT_ACCOUNTS, OWN_MONEY_RECEIPT_ACCOUNT_REQUIRED_MESSAGE } from "@/lib/admin-credit-grant-account";
 import { CONVERSION_NEEDS_POSITIVE_AMOUNT_MESSAGE } from "@/lib/policies/member-credit";
 
 export const adminCreditAdjustmentRequestSchema = z
@@ -21,16 +21,32 @@ export const adminCreditAdjustmentRequestSchema = z
      * into credit. Its money is already in Xero, so it names no grant account.
      */
     xeroCashCreditId: z.string().min(1).max(64).optional(),
+    /**
+     * #5527: with `grantAccount` `MEMBER_OWN_MONEY`, where the member's money
+     * arrived. Approval records it in Xero as a receive overpayment into that
+     * account; no credit note is raised. Required for that account.
+     */
+    ownMoneyReceiptAccount: z.enum(OWN_MONEY_RECEIPT_ACCOUNTS).optional(),
   })
   .superRefine((value, ctx) => {
     if (value.xeroCashCreditId !== undefined) {
       if (value.amountCents <= 0) {
         ctx.addIssue({ code: "custom", path: ["amountCents"], message: CONVERSION_NEEDS_POSITIVE_AMOUNT_MESSAGE });
       }
-      if (value.grantAccount) {
+      if (value.grantAccount || value.ownMoneyReceiptAccount) {
         ctx.addIssue({ code: "custom", path: ["grantAccount"], message: "A conversion does not choose a Xero account." });
       }
       return;
+    }
+    if (value.ownMoneyReceiptAccount && (value.amountCents <= 0 || value.grantAccount !== "MEMBER_OWN_MONEY")) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["ownMoneyReceiptAccount"],
+        message: "Only a credit of the member's own money says where the money arrived.",
+      });
+    }
+    if (value.amountCents > 0 && value.grantAccount === "MEMBER_OWN_MONEY" && !value.ownMoneyReceiptAccount) {
+      ctx.addIssue({ code: "custom", path: ["ownMoneyReceiptAccount"], message: OWN_MONEY_RECEIPT_ACCOUNT_REQUIRED_MESSAGE });
     }
     if (value.amountCents > 0 && !value.grantAccount) {
       ctx.addIssue({
@@ -50,6 +66,10 @@ export const adminCreditAdjustmentRequestSchema = z
 
 export const adminCreditAdjustmentReviewSchema = z.object({
   decision: z.enum(["APPROVE", "REJECT"]),
+  ownMoneyConfirmation: z.object({
+    confirmed: z.boolean(),
+    snapshot: z.string().regex(/^[a-f0-9]{64}$/),
+  }).optional(),
 });
 
 /** `[id]` is the member, `[requestId]` the adjustment request. */

@@ -378,7 +378,7 @@ legitimately depend on being offered an out-of-service lodge.
 - **`goodwillWriteOffs` is the first instance**: whole EXPENSE class, falling
   back to `hutFeeRefunds`, reclassifying nothing. Only a noteless legacy
   `ADMIN_ADJUSTMENT` mint, or a Goodwill grant while unset, routes to it.
-  Member's own money stays on `hutFeeRefunds` (`INV-PAY-023`). Pinned by
+  Own money is a receipt now (`INV-PAY-174`). Pinned by
   `xero-account-mapping-registry.test.ts`,
   `goodwill-write-off-account.test.ts`.
 
@@ -854,7 +854,12 @@ worker reads the stored row. A redacted key reaches it as `"[REDACTED]"`.
   email outcome the retry fence and booking page read back is stored under
   `invoiceSend...` keys, defined in
   `xero-booking-invoice-outcome.ts`. An older row, its email keys blanked,
-  reads as no email fault only where its payment leg ran.
+  reads as no email fault only where its payment leg ran. Since #5718 the group
+  and subscription invoices store theirs there too, and
+  `xero-stored-completion-key-census.test.ts` fails on a completion key
+  spelled in `src/lib` source that the redactor blanks, unless listed with its
+  reason. It cannot see keys from a provider response, a method call or a
+  later mutation (its header lists these).
 
 Pinned by `xero-operation-outbox.test.ts`: every queue type's stored payload
 must reach its handler with the same arguments as the payload it was queued

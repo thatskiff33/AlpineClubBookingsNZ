@@ -68,6 +68,7 @@ const mocks = vi.hoisted(() => ({
   createXeroCardRefundReversalInvoice: vi.fn(),
   recordAdditionalCaptureReceipt: vi.fn(),
   createAdminGrantCreditNote: vi.fn(),
+  createOwnMoneyOverpayment: vi.fn(),
   completeAdminCreditDeductionCorrection: vi.fn(),
   createAgeUpCredit: vi.fn(),
   syncOrganisationContactDetails: vi.fn(),
@@ -309,6 +310,10 @@ vi.mock("@/lib/organisation-xero-contact-details", () => ({
 
 vi.mock("@/lib/xero-admin-grant-credit-note", () => ({
   createAdminGrantCreditNote: mocks.createAdminGrantCreditNote,
+}));
+// #5527: the member's-own-money receipt worker, reached through the admin-credit dispatch.
+vi.mock("@/lib/xero-own-money-overpayment", () => ({
+  createOwnMoneyOverpayment: mocks.createOwnMoneyOverpayment,
 }));
 vi.mock("@/lib/xero-admin-credit-deduction-correction", () => ({
   completeAdminCreditDeductionCorrection: mocks.completeAdminCreditDeductionCorrection,
@@ -2696,7 +2701,9 @@ describe("processQueuedXeroOutboxOperations", () => {
       NOT: NAMES_NO_QUEUE_TYPE,
     });
     // #4299, #4369, #4431, #5241, #5245, #5190 and #5204: the pinned types, the organiser extra, the reversal, the admin grant note, the deduction correction, a school's contact details, an age-up credit, and the overpayment return.
-    expect(args.where.queueType.in).toHaveLength(25);
+    // #5527 adds the member's-own-money receipt.
+    expect(args.where.queueType.in).toHaveLength(26);
+    expect(args.where.queueType.in).toContain("OWN_MONEY_OVERPAYMENT");
     expect(args.where.queueType.in).toContain("AGE_UP_CREDIT");
     expect(args.where.queueType.in).toContain("APPLIED_CREDIT_CASH_RETURN");
     expect(args.where.queueType.in).toContain("ORGANISER_EXTRA_ADJUSTMENT");
@@ -4121,6 +4128,25 @@ describe("processQueuedXeroOutboxOperations dispatch domain (#1272)", () => {
       },
       handler: mocks.createAdminGrantCreditNote,
     },
+    // #5527: a member's own money recorded as a Xero receive overpayment, frozen at approval.
+    OWN_MONEY_OVERPAYMENT: {
+      op: {
+        id: "op_own_money_1",
+        localId: "credit_2",
+        localModel: "MemberCredit",
+        createdByMemberId: "admin_1",
+        requestPayload: {
+          queueType: "OWN_MONEY_OVERPAYMENT",
+          memberCreditId: "credit_2",
+          amountCents: 30000,
+          receiptAccount: "MEMBER_RECEIPTS_BANK",
+          bankAccountCode: "090",
+          receivedOn: "2026-07-01",
+          approvedContactId: null,
+        },
+      },
+      handler: mocks.createOwnMoneyOverpayment,
+    },
     // #5241: the correction row is the anchor; the payload names it.
     ADMIN_CREDIT_DEDUCTION_CORRECTION: {
       op: {
@@ -4186,6 +4212,7 @@ describe("processQueuedXeroOutboxOperations dispatch domain (#1272)", () => {
     mocks.voidXeroInvoiceForCancelledGroupSettlement.mockResolvedValue(undefined);
     mocks.createXeroMembershipSubscriptionInvoice.mockResolvedValue("inv");
     mocks.createAdminGrantCreditNote.mockResolvedValue(undefined);
+    mocks.createOwnMoneyOverpayment.mockResolvedValue(undefined);
     mocks.completeAdminCreditDeductionCorrection.mockResolvedValue(undefined);
     mocks.createAgeUpCredit.mockResolvedValue(undefined);
     mocks.syncOrganisationContactDetails.mockResolvedValue(undefined);
