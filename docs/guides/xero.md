@@ -315,6 +315,16 @@ that books card fees to an overhead account, such as Bank Fees, can choose it.
 Save still refuses an account that is not an expense account at all, such as a
 bank or liability account.
 
+**Goodwill & Write-Offs**, also optional, is the expense account for account
+credit an officer grants as goodwill, so the accounts show what the club chose
+not to collect apart from its refunds. Until you choose an account, goodwill
+posts to the **Hut Fee Refunds** account. A goodwill credit note carries the
+club's own GST code, and Xero decides which tax rates may be used on an expense
+account, so Xero may reject goodwill credit notes for a GST-registered club.
+Saving the account is not refused for that: the Xero check on
+[System Health](health.md) warns instead (#5563), as
+[Change the club's GST treatment](#change-the-clubs-gst-treatment) describes.
+
 **Hut Fee Refunds**, the account refund credit notes are coded to, takes
 either kind your club prefers (#5235), and its list is headed **Revenue
 accounts** and **Expense accounts**:
@@ -362,6 +372,17 @@ If a configuration import is running, the save asks you to try again. A code sav
 this check existed is left alone when you save other mappings, and the setup
 checklist and the mapping row point it out. The checklist uses the last stored chart even after its hour is up; refresh it if the account has changed in Xero. If another save changes an account
 code after yours starts checking it but before it writes, reload and try again.
+
+**Hut-fee item codes belong to their membership type.** Deleting a membership
+type, or merging it into another, deletes its hut-fee item codes with it
+(#5628). A merge does not copy the source type's codes to the target: the
+target keeps its own, so map any cell it is missing on purpose. The database
+enforces this, so no item code can name a type that no longer exists. Before
+this release a deleted or merged type's codes were left behind and every later
+save of **Account mapping** was refused with "Unknown membership type"; the
+upgrade deletes those left-behind codes. If those were the only hut-fee item
+codes the club had, hut-fee lines afterwards use the single hut-fee item code
+from the account mappings, as for a club that never mapped any cell.
 
 ### Subscribe to Xero webhooks, including credit notes
 
@@ -646,19 +667,47 @@ never change; only how much of each price is GST does.
 
 The Xero health check warns if the tax code in force is missing or inactive in
 Xero, its rate differs, Xero's GST registration disagrees with the card, a
-mapped tax category's rate has gone, the **Opening Credits** account is
-mapped while a GST-registered club has no usable **Exempt** rate, the
-**Opening Credits** account is stored on the Xero account another mapping
-uses, or **Hut Fee Refunds** is mapped to an expense account and Xero says the
-tax code in force cannot be used on expenses. The account mapping refuses to
-save a shared **Opening Credits** account, so that warning appears only for
-mappings stored before the refusal existed; choose an account for **Opening
-Credits** that no other mapping uses. How
-it works: [Tax treatment](../xero/ARCHITECTURE.md#tax-treatment).
-It checks only today's treatment. Bookings made under an earlier treatment
-still use that treatment's tax code on their later edits, credit notes and
-refunds, so keep an earlier code active in Xero while such bookings remain:
-archiving it makes those documents fail in Xero.
+mapped tax category's rate has gone, the **Opening Credits** account is mapped
+while a GST-registered club has no usable **Exempt** rate, the **Opening
+Credits** account is stored on the Xero account another mapping uses, or **Hut
+Fee Refunds** or **Goodwill & Write-Offs** is on an expense account and Xero
+says the tax code in force cannot be used on expenses. The account mapping
+refuses to save a shared **Opening Credits** account, so that warning appears
+only for mappings stored before the refusal existed; choose an account for
+**Opening Credits** that no other mapping uses. How it works: [Tax
+treatment](../xero/ARCHITECTURE.md#tax-treatment).
+
+**The Goodwill & Write-Offs warning** (#5563). A goodwill credit note carries
+the club's own GST code onto the **Goodwill & Write-Offs** account, or onto the
+**Hut Fee Refunds** account while no goodwill account is chosen. The check
+warns when that account is an expense account and Xero says a tax rate goodwill
+notes can still carry (the same rates as refund notes) cannot be used on
+expenses: Xero would reject those credit notes. The warning names the account,
+and says when it is the Hut Fee Refunds account standing in. It only warns:
+no save is refused and no credit note is changed. One limit: a goodwill credit
+note takes the tax code in force when its grant was queued, but the check
+judges only the codes for refundable bookings and for today onward, so a grant
+queued under an earlier GST registration and retried after the club's
+registration changed is not checked.
+
+- If it names **Hut Fee Refunds**, map Hut Fee Refunds to a revenue account.
+  That clears the refunds warning beside it too.
+- If it names the goodwill account, choosing another does not clear it: every
+  account that mapping offers is an expense account. Ask your accountant which
+  account and tax rate goodwill should use. Until that is settled, clearing the
+  **Goodwill & Write-Offs** account sends goodwill to Hut Fee Refunds.
+
+The check reads the chart of accounts the app last stored, not Xero, so use
+**Refresh Xero reference data** on the mappings card after changing an account
+in Xero. It takes Xero's tax rates from the app's copy, which is up to 15
+minutes old; once the copy is older, the check reads the rates from Xero again.
+It says nothing about an account that chart does not list, or a line whose
+account comes from a Xero item.
+
+The tax code check looks only at today's treatment. Bookings made under an
+earlier treatment still use that treatment's tax code on their later edits,
+credit notes and refunds, so keep an earlier code active in Xero while such
+bookings remain: archiving it makes those documents fail in Xero.
 
 ### Map the club's tax categories (Xero Setup)
 
@@ -763,12 +812,14 @@ keeps the pause on until it is checked too. How it works:
 
 | Symptom | Likely cause | Fix |
 | --- | --- | --- |
+| Saving **Account mapping** says **Unknown membership type**, or that a membership type was deleted while you were editing | The save names a membership type that no longer exists: it was deleted or merged, in another tab or by another officer, after this page loaded | Reload the page and save again. The reloaded form has no cells for the deleted type, whose item codes went with it (#5628) |
 | Only the Connection panel shows | Xero is not connected | Click **Connect Xero**; the sync/health panels appear once connected |
 | Xero Setup's **Connect** step cannot confirm the organisation name | The one read that fetches the name failed — Xero was busy, briefly unreachable, or the authorisation is no longer accepted | The step now says which of those it was and what to do. **Xero needs re-authorising**: disconnect and connect again (no button is offered, because retrying cannot fix it). **Xero's daily limit reached**: the cap resets at midnight UTC (about midday in New Zealand); **Try again** is still offered, since the reset may land while you are on the page. **Per-minute limit / could not reach Xero**: press **Try again**. Each press makes at most one fresh call — nothing retries by itself, so it never spends Xero calls you did not ask for |
 | The Connect step says **your admin role cannot read the Xero organisation details** | Your role has no finance access | Ask a full admin to finish the step, or to give your role finance access. No **Try again** is offered, because it cannot help |
 | The Connect step says **your sign-in has expired** | The session went, not the permission — nothing is wrong with your role or with Xero | Sign in again (another tab is fine), then press **Try again**. Nothing entered in the wizard is lost |
 | The Connect step shows the organisation as **"the last organisation we saw"** rather than a green tick | The name came from cache because the live re-check failed — most often because the club revoked this app inside Xero's own **Connected apps** screen, which leaves the stored connection looking healthy | Treat the name as unconfirmed. Follow the warning above it: usually disconnect and connect again, re-authorising the app in Xero |
 | Operations/events are read-only ("… can view Xero operations but cannot retry…") | Your finance role is view-only | Ask a finance-edit admin |
+| The Xero check on System Health says **Goodwill & Write-Offs** is on an expense account and a tax rate **cannot be used on expenses** | A goodwill credit note carries the club's GST code, and Xero does not allow that rate on an expense account, so Xero would reject the note (#5563) | Follow [the Goodwill & Write-Offs warning](#change-the-clubs-gst-treatment): map **Hut Fee Refunds** to a revenue account if the warning names it; otherwise ask your accountant which account and tax rate goodwill should use. Until that is settled, clearing the **Goodwill & Write-Offs** account sends goodwill to Hut Fee Refunds, which removes the warning only if Hut Fee Refunds is on a revenue account |
 | An outbound operation is stuck **Failed** | A push failed and needs a replay (or was fixed directly in Xero) | **Retry in background**, or **Resolve (fixed in Xero)** with a reason |
 | **Resolve (fixed in Xero)** on a failed refund credit note asks for a credit note number, or refuses the one you typed | The app records which Xero credit note stands for that refund, so one note never records two refunds (#4421) | Type the number of the note you made for this refund, as Xero shows it (for example `CN-0123`). It must be approved or paid, for the amount the box shows and the booking's Xero contact (the member's, or the organisation's), allocated to no other invoice, and not already recorded here; the box says which check failed. If a retry of the job ran meanwhile, wait for it and check Xero first ([Payments guide](payments.md#resolve-a-refund-credit-note-xero-could-not-raise)) |
 | **Resolve (fixed in Xero)** on a failed refund credit note says the app cannot read its amount | The job's stored amount is unreadable, so no note can be checked against it, and **Retry** refuses it too (#4421) | Use **Mark non-replayable** on it (it stops re-runs; the row stays listed) and ask the treasurer what Xero needs for that refund. Don't also make a credit note by hand |

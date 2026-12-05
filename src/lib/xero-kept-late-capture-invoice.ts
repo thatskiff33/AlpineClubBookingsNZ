@@ -67,7 +67,7 @@ import {
   findOrCreateXeroContactForInvoicedParty,
   invoicedPartyContactRepair,
 } from "@/lib/organisation-xero-contacts";
-import { applyHutFeeLineCodes } from "@/lib/xero-hut-fee-line-codes";
+import { hutFeeMappingLineCodes } from "@/lib/xero-hut-fee-account-rule";
 import { xeroDocumentDateFromInstant } from "@/lib/xero-provider-dates";
 import { readStripeCaptureDocumentDate } from "@/lib/stripe-capture-date";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
@@ -533,19 +533,13 @@ export async function createXeroKeptLateCaptureInvoice(
       const income = await getResolvedAccountMapping("hutFeesIncome");
       // #4632: the kept money was charged under the booking's own treatment.
       const taxRendering = await resolveXeroTaxRendering({ kind: "booking", bookingId });
-      const line: LineItem = applyHutFeeLineCodes(
-        {
-          description: keptLateCaptureLineDescription(bookingId),
-          quantity: 1,
-          unitAmount: capturedCents / 100,
-          ...xeroLineTax(taxRendering),
-        },
-        {
-          itemCode: income.itemCode,
-          accountCode: income.code ?? "200",
-          accountCodeExplicitlyConfigured: income.codeExplicitlyConfigured,
-        },
-      );
+      const line: LineItem = {
+        description: keptLateCaptureLineDescription(bookingId),
+        quantity: 1,
+        unitAmount: capturedCents / 100,
+        ...xeroLineTax(taxRendering),
+        ...hutFeeMappingLineCodes(income),
+      };
       const buildInvoice = (resolvedContactId: string): Invoice => ({
         type: Invoice.TypeEnum.ACCREC,
         contact: { contactID: resolvedContactId },

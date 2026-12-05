@@ -7,6 +7,7 @@ import { sanitizeForJson } from "../../xero-sync";
 import { stableDigest } from "../../stable-digest";
 import { lineTaxMismatches } from "../../xero-line-tax-mismatches";
 import { compareOrdinal } from "@/lib/ordinal-order";
+import { DEFAULT_HUT_FEE_ACCOUNT_CODE } from "@/lib/xero-account-mapping-keys";
 import { bookingChargeIdentity } from "./booking-charges";
 import { componentKey, componentsPostedBy, liveComponentSplit, type PostedRevenueLeg } from "./components";
 import { allocateTaxAcrossLines } from "./tax";
@@ -112,7 +113,7 @@ export function planPrimaryBookingInvoice(input: PrimaryInvoicePlanInput): Prima
 export function frozenHutFeeMapping(hutFeeMapping: PrimaryInvoiceLineInput["hutFeeMapping"], itemCodeMap: PrimaryInvoiceLineInput["hutFeeItemCodeMap"]) {
   return {
     hutFee: {
-      accountCode: hutFeeMapping.code ?? "200",
+      accountCode: hutFeeMapping.code ?? DEFAULT_HUT_FEE_ACCOUNT_CODE,
       itemCode: hutFeeMapping.itemCode,
       codeExplicitlyConfigured: hutFeeMapping.codeExplicitlyConfigured,
     },

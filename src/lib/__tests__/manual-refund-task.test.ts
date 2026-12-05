@@ -6193,9 +6193,24 @@ describe("#3949 - a hand-back on a joiner the organiser paid for by internet ban
           expect.objectContaining({ metadata: expect.objectContaining({ settlementRoute: "group-settlement-mirror" }) }),
           expect.anything(),
         );
+        // #5480: the journal pays the debt the raise posted (R14), by bank, funded from no receipt (the mirror has
+        // none), after the mirror write. MUTATION: gating `postHandBackCompletion` on `local-allocation` again fails here.
+        expect(vi.mocked(postHandBackPayment)).toHaveBeenCalledWith(tx, expect.anything(), expect.objectContaining({
+          bookingId: "booking-1", taskId: "task-9", cents: 1500, account: "BANK", fundingTransactionIds: [], actorMemberId: "admin-1",
+        }));
+        expect(mocks.paymentUpdate.mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(postHandBackPayment).mock.invocationCallOrder[0]!);
       });
     }
   }
+
+  it("#5480: a mirror hand-back's R14 is a bank payment even when the officer ticks cash: the organiser is paid by transfer", async () => {
+    groupChildTask("edit-refund-hand-back:mod-1", "PAID");
+
+    await resolveManualRefundTask({ taskId: "task-9", resolution: "completed", note: null, actingMemberId: "admin-1", confirmedAmountCents: null,
+      direction: "REFUND_TO_MEMBER", handedBackInCash: true, recordedNightPrices: null }, CLUB_FORMAT_TEST);
+
+    expect(vi.mocked(postHandBackPayment)).toHaveBeenCalledWith(tx, expect.anything(), expect.objectContaining({ taskId: "task-9", account: "BANK" }));
+  });
 
   // #3949 review: a refund-direction review on such a child took the ledger route and was refused the same way.
   const groupChildReview = (bookingStatus: string) =>
@@ -6233,6 +6248,9 @@ describe("#3949 - a hand-back on a joiner the organiser paid for by internet ban
     expect(mocks.paymentUpdate).toHaveBeenCalledWith({ where: { id: "payment-1" }, data: { refundedAmountCents: 2000, status: "PARTIALLY_REFUNDED" } });
     expect(postHandBackLedgerLine).toHaveBeenCalledWith(expect.objectContaining({ amountCents: 2000, refundMethod: "internet-banking" }));
     expect(mocks.sendAdminXeroSyncErrorAlert).toHaveBeenCalled();
+    // #5480: as on the ledger route, the journal records the review's refund debt, then pays it by bank onto no receipt.
+    expect(vi.mocked(postRefundObligation)).toHaveBeenCalledWith(tx, expect.anything(), expect.objectContaining({ scope: "review", id: "task-1", amountCents: 2000 }));
+    expect(vi.mocked(postHandBackPayment)).toHaveBeenCalledWith(tx, expect.anything(), expect.objectContaining({ taskId: "task-1", cents: 2000, account: "BANK", fundingTransactionIds: [] }));
   });
 
   it("review: on a cancelled child it is refused before the claim, as the card twin's is - no part becomes the joiner's credit", async () => {

@@ -14,6 +14,7 @@ describe("e2e-scope: which pull requests the browser suite can skip (#4397)", ()
     [["scripts/ci/e2e-scope.test.mjs"]],
     [[".claude/agents/reviewer.md", ".github/pull_request_template.md", ".gitleaksignore"]],
     [["dependency-mitigations.d/1-x.json", "size-allowances.d/1-x.md"]],
+    [["pr-notes/README.md", "pr-notes/lane--5308.md"]],
   ])("skips a change that cannot reach the suite: %j", (files) => {
     expect(e2eNeeded(files).needed).toBe(false);
   });

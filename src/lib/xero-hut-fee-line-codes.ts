@@ -1,6 +1,7 @@
 /**
- * HOW A HUT-FEE LINE IS CODED IN XERO - the item-code and account-code
- * precedence, in one place (#3530 stage 2b, `INV-SSOT`).
+ * HOW A HUT-FEE LINE IS CODED IN XERO - the item-code precedence, in one
+ * place (#3530 stage 2b, `INV-SSOT`). The account rule it feeds,
+ * `applyHutFeeLineCodes`, is in `xero-hut-fee-account-rule.ts` (#5703).
  *
  * Extracted verbatim from `buildInvoiceLineItems` (#1930 E4), which still
  * applies it to the original invoice's guest lines; the itemised lines on a
@@ -13,6 +14,7 @@
  */
 import type { LineItem } from "xero-node";
 import { DEFAULT_HUT_FEE_ACCOUNT_CODE } from "@/lib/xero-account-mapping-keys";
+import { hutFeeMappingLineCodes, type MappingLineCodes } from "@/lib/xero-hut-fee-account-rule";
 import {
   isHutFeeResolverConfigured,
   resolveHutFeeItemCode,
@@ -48,16 +50,6 @@ export function resolveHutFeeLineItemCode(
     : (context.itemCode ?? null);
 }
 
-type RefundLineMapping = { itemCode?: string | null; code?: string | null; codeExplicitlyConfigured: boolean };
-
-export function hutFeeRefundLineCodes(mapping: RefundLineMapping): Pick<LineItem, "itemCode" | "accountCode"> {
-  return applyHutFeeLineCodes({}, {
-    itemCode: mapping.itemCode,
-    accountCode: mapping.code ?? DEFAULT_HUT_FEE_ACCOUNT_CODE,
-    accountCodeExplicitlyConfigured: mapping.codeExplicitlyConfigured,
-  });
-}
-
 /**
  * One hut-fee refund line under the caller's tax rendering (#4632), with the
  * `hutFeeRefunds` item and account (`INV-PAY-151`). The refund credit note and the failed-card-refund reversal
@@ -66,10 +58,10 @@ export function hutFeeRefundLineCodes(mapping: RefundLineMapping): Pick<LineItem
 export function hutFeeRefundLine(
   description: string,
   amountCents: number,
-  mapping: RefundLineMapping,
+  mapping: MappingLineCodes,
   taxRendering: XeroTaxRendering,
 ): LineItem {
-  return hutFeeRefundLineCodedAs(description, amountCents, hutFeeRefundLineCodes(mapping), taxRendering);
+  return hutFeeRefundLineCodedAs(description, amountCents, hutFeeMappingLineCodes(mapping), taxRendering);
 }
 
 /**
@@ -93,24 +85,6 @@ export function hutFeeRefundLineCodedAs(
     ...(codes.itemCode ? { itemCode: codes.itemCode } : {}),
     ...(codes.accountCode ? { accountCode: codes.accountCode } : {}),
   };
-}
-
-/** Xero uses the item's account unless the line overrides it. */
-export function applyHutFeeLineCodes(
-  lineItem: LineItem,
-  codes: {
-    itemCode: string | null | undefined;
-    accountCode: string;
-    accountCodeExplicitlyConfigured: boolean;
-  },
-): LineItem {
-  if (codes.itemCode) {
-    lineItem.itemCode = codes.itemCode;
-  }
-  if (!codes.itemCode || codes.accountCode !== DEFAULT_HUT_FEE_ACCOUNT_CODE || codes.accountCodeExplicitlyConfigured) {
-    lineItem.accountCode = codes.accountCode;
-  }
-  return lineItem;
 }
 
 /**
