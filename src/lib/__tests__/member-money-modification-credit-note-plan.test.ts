@@ -237,7 +237,7 @@ describe("the journal's GST on an edit's credit note (#5473)", () => {
     expect(plan.outcome).toBe("COVERED");
     expect(splitTaxInclusiveGross(9000, treatment)!.taxCents).toBe(1174); // Xero's own figure
     expect(lineTax(plan.lines)).toEqual([1173]);
-    expect(plan.frozenMapping.taxAllocation).toEqual({ method: "JOURNAL_LARGEST_REMAINDER", lineTaxCents: [1173] });
+    expect(plan.frozenMapping.taxAllocation).toEqual({ method: "JOURNAL_LINE_SPLIT", lineTaxCents: [1173] });
     expect(plan.payloadHash).toBe(primaryInvoicePayloadHash(plan.lines));
     // 26.09 on the primary invoice, + 5.21 on the supplementary, − 11.73 here: the journal's live stay tax.
     expect(2609 + 521 - 1173).toBe(splitTaxInclusiveGross(15_000, treatment)!.taxCents);
@@ -259,6 +259,43 @@ describe("the journal's GST on an edit's credit note (#5473)", () => {
     expect(plan.outcome).toBe("COVERED");
     expect(lineTax(plan.lines)).toEqual([653, -652]);
     expect(splitTaxInclusiveGross(20_007, treatment)!.taxCents - splitTaxInclusiveGross(20_006, treatment)!.taxCents).toBe(1);
+  });
+
+  /**
+   * #5473 delta review: the supplementary invoice's "fee beside nights swapped at
+   * one price" shape, as a note. A note never carries a fee it covers (a fee line
+   * nets against the reduction: REDUCTION_NETTED, below), so the shape here is
+   * the swap beside what the note does return: the swapped lines take their own
+   * GST and net to nothing, and the journal's tax is the returned night's.
+   */
+  describe("a note whose edit swaps nights at one price", () => {
+    const swapLines = [taxedLine(5000), taxedLine(-5000), taxedLine(2000)];
+
+    it("gives every line its own GST when the edit also returns a night: 6.52, −6.52 and 2.61", () => {
+      // 200.00 to 180.00: the journal returned 26.09 − 23.48 = 2.61 of GST.
+      const plan = planModificationCreditNote(taxed({ lines: swapLines, sliceEvent: taxedReduction(EVENT, 20_000, 18_000) }));
+      expect(plan).toMatchObject({ outcome: "COVERED", coverage: [{ sliceKey: EVENT, coveredCents: 2000 }] });
+      expect(lineTax(plan.lines)).toEqual([652, -652, 261]);
+      expect(plan.frozenMapping.taxAllocation).toEqual({ method: "JOURNAL_LINE_SPLIT", lineTaxCents: [652, -652, 261] });
+    });
+
+    it("gives every line its own GST when the edit's own event moved nothing and a settled review share returned the night", () => {
+      // The edit's event covers no slice (it moved the stay by nothing); the share's closure covers the 20.00.
+      const plan = planModificationCreditNote(taxed({
+        lines: swapLines,
+        sliceEvent: taxedReduction(EVENT, 20_000, 20_000),
+        shareEvents: [taxedReduction(CLOSE_T, 20_000, 18_000)],
+      }));
+      expect(plan).toMatchObject({ outcome: "COVERED", coverage: [{ sliceKey: CLOSE_T, coveredCents: 2000 }] });
+      expect(lineTax(plan.lines)).toEqual([652, -652, 261]);
+    });
+
+    it("stays the stated conflict, with the builders' lines, when the swap sits beside a fee", () => {
+      const lines = [taxedLine(5000), taxedLine(-5000), changeFeeLineItem(-2000, mapping, BASELINE)];
+      const plan = planModificationCreditNote(taxed({ lines, sliceEvent: { ...taxedReduction(EVENT, 20_000, 20_000) } }));
+      expect(plan).toMatchObject({ outcome: "CONFLICT", reason: "REDUCTION_NETTED" });
+      expect(plan.lines).toEqual(lines);
+    });
   });
 
   it("keeps Xero's own tax on a give-back note, a netted note, while paused and when unregistered", () => {

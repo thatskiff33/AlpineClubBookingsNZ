@@ -329,7 +329,8 @@ describe("the journal's GST on a supplementary invoice (#5473)", () => {
     expect(lineTax(plan.lines)).toEqual([521, splitTaxInclusiveGross(2000, treatment)!.taxCents]);
     expect(plan.lines.map((line) => ({ ...line, taxAmount: undefined }))).toEqual(taxed().lines.map((line) => ({ ...line, taxAmount: undefined })));
     expect(plan.payloadHash).toBe(primaryInvoicePayloadHash(plan.lines));
-    expect(plan.frozenMapping.taxAllocation).toEqual({ method: "JOURNAL_LARGEST_REMAINDER", lineTaxCents: [521, 261] });
+    // The slice documents' own method, never the primary invoice's proportional share.
+    expect(plan.frozenMapping.taxAllocation).toEqual({ method: "JOURNAL_LINE_SPLIT", lineTaxCents: [521, 261] });
   });
 
   it("shares the slice's tax across the stay lines only, each within a cent of its own GST, signed on a removed night", () => {
@@ -376,6 +377,46 @@ describe("the journal's GST on a supplementary invoice (#5473)", () => {
       const plan = planSupplementaryBookingInvoice(taxed({ lines, sliceEvent: event }));
       expect(plan).toMatchObject({ outcome: "CONFLICT", reason: "TAX_CENTS" });
       expect(plan.lines).toEqual(lines);
+    });
+  });
+
+  /**
+   * #5473 delta review: nights swapped at one price move the stay charge by
+   * nothing, so the edit's event covers no stay slice and the journal records no
+   * stay rate of its own. The stay lines still take their own GST, at the rate
+   * the fee was charged at, and net to the journal's nothing.
+   */
+  describe("a fee invoice whose edit swaps nights at one price", () => {
+    const swapWithFee = (lineCents: number[], over: Partial<SupplementaryInvoicePlanInput> = {}) => {
+      const event = { eventKey: EVENT, reversed: false, legs: [taxedLeg("BOOKING_REVENUE", STAY, -20_000), taxedLeg("BOOKING_REVENUE", STAY, 20_000), taxedLeg("FEE_REVENUE", FEE, 2000)] };
+      return planSupplementaryBookingInvoice(taxed({
+        lines: [...lineCents.map((cents) => taxedLine(cents < 0 ? "Night removed" : "Night added", cents)), changeFeeLineItem(2000, mapping, BASELINE)],
+        sliceEvent: event,
+        postedLegs: [taxedLeg("BOOKING_REVENUE", STAY, 20_000), ...event.legs],
+        ...over,
+      }));
+    };
+
+    it.each([
+      { lines: [-5000, 5000], expected: [-652, 652, 261] },
+      { lines: [5000, -5000], expected: [652, -652, 261] },
+      { lines: [-5000, 2500, 2500], expected: [-652, 326, 326, 261] },
+      // Own splits −13.04 and 3 × 4.35 leave a cent over the journal's nothing: it comes off the line rounded furthest up.
+      { lines: [-10_000, 3333, 3333, 3334], expected: [-1305, 435, 435, 435, 261] },
+    ])("covers the fee and puts $expected on $lines and the fee line", ({ lines, expected }) => {
+      const plan = swapWithFee(lines);
+      expect(plan).toMatchObject({ outcome: "COVERED", coverage: [{ account: "FEE_REVENUE", chargeIdentity: FEE, coveredCents: 2000 }] });
+      expect(lineTax(plan.lines)).toEqual(expected);
+      // The stay lines' GST nets to nothing, as the journal's stay tax did; the document's GST is the fee's.
+      expect(expected.reduce((sum, cents) => sum + cents, 0)).toBe(splitTaxInclusiveGross(2000, treatment)!.taxCents);
+      expect(plan.frozenMapping.taxAllocation).toEqual({ method: "JOURNAL_LINE_SPLIT", lineTaxCents: expected });
+    });
+
+    it("still refuses stay lines whose own GST is more than a cent a line from the journal's nothing", () => {
+      // 8 × 0.03 hold no GST of their own and −0.24 holds 0.03: three cents nothing can take.
+      const plan = swapWithFee([-24, 3, 3, 3, 3, 3, 3, 3, 3]);
+      expect(plan).toMatchObject({ outcome: "CONFLICT", reason: "TAX_CENTS" });
+      expect(plan.lines.every((line) => line.taxAmount === undefined)).toBe(true);
     });
   });
 

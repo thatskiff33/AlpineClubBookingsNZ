@@ -84,16 +84,22 @@ export function allocateTaxAcrossLines(componentTaxCents: number, lineGrossCents
  * net, and a proportional share multiplies the figure's rounding by line over
  * net (+51.00 and −50.00 sharing 14 cents put 7.14 of GST on the 51.00 line).
  *
- * A problem, never a throw, when the residual is more than a cent a line (some
- * line would move further than a cent from its own split), or a value is not
- * integer cents. BigInt throughout (`INV-MONEY-003`).
+ * Only a line whose own split is not 0 can take a cent, so a line with no GST
+ * of its own never gains any and no line's GST crosses zero: one cent from a
+ * split of at least a cent either way reaches 0 at most.
+ *
+ * A problem, never a throw, when the residual is more than a cent for each
+ * line that can take one (some line would move further than a cent from its
+ * own split, or a 0 split would have to move), or a value is not integer
+ * cents. BigInt throughout (`INV-MONEY-003`).
  */
 export function allocateTaxByLineSplit(taxCents: number, lineGrossCents: readonly number[], rateBasisPoints: number): MemberMoneyLineTaxAllocation {
   if (!Number.isSafeInteger(taxCents) || !lineGrossCents.every((cents) => Number.isSafeInteger(cents) && cents <= MAX_INTEGER_CENTS && -cents <= MAX_INTEGER_CENTS)) {
     return { problem: "a tax or line amount is not integer cents" };
   }
   const treatment: ClubTaxTreatment = { registered: true, rateBasisPoints, taxCode: "", xeroTaxType: "" };
-  const ownSplit = (gross: number) => (gross < 0 ? -splitTaxInclusiveGross(-gross, treatment)!.taxCents : splitTaxInclusiveGross(gross, treatment)!.taxCents);
+  // `0 - tax`, so a removed line with no GST of its own is 0 and never -0.
+  const ownSplit = (gross: number) => (gross < 0 ? 0 - splitTaxInclusiveGross(-gross, treatment)!.taxCents : splitTaxInclusiveGross(gross, treatment)!.taxCents);
   const shares = lineGrossCents.map((gross, index) => {
     const own = ownSplit(gross);
     // How far the exact tax lies above the rounded split, scaled by (10000 + rate) to stay whole.
@@ -101,10 +107,12 @@ export function allocateTaxByLineSplit(taxCents: number, lineGrossCents: readonl
     return { index, cents: own, above };
   });
   let residual = taxCents - shares.reduce((sum, share) => sum + share.cents, 0);
-  if (residual > shares.length || -residual > shares.length) return { problem: "the journal's tax is more than a cent a line from the lines' own GST" };
+  // A line whose own GST is nothing takes none, and no line's GST changes sign: a cent off a 1-cent split reaches 0, never past it.
+  const movable = shares.filter((share) => share.cents !== 0);
+  if (residual > movable.length || -residual > movable.length) return { problem: "the journal's tax is more than a cent a line from the lines' own GST" };
   const step = residual > 0 ? 1 : -1;
   // A cent up goes where the exact tax lies furthest above the split; a cent down, furthest below.
-  const order = [...shares].sort((a, b) => (a.above === b.above ? a.index - b.index : (a.above > b.above ? -step : step)));
+  const order = movable.sort((a, b) => (a.above === b.above ? a.index - b.index : (a.above > b.above ? -step : step)));
   for (const share of order) {
     if (residual === 0) break;
     share.cents += step;

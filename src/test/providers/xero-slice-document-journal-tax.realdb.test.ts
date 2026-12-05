@@ -197,7 +197,7 @@ async function cleanup(): Promise<void> {
     expect(sum(supplementary.lineItems.map((line) => xeroOwnTaxCents(lineCents(line))))).toBe(522);
     expect(await journalStayTaxCents(A)).toBe(2609 + 521);
     expect(await readManifest(prisma, "SUPPLEMENTARY_BOOKING_INVOICE", supplementaryA)).toMatchObject({ outcome: "COVERED", lineTotalCents: UP });
-    expect(await frozenTaxAllocation("SUPPLEMENTARY_BOOKING_INVOICE", supplementaryA)).toEqual({ method: "JOURNAL_LARGEST_REMAINDER", lineTaxCents: lineTax(supplementary.lineItems) });
+    expect(await frozenTaxAllocation("SUPPLEMENTARY_BOOKING_INVOICE", supplementaryA)).toEqual({ method: "JOURNAL_LINE_SPLIT", lineTaxCents: lineTax(supplementary.lineItems) });
 
     await editDown(A);
     vi.setSystemTime(new Date(Date.now() + 60_000));

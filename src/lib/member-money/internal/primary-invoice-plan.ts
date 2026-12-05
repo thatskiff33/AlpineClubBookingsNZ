@@ -240,7 +240,7 @@ function coverPrimaryInvoiceLines(input: {
   const rendering = (
     componentTaxCodes: PrimaryInvoiceCoverage[],
     renderedLines: LineItem[] = lines,
-    taxAllocation?: TaxAllocation,
+    taxAllocation?: TaxAllocation<"JOURNAL_LARGEST_REMAINDER">,
   ): PrimaryInvoiceRendering => ({
     legacyKey: buildXeroBookingInvoiceCorrelationKey(bookingId),
     payloadHash: primaryInvoicePayloadHash(renderedLines),
@@ -370,8 +370,18 @@ export function liveBookingInvoiceComponents(
 /** A covered component, with the live tax its lines' `taxAmount` is shared from (#5208). */
 export type CoveredComponent = PrimaryInvoiceCoverage & { taxCents: number };
 
-/** What a plan froze about the tax on its lines (#5208): the cents each line carries, or that overrides were paused. */
-export type TaxAllocation = { method: "JOURNAL_LARGEST_REMAINDER"; lineTaxCents: number[] } | "PAUSED";
+/**
+ * How a plan put the journal's tax on its lines. `JOURNAL_LARGEST_REMAINDER`:
+ * each component's tax shared in proportion to its lines' gross
+ * (`allocateTaxAcrossLines`), the primary invoice's (#5208). `JOURNAL_LINE_SPLIT`:
+ * each line's own GST at the journal's rate, then the residual a cent a line
+ * (`allocateTaxByLineSplit`), a supplementary invoice's and an edit credit
+ * note's (#5473).
+ */
+export type TaxAllocationMethod = "JOURNAL_LARGEST_REMAINDER" | "JOURNAL_LINE_SPLIT";
+
+/** What a plan froze about the tax on its lines (#5208): how it was shared and the cents each line carries, or that overrides were paused. */
+export type TaxAllocation<Method extends TaxAllocationMethod> = { method: Method; lineTaxCents: number[] } | "PAUSED";
 
 /** One line's gross cents, through the one line totaller. */
 export const lineCents = (line: LineItem) => invoiceLineItemsTotalCents([line]);

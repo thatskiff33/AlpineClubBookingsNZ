@@ -191,7 +191,30 @@ describe("allocateTaxByLineSplit (#5473 review)", () => {
   });
 
   it.each([
+    // The 3-cent line's own GST is nothing, so the spare cent goes to the other line, whichever way it runs.
+    { tax: 653, lines: [5000, 3], expected: [653, 0] },
+    { tax: 651, lines: [5000, -3], expected: [651, 0] },
+    { tax: -651, lines: [-5000, 3], expected: [-651, 0] },
+    // A cent off a 1-cent split reaches nothing and stops there.
+    { tax: 0, lines: [10], expected: [0] },
+    { tax: 0, lines: [-10], expected: [0] },
+  ])("never puts GST on a line with none of its own: $tax across $lines is $expected", ({ tax, lines, expected }) => {
+    const shared = allocateTaxByLineSplit(tax, lines, 1500);
+    expect(shared).toEqual({ lineTaxCents: expected });
+    // No line's GST runs against its own amount, and none is -0.
+    for (const [index, cents] of ("lineTaxCents" in shared ? shared.lineTaxCents : []).entries()) {
+      expect(cents * lines[index]!).toBeGreaterThanOrEqual(0);
+      expect(Object.is(cents, -0)).toBe(false);
+    }
+  });
+
+  it.each([
     [17, [5100, -5000]], // four cents of residual over two lines
+    // +10 and -3 hold 1 cent and no GST: two more cents would put one on the line with none (2 and +1 before the review).
+    [3, [10, -3]],
+    // A 1-cent split cannot go a cent past nothing, to GST against the line's own amount.
+    [-1, [10]],
+    [1, [3]],
     [1, []],
     [Number.NaN, [100]],
     [1, [MAX_MEMBER_MONEY_CENTS + 1]],

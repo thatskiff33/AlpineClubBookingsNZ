@@ -186,11 +186,13 @@ function sliceDocumentRendering(
 }
 
 /**
- * What a slice document's plan froze about its lines' tax: the primary
- * invoice's two answers, or (#5473) that Xero's reply was an earlier attempt's
- * document under the same key, recorded from that attempt's stored lines.
+ * What a slice document's plan froze about its lines' tax (#5473): each line's
+ * own split and the residual (`JOURNAL_LINE_SPLIT`, never the primary invoice's
+ * proportional share), that overrides were paused, or that Xero's reply was an
+ * earlier attempt's document under the same key, recorded from that attempt's
+ * stored lines.
  */
-type SliceTaxAllocation = TaxAllocation | "EARLIER_ATTEMPT";
+type SliceTaxAllocation = TaxAllocation<"JOURNAL_LINE_SPLIT"> | "EARLIER_ATTEMPT";
 
 /** A slice document's conflict: the lines as built, so the sender sends Xero's own tax. */
 export function sliceDocumentConflict(input: SliceDocumentInput, reason: MemberMoneyExportConflictReason, problem: string): SliceDocumentPlan {
@@ -221,9 +223,12 @@ export function coveredSliceDocument(
   const positions = lines.map((_, index) => index);
   const isFee = (index: number) => isChangeFeeLine(lines[index]!);
   // Each group's lines take their own GST at the one rate the journal charged what they cover (`allocateTaxByLineSplit`).
+  // A group with lines and no coverage moved no journal money (nights swapped at one price beside a fee): its journal
+  // tax is 0 and its lines still take their own splits, at the rate the rest of the document was charged at.
   const rateOf = (account: SupplementaryInvoiceCoverage["account"], hasLines: boolean) => {
-    const rates = new Set(coverage.filter((c) => c.account === account).map((c) => clubTaxRateOfCode(c.taxCode!)));
     if (!hasLines) return 0;
+    const own = coverage.filter((c) => c.account === account);
+    const rates = new Set((own.length > 0 ? own : coverage).map((c) => clubTaxRateOfCode(c.taxCode!)));
     return rates.size === 1 ? [...rates][0]! : null;
   };
   const stayRate = rateOf("BOOKING_REVENUE", positions.some((index) => !isFee(index)));
@@ -240,7 +245,7 @@ export function coveredSliceDocument(
     outcome: "COVERED",
     lines: taxed.lines,
     coverage,
-    ...sliceDocumentRendering(input, coverage, taxed.lines, { method: "JOURNAL_LARGEST_REMAINDER", lineTaxCents: taxed.lineTaxCents }),
+    ...sliceDocumentRendering(input, coverage, taxed.lines, { method: "JOURNAL_LINE_SPLIT", lineTaxCents: taxed.lineTaxCents }),
   };
 }
 
