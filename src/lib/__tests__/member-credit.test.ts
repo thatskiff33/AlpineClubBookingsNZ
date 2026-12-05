@@ -31,7 +31,7 @@ const prismaMock = {
   auditLog: {
     create: vi.fn(),
     // #5527: the request queue reads a withdrawal from its audit row.
-    findMany: vi.fn(async () => []),
+    findMany: vi.fn<(args?: any) => Promise<any[]>>(async () => []),
   },
   adminCreditAdjustmentRequest: {
     create: vi.fn(),
@@ -41,7 +41,7 @@ const prismaMock = {
   },
   payment: { findUnique: vi.fn() },
   // #5204: a conversion's document and the member whose contact it must be.
-  xeroCashCredit: { findUnique: vi.fn(), findMany: vi.fn(async () => []) },
+  xeroCashCredit: { findUnique: vi.fn(), findMany: vi.fn<(args?: any) => Promise<any[]>>(async () => []) },
   member: { findUnique: vi.fn(), findMany: vi.fn(async () => []) },
   // #5527: the receipt account's Xero code, and the club's calendar for the receipt's date.
   xeroAccountMapping: { findUnique: vi.fn(async () => ({ code: "090", itemCode: null })) },

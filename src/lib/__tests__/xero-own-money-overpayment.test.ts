@@ -313,14 +313,14 @@ describe("a match the app cannot prove is left for finance", () => {
 });
 
 describe("refusals before anything is sent", () => {
-  it.each([
+  it.each<[string, Partial<OwnMoneyReceiptTables>]>([
     ["no lot", { memberCredit: [] }],
     ["a withdrawn lot", { memberCredit: [lotRow({ outsideSpendConvergedAt: CLAIMED_AT })] }],
     ["a lot of another credit type", { memberCredit: [lotRow({ type: "CANCELLATION" })] }],
     ["a lot of other cents", { memberCredit: [lotRow({ amountCents: 29_999 })] }],
     ["a lot approved for another receipt account", { memberCredit: [lotRow({ approvalRequest: { ownMoneyReceiptAccount: "STRIPE_BANK" } })] }],
     ["a lot with no approval request", { memberCredit: [lotRow({ approvalRequest: null })] }],
-  ] as const)("fails the operation for %s, asking Xero nothing", async (_case, tables) => {
+  ])("fails the operation for %s, asking Xero nothing", async (_case, tables) => {
     install(tables);
     await expect(run()).rejects.toThrow("This receipt does not match an approved credit of the member's own money for that amount and account.");
     expect(mocks.fail).toHaveBeenCalledWith(claim, expect.any(Error));

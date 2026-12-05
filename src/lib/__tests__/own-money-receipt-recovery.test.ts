@@ -250,13 +250,13 @@ describe("withdraw this credit", () => {
 });
 
 describe("refusals before anything is written", () => {
-  it.each([
+  it.each<[string, Partial<OwnMoneyReceiptTables>]>([
     ["no such operation", { xeroSyncOperation: [] }],
     ["another queue's operation", { xeroSyncOperation: [operationRow(payloadOf(), { queueType: "ADMIN_GRANT_CREDIT_NOTE" })] }],
     ["an unreadable request", { xeroSyncOperation: [operationRow(payloadOf(), { requestPayload: { queueType: "OWN_MONEY_OVERPAYMENT" } })] }],
     ["an operation on another model", { xeroSyncOperation: [operationRow(payloadOf(), { localModel: "Booking" })] }],
     ["an operation for another lot", { xeroSyncOperation: [operationRow(payloadOf(), { localId: "other-lot" })] }],
-  ] as const)("does not recognise %s", async (_case, tables) => {
+  ])("does not recognise %s", async (_case, tables) => {
     install({ ...seed(), ...tables });
     const before = structuredClone(store.tables);
     await expect(recover("withdraw")).rejects.toThrow("Own-money receipt operation not found.");
