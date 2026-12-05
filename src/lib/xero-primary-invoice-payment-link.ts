@@ -3,14 +3,30 @@
  * payment recorded against its primary invoice, built once for the two runs
  * that close a booking-invoice operation: the run that raised the invoice and
  * sent the payment (from Xero's response), and the replay that meets the
- * invoice already raised (from the payment that run stored on the row, kept
- * through a give-back or a failure). A replay sends no payment, so the stored
- * one is the only id it has: none stored, no link, and Xero is never asked.
- * Both are written by the operation's completion through `upsertXeroObjectLink`
- * (unique on Payment, payment id and role).
+ * invoice already raised. A replay sends no payment and never asks Xero for
+ * one; it links the payment the raising run recorded locally, from one of two
+ * places, in this order:
+ *
+ * - the payment the raising run kept on the row's stored outcome: a cooldown
+ *   give-back keeps it (`handBackWaitingInvoiceRun`);
+ * - else the capture receipt's manifest under the payment's one key
+ *   (`primaryInvoicePaymentKey`), which the raising run records even when it
+ *   fails. A FAILED row needs it: the outbox's own failure write replaces the
+ *   handler's `{ error, payment }` with the error alone.
+ *
+ * LIMIT: where neither holds the payment, no link is written and the inbound
+ * invoice sync derives it when Xero next reports the invoice. The manifest is
+ * missing when its own write failed (logged, never thrown), when the run could
+ * not read which capture the cash came from, or when Xero's response carried no
+ * cents and the run sent none (a payment found already on the invoice).
+ *
+ * A payment shown to belong to another invoice (the invoice pointer cleared and
+ * the invoice raised again, `admin-payment-invoice-service.ts`) is never linked
+ * under this one. Both links are written by the operation's completion through
+ * `upsertXeroObjectLink`; the replay's is create-only (`createOnly`).
  */
-import { prisma } from "@/lib/prisma";
-import logger from "@/lib/logger";
+import { primaryInvoicePaymentKey } from "@/lib/capture-receipt-senders";
+import { readCaptureReceiptManifestPayment } from "@/lib/member-money/doors";
 import { INVOICE_PAYMENT_ROLE } from "@/lib/xero-inbound/object-links";
 import { asRecord, readNumber, readString } from "@/lib/xero-json";
 import type { XeroObjectLinkInput } from "@/lib/xero-sync";
@@ -37,30 +53,35 @@ export function primaryInvoicePaymentLinks(
 }
 
 /**
- * The replay's links: the stored payment's, only while no link for it exists.
- * One that does was written by the first run, an earlier replay, the PARTIAL
- * repair or the inbound sync, and its state is theirs: rewriting it would set
- * it active and drop the status the inbound sync recorded, so a payment Xero
- * since deleted would read as money held again (#4531). A failed read writes
- * nothing; no reader treats the link's absence as unpaid, and the inbound
- * invoice sync derives it when Xero next reports the invoice.
+ * The replay's link: the payment the raising run recorded (see the module
+ * comment), written create-only. A link already recorded for that payment,
+ * by the first run, an earlier replay, the PARTIAL repair or the inbound sync,
+ * keeps its metadata and its activity, so one the inbound sync retired is never
+ * reactivated (#4531). Where no link is written, its absence is harmless on
+ * this path: the PARTIAL repair reads a missing link as "not recorded" and
+ * would pay again (`deleted-payment-holdback.ts`), but the replay closes its
+ * row SUCCEEDED, never PARTIAL, so that repair never runs on it.
  */
-export async function unrecordedPrimaryInvoicePaymentLinks(
+export async function replayedPrimaryInvoicePaymentLinks(
   payment: { id: string; amountCents: number },
   invoiceId: string,
   stored: unknown,
 ): Promise<XeroObjectLinkInput[]> {
-  const links = primaryInvoicePaymentLinks(payment, invoiceId, stored);
-  const [link] = links;
-  if (!link) return [];
-  try {
-    const recorded = await prisma.xeroObjectLink.findFirst({
-      where: { localModel: link.localModel, localId: link.localId, xeroObjectType: link.xeroObjectType, xeroObjectId: link.xeroObjectId, role: link.role },
-      select: { id: true },
-    });
-    return recorded ? [] : links;
-  } catch (error) {
-    logger.error({ err: error, paymentId: payment.id, xeroPaymentId: link.xeroObjectId }, "Could not read whether the replayed invoice's card payment is linked; no link is written");
-    return [];
+  const kept = asRecord(stored);
+  const keptPaymentId = readString(kept?.paymentID);
+  const keptInvoiceId = readString(asRecord(kept?.invoice)?.invoiceID);
+  if (keptPaymentId && keptInvoiceId) return keptInvoiceId === invoiceId ? createOnly(primaryInvoicePaymentLinks(payment, invoiceId, kept)) : [];
+  const receipt = await readCaptureReceiptManifestPayment(primaryInvoicePaymentKey(payment.id));
+  if (keptPaymentId) {
+    // Kept without its invoice: the receipt, where it records this payment, says which invoice it was sent against.
+    if (receipt?.providerPaymentId === keptPaymentId && receipt.invoiceId !== invoiceId) return [];
+    return createOnly(primaryInvoicePaymentLinks(payment, invoiceId, kept));
   }
+  if (!receipt || receipt.invoiceId !== invoiceId) return [];
+  const amount = receipt.amountCents === null ? undefined : receipt.amountCents / 100;
+  return createOnly(primaryInvoicePaymentLinks(payment, invoiceId, { paymentID: receipt.providerPaymentId, amount }));
+}
+
+function createOnly(links: XeroObjectLinkInput[]): XeroObjectLinkInput[] {
+  return links.map((link) => ({ ...link, createOnly: true }));
 }

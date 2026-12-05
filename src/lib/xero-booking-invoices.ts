@@ -77,7 +77,7 @@ import {
 } from "./xero-invoice-helpers";
 import { providerAmountToCents } from "@/lib/money-provider-amount";
 import { handBackWaitingInvoiceRun, readWaitingInvoiceOutcome } from "@/lib/xero-booking-invoice-wait";
-import { primaryInvoicePaymentLinks, unrecordedPrimaryInvoicePaymentLinks } from "@/lib/xero-primary-invoice-payment-link";
+import { primaryInvoicePaymentLinks, replayedPrimaryInvoicePaymentLinks } from "@/lib/xero-primary-invoice-payment-link";
 import { buildXeroBookingInvoiceCorrelationKey } from "@/lib/xero-booking-invoice-key";
 import { storedXeroInvoiceSendOutcome, type XeroInvoiceEmailFailureCause } from "@/lib/xero-booking-invoice-outcome";
 import {
@@ -349,8 +349,8 @@ export async function createXeroInvoiceForBooking(
         xeroObjectId: booking.payment.xeroInvoiceId,
         xeroObjectNumber: booking.payment.xeroInvoiceNumber ?? null,
         xeroObjectUrl: buildXeroInvoiceUrl(booking.payment.xeroInvoiceId),
-        // #5721: the card payment the raising run stored (never looked up in Xero), unless already linked.
-        extraLinks: await unrecordedPrimaryInvoicePaymentLinks(booking.payment, booking.payment.xeroInvoiceId, storedPayment),
+        // #5721: the card payment the raising run recorded (its row, else its capture receipt; never asked of Xero), create-only.
+        extraLinks: await replayedPrimaryInvoicePaymentLinks(booking.payment, booking.payment.xeroInvoiceId, storedPayment),
       });
     }
     return booking.payment.xeroInvoiceId;

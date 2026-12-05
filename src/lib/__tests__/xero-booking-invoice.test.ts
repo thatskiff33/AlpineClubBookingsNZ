@@ -261,10 +261,12 @@ vi.mock("@/lib/prisma", () => ({
 }));
 
 // #4525 (M13): the Stripe payment's capture receipt; its recorder has its own suite.
-const captureReceipts = vi.hoisted(() => ({ record: vi.fn() }));
+// #5721: and the payment it recorded, read back by a replay whose row lost it; none unless a test says.
+const captureReceipts = vi.hoisted(() => ({ record: vi.fn(), read: vi.fn(async () => null as unknown) }));
 vi.mock("@/lib/member-money/doors", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/member-money/doors")),
   recordCaptureReceiptManifest: captureReceipts.record,
+  readCaptureReceiptManifestPayment: captureReceipts.read,
 }));
 
 vi.mock("@/lib/email", () => ({
@@ -1056,8 +1058,8 @@ describe("createXeroInvoiceForBooking", () => {
     });
 
     // #5721: the run that sent the card payment threw before its completion wrote the payment's link, so the
-    // replay that closes the row writes it, from the payment that run stored, and never asks Xero for it.
-    it("writes the card payment's INVOICE_PAYMENT link on the replay from the stored payment, once, and none when no payment is stored", async () => {
+    // replay that closes the row writes it, create-only, from the payment that run recorded, never asking Xero.
+    it("writes the card payment's INVOICE_PAYMENT link on the replay from the payment the raising run recorded, create-only, never asking Xero", async () => {
       const replay = async (stored: unknown) => {
         mocks.completeXeroSyncOperation.mockClear();
         mocks.prisma.xeroSyncOperation.findUnique.mockImplementation(async (args: { select?: Record<string, boolean> }) =>
@@ -1066,24 +1068,37 @@ describe("createXeroInvoiceForBooking", () => {
         await expect(createXeroInvoiceForBooking("booking_1", { syncOperation: xeroClaim("op_replay") })).resolves.toBe("inv_1");
         return mocks.completeXeroSyncOperation.mock.calls.at(-1)![1] as { status: string; extraLinks?: unknown[] };
       };
+      const link = (xeroObjectId: string, amount: number, xeroObjectNumber: string | null = null) => ({
+        localModel: "Payment", localId: "pay_1", xeroObjectType: "PAYMENT", xeroObjectId, xeroObjectNumber,
+        role: "INVOICE_PAYMENT", metadata: { invoiceId: "inv_1", amount }, createOnly: true,
+      });
       try {
-        // A failed first run's row (`failXeroSyncOperation` keeps the payment beside the error).
-        const failedRun = await replay({ error: { message: "allocation refused" }, payment: { paymentID: "xpay_1", amount: 70, invoiceNumber: "INV-1" } });
-        expect(failedRun.status).toBe("SUCCEEDED");
-        expect(failedRun.extraLinks).toEqual([{
-          localModel: "Payment", localId: "pay_1", xeroObjectType: "PAYMENT", xeroObjectId: "xpay_1", xeroObjectNumber: "INV-1",
-          role: "INVOICE_PAYMENT", metadata: { invoiceId: "inv_1", amount: 70 },
-        }]);
-        // A waiting run's kept outcome names the same payment, under the same key.
-        const waitedRun = await replay({ allocationWaiting: true, invoice: {}, payment: { paymentID: "xpay_1", amount: 70 } });
-        expect(waitedRun.extraLinks).toEqual([expect.objectContaining({ role: "INVOICE_PAYMENT", xeroObjectId: "xpay_1" })]);
-        // A link already recorded (an earlier replay's, or the inbound sync's, maybe retired since) is left as it is.
-        mocks.prisma.xeroObjectLink.findFirst.mockResolvedValueOnce({ id: "link_1" });
-        expect((await replay({ payment: { paymentID: "xpay_1", amount: 70 } })).extraLinks).toEqual([]);
-        expect(mocks.prisma.xeroObjectLink.findFirst).toHaveBeenLastCalledWith(expect.objectContaining({
-          where: { localModel: "Payment", localId: "pay_1", xeroObjectType: "PAYMENT", xeroObjectId: "xpay_1", role: "INVOICE_PAYMENT" },
-        }));
-        // No payment stored (none was sent, or its write failed): no id is guessed and none is looked up.
+        // A cooldown give-back keeps the payment beside the waiting outcome, as Xero returned it (its invoice named).
+        const waitedRun = await replay({ allocationWaiting: true, invoice: {}, payment: { paymentID: "xpay_1", amount: 70, invoiceNumber: "INV-1", invoice: { invoiceID: "inv_1" } } });
+        expect(waitedRun.status).toBe("SUCCEEDED");
+        expect(waitedRun.extraLinks).toEqual([link("xpay_1", 70, "INV-1")]);
+        expect(captureReceipts.read).not.toHaveBeenCalled();
+
+        // A FAILED row holds the outbox's failure alone (`failXeroSyncOperation` replaced the handler's
+        // `{ error, payment }`): the officer's retry links the payment the capture receipt recorded.
+        captureReceipts.read.mockResolvedValueOnce({ providerPaymentId: "xpay_1", invoiceId: "inv_1", amountCents: 6_500 });
+        expect((await replay({ error: { name: "Error", message: "allocation refused" } })).extraLinks).toEqual([link("xpay_1", 65)]);
+        expect(captureReceipts.read).toHaveBeenLastCalledWith(primaryInvoicePaymentKey("pay_1"));
+        // A conflicting receipt records no cents: the link takes the Payment's (70.00 here).
+        captureReceipts.read.mockResolvedValueOnce({ providerPaymentId: "xpay_1", invoiceId: "inv_1", amountCents: null });
+        expect((await replay(null)).extraLinks).toEqual([link("xpay_1", 70)]);
+
+        // A payment sent against another invoice (the pointer cleared and the invoice raised again) is never linked here.
+        expect((await replay({ payment: { paymentID: "xpay_old", amount: 70, invoice: { invoiceID: "inv_old" } } })).extraLinks).toEqual([]);
+        captureReceipts.read.mockResolvedValueOnce({ providerPaymentId: "xpay_old", invoiceId: "inv_old", amountCents: 7_000 });
+        expect((await replay(null)).extraLinks).toEqual([]);
+        // Kept without its invoice: the receipt, where it names the same payment, says which invoice it was sent against.
+        captureReceipts.read.mockResolvedValueOnce({ providerPaymentId: "xpay_old", invoiceId: "inv_old", amountCents: 7_000 });
+        expect((await replay({ payment: { paymentID: "xpay_old", amount: 70 } })).extraLinks).toEqual([]);
+        captureReceipts.read.mockResolvedValueOnce({ providerPaymentId: "xpay_old", invoiceId: "inv_old", amountCents: 7_000 });
+        expect((await replay({ payment: { paymentID: "xpay_1", amount: 70 } })).extraLinks).toEqual([link("xpay_1", 70)]);
+
+        // Nothing recorded anywhere (none was sent, or its write failed): no id is guessed and none is looked up.
         for (const stored of [null, { payment: null, paymentSkipped: true }]) expect((await replay(stored)).extraLinks).toEqual([]);
         for (const call of Object.values(mocks.xeroClientInstance.accountingApi)) expect(call).not.toHaveBeenCalled();
       } finally {

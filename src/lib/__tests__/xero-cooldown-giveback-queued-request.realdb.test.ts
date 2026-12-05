@@ -341,6 +341,46 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
       expect(await links(paymentId, "INVOICE_PAYMENT")).toEqual(cardPaymentLink);
     });
 
+    // #5721, the other way the allocation step is retried: Xero refuses it for good, so the row is not given back but
+    // FAILED. The outbox's own failure write replaces the handler's `{ error, payment }` with the error alone, so the
+    // officer's Retry finds no payment on the row; it links the one the first run's capture receipt recorded.
+    it("a booking invoice whose applied-credit allocation Xero refuses for good ends FAILED holding no payment, and the officer's Retry allocates the credit and writes the card payment's link once - from the capture receipt, never asking Xero", async () => {
+      const CREDIT = 2_000;
+      const { paymentId, invoiceRow } = await paidCardBookingWithAppliedCredit(prisma, names, `${PREFIX}b${++sequence}`, PRICE, CREDIT);
+      refuse.set("createCreditNoteAllocation", () => new Error("Xero refused the allocation"));
+      const oneInvoice: SentDocument[] = [{ operation: "createInvoices", cents: PRICE }];
+      const cardPayment: SentPayment[] = [{ operation: "createPayment", cents: PRICE - CREDIT, paymentID: expect.any(String) }];
+
+      expect(await runOutboxRow(prisma, invoiceRow, PREFIX)).toMatchObject({ processed: 1, succeeded: 0, failed: 1 });
+      expect(refuse.size, "the allocation call was never reached").toBe(0);
+      expect(sent).toEqual(oneInvoice);
+      expect(paid, "the first pass sent the card payment once").toEqual(cardPayment);
+      const failed = await fullRow(invoiceRow);
+      expect(failed.status).toBe("FAILED");
+      expect(failed.responsePayload, "the outbox's failure write kept no payment on the row").not.toHaveProperty("payment");
+      expect(await links(paymentId, "INVOICE_PAYMENT")).toEqual([]);
+      const { xeroInvoiceId: invoiceId } = await prisma.payment.findUniqueOrThrow({ where: { id: paymentId }, select: { xeroInvoiceId: true } });
+      expect(await prisma.memberMoneyExportManifest.findMany({ where: { documentRole: "CAPTURE_RECEIPT", providerInvoiceId: paid[0]!.paymentID }, select: { frozenMapping: true } }))
+        .toEqual([{ frozenMapping: expect.objectContaining({ invoiceId }) }]);
+
+      // The officer's Retry: no second invoice and no second card payment (it would be refused here).
+      refuse.set("createPayment", await breakerRefusal());
+      expect(await officerRetry(invoiceRow, names.officerId)).toMatchObject({ succeeded: 1, failed: 0 });
+      expect(refuse.size, "the retry reached for a second card payment").toBe(1);
+      expect(sent).toEqual(oneInvoice);
+      expect(paid, "no second card payment").toEqual(cardPayment);
+      expect((await fullRow(invoiceRow)).status).toBe("SUCCEEDED");
+      const cardPaymentLink = [{ xeroObjectId: paid[0]!.paymentID, metadata: { invoiceId, amount: (PRICE - CREDIT) / 100 } }];
+      expect(await links(paymentId, "INVOICE_PAYMENT")).toEqual(cardPaymentLink);
+
+      // A further Retry of the row (marked FAILED again by hand) adds none.
+      refuse.clear();
+      await prisma.xeroSyncOperation.update({ where: { id: invoiceRow }, data: { status: "FAILED", completedAt: null } });
+      expect(await officerRetry(invoiceRow, names.officerId)).toMatchObject({ succeeded: 1, failed: 0 });
+      expect(paid, "no second card payment").toEqual(cardPayment);
+      expect(await links(paymentId, "INVOICE_PAYMENT")).toEqual(cardPaymentLink);
+    });
+
     it("a group settlement invoice refused by the breaker after its handler saved the invoice goes back PENDING with its queued request, and the next pass sends it once", async () => {
       const { g, groupRow, role: declared } = await queuedGroupSettlementInvoice(prisma, names, PREFIX, `g${++sequence}`);
       role = declared;

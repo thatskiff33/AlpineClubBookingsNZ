@@ -95,6 +95,8 @@ files=(
   src/lib/__tests__/refund-note-manifest-race.realdb.test.ts
   # #5721: a booking invoice replayed after a refused allocation links the card payment its first run sent, once.
   src/lib/__tests__/xero-cooldown-giveback-queued-request.realdb.test.ts
+  # #5721: the replay's create-only link write keeps a link already recorded, and racing writers leave one row.
+  src/lib/__tests__/xero-object-link-create-only.realdb.test.ts
 )
 # An explicit report plus the existing validator rejects green describe.skip.
 pnpm exec vitest run --maxWorkers=1 --reporter=json --outputFile="$race_dir/report.json" "${files[@]}"
