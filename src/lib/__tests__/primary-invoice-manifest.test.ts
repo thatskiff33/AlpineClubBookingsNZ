@@ -52,6 +52,7 @@ const stayLeg = { account: "BOOKING_REVENUE", chargeIdentity: STAY, side: "CREDI
 const combinedCover = { account: "BOOKING_REVENUE", chargeIdentity: STAY, documentRole: "COMBINED_GROUP_INVOICE",
   manifest: { settlementId: "settle-1", providerInvoiceId: "inv-group" } };
 const uniqueError = () => new Prisma.PrismaClientKnownRequestError("unique", { code: "P2002", clientVersion: "test" });
+const createRow = (xeroObjectId: string) => ({ requestPayload: { invoices: [{ lineItems: sanitizeForJson(lines), lineAmountTypes: "Inclusive" }] }, xeroObjectId });
 
 /** Committed manifests by key; a transaction's writes are kept only when it commits. */
 let committed = new Map<string, Record<string, unknown>>();
@@ -159,12 +160,21 @@ describe("recordPrimaryInvoiceManifest against live combined cover (#5478)", () 
   });
 
   it("covers through its successor when the combined cover is released between its conflict and its step 2", async () => {
+    mocks.tx.xeroSyncOperation.findMany.mockResolvedValue([createRow("inv-a")]);
     mocks.tx.memberMoneyExportCoverage.findMany.mockResolvedValueOnce([combinedCover]).mockResolvedValue([]);
     mocks.tx.memberMoneyExportCoverage.findFirst.mockResolvedValue({ coverageGeneration: 0 });
     await recordPrimaryInvoiceManifest(replay, "inv-a");
     expect(committed.get(KEY)).toMatchObject({ outcome: "CONFLICT", reason: "ALREADY_COVERED" });
     expect(committed.get(SUCCESSOR_KEY)).toMatchObject({ outcome: "COVERED", reason: null, providerInvoiceId: "inv-a", lineTotalCents: 9000 });
     expect(coverageWrites).toEqual([[expect.objectContaining({ manifestId: committed.get(SUCCESSOR_KEY)!.id, coverageGeneration: 1 })]]);
+  });
+
+  it("keeps the conflict if cover ends before the primary CREATE has stored its invoice", async () => {
+    mocks.tx.memberMoneyExportCoverage.findMany.mockResolvedValueOnce([combinedCover]).mockResolvedValue([]);
+    await recordPrimaryInvoiceManifest(replay, "inv-a");
+    expect(committed.get(KEY)).toMatchObject({ outcome: "CONFLICT", reason: "ALREADY_COVERED" });
+    expect(committed.has(SUCCESSOR_KEY)).toBe(false);
+    expect(coverageWrites).toEqual([]);
   });
 });
 
@@ -176,7 +186,6 @@ describe("coverPrimaryConflictAfterRelease (#5478)", () => {
     mocks.tx.memberMoneyExportCoverage.findMany.mockResolvedValue([]);
     mocks.tx.memberMoneyExportCoverage.findFirst.mockResolvedValue({ coverageGeneration: 0 });
   };
-  const createRow = (xeroObjectId: string) => ({ requestPayload: { invoices: [{ lineItems: sanitizeForJson(lines), lineAmountTypes: "Inclusive" }] }, xeroObjectId });
 
   it("re-plans from the CREATE operation naming the conflict's invoice and covers at the next generation", async () => {
     await conflictRecorded();
@@ -218,6 +227,7 @@ describe("coverPrimaryConflictAfterRelease (#5478)", () => {
 
 describe("recordPrimaryInvoiceUpdateManifest on a primary covered after release (#5478)", () => {
   it("stands on the conflict's successor", async () => {
+    mocks.tx.xeroSyncOperation.findMany.mockResolvedValue([createRow("inv-a")]);
     mocks.tx.memberMoneyExportCoverage.findMany.mockResolvedValueOnce([combinedCover]).mockResolvedValue([]);
     await recordPrimaryInvoiceManifest(replay, "inv-a");
     await recordPrimaryInvoiceUpdateManifest({
@@ -243,15 +253,14 @@ describe("recordPrimaryInvoiceUpdateManifest on a primary covered after release 
 
 describe("sweepCoverablePrimaryConflicts (#5478)", () => {
   const statement = (call: unknown[]) => Prisma.sql(call[0] as TemplateStringsArray, ...call.slice(1));
-  const createRow = { requestPayload: { invoices: [{ lineItems: sanitizeForJson(lines), lineAmountTypes: "Inclusive" }] } };
 
   it("covers a conflict whose blocking cover a crash or an old-colour release left released without a retry", async () => {
+    mocks.tx.xeroSyncOperation.findMany.mockResolvedValue([createRow("inv-a")]);
     // Steps 1 and 2 of the recorder saw the cover live; it is released after, and no retry ran.
     mocks.tx.memberMoneyExportCoverage.findMany.mockResolvedValueOnce([combinedCover]).mockResolvedValueOnce([combinedCover]).mockResolvedValue([]);
     mocks.tx.memberMoneyExportCoverage.findFirst.mockResolvedValue({ coverageGeneration: 0 });
     await recordPrimaryInvoiceManifest(replay, "inv-a");
     expect(committed.has(SUCCESSOR_KEY)).toBe(false);
-    mocks.tx.xeroSyncOperation.findMany.mockResolvedValue([createRow]);
     mocks.$queryRaw.mockResolvedValueOnce([{ id: "primary-a", bookingId: BOOKING }]);
     await expect(sweepCoverablePrimaryConflicts()).resolves.toEqual({ checked: 1, covered: 1, truncated: false, failed: false });
     expect(committed.get(SUCCESSOR_KEY)).toMatchObject({ outcome: "COVERED", providerInvoiceId: "inv-a" });
