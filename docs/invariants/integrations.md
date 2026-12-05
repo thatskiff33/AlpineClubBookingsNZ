@@ -856,8 +856,10 @@ worker reads the stored row. A redacted key reaches it as `"[REDACTED]"`.
   `xero-booking-invoice-outcome.ts`. An older row, its email keys blanked,
   reads as no email fault only where its payment leg ran. Since #5718 the group
   and subscription invoices store theirs there too, and
-  `xero-stored-completion-key-census.test.ts` fails on any completion key in
-  `src/lib` the redactor blanks, unless listed with its reason.
+  `xero-stored-completion-key-census.test.ts` fails on a completion key
+  spelled in `src/lib` source that the redactor blanks, unless listed with its
+  reason. It cannot see keys from a provider response, a method call or a
+  later mutation (its header lists these).
 
 Pinned by `xero-operation-outbox.test.ts`: every queue type's stored payload
 must reach its handler with the same arguments as the payload it was queued
