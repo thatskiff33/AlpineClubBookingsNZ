@@ -1104,6 +1104,8 @@ describe("resolveManualRefundTask", () => {
         scope: "hand-back", id: "task-1", part: expect.objectContaining({ amountCents: "open" }), reason: expect.stringMatching(/raised in error/),
       }));
       expect(mocks.manualRefundTaskUpdateMany.mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(withdrawRefundObligation).mock.invocationCallOrder[0]!);
+      // lock(1), booking row, then its Payment row before the claim, for every kind (an appeal's part took none before #5355).
+      expect(mocks.lockPaymentForRefundedTotal.mock.invocationCallOrder[0]).toBeLessThan(mocks.manualRefundTaskUpdateMany.mock.invocationCallOrder[0]!);
       expect(vi.mocked(postHandBackCloseOut)).not.toHaveBeenCalled();
     });
 
