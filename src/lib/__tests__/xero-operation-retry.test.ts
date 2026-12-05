@@ -225,12 +225,12 @@ import {
   REPAIR_RESET_NOT_CLOSED_MESSAGE,
   retryAbandonedItsClaim,
   retryXeroSyncOperation,
-  SUBSCRIPTION_INVOICE_NOT_EMAILED_REASON,
   XeroOperationNotReplayableError,
   XeroOperationResolvedInXeroError,
   XeroOperationRetryError,
 } from "@/lib/xero-operation-retry";
 import { RESOLVED_IN_XERO_RETRY_REASON } from "@/lib/xero-operation-resolution";
+import { SUBSCRIPTION_INVOICE_NOT_EMAILED_REASON } from "@/lib/xero-partial-invoice-retry";
 import {
   storedSubscriptionInvoiceSendOutcome,
   storedXeroInvoiceSendOutcome,

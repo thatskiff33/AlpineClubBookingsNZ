@@ -272,6 +272,10 @@ export function storedXeroInvoiceSendSkipped(skipped = true) {
   return { invoiceSendSkipped: skipped };
 }
 
+/**
+ * A group settlement invoice its workflow abandoned before the email step, as
+ * it is stored (#5718): skipped, with the reason it never got that far.
+ */
 export function storedXeroInvoiceAbandonedBeforeSend() {
   return { abandonedBeforeInvoiceSend: true, ...storedXeroInvoiceSendSkipped() };
 }
