@@ -15,6 +15,8 @@ import { CLUB_FORMAT_TEST } from "./club-format-fixture";
 import { assertNoForeignPendingXeroOperations } from "./race-harness-outbox-guard";
 
 export type SentDocument = { operation: "createInvoices" | "createCreditNotes"; cents: number };
+/** A payment the fake Xero recorded, and the id it answered with. */
+export type SentPayment = { operation: "createPayment" | "createPayments"; cents: number; paymentID: string };
 
 /** Xero's ids, unique across a run as Xero's own are. */
 let documents = 0;
@@ -26,10 +28,11 @@ const linesCents = (lines: Lines) => lines.reduce((sum, line) => sum + Math.roun
  * The real senders against a fake Xero: the client, the invoiced party's
  * contact, the contact-repair wrapper and the refund settlement are stood in
  * for, and each create records what it was sent. `refuse` maps a create to the
- * error `callXeroApi` raises for it, once, before any call. Returns the undo of
- * its own stand-ins, for a suite that cannot restore every mock.
+ * error `callXeroApi` raises for it, once, before any call. `paid`, when given,
+ * records each payment sent. Returns the undo of its own stand-ins, for a suite
+ * that cannot restore every mock.
  */
-export async function fakeXero(prefix: string, sent: SentDocument[], refuse: Map<string, () => Error>): Promise<() => void> {
+export async function fakeXero(prefix: string, sent: SentDocument[], refuse: Map<string, () => Error>, paid: SentPayment[] = []): Promise<() => void> {
   const apiClient = await import("@/lib/xero-api-client");
   const contacts = await import("@/lib/xero-contacts");
   const invoicedParty = await import("@/lib/organisation-xero-contacts");
@@ -53,8 +56,16 @@ export async function fakeXero(prefix: string, sent: SentDocument[], refuse: Map
       if (!invoice) throw new Error(`The fake Xero holds no invoice ${invoiceId}`);
       return { body: { invoices: [invoice] } };
     },
-    createPayment: async () => ({ body: { payments: [{ paymentID: `${prefix}xero-payment-${++documents}` }] } }),
-    createPayments: async () => ({ body: { payments: [{ paymentID: `${prefix}xero-payment-${++documents}` }] } }),
+    createPayment: async (_tenant: string, body: { amount?: number }) => {
+      const paymentID = `${prefix}xero-payment-${++documents}`;
+      paid.push({ operation: "createPayment", cents: Math.round((body.amount ?? 0) * 100), paymentID });
+      return { body: { payments: [{ paymentID }] } };
+    },
+    createPayments: async (_tenant: string, body: { payments?: Array<{ amount?: number }> }) => {
+      const paymentID = `${prefix}xero-payment-${++documents}`;
+      paid.push({ operation: "createPayments", cents: Math.round((body.payments?.[0]?.amount ?? 0) * 100), paymentID });
+      return { body: { payments: [{ paymentID }] } };
+    },
     createCreditNotes: async (_tenant: string, body: { creditNotes: Array<{ lineItems: Lines }> }) => {
       const cents = linesCents(body.creditNotes[0]!.lineItems);
       sent.push({ operation: "createCreditNotes", cents });
@@ -118,10 +129,8 @@ export async function runOutboxRow(prisma: PrismaClient, operationId: string, pr
   return processQueuedXeroOutboxOperations({ limit: 1 });
 }
 
-/** A card-paid booking settled through the real settle, and its queued primary invoice row. */
-export async function paidCardBooking(prisma: PrismaClient, names: HistoryNames, bookingId: string, priceCents: number) {
-  await createHistoryBooking(prisma, names, bookingId, { payment: { amountCents: priceCents, source: "STRIPE", intent: `pi_${bookingId}` } });
-  await settleHistoryByCard(bookingId, priceCents);
+/** The settled booking's queued primary invoice row: the settle's own, else one from the real enqueue. */
+async function queuedBookingInvoiceRow(prisma: PrismaClient, bookingId: string) {
   const paymentId = `${bookingId}-payment`;
   const queued = await prisma.xeroSyncOperation.findFirst({
     where: { localModel: "Payment", localId: paymentId, queueType: "BOOKING_INVOICE", status: "PENDING" },
@@ -131,6 +140,32 @@ export async function paidCardBooking(prisma: PrismaClient, names: HistoryNames,
   const { enqueueXeroBookingInvoiceOperation } = await import("@/lib/xero-operation-outbox");
   const enqueued = await enqueueXeroBookingInvoiceOperation(bookingId, { invoiceEmailDelivery: null });
   return { bookingId, paymentId, invoiceRow: enqueued.queueOperationId! };
+}
+
+/** A card-paid booking settled through the real settle, and its queued primary invoice row. */
+export async function paidCardBooking(prisma: PrismaClient, names: HistoryNames, bookingId: string, priceCents: number) {
+  await createHistoryBooking(prisma, names, bookingId, { payment: { amountCents: priceCents, source: "STRIPE", intent: `pi_${bookingId}` } });
+  await settleHistoryByCard(bookingId, priceCents);
+  return queuedBookingInvoiceRow(prisma, bookingId);
+}
+
+/**
+ * A booking part-paid from account credit and the rest by card (#5368): the credit is a lot a Xero credit note
+ * backs, applied by the real writer before the real card settle, so the booking's invoice bills the full price and
+ * the real allocation engine has the note to allocate against it. Returns the queued primary invoice row and the
+ * lot's note.
+ */
+export async function paidCardBookingWithAppliedCredit(prisma: PrismaClient, names: HistoryNames, bookingId: string, priceCents: number, creditCents: number) {
+  const creditNoteId = `${bookingId}-credit-note`;
+  await prisma.memberCredit.create({
+    data: { memberId: names.memberId, amountCents: creditCents, type: "CANCELLATION_REFUND", description: `${bookingId} credit lot`, xeroCreditNoteId: creditNoteId },
+  });
+  await createHistoryBooking(prisma, names, bookingId, { payment: { amountCents: priceCents - creditCents, source: "STRIPE", intent: `pi_${bookingId}` } });
+  const credit = await import("@/lib/member-credit");
+  await prisma.$transaction((tx) => credit.applyCreditToBooking(names.memberId, creditCents, bookingId, tx, CLUB_FORMAT_TEST));
+  await prisma.payment.update({ where: { id: `${bookingId}-payment` }, data: { creditAppliedCents: creditCents } });
+  await settleHistoryByCard(bookingId, priceCents - creditCents);
+  return { ...(await queuedBookingInvoiceRow(prisma, bookingId)), creditNoteId };
 }
 
 /**

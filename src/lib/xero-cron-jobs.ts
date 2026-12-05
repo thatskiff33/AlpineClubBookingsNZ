@@ -44,3 +44,10 @@ export const XERO_CRON_JOB_NAMES = {
   "credit-note-mirror": "xero-credit-note-outside-spend-mirror",
   "cash-credits": "xero-cash-credit-refresh",
 } as const satisfies Record<XeroCronTask, string>;
+
+/**
+ * #5359: the cash-credit refresh's own daily slot, five minutes after the
+ * credit-sync check's 02:45. The scheduler, its Sentry monitor and admin cron
+ * health all read it from here.
+ */
+export const XERO_CASH_CREDIT_REFRESH_CRON_SCHEDULE = "50 2 * * *";
