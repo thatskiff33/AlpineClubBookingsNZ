@@ -138,3 +138,14 @@ export function xeroOffsettingRendering(
   if (untaxed) return taxType ? null : { lineAmountTypes: LineAmountTypes.NoTax };
   return taxType ? { lineAmountTypes: LineAmountTypes.Inclusive, taxType } : null;
 }
+
+/**
+ * The line-amount basis of a member's-own-money receipt (#5527, owner decision
+ * F2): a RECEIVE-OVERPAYMENT that names no sales account and no tax, whatever
+ * the club's treatment. The money sits in Accounts Receivable until the
+ * overpayment is allocated; income and any GST arise on the invoice it is
+ * allocated to, which takes its own rendering from the club's treatment.
+ */
+export function xeroOwnMoneyReceiptTax(): { lineAmountTypes: LineAmountTypes } {
+  return { lineAmountTypes: LineAmountTypes.NoTax };
+}
