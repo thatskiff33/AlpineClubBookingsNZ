@@ -4,7 +4,10 @@
 
 ## Plan Deviation
 
-- None — built to the plan approved on #5478 (owner, 5 Dec 2026). The real-PostgreSQL race case forces the race by holding the combined writer's uncommitted coverage row (the recorder's insert waits on the partial unique index, observed in `pg_stat_activity`) rather than an EXCLUSIVE table lock: the same forced race, but deterministic about which side loses. Not a material deviation.
+- None. Built to the plan approved on #5478 (owner, 5 Dec 2026); three non-material differences (no table, column, money path, provider call or invariant added; `docs/agents/ISSUE_WORKFLOW.md`, "Plan deviation"):
+  - Added `sweepCoverablePrimaryConflicts`, run by the payments cycle inside the existing combined cover sweep. It re-plans every primary ALREADY_COVERED conflict with no successor, so a crash between a combined invoice's release and its retry of the children, or an old-colour release during blue/green overlap, still heals. The plan relied on the release-side retry alone; review found that gap.
+  - `confirmBilledCombinedGroupInvoice` takes the children the plan was built from rather than a separate list of stay-line flags, so the stay-then-fee order is derived once (`combinedLineOrder`) for both the plan and the check. A difference in the number of lines is `STAY_CENTS`.
+  - The real-PostgreSQL race case forces the race by holding the combined writer's uncommitted coverage row (the recorder's insert waits on the partial unique index, observed in `pg_stat_activity`) rather than an EXCLUSIVE table lock: the same forced race, but deterministic about which side loses.
 
 ## Concurrency And Lock Impact
 
