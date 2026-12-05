@@ -20,7 +20,8 @@ import { afterAll, beforeEach, expect } from "vitest";
 
 import { XERO_SYNC_ERROR_ALERT_COOLDOWN_KEY } from "../../xero-sync-error-alert-key";
 import { assertSafeRaceDbUrl } from "./race-db-url";
-import { isRealdbTestFile, type RealdbLockClient } from "./realdb-file-serialisation";
+import type { RealdbLockClient } from "./realdb-file-serialisation";
+import { isRealdbTestFile } from "./realdb-timeouts";
 
 /** The `AlertCooldown` keys shared by every test, cleared before each one. */
 export const REALDB_GLOBAL_ALERT_KEYS: readonly string[] = [XERO_SYNC_ERROR_ALERT_COOLDOWN_KEY];
