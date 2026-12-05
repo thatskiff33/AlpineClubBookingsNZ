@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Invoice, LineAmountTypes } from "xero-node";
+import { REDACTED_SECRET } from "@/lib/redact-sensitive-json";
 
 const mocks = vi.hoisted(() => ({
   chargeFind: vi.fn(),
@@ -188,13 +189,13 @@ describe("subscription invoice delivery behavior", () => {
     mocks.chargeFind
       .mockResolvedValueOnce(charge())
       .mockResolvedValueOnce(charge({ xeroInvoiceId: "invoice-1", xeroInvoiceNumber: "INV-1", invoicePersistedAt: new Date("2026-07-13T00:00:00.000Z") }));
-    mocks.emailInvoice.mockRejectedValueOnce(new Error("mail unavailable")).mockResolvedValueOnce({ body: { sent: true } });
+    mocks.emailInvoice.mockRejectedValueOnce(new Error("mail unavailable")).mockResolvedValueOnce({ body: { sent: true, email: "member@example.test" } });
 
     await createXeroMembershipSubscriptionInvoice({ chargeId: "charge-1", syncOperation: xeroClaim("op-1") });
     expect(storedCompletion()).toMatchObject({ invoiceSendAccepted: false, invoiceSendError: "mail unavailable" });
 
     await createXeroMembershipSubscriptionInvoice({ chargeId: "charge-1", syncOperation: xeroClaim("op-2") });
-    expect(storedCompletion()).toMatchObject({ invoiceSendAccepted: true, invoiceSendResponse: { sent: true }, invoiceSendError: null });
+    expect(storedCompletion()).toMatchObject({ invoiceSendAccepted: true, invoiceSendResponse: { sent: true, email: REDACTED_SECRET }, invoiceSendError: null });
   });
 
   // #3971: a FAILED row retried from Xero Operations can be claimed after

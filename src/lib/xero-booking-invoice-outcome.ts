@@ -272,6 +272,10 @@ export function storedXeroInvoiceSendSkipped(skipped = true) {
   return { invoiceSendSkipped: skipped };
 }
 
+export function storedXeroInvoiceAbandonedBeforeSend() {
+  return { abandonedBeforeInvoiceSend: true, ...storedXeroInvoiceSendSkipped() };
+}
+
 /** A key the email leg is stored under, for a module that reads one off a payload not yet stored. */
 export type StoredXeroInvoiceSendKey = Exclude<
   keyof ReturnType<typeof storedXeroInvoiceSendOutcome>,
