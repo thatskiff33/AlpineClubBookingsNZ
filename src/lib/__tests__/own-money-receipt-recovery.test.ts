@@ -33,7 +33,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/lib/prisma", () => ({ prisma: new Proxy({}, { get: (_target, key) => mocks.client[key as string] }) }));
 vi.mock("@/lib/member-credit", () => ({ lockMemberCreditLedger: mocks.lock }));
 vi.mock("@/lib/xero-own-money-overpayment", () => ({ assertNoLiveOwnMoneyReceipts: mocks.assertNoLive, createOwnMoneyOverpayment: mocks.send }));
-vi.mock("@/lib/xero-sync", async (importOriginal) => ({ ...await importOriginal<typeof import("@/lib/xero-sync")>(), failXeroSyncOperation: mocks.fail }));
+vi.mock("@/lib/xero-sync", async (importOriginal) => ({ ...((await importOriginal()) as typeof import("@/lib/xero-sync")), failXeroSyncOperation: mocks.fail }));
 vi.mock("@/lib/xero-applied-credit-lots", () => ({ loadFreeCreditLots: mocks.freeLots }));
 vi.mock("@/lib/xero-credit-note-spent-outside-flag", () => ({ engineDrawCentsByMember: mocks.toDraw }));
 

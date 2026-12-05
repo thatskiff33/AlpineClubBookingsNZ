@@ -4,7 +4,7 @@ import { matchesWhere } from "./support/prisma-where";
 
 const mocks = vi.hoisted(() => ({ startOperation: vi.fn() }));
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
-vi.mock("@/lib/xero-sync", async (importOriginal) => ({ ...await importOriginal<typeof import("@/lib/xero-sync")>(), startXeroSyncOperation: mocks.startOperation }));
+vi.mock("@/lib/xero-sync", async (importOriginal) => ({ ...((await importOriginal()) as typeof import("@/lib/xero-sync")), startXeroSyncOperation: mocks.startOperation }));
 
 import {
   assertNoIdenticalPendingReceiptRequest,

@@ -1,5 +1,6 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
+import { matchesWhere } from "./support/prisma-where";
 
 // ── Mock Prisma ─────────────────────────────────────────────────────────────
 
@@ -29,6 +30,8 @@ const prismaMock = {
   },
   auditLog: {
     create: vi.fn(),
+    // #5527: the request queue reads a withdrawal from its audit row.
+    findMany: vi.fn(async () => []),
   },
   adminCreditAdjustmentRequest: {
     create: vi.fn(),
@@ -2241,5 +2244,118 @@ describe("converting a Xero overpayment into credit", () => {
     prismaMock.member.findUnique.mockResolvedValue({ xeroContactId: "contact-1" });
     await expect(createAdminAdjustmentRequest("member-1", 5_001, "Overpaid", "admin-1", "7d2f3c1e-8d2a-4c11-9f0e-2a3b4c5d6e7f", { xeroCashCreditId: "cash-row" }))
       .rejects.toThrow(/Only \$50\.00/);
+  });
+});
+
+describe("the officer screens show where each own-money receipt stands (#5527)", () => {
+  type Row = Record<string, unknown>;
+  const pick = (rows: Row[], where: unknown) => rows.filter((row) => matchesWhere(row, where as Record<string, unknown>));
+  /** Credit rows as the receipt readers filter them: a receipt lot names its request's account. */
+  const credit = (id: string, memberId: string, receiptAccount: string | null, xeroCashCreditId: string | null = null, amountCents = 30_000): Row => ({
+    id, memberId, amountCents, xeroCashCreditId, type: "ADMIN_ADJUSTMENT", description: `credit ${id}`,
+    approvalRequest: receiptAccount ? { ownMoneyReceiptAccount: receiptAccount, createdAt: null, reviewedAt: null } : null,
+  });
+  const receiptOperation = (localId: string, status: string): Row => ({ localModel: "MemberCredit", localId, queueType: "OWN_MONEY_OVERPAYMENT", status });
+  const request = (id: string, status: string, receiptAccount: string | null, approvedCreditId: string | null = null): Row => ({
+    id, memberId: "member-1", amountCents: 30_000, status, ownMoneyReceiptAccount: receiptAccount, grantAccount: receiptAccount ? "MEMBER_OWN_MONEY" : "GOODWILL",
+    approvedCredit: approvedCreditId ? { id: approvedCreditId } : null,
+  });
+  const openOverpayment = {
+    id: "doc-1", xeroDocumentId: "overpayment-1", kind: "OVERPAYMENT", documentDate: null, totalCents: 10_000, remainingCents: 10_000,
+    currencyCode: CLUB_FORMAT_TEST.currencyCode, appReceiptMemberCreditId: null, backedCredits: [],
+  };
+  let credits: Row[];
+  let operations: Row[];
+  let audits: Row[];
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    credits = [
+      credit("lot-recorded", "member-1", "MEMBER_RECEIPTS_BANK", "cash-1"),
+      credit("lot-failed", "member-1", "STRIPE_BANK"),
+      credit("lot-waiting", "member-1", "MEMBER_RECEIPTS_BANK"),
+      credit("lot-goodwill", "member-1", null),
+    ];
+    operations = [receiptOperation("lot-failed", "FAILED"), receiptOperation("lot-waiting", "PENDING")];
+    audits = [
+      { action: "member.credit.receipt.withdraw", metadata: { approvalRequestId: "r-withdrawn" } },
+      { action: "member.credit.receipt.record_again", metadata: { approvalRequestId: "r-unlinked" } },
+      { action: "member.credit.receipt.withdraw", metadata: { approvalRequestId: "r-not-listed" } },
+    ];
+    prismaMock.memberCredit.findMany.mockImplementation(async (args: any) => (args?.include ? credits : pick(credits, args?.where)));
+    prismaMock.xeroSyncOperation.findMany.mockImplementation(async (args: any) => pick(operations, args?.where));
+    prismaMock.auditLog.findMany.mockImplementation(async (args: any) => pick(audits, args?.where));
+    prismaMock.member.findUnique.mockResolvedValue({ xeroContactId: "contact-1" });
+    prismaMock.xeroCashCredit.findMany.mockResolvedValue([openOverpayment]);
+  });
+
+  afterEach(() => {
+    prismaMock.memberCredit.findMany.mockResolvedValue([]);
+    prismaMock.xeroSyncOperation.findMany.mockResolvedValue([]);
+    prismaMock.auditLog.findMany.mockImplementation(async () => []);
+    prismaMock.xeroCashCredit.findMany.mockImplementation(async () => []);
+    prismaMock.adminCreditAdjustmentRequest.findMany.mockReset();
+  });
+
+  it("gives each approved receipt credit its Xero status, and other credit none", async () => {
+    prismaMock.adminCreditAdjustmentRequest.findMany.mockResolvedValue([
+      request("r-recorded", "APPROVED", "MEMBER_RECEIPTS_BANK", "lot-recorded"),
+      request("r-failed", "APPROVED", "STRIPE_BANK", "lot-failed"),
+      request("r-waiting", "APPROVED", "MEMBER_RECEIPTS_BANK", "lot-waiting"),
+      request("r-goodwill", "APPROVED", null, "lot-goodwill"),
+    ]);
+    const { getAdminAdjustmentRequests } = await import("@/lib/member-credit");
+    const listed = await getAdminAdjustmentRequests("ALL");
+    expect(listed.map((row) => [row.id, row.approvedCredit?.receiptStatus])).toEqual([
+      ["r-recorded", "RECORDED"], ["r-failed", "NEEDS_FINANCE"], ["r-waiting", "WAITING"], ["r-goodwill", null],
+    ]);
+    expect(listed.every((row) => row.receiptWithdrawn === false && row.ownMoneyDocumentNotice === null)).toBe(true);
+    // Nothing is unlinked, so no audit row is read.
+    expect(prismaMock.auditLog.findMany).not.toHaveBeenCalled();
+    expect(prismaMock.adminCreditAdjustmentRequest.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: undefined }));
+  });
+
+  it("reads a request whose credit was withdrawn from the withdrawal's audit row, and only that one", async () => {
+    prismaMock.adminCreditAdjustmentRequest.findMany.mockResolvedValue([
+      request("r-withdrawn", "APPROVED", "MEMBER_RECEIPTS_BANK"),
+      request("r-unlinked", "APPROVED", "STRIPE_BANK"),
+      request("r-rejected", "REJECTED", "MEMBER_RECEIPTS_BANK"),
+    ]);
+    audits.push({ action: "member.credit.receipt.withdraw", metadata: null });
+    const { getAdminAdjustmentRequests } = await import("@/lib/member-credit");
+    const listed = await getAdminAdjustmentRequests("ALL");
+    expect(listed.map((row) => [row.id, row.receiptWithdrawn, row.approvedCredit])).toEqual([
+      ["r-withdrawn", true, null], ["r-unlinked", false, null], ["r-rejected", false, null],
+    ]);
+    // Only the approved, unlinked receipt requests are looked up.
+    const where = prismaMock.auditLog.findMany.mock.calls[0]![0].where;
+    expect(where.OR).toEqual([
+      { metadata: { path: ["approvalRequestId"], equals: "r-withdrawn" } },
+      { metadata: { path: ["approvalRequestId"], equals: "r-unlinked" } },
+    ]);
+  });
+
+  it("shows today's Xero documents for a receipt request still waiting for approval, and none for a goodwill one", async () => {
+    prismaMock.adminCreditAdjustmentRequest.findMany.mockResolvedValue([
+      request("r-pending", "PENDING", "MEMBER_RECEIPTS_BANK"),
+      request("r-pending-goodwill", "PENDING", null),
+    ]);
+    const { getAdminAdjustmentRequests } = await import("@/lib/member-credit");
+    const [receipt, goodwill] = await getAdminAdjustmentRequests();
+    expect(prismaMock.adminCreditAdjustmentRequest.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { status: "PENDING" } }));
+    expect(receipt!.ownMoneyDocumentNotice?.documents).toEqual([
+      { id: "doc-1", xeroDocumentId: "overpayment-1", kind: "OVERPAYMENT", documentDate: null, totalCents: 10_000, remainingCents: 10_000, currencyCode: CLUB_FORMAT_TEST.currencyCode, convertedCents: 0 },
+    ]);
+    expect(receipt!.ownMoneyDocumentNotice?.snapshot).toMatch(/^[0-9a-f]{64}$/);
+    expect(goodwill!.ownMoneyDocumentNotice).toBeNull();
+  });
+
+  it("gives each row of a member's credit history its receipt status, keeping the row as read", async () => {
+    const { getAdminMemberCreditHistory } = await import("@/lib/member-credit");
+    const history = await getAdminMemberCreditHistory("member-1");
+    expect(history.map((row) => [row.id, row.amountCents, row.receiptStatus])).toEqual([
+      ["lot-recorded", 30_000, "RECORDED"], ["lot-failed", 30_000, "NEEDS_FINANCE"], ["lot-waiting", 30_000, "WAITING"], ["lot-goodwill", 30_000, null],
+    ]);
+    expect(prismaMock.memberCredit.findMany.mock.calls[0]![0]).toMatchObject({ where: { memberId: "member-1" }, orderBy: { createdAt: "desc" } });
   });
 });
