@@ -1,5 +1,6 @@
 import type { LineItem } from "xero-node";
 import { providerAmountToCents } from "@/lib/money-provider-amount";
+import { invoiceLineItemsTotalCents } from "@/lib/xero-modification-line-items";
 
 /** One line whose tax Xero holds differently from the tax the app sent (#5208). */
 export interface XeroLineTaxMismatch {
@@ -30,6 +31,27 @@ export function lineTaxMismatches(sent: ReadonlyArray<LineItem>, returned: Reado
 /** Whether two requests carry the same tax on every line: the same lines, each with the same `taxAmount` cents or none. */
 export function lineTaxAmountsMatch(a: ReadonlyArray<LineItem>, b: ReadonlyArray<LineItem>): boolean {
   return a.length === b.length && a.every((line, index) => providerAmountToCents(line.taxAmount) === providerAmountToCents(b[index]!.taxAmount));
+}
+
+/**
+ * #5473: whether an earlier attempt under the same idempotency key, one that may
+ * have raised the document (`readEarlierSentLines`), billed what this attempt
+ * bills and sent other line tax. Xero answers a replayed create with the
+ * document the first request raised, so its reply may then hold that attempt's
+ * tax, not this one's. An earlier attempt billing another total (a restated
+ * amount) is another document and never explains this reply. The one test both
+ * the safeguard (which then records no mismatch) and a slice document's
+ * manifest (which then records the earlier attempt's lines) apply.
+ */
+export function earlierAttemptSentOtherLineTax(earlierSent: ReadonlyArray<ReadonlyArray<LineItem>>, sent: ReadonlyArray<LineItem>): boolean {
+  const sentCents = invoiceLineItemsTotalCents(sent);
+  return earlierSent.some((earlier) => invoiceLineItemsTotalCents(earlier) === sentCents && !lineTaxAmountsMatch(earlier, sent));
+}
+
+/** Whether Xero's reply carries the lines sent, each billing the same cents. */
+export function billsTheSameLines(sent: ReadonlyArray<LineItem>, returned: ReadonlyArray<LineItem>): boolean {
+  return sent.length === returned.length
+    && sent.every((line, index) => invoiceLineItemsTotalCents([line]) === invoiceLineItemsTotalCents([returned[index]!]));
 }
 
 const isWholeCents = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value);

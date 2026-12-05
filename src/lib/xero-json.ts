@@ -62,14 +62,37 @@ export function storedInvoiceRequestLines(
 }
 
 /**
+ * #5473 (`INV-SSOT`): the lines a credit-note operation sent, read from its
+ * stored request (`requestPayload.creditNotes[0].lineItems`) as stored, or null
+ * where the row stores none. The credit-note twin of `storedInvoiceRequestLines`.
+ */
+export function storedCreditNoteRequestLines(requestPayload: unknown): LineItem[] | null {
+  const notes = asRecord(requestPayload)?.creditNotes;
+  const lines = Array.isArray(notes) ? asRecord(notes[0])?.lineItems : undefined;
+  return Array.isArray(lines) ? (lines as LineItem[]) : null;
+}
+
+/**
  * #3953 round 9: whether a Xero operation's stored response names an invoice
  * Xero made (any `InvoiceID`-like key holding an id, nested up to six deep) -
  * then the row is not unsent. #4494 reads it for a gap invoice too.
  */
-export function responseNamesXeroInvoice(value: unknown, depth = 0): boolean {
+export function responseNamesXeroInvoice(value: unknown): boolean {
+  return responseNamesKey(value, /^(xero)?invoice_?id$/i, 0);
+}
+
+/**
+ * #5473: whether a stored response names an invoice or a credit note Xero
+ * made, read as `responseNamesXeroInvoice` reads an invoice.
+ */
+export function responseNamesXeroDocument(value: unknown): boolean {
+  return responseNamesKey(value, /^(xero)?(invoice|credit_?note)_?id$/i, 0);
+}
+
+function responseNamesKey(value: unknown, idKey: RegExp, depth: number): boolean {
   if (depth > 6 || value === null || typeof value !== "object") return false;
-  if (Array.isArray(value)) return value.some((entry) => responseNamesXeroInvoice(entry, depth + 1));
+  if (Array.isArray(value)) return value.some((entry) => responseNamesKey(entry, idKey, depth + 1));
   return Object.entries(value as Record<string, unknown>).some(([key, entry]) =>
-    /^(xero)?invoice_?id$/i.test(key) ? typeof entry === "string" && entry.length > 0 : responseNamesXeroInvoice(entry, depth + 1),
+    idKey.test(key) ? typeof entry === "string" && entry.length > 0 : responseNamesKey(entry, idKey, depth + 1),
   );
 }

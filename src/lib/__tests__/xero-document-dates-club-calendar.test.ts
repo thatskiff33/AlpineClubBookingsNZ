@@ -101,6 +101,8 @@ vi.mock("@/lib/prisma", () => ({
     // #3635: the refund note names a kept late capture's own invoice first;
     // these bookings have none.
     manualRefundTask: { findMany: async () => [] },
+    // #5473: the GST overrides are on; nothing has paused them.
+    xeroTaxOverrideMismatch: { findFirst: async () => null },
     payment: { findUnique: mocks.paymentFindUnique, update: mocks.paymentUpdate },
     booking: {
       findUnique: mocks.bookingFindUnique,

@@ -1,24 +1,35 @@
-import { Prisma } from "@prisma/client";
+import { Prisma, type MemberMoneyExportDocumentRole } from "@prisma/client";
 import type { LineItem } from "xero-node";
 import { buildStructuredAuditLogCreateArgs } from "@/lib/audit";
 import logger from "@/lib/logger";
 import type { XeroTaxOverrides } from "@/lib/member-money";
 import { prisma } from "@/lib/prisma";
+import { responseNamesXeroDocument, storedCreditNoteRequestLines, storedInvoiceRequestLines } from "@/lib/xero-json";
+import { isXeroTaxOverrideDocumentRole, xeroTaxOverrideDocumentLabel, type XeroTaxOverrideDocumentRole } from "@/lib/xero-tax-override-document";
 import { isPrismaKnownUniqueConstraintError } from "@/lib/prisma-known-errors";
-import { lineTaxAmountsMatch, lineTaxMismatches, parseStoredLineTaxMismatches, type XeroLineTaxMismatch } from "@/lib/xero-line-tax-mismatches";
-import { invoiceLineItemsTotalCents } from "@/lib/xero-modification-line-items";
+import {
+  billsTheSameLines,
+  earlierAttemptSentOtherLineTax,
+  lineTaxMismatches,
+  parseStoredLineTaxMismatches,
+  type XeroLineTaxMismatch,
+} from "@/lib/xero-line-tax-mismatches";
 
 /**
  * THE LIVE SAFEGUARD ON THE JOURNAL'S GST (#5208, owner decisions 18 and 20 Nov
  * 2026). A new primary invoice carries each line's tax from the journal
- * (Option A). Xero documents that a sent `TaxAmount` is kept ("This value can
- * be overriden if the calculated TaxAmount is not correct"), but the app does
- * not take that on trust: after every create and every update of a primary
- * invoice it compares the tax Xero returns with the tax it sent, line by line.
+ * (Option A), and since #5473 so do a supplementary invoice and an edit's
+ * credit note (`XeroTaxOverrideDocumentRole`). Xero documents that a sent
+ * `TaxAmount` is kept ("This value can be overriden if the calculated
+ * TaxAmount is not correct"), but the app does not take that on trust: after
+ * every create of any of the three, and every update of a primary invoice, it
+ * compares the tax Xero returns with the tax it sent, line by line.
  *
  * A difference is recorded as one `XeroTaxOverrideMismatch` row per sync
- * operation, and while any row is uncleared the overrides are PAUSED: new
- * primary invoices go without tax amounts and Xero works the tax out itself.
+ * operation, naming the document's role (`providerInvoiceId` holds a credit
+ * note's id for a note), and while any row is uncleared the overrides are
+ * PAUSED for all three kinds: they go without tax amounts and Xero works the
+ * tax out itself.
  * The app never switches to another option silently; the pause shows on the
  * Finance dashboard, the Xero health page and the Xero finance page until a
  * finance officer checks the invoices and resumes.
@@ -28,11 +39,14 @@ import { invoiceLineItemsTotalCents } from "@/lib/xero-modification-line-items";
  * sync operation; the clear is a status-guarded claim.
  */
 
-/** A flagged invoice, as the finance card and the health surfaces show it. */
+/** A flagged document, as the finance card and the health surfaces show it. */
 export interface XeroTaxOverrideMismatchView {
   id: string;
   createdAt: Date;
   bookingId: string;
+  /** Null on a row written before #5473, or by the release before it: a primary invoice. */
+  documentRole: XeroTaxOverrideDocumentRole | null;
+  /** The Xero invoice's id, or the credit note's for an edit credit note. */
   providerInvoiceId: string;
   invoiceNumber: string | null;
   documentKind: "CREATE" | "UPDATE";
@@ -40,7 +54,8 @@ export interface XeroTaxOverrideMismatchView {
 }
 
 /**
- * Whether new primary invoices carry the journal's tax. Read OUTSIDE any
+ * Whether new primary invoices, supplementary invoices and edit credit notes
+ * carry the journal's tax. Read OUTSIDE any
  * transaction, once per outbox run as it builds its lines (`INV-LOCK-004`).
  * A read that fails throws, and the invoice is not sent this run.
  */
@@ -49,7 +64,7 @@ export async function readXeroTaxOverridePause(): Promise<XeroTaxOverrides> {
   return open ? "PAUSED" : "ON";
 }
 
-/** How many flagged invoices hold the pause; zero when the overrides are on. */
+/** How many flagged documents hold the pause; zero when the overrides are on. */
 export async function countOpenXeroTaxOverrideMismatches(): Promise<number> {
   return prisma.xeroTaxOverrideMismatch.count({ where: { clearedAt: null } });
 }
@@ -60,9 +75,9 @@ export async function countOpenXeroTaxOverrideMismatches(): Promise<number> {
  */
 export function xeroTaxOverridePauseProblem(openCount: number): string | null {
   if (openCount <= 0) return null;
-  const invoices = openCount === 1 ? "1 invoice" : `${openCount} invoices`;
-  return `Xero changed the GST on ${invoices} after the app sent it. Until someone in finance checks them and resumes, `
-    + "new invoices go to Xero without the club's own GST figures and Xero works the GST out itself.";
+  const documents = openCount === 1 ? "1 invoice or credit note" : `${openCount} invoices and credit notes`;
+  return `Xero changed the GST on ${documents} after the app sent it. Until someone in finance checks them and resumes, `
+    + "new invoices and credit notes go to Xero without the club's own GST figures and Xero works the GST out itself.";
 }
 
 /** The uncleared mismatches, oldest first: what the pause is made of. */
@@ -70,9 +85,44 @@ export async function listOpenXeroTaxOverrideMismatches(): Promise<XeroTaxOverri
   const rows = await prisma.xeroTaxOverrideMismatch.findMany({
     where: { clearedAt: null },
     orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-    select: { id: true, createdAt: true, bookingId: true, providerInvoiceId: true, invoiceNumber: true, documentKind: true, lines: true },
+    select: { id: true, createdAt: true, bookingId: true, documentRole: true, providerInvoiceId: true, invoiceNumber: true, documentKind: true, lines: true },
   });
-  return rows.map((row) => ({ ...row, lines: parseStoredLineTaxMismatches(row.lines) }));
+  return rows.map((row) => ({ ...row, documentRole: asTaxOverrideRole(row.documentRole), lines: parseStoredLineTaxMismatches(row.lines) }));
+}
+
+/** A stored role, kept only when it is one the safeguard writes; anything else reads as the primary invoice. */
+function asTaxOverrideRole(role: MemberMoneyExportDocumentRole | null): XeroTaxOverrideDocumentRole | null {
+  return isXeroTaxOverrideDocumentRole(role) ? role : null;
+}
+
+/**
+ * #5208, #5473: the lines each earlier attempt under a document's idempotency
+ * key stored (`invoices[0]` or `creditNotes[0]` of its request), newest first,
+ * read before this attempt stores its own. Xero answers a replayed create with
+ * the document the first request raised, so only an attempt that shows Xero
+ * may have raised one counts: its operation holds the document's id, or its
+ * stored response names one (#5473 review). An attempt refused or lost before
+ * that is not an earlier document, so a difference in Xero's reply is compared
+ * as on a first send. A read failure is logged and reads as no earlier attempt,
+ * the same comparison: the pause can then trip on a replay, never miss a change.
+ */
+export async function readEarlierSentLines(idempotencyKey: string): Promise<LineItem[][]> {
+  try {
+    const operations = await prisma.xeroSyncOperation.findMany({
+      where: { idempotencyKey },
+      select: { requestPayload: true, responsePayload: true, xeroObjectId: true },
+      orderBy: { createdAt: "desc" },
+      take: 20,
+    });
+    return operations.flatMap(({ requestPayload, responsePayload, xeroObjectId }) => {
+      if (!xeroObjectId && !responseNamesXeroDocument(responsePayload)) return [];
+      const lines = storedInvoiceRequestLines(requestPayload).storedLines ?? storedCreditNoteRequestLines(requestPayload);
+      return lines ? [lines] : [];
+    });
+  } catch (error) {
+    logger.error({ err: error, idempotencyKey }, "Could not read the earlier requests under a Xero document's key");
+    return [];
+  }
 }
 
 /**
@@ -90,6 +140,9 @@ export async function listOpenXeroTaxOverrideMismatches(): Promise<XeroTaxOverri
 export async function recordXeroTaxOverrideMismatch(input: {
   xeroSyncOperationId: string;
   bookingId: string;
+  /** Which of the three documents this is (#5473). */
+  documentRole: XeroTaxOverrideDocumentRole;
+  /** The Xero invoice's id, or the credit note's. */
   providerInvoiceId: string;
   invoiceNumber: string | null;
   documentKind: "CREATE" | "UPDATE";
@@ -98,18 +151,19 @@ export async function recordXeroTaxOverrideMismatch(input: {
   /** The lines each earlier attempt under the same idempotency key stored. */
   earlierSent?: ReadonlyArray<ReadonlyArray<LineItem>>;
 }): Promise<void> {
-  if ((input.earlierSent ?? []).some((earlier) => !lineTaxAmountsMatch(earlier, input.sent))) {
+  if (earlierAttemptSentOtherLineTax(input.earlierSent ?? [], input.sent)) {
     logger.info({ bookingId: input.bookingId, xeroSyncOperationId: input.xeroSyncOperationId }, "An earlier attempt sent other line tax, so Xero's reply may be its invoice; GST not compared");
     return;
   }
   if (!billsTheSameLines(input.sent, input.returned)) return;
   const lines = lineTaxMismatches(input.sent, input.returned);
   if (lines.length === 0) return;
-  const { xeroSyncOperationId, bookingId, providerInvoiceId, invoiceNumber, documentKind } = input;
+  const { xeroSyncOperationId, bookingId, documentRole, providerInvoiceId, invoiceNumber, documentKind } = input;
+  const document = xeroTaxOverrideDocumentLabel(documentRole).toLowerCase();
   try {
     await prisma.$transaction(async (tx) => {
       const row = await tx.xeroTaxOverrideMismatch.create({
-        data: { xeroSyncOperationId, bookingId, providerInvoiceId, invoiceNumber, documentKind, lines: lines as unknown as Prisma.InputJsonArray },
+        data: { xeroSyncOperationId, bookingId, documentRole, providerInvoiceId, invoiceNumber, documentKind, lines: lines as unknown as Prisma.InputJsonArray },
         select: { id: true },
       });
       await tx.auditLog.create(
@@ -119,12 +173,12 @@ export async function recordXeroTaxOverrideMismatch(input: {
           category: "xero",
           severity: "important",
           outcome: "failure",
-          summary: `Xero changed the GST on invoice ${invoiceNumber ?? providerInvoiceId}; GST overrides are paused`,
-          metadata: { bookingId, providerInvoiceId, xeroSyncOperationId, documentKind, lines },
+          summary: `Xero changed the GST on ${document} ${invoiceNumber ?? providerInvoiceId}; GST overrides are paused`,
+          metadata: { bookingId, documentRole, providerInvoiceId, xeroSyncOperationId, documentKind, lines },
         }),
       );
     });
-    logger.warn({ bookingId, providerInvoiceId, xeroSyncOperationId, lines }, "Xero changed the GST the app sent on an invoice; GST overrides are paused until finance resumes them");
+    logger.warn({ bookingId, documentRole, providerInvoiceId, xeroSyncOperationId, lines }, `Xero changed the GST the app sent on ${document} ${invoiceNumber ?? providerInvoiceId}; GST overrides are paused until finance resumes them`);
   } catch (error) {
     if (isPrismaKnownUniqueConstraintError(error)) {
       logger.info({ bookingId, providerInvoiceId, xeroSyncOperationId }, "This operation's GST mismatch was already recorded");
@@ -132,12 +186,6 @@ export async function recordXeroTaxOverrideMismatch(input: {
     }
     logger.error({ err: error, bookingId, providerInvoiceId, xeroSyncOperationId, lines }, "Could not record a GST mismatch Xero returned; the GST overrides were NOT paused");
   }
-}
-
-/** Whether Xero's reply carries the lines sent, each billing the same cents. */
-function billsTheSameLines(sent: ReadonlyArray<LineItem>, returned: ReadonlyArray<LineItem>): boolean {
-  return sent.length === returned.length
-    && sent.every((line, index) => invoiceLineItemsTotalCents([line]) === invoiceLineItemsTotalCents([returned[index]!]));
 }
 
 /**
@@ -162,7 +210,7 @@ export async function clearXeroTaxOverridePause(memberId: string, ids: readonly 
           category: "admin",
           severity: "important",
           outcome: "success",
-          summary: `GST overrides resumed: ${count} flagged invoice${count === 1 ? "" : "s"} checked`,
+          summary: `GST overrides resumed: ${count} flagged document${count === 1 ? "" : "s"} checked`,
           metadata: { ids: [...ids], cleared: count, note },
         }),
       );

@@ -434,16 +434,17 @@ export const XERO_LINK_MAINTENANCE_CONNECTION_SHAPE = connectionShapeFor<{
 });
 
 /**
- * The invoices whose GST Xero changed after the app sent it (#5208), each
- * line's sent and Xero cents, and the sentence the screens show while they
- * pause the club's GST overrides. Xero's own invoice id stays behind; the
- * invoice number is what an officer looks up.
+ * The invoices and edit credit notes whose GST Xero changed after the app
+ * sent it (#5208, #5473), which kind each is, each line's sent and Xero cents,
+ * and the sentence the screens show while they pause the club's GST overrides.
+ * Xero's own document id stays behind; the number is what an officer looks up.
  */
 const TAX_OVERRIDE_MISMATCH_FIELDS = {
   invoices: {
     id: true,
     createdAt: true,
     bookingId: true,
+    documentRole: true,
     invoiceNumber: true,
     documentKind: true,
     lines: { index: true, sentCents: true, xeroCents: true },

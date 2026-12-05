@@ -5,9 +5,14 @@ import { prisma } from "../../prisma";
 import logger from "../../logger";
 import { isGiveBackNoteScope, isUnpaidAskBilledOffsetNoteScope } from "../../xero-review-task-key";
 import type { XeroTaxRendering } from "../../xero-tax-rendering";
-import { planModificationCreditNote, type ModificationCreditNoteAnchor, type ModificationCreditNotePlan } from "./modification-credit-note-plan";
+import {
+  planModificationCreditNote,
+  type ModificationCreditNoteAnchor,
+  type ModificationCreditNotePlan,
+  type ModificationCreditNotePlanInput,
+} from "./modification-credit-note-plan";
 import { readItemisedShareSliceEvents, readReviewClosure, readSupplementarySliceEvent } from "./supplementary-invoice-manifest";
-import type { SliceEvent } from "./supplementary-invoice-plan";
+import { confirmBilledSliceDocument, type SliceEvent } from "./supplementary-invoice-plan";
 import { isCoverageRaceLostTwice, retryLostCoverageRace, writeExportManifest } from "./store";
 
 /**
@@ -31,6 +36,12 @@ import { isCoverageRaceLostTwice, retryLostCoverageRace, writeExportManifest } f
  * No advisory lock: the manifest changes no booking status, capacity or
  * settlement money, so it joins neither `pg_advisory_xact_lock(1)` nor the
  * lodge capacity lock (`INV-LOCK-001`); its unique keys are the exclusion.
+ *
+ * #5473: the sender plans before it sends (`planModificationCreditNoteLines`)
+ * and sends the plan's lines, the journal's GST on each when COVERED and not
+ * paused. The recorder re-plans under the mode the send used and holds the
+ * result to the lines sent and returned (`confirmBilledSliceDocument`) outside
+ * the transaction; the slice precheck and the retry are unchanged.
  */
 
 type Db = Prisma.TransactionClient;
@@ -63,43 +74,72 @@ async function refuseCoveredSlices(db: Db, plan: ModificationCreditNotePlan): Pr
   });
   if (!taken) return plan;
   return {
-    legacyKey: plan.legacyKey, payloadHash: plan.payloadHash, frozenMapping: plan.frozenMapping, lineTotalCents: plan.lineTotalCents,
+    legacyKey: plan.legacyKey, payloadHash: plan.payloadHash, frozenMapping: plan.frozenMapping, lineTotalCents: plan.lineTotalCents, lines: plan.lines,
     outcome: "CONFLICT",
     reason: "ALREADY_COVERED",
     problem: `the slice ${taken.sliceKey} is already returned by credit note ${taken.manifest.providerInvoiceId}`,
   };
 }
 
-/** Record the manifest for the edit's credit note just sent. A key already recorded keeps its first row. Never throws. */
-export async function recordModificationCreditNoteManifest(input: {
-  bookingId: string;
+/** What the sender knows of the edit's note it builds: the planner's input without the anchor and the journal reads. */
+export interface ModificationCreditNotePlanRequest extends Pick<ModificationCreditNotePlanInput, "bookingId" | "legacyKey" | "lines" | "priceLines" | "taxOverrides"> {
   modificationId: string;
   /** The note's scope (`reviewTaskId` on the sender): a review task, a give-back or a billed offset; absent for the edit's own. */
   reviewTaskId?: string;
-  /** `creditNoteIdempotencyKey`, the key the note was sent under. */
-  legacyKey: string;
-  lines: LineItem[];
-  /** The booking's tax rendering the note was sent with (#4632), frozen beside its lines. */
+  /** The booking's tax rendering the note is sent with (#4632), frozen beside its lines. */
   taxRendering: XeroTaxRendering;
-  priceLines: unknown;
-  /** The tasks whose settled shares the sent lines itemise; empty for the single line. */
+  /** The tasks whose settled shares the built lines itemise; empty for the single line. */
   itemisedShareTaskIds: readonly string[];
+}
+
+/** Plan the edit's note from the journal as it stands now. */
+async function planFromJournal(input: ModificationCreditNotePlanRequest) {
+  const { bookingId } = input;
+  const anchor = modificationCreditNoteAnchor(input.modificationId, input.reviewTaskId);
+  const journal = {
+    sliceEvent: await readNoteSliceEvent(prisma, bookingId, anchor),
+    shareEvents: anchor.kind === "MODIFICATION"
+      ? await readItemisedShareSliceEvents(prisma, bookingId, anchor, input.itemisedShareTaskIds)
+      : [],
+  };
+  return (lines: LineItem[], taxOverrides: ModificationCreditNotePlanInput["taxOverrides"]): ModificationCreditNotePlan =>
+    planModificationCreditNote({
+      bookingId, anchor, legacyKey: input.legacyKey, lines, taxRendering: input.taxRendering, priceLines: input.priceLines, taxOverrides, ...journal,
+    });
+}
+
+/**
+ * #5473: plan the edit's note before it is sent, so the sender sends the
+ * plan's lines. Null (logged) when the journal cannot be read: the sender then
+ * sends the builders' lines under no overrides.
+ */
+export async function planModificationCreditNoteLines(input: ModificationCreditNotePlanRequest): Promise<ModificationCreditNotePlan | null> {
+  try {
+    return (await planFromJournal(input))(input.lines, input.taxOverrides);
+  } catch (error) {
+    logger.error({ err: error, bookingId: input.bookingId }, "Could not plan the edit's credit note's lines; it goes with Xero's own tax");
+    return null;
+  }
+}
+
+/** Record the manifest for the edit's credit note just sent. A key already recorded keeps its first row. Never throws. */
+export async function recordModificationCreditNoteManifest(input: ModificationCreditNotePlanRequest & {
+  /** The lines the note was sent with: the send-time plan's, or the builders' when there was none. */
+  sentLines: LineItem[];
+  /** The lines Xero says the returned note carries. */
+  billedLines: LineItem[];
+  /** The lines each earlier attempt under the key stored, read before this one stored its own (`readEarlierSentLines`). */
+  earlierSentLines: LineItem[][];
   providerCreditNoteId: string;
 }): Promise<void> {
   const { bookingId, providerCreditNoteId } = input;
   try {
-    const anchor = modificationCreditNoteAnchor(input.modificationId, input.reviewTaskId);
-    const built = planModificationCreditNote({
-      bookingId,
-      anchor,
-      legacyKey: input.legacyKey,
-      lines: input.lines,
-      taxRendering: input.taxRendering,
-      priceLines: input.priceLines,
-      sliceEvent: await readNoteSliceEvent(prisma, bookingId, anchor),
-      shareEvents: anchor.kind === "MODIFICATION"
-        ? await readItemisedShareSliceEvents(prisma, bookingId, anchor, input.itemisedShareTaskIds)
-        : [],
+    const replan = await planFromJournal(input);
+    const built = confirmBilledSliceDocument(replan(input.lines, input.taxOverrides), {
+      sent: input.sentLines,
+      billed: input.billedLines,
+      earlierSent: input.earlierSentLines,
+      replan: (lines) => replan(lines, null),
     });
     const record = () => prisma.$transaction(async (tx) => {
       const settled = await refuseCoveredSlices(tx, built);

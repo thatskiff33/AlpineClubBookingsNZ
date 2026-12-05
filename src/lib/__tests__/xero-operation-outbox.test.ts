@@ -6043,6 +6043,17 @@ describe("restatePendingSupplementaryInvoiceAmount (#3170)", () => {
     });
   });
 
+  it("drops the lines an earlier attempt stored, so they never read as an earlier attempt under the new key (#5473)", async () => {
+    const earlier = waitingOperation();
+    mocks.findManyOperations.mockResolvedValue([{ ...earlier, requestPayload: { ...earlier.requestPayload, invoices: [{ lineItems: [{ unitAmount: 200 }] }] } }]);
+
+    await restatePendingSupplementaryInvoiceAmount({ bookingModificationId: "mod_1", priceDiffCents: 23000, changeFeeCents: 0 });
+
+    const written = mocks.updateManyOperation.mock.calls.at(-1)?.[0]?.data?.requestPayload as Record<string, unknown>;
+    expect(written).toMatchObject({ priceDiffCents: 23000, paymentIntentId: "pi_additional_1" });
+    expect(written).not.toHaveProperty("invoices");
+  });
+
   it("only looks at operations that have not run yet", async () => {
     mocks.findManyOperations.mockResolvedValue([]);
 

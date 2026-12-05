@@ -27,8 +27,8 @@ async function cleanup() {
   await prisma.xeroTaxOverrideMismatch.deleteMany({ where: { xeroSyncOperationId: { startsWith: PREFIX } } });
 }
 
-const record = (operation: string) => safeguard.recordXeroTaxOverrideMismatch({
-  xeroSyncOperationId: `${PREFIX}${operation}`, bookingId: `${PREFIX}booking`, providerInvoiceId: `${PREFIX}inv-${operation}`,
+const record = (operation: string, documentRole: "PRIMARY_BOOKING_INVOICE" | "MODIFICATION_CREDIT_NOTE" = "PRIMARY_BOOKING_INVOICE") => safeguard.recordXeroTaxOverrideMismatch({
+  xeroSyncOperationId: `${PREFIX}${operation}`, bookingId: `${PREFIX}booking`, documentRole, providerInvoiceId: `${PREFIX}inv-${operation}`,
   invoiceNumber: null, documentKind: "CREATE", sent, returned: changed,
 });
 
@@ -40,10 +40,10 @@ const record = (operation: string) => safeguard.recordXeroTaxOverrideMismatch({
     safeguard = await import("@/lib/xero-tax-override-safeguard");
     await cleanup();
     expect(await prisma.xeroTaxOverrideMismatch.count({ where: { clearedAt: null } }), "an open mismatch this suite did not write").toBe(0);
-  });
+  }, 60_000);
   afterAll(async () => {
     if (prisma) await cleanup();
-  });
+  }, 60_000);
 
   it("records once per operation, pauses, and resumes only when every open row is cleared", async () => {
     await expect(safeguard.readXeroTaxOverridePause()).resolves.toBe("ON");
@@ -69,5 +69,19 @@ const record = (operation: string) => safeguard.recordXeroTaxOverrideMismatch({
     const cleared = await prisma.xeroTaxOverrideMismatch.findUnique({ where: { id: first!.id } });
     expect(cleared).toMatchObject({ clearedByMemberId: "member-5208", clearNote: "checked in Xero" });
     expect(cleared!.clearedAt).toBeInstanceOf(Date);
+  });
+
+  it("stores which document a row is, and reads a row the release before wrote, with no role, as the primary invoice (#5473)", async () => {
+    await record("op-note", "MODIFICATION_CREDIT_NOTE");
+    // What a draining old-colour server writes: it never names the column.
+    await prisma.$executeRawUnsafe(
+      `INSERT INTO "XeroTaxOverrideMismatch" ("id", "xeroSyncOperationId", "bookingId", "providerInvoiceId", "documentKind", "lines")
+       VALUES ($1, $2, $3, $4, 'CREATE', '[]'::jsonb)`,
+      `${PREFIX}old-row`, `${PREFIX}op-old`, `${PREFIX}booking`, `${PREFIX}inv-old`,
+    );
+    await expect(safeguard.readXeroTaxOverridePause()).resolves.toBe("PAUSED");
+    const roles = (await safeguard.listOpenXeroTaxOverrideMismatches()).map((row) => [row.providerInvoiceId, row.documentRole]);
+    expect(roles).toEqual([[`${PREFIX}inv-op-note`, "MODIFICATION_CREDIT_NOTE"], [`${PREFIX}inv-old`, null]]);
+    expect(await prisma.auditLog.findFirst({ where: { action: "XERO_TAX_OVERRIDES_PAUSED", summary: { contains: "edit credit note" } } })).not.toBeNull();
   });
 });

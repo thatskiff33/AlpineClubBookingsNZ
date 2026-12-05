@@ -23,10 +23,10 @@ vi.mock("next-auth/react", () => ({ useSession: () => session.value }))
 import { XeroTaxOverridePauseCard } from "../xero-tax-override-pause-card"
 import { ADMIN_VIEW_ONLY_SECTION_HEADING } from "@/components/admin/view-only-action"
 
-const PROBLEM = "Xero changed the GST on 1 invoice after the app sent it. Until someone in finance checks them and resumes, "
-  + "new invoices go to Xero without the club's own GST figures and Xero works the GST out itself."
+const PROBLEM = "Xero changed the GST on 1 invoice or credit note after the app sent it. Until someone in finance checks them and resumes, "
+  + "new invoices and credit notes go to Xero without the club's own GST figures and Xero works the GST out itself."
 const FLAGGED = {
-  invoices: [{ id: "m1", createdAt: "2026-07-01T00:00:00.000Z", bookingId: "booking-abcdef12", providerInvoiceId: "inv_1", invoiceNumber: "INV-0042",
+  invoices: [{ id: "m1", createdAt: "2026-07-01T00:00:00.000Z", bookingId: "booking-abcdef12", documentRole: null, providerInvoiceId: "inv_1", invoiceNumber: "INV-0042",
     documentKind: "CREATE", lines: [{ index: 0, sentCents: 1044, xeroCents: 1043 }] }],
   problem: PROBLEM,
 }
@@ -48,6 +48,23 @@ beforeEach(() => {
   signInAs(["ADMIN"])
 })
 
+describe("each flagged document (#5473)", () => {
+  it("is named by its kind: a row from before the role was recorded is the primary invoice", async () => {
+    const flagged = { ...FLAGGED, invoices: [
+      { ...FLAGGED.invoices[0]!, id: "m1" },
+      { ...FLAGGED.invoices[0]!, id: "m2", documentRole: "SUPPLEMENTARY_BOOKING_INVOICE", invoiceNumber: "INV-0043" },
+      { ...FLAGGED.invoices[0]!, id: "m3", documentRole: "MODIFICATION_CREDIT_NOTE", invoiceNumber: "CN-0007" },
+    ] }
+    fetchMock.mockImplementation(async () => ({ ok: true, status: 200, json: async () => flagged }))
+    render(<XeroTaxOverridePauseCard />)
+    await screen.findByRole("alert")
+    const rows = screen.getAllByTestId("xero-tax-override-invoice")
+    expect(rows[0]).toHaveTextContent(/^Invoice INV-0042 \(booking/)
+    expect(rows[1]).toHaveTextContent(/^Supplementary invoice INV-0043 \(booking/)
+    expect(rows[2]).toHaveTextContent(/^Edit credit note CN-0007 \(booking/)
+  })
+})
+
 describe("a finance editor", () => {
   it("sees each flagged line's GST, and resumes only after ticking and writing a note", async () => {
     render(<XeroTaxOverridePauseCard />)
@@ -57,7 +74,7 @@ describe("a finance editor", () => {
 
     const resume = screen.getByRole("button", { name: "I've checked these, resume" })
     expect(resume).toBeDisabled()
-    fireEvent.click(screen.getByRole("checkbox", { name: "I've checked these invoices in Xero" }))
+    fireEvent.click(screen.getByRole("checkbox", { name: "I've checked these in Xero" }))
     expect(resume).toBeDisabled()
     fireEvent.change(screen.getByLabelText("What you found"), { target: { value: "Xero rounded line 1 down" } })
     expect(resume).toBeEnabled()
@@ -85,7 +102,7 @@ describe("a finance viewer", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(PROBLEM)
     expect(screen.getByTestId("admin-view-only-banner")).toHaveTextContent(ADMIN_VIEW_ONLY_SECTION_HEADING)
     expect(screen.getByRole("button", { name: "I've checked these, resume" })).toBeDisabled()
-    expect(screen.getByRole("checkbox", { name: "I've checked these invoices in Xero" })).toBeDisabled()
+    expect(screen.getByRole("checkbox", { name: "I've checked these in Xero" })).toBeDisabled()
     expect(posts()).toEqual([])
   })
 })

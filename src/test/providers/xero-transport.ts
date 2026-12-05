@@ -22,9 +22,10 @@ import { XeroFake, XeroValidationError } from "./xero-fake";
  * rate. This value can be overriden if the calculated TaxAmount is not correct."
  * A line sent with a `TaxAmount` keeps it; a line sent with a tax type and none
  * gets round-half-up(line × rate / (10000 + rate)) from `XERO_FAKE_TAX_RATES`,
- * worked out here in integers, not with the app's helper. `recalculateTaxNext`
- * makes the next create or update ignore sent amounts, as a Xero that did not
- * keep them would. An update may rewrite lines but never the document's total.
+ * worked out here in integers, not with the app's helper; a credit note's
+ * lines alike (#5473). `recalculateTaxNext` makes the next create or update
+ * ignore sent amounts, as a Xero that did not keep them would. An update may
+ * rewrite lines but never the document's total.
  *
  * Not modelled: currencies, auth, rate limits beyond what `failNext` injects,
  * payment dates, the organisation record and email. Anything absent from the
@@ -49,6 +50,7 @@ export function xeroTransport(fake: XeroFake) {
   const key = (value?: string) => value ?? `transport:${++sequence}`;
   const failures: XeroHttpFailure[] = [];
   const afterApplyFailures = new Map<string, XeroHttpFailure | XeroTransportFailure>();
+  const beforeApplyFailures = new Map<string, XeroHttpFailure>();
   const invoiceInputs = new Map<string, Record<string, unknown>>();
   const contactInputs = new Map<string, Record<string, unknown>>();
   const noteInputs = new Map<string, Record<string, unknown>>();
@@ -62,6 +64,11 @@ export function xeroTransport(fake: XeroFake) {
   const call = async <T>(model: string, build: () => object, operation?: string): Promise<T> => {
     const failure = failures.shift();
     if (failure) throw reject(failure);
+    const refused = operation ? beforeApplyFailures.get(operation) : undefined;
+    if (refused && operation) {
+      beforeApplyFailures.delete(operation);
+      throw reject(refused);
+    }
     let built: object;
     try { built = build(); } catch (error) {
       if (!(error instanceof XeroValidationError)) throw error;
@@ -271,9 +278,11 @@ export function xeroTransport(fake: XeroFake) {
     createCreditNotes: (...[, body, , , idempotencyKey]: Args<"createCreditNotes">) => call("CreditNotes", () => {
       const input = one(body.creditNotes);
       const note = fake.createCreditNote(key(idempotencyKey), input.contact?.contactID ?? "", linesTotalCents(input));
-      if (!noteInputs.has(note.creditNoteID)) noteInputs.set(note.creditNoteID, ObjectSerializer.serialize(input, "CreditNote"));
+      const recalculate = takeRecalculate();
+      // #5473: a note's lines hold tax as an invoice's do; a replay keeps the first request's.
+      if (!noteInputs.has(note.creditNoteID)) noteInputs.set(note.creditNoteID, withLineTax(ObjectSerializer.serialize(input, "CreditNote"), recalculate));
       return { CreditNotes: notes().filter(n => n.CreditNoteID === note.creditNoteID) };
-    }),
+    }, "createCreditNotes"),
     updateCreditNote: (...[, id, body]: Args<"updateCreditNote">) => call("CreditNotes", () => {
       const input = one(body.creditNotes);
       if (String(input.status) !== "VOIDED") throw new Error("Only credit-note void updates are modelled");
@@ -321,9 +330,11 @@ export function xeroTransport(fake: XeroFake) {
     xero: strictTestClient<XeroClient>("Xero", { accountingApi: strictTestClient<Api>("Xero", api) }),
     /** Queue an HTTP failure for the next call, e.g. a 429 with `x-rate-limit-problem: day`. */
     failNext(failure: XeroHttpFailure) { failures.push(failure); },
+    /** The next call of this operation is refused before anything is written, e.g. a 429; other calls go through. */
+    failBeforeApply(operation: "createInvoices" | "createCreditNotes", failure: XeroHttpFailure) { beforeApplyFailures.set(operation, failure); },
     /** The write lands, then the caller loses the reply (an HTTP status, or none at all); a later read sees the write. */
-    failAfterApply(operation: "createInvoices" | "createCreditNoteAllocation" | "updateCreditNote" | "createBankTransactions", failure: XeroHttpFailure | XeroTransportFailure) { afterApplyFailures.set(operation, failure); },
-    /** Make the next invoice create or update work every line's tax out itself, ignoring any sent (#5208). */
+    failAfterApply(operation: "createInvoices" | "createCreditNotes" | "createCreditNoteAllocation" | "updateCreditNote" | "createBankTransactions", failure: XeroHttpFailure | XeroTransportFailure) { afterApplyFailures.set(operation, failure); },
+    /** Make the next invoice or credit note create, or invoice update, work every line's tax out itself, ignoring any sent (#5208, #5473). */
     recalculateTaxNext() { recalculateTax = true; },
   };
 }

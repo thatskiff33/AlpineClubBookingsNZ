@@ -258,6 +258,8 @@ async function settleReviewShare(bookingId: string, modificationId: string): Pro
     await doors.recordModificationCreditNoteManifest({
       bookingId: BOOKING_ID, modificationId: REMOVAL, legacyKey: `${REMOVAL}:reissue`, lines: sent.lineItems,
       taxRendering: BASELINE_XERO_TAX_RENDERING, priceLines: null, itemisedShareTaskIds: [], providerCreditNoteId: `${PREFIX}credit-reissue`,
+      // #5473: recorded as Xero holds it, its lines never re-taxed.
+      taxOverrides: null, sentLines: sent.lineItems, billedLines: sent.lineItems, earlierSentLines: [],
     });
     expect(await readManifest(prisma, "MODIFICATION_CREDIT_NOTE", `${PREFIX}credit-reissue`)).toMatchObject({ outcome: "CONFLICT", reason: "ALREADY_COVERED", coverage: [] });
     const live = await prisma.memberMoneyExportCoverage.findMany({
@@ -277,6 +279,7 @@ async function settleReviewShare(bookingId: string, modificationId: string): Pro
     const record = (key: string) => doors.recordModificationCreditNoteManifest({
       bookingId: BOOKING_ID, modificationId: CUT, legacyKey: `${CUT}:${key}`, lines,
       taxRendering: BASELINE_XERO_TAX_RENDERING, priceLines: null, itemisedShareTaskIds: [], providerCreditNoteId: `${PREFIX}credit-${key}`,
+      taxOverrides: null, sentLines: lines, billedLines: lines, earlierSentLines: [],
     });
     await Promise.all([record("a"), record("b")]);
     const manifests = await Promise.all(["a", "b"].map((key) => readManifest(prisma, "MODIFICATION_CREDIT_NOTE", `${PREFIX}credit-${key}`)));

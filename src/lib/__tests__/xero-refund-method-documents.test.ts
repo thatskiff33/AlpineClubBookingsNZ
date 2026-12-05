@@ -147,6 +147,21 @@ vi.mock("@/lib/late-capture-xero-receipt", async (importOriginal) => ({
 vi.mock("@/lib/member-money/doors", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/member-money/doors")),
   recordModificationCreditNoteManifest: mocks.recordModificationCreditNoteManifest,
+  // #5473: the send-time plan; none unless a case gives one, so the builders' lines go.
+  planModificationCreditNoteLines: notePlan.plan,
+}));
+
+const notePlan = vi.hoisted(() => ({ plan: vi.fn(async (): Promise<unknown> => null) }));
+// #5473: the GST safeguard; overrides ON, no earlier attempt, unless a case says otherwise.
+const safeguard = vi.hoisted(() => ({
+  pause: vi.fn(async (): Promise<"ON" | "PAUSED"> => "ON"),
+  earlier: vi.fn(async (): Promise<unknown[][]> => []),
+  record: vi.fn(),
+}));
+vi.mock("@/lib/xero-tax-override-safeguard", () => ({
+  readXeroTaxOverridePause: safeguard.pause,
+  readEarlierSentLines: safeguard.earlier,
+  recordXeroTaxOverrideMismatch: safeguard.record,
 }));
 
 vi.mock("@/lib/club-time-zone-runtime", () => ({
@@ -939,6 +954,62 @@ describe("the modification credit note (createXeroCreditNoteForModification)", (
  * invoice, each up to what it owes — and not created at all when they owe
  * less than it.
  */
+describe("#5473: the journal's GST on an edit's credit note", () => {
+  const taxedLines = [{ description: "Booking change", quantity: 1, unitAmount: 90, taxType: "OUTPUT2", taxAmount: 11.73 }];
+  const editNote = () => createXeroCreditNoteForModification({
+    format: CLUB_FORMAT_TEST, bookingId: BOOKING_ID, refundAmountCents: 9000, bookingModificationId: "cmmodification01",
+  });
+  const NOTE_KEY = "booking-mod:cmmodification01:mod-credit-note:9000:v1";
+
+  beforeEach(() => configureInvoicesDue({ invoice_1: 150 }));
+
+  it("sends the plan's lines, checks Xero kept their GST, and records the manifest under the mode the send used", async () => {
+    notePlan.plan.mockResolvedValueOnce({ outcome: "COVERED", lines: taxedLines });
+    const earlier = [[{ description: "first attempt", quantity: 1, unitAmount: 90 }]];
+    safeguard.earlier.mockResolvedValueOnce(earlier);
+    const returned = [{ ...taxedLines[0], taxAmount: 11.74 }];
+    mocks.retryXeroWriteWithContactRepair.mockResolvedValueOnce({ body: { creditNotes: [{ creditNoteID: "cn_1", creditNoteNumber: "CN-0001", lineItems: returned }] } });
+
+    await editNote();
+
+    expect(notePlan.plan).toHaveBeenCalledWith(expect.objectContaining({ modificationId: "cmmodification01", legacyKey: NOTE_KEY, taxOverrides: "ON" }));
+    expect(mocks.startXeroSyncOperation.mock.calls[0][0].requestPayload.creditNotes[0].lineItems).toEqual(taxedLines);
+    expect(safeguard.earlier).toHaveBeenCalledWith(NOTE_KEY);
+    expect(safeguard.earlier.mock.invocationCallOrder[0]).toBeLessThan(mocks.startXeroSyncOperation.mock.invocationCallOrder[0]);
+    expect(safeguard.record).toHaveBeenCalledWith(expect.objectContaining({
+      xeroSyncOperationId: "op_1", documentRole: "MODIFICATION_CREDIT_NOTE", providerInvoiceId: "cn_1", invoiceNumber: "CN-0001",
+      documentKind: "CREATE", sent: taxedLines, returned, earlierSent: earlier,
+    }));
+    expect(mocks.recordModificationCreditNoteManifest).toHaveBeenCalledWith(expect.objectContaining({
+      modificationId: "cmmodification01", taxOverrides: "ON", sentLines: taxedLines, billedLines: returned, earlierSentLines: earlier, providerCreditNoteId: "cn_1",
+    }));
+  });
+
+  it("re-plans under no overrides when no plan could be made, and sends the builders' line", async () => {
+    await editNote();
+    const sent = mocks.startXeroSyncOperation.mock.calls[0][0].requestPayload.creditNotes[0].lineItems;
+    expect(sent).toHaveLength(1);
+    expect(sent[0].taxAmount).toBeUndefined();
+    expect(mocks.recordModificationCreditNoteManifest).toHaveBeenCalledWith(expect.objectContaining({ taxOverrides: null, sentLines: sent, lines: sent }));
+  });
+
+  it("asks the planner under PAUSED while the safeguard holds the pause", async () => {
+    safeguard.pause.mockResolvedValueOnce("PAUSED");
+    notePlan.plan.mockResolvedValueOnce({ outcome: "COVERED", lines: [{ ...taxedLines[0], taxAmount: undefined }] });
+    await editNote();
+    expect(notePlan.plan).toHaveBeenCalledWith(expect.objectContaining({ taxOverrides: "PAUSED" }));
+    expect(mocks.recordModificationCreditNoteManifest).toHaveBeenCalledWith(expect.objectContaining({ taxOverrides: "PAUSED" }));
+  });
+
+  it("a booking-anchored clearing note is neither planned, checked nor recorded: it keeps Xero's own tax", async () => {
+    await createXeroCreditNoteForModification({ format: CLUB_FORMAT_TEST, bookingId: BOOKING_ID, refundAmountCents: 9000, clearsUnpaidInvoice: true });
+    expect(safeguard.pause).not.toHaveBeenCalled();
+    expect(notePlan.plan).not.toHaveBeenCalled();
+    expect(safeguard.record).not.toHaveBeenCalled();
+    expect(mocks.recordModificationCreditNoteManifest).not.toHaveBeenCalled();
+  });
+});
+
 describe("clearing-note allocation across the booking's invoices (#3535)", () => {
   it("spreads an upward-edited booking's note over the primary and the supplementary invoice", async () => {
     mocks.bookingModificationFindMany.mockResolvedValue([{ id: "mod_up" }]);
