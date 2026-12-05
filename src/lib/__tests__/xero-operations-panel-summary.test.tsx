@@ -72,11 +72,6 @@ function renderItem(
 }
 
 describe("OperationItem summary + raw toggle", () => {
-  it("captures the subscription retry guidance", async () => {
-    const { SUBSCRIPTION_INVOICE_NOT_EMAILED_REASON } = await import("@/lib/xero-operation-retry");
-    const view = renderItem(makeOperation({ status: "PARTIAL", localModel: "MembershipSubscriptionCharge", localId: "fixture-charge", xeroObjectId: "fixture-invoice", xeroObjectNumber: "INV-001", reason: SUBSCRIPTION_INVOICE_NOT_EMAILED_REASON }));
-    (await import("node:fs")).writeFileSync("/tmp/scratch/5718-card.html", view.container.innerHTML);
-  });
   it("shows the plain-English summary by default and reveals raw JSON on toggle", () => {
     renderItem(
       makeOperation({
