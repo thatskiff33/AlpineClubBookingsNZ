@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import { servedAdminPathname } from "@/lib/admin-hubs"
 import { Button } from "@/components/ui/button"
@@ -196,7 +196,7 @@ export function InboundEventsPanel({
   }
 
   // The list request's query string: what the filters and page ask for.
-  const eventsQuery = useMemo(() => xeroListQuery({
+  const eventsQuery = xeroListQuery({
     status: statusFilter,
     eventCategory: categoryFilter,
     source: "all",
@@ -204,7 +204,7 @@ export function InboundEventsPanel({
     localId: localIdFilter,
     resourceId: resourceIdFilter,
     eventType: eventTypeFilter,
-  }, page, createdFrom, createdTo), [categoryFilter, createdFrom, createdTo, eventTypeFilter, localIdFilter, localModelFilter, page, resourceIdFilter, statusFilter])
+  }, page, createdFrom, createdTo)
 
   // A press of the header's Refresh is an action, so its failure takes focus
   // in the alert above the card and the press clears the previous action's

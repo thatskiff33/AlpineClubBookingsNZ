@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import { servedAdminPathname } from "@/lib/admin-hubs"
 import { AlertTriangle, CheckCircle2 } from "lucide-react"
@@ -217,7 +217,7 @@ export function OperationsPanel({
   }
 
   // The list request's query string: what the filters and page ask for.
-  const operationsQuery = useMemo(() => xeroListQuery({
+  const operationsQuery = xeroListQuery({
     status: statusFilter,
     entityType: entityFilter,
     direction: "all",
@@ -226,7 +226,7 @@ export function OperationsPanel({
     operationType: operationTypeFilter,
     failureState: failureStateFilter,
     resourceId: resourceIdFilter,
-  }, page, createdFrom, createdTo), [createdFrom, createdTo, entityFilter, failureStateFilter, localIdFilter, localModelFilter, operationTypeFilter, page, resourceIdFilter, statusFilter])
+  }, page, createdFrom, createdTo)
 
   // A press of the header's Refresh is an action, so its failure takes focus
   // in the alert above the card (which stays mounted while it is collapsed)
