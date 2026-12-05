@@ -17,6 +17,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const state = vi.hoisted(() => ({
   coveredCents: 0,
   plannedLegs: [5000] as number[],
+  source: "STRIPE" as "STRIPE" | "INTERNET_BANKING",
   billed: [] as number[],
   completed: [] as unknown[],
 }));
@@ -45,7 +46,7 @@ vi.mock("@/lib/prisma", () => {
         findUnique: async ({ where }: { where: { id: string } }) => ({
           id: where.id,
           bookingId: "booking_1",
-          source: "STRIPE",
+          source: state.source,
           refundedAmountCents: 8000,
           xeroInvoiceId: "inv_primary",
           xeroRefundCreditNoteId: null,
@@ -53,7 +54,14 @@ vi.mock("@/lib/prisma", () => {
         }),
       },
       paymentRefund: {
-        findMany: async () => [{ stripePaymentIntentId: "pi_late", amountCents: 8000, status: "succeeded" }],
+        // #5343: on a bank transfer the capture was refunded in two parts, $20 (r1) then $60 (r2).
+        findMany: async () =>
+          state.source === "STRIPE"
+            ? [{ stripePaymentIntentId: "pi_late", amountCents: 8000, status: "succeeded" }]
+            : [
+                { stripeRefundId: "re_1", stripePaymentIntentId: "pi_late", amountCents: 2000, status: "succeeded" },
+                { stripeRefundId: "re_2", stripePaymentIntentId: "pi_late", amountCents: 6000, status: "succeeded" },
+              ],
       },
       paymentTransaction: {
         findUnique: async () => ({ amountCents: 8000 }),
@@ -83,6 +91,12 @@ vi.mock("@/lib/stripe-cash-refund-evidence", () => ({
 }));
 // The capture's task row already marks it late; nothing landed after the cancel besides.
 vi.mock("@/lib/late-capture-landed-after", () => ({ findCapturesLandedAfterCancellation: async () => new Set() }));
+// #5343: r2's own share, as the refund alone sizes it - its whole $60, none of it noted yet.
+vi.mock("@/lib/card-refund-own-note-share", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/card-refund-own-note-share")),
+  readCardRefundNoteShare: async () => ({ amountCents: 6000, coveredCents: 0, answeredCents: 0, uncoveredCents: 6000 }),
+  cardRefundNoteKey: async () => "card-refund-key",
+}));
 vi.mock("@/lib/xero-refund-note-in-flight", () => ({
   assertNoRefundCreditNoteInFlight: async () => undefined,
   passUnrecordedRefundNoteFence: async () => "open",
@@ -135,6 +149,7 @@ const OVERSIZED_ASK = { refundMethod: "card", paymentIntentId: "pi_late", waterm
 beforeEach(() => {
   state.coveredCents = 0;
   state.plannedLegs = [5000];
+  state.source = "STRIPE";
   state.billed = [];
   state.completed = [];
 });
@@ -155,5 +170,23 @@ describe("createXeroCreditNote: a late capture's note at execution time (#4383)"
     state.plannedLegs = [8000];
     await expect(createXeroCreditNote("payment_1", 8000, OVERSIZED_ASK)).rejects.toThrow(XERO_REACHED);
     expect(state.billed).toEqual([8000]);
+  });
+});
+
+describe("createXeroCreditNote: a card refund's own note naming a late capture (#5343)", () => {
+  // A note queued before #4383 asked for its whole $60 refund; nothing else on the capture is noted.
+  const OWN_NOTE_ASK = { refundMethod: "card", paymentIntentId: "pi_late", cardRefundId: "re_2", documentDate: "2026-06-25" } as const;
+
+  it("MUTATION: a $60 ask on an $80 capture its receipt recorded as $50 bills Xero for $50", async () => {
+    state.source = "INTERNET_BANKING";
+    await expect(createXeroCreditNote("payment_1", 6000, OWN_NOTE_ASK)).rejects.toThrow(XERO_REACHED);
+    expect(state.billed).toEqual([5000]);
+  });
+
+  it("an uncapped receipt bills the refund's whole uncovered share, as before", async () => {
+    state.source = "INTERNET_BANKING";
+    state.plannedLegs = [8000];
+    await expect(createXeroCreditNote("payment_1", 6000, OWN_NOTE_ASK)).rejects.toThrow(XERO_REACHED);
+    expect(state.billed).toEqual([6000]);
   });
 });

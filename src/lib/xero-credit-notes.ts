@@ -40,6 +40,7 @@ import logger from "@/lib/logger";
 import { resolveRefundNoteEligibleCash } from "@/lib/refund-note-eligible-cash";
 import { paidAnotherWayCloseNoteRowsWhere, readPaidAnotherWayCloseShare, readPaidAnotherWayUncoveredCents } from "@/lib/card-refund-paid-another-way-cash";
 import { cardRefundNoteKey, readCardRefundNoteShare } from "@/lib/card-refund-own-note-share";
+import { capLateCaptureCardRefundNoteCents } from "@/lib/late-capture-note-room";
 import { buildXeroInvoiceUrl } from "@/lib/xero-links";
 import {
   buildXeroIdempotencyKey,
@@ -410,9 +411,18 @@ export async function createXeroCreditNote(
       // #4312 (`INV-ADDPAY-047`): a card refund's own note answers that refund alone, as a close's does its record.
       const share = await readCardRefundNoteShare(prisma, paymentId, cardRefundId);
       if (!share) throw new Error(`Refusing to create a Xero refund credit note for payment ${paymentId}: its card refund ${cardRefundId} is not on this payment`);
-      uncoveredCents = share.uncoveredCents;
+      // #5343: one naming a late capture is held to what its receipt recorded, as when it was queued.
+      uncoveredCents = lateCaptureIntent
+        ? await capLateCaptureCardRefundNoteCents(prisma, paymentId, lateCaptureIntent, cardRefundId, share)
+        : share.uncoveredCents;
       cardRefundCoveredCents = share.coveredCents;
-      evidenceLog = { cardRefundId, refundAmountCents: share.amountCents, cardRefundCoveredCents: share.coveredCents, answeredCents: share.answeredCents };
+      evidenceLog = {
+        cardRefundId,
+        refundAmountCents: share.amountCents,
+        cardRefundCoveredCents: share.coveredCents,
+        answeredCents: share.answeredCents,
+        ...(lateCaptureIntent ? { lateCaptureCapCents: uncoveredCents } : {}),
+      };
     } else {
       // #3635 round-3 R1: the cash a note may answer, the figure the enqueue
       // capped against, never refunds of late captures Xero never received.

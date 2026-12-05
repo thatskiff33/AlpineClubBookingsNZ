@@ -18,6 +18,7 @@ import {
 } from "@/lib/card-refund-paid-another-way-cash";
 import { claimXeroSyncOperationToRunning } from "@/lib/xero-operation-claim";
 import { cardRefundNoteKey, readCardRefundNoteShare } from "@/lib/card-refund-own-note-share";
+import { capLateCaptureCardRefundNoteCents } from "@/lib/late-capture-note-room";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import { clubCurrentSeasonYear } from "@/lib/financial-year-server";
 import { buildXeroBookingInvoiceCorrelationKey } from "@/lib/xero-booking-invoice-key";
@@ -974,7 +975,11 @@ export async function enqueueXeroRefundCreditNoteOperation(
       // #4312 (`INV-ADDPAY-047`): sized by the refund alone, never the payment-wide gap.
       const share = await readCardRefundNoteShare(db, paymentId, options.cardRefundId);
       if (!share) throw new Error(`Refusing to queue a Xero refund note for payment ${paymentId}: its card refund ${options.cardRefundId} is not on this payment`);
-      noteAmountCents = Math.min(refundAmountCents, share.uncoveredCents);
+      // #5343: one naming a late capture is held to what its receipt recorded, as when it is sent.
+      const roomCents = options.paymentIntentId
+        ? await capLateCaptureCardRefundNoteCents(db, paymentId, options.paymentIntentId, options.cardRefundId, share)
+        : share.uncoveredCents;
+      noteAmountCents = Math.min(refundAmountCents, roomCents);
       cardRefundCoveredCents = share.coveredCents;
     } else {
       // #3635 round-3 R1: the cash a note may answer, which leaves out refunds of

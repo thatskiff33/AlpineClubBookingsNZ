@@ -50,10 +50,9 @@ vi.mock("@/lib/club-time-zone-runtime", () => ({ readClubTimeZoneOutsideRequest:
 vi.mock("@/lib/xero-kept-late-capture-invoice", () => ({ lockKeptLateCaptureTask: vi.fn() }));
 
 import { readPaidAnotherWayReceiptState } from "@/lib/paid-another-way-receipt-note";
-import {
-  readUnnotedLateCaptureCardRefunds,
-  sumLateCaptureNotedCents,
-} from "@/lib/late-capture-refund-credit-note";
+import { readUnnotedLateCaptureCardRefunds } from "@/lib/late-capture-refund-credit-note";
+import { sumLateCaptureNotedCents } from "@/lib/late-capture-note-room";
+import { prisma } from "@/lib/prisma";
 import { classifyLateCaptureCardNote } from "@/lib/late-capture-card-notes-in-xero";
 import { XERO_OUTBOX_REFUND_CREDIT_NOTE_TYPE } from "@/lib/xero-operation-outbox-payload";
 
@@ -167,7 +166,7 @@ describe("round 13: only a card note in Xero is taken off what is recorded by ha
 
   it("MUTATION: the note writer's own ask still counts a queued or failed note, so it is never asked for twice", async () => {
     mocks.notes.mockResolvedValue([cardNote(1000), waitingNote(500), { ...waitingNote(700), status: "PENDING" }]);
-    await expect(sumLateCaptureNotedCents("payment_1", "pi_late")).resolves.toBe(2200);
+    await expect(sumLateCaptureNotedCents(prisma, "payment_1", "pi_late")).resolves.toBe(2200);
     await expect(readUnnotedLateCaptureCardRefunds("payment_1", "pi_late")).resolves.toEqual({
       byHandCents: 3000,
       mayBeInXeroCents: 0,
