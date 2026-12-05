@@ -61,9 +61,9 @@ const PARTIAL_FAULT_KEYS = [
   ["paymentError", "payment"],
   ["refundPaymentError", "refund payment"],
   ["allocationError", "allocation"],
-  // #5420: the invoice email's fault is written under keys that do not say "email", typed to their one builder.
+  // #5420, #5718: every invoice email's fault, booking, group or subscription, is written under keys that do
+  // not say "email", typed to their one builder.
   ["invoiceSendError" satisfies StoredXeroInvoiceSendKey, "invoice email"],
-  ["emailError", "email"],
   ["invoiceSendFailureCause" satisfies StoredXeroInvoiceSendKey, "invoice email cause"],
 ] as const;
 
