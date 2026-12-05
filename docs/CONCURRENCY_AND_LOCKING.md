@@ -128,7 +128,8 @@ the legacy `hashtext(<memberId>)` contact-link key's in
 [primary invoice link (#3980)](#an-edit-against-the-primary-invoices-link-the-payment-row-lock-no-advisory-key-3980) ·
 [combined group invoice manifest (#4525)](#the-combined-group-invoices-export-manifest-no-lock-the-unique-keys-4525) ·
 [a Stripe dispute's record (#4911)](#a-stripe-disputes-record-4911) ·
-[a deposit settle and its balance request (#5008)](#a-deposit-settle-and-its-balance-request-the-manual-settles-tiers-no-new-key-5008).
+[a deposit settle and its balance request (#5008)](#a-deposit-settle-and-its-balance-request-the-manual-settles-tiers-no-new-key-5008) ·
+[the four-way Dismiss of a hand-back (#5355)](#the-four-way-dismiss-of-a-bank-or-cash-hand-back-lock1-the-booking-row-the-payment-row-not-now-takes-none-5355).
 
 **Xero refund-note links.**
 [Stripe repair (#2901)](#stripe-refund-note-link-repair-deliberately-lock-free-2901) ·
@@ -8739,6 +8740,41 @@ refund; the report lists it as over-coverage. The card note sizes itself from
 two unlocked reads (eligible cash and the closes' uncovered cash) and re-reads
 the closes' figure either side of the cash until both agree, so a close that
 commits between them is counted on both sides or neither.
+
+## The four-way Dismiss of a bank or cash hand-back: lock(1), the booking row, the Payment row; "not now" takes none (#5355)
+
+A real bank or cash hand-back's Dismiss asks why (`INV-PAY-174`). Each answer
+is classified against the writer classes above; no advisory key, lock order or
+participant is new (`INV-LOCK-001`, `INV-LOCK-002`, `INV-LOCK-003`).
+
+- **"Already paid another way"** is the hand-back's completion, unchanged
+  (`resolveManualRefundTask#1`): `lock(1)`, the booking row, a cancellation's
+  member-credit key where it credits, the Payment row, the status-guarded
+  claim, then R14 and the allocation.
+- **"The member declined, so the club keeps it" and "raised in error"** are
+  settlement-money transitions that must exclude Mark paid, a reopen and the
+  paid cancel's netting, so global tier: `lock(1)`, the booking row, then the
+  Payment row (`decideJournalHandBackDismissal`, every journal hand-back's
+  dismissal, an appeal's bank part included), then the claim
+  (`updateMany where { id, status: OPEN }` writing `dismissalOutcome`), and
+  only after a won claim the journal: the close-out
+  (`postHandBackCloseOut`) or the exact withdrawal (`withdrawDismissedHandBackDebt`),
+  each re-taking the Payment row it holds. A lost claim posts and audits
+  nothing.
+- **"Not now"** (`setAsideManualRefundTask`) moves no money and changes no state
+  another writer reads: one `updateMany where { id, status: OPEN }` writing
+  the set-aside columns, no advisory lock. A completion or dismissal that
+  commits first makes it match nothing (409); one that commits after it simply
+  closes the task, set-aside columns and all.
+- **The reopen** (`reopenInTransaction#1`) keeps its #5197/#5480 order and also
+  takes the Payment row for a `CLUB_KEEPS` task, after `lock(1)` and the booking
+  row and before the claim, then reverses the close-out
+  (`reverseHandBackCloseOut`) before the debt restore.
+
+Reconciled against #5728 (the reopen's restore), #5650, #5647, #5312 (the
+kept-capture claim, untouched) and #5722 (migration order only). The inventory
+is `advisory-lock-guard.test.ts`; the races are in
+`hand-back-dismiss-reasons.realdb.test.ts`.
 
 ## An edit against the primary invoice's link: the Payment row lock, no advisory key (#3980)
 

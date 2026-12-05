@@ -1267,9 +1267,15 @@ mirror posts as one closed by hand on the ordinary route: its R05 (scope
 trims to what the debt still has open, and the rest debits the owner's
 receivable. A task raised before this milestone has no debt in the
 journal, so its payment posts unapplied (Dr receivable, Cr bank or cash).
-Dismissing a real bank or cash hand-back, whenever it was raised, is refused
-for now, so its debt stays open until it is paid (owner decision, 14 Nov 2026,
-#4516); a four-way dismissal that records why follows in its own change. A card
+Dismissing a real bank or cash hand-back asks why and records each answer as
+what it is (owner decisions, 14 and 15 Nov 2026, #4516; #5355, `INV-PAY-174`):
+"paid another way" is Mark paid's R14; "the member declined, so the club keeps
+it" claims the task and closes the debt out (`refund-close-out:<task>`, chain
+tip: Dr refund payable, Cr booking revenue gross on the booking's tax anchor,
+collected from the receipts on the task's payment), never on an edit's or an
+appeal's hand-back; "raised in error" claims it and withdraws the debt exactly;
+"not now" posts nothing and leaves the task OPEN, still owed. A reopen of a
+kept one reverses its close-out exactly, then the debt is live again. A card
 shortfall's part to check keeps its dismissal, and a disputed card payment's
 hand-back, a cancellation's or a dispute-held edit's, is dismissed once its
 dispute is lost, or reduced by a dispute lost for part of it, lost cents counted

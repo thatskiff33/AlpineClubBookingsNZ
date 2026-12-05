@@ -3438,7 +3438,7 @@ describe("#3032 - routing a confirmed review amount through canonical settlement
 
       await expect(complete()).rejects.toMatchObject({
         status: 400,
-        message: expect.stringMatching(/leave this task open for now, because it cannot be dismissed yet\. If it really is owed, take it to the treasurer before paying anything/),
+        message: expect.stringMatching(/dismiss this task as raised in error\. If it really is owed, take it to the treasurer before paying anything/),
       });
     });
 
