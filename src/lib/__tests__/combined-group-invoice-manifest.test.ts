@@ -11,7 +11,9 @@ import { Prisma } from "@prisma/client";
  */
 
 const mocks = vi.hoisted(() => {
+  const xeroSyncOperation = { findMany: vi.fn() };
   const tx = {
+    xeroSyncOperation,
     memberMoneyLine: { findMany: vi.fn() },
     memberMoneyExportCoverage: { findMany: vi.fn(), findFirst: vi.fn(), createMany: vi.fn() },
     memberMoneyExportManifest: { findUnique: vi.fn(), createMany: vi.fn() },
@@ -19,7 +21,7 @@ const mocks = vi.hoisted(() => {
   };
   return {
     tx,
-    xeroSyncOperation: { findMany: vi.fn() },
+    xeroSyncOperation,
     booking: { findMany: vi.fn() },
     groupBookingSettlement: { findUnique: vi.fn() },
     manifests: { findMany: vi.fn(), findFirst: vi.fn() },
@@ -44,6 +46,7 @@ import type { LineItem } from "xero-node";
 import { BASELINE_XERO_TAX_RENDERING } from "@/lib/xero-tax-rendering";
 import { sanitizeForJson } from "@/lib/xero-sync";
 import { groupSettlementInvoiceVoidKey } from "@/lib/xero-group-settlement-invoice-outbox";
+import { buildXeroBookingInvoiceCorrelationKey } from "@/lib/xero-booking-invoice-key";
 import {
   COMBINED_COVER_SWEEP_MAX_PAGES,
   COMBINED_COVER_SWEEP_PAGE_SIZE,
@@ -335,6 +338,42 @@ describe("recordCombinedGroupInvoiceManifest (#4525, ALP-437)", () => {
       mocks.tx.memberMoneyExportCoverage.findMany.mockResolvedValue([]);
       await recordCombinedGroupInvoiceManifest(built(), target);
       expect(written.has(SUCCESSOR_KEY)).toBe(false);
+    });
+  });
+
+  // #5478: a child's own primary invoice, raised while this invoice covered the child, recorded ALREADY_COVERED.
+  describe("a child's primary invoice behind the released invoice's cover", () => {
+    const primaryKey = (bookingId: string) => buildXeroBookingInvoiceCorrelationKey(bookingId);
+    beforeEach(() => {
+      written.set(primaryKey("child-a"), { id: "primary-a", legacyKey: primaryKey("child-a"), outcome: "CONFLICT", reason: "ALREADY_COVERED",
+        payloadHash: "p".repeat(64), providerInvoiceId: "inv-child-a" });
+      mocks.manifests.findMany.mockImplementation(async (args: { where: { release: { is?: null; isNot?: null } } }) =>
+        "isNot" in args.where.release ? [{ frozenMapping: { source: "BUILT", children: [{ bookingId: "child-a" }, { bookingId: "child-b" }] } }] : []);
+      mocks.tx.memberMoneyExportCoverage.findFirst.mockResolvedValue({ coverageGeneration: 0 });
+      mocks.xeroSyncOperation.findMany.mockImplementation(async (args: { where: { localModel: string; xeroObjectId?: string } }) =>
+        args.where.localModel === "Payment" && args.where.xeroObjectId === "inv-child-a"
+          ? [{ requestPayload: { invoices: [{ lineItems: sanitizeForJson([stayLine(9000)]) }] } }] : []);
+    });
+
+    it("covers the child's primary conflict at the next generation once the release commits", async () => {
+      await releaseCombinedGroupInvoiceManifest({ settlementId: "settle-1", invoiceId: "inv-0", reason: "VOIDED" });
+      expect(written.get(`${primaryKey("child-a")}|after-release`)).toMatchObject({
+        documentRole: "PRIMARY_BOOKING_INVOICE", outcome: "COVERED", bookingId: "child-a", providerInvoiceId: "inv-child-a", lineTotalCents: 9000,
+      });
+      // child-b has no primary conflict, so nothing is written for it.
+      expect(written.has(`${primaryKey("child-b")}|after-release`)).toBe(false);
+      expect(coverageRows()).toEqual([expect.objectContaining({ documentRole: "PRIMARY_BOOKING_INVOICE", chargeIdentity: "booking:child-a:charge", coverageGeneration: 1 })]);
+      expect(mocks.logger.error).not.toHaveBeenCalled();
+    });
+
+    it("keeps the conflict while another invoice still covers the child's stay", async () => {
+      mocks.tx.memberMoneyExportCoverage.findMany.mockResolvedValue([
+        { account: "BOOKING_REVENUE", chargeIdentity: "booking:child-a:charge", documentRole: "COMBINED_GROUP_INVOICE",
+          manifest: { settlementId: "settle-1", providerInvoiceId: "inv-1" } },
+      ]);
+      await releaseCombinedGroupInvoiceManifest({ settlementId: "settle-1", invoiceId: "inv-0", reason: "VOIDED" });
+      expect(written.has(`${primaryKey("child-a")}|after-release`)).toBe(false);
+      expect(mocks.tx.memberMoneyExportCoverage.createMany).not.toHaveBeenCalled();
     });
   });
 
