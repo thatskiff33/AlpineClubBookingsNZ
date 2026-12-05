@@ -326,11 +326,20 @@ describe("readXeroTaxHealth", () => {
       { code: "200", name: "Hut Fees", type: "REVENUE", class: "REVENUE" },
       { code: "429", name: "General Expenses", type: "OVERHEADS", class: "EXPENSE" },
     ];
+    // #5563: with no goodwill account chosen, a goodwill note's line is the refund line, so it is reported too.
+    const goodwillFallbackProblem = (code: string) =>
+      `Goodwill & Write-Offs has no account chosen, so goodwill credit notes use the Hut Fee Refunds account, ${code}, which is an expense account. Xero's tax rate OUTPUT2 (15% GST on Income), which goodwill credit notes carry, cannot be used on expenses, so Xero would reject them. Map Hut Fee Refunds to a revenue account, or ask your accountant which account and tax rate goodwill should use.`;
+    const GOODWILL_MAPPED_PROBLEM =
+      "Goodwill & Write-Offs is mapped to expense account 429. Xero's tax rate OUTPUT2 (15% GST on Income), which goodwill credit notes carry, cannot be used on expenses, so Xero would reject them. Ask your accountant which account and tax rate goodwill should use.";
+    type StoredMapping = { code: string | null; itemCode?: string | null };
+    /** The stored mapping rows by key; a key not named is unset. */
+    const storeMappings = (rows: Record<string, StoredMapping | null>) =>
+      openingCreditsRow.mockImplementation(async ({ where }: { where: { key: string } }) => {
+        const row = rows[where.key];
+        return row ? { itemCode: null, ...row } : null;
+      });
     /** The stored Hut Fee Refunds row; every other key is unset. */
-    const storeRefundMapping = (row: { code: string | null; itemCode?: string | null } | null) =>
-      openingCreditsRow.mockImplementation(async ({ where }: { where: { key: string } }) =>
-        where.key === "hutFeeRefunds" && row ? { itemCode: null, ...row } : null,
-      );
+    const storeRefundMapping = (row: StoredMapping | null) => storeMappings({ hutFeeRefunds: row });
 
     beforeEach(() => {
       storedChart.mockResolvedValue(CHART);
@@ -338,7 +347,7 @@ describe("readXeroTaxHealth", () => {
     });
 
     it("MUTATION: is a health problem for a registered club whose code cannot be used on expenses", async () => {
-      expect((await readXeroTaxHealth()).problems).toEqual([REFUND_ACCOUNT_PROBLEM]);
+      expect((await readXeroTaxHealth()).problems).toEqual([REFUND_ACCOUNT_PROBLEM, goodwillFallbackProblem("429")]);
     });
 
     it("is clean when Xero lets the code in force sit on an expense account", async () => {
@@ -376,7 +385,7 @@ describe("readXeroTaxHealth", () => {
       // An organisation whose account 200, the default, is an expense account.
       storedChart.mockResolvedValue([{ code: "200", name: "Refunds", type: "EXPENSE", class: "EXPENSE" }]);
       storeRefundMapping(null);
-      expect((await readXeroTaxHealth()).problems).toEqual([REFUND_ACCOUNT_PROBLEM]);
+      expect((await readXeroTaxHealth()).problems).toEqual([REFUND_ACCOUNT_PROBLEM, goodwillFallbackProblem("200")]);
       // With an item code and no chosen account, the line carries no account code: Xero takes it from the item.
       storeRefundMapping({ code: null, itemCode: "REFUND-ITEM" });
       expect((await readXeroTaxHealth()).problems).toEqual([]);
@@ -392,7 +401,7 @@ describe("readXeroTaxHealth", () => {
       expect((await readXeroTaxHealth()).problems).toEqual([]);
       // A booking made in May, its stay still to come, is refunded under May's OUTPUT2.
       refundableBooking.mockResolvedValue({ createdAt: new Date("2026-05-10T00:00:00.000Z"), parentBooking: null });
-      expect((await readXeroTaxHealth()).problems).toEqual([REFUND_ACCOUNT_PROBLEM]);
+      expect((await readXeroTaxHealth()).problems).toEqual([REFUND_ACCOUNT_PROBLEM, goodwillFallbackProblem("429")]);
       const where = (refundableBooking.mock.calls[0] as unknown as [{ where: unknown }])[0].where;
       expect(where).toMatchObject({
         OR: [{ checkOut: { gte: new Date("2026-07-01T00:00:00.000Z") } }, { payment: { status: { in: ["SUCCEEDED", "PARTIALLY_REFUNDED"] } } }],
@@ -409,6 +418,53 @@ describe("readXeroTaxHealth", () => {
     it("leaves a code Xero no longer has to the code's own problem", async () => {
       mocks.rates.mockResolvedValue([rate({ taxType: "OTHER" })]);
       expect((await readXeroTaxHealth()).problems).toEqual([expect.stringMatching(/no tax rate with the code OUTPUT2/)]);
+    });
+
+    describe("Goodwill & Write-Offs with an account of its own (#5563)", () => {
+      beforeEach(() => {
+        refundableBooking.mockResolvedValue(null);
+        // Refunds stay on the default revenue account, as the mapping save requires of this club.
+        storeMappings({ goodwillWriteOffs: { code: "429" } });
+      });
+
+      it("MUTATION: is a health problem on its own, naming the goodwill account, and clears when Xero allows the code on expenses", async () => {
+        expect((await readXeroTaxHealth()).problems).toEqual([GOODWILL_MAPPED_PROBLEM]);
+        mocks.rates.mockResolvedValue([rate({ expenses: true })]);
+        await expect(readXeroTaxHealth()).resolves.toEqual({ checked: true, problems: [] });
+      });
+
+      it("is judged on the goodwill account, not on the refunds account it no longer falls back to", async () => {
+        // Refunds on an expense account, goodwill on a code the chart does not list: only refunds can be placed.
+        storeMappings({ hutFeeRefunds: { code: "429" }, goodwillWriteOffs: { code: "777" } });
+        expect((await readXeroTaxHealth()).problems).toEqual([REFUND_ACCOUNT_PROBLEM]);
+        // Both on expense accounts: each is reported under its own mapping.
+        storeMappings({ hutFeeRefunds: { code: "429" }, goodwillWriteOffs: { code: "429" } });
+        expect((await readXeroTaxHealth()).problems).toEqual([REFUND_ACCOUNT_PROBLEM, GOODWILL_MAPPED_PROBLEM]);
+      });
+
+      it("says nothing about what it cannot place: no stored chart, or an account the chart does not show as an expense", async () => {
+        storedChart.mockResolvedValue(null);
+        expect((await readXeroTaxHealth()).problems).toEqual([]);
+        // A row stored before the picker's filter existed, on a revenue account.
+        storedChart.mockResolvedValue(CHART);
+        storeMappings({ goodwillWriteOffs: { code: "200" } });
+        expect((await readXeroTaxHealth()).problems).toEqual([]);
+      });
+
+      it("judges the codes a goodwill note can still carry: an earlier booking's, and a registration scheduled after today", async () => {
+        // Registered on OUTPUT2 until 1 June 2026, unregistered from then: a grant made today carries no tax.
+        const unregisteredFromJune = period({ gstRegistered: false, xeroTaxType: null, effectiveFrom: requireCalendarDate("2026-06-01") });
+        mocks.schedule.mockResolvedValue([period(), unregisteredFromJune]);
+        mocks.organisation.mockResolvedValue({ paysTax: false });
+        expect((await readXeroTaxHealth()).problems).toEqual([]);
+        // A legacy grant spent on a booking made in May is noted under May's OUTPUT2.
+        refundableBooking.mockResolvedValue({ createdAt: new Date("2026-05-10T00:00:00.000Z"), parentBooking: null });
+        expect((await readXeroTaxHealth()).problems).toEqual([GOODWILL_MAPPED_PROBLEM]);
+        // A grant approved once the club registers in August carries August's code.
+        refundableBooking.mockResolvedValue(null);
+        mocks.schedule.mockResolvedValue([unregistered, period({ effectiveFrom: requireCalendarDate("2026-08-01") })]);
+        expect((await readXeroTaxHealth()).problems).toEqual([GOODWILL_MAPPED_PROBLEM]);
+      });
     });
   });
 
