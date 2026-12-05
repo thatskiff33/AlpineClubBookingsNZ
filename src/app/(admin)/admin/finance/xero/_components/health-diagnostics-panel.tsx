@@ -177,17 +177,11 @@ export function HealthAndDiagnosticsPanels({
   }, [])
 
   // Each list auto-loads once per opening, so a failed read stays shown until
-  // the admin presses its refresh instead of re-firing as it settles (#5276).
-  useAutoLoadOncePerOpening({ active: connected && healthOpen, needed: !health, busy: loadingHealth, load: fetchHealth })
-  useAutoLoadOncePerOpening({ active: connected && contactGroupMismatchesOpen, needed: !groupMismatches, busy: loadingGroupMismatches || resyncingGroupMismatches, load: fetchGroupMismatches })
-  useAutoLoadOncePerOpening({ active: connected && contactLinkMismatchesOpen, needed: !linkMismatches, busy: loadingLinkMismatches || resyncingLinkMismatches, load: fetchLinkMismatches })
-
-  useEffect(() => {
-    if (!connected || refreshToken === 0) return
-    if (healthOpen) void fetchHealth()
-    if (contactGroupMismatchesOpen) void fetchGroupMismatches()
-    if (contactLinkMismatchesOpen) void fetchLinkMismatches()
-  }, [connected, contactGroupMismatchesOpen, contactLinkMismatchesOpen, fetchGroupMismatches, fetchHealth, fetchLinkMismatches, healthOpen, refreshToken])
+  // the admin presses its refresh instead of re-firing as it settles (#5276),
+  // and once when a diagnostics refresh raises the token (#5359).
+  useAutoLoadOncePerOpening({ active: connected && healthOpen, needed: !health, busy: loadingHealth, load: fetchHealth, refreshToken })
+  useAutoLoadOncePerOpening({ active: connected && contactGroupMismatchesOpen, needed: !groupMismatches, busy: loadingGroupMismatches || resyncingGroupMismatches, load: fetchGroupMismatches, refreshToken })
+  useAutoLoadOncePerOpening({ active: connected && contactLinkMismatchesOpen, needed: !linkMismatches, busy: loadingLinkMismatches || resyncingLinkMismatches, load: fetchLinkMismatches, refreshToken })
 
   useEffect(() => {
     if (!connected) {

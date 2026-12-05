@@ -59,3 +59,26 @@ export function unverifiedWriteMessage(
 ): string {
   return `The service response could not be read, so we could not verify whether ${outcome}. ${howToCheck}`;
 }
+
+/**
+ * The server's own sibling of `unverifiedWriteMessage` (#5359): the response
+ * was fine, but the server itself could not tell whether its write committed
+ * (a database fault inside the transaction: a timeout, or a connection lost at
+ * commit). The same two parts, without the false claim that a response could
+ * not be read.
+ */
+export function unconfirmedServerWriteMessage(
+  outcome: string,
+  howToCheck: string,
+): string {
+  return `We could not confirm whether ${outcome}. ${howToCheck}`;
+}
+
+const CASH_CREDIT_REFRESH_SAVED = "the refresh from Xero was saved";
+const CASH_CREDIT_REFRESH_CHECK = "Reload the page to see the list as it is now.";
+
+/** The page's wording when the refresh's reply was lost or unreadable. */
+export const unverifiedCashCreditRefresh = unverifiedWriteMessage(CASH_CREDIT_REFRESH_SAVED, CASH_CREDIT_REFRESH_CHECK);
+
+/** The route's wording when the snapshot transaction failed once begun. */
+export const unconfirmedCashCreditRefresh = unconfirmedServerWriteMessage(CASH_CREDIT_REFRESH_SAVED, CASH_CREDIT_REFRESH_CHECK);

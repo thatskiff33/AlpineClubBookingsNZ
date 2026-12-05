@@ -401,6 +401,27 @@ upgrade deletes those left-behind codes. If those were the only hut-fee item
 codes the club had, hut-fee lines afterwards use the single hut-fee item code
 from the account mappings, as for a club that never mapped any cell.
 
+**Clearing a hut-fee item code deletes it.** Setting a cell to **Not set**, or
+pressing **Clear all**, and saving deletes that cell's stored item code
+(#5707). Before this release the save left a cleared cell out, the stored code
+came back on reload, and invoices kept using it. From the next invoice on, a
+guest line that used the cleared cell takes the same membership type and
+season's all-ages cell if that is set, and otherwise carries no item code and
+is coded by the hut-fee account mapping. If no hut-fee item code is left
+stored at all, hut-fee lines use the single hut-fee item code from the account
+mappings, as for a club that never mapped any cell. **Clear all** clears every
+stored code of the membership types the grid lists, including a code the grid
+has no column for: an all-ages code left on a type that now prices by age
+group, or the reverse, or a code for an age group the club no longer uses.
+When there are such codes, the form says how many the save will also remove.
+Setting one cell to **Not set** clears that cell only. A membership type the
+grid does not list keeps its stored codes, and they still count as mapped
+cells. Invoices and credit notes already in Xero are not changed. The save's
+audit entry lists the cells it cleared and the item code each held, so a code
+cleared by mistake can be set again. Clearing a joining-fee item code
+already worked: it blanks the code and joining-fee lines use the single
+joining-fee item code from the account mappings.
+
 ### Subscribe to Xero webhooks, including credit notes
 
 This app does not register webhook events. In the Xero developer portal
@@ -460,7 +481,8 @@ member's contact. **Finance → Xero Unallocated Payments**
 (`/admin/xero/unallocated-payments`) lists every one that still has a balance:
 
 - its type, date and balance left (and the original amount when some has been
-  used), marked with its currency when that is not the club's;
+  used), shown with its currency's code (for example AUD 50.00) when that is
+  not the club's;
 - the member whose Xero contact it is, or **No member linked** when no member is
   linked to that contact (an organisation, or a contact not yet linked);
 - a link to the contact in Xero, where the document is listed.
@@ -468,7 +490,24 @@ member's contact. **Finance → Xero Unallocated Payments**
 The list refreshes nightly. **Refresh from Xero** reads it again now (finance
 edit only, a few times a minute at most). A refresh reads every page from Xero
 before it changes anything, so a failed read leaves the list as it was and says
-so. A document that is fully used or voided in Xero drops off the list at the
+so. What the page says:
+
+- **Xero could not be read. Nothing was changed; it is safe to try again.** Xero
+  failed in a way the app has no more specific message for. A known cause (an
+  expired Xero connection, one of Xero's rate limits, Xero temporarily
+  unavailable, or a document the app cannot read) says that instead; in each
+  case nothing was changed.
+- **Refreshed from Xero.** The new list is shown.
+- **Refresh saved. Reload the page to see the list.** The refresh was saved but
+  the new list could not be loaded with it; reloading the page shows it.
+- **We could not confirm whether the refresh from Xero was saved.** Something
+  failed while the new list was being saved. Reload the page to see the list as
+  it is now; refreshing again is safe.
+- **The service response could not be read, so we could not verify whether the
+  refresh from Xero was saved.** The reply was lost on the way back. Reload the
+  page to check.
+
+A document that is fully used or voided in Xero drops off the list at the
 next refresh.
 
 **Convert to credit.** A finance editor can turn a document into the linked

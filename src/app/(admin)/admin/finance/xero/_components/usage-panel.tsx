@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { useClubTime } from "@/components/club-time-provider"
 import { requireInstant } from "@/lib/club-time"
@@ -48,11 +48,8 @@ export function UsagePanel({
     needed: !usage,
     busy: loading,
     load: fetchUsage,
+    refreshToken,
   })
-
-  useEffect(() => {
-    if (connected && open && refreshToken !== 0) void fetchUsage()
-  }, [connected, fetchUsage, open, refreshToken])
 
   return (
     <SectionCard

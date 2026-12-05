@@ -145,6 +145,8 @@ const SCHEDULED_JOB_MODULES = [
   "src/lib/finance-sync-cron-config.ts",
   "src/lib/finance-sync-cron.ts",
   "src/lib/finance-sync-diagnostics.ts",
+  // #5359: schedules the daily credit-sync check and cash-credit refresh in the club's zone.
+  "src/lib/xero-daily-cron.ts",
 ] as const;
 
 // ---------------------------------------------------------------------------
