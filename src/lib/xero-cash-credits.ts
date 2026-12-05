@@ -174,7 +174,7 @@ const liveReader: XeroCashCreditReader = {
 const RECEIPT_RECONCILIATION_BATCH = 50;
 const RECEIPT_RECONCILIATION_MAX_AGE_MS = 90 * 24 * 60 * 60 * 1000;
 /** Xero's status for a removed bank transaction. */
-export const BANK_TRANSACTION_DELETED = "DELETED" as const;
+const BANK_TRANSACTION_DELETED = "DELETED" as const;
 
 /**
  * #5527: read the app's receipts not yet known to be reconciled, oldest check

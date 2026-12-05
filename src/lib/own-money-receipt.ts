@@ -40,6 +40,7 @@ import { prisma } from "@/lib/prisma";
 import { XeroAppliedCreditOperationBusyError } from "@/lib/xero-applied-credit-operation-serialization";
 import { ADMIN_GRANT_NOTE_AWAITING_RETRY_CODE } from "@/lib/xero-operation-error-codes";
 import { getResolvedAccountMapping } from "@/lib/xero-mappings";
+import { calendarDateOfDateOnlyInstant } from "@/lib/club-time";
 import { readClubTimeZoneThrough } from "@/lib/club-time-zone-runtime";
 import { xeroDocumentDateForClubToday } from "@/lib/xero-provider-dates";
 import { buildXeroIdempotencyKey, startXeroSyncOperation } from "@/lib/xero-sync";
@@ -127,7 +128,7 @@ export async function ownMoneyGrantDocumentNotice(
   }) : [];
   const documents = rows.map(({ backedCredits, documentDate, ...row }) => ({
     ...row,
-    documentDate: documentDate?.toISOString().slice(0, 10) ?? null,
+    documentDate: documentDate ? calendarDateOfDateOnlyInstant(documentDate) : null,
     convertedCents: backedCredits.reduce((total, credit) => total + credit.amountCents, 0),
   })).filter((row) => row.remainingCents > 0 || row.convertedCents > 0 || held.has(row.id));
   const snapshot = createHash("sha256").update(JSON.stringify({ contactId: member?.xeroContactId ?? null, documents })).digest("hex");

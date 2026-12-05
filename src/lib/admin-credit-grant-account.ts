@@ -84,7 +84,7 @@ export function ownMoneyConfirmedDocumentIds(stored: unknown): string[] {
 }
 
 /** A decided grant's stored confirmation, as the approvals list shows it. */
-export interface OwnMoneyGrantConfirmationRecord {
+interface OwnMoneyGrantConfirmationRecord {
   confirmedAt: string;
   documents: OwnMoneyExistingDocument[];
 }
