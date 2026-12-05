@@ -87,6 +87,9 @@ export const OWN_MONEY_GRANT_CONFIRMATION_REQUIRED_MESSAGE =
 export const OWN_MONEY_GRANT_DOCUMENTS_CHANGED_MESSAGE =
   "This member's Xero documents or converted credit changed while you were reviewing. Reload, check the documents and confirm again. Nothing was changed.";
 
+export const OWN_MONEY_RECEIPT_REQUEST_CHANGED_MESSAGE =
+  "This request changed while it was being approved. Nothing was changed; try again.";
+
 /** The chosen account has no Xero code mapped, so there is nowhere to record the receipt. */
 export function ownMoneyReceiptAccountUnmappedMessage(account: OwnMoneyReceiptAccount): string {
   return account === "MEMBER_RECEIPTS_BANK"

@@ -24,7 +24,7 @@ import type { ClubFormat } from "@/lib/club-format";
 import { adjustmentAwaitsAccount, adjustmentIsLegacyOwnMoneyGrant, adminCreditGrantAuditClause, GRANT_ACCOUNT_MISSING_MESSAGE, LEGACY_OWN_MONEY_GRANT_MESSAGE, ownMoneyReceiptAuditClause, type OwnMoneyReceiptStatus } from "@/lib/admin-credit-grant-account";
 import { enqueueAdminGrantCreditNote } from "@/lib/admin-grant-credit-note";
 import { assertNoIdenticalPendingReceiptRequest, confirmOwnMoneyGrant, enqueueOwnMoneyOverpayment, ownMoneyGrantDocumentNotice, ownMoneyReceiptStatuses, readReceiptBeforeApproval, resolveOwnMoneyReceiptAccountCode } from "@/lib/own-money-receipt";
-import type { OwnMoneyDocumentNotice, OwnMoneyGrantConfirmation } from "@/lib/admin-credit-grant-account";
+import { OWN_MONEY_RECEIPT_REQUEST_CHANGED_MESSAGE, type OwnMoneyDocumentNotice, type OwnMoneyGrantConfirmation } from "@/lib/admin-credit-grant-account";
 import { assertConversionApprovable, assertConversionRequestable, conversionAuditClause, readConversionBeforeApproval } from "@/lib/xero-cash-credit-conversion";
 import { buildXeroIdempotencyKey, startXeroSyncOperation } from "@/lib/xero-sync";
 import { XERO_OUTBOX_APPLIED_CREDIT_DEALLOCATION_TYPE } from "@/lib/xero-operation-outbox-payload";
@@ -1112,7 +1112,7 @@ export async function reviewAdminAdjustmentRequest(
     }
 
     if (decision === "APPROVE" && request.ownMoneyReceiptAccount && receipt?.account !== request.ownMoneyReceiptAccount) {
-      throw new MemberCreditValidationError("This request changed while it was being approved. Nothing was changed; try again.");
+      throw new MemberCreditValidationError(OWN_MONEY_RECEIPT_REQUEST_CHANGED_MESSAGE);
     }
 
     if (decision === "APPROVE") {

@@ -84,16 +84,16 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
   }
 
   /** A 300.00 transfer Xero holds as an open overpayment (dated 1 Jun unless given), on the holder's linked contact. */
-  async function seedOverpayment(holderId = MEMBER_ID, date = "2026-06-01") {
+  async function seedOverpayment(holderId = MEMBER_ID, date = "2026-06-01", amountCents = CENTS) {
     const session = xeroTransport(fake);
     override.setXeroClientForTests({ tenantId: session.tenantId, xero: session.xero as XeroClient });
     const contactId = fake.createContact(`${P}-contact`, holderId).contactID;
     await db.member.update({ where: { id: holderId }, data: { xeroContactId: contactId } });
-    const overpaymentId = fake.createCashCredit(`${P}-overpayment`, "OVERPAYMENT", contactId, CENTS, date).cashCreditID;
+    const overpaymentId = fake.createCashCredit(`${P}-overpayment`, "OVERPAYMENT", contactId, amountCents, date).cashCreditID;
     await db.xeroCashCredit.create({
       data: {
         id: CASH_ROW_ID, kind: "OVERPAYMENT", xeroDocumentId: overpaymentId, xeroContactId: contactId, currencyCode: "NZD",
-        documentDate: new Date(`${date}T00:00:00.000Z`), totalCents: CENTS, remainingCents: CENTS, syncedAt: new Date("2026-07-01T00:00:00.000Z"),
+        documentDate: new Date(`${date}T00:00:00.000Z`), totalCents: amountCents, remainingCents: amountCents, syncedAt: new Date("2026-07-01T00:00:00.000Z"),
       },
     });
   }
@@ -230,7 +230,7 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
   });
 
   it.each(["grant", "conversion"] as const)("serialises %s first against the other approval behind the held member key", async (first) => {
-    await seedOverpayment();
+    await seedOverpayment(MEMBER_ID, "2026-06-01", 2 * CENTS);
     await pending(CONVERSION_ID, { xeroCashCreditId: CASH_ROW_ID });
     const { request } = await askReceipt(`race-${first}`);
     const notice = await receipts.ownMoneyGrantDocumentNotice(MEMBER_ID, db);
@@ -263,7 +263,7 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     }
     const results = await Promise.all(runs);
     if (barrierError) throw barrierError;
-    expect(results[0].status).toBe("fulfilled");
+    expect(results[0]?.status).toBe("fulfilled");
     expect(results[1]).toMatchObject({ status: "rejected", reason: expect.objectContaining({
       message: expect.stringMatching(first === "grant" ? /still being recorded in Xero/ : /Reload, check the documents and confirm again/),
     }) });

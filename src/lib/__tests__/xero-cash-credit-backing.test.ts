@@ -162,7 +162,7 @@ describe("earlier member's-own-money grants (#5204, named acceptance item of 22 
 
 describe("conversionRoom: the one room-to-convert rule (#5204 review, INV-SSOT)", () => {
   const backing = (over: Partial<XeroCashCreditBacking> = {}): XeroCashCreditBacking => ({
-    freeCentsByMember: new Map(), unallocatedHeldCents: 0, deductedCents: 0, lastSliceChangeAt: null, returningCents: 0, earlierOwnMoneyGrantCents: 0, earlierPendingOwnMoneyGrantCents: 0, ...over,
+    freeCentsByMember: new Map(), unallocatedHeldCents: 0, deductedCents: 0, lastSliceChangeAt: null, returningCents: 0, earlierOwnMoneyGrantCents: 0, earlierPendingOwnMoneyGrantCents: 0, appReceipt: false, receiptPendingOnContact: false, possibleReceiptDuplicate: false, ...over,
   });
 
   it("is the whole balance with nothing converted, and none while any credit is returning", () => {

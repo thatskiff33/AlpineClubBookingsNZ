@@ -302,20 +302,7 @@ export function MemberCreditCard({
                     <TableRow key={item.id}>
                       <TableCell className="text-sm">{formatPayloadInstantDate(clubTime, item.createdAt)}</TableCell>
                       <TableCell>
-                        <Badge
-                          variant="secondary"
-                          className={
-                            item.type === "CANCELLATION_REFUND" || item.type === "BOOKING_MODIFICATION_REFUND"
-                              ? "bg-warning-3 text-warning-11 border-warning-6"
-                              : item.type === "ADMIN_ADJUSTMENT"
-                                ? "bg-info-3 text-info-11 border-info-6"
-                                : "bg-cat1-3 text-cat1-11 border-cat1-6"
-                          }
-                        >
-                          {item.type === "BOOKING_MODIFICATION_REFUND"
-                            ? "BOOKING CHANGE CREDIT"
-                            : item.type.replace(/_/g, " ")}
-                        </Badge>
+                        <CreditHistoryBadge type={item.type} />
                       </TableCell>
                       <TableCell
                         className={`font-medium ${item.amountCents > 0 ? "text-success-11" : "text-danger-11"}`}
@@ -369,5 +356,24 @@ export function MemberCreditCard({
         )}
       </CardContent>
     </Card>
+  )
+}
+
+function CreditHistoryBadge({ type }: Pick<CreditHistoryItem, "type">) {
+  return (
+    <Badge
+      variant="secondary"
+      className={
+        type === "CANCELLATION_REFUND" || type === "BOOKING_MODIFICATION_REFUND"
+          ? "bg-warning-3 text-warning-11 border-warning-6"
+          : type === "ADMIN_ADJUSTMENT"
+            ? "bg-info-3 text-info-11 border-info-6"
+            : "bg-cat1-3 text-cat1-11 border-cat1-6"
+      }
+    >
+      {type === "BOOKING_MODIFICATION_REFUND"
+        ? "BOOKING CHANGE CREDIT"
+        : type.replace(/_/g, " ")}
+    </Badge>
   )
 }

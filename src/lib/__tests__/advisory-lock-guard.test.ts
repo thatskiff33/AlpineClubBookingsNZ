@@ -2260,7 +2260,7 @@ describe("advisory lock guard (#182 / H1 regression class)", { timeout: CENSUS_T
     const review = credit.slice(credit.indexOf("export async function reviewAdminAdjustmentRequest("));
     inOrder(review, ["await lockMemberCreditLedger(memberId, tx);", "await confirmOwnMoneyGrant(tx,", "status: AdminCreditAdjustmentRequestStatus.PENDING,", "await enqueueOwnMoneyOverpayment(tx,"]);
     const recovery = stripComments(sources.find(({ rel }) => rel === "src/lib/own-money-receipt-recovery.ts")?.text ?? "");
-    const [take, finish] = recovery.split("await assertNoLiveOwnMoneyReceipts(payload);");
+    const [take = "", finish = ""] = recovery.split("await assertNoLiveOwnMoneyReceipts(payload);");
     inOrder(take, ["prisma.$transaction(", "await lockMemberCreditLedger(", "tx.memberCredit.findUnique(", "tx.xeroSyncOperation.updateMany("]);
     inOrder(finish, ["prisma.$transaction(", "await lockMemberCreditLedger(", "tx.memberCredit.findUnique(", "ownRunningClaim(claim)", "await writeNotelessCreditDeduction(tx,", "await createAuditLog("]);
   });

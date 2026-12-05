@@ -22,6 +22,7 @@ import { createHash } from "node:crypto";
 import {
   OWN_MONEY_RECEIPT_ACCOUNTS,
   OWN_MONEY_RECEIPT_MAPPING_READ_FAILED_MESSAGE,
+  OWN_MONEY_RECEIPT_REQUEST_CHANGED_MESSAGE,
   OWN_MONEY_GRANT_CONFIRMATION_REQUIRED_MESSAGE,
   OWN_MONEY_GRANT_DOCUMENTS_CHANGED_MESSAGE,
   OWN_MONEY_RECEIPT_MAPPING_KEY,
@@ -197,7 +198,7 @@ export async function enqueueOwnMoneyOverpayment(
   lot: { memberCreditId: string; memberId: string; amountCents: number; ownMoneyReceiptAccount: OwnMoneyReceiptAccount | null },
   receipt: ReceiptReading,
 ): Promise<void> {
-  if (lot.ownMoneyReceiptAccount !== receipt.account) throw new MemberCreditValidationError("This request changed while it was being approved. Nothing was changed; try again.");
+  if (lot.ownMoneyReceiptAccount !== receipt.account) throw new MemberCreditValidationError(OWN_MONEY_RECEIPT_REQUEST_CHANGED_MESSAGE);
   const member = await tx.member.findUnique({ where: { id: lot.memberId }, select: { xeroContactId: true } });
   const payload = buildOwnMoneyOverpaymentPayload({
     memberCreditId: lot.memberCreditId,
