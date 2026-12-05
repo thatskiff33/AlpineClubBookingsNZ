@@ -364,6 +364,18 @@ describe("receipt reconciliation refresh (#5527)", () => {
     expect(row).toMatchObject({ bankReconciled: true, bankReconciliationCheckedAt: READ_AT });
   });
 
+  it("#5359: a fault listing the receipts to check does not fail a refresh whose snapshot was saved", async () => {
+    // The route reports any error from the refresh as "nothing was changed" unless it is
+    // the snapshot write's own. The reconciliation read runs after that write is saved.
+    const { db: stub } = receiptDb([receipt("open")]);
+    const listReceipts = vi.fn(async () => { throw new Error("receipt list failed"); });
+    (stub as unknown as { xeroCashCredit: { findMany: typeof listReceipts } }).xeroCashCredit.findMany = listReceipts;
+    const reader = { ...readerOf({ OVERPAYMENT: [[]] }), readBankTransactionReconciled: vi.fn(async () => true) };
+    await expect(refreshXeroCashCredits({ db: stub, reader, now: () => READ_AT })).resolves.toMatchObject({ current: true });
+    expect(listReceipts).toHaveBeenCalledTimes(1);
+    expect(reader.readBankTransactionReconciled).not.toHaveBeenCalled();
+  });
+
   it.each([null, "failed"])("keeps reconciliation unknown when Xero answers %s", async (answer) => {
     const row = receipt("open");
     const { db: stub } = receiptDb([row]);
