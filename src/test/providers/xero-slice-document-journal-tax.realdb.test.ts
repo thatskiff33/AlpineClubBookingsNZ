@@ -9,18 +9,26 @@
  *
  * (a) at 15%, a 200.00 booking (lines 80.00, 80.00, 40.00) is invoiced with
  *     26.09 of GST, edited up 40.00 (the supplementary invoice carries 5.21
- *     where Xero would work out 5.22) and down 90.00 (the note carries 11.73
- *     where Xero would work out 11.75): 26.09 + 5.21 - 11.73 = 19.57, the
- *     journal's live stay tax on 150.00;
+ *     where each line's own GST at the rate adds up to 5.22) and down 90.00
+ *     (the note carries 11.73 where the lines' own adds up to 11.75):
+ *     26.09 + 5.21 - 11.73 = 19.57, the journal's live stay tax on 150.00;
  * (d) a voided supplementary invoice sent again under its key comes back as
  *     the same voided invoice with the same line tax, its manifest untouched:
  *     no app path re-raises these documents under a fresh key;
  * (e) a credit note whose tax Xero works out itself records one mismatch,
  *     named as an edit credit note, and pauses every kind;
  * (b) while paused, each kind is sent without line tax and freezes PAUSED;
- * (c) a document first sent while paused, whose reply was lost, is recorded
- *     from that attempt's stored lines once resent with the overrides on, and
- *     does not pause them.
+ * (g) a supplementary invoice sent with the journal's GST whose reply timed
+ *     out, resent while paused, is recorded from the earlier attempt's lines,
+ *     which Xero holds;
+ * (f) an attempt Xero provably refused (a 400 validation reply, a day 429)
+ *     hides nothing: the resend whose GST Xero changes is compared and pauses;
+ * (c) a document first sent while paused, whose reply timed out, is resent
+ *     with the overrides on and answered with other GST: no mismatch and no
+ *     pause, since the lost attempt may have raised it, and its manifest is a
+ *     TAX_CENTS conflict, which is where finance finds the difference;
+ * (h) two attempts under one key in flight together: the later one, sent with
+ *     the journal's GST and answered with the other's document, does not pause.
  *
  * Ordinary Vitest runs skip the whole file. It needs the guarded, disposable
  * loopback PostgreSQL the race harness uses, and owns its `race-5473-` rows.
@@ -58,11 +66,12 @@ const DOWN = 9_000;
 let prisma: PrismaClient;
 let xeroOverride: typeof import("@/lib/xero-test-client-override");
 let safeguard: typeof import("@/lib/xero-tax-override-safeguard");
+let resetXeroRateLimitStateForTests: () => void;
 let session: ReturnType<(typeof import("./xero-transport"))["xeroTransport"]>;
 let role: SuiteEnvironmentRoleDeclaration | undefined;
 let fake: XeroFake;
 
-/** Xero's own figure for a line it is left to tax: round-half-up of |line| x 15 / 115, signed; written here, not with the app's splitter. */
+/** The stand-in's figure for a line it is left to tax, as Xero documents it: round-half-up of |line| x 15 / 115, signed; written here, not with the app's splitter. */
 function xeroOwnTaxCents(lineCents: number): number {
   const tax = Math.floor((2 * Math.abs(lineCents) * 1_500 + 11_500) / (2 * 11_500));
   return Math.sign(lineCents) * tax;
@@ -93,6 +102,14 @@ async function frozenTaxAllocation(documentRole: "PRIMARY_BOOKING_INVOICE" | "SU
   return (manifest.frozenMapping as { taxAllocation?: unknown }).taxAllocation;
 }
 
+/** What the latest attempt under a document's key stored as Xero's reply or its failure, parsed when xero-node's rejection text was stored. */
+async function storedResponse(idempotencyKey: string): Promise<Record<string, unknown> | null> {
+  const operation = await prisma.xeroSyncOperation.findFirst({ where: { idempotencyKey }, orderBy: { createdAt: "desc" }, select: { responsePayload: true } });
+  const stored = operation?.responsePayload ?? null;
+  return (typeof stored === "string" ? JSON.parse(stored) : stored) as Record<string, unknown> | null;
+}
+const untaxed = (lines: readonly LineItem[]) => lines.every((line) => line.taxAmount === undefined || line.taxAmount === null);
+
 const openMismatches = () => prisma.xeroTaxOverrideMismatch.findMany({ where: { bookingId: { startsWith: PREFIX }, clearedAt: null }, orderBy: { createdAt: "asc" } });
 
 /** A bank-transfer booking, its charge journalled at the binding moment as its door posts it. */
@@ -108,8 +125,8 @@ async function bindBooking(bookingId: string): Promise<void> {
 /**
  * Up 40.00 (the third guest's first night 20.00 to 60.00), then down 90.00 (the
  * third guest removed, the first guest's first night 40.00 to 30.00). Each
- * document itemises its nights, so Xero's own per-line figures are 5.22 and
- * 11.75 where the journal's are 5.21 and 11.73.
+ * document itemises its nights, so each line's own GST at the rate adds up to
+ * 5.22 and 11.75 where the journal's are 5.21 and 11.73.
  */
 async function editUp(bookingId: string) {
   await postHistoryEdit(prisma, names, bookingId, `${bookingId}-up`, { reprice: { guestId: `${bookingId}-g3`, stayDate: D1, priceCents: 6_000 }, changeFeeCents: 0 });
@@ -159,6 +176,7 @@ async function cleanup(): Promise<void> {
     ({ prisma } = await import("@/lib/prisma"));
     xeroOverride = await import("@/lib/xero-test-client-override");
     safeguard = await import("@/lib/xero-tax-override-safeguard");
+    ({ resetXeroRateLimitStateForTests } = await import("@/lib/xero-api-client"));
     // Loaded after DATABASE_URL points at the race database: the transport reaches `@/lib/prisma`.
     const { xeroTransport } = await import("./xero-transport");
     await cleanup();
@@ -181,7 +199,7 @@ async function cleanup(): Promise<void> {
   const A = `${PREFIX}a`;
   let supplementaryA: string;
 
-  it("(a) the three documents carry the journal's GST to the cent, where Xero's own figures would not add up to it", async () => {
+  it("(a) the three documents carry the journal's GST to the cent, where each line's own GST at the rate would not add up to it", async () => {
     await bindBooking(A);
     const invoice = await readBackDocument("INVOICE", await sendInvoice(A));
     expect(lineTax(invoice.lineItems)).toEqual([1044, 1043, 522]);
@@ -225,6 +243,25 @@ async function cleanup(): Promise<void> {
     expect(await openMismatches()).toEqual([]);
   });
 
+  const E = `${PREFIX}e`;
+  let supplementaryE: string;
+
+  it("(g, first half) a supplementary invoice sent with the journal's GST reaches Xero, and its reply times out", async () => {
+    await bindBooking(E);
+    await sendInvoice(E);
+    await editUp(E);
+    const before = fake.snapshot();
+    session.failAfterApply("createInvoices", { transportError: "ETIMEDOUT" });
+    await expect(sendSupplementary(E)).rejects.toMatchObject({ code: "ETIMEDOUT" });
+    resetXeroRateLimitStateForTests();
+    supplementaryE = fake.snapshot().invoices.find((invoice) => !before.invoices.some((old) => old.invoiceID === invoice.invoiceID))!.invoiceID;
+    expect(sum(lineTax(await sentLines(supplementaryKey(E))))).toBe(521);
+    expect(sum(lineTax((await readBackDocument("INVOICE", supplementaryE)).lineItems))).toBe(521);
+    // What the sender stored names no document and proves no refusal: the outcome is unknown.
+    expect(await storedResponse(supplementaryKey(E))).toMatchObject({ code: "ETIMEDOUT" });
+    expect(await prisma.memberMoneyExportManifest.count({ where: { documentRole: "SUPPLEMENTARY_BOOKING_INVOICE", providerInvoiceId: supplementaryE } })).toBe(0);
+  });
+
   const B = `${PREFIX}b`;
 
   it("(e) a credit note whose GST Xero works out itself records one mismatch, named an edit credit note, and pauses every kind", async () => {
@@ -257,7 +294,7 @@ async function cleanup(): Promise<void> {
     const noteId = await sendNote(C);
     const { buildXeroBookingInvoiceCorrelationKey } = await import("@/lib/xero-booking-invoice-key");
     for (const key of [buildXeroBookingInvoiceCorrelationKey(C), supplementaryKey(C), noteKey(C)]) {
-      expect((await sentLines(key)).every((line) => line.taxAmount === undefined || line.taxAmount === null), key).toBe(true);
+      expect(untaxed(await sentLines(key)), key).toBe(true);
     }
     expect(sum(lineTax((await readBackDocument("INVOICE", supplementaryId)).lineItems))).toBe(522);
     expect(await frozenTaxAllocation("PRIMARY_BOOKING_INVOICE", invoiceId)).toBe("PAUSED");
@@ -267,20 +304,40 @@ async function cleanup(): Promise<void> {
     expect(await openMismatches()).toHaveLength(1);
   });
 
+  it("(g) resent while paused, that invoice is recorded from the earlier attempt's lines, which Xero holds", async () => {
+    vi.setSystemTime(new Date(Date.now() + 60_000));
+    expect(await sendSupplementary(E)).toBe(supplementaryE);
+    expect(untaxed(await sentLines(supplementaryKey(E)))).toBe(true);
+    // Xero answered with the first attempt's document: the journal's GST, not what it would work out for an untaxed line.
+    expect(sum(lineTax((await readBackDocument("INVOICE", supplementaryE)).lineItems))).toBe(521);
+    expect(await readManifest(prisma, "SUPPLEMENTARY_BOOKING_INVOICE", supplementaryE)).toMatchObject({ outcome: "COVERED", lineTotalCents: UP });
+    expect(await frozenTaxAllocation("SUPPLEMENTARY_BOOKING_INVOICE", supplementaryE)).toBe("EARLIER_ATTEMPT");
+    expect(await openMismatches()).toHaveLength(1);
+  });
+
   const F = `${PREFIX}f`;
 
-  it("(f) an attempt that created nothing never hides Xero changing the GST on the resend: one mismatch per kind, and the pause (#5473 review)", async () => {
-    // Still paused by (e): F's first attempts go without line tax, and Xero refuses each before writing anything.
+  it("(f) an attempt Xero provably refused never hides Xero changing the GST on the resend: one mismatch per kind, and the pause (#5473 review)", async () => {
+    // Still paused by (e): F's first attempts go without line tax, and Xero refuses each before writing anything:
+    // the invoice with a validation reply, the note with the day's rate limit.
     await bindBooking(F);
     await sendInvoice(F);
     await editUp(F);
     await editDown(F);
-    const refusal = { statusCode: 400, body: { ErrorNumber: 10, Type: "ValidationException", Message: "A validation exception occurred" } };
-    session.failBeforeApply("createInvoices", refusal);
+    const documents = () => { const { invoices, creditNotes } = fake.snapshot(); return [invoices.length, creditNotes.length]; };
+    const before = documents();
+    session.failBeforeApply("createInvoices", { statusCode: 400, body: { ErrorNumber: 10, Type: "ValidationException", Message: "A validation exception occurred" } });
     await expect(sendSupplementary(F)).rejects.toBeDefined();
-    session.failBeforeApply("createCreditNotes", refusal);
-    await expect(sendNote(F)).rejects.toBeDefined();
-    expect((await sentLines(supplementaryKey(F))).every((line) => line.taxAmount === undefined || line.taxAmount === null)).toBe(true);
+    session.failBeforeApply("createCreditNotes", { statusCode: 429, headers: { "x-rate-limit-problem": "day", "retry-after": "3600" } });
+    await expect(sendNote(F)).rejects.toMatchObject({ name: "XeroDailyLimitError" });
+    // The limit is remembered in this process; the next day's sends are what follow.
+    resetXeroRateLimitStateForTests();
+    expect(documents()).toEqual(before);
+    expect(untaxed(await sentLines(supplementaryKey(F)))).toBe(true);
+    expect(untaxed(await sentLines(noteKey(F)))).toBe(true);
+    // What each sender stored is the proof `responseProvesXeroRefusedCreate` reads.
+    expect(await storedResponse(supplementaryKey(F))).toMatchObject({ response: { statusCode: 400 } });
+    expect(await storedResponse(noteKey(F))).toMatchObject({ name: "XeroDailyLimitError" });
 
     const resume = async () => {
       await safeguard.clearXeroTaxOverridePause(names.officerId, (await openMismatches()).map((row) => row.id), "checked in Xero");
@@ -306,24 +363,45 @@ async function cleanup(): Promise<void> {
 
   const D = `${PREFIX}d`;
 
-  it("(c) a document first sent while paused, whose operation names what Xero raised, is recorded from that attempt's lines once resent with the overrides on, and does not pause", async () => {
-    // Paused since (f). Each create lands in Xero; the reply is lost.
+  const G = `${PREFIX}g`;
+  let releaseG: () => void;
+  let firstG: Promise<{ id: string } | { error: unknown }>;
+  let raisedG: string;
+
+  it("(h, first half) an attempt sent while paused reaches Xero and stays in flight, its reply held", async () => {
+    // Paused since (f).
+    await bindBooking(G);
+    await sendInvoice(G);
+    await editUp(G);
+    const before = fake.snapshot();
+    releaseG = session.holdReplyAfterApply("createInvoices");
+    firstG = sendSupplementary(G).then((id) => ({ id }), (error: unknown) => ({ error }));
+    await vi.waitFor(() => expect(fake.snapshot().invoices.length).toBe(before.invoices.length + 1), { timeout: 20_000, interval: 50 });
+    raisedG = fake.snapshot().invoices.find((invoice) => !before.invoices.some((old) => old.invoiceID === invoice.invoiceID))!.invoiceID;
+    expect(untaxed(await sentLines(supplementaryKey(G)))).toBe(true);
+    expect(await storedResponse(supplementaryKey(G))).toBeNull();
+  });
+
+  it("(c) a document first sent while paused, whose reply timed out, is resent with the overrides on: no mismatch and no pause, and its manifest is a TAX_CENTS conflict", async () => {
+    // Paused since (f). Each create lands in Xero without line tax; the connection times out before the reply.
     await bindBooking(D);
     await sendInvoice(D);
     await editUp(D);
     await editDown(D);
     const before = fake.snapshot();
-    session.failAfterApply("createInvoices", { statusCode: 400, body: { Message: "reply lost" } });
-    await expect(sendSupplementary(D)).rejects.toBeDefined();
-    session.failAfterApply("createCreditNotes", { statusCode: 400, body: { Message: "reply lost" } });
-    await expect(sendNote(D)).rejects.toBeDefined();
-    // The operation then records the document Xero raised, as one that read it back does: only
-    // then may Xero's later reply be that attempt's document (`readEarlierXeroAttempts`).
+    session.failAfterApply("createInvoices", { transportError: "ETIMEDOUT" });
+    await expect(sendSupplementary(D)).rejects.toMatchObject({ code: "ETIMEDOUT" });
+    session.failAfterApply("createCreditNotes", { transportError: "ETIMEDOUT" });
+    await expect(sendNote(D)).rejects.toMatchObject({ code: "ETIMEDOUT" });
+    resetXeroRateLimitStateForTests();
     const after = fake.snapshot();
     const raisedInvoice = after.invoices.find((invoice) => !before.invoices.some((old) => old.invoiceID === invoice.invoiceID))!.invoiceID;
     const raisedNote = after.creditNotes.find((note) => !before.creditNotes.some((old) => old.creditNoteID === note.creditNoteID))!.creditNoteID;
-    await prisma.xeroSyncOperation.updateMany({ where: { idempotencyKey: supplementaryKey(D) }, data: { responsePayload: { invoices: [{ invoiceID: raisedInvoice }] } } });
-    await prisma.xeroSyncOperation.updateMany({ where: { idempotencyKey: noteKey(D) }, data: { responsePayload: { creditNotes: [{ creditNoteID: raisedNote }] } } });
+    // The state the senders themselves leave: untaxed requests, and a stored failure that names no document and proves no refusal.
+    for (const key of [supplementaryKey(D), noteKey(D)]) {
+      expect(untaxed(await sentLines(key)), key).toBe(true);
+      expect(await storedResponse(key), key).toMatchObject({ code: "ETIMEDOUT" });
+    }
 
     const open = await openMismatches();
     await safeguard.clearXeroTaxOverridePause(names.officerId, open.map((row) => row.id), "checked in Xero");
@@ -339,10 +417,27 @@ async function cleanup(): Promise<void> {
     expect(sum(lineTax(await sentLines(noteKey(D))))).toBe(1173);
     expect(sum(lineTax((await readBackDocument("CREDIT_NOTE", noteId)).lineItems))).toBe(1175);
 
-    expect(await readManifest(prisma, "SUPPLEMENTARY_BOOKING_INVOICE", supplementaryId)).toMatchObject({ outcome: "COVERED", lineTotalCents: UP });
-    expect(await readManifest(prisma, "MODIFICATION_CREDIT_NOTE", noteId)).toMatchObject({ outcome: "COVERED", lineTotalCents: DOWN });
-    expect(await frozenTaxAllocation("SUPPLEMENTARY_BOOKING_INVOICE", supplementaryId)).toBe("EARLIER_ATTEMPT");
-    expect(await frozenTaxAllocation("MODIFICATION_CREDIT_NOTE", noteId)).toBe("EARLIER_ATTEMPT");
+    // No mismatch and no pause: the lost attempt may be the document. The cent is not lost
+    // sight of either: neither manifest is COVERED, and a TAX_CENTS conflict covers nothing.
+    expect(await openMismatches()).toEqual([]);
+    await expect(safeguard.readXeroTaxOverridePause()).resolves.toBe("ON");
+    expect(await readManifest(prisma, "SUPPLEMENTARY_BOOKING_INVOICE", supplementaryId)).toMatchObject({ outcome: "CONFLICT", reason: "TAX_CENTS", lineTotalCents: UP, coverage: [] });
+    expect(await readManifest(prisma, "MODIFICATION_CREDIT_NOTE", noteId)).toMatchObject({ outcome: "CONFLICT", reason: "TAX_CENTS", lineTotalCents: DOWN, coverage: [] });
+  });
+
+  it("(h) a second attempt under that key, sent with the journal's GST while the first is in flight, is answered with the first's document and does not pause", async () => {
+    // The overrides are on since (c); G's first attempt is still waiting for its reply.
+    vi.setSystemTime(new Date(Date.now() + 60_000));
+    expect(await sendSupplementary(G)).toBe(raisedG);
+    expect(sum(lineTax((await readBackDocument("INVOICE", raisedG)).lineItems))).toBe(522);
+    expect(await openMismatches()).toEqual([]);
+    await expect(safeguard.readXeroTaxOverridePause()).resolves.toBe("ON");
+
+    releaseG();
+    expect(await firstG).toEqual({ id: raisedG });
+    // The second attempt's record stands (the first to be written): it could not know which attempt Xero answered with.
+    expect(await readManifest(prisma, "SUPPLEMENTARY_BOOKING_INVOICE", raisedG)).toMatchObject({ outcome: "CONFLICT", reason: "TAX_CENTS", lineTotalCents: UP, coverage: [] });
+    expect(fake.snapshot().invoices.filter((invoice) => invoice.invoiceID === raisedG)).toHaveLength(1);
     expect(await openMismatches()).toEqual([]);
     await expect(safeguard.readXeroTaxOverridePause()).resolves.toBe("ON");
   });

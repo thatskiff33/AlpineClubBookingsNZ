@@ -51,6 +51,7 @@ export function xeroTransport(fake: XeroFake) {
   const failures: XeroHttpFailure[] = [];
   const afterApplyFailures = new Map<string, XeroHttpFailure | XeroTransportFailure>();
   const beforeApplyFailures = new Map<string, XeroHttpFailure>();
+  const heldReplies = new Map<string, Promise<void>>();
   const invoiceInputs = new Map<string, Record<string, unknown>>();
   const contactInputs = new Map<string, Record<string, unknown>>();
   const noteInputs = new Map<string, Record<string, unknown>>();
@@ -76,6 +77,11 @@ export function xeroTransport(fake: XeroFake) {
         ErrorNumber: 10, Type: "ValidationException", Message: "A validation exception occurred",
         Elements: [{ ValidationErrors: [{ Message: error.message }] }],
       } });
+    }
+    const held = operation ? heldReplies.get(operation) : undefined;
+    if (held && operation) {
+      heldReplies.delete(operation);
+      await held;
     }
     const lostReply = operation ? afterApplyFailures.get(operation) : undefined;
     if (lostReply && operation) {
@@ -334,6 +340,12 @@ export function xeroTransport(fake: XeroFake) {
     failBeforeApply(operation: "createInvoices" | "createCreditNotes", failure: XeroHttpFailure) { beforeApplyFailures.set(operation, failure); },
     /** The write lands, then the caller loses the reply (an HTTP status, or none at all); a later read sees the write. */
     failAfterApply(operation: "createInvoices" | "createCreditNotes" | "createCreditNoteAllocation" | "updateCreditNote" | "createBankTransactions", failure: XeroHttpFailure | XeroTransportFailure) { afterApplyFailures.set(operation, failure); },
+    /** The next call of this operation writes, then its reply waits until the returned function is called: a request still in flight while another runs. */
+    holdReplyAfterApply(operation: "createInvoices" | "createCreditNotes"): () => void {
+      let release = () => {};
+      heldReplies.set(operation, new Promise<void>((resolve) => { release = resolve; }));
+      return release;
+    },
     /** Make the next invoice or credit note create, or invoice update, work every line's tax out itself, ignoring any sent (#5208, #5473). */
     recalculateTaxNext() { recalculateTax = true; },
   };
