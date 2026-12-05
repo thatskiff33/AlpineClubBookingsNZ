@@ -332,7 +332,7 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
       await nothingMoreIsSent(invoiceRow, oneInvoice);
       expect([await allocations("SUCCEEDED"), await allocations("FAILED")]).toEqual([1, 1]);
 
-      // #5721: a further replay of the row (put back on the queue by hand) rewrites that one link and adds none.
+      // #5721: a further replay of the row (put back on the queue by hand) leaves that one link as it is and adds none.
       await prisma.xeroSyncOperation.update({ where: { id: invoiceRow }, data: { status: "PENDING", startedAt: null, completedAt: null } });
       expect(await runOutboxRow(prisma, invoiceRow, PREFIX)).toMatchObject({ processed: 1, succeeded: 1, failed: 0 });
       expect(sent).toEqual(oneInvoice);
