@@ -10,6 +10,7 @@ CREATE TYPE "OwnMoneyReceiptAccount" AS ENUM ('MEMBER_RECEIPTS_BANK', 'STRIPE_BA
 
 -- AlterTable
 ALTER TABLE "AdminCreditAdjustmentRequest" ADD COLUMN "ownMoneyReceiptAccount" "OwnMoneyReceiptAccount";
+ALTER TABLE "AdminCreditAdjustmentRequest" ADD COLUMN "ownMoneyGrantConfirmation" JSONB;
 
 -- AlterTable
 ALTER TABLE "XeroCashCredit" ADD COLUMN "appReceiptMemberCreditId" TEXT,

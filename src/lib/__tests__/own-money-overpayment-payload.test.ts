@@ -23,7 +23,7 @@ describe("the own-money receipt payload", () => {
 });
 
 describe("whether a receipt in Xero is exactly this credit's", () => {
-  const expected = { contactId: "contact-1", cents: 12_500, bankAccountCode: "091", reference: "App credit lot-1" };
+  const expected = { contactId: "contact-1", cents: 12_500, bankAccountCode: "091", reference: "App credit lot-1", currencyCode: "NZD" };
   const exact = {
     bankTransactionId: "bt-1", overpaymentId: "op-1", contactId: "contact-1", type: "RECEIVE-OVERPAYMENT", status: "AUTHORISED",
     cents: 12_500, bankAccountCode: "091", reference: "App credit lot-1", currencyCode: "NZD",
@@ -41,5 +41,7 @@ describe("whether a receipt in Xero is exactly this credit's", () => {
     expect(receiptMismatch({ ...exact, cents: 12_499 }, expected)).toMatch(/amount differs/);
     expect(receiptMismatch({ ...exact, bankAccountCode: "090" }, expected)).toMatch(/another bank account/);
     expect(receiptMismatch({ ...exact, reference: "App credit lot-2" }, expected)).toMatch(/reference differs/);
+    expect(receiptMismatch({ ...exact, currencyCode: "AUD" }, expected)).toMatch(/currency differs/);
+    expect(receiptMismatch({ ...exact, currencyCode: null }, expected)).toMatch(/currency differs/);
   });
 });

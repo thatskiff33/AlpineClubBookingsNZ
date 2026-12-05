@@ -52,6 +52,9 @@ import { callXeroApi, getAuthenticatedXeroClient } from "@/lib/xero-api-client";
 import { lockXeroCashCreditDocument } from "@/lib/xero-cash-credit-conversion";
 import { findOrCreateXeroContact } from "@/lib/xero-contacts";
 import { ownRunningClaim, type XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
+import { holdsXeroOperationClaim } from "@/lib/xero-operation-claim";
+import { asRecord } from "@/lib/xero-json";
+import { getXeroErrorStatusCode } from "@/lib/xero-error-shape";
 import { completeXeroSyncOperation, failXeroSyncOperation, upsertXeroObjectLink } from "@/lib/xero-sync";
 
 const WORKFLOW = "createOwnMoneyOverpayment";
@@ -100,7 +103,7 @@ const RECEIPT_REMOVED_STATUSES: readonly string[] = ["DELETED", "VOIDED"];
 /** Why a receipt Xero holds is not exactly this one, or null when it is. */
 export function receiptMismatch(
   read: ReceiptRead,
-  expected: { contactId: string; cents: number; bankAccountCode: string; reference: string },
+  expected: { contactId: string; cents: number; bankAccountCode: string; reference: string; currencyCode: string },
 ): string | null {
   if (RECEIPT_REMOVED_STATUSES.includes(read.status)) return "it has been removed in Xero";
   if (read.type !== String(BankTransaction.TypeEnum.RECEIVEOVERPAYMENT)) return "it is not a receive overpayment";
@@ -109,10 +112,11 @@ export function receiptMismatch(
   if (read.cents !== expected.cents) return "its amount differs";
   if (read.bankAccountCode !== expected.bankAccountCode) return "it is in another bank account";
   if (read.reference !== expected.reference) return "its reference differs";
+  if (read.currencyCode !== expected.currencyCode) return "its currency differs from the club's";
   return null;
 }
 
-async function findReceiptsInXero(reference: string): Promise<ReceiptRead[]> {
+export async function findReceiptsInXero(reference: string): Promise<ReceiptRead[]> {
   const { xero, tenantId } = await getAuthenticatedXeroClient();
   const response = await callXeroApi(
     () => xero.accountingApi.getBankTransactions(tenantId, undefined, `Reference=="${reference}"`),
@@ -120,7 +124,49 @@ async function findReceiptsInXero(reference: string): Promise<ReceiptRead[]> {
   );
   const listed = response.body.bankTransactions;
   if (!Array.isArray(listed)) throw new Error("Xero answered the receipt search without a list, so nothing was created.");
-  return listed.flatMap((raw) => readReceipt(raw) ?? []);
+  return listed.map((raw) => {
+    const receipt = readReceipt(raw);
+    if (!receipt) throw new Error("Xero returned an unidentified receipt; nothing was created.");
+    return receipt;
+  });
+}
+
+async function readReceiptInXero(id: string): Promise<ReceiptRead | null> {
+  const { xero, tenantId } = await getAuthenticatedXeroClient();
+  const response = await callXeroApi(
+    () => xero.accountingApi.getBankTransaction(tenantId, id),
+    { operation: "getBankTransaction", resourceType: "BANK_TRANSACTION", workflow: WORKFLOW, context: `check receipt (${id})` },
+  ).catch((error: unknown) => {
+    if (getXeroErrorStatusCode(error) === 404) return null;
+    throw error;
+  });
+  if (!response) return null;
+  if (!Array.isArray(response.body.bankTransactions)) throw new Error("Xero did not return a receipt list; nothing was created.");
+  if (!response.body.bankTransactions.length) return null;
+  const receipt = readReceipt(response.body.bankTransactions[0]);
+  if (receipt?.bankTransactionId !== id) throw new Error("Xero did not identify the requested receipt; nothing was created.");
+  return receipt;
+}
+
+export async function assertNoLiveOwnMoneyReceipts(payload: OwnMoneyOverpaymentPayload, throughGeneration = payload.receiptGeneration ?? 1): Promise<void> {
+  const links = await prisma.xeroObjectLink.findMany({
+    where: { localModel: "MemberCredit", localId: payload.memberCreditId, role: OWN_MONEY_RECEIPT_BANK_TRANSACTION_ROLE },
+    select: { xeroObjectId: true, metadata: true },
+  });
+  const priorLinks = links.filter((link) => Number(asRecord(link.metadata)?.receiptGeneration ?? 1) <= throughGeneration);
+  for (const id of new Set(priorLinks.map((link) => link.xeroObjectId))) {
+    const receipt = await readReceiptInXero(id);
+    if (receipt && !RECEIPT_REMOVED_STATUSES.includes(receipt.status)) {
+      throw new OwnMoneyReceiptNeedsFinanceError(`Xero still holds the recorded receipt ${id}, even if its reference was edited. Remove or correct it in Xero before recording the receipt again or withdrawing the credit.`);
+    }
+  }
+  for (let generation = 1; generation <= throughGeneration; generation += 1) {
+    const reference = ownMoneyOverpaymentReference(payload.memberCreditId, generation);
+    const found = await findReceiptsInXero(reference);
+    if (found.some((receipt) => !RECEIPT_REMOVED_STATUSES.includes(receipt.status))) {
+      throw new OwnMoneyReceiptNeedsFinanceError(`Xero still holds a live receipt with the reference "${reference}". Remove or correct it in Xero before recording the receipt again or withdrawing the credit.`);
+    }
+  }
 }
 
 async function createReceiptInXero(
@@ -151,24 +197,27 @@ async function createReceiptInXero(
 }
 
 /** What this operation already recorded of its receipt, from the lot's two links. */
-async function recordedReceipt(memberCreditId: string): Promise<{ bankTransactionId: string; overpaymentId: string } | null> {
+async function recordedReceipt(memberCreditId: string, generation: number) {
   const links = await prisma.xeroObjectLink.findMany({
-    where: { localModel: "MemberCredit", localId: memberCreditId, active: true, role: { in: [OWN_MONEY_RECEIPT_BANK_TRANSACTION_ROLE, OWN_MONEY_RECEIPT_OVERPAYMENT_ROLE] } },
-    select: { role: true, xeroObjectId: true },
+    where: { localModel: "MemberCredit", localId: memberCreditId, role: { in: [OWN_MONEY_RECEIPT_BANK_TRANSACTION_ROLE, OWN_MONEY_RECEIPT_OVERPAYMENT_ROLE] } },
+    select: { role: true, xeroObjectId: true, active: true, metadata: true },
   });
-  const bankTransactionId = links.find((link) => link.role === OWN_MONEY_RECEIPT_BANK_TRANSACTION_ROLE)?.xeroObjectId;
-  const overpaymentId = links.find((link) => link.role === OWN_MONEY_RECEIPT_OVERPAYMENT_ROLE)?.xeroObjectId;
-  return bankTransactionId && overpaymentId ? { bankTransactionId, overpaymentId } : null;
+  const current = links.filter((link) => (asRecord(link.metadata)?.receiptGeneration ?? 1) === generation);
+  const bank = current.find((link) => link.active && link.role === OWN_MONEY_RECEIPT_BANK_TRANSACTION_ROLE);
+  const overpayment = current.find((link) => link.active && link.role === OWN_MONEY_RECEIPT_OVERPAYMENT_ROLE);
+  return { recorded: current.length > 0, bankId: bank?.xeroObjectId, overpaymentId: overpayment?.xeroObjectId };
 }
 
-async function recordReceiptLinks(memberCreditId: string, receipt: { bankTransactionId: string; overpaymentId: string }): Promise<void> {
+async function recordReceiptLinks(memberCreditId: string, receipt: { bankTransactionId: string; overpaymentId: string }, receiptGeneration: number): Promise<void> {
   await upsertXeroObjectLink({
     localModel: "MemberCredit", localId: memberCreditId, xeroObjectType: "BANK_TRANSACTION",
     xeroObjectId: receipt.bankTransactionId, role: OWN_MONEY_RECEIPT_BANK_TRANSACTION_ROLE,
+    metadata: { receiptGeneration },
   });
   await upsertXeroObjectLink({
     localModel: "MemberCredit", localId: memberCreditId, xeroObjectType: "OVERPAYMENT",
     xeroObjectId: receipt.overpaymentId, role: OWN_MONEY_RECEIPT_OVERPAYMENT_ROLE,
+    metadata: { receiptGeneration },
   });
 }
 
@@ -242,17 +291,20 @@ async function stampReceipt(
     const lot = await tx.memberCredit.findUnique({ where: { id: payload.memberCreditId }, select: { memberId: true, xeroCashCreditId: true } });
     if (!lot || lot.memberId !== ownerAtRead) {
       // A merge moved the lot between the read and the lock: the next attempt takes the new owner's key.
-      throw new Error("This credit moved to another member while its receipt was being recorded; it will be tried again.");
+      throw new Error("This credit moved to another member while its receipt was being recorded. An officer must press Retry so the receipt is checked under its current owner.");
     }
     const others = await tx.memberCredit.count({
       where: { xeroCashCreditId: documentRowId, amountCents: { gt: 0 }, id: { not: payload.memberCreditId } },
     });
     if (others > 0) {
       throw new OwnMoneyReceiptNeedsFinanceError(
-        `Xero overpayment ${receipt.overpaymentId} was already converted to credit in the app, so this credit was not linked to it and stays unspendable. Finance needs to check it: the member must not hold the same money twice.`,
+        `Xero overpayment ${receipt.overpaymentId} was already converted to credit in the app, so this credit was not linked to it. The member can use the credit, but a booking's Xero invoice stays short by that amount until finance resolves the failed receipt. Finance must check that the member does not hold the same money twice.`,
       );
     }
     if (lot.xeroCashCreditId === null) {
+      if (await tx.xeroSyncOperation.count({ where: { id: claim.id, ...ownRunningClaim(claim) } }) === 0) {
+        throw new OwnMoneyReceiptClaimLostError("The receipt claim changed while waiting for the ledger lock; nothing was stamped.");
+      }
       await tx.memberCredit.updateMany({ where: { id: payload.memberCreditId, xeroCashCreditId: null }, data: { xeroCashCreditId: documentRowId } });
     } else if (lot.xeroCashCreditId !== documentRowId) {
       throw new OwnMoneyReceiptNeedsFinanceError("This credit is already backed by another Xero document; finance needs to check it.");
@@ -281,12 +333,12 @@ export async function createOwnMoneyOverpayment(input: {
     const lot = await prisma.memberCredit.findUnique({
       where: { id: payload.memberCreditId },
       select: {
-        memberId: true, type: true, amountCents: true, description: true, xeroCashCreditId: true,
+        memberId: true, type: true, amountCents: true, description: true, xeroCashCreditId: true, outsideSpendConvergedAt: true,
         approvalRequest: { select: { ownMoneyReceiptAccount: true } },
         xeroCashCredit: { select: { id: true, appReceiptMemberCreditId: true, xeroDocumentId: true, xeroBankTransactionId: true } },
       },
     });
-    if (!lot || lot.type !== CreditType.ADMIN_ADJUSTMENT || lot.amountCents !== payload.amountCents || lot.approvalRequest?.ownMoneyReceiptAccount !== payload.receiptAccount) {
+    if (!lot || lot.outsideSpendConvergedAt || lot.type !== CreditType.ADMIN_ADJUSTMENT || lot.amountCents !== payload.amountCents || lot.approvalRequest?.ownMoneyReceiptAccount !== payload.receiptAccount) {
       throw new Error("This receipt does not match an approved credit of the member's own money for that amount and account.");
     }
     // 1. Stamped already: a replay after the stamp committed.
@@ -308,17 +360,38 @@ export async function createOwnMoneyOverpayment(input: {
     // The contact of the member who holds the lot now: a merge before anything is posted moves the receipt with
     // the credit, so it can be spent on that member's invoices. A receipt already posted is never moved (below).
     const contactId = await findOrCreateXeroContact(lot.memberId, { createdByMemberId: operation.createdByMemberId ?? undefined });
-    const reference = ownMoneyOverpaymentReference(payload.memberCreditId);
-    const expected = { contactId, cents: payload.amountCents, bankAccountCode: payload.bankAccountCode, reference };
+    const generation = payload.receiptGeneration ?? 1;
+    const reference = ownMoneyOverpaymentReference(payload.memberCreditId, generation);
+    const clubCurrency = (await getClubFormat()).currencyCode;
+    const expected = { contactId, cents: payload.amountCents, bankAccountCode: payload.bankAccountCode, reference, currencyCode: clubCurrency };
+    if (!(await holdsXeroOperationClaim(claim))) return;
+    if (generation > 1) await assertNoLiveOwnMoneyReceipts(payload, generation - 1);
 
     // 2. A receipt this operation already recorded; 3. else search before any write.
-    let receipt = await recordedReceipt(payload.memberCreditId);
+    const saved = await recordedReceipt(payload.memberCreditId, generation);
+    let receipt: { bankTransactionId: string; overpaymentId: string } | null = null;
     // Links recorded without the snapshot row say nothing of the receipt's contact: a merge since then must not
     // put it on the new holder's, so Xero is read again before the row is written.
-    const linkedWithoutRow = receipt !== null
-      && !(await prisma.xeroCashCredit.findUnique({ where: { xeroDocumentId: receipt.overpaymentId }, select: { id: true } }));
-    if (linkedWithoutRow) receipt = null;
     let currencyCode: string | null = null;
+    if (saved.bankId) {
+      const read = await readReceiptInXero(saved.bankId);
+      if (read && !RECEIPT_REMOVED_STATUSES.includes(read.status)) {
+        const mismatch = receiptMismatch(read, expected);
+        if (mismatch || (saved.overpaymentId && read.overpaymentId !== saved.overpaymentId)) {
+          await leaveForFinance(claim, `The recorded receipt changed in Xero: ${mismatch ?? "its overpayment differs"}. Correct it in Xero and Retry, or remove it and choose Record the receipt again.`);
+          return;
+        }
+        currencyCode = read.currencyCode;
+        receipt = { bankTransactionId: read.bankTransactionId, overpaymentId: read.overpaymentId };
+        if (!saved.overpaymentId) await recordReceiptLinks(payload.memberCreditId, receipt, generation);
+      } else {
+        await prisma.xeroObjectLink.updateMany({
+          where: { localModel: "MemberCredit", localId: payload.memberCreditId, active: true, role: { in: [OWN_MONEY_RECEIPT_BANK_TRANSACTION_ROLE, OWN_MONEY_RECEIPT_OVERPAYMENT_ROLE] } },
+          data: { active: false },
+        });
+        receipt = null;
+      }
+    }
     if (!receipt) {
       const found = await findReceiptsInXero(reference);
       // A receipt finance removed in Xero is not this credit's; the live ones are what can be adopted.
@@ -330,16 +403,17 @@ export async function createOwnMoneyOverpayment(input: {
       if (live.length === 0 && found.length > 0) {
         await leaveForFinance(
           claim,
-          `The receipt with the reference "${reference}" was removed in Xero, so the app will not record it again by itself and the credit stays unspendable. If the money did arrive, finance needs to restore the receipt in Xero (same reference, contact, amount and account), then retry.`,
+          `The receipt with the reference "${reference}" was removed in Xero. If the money arrived, choose Record the receipt again. If it never arrived, choose Withdraw this credit; a credit already spent must first be restored by cancelling or correcting the booking.`,
         );
         return;
       }
       // The links prove a receipt was made: one Xero cannot find by its reference is never made again.
-      if (found.length === 0 && linkedWithoutRow) {
-        await leaveForFinance(claim, `The app recorded a receipt with the reference "${reference}", but Xero finds none with it, so the app did not create another. Finance needs to check the receipt in Xero, then retry.`);
+      if (found.length === 0 && saved.recorded) {
+        await leaveForFinance(claim, `Xero cannot find the recorded receipt with the reference "${reference}". Check Xero, then choose Record the receipt again if the money arrived, or Withdraw this credit if it did not.`);
         return;
       }
       // 4. Nothing found: create it, under the operation's key.
+      if (!(await holdsXeroOperationClaim(claim))) return;
       const read = live[0] ?? await createReceiptInXero(payload, contactId, reference, `Member's own money held as account credit: ${lot.description}`, operation.idempotencyKey);
       const mismatch = receiptMismatch(read, expected);
       if (mismatch) {
@@ -348,7 +422,7 @@ export async function createOwnMoneyOverpayment(input: {
       }
       receipt = { bankTransactionId: read.bankTransactionId, overpaymentId: read.overpaymentId };
       currencyCode = read.currencyCode;
-      await recordReceiptLinks(payload.memberCreditId, receipt);
+      await recordReceiptLinks(payload.memberCreditId, receipt, generation);
     }
     currencyCode ??= (await getClubFormat()).currencyCode;
     const documentRowId = await receiptDocumentRow(payload, receipt, contactId, currencyCode);

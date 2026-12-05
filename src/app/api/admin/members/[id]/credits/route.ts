@@ -14,7 +14,7 @@ import {
   createAdminAdjustmentRequest,
 } from "@/lib/member-credit";
 import { getPendingCreditDeductionCorrections } from "@/lib/admin-credit-deduction-queries";
-import { ownMoneyReceiptAccountCodes } from "@/lib/own-money-receipt";
+import { ownMoneyGrantDocumentNotice, ownMoneyReceiptAccountCodes } from "@/lib/own-money-receipt";
 import { getClientIp } from "@/lib/rate-limit";
 import logger from "@/lib/logger";
 import { formatCentsPlain } from "@/lib/utils";
@@ -39,17 +39,18 @@ export async function GET(
     if (!guard.ok) return guard.response;
     const { id } = await params;
 
-    const [balanceCents, history, pendingRequests, pendingCorrections, ownMoneyReceiptAccounts] = await Promise.all([
+    const [balanceCents, history, pendingRequests, pendingCorrections, ownMoneyReceiptAccounts, ownMoneyDocumentNotice] = await Promise.all([
       getMemberCreditBalance(id),
       getAdminMemberCreditHistory(id),
       getPendingAdminAdjustmentRequests(id),
       getPendingCreditDeductionCorrections(id),
       ownMoneyReceiptAccountCodes(), // #5527: which receipt accounts can be chosen
+      ownMoneyGrantDocumentNotice(id),
     ]);
 
     return connectionJson(
       request,
-      { balanceCents, history, pendingRequests, pendingCorrections, ownMoneyReceiptAccounts },
+      { balanceCents, history, pendingRequests, pendingCorrections, ownMoneyReceiptAccounts, ownMoneyDocumentNotice },
       MEMBER_CREDITS_CONNECTION_SHAPE,
     );
   } catch (error) {

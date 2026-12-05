@@ -116,7 +116,7 @@ export const FINANCE_MONEY_MCP_ACTIONS: readonly McpAction[] = [
     id: "list_credit_adjustment_requests",
     title: "List credit adjustment requests",
     summary:
-      "The manual account credit adjustments officers have asked for, newest first, with who asked and who decided. `status` is `PENDING` (the default: waiting for a second officer), `APPROVED`, `REJECTED` or `ALL`. Amounts are integer cents: positive adds credit, negative deducts. Each request's `id` and `memberId` are what `review_credit_adjustment` needs.",
+      "The manual account credit adjustments officers have asked for, newest first, with who asked and who decided. `status` is `PENDING` (the default: waiting for a second officer), `APPROVED`, `REJECTED` or `ALL`. Amounts are integer cents: positive adds credit, negative deducts. Each request's `id` and `memberId` are what `review_credit_adjustment` needs. A receipt request also returns `ownMoneyDocumentNotice`: the member contact's open or converted overpayments and prepayments (kind, date, total, open balance and amount converted) and a snapshot for the approval confirmation.",
     method: "GET",
     path: "/api/admin/credit-approvals",
     query: adminCreditApprovalsQuerySchema,
@@ -140,7 +140,7 @@ export const FINANCE_MONEY_MCP_ACTIONS: readonly McpAction[] = [
     id: "review_credit_adjustment",
     title: "Approve or reject a credit adjustment",
     summary:
-      "Decides a pending manual credit adjustment: `decision` is `APPROVE` or `REJECT`. `id` is the member and `requestId` the request (from `list_credit_adjustment_requests`). Approving applies the amount to the member's account credit straight away and cannot be undone from the app; a correction is a new request. The officer who asked for an adjustment can neither approve nor reject it: a different officer must. Answers with the member's balance afterwards, in integer cents.",
+      "Decides a pending manual credit adjustment: `decision` is `APPROVE` or `REJECT`. `id` is the member and `requestId` the request (from `list_credit_adjustment_requests`). For an own-money receipt grant, send `ownMoneyConfirmation` with the displayed `ownMoneyDocumentNotice.snapshot` and `confirmed`: true only after the officer confirms the grant is different money from the listed documents. Open or converted documents require this confirmation; otherwise approval is refused. A changed document snapshot refuses approval and asks the officer to reload and confirm again. No tick is needed with no documents (send confirmed false and the snapshot). Approval records who confirmed, when and the documents shown. Approving applies the amount to the member's account credit straight away. The officer who asked for an adjustment can neither approve nor reject it: a different officer must. Answers with the member's balance afterwards, in integer cents.",
     method: "PATCH",
     path: "/api/admin/members/[id]/credits/[requestId]",
     params: adminCreditAdjustmentReviewParamsSchema,

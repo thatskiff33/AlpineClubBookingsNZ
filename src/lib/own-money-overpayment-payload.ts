@@ -38,6 +38,7 @@ export interface OwnMoneyOverpaymentPayload {
    * then moves it with the credit.
    */
   approvedContactId: string | null;
+  receiptGeneration?: number;
 }
 
 /** The one builder of the queued request (`INV-SSOT`): approval stores it, the outbox and a retry read it back. */
@@ -52,6 +53,7 @@ export function buildOwnMoneyOverpaymentPayload(
     bankAccountCode: receipt.bankAccountCode,
     receivedOn: receipt.receivedOn,
     approvedContactId: receipt.approvedContactId,
+    ...(receipt.receiptGeneration === undefined ? {} : { receiptGeneration: receipt.receiptGeneration }),
   };
 }
 
@@ -63,6 +65,8 @@ export function readOwnMoneyOverpaymentPayload(value: unknown): OwnMoneyOverpaym
   const bankAccountCode = readString(payload.bankAccountCode);
   const receivedOn = readString(payload.receivedOn);
   const approvedContactId = readString(payload.approvedContactId);
+  const receiptGeneration = payload.receiptGeneration;
+  if (receiptGeneration !== undefined && (typeof receiptGeneration !== "number" || !Number.isSafeInteger(receiptGeneration) || receiptGeneration < 1)) return null;
   if (!memberCreditId || amountCents === null || !Number.isSafeInteger(amountCents) || amountCents <= 0) return null;
   if (!isOwnMoneyReceiptAccount(payload.receiptAccount) || !bankAccountCode) return null;
   if (!receivedOn || !/^\d{4}-\d{2}-\d{2}$/.test(receivedOn)) return null;
@@ -73,6 +77,7 @@ export function readOwnMoneyOverpaymentPayload(value: unknown): OwnMoneyOverpaym
     bankAccountCode,
     receivedOn,
     approvedContactId,
+    ...(receiptGeneration === undefined ? {} : { receiptGeneration }),
   });
 }
 
@@ -81,8 +86,8 @@ export function readOwnMoneyOverpaymentPayload(value: unknown): OwnMoneyOverpaym
  * lost reply finds this receipt and no other, and the treasurer can see on the
  * bank line which app credit it is.
  */
-export function ownMoneyOverpaymentReference(memberCreditId: string): string {
-  return `App credit ${memberCreditId}`;
+export function ownMoneyOverpaymentReference(memberCreditId: string, generation = 1): string {
+  return `App credit ${memberCreditId}${generation === 1 ? "" : ` v${generation}`}`;
 }
 
 /**

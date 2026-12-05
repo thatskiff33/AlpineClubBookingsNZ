@@ -27,7 +27,7 @@ export const XERO_RERUNNABLE_OPERATION_STATUSES = [
 export type XeroRerunnableOperationStatus = (typeof XERO_RERUNNABLE_OPERATION_STATUSES)[number];
 
 /** The two statuses a retry claims from (`runWithClaimedOriginal`). */
-const XERO_RETRYABLE_ENDED_STATUSES = ["FAILED", "PARTIAL"] as const satisfies readonly XeroSyncOperation["status"][];
+export const XERO_RETRYABLE_ENDED_STATUSES = ["FAILED", "PARTIAL"] as const satisfies readonly XeroSyncOperation["status"][];
 
 /**
  * #4531 (PR #4596 review D1): the rows that may run again - live, or FAILED or

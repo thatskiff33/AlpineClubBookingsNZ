@@ -9,7 +9,7 @@ import {
   refusalMessageOr,
   readApiObjectOrEmpty,
 } from "@/lib/api-error-message";
-import type { AdminCreditGrantAccount, OwnMoneyReceiptAccount } from "@/lib/admin-credit-grant-account";
+import { OWN_MONEY_RECEIPT_ACCOUNT_REQUIRED_MESSAGE, type AdminCreditGrantAccount, type OwnMoneyReceiptAccount, type OwnMoneyDocumentNotice, type OwnMoneyGrantConfirmation } from "@/lib/admin-credit-grant-account";
 import { parseSignedDecimalDollarsToCents } from "@/lib/money-input";
 import type {
   CreditHistoryItem,
@@ -25,9 +25,10 @@ export function useMemberCredits(id: string) {
     PendingCreditAdjustmentItem[]
   >([]);
   const [pendingCorrections, setPendingCorrections] = useState<PendingCreditDeductionCorrectionItem[]>([]);
+  const [ownMoneyDocumentNotice, setOwnMoneyDocumentNotice] = useState<OwnMoneyDocumentNotice | null>(null);
   const [cancellingCorrectionId, setCancellingCorrectionId] = useState<string | null>(null);
   // #5527: which receipt accounts have a Xero code; an unmapped one cannot be chosen.
-  const [ownMoneyReceiptAccounts, setOwnMoneyReceiptAccounts] = useState<OwnMoneyReceiptAccountCodes>({ MEMBER_RECEIPTS_BANK: null, STRIPE_BANK: null });
+  const [ownMoneyReceiptAccounts, setOwnMoneyReceiptAccounts] = useState<OwnMoneyReceiptAccountCodes>({});
   const [creditLoading, setCreditLoading] = useState(true);
   const [creditError, setCreditError] = useState("");
   const [showAdjustmentForm, setShowAdjustmentForm] = useState(false);
@@ -56,7 +57,8 @@ export function useMemberCredits(id: string) {
       setCreditHistory(data.history);
       setPendingAdjustmentRequests(data.pendingRequests ?? []);
       setPendingCorrections(data.pendingCorrections ?? []);
-      setOwnMoneyReceiptAccounts(data.ownMoneyReceiptAccounts ?? { MEMBER_RECEIPTS_BANK: null, STRIPE_BANK: null });
+      setOwnMoneyReceiptAccounts(data.ownMoneyReceiptAccounts ?? {});
+      setOwnMoneyDocumentNotice(data.ownMoneyDocumentNotice ?? null);
     } catch {
       setCreditError("Failed to load credits");
     } finally {
@@ -95,7 +97,7 @@ export function useMemberCredits(id: string) {
       return;
     }
     if (cents > 0 && grantAccount === "MEMBER_OWN_MONEY" && !ownMoneyReceiptAccount) {
-      setAdjustmentError("Choose where the member's money arrived: the bank account or the Stripe account.");
+      setAdjustmentError(OWN_MONEY_RECEIPT_ACCOUNT_REQUIRED_MESSAGE);
       return;
     }
     const idempotencyKey = adjustmentIdempotencyKey ?? crypto.randomUUID();
@@ -147,6 +149,7 @@ export function useMemberCredits(id: string) {
   const handleReviewAdjustmentRequest = async (
     requestId: string,
     decision: "APPROVE" | "REJECT",
+    ownMoneyConfirmation?: OwnMoneyGrantConfirmation,
   ) => {
     setReviewingAdjustmentId(requestId);
     setAdjustmentError("");
@@ -154,7 +157,7 @@ export function useMemberCredits(id: string) {
       const res = await fetch(`/api/admin/members/${id}/credits/${requestId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ decision }),
+        body: JSON.stringify({ decision, ...(decision === "APPROVE" && ownMoneyConfirmation ? { ownMoneyConfirmation } : {}) }),
       });
       if (!res.ok) {
         throw await apiRefusalFromResponse(res, "Failed to review adjustment");
@@ -197,6 +200,7 @@ export function useMemberCredits(id: string) {
     pendingAdjustmentRequests,
     pendingCorrections,
     ownMoneyReceiptAccounts,
+    ownMoneyDocumentNotice,
     cancellingCorrectionId,
     handleCancelCorrection,
     creditLoading,

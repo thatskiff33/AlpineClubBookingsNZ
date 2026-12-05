@@ -256,6 +256,44 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     expect(fake.snapshot().bankTransactions).toHaveLength(1);
   });
 
+  it.each(["record-again", "withdraw"] as const)("recovers a removed receipt once and audits %s", async (action) => {
+    const { request } = await ask();
+    const { credit: lot } = await approve(request.id);
+    const receipt = fake.createReceiveOverpayment(`${P}-removed`, contactId, BANK_CODE, CENTS, "2026-07-01", payloads.ownMoneyOverpaymentReference(lot!.id));
+    fake.deleteBankTransaction(receipt.bankTransactionID);
+    await runWorker();
+    const operation = await receiptOperation();
+    const { recoverOwnMoneyReceipt } = await import("@/lib/own-money-receipt-recovery");
+    const recover = () => recoverOwnMoneyReceipt({ operationId: operation.id, adminId: APPROVER, action, reason: "Checked bank statement" });
+    await recover();
+    await expect(recover()).rejects.toThrow(/Only failed or partial/);
+    const finished = await receiptOperation();
+    if (action === "withdraw") {
+      expect(finished).toMatchObject({ status: "CANCELLED", replayable: false });
+      expect(await credit.getMemberCreditBalance(MEMBER, db)).toBe(0);
+      expect(fake.snapshot().bankTransactions).toHaveLength(1);
+    } else {
+      expect(finished.status).toBe("SUCCEEDED");
+      expect(finished.idempotencyKey).not.toBe(operation.idempotencyKey);
+      expect(fake.snapshot().bankTransactions.map(item => item.reference)).toEqual([`App credit ${lot!.id}`, `App credit ${lot!.id} v2`]);
+      expect(await credit.getMemberCreditBalance(MEMBER, db)).toBe(CENTS);
+    }
+    expect(await db.auditLog.count({ where: { entityId: lot!.id, action: action === "withdraw" ? "member.credit.receipt.withdraw" : "member.credit.receipt.record_again" } })).toBe(1);
+  });
+
+  it("refuses withdrawal after a booking spent part of the unallocated receipt", async () => {
+    const { request } = await ask();
+    const { credit: lot } = await approve(request.id);
+    const receipt = fake.createReceiveOverpayment(`${P}-removed`, contactId, BANK_CODE, CENTS, "2026-07-01", payloads.ownMoneyOverpaymentReference(lot!.id));
+    fake.deleteBankTransaction(receipt.bankTransactionID);
+    await runWorker();
+    await db.memberCredit.create({ data: { memberId: MEMBER, amountCents: -1, type: "BOOKING_APPLIED", description: "Booking spend pending Xero allocation" } });
+    const { recoverOwnMoneyReceipt } = await import("@/lib/own-money-receipt-recovery");
+    await expect(recoverOwnMoneyReceipt({ operationId: (await receiptOperation()).id, adminId: APPROVER, action: "withdraw", reason: "No money received" })).rejects.toThrow(/cancel or correct the booking/);
+    expect(await credit.getMemberCreditBalance(MEMBER, db)).toBe(CENTS - 1);
+    expect((await receiptOperation()).status).toBe("FAILED");
+  });
+
   it("records the receipt on the new holder's contact when a merge moves the credit before anything is posted", async () => {
     const { request } = await ask();
     const { credit: lot } = await approve(request.id);
@@ -446,7 +484,9 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     await runWorker();
     const operation = await receiptOperation();
     expect(operation.status).toBe("PARTIAL");
-    expect(operation.lastErrorMessage).toContain("Xero finds none with it");
+    expect(operation.lastErrorMessage).toContain("Xero cannot find the recorded receipt");
+    await runWorker();
+    expect((await receiptOperation()).status).toBe("PARTIAL");
     expect(fake.snapshot().bankTransactions).toHaveLength(0);
     expect((await db.memberCredit.findUniqueOrThrow({ where: { id: lot!.id } })).xeroCashCreditId).toBeNull();
   });

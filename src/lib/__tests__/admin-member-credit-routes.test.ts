@@ -143,6 +143,18 @@ describe("malformed body on the admin credit routes (#5407)", () => {
       message: "Adjustment approved and applied",
     });
   });
+
+  it("passes the different-money confirmation through the approval route used by the browser and MCP", async () => {
+    const ownMoneyConfirmation = { confirmed: true, snapshot: "a".repeat(64) };
+    mocks.reviewAdminAdjustmentRequest.mockResolvedValue({ decision: "APPROVE" });
+    mocks.getMemberCreditBalance.mockResolvedValue(2500);
+    const response = await reviewAdjustmentRequest(
+      jsonRequest("/api/admin/members/member-1/credits/req-1", { decision: "APPROVE", ownMoneyConfirmation }, { method: "PATCH" }),
+      { params: Promise.resolve({ id: "member-1", requestId: "req-1" }) },
+    );
+    expect(response.status).toBe(200);
+    expect(mocks.reviewAdminAdjustmentRequest).toHaveBeenCalledWith("member-1", "req-1", "APPROVE", financeAdminSession.user.id, "127.0.0.1", ownMoneyConfirmation);
+  });
 });
 
 describe("admin member credit routes", () => {

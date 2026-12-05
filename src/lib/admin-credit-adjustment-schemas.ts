@@ -66,6 +66,10 @@ export const adminCreditAdjustmentRequestSchema = z
 
 export const adminCreditAdjustmentReviewSchema = z.object({
   decision: z.enum(["APPROVE", "REJECT"]),
+  ownMoneyConfirmation: z.object({
+    confirmed: z.boolean(),
+    snapshot: z.string().regex(/^[a-f0-9]{64}$/),
+  }).optional(),
 });
 
 /** `[id]` is the member, `[requestId]` the adjustment request. */

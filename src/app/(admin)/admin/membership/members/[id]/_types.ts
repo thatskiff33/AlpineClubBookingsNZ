@@ -1,4 +1,5 @@
 import type { OwnMoneyReceiptAccount, OwnMoneyReceiptStatus } from "@/lib/admin-credit-grant-account";
+export type { OwnMoneyReceiptAccountCodes } from "@/lib/admin-credit-grant-account";
 import type {
   FinanceAccessLevel,
   Gender,
@@ -404,7 +405,6 @@ export interface PendingCreditAdjustmentItem {
 }
 
 /** #5527: each receipt account's Xero code, or null while it is not mapped. */
-export type OwnMoneyReceiptAccountCodes = Record<OwnMoneyReceiptAccount, string | null>;
 
 /** An approved deduction whose Xero correction is still reserved. */
 export interface PendingCreditDeductionCorrectionItem {

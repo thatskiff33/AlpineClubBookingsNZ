@@ -8015,15 +8015,17 @@ under the member key, before recording the confirmation and the grant. Proved by
 
 ## A member's own money as a Xero receipt: the owner's key, then the document's key (#5527)
 
-`INV-PAY-174`. Three writers, none with a global or lodge key (`INV-LOCK-001`:
+`INV-PAY-174`. Four writers, none with a global or lodge key (`INV-LOCK-001`:
 no booking status or settlement money changes):
 
 | Writer | Locks and claims |
 | --- | --- |
 | Request (`createAdminAdjustmentRequest`) | `lockMemberCreditLedger(memberId)` first, as every adjustment; the mapping read and its refusal run before the transaction |
+| Recovery (`recoverOwnMoneyReceipt`) | Take the member key, re-read owner and unstamped lot, claim the observed FAILED/PARTIAL row by status and version. Check Xero outside the transaction. Retake the member key, re-read the lot and spend, and guard the generation change or withdrawal with `ownRunningClaim`; the deduction and audit commit with that transition. No document, global or lodge key. |
 | Approval (`reviewAdminAdjustmentRequest`) | the member key first; the receipt account's code is read before the transaction; after the guarded PENDING -> APPROVED `updateMany`, one transaction writes the lot and its one `OWN_MONEY_OVERPAYMENT` operation, so two approvals write one of each |
 | Worker (`createOwnMoneyOverpayment`) | outside every transaction: the Xero search, the create, the two links and the snapshot row (found, created, or given the lot and bank transaction by a guarded `updateMany` where unset), so its id is known before any lock and no row write lock is carried in. Then one transaction: the claim is re-checked (`ownRunningClaim`), `lockMemberCreditLedger(owner read before)`, `lockXeroCashCreditDocument(row id)`, the lot re-read (owner unchanged, else retried), no other lot on the document, the guarded null -> id stamp, and the completion under the same claim, all or nothing |
 
+Approval re-reads the displayed cash documents under the member key before its claim; a conversion that won the key invalidates the displayed confirmation.
 Order is member, then document (`INV-LOCK-002`), as the conversion's approval
 takes them; no writer takes them the other way. A lost claim writes nothing
 locally. A merge between the read and the lock fails the operation; officer Retry takes the new

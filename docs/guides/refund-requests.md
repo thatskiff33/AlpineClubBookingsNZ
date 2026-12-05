@@ -144,8 +144,10 @@ payment not yet made (being retried, or stopped and listed on [Stuck States](stu
    it is stuck the booking invoice stays short until finance acts in **Xero operations**.
    A "Member's own money" request made before officers chose where the money
    arrived cannot be approved: reject it and ask again. Credit the member
-   already holds from a converted overpayment does not stop a new receipt; if
-   the money is already in Xero as an overpayment, convert that instead.
+   already holds from a converted overpayment does not stop a new receipt. Both
+   officers see existing open or converted documents; the approver must confirm
+   this grant is for different money. For the same money, convert the existing
+   document instead.
 2. A deduction takes credit that has no Xero note first. If it must take credit
    that already has a Xero credit note, approving it also corrects Xero
    ([how](#deducting-credit-that-has-a-xero-note)). A deduction is refused while

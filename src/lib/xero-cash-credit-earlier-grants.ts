@@ -45,6 +45,7 @@ export const EARLIER_OWN_MONEY_GRANT_WHERE = {
   status: { in: ["APPROVED", "PENDING"] },
   amountCents: { gt: 0 },
   xeroCashCreditId: null,
+  NOT: { status: "APPROVED", ownMoneyReceiptAccount: { not: null }, approvedCredit: { is: null } },
   OR: [{ grantAccount: OWN_MONEY_ACCOUNT }, { grantAccount: null }],
 } as const satisfies Prisma.AdminCreditAdjustmentRequestWhereInput;
 

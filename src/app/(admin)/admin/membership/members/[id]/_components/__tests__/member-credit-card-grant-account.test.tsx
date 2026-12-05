@@ -12,7 +12,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { MemberCreditCard } from "@/app/(admin)/admin/membership/members/[id]/_components/member-credit-card";
 import type { PendingCreditAdjustmentItem } from "@/app/(admin)/admin/membership/members/[id]/_types";
-import { GRANT_ACCOUNT_MISSING_MESSAGE, LEGACY_OWN_MONEY_GRANT_MESSAGE } from "@/lib/admin-credit-grant-account";
+import { GRANT_ACCOUNT_MISSING_MESSAGE, LEGACY_OWN_MONEY_GRANT_MESSAGE, OWN_MONEY_GRANT_CONFIRMATION_LABEL, type OwnMoneyDocumentNotice } from "@/lib/admin-credit-grant-account";
 import type { AdminPermissionMatrix } from "@/lib/admin-permissions";
 
 vi.mock("next-auth/react", () => ({
@@ -79,6 +79,42 @@ function props(
 }
 
 afterEach(cleanup);
+
+const notice: OwnMoneyDocumentNotice = {
+  snapshot: "a".repeat(64),
+  documents: [{ id: "local-document", xeroDocumentId: "xero-document", kind: "OVERPAYMENT", documentDate: "2026-06-01", totalCents: 30_000, remainingCents: 30_000, convertedCents: 20_000, currencyCode: "NZD" }],
+};
+
+it("shows the requester existing money as a notice with no confirmation tick", () => {
+  render(<MemberCreditCard {...props({ ownMoneyDocumentNotice: notice })} />);
+  fireEvent.click(screen.getByRole("radio", { name: "Member's own money (overpayment, double charge)" }));
+  expect(screen.getByText(/Overpayment xero-document, 2026-06-01/)).toHaveTextContent(/converted to account credit/);
+  expect(screen.queryByRole("checkbox", { name: OWN_MONEY_GRANT_CONFIRMATION_LABEL })).toBeNull();
+});
+
+it("sends the displayed snapshot and the approver's explicit tick, and clears it when the displayed documents change", () => {
+  const onReviewAdjustment = vi.fn();
+  const values = props({ showAdjustmentForm: false, pendingAdjustmentRequests: [pending()], ownMoneyDocumentNotice: notice, onReviewAdjustment });
+  const { rerender } = render(<MemberCreditCard {...values} />);
+  fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+  expect(onReviewAdjustment).toHaveBeenLastCalledWith("req-1", "APPROVE", { confirmed: false, snapshot: notice.snapshot });
+  fireEvent.click(screen.getByRole("checkbox", { name: OWN_MONEY_GRANT_CONFIRMATION_LABEL }));
+  fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+  expect(onReviewAdjustment).toHaveBeenLastCalledWith("req-1", "APPROVE", { confirmed: true, snapshot: notice.snapshot });
+  rerender(<MemberCreditCard {...values} ownMoneyDocumentNotice={{ ...notice, snapshot: "b".repeat(64) }} />);
+  expect(screen.getByRole("checkbox", { name: OWN_MONEY_GRANT_CONFIRMATION_LABEL })).not.toBeChecked();
+  fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+  expect(onReviewAdjustment).toHaveBeenLastCalledWith("req-1", "APPROVE", { confirmed: false, snapshot: "b".repeat(64) });
+});
+
+it("tells officers where to map an unavailable account and distinguishes a mapping read failure", () => {
+  const { rerender } = render(<MemberCreditCard {...props({ ownMoneyReceiptAccounts: { MEMBER_RECEIPTS_BANK: null } })} />);
+  fireEvent.click(screen.getByRole("radio", { name: "Member's own money (overpayment, double charge)" }));
+  expect(screen.getByRole("radio", { name: /Bank account.*set this account in Xero account mappings/ })).toBeDisabled();
+  expect(screen.getByRole("radio", { name: /Stripe account.*could not be read/ })).toBeDisabled();
+  rerender(<MemberCreditCard {...props({ ownMoneyReceiptAccounts: { MEMBER_RECEIPTS_BANK: "091", STRIPE_BANK: null } })} />);
+  expect(screen.getByRole("radio", { name: /Stripe account.*set this account in Xero account mappings/ })).toBeDisabled();
+});
 
 describe("MemberCreditCard grant account (#4431)", () => {
   it("requires one of the two accounts before a positive grant can be submitted", () => {
@@ -186,7 +222,7 @@ describe("MemberCreditCard grant account (#4431)", () => {
         requestedBy: null, approvedBy: null, approvalRequest: null, sourceBooking: null, appliedToBooking: null, receiptStatus: "NEEDS_FINANCE",
       }],
     })} />);
-    expect(screen.getByText(/Xero receipt not recorded: finance must check it/)).toBeInTheDocument();
+    expect(screen.getByText(/member can use this credit now, but the booking invoice in Xero stays short/i)).toBeInTheDocument();
   });
 
   // #5204: a conversion names its Xero document, not an account, and is approvable.

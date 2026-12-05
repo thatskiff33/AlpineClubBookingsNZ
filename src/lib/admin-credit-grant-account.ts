@@ -48,6 +48,45 @@ export const OWN_MONEY_RECEIPT_MAPPING_KEY = {
 export const OWN_MONEY_RECEIPT_ACCOUNT_REQUIRED_MESSAGE =
   "Choose where the member's money arrived: the bank account or the Stripe account.";
 
+export const OWN_MONEY_RECEIPT_MAPPING_READ_FAILED_MESSAGE =
+  "The Xero account mappings could not be read, so this credit was not recorded. Nothing was changed; try again.";
+
+export type OwnMoneyReceiptAccountCodes = Partial<Record<OwnMoneyReceiptAccount, string | null>>;
+
+export interface OwnMoneyExistingDocument {
+  id: string;
+  xeroDocumentId: string;
+  kind: XeroCashCreditKind;
+  documentDate: string | null;
+  totalCents: number;
+  remainingCents: number;
+  convertedCents: number;
+  currencyCode: string;
+}
+
+export interface OwnMoneyDocumentNotice {
+  documents: OwnMoneyExistingDocument[];
+  snapshot: string;
+}
+
+export interface OwnMoneyGrantConfirmation {
+  confirmed: boolean;
+  snapshot: string;
+}
+
+export function ownMoneyConfirmationForNotice(notice: OwnMoneyDocumentNotice, confirmation?: OwnMoneyGrantConfirmation): OwnMoneyGrantConfirmation {
+  return confirmation?.snapshot === notice.snapshot ? confirmation : { confirmed: false, snapshot: notice.snapshot };
+}
+
+export const OWN_MONEY_GRANT_CONFIRMATION_LABEL =
+  "I confirm this grant is for different money from the Xero overpayments and prepayments shown here.";
+
+export const OWN_MONEY_GRANT_CONFIRMATION_REQUIRED_MESSAGE =
+  "This member already has open or converted money in Xero. Check the documents shown and confirm this grant is for different money before approving.";
+
+export const OWN_MONEY_GRANT_DOCUMENTS_CHANGED_MESSAGE =
+  "This member's Xero documents or converted credit changed while you were reviewing. Reload, check the documents and confirm again. Nothing was changed.";
+
 /** The chosen account has no Xero code mapped, so there is nowhere to record the receipt. */
 export function ownMoneyReceiptAccountUnmappedMessage(account: OwnMoneyReceiptAccount): string {
   return account === "MEMBER_RECEIPTS_BANK"
@@ -69,14 +108,14 @@ export type OwnMoneyReceiptStatus = "WAITING" | "NEEDS_FINANCE" | "RECORDED";
 
 /** The officer's words for each: what the member can do with the credit, and who acts. */
 export const OWN_MONEY_RECEIPT_STATUS_LABEL: Record<OwnMoneyReceiptStatus, string> = {
-  WAITING: "Xero receipt being recorded: the credit can be spent once it is",
-  NEEDS_FINANCE: "Xero receipt not recorded: finance must check it in Xero operations and retry. The credit cannot be spent until then; never create the receipt by hand",
+  WAITING: "The member can use this credit now. Xero applies it to the booking once the receipt is recorded.",
+  NEEDS_FINANCE: "The member can use this credit now, but the booking invoice in Xero stays short by that amount until finance acts on the receipt in Xero operations. Do not create a receipt by hand.",
   RECORDED: "Recorded in Xero as an overpayment: the treasurer matches the bank line to it",
 };
 
 /** What a credit-of-own-money lot shows while its Xero receipt is still being recorded. */
 export const OWN_MONEY_RECEIPT_PENDING_MESSAGE =
-  "This credit's Xero receipt is still being recorded. It can be spent or deducted once Xero has it.";
+  "This credit's Xero receipt is still being recorded. The member can use the credit now, but finance cannot deduct it until Xero has the receipt.";
 
 /** The officer audit line names where the money arrived. Empty when the request has none. */
 export function ownMoneyReceiptAuditClause(account: OwnMoneyReceiptAccount | null): string {

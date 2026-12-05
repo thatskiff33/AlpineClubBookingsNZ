@@ -9,17 +9,19 @@
  * - a legacy request still pending: the conversion is held back, and the
  *   request itself can no longer be approved, only rejected and asked again.
  *
- * Since #5527 an own-money credit is a receipt the app creates in Xero, so
- * converted credit is no longer a reason to refuse it (#5641's blanket refusal
- * is lifted for receipts, at request and at approval):
- * - convert, then a receipt for new money: granted, for the converting member,
+ * Since #5527 an own-money credit is a receipt the app creates in Xero.
+ * Open or converted documents require the approver's recorded confirmation
+ * that the grant is different money. A conversion changing that snapshot
+ * after page load refuses approval, re-reading under the member key.
+ * - convert, then a confirmed receipt for new money: granted, for the converting member,
  *   after a merge moves the lot, and for a member the contact is re-linked to;
  * - a receipt approved, then a conversion on the contact: refused until the
  *   receipt is recorded, so the two cannot be the same document in the app.
  *
  * Ordinary Vitest runs skip the whole file. It needs the guarded, disposable
  * loopback PostgreSQL the race harness uses, and owns its `race-5204-grant-`
- * fixtures.
+ * fixtures. Document dates precede the frozen 1 July 2026 clock; the November
+ * and December dates in the review example are future dates under that clock.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { XeroClient } from "xero-node";
@@ -58,6 +60,7 @@ let override: typeof import("@/lib/xero-test-client-override");
 let credit: typeof import("@/lib/member-credit");
 let queue: typeof import("@/lib/xero-cash-credits");
 let merge: typeof import("@/lib/member-merge");
+let receipts: typeof import("@/lib/own-money-receipt");
 let role: SuiteEnvironmentRoleDeclaration | undefined;
 
 (RUN ? describe : describe.skip)("an own-money grant and a conversion of the same money - real PostgreSQL (#5204)", { timeout: 60_000 }, () => {
@@ -106,7 +109,10 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
   /** Ask for 300.00 of the member's own money, received at the bank, as a receipt credit (#5527). */
   const askReceipt = (key: string, memberId = MEMBER_ID) =>
     credit.createAdminAdjustmentRequest(memberId, CENTS, "A second 300.00 transfer", REQUESTER_ID, `${P}-${key}`, { ownMoneyReceiptAccount: "MEMBER_RECEIPTS_BANK" });
-  const approve = (requestId: string) => credit.reviewAdminAdjustmentRequest(MEMBER_ID, requestId, "APPROVE", APPROVER_ID);
+  const approve = async (requestId: string) => {
+    const notice = await receipts.ownMoneyGrantDocumentNotice(MEMBER_ID, db);
+    return credit.reviewAdminAdjustmentRequest(MEMBER_ID, requestId, "APPROVE", APPROVER_ID, undefined, { confirmed: true, snapshot: notice.snapshot });
+  };
   const balance = () => credit.getMemberCreditBalance(MEMBER_ID, db as never);
   const flags = async () => (await queue.listXeroCashCreditQueue(db)).rows.find((row) => row.id === CASH_ROW_ID)!;
 
@@ -120,6 +126,7 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     credit = await import("@/lib/member-credit");
     queue = await import("@/lib/xero-cash-credits");
     merge = await import("@/lib/member-merge");
+    receipts = await import("@/lib/own-money-receipt");
     await clean();
     await db.member.deleteMany({ where: { id: { in: [MEMBER_ID, LOSER_ID, REQUESTER_ID, APPROVER_ID] } } });
     for (const id of [MEMBER_ID, REQUESTER_ID, APPROVER_ID]) {
@@ -128,14 +135,14 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     // The approver also merges members, which needs a Full Admin (`actorIsFullAdmin`, #3603).
     await db.member.update({ where: { id: APPROVER_ID }, data: { role: "ADMIN", canLogin: true, active: true } });
     await db.memberAccessRole.create({ data: { memberId: APPROVER_ID, role: "ADMIN" } });
-  });
+  }, 60_000);
 
   beforeEach(async () => {
     await clean();
     await db.member.update({ where: { id: MEMBER_ID }, data: { xeroContactId: null } });
     await db.member.deleteMany({ where: { id: LOSER_ID } });
     fake = new XeroFake(`${P}-`);
-  });
+  }, 60_000);
 
   afterAll(async () => {
     try {
@@ -146,7 +153,7 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
       override?.resetXeroClientForTests();
       role?.restore();
     }
-  });
+  }, 60_000);
 
   /** A "Member's own money" grant approved before #5527, as it stands: a credit-note grant. */
   const legacyApprovedGrant = () =>
@@ -194,6 +201,75 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     expect(await balance()).toBe(2 * CENTS);
     // The new lot waits for its receipt: one operation, and the converted document's flags are untouched.
     expect(await db.xeroSyncOperation.count({ where: { queueType: "OWN_MONEY_OVERPAYMENT" } })).toBe(1);
+  });
+
+  it("needs no confirmation with no open or converted Xero document", async () => {
+    const { request } = await askReceipt("no-document");
+    await credit.reviewAdminAdjustmentRequest(MEMBER_ID, request.id, "APPROVE", APPROVER_ID);
+    expect(await balance()).toBe(CENTS);
+    expect((await db.adminCreditAdjustmentRequest.findUniqueOrThrow({ where: { id: request.id } })).ownMoneyGrantConfirmation).toBeNull();
+  });
+
+  it("refuses without confirmation, then records the approver and displayed documents on approval and audit", async () => {
+    await seedOverpayment();
+    await pending(CONVERSION_ID, { xeroCashCreditId: CASH_ROW_ID });
+    await approve(CONVERSION_ID);
+    const { request } = await askReceipt("confirm-converted");
+    await expect(credit.reviewAdminAdjustmentRequest(MEMBER_ID, request.id, "APPROVE", APPROVER_ID)).rejects.toThrow(/confirm this grant is for different money/);
+    expect(await balance()).toBe(CENTS);
+    expect(await db.xeroSyncOperation.count({ where: { queueType: "OWN_MONEY_OVERPAYMENT" } })).toBe(0);
+    await approve(request.id);
+    const reviewed = await db.adminCreditAdjustmentRequest.findUniqueOrThrow({ where: { id: request.id } });
+    expect(reviewed.ownMoneyGrantConfirmation).toMatchObject({
+      confirmedById: APPROVER_ID, confirmedAt: reviewed.reviewedAt!.toISOString(),
+      documents: [{ id: CASH_ROW_ID, convertedCents: CENTS }],
+    });
+    const audit = await db.auditLog.findFirstOrThrow({ where: { entityId: request.id, action: "member.credit.adjustment.approve" } });
+    const recorded = audit.details!.split(" Different-money confirmation: ")[1]!.slice(0, -1);
+    expect(JSON.parse(recorded)).toEqual(reviewed.ownMoneyGrantConfirmation);
+  });
+
+  it.each(["grant", "conversion"] as const)("serialises %s first against the other approval behind the held member key", async (first) => {
+    await seedOverpayment();
+    await pending(CONVERSION_ID, { xeroCashCreditId: CASH_ROW_ID });
+    const { request } = await askReceipt(`race-${first}`);
+    const notice = await receipts.ownMoneyGrantDocumentNotice(MEMBER_ID, db);
+    const grant = () => credit.reviewAdminAdjustmentRequest(MEMBER_ID, request.id, "APPROVE", APPROVER_ID, undefined, { confirmed: true, snapshot: notice.snapshot });
+    const conversion = () => credit.reviewAdminAdjustmentRequest(MEMBER_ID, CONVERSION_ID, "APPROVE", APPROVER_ID);
+    const writers = first === "grant" ? [grant, conversion] : [conversion, grant];
+    const runs: Promise<PromiseSettledResult<unknown>>[] = [];
+    let barrierError: unknown;
+    try {
+      await db.$transaction(async (tx) => {
+        await credit.lockMemberCreditLedger(MEMBER_ID, tx);
+        for (const [index, writer] of writers.entries()) {
+          runs.push(writer().then(
+            (value): PromiseFulfilledResult<unknown> => ({ status: "fulfilled", value }),
+            (reason): PromiseRejectedResult => ({ status: "rejected", reason }),
+          ));
+          await vi.waitFor(async () => {
+            const [row] = await tx.$queryRaw<{ count: number }[]>`
+              SELECT COUNT(*)::int AS count FROM pg_locks
+              WHERE locktype = 'advisory' AND NOT granted
+                AND classid = hashtext('member-credit-ledger')::oid
+                AND objid = hashtext(${MEMBER_ID})::oid`;
+            expect(row?.count).toBe(index + 1);
+          }, { timeout: 5_000 });
+        }
+        expect(await tx.memberCredit.count({ where: { memberId: MEMBER_ID } })).toBe(0);
+      }, { timeout: 20_000 });
+    } catch (error) {
+      barrierError = error;
+    }
+    const results = await Promise.all(runs);
+    if (barrierError) throw barrierError;
+    expect(results[0].status).toBe("fulfilled");
+    expect(results[1]).toMatchObject({ status: "rejected", reason: expect.objectContaining({
+      message: expect.stringMatching(first === "grant" ? /still being recorded in Xero/ : /Reload, check the documents and confirm again/),
+    }) });
+    expect(await balance()).toBe(CENTS);
+    expect(await db.adminCreditAdjustmentRequest.findUniqueOrThrow({ where: { id: first === "grant" ? CONVERSION_ID : request.id } })).toMatchObject({ status: "PENDING" });
+    expect(await db.xeroSyncOperation.count({ where: { queueType: "OWN_MONEY_OVERPAYMENT" } })).toBe(first === "grant" ? 1 : 0);
   });
 
   it("a receipt approved, then a conversion on the contact: refused until the receipt is recorded", async () => {

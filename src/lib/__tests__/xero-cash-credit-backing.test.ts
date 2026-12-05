@@ -139,7 +139,8 @@ describe("earlier member's-own-money grants (#5204, named acceptance item of 22 
     grant("rejected", 1_200, "2026-06-20T00:00:00.000Z", { status: "REJECTED" }),
     grant("a-conversion", 1_300, "2026-06-20T00:00:00.000Z", { grantAccount: null, xeroCashCreditId: "P" }),
     grant("a-deduction", -1_500, "2026-06-20T00:00:00.000Z", { grantAccount: null }),
-    grant("a-receipt", 1_700, "2026-06-20T00:00:00.000Z", { grantAccount: null, ownMoneyReceiptAccount: "MEMBER_RECEIPTS_BANK" }),
+    grant("a-receipt", 1_700, "2026-06-20T00:00:00.000Z", { grantAccount: null, ownMoneyReceiptAccount: "MEMBER_RECEIPTS_BANK", approvedCredit: { id: "receipt-lot" } }),
+    grant("withdrawn", 2_500, "2026-06-20T00:00:00.000Z", { grantAccount: null, ownMoneyReceiptAccount: "MEMBER_RECEIPTS_BANK", approvedCredit: null }),
   ];
 
   it("counts own-money and pre-choice grants to the contact's member, approved or pending, from on or after the document's date in the club's calendar", async () => {

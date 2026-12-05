@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Overpayment, Prepayment } from "xero-node";
 import type { XeroCashCreditKind } from "@prisma/client";
+import { matchesWhere } from "./support/prisma-where";
 
 // #5204: the cash-credit refresh and queue with the provider and the database
 // stubbed. The real-database write and race cases are
@@ -285,6 +286,88 @@ describe("refreshXeroCashCredits with a stubbed database (#5204)", () => {
     reader.readPage.mockRejectedValueOnce(new Error("Xero page failed"));
     await expect(refreshXeroCashCredits({ db: stub, reader, now: () => READ_AT })).rejects.toThrow("Xero page failed");
     expect($transaction).not.toHaveBeenCalled();
+  });
+});
+
+describe("receipt reconciliation refresh (#5527)", () => {
+  function receiptDb(rows: Array<Record<string, unknown>>) {
+    const snapshot = snapshotDb(1);
+    const snapshotUpdate = snapshot.tx.xeroCashCredit.updateMany;
+    snapshot.tx.xeroCashCredit.findMany.mockImplementation(async (args?: unknown) => {
+      const { where } = args as { where: Record<string, unknown> };
+      return rows.filter((row) => matchesWhere(row, where)) as never;
+    });
+    const updateMany = vi.fn(async (args: { where: Record<string, unknown>; data: Record<string, unknown> }) => {
+      if (!args.where.id) return snapshotUpdate(args as never);
+      const matching = rows.filter((row) => matchesWhere(row, args.where));
+      for (const row of matching) Object.assign(row, args.data);
+      return { count: matching.length };
+    });
+    return { db: { ...snapshot.db as object, xeroCashCredit: { ...snapshot.tx.xeroCashCredit, updateMany } } as never, updateMany };
+  }
+
+  const receipt = (id: string, extra: Record<string, unknown> = {}) => ({
+    id, xeroDocumentId: id, xeroBankTransactionId: `bank-${id}`, createdAt: new Date("2026-06-01T00:00:00.000Z"),
+    bankReconciled: null, bankReconciliationCheckedAt: null, ...extra,
+  });
+
+  it("checks only authorised receipts first stored within 90 days, including fully allocated receipts", async () => {
+    const rows = [
+      receipt("open"), receipt("allocated"), receipt("voided"), receipt("deleted"),
+      receipt("old", { createdAt: new Date("2026-04-01T23:59:59.999Z") }),
+      receipt("boundary", { createdAt: new Date("2026-04-02T00:00:00.000Z") }),
+      receipt("matched", { bankReconciled: true }), receipt("external", { xeroBankTransactionId: null }),
+    ];
+    const { db: stub } = receiptDb(rows);
+    const reader = {
+      ...readerOf({ OVERPAYMENT: [["open", "old", "boundary", "matched", "external"].map((id) => overpayment(id)).concat(overpayment("allocated", { remainingCredit: 0 }))] }),
+      readBankTransactionReconciled: vi.fn(async () => false),
+    };
+
+    await refreshXeroCashCredits({ db: stub, reader, now: () => READ_AT });
+
+    expect(reader.readBankTransactionReconciled.mock.calls).toEqual([["bank-open"], ["bank-allocated"], ["bank-boundary"]]);
+    expect(rows.filter((row) => row.bankReconciliationCheckedAt === READ_AT).map((row) => row.id)).toEqual(["open", "allocated", "boundary"]);
+  });
+
+  it.each([null, "failed"])("keeps reconciliation unknown when Xero answers %s", async (answer) => {
+    const row = receipt("open");
+    const { db: stub } = receiptDb([row]);
+    const reader = {
+      ...readerOf({ OVERPAYMENT: [[overpayment("open")]] }),
+      readBankTransactionReconciled: vi.fn(async () => {
+        if (answer === "failed") throw new Error("offline");
+        return null;
+      }),
+    };
+    await refreshXeroCashCredits({ db: stub, reader, now: () => READ_AT });
+    expect(row.bankReconciled).toBeNull();
+    expect(row.bankReconciliationCheckedAt).toBeNull();
+  });
+
+  it.each([false, true])("an older delayed false cannot overwrite a newer %s or its check timestamp", async (newerAnswer) => {
+    const row = receipt("open");
+    const { db: stub } = receiptDb([row]);
+    let release!: (value: boolean) => void;
+    let entered!: () => void;
+    const enteredRead = new Promise<void>((resolve) => { entered = resolve; });
+    const delayedRead = new Promise<boolean>((resolve) => { release = resolve; });
+    const olderReader = {
+      ...readerOf({ OVERPAYMENT: [[overpayment("open")]] }),
+      readBankTransactionReconciled: vi.fn(() => { entered(); return delayedRead; }),
+    };
+    const older = refreshXeroCashCredits({ db: stub, reader: olderReader, now: () => READ_AT });
+    await enteredRead;
+    const newerAt = new Date("2026-07-01T00:01:00.000Z");
+    await refreshXeroCashCredits({ db: stub, reader: {
+      ...readerOf({ OVERPAYMENT: [[overpayment("open")]] }),
+      readBankTransactionReconciled: async () => newerAnswer,
+    }, now: () => newerAt });
+    release(false);
+    await older;
+
+    expect(row.bankReconciled).toBe(newerAnswer);
+    expect(row.bankReconciliationCheckedAt).toEqual(newerAt);
   });
 });
 

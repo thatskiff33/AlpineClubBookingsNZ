@@ -195,7 +195,7 @@ export function xeroTransport(fake: XeroFake) {
   const bankTransactionWire = (t: Snapshot["bankTransactions"][number]) => ({
     BankTransactionID: t.bankTransactionID, OverpaymentID: t.overpaymentID, Type: "RECEIVE-OVERPAYMENT",
     Contact: { ContactID: t.contactID }, BankAccount: { Code: t.bankAccountCode }, Date: t.date, Reference: t.reference,
-    Status: t.status, Total: t.totalCents / 100, IsReconciled: t.isReconciled, CurrencyCode: "NZD", LineAmountTypes: "NoTax",
+    Status: t.status, Total: t.totalCents / 100, IsReconciled: t.isReconciled, CurrencyCode: t.currencyCode, LineAmountTypes: "NoTax",
   });
   const bankTransactions = () => fake.snapshot().bankTransactions.map(bankTransactionWire);
   // The stored input goes first so the fake's identity always wins.

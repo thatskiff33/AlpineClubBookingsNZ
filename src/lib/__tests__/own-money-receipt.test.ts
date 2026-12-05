@@ -33,7 +33,7 @@ describe("assertPlannedLotsHaveReceipts", () => {
   });
 
   it("spaces the booking's retries out, never minting a note, once the receipt needs finance", async () => {
-    for (const status of ["FAILED", "PARTIAL", "CANCELLED"]) {
+    for (const status of ["FAILED", "PARTIAL"]) {
       const error = await assertPlannedLotsHaveReceipts(db([lot("stuck", "MEMBER_RECEIPTS_BANK")], [operation("stuck", status)]), [{ memberCreditId: "stuck" }]).catch((e: unknown) => e);
       expect(error).toMatchObject({ waitCode: ADMIN_GRANT_NOTE_AWAITING_RETRY_CODE, fenceStatus: status });
       expect((error as Error).message).toMatch(/Retry the member's own money receipt/);

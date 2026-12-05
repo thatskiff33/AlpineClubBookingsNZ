@@ -3472,6 +3472,8 @@ PENDING -> RUNNING -> SUCCEEDED   receipt created or adopted (one exact match by
 RUNNING -> FAILED                 Xero refused or could not be reached; the lot keeps waiting; Retry searches before it writes
 RUNNING -> PARTIAL                several live receipts with the reference, only removed ones, or one that differs (a posted one on another contact than the lot's holder included): nothing linked or created; finance fixes it in Xero and retries
 FAILED/PARTIAL -> PENDING         officer's Retry, the same key and request
+FAILED/PARTIAL -> RUNNING         Record the receipt again: check all previous references and known bank transactions in Xero. No live receipt: advance the reference and key together, then record it
+FAILED/PARTIAL -> RUNNING -> CANCELLED   Withdraw this credit: no live receipt, lot unstamped and wholly unspent. Record the deduction and officer's reason in the same transaction
 SUCCEEDED (replayed)              the stamped lot is found; nothing sent
 ```
 

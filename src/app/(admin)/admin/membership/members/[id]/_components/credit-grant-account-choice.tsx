@@ -75,7 +75,9 @@ export function OwnMoneyReceiptChoice({
             />
             <span>
               {OWN_MONEY_RECEIPT_ACCOUNT_LABEL[account]}
-              {code ? ` (Xero account ${code})` : " (not available: no Xero account is mapped for it)"}
+              {code ? ` (Xero account ${code})` : code === undefined
+                ? " (not available: Xero account mappings could not be read; reload and try again)"
+                : " (not available: set this account in Xero account mappings)"}
             </span>
           </label>
         )

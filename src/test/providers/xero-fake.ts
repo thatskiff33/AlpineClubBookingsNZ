@@ -25,7 +25,7 @@ type CashCredit = {
  */
 type BankTransaction = {
   bankTransactionID: string; overpaymentID: string; contactID: string; bankAccountCode: string; date: string;
-  reference: string; totalCents: number; status: "AUTHORISED" | "DELETED"; isReconciled: boolean;
+  reference: string; totalCents: number; status: "AUTHORISED" | "DELETED"; isReconciled: boolean; currencyCode: string;
 };
 /** #5204: part of an overpayment or prepayment applied to one invoice. */
 type CashAllocation = { allocationID: string; cashCreditID: string; invoiceID: string; amountCents: number };
@@ -221,7 +221,7 @@ export class XeroFake {
       this.cashCredits.set(cashCredit.cashCreditID, cashCredit);
       const transaction: BankTransaction = {
         bankTransactionID: `${this.idPrefix}bank-transaction-${this.bankTransactions.size + 1}`, overpaymentID: cashCredit.cashCreditID,
-        contactID, bankAccountCode, date, reference, totalCents, status: "AUTHORISED", isReconciled: false,
+        contactID, bankAccountCode, date, reference, totalCents, status: "AUTHORISED", isReconciled: false, currencyCode: "NZD",
       };
       this.bankTransactions.set(transaction.bankTransactionID, transaction);
       return transaction;
@@ -231,6 +231,10 @@ export class XeroFake {
   /** #5527: the treasurer matches the bank statement line to this transaction. */
   reconcileBankTransaction(bankTransactionID: string) {
     this.get(this.bankTransactions, bankTransactionID).isReconciled = true;
+  }
+
+  editBankTransaction(bankTransactionID: string, changes: Partial<Pick<BankTransaction, "bankAccountCode" | "reference" | "currencyCode">>) {
+    Object.assign(this.get(this.bankTransactions, bankTransactionID), changes);
   }
 
   /** #5527: the treasurer deletes the transaction, and its overpayment with it. */

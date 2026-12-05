@@ -167,15 +167,21 @@ const liveReader: XeroCashCreditReader = {
 
 /** Receipts read for reconciliation per refresh, at most. */
 const RECEIPT_RECONCILIATION_BATCH = 50;
+const RECEIPT_RECONCILIATION_MAX_AGE_MS = 90 * 24 * 60 * 60 * 1000;
 
 /**
  * #5527: read the app's receipts not yet known to be reconciled, oldest check
  * first. Each failed read is logged and leaves its row unknown.
  */
-async function refreshReceiptReconciliation(reader: XeroCashCreditReader, db: typeof prisma, now: () => Date): Promise<void> {
+async function refreshReceiptReconciliation(reader: XeroCashCreditReader, db: typeof prisma, documents: readonly XeroCashCreditDocument[], readStartedAt: Date): Promise<void> {
   if (!reader.readBankTransactionReconciled) return;
   const receipts = await db.xeroCashCredit.findMany({
-    where: { xeroBankTransactionId: { not: null }, OR: [{ bankReconciled: null }, { bankReconciled: false }] },
+    where: {
+      xeroBankTransactionId: { not: null },
+      xeroDocumentId: { in: documents.filter((document) => document.kind === "OVERPAYMENT").map((document) => document.xeroDocumentId) },
+      createdAt: { gte: new Date(readStartedAt.getTime() - RECEIPT_RECONCILIATION_MAX_AGE_MS) },
+      OR: [{ bankReconciled: null }, { bankReconciled: false }],
+    },
     select: { id: true, xeroBankTransactionId: true },
     orderBy: [{ bankReconciliationCheckedAt: { sort: "asc", nulls: "first" } }, { id: "asc" }],
     take: RECEIPT_RECONCILIATION_BATCH,
@@ -184,7 +190,16 @@ async function refreshReceiptReconciliation(reader: XeroCashCreditReader, db: ty
     try {
       const reconciled = await reader.readBankTransactionReconciled(receipt.xeroBankTransactionId!);
       if (reconciled === null) continue;
-      await db.xeroCashCredit.update({ where: { id: receipt.id }, data: { bankReconciled: reconciled, bankReconciliationCheckedAt: now() } });
+      await db.xeroCashCredit.updateMany({
+        where: {
+          id: receipt.id,
+          AND: [
+            { OR: [{ bankReconciliationCheckedAt: null }, { bankReconciliationCheckedAt: { lte: readStartedAt } }] },
+            { OR: [{ bankReconciled: null }, { bankReconciled: false }] },
+          ],
+        },
+        data: { bankReconciled: reconciled, bankReconciliationCheckedAt: readStartedAt },
+      });
     } catch (error) {
       logger.warn({ err: error, xeroCashCreditId: receipt.id }, "Could not read a receipt's reconciliation from Xero; it stays unknown");
     }
@@ -360,7 +375,7 @@ export async function refreshXeroCashCredits(
   const readStartedAt = now();
   const documents = await readXeroCashCreditDocuments(deps.reader, deps.db);
   const result = await applyXeroCashCreditSnapshot(documents, readStartedAt, deps.db);
-  await refreshReceiptReconciliation(deps.reader ?? liveReader, deps.db ?? prisma, now);
+  await refreshReceiptReconciliation(deps.reader ?? liveReader, deps.db ?? prisma, documents, readStartedAt);
   return result;
 }
 

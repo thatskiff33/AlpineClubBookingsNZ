@@ -8,21 +8,31 @@
  * converted one: the overpayment is allocated to the invoice, so the income
  * reaches the invoice's sales account and none is recorded at the grant.
  *
- * UNTIL THE STAMP THE LOT CANNOT BE SPENT OR DEDUCTED. A lot waits while its
+ * The member can use the credit immediately. Xero applies it once recorded;
+ * a stuck receipt leaves the booking invoice short until finance acts. A lot waits while its
  * approval request named a receipt account and it has no overpayment yet
  * ({@link PENDING_RECEIPT_LOT_WHERE}), whatever the operation's status: a
- * failed or withdrawn receipt keeps it waiting, so no credit note is ever
+ * failed receipt keeps allocation waiting, so no credit note is ever
  * minted in its place. Every reader that could consume it asks here
  * (`INV-SSOT`): the allocation planner, the deduction and the opening-credit
  * reversal.
  */
 import type { OwnMoneyReceiptAccount, Prisma } from "@prisma/client";
+import { createHash } from "node:crypto";
 import {
+  OWN_MONEY_RECEIPT_ACCOUNTS,
+  OWN_MONEY_RECEIPT_MAPPING_READ_FAILED_MESSAGE,
+  OWN_MONEY_GRANT_CONFIRMATION_REQUIRED_MESSAGE,
+  OWN_MONEY_GRANT_DOCUMENTS_CHANGED_MESSAGE,
   OWN_MONEY_RECEIPT_MAPPING_KEY,
   OWN_MONEY_RECEIPT_PENDING_MESSAGE,
   ownMoneyReceiptAccountUnmappedMessage,
   type OwnMoneyReceiptStatus,
+  type OwnMoneyReceiptAccountCodes,
+  type OwnMoneyDocumentNotice,
+  type OwnMoneyGrantConfirmation,
 } from "@/lib/admin-credit-grant-account";
+import { XERO_RETRYABLE_ENDED_STATUSES } from "@/lib/xero-active-operation-statuses";
 import { buildOwnMoneyOverpaymentPayload, XERO_OUTBOX_OWN_MONEY_OVERPAYMENT_TYPE } from "@/lib/own-money-overpayment-payload";
 import { MemberCreditValidationError } from "@/lib/policies/member-credit";
 import { prisma } from "@/lib/prisma";
@@ -45,8 +55,8 @@ export const PENDING_RECEIPT_LOT_WHERE = {
   xeroCashCreditId: null,
 } as const satisfies Prisma.MemberCreditWhereInput;
 
-/** A receipt operation in these statuses needs finance before its lot can be spent; the outbox will not run it again by itself. */
-const RECEIPT_NEEDS_FINANCE_STATUSES = ["FAILED", "PARTIAL", "CANCELLED"];
+/** These receipts need finance before Xero allocation can finish. */
+const RECEIPT_NEEDS_FINANCE_STATUSES: readonly string[] = XERO_RETRYABLE_ENDED_STATUSES;
 
 /**
  * The Xero code of the account the officer chose, or a refusal naming the
@@ -59,31 +69,78 @@ export async function resolveOwnMoneyReceiptAccountCode(
 ): Promise<string> {
   let code: string | null;
   try {
-    code = (await getResolvedAccountMapping(OWN_MONEY_RECEIPT_MAPPING_KEY[account], store, { throwOnReadError: true })).code;
+    code = await readExplicitReceiptAccountCode(account, store);
   } catch {
-    throw new MemberCreditValidationError("The Xero account mappings could not be read, so this credit was not recorded. Nothing was changed; try again.");
+    throw new MemberCreditValidationError(OWN_MONEY_RECEIPT_MAPPING_READ_FAILED_MESSAGE);
   }
   if (!code) throw new MemberCreditValidationError(ownMoneyReceiptAccountUnmappedMessage(account));
   return code;
 }
 
+async function readExplicitReceiptAccountCode(account: OwnMoneyReceiptAccount, store: Prisma.TransactionClient | typeof prisma): Promise<string | null> {
+  const mapping = await getResolvedAccountMapping(OWN_MONEY_RECEIPT_MAPPING_KEY[account], store, { throwOnReadError: true });
+  return mapping.codeExplicitlyConfigured ? mapping.code : null;
+}
+
 /** Which receipt accounts can be chosen now: each one's code, or null while its mapping is unset. */
-export async function ownMoneyReceiptAccountCodes(): Promise<Record<OwnMoneyReceiptAccount, string | null>> {
-  const read = async (account: OwnMoneyReceiptAccount) => {
+export async function ownMoneyReceiptAccountCodes(): Promise<OwnMoneyReceiptAccountCodes> {
+  const entries = await Promise.all(OWN_MONEY_RECEIPT_ACCOUNTS.map(async (account) => {
     try {
-      return await resolveOwnMoneyReceiptAccountCode(account);
+      return [account, await readExplicitReceiptAccountCode(account, prisma)] as const;
     } catch {
-      return null;
+      return [account, undefined] as const;
     }
-  };
-  const [bank, stripe] = await Promise.all([read("MEMBER_RECEIPTS_BANK"), read("STRIPE_BANK")]);
-  return { MEMBER_RECEIPTS_BANK: bank, STRIPE_BANK: stripe };
+  }));
+  return Object.fromEntries(entries.filter(([, code]) => code !== undefined));
+}
+
+export async function ownMoneyGrantDocumentNotice(
+  memberId: string,
+  db: Pick<Prisma.TransactionClient, "member" | "xeroCashCredit"> = prisma,
+): Promise<OwnMoneyDocumentNotice> {
+  const member = await db.member.findUnique({ where: { id: memberId }, select: { xeroContactId: true } });
+  const rows = member?.xeroContactId ? await db.xeroCashCredit.findMany({
+    where: { xeroContactId: member.xeroContactId },
+    select: {
+      id: true, xeroDocumentId: true, kind: true, documentDate: true, totalCents: true,
+      remainingCents: true, currencyCode: true,
+      backedCredits: { where: { amountCents: { gt: 0 }, approvalRequest: { is: { xeroCashCreditId: { not: null } } } }, select: { amountCents: true } },
+    },
+    orderBy: { id: "asc" },
+  }) : [];
+  const documents = rows.map(({ backedCredits, documentDate, ...row }) => ({
+    ...row,
+    documentDate: documentDate?.toISOString().slice(0, 10) ?? null,
+    convertedCents: backedCredits.reduce((total, credit) => total + credit.amountCents, 0),
+  })).filter((row) => row.remainingCents > 0 || row.convertedCents > 0);
+  const snapshot = createHash("sha256").update(JSON.stringify({ contactId: member?.xeroContactId ?? null, documents })).digest("hex");
+  return { documents, snapshot };
+}
+
+export async function confirmOwnMoneyGrant(
+  tx: Prisma.TransactionClient,
+  memberId: string,
+  adminId: string,
+  confirmation: OwnMoneyGrantConfirmation | undefined,
+  confirmedAt: Date,
+): Promise<Prisma.InputJsonObject | undefined> {
+  const notice = await ownMoneyGrantDocumentNotice(memberId, tx);
+  if (confirmation && confirmation.snapshot !== notice.snapshot) {
+    throw new MemberCreditValidationError(OWN_MONEY_GRANT_DOCUMENTS_CHANGED_MESSAGE);
+  }
+  if (notice.documents.length === 0) return undefined;
+  if (!confirmation?.confirmed) throw new MemberCreditValidationError(OWN_MONEY_GRANT_CONFIRMATION_REQUIRED_MESSAGE);
+  return { confirmedById: adminId, confirmedAt: confirmedAt.toISOString(), snapshot: notice.snapshot, documents: notice.documents.map((document) => ({ ...document })) };
 }
 
 /** What approval read before its transaction: the request's receipt account and that account's code now. */
 export interface ReceiptReading {
   account: OwnMoneyReceiptAccount;
   bankAccountCode: string;
+}
+
+export function ownMoneyReceiptKey(payload: { memberCreditId: string; amountCents: number; bankAccountCode: string; receiptGeneration?: number }): string {
+  return buildXeroIdempotencyKey("member-credit", payload.memberCreditId, "own-money-overpayment", payload.amountCents, payload.bankAccountCode, `v${payload.receiptGeneration ?? 1}`);
 }
 
 /**
@@ -150,7 +207,7 @@ export async function enqueueOwnMoneyOverpayment(
     receivedOn: xeroDocumentDateForClubToday(await readClubTimeZoneThrough(tx)),
     approvedContactId: member?.xeroContactId ?? null,
   });
-  const idempotencyKey = buildXeroIdempotencyKey("member-credit", payload.memberCreditId, "own-money-overpayment", payload.amountCents, payload.bankAccountCode, "v1");
+  const idempotencyKey = ownMoneyReceiptKey(payload);
   await startXeroSyncOperation({
     direction: "OUTBOUND",
     entityType: "BANK_TRANSACTION",
@@ -203,7 +260,7 @@ export async function assertPlannedLotsHaveReceipts(
   if (waiting.length === 0) return;
   // A receipt that needs finance can wait days: the scan spaces the booking's retries out, as a failed grant note's.
   const stuck = await tx.xeroSyncOperation.findFirst({
-    where: { ...ownMoneyOverpaymentOperationWhere(waiting), status: { in: RECEIPT_NEEDS_FINANCE_STATUSES } },
+    where: { ...ownMoneyOverpaymentOperationWhere(waiting), status: { in: [...RECEIPT_NEEDS_FINANCE_STATUSES] } },
     select: { status: true },
   });
   if (stuck) {
@@ -230,7 +287,7 @@ export function ownMoneyOverpaymentOperationWhere(creditIds: readonly string[]) 
 /**
  * Where each receipt lot's Xero receipt stands, for the officer screens: in
  * Xero and linked; waiting for the outbox; or failed, partial or withdrawn,
- * so finance must look (the lot stays unspendable meanwhile). Lots that are
+ * so finance must look (Xero allocation waits meanwhile). Lots that are
  * not receipt lots are left out.
  */
 export async function ownMoneyReceiptStatuses(

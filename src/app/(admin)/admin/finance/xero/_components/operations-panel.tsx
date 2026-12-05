@@ -47,6 +47,7 @@ import {
   setAdminListPageParam,
 } from "@/lib/admin-list-page"
 import { RawPayloads } from "./raw-payloads"
+import { readOwnMoneyOverpaymentPayload } from "@/lib/own-money-overpayment-payload"
 
 export function OperationsPanel({
   connected,
@@ -297,6 +298,31 @@ export function OperationsPanel({
     }
   }
 
+  const recoverReceipt = async (operationId: string, action: "record-again" | "withdraw") => {
+    const reason = await prompt({
+      title: action === "withdraw" ? "Withdraw this credit?" : "Record the receipt again?",
+      description: action === "withdraw"
+        ? "Use this only when the money never arrived. Xero must have no live receipt, and the credit must be wholly unspent. Give the reason for withdrawing it."
+        : "First remove the wrong receipt in Xero. The app checks Xero again and uses a new reference; it will refuse while any previous receipt is still live.",
+      inputLabel: "Reason",
+      confirmLabel: action === "withdraw" ? "Withdraw this credit" : "Record the receipt again",
+    })
+    if (reason === null) return
+    setRetryingOperationId(operationId)
+    clearActionError()
+    onMessage("")
+    try {
+      const data = await postJson<{ message?: string }>(`/api/admin/xero/operations/${operationId}/receipt-recovery`, { action, reason }, "Receipt recovery failed")
+      onMessage(data.message || "Receipt recovery finished.")
+      await fetchOperations()
+      onRefreshDiagnostics()
+    } catch (error) {
+      failAction(error instanceof Error ? error.message : "Receipt recovery failed")
+    } finally {
+      setRetryingOperationId(null)
+    }
+  }
+
   const markNonReplayable = async (operationId: string) => {
     const reason = await prompt({
       title: "Mark this Xero operation non-replayable?",
@@ -510,6 +536,8 @@ export function OperationsPanel({
                 onMarkNonReplayable={() => void markNonReplayable(operation.id)}
                 onResolve={() => void resolveOperation(operation)}
                 onMarkFailed={() => void markFailed(operation.id)}
+                onRecordReceiptAgain={() => void recoverReceipt(operation.id, "record-again")}
+                onWithdrawCredit={() => void recoverReceipt(operation.id, "withdraw")}
               />
             ))}
           </div>
@@ -542,6 +570,8 @@ export function OperationItem({
   onMarkNonReplayable,
   onResolve,
   onMarkFailed,
+  onRecordReceiptAgain,
+  onWithdrawCredit,
 }: {
   operation: XeroOperation
   /** Whether the actor may act on the operation (finance edit, #1997). */
@@ -555,6 +585,8 @@ export function OperationItem({
   onMarkNonReplayable: () => void
   onResolve: () => void
   onMarkFailed: () => void
+  onRecordReceiptAgain?: () => void
+  onWithdrawCredit?: () => void
 }) {
   const format = useClubFormat()
   // `createdAt` is a real INSTANT: shown in the club's persisted zone, so the
@@ -562,6 +594,7 @@ export function OperationItem({
   const clubTime = useClubTime()
   const resolved = isResolvedInXero(operation)
   const isFailedOrPartial = operation.status === "FAILED" || operation.status === "PARTIAL"
+  const ownMoneyReceipt = readOwnMoneyOverpaymentPayload(operation.requestPayload) !== null
   // #4220: a credit spent in Xero is normally closed by the app itself (#4251); one still
   // Active here is a case it declined to close, so say so and where the amount is chased.
   const creditSpentStillActive =
@@ -640,12 +673,22 @@ export function OperationItem({
           ) : operation.reason && isFailedOrPartial ? (
             <p className="text-xs text-muted-foreground">{operation.reason}</p>
           ) : null}
-          {operation.replayable && isFailedOrPartial ? (
+          {ownMoneyReceipt && isFailedOrPartial ? (
+            <>
+              <ViewOnlyActionButton canEdit={canEdit} describeReason={false} variant="outline" size="sm" onClick={onRecordReceiptAgain} disabled={retrying || !onRecordReceiptAgain}>
+                Record the receipt again
+              </ViewOnlyActionButton>
+              <ViewOnlyActionButton canEdit={canEdit} describeReason={false} variant="outline" size="sm" onClick={onWithdrawCredit} disabled={retrying || !onWithdrawCredit}>
+                Withdraw this credit
+              </ViewOnlyActionButton>
+            </>
+          ) : null}
+          {operation.replayable && isFailedOrPartial && !ownMoneyReceipt ? (
             <ViewOnlyActionButton canEdit={canEdit} describeReason={false} variant="outline" size="sm" onClick={onMarkNonReplayable} disabled={markingNonReplayable}>
               {markingNonReplayable ? "Archiving..." : "Mark non-replayable"}
             </ViewOnlyActionButton>
           ) : null}
-          {isFailedOrPartial ? (
+          {isFailedOrPartial && !ownMoneyReceipt ? (
             <ViewOnlyActionButton canEdit={canEdit} describeReason={false} variant="outline" size="sm" onClick={onResolve} disabled={resolving}>
               {resolving ? "Resolving..." : "Resolve (fixed in Xero)"}
             </ViewOnlyActionButton>

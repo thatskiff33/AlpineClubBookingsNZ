@@ -1,4 +1,7 @@
 "use client"
+
+import { OwnMoneyGrantDocuments } from "@/components/admin/own-money-grant-documents"
+import { ownMoneyConfirmationForNotice, type OwnMoneyDocumentNotice, type OwnMoneyGrantConfirmation } from "@/lib/admin-credit-grant-account"
 import { fetchWithRecentAuth } from "@/components/confirm-its-you"
 
 import Link from "next/link"
@@ -139,6 +142,7 @@ interface AdminActor {
 }
 
 interface CreditApprovalRequestData {
+  ownMoneyDocumentNotice?: OwnMoneyDocumentNotice | null
   id: string
   memberId: string
   amountCents: number
@@ -203,6 +207,7 @@ export default function RefundRequestsPage() {
   const { page, setPage, receive, fail, beginLoad, loadError } = refundPage
   const [reviewingRefundId, setReviewingRefundId] = useState<string | null>(null)
   const [reviewingCreditId, setReviewingCreditId] = useState<string | null>(null)
+  const [creditConfirmations, setCreditConfirmations] = useState<Record<string, OwnMoneyGrantConfirmation>>({})
   const [adminNotes, setAdminNotes] = useState("")
   const [approvedAmount, setApprovedAmount] = useState("")
   const [processingRefund, setProcessingRefund] = useState(false)
@@ -412,7 +417,9 @@ export default function RefundRequestsPage() {
         {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ decision }),
+          body: JSON.stringify({ decision, ...(decision === "APPROVE" && request.ownMoneyReceiptAccount && request.ownMoneyDocumentNotice ? {
+            ownMoneyConfirmation: ownMoneyConfirmationForNotice(request.ownMoneyDocumentNotice, creditConfirmations[request.id]),
+          } : {}) }),
         }
       )
 
@@ -877,6 +884,14 @@ export default function RefundRequestsPage() {
                         ) : null}
                       </div>
 
+                      {request.status === "PENDING" && request.ownMoneyReceiptAccount && (
+                        <OwnMoneyGrantDocuments
+                          notice={request.ownMoneyDocumentNotice}
+                          confirmation={creditConfirmations[request.id]}
+                          onConfirm={isOwnRequest ? undefined : (confirmation) => setCreditConfirmations((current) => ({ ...current, [request.id]: confirmation }))}
+                          disabled={!canEditFinance || isReviewing}
+                        />
+                      )}
                       {request.status !== "PENDING" && (
                         <div className="border-t pt-3 mt-3 text-sm space-y-1">
                           <p>

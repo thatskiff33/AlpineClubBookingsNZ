@@ -16,6 +16,12 @@ import type {
   toAutoRefundedManualRefundTaskPayload,
 } from "@/lib/manual-refund-task-queue-payload";
 import type { AdminAdjustmentRequestListItem } from "@/lib/member-credit";
+import type { OwnMoneyDocumentNotice, OwnMoneyReceiptAccountCodes } from "@/lib/admin-credit-grant-account";
+
+const OWN_MONEY_DOCUMENT_NOTICE_SHAPE = connectionShapeFor<OwnMoneyDocumentNotice>({
+  snapshot: true,
+  documents: { id: true, xeroDocumentId: true, kind: true, documentDate: true, totalCents: true, remainingCents: true, convertedCents: true, currencyCode: true },
+});
 
 /**
  * `GET /api/admin/payments`: one page of payments and the filtered totals.
@@ -141,6 +147,7 @@ export const CREDIT_APPROVALS_CONNECTION_SHAPE = connectionShapeFor<{ requests: 
     grantAccount: true,
     xeroCashCredit: { kind: true },
     ownMoneyReceiptAccount: true,
+    ownMoneyDocumentNotice: OWN_MONEY_DOCUMENT_NOTICE_SHAPE,
     status: true,
     requestedById: true,
     reviewedById: true,
@@ -179,7 +186,8 @@ export const MEMBER_CREDITS_CONNECTION_SHAPE = connectionShapeFor<{
     description: string;
     createdAt: Date;
   }>;
-  ownMoneyReceiptAccounts: { MEMBER_RECEIPTS_BANK: string | null; STRIPE_BANK: string | null };
+  ownMoneyReceiptAccounts: OwnMoneyReceiptAccountCodes;
+  ownMoneyDocumentNotice: OwnMoneyDocumentNotice;
   pendingRequests: Array<{
     id: string;
     amountCents: number;
@@ -222,6 +230,7 @@ export const MEMBER_CREDITS_CONNECTION_SHAPE = connectionShapeFor<{
   },
   /** #5527: each receipt account's Xero code, or null while unmapped (that choice is unavailable). */
   ownMoneyReceiptAccounts: { MEMBER_RECEIPTS_BANK: true, STRIPE_BANK: true },
+  ownMoneyDocumentNotice: OWN_MONEY_DOCUMENT_NOTICE_SHAPE,
 });
 
 /** `PATCH /api/admin/members/[id]/credits/[requestId]`: the decision and the member's balance after it. */

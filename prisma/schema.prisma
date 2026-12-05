@@ -8437,6 +8437,7 @@ model AdminCreditAdjustmentRequest {
   /// the release before this one, which refuses to approve a positive request
   /// naming neither, never raises a note for it.
   ownMoneyReceiptAccount OwnMoneyReceiptAccount?
+  ownMoneyGrantConfirmation Json?
   idempotencyKey String
   status         AdminCreditAdjustmentRequestStatus @default(PENDING)
   requestedById  String

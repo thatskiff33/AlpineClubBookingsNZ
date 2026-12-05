@@ -2258,7 +2258,11 @@ describe("advisory lock guard (#182 / H1 regression class)", { timeout: CENSUS_T
     // Approval queues the receipt only after its guarded PENDING -> APPROVED claim, under the member key it took first.
     const credit = stripComments(sources.find(({ rel }) => rel === "src/lib/member-credit.ts")?.text ?? "");
     const review = credit.slice(credit.indexOf("export async function reviewAdminAdjustmentRequest("));
-    inOrder(review, ["await lockMemberCreditLedger(memberId, tx);", "status: AdminCreditAdjustmentRequestStatus.PENDING,", "await enqueueOwnMoneyOverpayment(tx,"]);
+    inOrder(review, ["await lockMemberCreditLedger(memberId, tx);", "await confirmOwnMoneyGrant(tx,", "status: AdminCreditAdjustmentRequestStatus.PENDING,", "await enqueueOwnMoneyOverpayment(tx,"]);
+    const recovery = stripComments(sources.find(({ rel }) => rel === "src/lib/own-money-receipt-recovery.ts")?.text ?? "");
+    const [take, finish] = recovery.split("await assertNoLiveOwnMoneyReceipts(payload);");
+    inOrder(take, ["prisma.$transaction(", "await lockMemberCreditLedger(", "tx.memberCredit.findUnique(", "tx.xeroSyncOperation.updateMany("]);
+    inOrder(finish, ["prisma.$transaction(", "await lockMemberCreditLedger(", "tx.memberCredit.findUnique(", "ownRunningClaim(claim)", "await writeNotelessCreditDeduction(tx,", "await createAuditLog("]);
   });
 
   // #4449 (INV-LOCK-002, INV-LOCK-003): the credit-note allocation write is a

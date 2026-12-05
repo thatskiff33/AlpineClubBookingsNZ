@@ -1,6 +1,8 @@
 "use client"
 
 import { useEffect, useState } from "react"
+import { OwnMoneyGrantDocuments } from "@/components/admin/own-money-grant-documents"
+import type { OwnMoneyDocumentNotice, OwnMoneyGrantConfirmation } from "@/lib/admin-credit-grant-account"
 import { useSession } from "next-auth/react"
 import { formatStayDateOrNull } from "@/lib/club-time"
 import { ViewOnlyActionButton } from "@/components/admin/view-only-action"
@@ -15,6 +17,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import {
   adjustmentApprovalBlock,
   adjustmentSourceLabel,
+  ownMoneyConfirmationForNotice,
   OWN_MONEY_RECEIPT_STATUS_LABEL,
   type AdminCreditGrantAccount,
   type OwnMoneyReceiptAccount,
@@ -43,6 +46,7 @@ interface MemberCreditCardProps {
   pendingCorrections: PendingCreditDeductionCorrectionItem[]
   /** #5527: each receipt account's Xero code, or null while unmapped. */
   ownMoneyReceiptAccounts: OwnMoneyReceiptAccountCodes
+  ownMoneyDocumentNotice?: OwnMoneyDocumentNotice | null
   cancellingCorrectionId: string | null
   onCancelCorrection: (correctionId: string) => void
   reviewingAdjustmentId: string | null
@@ -55,7 +59,7 @@ interface MemberCreditCardProps {
   onChangeAdjustmentAmount: (value: string) => void
   onChangeAdjustmentDescription: (value: string) => void
   onSubmitAdjustment: (grantAccount: AdminCreditGrantAccount | null, ownMoneyReceiptAccount: OwnMoneyReceiptAccount | null) => void
-  onReviewAdjustment: (requestId: string, decision: "APPROVE" | "REJECT") => void
+  onReviewAdjustment: (requestId: string, decision: "APPROVE" | "REJECT", confirmation?: OwnMoneyGrantConfirmation) => void
   className?: string
 }
 
@@ -67,6 +71,7 @@ export function MemberCreditCard({
   pendingAdjustmentRequests,
   pendingCorrections,
   ownMoneyReceiptAccounts,
+  ownMoneyDocumentNotice,
   cancellingCorrectionId,
   onCancelCorrection,
   reviewingAdjustmentId,
@@ -102,6 +107,7 @@ export function MemberCreditCard({
   const [grantAccount, setGrantAccount] = useState<AdminCreditGrantAccount | null>(null)
   // #5527: where a member's own money arrived; the app records the Xero receipt there on approval.
   const [receiptAccount, setReceiptAccount] = useState<OwnMoneyReceiptAccount | null>(null)
+  const [confirmations, setConfirmations] = useState<Record<string, OwnMoneyGrantConfirmation>>({})
   const adjustmentCents = parseSignedDecimalDollarsToCents(adjustmentAmount)
   const asksForAccount = adjustmentCents !== null && adjustmentCents > 0
   const asksForReceipt = asksForAccount && grantAccount === "MEMBER_OWN_MONEY"
@@ -170,6 +176,7 @@ export function MemberCreditCard({
             {asksForReceipt && (
               <OwnMoneyReceiptChoice value={receiptAccount} onChange={setReceiptAccount} accountCodes={ownMoneyReceiptAccounts} />
             )}
+            {asksForReceipt && <OwnMoneyGrantDocuments notice={ownMoneyDocumentNotice} />}
             <p className="text-xs text-muted-foreground">
               A different admin must approve this request before the member&apos;s credit balance changes.
             </p>
@@ -232,6 +239,14 @@ export function MemberCreditCard({
                           </TableCell>
                           <TableCell className="text-sm">{formatAdminName(item.requestedBy)}</TableCell>
                           <TableCell className="text-right">
+                            {item.ownMoneyReceiptAccount && (
+                              <OwnMoneyGrantDocuments
+                                notice={ownMoneyDocumentNotice}
+                                confirmation={confirmations[item.id]}
+                                onConfirm={isOwnRequest ? undefined : (confirmation) => setConfirmations((current) => ({ ...current, [item.id]: confirmation }))}
+                                disabled={!canEditFinance || isReviewing}
+                              />
+                            )}
                             {isOwnRequest ? (
                               <span className="text-xs text-warning-11">Needs another admin</span>
                             ) : (
@@ -242,7 +257,9 @@ export function MemberCreditCard({
                                     size="sm"
                                     variant="outline"
                                     disabled={isReviewing}
-                                    onClick={() => onReviewAdjustment(item.id, "APPROVE")}
+                                    onClick={() => ownMoneyDocumentNotice && item.ownMoneyReceiptAccount
+                                      ? onReviewAdjustment(item.id, "APPROVE", ownMoneyConfirmationForNotice(ownMoneyDocumentNotice, confirmations[item.id]))
+                                      : onReviewAdjustment(item.id, "APPROVE")}
                                   >
                                     {isReviewing ? "Working..." : "Approve"}
                                   </ViewOnlyActionButton>

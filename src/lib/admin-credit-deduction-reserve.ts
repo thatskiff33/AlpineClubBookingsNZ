@@ -29,6 +29,19 @@ export interface DeductionRequest {
   approvedById: string;
 }
 
+export async function writeNotelessCreditDeduction(
+  tx: Prisma.TransactionClient,
+  input: { memberId: string; amountCents: number; description: string; approvedById: string; approvalRequestId?: string; requestedById?: string; retiredAt?: Date },
+): Promise<MemberCredit> {
+  if (!Number.isSafeInteger(input.amountCents) || input.amountCents >= 0) throw new MemberCreditValidationError("Only deductions can be written.");
+  return tx.memberCredit.create({ data: {
+    memberId: input.memberId, amountCents: input.amountCents, description: input.description,
+    type: CreditType.ADMIN_ADJUSTMENT, approvedById: input.approvedById,
+    requestedById: input.requestedById, approvalRequestId: input.approvalRequestId,
+    ...(input.retiredAt ? { outsideSpendConvergedAt: input.retiredAt } : {}),
+  } });
+}
+
 /**
  * Called only after the request's PENDING -> APPROVED guarded claim, in that
  * transaction and under lockMemberCreditLedger. Writes insert-only reserve rows;
@@ -97,7 +110,10 @@ export async function reserveNotedCreditDeduction(
     firstCredit ??= row;
     return row;
   };
-  if (plan.notelessCents > 0) await writeCredit(plan.notelessCents);
+  if (plan.notelessCents > 0) firstCredit = await writeNotelessCreditDeduction(tx, {
+    memberId: request.memberId, amountCents: -plan.notelessCents, description: request.description,
+    approvedById: request.approvedById, requestedById: request.requestedById, approvalRequestId: request.id,
+  });
   // Nothing goes to Xero: the money stays on the document and the finance queue flags it.
   for (const line of plan.cashLines) await writeCredit(line.amountCents, { xeroCashCreditId: line.xeroCashCreditId });
   let correctionId: string | null = null;
