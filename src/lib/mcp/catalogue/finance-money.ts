@@ -116,7 +116,7 @@ export const FINANCE_MONEY_MCP_ACTIONS: readonly McpAction[] = [
     id: "list_credit_adjustment_requests",
     title: "List credit adjustment requests",
     summary:
-      "The manual account credit adjustments officers have asked for, newest first, with who asked and who decided. `status` is `PENDING` (the default: waiting for a second officer), `APPROVED`, `REJECTED` or `ALL`. Amounts are integer cents: positive adds credit, negative deducts. Each request's `id` and `memberId` are what `review_credit_adjustment` needs. A receipt request also returns `ownMoneyDocumentNotice`: the member contact's open or converted overpayments and prepayments (kind, date, total, open balance and amount converted) and a snapshot for the approval confirmation.",
+      "The manual account credit adjustments officers have asked for, newest first, with who asked and who decided. `status` is `PENDING` (the default: waiting for a second officer), `APPROVED`, `REJECTED` or `ALL`. Amounts are integer cents: positive adds credit, negative deducts. Each request's `id` and `memberId` are what `review_credit_adjustment` needs. A pending receipt request also returns `ownMoneyDocumentNotice`: the member contact's open or converted overpayments and prepayments, and any document backing credit the member holds (kind, date, total, open balance and amount converted), with a snapshot for the approval confirmation. A decided request returns no notice.",
     method: "GET",
     path: "/api/admin/credit-approvals",
     query: adminCreditApprovalsQuerySchema,
