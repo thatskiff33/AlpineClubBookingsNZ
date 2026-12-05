@@ -961,6 +961,38 @@ run or its run stopped before the ratchet), and keys that on the event name,
 because a `pull_request` payload carries a `before` field too and it means
 something else entirely.
 
+**A push that covers several merges is judged one merge at a time** (#5686).
+When a newer merge cancels a `main` run, the next run's base is older and its
+range holds more than one merge. Judged as one change, that range could fail
+where every pull request passed: two merges each declaring an allowance for the
+same file, an allowance a later merge made unneeded, or a fragment a later
+merge trimmed. So on a push to `main` the wrapper adds `--main-push`, and the
+ratchet walks `main`'s first-parent history from the base: each merge is
+checked out into a scratch worktree and judged alone, against its own first
+parent, with only the allowance fragments in that merge's own diff counted as
+live. A fragment counts as in the merge's diff when the merge adds, copies,
+modifies, renames or changes its type, so a merge that rewords an earlier
+fragment and keeps its entry is judged with that entry live; trimming it to
+prose or deleting it is not. A run of commits pushed straight to `main`
+between merges counts as one change. The run fails if any one change would
+fail alone; the output heads each change's findings with the merge it is for,
+and the closing summary names
+each failed merge with a command to reproduce it. A merge that grew something
+without its own allowance stays red even if a later merge in the range shrinks
+it back, and growth split across two merges, neither allowing it, is red at
+the merge that crosses the line. A shallow checkout fails closed first, with a
+plain message, even for one merge (CI's checkout is full). Past that, a range
+with one change (the usual case) is judged exactly as before, and a range git
+cannot list or check out fails closed; a base that is not on `HEAD`'s
+first-parent history is judged as one change, as before, and the output says
+so. One limit: each merge's files are judged by the checking code at the
+newest commit, not the code at that merge. If a later merge in the range
+changes the ratchets' own rules, an earlier merge is judged by the newer rules
+and can be red where its own run would have been green (the next push clears
+it). The run prints one line when the range changes the ratchets' own sources,
+so such a red can be read correctly. `scripts/lib/main-push-budget.ts` holds
+the rules.
+
 Most of the time that run says exactly what the pull-request run already said,
 against exactly the same base — for a branch that was up to date, the merge
 commit's tree is the tree CI already tested. It differs in two situations, and
@@ -1176,6 +1208,11 @@ function's real length, it is one-shot, an unneeded one fails, and it may not
 cover a new function or carry one over 300 for the first time. The hard ceiling
 is a file rule; a function allowance has no upper bound of its own.
 [`size-allowances.d/README.md`](../size-allowances.d/README.md) has the format.
+
+On a push to `main` that covers several merges, this ratchet is judged one
+merge at a time with the file-size ratchet, each merge with only its own
+function allowances live; see the push-to-`main` notes under
+[File-size budget ratchet](#file-size-budget-ratchet).
 
 A deployment fork syncing down from upstream: see
 [Syncing a fork from upstream](#syncing-a-fork-from-upstream).
