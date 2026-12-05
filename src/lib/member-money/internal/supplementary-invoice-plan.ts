@@ -7,6 +7,7 @@ import type { XeroTaxRendering } from "../../xero-tax-rendering";
 import { bookingChargeIdentity } from "./booking-charges";
 import { componentKey, liveComponentGross, liveComponentSplit, movedComponents, type PostedRevenueLeg } from "./components";
 import {
+  billedLinesConflict,
   frozenLineCodes,
   isChangeFeeLine,
   lineCents,
@@ -299,12 +300,8 @@ export function confirmBilledSliceDocument(
       : conflict("TAX_CENTS", "the journal's tax moved after the document was sent; the lines sent carry other tax than it now gives");
   }
   if (plan.outcome !== "COVERED") return plan;
-  const planned = splitStayAndFeeCents(sent);
-  const returned = splitStayAndFeeCents(billed);
-  if (planned.stayCents !== returned.stayCents) return conflict("STAY_CENTS", "the document Xero returned bills other lines than were sent");
-  if (planned.feeCents !== returned.feeCents) return conflict("FEE_CENTS", "the document Xero returned bills other lines than were sent");
-  if (lineTaxMismatches(sent, billed).length > 0) return conflict("TAX_CENTS", "the document Xero returned holds other tax than the journal's on a line");
-  return plan;
+  const billedOther = billedLinesConflict(sent, billed, { document: "document", expected: "sent" });
+  return billedOther ? conflict(billedOther.reason, billedOther.problem) : plan;
 }
 
 /**

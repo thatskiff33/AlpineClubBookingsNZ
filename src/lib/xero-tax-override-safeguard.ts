@@ -5,7 +5,7 @@ import logger from "@/lib/logger";
 import type { XeroTaxOverrides } from "@/lib/member-money";
 import { prisma } from "@/lib/prisma";
 import { responseNamesXeroDocument, storedCreditNoteRequestLines, storedInvoiceRequestLines } from "@/lib/xero-json";
-import { xeroTaxOverrideDocumentLabel, type XeroTaxOverrideDocumentRole } from "@/lib/xero-tax-override-document";
+import { isXeroTaxOverrideDocumentRole, xeroTaxOverrideDocumentLabel, type XeroTaxOverrideDocumentRole } from "@/lib/xero-tax-override-document";
 import { isPrismaKnownUniqueConstraintError } from "@/lib/prisma-known-errors";
 import {
   billsTheSameLines,
@@ -92,7 +92,7 @@ export async function listOpenXeroTaxOverrideMismatches(): Promise<XeroTaxOverri
 
 /** A stored role, kept only when it is one the safeguard writes; anything else reads as the primary invoice. */
 function asTaxOverrideRole(role: MemberMoneyExportDocumentRole | null): XeroTaxOverrideDocumentRole | null {
-  return role === "SUPPLEMENTARY_BOOKING_INVOICE" || role === "MODIFICATION_CREDIT_NOTE" || role === "PRIMARY_BOOKING_INVOICE" ? role : null;
+  return isXeroTaxOverrideDocumentRole(role) ? role : null;
 }
 
 /**

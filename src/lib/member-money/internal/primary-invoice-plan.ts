@@ -175,6 +175,27 @@ export function splitStayAndFeeCents(lines: ReadonlyArray<LineItem>): { stayCent
   };
 }
 
+/**
+ * What a document Xero returned bills differently from the lines it was
+ * planned or sent with, in the one order every confirmation reads it (#4525,
+ * #5208, #5473): other stay cents, then other fee cents, then other tax on a
+ * line that carried tax. Null when it bills them. `confirmBilledPrimaryInvoice`
+ * and `confirmBilledSliceDocument` both ask it.
+ */
+export function billedLinesConflict(
+  expected: ReadonlyArray<LineItem>,
+  billedLines: ReadonlyArray<LineItem>,
+  words: { document: "invoice" | "document"; expected: "planned" | "sent" },
+): { reason: MemberMoneyExportConflictReason; problem: string } | null {
+  const planned = splitStayAndFeeCents(expected);
+  const billed = splitStayAndFeeCents(billedLines);
+  const otherLines = `the ${words.document} Xero returned bills other lines than were ${words.expected}`;
+  if (planned.stayCents !== billed.stayCents) return { reason: "STAY_CENTS", problem: otherLines };
+  if (planned.feeCents !== billed.feeCents) return { reason: "FEE_CENTS", problem: otherLines };
+  if (lineTaxMismatches(expected, billedLines).length > 0) return { reason: "TAX_CENTS", problem: `the ${words.document} Xero returned holds other tax than the journal's on a line` };
+  return null;
+}
+
 /** Whether a built line is the change-fee line: the one test the stay/fee split and the slice documents' tax groups share. */
 export const isChangeFeeLine = (line: LineItem) => line.description === CHANGE_FEE_LINE_DESCRIPTION;
 
@@ -189,16 +210,9 @@ export const isChangeFeeLine = (line: LineItem) => line.description === CHANGE_F
  */
 export function confirmBilledPrimaryInvoice(plan: PrimaryInvoicePlan, billedLines: ReadonlyArray<LineItem>): PrimaryInvoicePlan {
   if (plan.outcome !== "COVERED") return plan;
-  const planned = splitStayAndFeeCents(plan.lines);
-  const billed = splitStayAndFeeCents(billedLines);
-  let reason: MemberMoneyExportConflictReason;
-  let problem = "the invoice Xero returned bills other lines than were planned";
-  if (planned.stayCents !== billed.stayCents) reason = "STAY_CENTS";
-  else if (planned.feeCents !== billed.feeCents) reason = "FEE_CENTS";
-  else if (lineTaxMismatches(plan.lines, billedLines).length > 0) {
-    reason = "TAX_CENTS";
-    problem = "the invoice Xero returned holds other tax than the journal's on a line";
-  } else return plan;
+  const billed = billedLinesConflict(plan.lines, billedLines, { document: "invoice", expected: "planned" });
+  if (!billed) return plan;
+  const { reason, problem } = billed;
   return {
     legacyKey: plan.legacyKey,
     payloadHash: plan.payloadHash,
