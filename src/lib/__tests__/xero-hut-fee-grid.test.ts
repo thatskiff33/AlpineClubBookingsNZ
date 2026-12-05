@@ -4,6 +4,7 @@ import {
   filterHutFeeRateTypes,
   hutFeeCellsForType,
   hutFeeMappingsForTypes,
+  hiddenHutFeeClearCount,
   hutFeeSaveBody,
 } from "@/app/(admin)/admin/finance/xero/_components/hut-fee-grid";
 import {
@@ -143,5 +144,26 @@ describe("hut-fee item-code grid model (#1930, E4)", () => {
       "type-school_WINTER_FLAT": null,
     });
     expect(hutFeeSaveBody({}, {})).toEqual({});
+  });
+
+  it("counts the saved cells a save would delete that the grid has no column for (#5707)", () => {
+    const types = [
+      { id: "type-full", ageGroupsApply: true },
+      { id: "type-school", ageGroupsApply: false },
+    ];
+    const saved = {
+      "type-full_WINTER_ADULT": { itemCode: "HUT-A" },
+      // No column: an all-ages code on a type priced by age group, a tier no
+      // longer used, and a tier code on a flat type.
+      "type-full_WINTER_FLAT": { itemCode: "HUT-B" },
+      "type-full_SUMMER_INFANT": { itemCode: "HUT-C" },
+      "type-school_WINTER_ADULT": { itemCode: "HUT-D" },
+    };
+    // Nothing staged, and a shown cell cleared: no hidden cell goes.
+    expect(hiddenHutFeeClearCount(saved, saved, types, ["ADULT"])).toBe(0);
+    const shownCleared = Object.fromEntries(Object.entries(saved).filter(([key]) => key !== "type-full_WINTER_ADULT"));
+    expect(hiddenHutFeeClearCount(saved, shownCleared, types, ["ADULT"])).toBe(0);
+    // "Clear all" unsets all three hidden cells.
+    expect(hiddenHutFeeClearCount(saved, {}, types, ["ADULT"])).toBe(3);
   });
 });

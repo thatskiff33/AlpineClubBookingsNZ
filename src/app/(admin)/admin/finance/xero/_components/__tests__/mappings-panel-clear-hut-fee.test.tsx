@@ -177,10 +177,15 @@ describe("MappingsPanel — clearing a hut-fee item code (#5707)", () => {
     stored = { ...stored, [hidden]: { itemCode: "HUT-B" } };
     mountPanel();
     fireEvent.click(await screen.findByRole("button", { name: "Edit Mappings" }));
+    const notice = "Saving will also remove 1 stored item code this grid has no column for.";
+    expect(screen.queryByText(notice)).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "Clear all" }));
+    // The officer cannot see that cell, so the form says the save removes it.
+    expect(screen.getByText(notice)).toBeTruthy();
     await saveAndReload();
 
+    expect(screen.queryByText(notice)).toBeNull();
     expect(itemCodePuts()).toEqual([{ [WINTER_ADULT]: null, [SUMMER_ADULT]: null, [hidden]: null }]);
     expect(stored).toEqual({});
   });

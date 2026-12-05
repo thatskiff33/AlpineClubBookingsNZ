@@ -18,6 +18,7 @@ import { useAutoLoadOncePerOpening } from "./use-auto-load-once-per-opening"
 import {
   allHutFeeCellKeys,
   filterHutFeeRateTypes,
+  hiddenHutFeeClearCount,
   hutFeeCellsForType,
   hutFeeMappingsForTypes,
   hutFeeSaveBody,
@@ -328,6 +329,7 @@ export function MappingsPanel({
             isEditingMappings={isEditingMappings}
             items={xeroItems}
             codes={hutFeeItemCodes}
+            savedCodes={savedHutFeeItemCodes}
             setCodes={setHutFeeItemCodes}
             rateTypes={rateTypes}
             ageTiers={ageTiers}
@@ -393,6 +395,7 @@ function HutFeeTable({
   isEditingMappings,
   items,
   codes,
+  savedCodes,
   setCodes,
   rateTypes,
   ageTiers,
@@ -400,11 +403,13 @@ function HutFeeTable({
   isEditingMappings: boolean
   items: XeroItem[]
   codes: HutFeeMap
+  savedCodes: HutFeeMap
   setCodes: (value: HutFeeMap | ((prev: HutFeeMap) => HutFeeMap)) => void
   rateTypes: HutFeeRateType[]
   ageTiers: Array<{ tier: string; label: string }>
 }) {
   const tierValues = ageTiers.map((t) => t.tier)
+  const hiddenClears = isEditingMappings ? hiddenHutFeeClearCount(savedCodes, codes, rateTypes, tierValues) : 0
   const renderCell = (mapKey: string, label: string) => {
     const currentCode = codes[mapKey]?.itemCode ?? null
     const matchedItem = items.find((item) => item.code === currentCode)
@@ -437,6 +442,11 @@ function HutFeeTable({
           }}>Copy first item to all</Button>
           <Button variant="outline" size="sm" onClick={() => setCodes({})}>Clear all</Button>
         </div>
+      ) : null}
+      {hiddenClears > 0 ? (
+        <p className="text-xs text-muted-foreground">
+          Saving will also remove {hiddenClears} stored item {hiddenClears === 1 ? "code" : "codes"} this grid has no column for.
+        </p>
       ) : null}
       {rateTypes.length === 0 ? (
         <p className="text-sm text-muted-foreground">No rate-bearing membership types found. Configure membership types first.</p>
