@@ -186,6 +186,22 @@ export const XERO_ACCOUNT_MAPPING_DEFINITIONS = [
       "refund credit notes for money sent back by internet banking are raised in Xero without a settling payment, for the treasurer to match to the bank line by hand",
   },
   {
+    // #5527 (owner decision F1, 3 Dec 2026): the account the app records a
+    // member's own money against when an officer gives it as account credit
+    // and says it arrived at the bank. No default and no fallback: the app
+    // cannot know which account the money reached, and a receipt recorded
+    // against the wrong one is a bank line the treasurer cannot match. Money
+    // that arrived by card uses `stripeBankAccount`.
+    key: "memberOwnMoneyReceiptAccount",
+    label: "Member Money Received at Bank",
+    description:
+      "Bank account a member's own money arrived in when an officer records it as account credit, for example an overpayment or a payment made twice by internet banking. On approval the app records the receipt in Xero as an overpayment against this account, so the treasurer matches the bank line to that receipt and never creates a second one. Money that arrived by card is recorded against the Stripe bank account instead.",
+    accepts: [{ accountClass: "ASSET", accountTypes: ["BANK"] }],
+    defaultCode: null,
+    whileUnset:
+      "account credit for a member's own money that arrived at the bank cannot be requested, because the app has no account to record the receipt against",
+  },
+  {
     key: "stripeFees",
     label: "Stripe Fees",
     description: "Expense account for Stripe transaction fees (optional)",

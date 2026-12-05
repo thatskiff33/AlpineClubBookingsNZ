@@ -546,45 +546,73 @@ conversion, and the page lists it under **Out of step with the app**.
   entry reads as a part beyond the hold-back with advice to deduct: do not
   deduct for it (below, and #5682).
 - If it is a request still waiting for approval, the member does not have
-  that money yet. If it is for this payment, reject the request, then convert
-  what the page then offers. If it is for other money and the app refuses to
-  approve it, reject it, record that money directly in Xero, then convert what
-  the page then offers.
+  that money yet, and a request from before #5527 can no longer be approved:
+  reject it. If it was for this payment, convert what the page then offers;
+  if it was for other money, ask for it again choosing where it arrived.
 - If the grant was for other money, the app cannot release the hold: apply
   the document by hand in Xero, as before.
 
-The other order is refused, as a limit until #5527 changes how such grants
-are recorded: a "Member's own money" grant can be neither asked for nor
-approved for a member who holds credit converted from a Xero overpayment or
-prepayment (including credit a member merge moved to them), or whose linked
-contact has a document with converted credit. The document's date does not
-matter. The refusal lasts after that credit is fully spent or deducted;
-nothing in the app lifts it. It says whether this member holds the converted
-credit or another member on their Xero contact does, naming the document, not
-the other member.
+**A member's own money is now a receipt the app records** (#5527). Since
+#5527 an officer who credits a member's own money (an overpayment, or a
+payment made twice) chooses where the money arrived: the bank account, or the
+Stripe account for a card payment. On approval the app itself records the
+money in Xero as a **receive overpayment** into that account, with the
+reference "App credit" and the credit's id, and links it to the credit. No
+credit note is raised, and no income is recorded until the member spends the
+credit on a booking.
 
-- If the grant is for that payment, reject the request: the credit converted
-  from it is already in the app. Then convert what **Unallocated Payments**
-  offers for that payment, if anything.
-- If it is for other money that Xero holds as an overpayment or prepayment,
-  convert that document instead.
-- For other money of the member's that is not in Xero as an overpayment or
-  prepayment (a double card charge, say), the app gives no way to credit it
-  while the refusal applies. Finance deals with it by hand in Xero: it
-  records the refund or credit directly in Xero, and the app does not show it
-  as credit the member can spend.
+- **Treasurer: match, never create.** The bank statement line for that money
+  must be matched in bank reconciliation to the app's overpayment (search by
+  the reference or the amount). Never create a new overpayment or receive
+  money transaction for it: that would record the money twice. The page
+  flags an app receipt Xero still shows unreconciled 30 days after its date,
+  and holds back and flags another overpayment on the same contact for the
+  same amount within 14 days of one, as possibly the same money recorded
+  twice. That is a likeness, not proof: check it in Xero, remove the
+  duplicate there if it is one, and do not deduct the member's credit for it.
+  The app keeps checking a receipt after the member has spent it, and stops
+  once it is reconciled, once its bank transaction is deleted in Xero, or 90
+  days after the app first recorded it. A receipt the app could not read from
+  Xero within those 90 days is no longer checked, and one reconciled in the
+  bank after that keeps its unmatched flag: check those in Xero.
+- **Only explicitly mapped accounts can receive money.** Set **Member Money
+  Received at Bank** or **Stripe Bank Account** under Xero account mappings.
+  Without a bank feed for the Stripe account, its receipt may always show as
+  unmatched. This still needs checking in the owner's demo company.
+- **Members can use the credit straight away.** Xero applies it to the
+  booking once the receipt is recorded. If the receipt is stuck, the booking's
+  Xero invoice stays short by that amount until finance acts. While any receipt
+  is waiting for this member, a deduction of goodwill credit is refused too.
+- **In Xero operations**, correct a mismatched receipt or remove a duplicate in
+  Xero, then **Retry** to use the matching receipt. If the money arrived but
+  no live receipt remains, choose **Record the receipt again**. If the money
+  never arrived, choose **Withdraw this credit** while it is wholly unspent;
+  the member's history then reads "the money did not arrive", the officer's
+  reason stays in the audit log, and Manual Credit Approvals shows the
+  approved request as withdrawn.
+  If it has been used, check the affected bookings first. Do not create a
+  receipt by hand or mark the operation resolved.
+- **Check existing money first.** Requester and approver see open or converted
+  overpayments and prepayments on the contact, and any document behind credit
+  the member holds from another contact after a merge. For genuinely different
+  money, the approver confirms that on the record; a decided request shows the
+  documents confirmed then, and the page never advises deducting that grant
+  as a duplicate of them. If it is the same money, convert
+  the existing document instead. While a member's receipt is still being recorded,
+  nothing on their Xero contact can be converted, and the app's own receipts
+  are never offered for conversion.
+- **Requests from before #5527.** A "Member's own money" request made before
+  officers chose where money arrived cannot be approved: reject it and ask
+  again. Grants already raised as credit notes stay as they are in Xero;
+  whether to change them is an open owner question.
 
-Neither check sees a grant to a different member, such as a family member,
-who holds no converted credit and is not linked to the document's contact: such
-a grant is not held back from a conversion, and a conversion does not refuse
-it.
-
-A grant approved while a member merge is still saving can miss converted
-credit the merge is moving to that member. The same money can then be
-credited twice, and no flag counts it: the page shows only that the credit is
-on another contact. After merging members, check the surviving member's
-credit against the overpayment or prepayment the merged member's credit came
-from, and deduct any duplicate.
+The earlier-grant hold-back includes receipt grants regardless of the amount.
+The duplicate check can also hold back a genuine second overpayment. There is
+no override: apply that payment by hand in Xero. Neither check sees a grant to a different member, such as a family
+member, who is not linked to the document's contact. After merging members,
+check the surviving member's credit against any overpayment or prepayment the
+merged member's credit came from; the advice not to deduct after resolving a
+held-back part in Xero (#5682) is unchanged.
 
 **Out of step with the app.** Above the table the page lists each document
 whose credit in the app no longer matches Xero:
@@ -603,16 +631,16 @@ whose credit in the app no longer matches Xero:
     resolve it in Xero. Once it is resolved there, Xero holds less, so the
     same cents read as a part beyond the hold-back: do not deduct for them.
     For other money, apply that part by hand in Xero. A
-    request **still waiting for approval** is not their money yet: if it is
-    for this document, reject it, then convert what the page then offers; if
-    it is for other money and the app refuses to approve it, reject it, record
-    that money in Xero, then convert what the page then offers;
+    request **still waiting for approval** is not their money yet and can no
+    longer be approved: reject it; if it was for this document, convert what
+    the page then offers; if it was for other money, ask for it again choosing
+    where it arrived;
   - any part of the grant **beyond the hold-back**, up to the credit converted
     from the document that is still in the app: if an approved grant was for
     this document, the same money may be credited twice, so deduct that amount
     once, unless finance already deducted it or already resolved the held-back
-    part in Xero; a waiting request cannot be approved while that converted
-    credit exists, so reject it; for other money, nothing needs changing there.
+    part in Xero; a waiting request from before #5527 cannot be approved, so
+    reject it; for other money, nothing needs changing there.
   Approved grants and waiting requests are listed as separate parts, each with
   its own amount. Waiting requests are counted first as the part beyond the
   hold-back, since they can only be rejected, so the deduct advice never covers
