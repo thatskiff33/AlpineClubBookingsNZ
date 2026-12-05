@@ -1,4 +1,5 @@
-<!-- #5308: this pull request's notes file for #5351. `verify` reads it only
+<!-- #5308: the notes file of #5351's PR #5741, named from its head ref
+     `sekreton/tokoroa-alpine-club-incorporated/alp-765`. `verify` reads it only
      for a section the description lacks. pr-notes/README.md is the format. -->
 
 ## Plan Deviation
