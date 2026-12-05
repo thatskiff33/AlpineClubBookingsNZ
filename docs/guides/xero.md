@@ -401,6 +401,27 @@ upgrade deletes those left-behind codes. If those were the only hut-fee item
 codes the club had, hut-fee lines afterwards use the single hut-fee item code
 from the account mappings, as for a club that never mapped any cell.
 
+**Clearing a hut-fee item code deletes it.** Setting a cell to **Not set**, or
+pressing **Clear all**, and saving deletes that cell's stored item code
+(#5707). Before this release the save left a cleared cell out, the stored code
+came back on reload, and invoices kept using it. From the next invoice on, a
+guest line that used the cleared cell takes the same membership type and
+season's all-ages cell if that is set, and otherwise carries no item code and
+is coded by the hut-fee account mapping. If no hut-fee item code is left
+stored at all, hut-fee lines use the single hut-fee item code from the account
+mappings, as for a club that never mapped any cell. **Clear all** clears every
+stored code of the membership types the grid lists, including a code the grid
+has no column for: an all-ages code left on a type that now prices by age
+group, or the reverse, or a code for an age group the club no longer uses.
+When there are such codes, the form says how many the save will also remove.
+Setting one cell to **Not set** clears that cell only. A membership type the
+grid does not list keeps its stored codes, and they still count as mapped
+cells. Invoices and credit notes already in Xero are not changed. The save's
+audit entry lists the cells it cleared and the item code each held, so a code
+cleared by mistake can be set again. Clearing a joining-fee item code
+already worked: it blanks the code and joining-fee lines use the single
+joining-fee item code from the account mappings.
+
 ### Subscribe to Xero webhooks, including credit notes
 
 This app does not register webhook events. In the Xero developer portal
