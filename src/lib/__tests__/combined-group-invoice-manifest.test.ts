@@ -210,6 +210,15 @@ describe("recordCombinedGroupInvoiceManifest (#4525, ALP-437)", () => {
     };
     const manifestWrites = () => mocks.tx.memberMoneyExportManifest.createMany.mock.calls.map((call) => call[0].data[0]);
 
+    it("does not heal a known billed-line mismatch when the earlier invoice releases its cover", async () => {
+      earlierCovers();
+      await recordCombinedGroupInvoiceManifest(built([stayLine(8000), stayLine(9000)]), target);
+      earlierReleased();
+      await releaseCombinedGroupInvoiceManifest({ settlementId: "settle-1", invoiceId: "inv-0", reason: "VOIDED" });
+      expect(manifestWrites()).toEqual([expect.objectContaining({ legacyKey: ATTEMPT_KEY, reason: "LINES_DIFFER" })]);
+      expect(mocks.tx.memberMoneyExportCoverage.createMany).not.toHaveBeenCalled();
+    });
+
     it("covers the replacement's components exactly once, at the next generation, when the earlier invoice's cover is released", async () => {
       earlierCovers();
       await recordCombinedGroupInvoiceManifest(built(), target);
