@@ -30,6 +30,7 @@ import {
 } from "./shared"
 import { xeroSectionId } from "./types"
 import { useAutoLoadOncePerOpening } from "./use-auto-load-once-per-opening"
+import { xeroListQuery } from "./xero-list-query"
 import {
   XERO_INBOUND_EVENT_CATEGORY_FILTERS,
   xeroInboundCategoryFilterValue,
@@ -199,32 +200,15 @@ export function InboundEventsPanel({
   // failure. A load the panel runs itself (opening, a filter or page change,
   // the page's refresh token, after a replay) stays a passive notice (#4975).
   // The list request's query string: what the filters and page ask for.
-  const eventsQuery = useMemo(() => {
-    const params = new URLSearchParams({
-      status: statusFilter,
-      eventCategory: categoryFilter,
-      source: "all",
-      localModel: localModelFilter,
-      localId: localIdFilter,
-      resourceId: resourceIdFilter,
-      eventType: eventTypeFilter,
-      page: String(page),
-      pageSize: String(ADMIN_LIST_DEFAULT_PAGE_SIZE),
-    })
-    if (createdFrom) params.set("createdFrom", createdFrom)
-    if (createdTo) params.set("createdTo", createdTo)
-    return params.toString()
-  }, [
-    categoryFilter,
-    createdFrom,
-    createdTo,
-    eventTypeFilter,
-    localIdFilter,
-    localModelFilter,
-    page,
-    resourceIdFilter,
-    statusFilter,
-  ])
+  const eventsQuery = useMemo(() => xeroListQuery({
+    status: statusFilter,
+    eventCategory: categoryFilter,
+    source: "all",
+    localModel: localModelFilter,
+    localId: localIdFilter,
+    resourceId: resourceIdFilter,
+    eventType: eventTypeFilter,
+  }, page, createdFrom, createdTo), [categoryFilter, createdFrom, createdTo, eventTypeFilter, localIdFilter, localModelFilter, page, resourceIdFilter, statusFilter])
 
   const fetchEvents = useCallback(async (options?: { pressed?: boolean }) => {
     setLoading(true)
