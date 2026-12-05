@@ -1206,13 +1206,15 @@ From Ledger M4d (#4516), a hand-back the club pays by bank or in cash
 (`isJournalHandBackTask`) posts its refund debt (R05, scope `hand-back`) with
 its task, in the raise's transaction; marking it paid posts R14
 (`hand-back-paid:<task>`), funded only from the receipts that completion
-allocated. Cash is never refused for a cap: the applied part trims to what is
+allocated; one paid onto a group child's payment mirror pays it by bank from
+no receipt (#5480). Cash is never refused for a cap: the applied part trims to what is
 open and the rest debits the owner's receivable. A task raised before M4d has
 no debt, so its payment posts unapplied. Dismissing a real bank or cash
 hand-back is refused for now (owner decision, 14 Nov 2026); a card shortfall's
 part to check, and a disputed card payment's hand-back once a lost dispute
 covers it, dismiss and withdraw the debt exactly, and a dispute lost for part
-of one reduces it by those cents. A kept late capture closes its unpaid,
+of one reduces it by those cents. Reopening a dismissed one posts its debt
+again as its dismissal withdrew it (#5197, #5480). A kept late capture closes its unpaid,
 unreserved capture-return R05, then posts its keep (`kept-capture:<intent>`);
 approving it later reverses the keep first. Every `ManualRefundTask` creation
 in production code is classified as posting R05 (its own function calls

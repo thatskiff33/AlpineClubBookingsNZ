@@ -315,8 +315,9 @@ export async function withdrawReducedHandBackDebt(tx: Prisma.TransactionClient, 
  * (`restoreHandBackObligation`), so the journal owes what the reopened task does. #5480: every journal hand-back
  * an officer reopens, not only a dispute-loss one: a card shortfall's part to check, whose dismissal withdrew its
  * debt (owner decision, 15 Nov 2026), owes it again too. The restore reads the debt's own trace, so a dismissal
- * that withdrew nothing (one made before #4516, or on a booking whose R01 is not in the journal) posts nothing; an
- * approved appeal's debt posts again with its concession, as its raise posted it. With the reopen's status claim
+ * that withdrew nothing (one made before #4516, or on a booking whose R01 is not in the journal) posts nothing. An
+ * approved appeal's debt, which no dismissal withdraws today, would post again with its concession, as its raise
+ * posted it, never as a plain debt the member then owes. With the reopen's status claim
  * and under its locks (`lock(1)`, the booking row, then any Payment row), as the dismissal took them. A task the
  * journal holds no hand-back debt for posts nothing, as before.
  */

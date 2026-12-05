@@ -6248,6 +6248,9 @@ describe("#3949 - a hand-back on a joiner the organiser paid for by internet ban
     expect(mocks.paymentUpdate).toHaveBeenCalledWith({ where: { id: "payment-1" }, data: { refundedAmountCents: 2000, status: "PARTIALLY_REFUNDED" } });
     expect(postHandBackLedgerLine).toHaveBeenCalledWith(expect.objectContaining({ amountCents: 2000, refundMethod: "internet-banking" }));
     expect(mocks.sendAdminXeroSyncErrorAlert).toHaveBeenCalled();
+    // #5480: as on the ledger route, the journal records the review's refund debt, then pays it by bank onto no receipt.
+    expect(vi.mocked(postRefundObligation)).toHaveBeenCalledWith(tx, expect.anything(), expect.objectContaining({ scope: "review", id: "task-1", amountCents: 2000 }));
+    expect(vi.mocked(postHandBackPayment)).toHaveBeenCalledWith(tx, expect.anything(), expect.objectContaining({ taskId: "task-1", cents: 2000, account: "BANK", fundingTransactionIds: [] }));
   });
 
   it("review: on a cancelled child it is refused before the claim, as the card twin's is - no part becomes the joiner's credit", async () => {

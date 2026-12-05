@@ -273,9 +273,12 @@ const money = async (bookingId: string) =>
     expect(await settlementStatus(g)).toBe("SUCCEEDED");
     const event = await prisma.bookingEvent.findFirstOrThrow({ where: { bookingId: child!, type: "REFUNDED", amountCents: remaining, snapshot: { path: ["kind"], equals: "refund_request_hand_back_completed" } }, select: { snapshot: true } });
     expect(event.snapshot).toEqual({ kind: "refund_request_hand_back_completed", manualRefundTaskId: taskId });
-    const found = about(await census(), child!);
+    const report = await census();
+    const found = about(report, child!);
     expect(found).toMatchObject({ disagreements: [], coverage: [], integrity: [] });
     expect(found.classes.filter((name) => name.startsWith("IN_FLIGHT"))).toEqual([]);
+    // #5480: the appeal's debt, posted with its concession at the approval, is paid by the mirror completion's R14.
+    expect(journalHandBackChecks(report, child!)).toEqual([]);
   }, 300_000);
 
   it("a hand-back past what the child's payment still holds is refused before the claim; the task stays OPEN", async () => {
