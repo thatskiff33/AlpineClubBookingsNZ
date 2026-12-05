@@ -465,6 +465,15 @@ describe("the journal's GST on a supplementary invoice (#5473)", () => {
       expect(confirmBilledSliceDocument(plan(), { sent, billed: stored(sent), earlierAttempts: [], replan })).toEqual(plan());
     });
 
+    it("keeps the known earlier request even when Xero's own GST agrees with the resend", () => {
+      const first = stored([taxedLine("Extra night", 1000), taxedLine("Extra night", 3000), changeFeeLineItem(2000, mapping, BASELINE)]);
+      const current = planSupplementaryBookingInvoice(taxed({ lines: first }));
+      const billed = xeroOwn(first);
+      expect(lineTax(current.lines)).toEqual(lineTax(billed));
+      const confirmed = confirmBilledSliceDocument(current, { sent: current.lines, billed, earlierAttempts: [{ lines: first, outcome: "RAISED" }], replan });
+      expect(confirmed).toMatchObject({ outcome: "COVERED", lines: first, payloadHash: primaryInvoicePayloadHash(first), frozenMapping: { taxAllocation: "EARLIER_ATTEMPT" } });
+    });
+
     it("is TAX_CENTS, recording the lines sent, when Xero changed a line's tax and no earlier attempt explains it", () => {
       const sent = plan().lines;
       const confirmed = confirmBilledSliceDocument(plan(), { sent, billed: xeroOwn(sent), earlierAttempts: [], replan });

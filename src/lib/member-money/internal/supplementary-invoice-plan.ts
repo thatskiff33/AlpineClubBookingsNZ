@@ -293,14 +293,12 @@ export function confirmBilledSliceDocument(
 ): SliceDocumentPlan {
   const { sent, billed, earlierAttempts } = attempt;
   const carriesTax = (lines: ReadonlyArray<LineItem>) => lines.some((line) => line.taxAmount !== undefined && line.taxAmount !== null);
-  const sentTaxed = carriesTax(sent);
   const sentBilled = billsTheSameLines(sent, billed);
   const sentHolds = sentBilled && lineTaxMismatches(sent, billed).length === 0;
   // Oldest first: Xero keeps the document the first request under the key raised.
-  const explaining = sentHolds && sentTaxed ? [] : [...earlierAttempts].reverse().filter((earlier) =>
-    earlierAttemptSentOtherLineTax([earlier], sent) && billsTheSameLines(earlier.lines, billed) && lineTaxMismatches(earlier.lines, billed).length === 0
-    && (!sentHolds || carriesTax(earlier.lines)));
-  const replayed = explaining.find((earlier) => earlier.outcome === "RAISED" || carriesTax(earlier.lines) || !sentBilled || !sentTaxed);
+  const explaining = [...earlierAttempts].reverse().filter((earlier) =>
+    earlierAttemptSentOtherLineTax([earlier], sent) && billsTheSameLines(earlier.lines, billed) && lineTaxMismatches(earlier.lines, billed).length === 0);
+  const replayed = explaining.find((earlier) => earlier.outcome === "RAISED" || carriesTax(earlier.lines) || !sentBilled);
   if (replayed) {
     const earlierPlan = attempt.replan([...replayed.lines]);
     return { ...earlierPlan, frozenMapping: { ...earlierPlan.frozenMapping, taxAllocation: "EARLIER_ATTEMPT" } };
@@ -320,7 +318,7 @@ export function confirmBilledSliceDocument(
       : conflict("TAX_CENTS", "the journal's tax moved after the document was sent; the lines sent carry other tax than it now gives");
   }
   // Only an untaxed earlier attempt of unknown outcome is left to explain a reply holding other tax than was sent.
-  if (explaining.length > 0) {
+  if (!sentHolds && explaining.length > 0) {
     return conflict("TAX_CENTS", "Xero holds other tax than the journal's tax sent, and an earlier attempt that sent no line tax may have raised the document; which of the two Xero answered with is unknown");
   }
   if (plan.outcome !== "COVERED") return plan;
