@@ -596,6 +596,11 @@ import "./subscription-age-up.realdb.test";
 // refunded capture still holds. Skipped unless RUN_CONCURRENCY_RACE_TESTS=1; it
 // owns and cleans its own `race-4131-` fixtures.
 import "./late-capture-own-charge-refund.realdb.test";
+// #5343 reuses it to prove a late capture's per-refund notes on a bank transfer
+// stay within what its capped receipt recorded, queued and sent, through the
+// real webhook and outbox worker. Skipped unless RUN_CONCURRENCY_RACE_TESTS=1; it
+// owns and cleans its own `race-5343-` fixtures.
+import "./late-capture-card-refund-note-cap.realdb.test";
 // #4149 reuses it to prove a late capture whose automatic refund went out while
 // its record did not is recorded exactly once - by the nightly self-heal's check
 // or a webhook redelivery, racing each other - and that the self-heal's gap no
