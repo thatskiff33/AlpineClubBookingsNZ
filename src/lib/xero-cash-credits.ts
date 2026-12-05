@@ -67,6 +67,16 @@ export class XeroCashCreditReadError extends Error {
   }
 }
 
+/** #5359: the snapshot transaction failed once begun; whether it committed is unknown. */
+export class XeroCashCreditSnapshotError extends Error {
+  override name = "XeroCashCreditSnapshotError";
+}
+
+/** #5359: the stored list a multi-page read checks could not be read; nothing was written. */
+export class XeroCashCreditStoredListError extends Error {
+  override name = "XeroCashCreditStoredListError";
+}
+
 /** One open document as the snapshot stores it. */
 export interface XeroCashCreditDocument {
   kind: XeroCashCreditKind;
@@ -227,6 +237,8 @@ export async function readXeroCashCreditDocuments(
       where: { kind, remainingCents: { gt: 0 }, xeroDocumentId: { notIn: [...documents.keys()] } },
       select: { xeroDocumentId: true },
       orderBy: { xeroDocumentId: "asc" },
+    }).catch((cause: unknown) => {
+      throw new XeroCashCreditStoredListError("The stored list could not be read. Nothing was changed; it is safe to try again.", { cause });
     });
     for (const { xeroDocumentId } of unlisted) {
       const raw = await reader.readOne(kind, xeroDocumentId);
@@ -312,7 +324,13 @@ export async function refreshXeroCashCredits(
 ): Promise<XeroCashCreditSnapshotResult> {
   const readStartedAt = (deps.now ?? (() => new Date()))();
   const documents = await readXeroCashCreditDocuments(deps.reader, deps.db);
-  return applyXeroCashCreditSnapshot(documents, readStartedAt, deps.db);
+  try {
+    return await applyXeroCashCreditSnapshot(documents, readStartedAt, deps.db);
+  } catch (cause) {
+    // Cron health records only `error.message`, so the cause's message travels in it.
+    const detail = cause instanceof Error ? cause.message : String(cause);
+    throw new XeroCashCreditSnapshotError(`Could not verify the Xero cash-credit snapshot write: ${detail}`, { cause });
+  }
 }
 
 /** One thing finance has to look at on a document's credit, as the queue shows it. */
