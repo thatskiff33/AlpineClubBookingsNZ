@@ -308,26 +308,41 @@ describe("receipt reconciliation refresh (#5527)", () => {
 
   const receipt = (id: string, extra: Record<string, unknown> = {}) => ({
     id, xeroDocumentId: id, xeroBankTransactionId: `bank-${id}`, createdAt: new Date("2026-06-01T00:00:00.000Z"),
-    bankReconciled: null, bankReconciliationCheckedAt: null, ...extra,
+    bankReconciled: null, bankReconciliationCheckedAt: null, bankTransactionDeletedAt: null, ...extra,
   });
 
-  it("checks only authorised receipts first stored within 90 days, including fully allocated receipts", async () => {
+  it("reads every unreconciled receipt first stored within 90 days, open in Xero or not, and stops at a deleted one", async () => {
     const rows = [
-      receipt("open"), receipt("allocated"), receipt("voided"), receipt("deleted"),
+      receipt("open"), receipt("paid"), receipt("deleted"),
       receipt("old", { createdAt: new Date("2026-04-01T23:59:59.999Z") }),
       receipt("boundary", { createdAt: new Date("2026-04-02T00:00:00.000Z") }),
       receipt("matched", { bankReconciled: true }), receipt("external", { xeroBankTransactionId: null }),
+      receipt("removed-before", { bankTransactionDeletedAt: new Date("2026-06-20T00:00:00.000Z") }),
     ];
     const { db: stub } = receiptDb(rows);
+    // "paid" and "deleted" are not in Xero's open list: spent in full (PAID), or removed.
     const reader = {
-      ...readerOf({ OVERPAYMENT: [["open", "old", "boundary", "matched", "external"].map((id) => overpayment(id)).concat(overpayment("allocated", { remainingCredit: 0 }))] }),
-      readBankTransactionReconciled: vi.fn(async () => false),
+      ...readerOf({ OVERPAYMENT: [["open", "old", "boundary", "matched", "external"].map((id) => overpayment(id))] }),
+      readBankTransactionReconciled: vi.fn(async (id: string) => (id === "bank-deleted" ? "DELETED" as const : false)),
     };
 
     await refreshXeroCashCredits({ db: stub, reader, now: () => READ_AT });
 
-    expect(reader.readBankTransactionReconciled.mock.calls).toEqual([["bank-open"], ["bank-allocated"], ["bank-boundary"]]);
-    expect(rows.filter((row) => row.bankReconciliationCheckedAt === READ_AT).map((row) => row.id)).toEqual(["open", "allocated", "boundary"]);
+    expect(reader.readBankTransactionReconciled.mock.calls.map(([id]) => id).sort()).toEqual(["bank-boundary", "bank-deleted", "bank-open", "bank-paid"]);
+    expect(rows.find((row) => row.id === "paid")).toMatchObject({ bankReconciled: false, bankReconciliationCheckedAt: READ_AT });
+    expect(rows.find((row) => row.id === "deleted")).toMatchObject({ bankReconciled: null, bankTransactionDeletedAt: READ_AT });
+
+    reader.readBankTransactionReconciled.mockClear();
+    await refreshXeroCashCredits({ db: stub, reader, now: () => new Date("2026-07-01T01:00:00.000Z") });
+    expect(reader.readBankTransactionReconciled.mock.calls.map(([id]) => id)).not.toContain("bank-deleted");
+  });
+
+  it("clears a spent receipt's not-matched answer once the treasurer reconciles it, though Xero lists it PAID", async () => {
+    const row = receipt("paid", { bankReconciled: false, bankReconciliationCheckedAt: new Date("2026-06-30T00:00:00.000Z") });
+    const { db: stub } = receiptDb([row]);
+    const reader = { ...readerOf({ OVERPAYMENT: [[]] }), readBankTransactionReconciled: vi.fn(async () => true) };
+    await refreshXeroCashCredits({ db: stub, reader, now: () => READ_AT });
+    expect(row).toMatchObject({ bankReconciled: true, bankReconciliationCheckedAt: READ_AT });
   });
 
   it.each([null, "failed"])("keeps reconciliation unknown when Xero answers %s", async (answer) => {

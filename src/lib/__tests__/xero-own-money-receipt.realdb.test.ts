@@ -178,6 +178,39 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     expect((await db.xeroCashCredit.findUniqueOrThrow({ where: { id: stamped.xeroCashCreditId! } })).bankReconciled).toBe(true);
   });
 
+  it("keeps reading a receipt spent in full, which Xero lists PAID, until it is reconciled", async () => {
+    const { request } = await ask();
+    const { credit: lot } = await approve(request.id);
+    await runWorker();
+    const [transaction] = fake.snapshot().bankTransactions;
+    // The member spends it all before any refresh: Xero's overpayment is PAID and leaves the open list.
+    const invoice = fake.createInvoice(`${P}-invoice-${++sequence}`, contactId, CENTS);
+    fake.allocateCashCredit(`${P}-allocation-${++sequence}`, transaction!.overpaymentID, invoice.invoiceID, CENTS);
+    expect(fake.snapshot().cashCredits.find((row) => row.cashCreditID === transaction!.overpaymentID)?.status).toBe("PAID");
+    const receiptRow = () => db.xeroCashCredit.findFirstOrThrow({ where: { appReceiptMemberCreditId: lot!.id } });
+
+    await refresh();
+    // Not matched to a bank line: the answer the unmatched-receipt flag needs. (The
+    // snapshot's own zeroing of the row is not asserted: under the frozen clock the
+    // stamp and the refresh carry the same instant, so the refresh leaves the row.)
+    expect((await receiptRow()).bankReconciled).toBe(false);
+    fake.reconcileBankTransaction(transaction!.bankTransactionID);
+    await refresh();
+    expect((await receiptRow()).bankReconciled).toBe(true);
+  });
+
+  it("stops reading a receipt once Xero says its bank transaction is deleted", async () => {
+    const { request } = await ask();
+    const { credit: lot } = await approve(request.id);
+    await runWorker();
+    const [transaction] = fake.snapshot().bankTransactions;
+    fake.deleteBankTransaction(transaction!.bankTransactionID);
+    await refresh();
+    const row = await db.xeroCashCredit.findFirstOrThrow({ where: { appReceiptMemberCreditId: lot!.id } });
+    expect(row.bankReconciled).toBeNull();
+    expect(row.bankTransactionDeletedAt).not.toBeNull();
+  });
+
   it("after a lost reply and an expired idempotency key, adopts the receipt Xero already has", async () => {
     const { request } = await ask();
     const { credit: lot } = await approve(request.id);

@@ -93,8 +93,11 @@ export interface XeroCashCreditReader {
   readPage(kind: XeroCashCreditKind, page: number): Promise<Array<Overpayment | Prepayment>>;
   /** One document by id, or null when Xero has none. */
   readOne(kind: XeroCashCreditKind, xeroDocumentId: string): Promise<Overpayment | Prepayment | null>;
-  /** #5527: whether Xero says a bank transaction is reconciled, or null when it does not say. */
-  readBankTransactionReconciled?(bankTransactionId: string): Promise<boolean | null>;
+  /**
+   * #5527: what Xero says of a bank transaction: reconciled or not, removed
+   * (`DELETED`, a final state), or null when it does not say.
+   */
+  readBankTransactionReconciled?(bankTransactionId: string): Promise<boolean | typeof BANK_TRANSACTION_DELETED | null>;
 }
 
 const callOptions = (kind: XeroCashCreditKind, context: string) => ({
@@ -160,7 +163,9 @@ const liveReader: XeroCashCreditReader = {
       () => xero.accountingApi.getBankTransaction(tenantId, bankTransactionId),
       { operation: "getBankTransaction", resourceType: "BANK_TRANSACTION", workflow: "xeroCashCreditRefresh", context: `xeroCashCreditRefresh(receipt ${bankTransactionId})`, armTransientBreaker: false },
     );
-    const reconciled = response.body.bankTransactions?.[0]?.isReconciled;
+    const transaction = response.body.bankTransactions?.[0];
+    if (transaction && String(transaction.status) === BANK_TRANSACTION_DELETED) return BANK_TRANSACTION_DELETED;
+    const reconciled = transaction?.isReconciled;
     return typeof reconciled === "boolean" ? reconciled : null;
   },
 };
@@ -168,17 +173,24 @@ const liveReader: XeroCashCreditReader = {
 /** Receipts read for reconciliation per refresh, at most. */
 const RECEIPT_RECONCILIATION_BATCH = 50;
 const RECEIPT_RECONCILIATION_MAX_AGE_MS = 90 * 24 * 60 * 60 * 1000;
+/** Xero's status for a removed bank transaction. */
+export const BANK_TRANSACTION_DELETED = "DELETED" as const;
 
 /**
  * #5527: read the app's receipts not yet known to be reconciled, oldest check
- * first. Each failed read is logged and leaves its row unknown.
+ * first, whether or not their overpayment is still open: a receipt spent in
+ * full is PAID in Xero and leaves the open list, and is exactly the one whose
+ * money may never have arrived. A receipt stops being read once it is
+ * reconciled, once Xero says its bank transaction is DELETED (stored, final),
+ * or 90 days after the app first recorded it. Each failed read is logged and
+ * leaves its row unknown.
  */
-async function refreshReceiptReconciliation(reader: XeroCashCreditReader, db: typeof prisma, documents: readonly XeroCashCreditDocument[], readStartedAt: Date): Promise<void> {
+async function refreshReceiptReconciliation(reader: XeroCashCreditReader, db: typeof prisma, readStartedAt: Date): Promise<void> {
   if (!reader.readBankTransactionReconciled) return;
   const receipts = await db.xeroCashCredit.findMany({
     where: {
       xeroBankTransactionId: { not: null },
-      xeroDocumentId: { in: documents.filter((document) => document.kind === "OVERPAYMENT").map((document) => document.xeroDocumentId) },
+      bankTransactionDeletedAt: null,
       createdAt: { gte: new Date(readStartedAt.getTime() - RECEIPT_RECONCILIATION_MAX_AGE_MS) },
       OR: [{ bankReconciled: null }, { bankReconciled: false }],
     },
@@ -190,6 +202,15 @@ async function refreshReceiptReconciliation(reader: XeroCashCreditReader, db: ty
     try {
       const reconciled = await reader.readBankTransactionReconciled(receipt.xeroBankTransactionId!);
       if (reconciled === null) continue;
+      if (reconciled === BANK_TRANSACTION_DELETED) {
+        // Removed in Xero: never "not matched" again. The overpayment went with
+        // it, so the queue's "Xero holds less than the app's credit" flag shows it.
+        await db.xeroCashCredit.updateMany({
+          where: { id: receipt.id, OR: [{ bankReconciled: null }, { bankReconciled: false }] },
+          data: { bankReconciled: null, bankTransactionDeletedAt: readStartedAt, bankReconciliationCheckedAt: readStartedAt },
+        });
+        continue;
+      }
       await db.xeroCashCredit.updateMany({
         where: {
           id: receipt.id,
@@ -375,7 +396,7 @@ export async function refreshXeroCashCredits(
   const readStartedAt = now();
   const documents = await readXeroCashCreditDocuments(deps.reader, deps.db);
   const result = await applyXeroCashCreditSnapshot(documents, readStartedAt, deps.db);
-  await refreshReceiptReconciliation(deps.reader ?? liveReader, deps.db ?? prisma, documents, readStartedAt);
+  await refreshReceiptReconciliation(deps.reader ?? liveReader, deps.db ?? prisma, readStartedAt);
   return result;
 }
 

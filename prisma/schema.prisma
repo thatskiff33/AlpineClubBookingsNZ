@@ -8500,8 +8500,11 @@ model XeroCashCredit {
   xeroBankTransactionId    String?  @unique
   /// #5527: whether Xero says the app's bank transaction is reconciled, and
   /// when that was last read. Null is not yet known, never "not reconciled".
+  /// `bankTransactionDeletedAt`: when the refresh read the bank transaction as
+  /// DELETED in Xero, after which it is never read again.
   bankReconciled               Boolean?
   bankReconciliationCheckedAt  DateTime?
+  bankTransactionDeletedAt     DateTime?
   createdAt      DateTime           @default(now())
   updatedAt      DateTime           @updatedAt
 

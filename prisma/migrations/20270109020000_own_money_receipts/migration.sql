@@ -16,7 +16,8 @@ ALTER TABLE "AdminCreditAdjustmentRequest" ADD COLUMN "ownMoneyGrantConfirmation
 ALTER TABLE "XeroCashCredit" ADD COLUMN "appReceiptMemberCreditId" TEXT,
 ADD COLUMN "xeroBankTransactionId" TEXT,
 ADD COLUMN "bankReconciled" BOOLEAN,
-ADD COLUMN "bankReconciliationCheckedAt" TIMESTAMP(3);
+ADD COLUMN "bankReconciliationCheckedAt" TIMESTAMP(3),
+ADD COLUMN "bankTransactionDeletedAt" TIMESTAMP(3);
 
 -- CreateIndex
 CREATE UNIQUE INDEX "XeroCashCredit_appReceiptMemberCreditId_key" ON "XeroCashCredit"("appReceiptMemberCreditId");

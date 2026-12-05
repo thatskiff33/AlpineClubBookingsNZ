@@ -514,8 +514,9 @@ credit on a booking.
   same amount within 14 days of one, as possibly the same money recorded
   twice. That is a likeness, not proof: check it in Xero, remove the
   duplicate there if it is one, and do not deduct the member's credit for it.
-  The app stops checking a receipt once it is reconciled, its overpayment is no
-  longer open, or 90 days have passed since the app first recorded the document.
+  The app keeps checking a receipt after the member has spent it, and stops
+  once it is reconciled, once its bank transaction is deleted in Xero, or 90
+  days after the app first recorded it.
 - **Only explicitly mapped accounts can receive money.** Set **Member Money
   Received at Bank** or **Stripe Bank Account** under Xero account mappings.
   Without a bank feed for the Stripe account, its receipt may always show as
