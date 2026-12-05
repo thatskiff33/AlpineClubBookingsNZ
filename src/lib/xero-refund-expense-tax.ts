@@ -96,12 +96,16 @@ export function rateRefusedOnExpenses(
   return null;
 }
 
-/** Why the rate cannot go with an expense account, in the words the save and the health check share. */
-export function expenseRefundRateReason(rate: XeroTaxRateOption): string {
-  return `Xero's tax rate ${rate.taxType} (${rate.name}), which refund credit notes carry, cannot be used on expenses, so Xero would reject them.`;
+/**
+ * Why the rate cannot go with an expense account, in the words the save and
+ * the health check share. `documents` names what carries the rate: "refund
+ * credit notes", or the goodwill credit notes the health check also judges (#5563).
+ */
+export function expenseRateReason(rate: XeroTaxRateOption, documents: string): string {
+  return `Xero's tax rate ${rate.taxType} (${rate.name}), which ${documents} carry, cannot be used on expenses, so Xero would reject them.`;
 }
 
 /** The sentence the save refuses with. */
 export function hutFeeRefundsExpenseSaveRefusal(rate: XeroTaxRateOption): string {
-  return `${MAPPING_LABELS.hutFeeRefunds} cannot use that expense account: ${expenseRefundRateReason(rate)} Choose a revenue account, or ask your accountant which account and tax rate refunds should use. No account mapping was saved.`;
+  return `${MAPPING_LABELS.hutFeeRefunds} cannot use that expense account: ${expenseRateReason(rate, "refund credit notes")} Choose a revenue account, or ask your accountant which account and tax rate refunds should use. No account mapping was saved.`;
 }
