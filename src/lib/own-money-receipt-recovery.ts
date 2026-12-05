@@ -77,12 +77,10 @@ export async function recoverOwnMoneyReceipt(input: {
       const generation = (payload.receiptGeneration ?? 1) + 1;
       const nextPayload = { ...payload, receiptGeneration: generation };
       const key = ownMoneyReceiptKey(nextPayload);
-      const updated = await tx.xeroSyncOperation.updateMany({
-        where: { id: operation.id, ...ownRunningClaim(claim) },
-        data: input.action === "withdraw"
-          ? { status: "CANCELLED", completedAt: retiredAt, replayable: false, lastErrorMessage: OWN_MONEY_CREDIT_WITHDRAWN_DESCRIPTION }
-          : { requestPayload: nextPayload, idempotencyKey: key, correlationKey: key, replayable: true },
-      });
+      const where = { id: operation.id, ...ownRunningClaim(claim) };
+      const updated = input.action === "withdraw"
+        ? await tx.xeroSyncOperation.updateMany({ where, data: { status: "CANCELLED", completedAt: retiredAt, replayable: false, lastErrorMessage: OWN_MONEY_CREDIT_WITHDRAWN_DESCRIPTION } })
+        : await tx.xeroSyncOperation.updateMany({ where, data: { requestPayload: nextPayload, idempotencyKey: key, correlationKey: key, replayable: true } });
       if (updated.count !== 1) throw new MemberCreditValidationError("The receipt claim changed. Reload the page.");
       await tx.xeroObjectLink.updateMany({
         where: { localModel: "MemberCredit", localId: lot.id, active: true, role: { in: [OWN_MONEY_RECEIPT_BANK_TRANSACTION_ROLE, OWN_MONEY_RECEIPT_OVERPAYMENT_ROLE] } },

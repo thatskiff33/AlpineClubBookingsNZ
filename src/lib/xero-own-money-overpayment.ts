@@ -284,7 +284,7 @@ async function stampReceipt(
   receipt: { bankTransactionId: string; overpaymentId: string },
   ownerAtRead: string,
 ): Promise<void> {
-  await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+  const completed = await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
     const held = await tx.xeroSyncOperation.count({ where: { id: claim.id, ...ownRunningClaim(claim) } });
     if (held === 0) throw new OwnMoneyReceiptClaimLostError("Another run holds this receipt operation now; this run stamped nothing.");
     await lockMemberCreditLedger(ownerAtRead, tx);
@@ -310,13 +310,16 @@ async function stampReceipt(
     } else if (lot.xeroCashCreditId !== documentRowId) {
       throw new OwnMoneyReceiptNeedsFinanceError("This credit is already backed by another Xero document; finance needs to check it.");
     }
-    const completed = await completeXeroSyncOperation(claim, {
+    return completeXeroSyncOperation(claim, {
       xeroObjectType: "BANK_TRANSACTION",
       xeroObjectId: receipt.bankTransactionId,
       responsePayload: { bankTransactionId: receipt.bankTransactionId, overpaymentId: receipt.overpaymentId },
-    }, { store: tx });
-    if (completed?.status !== "SUCCEEDED") throw new OwnMoneyReceiptClaimLostError("Another run completed this receipt operation; this run stamped nothing.");
+    }, { store: tx }).then(result => {
+      if (result?.status !== "SUCCEEDED") throw new OwnMoneyReceiptClaimLostError("Another run completed this receipt operation; this run stamped nothing.");
+      return result;
+    });
   });
+  await completed?.deferredPostCommit?.();
 }
 
 /** End the operation PARTIAL for finance, keeping the lot waiting. */

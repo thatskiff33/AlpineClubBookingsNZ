@@ -38,7 +38,7 @@ export async function writeNotelessCreditDeduction(
     memberId: input.memberId, amountCents: input.amountCents, description: input.description,
     type: CreditType.ADMIN_ADJUSTMENT, approvedById: input.approvedById,
     requestedById: input.requestedById, approvalRequestId: input.approvalRequestId,
-    ...(input.retiredAt ? { outsideSpendConvergedAt: input.retiredAt } : {}),
+    outsideSpendConvergedAt: input.retiredAt,
   } });
 }
 

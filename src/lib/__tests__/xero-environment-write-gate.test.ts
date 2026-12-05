@@ -306,6 +306,8 @@ describe("every operation name this repository passes to callXeroApi", () => {
     const KNOWN_READS = [
       "getAccounts",
       "getAuthenticatedXeroClient",
+      "getBankTransaction",
+      "getBankTransactions",
       "getContact",
       "getContactGroup",
       "getContactGroups",
@@ -338,6 +340,7 @@ describe("every operation name this repository passes to callXeroApi", () => {
       "getTaxRates",
     ];
     const KNOWN_WRITES = [
+      "createBankTransactions",
       "createContactGroupContacts",
       "createContacts",
       "createCreditNoteAllocation",
