@@ -1,8 +1,8 @@
 "use client";
-import { invalidAmountMessage } from "@/lib/amount-field-copy";
 import { fetchWithRecentAuth } from "@/components/confirm-its-you";
 
 import { adminHref } from "@/lib/admin-hubs";
+import { invalidAmountMessage } from "@/lib/amount-field-copy";
 import { useId, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";

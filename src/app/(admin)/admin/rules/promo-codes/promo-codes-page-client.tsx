@@ -1,6 +1,5 @@
 "use client";
 
-import { amountFieldLabel, invalidAmountMessage } from "@/lib/amount-field-copy";
 import { useEffect, useState, useCallback } from "react";
 import { Button } from "@/components/ui/button";
 import {
@@ -29,6 +28,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { useClubFormat } from "@/components/club-format-provider";
+import { amountFieldLabel, invalidAmountMessage } from "@/lib/amount-field-copy";
 import { formatCents, formatCentsPlain } from "@/lib/utils";
 import { useLodgeOptions } from "@/components/lodge-select";
 import { LodgeScopeStatusNotice } from "@/components/admin/lodge-options-status";

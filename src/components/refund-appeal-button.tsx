@@ -1,6 +1,5 @@
 "use client"
 
-import { amountFieldLabel, invalidAmountMessage } from "@/lib/amount-field-copy";
 import { useState, useEffect } from "react"
 import { toast } from "sonner"
 import { humanizeStatus } from "@/lib/status-colors"
@@ -11,6 +10,7 @@ import { Label } from "@/components/ui/label"
 import { MoneyInput } from "@/components/ui/money-input"
 import { Badge } from "@/components/ui/badge"
 import { useClubTime } from "@/components/club-time-provider";
+import { amountFieldLabel, invalidAmountMessage } from "@/lib/amount-field-copy"
 import { parseDecimalDollarsToCents } from "@/lib/money-input"
 import { formatCents } from "@/lib/utils"
 import { useClubFormat } from "@/components/club-format-provider"

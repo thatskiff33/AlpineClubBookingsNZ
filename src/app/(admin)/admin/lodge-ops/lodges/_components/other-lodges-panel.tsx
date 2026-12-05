@@ -1,6 +1,5 @@
 "use client";
 
-import { useClubFormat } from "@/components/club-format-provider";
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Building, EyeOff, Pencil, Plus, X } from "lucide-react";
@@ -30,6 +29,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { useClubFormat } from "@/components/club-format-provider";
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
 import {
   ADMIN_FORBIDDEN_SAVE_REASON,
@@ -81,9 +81,9 @@ export function OtherLodgesPanel({
 }: {
   ancestorRendersViewOnlyBanner?: boolean;
 }) {
+  const format = useClubFormat();
   // Same edit gate as the club's own lodges: the write route enforces lodge:edit,
   // so a lodge:view admin sees this panel read-only.
-  const format = useClubFormat();
   const canEdit = useAdminAreaEditAccess("lodge");
   const [lodges, setLodges] = useState<OtherLodgeRecord[]>([]);
   // Which lodges are THIS club's own, as the central server last said (triyder/AlpineClubBookingsNZ#52):

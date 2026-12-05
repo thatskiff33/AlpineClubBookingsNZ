@@ -1,8 +1,8 @@
 "use client";
-import { amountFieldLabel, invalidAmountMessage } from "@/lib/amount-field-copy";
 import { fetchWithRecentAuth } from "@/components/confirm-its-you";
 
 import { adminHref } from "@/lib/admin-hubs";
+import { amountFieldLabel, invalidAmountMessage } from "@/lib/amount-field-copy";
 import { apiRefusalFromResponse, refusalMessageOr } from "@/lib/api-error-message";
 import Link from "next/link";
 import { useClubFormat } from "@/components/club-format-provider";

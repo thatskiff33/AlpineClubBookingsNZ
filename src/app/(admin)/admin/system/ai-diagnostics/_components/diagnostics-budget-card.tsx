@@ -1,6 +1,5 @@
 "use client";
 
-import { invalidAmountMessage } from "@/lib/amount-field-copy";
 import { useCallback, useEffect, useId, useState } from "react";
 import Link from "next/link";
 
@@ -10,6 +9,7 @@ import {
 } from "@/hooks/use-admin-area-edit-access";
 import { useClubFormat } from "@/components/club-format-provider";
 import { MoneyInput } from "@/components/ui/money-input";
+import { invalidAmountMessage } from "@/lib/amount-field-copy";
 import { parseDecimalDollarsToCents } from "@/lib/money-input";
 import { formatCents } from "@/lib/utils";
 import { centsToDollars } from "@/app/(admin)/admin/system/ai-assistant/budget";

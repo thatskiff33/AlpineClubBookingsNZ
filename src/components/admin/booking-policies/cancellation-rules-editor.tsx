@@ -1,12 +1,12 @@
 "use client"
 
-import { amountFieldLabel, invalidAmountMessage } from "@/lib/amount-field-copy";
-import { useClubFormat } from "@/components/club-format-provider";
 import { useEffect, useId, useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { MoneyInput } from "@/components/ui/money-input"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { useClubFormat } from "@/components/club-format-provider"
+import { amountFieldLabel, invalidAmountMessage } from "@/lib/amount-field-copy"
 import { parseDecimalDollarsToCents } from "@/lib/money-input"
 import { formatCentsPlain } from "@/lib/utils"
 import type { PolicyRule } from "./types"
