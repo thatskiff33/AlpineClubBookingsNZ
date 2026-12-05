@@ -149,7 +149,7 @@ describe("planCombinedGroupInvoice (#4525, ALP-437)", () => {
 describe("confirmBilledCombinedGroupInvoice (#5479)", () => {
   const confirm = (children: CombinedGroupInvoiceChild[], billed: (lines: LineItem[]) => LineItem[]) => {
     const planned = plan(children);
-    return confirmBilledCombinedGroupInvoice(planned, billed(planned.lines), children);
+    return confirmBilledCombinedGroupInvoice(planned, billed(planned.lines));
   };
   /** Two children at the same price, told apart only by their guests' names. */
   const samePriced = () => twoChildren().map((c, index) => {
@@ -170,7 +170,7 @@ describe("confirmBilledCombinedGroupInvoice (#5479)", () => {
       const half = children[0]!.stayLines.length;
       return [...lines.slice(half), ...lines.slice(0, half)];
     });
-    expect(result).toMatchObject({ outcome: "CONFLICT", reason: "STAY_CENTS", problem: expect.stringContaining("line 1's description differs"),
+    expect(result).toMatchObject({ outcome: "CONFLICT", reason: "LINES_DIFFER", problem: expect.stringContaining("line 1's description differs"),
       frozenMapping: { componentTaxCodes: [] } });
     expect(result).not.toHaveProperty("coverage");
   });
@@ -182,18 +182,18 @@ describe("confirmBilledCombinedGroupInvoice (#5479)", () => {
       const b = children[1]!.stayLines.length;
       return [...lines.slice(a, a + b), ...lines.slice(0, a), ...lines.slice(a + b)];
     });
-    expect(result).toMatchObject({ outcome: "CONFLICT", reason: "STAY_CENTS", problem: expect.stringMatching(/line 1's (quantity|unit amount) differs/) });
+    expect(result).toMatchObject({ outcome: "CONFLICT", reason: "LINES_DIFFER", problem: expect.stringMatching(/line 1's (quantity|unit amount) differs/) });
   });
 
-  it("names the fee line, FEE_CENTS, when only a change-fee line differs, its cents the same", () => {
+  it("names the line when only a change-fee line differs, its cents the same: LINES_DIFFER, never a cents reason", () => {
     const result = confirm(twoChildren(), (lines) => lines.map((line, index) =>
       index === lines.length - 1 ? { ...line, quantity: 2, unitAmount: line.unitAmount! / 2 } : line));
-    expect(result).toMatchObject({ outcome: "CONFLICT", reason: "FEE_CENTS", problem: expect.stringContaining(`line ${twoChildren().flatMap((c) => [...c.stayLines, ...c.feeLines]).length}'s quantity differs`) });
+    expect(result).toMatchObject({ outcome: "CONFLICT", reason: "LINES_DIFFER", problem: expect.stringContaining(`line ${twoChildren().flatMap((c) => [...c.stayLines, ...c.feeLines]).length}'s quantity differs`) });
   });
 
   it("is a conflict when Xero bills another number of lines", () => {
     const result = confirm(twoChildren(), (lines) => [...lines, { description: "Rounding", quantity: 1, unitAmount: 0 }]);
-    expect(result).toMatchObject({ outcome: "CONFLICT", reason: "STAY_CENTS", problem: expect.stringMatching(/^the invoice Xero returned bills other lines than were planned: (\d+) lines planned, \d+ billed$/) });
+    expect(result).toMatchObject({ outcome: "CONFLICT", reason: "LINES_DIFFER", problem: expect.stringMatching(/^the invoice Xero returned bills other lines than were planned: (\d+) lines planned, \d+ billed$/) });
   });
 
   it("keeps a conflict the primary invoice's own check finds first", () => {

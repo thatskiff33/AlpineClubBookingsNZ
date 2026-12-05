@@ -117,7 +117,7 @@ beforeEach(() => {
   mocks.manifests.findFirst.mockResolvedValue(null);
   mocks.$queryRaw.mockResolvedValue([]);
   mocks.groupBookingSettlement.findUnique.mockResolvedValue({ xeroInvoiceId: null, groupBooking: { organiserBookingId: "organiser-1" } });
-  primarySweep.mockResolvedValue({ checked: 0, covered: 0, truncated: false, failed: false, primaryConflictsChecked: 0, primaryConflictsCovered: 0 });
+  primarySweep.mockResolvedValue({ checked: 0, covered: 0, failures: 0, truncated: false, failed: false });
 });
 
 describe("recordCombinedGroupInvoiceManifest (#4525, ALP-437)", () => {
@@ -153,7 +153,7 @@ describe("recordCombinedGroupInvoiceManifest (#4525, ALP-437)", () => {
 
   it("records a CONFLICT when Xero bills the children's lines swapped, the total the same (#5479)", async () => {
     await recordCombinedGroupInvoiceManifest(built([stayLine(8000), stayLine(9000)]), target);
-    expect(manifestRow()).toMatchObject({ outcome: "CONFLICT", reason: "STAY_CENTS" });
+    expect(manifestRow()).toMatchObject({ outcome: "CONFLICT", reason: "LINES_DIFFER" });
     expect(mocks.tx.memberMoneyExportCoverage.createMany).not.toHaveBeenCalled();
   });
 
@@ -365,9 +365,11 @@ describe("recordCombinedGroupInvoiceManifest (#4525, ALP-437)", () => {
         "isNot" in args.where.release ? [{ frozenMapping: { source: "BUILT", children: [{ bookingId: "child-a" }, { bookingId: "child-b" }] } }]
           : unreleased.shift() ?? []);
       mocks.tx.memberMoneyExportCoverage.findFirst.mockResolvedValue({ coverageGeneration: 0 });
-      mocks.xeroSyncOperation.findMany.mockImplementation(async (args: { where: { localModel: string; xeroObjectId?: string } }) =>
-        args.where.localModel === "Payment" && args.where.xeroObjectId === "inv-child-a"
-          ? [{ requestPayload: { invoices: [{ lineItems: sanitizeForJson([stayLine(9000)]) }] } }] : []);
+      // child-a's CREATE is still RUNNING: no xeroObjectId, but its request records the invoice it linked.
+      mocks.xeroSyncOperation.findMany.mockImplementation(async (args: { where: { localModel: string; correlationKey?: string } }) =>
+        args.where.localModel === "Payment" && args.where.correlationKey === primaryKey("child-a")
+          ? [{ requestPayload: { invoices: [{ lineItems: sanitizeForJson([stayLine(9000)]) }], primaryInvoiceBilledFee: { xeroInvoiceId: "inv-child-a" } }, xeroObjectId: null }]
+          : []);
     });
 
     it("covers the child's primary conflict at the next generation once the release commits", async () => {
@@ -379,6 +381,16 @@ describe("recordCombinedGroupInvoiceManifest (#4525, ALP-437)", () => {
       expect(written.has(`${primaryKey("child-b")}|after-release`)).toBe(false);
       expect(coverageRows()).toEqual([expect.objectContaining({ documentRole: "PRIMARY_BOOKING_INVOICE", chargeIdentity: "booking:child-a:charge", coverageGeneration: 1 })]);
       expect(mocks.logger.error).not.toHaveBeenCalled();
+    });
+
+    // Item 3 of the #5478 review: main retried the bound replacement first; the children follow it.
+    it("retries the settlement's bound replacement before the children's primaries", async () => {
+      mocks.groupBookingSettlement.findUnique.mockResolvedValue({ xeroInvoiceId: "inv-1", groupBooking: { organiserBookingId: "organiser-1" } });
+      await releaseCombinedGroupInvoiceManifest({ settlementId: "settle-1", invoiceId: "inv-0", reason: "VOIDED" });
+      const reads = mocks.xeroSyncOperation.findMany.mock.calls.map(([args]) => (args as { where: { localModel: string } }).where.localModel);
+      expect(reads.indexOf("GroupBookingSettlement")).toBeGreaterThanOrEqual(0);
+      expect(reads.indexOf("GroupBookingSettlement")).toBeLessThan(reads.indexOf("Payment"));
+      expect(written.get(`${primaryKey("child-a")}|after-release`)).toMatchObject({ outcome: "COVERED" });
     });
 
     it("keeps the conflict while another invoice still covers the child's stay", async () => {
@@ -667,7 +679,7 @@ describe("sweepVoidedCombinedGroupInvoiceCover (#4525 review)", () => {
     await replacementBehindEarlier();
     // The old colour's handler finished the VOID and wrote no release: nothing else runs.
     expect(releasedIds.has("manifest-0")).toBe(false);
-    await expect(sweepVoidedCombinedGroupInvoiceCover()).resolves.toEqual({ checked: 1, released: 1, releaseFailures: 0, truncated: false, failed: false, primaryConflictsChecked: 0, primaryConflictsCovered: 0 });
+    await expect(sweepVoidedCombinedGroupInvoiceCover()).resolves.toEqual({ checked: 1, released: 1, releaseFailures: 0, truncated: false, failed: false, primaryConflictsChecked: 0, primaryConflictsCovered: 0, primaryConflictFailures: 0 });
     expect(mocks.tx.memberMoneyExportCoverageRelease.createMany).toHaveBeenCalledWith({
       data: [expect.objectContaining({ manifestId: "manifest-0", reason: "VOIDED" })], skipDuplicates: true,
     });
@@ -688,7 +700,7 @@ describe("sweepVoidedCombinedGroupInvoiceCover (#4525 review)", () => {
     await replacementBehindEarlier();
     await sweepVoidedCombinedGroupInvoiceCover();
     const before = { releases: mocks.tx.memberMoneyExportCoverageRelease.createMany.mock.calls.length, manifests: written.size };
-    await expect(sweepVoidedCombinedGroupInvoiceCover()).resolves.toEqual({ checked: 0, released: 0, releaseFailures: 0, truncated: false, failed: false, primaryConflictsChecked: 0, primaryConflictsCovered: 0 });
+    await expect(sweepVoidedCombinedGroupInvoiceCover()).resolves.toEqual({ checked: 0, released: 0, releaseFailures: 0, truncated: false, failed: false, primaryConflictsChecked: 0, primaryConflictsCovered: 0, primaryConflictFailures: 0 });
     expect(mocks.tx.memberMoneyExportCoverageRelease.createMany.mock.calls).toHaveLength(before.releases);
     expect(written.size).toBe(before.manifests);
   });
@@ -696,7 +708,7 @@ describe("sweepVoidedCombinedGroupInvoiceCover (#4525 review)", () => {
   it("never releases an invoice whose VOID found it carrying money, and the replacement keeps its conflict", async () => {
     voids[0]!.responsePayload = { invoiceNotVoidedCarriesMoney: true, invoiceState: { kind: "has_money" } };
     await replacementBehindEarlier();
-    await expect(sweepVoidedCombinedGroupInvoiceCover()).resolves.toEqual({ checked: 0, released: 0, releaseFailures: 0, truncated: false, failed: false, primaryConflictsChecked: 0, primaryConflictsCovered: 0 });
+    await expect(sweepVoidedCombinedGroupInvoiceCover()).resolves.toEqual({ checked: 0, released: 0, releaseFailures: 0, truncated: false, failed: false, primaryConflictsChecked: 0, primaryConflictsCovered: 0, primaryConflictFailures: 0 });
     expect(mocks.tx.memberMoneyExportCoverageRelease.createMany).not.toHaveBeenCalled();
     expect(written.has(SUCCESSOR_KEY)).toBe(false);
   });
@@ -731,7 +743,7 @@ describe("sweepVoidedCombinedGroupInvoiceCover (#4525 review)", () => {
 
   it("counts a release that failed as a failure, not a release", async () => {
     mocks.manifests.findMany.mockRejectedValue(new Error("down"));
-    await expect(sweepVoidedCombinedGroupInvoiceCover()).resolves.toEqual({ checked: 1, released: 0, releaseFailures: 1, truncated: false, failed: false, primaryConflictsChecked: 0, primaryConflictsCovered: 0 });
+    await expect(sweepVoidedCombinedGroupInvoiceCover()).resolves.toEqual({ checked: 1, released: 0, releaseFailures: 1, truncated: false, failed: false, primaryConflictsChecked: 0, primaryConflictsCovered: 0, primaryConflictFailures: 0 });
   });
 
   it("pages oldest VOID first by a keyset, stops at its cap and says so", async () => {
@@ -761,10 +773,10 @@ describe("sweepVoidedCombinedGroupInvoiceCover (#4525 review)", () => {
 
   // #5478: the children's primary conflicts no release's own retry reached.
   it("then re-plans the primary conflicts, and carries their counts, cap and failure into its own result", async () => {
-    primarySweep.mockResolvedValue({ checked: 3, covered: 1, truncated: true, failed: true });
+    primarySweep.mockResolvedValue({ checked: 3, covered: 1, failures: 1, truncated: true, failed: true });
     voids = [];
     await expect(sweepVoidedCombinedGroupInvoiceCover()).resolves.toEqual({ checked: 0, released: 0, releaseFailures: 0,
-      truncated: true, failed: true, primaryConflictsChecked: 3, primaryConflictsCovered: 1 });
+      truncated: true, failed: true, primaryConflictsChecked: 3, primaryConflictsCovered: 1, primaryConflictFailures: 1 });
     expect(primarySweep).toHaveBeenCalledOnce();
   });
 });

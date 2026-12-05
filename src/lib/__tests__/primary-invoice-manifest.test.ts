@@ -52,7 +52,16 @@ const stayLeg = { account: "BOOKING_REVENUE", chargeIdentity: STAY, side: "CREDI
 const combinedCover = { account: "BOOKING_REVENUE", chargeIdentity: STAY, documentRole: "COMBINED_GROUP_INVOICE",
   manifest: { settlementId: "settle-1", providerInvoiceId: "inv-group" } };
 const uniqueError = () => new Prisma.PrismaClientKnownRequestError("unique", { code: "P2002", clientVersion: "test" });
-const createRow = (xeroObjectId: string) => ({ requestPayload: { invoices: [{ lineItems: sanitizeForJson(lines), lineAmountTypes: "Inclusive" }] }, xeroObjectId });
+const storedRequest = { invoices: [{ lineItems: sanitizeForJson(lines), lineAmountTypes: "Inclusive" }] };
+/** A completed CREATE: its `xeroObjectId` names the invoice. */
+const createRow = (xeroObjectId: string) => ({ requestPayload: storedRequest, xeroObjectId });
+/**
+ * A CREATE not yet completed (RUNNING), or one that FAILED or was resolved by
+ * hand: no `xeroObjectId`, but its request records the invoice it linked, as
+ * `persistPrimaryInvoiceLink` writes it beside the payment's link.
+ */
+const linkingRow = (invoiceId: string, payload: object = storedRequest) =>
+  ({ requestPayload: { ...payload, primaryInvoiceBilledFee: { xeroInvoiceId: invoiceId } }, xeroObjectId: null });
 
 /** Committed manifests by key; a transaction's writes are kept only when it commits. */
 let committed = new Map<string, Record<string, unknown>>();
@@ -85,6 +94,7 @@ beforeEach(() => {
     return { count: args.data.length };
   });
   mocks.tx.xeroSyncOperation.findMany.mockResolvedValue([]);
+  mocks.$queryRaw.mockResolvedValue([]);
   mocks.manifests.findUnique.mockImplementation(async (args: { where: { documentRole_legacyKey: { legacyKey: string } } }) =>
     committed.get(args.where.documentRole_legacyKey.legacyKey) ?? null);
 });
@@ -169,22 +179,23 @@ describe("recordPrimaryInvoiceManifest against live combined cover (#5478)", () 
     expect(coverageWrites).toEqual([[expect.objectContaining({ manifestId: committed.get(SUCCESSOR_KEY)!.id, coverageGeneration: 1 })]]);
   });
 
-  it("covers a built invoice from its own plan: its CREATE operation names the invoice only once it completes", async () => {
+  it("covers a just-built invoice from its CREATE while that operation is still RUNNING (no xeroObjectId yet)", async () => {
     const plan = {
       outcome: "COVERED" as const, legacyKey: KEY, payloadHash: "a".repeat(64), lineTotalCents: 9000, lines,
       coverage: [{ account: "BOOKING_REVENUE" as const, chargeIdentity: STAY, coveredCents: 9000, taxCode: TAX }],
       frozenMapping: { source: "BUILT", componentTaxCodes: [] },
     };
+    mocks.tx.xeroSyncOperation.findMany.mockResolvedValue([linkingRow("inv-a")]);
     mocks.tx.memberMoneyExportCoverage.findMany.mockResolvedValueOnce([combinedCover]).mockResolvedValue([]);
     mocks.tx.memberMoneyExportCoverage.findFirst.mockResolvedValue({ coverageGeneration: 0 });
     await recordPrimaryInvoiceManifest({ kind: "BUILT", bookingId: BOOKING, plan, billedLines: lines }, "inv-a");
     expect(committed.get(KEY)).toMatchObject({ outcome: "CONFLICT", reason: "ALREADY_COVERED" });
     expect(committed.get(SUCCESSOR_KEY)).toMatchObject({ outcome: "COVERED", providerInvoiceId: "inv-a", lineTotalCents: 9000 });
-    expect(mocks.tx.xeroSyncOperation.findMany).not.toHaveBeenCalled();
     expect(coverageWrites).toEqual([[expect.objectContaining({ chargeIdentity: STAY, coverageGeneration: 1 })]]);
   });
 
-  it("keeps the conflict if cover ends before the primary CREATE has stored its invoice", async () => {
+  it("keeps the conflict when no CREATE of the booking linked that invoice (one linked an earlier invoice)", async () => {
+    mocks.tx.xeroSyncOperation.findMany.mockResolvedValue([linkingRow("inv-earlier"), createRow("inv-earlier")]);
     mocks.tx.memberMoneyExportCoverage.findMany.mockResolvedValueOnce([combinedCover]).mockResolvedValue([]);
     await recordPrimaryInvoiceManifest(replay, "inv-a");
     expect(committed.get(KEY)).toMatchObject({ outcome: "CONFLICT", reason: "ALREADY_COVERED" });
@@ -205,21 +216,37 @@ describe("coverPrimaryConflictAfterRelease (#5478)", () => {
   it("re-plans from the CREATE operation naming the conflict's invoice and covers at the next generation", async () => {
     await conflictRecorded();
     mocks.tx.xeroSyncOperation.findMany.mockResolvedValue([createRow("inv-a")]);
-    await coverPrimaryConflictAfterRelease(BOOKING);
+    await expect(coverPrimaryConflictAfterRelease(BOOKING)).resolves.toBe("COVERED");
     expect(mocks.tx.xeroSyncOperation.findMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: { entityType: "INVOICE", operationType: "CREATE", localModel: "Payment", correlationKey: KEY, xeroObjectId: "inv-a" },
+      where: { entityType: "INVOICE", operationType: "CREATE", localModel: "Payment", correlationKey: KEY },
     }));
     expect(committed.get(SUCCESSOR_KEY)).toMatchObject({ outcome: "COVERED", providerInvoiceId: "inv-a", bookingId: BOOKING,
       frozenMapping: expect.objectContaining({ source: "STORED_REQUEST", lineAmountTypes: LineAmountTypes.Inclusive }) });
     expect(coverageWrites).toEqual([[expect.objectContaining({ chargeIdentity: STAY, coverageGeneration: 1 })]]);
   });
 
+  it("re-plans from the CREATE whose request records it linked the invoice, after that operation FAILED or was resolved by hand", async () => {
+    await conflictRecorded();
+    // An earlier attempt's request billed other lines and linked nothing; it is never read.
+    const other = { invoices: [{ lineItems: sanitizeForJson([{ ...lines[0]!, unitAmount: 80 }]), lineAmountTypes: "Inclusive" }] };
+    mocks.tx.xeroSyncOperation.findMany.mockResolvedValue([{ requestPayload: other, xeroObjectId: null }, linkingRow("inv-a")]);
+    await expect(coverPrimaryConflictAfterRelease(BOOKING)).resolves.toBe("COVERED");
+    expect(committed.get(SUCCESSOR_KEY)).toMatchObject({ outcome: "COVERED", providerInvoiceId: "inv-a", lineTotalCents: 9000 });
+  });
+
   it("writes nothing while another invoice still covers the components (the combined invoice carries money)", async () => {
     await conflictRecorded();
     mocks.tx.memberMoneyExportCoverage.findMany.mockResolvedValue([combinedCover]);
     mocks.tx.xeroSyncOperation.findMany.mockResolvedValue([createRow("inv-a")]);
-    await coverPrimaryConflictAfterRelease(BOOKING);
+    await expect(coverPrimaryConflictAfterRelease(BOOKING)).resolves.toBe("UNCHANGED");
     expect(committed.has(SUCCESSOR_KEY)).toBe(false);
+  });
+
+  it("says FAILED, logged, when the re-plan throws, so a sweep can count it", async () => {
+    await conflictRecorded();
+    mocks.tx.xeroSyncOperation.findMany.mockRejectedValue(new Error("down"));
+    await expect(coverPrimaryConflictAfterRelease(BOOKING)).resolves.toBe("FAILED");
+    expect(mocks.logger.error).toHaveBeenCalledOnce();
   });
 
   it("writes nothing for a booking with no ALREADY_COVERED conflict, or none whose invoice a CREATE names", async () => {
@@ -277,31 +304,59 @@ describe("sweepCoverablePrimaryConflicts (#5478)", () => {
     await recordPrimaryInvoiceManifest(replay, "inv-a");
     expect(committed.has(SUCCESSOR_KEY)).toBe(false);
     mocks.$queryRaw.mockResolvedValueOnce([{ id: "primary-a", bookingId: BOOKING }]);
-    await expect(sweepCoverablePrimaryConflicts()).resolves.toEqual({ checked: 1, covered: 1, truncated: false, failed: false });
+    await expect(sweepCoverablePrimaryConflicts()).resolves.toEqual({ checked: 1, covered: 1, failures: 0, truncated: false, failed: false });
     expect(committed.get(SUCCESSOR_KEY)).toMatchObject({ outcome: "COVERED", providerInvoiceId: "inv-a" });
   });
 
-  it("reads only unreleased primary ALREADY_COVERED conflicts with no successor, by a keyset on the manifest id", async () => {
-    mocks.$queryRaw.mockResolvedValueOnce(Array.from({ length: 100 }, (_, i) => ({ id: `m-${String(i).padStart(3, "0")}`, bookingId: "child-none" })))
+  it("reads only unreleased primary ALREADY_COVERED conflicts with no successor, from its start to the end, then from the beginning up to its start", async () => {
+    mocks.$queryRaw.mockResolvedValueOnce(Array.from({ length: 100 }, (_, i) => ({ id: `m-${String(i + 100).padStart(3, "0")}`, bookingId: "child-none" })))
       .mockResolvedValue([]);
-    await expect(sweepCoverablePrimaryConflicts()).resolves.toEqual({ checked: 100, covered: 0, truncated: false, failed: false });
-    const [first, second] = mocks.$queryRaw.mock.calls.map(statement);
+    await expect(sweepCoverablePrimaryConflicts("m-050")).resolves.toEqual({ checked: 100, covered: 0, failures: 0, truncated: false, failed: false });
+    const [first, second, wrapped] = mocks.$queryRaw.mock.calls.map(statement);
     expect(first!.sql).toMatch(/m\."outcome" = 'CONFLICT'/);
     expect(first!.sql).toMatch(/m\."reason" = 'ALREADY_COVERED'/);
     expect(first!.sql).toMatch(/NOT EXISTS \(SELECT 1 FROM "MemberMoneyExportCoverageRelease" r WHERE r\."manifestId" = m\."id"\)/);
     expect(first!.sql).toMatch(/s\."legacyKey" = m\."legacyKey" \|\| \?/);
-    expect(first!.values).toEqual(["PRIMARY_BOOKING_INVOICE", "|after-release", 100]);
-    expect(second!.values).toEqual(["PRIMARY_BOOKING_INVOICE", "|after-release", "m-099", 100]);
+    expect(first!.sql).toMatch(/m\."id" > \?/);
+    expect(first!.values).toEqual(["PRIMARY_BOOKING_INVOICE", "|after-release", "m-050", 100]);
+    expect(second!.values).toEqual(["PRIMARY_BOOKING_INVOICE", "|after-release", "m-199", 100]);
+    expect(wrapped!.sql).toMatch(/m\."id" <= \?/);
+    expect(wrapped!.sql).not.toMatch(/m\."id" > \?/);
+    expect(wrapped!.values).toEqual(["PRIMARY_BOOKING_INVOICE", "|after-release", "m-050", 100]);
+    expect(mocks.$queryRaw).toHaveBeenCalledTimes(3);
+  });
+
+  it("reaches a conflict before its start on the wrap, so rows that stay blocked never starve the rest", async () => {
+    mocks.tx.xeroSyncOperation.findMany.mockResolvedValue([createRow("inv-a")]);
+    mocks.tx.memberMoneyExportCoverage.findMany.mockResolvedValueOnce([combinedCover]).mockResolvedValueOnce([combinedCover]).mockResolvedValue([]);
+    mocks.tx.memberMoneyExportCoverage.findFirst.mockResolvedValue({ coverageGeneration: 0 });
+    await recordPrimaryInvoiceManifest(replay, "inv-a");
+    mocks.$queryRaw.mockResolvedValueOnce([]).mockResolvedValueOnce([{ id: "m-001", bookingId: BOOKING }]);
+    await expect(sweepCoverablePrimaryConflicts("m-900")).resolves.toMatchObject({ checked: 1, covered: 1 });
   });
 
   it("stops at its cap and says so", async () => {
     mocks.$queryRaw.mockResolvedValue(Array.from({ length: 100 }, (_, i) => ({ id: `m-${i}`, bookingId: "child-none" })));
     await expect(sweepCoverablePrimaryConflicts()).resolves.toMatchObject({ truncated: true, failed: false });
+    expect(mocks.$queryRaw).toHaveBeenCalledTimes(10);
+  });
+
+  it("counts a conflict whose re-plan threw, and warns once a run with the count", async () => {
+    await (async () => {
+      mocks.tx.memberMoneyExportCoverage.findMany.mockResolvedValue([combinedCover]);
+      await recordPrimaryInvoiceManifest(replay, "inv-a");
+      vi.clearAllMocks();
+    })();
+    mocks.tx.xeroSyncOperation.findMany.mockRejectedValue(new Error("down"));
+    mocks.$queryRaw.mockResolvedValueOnce([{ id: "m-1", bookingId: BOOKING }, { id: "m-2", bookingId: BOOKING }]).mockResolvedValue([]);
+    await expect(sweepCoverablePrimaryConflicts("m-0")).resolves.toEqual({ checked: 2, covered: 0, failures: 2, truncated: false, failed: false });
+    expect(mocks.logger.warn).toHaveBeenCalledOnce();
+    expect(mocks.logger.warn).toHaveBeenCalledWith(expect.objectContaining({ failures: 2 }), expect.any(String));
   });
 
   it("never throws: a failed read says so", async () => {
     mocks.$queryRaw.mockRejectedValue(new Error("down"));
-    await expect(sweepCoverablePrimaryConflicts()).resolves.toEqual({ checked: 0, covered: 0, truncated: false, failed: true });
+    await expect(sweepCoverablePrimaryConflicts()).resolves.toEqual({ checked: 0, covered: 0, failures: 0, truncated: false, failed: true });
     expect(mocks.logger.error).toHaveBeenCalledOnce();
   });
 });
