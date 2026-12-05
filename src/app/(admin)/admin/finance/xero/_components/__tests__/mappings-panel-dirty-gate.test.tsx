@@ -31,7 +31,7 @@ vi.mock("@/hooks/use-admin-area-edit-access", async (importOriginal) => ({
 // otherwise never run.
 const buttonMock = vi.hoisted(() => ({ ignoreDisabled: false }));
 vi.mock("@/components/ui/button", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@/components/ui/button")>();
+  const actual = (await importOriginal()) as typeof import("@/components/ui/button");
   return {
     ...actual,
     Button: ({ disabled, ...props }: React.ComponentProps<typeof actual.Button>) => (
