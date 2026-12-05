@@ -7,31 +7,36 @@
 No owner decision changed. This is PR 1 of 2 for #5473 (shared core, the
 safeguard's role column, supplementary invoices, edit credit notes); combined
 group settlement invoices are the second PR. Engineering choices inside the
-plan, settled in review of PR #5746:
+plan, settled in review of PR #5746, follow as prose because none is a
+material deviation.
 
-- The slice documents do not share their GST in proportion. An edit's lines
-  can net added and removed nights, so each line takes its own GST at the rate
-  the journal's tax code records and only the residual moves, a cent at most a
-  line (`allocateTaxByLineSplit` beside `allocateTaxAcrossLines` in
-  `member-money/internal/tax.ts`, chosen per group by `taxLinesFromJournal`);
-  more is a `TAX_CENTS` conflict. The primary invoice keeps its #5208
-  allocation, its frozen fixture unchanged.
-- An earlier attempt explains a changed reply only when its operation names
-  the document Xero raised and it billed the same total; a restate drops the
-  old amount's stored lines. So a document first tried while paused whose
-  reply was lost now pauses when resent (safe), where the plan had it
-  recorded from the earlier lines.
-- The worked example's note reads 11.73 where Xero would work out 11.75 (not
-  11.74 as first sketched: the note itemises per night), with the same
-  identity 26.09 + 5.21 - 11.73 = 19.57.
-- No app path re-raises a voided supplementary invoice or edit note under a
-  fresh key, so the void case is proved as "a resend gets the voided document
-  back, untouched" and stated as a limit.
-- For the owner's demo-company pass, proved only on the Xero stand-in and not
-  asserted as fact: whether Xero keeps a `TaxAmount` sent on a credit note
-  line; whether it keeps one on a supplementary invoice line; what it does
-  with a line whose `TaxAmount` is a cent from its rate; and whether it keeps
-  an idempotency key for a request that created nothing.
+Line GST. The slice documents do not share their GST in proportion. An edit's
+lines can net added and removed nights, so each line takes its own GST at the
+rate the journal's tax code records and only the residual moves, a cent at
+most a line (`allocateTaxByLineSplit` beside `allocateTaxAcrossLines` in
+`member-money/internal/tax.ts`, chosen per group by `taxLinesFromJournal`);
+more is a `TAX_CENTS` conflict. The primary invoice keeps its #5208
+allocation, its frozen fixture unchanged.
+
+Earlier attempts. An earlier attempt explains a changed reply only when its
+operation names the document Xero raised and it billed the same total; a
+restate drops the old amount's stored lines. So a document first tried while
+paused whose reply was lost now pauses when resent (safe), where the plan had
+it recorded from the earlier lines.
+
+Worked example. The note reads 11.73 where Xero would work out 11.75 (not
+11.74 as first sketched: the note itemises per night), with the same identity
+26.09 + 5.21 minus 11.73 = 19.57.
+
+Void. No app path re-raises a voided supplementary invoice or edit note under
+a fresh key, so the void case is proved as "a resend gets the voided document
+back, untouched" and stated as a limit.
+
+For the owner's demo-company pass, proved only on the Xero stand-in and not
+asserted as fact: whether Xero keeps a `TaxAmount` sent on a credit note
+line; whether it keeps one on a supplementary invoice line; what it does
+with a line whose `TaxAmount` is a cent from its rate; and whether it keeps
+an idempotency key for a request that created nothing.
 
 - None — built to the plan in #5473 (journal GST behind the same safeguard; #5208's owner decision of 18 Nov 2026 covered the primary invoice only and is not cited for these kinds).
 
