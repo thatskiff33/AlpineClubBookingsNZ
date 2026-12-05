@@ -8777,8 +8777,8 @@ participant is new (`INV-LOCK-001`, `INV-LOCK-002`, `INV-LOCK-003`).
   Payment row (`decideJournalHandBackDismissal`, every journal hand-back's
   dismissal, an appeal's bank part included), then the claim
   (`updateMany where { id, status: OPEN }` writing `dismissalOutcome`), and
-  only after a won claim the journal: the close-out
-  (`postHandBackCloseOut`) or the exact withdrawal (`recordHandBackDismissal`),
+  only after a won claim the journal (`recordHandBackDismissal`): the close-out
+  (`postHandBackCloseOut`) or the exact withdrawal (`withdrawRefundObligation`),
   each re-taking the Payment row it holds. A lost claim posts and audits
   nothing.
 - **"Not now"** (`setAsideManualRefundTask`) moves no money and changes no state
