@@ -181,6 +181,9 @@ async function cleanup() {
       expect([after.BANK, after.CASH]).toEqual([before.BANK, before.CASH]);
       expect((await db.payment.findUniqueOrThrow({ where: { bookingId: id } })).refundedAmountCents).toBe(0);
       expect(openTaskOwedCents([await taskRow(taskId)]).handBackCents).toBe(0);
+      // Q1: the member's booking page reads it as declined (`readCardShortfallTaskStatuses`, the narrative's input).
+      const { readCardShortfallTaskStatuses } = await import("@/lib/cancel-card-refund-shortfall-status");
+      expect(await readCardShortfallTaskStatuses(id)).toEqual({ declined: { bankPart: false, handBackCents: 10_000 } });
       await expectConsistent(id);
     });
 
