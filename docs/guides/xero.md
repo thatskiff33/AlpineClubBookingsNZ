@@ -503,22 +503,24 @@ credit on a booking.
   same amount within 14 days of one, as possibly the same money recorded
   twice. That is a likeness, not proof: check it in Xero, remove the
   duplicate there if it is one, and do not deduct the member's credit for it.
-- **The bank choice needs a mapping.** "Member Money Received at Bank" under
-  Xero account mappings has no default. While it is unset only the Stripe
-  account can be chosen.
-- **Until Xero has the receipt the credit cannot be spent or deducted.** If
-  recording it fails, it shows on the member's credit as needing finance, and
-  in **Xero operations**. Fix the cause in Xero and press Retry: the app
-  searches Xero for the receipt before it writes, so a retry never makes a
-  second one. If Xero holds two receipts with that reference, or one that
-  differs, the operation stops for you; remove the wrong one in Xero, then
-  retry. It cannot be marked resolved, and a receipt must never be created by
-  hand.
-- **Converted credit is no reason to refuse.** The refusal of own-money
-  grants while the member, or their contact, held converted credit (#5641) is
-  lifted: a new receipt is new money in Xero. If the money is already in Xero
-  as an overpayment or prepayment, do not request a credit: convert that
-  document from this page. While a member's receipt is still being recorded,
+- **Only explicitly mapped accounts can receive money.** Set **Member Money
+  Received at Bank** or **Stripe Bank Account** under Xero account mappings.
+  Without a bank feed for the Stripe account, its receipt may always show as
+  unmatched. This still needs checking in the owner's demo company.
+- **Members can use the credit straight away.** Xero applies it to the
+  booking once the receipt is recorded. If the receipt is stuck, the booking's
+  Xero invoice stays short by that amount until finance acts. While any receipt
+  is waiting for this member, a deduction of goodwill credit is refused too.
+- **In Xero operations**, correct a mismatched receipt or remove a duplicate in
+  Xero, then **Retry** to use the matching receipt. If the money arrived but
+  no live receipt remains, choose **Record the receipt again**. If the money
+  never arrived, choose **Withdraw this credit** while it is wholly unspent.
+  If it has been used, check the affected bookings first. Do not create a
+  receipt by hand or mark the operation resolved.
+- **Check existing money first.** Requester and approver see open or converted
+  overpayments and prepayments on the contact. For genuinely different money,
+  the approver confirms that on the record. If it is the same money, convert
+  the existing document instead. While a member's receipt is still being recorded,
   nothing on their Xero contact can be converted, and the app's own receipts
   are never offered for conversion.
 - **Requests from before #5527.** A "Member's own money" request made before
@@ -526,8 +528,9 @@ credit on a booking.
   again. Grants already raised as credit notes stay as they are in Xero;
   whether to change them is an open owner question.
 
-The earlier-grant hold-back above still applies to grants approved before
-#5527. It does not see a grant to a different member, such as a family
+The earlier-grant hold-back includes receipt grants regardless of the amount.
+The duplicate check can also hold back a genuine second overpayment. There is
+no override: apply that payment by hand in Xero. Neither check sees a grant to a different member, such as a family
 member, who is not linked to the document's contact. After merging members,
 check the surviving member's credit against any overpayment or prepayment the
 merged member's credit came from; the advice not to deduct after resolving a

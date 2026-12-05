@@ -24,6 +24,7 @@ import type { XeroClient } from "xero-node";
 import { XeroFake } from "@/test/providers/xero-fake";
 import { xeroTransport } from "@/test/providers/xero-transport";
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
+import { backendPid, untilBlockedBy } from "./support/race-lock-waits";
 import type { SuiteEnvironmentRoleDeclaration } from "./helpers/environment-role";
 
 vi.mock("@/lib/xero-api-usage", async (importOriginal) => ({
@@ -220,7 +221,9 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     await db.memberCredit.create({ data: { memberId: MEMBER, amountCents: 4_000, type: "ADMIN_ADJUSTMENT", description: "Converted", xeroCashCreditId: document.id } });
 
     const { request } = await ask();
-    const { credit: lot } = await approve(request.id);
+    const { ownMoneyGrantDocumentNotice } = await import("@/lib/own-money-receipt");
+    const { snapshot } = await ownMoneyGrantDocumentNotice(MEMBER);
+    const { credit: lot } = await credit.reviewAdminAdjustmentRequest(MEMBER, request.id, "APPROVE", APPROVER, undefined, { confirmed: true, snapshot });
     await runWorker();
     expect((await db.memberCredit.findUniqueOrThrow({ where: { id: lot!.id }, include: { xeroCashCredit: true } })).xeroCashCredit?.appReceiptMemberCreditId).toBe(lot!.id);
     expect(await credit.getMemberCreditBalance(MEMBER, db as never)).toBe(4_000 + CENTS);
@@ -330,7 +333,7 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
     expect(receipt.mismatches.map((finding) => finding.kind)).not.toContain("EARLIER_OWN_MONEY_GRANT");
   });
 
-  it.each(["member", "document"])('the stamp waits behind the held %s key', async (key) => {
+  it.each(["member", "document"])("the stamp waits behind the held %s key", async (key) => {
     const { documentId, lotId } = await receiptFoundBeforeStamp();
     const { lockXeroCashCreditDocument } = await import("@/lib/xero-cash-credit-conversion");
     let stamping: Promise<void> | undefined;
@@ -339,10 +342,7 @@ let role: SuiteEnvironmentRoleDeclaration | undefined;
         if (key === "member") await credit.lockMemberCreditLedger(MEMBER, tx);
         else await lockXeroCashCreditDocument(tx, documentId);
         stamping = runWorker();
-        await vi.waitFor(async () => {
-          const [locks] = await tx.$queryRaw<{ blocked: boolean }[]>`SELECT EXISTS (SELECT FROM pg_stat_activity WHERE pg_backend_pid() = ANY(pg_blocking_pids(pid))) AS blocked`;
-          expect(locks?.blocked).toBe(true);
-        }, { timeout: 5_000 });
+        await untilBlockedBy(db, [await backendPid(tx)]);
         expect((await tx.memberCredit.findUniqueOrThrow({ where: { id: lotId } })).xeroCashCreditId).toBeNull();
       }, { timeout: 15_000 });
     } finally {

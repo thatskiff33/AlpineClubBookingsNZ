@@ -139,10 +139,9 @@ payment not yet made (being retried, or stopped and listed on [Stuck States](stu
    A credit of the **member's own money** (#5527) also shows where the money
    arrived, the bank account or the Stripe account, as the requester chose it:
    on approval the app records it in Xero as an overpayment received into that
-   account, not a credit note ([how](xero.md#unallocated-payments)). Until Xero
-   has it the member's credit shows "Xero receipt being recorded" and cannot be
-   spent or deducted; if it shows as needing finance, retry it from **Xero
-   operations** once the cause is fixed, never by creating the receipt by hand.
+   account, not a credit note ([how](xero.md#unallocated-payments)). The member
+   can use it straight away. Xero applies it once the receipt is recorded; if
+   it is stuck the booking invoice stays short until finance acts in **Xero operations**.
    A "Member's own money" request made before officers chose where the money
    arrived cannot be approved: reject it and ask again. Credit the member
    already holds from a converted overpayment does not stop a new receipt; if

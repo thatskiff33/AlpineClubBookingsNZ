@@ -3423,7 +3423,7 @@ approved, not by card -> OPEN officer refund task -> COMPLETED records the refun
 admin credit requested -> approved/rejected -> MemberCredit created/applied
 admin deduction of noted credit approved -> reserved -> Xero correction COMPLETED (or CANCELLED and restored)
 Xero overpayment conversion requested -> approved (Xero balance re-read, capped, earlier own-money grants held back; backed lot, no note) / rejected (#5204)
-"Member's own money" credit requested (where the money arrived chosen) -> approved: lot + one OWN_MONEY_OVERPAYMENT queued, the lot unspendable until stamped / rejected (#5527)
+"Member's own money" credit requested (receipt account chosen) -> approved: usable credit + one OWN_MONEY_OVERPAYMENT queued / rejected (#5527)
 "Member's own money" request made before #5527 (no receipt account) -> approval refused; rejected only (#5527)
 admin deduction of overpayment-backed credit approved -> applied at once, nothing sent to Xero, queue flags the overpayment (#5204)
 MemberCredit available -> applied to booking -> ledger remains linked
@@ -3467,7 +3467,7 @@ receipt account and it has no `xeroCashCreditId` (`PENDING_RECEIPT_LOT_WHERE`,
 outbox's statuses:
 
 ```text
-approved -> PENDING (lot waiting; spend, mint and deduction refused)
+approved -> PENDING (member can spend; Xero allocation waits, no note minted)
 PENDING -> RUNNING -> SUCCEEDED   receipt created or adopted (one exact match by reference), lot stamped, in one transaction
 RUNNING -> FAILED                 Xero refused or could not be reached; the lot keeps waiting; Retry searches before it writes
 RUNNING -> PARTIAL                several live receipts with the reference, only removed ones, or one that differs (a posted one on another contact than the lot's holder included): nothing linked or created; finance fixes it in Xero and retries
@@ -3475,10 +3475,10 @@ FAILED/PARTIAL -> PENDING         officer's Retry, the same key and request
 SUCCEEDED (replayed)              the stamped lot is found; nothing sent
 ```
 
-It can never be marked resolved in Xero. A lost claim or a lot moved by a merge
-between the read and the lock writes nothing; the next attempt runs under the
-new owner. An outcome that is uncertain is never cleared by creating another
-receipt.
+It cannot be marked resolved or non-replayable. If a merge moves the lot
+between read and lock, the operation fails without stamping. An officer must
+press Retry; that attempt reads the new owner. Until finance records a stuck
+receipt, a booking that used the credit remains short by that amount in Xero.
 
 ## Waitlist Lifecycle
 

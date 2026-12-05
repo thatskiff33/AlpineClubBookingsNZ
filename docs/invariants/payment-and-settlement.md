@@ -4936,7 +4936,7 @@ call in a transaction).
   less earlier own-money grants; none while credit is returning. It writes one
   backed lot, queuing nothing.
 - **Earlier grants** (`xero-cash-credit-earlier-grants.ts`): every approved or
-  pending "Member's own money" or account-less grant from before #5527 to the
+  pending own-money grant (including receipt and legacy account-less grants) to the
   contact's member on or after the document's date counts in full. No
   override (other money: by hand in Xero). A legacy own-money request is no
   longer approved. The app's own receipts are [INV-PAY-174]'s: never
@@ -4967,14 +4967,14 @@ backed credit), **`INV-PAY-168`** (what finance sees).
   Goodwill grants keep their note.
 - **The request** names where the money arrived: the bank
   (`memberOwnMoneyReceiptAccount`, no default) or Stripe
-  (`stripeBankAccount`). An unmapped account is refused. Converted credit is
-  no refusal; an identical request still pending is.
+  (`stripeBankAccount`). Both require explicit mapping. Identical pending requests are refused.
 - **Approval**, under the member's credit key after the PENDING -> APPROVED
   claim, writes the lot and one `OWN_MONEY_OVERPAYMENT` operation keyed on the
-  lot, cents and code, freezing account code, contact and club date.
-- **Until stamped the lot cannot be spent, minted or deducted**
-  (`PENDING_RECEIPT_LOT_WHERE`), whatever the operation's status; it is never
-  marked resolved.
+  lot, cents and code, freezing account code, contact and club date. Open or
+  converted documents require a current, audited different-money confirmation.
+- **The member can spend immediately.** Until stamped, Xero allocation waits;
+  no note is minted or deduction allowed. A stuck receipt leaves the booking
+  invoice short until finance acts.
 - **The worker** searches Xero by reference (`App credit <lot>`) before
   writing and adopts one exact live match. Several, only removed ones, or a
   mismatch (a posted one on another contact included) end PARTIAL for

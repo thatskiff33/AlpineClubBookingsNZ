@@ -5405,10 +5405,10 @@ from before grants named an account, approved or pending, to the member
 linked to the document's contact on or after the document's date counts in
 full against the document and is held back from conversion. There is no
 in-app override (lane decision, 2 Dec 2026): for other money, finance applies
-the document by hand in Xero. This now covers only grants made before #5527:
-a new own-money credit is the app's own receipt (below), and a legacy
-own-money request can no longer be approved. The refusal #5641 put on own-money
-grants beside converted credit is retired with it. A grant to another member,
+the document by hand in Xero. Receipt grants count too, even for a different
+amount. The app's own receipt is never converted. In the opposite order, the
+approver must confirm that the grant is different money from the open or
+converted documents on the contact. A grant to another member,
 such as a family member, not linked to the document's contact is not detected.
 The document's contact must still be the member's linked contact at
 conversion. Approval writes
@@ -5467,7 +5467,8 @@ transaction on it (a refresh may already have written the row: they are added
 only where unset). One transaction then re-checks the claim, takes the lot
 owner's credit-ledger key then the document's key, and stamps the lot with the
 completion ([locking guide](../CONCURRENCY_AND_LOCKING.md#a-members-own-money-as-a-xero-receipt-the-owners-key-then-the-documents-key-5527)).
-Until then nothing spends, mints or deducts the lot.
+The member can spend immediately. Until the stamp, Xero allocation waits:
+the invoice stays short by that amount and no substitute credit note is minted.
 
 **Conversion cap.** `conversionRoom` is none for the app's own receipt, even
 after a deduction (`APP_RECEIPT`), none on a contact with a receipt not yet

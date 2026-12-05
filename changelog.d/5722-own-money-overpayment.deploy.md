@@ -7,9 +7,16 @@ operator
 Deploy as usual and hold own-money credit until the old version has drained, then have the treasurer map the bank account.
 
 1. Deploy as usual; the migration only adds columns. Do not request any credit of a member's own money until the previous application version and its Xero outbox workers have fully drained: the old version does not know the new receipt operation, and could spend a waiting credit as unbacked.
-2. Before anyone requests own-money credit received at the bank, ask the treasurer to set **Member Money Received at Bank** under Xero account mappings to the bank account member receipts arrive in. Until then only the Stripe account can be chosen.
+2. Before anyone requests own-money credit received at the bank, ask the treasurer to set **Member Money Received at Bank** under Xero account mappings to the bank account member receipts arrive in. Stripe receipts likewise require an explicitly configured Stripe Bank Account.
 3. Any "Member's own money" request still waiting from before the deploy cannot be approved: reject it, and ask again choosing where the money arrived.
-4. Before a rollback: approve or reject every waiting own-money request, and let every queued receipt finish (no `OWN_MONEY_OVERPAYMENT` operation left pending or running in Xero operations), then roll back.
+4. Before rollback, stop new receipt requests, approve or reject all pending ones, and drain receipt workers. Check the lots, not just the queue: FAILED and PARTIAL operations can also leave spendable credit without a linked receipt. **Do not roll back unless this query returns zero.** Otherwise the old worker could mint a second document when the credit is spent.
+
+```sql
+SELECT count(*) AS unlinked_receipt_lots
+FROM "MemberCredit" AS lot
+JOIN "AdminCreditAdjustmentRequest" AS request ON request.id = lot."approvalRequestId"
+WHERE request."ownMoneyReceiptAccount" IS NOT NULL AND lot."xeroCashCreditId" IS NULL;
+```
 
 ## How to check it worked
 
