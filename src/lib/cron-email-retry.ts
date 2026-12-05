@@ -1,7 +1,7 @@
 import type { EmailLog, Prisma } from "@prisma/client";
 import { prisma } from "./prisma";
 import { EMAIL_FROM, formatEmailFromAddress } from "./email-sender";
-import { htmlToPlainText } from "./email-text";
+import { emailPlainTextFromHtml } from "@/lib/email/plain-text";
 import logger from "@/lib/logger";
 import {
   getEmailTransporter,
@@ -235,6 +235,12 @@ async function recordReplayFailure({ emailLog, claim, err }: {
  * `sweepStrandedQueuedEmails`): re-sent once if never handed over, flagged
  * to officers otherwise.
  * Runs every 30 minutes.
+ *
+ * The text/plain part comes from `emailPlainTextFromHtml`, the derivation the
+ * first send uses (#5717). No message this worker replays carries the
+ * add-to-calendar row today: only booking-confirmed renders it, and that
+ * template is in SENSITIVE_EMAIL_LOG_TEMPLATES, so no body is kept to retry.
+ * The census in booking-confirmed-plain-text-send.test.ts pins the call.
  */
 export async function retryFailedEmails(): Promise<{
   retried: number;
@@ -636,7 +642,7 @@ export async function retryFailedEmails(): Promise<{
         to: emailLog.to,
         subject: emailLog.subject,
         html: deliveryHtml,
-        text: htmlToPlainText(deliveryHtml),
+        text: emailPlainTextFromHtml(deliveryHtml), // #5717: see the note above retryFailedEmails
         attachments,
         ...serviceTag.mailOptions,
       });

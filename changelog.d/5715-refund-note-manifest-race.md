@@ -1,0 +1,2 @@
+- **A refund credit note that loses a race to record its export manifest now still records one (#5553).**
+  When two refund credit notes (or two refund payments, or two failed-later refund reversal invoices) for the same ledger amount were recorded at the same moment, the second could be left with no record at all. It now tries once more, sees the first, and records itself as already covered, so every document keeps a record and nothing is counted twice. Nothing sent to Xero changes.
