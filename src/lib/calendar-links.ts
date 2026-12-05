@@ -27,6 +27,7 @@ import { createHmac, timingSafeEqual } from "crypto";
 import type { BookingStatus } from "@prisma/client";
 import { getAppBaseUrl, sanitizeEmailHref } from "@/lib/app-url";
 import { escapeHtml } from "@/lib/email-templates/escape";
+import { escapeRegExp } from "@/lib/escape-regexp";
 import { buildBookingCalendarLink } from "@/lib/email-token-links";
 import { emailPalette } from "@/lib/email-theme";
 import {
@@ -323,6 +324,28 @@ export function bookingCalendarLinks(input: {
   };
 }
 
+interface CalendarRowIcon {
+  /** The service's name: the icon's alt text and the plain-text label. */
+  alt: string;
+  /** Added to the name in the plain-text block only. */
+  plainSuffix?: string;
+  icon: string;
+  link: keyof BookingCalendarLinks;
+}
+
+const CALENDAR_LEAD_IN = "Add this stay to your calendar";
+const CALENDAR_ICON_PATH = "/branding/calendar/";
+// The calendar links in order, with each service's name. The HTML row's
+// composer and reader and the plain-text block all read this one list.
+const CALENDAR_ROW_ICONS: readonly CalendarRowIcon[] = [
+  { alt: "Calendar file", plainSuffix: " (.ics)", icon: "ics.png", link: "icsUrl" },
+  { alt: "Google Calendar", icon: "google-calendar.png", link: "googleUrl" },
+  // "Outlook.com", not "Outlook": the deeplink serves personal Microsoft
+  // accounts only — a work/school (Microsoft 365) reader lands on a
+  // consumer sign-in, so the label must not promise them a working link.
+  { alt: "Outlook.com", icon: "outlook.png", link: "outlookUrl" },
+];
+
 /**
  * The pre-composed `{{ical}}` block for the booking-confirmed body: complete
  * lines the admin body editor can place but not reformat, per the
@@ -350,19 +373,57 @@ export function bookingAddToCalendarHtmlRow(
   links: BookingCalendarLinks,
 ): string {
   const p = emailPalette();
-  const iconLink = (alt: string, icon: string, url: string) =>
-    `<a href="${escapeHtml(sanitizeEmailHref(url))}" target="_blank" title="${escapeHtml(alt)}" style="display: inline-block; margin: 0 10px 0 0; text-decoration: none;"><img src="${getAppBaseUrl()}/branding/calendar/${icon}" alt="${escapeHtml(alt)}" width="28" height="28" style="display: inline-block; width: 28px; height: 28px; vertical-align: middle; border: 0;"></a>`;
-  return `<span style="display: inline-block; margin-right: 10px; color: ${p.deep};">Add this stay to your calendar:</span>${iconLink("Calendar file", "ics.png", links.icsUrl)}${iconLink("Google Calendar", "google-calendar.png", links.googleUrl)}${iconLink("Outlook.com", "outlook.png", links.outlookUrl)}`;
+  const iconLink = ({ alt, icon, link }: CalendarRowIcon) =>
+    `<a href="${escapeHtml(sanitizeEmailHref(links[link]))}" target="_blank" title="${escapeHtml(alt)}" style="display: inline-block; margin: 0 10px 0 0; text-decoration: none;"><img src="${getAppBaseUrl()}${CALENDAR_ICON_PATH}${icon}" alt="${escapeHtml(alt)}" width="28" height="28" style="display: inline-block; width: 28px; height: 28px; vertical-align: middle; border: 0;"></a>`;
+  return `<span style="display: inline-block; margin-right: 10px; color: ${p.deep};">${CALENDAR_LEAD_IN}:</span>${CALENDAR_ROW_ICONS.map(iconLink).join("")}`;
+}
+
+// One rendered icon row: the lead-in, then each icon's link in order, its
+// href captured. Hrefs and icon origins are matched loosely as a defence: no
+// send path rewrites them today (booking-confirmed, the one message carrying
+// the row, is never origin-rewritten), but the icon file names and their order
+// are what identify the row, so a future rewrite would not break the match. This pattern spells the row's
+// markup separately from `bookingAddToCalendarHtmlRow` above: the round-trip
+// tests in calendar-links.test.ts (composer output read back by this reader)
+// are what keep the two in step, so change them together.
+const CALENDAR_ROW_PATTERN = new RegExp(
+  `<span[^>]*>${escapeRegExp(CALENDAR_LEAD_IN)}:</span>${CALENDAR_ROW_ICONS.map(
+    ({ icon }) =>
+      `<a href="([^"]*)"[^>]*><img src="[^"]*${escapeRegExp(`${CALENDAR_ICON_PATH}${icon}`)}"[^>]*></a>`,
+  ).join("")}`,
+  "g",
+);
+
+/**
+ * Replace each icon row `bookingAddToCalendarHtmlRow` wrote into rendered
+ * email HTML with `replace(links)`, the links read back from the row's hrefs
+ * as they stand at send time. The text/plain part uses this to write the row
+ * as `bookingAddToCalendarBlock` lines (#5717): the icons carry no link text,
+ * so the generic HTML-to-text pass would run the three addresses together.
+ */
+export function replaceBookingAddToCalendarHtmlRows(
+  html: string,
+  replace: (links: BookingCalendarLinks) => string,
+): string {
+  return html.replace(CALENDAR_ROW_PATTERN, (_row, ...hrefs: unknown[]) => {
+    const links = Object.fromEntries(
+      CALENDAR_ROW_ICONS.map(({ link }, index) => [
+        link,
+        // `escapeHtml` wrote `&` in the href as `&amp;`; decode only that URL
+        // delimiter, as booking-email-html.ts does. The plain-text path never
+        // decodes `&lt;` or `&gt;` (`decodePlainTextEntities`).
+        String(hrefs[index]).replace(/&amp;/gi, "&"),
+      ]),
+    ) as unknown as BookingCalendarLinks;
+    return replace(links);
+  });
 }
 
 export function bookingAddToCalendarBlock(links: BookingCalendarLinks): string {
   return [
-    "Add this stay to your calendar",
-    `Calendar file (.ics): ${links.icsUrl}`,
-    `Google Calendar: ${links.googleUrl}`,
-    // "Outlook.com", not "Outlook": the deeplink serves personal Microsoft
-    // accounts only — a work/school (Microsoft 365) reader lands on a
-    // consumer sign-in, so the label must not promise them a working link.
-    `Outlook.com: ${links.outlookUrl}`,
+    CALENDAR_LEAD_IN,
+    ...CALENDAR_ROW_ICONS.map(
+      ({ alt, plainSuffix = "", link }) => `${alt}${plainSuffix}: ${links[link]}`,
+    ),
   ].join("\n");
 }
