@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
+import { stripComments } from "./support/strip-comments";
 import { declareEnvironmentRole } from "@/lib/__tests__/helpers/environment-role";
 
 // #5717, through the real send path: `sendBookingConfirmedEmail` composes the
@@ -195,11 +196,13 @@ describe("booking-confirmed text/plain part through the real sendEmail (#5717)",
   });
 
   it("saved override using {{ical}}", async () => {
-    expectEachLinkOnItsOwnLabelledLine(
-      await deliveredConfirmation({
-        bodyText: "Booking Confirmed\n\nHi {{firstName}}, see you at {{lodgeName}}.\n\n{{ical}}\n\nSee you soon.",
-      }),
-    );
+    const delivered = await deliveredConfirmation({
+      bodyText: "Booking Confirmed\n\nHi {{firstName}}, see you at {{lodgeName}}.\n\n{{ical}}\n\nSee you soon.",
+    });
+    // The override was applied, not set aside by validation: the delivered
+    // HTML carries its own wording, which the built-in body never says.
+    expect(delivered.html).toContain("Hi Sam, see you at");
+    expectEachLinkOnItsOwnLabelledLine(delivered);
   });
 });
 
@@ -233,7 +236,9 @@ describe("every transporter hand-off derives text/plain through emailPlainTextFr
   });
 
   it.each(senders)("%s", (path) => {
-    const source = readFileSync(join(process.cwd(), path), "utf8");
+    // Comments blanked first, so prose naming either function neither fails
+    // a sender whose code is right nor passes one whose call was reverted.
+    const source = stripComments(readFileSync(join(process.cwd(), path), "utf8"));
     expect(source).toMatch(/\bemailPlainTextFromHtml\(/);
     expect(source).not.toMatch(/\bhtmlToPlainText\(/);
   });

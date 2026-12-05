@@ -379,9 +379,10 @@ export function bookingAddToCalendarHtmlRow(
 }
 
 // One rendered icon row: the lead-in, then each icon's link in order, its
-// href captured. Hrefs and icon origins are matched loosely because the send
-// path may rewrite an origin after the row is composed; the icon file names
-// and their order are what identify the row. This pattern spells the row's
+// href captured. Hrefs and icon origins are matched loosely as a defence: no
+// send path rewrites them today (booking-confirmed, the one message carrying
+// the row, is never origin-rewritten), but the icon file names and their order
+// are what identify the row, so a future rewrite would not break the match. This pattern spells the row's
 // markup separately from `bookingAddToCalendarHtmlRow` above: the round-trip
 // tests in calendar-links.test.ts (composer output read back by this reader)
 // are what keep the two in step, so change them together.
