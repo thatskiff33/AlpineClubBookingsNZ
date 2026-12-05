@@ -121,9 +121,12 @@ function mappingRows(overrides: Record<string, { code: string | null; itemCode?:
   return base;
 }
 
-/** The account picker on the mapping row with this label. */
+/**
+ * The account picker on the mapping row with this label. The label is the
+ * row's own `<p>`: another row's notice can name the same mapping in a `<span>`.
+ */
 function pickerOnRow(label: string): HTMLSelectElement {
-  const row = screen.getByText(label).closest("div.grid");
+  const row = screen.getByText(label, { selector: "p" }).closest("div.grid");
   if (!row) throw new Error(`no mapping row for ${label}`);
   return within(row as HTMLElement).getByRole("combobox");
 }
@@ -268,10 +271,7 @@ describe("a refused save (#5235)", () => {
     for (const alert of screen.getAllByRole("alert")) expect(alert.textContent).toBe(refusal);
 
     // Choosing another account takes the row's copy away; the top one stays until the next save.
-    const refundsPicker = screen
-      .getAllByRole("combobox")
-      .find((select) => (select as HTMLSelectElement).value === "429")!;
-    fireEvent.change(refundsPicker, { target: { value: "200" } });
+    fireEvent.change(pickerOnRow("Hut Fee Refunds"), { target: { value: "200" } });
     expect(screen.getAllByRole("alert")).toHaveLength(1);
   });
 });

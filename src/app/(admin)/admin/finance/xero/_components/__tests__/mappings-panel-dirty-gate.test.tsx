@@ -11,7 +11,7 @@
  */
 
 import * as React from "react";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mockFetchJson = vi.fn();
@@ -25,6 +25,20 @@ vi.mock("@/hooks/use-admin-area-edit-access", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   useAdminAreaEditAccess: () => true,
 }));
+
+// The real Button, except that one test lets a click through a disabled Save:
+// a disabled button never calls its handler, so the handler's own guard would
+// otherwise never run.
+const buttonMock = vi.hoisted(() => ({ ignoreDisabled: false }));
+vi.mock("@/components/ui/button", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/components/ui/button")>();
+  return {
+    ...actual,
+    Button: ({ disabled, ...props }: React.ComponentProps<typeof actual.Button>) => (
+      <actual.Button {...props} disabled={buttonMock.ignoreDisabled ? false : disabled} />
+    ),
+  };
+});
 
 vi.mock("@/components/club-time-provider", () => ({
   useClubTime: () => ({ instantDateTime: () => "a date" }),
@@ -69,6 +83,8 @@ vi.mock("@/components/ui/select", () => {
   };
 });
 
+import { ADMIN_FORBIDDEN_SAVE_REASON } from "@/components/admin/view-only-action";
+import { XeroRequestError } from "../api";
 import { MappingsPanel } from "../mappings-panel";
 
 const ACCOUNTS_URL = "/api/admin/xero/account-mappings";
@@ -87,15 +103,21 @@ const FULL = { id: "type-full", key: "FULL", name: "Full Member", bookingBehavio
 let storedAccounts: Record<string, { code: string | null; itemCode: string | null }>;
 let storedHutFees: Record<string, { itemCode: string }>;
 let storedJoiningFees: Record<string, { itemCode: string | null }>;
-/** When set, the next PUT to this URL is rejected once. */
+/** When set, the next PUT to this URL is rejected once, with `rejection`. */
 let rejectNextPut: string | null;
+let rejection: Error;
+/** What the screen says when the account route saved and the item-code route then failed. */
+const itemCodesNotSaved = (reason: string) =>
+  `The account mappings and credit-note items were saved, but the hut-fee and joining-fee items were not. ${reason}`;
+/** A 403 as `fetchJson` throws it: the route's "Forbidden" body. */
+const forbidden = () => new XeroRequestError("Forbidden", { error: "Forbidden" });
 
 function mountPanel() {
   mockFetchJson.mockImplementation(async (url: string, init?: RequestInit) => {
     const isPut = init?.method === "PUT";
     if (isPut && url === rejectNextPut) {
       rejectNextPut = null;
-      throw new Error("Xero is unreachable");
+      throw rejection;
     }
     if (url.startsWith(ACCOUNTS_URL)) {
       if (isPut) storedAccounts = JSON.parse(init.body as string);
@@ -157,6 +179,8 @@ describe("MappingsPanel — Save Changes waits for a change (#5735)", () => {
     storedHutFees = { "type-full_WINTER_ADULT": { itemCode: "HUT-A" }, "type-full_SUMMER_ADULT": { itemCode: "HUT-B" } };
     storedJoiningFees = {};
     rejectNextPut = null;
+    rejection = new Error("Xero is unreachable");
+    buttonMock.ignoreDisabled = false;
   });
 
   it("an unchanged form cannot save, and pressing Save sends nothing", async () => {
@@ -166,6 +190,22 @@ describe("MappingsPanel — Save Changes waits for a change (#5735)", () => {
     fireEvent.click(saveButton());
     expect(puts(ACCOUNTS_URL)).toBe(0);
     expect(puts(ITEM_CODE_URL)).toBe(0);
+  });
+
+  it("the save itself refuses an unchanged form, when a click gets past the disabled button", async () => {
+    buttonMock.ignoreDisabled = true;
+    await startEditing();
+    expect(saveButton().disabled).toBe(false);
+
+    fireEvent.click(saveButton());
+    await act(async () => {});
+
+    // No request, no "saved" message, and the editor is still open.
+    expect(puts(ACCOUNTS_URL)).toBe(0);
+    expect(puts(ITEM_CODE_URL)).toBe(0);
+    expect(screen.queryByText("Account mappings saved.")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Edit Mappings" })).toBeNull();
+    expect(saveButton()).toBeTruthy();
   });
 
   it.each([
@@ -239,20 +279,77 @@ describe("MappingsPanel — Save Changes waits for a change (#5735)", () => {
     expect(storedJoiningFees).toEqual({ ADULT: { itemCode: "HUT-A" } });
   });
 
-  it("when one part saves and the other is rejected, a retry resends only the rejected part", async () => {
+  it("when the accounts save and the item codes are rejected, the message says which half saved and a retry resends only the item codes", async () => {
     await startEditing();
     fireEvent.change(accountPicker("Goodwill & Write-Offs"), { target: { value: "429" } });
     fireEvent.change(joiningFee(), { target: { value: "HUT-A" } });
     rejectNextPut = ITEM_CODE_URL;
 
     fireEvent.click(saveButton());
-    await screen.findByText("Xero is unreachable");
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe(itemCodesNotSaved("Xero is unreachable"));
     await waitFor(() => expect(saveButton().disabled).toBe(false));
+    expect(storedAccounts.goodwillWriteOffs.code).toBe("429");
 
     fireEvent.click(saveButton());
     await screen.findByText("Account mappings saved.");
     expect(puts(ACCOUNTS_URL)).toBe(1);
     expect(puts(ITEM_CODE_URL)).toBe(2);
+  });
+
+  it("when the accounts are rejected and item codes also changed, nothing is saved and a retry sends both", async () => {
+    await startEditing();
+    fireEvent.change(accountPicker("Goodwill & Write-Offs"), { target: { value: "429" } });
+    fireEvent.change(joiningFee(), { target: { value: "HUT-A" } });
+    rejectNextPut = ACCOUNTS_URL;
+
+    fireEvent.click(saveButton());
+    // The plain reason: no half saved, so the message claims none.
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe("Xero is unreachable");
+    await waitFor(() => expect(saveButton().disabled).toBe(false));
+    // The item-code route was never reached, and both edits are still on the form.
+    expect(puts(ACCOUNTS_URL)).toBe(1);
+    expect(puts(ITEM_CODE_URL)).toBe(0);
+    expect(storedAccounts.goodwillWriteOffs.code).toBeNull();
+    expect(storedJoiningFees).toEqual({});
+    expect(accountPicker("Goodwill & Write-Offs").value).toBe("429");
+    expect((joiningFee() as HTMLSelectElement).value).toBe("HUT-A");
+
+    fireEvent.click(saveButton());
+    await screen.findByText("Account mappings saved.");
+    expect(puts(ACCOUNTS_URL)).toBe(2);
+    expect(puts(ITEM_CODE_URL)).toBe(1);
+    expect(storedAccounts.goodwillWriteOffs.code).toBe("429");
+    expect(storedJoiningFees).toEqual({ ADULT: { itemCode: "HUT-A" } });
+  });
+
+  it("a 403 from the account route shows the shared refusal, keeps the editor open and leaves Save enabled", async () => {
+    await startEditing();
+    fireEvent.change(accountPicker("Goodwill & Write-Offs"), { target: { value: "429" } });
+    rejectNextPut = ACCOUNTS_URL;
+    rejection = forbidden();
+
+    fireEvent.click(saveButton());
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe(ADMIN_FORBIDDEN_SAVE_REASON);
+    await waitFor(() => expect(saveButton().disabled).toBe(false));
+    expect(accountPicker("Goodwill & Write-Offs").value).toBe("429");
+    expect(screen.queryByRole("button", { name: "Edit Mappings" })).toBeNull();
+  });
+
+  it("a 403 from the item-code route shows the shared refusal, keeps the editor open and leaves Save enabled", async () => {
+    await startEditing();
+    fireEvent.change(joiningFee(), { target: { value: "HUT-A" } });
+    rejectNextPut = ITEM_CODE_URL;
+    rejection = forbidden();
+
+    fireEvent.click(saveButton());
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe(ADMIN_FORBIDDEN_SAVE_REASON);
+    await waitFor(() => expect(saveButton().disabled).toBe(false));
+    expect((joiningFee() as HTMLSelectElement).value).toBe("HUT-A");
+    expect(screen.queryByRole("button", { name: "Edit Mappings" })).toBeNull();
   });
 
   it("Cancel returns the form to unchanged, so editing again cannot save", async () => {

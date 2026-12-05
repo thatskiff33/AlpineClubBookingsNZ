@@ -21,7 +21,6 @@ import {
   hiddenHutFeeClearCount,
   hutFeeCellsForType,
   hutFeeMappingsForTypes,
-  hutFeeSaveBody,
   type HutFeeRateType,
 } from "./hut-fee-grid"
 import { FLAT_KEY, SEASON_TYPES, hutFeeCellKey } from "@/lib/xero-hut-fee-cell-key"
@@ -32,7 +31,7 @@ import {
   MAPPING_LABELS,
 } from "@/lib/xero-account-mapping-keys"
 import { AccountMappingRow } from "./account-mapping-row"
-import { mappingsFormChanges } from "./mappings-form-changes"
+import { mappingsSaveRequests } from "./mappings-form-changes"
 import {
   CREDIT_ITEM_MAPPING_KEYS,
   formatReferenceCacheLabel,
@@ -81,6 +80,14 @@ const FALLBACK_AGE_TIERS = [
   { tier: "YOUTH", label: "Youth" },
   { tier: "ADULT", label: "Adult" },
 ]
+
+/**
+ * What a save says when the account route saved and the item-code route then
+ * failed: which half is stored, which is not, and the route's own reason.
+ */
+function itemCodesNotSavedMessage(reason: string): string {
+  return `The account mappings and credit-note items were saved, but the hut-fee and joining-fee items were not. ${reason}`
+}
 
 export function MappingsPanel({
   connected,
@@ -198,40 +205,44 @@ export function MappingsPanel({
     }
   }
 
-  // Save is dirty-gated (#5735): what differs from the last saved copy, part
-  // by part, so an unchanged form sends nothing and a save sends only the
-  // route whose part changed.
-  const changes = accountMappings && savedMappings
-    ? mappingsFormChanges({
+  // Save is dirty-gated (#5735): the body each route would be sent, or null
+  // for a route whose part matches its last saved copy. An unchanged form has
+  // nothing to send, and a save sends only the route whose part changed.
+  const requests = accountMappings && savedMappings
+    ? mappingsSaveRequests({
         accounts: { saved: savedMappings, current: accountMappings },
         hutFees: { saved: savedHutFeeItemCodes, current: hutFeeItemCodes },
         joiningFees: { saved: savedEntranceFeeItemCodes, current: entranceFeeItemCodes },
       })
     : null
-  const dirty = changes !== null && (changes.accounts || changes.itemCodes)
+  const dirty = requests !== null && (requests.accounts !== null || requests.itemCodes !== null)
 
   const saveMappings = async () => {
-    if (!accountMappings || !changes || !dirty) return
+    if (!accountMappings || !requests || !dirty) return
     setSaving(true)
     setError("")
     setRowRefusal(null)
     setSaved(false)
+    // Set once the account route has answered, so a failure after it can say
+    // that part did save.
+    let accountsSaved = false
     try {
       // Each part is re-seeded as soon as its own save answers, so after a
       // failure only the part still unsaved stays dirty and a retry resends it.
-      if (changes.accounts) {
+      if (requests.accounts) {
         const savedAccounts = await fetchJson<AccountMappings>(
           "/api/admin/xero/account-mappings",
-          { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(accountMappings) },
+          { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(requests.accounts) },
           "Failed to save mappings"
         )
         setAccountMappings(savedAccounts)
         setSavedMappings(savedAccounts)
+        accountsSaved = true
       }
-      if (changes.itemCodes) {
+      if (requests.itemCodes) {
         const savedItemCodes = await fetchJson<ItemCodeResponse>(
           "/api/admin/xero/item-code-mappings",
-          { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ hutFees: hutFeeSaveBody(savedHutFeeItemCodes, hutFeeItemCodes), entranceFees: entranceFeeItemCodes }) },
+          { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(requests.itemCodes) },
           "Failed to save item code mappings"
         )
         const hutFees = hutFeeMappingsForTypes(savedItemCodes.hutFees, rateTypes)
@@ -244,8 +255,11 @@ export function MappingsPanel({
       setSaved(true)
       window.setTimeout(() => setSaved(false), 3000)
     } catch (err) {
+      // The account route goes first, so a failure after it answered is the
+      // item-code route's: the officer is told which half is already saved.
+      const worded = (reason: string) => (accountsSaved ? itemCodesNotSavedMessage(reason) : reason)
       if (err instanceof Error && /\b403\b|forbidden/i.test(err.message)) {
-        setError(ADMIN_FORBIDDEN_SAVE_REASON)
+        setError(worded(ADMIN_FORBIDDEN_SAVE_REASON))
         return
       }
       const refusedKey = err instanceof XeroRequestError ? (err.body as { key?: unknown } | null)?.key : undefined
@@ -253,7 +267,7 @@ export function MappingsPanel({
         const refusedCode = accountMappings[refusedKey as keyof AccountMappings]?.code ?? null
         setRowRefusal({ key: refusedKey, code: refusedCode, message: err instanceof Error ? err.message : "" })
       }
-      setError(err instanceof Error ? err.message : "Failed to save mappings")
+      setError(worded(err instanceof Error ? err.message : "Failed to save mappings"))
     } finally {
       setSaving(false)
     }

@@ -1,37 +1,45 @@
 /**
- * Whether the Account Mappings form differs from what was last saved (#5735).
+ * What a save of the Account Mappings form sends, and so whether there is
+ * anything to save (#5735).
  *
  * The section's Save is dirty-gated (docs/ARCHITECTURE.md, "Admin/member
  * layer"): an unchanged form sends nothing, so no audit row says the mappings
- * were updated when they were not. The form holds three saved parts, each sent
- * by its own route, so each part's comparison is kept apart: a save sends only
- * the parts that changed. A missing entry and a `null` code are the same
- * "not set".
+ * were updated when they were not. The form holds three saved parts sent by
+ * two routes, and a save sends only the route whose part changed.
+ *
+ * "Has this part changed" and "what does the save send" are one answer
+ * (INV-SSOT): `mappingsSaveRequests` returns the body for each route, or
+ * `null` for a route with nothing to send, and the panel sends exactly those
+ * bodies. Each check reads the body itself, never a list of its fields.
  */
 
-import { hutFeeGridChanged } from "./hut-fee-grid";
-import type { AccountMappings, EntranceFeeMap, HutFeeMap } from "./types";
+import { hutFeeGridChanged, hutFeeSaveBody } from "./hut-fee-grid";
+import type { AccountMappings, EntranceFeeMap, HutFeeMap, HutFeeSaveBody } from "./types";
 
-function keysOf(...maps: ReadonlyArray<object>): Set<string> {
-  return new Set(maps.flatMap((map) => Object.keys(map)));
+/**
+ * A request body with every "not set" left out and its keys in one order: a
+ * missing key, `undefined`, `null` and a row with nothing set are the same.
+ * Every field the body carries is kept, so a field added to a mapping row
+ * later counts as a change without being named here.
+ */
+function withoutUnset(value: unknown): unknown {
+  if (value === null || value === undefined) return undefined;
+  if (typeof value !== "object") return value;
+  if (Array.isArray(value)) return value.map((entry) => withoutUnset(entry) ?? null);
+  const set = Object.entries(value)
+    .map(([key, entry]) => [key, withoutUnset(entry)] as const)
+    .filter(([, entry]) => entry !== undefined)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return set.length > 0 ? Object.fromEntries(set) : undefined;
 }
 
-/** The account codes and the credit-note item codes, both sent by the account-mappings route. */
-export function accountMappingsChanged(saved: AccountMappings, current: AccountMappings): boolean {
-  const savedRows: Record<string, AccountMappings[keyof AccountMappings] | undefined> = saved;
-  const currentRows: Record<string, AccountMappings[keyof AccountMappings] | undefined> = current;
-  return [...keysOf(saved, current)].some(
-    (key) =>
-      (savedRows[key]?.code ?? null) !== (currentRows[key]?.code ?? null) ||
-      (savedRows[key]?.itemCode ?? null) !== (currentRows[key]?.itemCode ?? null),
-  );
-}
-
-/** The joining-fee item codes. */
-export function joiningFeeCodesChanged(saved: EntranceFeeMap, current: EntranceFeeMap): boolean {
-  return [...keysOf(saved, current)].some(
-    (key) => (saved[key]?.itemCode ?? null) !== (current[key]?.itemCode ?? null),
-  );
+/**
+ * Whether sending `current` would change what `saved` holds, for a body that
+ * is sent whole: the account mappings (account codes and credit-note item
+ * codes), and the joining-fee item codes.
+ */
+export function saveBodyChanged(saved: object, current: object): boolean {
+  return JSON.stringify(withoutUnset(saved)) !== JSON.stringify(withoutUnset(current));
 }
 
 /** Each part of the form beside its last saved copy. */
@@ -41,18 +49,22 @@ interface MappingsFormSnapshot {
   joiningFees: { saved: EntranceFeeMap; current: EntranceFeeMap };
 }
 
-/**
- * Which route a save needs: the account-mappings route for the account and
- * credit-note codes, the item-code route for the hut-fee grid and joining fees.
- */
-export function mappingsFormChanges({ accounts, hutFees, joiningFees }: MappingsFormSnapshot): {
-  accounts: boolean;
-  itemCodes: boolean;
-} {
+/** The body each route is sent, or `null` for a route whose part is unchanged. */
+interface MappingsSaveRequests {
+  /** `PUT /api/admin/xero/account-mappings`: the account codes and credit-note item codes. */
+  accounts: AccountMappings | null;
+  /** `PUT /api/admin/xero/item-code-mappings`: the hut-fee grid and joining-fee item codes. */
+  itemCodes: { hutFees: HutFeeSaveBody; entranceFees: EntranceFeeMap } | null;
+}
+
+/** What a save sends now. Both `null` is an unchanged form: there is nothing to save. */
+export function mappingsSaveRequests({ accounts, hutFees, joiningFees }: MappingsFormSnapshot): MappingsSaveRequests {
+  const itemCodesChanged =
+    hutFeeGridChanged(hutFees.saved, hutFees.current) || saveBodyChanged(joiningFees.saved, joiningFees.current);
   return {
-    accounts: accountMappingsChanged(accounts.saved, accounts.current),
-    itemCodes:
-      hutFeeGridChanged(hutFees.saved, hutFees.current) ||
-      joiningFeeCodesChanged(joiningFees.saved, joiningFees.current),
+    accounts: saveBodyChanged(accounts.saved, accounts.current) ? accounts.current : null,
+    itemCodes: itemCodesChanged
+      ? { hutFees: hutFeeSaveBody(hutFees.saved, hutFees.current), entranceFees: joiningFees.current }
+      : null,
   };
 }
