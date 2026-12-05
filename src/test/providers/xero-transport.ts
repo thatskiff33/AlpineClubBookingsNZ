@@ -45,6 +45,48 @@ export type XeroHttpFailure = { statusCode: number; headers?: Record<string, str
 /** A connection lost with no HTTP reply at all (a reset or timeout): an Error with a socket code and no status. */
 export type XeroTransportFailure = { transportError: "ECONNRESET" | "ETIMEDOUT" };
 
+const cents = (amount: unknown) => {
+  const value = providerAmountToCents(amount);
+  if (value === null) throw new XeroValidationError("Missing or invalid amount");
+  return value;
+};
+// Xero's total of an Inclusive or NoTax document: each line's quantity x unit
+// amount, rounded to the cent. Anything that would move the total off that sum
+// (Exclusive tax, discounts, a bare lineAmount) is refused rather than ignored.
+const linesTotalCents = (document: { lineAmountTypes?: LineAmountTypes; lineItems?: LineItem[] }) => {
+  const types = document.lineAmountTypes;
+  if (types !== LineAmountTypes.Inclusive && types !== LineAmountTypes.NoTax) {
+    throw new Error(`The Xero test transport models Inclusive and NoTax documents only, not ${String(types ?? "the Exclusive default")}`);
+  }
+  return (document.lineItems ?? []).reduce((sum, line) => {
+    if (line.discountRate != null || line.discountAmount != null) throw new Error("The Xero test transport does not model line discounts");
+    const unitCents = providerAmountToCents(line.unitAmount);
+    if (unitCents === null || line.quantity == null) throw new Error("The Xero test transport models lines with a quantity and unit amount only");
+    const lineCents = Math.round(line.quantity * unitCents);
+    if (line.lineAmount != null && providerAmountToCents(line.lineAmount) !== lineCents) throw new XeroValidationError("Line amount must equal quantity x unit amount");
+    return sum + lineCents;
+  }, 0);
+};
+// The tax Xero holds on each line of a stored (serialised) document: a sent
+// TaxAmount kept unless recalculating, else the line's own figure at its rate.
+const withLineTax = (document: Record<string, unknown>, recalculate: boolean): Record<string, unknown> => {
+  const lines = document.LineItems as Array<Record<string, unknown>> | undefined;
+  if (!lines) return document;
+  const inclusive = document.LineAmountTypes === LineAmountTypes.Inclusive;
+  return { ...document, LineItems: lines.map((line) => {
+    if (!inclusive) return { ...line, TaxAmount: 0 };
+    if (line.TaxType === undefined) return line;
+    const rate = XERO_FAKE_TAX_RATES[String(line.TaxType)];
+    if (rate === undefined) throw new XeroValidationError(`TaxType code '${String(line.TaxType)}' does not exist or cannot be used for this type of transaction`);
+    if (line.TaxAmount !== undefined && !recalculate) return line;
+    const lineCents = Math.round(Number(line.Quantity) * cents(line.UnitAmount));
+    // round-half-up(|line| × rate / (10000 + rate)), signed; exact in integers at these magnitudes.
+    const divisor = 10_000 + rate;
+    const taxCents = Math.sign(lineCents) * Math.floor((2 * Math.abs(lineCents) * rate + divisor) / (2 * divisor));
+    return { ...line, TaxAmount: taxCents / 100 };
+  }) };
+};
+
 export function xeroTransport(fake: XeroFake) {
   let sequence = 0;
   const key = (value?: string) => value ?? `transport:${++sequence}`;
@@ -90,47 +132,6 @@ export function xeroTransport(fake: XeroFake) {
       throw reject(lostReply);
     }
     return { response: { statusCode: 200, headers: {} }, body: ObjectSerializer.deserialize(built, model) } as T;
-  };
-  const cents = (amount: unknown) => {
-    const value = providerAmountToCents(amount);
-    if (value === null) throw new XeroValidationError("Missing or invalid amount");
-    return value;
-  };
-  // Xero's total of an Inclusive or NoTax document: each line's quantity x unit
-  // amount, rounded to the cent. Anything that would move the total off that sum
-  // (Exclusive tax, discounts, a bare lineAmount) is refused rather than ignored.
-  const linesTotalCents = (document: { lineAmountTypes?: LineAmountTypes; lineItems?: LineItem[] }) => {
-    const types = document.lineAmountTypes;
-    if (types !== LineAmountTypes.Inclusive && types !== LineAmountTypes.NoTax) {
-      throw new Error(`The Xero test transport models Inclusive and NoTax documents only, not ${String(types ?? "the Exclusive default")}`);
-    }
-    return (document.lineItems ?? []).reduce((sum, line) => {
-      if (line.discountRate != null || line.discountAmount != null) throw new Error("The Xero test transport does not model line discounts");
-      const unitCents = providerAmountToCents(line.unitAmount);
-      if (unitCents === null || line.quantity == null) throw new Error("The Xero test transport models lines with a quantity and unit amount only");
-      const lineCents = Math.round(line.quantity * unitCents);
-      if (line.lineAmount != null && providerAmountToCents(line.lineAmount) !== lineCents) throw new XeroValidationError("Line amount must equal quantity x unit amount");
-      return sum + lineCents;
-    }, 0);
-  };
-  // The tax Xero holds on each line of a stored (serialised) document: a sent
-  // TaxAmount kept unless recalculating, else the line's own figure at its rate.
-  const withLineTax = (document: Record<string, unknown>, recalculate: boolean): Record<string, unknown> => {
-    const lines = document.LineItems as Array<Record<string, unknown>> | undefined;
-    if (!lines) return document;
-    const inclusive = document.LineAmountTypes === LineAmountTypes.Inclusive;
-    return { ...document, LineItems: lines.map((line) => {
-      if (!inclusive) return { ...line, TaxAmount: 0 };
-      if (line.TaxType === undefined) return line;
-      const rate = XERO_FAKE_TAX_RATES[String(line.TaxType)];
-      if (rate === undefined) throw new XeroValidationError(`TaxType code '${String(line.TaxType)}' does not exist or cannot be used for this type of transaction`);
-      if (line.TaxAmount !== undefined && !recalculate) return line;
-      const lineCents = Math.round(Number(line.Quantity) * cents(line.UnitAmount));
-      // round-half-up(|line| × rate / (10000 + rate)), signed; exact in integers at these magnitudes.
-      const divisor = 10_000 + rate;
-      const taxCents = Math.sign(lineCents) * Math.floor((2 * Math.abs(lineCents) * rate + divisor) / (2 * divisor));
-      return { ...line, TaxAmount: taxCents / 100 };
-    }) };
   };
   const takeRecalculate = () => { const value = recalculateTax; recalculateTax = false; return value; };
   const one = <T>(items: T[] | undefined): T => {
