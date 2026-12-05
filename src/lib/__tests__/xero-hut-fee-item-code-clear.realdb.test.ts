@@ -94,12 +94,16 @@ const save = (hutFees: Record<string, { itemCode: string } | null>) =>
     }),
   );
 
-async function auditDetails() {
+/** The cleared cells each of the officer's save audit rows lists, flat. */
+async function auditedClears() {
   const rows = await prisma.auditLog.findMany({
     where: { memberId: OFFICER_ID, action: "xero_item_code_mappings_updated" },
-    select: { details: true },
+    select: { metadata: true },
   });
-  return rows.map((row) => JSON.parse(row.details ?? "{}") as { clearedHutFeeCells?: string[] });
+  return rows.map((row) => {
+    const { clearedHutFeeCells } = row.metadata as { clearedHutFeeCells: Record<string, string[]> };
+    return Object.values(clearedHutFeeCells).flat().sort();
+  });
 }
 
 (RUN ? describe : describe.skip)(
@@ -155,7 +159,7 @@ async function auditDetails() {
       expect(res.status).toBe(200);
       expect(await storedCells()).toEqual(["SUMMER/FLAT=HUT-SUMMER"]);
       expect(await loadForm()).toEqual({ [SUMMER_FLAT]: { itemCode: "HUT-SUMMER" } });
-      expect(await auditDetails()).toEqual([expect.objectContaining({ clearedHutFeeCells: [WINTER_ADULT] })]);
+      expect(await auditedClears()).toEqual([[WINTER_ADULT]]);
     });
 
     it("Clear all and save deletes every loaded cell, and the reload is empty", async () => {
@@ -166,8 +170,7 @@ async function auditDetails() {
       expect(res.status).toBe(200);
       expect(await storedCells()).toEqual([]);
       expect(await loadForm()).toEqual({});
-      const [details] = await auditDetails();
-      expect([...(details?.clearedHutFeeCells ?? [])].sort()).toEqual([SUMMER_FLAT, WINTER_ADULT].sort());
+      expect(await auditedClears()).toEqual([[SUMMER_FLAT, WINTER_ADULT].sort()]);
     });
 
     it("a cell the body leaves out is kept: only an explicit null deletes", async () => {
@@ -175,7 +178,7 @@ async function auditDetails() {
 
       expect(res.status).toBe(200);
       expect(await storedCells()).toEqual(["SUMMER/FLAT=HUT-SUMMER", "WINTER/ADULT=HUT-WINTER-2"]);
-      expect(await auditDetails()).toEqual([expect.objectContaining({ clearedHutFeeCells: [] })]);
+      expect(await auditedClears()).toEqual([[]]);
     });
 
     it("the delete and its audit row are one transaction: a failed audit write keeps the cell", async () => {
@@ -185,7 +188,7 @@ async function auditDetails() {
 
       expect(res.status).toBe(500);
       expect(await storedCells()).toEqual(["SUMMER/FLAT=HUT-SUMMER", "WINTER/ADULT=HUT-WINTER"]);
-      expect(await auditDetails()).toEqual([]);
+      expect(await auditedClears()).toEqual([]);
     });
   },
 );

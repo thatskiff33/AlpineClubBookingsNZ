@@ -178,8 +178,9 @@ export async function PUT(request: NextRequest) {
     await prisma.$transaction(
       async (tx) => {
         // The cells whose stored code (or joining-fee row) this save removed,
-        // for the audit row (#5707).
-        const clearedHutFeeCells: string[] = [];
+        // for the audit row (#5707). Hut-fee cells are listed per membership
+        // type, because the audit writer cuts one long list short.
+        const clearedHutFeeCells = new Map<string, string[]>();
         const clearedJoiningFeeCategories: string[] = [];
 
         // Hut-fee writes. Tiered cells upsert on the composite unique; the flat
@@ -192,7 +193,7 @@ export async function PUT(request: NextRequest) {
             const { count } = await tx.xeroItemCodeMapping.deleteMany({
               where: { category: "HUT_FEE", membershipTypeId, seasonType, ageTier },
             });
-            if (count > 0) clearedHutFeeCells.push(compositeKey);
+            if (count > 0) clearedHutFeeCells.set(membershipTypeId, [...(clearedHutFeeCells.get(membershipTypeId) ?? []), compositeKey]);
           } else if (ageTier !== null) {
             await tx.xeroItemCodeMapping.upsert({
               where: {
@@ -289,7 +290,9 @@ export async function PUT(request: NextRequest) {
             action: "xero_item_code_mappings_updated",
             category: "xero",
             memberId: session.user.id,
-            details: JSON.stringify({ hutFees, entranceFees, clearedHutFeeCells, clearedJoiningFeeCategories }),
+            details: JSON.stringify({ hutFees, entranceFees }),
+            // In `metadata`: `details` is short, and a whole grid's cells would be dropped from it.
+            metadata: { clearedHutFeeCells: Object.fromEntries(clearedHutFeeCells), clearedJoiningFeeCategories },
           },
           tx,
         );

@@ -580,11 +580,39 @@ describe("Xero item-code mappings route", () => {
     expect(createAuditLog).toHaveBeenCalledTimes(1);
     const [audit, auditClient] = vi.mocked(createAuditLog).mock.calls[0];
     expect(auditClient).toBe(transactionClient);
-    expect(JSON.parse(audit.details as string)).toEqual({
-      ...body,
-      clearedHutFeeCells: [`${FULL_TYPE.id}_WINTER_ADULT`],
+    expect(JSON.parse(audit.details as string)).toEqual(body);
+    expect(audit.metadata).toEqual({
+      clearedHutFeeCells: { [FULL_TYPE.id]: [`${FULL_TYPE.id}_WINTER_ADULT`] },
       clearedJoiningFeeCategories: ["YOUTH", "ADULT"],
     });
+  });
+
+  it("PUT records every cell of a whole grid cleared at once: the audit writer stores the list uncut (#5707)", async () => {
+    // Seven tiered types, both seasons: 56 cells, more than the writer keeps
+    // of one list and far more text than the `details` column holds.
+    const typeIds = Array.from({ length: 7 }, (_, n) => `cmtypeaaaaaaaaaaaaaaaaaa${n}`);
+    const cleared = Object.fromEntries(
+      typeIds.map((typeId) => [
+        typeId,
+        ["WINTER", "SUMMER"].flatMap((season) =>
+          ["INFANT", "CHILD", "YOUTH", "ADULT"].map((tier) => `${typeId}_${season}_${tier}`),
+        ),
+      ]),
+    );
+    // The real writer, on a client that keeps what it would store.
+    const realAudit = await vi.importActual<typeof import("@/lib/audit")>("@/lib/audit");
+    let storedRow: { metadata?: unknown } = {};
+    const auditClient = { auditLog: { create: async (args: { data: { metadata?: unknown } }) => void (storedRow = args.data) } };
+    vi.mocked(createAuditLog).mockImplementationOnce((params) =>
+      realAudit.createAuditLog(params, auditClient as unknown as Parameters<typeof realAudit.createAuditLog>[1]),
+    );
+
+    const res = await putItemCodeMappings(
+      makePutRequest({ hutFees: Object.fromEntries(Object.values(cleared).flat().map((cell) => [cell, null])) }),
+    );
+
+    expect(res.status).toBe(200);
+    expect(storedRow.metadata).toEqual({ clearedHutFeeCells: cleared, clearedJoiningFeeCategories: [] });
   });
 
   it("PUT accepts a clear for a type that is gone or no longer carries hut fees: nothing to refuse (#5707)", async () => {
@@ -603,8 +631,8 @@ describe("Xero item-code mappings route", () => {
     expect(mockPrisma.membershipType.findMany).not.toHaveBeenCalled();
     expect(mockPrisma.xeroItemCodeMapping.deleteMany).toHaveBeenCalledTimes(2);
     const [audit] = vi.mocked(createAuditLog).mock.calls[0];
-    expect(JSON.parse(audit.details as string)).toMatchObject({
-      clearedHutFeeCells: [`${BLOCKED_TYPE.id}_WINTER_ADULT`],
+    expect(audit.metadata).toMatchObject({
+      clearedHutFeeCells: { [BLOCKED_TYPE.id]: [`${BLOCKED_TYPE.id}_WINTER_ADULT`] },
     });
   });
 
@@ -615,10 +643,7 @@ describe("Xero item-code mappings route", () => {
 
     expect(res.status).toBe(200);
     const [audit] = vi.mocked(createAuditLog).mock.calls[0];
-    expect(JSON.parse(audit.details as string)).toMatchObject({
-      clearedHutFeeCells: [],
-      clearedJoiningFeeCategories: [],
-    });
+    expect(audit.metadata).toEqual({ clearedHutFeeCells: {}, clearedJoiningFeeCategories: [] });
   });
 
   it("PUT accepts hut fees for the built-in NON_MEMBER type (the non-member rate holder)", async () => {
