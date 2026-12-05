@@ -34,15 +34,18 @@ export function lineTaxAmountsMatch(a: ReadonlyArray<LineItem>, b: ReadonlyArray
 }
 
 /**
- * #5473: whether an earlier attempt under the same idempotency key sent other
- * line tax than this one. Xero answers a replayed create with the document the
- * first request raised, so its reply may then hold that attempt's tax, not this
- * one's. The one test both the safeguard (which then records no mismatch) and a
- * slice document's manifest (which then records the earlier attempt's lines)
- * apply.
+ * #5473: whether an earlier attempt under the same idempotency key, one that may
+ * have raised the document (`readEarlierSentLines`), billed what this attempt
+ * bills and sent other line tax. Xero answers a replayed create with the
+ * document the first request raised, so its reply may then hold that attempt's
+ * tax, not this one's. An earlier attempt billing another total (a restated
+ * amount) is another document and never explains this reply. The one test both
+ * the safeguard (which then records no mismatch) and a slice document's
+ * manifest (which then records the earlier attempt's lines) apply.
  */
 export function earlierAttemptSentOtherLineTax(earlierSent: ReadonlyArray<ReadonlyArray<LineItem>>, sent: ReadonlyArray<LineItem>): boolean {
-  return earlierSent.some((earlier) => !lineTaxAmountsMatch(earlier, sent));
+  const sentCents = invoiceLineItemsTotalCents(sent);
+  return earlierSent.some((earlier) => invoiceLineItemsTotalCents(earlier) === sentCents && !lineTaxAmountsMatch(earlier, sent));
 }
 
 /** Whether Xero's reply carries the lines sent, each billing the same cents. */

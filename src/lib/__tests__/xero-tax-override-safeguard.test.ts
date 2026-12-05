@@ -93,19 +93,27 @@ describe("the pause", () => {
 describe("readEarlierSentLines (#5473)", () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it("reads each earlier request's invoice or credit-note lines under the key, newest first", async () => {
+  it("reads each earlier request's invoice or credit-note lines under the key, newest first, from attempts Xero may have raised", async () => {
     mocks.prisma.xeroSyncOperation.findMany.mockResolvedValueOnce([
-      { requestPayload: { creditNotes: [{ lineItems: [line(90, 11.73)] }] } },
-      { requestPayload: { invoices: [{ lineItems: [line(40)] }] } },
-      { requestPayload: { queueType: "MODIFICATION_CREDIT_NOTE" } },
+      { requestPayload: { creditNotes: [{ lineItems: [line(90, 11.73)] }] }, responsePayload: { creditNotes: [{ creditNoteID: "cn-1" }] }, xeroObjectId: null },
+      { requestPayload: { invoices: [{ lineItems: [line(40)] }] }, responsePayload: null, xeroObjectId: "inv-1" },
+      { requestPayload: { queueType: "MODIFICATION_CREDIT_NOTE" }, responsePayload: null, xeroObjectId: "cn-2" },
     ]);
     await expect(readEarlierSentLines("key-1")).resolves.toEqual([[line(90, 11.73)], [line(40)]]);
     expect(mocks.prisma.xeroSyncOperation.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { idempotencyKey: "key-1" }, orderBy: { createdAt: "desc" } }));
   });
 
-  it("answers a read failure with one request nothing matches, so no reply is compared", async () => {
+  it("leaves out an attempt refused or lost before Xero named a document (#5473 review)", async () => {
+    mocks.prisma.xeroSyncOperation.findMany.mockResolvedValueOnce([
+      { requestPayload: { invoices: [{ lineItems: [line(40)] }] }, responsePayload: { statusCode: 429, body: "rate limited" }, xeroObjectId: null },
+      { requestPayload: { invoices: [{ lineItems: [line(40)] }] }, responsePayload: null, xeroObjectId: null },
+    ]);
+    await expect(readEarlierSentLines("key-1")).resolves.toEqual([]);
+  });
+
+  it("answers a read failure with no earlier attempt, so the reply is compared as on a first send", async () => {
     mocks.prisma.xeroSyncOperation.findMany.mockRejectedValueOnce(new Error("database down"));
-    await expect(readEarlierSentLines("key-1")).resolves.toEqual([[]]);
+    await expect(readEarlierSentLines("key-1")).resolves.toEqual([]);
   });
 });
 
@@ -147,6 +155,9 @@ describe("recordXeroTaxOverrideMismatch", () => {
     // An earlier attempt that sent the same tax is this request's twin: its reply is compared.
     await recordXeroTaxOverrideMismatch({ ...input, earlierSent: [[line(80, 10.44)]] });
     expect(mocks.tx.xeroTaxOverrideMismatch.create).toHaveBeenCalledTimes(1);
+    // One that billed another total (a restated amount) is another document: compared too.
+    await recordXeroTaxOverrideMismatch({ ...input, xeroSyncOperationId: "op_3", earlierSent: [[line(60)]] });
+    expect(mocks.tx.xeroTaxOverrideMismatch.create).toHaveBeenCalledTimes(2);
   });
 
   it("treats a second record for the same operation as already done, and never throws", async () => {

@@ -4,7 +4,7 @@ import { buildStructuredAuditLogCreateArgs } from "@/lib/audit";
 import logger from "@/lib/logger";
 import type { XeroTaxOverrides } from "@/lib/member-money";
 import { prisma } from "@/lib/prisma";
-import { storedCreditNoteRequestLines, storedInvoiceRequestLines } from "@/lib/xero-json";
+import { responseNamesXeroDocument, storedCreditNoteRequestLines, storedInvoiceRequestLines } from "@/lib/xero-json";
 import { xeroTaxOverrideDocumentLabel, type XeroTaxOverrideDocumentRole } from "@/lib/xero-tax-override-document";
 import { isPrismaKnownUniqueConstraintError } from "@/lib/prisma-known-errors";
 import {
@@ -96,29 +96,32 @@ function asTaxOverrideRole(role: MemberMoneyExportDocumentRole | null): XeroTaxO
 }
 
 /**
- * #5208, #5473: the lines every earlier attempt under a document's idempotency
+ * #5208, #5473: the lines each earlier attempt under a document's idempotency
  * key stored (`invoices[0]` or `creditNotes[0]` of its request), newest first,
- * read before this attempt stores its own. An operation that failed after its
- * request reached Xero leaves its key to the next, and Xero answers a replay
- * with the document the first request raised. A read failure is "unknown": one
- * entry no request matches, so the reply is not compared and no replay is
- * claimed.
+ * read before this attempt stores its own. Xero answers a replayed create with
+ * the document the first request raised, so only an attempt that shows Xero
+ * may have raised one counts: its operation holds the document's id, or its
+ * stored response names one (#5473 review). An attempt refused or lost before
+ * that is not an earlier document, so a difference in Xero's reply is compared
+ * as on a first send. A read failure is logged and reads as no earlier attempt,
+ * the same comparison: the pause can then trip on a replay, never miss a change.
  */
 export async function readEarlierSentLines(idempotencyKey: string): Promise<LineItem[][]> {
   try {
     const operations = await prisma.xeroSyncOperation.findMany({
       where: { idempotencyKey },
-      select: { requestPayload: true },
+      select: { requestPayload: true, responsePayload: true, xeroObjectId: true },
       orderBy: { createdAt: "desc" },
       take: 20,
     });
-    return operations.flatMap(({ requestPayload }) => {
+    return operations.flatMap(({ requestPayload, responsePayload, xeroObjectId }) => {
+      if (!xeroObjectId && !responseNamesXeroDocument(responsePayload)) return [];
       const lines = storedInvoiceRequestLines(requestPayload).storedLines ?? storedCreditNoteRequestLines(requestPayload);
       return lines ? [lines] : [];
     });
   } catch (error) {
     logger.error({ err: error, idempotencyKey }, "Could not read the earlier requests under a Xero document's key");
-    return [[]];
+    return [];
   }
 }
 

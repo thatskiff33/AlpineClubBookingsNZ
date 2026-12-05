@@ -267,17 +267,63 @@ async function cleanup(): Promise<void> {
     expect(await openMismatches()).toHaveLength(1);
   });
 
+  const F = `${PREFIX}f`;
+
+  it("(f) an attempt that created nothing never hides Xero changing the GST on the resend: one mismatch per kind, and the pause (#5473 review)", async () => {
+    // Still paused by (e): F's first attempts go without line tax, and Xero refuses each before writing anything.
+    await bindBooking(F);
+    await sendInvoice(F);
+    await editUp(F);
+    await editDown(F);
+    const refusal = { statusCode: 400, body: { ErrorNumber: 10, Type: "ValidationException", Message: "A validation exception occurred" } };
+    session.failBeforeApply("createInvoices", refusal);
+    await expect(sendSupplementary(F)).rejects.toBeDefined();
+    session.failBeforeApply("createCreditNotes", refusal);
+    await expect(sendNote(F)).rejects.toBeDefined();
+    expect((await sentLines(supplementaryKey(F))).every((line) => line.taxAmount === undefined || line.taxAmount === null)).toBe(true);
+
+    const resume = async () => {
+      await safeguard.clearXeroTaxOverridePause(names.officerId, (await openMismatches()).map((row) => row.id), "checked in Xero");
+      await expect(safeguard.readXeroTaxOverridePause()).resolves.toBe("ON");
+    };
+    await resume();
+    vi.setSystemTime(new Date(Date.now() + 60_000));
+    session.recalculateTaxNext();
+    const supplementaryId = await sendSupplementary(F);
+    expect(sum(lineTax(await sentLines(supplementaryKey(F))))).toBe(521);
+    expect(sum(lineTax((await readBackDocument("INVOICE", supplementaryId)).lineItems))).toBe(522);
+    expect(await openMismatches()).toEqual([expect.objectContaining({ bookingId: F, documentRole: "SUPPLEMENTARY_BOOKING_INVOICE", providerInvoiceId: supplementaryId })]);
+    await expect(safeguard.readXeroTaxOverridePause()).resolves.toBe("PAUSED");
+    expect(await readManifest(prisma, "SUPPLEMENTARY_BOOKING_INVOICE", supplementaryId)).toMatchObject({ outcome: "CONFLICT", reason: "TAX_CENTS", coverage: [] });
+
+    await resume();
+    session.recalculateTaxNext();
+    const noteId = await sendNote(F);
+    expect(await openMismatches()).toEqual([expect.objectContaining({ bookingId: F, documentRole: "MODIFICATION_CREDIT_NOTE", providerInvoiceId: noteId })]);
+    expect(await readManifest(prisma, "MODIFICATION_CREDIT_NOTE", noteId)).toMatchObject({ outcome: "CONFLICT", reason: "TAX_CENTS", coverage: [] });
+    await expect(safeguard.readXeroTaxOverridePause()).resolves.toBe("PAUSED");
+  });
+
   const D = `${PREFIX}d`;
 
-  it("(c) a document first sent while paused, its reply lost, is recorded from that attempt's lines once resent with the overrides on, and does not pause", async () => {
+  it("(c) a document first sent while paused, whose operation names what Xero raised, is recorded from that attempt's lines once resent with the overrides on, and does not pause", async () => {
+    // Paused since (f). Each create lands in Xero; the reply is lost.
     await bindBooking(D);
     await sendInvoice(D);
     await editUp(D);
     await editDown(D);
+    const before = fake.snapshot();
     session.failAfterApply("createInvoices", { statusCode: 400, body: { Message: "reply lost" } });
     await expect(sendSupplementary(D)).rejects.toBeDefined();
     session.failAfterApply("createCreditNotes", { statusCode: 400, body: { Message: "reply lost" } });
     await expect(sendNote(D)).rejects.toBeDefined();
+    // The operation then records the document Xero raised, as one that read it back does: only
+    // then may Xero's later reply be that attempt's document (`readEarlierSentLines`).
+    const after = fake.snapshot();
+    const raisedInvoice = after.invoices.find((invoice) => !before.invoices.some((old) => old.invoiceID === invoice.invoiceID))!.invoiceID;
+    const raisedNote = after.creditNotes.find((note) => !before.creditNotes.some((old) => old.creditNoteID === note.creditNoteID))!.creditNoteID;
+    await prisma.xeroSyncOperation.updateMany({ where: { idempotencyKey: supplementaryKey(D) }, data: { responsePayload: { invoices: [{ invoiceID: raisedInvoice }] } } });
+    await prisma.xeroSyncOperation.updateMany({ where: { idempotencyKey: noteKey(D) }, data: { responsePayload: { creditNotes: [{ creditNoteID: raisedNote }] } } });
 
     const open = await openMismatches();
     await safeguard.clearXeroTaxOverridePause(names.officerId, open.map((row) => row.id), "checked in Xero");
@@ -287,6 +333,7 @@ async function cleanup(): Promise<void> {
     const supplementaryId = await sendSupplementary(D);
     const noteId = await sendNote(D);
     // This attempt sent the journal's tax; Xero answered with the paused attempt's document and its own tax.
+    expect([supplementaryId, noteId]).toEqual([raisedInvoice, raisedNote]);
     expect(sum(lineTax(await sentLines(supplementaryKey(D))))).toBe(521);
     expect(sum(lineTax((await readBackDocument("INVOICE", supplementaryId)).lineItems))).toBe(522);
     expect(sum(lineTax(await sentLines(noteKey(D))))).toBe(1173);
