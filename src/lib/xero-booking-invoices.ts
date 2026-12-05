@@ -77,6 +77,7 @@ import {
 } from "./xero-invoice-helpers";
 import { providerAmountToCents } from "@/lib/money-provider-amount";
 import { handBackWaitingInvoiceRun, readWaitingInvoiceOutcome } from "@/lib/xero-booking-invoice-wait";
+import { primaryInvoicePaymentLinks, replayedPrimaryInvoicePaymentLinks } from "@/lib/xero-primary-invoice-payment-link";
 import { buildXeroBookingInvoiceCorrelationKey } from "@/lib/xero-booking-invoice-key";
 import { storedXeroInvoiceSendOutcome, type XeroInvoiceEmailFailureCause } from "@/lib/xero-booking-invoice-outcome";
 import {
@@ -340,6 +341,7 @@ export async function createXeroInvoiceForBooking(
       await completeXeroSyncOperation(options.syncOperation, {
         status: "SUCCEEDED",
         responsePayload: waited ?? (storedPayment === undefined ? undefined : {
+          // Keep the original Xero response: later receipt retries read its amount. A receipt-derived link can carry fallback cents, not the cash sent.
           payment: storedPayment,
           skipped: true,
           reason: "Invoice already exists for this payment; link re-asserted.",
@@ -348,6 +350,8 @@ export async function createXeroInvoiceForBooking(
         xeroObjectId: booking.payment.xeroInvoiceId,
         xeroObjectNumber: booking.payment.xeroInvoiceNumber ?? null,
         xeroObjectUrl: buildXeroInvoiceUrl(booking.payment.xeroInvoiceId),
+        // #5721: the card payment the raising run recorded (its row, else its capture receipt; never asked of Xero), create-only.
+        extraLinks: await replayedPrimaryInvoicePaymentLinks(booking.payment, booking.payment.xeroInvoiceId, storedPayment),
       });
     }
     return booking.payment.xeroInvoiceId;
@@ -1225,22 +1229,7 @@ export async function createXeroInvoiceForBooking(
           xeroObjectUrl: buildXeroInvoiceUrl(createdInvoice.invoiceID),
           role: "PRIMARY_INVOICE",
         },
-        ...(paymentResponseBody?.paymentID
-          ? [
-              {
-                localModel: "Payment",
-                localId: booking.payment.id,
-                xeroObjectType: "PAYMENT",
-                xeroObjectId: paymentResponseBody.paymentID,
-                xeroObjectNumber: paymentResponseBody.invoiceNumber ?? null,
-                role: "INVOICE_PAYMENT",
-                metadata: {
-                  invoiceId: createdInvoice.invoiceID,
-                  amount: paymentResponseBody.amount ?? booking.payment.amountCents / 100,
-                },
-              },
-            ]
-          : []),
+        ...primaryInvoicePaymentLinks(booking.payment, createdInvoice.invoiceID, paymentResponseBody),
       ],
     });
     await recordPrimaryInvoicePaymentReceipt(paymentReceipt); // its capture receipt, once the operation is closed

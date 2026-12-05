@@ -1222,7 +1222,21 @@ note.
    with no queued request to leave, the row is failed instead. The exception is
    a booking invoice refused at its applied-credit allocation: it is given back
    with the invoice already raised, and the replay reuses that invoice through
-   `Payment.xeroInvoiceId` rather than raising another (#5368).
+   `Payment.xeroInvoiceId` rather than raising another (#5368). It sends no
+   second card payment either, and asks Xero for nothing: it writes the
+   `INVOICE_PAYMENT` link for the card payment the first run recorded, through
+   the completion's links, create-only, so a link already recorded for that
+   payment (the inbound sync's, or one it retired) keeps its metadata and
+   activity. The payment comes from the row when the give-back kept it there,
+   else from the capture receipt's manifest under the payment's one key: an
+   allocation Xero refuses for good leaves the row FAILED, and the outbox's own
+   failure write replaces the handler's stored payment with the error, so the
+   officer's Retry reads the manifest. A payment recorded against another
+   invoice (the pointer cleared and the invoice raised again) is not linked.
+   Limit: where neither holds the payment (the manifest's own write failed, or
+   the run could not tell which capture paid), no link is written and the
+   inbound invoice sync derives it from the invoice's `PRIMARY_INVOICE` link
+   when Xero next reports the invoice (#5721).
 
    **What a PENDING outbox row holds (#5228, `INV-INT-041`).** The outbox
    claims a PENDING row from its `queueType` column and sends what
