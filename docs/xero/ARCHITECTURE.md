@@ -2259,6 +2259,18 @@ with its reversal voided in Xero the notes read $190 ($80 failed + $80 bank +
 $30), the cap holds the $110 returned. A recount racing a note's void (#4288)
 can only raise a card as far as Stripe's refunds back it.
 
+**One floor alert per payment per recount (#5714).** A recount can decide one
+payment more than once: its retry, or the spill pass after an anchor whose
+figure moves that payment's share. It sends that payment's floor alerts once,
+those of its last decision, and none if the last decision found nothing
+wrong (`sendLastDecisionFloorAlerts`). **The limit:** the club format is read
+when the alerts are sent, at the end of the recount. A failure to read it is
+logged and that attempt's alerts are dropped while the recount succeeds;
+before #5714 the recount read it at the start, so the failure failed the
+event and it was retried. The held-alert sender (`withHeldFloorAlerts`)
+already behaves this way, and a later sync of the note decides the payment
+again.
+
 Pinned by `xero-credit-note-repairs.test.ts`,
 `card-recount-earlier-edit-note.realdb.test.ts`,
 `xero-shared-note-counted-once.realdb.test.ts`,

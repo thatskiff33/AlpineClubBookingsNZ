@@ -131,6 +131,13 @@ export type DecidedFloorAlerts = Pick<XeroRefundedColumns, "floorAlert" | "cardF
  * which read what the earlier ones left. A last decision with no alert sends
  * none. Sent outside any transaction; a failure to send is logged, never
  * thrown, so it cannot mask the recount's own error.
+ *
+ * The limit: the club format is read here, when the alerts are sent at the
+ * end of the recount. A failure to read it is logged and that attempt's
+ * alerts are dropped while the recount itself succeeds; before #5714 the
+ * recount read it at the start, so the failure failed the event and it was
+ * retried. This is how the held-alert sender (`withHeldFloorAlerts`) already
+ * behaves, and a later sync of the note decides the payment again.
  */
 export async function sendLastDecisionFloorAlerts(decisions: readonly DecidedFloorAlerts[]): Promise<void> {
   const last = lastPerPayment(decisions).filter((decision) => decision.floorAlert || decision.cardFloorAlert);
