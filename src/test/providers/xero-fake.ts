@@ -1,3 +1,5 @@
+import { CLUB_CURRENCY_FALLBACK } from "@/lib/club-format";
+
 import { createReplayWriter } from "./replay-write";
 
 /** Stateful, cent-based subset of Xero Accounting. No transport or credentials. */
@@ -221,7 +223,7 @@ export class XeroFake {
       this.cashCredits.set(cashCredit.cashCreditID, cashCredit);
       const transaction: BankTransaction = {
         bankTransactionID: `${this.idPrefix}bank-transaction-${this.bankTransactions.size + 1}`, overpaymentID: cashCredit.cashCreditID,
-        contactID, bankAccountCode, date, reference, totalCents, status: "AUTHORISED", isReconciled: false, currencyCode: "NZD",
+        contactID, bankAccountCode, date, reference, totalCents, status: "AUTHORISED", isReconciled: false, currencyCode: CLUB_CURRENCY_FALLBACK,
       };
       this.bankTransactions.set(transaction.bankTransactionID, transaction);
       return transaction;

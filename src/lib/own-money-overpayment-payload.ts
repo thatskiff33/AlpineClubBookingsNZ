@@ -14,6 +14,7 @@
  */
 import type { OwnMoneyReceiptAccount } from "@prisma/client";
 import { isOwnMoneyReceiptAccount } from "@/lib/admin-credit-grant-account";
+import { isDateOnlyString } from "@/lib/date-only";
 import { asRecord, readNumber, readString } from "@/lib/xero-json";
 
 export const XERO_OUTBOX_OWN_MONEY_OVERPAYMENT_TYPE = "OWN_MONEY_OVERPAYMENT" as const;
@@ -69,7 +70,7 @@ export function readOwnMoneyOverpaymentPayload(value: unknown): OwnMoneyOverpaym
   if (receiptGeneration !== undefined && (typeof receiptGeneration !== "number" || !Number.isSafeInteger(receiptGeneration) || receiptGeneration < 1)) return null;
   if (!memberCreditId || amountCents === null || !Number.isSafeInteger(amountCents) || amountCents <= 0) return null;
   if (!isOwnMoneyReceiptAccount(payload.receiptAccount) || !bankAccountCode) return null;
-  if (!receivedOn || !/^\d{4}-\d{2}-\d{2}$/.test(receivedOn)) return null;
+  if (!receivedOn || !isDateOnlyString(receivedOn)) return null;
   return buildOwnMoneyOverpaymentPayload({
     memberCreditId,
     amountCents,

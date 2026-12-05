@@ -34,11 +34,14 @@ export async function writeNotelessCreditDeduction(
   input: { memberId: string; amountCents: number; description: string; approvedById: string; approvalRequestId?: string; requestedById?: string; retiredAt?: Date },
 ): Promise<MemberCredit> {
   if (!Number.isSafeInteger(input.amountCents) || input.amountCents >= 0) throw new MemberCreditValidationError("Only deductions can be written.");
+  // Settled before the write so the payload carries no conditional: INV-MONEY-035's
+  // scan exempts only an ADMIN_ADJUSTMENT create whose payload cannot branch.
+  const outsideSpendConvergedAt = input.retiredAt ?? null;
   return tx.memberCredit.create({ data: {
     memberId: input.memberId, amountCents: input.amountCents, description: input.description,
     type: CreditType.ADMIN_ADJUSTMENT, approvedById: input.approvedById,
     requestedById: input.requestedById, approvalRequestId: input.approvalRequestId,
-    outsideSpendConvergedAt: input.retiredAt,
+    outsideSpendConvergedAt,
   } });
 }
 

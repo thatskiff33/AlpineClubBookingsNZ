@@ -15,7 +15,7 @@ describe("the own-money receipt payload", () => {
 
   it("refuses a payload it cannot send as approved: no lot, bad cents, an unknown account, no code or a bad date", () => {
     for (const broken of [
-      { memberCreditId: "" }, { amountCents: 0 }, { amountCents: 12.5 }, { receiptAccount: "GOODWILL" }, { bankAccountCode: "" }, { receivedOn: "1 July 2026" }, { queueType: "ADMIN_GRANT_CREDIT_NOTE" },
+      { memberCreditId: "" }, { amountCents: 0 }, { amountCents: 12.5 }, { receiptAccount: "GOODWILL" }, { bankAccountCode: "" }, { receivedOn: "1 July 2026" }, { receivedOn: "2026-02-30" }, { queueType: "ADMIN_GRANT_CREDIT_NOTE" },
     ]) {
       expect(readOwnMoneyOverpaymentPayload({ ...stored, ...broken })).toBeNull();
     }
