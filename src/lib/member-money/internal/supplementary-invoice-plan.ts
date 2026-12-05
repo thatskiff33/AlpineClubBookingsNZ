@@ -2,7 +2,7 @@ import type { LineItem } from "xero-node";
 import type { MemberMoneyExportConflictReason } from "@prisma/client";
 import { modificationChangeFeeKey } from "../../booking-ledger-posting-keys";
 import { invoiceLineItemsTotalCents } from "../../xero-modification-line-items";
-import { billsTheSameLines, earlierAttemptSentOtherLineTax, lineTaxAmountsMatch, lineTaxMismatches } from "../../xero-line-tax-mismatches";
+import { billsTheSameLines, earlierAttemptSentOtherLineTax, lineTaxAmountsMatch, lineTaxMismatches, type EarlierXeroAttempt } from "../../xero-line-tax-mismatches";
 import type { XeroTaxRendering } from "../../xero-tax-rendering";
 import { bookingChargeIdentity } from "./booking-charges";
 import { componentKey, liveComponentGross, liveComponentSplit, movedComponents, type PostedRevenueLeg } from "./components";
@@ -260,6 +260,19 @@ export function coveredSliceDocument(
  * (`earlierAttemptSentOtherLineTax`) bills exactly what the reply bills, the
  * manifest is that attempt's: planned from its stored lines, never
  * re-allocated (`replan`, under no overrides), and frozen `EARLIER_ATTEMPT`.
+ * That needs evidence the reply is that attempt's document: the attempt is
+ * known to have raised one, or it sent line tax and the reply holds exactly
+ * that tax, or the reply bills other lines than this attempt sent.
+ *
+ * Without it (#5473 review) the two cannot be told apart: this attempt sent
+ * the journal's tax, the reply holds other tax, and the only earlier attempt
+ * that could explain it went without line tax and its outcome is unknown (a
+ * lost reply). Either that attempt raised the document and the tax is Xero's
+ * own, or this one did and Xero changed the tax sent. The safeguard does not
+ * pause on it (`INV-INT-041`); the manifest records a TAX_CENTS conflict, the
+ * lines sent and no coverage, so finance finds the document among the export
+ * conflicts, as `confirmBilledPrimaryInvoice` records a reply it cannot hold
+ * to the journal.
  *
  * Otherwise a re-plan whose lines carry other tax than was sent (the journal
  * moved in between) is TAX_CENTS; a reply billing other stay or fee cents is
@@ -272,24 +285,25 @@ export function confirmBilledSliceDocument(
   attempt: {
     sent: ReadonlyArray<LineItem>;
     billed: ReadonlyArray<LineItem>;
-    /** The lines each earlier attempt under the key stored, newest first (`readEarlierSentLines`). */
-    earlierSent: ReadonlyArray<ReadonlyArray<LineItem>>;
+    /** The earlier attempts under the key, newest first (`readEarlierXeroAttempts`). */
+    earlierAttempts: ReadonlyArray<EarlierXeroAttempt>;
     /** The same planner over other lines, under no overrides. */
     replan: (lines: LineItem[]) => SliceDocumentPlan;
   },
 ): SliceDocumentPlan {
-  const { sent, billed, earlierSent } = attempt;
-  const sentTaxed = sent.some((line) => line.taxAmount !== undefined && line.taxAmount !== null);
-  const sentHolds = billsTheSameLines(sent, billed) && lineTaxMismatches(sent, billed).length === 0;
-  if (!sentHolds || !sentTaxed) {
-    // Oldest first: Xero keeps the document the first request under the key raised.
-    const earlier = [...earlierSent].reverse().find((lines) =>
-      earlierAttemptSentOtherLineTax([lines], sent) && billsTheSameLines(lines, billed) && lineTaxMismatches(lines, billed).length === 0
-      && (!sentHolds || lines.some((line) => line.taxAmount !== undefined && line.taxAmount !== null)));
-    if (earlier) {
-      const replayed = attempt.replan([...earlier]);
-      return { ...replayed, frozenMapping: { ...replayed.frozenMapping, taxAllocation: "EARLIER_ATTEMPT" } };
-    }
+  const { sent, billed, earlierAttempts } = attempt;
+  const carriesTax = (lines: ReadonlyArray<LineItem>) => lines.some((line) => line.taxAmount !== undefined && line.taxAmount !== null);
+  const sentTaxed = carriesTax(sent);
+  const sentBilled = billsTheSameLines(sent, billed);
+  const sentHolds = sentBilled && lineTaxMismatches(sent, billed).length === 0;
+  // Oldest first: Xero keeps the document the first request under the key raised.
+  const explaining = sentHolds && sentTaxed ? [] : [...earlierAttempts].reverse().filter((earlier) =>
+    earlierAttemptSentOtherLineTax([earlier], sent) && billsTheSameLines(earlier.lines, billed) && lineTaxMismatches(earlier.lines, billed).length === 0
+    && (!sentHolds || carriesTax(earlier.lines)));
+  const replayed = explaining.find((earlier) => earlier.outcome === "RAISED" || carriesTax(earlier.lines) || !sentBilled || !sentTaxed);
+  if (replayed) {
+    const earlierPlan = attempt.replan([...replayed.lines]);
+    return { ...earlierPlan, frozenMapping: { ...earlierPlan.frozenMapping, taxAllocation: "EARLIER_ATTEMPT" } };
   }
   const conflict = (reason: MemberMoneyExportConflictReason, problem: string): SliceDocumentPlan => ({
     outcome: "CONFLICT",
@@ -304,6 +318,10 @@ export function confirmBilledSliceDocument(
   if (!lineTaxAmountsMatch(plan.lines, sent)) {
     return plan.outcome === "CONFLICT" ? conflict(plan.reason, plan.problem)
       : conflict("TAX_CENTS", "the journal's tax moved after the document was sent; the lines sent carry other tax than it now gives");
+  }
+  // Only an untaxed earlier attempt of unknown outcome is left to explain a reply holding other tax than was sent.
+  if (explaining.length > 0) {
+    return conflict("TAX_CENTS", "Xero holds other tax than the journal's tax sent, and an earlier attempt that sent no line tax may have raised the document; which of the two Xero answered with is unknown");
   }
   if (plan.outcome !== "COVERED") return plan;
   const billedOther = billedLinesConflict(sent, billed, { document: "document", expected: "sent" });

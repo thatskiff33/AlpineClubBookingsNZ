@@ -103,7 +103,7 @@ import {
 import { PRIMARY_INVOICE_NOTHING_LEFT_DUE_REASON } from "@/lib/xero-primary-invoice-fee-at-link";
 import { readBookingForPrimaryInvoice } from "@/lib/xero-primary-invoice-read";
 import { planPrimaryInvoiceManifest, recordPrimaryInvoiceManifest, recordPrimaryInvoiceUpdateManifest } from "@/lib/member-money/doors";
-import { readEarlierSentLines, readXeroTaxOverridePause, recordXeroTaxOverrideMismatch } from "@/lib/xero-tax-override-safeguard";
+import { readEarlierXeroAttempts, readXeroTaxOverridePause, recordXeroTaxOverrideMismatch } from "@/lib/xero-tax-override-safeguard";
 import { primaryInvoicePaymentKey, readStoredPrimaryInvoicePayment, recordPrimaryInvoicePaymentReceipt, recordStoredPrimaryInvoicePaymentReceipt } from "@/lib/capture-receipt-senders";
 import type { XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
 
@@ -572,7 +572,7 @@ export async function createXeroInvoiceForBooking(
   };
 
   // #5208: what earlier attempts under this key sent; Xero may answer this one with that attempt's invoice.
-  const earlierSentLines = await readEarlierSentLines(invoiceIdempotencyKey);
+  const earlierAttempts = await readEarlierXeroAttempts(invoiceIdempotencyKey);
   if (operationId) {
     await prisma.xeroSyncOperation.update({
       where: { id: operationId },
@@ -695,7 +695,7 @@ export async function createXeroInvoiceForBooking(
     }
     // #5208: Xero must keep the GST sent on each line; a difference pauses the overrides. Never throws.
     await recordXeroTaxOverrideMismatch({ xeroSyncOperationId: operationId!, bookingId, documentRole: "PRIMARY_BOOKING_INVOICE", providerInvoiceId: createdInvoice.invoiceID,
-      invoiceNumber: createdInvoice.invoiceNumber ?? null, documentKind: "CREATE", sent: lineItems, returned: createdInvoice.lineItems ?? [], earlierSent: earlierSentLines });
+      invoiceNumber: createdInvoice.invoiceNumber ?? null, documentKind: "CREATE", sent: lineItems, returned: createdInvoice.lineItems ?? [], earlierAttempts });
 
     // Record payment against the invoice in Xero when real funds moved.
     // Xero already marks zero-total invoices as PAID and rejects $0 payments.

@@ -45,12 +45,12 @@ const mocks = vi.hoisted(() => ({
 // #5473: the GST safeguard; overrides ON, no earlier attempt, unless a case says otherwise.
 const safeguard = vi.hoisted(() => ({
   pause: vi.fn(async (): Promise<"ON" | "PAUSED"> => "ON"),
-  earlier: vi.fn(async (): Promise<unknown[][]> => []),
+  earlier: vi.fn(async (): Promise<Array<{ lines: unknown[]; outcome: string }>> => []),
   record: vi.fn(),
 }));
 vi.mock("@/lib/xero-tax-override-safeguard", () => ({
   readXeroTaxOverridePause: safeguard.pause,
-  readEarlierSentLines: safeguard.earlier,
+  readEarlierXeroAttempts: safeguard.earlier,
   recordXeroTaxOverrideMismatch: safeguard.record,
 }));
 
@@ -313,7 +313,7 @@ describe("createXeroSupplementaryInvoice mixed-sign components (#1356)", () => {
 
     it("sends the plan's lines, checks Xero kept their GST, and records the manifest under the mode the send used", async () => {
       mocks.planSupplementaryInvoiceLines.mockResolvedValueOnce({ outcome: "COVERED", lines: taxedLines });
-      const earlier = [[{ description: "first attempt", quantity: 1, unitAmount: 40 }]];
+      const earlier = [{ lines: [{ description: "first attempt", quantity: 1, unitAmount: 40 }], outcome: "UNKNOWN" }];
       safeguard.earlier.mockResolvedValueOnce(earlier);
       const returned = [{ ...taxedLines[0], taxAmount: 5.22 }];
       mocks.retryXeroWriteWithContactRepair.mockResolvedValueOnce({ body: { invoices: [{ invoiceID: "inv_supp", invoiceNumber: "INV-0042", lineItems: returned }] } });
@@ -329,10 +329,10 @@ describe("createXeroSupplementaryInvoice mixed-sign components (#1356)", () => {
       expect(safeguard.earlier.mock.invocationCallOrder[0]).toBeLessThan(mocks.startXeroSyncOperation.mock.invocationCallOrder[0]);
       expect(safeguard.record).toHaveBeenCalledWith(expect.objectContaining({
         xeroSyncOperationId: "op_x", bookingId: "bk1", documentRole: "SUPPLEMENTARY_BOOKING_INVOICE", providerInvoiceId: "inv_supp",
-        invoiceNumber: "INV-0042", documentKind: "CREATE", sent: taxedLines, returned, earlierSent: earlier,
+        invoiceNumber: "INV-0042", documentKind: "CREATE", sent: taxedLines, returned, earlierAttempts: earlier,
       }));
       expect(mocks.recordSupplementaryInvoiceManifest).toHaveBeenCalledWith(expect.objectContaining({
-        taxOverrides: "ON", sentLines: taxedLines, billedLines: returned, earlierSentLines: earlier, providerInvoiceId: "inv_supp",
+        taxOverrides: "ON", sentLines: taxedLines, billedLines: returned, earlierAttempts: earlier, providerInvoiceId: "inv_supp",
       }));
     });
 

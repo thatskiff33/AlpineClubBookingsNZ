@@ -462,44 +462,79 @@ describe("the journal's GST on a supplementary invoice (#5473)", () => {
 
     it("keeps the plan when Xero returns the tax it was sent", () => {
       const sent = plan().lines;
-      expect(confirmBilledSliceDocument(plan(), { sent, billed: stored(sent), earlierSent: [], replan })).toEqual(plan());
+      expect(confirmBilledSliceDocument(plan(), { sent, billed: stored(sent), earlierAttempts: [], replan })).toEqual(plan());
     });
 
     it("is TAX_CENTS, recording the lines sent, when Xero changed a line's tax and no earlier attempt explains it", () => {
       const sent = plan().lines;
-      const confirmed = confirmBilledSliceDocument(plan(), { sent, billed: xeroOwn(sent), earlierSent: [], replan });
+      const confirmed = confirmBilledSliceDocument(plan(), { sent, billed: xeroOwn(sent), earlierAttempts: [], replan });
       expect(confirmed).toMatchObject({ outcome: "CONFLICT", reason: "TAX_CENTS", frozenMapping: { componentTaxCodes: [] } });
       expect(confirmed.payloadHash).toBe(primaryInvoicePayloadHash(sent));
     });
 
     it("is TAX_CENTS when the journal's tax moved between the send and the record", () => {
       const sentEarlier = plan().lines.map((line, index) => (index === 0 ? { ...line, taxAmount: 5.22 } : line));
-      expect(confirmBilledSliceDocument(plan(), { sent: sentEarlier, billed: stored(sentEarlier), earlierSent: [], replan }))
+      expect(confirmBilledSliceDocument(plan(), { sent: sentEarlier, billed: stored(sentEarlier), earlierAttempts: [], replan }))
         .toMatchObject({ outcome: "CONFLICT", reason: "TAX_CENTS", payloadHash: primaryInvoicePayloadHash(sentEarlier) });
     });
 
-    it("records a replay from the earlier attempt's stored lines, never re-allocated", () => {
+    it("records a replay from the stored lines of an earlier attempt known to have raised the document, never re-allocated", () => {
       // The first attempt went while paused, with no tax; Xero kept that document and answers this one with it.
       const first = stored(taxed().lines);
       const sent = plan().lines;
-      const confirmed = confirmBilledSliceDocument(plan(), { sent, billed: xeroOwn(sent), earlierSent: [first], replan });
+      const confirmed = confirmBilledSliceDocument(plan(), { sent, billed: xeroOwn(sent), earlierAttempts: [{ lines: first, outcome: "RAISED" }], replan });
       expect(confirmed).toMatchObject({ outcome: "COVERED", frozenMapping: { taxAllocation: "EARLIER_ATTEMPT" } });
       expect(confirmed.lines).toEqual(first);
       expect(confirmed.payloadHash).toBe(primaryInvoicePayloadHash(first));
     });
 
-    it("records a paused send's replay of an earlier taxed attempt from that attempt's lines", () => {
+    it("is TAX_CENTS, never plainly covered, when the untaxed earlier attempt's outcome is unknown and Xero holds 5.22 where 5.21 was sent (#5473 review)", () => {
+      // A lost reply while paused: either that attempt raised the document and 5.22 is Xero's own, or this one did and Xero changed 5.21.
+      const first = stored(taxed().lines);
+      const sent = plan().lines;
+      const billed = xeroOwn(sent);
+      expect([lineTax(sent)[0], lineTax(billed)[0]]).toEqual([521, 522]);
+      const confirmed = confirmBilledSliceDocument(plan(), { sent, billed, earlierAttempts: [{ lines: first, outcome: "UNKNOWN" }], replan });
+      expect(confirmed).toMatchObject({ outcome: "CONFLICT", reason: "TAX_CENTS", problem: expect.stringContaining("is unknown"), frozenMapping: { componentTaxCodes: [] } });
+      expect(confirmed.lines).toEqual(sent);
+      expect(confirmed.payloadHash).toBe(primaryInvoicePayloadHash(sent));
+      // An attempt known to have raised it, beside the unknown one, is the evidence the unknown one lacks.
+      expect(confirmBilledSliceDocument(plan(), { sent, billed, earlierAttempts: [{ lines: first, outcome: "UNKNOWN" }, { lines: first, outcome: "RAISED" }], replan }))
+        .toMatchObject({ outcome: "COVERED", frozenMapping: { taxAllocation: "EARLIER_ATTEMPT" } });
+      // Xero's own figure equal to the journal's is no difference at all: the plan stands.
+      expect(confirmBilledSliceDocument(plan(), { sent, billed: stored(sent), earlierAttempts: [{ lines: first, outcome: "UNKNOWN" }], replan })).toEqual(plan());
+    });
+
+    it("never reads a refused earlier attempt as the document: Xero changing the tax sent is the plain TAX_CENTS conflict", () => {
+      const first = stored(taxed().lines);
+      const sent = plan().lines;
+      const confirmed = confirmBilledSliceDocument(plan(), { sent, billed: xeroOwn(sent), earlierAttempts: [{ lines: first, outcome: "REFUSED" }], replan });
+      expect(confirmed).toMatchObject({ outcome: "CONFLICT", reason: "TAX_CENTS", problem: expect.not.stringContaining("is unknown") });
+      expect(confirmed.payloadHash).toBe(primaryInvoicePayloadHash(sent));
+    });
+
+    it("records a paused send's replay of an earlier taxed attempt from that attempt's lines, though its outcome is unknown: the reply holds exactly its tax", () => {
       const first = stored(plan().lines);
       const pausedPlan = planSupplementaryBookingInvoice(taxed({ taxOverrides: "PAUSED" }));
-      const confirmed = confirmBilledSliceDocument(pausedPlan, { sent: pausedPlan.lines, billed: first, earlierSent: [first], replan });
+      const confirmed = confirmBilledSliceDocument(pausedPlan, { sent: pausedPlan.lines, billed: first, earlierAttempts: [{ lines: first, outcome: "UNKNOWN" }], replan });
       expect(confirmed).toMatchObject({ outcome: "COVERED", frozenMapping: { taxAllocation: "EARLIER_ATTEMPT" } });
       expect(lineTax(confirmed.lines)).toEqual([521, 261]);
+    });
+
+    it("records an untaxed attempt of unknown outcome as the document when the reply bills its lines, not the lines sent", () => {
+      // Xero never re-splits lines: a reply billing the earlier attempt's one line where two were sent is that attempt's document.
+      const sent = plan().lines;
+      const total = sent.reduce((cents, line) => cents + Math.round((line.unitAmount ?? 0) * 100), 0);
+      const first = stored([{ ...taxed().lines[0]!, unitAmount: total / 100 }]);
+      const confirmed = confirmBilledSliceDocument(plan(), { sent, billed: xeroOwn(first), earlierAttempts: [{ lines: first, outcome: "UNKNOWN" }], replan });
+      expect(confirmed.frozenMapping.taxAllocation).toBe("EARLIER_ATTEMPT");
+      expect(confirmed.lines).toEqual(first);
     });
 
     it("is STAY_CENTS when Xero's document bills other lines", () => {
       const sent = plan().lines;
       const billed = [{ ...sent[0]!, unitAmount: 39 }, sent[1]!];
-      expect(confirmBilledSliceDocument(plan(), { sent, billed, earlierSent: [], replan })).toMatchObject({ outcome: "CONFLICT", reason: "STAY_CENTS" });
+      expect(confirmBilledSliceDocument(plan(), { sent, billed, earlierAttempts: [], replan })).toMatchObject({ outcome: "CONFLICT", reason: "STAY_CENTS" });
     });
   });
 });
@@ -629,7 +664,7 @@ describe("recordSupplementaryInvoiceManifest (ALP-436)", () => {
       taxOverrides: null,
       sentLines: lines,
       billedLines: lines,
-      earlierSentLines: [],
+      earlierAttempts: [],
       ...overrides,
     });
   };
@@ -720,8 +755,12 @@ describe("recordSupplementaryInvoiceManifest (ALP-436)", () => {
 
     // Xero answered with an earlier attempt's document, sent with no tax: recorded from its stored lines.
     const xeroOwn = sent.map((line) => ({ ...line, taxAmount: 1.23 }));
-    await record({ lines: built, taxOverrides: "ON", sentLines: sent, billedLines: xeroOwn, earlierSentLines: [built] });
+    await record({ lines: built, taxOverrides: "ON", sentLines: sent, billedLines: xeroOwn, earlierAttempts: [{ lines: built, outcome: "RAISED" }] });
     expect(written()).toMatchObject({ outcome: "COVERED", payloadHash: primaryInvoicePayloadHash(built), frozenMapping: { taxAllocation: "EARLIER_ATTEMPT" } });
+
+    // The same reply after a lost one (#5473 review): which attempt raised the document is unknown, so the lines sent and no coverage.
+    await record({ lines: built, taxOverrides: "ON", sentLines: sent, billedLines: xeroOwn, earlierAttempts: [{ lines: built, outcome: "UNKNOWN" }] });
+    expect(written()).toMatchObject({ outcome: "CONFLICT", reason: "TAX_CENTS", payloadHash: primaryInvoicePayloadHash(sent), coverage: [] });
   });
 
   it("warns when a slice is already covered by another manifest, and notes a manifest-key race at info", async () => {

@@ -20,10 +20,11 @@ vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
 vi.mock("@/lib/logger", () => ({ default: mocks.logger }));
 
 import { lineTaxMismatches } from "@/lib/xero-line-tax-mismatches";
+import { sanitizeForJson } from "@/lib/xero-sync";
 import {
   clearXeroTaxOverridePause,
   listOpenXeroTaxOverrideMismatches,
-  readEarlierSentLines,
+  readEarlierXeroAttempts,
   readXeroTaxOverridePause,
   recordXeroTaxOverrideMismatch,
 } from "@/lib/xero-tax-override-safeguard";
@@ -90,30 +91,67 @@ describe("the pause", () => {
   });
 });
 
-describe("readEarlierSentLines (#5473)", () => {
-  beforeEach(() => vi.clearAllMocks());
+/**
+ * What `failXeroSyncOperation` leaves in `responsePayload` (`sanitizeForJson` of the error): xero-node's rejection of a
+ * non-2xx reply is JSON text, and a thrown Error keeps its name, message and own fields.
+ */
+const storedFailure = (error: unknown) => sanitizeForJson(error);
+const xeroRejection = (statusCode: number, body: unknown = {}) => JSON.stringify({ response: { statusCode, headers: {}, body }, body });
+const ZERO_ID = "00000000-0000-0000-0000-000000000000";
 
-  it("reads each earlier request's invoice or credit-note lines under the key, newest first, from attempts Xero may have raised", async () => {
+describe("readEarlierXeroAttempts (#5473)", () => {
+  beforeEach(() => vi.clearAllMocks());
+  const attempt = (responsePayload: unknown, xeroObjectId: string | null = null) => ({ requestPayload: { invoices: [{ lineItems: [line(40)] }] }, responsePayload, xeroObjectId });
+  const outcomes = async (...operations: unknown[]) => {
+    mocks.prisma.xeroSyncOperation.findMany.mockResolvedValueOnce(operations);
+    return (await readEarlierXeroAttempts("key-1")).map(({ outcome }) => outcome);
+  };
+
+  it("reads each earlier request's invoice or credit-note lines under the key, newest first, with how the attempt ended", async () => {
     mocks.prisma.xeroSyncOperation.findMany.mockResolvedValueOnce([
-      { requestPayload: { creditNotes: [{ lineItems: [line(90, 11.73)] }] }, responsePayload: { creditNotes: [{ creditNoteID: "cn-1" }] }, xeroObjectId: null },
-      { requestPayload: { invoices: [{ lineItems: [line(40)] }] }, responsePayload: null, xeroObjectId: "inv-1" },
+      { requestPayload: { creditNotes: [{ lineItems: [line(90, 11.73)] }] }, responsePayload: { creditNote: { creditNotes: [{ creditNoteID: "cn-1" }] } }, xeroObjectId: null },
+      attempt(null, "inv-1"),
       { requestPayload: { queueType: "MODIFICATION_CREDIT_NOTE" }, responsePayload: null, xeroObjectId: "cn-2" },
     ]);
-    await expect(readEarlierSentLines("key-1")).resolves.toEqual([[line(90, 11.73)], [line(40)]]);
+    await expect(readEarlierXeroAttempts("key-1")).resolves.toEqual([{ lines: [line(90, 11.73)], outcome: "RAISED" }, { lines: [line(40)], outcome: "RAISED" }]);
     expect(mocks.prisma.xeroSyncOperation.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { idempotencyKey: "key-1" }, orderBy: { createdAt: "desc" } }));
   });
 
-  it("leaves out an attempt refused or lost before Xero named a document (#5473 review)", async () => {
-    mocks.prisma.xeroSyncOperation.findMany.mockResolvedValueOnce([
-      { requestPayload: { invoices: [{ lineItems: [line(40)] }] }, responsePayload: { statusCode: 429, body: "rate limited" }, xeroObjectId: null },
-      { requestPayload: { invoices: [{ lineItems: [line(40)] }] }, responsePayload: null, xeroObjectId: null },
-    ]);
-    await expect(readEarlierSentLines("key-1")).resolves.toEqual([]);
+  it("reads an attempt as REFUSED only when its stored response proves Xero refused it (#5473 review)", async () => {
+    const validation = { ErrorNumber: 10, Type: "ValidationException", Elements: [{ InvoiceID: ZERO_ID, ValidationErrors: [{ Message: "Account code is not valid" }] }] };
+    await expect(outcomes(
+      attempt(storedFailure(xeroRejection(400, validation))),
+      attempt(storedFailure(xeroRejection(429))),
+      attempt(storedFailure(xeroRejection(403))),
+      // The daily limit: minted from Xero's 429, or before any request left.
+      attempt(storedFailure(Object.assign(new Error("Xero daily API limit reached."), { name: "XeroDailyLimitError", retryAfterSec: 60, preHttp: false }))),
+    )).resolves.toEqual(["REFUSED", "REFUSED", "REFUSED", "REFUSED"]);
   });
 
-  it("answers a read failure with no earlier attempt, so the reply is compared as on a first send", async () => {
+  it("reads a lost reply, a timeout, a 5xx, an attempt in flight or any other error as UNKNOWN", async () => {
+    await expect(outcomes(
+      attempt(null),
+      attempt(storedFailure(Object.assign(new Error("socket ETIMEDOUT"), { code: "ETIMEDOUT" }))),
+      attempt(storedFailure(xeroRejection(500))),
+      attempt(storedFailure(xeroRejection(503))),
+      attempt(storedFailure(xeroRejection(408))),
+      attempt(storedFailure(new Error("Failed to create supplementary Xero invoice"))),
+      // A status with no xero-node rejection around it is not Xero's reply to the create.
+      attempt({ statusCode: 400 }),
+    )).resolves.toEqual(["UNKNOWN", "UNKNOWN", "UNKNOWN", "UNKNOWN", "UNKNOWN", "UNKNOWN", "UNKNOWN"]);
+  });
+
+  it("reads a response naming a real document as RAISED whatever its status, and an all-zero id as naming nothing", async () => {
+    await expect(outcomes(
+      attempt(storedFailure(xeroRejection(400, { Elements: [{ InvoiceID: "9f0c1d7e-0000-4000-8000-000000000001" }] }))),
+      attempt({ creditNote: { creditNotes: [{ creditNoteID: "cn-1" }] }, allocationError: xeroRejection(400) }),
+      attempt({ invoices: [{ invoiceID: ZERO_ID }] }),
+    )).resolves.toEqual(["RAISED", "RAISED", "UNKNOWN"]);
+  });
+
+  it("answers a read failure with one attempt of unknown outcome and no lines", async () => {
     mocks.prisma.xeroSyncOperation.findMany.mockRejectedValueOnce(new Error("database down"));
-    await expect(readEarlierSentLines("key-1")).resolves.toEqual([]);
+    await expect(readEarlierXeroAttempts("key-1")).resolves.toEqual([{ lines: [], outcome: "UNKNOWN" }]);
   });
 });
 
@@ -147,17 +185,60 @@ describe("recordXeroTaxOverrideMismatch", () => {
     expect(mocks.prisma.$transaction).not.toHaveBeenCalled();
   });
 
-  it("does not compare a reply that may be an earlier attempt's invoice, sent with other line tax", async () => {
+  describe("a supplementary invoice or an edit's credit note after an earlier attempt under its key (#5473 review, `INV-INT-041`)", () => {
     const input = { xeroSyncOperationId: "op_1", bookingId: "b1", documentRole: "SUPPLEMENTARY_BOOKING_INVOICE" as const, providerInvoiceId: "inv_1", invoiceNumber: null, documentKind: "CREATE" as const,
-      sent: [line(80, 10.44)], returned: [line(80, 10.43)] };
-    await recordXeroTaxOverrideMismatch({ ...input, earlierSent: [[line(80)]] });
+      sent: [line(40, 5.21)], returned: [line(40, 5.22)] };
+    const untaxed = { requestPayload: { invoices: [{ lineItems: [line(40)] }] }, xeroObjectId: null };
+    /** The safeguard's own reader over the operations as stored, then the comparison: the sender's sequence. */
+    const recordAfter = async (operations: unknown[], overrides: Partial<typeof input> = {}) => {
+      vi.clearAllMocks();
+      mocks.prisma.xeroSyncOperation.findMany.mockResolvedValueOnce(operations);
+      await recordXeroTaxOverrideMismatch({ ...input, ...overrides, earlierAttempts: await readEarlierXeroAttempts("key-1") });
+      return mocks.tx.xeroTaxOverrideMismatch.create.mock.calls.length;
+    };
+
+    it("does not pause after a lost reply: the paused attempt may have raised the document Xero answers with", async () => {
+      await expect(recordAfter([{ ...untaxed, responsePayload: storedFailure(Object.assign(new Error("socket ETIMEDOUT"), { code: "ETIMEDOUT" })) }])).resolves.toBe(0);
+      await expect(recordAfter([{ ...untaxed, responsePayload: storedFailure(xeroRejection(503)) }])).resolves.toBe(0);
+      await expect(recordAfter([{ ...untaxed, responsePayload: null }])).resolves.toBe(0);
+    });
+
+    it("pauses when the paused attempt was refused, by a validation error or a 429, and Xero changes the tax on the resend", async () => {
+      await expect(recordAfter([{ ...untaxed, responsePayload: storedFailure(xeroRejection(429)) }])).resolves.toBe(1);
+      await expect(recordAfter([{ ...untaxed, responsePayload: storedFailure(xeroRejection(400, { Type: "ValidationException", Elements: [{ InvoiceID: ZERO_ID }] })) }])).resolves.toBe(1);
+    });
+
+    it("does not pause when two attempts under one key overlap: the other is still in flight, its request stored and no response yet", async () => {
+      await expect(recordAfter([{ ...untaxed, responsePayload: null, xeroObjectId: null }])).resolves.toBe(0);
+      // And the other way round: the untaxed attempt's own reply is never compared, whatever the taxed one stored.
+      await expect(recordAfter([{ requestPayload: { invoices: [{ lineItems: [line(40, 5.21)] }] }, responsePayload: null, xeroObjectId: null }], { sent: [line(40)] })).resolves.toBe(0);
+    });
+
+    it("compares when the earlier attempt sent the same tax, or billed another total (a restated amount)", async () => {
+      await expect(recordAfter([{ requestPayload: { invoices: [{ lineItems: [line(40, 5.21)] }] }, responsePayload: null, xeroObjectId: null }])).resolves.toBe(1);
+      await expect(recordAfter([{ requestPayload: { invoices: [{ lineItems: [line(30)] }] }, responsePayload: null, xeroObjectId: "inv_0" }])).resolves.toBe(1);
+    });
+
+    it("compares after a read failure: no stored lines bill this total", async () => {
+      vi.clearAllMocks();
+      mocks.prisma.xeroSyncOperation.findMany.mockRejectedValueOnce(new Error("database down"));
+      await recordXeroTaxOverrideMismatch({ ...input, earlierAttempts: await readEarlierXeroAttempts("key-1") });
+      expect(mocks.tx.xeroTaxOverrideMismatch.create).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it("keeps the primary invoice's rule: any earlier attempt that stored other line tax, however it ended, and none after a read failure (#5208)", async () => {
+    const primary = (earlierAttempts: Parameters<typeof recordXeroTaxOverrideMismatch>[0]["earlierAttempts"]) => recordXeroTaxOverrideMismatch({
+      xeroSyncOperationId: "op_1", bookingId: "b1", documentRole: "PRIMARY_BOOKING_INVOICE", providerInvoiceId: "inv_1", invoiceNumber: null, documentKind: "CREATE",
+      sent: [line(80, 10.44)], returned: [line(80, 10.43)], earlierAttempts });
+    await primary([{ lines: [line(80)], outcome: "REFUSED" }]);
+    await primary([{ lines: [line(60)], outcome: "UNKNOWN" }]);
+    mocks.prisma.xeroSyncOperation.findMany.mockRejectedValueOnce(new Error("database down"));
+    await primary(await readEarlierXeroAttempts("key-1"));
     expect(mocks.prisma.$transaction).not.toHaveBeenCalled();
     // An earlier attempt that sent the same tax is this request's twin: its reply is compared.
-    await recordXeroTaxOverrideMismatch({ ...input, earlierSent: [[line(80, 10.44)]] });
+    await primary([{ lines: [line(80, 10.44)], outcome: "UNKNOWN" }]);
     expect(mocks.tx.xeroTaxOverrideMismatch.create).toHaveBeenCalledTimes(1);
-    // One that billed another total (a restated amount) is another document: compared too.
-    await recordXeroTaxOverrideMismatch({ ...input, xeroSyncOperationId: "op_3", earlierSent: [[line(60)]] });
-    expect(mocks.tx.xeroTaxOverrideMismatch.create).toHaveBeenCalledTimes(2);
   });
 
   it("treats a second record for the same operation as already done, and never throws", async () => {

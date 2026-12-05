@@ -83,16 +83,52 @@ export function responseNamesXeroInvoice(value: unknown): boolean {
 
 /**
  * #5473: whether a stored response names an invoice or a credit note Xero
- * made, read as `responseNamesXeroInvoice` reads an invoice.
+ * made, read as `responseNamesXeroInvoice` reads an invoice, with two
+ * differences. A failed call's response is stored as the JSON text xero-node
+ * rejected with, so text is parsed first. And an all-zero id names nothing:
+ * Xero's validation-error replies may echo the refused document with
+ * `00000000-0000-0000-0000-000000000000` (not confirmed against Xero; ignoring
+ * such an id costs nothing if they never do).
  */
 export function responseNamesXeroDocument(value: unknown): boolean {
-  return responseNamesKey(value, /^(xero)?(invoice|credit_?note)_?id$/i, 0);
+  return responseNamesKey(parsedStoredResponse(value), /^(xero)?(invoice|credit_?note)_?id$/i, 0, (id) => /[^0-]/.test(id));
 }
 
-function responseNamesKey(value: unknown, idKey: RegExp, depth: number): boolean {
+/**
+ * #5473 review (`INV-INT-041`): whether a create's stored response PROVES Xero
+ * refused it and raised nothing. Only two stored shapes do: xero-node's own
+ * rejection (`response.statusCode`) with a 4xx other than 408, so a validation
+ * refusal or a 429; and the daily-limit error, which is minted from a 429 or
+ * before any request leaves. Neither counts when the response also names a
+ * document (`responseNamesXeroDocument`). Everything else is unknown: a
+ * timeout, a 5xx, a lost connection, no response at all, or any other error.
+ *
+ * The response is the LAST call's, so one sequence is misread: a create whose
+ * reply was lost, retried inside the same run and then rate-limited, stores
+ * the 429 though the first request may have raised the document.
+ */
+export function responseProvesXeroRefusedCreate(value: unknown): boolean {
+  if (responseNamesXeroDocument(value)) return false;
+  const reply = asRecord(parsedStoredResponse(value));
+  if (reply?.name === "XeroDailyLimitError") return true;
+  const status = asRecord(reply?.response)?.statusCode;
+  return typeof status === "number" && status >= 400 && status <= 499 && status !== 408;
+}
+
+/** A stored response as an object: `failXeroSyncOperation` stores xero-node's rejection as the JSON text it arrived as. */
+function parsedStoredResponse(value: unknown): unknown {
+  if (typeof value !== "string" || !value.trimStart().startsWith("{")) return value;
+  try {
+    return JSON.parse(value);
+  } catch {
+    return value;
+  }
+}
+
+function responseNamesKey(value: unknown, idKey: RegExp, depth: number, namesOne: (id: string) => boolean = (id) => id.length > 0): boolean {
   if (depth > 6 || value === null || typeof value !== "object") return false;
-  if (Array.isArray(value)) return value.some((entry) => responseNamesKey(entry, idKey, depth + 1));
+  if (Array.isArray(value)) return value.some((entry) => responseNamesKey(entry, idKey, depth + 1, namesOne));
   return Object.entries(value as Record<string, unknown>).some(([key, entry]) =>
-    idKey.test(key) ? typeof entry === "string" && entry.length > 0 : responseNamesKey(entry, idKey, depth + 1),
+    idKey.test(key) ? typeof entry === "string" && namesOne(entry) : responseNamesKey(entry, idKey, depth + 1, namesOne),
   );
 }

@@ -1,25 +1,26 @@
 import type { LineItem } from "xero-node";
 import type { XeroTaxOverrides } from "@/lib/member-money";
-import { readEarlierSentLines, readXeroTaxOverridePause } from "@/lib/xero-tax-override-safeguard";
+import type { EarlierXeroAttempt } from "@/lib/xero-line-tax-mismatches";
+import { readEarlierXeroAttempts, readXeroTaxOverridePause } from "@/lib/xero-tax-override-safeguard";
 
 /**
  * What a document carrying the journal's GST was sent with (#5208, #5473):
  * the lines, the overrides mode its plan was made under (null when no plan
- * could be made and the builders' lines went), and the lines each earlier
- * attempt under its idempotency key stored. The recorder re-plans under that
+ * could be made and the builders' lines went), and the earlier attempts under
+ * its idempotency key: the lines each stored and how it ended. The recorder re-plans under that
  * mode and holds the result to what was sent and returned.
  */
 export interface XeroLineTaxSend {
   lines: LineItem[];
   taxOverrides: XeroTaxOverrides | null;
-  earlierSentLines: LineItem[][];
+  earlierAttempts: EarlierXeroAttempt[];
 }
 
 /**
  * Plan a supplementary invoice's or an edit credit note's lines before the
  * send (#5473). The pause is read outside any transaction (`INV-LOCK-004`), and
  * a read that fails throws, so the document is not sent this run. The earlier
- * attempts' lines are read here, before this attempt stores its own request.
+ * attempts are read here, before this attempt stores its own request.
  */
 export async function planXeroLineTaxSend(
   idempotencyKey: string,
@@ -28,5 +29,5 @@ export async function planXeroLineTaxSend(
 ): Promise<XeroLineTaxSend> {
   const taxOverrides = await readXeroTaxOverridePause();
   const planned = await plan(taxOverrides);
-  return { lines: planned?.lines ?? builtLines, taxOverrides: planned ? taxOverrides : null, earlierSentLines: await readEarlierSentLines(idempotencyKey) };
+  return { lines: planned?.lines ?? builtLines, taxOverrides: planned ? taxOverrides : null, earlierAttempts: await readEarlierXeroAttempts(idempotencyKey) };
 }

@@ -334,7 +334,7 @@ describe("recordModificationCreditNoteManifest (ALP-753)", () => {
       taxOverrides: null,
       sentLines: lines,
       billedLines: lines,
-      earlierSentLines: [],
+      earlierAttempts: [],
       ...overrides,
     });
   };

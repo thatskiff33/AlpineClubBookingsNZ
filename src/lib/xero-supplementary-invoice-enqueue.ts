@@ -609,10 +609,6 @@ export async function restatePendingSupplementaryInvoiceAmount({
     // `updateMany` rather than `update`, carrying the same status predicate the
     // read used: an operation the outbox claimed between the two statements
     // matches nothing and is left exactly as the worker found it.
-    // #5473 review: the lines an earlier attempt stored bill the old amount under
-    // the old key; dropped, so they can never read as an earlier attempt under the new one.
-    const withoutEarlierLines = { ...payload };
-    delete withoutEarlierLines.invoices;
     const raised = await store.xeroSyncOperation.updateMany({
       where: {
         id: operation.id,
@@ -622,7 +618,7 @@ export async function restatePendingSupplementaryInvoiceAmount({
       },
       data: {
         requestPayload: {
-          ...withoutEarlierLines,
+          ...payload,
           priceDiffCents,
           changeFeeCents,
         } as Prisma.InputJsonValue,

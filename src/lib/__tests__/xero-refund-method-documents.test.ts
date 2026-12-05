@@ -155,12 +155,12 @@ const notePlan = vi.hoisted(() => ({ plan: vi.fn(async (): Promise<unknown> => n
 // #5473: the GST safeguard; overrides ON, no earlier attempt, unless a case says otherwise.
 const safeguard = vi.hoisted(() => ({
   pause: vi.fn(async (): Promise<"ON" | "PAUSED"> => "ON"),
-  earlier: vi.fn(async (): Promise<unknown[][]> => []),
+  earlier: vi.fn(async (): Promise<Array<{ lines: unknown[]; outcome: string }>> => []),
   record: vi.fn(),
 }));
 vi.mock("@/lib/xero-tax-override-safeguard", () => ({
   readXeroTaxOverridePause: safeguard.pause,
-  readEarlierSentLines: safeguard.earlier,
+  readEarlierXeroAttempts: safeguard.earlier,
   recordXeroTaxOverrideMismatch: safeguard.record,
 }));
 
@@ -965,7 +965,7 @@ describe("#5473: the journal's GST on an edit's credit note", () => {
 
   it("sends the plan's lines, checks Xero kept their GST, and records the manifest under the mode the send used", async () => {
     notePlan.plan.mockResolvedValueOnce({ outcome: "COVERED", lines: taxedLines });
-    const earlier = [[{ description: "first attempt", quantity: 1, unitAmount: 90 }]];
+    const earlier = [{ lines: [{ description: "first attempt", quantity: 1, unitAmount: 90 }], outcome: "UNKNOWN" }];
     safeguard.earlier.mockResolvedValueOnce(earlier);
     const returned = [{ ...taxedLines[0], taxAmount: 11.74 }];
     mocks.retryXeroWriteWithContactRepair.mockResolvedValueOnce({ body: { creditNotes: [{ creditNoteID: "cn_1", creditNoteNumber: "CN-0001", lineItems: returned }] } });
@@ -978,10 +978,10 @@ describe("#5473: the journal's GST on an edit's credit note", () => {
     expect(safeguard.earlier.mock.invocationCallOrder[0]).toBeLessThan(mocks.startXeroSyncOperation.mock.invocationCallOrder[0]);
     expect(safeguard.record).toHaveBeenCalledWith(expect.objectContaining({
       xeroSyncOperationId: "op_1", documentRole: "MODIFICATION_CREDIT_NOTE", providerInvoiceId: "cn_1", invoiceNumber: "CN-0001",
-      documentKind: "CREATE", sent: taxedLines, returned, earlierSent: earlier,
+      documentKind: "CREATE", sent: taxedLines, returned, earlierAttempts: earlier,
     }));
     expect(mocks.recordModificationCreditNoteManifest).toHaveBeenCalledWith(expect.objectContaining({
-      modificationId: "cmmodification01", taxOverrides: "ON", sentLines: taxedLines, billedLines: returned, earlierSentLines: earlier, providerCreditNoteId: "cn_1",
+      modificationId: "cmmodification01", taxOverrides: "ON", sentLines: taxedLines, billedLines: returned, earlierAttempts: earlier, providerCreditNoteId: "cn_1",
     }));
   });
 

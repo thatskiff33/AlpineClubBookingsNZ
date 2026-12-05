@@ -731,10 +731,9 @@ describe("createXeroInvoiceForBooking", () => {
     });
 
     it("does not pause when a retry's earlier attempt sent other line tax, though Xero's reply bills the same amounts", async () => {
-      // The first attempt went out while paused (or from the release before): no taxAmount. Its operation
-      // holds the invoice it raised (#5473 review), and Xero replays that invoice.
+      // The first attempt went out while paused (or from the release before): no taxAmount. Xero replays that invoice.
       const earlier = [{ description: "Jordan Hartley-Smith - (ADULT, Member) - 2 nights", quantity: 2, unitAmount: 50, taxType: "OUTPUT2", accountCode: "200" }];
-      mocks.prisma.xeroSyncOperation.findMany.mockResolvedValueOnce([{ requestPayload: { invoices: [{ lineItems: earlier }] }, responsePayload: null, xeroObjectId: "inv_1" }]);
+      mocks.prisma.xeroSyncOperation.findMany.mockResolvedValueOnce([{ requestPayload: { invoices: [{ lineItems: earlier }] } }]);
       mocks.prisma.memberMoneyLine.findMany.mockResolvedValueOnce([taxedStayLeg()]);
       xeroReplies(() => 13.03);
       await expect(createXeroInvoiceForBooking("booking_1", { syncOperation: xeroClaim("op_1") })).resolves.toBe("inv_1");

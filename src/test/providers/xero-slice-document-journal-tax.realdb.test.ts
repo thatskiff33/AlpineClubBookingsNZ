@@ -318,7 +318,7 @@ async function cleanup(): Promise<void> {
     session.failAfterApply("createCreditNotes", { statusCode: 400, body: { Message: "reply lost" } });
     await expect(sendNote(D)).rejects.toBeDefined();
     // The operation then records the document Xero raised, as one that read it back does: only
-    // then may Xero's later reply be that attempt's document (`readEarlierSentLines`).
+    // then may Xero's later reply be that attempt's document (`readEarlierXeroAttempts`).
     const after = fake.snapshot();
     const raisedInvoice = after.invoices.find((invoice) => !before.invoices.some((old) => old.invoiceID === invoice.invoiceID))!.invoiceID;
     const raisedNote = after.creditNotes.find((note) => !before.creditNotes.some((old) => old.creditNoteID === note.creditNoteID))!.creditNoteID;

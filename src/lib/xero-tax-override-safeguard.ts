@@ -4,14 +4,16 @@ import { buildStructuredAuditLogCreateArgs } from "@/lib/audit";
 import logger from "@/lib/logger";
 import type { XeroTaxOverrides } from "@/lib/member-money";
 import { prisma } from "@/lib/prisma";
-import { responseNamesXeroDocument, storedCreditNoteRequestLines, storedInvoiceRequestLines } from "@/lib/xero-json";
+import { responseNamesXeroDocument, responseProvesXeroRefusedCreate, storedCreditNoteRequestLines, storedInvoiceRequestLines } from "@/lib/xero-json";
 import { isXeroTaxOverrideDocumentRole, xeroTaxOverrideDocumentLabel, type XeroTaxOverrideDocumentRole } from "@/lib/xero-tax-override-document";
 import { isPrismaKnownUniqueConstraintError } from "@/lib/prisma-known-errors";
 import {
   billsTheSameLines,
   earlierAttemptSentOtherLineTax,
+  lineTaxAmountsMatch,
   lineTaxMismatches,
   parseStoredLineTaxMismatches,
+  type EarlierXeroAttempt,
   type XeroLineTaxMismatch,
 } from "@/lib/xero-line-tax-mismatches";
 
@@ -98,15 +100,17 @@ function asTaxOverrideRole(role: MemberMoneyExportDocumentRole | null): XeroTaxO
 /**
  * #5208, #5473: the lines each earlier attempt under a document's idempotency
  * key stored (`invoices[0]` or `creditNotes[0]` of its request), newest first,
- * read before this attempt stores its own. Xero answers a replayed create with
- * the document the first request raised, so only an attempt that shows Xero
- * may have raised one counts: its operation holds the document's id, or its
- * stored response names one (#5473 review). An attempt refused or lost before
- * that is not an earlier document, so a difference in Xero's reply is compared
- * as on a first send. A read failure is logged and reads as no earlier attempt,
- * the same comparison: the pause can then trip on a replay, never miss a change.
+ * read before this attempt stores its own, each with how it ended as far as its
+ * operation shows (`EarlierXeroAttemptOutcome`). Xero answers a replayed create
+ * with the document the first request raised, so the reply to this attempt may
+ * be an earlier attempt's document.
+ *
+ * A read failure is logged and reads as one attempt of unknown outcome that
+ * stored no lines. The primary invoice then is not compared, as before #5473;
+ * a slice document is, since no lines bill its total: the pause can then trip
+ * on a replay, never miss a change.
  */
-export async function readEarlierSentLines(idempotencyKey: string): Promise<LineItem[][]> {
+export async function readEarlierXeroAttempts(idempotencyKey: string): Promise<EarlierXeroAttempt[]> {
   try {
     const operations = await prisma.xeroSyncOperation.findMany({
       where: { idempotencyKey },
@@ -115,13 +119,14 @@ export async function readEarlierSentLines(idempotencyKey: string): Promise<Line
       take: 20,
     });
     return operations.flatMap(({ requestPayload, responsePayload, xeroObjectId }) => {
-      if (!xeroObjectId && !responseNamesXeroDocument(responsePayload)) return [];
       const lines = storedInvoiceRequestLines(requestPayload).storedLines ?? storedCreditNoteRequestLines(requestPayload);
-      return lines ? [lines] : [];
+      if (!lines) return [];
+      const outcome = xeroObjectId || responseNamesXeroDocument(responsePayload) ? "RAISED" : responseProvesXeroRefusedCreate(responsePayload) ? "REFUSED" : "UNKNOWN";
+      return [{ lines, outcome }];
     });
   } catch (error) {
     logger.error({ err: error, idempotencyKey }, "Could not read the earlier requests under a Xero document's key");
-    return [];
+    return [{ lines: [], outcome: "UNKNOWN" }];
   }
 }
 
@@ -130,11 +135,22 @@ export async function readEarlierSentLines(idempotencyKey: string): Promise<Line
  * it and pause the overrides. Lines sent without a `taxAmount` are never
  * compared, so a document sent while paused, or an update that copies Xero's
  * own amounts, can only trip the pause if Xero changed what it already held.
- * A create replayed under its idempotency key returns the ORIGINAL invoice, so
- * a reply is not compared when an earlier attempt under the key sent other
- * line tax (`earlierSent`, e.g. sent while paused or by the release before),
- * or when its lines bill other amounts; the manifest records either as its own
- * conflict.
+ *
+ * A create replayed under its idempotency key returns the ORIGINAL document,
+ * so a reply is not compared when an earlier attempt under the key may have
+ * raised it with other line tax (e.g. sent while paused or by the release
+ * before), or when its lines bill other amounts; the manifest records either
+ * as its own conflict.
+ *
+ * Which earlier attempts count (`INV-INT-041`). For a supplementary invoice
+ * or an edit's credit note, `earlierAttemptSentOtherLineTax`: one that billed
+ * the same total, unless its stored response proves Xero refused it. An
+ * attempt whose outcome is unknown (a lost reply, a timeout, a 5xx, still in
+ * flight) counts, so a lost reply never pauses the club; a proven refusal does
+ * not, so Xero changing the GST on the resend still does. The primary invoice
+ * keeps #5208's rule unchanged: any earlier attempt that stored other line
+ * tax, however it ended.
+ *
  * Never throws: the sync operation's outcome is not this check's to change.
  */
 export async function recordXeroTaxOverrideMismatch(input: {
@@ -148,11 +164,15 @@ export async function recordXeroTaxOverrideMismatch(input: {
   documentKind: "CREATE" | "UPDATE";
   sent: ReadonlyArray<LineItem>;
   returned: ReadonlyArray<LineItem>;
-  /** The lines each earlier attempt under the same idempotency key stored. */
-  earlierSent?: ReadonlyArray<ReadonlyArray<LineItem>>;
+  /** The earlier attempts under the same idempotency key (`readEarlierXeroAttempts`). */
+  earlierAttempts?: ReadonlyArray<EarlierXeroAttempt>;
 }): Promise<void> {
-  if (earlierAttemptSentOtherLineTax(input.earlierSent ?? [], input.sent)) {
-    logger.info({ bookingId: input.bookingId, xeroSyncOperationId: input.xeroSyncOperationId }, "An earlier attempt sent other line tax, so Xero's reply may be its invoice; GST not compared");
+  const earlierAttempts = input.earlierAttempts ?? [];
+  const mayBeAnEarlierDocument = input.documentRole === "PRIMARY_BOOKING_INVOICE"
+    ? earlierAttempts.some(({ lines }) => !lineTaxAmountsMatch(lines, input.sent))
+    : earlierAttemptSentOtherLineTax(earlierAttempts, input.sent);
+  if (mayBeAnEarlierDocument) {
+    logger.info({ bookingId: input.bookingId, xeroSyncOperationId: input.xeroSyncOperationId }, "An earlier attempt sent other line tax, so Xero's reply may be its document; GST not compared");
     return;
   }
   if (!billsTheSameLines(input.sent, input.returned)) return;

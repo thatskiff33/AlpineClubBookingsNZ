@@ -562,7 +562,7 @@ async function planEditNoteSend(
   builtLines: LineItem[],
   note: Omit<EditNotePlanRequest, "modificationId" | "lines">,
 ): Promise<EditNoteSend> {
-  if (!modificationId) return { request: null, lines: builtLines, taxOverrides: null, earlierSentLines: [] };
+  if (!modificationId) return { request: null, lines: builtLines, taxOverrides: null, earlierAttempts: [] };
   const request: EditNotePlanRequest = { ...note, modificationId, lines: builtLines };
   return { request, ...(await planXeroLineTaxSend(request.legacyKey, builtLines, (taxOverrides) => planModificationCreditNoteLines({ ...request, taxOverrides }))) };
 }
@@ -571,7 +571,7 @@ async function planEditNoteSend(
 async function checkSentNoteTax(send: EditNoteSend, xeroSyncOperationId: string, providerInvoiceId: string, created: CreditNote): Promise<void> {
   if (!send.request) return;
   await recordXeroTaxOverrideMismatch({ xeroSyncOperationId, bookingId: send.request.bookingId, documentRole: "MODIFICATION_CREDIT_NOTE", providerInvoiceId,
-    invoiceNumber: created.creditNoteNumber ?? null, documentKind: "CREATE", sent: send.lines, returned: created.lineItems ?? [], earlierSent: send.earlierSentLines });
+    invoiceNumber: created.creditNoteNumber ?? null, documentKind: "CREATE", sent: send.lines, returned: created.lineItems ?? [], earlierAttempts: send.earlierAttempts });
 }
 
 /**
@@ -585,7 +585,7 @@ async function recordSentNoteManifest(send: EditNoteSend, billedLines: LineItem[
   if (!send.request) return;
   try {
     await recordModificationCreditNoteManifest({ ...send.request, taxOverrides: send.taxOverrides, sentLines: send.lines, billedLines,
-      earlierSentLines: send.earlierSentLines, providerCreditNoteId });
+      earlierAttempts: send.earlierAttempts, providerCreditNoteId });
   } catch (error) {
     logger.error({ err: error, bookingId: send.request.bookingId, creditNoteId: providerCreditNoteId }, "Could not record the edit's credit note's export manifest; the note is unchanged");
   }

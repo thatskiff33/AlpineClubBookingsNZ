@@ -1,6 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { isPrismaKnownUniqueConstraintError } from "@/lib/prisma-known-errors";
 import type { LineItem } from "xero-node";
+import type { EarlierXeroAttempt } from "../../xero-line-tax-mismatches";
 import { prisma } from "../../prisma";
 import logger from "../../logger";
 import { exactPrefix } from "../../prisma-exact-prefix";
@@ -137,8 +138,8 @@ export async function recordSupplementaryInvoiceManifest(input: SupplementaryInv
   sentLines: LineItem[];
   /** The lines Xero says the returned invoice bills. */
   billedLines: LineItem[];
-  /** The lines each earlier attempt under the key stored, read before this one stored its own (`readEarlierSentLines`). */
-  earlierSentLines: LineItem[][];
+  /** The earlier attempts under the key, read before this one stored its own (`readEarlierXeroAttempts`). */
+  earlierAttempts: EarlierXeroAttempt[];
   providerInvoiceId: string;
 }): Promise<void> {
   const { bookingId, providerInvoiceId } = input;
@@ -149,7 +150,7 @@ export async function recordSupplementaryInvoiceManifest(input: SupplementaryInv
     const plan = confirmBilledSliceDocument(replan(input.lines, input.taxOverrides), {
       sent: input.sentLines,
       billed: input.billedLines,
-      earlierSent: input.earlierSentLines,
+      earlierAttempts: input.earlierAttempts,
       replan: (lines) => replan(lines, null),
     });
     const result = await prisma.$transaction((tx) => writeExportManifest(tx, {

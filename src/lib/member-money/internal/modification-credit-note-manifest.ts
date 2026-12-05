@@ -1,6 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import { isPrismaKnownUniqueConstraintError } from "@/lib/prisma-known-errors";
 import type { LineItem } from "xero-node";
+import type { EarlierXeroAttempt } from "../../xero-line-tax-mismatches";
 import { prisma } from "../../prisma";
 import logger from "../../logger";
 import { isGiveBackNoteScope, isUnpaidAskBilledOffsetNoteScope } from "../../xero-review-task-key";
@@ -128,8 +129,8 @@ export async function recordModificationCreditNoteManifest(input: ModificationCr
   sentLines: LineItem[];
   /** The lines Xero says the returned note carries. */
   billedLines: LineItem[];
-  /** The lines each earlier attempt under the key stored, read before this one stored its own (`readEarlierSentLines`). */
-  earlierSentLines: LineItem[][];
+  /** The earlier attempts under the key, read before this one stored its own (`readEarlierXeroAttempts`). */
+  earlierAttempts: EarlierXeroAttempt[];
   providerCreditNoteId: string;
 }): Promise<void> {
   const { bookingId, providerCreditNoteId } = input;
@@ -138,7 +139,7 @@ export async function recordModificationCreditNoteManifest(input: ModificationCr
     const built = confirmBilledSliceDocument(replan(input.lines, input.taxOverrides), {
       sent: input.sentLines,
       billed: input.billedLines,
-      earlierSent: input.earlierSentLines,
+      earlierAttempts: input.earlierAttempts,
       replan: (lines) => replan(lines, null),
     });
     const record = () => prisma.$transaction(async (tx) => {

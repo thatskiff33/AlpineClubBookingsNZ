@@ -480,7 +480,7 @@ export async function createXeroSupplementaryInvoice(params: {
     billedLines = created.lineItems ?? [];
     // #5473: Xero must keep the GST sent on each line; a difference pauses the overrides. Never throws.
     await recordXeroTaxOverrideMismatch({ xeroSyncOperationId: operationId!, bookingId, documentRole: "SUPPLEMENTARY_BOOKING_INVOICE", providerInvoiceId: created.invoiceID,
-      invoiceNumber: created.invoiceNumber ?? null, documentKind: "CREATE", sent: send.lines, returned: billedLines, earlierSent: send.earlierSentLines });
+      invoiceNumber: created.invoiceNumber ?? null, documentKind: "CREATE", sent: send.lines, returned: billedLines, earlierAttempts: send.earlierAttempts });
 
     let paymentResponseBody: XeroPayment | null = null;
     let paymentError: unknown = null;
@@ -613,7 +613,7 @@ export async function createXeroSupplementaryInvoice(params: {
   // operation has completed. Never throws; nothing about the send changes.
   // #5473: re-planned under the mode the send used (none when no plan was made), held to what was sent and returned.
   await recordSupplementaryInvoiceManifest({ ...manifestRequest, taxOverrides: send.taxOverrides, sentLines: send.lines, billedLines,
-    earlierSentLines: send.earlierSentLines, providerInvoiceId: createdInvoiceId });
+    earlierAttempts: send.earlierAttempts, providerInvoiceId: createdInvoiceId });
 
   // #3924 round 8 (owner, 8 Oct 2026: "Raise a refund note for all";
   // `INV-PAY-122`): this invoice may be the receipt of a late card charge
