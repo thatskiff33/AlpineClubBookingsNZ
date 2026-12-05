@@ -11,10 +11,10 @@ The Account Mappings panel is dirty-gated through `mappings-form-changes.ts`
 rather than the shared `useSectionEditState` hook, for two reasons:
 
 1. The hook supports `reload()`, but its initial `load` runs on mount. This
-   panel must wait until it is open and Xero is connected.
+   panel must wait until it is open and Xero is connected (#5752).
 2. The hook updates its saved snapshot only when the whole save succeeds. If
    the account mappings save but the item codes fail, the panel must remember
-   the saved accounts so a retry sends only the item codes.
+   the saved accounts so a retry sends only the item codes (#5752).
 
 Moving the panel onto the hook is tracked in #5752. The panel
 also sends only the route whose part changed: an account-only change now
