@@ -202,6 +202,10 @@ describe("the stuck-row reads share one definition (INV-SSOT)", () => {
     expect(reportList.args.where).toBe(count.args.where);
     expect(reportReleasable.args.where).toEqual({ ...stuck, startedAt: null });
     expect(releaseRead.args.where).toBe(reportReleasable.args.where);
+    // #5742: the release reads in the report's order (the same object), so the
+    // ids it answers with are in the order the report printed them, every time.
+    expect(reportList.args.orderBy).toEqual([{ createdAt: "asc" }, { id: "asc" }]);
+    expect(releaseRead.args.orderBy).toBe(reportList.args.orderBy);
     // The write's guard is the read's filter plus one OR branch per reviewed row.
     expect(releaseWrite.args.where).toEqual({ ...(releaseRead.args.where as object), OR: expect.any(Array) });
   });
